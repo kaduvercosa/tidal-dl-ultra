@@ -430,7 +430,19 @@ def test_abort_por_ctrl_c_limpa_temporarios(tmp_path):
     assert db.is_downloaded(sc.db, 10, "album") is None
 
 
-def test_fallback_lrclib_quando_tidal_nao_tem_letra(tmp_path):
+def test_fallback_lrclib_quando_tidal_nao_tem_letra(tmp_path, monkeypatch):
+    # A cascata do ultra-core (sessão própria) não acha nada aqui; a reserva
+    # plana LRCLIB continua valendo pelo HTTP do tidal.
+    from tidal_dl import lyrics as lyr
+
+    class _SemCascata:
+        def buscar(self, *args):
+            return None
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(lyr, "_criar_engine", lambda settings=None: _SemCascata())
     from fakes import jresp
 
     sc = Scenario(tmp_path, tracks=1)

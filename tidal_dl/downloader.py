@@ -208,7 +208,7 @@ class Downloader:
         self._parallel = False
         self._workers = 1
         self._lyrics_print_lock = asyncio.Lock()
-        self._musixmatch = lyr.MusixmatchClient(self.api.http)
+        self._letras = lyr.BuscadorLetras(settings, http=self.api.http)
 
     def _video_root(self) -> str:
         root = os.path.expanduser(self.settings.video_directory)
@@ -547,25 +547,25 @@ class Downloader:
                 async with self._lyrics_print_lock:
                     ui.step(f" 🔎 Procurando letras para: {label}...", plain=True)
                 data = await self.api.get_lyrics(track.id)
-                lyrics_plain, lrc = lyr.plain_lyrics(data), lyr.synced_lyrics(data)
-                lyrics_source = "Tidal" if lyrics_plain or lrc else ""
-                if not lyrics_source and self.settings.lyrics_fallback:
-                    data = await self._musixmatch.fetch(track.artist_names, track.title)
-                    lyrics_plain, lrc = lyr.plain_lyrics(data), lyr.synced_lyrics(data)
-                    lyrics_source = str(data.get("_source") or "") if lyrics_plain or lrc else ""
-                if not lyrics_source and self.settings.lyrics_fallback:
-                    data = await lyr.fetch_lrclib_lyrics(
-                        self.api.http, track.artist_names, track.title, album.full_title
-                    )
-                    lyrics_plain, lrc = lyr.plain_lyrics(data), lyr.synced_lyrics(data)
-                    lyrics_source = str(data.get("_source") or "LRCLIB") if lyrics_plain or lrc else ""
+                resultado = await self._letras.buscar(
+                    resposta_tidal=data,
+                    artist=track.artist_names,
+                    title=track.title,
+                    album=album.full_title,
+                    isrc=track.isrc,
+                    duration=track.duration,
+                    fallback=self.settings.lyrics_fallback,
+                )
+                lyrics_plain, lrc, lyrics_source = (
+                    resultado.plain, resultado.lrc, resultado.source,
+                )
                 async with self._lyrics_print_lock:
                     if lrc:
                         ui.ok(f" └─ 📝 Letras sincronizadas encontradas ({lyrics_source})")
                     elif lyrics_plain:
                         ui.ok(f" └─ 📝 Letras (sem sincronia) encontradas ({lyrics_source})")
                     else:
-                        ui.warn(" └─ ⚠️ Nenhuma letra encontrada (Tidal, Musixmatch e LRCLIB)")
+                        ui.warn(" └─ ⚠️ Nenhuma letra encontrada (Tidal e cascata do ultra-core)")
 
             final = os.path.join(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
             tags = None

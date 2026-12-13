@@ -47,7 +47,10 @@ class TidalDLSettings:
     save_cover_file: bool = True  # cover.jpg na pasta do álbum
     cover_size: int = 1280
     lyrics: bool = True  # embute letra
-    lyrics_fallback: bool = True  # tenta Musixmatch e depois LRCLIB quando o Tidal não tem a letra
+    lyrics_fallback: bool = True  # cascata do ultra-core quando o Tidal não tem letra sincronizada
+    lyrics_providers: str = ""  # fontes da cascata separadas por vírgula; "" = todas
+    lyrics_word_sync: bool = False  # sincronização por palavra quando a fonte oferece
+    lyrics_translation_lang: str = "pt"  # idioma da tradução bilíngue; "" = sem tradução
     save_lrc: bool = True  # grava .lrc quando há letra sincronizada
     no_database: bool = False
     write_sentinel: bool = True

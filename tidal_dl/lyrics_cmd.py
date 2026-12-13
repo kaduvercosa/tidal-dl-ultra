@@ -1,7 +1,8 @@
 """Comando de letras retroativas para uma biblioteca já baixada.
 
 Não depende do login Tidal: lê artista/álbum/faixa dos metadados locais e usa
-o mesmo fallback do download (Musixmatch -> LRCLIB). Arquivos que já possuem
+a mesma cascata do download (ultra-core, sem o provedor Tidal, que exige a
+API). Arquivos que já possuem
 letra são preservados por padrão; ``--force`` é a única opção que os substitui.
 """
 
@@ -127,7 +128,7 @@ async def cmd_lyrics(
         from tidal_dl.net import create_client  # noqa: PLC0415
 
         http = create_client(requests_per_minute=60, retries=2, base_delay=1.0, sleep=sleep)
-    mxm = lyrics.MusixmatchClient(http)
+    buscador = lyrics.BuscadorLetras(http=http)
     force = bool(getattr(args, "force", False))
     dry = bool(getattr(args, "dry_run", False))
     limit = int(getattr(args, "limit", None) or 0)
@@ -151,13 +152,12 @@ async def cmd_lyrics(
                 if info.has_lyrics and not force:
                     stats["skipped"] += 1
                     continue
-                data = await mxm.fetch(info.artist, info.title)
-                source = str(data.get("_source") or "")
-                if not data:
-                    data = await lyrics.fetch_lrclib_lyrics(http, info.artist, info.title, info.album)
-                    source = "LRCLIB" if data else ""
-                plain = lyrics.plain_lyrics(data)
-                synced = lyrics.synced_lyrics(data) or ""
+                resultado = await buscador.buscar(
+                    artist=info.artist, title=info.title, album=info.album
+                )
+                source = resultado.source
+                plain = resultado.plain
+                synced = resultado.lrc or ""
                 if not plain and not synced:
                     stats["missing"] += 1
                     ui.warn(f"{label}: nenhum provedor encontrou letra")
@@ -181,5 +181,6 @@ async def cmd_lyrics(
             ui.kv(label, stats[key])
         return 1 if stats["failed"] else 0
     finally:
+        buscador.fechar()
         if own_http and http is not None:
             await http.aclose()
