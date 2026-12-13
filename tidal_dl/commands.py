@@ -172,7 +172,9 @@ def dl_args(sub):
         description="Baixa álbuns, faixas, playlists, artistas e vídeos musicais a partir de URLs "
                     "do Tidal (ou de um .txt com uma URL por linha).",
     )
-    p.add_argument("SOURCE", nargs="+", help="URL(s) do Tidal ou caminho de um .txt")
+    p.add_argument("SOURCE", nargs="+",
+                   help="URL(s) do Tidal ou caminho de um .txt; @fila baixa também a fila "
+                        "de links do modo Atalho (python3 -m tidal_dl.fila adicionar LINK)")
     p.add_argument("--eps", action="store_true", default=False,
                    help="em URL de artista, inclui EPs e singles")
     add_common_arg(p)
@@ -411,19 +413,20 @@ def tags_args(sub):
 def config_args(sub):
     p = sub.add_parser(
         "config",
-        usage="tidal-dl config [show|path|get|set|completar|reset] [CHAVE] [VALOR]",
+        usage="tidal-dl config [show|path|get|set|completar|reset|perfis] [CHAVE] [VALOR]",
         help="configuração (config.ini): assistente e get/set",
         description="Sem ação, abre o assistente. Ações: show (mostra tudo), "
                     "path (caminho do config.ini), get CHAVE, set CHAVE VALOR "
                     "(validado pela tabela unificada; --nova cria chave fora "
                     "da tabela), completar (acrescenta as chaves que faltam "
-                    "com o padrão, sem mudar comportamento) e reset "
-                    "(assistente de novo). Chaves antigas (cover_size, "
+                    "com o padrão, sem mudar comportamento), reset "
+                    "(assistente de novo) e perfis (lista os perfis de "
+                    "conta; veja --perfil). Chaves antigas (cover_size, "
                     "default_quality, no_fallback...) continuam lidas.",
     )
     p.add_argument("acao", nargs="?", default=None,
-                   choices=["show", "path", "get", "set", "completar", "reset"],
-                   metavar="ação", help="show|path|get|set|completar|reset")
+                   choices=["show", "path", "get", "set", "completar", "reset", "perfis"],
+                   metavar="ação", help="show|path|get|set|completar|reset|perfis")
     p.add_argument("chave", nargs="?", default=None, metavar="CHAVE")
     p.add_argument("valor", nargs="?", default=None, metavar="VALOR")
     p.add_argument("--show", action="store_true", default=False,
@@ -432,6 +435,54 @@ def config_args(sub):
                    help="com set: cria a chave mesmo fora da tabela")
     p.add_argument("--reset", action="store_true", default=False,
                    help="atalho de `config reset` (assistente)")
+    p.add_argument("--json", action="store_true", default=False,
+                   help="com perfis: saída em JSON")
+    return p
+
+
+def fila_args(sub):
+    """Fila de links do Atalho, como no qobuz-dl-ultra.
+
+    Só o ``baixar`` entra na conta (é o ``dl [LINK...] @fila`` com a saída
+    normal do terminal); as demais ações mexem só na pasta da fila, sem
+    login. Sem opções de download além das de rede: qualidade, pasta etc.
+    entram por ``dl [opções] @fila``.
+    """
+    p = sub.add_parser(
+        "fila",
+        usage="tidal-dl fila [adicionar|listar|nome|repetir|limpar|baixar] [LINK ...]",
+        description=(
+            "Fila de links do modo Atalho do iOS, usada também direto no "
+            "terminal. 'adicionar LINK...' coloca links na fila; 'listar' (padrão) "
+            "mostra o que espera, baixa e falhou; 'nome LINK...' mostra artista e "
+            "título; 'repetir' devolve à fila os que falharam; 'limpar "
+            "[tudo|pendentes|falhos]' apaga links; 'baixar' baixa a fila, um link "
+            "por vez, com a saída normal do terminal (o mesmo que dl @fila; links "
+            "dados depois de 'baixar' vão primeiro). Só o 'baixar' entra na conta; "
+            "as demais ações não pedem login. Com --perfil NOME a fila é a do perfil. "
+            "O 'baixar' usa as opções do config.ini e aceita as de rede "
+            "(--max-workers); para qualidade, pasta e outras opções de download, "
+            "use: tidal-dl dl [opções] @fila."
+        ),
+        help="fila de links do Atalho: adicionar, listar, repetir, limpar e baixar",
+    )
+    p.add_argument(
+        "action",
+        nargs="?",
+        default="listar",
+        choices=["adicionar", "listar", "nome", "repetir", "limpar", "baixar"],
+        help="o que fazer (padrão: listar)",
+    )
+    p.add_argument(
+        "items",
+        nargs="*",
+        metavar="LINK",
+        help="links do Tidal (adicionar, nome, baixar) ou o que limpar (tudo, pendentes ou falhos)",
+    )
+    rede = p.add_argument_group("opções de rede (valem só para 'baixar')")
+    rede.add_argument("--max-workers", "--concurrency", dest="max_workers", type=int,
+                      metavar="N", default=None,
+                      help="downloads paralelos (padrão: o do config.ini)")
     return p
 
 
@@ -480,12 +531,21 @@ def build_parser() -> argparse.ArgumentParser:
                         help="nível de log")
     parser.add_argument("--proxy", default=None, metavar="URL",
                         help="proxy HTTP(S) p/ as requisições (ex.: http://host:porta)")
+    # O --perfil é lido ANTES do argparse (perfil.preparar, chamado em
+    # tidal_dl/__init__.py), porque decide onde ficam o config.ini, as
+    # credenciais e os bancos; aqui ele só existe para aparecer na ajuda e
+    # não ser recusado como opção desconhecida.
+    parser.add_argument("--perfil", "--profile", dest="perfil", default=None,
+                        metavar="NOME",
+                        help="usa outra conta: config.ini, token e bancos separados em "
+                             "perfis/NOME (também TIDAL_DL_PROFILE). Sem a opção, vale "
+                             "o perfil padrão")
     sub = parser.add_subparsers(dest="command", metavar="comando", title="comandos")
     parser._eh_raiz = True
     for fn in (login_args, logout_args, user_args, dl_args, search_args, lucky_args,
                sync_favorites_args, scan_args, library_args, doctor_args, stats_args,
                lyrics_args, inspect_args, tags_args, duplicates_args, cleanup_args,
-               organize_args, config_args, completion_args, update_args):
+               organize_args, config_args, fila_args, completion_args, update_args):
         fn(sub)
     # Nome do comando em cada subparser p/ a ajuda em painel.
     for nome, subparser in sub.choices.items():
@@ -514,4 +574,8 @@ def build_parser() -> argparse.ArgumentParser:
                                help="nível de log")
         subparser.add_argument("--proxy", default=argparse.SUPPRESS, metavar="URL",
                                help="proxy HTTP(S) p/ as requisições")
+        subparser.add_argument("--perfil", "--profile", dest="perfil",
+                               default=argparse.SUPPRESS, metavar="NOME",
+                               help="usa outra conta (config.ini, token e bancos em "
+                                    "perfis/NOME; também TIDAL_DL_PROFILE)")
     return parser

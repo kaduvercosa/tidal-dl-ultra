@@ -99,13 +99,42 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
   núcleo; bônus `completion` (parser real), `update` (só confere no PyPI),
   `proxy`/`--proxy`, `--progress-json`, `--ui`, `--log-level`, `-v`.
   Fora desta fatia de propósito: `retry`, `sync/import-playlist`, hooks,
-  perfis, inspetor completo. Multi-disco: subpasta `CD 01` + nome normal
+  inspetor completo (perfis e fila entraram depois, ver abaixo). Multi-disco: subpasta `CD 01` + nome normal
   (`track_format`); `multiple_disc_track_format` é só compatibilidade de
   config.ini. Pasta Atmos: `[ATMOS]`, sem espaço.
 
+- Perfis + fila do Atalho (equivalentes ao qobuz): `perfil.py` (só stdlib,
+  lido na importação em `tidal_dl/__init__.py` via `preparar_ou_sair`, porque
+  `color`/`cli` calculam caminhos ao importar; `--perfil`/`--profile` ou
+  `TIDAL_DL_PROFILE`, nome `^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$` sem
+  `con/prn/aux/nul`, `padrao`/`default` = sem perfil, inválido encerra) faz
+  `utils.get_config_paths` e `color._find_config_file` usarem
+  `tidal-dl/perfis/<nome>/` (config.ini, credentials.json 0600, bancos,
+  `fila/`) e `auth.CredentialStore` usar o serviço de keyring
+  `tidal-dl-ultra:<nome>`; `config perfis [--json]` lista (antes de ler o
+  config, como a fila offline) e o `config show` mostra o perfil.
+  `async_main` repete o `preparar(argv)` (uso como biblioteca/testes) e
+  restaura `TIDAL_DL_PROFILE` ao sair. `fila.py` (só stdlib, rápido p/ o
+  Atalho): pasta `fila/` ao lado do config do perfil, um arquivo por link
+  (`.link`/`.andamento`/`.falhou`, marca `ativo` de 30 s, `andamento.json`
+  ao vivo, `nomes.json`); ações `adicionar|listar|nome|repetir|limpar` sem
+  login via `fila.executar` (chamada em `cli._async_main` antes do
+  assistente de 1ª execução e da leitura do config) e `baixar` =
+  `dl [LINK...] @fila` via `cli._baixar_fontes` (devolve `fila.Resultado`;
+  sai 1 se algum link falhou ou fila ocupada; `--max-workers` é a única
+  opção de rede, o resto é do config ou de `dl [opções] @fila`); o mesmo
+  pelo `python3 -m tidal_dl.fila` (argparse próprio, `--dir`; perfil só
+  pela variável). Nome do link: API v1 com o token do `credentials.json`
+  do perfil, sem renovar (sem login/keyring-only/token vencido →
+  `[ ÁLBUM ] <id>` + motivo; `TIDAL_DL_FILA_REDE=0` desliga) — o Tidal não
+  tem consulta pública como o Qobuz. **Fora/limite:** modo `--atalho` do
+  qobuz (banner iOS/Dynamic Island, resumo p/ notificação,
+  `--atalho-json`, vigia, `_partida`) ainda não existe; a fila baixa com a
+  saída normal do terminal (`docs/IOS_ATALHO.md` registra).
+
 ## 4. Qualidade
 
-- `pytest` (399 testes em 2026-12-13), Ruff com política declarada no
+- `pytest` (483 testes em 2026-12-13), Ruff com política declarada no
   `pyproject.toml` (`E9,F` no repositório inteiro; ampliar aos poucos),
   mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
   (corrigir um a um e tirar da lista), Vulture `--min-confidence 80`.
@@ -137,6 +166,7 @@ sugestões para o ultra-core 0.2.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-13 | **Perfis + fila do Atalho (equivalentes ao qobuz-dl-ultra 2.6.9.9):** `perfil.py` novo (`--perfil`/`--profile`/`TIDAL_DL_PROFILE`, pasta `perfis/<nome>/` com config/credenciais 0600/bancos/fila isolados, keyring `tidal-dl-ultra:<nome>`, `config perfis [--json]`, perfil no `config show`, nome inválido encerra) e `fila.py` novo (fila de links do Atalho: `python3 -m tidal_dl.fila adicionar`, subcomando `fila adicionar|listar|nome|repetir|limpar|baixar`, `dl @fila`, nome via API com token do perfil + cache `nomes.json`, andamento ao vivo no `listar`); limites registrados: sem modo `--atalho` (banner/resumo/vigia) e nome do link exige login no perfil (sem consulta pública no Tidal); docs `docs/IOS_ATALHO.md` novo + README/CHANGELOG; 84 testes novos em `test_perfil.py` (46) e `test_fila.py` (38); suíte 483 | `tidal_dl/perfil.py`, `tidal_dl/fila.py`, `tidal_dl/__init__.py`, `tidal_dl/utils.py`, `tidal_dl/color.py`, `tidal_dl/auth.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/welcome.py`, `tests/unit/test_perfil.py`, `tests/unit/test_fila.py`, `docs/IOS_ATALHO.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Release 0.3.1 preparada:** versão 0.3.0 → 0.3.1 com a cor da home/ajuda (só comandos e rótulos antes de `:` em `accent_color`, resto na cor padrão do terminal, via `ultra-core` 0.4.1, PR #12); seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.1 datada. Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Release 0.3.0 preparada:** versão 0.2.3 → 0.3.0 reunindo os Lotes 1 a 3 da unificação com o qobuz-dl-ultra (COMMENT/link tags, biblioteca e UI/config pelo `ultra-core` 0.4.0, PRs #8, #9 e #10) — mesma organização e complexidade do irmão; seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.0 datada, resumida de forma legível; §5 atualizado (Fases 3 e 4 concluídas, ultra-core 0.3.0/0.4.0 no PyPI). Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Cor da home/ajuda (ultra-core 0.4.1):** só comandos, logo e rótulos curtos antes de `:` em accent (`Login:`/`Qualidade:`/`Pasta:`/`Baixados:` do painel Sessão inclusos); bordas/títulos e texto depois do `:` na cor padrão do terminal (`caixa(neutro=True)`); dependência `ultra-core>=0.4.1,<0.5` (CI falha na instalação até publicar a 0.4.1); doctor idem nos rótulos com `:`; download intacto | `tidal_dl/welcome.py`, `pyproject.toml`, `requirements.txt`, `CHANGELOG.md`, `SKILL.md` |

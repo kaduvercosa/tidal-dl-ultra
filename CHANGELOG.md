@@ -1,5 +1,46 @@
 # Changelog
 
+## Não lançado
+
+- **Perfis de conta (`--perfil NOME`), iguais aos do qobuz-dl-ultra:**
+  `--perfil`/`--profile` (antes ou depois do subcomando) ou
+  `TIDAL_DL_PROFILE=NOME` fazem o programa usar outra pasta
+  (`tidal-dl/perfis/NOME/`), com `config.ini`, `credentials.json` (0600),
+  bancos (`tidal_dl.db`, `library.db`), fila e item de keyring
+  (`tidal-dl-ultra:NOME`) próprios — nada vaza entre perfis, e sem a opção
+  tudo continua onde sempre esteve (perfil padrão). `tidal-dl config
+  perfis` lista os perfis e o que está em uso (`--json` para scripts), o
+  `config show` mostra o perfil, e um perfil novo nasce na primeira vez
+  que é usado (assistente de configuração só para ele, depois
+  `--perfil NOME login` com o PKCE de sempre). Nome: letras, números,
+  `.`, `_` e `-` até 32; `padrao`/`default` é o padrão; nome inválido
+  encerra com mensagem, nunca cai no padrão em silêncio. A pasta de
+  músicas (`directory`) é a do `config.ini` de cada perfil.
+- **Fila de links do Atalho do iOS (`fila` + `@fila`), igual à do
+  qobuz-dl-ultra:** `python3 -m tidal_dl.fila adicionar "LINK"` (Atalho
+  rápido, sem carregar o programa inteiro) grava o link na pasta `fila/`
+  ao lado do `config.ini` — um arquivo por link, sem trava nem banco — e
+  `tidal-dl dl @fila` (ou `dl LINK1 @fila`) baixa os links dados e depois
+  esvazia a fila, um por vez, encontrando sozinho o que for adicionado com
+  o download rodando. O mesmo conjunto de ações existe no terminal:
+  `tidal-dl fila adicionar|listar|nome|repetir|limpar|baixar` (só o
+  `baixar` pede login; é o `dl @fila` com a saída normal, aceita
+  `--max-workers` e sai com 1 se algum link falhou ou se a fila estava
+  ocupada; link que não baixa fica em `.falhou` e `fila repetir` o
+  devolve). Com `--perfil NOME` a fila é a do perfil. O `adicionar`/
+  `listar`/`nome` mostram `[ ÁLBUM ] Artista — Título` (nome consultado na
+  API do Tidal com o token do perfil e guardado em `nomes.json`;
+  `TIDAL_DL_FILA_REDE=0` desliga) e dizem se há download rodando, para o
+  **If** do Atalho. Documentação em `docs/IOS_ATALHO.md`. Sem dependência
+  nova (só biblioteca padrão; funciona no a-Shell).
+  Limites registrados: o modo `--atalho` do qobuz (banner de progresso do
+  iOS/Dynamic Island, resumo em texto para a notificação, `--atalho-json`,
+  vigia contra travamento) ainda não existe no tidal — a fila baixa com a
+  saída normal do terminal; e o nome do link exige login neste perfil
+  (o Tidal não tem consulta pública como a do Qobuz, e token só no
+  chaveiro não é lido pelo comando rápido) — sem ele, aparece
+  `[ ÁLBUM ] <id>` com o motivo na última linha.
+
 ## 0.3.1 - 2026-12-13
 
 - **Home e ajuda: só os comandos e os rótulos coloridos.** Bordas,
