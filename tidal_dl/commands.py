@@ -234,6 +234,22 @@ def inspect_args(sub):
     return p
 
 
+def tags_args(sub):
+    p = sub.add_parser(
+        "tags", usage="tidal-dl tags [opções] [DIR]",
+        help="normaliza as tags da biblioteca local (sem rede)",
+        description="Varre FLAC/MP3/M4A, lê as tags e regrava normalizando pelo "
+                    "ultra-core: campos multivalorados, número/total e link tags do "
+                    "Tidal derivadas do COMMENT. Preserva a capa e as tags de outro "
+                    "serviço (ex.: Qobuz). Não busca metadados novos: sem rede, sem API.",
+    )
+    p.add_argument("DIR", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
+    p.add_argument("--dry-run", action="store_true", default=False,
+                   help="não grava; mostra as mudanças que faria em cada arquivo")
+    p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
+    return p
+
+
 def config_args(sub):
     p = sub.add_parser("config", help="assistente de configuração (config.ini)")
     p.add_argument("--show", action="store_true", default=False, help="só mostra a configuração atual")
@@ -257,6 +273,6 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", metavar="comando", title="comandos")
     for fn in (login_args, logout_args, user_args, dl_args, search_args, lucky_args,
                sync_favorites_args, scan_args, library_args, doctor_args, stats_args,
-               lyrics_args, inspect_args, config_args):
+               lyrics_args, inspect_args, tags_args, config_args):
         fn(sub)
     return parser

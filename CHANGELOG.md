@@ -1,6 +1,17 @@
 # Changelog
 
 ## Não lançado
+- **Tags pelo ultra-core e comando `tags` retroativo (Fase 2 do núcleo compartilhado):** a
+  dependência sobe para `ultra-core>=0.2.0,<0.3` e a gravação de tags do download
+  (`tag_flac`/`tag_m4a`/`tag_file`) passa a delegar ao `ultra_core.tags.gravar_tags` com o
+  vocabulário do Tidal (`TIDALTRACKID`/`TIDALALBUMID` e link tags `TIDAL_TRACK_URL`/
+  `TIDAL_ALBUM_URL`/`TIDAL_ARTIST_URL`), sem mudar o comportamento do download (limpeza total
+  do arquivo recém-baixado, `ARTIST` como texto único, capa do FLAC preservada quando não há
+  capa nova, disco `(1, 1)` no M4A). Novo comando offline `tidal-dl tags [DIR] [--dry-run]
+  [--limit N]`: varre FLAC/MP3/M4A já no disco, lê as tags pelo núcleo e regrava normalizando
+  (campos multivalorados, número/total, link tags derivadas do COMMENT), preservando a capa e
+  as tags de outro serviço (ex.: `QOBUZ_APP_TRACK_URL`). Sem rede e sem API: não busca
+  metadados novos. As tags de vídeo continuam locais (contêiner de vídeo).
 - **Letras pela cascata do ultra-core (Fase 1 do núcleo compartilhado):** o tidal passa a
   depender de `ultra-core>=0.1.1,<0.2` e a busca de letra sincronizada vira a mesma do
   qobuz-dl-ultra (11 provedores, tradução bilíngue, HTTP resiliente), com a letra do próprio

@@ -1,8 +1,8 @@
 """Ponto de entrada do tidal-dl-ultra (``tidal-dl``).
 
-Comandos que NÃO precisam de login (doctor, scan, library, stats, config,
-logout) rodam mesmo com token expirado ou config quebrado -- justamente
-quando são necessários. Os demais criam ``TidalDL`` e renovam o token sozinhos.
+Comandos que NÃO precisam de login (doctor, scan, library, stats, lyrics,
+inspect, tags, config, logout) rodam mesmo com token expirado ou config
+quebrado -- justamente quando são necessários. Os demais criam ``TidalDL`` e renovam o token sozinhos.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from tidal_dl.utils import clean_leftovers, get_config_paths
 OFFLINE = {
     "doctor": "doctor", "check": "doctor", "scan": "scan", "library-scan": "scan",
     "library": "library", "lib": "library", "stats": "stats", "lyrics": "lyrics",
-    "inspect": "inspect", "config": "config",
+    "inspect": "inspect", "tags": "tags", "config": "config",
     "logout": "logout",
 }
 SYNC = {"sync-favorites", "sf"}
@@ -333,6 +333,10 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
                 from tidal_dl.inspect_cmd import cmd_inspect
 
                 return await cmd_inspect(args, directory=directory)
+            if kind == "tags":
+                from tidal_dl.tags_cmd import cmd_tags
+
+                return await cmd_tags(args, directory=directory)
             from tidal_dl.library_cmd import cmd_library, cmd_scan
 
             if kind == "doctor":

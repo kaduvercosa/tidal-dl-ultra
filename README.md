@@ -32,6 +32,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * **Vídeo (HLS)**: escolhe a variante pela qualidade (`--video-quality low/medium/high`), decripta segmentos AES-128 quando o CDN usa (mecanismo padrão do próprio HLS, não é DRM), remux para `.mp4` via ffmpeg quando disponível — sem ffmpeg, fica um `.ts` (toca normalmente no VLC e na maioria dos players).
 * **Letras com reforço**: a letra do Tidal é o primeiro provedor da cascata do [ultra-core](https://pypi.org/project/ultra-core/) (a mesma do qobuz-dl-ultra: LrcRed, BetterLyrics, BiniLyrics, Musixmatch, Unison, LyricsPlus, SimpMusic, [LRCLIB](https://lrclib.net), KuGou e Megalobiz, com tradução bilíngue opcional). Sem letra sincronizada em nenhuma fonte, a letra plana continua sendo gravada. Desative o reforço com `--no-lyrics-fallback`.
 * **Letras retroativas**: `tidal-dl lyrics [DIR]` preenche letras em FLAC/M4A/MP3 que já estão na biblioteca, sem baixar o áudio novamente. Use `--dry-run` para revisar ou `--force` para substituir letras existentes.
+* **Tags retroativas**: `tidal-dl tags [DIR]` normaliza as tags de FLAC/MP3/M4A já no disco pelo núcleo compartilhado [ultra-core](https://pypi.org/project/ultra-core/) (o mesmo do qobuz-dl-ultra): campos multivalorados, número/total e link tags do Tidal derivadas do COMMENT, preservando a capa e as tags de outro serviço (ex.: as do Qobuz numa biblioteca mista). Sem rede e sem login — não busca metadados novos. Use `--dry-run` para ver as mudanças por arquivo antes de gravar.
 * **Diagnóstico por item**: o resumo mostra índice de faixa/vídeo, qualidade alvo, qualidade entregue e o motivo de qualquer limitação ou fallback.
 * **Dedup** por banco (`tidal_dl.db`) + **sentinela** `.streamrip.json` em cada álbum completo (vídeos usam só o banco).
 * **Somente streams de áudio sem criptografia.** Se o Tidal devolver um stream de áudio protegido, o programa tenta a qualidade abaixo; não há descriptografia de áudio no projeto. (Vídeo é diferente: a criptografia AES-128 do HLS é padrão do formato, resolvida com a própria chave que o manifesto entrega — não é DRM.)
@@ -113,6 +114,7 @@ tidal-dl dl https://tidal.com/browse/album/123456          # álbum
 tidal-dl dl https://tidal.com/browse/track/123456 -q 2     # faixa em FLAC 16-bit
 tidal-dl dl https://tidal.com/browse/playlist/UUID         # playlist (+ .m3u/.m3u8)
 tidal-dl lyrics ~/Music                                      # completa letras locais
+tidal-dl tags ~/Music --dry-run                              # normaliza tags locais (sem rede)
 tidal-dl inspect ~/Music --json                              # confere qualidade e tags
 tidal-dl dl https://tidal.com/browse/artist/123 --eps      # discografia (+ EPs/singles)
 tidal-dl dl https://tidal.com/browse/video/123456 --video-quality high
