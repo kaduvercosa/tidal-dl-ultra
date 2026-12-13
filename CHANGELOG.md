@@ -1,5 +1,24 @@
 # Changelog
 
+## Não lançado
+
+- **Hooks pós-download (webhook, ntfy, Plex/Jellyfin), iguais aos do
+  qobuz-dl-ultra:** `--webhook URL` (POST em JSON por lançamento concluído
+  e no fim da sessão, assinatura HMAC-SHA256 opcional em
+  `X-Tidal-DL-Signature`), `--ntfy TOPICO_OU_URL` (notificação ao fim da
+  sessão) e `--rescan plex,jellyfin` (reescaneamento uma vez no fim, só
+  se baixou arquivo novo), nos comandos que baixam (`dl`, `lucky`,
+  `search`/`interactive`, `sync-favorites`). Mesmas chaves de
+  `config.ini` e variáveis `TIDAL_DL_<CHAVE>` (precedência flag >
+  ambiente > config), mesmos eventos e payloads
+  (`lancamento_concluido`, `sessao_concluida`, `faixa`...), mesma saída
+  no terminal; falha de hook vira aviso e nunca derruba o download, e
+  Ctrl+C não usa rede. Segredos (`webhook_url`, `webhook_secret`,
+  `ntfy`, `ntfy_token`, `plex_token`, `jellyfin_api_key`) fora da tabela
+  de padrões: não aparecem no `config show` e o `config get` os devolve
+  como `<redacted>`. Documentação em `docs/EVENTOS_E_HOOKS.md`. Sem
+  dependência nova (só HTTP via httpx; funciona no a-Shell).
+
 ## 0.3.1 - 2026-12-13
 
 - **Home e ajuda: só os comandos e os rótulos coloridos.** Bordas,

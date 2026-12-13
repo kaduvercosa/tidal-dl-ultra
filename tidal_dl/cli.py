@@ -194,6 +194,21 @@ def _pick_accent_color(atual: str = "") -> str:
     return escolhida
 
 
+# Chaves de hook não-secretas (hooks.py): aparecem no `config show` com o
+# valor do config.ini (ou o padrão). Os segredos (webhook_url,
+# webhook_secret, ntfy, ntfy_token, plex_token, jellyfin_api_key) ficam
+# fora da tabela e não aparecem aqui.
+_HOOKS_VISIVEIS = {
+    "hook_http_timeout": "10",
+    "webhook_events": "",
+    "ntfy_events": "",
+    "rescan": "",
+    "plex_url": "",
+    "plex_section": "",
+    "jellyfin_url": "",
+}
+
+
 def _config_show(cfg_file: str, st: TidalDLSettings) -> int:
     """``config show``: painel accent com todas as chaves (proxy redigido)."""
     painel = ui.painel("CONFIG", cols=72)
@@ -203,6 +218,23 @@ def _config_show(cfg_file: str, st: TidalDLSettings) -> int:
         if key == "proxy" and "@" in texto:
             texto = texto.split("@", 1)[0].rsplit(":", 1)[0] + ":<redacted>@…"
         painel.kv(key, texto)
+    valores_hooks = dict(_HOOKS_VISIVEIS)
+    try:
+        import configparser
+
+        from tidal_dl.settings import SECTION
+
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg.read(cfg_file, encoding="utf-8")
+        secao = SECTION if cfg.has_section(SECTION) else "DEFAULT"
+        for chave in valores_hooks:
+            valores_hooks[chave] = cfg.get(
+                secao, chave, fallback=valores_hooks[chave], raw=True
+            )
+    except Exception:
+        pass  # config quebrado: mostra os padrões, como o resto do show
+    for chave, valor in valores_hooks.items():
+        painel.kv(chave, valor)
     painel.emit()
     return 0
 
@@ -553,8 +585,34 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
         if settings.accent_color:
             ui.configure(accent=settings.accent_color)
         ui.configure(layout_interativo=settings.interactive_layout)
-        if command in DOWNLOAD_CMDS or command in ("user", "me"):
+        if command in ("user", "me"):
             return await run_online(command, args, settings, paths)
+        if command in DOWNLOAD_CMDS:
+            # Hooks (hooks.py): None (e custo zero) quando nada foi
+            # configurado. Falha de hook nunca derruba o download.
+            import configparser
+
+            from tidal_dl import __version__ as _versao_pacote
+            from tidal_dl import hooks as _hooks
+            from tidal_dl.settings import SECTION
+
+            cfg_hooks = configparser.ConfigParser(interpolation=None)
+            cfg_hooks.read(paths["config_file"], encoding="utf-8")
+            secao_hooks = SECTION if cfg_hooks.has_section(SECTION) else "DEFAULT"
+            automacao = _hooks.preparar(
+                args, cfg_hooks, secao_hooks, _versao_pacote
+            )
+            sessao_ok = False
+            interrompida = False
+            try:
+                codigo = await run_online(command, args, settings, paths)
+                sessao_ok = codigo == 0
+                return codigo
+            except KeyboardInterrupt:
+                interrompida = True
+                raise
+            finally:
+                await _hooks.encerrar(automacao, sessao_ok, interrompida)
     except ConfigError as exc:
         ui.error(f"Configuração inválida: {exc}")
         return 2

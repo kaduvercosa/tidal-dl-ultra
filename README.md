@@ -14,6 +14,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * [🔑 Login](#-login)
 * [💻 Uso](#-uso)
 * [🗂️ Catálogo local, scan e sync](#️-catálogo-local-scan-e-sync)
+* [🔔 Hooks pós-download (webhook, ntfy, Plex/Jellyfin)](#-hooks-pós-download-webhook-ntfy-plexjellyfin)
 * [⚙️ Configuração](#️-configuração)
 * [🔧 Solução de problemas](#-solução-de-problemas)
 * [🧪 Desenvolvimento](#-desenvolvimento)
@@ -38,6 +39,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * **Dedup** por banco (`tidal_dl.db`) + **sentinela** `.streamrip.json` em cada álbum completo (vídeos usam só o banco).
 * **Biblioteca compartilhada com o qobuz-dl-ultra** (ultra-core): mesmo catálogo `library.db` (schema único), mesmo banco de dedup, mesma sentinela, mesmos nomes de pasta/faixa (templates, sanitização fullwidth, marcador `🅴`, título sem versão, pasta `Playlist/` singular sem índice, release type pela mesma heurística) e mesmo scan — uma biblioteca mista funciona nos dois programas.
 * **Organização da biblioteca**: `tidal-dl duplicates` (faixas repetidas, `--mover`/`--desfazer`/`--por-isrc`/`--versoes`/`--historico`), `tidal-dl cleanup` (temporários abandonados e pastas vazias, simula por padrão), `tidal-dl organize` (reaplica os formatos locais com prévia `--dry-run` e `--undo`) e `tidal-dl inspect` (arquivo ou pasta: tags, capa, letra, sentinela e diagnóstico; `--auditar` confere pasta/sentinela/COMMENT contra o áudio).
+* **Hooks pós-download** (iguais aos do qobuz-dl-ultra, desligados por padrão): `--webhook URL` (POST em JSON por lançamento e no fim da sessão, com assinatura HMAC opcional), `--ntfy TOPICO` (notificação no celular ao fim) e `--rescan plex,jellyfin` (pede ao servidor de música que reescaneie, uma vez no fim e só se baixou faixa nova). Falha de hook vira aviso e nunca derruba o download; tokens ficam ocultos no `config show`/`get`. Detalhes em [`docs/EVENTOS_E_HOOKS.md`](docs/EVENTOS_E_HOOKS.md).
 * **Somente streams de áudio sem criptografia.** Se o Tidal devolver um stream de áudio protegido, o programa tenta a qualidade abaixo; não há descriptografia de áudio no projeto. (Vídeo é diferente: a criptografia AES-128 do HLS é padrão do formato, resolvida com a própria chave que o manifesto entrega — não é DRM.)
 
 ## 📥 Instalação
@@ -196,6 +198,25 @@ tidal-dl inspect [ARQUIVO_OU_PASTA] [--resumo] [--auditar] [--json] [--limit N]
 ```
 
 `duplicates` nunca apaga: `--mover` leva as sobras para `PASTA/_duplicatas` (com diário para `--desfazer`). `organize` reaplica os formatos às tags locais sem rede, sem sobrescrever destinos e com journal de undo ao lado do `config.ini`.
+
+## 🔔 Hooks pós-download (webhook, ntfy, Plex/Jellyfin)
+
+Opcionais e desligados por padrão, nos comandos que baixam (`dl`, `lucky`, `search`/`interactive`, `sync-favorites`) — mesmas chaves, eventos e payloads do qobuz-dl-ultra:
+
+```sh
+# Notificação no celular ao fim (ntfy.sh ou o seu servidor)
+tidal-dl dl URL --ntfy meu-topico-dificil-de-adivinhar
+
+# Pedir ao Plex/Jellyfin que reescaneie (só se baixou faixa nova)
+tidal-dl dl URL --rescan plex,jellyfin
+
+# Webhook: POST em JSON por lançamento concluído e no fim da sessão
+tidal-dl dl URL --webhook https://meu.servidor/hook
+```
+
+As mesmas opções existem no `config.ini` (`webhook_url`, `webhook_secret`, `webhook_events`, `ntfy`, `ntfy_token`, `ntfy_events`, `rescan`, `plex_url`, `plex_token`, `plex_section`, `jellyfin_url`, `jellyfin_api_key`, `hook_http_timeout`) e como variáveis `TIDAL_DL_<CHAVE>`; precedência: flag > ambiente > `config.ini`. Os segredos (`webhook_url`, `webhook_secret`, `ntfy`, `ntfy_token`, `plex_token`, `jellyfin_api_key`) ficam fora da tabela de padrões: não aparecem no `config show` e o `config get` os devolve como `<redacted>`. Hook que falha vira aviso e nunca derruba nem trava o download; com Ctrl+C não há rede. No a-Shell funciona (só HTTP, sem processo novo).
+
+Formato dos eventos, assinatura do webhook, segurança e limites: [`docs/EVENTOS_E_HOOKS.md`](docs/EVENTOS_E_HOOKS.md).
 
 ## ⚙️ Configuração
 

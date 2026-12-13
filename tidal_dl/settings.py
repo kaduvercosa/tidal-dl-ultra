@@ -87,6 +87,33 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
         "proxy", "texto", "",
         descricao="proxy HTTP(S) (ex.: http://host:porta); vazio = direto/env",
     ),
+    # Hooks pós-download (hooks.py), mesmas chaves do qobuz-dl-ultra. Só as
+    # não-secretas entram na tabela (completar/get/set); os segredos
+    # (webhook_url, webhook_secret, ntfy, ntfy_token, plex_token,
+    # jellyfin_api_key) ficam fora, como credenciais: `config get` os
+    # devolve como <redacted> e `config set` os recusa (ultra-core).
+    ChaveConfig(
+        "hook_http_timeout", "int", "10", minimo=0,
+        descricao="prazo (s) das requisições dos hooks",
+    ),
+    ChaveConfig(
+        "webhook_events", "texto", "",
+        descricao="eventos do webhook (vazio = lançamento e sessão concluídos)",
+    ),
+    ChaveConfig(
+        "ntfy_events", "texto", "",
+        descricao="eventos do ntfy (vazio = só sessão concluída)",
+    ),
+    ChaveConfig(
+        "rescan", "texto", "",
+        descricao="servidores p/ reescanear no fim: plex, jellyfin",
+    ),
+    ChaveConfig("plex_url", "texto", "", descricao="URL do servidor Plex"),
+    ChaveConfig(
+        "plex_section", "texto", "",
+        descricao="id(s) da biblioteca de música no Plex (vírgula p/ vários)",
+    ),
+    ChaveConfig("jellyfin_url", "texto", "", descricao="URL do servidor Jellyfin"),
 )
 
 
