@@ -37,7 +37,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * **Diagnóstico por item**: o resumo mostra índice de faixa/vídeo, qualidade alvo, qualidade entregue e o motivo de qualquer limitação ou fallback.
 * **Dedup** por banco (`tidal_dl.db`) + **sentinela** `.streamrip.json` em cada álbum completo (vídeos usam só o banco).
 * **Biblioteca compartilhada com o qobuz-dl-ultra** (ultra-core): mesmo catálogo `library.db` (schema único), mesmo banco de dedup, mesma sentinela, mesmos nomes de pasta/faixa (templates, sanitização fullwidth, marcador `🅴`, título sem versão, pasta `Playlist/` singular sem índice, release type pela mesma heurística) e mesmo scan — uma biblioteca mista funciona nos dois programas.
-* **Organização da biblioteca**: `tidal-dl duplicates` (faixas repetidas, `--mover`/`--desfazer`/`--por-isrc`/`--versoes`/`--historico`), `tidal-dl cleanup` (temporários abandonados e pastas vazias, simula por padrão), `tidal-dl organize` (reaplica os formatos locais com prévia `--dry-run` e `--undo`) e `tidal-dl inspect` (arquivo ou pasta: tags, capa, letra, sentinela e diagnóstico; `--auditar` confere pasta/sentinela/COMMENT contra o áudio).
+* **Organização da biblioteca**: `tidal-dl duplicates` (faixas repetidas, `--mover`/`--desfazer`/`--por-isrc`/`--versoes`/`--historico`), `tidal-dl cleanup` (temporários abandonados e pastas vazias, simula por padrão), `tidal-dl organize` (reaplica os formatos locais com prévia `--dry-run` e `--undo`) e `tidal-dl inspect` (inspetor completo, igual ao qobuz-dl-ultra: arquivo em painéis com tags por assunto, capa, letra, sentinela, diagnóstico e autenticidade espectral com gráfico HTML; pasta abre navegador de arquivos, `--resumo` resume, `--auditar` confere pasta/sentinela/COMMENT contra o áudio, `--completo` decodifica e mede volume com ffmpeg, `--comparar` confere contra o Tidal e simula o `tags`, `--abrir` abre o link gravado).
 * **Somente streams de áudio sem criptografia.** Se o Tidal devolver um stream de áudio protegido, o programa tenta a qualidade abaixo; não há descriptografia de áudio no projeto. (Vídeo é diferente: a criptografia AES-128 do HLS é padrão do formato, resolvida com a própria chave que o manifesto entrega — não é DRM.)
 
 ## 📥 Instalação
@@ -75,7 +75,7 @@ Dicas para o a-Shell:
 * Deixe a tela ligada durante downloads longos (o iOS suspende apps em segundo plano).
 * Em rede móvel ruim use `--concurrency 1`.
 * `python -m tidal_dl doctor` mostra o que falta, sem mexer em nada.
-* Sem ffmpeg tudo funciona: o remux FLAC é interno.
+* Sem ffmpeg tudo funciona: o remux FLAC é interno (o `inspect --completo`/espectral só degrada com aviso). A análise espectral do `inspect` usa o extra opcional `analyze` (numpy, compilado): `pip install "tidal-dl-ultra[analyze]"`; sem ele, o relatório sai sem o veredito de autenticidade.
 
 ### 💻 Desktop / servidor
 
@@ -119,7 +119,9 @@ tidal-dl dl https://tidal.com/browse/playlist/UUID         # playlist (+ .m3u/.m
 tidal-dl lyrics ~/Music                                      # completa letras locais
 tidal-dl tags ~/Music --dry-run                              # normaliza tags locais (sem rede)
 tidal-dl inspect ~/Music --json                              # confere qualidade e tags
-tidal-dl inspect ~/Music/Album/Artista\ -\ Álbum/01.\ Faixa.flac  # detalhe de uma faixa
+tidal-dl inspect ~/Music                                     # navegador de arquivos
+tidal-dl inspect ~/Music/Album/Artista\ -\ Álbum/01.\ Faixa.flac --completo  # detalhe + integridade/volume
+tidal-dl inspect ~/Music/Album/Artista\ -\ Álbum/01.\ Faixa.flac --comparar  # x Tidal + simulação do tags
 tidal-dl duplicates ~/Music                                  # faixas repetidas (só lista)
 tidal-dl duplicates ~/Music --mover                          # sobras vão p/ _duplicatas (sem apagar)
 tidal-dl cleanup ~/Music                                     # temporários/pastas vazias (simula)
@@ -192,7 +194,7 @@ O `scan` decide por: tag `TIDALALBUMID` → UPC → nome exato → fuzzy. Só ma
 tidal-dl duplicates [PASTA] [--por-isrc] [--mover|--desfazer|--historico|--versoes] [--json]
 tidal-dl cleanup [PASTA] [--apagar] [--idade HORAS]     # simula por padrão
 tidal-dl organize [PASTA] [--dry-run] [--show-files] [--include-playlists] [--undo|--undo-list]
-tidal-dl inspect [ARQUIVO_OU_PASTA] [--resumo] [--auditar] [--json] [--limit N]
+tidal-dl inspect [ARQUIVO_OU_PASTA] [--resumo] [--auditar] [--json] [--completo] [--sem-espectro] [--comparar] [--abrir DESTINO] [--limit N]
 ```
 
 `duplicates` nunca apaga: `--mover` leva as sobras para `PASTA/_duplicatas` (com diário para `--desfazer`). `organize` reaplica os formatos às tags locais sem rede, sem sobrescrever destinos e com journal de undo ao lado do `config.ini`.

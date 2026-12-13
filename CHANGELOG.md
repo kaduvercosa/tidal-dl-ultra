@@ -1,5 +1,26 @@
 # Changelog
 
+## Não lançado
+
+- **Inspetor completo (`inspect` equivalente ao qobuz-dl-ultra):** relatório
+  de arquivo em painéis (técnico, tags por assunto, capas com dimensões,
+  letras/.lrc, diagnóstico, sentinela, links fora de caixa) sobre o novo
+  `inspect_data.py`; navegador de arquivos em tela cheia ao apontar para uma
+  pasta (mesmas teclas do seletor; sem terminal interativo degrada para o
+  resumo com aviso, sem travar script/cron); análise espectral de
+  autenticidade com gráfico HTML `-spec.html` (extra opcional novo
+  `analyze` = numpy, compilado — sem ele ou sem ffmpeg, avisa o motivo e o
+  resto do relatório sai igual; `--sem-espectro` pula); `--completo`
+  decodifica o áudio inteiro (integridade) e mede volume/pico (LUFS/LRA/
+  dBFS) com o ffmpeg; `--comparar` confere as tags contra o Tidal quando há
+  login e TIDALTRACKID e simula o `tags` numa cópia (nada é gravado; sem
+  login, só a simulação offline); `--abrir tidal|album|artista|qobuz|apple|
+  apple-album` abre o link gravado no arquivo. O JSON de pasta vira objeto
+  (`pasta`/`totais`/`arquivos`/`auditoria`, como no qobuz; antes era lista
+  solta) e o de arquivo ganha `tecnico`/`campos`/`grupos`/`capas`/`letras`/
+  `autenticidade` mantendo as chaves antigas. `doctor` passa a listar o
+  numpy opcional e o papel do ffmpeg no inspect.
+
 ## 0.3.1 - 2026-12-13
 
 - **Home e ajuda: só os comandos e os rótulos coloridos.** Bordas,
