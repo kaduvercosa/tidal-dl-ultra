@@ -619,6 +619,219 @@ class TidalDL:
             )
         return {"ok": ok, "failed": failed}
 
+    # -- import-playlist ---------------------------------------------------
+    # Mesmo fluxo do qobuz-dl-ultra (core.import_playlist_from_url_or_file
+    # + download_from_playlist_file), com uma divergência imposta pela
+    # plataforma: lá o menu oferece (1) baixar, (2) criar a playlist na
+    # conta Qobuz, (3) as duas. O cliente da API v1 do Tidal usado aqui
+    # só LÊ playlists/favoritos (GET playlists/{uuid}/items,
+    # users/{id}/favorites/*) -- não há endpoint de criar/editar
+    # playlist nem de favoritar conhecido/verificado neste cliente, e
+    # endpoint não se inventa. Então o destino é local: baixar as
+    # faixas casadas para a pasta da playlist (com .m3u8), igual à
+    # opção 1 do qobuz. Link de playlist do próprio Tidal é lido pela
+    # API (sem matching); no qobuz, o link da casa também não entra no
+    # import (lá quem cuida é dl/sync-playlist).
+
+    async def import_playlist_from_url_or_file(
+        self,
+        source: str,
+        name: Optional[str] = None,
+        auto: bool = False,
+        *,
+        perguntar=input,
+    ) -> bool:
+        """Comando ``import-playlist``/``ip``: importa playlist de outra
+        plataforma (link público ListenBrainz/Deezer ou arquivo
+        TXT/CSV/JSON exportado) ou link de playlist do Tidal, casa as
+        faixas no catálogo e baixa para a pasta da playlist."""
+        api, _dl = self._need()
+        is_url = source.startswith(("http://", "https://"))
+        platform_label = "arquivo"
+        tracks_list: list[dict] = []
+        playlist_name = name or "Playlist"
+        preloaded_tracks: Optional[list[Track]] = None
+
+        parsed = parse_url(source) if is_url else None
+        if parsed and parsed[0] == "playlist":
+            ui.step(f"Buscando playlist do Tidal: {source}")
+            try:
+                playlist = await api.get_playlist(parsed[1])
+                preloaded_tracks = await api.get_playlist_tracks(parsed[1])
+            except TidalDLException as exc:
+                ui.error(f"Não deu para ler a playlist: {exc}")
+                return False
+            platform_label = "Tidal"
+            playlist_name = name or playlist.title
+            tracks_list = [
+                {"artist": t.artist_names, "title": t.full_title}
+                for t in preloaded_tracks
+            ]
+            ui.ok(
+                f"Playlist encontrada (Tidal): '{playlist_name}' -- "
+                f"{len(tracks_list)} faixas"
+            )
+        elif is_url:
+            from tidal_dl.platform_fetcher import fetch_playlist_from_url
+
+            ui.step(f"Buscando playlist de: {source}")
+            try:
+                playlist_data = await fetch_playlist_from_url(
+                    source, proxy=proxy_efetivo(self.settings)
+                )
+            except ValueError as exc:
+                ui.error(str(exc))
+                return False
+            platform_label = playlist_data["platform"].replace("_", " ").title()
+            tracks_list = playlist_data["tracks"]
+            playlist_name = name or playlist_data["name"]
+            ui.ok(
+                f"Playlist encontrada ({platform_label}): "
+                f"'{playlist_name}' -- {len(tracks_list)} faixas"
+            )
+        else:
+            from tidal_dl.playlist_import import parse_playlist_file
+
+            ui.step(f"Lendo arquivo: {source}")
+            try:
+                tracks_list = parse_playlist_file(source)
+            except (FileNotFoundError, ValueError) as exc:
+                ui.error(str(exc))
+                return False
+            playlist_name = name or os.path.splitext(os.path.basename(source))[0]
+            ui.ok(f"{len(tracks_list)} faixas encontradas.")
+
+        if not tracks_list:
+            ui.warn("Nenhuma faixa encontrada.")
+            return False
+
+        ui.section("O QUE DESEJA FAZER?")
+        ui.info("  [1] Baixar faixas   (matching no Tidal → download p/ a pasta da playlist)")
+        ui.info("  [0] Cancelar")
+        ui.warn(
+            "Copiar para a sua conta Tidal não está disponível: o cliente "
+            "da API usado pelo programa só lê playlists e favoritos, sem "
+            "endpoint verificado de criar/editar playlist -- por isso o "
+            "destino é a pasta local (com .m3u8), como a opção 1 do "
+            "qobuz-dl-ultra."
+        )
+        while True:
+            try:
+                choice = perguntar("  Escolha (0-1): ").strip()
+            except (EOFError, KeyboardInterrupt):
+                choice = "0"
+            if choice in ("0", "1"):
+                break
+            ui.warn("Por favor, escolha entre 0 e 1.")
+        if choice == "0":
+            ui.warn("Cancelado.")
+            return False
+
+        if preloaded_tracks is not None:
+            track_ids = [t.id for t in preloaded_tracks]
+        else:
+            ui.step(f"Fazendo matching de {len(tracks_list)} faixas no Tidal...")
+            track_ids = await api.get_track_ids_from_list(
+                tracks_list, auto=auto, perguntar=perguntar
+            )
+            if not track_ids:
+                ui.error("Nenhuma faixa encontrada no Tidal. Encerrando.")
+                return False
+
+        return await self.download_from_playlist_file(
+            name=playlist_name,
+            auto=auto,
+            _preloaded_track_ids=track_ids,
+            _preloaded_tracks=preloaded_tracks,
+            _platform_label=platform_label,
+            perguntar=perguntar,
+        )
+
+    async def download_from_playlist_file(
+        self,
+        file_path: Optional[str] = None,
+        name: Optional[str] = None,
+        auto: bool = False,
+        _preloaded_track_ids: Optional[list[int]] = None,
+        _preloaded_tracks: Optional[list[Track]] = None,
+        _platform_label: str = "arquivo",
+        *,
+        perguntar=input,
+    ) -> bool:
+        """Baixa as faixas casadas numa pasta própria da playlist.
+
+        Com ``_preloaded_track_ids`` (vindo do menu do import) não
+        repete o matching; com ``file_path`` faz parsing+matching aqui.
+        Paralelismo/árvore/resumo são os do downloader de playlist
+        (``max_workers``/``--delay`` das settings), igual ao qobuz.
+        """
+        api, dl = self._need()
+        if _preloaded_track_ids is not None:
+            track_ids = _preloaded_track_ids
+            source_count = len(track_ids)
+            playlist_name = name or "Playlist"
+        else:
+            if file_path is None:
+                ui.error("Caminho do arquivo da playlist não informado.")
+                return False
+            from tidal_dl.playlist_import import parse_playlist_file
+
+            ui.step(f"Importando playlist: {file_path}")
+            try:
+                tracks_list = parse_playlist_file(file_path)
+            except (FileNotFoundError, ValueError) as exc:
+                ui.error(f"Erro ao ler o arquivo: {exc}")
+                return False
+            if not tracks_list:
+                ui.warn("Nenhuma faixa encontrada no arquivo.")
+                return False
+            ui.step(
+                f"{len(tracks_list)} entradas encontradas. "
+                "Iniciando matching no Tidal..."
+            )
+            playlist_name = name or os.path.splitext(os.path.basename(file_path))[0]
+            track_ids = await api.get_track_ids_from_list(
+                tracks_list, auto=auto, perguntar=perguntar
+            )
+            source_count = len(tracks_list)
+
+        if not track_ids:
+            ui.error("Nenhuma faixa encontrada no Tidal. Encerrando.")
+            return False
+        ui.ok(f"{len(track_ids)} de {source_count} faixas encontradas no Tidal.")
+
+        tracks: list[Track] = list(_preloaded_tracks or [])
+        if not tracks:
+            for track_id in track_ids:
+                try:
+                    tracks.append(await api.get_track(track_id))
+                except TidalDLException as exc:
+                    ui.warn(f"Faixa {track_id} indisponível: {exc}")
+            if not tracks:
+                ui.error("Nenhuma faixa pôde ser lida no Tidal. Encerrando.")
+                return False
+
+        from ultra_core.biblioteca.nomes import caminho_playlist
+
+        rel = caminho_playlist(
+            playlist_name,
+            self.settings.playlist_folder,
+            creator=_platform_label if _platform_label != "arquivo" else "",
+        )
+        folder = os.path.join(self.settings.directory, rel)
+        result = await dl.download_playlist_tracks(
+            playlist_name,
+            tracks,
+            folder,
+            header_kind="PLAYLIST IMPORTADA",
+            header_rows=[
+                ("Origem", _platform_label),
+                ("Faixas", str(len(tracks))),
+                ("Destino", folder),
+            ],
+        )
+        return result.failed == 0 and len(tracks) == len(track_ids)
+
     # -- busca -------------------------------------------------------------
 
     async def search(self, kind: str, query: str, limit: int = 15) -> list[dict]:
