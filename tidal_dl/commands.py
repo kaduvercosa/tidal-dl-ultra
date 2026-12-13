@@ -346,6 +346,9 @@ def lyrics_args(sub):
                         "gravar letra, .lrc nem progresso (também vale p/ --undo)")
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
     _add_retro_args(p)
+    p.add_argument("--watch", dest="lyrics_watch", action="store_true", default=False,
+                   help="fica observando a PASTA e injeta letras nos arquivos de áudio novos "
+                        "que aparecerem; é o mesmo que a flag global --watch")
     return p
 
 
@@ -546,6 +549,66 @@ def completion_args(sub):
     return p
 
 
+def artists_args(sub):
+    # Mesmo desenho do qobuz, sem --criar-playlist-vazia/--id-artista/
+    # --abrir-perfil: o cliente do Tidal não tem endpoint de criar
+    # playlist e endpoint não se inventa (ver artist_review.py).
+    p = sub.add_parser(
+        "artists", aliases=["artist-review"], allow_abbrev=False,
+        usage="tidal-dl artists [--modo alfabetica|sorteio] [--sem-sincronizar] "
+              "[--json] [--sincronizar-checklist [ARQUIVO] [--espelhar] "
+              "[--atualizar-seguidos]]",
+        help="revisa artistas seguidos em ordem alfabética ou por sorteio",
+        description="Sincroniza artistas seguidos e lançamentos e mostra a lista "
+                    "para conferir no Tidal e marcar como revisado. Também pode "
+                    "espelhar a checklist exportada do Apple Notas no banco local.",
+    )
+    p.add_argument("--modo", choices=("alfabetica", "sorteio"), default="alfabetica",
+                   help="lista todos em ordem alfabética ou sorteia um artista (padrão: alfabetica)")
+    p.add_argument("--sem-sincronizar", action="store_true", default=False,
+                   help="usa o catálogo local sem consultar favoritos e discografias no Tidal")
+    p.add_argument("--json", action="store_true", default=False,
+                   help="emite os artistas como JSON (id, nome e URL), sem abrir a interface "
+                        "interativa nem consultar as discografias")
+    p.add_argument("--sincronizar-checklist", nargs="?", const=True, default=False,
+                   metavar="ARQUIVO",
+                   help="traz para o banco o que está marcado na checklist do Apple Notas; sem "
+                        "ARQUIVO usa tracklist-artists.txt junto ao config.ini. Só marca por "
+                        "padrão e não exige login")
+    p.add_argument("--espelhar", action="store_true", default=False,
+                   help="com --sincronizar-checklist: a Nota manda; reabre quem está conferido "
+                        "no banco mas desmarcado na Nota")
+    p.add_argument("--atualizar-seguidos", action="store_true", default=False,
+                   help="com --sincronizar-checklist: antes, atualiza a lista de seguidos pela "
+                        "API (exige login)")
+    return p
+
+
+def sync_db_args(sub):
+    p = sub.add_parser(
+        "sync-db", usage="tidal-dl sync-db [PASTA]",
+        help="restaura no banco os IDs das faixas que já estão na pasta",
+        description="Varre uma pasta local e restaura no banco de downloads os IDs do "
+                    "Tidal que estiverem faltando. Equivale a --sync-db [PASTA].",
+    )
+    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None,
+                   help="pasta a varrer (padrão: a do config.ini)")
+    return p
+
+
+def watch_args(sub):
+    p = sub.add_parser(
+        "watch", usage="tidal-dl watch [PASTA]",
+        help="observa a pasta e injeta letras em arquivos novos",
+        description="Observa a pasta e injeta letras automaticamente quando aparecem "
+                    "arquivos novos. Equivale a --watch [PASTA]. Polling com a "
+                    "biblioteca padrão: nenhuma dependência nova (a-Shell).",
+    )
+    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None,
+                   help="pasta a observar (padrão: a do config.ini)")
+    return p
+
+
 def update_args(sub):
     return sub.add_parser(
         "update", help="confere se há versão nova no PyPI",
@@ -566,6 +629,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="cria/reseta o arquivo de configuração (assistente interativo)")
     parser.add_argument("-p", "--purge", action="store_true", default=False,
                         help="apaga o banco de dados de downloads-já-feitos (tidal_dl.db)")
+    parser.add_argument("--sync-db", metavar="PASTA", nargs="?", const="DEFAULT", default=None,
+                        help="escaneia um diretório local para restaurar IDs ausentes do Tidal no banco de dados")
+    parser.add_argument("--watch", metavar="PASTA", nargs="?", const="DEFAULT", default=None,
+                        help="observa o diretório local e executa a retro-marcação (injeção de letras) "
+                             "automaticamente sempre que novos arquivos de áudio aparecerem")
     parser.add_argument("--quiet", action="store_true", default=False,
                         help="mostra só avisos e erros")
     parser.add_argument("-v", "--verbose", action="store_true", default=False,
@@ -584,7 +652,8 @@ def build_parser() -> argparse.ArgumentParser:
     for fn in (login_args, logout_args, user_args, dl_args, search_args, lucky_args,
                sync_favorites_args, retry_args, scan_args, library_args, doctor_args, stats_args,
                lyrics_args, inspect_args, tags_args, duplicates_args, cleanup_args,
-               organize_args, config_args, completion_args, update_args):
+               organize_args, config_args, completion_args, update_args,
+               artists_args, sync_db_args, watch_args):
         fn(sub)
     # Nome do comando em cada subparser p/ a ajuda em painel.
     for nome, subparser in sub.choices.items():
