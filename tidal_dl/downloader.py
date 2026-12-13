@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from tidal_dl import db as dbm
-from tidal_dl import historico
+from tidal_dl import events, historico
 from tidal_dl import fmp4, lyrics as lyr, metadata, progress, sentinel, ui
 from tidal_dl.constants import (
     CHUNK_SIZE,
@@ -117,6 +117,69 @@ class AlbumResult:
     @property
     def ok(self) -> bool:
         return self.skipped or (bool(self.tracks) and self.failed == 0)
+
+
+# ----------------------------------------------------------------------------
+# Eventos p/ os hooks (events.py/hooks.py): mesmos campos do qobuz-dl-ultra.
+# Emitir é barato e nunca levanta erro; sem hook configurado, ninguém escuta.
+# ----------------------------------------------------------------------------
+def _resumo_evento(result: AlbumResult) -> dict:
+    return {
+        "total": len(result.tracks),
+        "concluidas": result.successful,
+        "puladas": sum(1 for t in result.tracks if t.skipped),
+        "falhas": result.failed,
+        "pendentes": 0,
+    }
+
+
+def _qualidade_evento(result: AlbumResult) -> dict:
+    """Formato entregue (1ª faixa nova; senão a 1ª concluída). Taxa em kHz,
+    como no qobuz (``sampling_rate: 96``)."""
+    faixa = next(
+        (t for t in result.tracks if t.success and not t.skipped and t.file_format),
+        None,
+    ) or next((t for t in result.tracks if t.success and t.file_format), None)
+    if faixa is None:
+        return {"formato": "", "bit_depth": None, "sampling_rate": None}
+    taxa = faixa.sample_rate / 1000 if faixa.sample_rate else None
+    return {
+        "formato": faixa.file_format,
+        "bit_depth": faixa.bit_depth,
+        "sampling_rate": int(taxa) if taxa and float(taxa).is_integer() else taxa,
+    }
+
+
+def _emitir_concluido(
+    result: AlbumResult,
+    *,
+    pasta: str,
+    tipo: str,
+    tipo_lancamento: str,
+    titulo: str,
+    artista: str,
+    item_id: Any,
+    url: str,
+    completo: bool,
+    resumo: dict | None = None,
+) -> None:
+    events.lancamento_concluido(
+        pasta,
+        completo,
+        tipo=tipo,
+        tipo_lancamento=tipo_lancamento,
+        titulo=titulo,
+        artista=artista,
+        item_id=item_id,
+        url=url,
+        resumo=resumo if resumo is not None else _resumo_evento(result),
+        faixas_novas=sum(1 for t in result.tracks if t.success and not t.skipped),
+        qualidade=_qualidade_evento(result),
+    )
+
+
+def _url_tidal(tipo: str, item_id: Any, url: str = "") -> str:
+    return url or (f"https://tidal.com/{tipo}/{item_id}" if item_id else "")
 
 
 def is_dolby_codec(codec: str) -> bool:
@@ -586,6 +649,15 @@ class Downloader:
                 requested_quality=requested_quality,
             )
             ui.finish_track_view(titulo, success=result.success)
+            events.faixa(
+                folder,
+                indice,
+                track.id,
+                track.full_title,
+                track.artist_names,
+                "concluido" if result.success else "falha",
+                events.MOTIVO_EXISTENTE if result.skipped else result.error,
+            )
             if self.settings.progress_json:
                 ui.emit_json({
                     "evento": "faixa_pulada" if result.skipped else (
@@ -988,6 +1060,15 @@ class Downloader:
                     f"(já existe: {prev or 'sem caminho'})"
                 )
                 result.skipped = True
+                total = len(tracks) + len(videos) or album.number_of_tracks
+                _emitir_concluido(
+                    result, pasta=final_dir, tipo="album",
+                    tipo_lancamento=album.release_type, titulo=album.full_title,
+                    artista=album.album_artist, item_id=album.id,
+                    url=_url_tidal("album", album.id, album.url), completo=True,
+                    resumo={"total": total, "concluidas": total, "puladas": total,
+                            "falhas": 0, "pendentes": 0},
+                )
                 return result
 
         # Itens do álbum na ordem da sentinela (faixas, depois vídeos) e o
@@ -1028,9 +1109,19 @@ class Downloader:
                 header_rows.append(("Vídeos", str(len(videos))))
             header_rows += [("Qualidade", qualidade_label), ("Modo", mode)]
             ui.header("ÁLBUM", header_rows)
+        events.lancamento_iniciado(
+            final_dir, "album", album.full_title, album.album_artist,
+            album.id, total_items,
+        )
 
         if not tracks and not videos:
             ui.warn("Álbum sem faixas disponíveis.")
+            _emitir_concluido(
+                result, pasta=final_dir, tipo="album",
+                tipo_lancamento=album.release_type, titulo=album.full_title,
+                artista=album.album_artist, item_id=album.id,
+                url=_url_tidal("album", album.id, album.url), completo=False,
+            )
             return result
 
         work = await asyncio.to_thread(self._prepare_workdir, final_dir)
@@ -1116,6 +1207,13 @@ class Downloader:
             for track in result.tracks:
                 if track.path.startswith(final_dir):
                     track.path = final + track.path[len(final_dir):]
+        for track in result.tracks:
+            if track.path.startswith(work):
+                track.path = final + track.path[len(work):]
+        for index, track in enumerate(result.tracks[:len(tracks)], start=1):
+            track.item_kind, track.item_index, track.item_total = "faixa", index, len(tracks)
+        for index, video_result in enumerate(result.tracks[len(tracks):], start=1):
+            video_result.item_kind, video_result.item_index, video_result.item_total = "vídeo", index, len(videos)
         if not suppress_summary:
             self._print_summary(
                 "ÁLBUM", album.full_title, result,
@@ -1128,6 +1226,12 @@ class Downloader:
                 "Rode o mesmo comando de novo para retomar, ou `tidal-dl retry` "
                 "para repetir só as pendentes."
             )
+        _emitir_concluido(
+            result, pasta=final, tipo="album",
+            tipo_lancamento=album.release_type, titulo=album.full_title,
+            artista=album.album_artist, item_id=album.id,
+            url=_url_tidal("album", album.id, album.url), completo=ok,
+        )
         return result
 
     def _sentinel_tracks(self, final_dir: str) -> dict[tuple[str, str], dict]:
@@ -1258,6 +1362,16 @@ class Downloader:
                     f"(já existe: {previous})"
                 )
                 result.skipped = True
+                pasta = self.album_folder(album)
+                result.folder = pasta
+                _emitir_concluido(
+                    result, pasta=pasta, tipo="track",
+                    tipo_lancamento=album.release_type, titulo=track.full_title,
+                    artista=track.artist_names, item_id=track.id,
+                    url=_url_tidal("track", track.id, track.url), completo=True,
+                    resumo={"total": 1, "concluidas": 1, "puladas": 1,
+                            "falhas": 0, "pendentes": 0},
+                )
                 return result
         track_atmos = (is_dolby_atmos(track.audio_quality, track.audio_modes, track.media_metadata_tags)
                        or is_dolby_atmos(album.audio_quality, album.audio_modes, album.media_metadata_tags))
@@ -1281,6 +1395,9 @@ class Downloader:
             ("Qualidade", qualidade_label),
             ("Modo", mode),
         ])
+        events.lancamento_iniciado(
+            folder, "track", track.full_title, track.artist_names, track.id, 1
+        )
 
         sub = os.path.join(folder, pasta_disco(track.volume_number)) if multi else folder
         base = self.track_basename(track, album, multi_disc=multi)
@@ -1310,6 +1427,13 @@ class Downloader:
                                         bit_depth=single.bit_depth, artist=track.artist_names,
                                         album=album.full_title, title=track.full_title,
                                         release_date=album.release_date)
+        _emitir_concluido(
+            result, pasta=folder, tipo="track",
+            tipo_lancamento=album.release_type, titulo=track.full_title,
+            artista=track.artist_names, item_id=track.id,
+            url=_url_tidal("track", track.id, track.url),
+            completo=single.success,
+        )
         return result
 
     @staticmethod
@@ -1372,6 +1496,9 @@ class Downloader:
             ("Qualidade", QUALITY_LABELS.get(self.settings.quality, "?")),
             ("Modo", mode),
         ])
+        events.lancamento_iniciado(
+            folder, "playlist", title, creator, title, len(tracks)
+        )
         os.makedirs(folder, exist_ok=True)
         posicoes = indices or list(range(1, len(tracks) + 1))
         total = total_indice or len(tracks)
@@ -1420,6 +1547,11 @@ class Downloader:
                     entradas.append((item, path))
             if entradas:
                 self.escrever_m3u8(folder, title, entradas)
+        _emitir_concluido(
+            result, pasta=folder, tipo="playlist", tipo_lancamento="Playlist",
+            titulo=title, artista=creator, item_id=title,
+            url="", completo=result.ok,
+        )
         return result
 
     async def download_playlist(self, uuid: str) -> AlbumResult:
@@ -1483,6 +1615,15 @@ class Downloader:
                 video, dest_dir, album=album, cover=cover, label=label
             )
             ui.finish_track_view(label, success=result.success)
+            events.faixa(
+                dest_dir,
+                indice,
+                video.id,
+                video.full_title,
+                video.artist_names,
+                "concluido" if result.success else "falha",
+                events.MOTIVO_EXISTENTE if result.skipped else result.error,
+            )
             return result
         finally:
             ui.reset_track_index(token_indice)
@@ -1594,6 +1735,10 @@ class Downloader:
             ("Qualidade", self.settings.video_quality),
             ("Modo", mode),
         ])
+        events.lancamento_iniciado(
+            os.path.join(video_dir, self.video_filename(video)), "video",
+            video.full_title, video.artist_names, video.id, 1,
+        )
         inicio = time.monotonic()
         track_result = await self._download_video_one(
             video, video_dir, indice=ui.format_index(1, 1)
@@ -1604,5 +1749,12 @@ class Downloader:
         self._print_summary(
             "VÍDEO", video.full_title, result,
             elapsed=time.monotonic() - inicio,
+        )
+        _emitir_concluido(
+            result, pasta=track_result.path or video_dir, tipo="video",
+            tipo_lancamento="Video",
+            titulo=video.full_title, artista=video.artist_names,
+            item_id=video.id, url=_url_tidal("video", video.id),
+            completo=result.ok,
         )
         return result

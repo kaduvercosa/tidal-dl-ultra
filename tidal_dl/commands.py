@@ -147,6 +147,10 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-cover", action="store_true", default=False, help="não baixa/embute capa")
     p.add_argument("--no-fallback", action="store_true", default=False,
                    help="falha em vez de baixar em qualidade menor quando a pedida não existir")
+    # Hooks pós-download (--webhook, --ntfy, --rescan), iguais ao qobuz.
+    from tidal_dl.hooks import adicionar_args as _adicionar_args_hooks
+
+    _adicionar_args_hooks(p)
 
 
 def login_args(sub):

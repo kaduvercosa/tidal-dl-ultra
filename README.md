@@ -14,6 +14,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * [🔑 Login](#-login)
 * [💻 Uso](#-uso)
 * [🗂️ Catálogo local, scan e sync](#️-catálogo-local-scan-e-sync)
+* [🔔 Hooks pós-download (webhook, ntfy, Plex/Jellyfin)](#-hooks-pós-download-webhook-ntfy-plexjellyfin)
 * [⚙️ Configuração](#️-configuração)
 * [🔧 Solução de problemas](#-solução-de-problemas)
 * [🧪 Desenvolvimento](#-desenvolvimento)
@@ -40,6 +41,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * **Organização da biblioteca**: `tidal-dl duplicates` (faixas repetidas, `--mover`/`--desfazer`/`--por-isrc`/`--versoes`/`--historico`), `tidal-dl cleanup` (temporários abandonados e pastas vazias, simula por padrão), `tidal-dl organize` (reaplica os formatos locais com prévia `--dry-run` e `--undo`) e `tidal-dl inspect` (inspetor completo, igual ao qobuz-dl-ultra: arquivo em painéis com tags por assunto, capa, letra, sentinela, diagnóstico e autenticidade espectral com gráfico HTML; pasta abre navegador de arquivos, `--resumo` resume, `--auditar` confere pasta/sentinela/COMMENT contra o áudio, `--completo` decodifica e mede volume com ffmpeg, `--comparar` confere contra o Tidal e simula o `tags`, `--abrir` abre o link gravado).
 * **Playlists de outras plataformas e sync**: `import-playlist` lê TXT, CSV e JSON exportados (Exportify, Soundiiz, TuneMyMusic, Last.fm, ListenBrainz) ou o link de uma playlist pública do ListenBrainz ou do Deezer (e link de playlist do próprio Tidal), casa as faixas no Tidal (fuzzy) e baixa para a pasta da playlist com `.m3u8`. `sync-playlist` mantém uma playlist do Tidal e a pasta local em sincronia (baixa o que falta, move o que saiu para `_removidas/`). Criar a playlist na conta Tidal não está disponível: o cliente da API só lê playlists/favoritos.
 * **Organização da biblioteca**: `tidal-dl duplicates` (faixas repetidas, `--mover`/`--desfazer`/`--por-isrc`/`--versoes`/`--historico`), `tidal-dl cleanup` (temporários abandonados e pastas vazias, simula por padrão), `tidal-dl organize` (reaplica os formatos locais com prévia `--dry-run` e `--undo`) e `tidal-dl inspect` (arquivo ou pasta: tags, capa, letra, sentinela e diagnóstico; `--auditar` confere pasta/sentinela/COMMENT contra o áudio).
+* **Hooks pós-download** (iguais aos do qobuz-dl-ultra, desligados por padrão): `--webhook URL` (POST em JSON por lançamento e no fim da sessão, com assinatura HMAC opcional), `--ntfy TOPICO` (notificação no celular ao fim) e `--rescan plex,jellyfin` (pede ao servidor de música que reescaneie, uma vez no fim e só se baixou faixa nova). Falha de hook vira aviso e nunca derruba o download; tokens ficam ocultos no `config show`/`get`. Detalhes em [`docs/EVENTOS_E_HOOKS.md`](docs/EVENTOS_E_HOOKS.md).
 * **Somente streams de áudio sem criptografia.** Se o Tidal devolver um stream de áudio protegido, o programa tenta a qualidade abaixo; não há descriptografia de áudio no projeto. (Vídeo é diferente: a criptografia AES-128 do HLS é padrão do formato, resolvida com a própria chave que o manifesto entrega — não é DRM.)
 
 ## 📥 Instalação
@@ -227,6 +229,24 @@ tidal-dl watch [PASTA]       # = --watch [PASTA] e lyrics --watch
 `sync-db` varre FLAC/MP3/M4A, lê `TIDALTRACKID`/`TIDALALBUMID` das tags e restaura os registros no banco de downloads (qualidade inferida do arquivo: um FLAC 16-bit restaurado não bloqueia o upgrade para 24-bit). Sem tag de ID, busca por ISRC na API conferindo o ISRC do resultado; sem login, restaura só pelas tags.
 
 `watch` fica observando a pasta (polling com a biblioteca padrão, nenhuma dependência nova — funciona no a-Shell) e, após 15 s sem arquivo novo, injeta letras nas subpastas onde apareceu áudio novo, igual ao `lyrics`. Ctrl+C para.
+## 🔔 Hooks pós-download (webhook, ntfy, Plex/Jellyfin)
+
+Opcionais e desligados por padrão, nos comandos que baixam (`dl`, `lucky`, `search`/`interactive`, `sync-favorites`) — mesmas chaves, eventos e payloads do qobuz-dl-ultra:
+
+```sh
+# Notificação no celular ao fim (ntfy.sh ou o seu servidor)
+tidal-dl dl URL --ntfy meu-topico-dificil-de-adivinhar
+
+# Pedir ao Plex/Jellyfin que reescaneie (só se baixou faixa nova)
+tidal-dl dl URL --rescan plex,jellyfin
+
+# Webhook: POST em JSON por lançamento concluído e no fim da sessão
+tidal-dl dl URL --webhook https://meu.servidor/hook
+```
+
+As mesmas opções existem no `config.ini` (`webhook_url`, `webhook_secret`, `webhook_events`, `ntfy`, `ntfy_token`, `ntfy_events`, `rescan`, `plex_url`, `plex_token`, `plex_section`, `jellyfin_url`, `jellyfin_api_key`, `hook_http_timeout`) e como variáveis `TIDAL_DL_<CHAVE>`; precedência: flag > ambiente > `config.ini`. Os segredos (`webhook_url`, `webhook_secret`, `ntfy`, `ntfy_token`, `plex_token`, `jellyfin_api_key`) ficam fora da tabela de padrões: não aparecem no `config show` e o `config get` os devolve como `<redacted>`. Hook que falha vira aviso e nunca derruba nem trava o download; com Ctrl+C não há rede. No a-Shell funciona (só HTTP, sem processo novo).
+
+Formato dos eventos, assinatura do webhook, segurança e limites: [`docs/EVENTOS_E_HOOKS.md`](docs/EVENTOS_E_HOOKS.md).
 
 ## ⚙️ Configuração
 
