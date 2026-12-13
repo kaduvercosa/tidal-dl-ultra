@@ -8,12 +8,17 @@ vocabulário do Tidal descrito em ``vocabulario_tidal()``; os imports são
 tardios, como os do ``mutagen`` eram, para o programa abrir mesmo sem as
 dependências de tags (quem chama avisa e mantém o arquivo).
 
-Comportamento do caminho de download, preservado de propósito:
-``preservar_desconhecidas=False`` (limpeza total, como o ``clear()``/
-``delete()`` antigos -- arquivo recém-baixado não herda tag de ninguém) e
-``multi_value_fields`` vazio (o download sempre gravou ``ARTIST`` etc. como
-texto único ``"A, B"``; quebrar em valores múltiplos é normalização do
-comando retroativo ``tags``, não uma mudança silenciosa do download).
+Comportamento do caminho de download (unificação com o qobuz-dl-ultra,
+lote 1): ``preservar_desconhecidas=True``, igual ao qobuz -- tag que já
+estava no arquivo e não está no dicionário (desconhecida ou de outro
+vocabulário, ex.: ``QOBUZTRACKID`` ao retaguear) sobrevive, e a capa
+existente fica quando nenhuma nova é entregue. ``multi_value_fields``
+continua vazio (o download sempre gravou ``ARTIST`` etc. como texto único
+``"A, B"``; quebrar em valores múltiplos é normalização do comando
+retroativo ``tags``, não uma mudança silenciosa do download). O COMMENT
+técnico segue o mesmo formato do qobuz (``Fonte:``/``Qualidade:``/...),
+com o vocabulário do Tidal; as link tags ``TIDAL_*_URL`` derivam dele no
+núcleo.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ import logging
 import os
 from typing import Any, Optional
 
+from tidal_dl.constants import DOLBY_ATMOS_TIER, DOLBY_CODECS, QUALITY_BY_NAME, QUALITY_LABELS
 from tidal_dl.models import Album, Stream, Track, Video
 
 logger = logging.getLogger(__name__)
@@ -36,11 +42,128 @@ def image_mime(data: bytes) -> str:
 
 
 def _db(v: Optional[float]) -> Optional[str]:
-    return f"{v:.2f} dB" if v is not None else None
+    # Formato cru, igual ao qobuz-dl-ultra: o valor como veio da API, sem
+    # arredondar para 2 casas (``-7.123456 dB``, não ``-7.12 dB``).
+    return f"{v} dB" if v is not None else None
 
 
 def _peak(v: Optional[float]) -> Optional[str]:
-    return f"{v:.6f}" if v is not None else None
+    return f"{v}" if v is not None else None
+
+
+def _khz_label(rate_hz: float) -> str:
+    khz = rate_hz / 1000
+    return str(int(khz)) if float(khz).is_integer() else f"{khz:g}"
+
+
+def _tamanho_legivel(n: int) -> str:
+    # Mesmo espírito do humanize.naturalsize(binary=True) do qobuz.
+    valor = float(n)
+    for unidade in ("B", "KiB", "MiB", "GiB"):
+        if valor < 1024 or unidade == "GiB":
+            return f"{valor:.0f} {unidade}" if unidade == "B" else f"{valor:.1f} {unidade}"
+        valor /= 1024
+    return f"{valor:.1f} GiB"  # pragma: no cover
+
+
+def _url_tidal(url: str, tipo: str, ident: int) -> str:
+    """URL do modelo quando a API a deu; senão a canônica tidal.com/<tipo>/<id>."""
+    if url:
+        return url
+    return f"https://tidal.com/{tipo}/{ident}" if ident else ""
+
+
+def comentario_tecnico(
+    track: Track,
+    album: Album,
+    stream: Stream,
+    *,
+    bit_depth: Optional[int] = None,
+    sample_rate: Optional[int] = None,
+    cover: Optional[bytes] = None,
+    cover_size: Optional[int] = None,
+    lyrics: str = "",
+    lyrics_synced: str = "",
+    lyrics_source: str = "",
+) -> str:
+    """COMMENT técnico no mesmo formato do qobuz-dl-ultra, vocabulário Tidal.
+
+    Uma linha por item: fonte, qualidade entregue, máximo no serviço (só
+    quando o catálogo oferece tier acima do entregue), hi-res, duração,
+    tipo, lançamento, ID e URLs da faixa/álbum/artista (das quais o núcleo
+    deriva as link tags), capa embutida e letra. O que o modelo não tem
+    não é inventado: sem capa nova não há linha de capa, sem letra não há
+    linha de letra.
+    """
+    codec = (stream.codec or "").lower()
+    atmos = stream.audio_mode.upper() == DOLBY_ATMOS_TIER or any(
+        dc in codec for dc in DOLBY_CODECS
+    )
+    bit = bit_depth if bit_depth is not None else stream.bit_depth
+    rate = sample_rate if sample_rate is not None else stream.sample_rate
+    qualidade = (stream.quality or "").upper()
+    if atmos:
+        linha_qualidade = "Dolby Atmos"
+        hires = False
+    else:
+        if stream.is_flac:
+            formato = "FLAC"
+            if bit is None and qualidade == "LOSSLESS":
+                bit, rate = 16, rate or 44100
+            elif bit is None and qualidade in ("HI_RES", "HI_RES_LOSSLESS"):
+                bit = 24 if qualidade == "HI_RES_LOSSLESS" else 16
+        else:
+            formato = "AAC"
+            if bit is None:
+                bit, rate = 16, rate or 44100
+        # Mesmo desenho do qobuz: "FLAC 24-bit / 96 kHz / Estéreo".
+        cabeca = f"{formato} {bit}-bit" if bit else formato
+        partes = [cabeca]
+        if rate:
+            partes.append(f"{_khz_label(rate)} kHz")
+        linha_qualidade = " / ".join(partes) + " / Estéreo"
+        hires = bool((bit and bit > 16) or (rate and rate > 44100)) or (
+            bit is None and qualidade in ("HI_RES", "HI_RES_LOSSLESS")
+        )
+
+    linhas = ["Fonte: Tidal", f"Qualidade: {linha_qualidade}"]
+    rank_entregue = QUALITY_BY_NAME.get(qualidade)
+    ranks_max = [
+        r for r in (album.max_quality_rank, QUALITY_BY_NAME.get((track.audio_quality or "").upper()))
+        if r is not None
+    ]
+    if not atmos and rank_entregue is not None and ranks_max and max(ranks_max) > rank_entregue:
+        linhas.append(f"Máx. no Tidal: {QUALITY_LABELS[max(ranks_max)]}")
+    dur = int(track.duration or 0)
+    rel = album.release_date or ""
+    if len(rel) >= 10 and rel[4] == "-" and rel[7] == "-":
+        rel = f"{rel[8:10]}/{rel[5:7]}/{rel[:4]}"
+    linhas.extend([
+        f"Hi-res: {'Sim' if hires else 'Não'}",
+        f"Duração: {dur // 60}:{dur % 60:02d}" if dur else "Duração: ?",
+        f"Tipo: {album.release_type}",
+        f"Lançamento: {rel or '?'}",
+        f"Trk ID: {track.id or '?'}",
+    ])
+    artista_id = album.artist.id or track.artist.id
+    for rotulo, url in (
+        ("Faixa Tidal", _url_tidal(track.url, "track", track.id)),
+        ("Álbum Tidal", _url_tidal(album.url, "album", album.id)),
+        ("Artista Tidal", _url_tidal("", "artist", artista_id)),
+    ):
+        if url:
+            linhas.append(f"{rotulo}: {url}")
+    if cover:
+        capa = f"Capa embutida: {_tamanho_legivel(len(cover))}"
+        if cover_size:
+            capa += f" | Solicitada: {cover_size}x{cover_size}"
+        linhas.append(capa)
+        linhas.append("Capa: Tidal")
+    if lyrics_source and (lyrics_synced or lyrics):
+        linhas.append(
+            f"Letra: {lyrics_source} ({'sincronizada' if lyrics_synced else 'sem sincronia'})"
+        )
+    return "\n".join(linhas)
 
 
 def build_tags(
@@ -52,6 +175,11 @@ def build_tags(
     total_discs: Optional[int] = None,
     lyrics: str = "",
     lyrics_synced: str = "",
+    lyrics_source: str = "",
+    cover: Optional[bytes] = None,
+    cover_size: Optional[int] = None,
+    bit_depth: Optional[int] = None,
+    sample_rate: Optional[int] = None,
 ) -> dict[str, str]:
     """Dicionário ``CHAVE -> valor`` (estilo Vorbis). Valores vazios são omitidos.
 
@@ -66,29 +194,28 @@ def build_tags(
     """
     tg = stream.replay_gain if stream.replay_gain is not None else track.replay_gain
     tp = stream.peak if stream.peak is not None else track.peak
-    
-    # Extrai o gênero do álbum de forma segura, seja string direta ou o primeiro item de uma lista
-    album_genre = None
-    if hasattr(album, "genre") and album.genre:
-        album_genre = album.genre
-    elif hasattr(album, "genres") and album.genres and isinstance(album.genres, list):
-        album_genre = album.genres[0]
+    # Sem GENRE: o modelo/API v1 usado aqui não captura gênero do álbum
+    # (Album não tem o campo); o código antigo lia um atributo inexistente
+    # e nunca gravava nada. Não inventar campo de API não verificado.
+    copyright_ = (track.copyright or album.copyright or "").strip()
+    if copyright_.lower() == "n/a":
+        copyright_ = ""  # sem copyright é ausência, nunca o literal "n/a"
 
     tags: dict[str, Any] = {
         "TITLE": track.full_title,
         "ARTIST": track.artist_names,
         "ALBUMARTIST": album.album_artist,
         "ALBUM": album.full_title,
-        "GENRE": album_genre,
         "TRACKNUMBER": track.track_number or None,
         "TRACKTOTAL": total_tracks or album.number_of_tracks or None,
         "DISCNUMBER": track.volume_number or None,
         "DISCTOTAL": total_discs or album.number_of_volumes or None,
+        # Só DATE, igual ao qobuz (YEAR junto duplicava o ano).
         "DATE": album.release_date or None,
-        "YEAR": album.year if album.release_date else None,
         "ISRC": track.isrc or None,
         "BARCODE": album.upc or None,
-        "COPYRIGHT": track.copyright or album.copyright or None,
+        "COPYRIGHT": copyright_ or None,
+        "LABEL": album.label or None,
         "BPM": track.bpm,
         "LYRICS": lyrics_synced or lyrics or None,
         "UNSYNCEDLYRICS": lyrics or None,
@@ -99,6 +226,11 @@ def build_tags(
         "TIDALTRACKID": track.id or None,
         "TIDALALBUMID": album.id or None,
         "ITUNESADVISORY": "1" if track.explicit else None,
+        "COMMENT": comentario_tecnico(
+            track, album, stream, bit_depth=bit_depth, sample_rate=sample_rate,
+            cover=cover, cover_size=cover_size, lyrics=lyrics,
+            lyrics_synced=lyrics_synced, lyrics_source=lyrics_source,
+        ),
     }
     return {k: str(v) for k, v in tags.items() if v not in (None, "", 0)}
 
@@ -106,12 +238,12 @@ def build_tags(
 def vocabulario_tidal():
     """Vocabulário do Tidal para o núcleo de tags (IDs e links do COMMENT).
 
-    As linhas de link (``Faixa Tidal: https://...``) ainda não são montadas
-    pelo download -- ``build_tags`` não grava COMMENT --, mas declarar o
-    vocabulário já faz o comando retroativo ``tags`` derivar as link tags
-    (``TIDAL_TRACK_URL`` etc.) de um COMMENT que as tenha, sem tocar nas
-    tags de link de outro serviço (ex.: ``QOBUZ_APP_TRACK_URL``), que o
-    núcleo preserva como vocabulário alheio.
+    As linhas de link (``Faixa Tidal: https://...``) são montadas pelo
+    download no COMMENT técnico (``comentario_tecnico``) e o núcleo deriva
+    delas as link tags (``TIDAL_TRACK_URL`` etc.) já na gravação; o comando
+    retroativo ``tags`` faz o mesmo a partir de um COMMENT existente, sem
+    tocar nas tags de link de outro serviço (ex.: ``QOBUZ_APP_TRACK_URL``),
+    que o núcleo preserva como vocabulário alheio.
     """
     from ultra_core.tags import VocabularioServico  # noqa: PLC0415
 
@@ -127,39 +259,45 @@ def vocabulario_tidal():
     )
 
 
-def _opcoes_download():
-    """Opções de gravação do download: o comportamento de sempre (ver topo)."""
+def _opcoes_download(tags: dict[str, str]):
+    """Opções de gravação do download (ver topo): preservação igual ao qobuz.
+
+    Com DATE no dicionário, um YEAR antigo do arquivo sai (o download não
+    grava mais YEAR junto de DATE); sem DATE, o YEAR existente é preservado
+    como qualquer outra tag desconhecida -- apagar seria perder o ano.
+    """
     from ultra_core.tags import OpcoesTags  # noqa: PLC0415
 
-    return OpcoesTags(preservar_desconhecidas=False, multi_value_fields=frozenset())
+    remover = frozenset({"YEAR"}) if tags.get("DATE") else frozenset()
+    return OpcoesTags(
+        preservar_desconhecidas=True,
+        multi_value_fields=frozenset(),
+        remover_chaves=remover,
+    )
 
 
 def tag_flac(path: str, tags: dict[str, str], cover: Optional[bytes] = None) -> None:
-    from ultra_core.tags import gravar_tags, ler_capa  # noqa: PLC0415
+    from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
-    # O `clear()` antigo apagava as tags mas NÃO as imagens: sem capa nova,
-    # a capa já embutida ficava. Na limpeza total do núcleo, capa ausente
-    # apaga a existente -- então a existente é relida e entregue de volta
-    # (só a primeira imagem; o download grava no máximo uma capa frontal).
-    capa = cover if cover else ler_capa(path)
-    gravar_tags(path, tags, capa=capa, opcoes=_opcoes_download(),
+    # Preservação (igual ao qobuz): sem capa nova, a embutida existente fica.
+    gravar_tags(path, tags, capa=cover, opcoes=_opcoes_download(tags),
                 vocabulario=vocabulario_tidal())
 
 
 def tag_m4a(path: str, tags: dict[str, str], cover: Optional[bytes] = None) -> None:
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
-    # O `delete()` antigo apagava tudo (inclusive a capa) e o disco ausente
-    # virava (1, 1); os dois comportamentos são mantidos. Diferenças que o
-    # núcleo impõe e não mudam o significado: átomo de texto vazio e
-    # `trkn (0, 0)` não são mais gravados (ausência = mesmo recado), e uma
-    # chave fora da lista antiga agora vira freeform em vez de ser ignorada.
+    # Disco ausente vira (1, 1), como sempre. Com a preservação igual ao
+    # qobuz, tag/capa existentes fora do dicionário sobrevivem (o `delete()`
+    # antigo apagava tudo). Átomo de texto vazio e `trkn (0, 0)` não são
+    # gravados (ausência = mesmo recado) e chave fora da lista antiga vira
+    # freeform em vez de ser ignorada.
     completas = dict(tags)
     if completas.get("DISCNUMBER") in (None, "", "0"):
         completas["DISCNUMBER"] = "1"
     if completas.get("DISCTOTAL") in (None, "", "0"):
         completas["DISCTOTAL"] = "1"
-    gravar_tags(path, completas, capa=cover, opcoes=_opcoes_download(),
+    gravar_tags(path, completas, capa=cover, opcoes=_opcoes_download(completas),
                 vocabulario=vocabulario_tidal())
 
 
@@ -206,16 +344,7 @@ def tag_video_file(path: str, video: Video, *, album: Optional[Album] = None,
         if album.copyright:
             audio["cprt"] = [album.copyright]
         
-        # Injeta o gênero do álbum no vídeo, caso exista
-        album_genre = None
-        if hasattr(album, "genre") and album.genre:
-            album_genre = album.genre
-        elif hasattr(album, "genres") and album.genres and isinstance(album.genres, list):
-            album_genre = album.genres[0]
-            
-        if album_genre:
-            audio["\xa9gen"] = [album_genre]
-            
+        # Sem ©gen: o modelo não captura gênero (ver build_tags).
     audio["----:com.apple.iTunes:TIDALVIDEOID"] = [MP4FreeForm(str(video.id).encode("utf-8"))]
     if video.explicit:
         audio["rtng"] = [1]

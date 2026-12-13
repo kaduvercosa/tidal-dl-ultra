@@ -48,7 +48,7 @@ COMMAND_DESCRIPTIONS_PT = {
 }
 
 FLAG_DESCRIPTIONS_PT = {
-    "quiet": "mostra só erros",
+    "quiet": "mostra só avisos e erros",
     "verbose": "mensagens de depuração",
     "no_color": "desliga as cores",
     "version": "mostra a versão e sai",

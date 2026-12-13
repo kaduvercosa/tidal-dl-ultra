@@ -32,6 +32,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * **Vídeo (HLS)**: escolhe a variante pela qualidade (`--video-quality low/medium/high`), decripta segmentos AES-128 quando o CDN usa (mecanismo padrão do próprio HLS, não é DRM), remux para `.mp4` via ffmpeg quando disponível — sem ffmpeg, fica um `.ts` (toca normalmente no VLC e na maioria dos players).
 * **Letras com reforço**: a letra do Tidal é o primeiro provedor da cascata do [ultra-core](https://pypi.org/project/ultra-core/) (a mesma do qobuz-dl-ultra: LrcRed, BetterLyrics, BiniLyrics, Musixmatch, Unison, LyricsPlus, SimpMusic, [LRCLIB](https://lrclib.net), KuGou e Megalobiz, com tradução bilíngue opcional). Sem letra sincronizada em nenhuma fonte, a letra plana continua sendo gravada. Desative o reforço com `--no-lyrics-fallback`.
 * **Letras retroativas**: `tidal-dl lyrics [DIR]` preenche letras em FLAC/M4A/MP3 que já estão na biblioteca, sem baixar o áudio novamente. Use `--dry-run` para revisar ou `--force` para substituir letras existentes.
+* **Tags do download iguais às do qobuz-dl-ultra**: COMMENT técnico (`Fonte: Tidal`, qualidade, duração, tipo, lançamento, ID e URLs da faixa/álbum/artista, capa e letra) com link tags `TIDAL_TRACK_URL`/`TIDAL_ALBUM_URL`/`TIDAL_ARTIST_URL` derivadas, `LABEL`, só `DATE` (sem `YEAR` duplicado), ReplayGain no formato cru e preservação das tags já existentes de outro vocabulário (ex.: `QOBUZTRACKID` ao retaguear) em vez de limpeza total. Álbum multi-disco: subpasta `CD 01` + nome normal da faixa, sem duplicar o disco no nome.
 * **Tags retroativas**: `tidal-dl tags [DIR]` normaliza as tags de FLAC/MP3/M4A já no disco pelo núcleo compartilhado [ultra-core](https://pypi.org/project/ultra-core/) (o mesmo do qobuz-dl-ultra): campos multivalorados, número/total e link tags do Tidal derivadas do COMMENT, preservando a capa e as tags de outro serviço (ex.: as do Qobuz numa biblioteca mista). Sem rede e sem login — não busca metadados novos. Use `--dry-run` para ver as mudanças por arquivo antes de gravar.
 * **Diagnóstico por item**: o resumo mostra índice de faixa/vídeo, qualidade alvo, qualidade entregue e o motivo de qualquer limitação ou fallback.
 * **Dedup** por banco (`tidal_dl.db`) + **sentinela** `.streamrip.json` em cada álbum completo (vídeos usam só o banco).
@@ -121,6 +122,7 @@ tidal-dl dl https://tidal.com/browse/video/123456 --video-quality high
 tidal-dl dl lista.txt                                      # várias URLs, uma por linha
 
 tidal-dl search daft punk                # busca de álbuns; escolha por número (1,3-5)
+tidal-dl interactive                     # idem (aliases: search/interactive/fun/i)
 tidal-dl search -t track get lucky       # tipos: album | track | artist | playlist
 tidal-dl lucky -t album -n 3 pink floyd  # baixa direto os 3 primeiros
 
@@ -128,6 +130,8 @@ tidal-dl stats                           # estatísticas do que você baixou
 ```
 
 Qualidades (`-q`): `0` AAC 96 · `1` AAC 320 · `2` FLAC 16/44.1 · `3` Hi-Res legado · `4` FLAC até 24/192.
+
+As flags globais `--quiet` (mostra só avisos e erros), `--verbose` e `--no-color` valem antes **e depois** do subcomando (ex.: `tidal-dl dl URL --quiet`), igual ao qobuz-dl-ultra. O assistente de configuração (`tidal-dl config` / `-r`) também pergunta a **cor de destaque** (`accent_color`: 8 presets ou RGB personalizado, mesmos do qobuz).
 
 Opções úteis: `-d PASTA`, `-ff` / `-tf` (formatos), `--max-workers N` (1 = sequencial com barra; >1 = paralelo), `--delay SEG` (força sequencial), `--no-progress`, `--no-db`, `--no-lyrics`, `--no-lyrics-fallback`, `--no-cover`, `--no-sentinel`, `--remux auto|python|ffmpeg|none`, `--video-directory PASTA`, `--video-quality low|medium|high`.
 

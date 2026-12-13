@@ -15,6 +15,7 @@ from typing import Optional
 
 from tidal_dl import db as dbm, ui
 from tidal_dl.auth import CredentialStore, login_device, login_pkce
+from tidal_dl.color import ACCENT_PRESETS, GREEN, OFF, accent_preview
 from tidal_dl.commands import build_parser
 from tidal_dl.constants import QUALITY_LABELS, TMP_PREFIX
 from tidal_dl.core import TidalDL, read_url_file
@@ -34,7 +35,7 @@ OFFLINE = {
     "logout": "logout",
 }
 SYNC = {"sync-favorites", "sf"}
-DOWNLOAD_CMDS = {"dl", "search", "fun", "i", "lucky"} | SYNC
+DOWNLOAD_CMDS = {"dl", "search", "interactive", "fun", "i", "lucky"} | SYNC
 
 
 def _load_settings(paths: dict, args) -> TidalDLSettings:
@@ -157,6 +158,62 @@ async def _prompt(text: str, default: str) -> str:
     return ans.strip() or default
 
 
+def _pick_accent_color(atual: str = "") -> str:
+    """Seletor de cor de destaque do assistente (mesmos presets do qobuz).
+
+    Devolve o ``"R;G;B"`` escolhido para gravar em ``accent_color``; a cor
+    vale a partir da próxima execução (é lida 1x no import de color.py).
+    Enter mantém a cor atual quando ela já é um preset (ou o padrão).
+    """
+    ui.section("COR DE DESTAQUE DO PROGRAMA")
+    ui.detail("Aparece em nomes de faixas, cabeçalhos, barras e progresso.", indent=2)
+    padrao = 1
+    for idx, (name, rgb, escape) in enumerate(ACCENT_PRESETS, 1):
+        if rgb and rgb == atual:
+            padrao = idx
+        if escape:
+            preview = accent_preview(escape, "━━ [FAIXA] ARTISTA The Weeknd")
+            ui.emit(f" {idx:2}. {name:<22} {preview}")
+        else:
+            ui.emit(f" {idx:2}. {name}")
+    ui.blank()
+    while True:
+        choice = input(f"Escolha (1-{len(ACCENT_PRESETS)}) [Enter = {padrao}]: ").strip()
+        if not choice:
+            choice = str(padrao)
+        try:
+            idx = int(choice)
+            if 1 <= idx <= len(ACCENT_PRESETS):
+                name, rgb, escape = ACCENT_PRESETS[idx - 1]
+                break
+        except ValueError:
+            pass
+        ui.warn(f"Escolha entre 1 e {len(ACCENT_PRESETS)}.")
+    if rgb is None:
+        ui.emit("\n Digite os valores RGB separados por ponto e vírgula.")
+        ui.emit(" Exemplo: 255;100;50 (vermelho), 0;200;150 (teal)\n")
+        while True:
+            raw = input(" Código RGB (R;G;B): ").strip()
+            raw = raw.replace(",", ";").replace(" ", ";")
+            parts_str = [x.strip() for x in raw.split(";") if x.strip()]
+            try:
+                parts = [int(x) for x in parts_str]
+                if len(parts) == 3 and all(0 <= x <= 255 for x in parts):
+                    rgb = ";".join(str(x) for x in parts)
+                    escape = ui.c(f"\033[38;2;{parts[0]};{parts[1]};{parts[2]}m")
+                    break
+            except ValueError:
+                pass
+            ui.warn("Formato inválido. Use três números de 0 a 255, ex: 150;80;220")
+    ui.emit("\n Preview da sua cor:")
+    ui.emit(accent_preview(escape or "", "━━ [FAIXA] ARTISTA The Weeknd\n"))
+    confirm = input(" Confirmar esta cor? (Enter = sim, n = escolher outra): ").strip().lower()
+    if confirm in ("n", "nao", "não", "no"):
+        return _pick_accent_color(atual)
+    ui.emit(f"\n {GREEN}Cor salva: {escape}━━ {name.strip()}{OFF}")
+    return rgb
+
+
 async def cmd_config(args, paths: dict) -> int:
     cfg_file = paths["config_file"]
     try:
@@ -194,6 +251,7 @@ async def cmd_config(args, paths: dict) -> int:
     st.max_workers = int(await _prompt("Downloads paralelos (1-16)", str(st.max_workers)) or st.max_workers)
     lyr = await _prompt("Baixar letras? (s/n)", "s" if st.lyrics else "n")
     st.lyrics = lyr.lower().startswith(("s", "y"))
+    st.accent_color = await asyncio.to_thread(_pick_accent_color, st.accent_color)
     try:
         st.validate()
     except ConfigError as exc:
@@ -232,7 +290,7 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
         if command == "dl":
             summary = await tidal.download_urls(_expand_sources(args.SOURCE), include_eps=args.eps)
             return 1 if summary["failed"] else 0
-        if command in ("search", "fun", "i"):
+        if command in ("search", "interactive", "fun", "i"):
             if args.QUERY:
                 ok = await tidal.interactive(" ".join(args.QUERY), args.type)
             else:

@@ -89,13 +89,16 @@ TAGS_DOWNLOAD = {
     "TRACKNUMBER": "3",
     "TRACKTOTAL": "10",
     "DATE": "2020-05-01",
-    "YEAR": "2020",
+    "LABEL": "Selo X",
+    "COMMENT": "Fonte: Tidal\nFaixa Tidal: https://tidal.com/track/999\n"
+               "Álbum Tidal: https://tidal.com/album/888\n"
+               "Artista Tidal: https://tidal.com/artist/77",
     "ISRC": "US1234567890",
     "BARCODE": "1234567890123",
     "BPM": "120",
     "LYRICS": "[00:01.00] la",
     "UNSYNCEDLYRICS": "la",
-    "REPLAYGAIN_TRACK_GAIN": "-6.50 dB",
+    "REPLAYGAIN_TRACK_GAIN": "-6.5 dB",
     "TIDALTRACKID": "999",
     "TIDALALBUMID": "888",
     "ITUNESADVISORY": "1",
@@ -103,7 +106,7 @@ TAGS_DOWNLOAD = {
 
 
 # ---------------------------------------------------------------------------
-# Delegação do download (comportamento de sempre)
+# Delegação do download (preservação igual ao qobuz, lote 1 de unificação)
 # ---------------------------------------------------------------------------
 
 
@@ -113,15 +116,20 @@ def test_vocabulario_tidal():
     assert vocab.campos_link == ("TIDAL_TRACK_URL", "TIDAL_ALBUM_URL", "TIDAL_ARTIST_URL")
 
 
-def test_tag_flac_limpeza_total_e_texto_unico(tmp_path):
+def test_tag_flac_preserva_desconhecidas_e_texto_unico(tmp_path):
+    # Igual ao qobuz: retaguear não apaga vocabulário alheio/desconhecido.
     path = flac_minimo(tmp_path / "a.flac")
-    gravar_tags(path, {"QOBUZTRACKID": "555", "CHAVE_DESCONHECIDA": "some"},
+    gravar_tags(path, {"QOBUZTRACKID": "555", "CHAVE_DESCONHECIDA": "fica", "YEAR": "1999"},
                 capa=png_minimo(100, 100), vocabulario=VOCAB_QOBUZ)
     md.tag_file(path, TAGS_DOWNLOAD, cover=png_minimo())
     lidas = ler_tags(path, md.vocabulario_tidal())
-    assert "QOBUZTRACKID" not in lidas and "CHAVE_DESCONHECIDA" not in lidas
+    assert lidas["QOBUZTRACKID"] == ["555"] and lidas["CHAVE_DESCONHECIDA"] == ["fica"]
     assert lidas["ARTIST"] == ["A, B"]  # download nunca quebrou multivalorado
-    assert lidas["DATE"] == ["2020-05-01"] and lidas["YEAR"] == ["2020"]
+    assert lidas["DATE"] == ["2020-05-01"] and "YEAR" not in lidas  # só DATE
+    assert lidas["LABEL"] == ["Selo X"]
+    assert lidas["TIDAL_TRACK_URL"] == ["https://tidal.com/track/999"]
+    assert lidas["TIDAL_ALBUM_URL"] == ["https://tidal.com/album/888"]
+    assert lidas["TIDAL_ARTIST_URL"] == ["https://tidal.com/artist/77"]
     assert lidas["TIDALTRACKID"] == ["999"] and lidas["TIDALALBUMID"] == ["888"]
     assert ler_capa(path) == png_minimo()
 
@@ -135,14 +143,15 @@ def test_tag_flac_sem_capa_nova_preserva_capa_existente(tmp_path):
     assert ler_capa(path) == png_minimo()
 
 
-def test_tag_m4a_limpeza_total_disco_padrao_e_freeform(tmp_path):
+def test_tag_m4a_preserva_desconhecidas_disco_padrao_e_freeform(tmp_path):
     path = m4a_minimo(tmp_path / "a.m4a")
-    gravar_tags(path, {"QOBUZTRACKID": "555", "TITLE": "Antes"},
+    gravar_tags(path, {"QOBUZTRACKID": "555", "TITLE": "Antes", "YEAR": "1999"},
                 capa=png_minimo(), vocabulario=VOCAB_QOBUZ)
-    md.tag_m4a(path, {k: v for k, v in TAGS_DOWNLOAD.items() if k != "YEAR"})
+    md.tag_m4a(path, TAGS_DOWNLOAD)
     lidas = ler_tags(path, md.vocabulario_tidal())
-    assert "QOBUZTRACKID" not in lidas
-    assert ler_capa(path) is None  # delete() antigo também apagava a capa
+    assert lidas["QOBUZTRACKID"] == ["555"]  # preservação igual ao qobuz
+    assert ler_capa(path) == png_minimo()  # sem capa nova, a existente fica
+    assert lidas["TIDAL_TRACK_URL"] == ["https://tidal.com/track/999"]
     assert lidas["ARTIST"] == ["A, B"]
     assert lidas["DISCNUMBER"] == ["1"] and lidas["DISCTOTAL"] == ["1"]
     assert lidas["TRACKNUMBER"] == ["3"] and lidas["TRACKTOTAL"] == ["10"]

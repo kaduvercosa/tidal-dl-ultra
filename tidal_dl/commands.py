@@ -125,7 +125,7 @@ def dl_args(sub):
 
 
 def search_args(sub):
-    p = sub.add_parser("search", aliases=["fun", "i"], usage="tidal-dl search [-t TIPO] [TERMO...]",
+    p = sub.add_parser("search", aliases=["interactive", "fun", "i"], usage="tidal-dl search [-t TIPO] [TERMO...]",
                        help="busca e escolhe o que baixar",
                        description="Busca no catálogo e deixa escolher numa tabela. Sem TERMO, abre "
                                     "o modo interativo completo (escolhe o tipo, depois o termo, com "
@@ -267,7 +267,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="cria/reseta o arquivo de configuração (assistente interativo)")
     parser.add_argument("-p", "--purge", action="store_true", default=False,
                         help="apaga o banco de dados de downloads-já-feitos (tidal_dl.db)")
-    parser.add_argument("--quiet", action="store_true", default=False, help="só erros")
+    parser.add_argument("--quiet", action="store_true", default=False,
+                        help="mostra só avisos e erros")
     parser.add_argument("--verbose", action="store_true", default=False, help="mensagens de depuração")
     parser.add_argument("--no-color", action="store_true", default=False, help="sem cores")
     sub = parser.add_subparsers(dest="command", metavar="comando", title="comandos")
@@ -275,4 +276,18 @@ def build_parser() -> argparse.ArgumentParser:
                sync_favorites_args, scan_args, library_args, doctor_args, stats_args,
                lyrics_args, inspect_args, tags_args, config_args):
         fn(sub)
+    # Flags globais também DEPOIS do subcomando, igual ao qobuz-dl-ultra
+    # (``tidal-dl dl URL --quiet``). default=SUPPRESS: a ausência depois do
+    # comando não apaga o que veio antes dele; presente, vale True.
+    vistos = set()
+    for subparser in sub.choices.values():
+        if id(subparser) in vistos:
+            continue  # aliases apontam para o mesmo parser
+        vistos.add(id(subparser))
+        subparser.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS,
+                               help="mostra só avisos e erros")
+        subparser.add_argument("--verbose", action="store_true", default=argparse.SUPPRESS,
+                               help="mensagens de depuração")
+        subparser.add_argument("--no-color", action="store_true", default=argparse.SUPPRESS,
+                               help="sem cores")
     return parser
