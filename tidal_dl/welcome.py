@@ -53,7 +53,8 @@ COMMAND_DESCRIPTIONS_PT = {
     "cleanup": "Limpa temporários abandonados e pastas vazias (simula por padrão; --apagar remove).",
     "organize": "Reaplica os formatos de pasta/faixa na biblioteca local, com prévia e undo.",
     "stats": "Mostra estatísticas dos seus downloads.",
-    "config": "Configuração (config.ini): assistente, show/path/get/set/completar.",
+    "config": "Configuração (config.ini): assistente, show/path/get/set/completar/perfis.",
+    "fila": "Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixar (direto no terminal, o mesmo que dl @fila).",
     "completion": "Gera o script de autocompletar do shell (bash/zsh/fish).",
     "update": "Confere se há versão nova no PyPI (não instala nada).",
     "artists": "Lista artistas seguidos em ordem alfabética ou sorteia um para você conferir no Tidal e marcar como revisado.",
@@ -83,7 +84,8 @@ COMMAND_USAGE = {
     "cleanup": ("cleanup [PASTA] [--apagar]", "cleanup"),
     "organize": ("organize [opções] [PASTA]", "organize --dry-run"),
     "stats": ("stats", ""),
-    "config": ("config [show|path|get|set|completar|reset]", "config get quality"),
+    "config": ("config [show|path|get|set|completar|reset|perfis]", "config get quality"),
+    "fila": ("fila [adicionar|listar|nome|repetir|limpar|baixar] [LINK ...]", "fila baixar"),
     "completion": ("completion bash|zsh|fish", "completion zsh"),
     "update": ("update", ""),
     "artists": ("artists [--modo alfabetica|sorteio] [opções]", "artists --modo sorteio"),
@@ -103,6 +105,7 @@ FLAG_DESCRIPTIONS_PT = {
     "ui_layout": "layout do seletor: auto|cartao|compacto|tabela",
     "log_level": "nível de log (DEBUG|INFO|WARNING|ERROR)",
     "proxy": "proxy HTTP(S) p/ as requisições",
+    "perfil": "outra conta: config/token/bancos/fila em perfis/NOME",
 }
 
 

@@ -1,12 +1,15 @@
 """Ponto de entrada do tidal-dl-ultra (``tidal-dl``).
 
 Comandos que NÃO precisam de login (doctor, scan, library, stats, lyrics,
-inspect, tags, duplicates, cleanup, organize, config, logout) rodam mesmo com token expirado ou config
-quebrado -- justamente quando são necessários. ``tags``/``lyrics`` usam a API
-quando há login (retaguear/letra do Tidal) e degradam sem ele (normalização
-local/cascata sem o Tidal). ``artists``/``sync-db``/``watch`` também entram
-por aqui e só pedem a API (login) sob demanda. Os demais criam ``TidalDL`` e
-renovam o token sozinhos.
+inspect, tags, duplicates, cleanup, organize, config, fila sem baixar,
+logout) rodam mesmo com token expirado ou config quebrado -- justamente
+quando são necessários. ``tags``/``lyrics`` usam a API quando há login
+(retaguear/letra do Tidal) e degradam sem ele (normalização local/cascata
+sem o Tidal). ``artists``/``sync-db``/``watch`` também entram por aqui e só
+pedem a API (login) sob demanda. Os demais criam ``TidalDL`` e renovam o
+token sozinhos. ``--perfil NOME`` troca a pasta de
+config/credenciais/bancos/fila inteira (ver perfil.py); é lido antes do
+argparse, em ``tidal_dl/__init__.py``.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import os
 import sys
 from typing import Optional
 
-from tidal_dl import db as dbm, ui
+from tidal_dl import db as dbm, perfil, ui
 from tidal_dl.auth import CredentialStore, login_device, login_pkce
 from tidal_dl.commands import build_parser
 from tidal_dl.constants import QUALITY_LABELS, TMP_PREFIX
@@ -47,7 +50,7 @@ OFFLINE = {
 }
 SYNC = {"sync-favorites", "sf"}
 DOWNLOAD_CMDS = {
-    "dl", "search", "interactive", "fun", "i", "lucky", "retry",
+    "dl", "search", "interactive", "fun", "i", "lucky", "retry", "fila",
     "sync-playlist", "sp", "import-playlist", "ip",
 } | SYNC
 
@@ -223,6 +226,7 @@ _HOOKS_VISIVEIS = {
 def _config_show(cfg_file: str, st: TidalDLSettings) -> int:
     """``config show``: painel accent com todas as chaves (proxy redigido)."""
     painel = ui.painel("CONFIG", cols=72)
+    painel.kv("Perfil", perfil.nome_ativo() or "padrão")
     painel.kv("Arquivo", cfg_file)
     for key, val in vars(st).items():
         texto = str(val)
@@ -250,6 +254,34 @@ def _config_show(cfg_file: str, st: TidalDLSettings) -> int:
     return 0
 
 
+def _listar_perfis(cfg_file: str, como_json: bool) -> int:
+    """`config perfis`: o perfil em uso e os que já têm pasta (como no qobuz)."""
+    ativo = perfil.nome_ativo()
+    existentes = perfil.listar_de(cfg_file)
+    if como_json:
+        ui.emit_json(
+            {
+                "ativo": ativo or "padrao",
+                "perfis": ["padrao", *existentes],
+                "pasta_dos_perfis": os.path.join(
+                    perfil.raiz_do_programa(cfg_file), perfil.PASTA
+                ),
+            }
+        )
+        return 0
+    painel = ui.painel("PERFIS", cols=72)
+    painel.kv("Em uso", ativo or "padrão")
+    painel.rule()
+    painel.text(f"{'*' if ativo is None else ' '} padrão")
+    for nome in existentes:
+        painel.text(f"{'*' if nome == ativo else ' '} {nome}")
+    painel.rule()
+    painel.detail("Use outro perfil com: tidal-dl --perfil NOME <comando>")
+    painel.detail("Um perfil novo nasce na primeira vez que você o usa.")
+    painel.emit()
+    return 0
+
+
 def _cmd_config_acao(args, paths: dict) -> int | None:
     """Ações não-interativas do ``config``; None = cair no assistente."""
     from ultra_core.configuracao import ErroConfig, completar, definir, obter
@@ -264,6 +296,8 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
         acao = "reset"
     if acao in (None, "reset"):
         return None
+    if acao == "perfis":
+        return _listar_perfis(cfg_file, bool(getattr(args, "json", False)))
     if acao == "path":
         ui.emit_always(cfg_file)
         return 0
@@ -401,6 +435,49 @@ def _expand_sources(sources: list[str]) -> list[str]:
     return urls
 
 
+async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict,
+                         *, include_eps: bool = False):
+    """Baixa as fontes; com ``@fila``, esvazia também a fila do Atalho.
+
+    Devolve o ``fila.Resultado`` quando a fila foi consumida (None quando
+    não havia ``@fila`` ou quando a fila está ocupada por outro download);
+    o ``fila baixar`` usa isso para o código de saída, como no qobuz.
+    """
+    from tidal_dl import fila as _fila
+
+    if _fila.TOKEN not in fontes:
+        return await tidal.download_urls(fontes, include_eps=include_eps)
+    fila_obj = _fila.Fila(paths.get("fila_dir") or os.path.join(paths["config_path"], "fila"))
+    problemas = [0]
+
+    async def baixar(links: list[str]) -> None:
+        summary = await tidal.download_urls(links, include_eps=include_eps)
+        problemas[0] += summary["failed"]
+
+    def ao_link(indice: int, total: int, esperando: int) -> None:
+        titulo = f"Fila: link {indice}/{total}"
+        if esperando:
+            titulo += f" · {esperando} esperando"
+        _fila.publicar_andamento(titulo, fila=fila_obj)
+
+    try:
+        resultado = await _fila.consumir(
+            baixar,
+            [f for f in fontes if f != _fila.TOKEN],
+            fila=fila_obj,
+            ao_link=ao_link,
+            problemas=lambda: problemas[0],
+        )
+    except _fila.FilaOcupada as exc:
+        ui.warn(str(exc))
+        return None
+    except BaseException:
+        _fila.encerrar_andamento(fila_obj)
+        raise
+    _fila.encerrar_andamento(fila_obj)
+    return resultado
+
+
 async def run_online(command: str, args, settings: TidalDLSettings, paths: dict) -> int:
     tidal = TidalDL(settings, paths=paths)
     try:
@@ -412,8 +489,34 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
         if command in ("user", "me"):
             return await cmd_user(tidal)
         if command == "dl":
-            summary = await tidal.download_urls(_expand_sources(args.SOURCE), include_eps=args.eps)
+            fontes = _expand_sources(args.SOURCE)
+            from tidal_dl import fila as _fila
+
+            if _fila.TOKEN in fontes:
+                resultado = await _baixar_fontes(
+                    tidal, fontes, paths, include_eps=args.eps
+                )
+                return 1 if resultado is None or resultado.falharam else 0
+            summary = await tidal.download_urls(fontes, include_eps=args.eps)
             return 1 if summary["failed"] else 0
+        if command == "fila":  # só `baixar` chega aqui (o resto é offline)
+            from tidal_dl import fila as _fila
+
+            # Links dados depois de `baixar` vão antes da fila (como `dl LINK @fila`).
+            resultado = await _baixar_fontes(
+                tidal, [*getattr(args, "items", []), _fila.TOKEN], paths
+            )
+            if resultado is None:
+                # Fila ocupada por outro download (o aviso já foi mostrado):
+                # nada foi baixado, e um script não pode tomar isso por sucesso.
+                return 1
+            if resultado.falharam:
+                ui.warn(
+                    f"{len(resultado.falharam)} link(s) não baixaram; "
+                    "veja com: tidal-dl fila listar (e devolva com: tidal-dl fila repetir)."
+                )
+                return 1
+            return 0
         if command in ("search", "interactive", "fun", "i"):
             if args.QUERY:
                 ok = await tidal.interactive(" ".join(args.QUERY), args.type)
@@ -494,6 +597,29 @@ async def _api_retro(args, settings: TidalDLSettings, paths: dict):
 
 
 async def async_main(argv: Optional[list[str]] = None) -> int:
+    # O perfil vale para ESTA execução: restaura a variável ao sair, para
+    # uma chamada seguinte no mesmo processo (testes, uso como biblioteca)
+    # não herdar o --perfil da anterior. No terminal é um processo por
+    # comando e nada muda.
+    anterior = os.environ.get(perfil.ENV)
+    try:
+        return await _async_main(argv)
+    finally:
+        if anterior is None:
+            os.environ.pop(perfil.ENV, None)
+        else:
+            os.environ[perfil.ENV] = anterior
+
+
+async def _async_main(argv: Optional[list[str]] = None) -> int:
+    # Perfil de conta: já foi lido na importação (tidal_dl/__init__.py);
+    # repetir aqui cobre quem chama async_main(argv) direto e transforma
+    # nome inválido em erro limpo (código 2), sem cair no perfil padrão.
+    try:
+        perfil.preparar(list(argv) if argv is not None else sys.argv[1:])
+    except perfil.PerfilErro as exc:
+        ui.error(f"Erro: {exc}")
+        return 2
     parser = build_parser()
     args = parser.parse_args(argv)
     ui.configure(quiet=args.quiet, verbose=args.verbose,
@@ -507,6 +633,21 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
 
     command = args.command
     paths = get_config_paths()
+
+    # Fila sem baixar e `config perfis`: só mexem na pasta da fila/do
+    # perfil, sem login, sem assistente de primeira execução e sem ler o
+    # config.ini (o Atalho rápido tem que funcionar mesmo com config
+    # quebrado ou perfil novo ainda sem config).
+    if command == "fila" and getattr(args, "action", "listar") != "baixar":
+        from tidal_dl import fila as _fila
+
+        return _fila.executar(
+            getattr(args, "action", "listar"),
+            getattr(args, "items", []),
+            _fila.Fila(paths["fila_dir"]),
+        )
+    if command == "config" and getattr(args, "acao", None) == "perfis":
+        return _listar_perfis(paths["config_file"], bool(getattr(args, "json", False)))
 
     # `-r`/`--reset`: (re)cria o config.ini pelo assistente e sai. Também roda
     # sozinho na primeira vez (config.ini ainda não existe) -- a MENOS que
