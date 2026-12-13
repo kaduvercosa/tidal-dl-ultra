@@ -1,71 +1,56 @@
 # Changelog
 
-## Não lançado
-- **UI/config pelo ultra-core e comandos `completion`/`update` (Fase 4 do núcleo
-  compartilhado):** a dependência sobe para `ultra-core>=0.4.0,<0.5` e a tela
-  inteira passa a ser a mesma do qobuz-dl-ultra — árvore de download
-  (`[01/15] Baixando: …`, ramos ao vivo no sequencial, bloco atômico
-  `Arquivo`/`Origem`/`Letras` com um único `└─` no paralelo, sem emoji),
-  cabeçalhos `ÁLBUM`/`FAIXA`/`PLAYLIST`/`LOTE` e resumos `RESUMO …` em caixa na
-  cor `accent_color`, home/ajuda/`doctor` em painéis (sessão e primeiros passos
-  do Tidal como dados), mensagens `[+]/[!]/[*]/[-]`, fallback ASCII e quebra por
-  células. Seletor interativo equivalente: layout tabela/cartão/compacto
-  (`interactive_layout`, tecla `c`), ordenação (tecla `o`), qualidade em tons do
-  accent (sem dourado fixo) e busca em caixa com histórico ↑/↓. Config unificado:
-  mesmos nomes/polaridades/padrões do qobuz (**`max_workers` padrão vira 3** para
-  quem não tem a chave; `embedded_art_size`/`saved_art_size` padrão `org`),
-  migração/leitura das chaves antigas (`default_quality`, `no_fallback`,
-  `fetch_lyrics`/`embed_lyrics`, `no_lrc_files`, `cover_size`,
-  `default_folder`…), `config show|path|get|set|completar|reset` e assistente
-  com o seletor de accent do núcleo (presets + RGB + preview). Bônus sem risco:
-  `completion bash|zsh|fish` (gerado do parser real), `update` (só confere no
-  PyPI, não instala), `proxy`/`--proxy` parametrizado e `--progress-json`.
-  Ficam para fatias seguintes, de propósito: `retry`, `sync-playlist`/
-  `import-playlist`, hooks, perfis e o inspetor completo
-  (interativo/`--completo`/espectral/`--comparar`).
-- **Biblioteca pelo ultra-core e comandos de organização (Fase 3 do núcleo
-  compartilhado):** a dependência sobe para `ultra-core>=0.3.0,<0.4` e o catálogo
-  (`library.db`, schema único v6 — um banco v1 antigo migra sem perda), o banco de
-  dedup (`tidal_dl.db`, schema único com migração sem perda e cópia `.bak`), a
-  sentinela `.streamrip.json` (payload único; sentinelas antigas do qobuz e do tidal
-  continuam lidas), os nomes de pasta/faixa e o `scan` passam a ser os mesmos do
-  qobuz-dl-ultra, parametrizados pelo vocabulário do Tidal (`source`, tag
-  `TIDALALBUMID`, `tidal_dl.db`). **Padrões de nome novos** (só para quem não tem as
-  chaves no `config.ini`; templates configurados continuam valendo): pasta
-  `{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]`
-  (`[FLAC 24]`/`[AAC]`/`[ATMOS]`, nunca `[ATMOS ]`), faixa
-  `{track_number}. {track_title_base} {explicit}` (título sem a versão e explícito
-  como `🅴`, em vez de `(Explicit)`), playlist em `Playlist/<nome>` (singular) com
-  faixas `artista - título` sem índice e só `.m3u8` com `#EXTINF`; sanitização
-  fullwidth (`AC／DC`) + reservados do Windows, truncamento no meio e release type
-  pela heurística do qobuz (contagem de faixas vale mais que o tipo da API).
-  **Comandos novos**, com as mesmas flags do qobuz: `duplicates`/`dups`
-  (`--mover`/`--desfazer`/`--por-isrc`/`--versoes`/`--historico`/`--json`; nunca
-  apaga, sobras vão para `_duplicatas` com diário; o download passa a gravar o
-  histórico de faixas em `tidal_dl.db`), `cleanup`/`clean` (`--apagar`/`--idade`,
-  simula por padrão), `organize`/`rename` (`-ff`/`-tf`/`--dry-run`/`--show-files`/
-  `--include-playlists`/`--no-undo`/`--undo`/`--undo-list`, com journal ao lado do
-  `config.ini`) e `inspect` expandido (arquivo ou pasta, `--resumo`/`--auditar`/
-  `--json`, mantendo `--limit`; tags/capa/sentinela pelo núcleo — o inspetor
-  completo do qobuz, com navegador e análise espectral, fica para uma fatia
-  seguinte).
-- **Unificação com o qobuz-dl-ultra, lote 1 (parte Tidal):** o download passa a gravar o
-  COMMENT técnico no mesmo formato do qobuz (`Fonte: Tidal`, qualidade entregue, máximo no
-  Tidal quando o catálogo oferece tier acima, hi-res, duração, tipo, lançamento, `Trk ID`,
-  URLs da faixa/álbum/artista, capa embutida e letra), gerando as link tags
-  `TIDAL_TRACK_URL`/`TIDAL_ALBUM_URL`/`TIDAL_ARTIST_URL` pelo ultra-core; grava `LABEL`;
-  removido o código morto de `GENRE` (o modelo/API usado não captura gênero — nada é
-  inventado); só `DATE`, sem `YEAR` duplicado (um `YEAR` antigo sai ao retaguear com data);
-  `COPYRIGHT` sem o literal `n/a`; ReplayGain no formato cru do qobuz (sem arredondar);
-  preservação das tags desconhecidas/de outro vocabulário igual ao qobuz (retaguear não
-  apaga mais `QOBUZTRACKID` nem a capa existente) em vez da limpeza total; multi-disco sem
-  duplicar (subpasta `CD 01` + nome normal da faixa; a chave `multiple_disc_track_format`
-  continua aceita no config.ini por compatibilidade, mas não nomeia mais a faixa com
-  subpasta); seletor de `accent_color` no assistente de configuração (8 presets do qobuz +
-  RGB personalizado); aliases `interactive`/`search` (ambos funcionam, além de `fun`/`i`);
-  `--delay` continua aceitando frações (`--delay 0.5`); flags globais
-  `--quiet`/`--verbose`/`--no-color` também depois do subcomando; pasta Atmos vira
-  `[ATMOS]`, sem espaço; texto do `--quiet` corrigido para "mostra só avisos e erros".
+## 0.3.0 - 2026-12-13
+
+> Release da unificação com o qobuz-dl-ultra (Lotes 1 a 3): o tidal-dl-ultra
+> passa a ter a mesma organização e complexidade do irmão — o que é gravado
+> nos arquivos, a biblioteca em disco, o terminal e a configuração vêm do
+> núcleo compartilhado `ultra-core` 0.4.0, e só diverge o que a plataforma
+> impõe. As chaves antigas do `config.ini` continuam lidas (migradas); os
+> padrões novos abaixo valem só para quem não tem a chave configurada.
+
+- **Terminal igual ao do qobuz:** árvore de downloads (`[01/15] Baixando: …`,
+  ramos ao vivo no sequencial, bloco atômico `Arquivo`/`Origem`/`Letras` com
+  um único `└─` no paralelo, sem emoji na árvore), cabeçalhos
+  `ÁLBUM`/`FAIXA`/`PLAYLIST`/`LOTE` e resumos em caixas coloridas com
+  `accent_color`, home/ajuda/`doctor` em painéis, mensagens
+  `[+]/[!]/[*]/[-]`, fallback ASCII e quebra por células. Seletor interativo
+  equivalente: layout tabela/cartão/compacto (tecla `c`), ordenação (tecla
+  `o`), qualidade em tons do accent e busca em caixa com histórico.
+- **Configuração unificada:** mesmos nomes, polaridades e padrões do qobuz
+  (`max_workers` padrão vira 3 para quem não tem a chave; capas
+  `embedded_art_size`/`saved_art_size` padrão `org`), com migração/leitura das
+  chaves antigas (`default_quality`, `no_fallback`, `fetch_lyrics`/
+  `embed_lyrics`, `no_lrc_files`, `cover_size`, `default_folder`…).
+  `config show|path|get|set|completar|reset` e assistente com o seletor de
+  `accent_color` (8 presets + RGB personalizado + preview).
+- **Comandos novos:** `duplicates`/`dups`, `cleanup`/`clean`,
+  `organize`/`rename` e `inspect` expandido, com as mesmas flags do qobuz
+  (o inspetor completo, com navegador interativo e análise espectral, fica
+  para uma fatia seguinte); mais `completion bash|zsh|fish`, `update` (só
+  confere no PyPI, não instala), `--proxy` e `--progress-json`.
+- **Biblioteca igual à do qobuz:** catálogo `library.db` no schema único v6
+  (um banco antigo migra sem perda), banco de dedup no esquema único (com
+  cópia `.bak`), sentinela `.streamrip.json` no payload único (sentinelas
+  antigas dos dois programas continuam lidas) e `scan` compartilhado — uma
+  biblioteca mista é escaneada pelos dois programas com o mesmo catálogo.
+- **Nomes de pasta/faixa iguais aos do qobuz** (padrões novos; templates já
+  configurados continuam valendo): pasta com `{quality_tag}`
+  (`[FLAC 24]`/`[AAC]`/`[ATMOS]`), faixa com título sem a versão e explícito
+  como `🅴` (em vez de `(Explicit)`), playlist em `Playlist/<nome>` sem
+  índice e só `.m3u8` com `#EXTINF`, sanitização fullwidth (`AC／DC`) +
+  reservados do Windows, truncamento no meio e release type pela contagem de
+  faixas. Multi-disco sem duplicar a pasta (`CD 01` + nome normal da faixa).
+- **Tags iguais às do qobuz:** o download grava o COMMENT técnico no mesmo
+  formato (com vocabulário Tidal), gerando as link tags
+  `TIDAL_TRACK_URL`/`TIDAL_ALBUM_URL`/`TIDAL_ARTIST_URL`; grava `LABEL`; só
+  `DATE`, sem `YEAR` duplicado; `COPYRIGHT` sem o literal `n/a`; ReplayGain
+  no formato cru; e as tags desconhecidas/de outro serviço são preservadas
+  ao retaguear (antes havia limpeza total).
+- Aliases `interactive`/`search`, `--delay` aceitando frações e flags globais
+  (`--quiet`/`--verbose`/`--no-color`) também depois do subcomando.
+- Ficam para fatias seguintes, de propósito: `retry`, `sync-playlist`/
+  `import-playlist`, hooks, perfis e o inspetor completo.
 
 ## 0.2.3 - 2026-12-13
 - **Tags pelo ultra-core e comando `tags` retroativo (Fase 2 do núcleo compartilhado):** a
