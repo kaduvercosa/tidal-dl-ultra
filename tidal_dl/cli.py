@@ -504,6 +504,22 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
             if kind == "inspect":
                 from tidal_dl.inspect_cmd import cmd_inspect
 
+                # `inspect --comparar` confere contra o Tidal quando há login
+                # (como o qobuz autentica no --comparar); sem login, degrada
+                # para a simulação offline do `tags`, sem travar o comando.
+                # O resto do inspect é todo local e não autentica.
+                if getattr(args, "comparar", False):
+                    tidal = TidalDL(settings, paths=paths)
+                    try:
+                        await tidal.initialize()
+                    except AuthenticationError:
+                        return await cmd_inspect(args, directory=directory)
+                    try:
+                        return await cmd_inspect(
+                            args, directory=directory, api=tidal.api
+                        )
+                    finally:
+                        await tidal.aclose()
                 return await cmd_inspect(args, directory=directory)
             if kind == "tags":
                 from tidal_dl.tags_cmd import cmd_tags
