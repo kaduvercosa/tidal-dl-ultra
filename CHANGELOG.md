@@ -2,11 +2,14 @@
 
 ## Não lançado
 
-- **Home e ajuda: só os comandos coloridos.** Bordas, títulos, rótulos e
-  explicações da tela inicial (inclusive o painel Sessão) e da ajuda de
-  comando ficam na cor padrão do terminal; o `accent_color` fica só nos
-  comandos (nome/aliases, uso/exemplo, flags, início rápido, dicas) e no
-  logo. A UI de download e o `doctor` não mudam. Requer
+- **Home e ajuda: só os comandos e os rótulos coloridos.** Bordas,
+  títulos e explicações da tela inicial (inclusive o painel Sessão) e da
+  ajuda de comando ficam na cor padrão do terminal; o `accent_color`
+  fica só nos comandos (nome/aliases, uso/exemplo, flags, início
+  rápido, dicas), no logo e em todo rótulo curto antes de `:` (com os
+  dois-pontos: `Uso:`, `Login:`, `Qualidade:`...), com o texto depois
+  na cor padrão. No `doctor`, os rótulos com `:` também levam accent,
+  sem mudar o resto; a UI de download não muda. Requer
   `ultra-core>=0.4.1,<0.5`.
 
 ## 0.3.0 - 2026-12-13

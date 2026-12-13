@@ -238,10 +238,16 @@ def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings) -> Non
     )
     ui.emit_always("\n" + texto)
     # Sessão: painel do tidal no mesmo desenho da home (neutro: bordas e
-    # título na cor padrão, como os demais painéis; mesma largura/margem).
+    # título na cor padrão, como os demais painéis; mesma largura/margem;
+    # só o rótulo antes do ":" leva accent).
     caixa = min(max(total, 24), 110)
     margem = " " * ((total - caixa) // 2) if total > caixa else ""
-    linhas = [f"{label}: {value}" for label, value, _ok in sessao]
+    # Rótulo antes do ":" em accent, valor na cor padrão (regra da home).
+    accent, reset = ui.padrao.accent.escape, ui.c(ui.RESET)
+    linhas = [
+        f"{accent}{label}:{reset} {value}" if accent else f"{label}: {value}"
+        for label, value, _ok in sessao
+    ]
     painel = ui.padrao.caixa("Sessão", linhas, largura_exata=caixa, neutro=True)
     ui.emit_always("")
     ui.emit_always("\n".join(margem + linha for linha in painel))
