@@ -16,6 +16,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * [🗂️ Catálogo local, scan e sync](#️-catálogo-local-scan-e-sync)
 * [🔔 Hooks pós-download (webhook, ntfy, Plex/Jellyfin)](#-hooks-pós-download-webhook-ntfy-plexjellyfin)
 * [⚙️ Configuração](#️-configuração)
+* [Atalho do iOS, fila e perfis](#atalho-do-ios-fila-e-perfis)
 * [🔧 Solução de problemas](#-solução-de-problemas)
 * [🧪 Desenvolvimento](#-desenvolvimento)
 * [⚠️ Aviso legal](#️-aviso-legal)
@@ -42,6 +43,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * **Playlists de outras plataformas e sync**: `import-playlist` lê TXT, CSV e JSON exportados (Exportify, Soundiiz, TuneMyMusic, Last.fm, ListenBrainz) ou o link de uma playlist pública do ListenBrainz ou do Deezer (e link de playlist do próprio Tidal), casa as faixas no Tidal (fuzzy) e baixa para a pasta da playlist com `.m3u8`. `sync-playlist` mantém uma playlist do Tidal e a pasta local em sincronia (baixa o que falta, move o que saiu para `_removidas/`). Criar a playlist na conta Tidal não está disponível: o cliente da API só lê playlists/favoritos.
 * **Organização da biblioteca**: `tidal-dl duplicates` (faixas repetidas, `--mover`/`--desfazer`/`--por-isrc`/`--versoes`/`--historico`), `tidal-dl cleanup` (temporários abandonados e pastas vazias, simula por padrão), `tidal-dl organize` (reaplica os formatos locais com prévia `--dry-run` e `--undo`) e `tidal-dl inspect` (arquivo ou pasta: tags, capa, letra, sentinela e diagnóstico; `--auditar` confere pasta/sentinela/COMMENT contra o áudio).
 * **Hooks pós-download** (iguais aos do qobuz-dl-ultra, desligados por padrão): `--webhook URL` (POST em JSON por lançamento e no fim da sessão, com assinatura HMAC opcional), `--ntfy TOPICO` (notificação no celular ao fim) e `--rescan plex,jellyfin` (pede ao servidor de música que reescaneie, uma vez no fim e só se baixou faixa nova). Falha de hook vira aviso e nunca derruba o download; tokens ficam ocultos no `config show`/`get`. Detalhes em [`docs/EVENTOS_E_HOOKS.md`](docs/EVENTOS_E_HOOKS.md).
+* **Perfis de conta e fila do Atalho do iOS**, iguais aos do qobuz-dl-ultra: `--perfil NOME` separa `config.ini`, token, bancos e fila por conta; `tidal-dl fila adicionar|listar|nome|repetir|limpar|baixar` e `dl @fila` esvaziam a fila de links que um Atalho rápido alimenta enquanto um download roda.
 * **Somente streams de áudio sem criptografia.** Se o Tidal devolver um stream de áudio protegido, o programa tenta a qualidade abaixo; não há descriptografia de áudio no projeto. (Vídeo é diferente: a criptografia AES-128 do HLS é padrão do formato, resolvida com a própria chave que o manifesto entrega — não é DRM.)
 
 ## 📥 Instalação
@@ -147,6 +149,8 @@ tidal-dl lucky -t album -n 3 pink floyd  # baixa direto os 3 primeiros
 tidal-dl artists                         # revisa artistas seguidos (alfabética; --modo sorteio)
 tidal-dl sync-db ~/Music                 # restaura no banco os IDs das faixas da pasta
 tidal-dl watch ~/Music                   # observa a pasta e injeta letras em arquivos novos
+tidal-dl fila baixar                     # baixa a fila do Atalho (o mesmo que dl @fila)
+tidal-dl --perfil casa dl URL            # outra conta (config/token/bancos próprios)
 tidal-dl stats                           # estatísticas do que você baixou
 tidal-dl completion zsh                  # script de autocompletar (bash|zsh|fish)
 tidal-dl update                          # confere versão nova no PyPI (não instala)
@@ -259,6 +263,7 @@ tidal-dl config get quality       # lê uma chave (só o valor)
 tidal-dl config set quality 2     # grava validando (cria o arquivo se preciso)
 tidal-dl config completar         # acrescenta as chaves que faltam com o padrão
 tidal-dl config reset             # assistente de novo (atalho global: -r)
+tidal-dl config perfis            # perfis de conta e o que está em uso (--json)
 ```
 
 O arquivo é o `config.ini` (seção `[tidal]`), em:
@@ -271,6 +276,37 @@ O arquivo é o `config.ini` (seção `[tidal]`), em:
 | Qualquer | `$CONFIG_DIR/tidal-dl/` (tem prioridade) |
 
 Chaves principais (mesmos nomes/polaridades/padrões do qobuz-dl-ultra): `directory`, `video_directory`, `quality`, `video_quality`, `allow_quality_fallback`, `folder_format`, `track_format`, `embed_art`, `save_cover_file`, `embedded_art_size`/`saved_art_size` (`org` = maior capa), `lyrics`, `lyrics_fallback`, `lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`, `save_lrc`, `max_workers` (padrão 3), `progress_bar`, `progress_json`, `interactive_layout`, `interactive_sort_date`, `default_limit`, `accent_color` (`R;G;B`), `proxy` (ou `--proxy`/`TIDAL_DL_PROXY`/`HTTPS_PROXY`), `retries`, `remux`, `no_database`, `write_sentinel`, `disable_keyring`. Chaves antigas (`default_quality`, `no_fallback`, `fetch_lyrics`, `no_lrc_files`, `cover_size`, `default_folder`…) continuam lidas e migram para os nomes novos; a chave nova manda quando as duas existem. Argumento na linha de comando > `config.ini` > padrão.
+
+
+## Atalho do iOS, fila e perfis
+
+### 📲 Fila de links (a-Shell "Execute Long Command")
+
+O iOS só roda um Long Command por vez, mas um Atalho rápido (**Execute Command**) pode gravar links numa fila que o download em andamento lê sozinho. Passo a passo: [`docs/IOS_ATALHO.md`](docs/IOS_ATALHO.md).
+
+```sh
+# Atalho rápido "Adicionar à fila" (Execute Command): o link vem do Compartilhar
+python3 -m tidal_dl.fila adicionar "LINK"
+
+# Execute Long Command: baixa os links dados e depois esvazia a fila, um por vez
+tidal-dl dl @fila          # ou: dl LINK1 @fila
+```
+
+**Baixar a fila direto no a-Shell (sem o Long Command):** o Atalho só adiciona e você baixa quando quiser, com `tidal-dl fila baixar` (o mesmo que `tidal-dl dl @fila`, com a saída normal do terminal). `tidal-dl fila` lista o que espera, baixa e falhou; `fila nome LINK` mostra `[ ÁLBUM ] Artista — Título`; `fila repetir` devolve os que falharam e `fila limpar [tudo|pendentes|falhos]` apaga links. Só o `baixar` pede login. Se algum link não baixar, ele fica guardado, o código de saída é 1 e `fila repetir` o devolve à fila.
+
+> Limite atual: o modo `--atalho` do qobuz-dl-ultra (banner de progresso do iOS/Dynamic Island, resumo em texto para a notificação e vigia contra travamento) ainda não existe no tidal — a fila funciona igual, mas o download sai com a saída normal do terminal.
+
+### 🌐 Várias contas: `--perfil NOME`
+
+Cada perfil tem `config.ini`, token (`credentials.json` 0600, ou um item separado do chaveiro: `tidal-dl-ultra:NOME`), bancos (`tidal_dl.db`, `library.db`) e fila próprios. Sem a opção, tudo continua onde sempre esteve (perfil padrão). Na primeira vez que um perfil novo é usado num comando que baixa, o assistente de configuração roda só para ele; depois é só `tidal-dl --perfil NOME login`.
+
+```sh
+tidal-dl --perfil trabalho dl "<URL_DO_TIDAL>"   # usa (ou cria) o perfil "trabalho"
+tidal-dl config perfis                           # lista os perfis e mostra o que está em uso
+export TIDAL_DL_PROFILE=trabalho                 # vale para toda a sessão do terminal
+```
+
+Os perfis ficam em `perfis/NOME/`, dentro da pasta de configuração. O nome aceita letras, números, `.`, `_` e `-` (até 32); `padrao`/`default` significam o perfil padrão, e nome inválido encerra com mensagem (nunca cai no padrão em silêncio). A pasta de músicas (`directory`) é escolhida no `config.ini` de cada perfil — perfis podem apontar para a mesma biblioteca ou para pastas diferentes. Com `--perfil NOME` a fila também é a do perfil: `tidal-dl --perfil casa fila listar` (no `python3 -m tidal_dl.fila`, o perfil vale pela variável: `TIDAL_DL_PROFILE=casa python3 -m tidal_dl.fila listar`).
 
 ## 🔧 Solução de problemas
 

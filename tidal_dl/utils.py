@@ -57,7 +57,12 @@ def get_config_paths() -> dict:
             config_dir = os.path.join(os.environ["HOME"], "Documents")
         else:
             config_dir = _user_config_dir()
-    config_path = os.path.join(config_dir, "tidal-dl")
+    # Perfil de conta (--perfil NOME): outra subpasta, com config.ini,
+    # credenciais, bancos e fila próprios. Sem perfil, o caminho é o de
+    # sempre (ver perfil.py).
+    from tidal_dl import perfil
+
+    config_path = perfil.subpasta(os.path.join(config_dir, "tidal-dl"))
     return {
         "config_dir": config_dir,
         "config_path": config_path,
@@ -65,6 +70,7 @@ def get_config_paths() -> dict:
         "tidal_db": os.path.join(config_path, "tidal_dl.db"),
         "library_db": os.path.join(config_path, "library.db"),
         "credentials_file": os.path.join(config_path, "credentials.json"),
+        "fila_dir": os.path.join(config_path, "fila"),
     }
 
 

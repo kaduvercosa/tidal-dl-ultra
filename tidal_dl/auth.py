@@ -17,7 +17,8 @@ Tidal (vêm dos apps oficiais). Podem ser trocadas por variáveis de ambiente
 ARMAZENAMENTO
 -------------
 Tokens ficam em ``credentials.json`` (permissão 0600) ao lado do config.ini, ou
-no keyring do sistema quando ele existe e ``use_keyring`` está ligado. No
+no keyring do sistema quando ele existe e ``use_keyring`` está ligado
+(um serviço por perfil: ``tidal-dl-ultra`` ou ``tidal-dl-ultra:<perfil>``). No
 a-Shell não há keyring: o arquivo dentro do sandbox do app é o caminho normal.
 """
 
@@ -44,7 +45,7 @@ logger = logging.getLogger(__name__)
 PKCE_AUTHORIZE_URL = "https://login.tidal.com/authorize"
 PKCE_REDIRECT_URI = "https://tidal.com/android/login/auth"
 SCOPE = "r_usr+w_usr+w_sub"
-KEYRING_SERVICE = "tidal-dl-ultra"
+KEYRING_SERVICE = "tidal-dl-ultra"  # base; com --perfil NOME vira "tidal-dl-ultra:NOME"
 
 
 def _b64(s: str) -> str:
@@ -109,6 +110,13 @@ class CredentialStore:
         self.path = path
         self.use_keyring = use_keyring
 
+    @property
+    def servico_keyring(self) -> str:
+        """Um item do keyring por perfil de conta (ver perfil.py)."""
+        from tidal_dl import perfil
+
+        return perfil.servico_keyring(KEYRING_SERVICE)
+
     def _keyring(self):
         if not self.use_keyring:
             return None
@@ -128,7 +136,7 @@ class CredentialStore:
         kr = self._keyring()
         if kr is not None:
             try:
-                kr.set_password(KEYRING_SERVICE, "credentials", blob)
+                kr.set_password(self.servico_keyring, "credentials", blob)
                 if os.path.exists(self.path):
                     os.remove(self.path)  # não deixa segredo duplicado em disco
                 return "keyring"
@@ -145,7 +153,7 @@ class CredentialStore:
         kr = self._keyring()
         if kr is not None:
             try:
-                blob = kr.get_password(KEYRING_SERVICE, "credentials")
+                blob = kr.get_password(self.servico_keyring, "credentials")
                 if blob:
                     return Credentials.from_dict(json.loads(blob))
             except Exception:
@@ -163,7 +171,7 @@ class CredentialStore:
         kr = self._keyring()
         if kr is not None:
             try:
-                kr.delete_password(KEYRING_SERVICE, "credentials")
+                kr.delete_password(self.servico_keyring, "credentials")
                 removed = True
             except Exception:
                 pass
