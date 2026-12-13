@@ -11,7 +11,7 @@ Downloader de terminal para o Tidal (Lossless/Hi-Res, FLAC até 24-bit/192
 kHz), irmão do qobuz-dl-ultra: mesma organização de pastas/nomes, mesmo
 catálogo local (`library.db`), mesma sentinela `.streamrip.json`. Uma
 biblioteca que mistura os dois serviços funciona com os dois programas.
-Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
+Versão do pacote: `0.4.0` (`tidal_dl/__init__.py`).
 
 ## 2. Regras que não se quebram
 
@@ -211,12 +211,7 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest` (420 testes em 2026-12-13), Ruff com política declarada no
-- `pytest` (413 testes em 2026-12-13), Ruff com política declarada no
-- `pytest` (408 testes em 2026-12-13), Ruff com política declarada no
-- `pytest` (432 testes em 2026-12-13), Ruff com política declarada no
-- `pytest` (428 testes em 2026-12-13), Ruff com política declarada no
-- `pytest` (430 testes em 2026-12-13), Ruff com política declarada no
+- `pytest` (620 testes em 2026-12-13), Ruff com política declarada no
   inspetor completo (perfis e fila entraram depois, ver abaixo). Multi-disco: subpasta `CD 01` + nome normal
   (`track_format`); `multiple_disc_track_format` é só compatibilidade de
   config.ini. Pasta Atmos: `[ATMOS]`, sem espaço.
@@ -252,7 +247,6 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest` (483 testes em 2026-12-13), Ruff com política declarada no
   `pyproject.toml` (`E9,F` no repositório inteiro; ampliar aos poucos),
   mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
   (corrigir um a um e tirar da lista), Vulture `--min-confidence 80`.
@@ -284,6 +278,7 @@ sugestões para o ultra-core 0.2.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-13 | **Release 0.4.0:** versão 0.3.1 → 0.4.0 reunindo as fatias do tidal (inspect completo, retry, tags/lyrics retroativos + proxy nas letras, artists/sync-db/watch, sync/import-playlist, hooks, perfis + fila; PRs #13–#19 integrados sequencialmente via #20–#25); seção *Não lançado* do `CHANGELOG.md` virou a seção 0.4.0 datada; 620 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Inspetor completo (inspect equivalente ao qobuz):** novo `inspect_data.py` (técnico/campos/grupos/capas com dimensões sem Pillow/letras/diagnóstico ISSUES, `--completo` integridade+volume ffmpeg) e `inspect_cmd.py` reescrito (painéis accent, navegador prompt_toolkit mesmas teclas do seletor com degradação p/ resumo sem TTY, heurística espectral + gráfico HTML `-spec.html` com extra `analyze`=numpy e degradação sem extra/ffmpeg, `--sem-espectro`, `--comparar` API com login + simulação do `tags` offline numa cópia — sem login só simulação, `--abrir tidal/album/artista/qobuz/apple/apple-album`, JSON de pasta vira objeto como no qobuz mantendo chaves antigas no arquivo); `doctor` lista numpy opcional; 21 testes novos offline (completo, espectral com/sem extra via numpy falso, comparar iguais/diferentes, navegação sem TTY) | `tidal_dl/inspect_data.py`, `tidal_dl/inspect_cmd.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/doctor.py`, `tidal_dl/welcome.py`, `pyproject.toml`, `tests/unit/test_inspect_completo.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Fatia `retry` (equivalente ao qobuz):** comando `tidal-dl retry [PASTA]` sem flags de download, mesma saída/códigos do irmão (snapshot conferido); pendências descobertas pela sentinela `.streamrip.json` (lá é o `.report.json`), que o downloader passa a gravar também em álbum parcial (pré-download e no fim, `success` real + `kind`/`number`/`error` por faixa; banco de dedup só quando completa); `download_album(only_track_ids/force_album_dir/suppress_*)` + `core.retry_album` espelham o qobuz; só faixas (vídeo/avulsa/playlist fora, como lá); sentinela de outro serviço ignorada; `fila` fora de propósito (depende de atalho/perfis, fatia própria); 14 testes novos (413 no total), Ruff/Vulture limpos, mypy só com os 3 erros pré-existentes de `lyrics.py` | `tidal_dl/retry_missing.py`, `tidal_dl/downloader.py`, `tidal_dl/core.py`, `tidal_dl/cli.py`, `tidal_dl/commands.py`, `tidal_dl/welcome.py`, `tests/unit/test_retry_missing.py`, `tests/unit/test_downloader.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Fatia retroativos completos — `tags`/`lyrics` pela API + proxy nas letras:** `tags` retagueia pela API do Tidal (ID/link tag/COMMENT; só álbum casa número/título), remontando o dicionário e preservando capa/letra/COMMENT/vocabulário alheio, com `--max-workers` (teto 3)/`--resume`/`--incremental`/`--undo` equivalentes ao qobuz (`retro_journal.py`: progresso + diário tags/capa/.lrc ao lado do config, 5 execuções); sem login/`--offline`/sem ID, normalização local anterior. `lyrics` completo: Tidal primeiro pelo ID gravado, `lyrics_providers`/tradução do config ou `--provedor`, `.lrc` (`save_lrc`), mesmas salvaguardas. Correção: `--proxy` vale na cascata de letras (sessão `httpx.Client(proxy=...)` injetada na engine do núcleo, download e comando) e o comando `lyrics` respeita providers/tradução do config. Fora (divergência de plataforma/escopo): capas Apple/`--covers-only`/`--suggest-names`/`--report`/`--watch`/`--refazer-pausas` do qobuz não têm equivalente; `GENRE`/ReplayGain de álbum não vêm da API v1 e são preservados. 9 testes novos offline (API falsa) | `tidal_dl/tags_cmd.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/retro_journal.py`, `tidal_dl/lyrics.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/welcome.py`, `tests/unit/test_retro_completo.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

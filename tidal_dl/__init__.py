@@ -10,4 +10,4 @@ if any(a.startswith(("--perfil", "--profile")) for a in _sys.argv) or (
 
     _perfil.preparar_ou_sair(_sys.argv[1:])
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"
