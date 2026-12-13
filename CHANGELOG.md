@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.2.2 (não lançado)
+## Não lançado
+
+## 0.2.2 - 2026-12-13
+- **Release de retomada (Fase 0 do núcleo compartilhado com o qobuz-dl-ultra):** a versão no código
+  estava em 0.1.1 com duas versões acumuladas sem lançar; esta release junta tudo. Corrigido um
+  `NameError` que quebrava os comandos `lyrics` e `inspect` (variável `directory` usada antes de
+  ser definida), removidos resquícios (`tidal_dl/downloader.py.bak`, `validar_testes.py`,
+  `setup.py` legado), criados `SKILL.md`/`todo.md` como memória do projeto e configurados
+  mypy (com baseline) e Vulture no `pyproject.toml`.
 - **Aviso de letras aparecia só no modo sequencial.** Bug de gating: `if not self._parallel` fazia
   a busca de letra rodar 100% muda no modo paralelo (o padrão pra álbuns com >1 item). Agora avisa
   nos dois modos, mostrando a origem (Tidal/LRCLIB), com um `asyncio.Lock` só na IMPRESSÃO das duas
@@ -31,7 +39,6 @@
   de artista/playlist em `api.py`.
 - "Qualidade solicitada" renomeado pra "Qualidade alvo" no cabeçalho do álbum.
 
-## 0.2.1 (não lançado)
 - **Terminal não mente mais sobre a qualidade real.** O cabeçalho do álbum mostrava um bit_depth
   *adivinhado* a partir do tier reportado pelo álbum (que pode não bater com o que o Tidal entrega
   de fato por faixa) -- agora mostra a qualidade *solicitada* (honesta), e a linha "Concluído" de

@@ -29,7 +29,7 @@ class CustomHelpFormatter(argparse.RawTextHelpFormatter):
             term_width = shutil.get_terminal_size((100, 24)).columns
         except Exception:
             term_width = 100
-        max_pos = min(50, max(24, int(term_width * 0.4)))
+        max_pos = min(max_help_position, max(24, int(term_width * 0.4)))
         super().__init__(prog, indent_increment, max_pos, term_width)
 
 

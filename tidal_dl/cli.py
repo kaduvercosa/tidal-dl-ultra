@@ -314,6 +314,9 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
                 paths["config_file"]
             ) else TidalDLSettings()
             kind = OFFLINE.get(command, "login")
+            from tidal_dl import doctor
+
+            directory = os.path.expanduser(doctor.resolve_directory(paths["config_file"]) or settings.directory)
             if kind == "login":
                 return await cmd_login(args, settings, paths)
             if kind == "logout":
@@ -330,10 +333,8 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
                 from tidal_dl.inspect_cmd import cmd_inspect
 
                 return await cmd_inspect(args, directory=directory)
-            from tidal_dl import doctor
             from tidal_dl.library_cmd import cmd_library, cmd_scan
 
-            directory = os.path.expanduser(doctor.resolve_directory(paths["config_file"]) or settings.directory)
             if kind == "doctor":
                 results = doctor.run_checks(
                     config_file=paths["config_file"], downloads_db=paths["tidal_db"],

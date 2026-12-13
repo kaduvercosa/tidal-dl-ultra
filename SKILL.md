@@ -1,0 +1,75 @@
+# SKILL.md — memória do projeto tidal-dl-ultra
+
+> Este arquivo é a memória oficial do projeto (mesma convenção do
+> qobuz-dl-ultra): ao alterar o projeto, atualize as seções afetadas e
+> acrescente uma linha ao registro de alterações no fim. Não invente fatos;
+> corrija informações desatualizadas quando encontrá-las.
+
+## 1. O que é
+
+Downloader de terminal para o Tidal (Lossless/Hi-Res, FLAC até 24-bit/192
+kHz), irmão do qobuz-dl-ultra: mesma organização de pastas/nomes, mesmo
+catálogo local (`library.db`), mesma sentinela `.streamrip.json`. Uma
+biblioteca que mistura os dois serviços funciona com os dois programas.
+Versão do pacote: `0.2.2` (`tidal_dl/__init__.py`).
+
+## 2. Regras que não se quebram
+
+- **Núcleo 100% Python puro**: instala no a-Shell (iOS/iPadOS) sem compilar
+  nada. Dependências obrigatórias: `httpx`, `mutagen`, `colorama`,
+  `prompt_toolkit`, `tqdm`. Recursos compilados (`rapidfuzz`, `brotli`,
+  `cryptography`, `keyring`) são extras opcionais com degradação elegante.
+- **Somente streams sem criptografia de áudio.** Vídeo HLS com AES-128 é o
+  mecanismo padrão do formato (a chave vem no manifesto da sessão
+  autenticada), não DRM.
+- **Honestidade de qualidade**: o terminal mostra a qualidade alvo e a
+  real entregue por faixa; fallback de tier só quando a API confirma
+  indisponibilidade, nunca por falha de rede/auth.
+- Código, comentários, mensagens, testes e commits em **português
+  brasileiro**.
+- Testes nunca tocam a rede real: Tidal falso em `tests/unit/fakes.py` e
+  `scenario.py`; a camada HTTP (`net.py`) é injetável.
+
+## 3. Arquitetura (resumo)
+
+- `tidal_dl/api.py` + `auth.py`: cliente da API e login (PKCE para
+  Lossless/Hi-Res; device-code só AAC 320). Token em `credentials.json`
+  (0600) ou keyring quando existe.
+- `tidal_dl/downloader.py` + `manifest.py` + `fmp4.py` + `hls.py`:
+  download DASH (FLAC em MP4 fragmentado, remux em Python puro), HLS de
+  vídeo, retomada por Range/segmento, pastas `[IN PROGRESS]`/`[INCOMPLETE]`.
+- `tidal_dl/metadata.py`: tags FLAC/M4A/MP3, ReplayGain, capa, IDs do
+  Tidal (`TIDALTRACKID`/`TIDALALBUMID`), UPC.
+- `tidal_dl/lyrics.py` + `lyrics_cmd.py`: letra do Tidal com reforço
+  Musixmatch → LRCLIB; comando retroativo `lyrics`.
+- `tidal_dl/library_scan.py` + `library_db.py` + `sentinel.py` +
+  `favorites_sync.py`: catálogo local, scan offline, sync de favoritos.
+- `tidal_dl/cli.py` + `commands.py` + `core.py` + `ui.py` +
+  `interactive_ui.py`: CLI, modo interativo (prompt_toolkit), progresso
+  sequencial/paralelo.
+
+## 4. Qualidade
+
+- `pytest` (322 testes em 2026-12-13), Ruff com política declarada no
+  `pyproject.toml` (`E9,F` no repositório inteiro; ampliar aos poucos),
+  mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
+  (corrigir um a um e tirar da lista), Vulture `--min-confidence 80`.
+- O workflow de CI com mypy/Vulture ainda **não** existe: o app do GitHub
+  usado para abrir PRs não tem permissão de Workflows. O conteúdo pronto
+  fica no corpo do PR da Fase 0 para adição manual em
+  `.github/workflows/qualidade.yml`.
+
+## 5. Rumo: núcleo compartilhado com o qobuz-dl-ultra
+
+Plano desenhado em 2026-12-13: extrair um pacote `ultra-core` (repositório
+separado, PyPI) com letras, tags genéricas, biblioteca, UI e configuração,
+mantendo os dois programas e suas CLIs. Fases: 0) esta release de retomada;
+1) letras; 2) tags; 3) biblioteca; 4) UI/config; 5) reavaliar um terceiro
+serviço como adaptador. Auth, API, manifesto e orquestração
+(`cli`/`core`/`downloader`) ficam em cada programa.
+
+## 6. Registro de alterações
+
+| Data | Alteração | Arquivos principais |
+| :--- |:--- |:--- |
+| 2026-12-13 | **Fase 0 — release 0.2.2 de retomada:** versão 0.1.1 → 0.2.2 juntando as seções não lançadas 0.2.1/0.2.2 do changelog; corrigido `NameError` nos comandos `lyrics`/`inspect` (`directory` usado antes da definição); removidos `downloader.py.bak`, `validar_testes.py` e `setup.py`; criados este `SKILL.md` e o `todo.md`; Ruff `E9,F` declarado, mypy com baseline e Vulture configurados no `pyproject.toml` (workflow de CI aguarda adição manual); `CustomHelpFormatter` respeita `max_help_position`; handler de SIGINT com parâmetros `_` | `tidal_dl/__init__.py`, `tidal_dl/cli.py`, `tidal_dl/commands.py`, `tidal_dl/core.py`, `tidal_dl/progress.py`, `CHANGELOG.md`, `pyproject.toml`, `SKILL.md`, `todo.md` |
