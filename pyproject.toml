@@ -22,9 +22,9 @@ classifiers = [
 
 # NÚCLEO 100% Python puro: instala no a-Shell (iOS) sem compilar nada.
 dependencies = [
-    # Núcleo compartilhado com o qobuz-dl-ultra (letras e tags); faixa
+    # Núcleo compartilhado com o qobuz-dl-ultra (letras, tags e biblioteca); faixa
     # estreita porque a API ainda é 0.x. Python puro, instala no a-Shell.
-    "ultra-core>=0.2.0,<0.3",
+    "ultra-core>=0.3.0,<0.4",
     "httpx",
     "mutagen",
     "colorama>=0.4.6",
@@ -73,7 +73,7 @@ warn_unused_ignores = true
 
 # Baseline (2026-12-13): módulos com erros de tipagem pré-existentes ficam
 # fora até serem corrigidos um a um; todo o resto já é verificado.
-# O ultra-core 0.2 publica py.typed; o override só tolera instalação antiga/sem tipos.
+# O ultra-core publica py.typed; o override só tolera instalação antiga/sem tipos.
 [[tool.mypy.overrides]]
 module = ["ultra_core.*"]
 ignore_missing_imports = true
@@ -86,7 +86,6 @@ module = [
     "tidal_dl.downloader",
     "tidal_dl.favorites_sync",
     "tidal_dl.fuzzy",
-    "tidal_dl.library_db",
     "tidal_dl.lyrics_cmd",
     "tidal_dl.manifest",
     "tidal_dl.models",

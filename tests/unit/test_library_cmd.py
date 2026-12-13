@@ -14,7 +14,7 @@ from tidal_dl.models import Page
 
 @pytest.fixture(autouse=True)
 def sem_mutagen(monkeypatch):
-    monkeypatch.setattr(ls, "_read_tags", lambda p: {})
+    monkeypatch.setattr("ultra_core.biblioteca.scan._read_tags", lambda p, chaves=(): {})
 
 
 @pytest.fixture

@@ -20,8 +20,12 @@ def test_with_version():
 def test_album_derivados():
     a = _album(version="Deluxe", type="EP", artists=[{"name": "A", "type": "MAIN"}, {"name": "B", "type": "FEATURED"}],
                audioQuality="HI_RES_LOSSLESS")
-    assert (a.full_title, a.album_artist, a.year, a.release_type, a.max_quality_rank) == ("X (Deluxe)", "A", "2020", "EP", 4)
-    assert _album(type="SINGLE").release_type == "Single" and _album(type="ALBUM").release_type == "Album"
+    # Release type pela heurística única (ultra-core): 10 faixas = Album,
+    # mesmo com type=EP/SINGLE da API (igual ao qobuz).
+    assert (a.full_title, a.album_artist, a.year, a.release_type, a.max_quality_rank) == ("X (Deluxe)", "A", "2020", "Album", 4)
+    assert _album(type="SINGLE", numberOfTracks=2).release_type == "Single"
+    assert _album(type="ALBUM", numberOfTracks=5).release_type == "EP"
+    assert _album(type="EP", numberOfTracks=0).release_type == "EP"  # sem contagem, vale a API
     assert _album(releaseDate="").year == "0000"
 
 

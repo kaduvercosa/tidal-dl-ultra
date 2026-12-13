@@ -1,6 +1,32 @@
 # Changelog
 
 ## Não lançado
+- **Biblioteca pelo ultra-core e comandos de organização (Fase 3 do núcleo
+  compartilhado):** a dependência sobe para `ultra-core>=0.3.0,<0.4` e o catálogo
+  (`library.db`, schema único v6 — um banco v1 antigo migra sem perda), o banco de
+  dedup (`tidal_dl.db`, schema único com migração sem perda e cópia `.bak`), a
+  sentinela `.streamrip.json` (payload único; sentinelas antigas do qobuz e do tidal
+  continuam lidas), os nomes de pasta/faixa e o `scan` passam a ser os mesmos do
+  qobuz-dl-ultra, parametrizados pelo vocabulário do Tidal (`source`, tag
+  `TIDALALBUMID`, `tidal_dl.db`). **Padrões de nome novos** (só para quem não tem as
+  chaves no `config.ini`; templates configurados continuam valendo): pasta
+  `{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]`
+  (`[FLAC 24]`/`[AAC]`/`[ATMOS]`, nunca `[ATMOS ]`), faixa
+  `{track_number}. {track_title_base} {explicit}` (título sem a versão e explícito
+  como `🅴`, em vez de `(Explicit)`), playlist em `Playlist/<nome>` (singular) com
+  faixas `artista - título` sem índice e só `.m3u8` com `#EXTINF`; sanitização
+  fullwidth (`AC／DC`) + reservados do Windows, truncamento no meio e release type
+  pela heurística do qobuz (contagem de faixas vale mais que o tipo da API).
+  **Comandos novos**, com as mesmas flags do qobuz: `duplicates`/`dups`
+  (`--mover`/`--desfazer`/`--por-isrc`/`--versoes`/`--historico`/`--json`; nunca
+  apaga, sobras vão para `_duplicatas` com diário; o download passa a gravar o
+  histórico de faixas em `tidal_dl.db`), `cleanup`/`clean` (`--apagar`/`--idade`,
+  simula por padrão), `organize`/`rename` (`-ff`/`-tf`/`--dry-run`/`--show-files`/
+  `--include-playlists`/`--no-undo`/`--undo`/`--undo-list`, com journal ao lado do
+  `config.ini`) e `inspect` expandido (arquivo ou pasta, `--resumo`/`--auditar`/
+  `--json`, mantendo `--limit`; tags/capa/sentinela pelo núcleo — o inspetor
+  completo do qobuz, com navegador e análise espectral, fica para uma fatia
+  seguinte).
 - **Unificação com o qobuz-dl-ultra, lote 1 (parte Tidal):** o download passa a gravar o
   COMMENT técnico no mesmo formato do qobuz (`Fonte: Tidal`, qualidade entregue, máximo no
   Tidal quando o catálogo oferece tier acima, hi-res, duração, tipo, lançamento, `Trk ID`,

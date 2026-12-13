@@ -330,11 +330,10 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
     from ultra_core.letras.engine import LyricsCandidate, LyricsEngine
 
     class _EngineTidal(LyricsEngine):
-        # As tabelas são montadas em tempo de execução; o núcleo 0.2 (com
-        # py.typed) as tipa como tuplas de tamanho fixo, daí os ignores.
+        # As tabelas são montadas em tempo de execução a partir das do núcleo.
         # Tidal primeiro; o provedor "qobuz" do núcleo sai (sem resposta do
         # Qobuz ele nunca entrega nada neste programa).
-        PROVIDERS: tuple[str, ...] = ("_provider_tidal",) + tuple(  # type: ignore[assignment]
+        PROVIDERS: tuple[str, ...] = ("_provider_tidal",) + tuple(
             nome for nome in LyricsEngine.PROVIDERS if nome != "_provider_qobuz"
         )
         PROVIDER_RANKS = {
@@ -345,12 +344,12 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
         # Com tradução pedida, a letra sincronizada do Tidal fica de reserva
         # enquanto as fontes que traduzem tentam a versão bilíngue (mesmo
         # papel do provedor Qobuz no qobuz-dl-ultra).
-        TRANSLATION_SEEKERS: tuple[str, ...] = ("_provider_tidal",) + tuple(  # type: ignore[assignment]
+        TRANSLATION_SEEKERS: tuple[str, ...] = ("_provider_tidal",) + tuple(
             nome
             for nome in LyricsEngine.TRANSLATION_SEEKERS
             if nome != "_provider_qobuz"
         )
-        TRANSLATING_PROVIDERS: tuple[str, ...] = tuple(  # type: ignore[assignment]
+        TRANSLATING_PROVIDERS: tuple[str, ...] = tuple(
             nome
             for nome in LyricsEngine.TRANSLATING_PROVIDERS
             if nome != "_provider_qobuz"

@@ -110,8 +110,9 @@ async def cmd_scan(
     if not lib.get_albums(SOURCE):
         ui.warn(
             "O catálogo está vazio. Rode `tidal-dl sync-favorites` antes para o scan "
-            "poder casar pastas com seus favoritos (pastas com tag QOBUZALBUMID "
-            "ainda serão adotadas)."
+            "poder casar pastas com seus favoritos (pastas com tag TIDALALBUMID "
+            "ainda serão adotadas; sentinelas do qobuz entram pelo "
+            "`tidal-dl library reconcile`)."
         )
 
     def progress(i, total, folder):

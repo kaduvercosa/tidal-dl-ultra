@@ -225,12 +225,115 @@ def lyrics_args(sub):
 
 def inspect_args(sub):
     p = sub.add_parser(
-        "inspect", help="inspeciona qualidade, tags e letras dos arquivos locais",
-        description="Mostra codec, profundidade, sample rate e presença de letras sem alterar arquivos.",
+        "inspect", usage="tidal-dl inspect [opções] [ARQUIVO_OU_PASTA]",
+        help="inspeciona tags, capa, letras e sentinela de um arquivo de áudio local",
+        description="Mostra dados técnicos, tags organizadas, capa, letra, sentinela da "
+                    "pasta e um diagnóstico do que falta corrigir, sem alterar arquivos. "
+                    "Com um ARQUIVO inspeciona direto; com uma PASTA (ou sem argumento, "
+                    "a pasta de downloads) resume todas as faixas dela.",
     )
-    p.add_argument("DIR", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
-    p.add_argument("--json", action="store_true", default=False, help="imprime relatório JSON")
+    p.add_argument("caminho", nargs="?", default=None, metavar="ARQUIVO_OU_PASTA",
+                   help="arquivo de áudio (inspeciona direto) ou pasta (resume as faixas; "
+                        "padrão: diretório de downloads)")
+    p.add_argument("--resumo", action="store_true", default=False,
+                   help="resume todas as faixas da pasta (formato, qualidade, capa, problemas)")
+    p.add_argument("--auditar", action="store_true", default=False,
+                   help="com PASTA: confere se o nome da pasta, a sentinela e o comentário "
+                        "de cada arquivo batem com a qualidade real do áudio (só leitura; "
+                        "implica --resumo)")
+    p.add_argument("--json", action="store_true", default=False,
+                   help="imprime só o JSON do relatório (para scripts); com PASTA, o resumo dela")
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
+    return p
+
+
+def duplicates_args(sub):
+    p = sub.add_parser(
+        "duplicates", aliases=["dups"],
+        usage="tidal-dl duplicates [PASTA] [--por-isrc] "
+              "[--mover | --desfazer | --historico | --versoes] [--json]",
+        help="acha faixas repetidas e tira as sobras do caminho (sem apagar)",
+        description="Acha faixas repetidas (MD5 do áudio FLAC, ID/ISRC ou metadados) e "
+                    "diz qual cópia ficaria: FLAC antes de outros formatos, depois o "
+                    "maior arquivo. Por padrão só lista. Com --mover, as sobras vão para "
+                    "PASTA/_duplicatas (nada é apagado); --desfazer devolve tudo. "
+                    "--por-isrc também junta a mesma gravação em lançamentos diferentes; "
+                    "--versoes só informa a mesma música em versões diferentes; "
+                    "--historico lista faixas baixadas mais de uma vez.",
+    )
+    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None,
+                   help="biblioteca a verificar (padrão: directory do config.ini)")
+    grupo = p.add_mutually_exclusive_group()
+    grupo.add_argument("--mover", action="store_true", default=False,
+                       help="move as cópias a mais para PASTA/_duplicatas")
+    grupo.add_argument("--desfazer", action="store_true", default=False,
+                       help="devolve ao lugar o que o último --mover tirou")
+    grupo.add_argument("--historico", action="store_true", default=False,
+                       help="lista as faixas baixadas mais de uma vez (do histórico de downloads)")
+    grupo.add_argument("--versoes", action="store_true", default=False,
+                       help="só informa a mesma música em versões diferentes (remaster, ao vivo, "
+                            "deluxe...), mesmo artista e título-base com ISRC diferente; nunca move")
+    p.add_argument("--por-isrc", dest="por_isrc", action="store_true", default=False,
+                   help="também agrupa arquivos com o mesmo ISRC (a mesma gravação em "
+                        "lançamentos diferentes, que o MD5 do áudio não pega)")
+    p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
+    return p
+
+
+def cleanup_args(sub):
+    p = sub.add_parser(
+        "cleanup", aliases=["clean"],
+        usage="tidal-dl cleanup [PASTA] [--apagar] [--idade HORAS]",
+        help="limpa temporários abandonados e pastas vazias (simula por padrão)",
+        description="Remove temporários de download abandonados (.part, ~tmp_* e similares, "
+                    "parados há mais de 24 h) e pastas que ficaram vazias. Por padrão só "
+                    "mostra o que seria removido; --apagar remove de verdade. Nunca toca "
+                    "em áudio, capas, letras ou relatórios.",
+    )
+    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None,
+                   help="biblioteca a limpar (padrão: directory do config.ini)")
+    p.add_argument("--apagar", action="store_true", default=False,
+                   help="remove de verdade (sem isto, só simula)")
+    p.add_argument("--idade", type=float, default=None, metavar="HORAS",
+                   help="idade mínima dos temporários, em horas (padrão: 24)")
+    return p
+
+
+def organize_args(sub):
+    p = sub.add_parser(
+        "organize", aliases=["rename"],
+        usage="tidal-dl organize [opções] [PASTA]",
+        help="reaplica os formatos na biblioteca local (com prévia e undo)",
+        description="Reaplica os formatos de pasta e faixa aos arquivos locais, sem "
+                    "consultar o Tidal nem alterar áudio ou tags. Use --dry-run para uma "
+                    "prévia somente leitura e --show-files para ver cada caminho. Destinos "
+                    "já existentes não são sobrescritos. A pasta Playlist é preservada por "
+                    "padrão; --include-playlists a inclui. Ao mudar a pasta de um álbum, os "
+                    "demais arquivos dela, inclusive ocultos, acompanham as faixas. O "
+                    "journal permite --undo, mas não é backup dos arquivos: faça uma cópia "
+                    "independente antes da execução real.",
+    )
+    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None,
+                   help="biblioteca a reorganizar (padrão: directory do config.ini)")
+    p.add_argument("-ff", "--folder-format", dest="folder_format", default=None,
+                   metavar="FORMATO",
+                   help="formato de pasta a aplicar (padrão: folder_format do config.ini)")
+    p.add_argument("-tf", "--track-format", dest="track_format", default=None,
+                   metavar="FORMATO",
+                   help="formato de faixa a aplicar (padrão: track_format do config.ini)")
+    p.add_argument("--dry-run", action="store_true", default=False,
+                   help="prévia somente leitura; não move arquivos nem cria journal")
+    p.add_argument("--show-files", action="store_true", default=False,
+                   help="com --dry-run, lista cada arquivo e os caminhos relativos")
+    p.add_argument("--include-playlists", action="store_true", default=False,
+                   help="inclui a pasta Playlist (por padrão, ela é preservada)")
+    p.add_argument("--no-undo", action="store_true", default=False,
+                   help="não registra movimentos para --undo (não recomendado)")
+    undo = p.add_mutually_exclusive_group()
+    undo.add_argument("--undo", nargs="?", const="last", metavar="ID", default=None,
+                      help="restaura a última execução ou a execução informada no journal")
+    undo.add_argument("--undo-list", dest="undo_list", action="store_true", default=False,
+                      help="lista as execuções registradas disponíveis para desfazer")
     return p
 
 
@@ -274,7 +377,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", metavar="comando", title="comandos")
     for fn in (login_args, logout_args, user_args, dl_args, search_args, lucky_args,
                sync_favorites_args, scan_args, library_args, doctor_args, stats_args,
-               lyrics_args, inspect_args, tags_args, config_args):
+               lyrics_args, inspect_args, tags_args, duplicates_args, cleanup_args,
+               organize_args, config_args):
         fn(sub)
     # Flags globais também DEPOIS do subcomando, igual ao qobuz-dl-ultra
     # (``tidal-dl dl URL --quiet``). default=SUPPRESS: a ausência depois do

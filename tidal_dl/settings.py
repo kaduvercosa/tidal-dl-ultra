@@ -12,9 +12,14 @@ import os
 from dataclasses import dataclass, field, fields
 from typing import Any
 
+from ultra_core.biblioteca.nomes import (
+    PLACEHOLDERS_PASTA_PLAYLIST,
+)
+
 from tidal_dl.constants import (
     DEFAULT_FOLDER,
     DEFAULT_MULTIPLE_DISC_TRACK,
+    DEFAULT_PLAYLIST_FOLDER,
     DEFAULT_QUALITY,
     DEFAULT_TRACK,
     FOLDER_PLACEHOLDERS,
@@ -61,7 +66,7 @@ class TidalDLSettings:
     requests_per_minute: int = 240
     delay: float = 0.0  # pausa (s) entre faixas
     remux: str = "auto"  # auto | python | ffmpeg | none
-    playlist_folder: str = "Playlists/{playlist_title}"
+    playlist_folder: str = DEFAULT_PLAYLIST_FOLDER  # "Playlist/{playlist_title}" (singular, igual ao qobuz)
     accent_color: str = ""
 
     # -- validação ---------------------------------------------------------
@@ -80,6 +85,7 @@ class TidalDLSettings:
             ("folder_format", self.folder_format, FOLDER_PLACEHOLDERS),
             ("track_format", self.track_format, TRACK_PLACEHOLDERS),
             ("multiple_disc_track_format", self.multiple_disc_track_format, TRACK_PLACEHOLDERS),
+            ("playlist_folder", self.playlist_folder, PLACEHOLDERS_PASTA_PLAYLIST),
         ):
             bad = validate_template(tpl, allowed)
             if bad:
