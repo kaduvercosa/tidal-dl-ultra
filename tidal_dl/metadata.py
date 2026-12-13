@@ -1,8 +1,19 @@
 """Tags de áudio (FLAC/M4A) e capa.
 
-A montagem dos tags (``build_tags``) é PURA e testável; a gravação usa
-``mutagen`` com import tardio. O que é gravado espelha o qobuz-dl-ultra
-(ISRC, BARCODE, ReplayGain, IDs do serviço para o ``scan`` casar por tag).
+A montagem dos tags (``build_tags``) é PURA e testável e continua aqui: é o
+vocabulário do Tidal (ISRC, BARCODE, ReplayGain, ``TIDALTRACKID``/
+``TIDALALBUMID`` para o ``scan`` casar por tag). A GRAVAÇÃO é delegada ao
+núcleo compartilhado (``ultra_core.tags.gravar_tags``, Fase 2), com o
+vocabulário do Tidal descrito em ``vocabulario_tidal()``; os imports são
+tardios, como os do ``mutagen`` eram, para o programa abrir mesmo sem as
+dependências de tags (quem chama avisa e mantém o arquivo).
+
+Comportamento do caminho de download, preservado de propósito:
+``preservar_desconhecidas=False`` (limpeza total, como o ``clear()``/
+``delete()`` antigos -- arquivo recém-baixado não herda tag de ninguém) e
+``multi_value_fields`` vazio (o download sempre gravou ``ARTIST`` etc. como
+texto único ``"A, B"``; quebrar em valores múltiplos é normalização do
+comando retroativo ``tags``, não uma mudança silenciosa do download).
 """
 
 from __future__ import annotations
@@ -92,65 +103,73 @@ def build_tags(
     return {k: str(v) for k, v in tags.items() if v not in (None, "", 0)}
 
 
+def vocabulario_tidal():
+    """Vocabulário do Tidal para o núcleo de tags (IDs e links do COMMENT).
+
+    As linhas de link (``Faixa Tidal: https://...``) ainda não são montadas
+    pelo download -- ``build_tags`` não grava COMMENT --, mas declarar o
+    vocabulário já faz o comando retroativo ``tags`` derivar as link tags
+    (``TIDAL_TRACK_URL`` etc.) de um COMMENT que as tenha, sem tocar nas
+    tags de link de outro serviço (ex.: ``QOBUZ_APP_TRACK_URL``), que o
+    núcleo preserva como vocabulário alheio.
+    """
+    from ultra_core.tags import VocabularioServico  # noqa: PLC0415
+
+    return VocabularioServico(
+        nome_fonte="Tidal",
+        chave_id_faixa="TIDALTRACKID",
+        chave_id_album="TIDALALBUMID",
+        links=(
+            ("Faixa Tidal:", "TIDAL_TRACK_URL", "Tidal (faixa)"),
+            ("Álbum Tidal:", "TIDAL_ALBUM_URL", "Tidal (álbum)"),
+            ("Artista Tidal:", "TIDAL_ARTIST_URL", "Tidal (artista)"),
+        ),
+    )
+
+
+def _opcoes_download():
+    """Opções de gravação do download: o comportamento de sempre (ver topo)."""
+    from ultra_core.tags import OpcoesTags  # noqa: PLC0415
+
+    return OpcoesTags(preservar_desconhecidas=False, multi_value_fields=frozenset())
+
+
 def tag_flac(path: str, tags: dict[str, str], cover: Optional[bytes] = None) -> None:
-    from mutagen.flac import FLAC, Picture  # noqa: PLC0415
+    from ultra_core.tags import gravar_tags, ler_capa  # noqa: PLC0415
 
-    audio = FLAC(path)
-    audio.clear()
-    for key, value in tags.items():
-        audio[key] = [value]
-    if cover:
-        pic = Picture()
-        pic.type = 3  # capa frontal
-        pic.mime = image_mime(cover)
-        pic.data = cover
-        audio.clear_pictures()
-        audio.add_picture(pic)
-    audio.save()
-
-
-def _freeform(value: str) -> list:
-    from mutagen.mp4 import MP4FreeForm  # noqa: PLC0415
-
-    return [MP4FreeForm(value.encode("utf-8"))]
+    # O `clear()` antigo apagava as tags mas NÃO as imagens: sem capa nova,
+    # a capa já embutida ficava. Na limpeza total do núcleo, capa ausente
+    # apaga a existente -- então a existente é relida e entregue de volta
+    # (só a primeira imagem; o download grava no máximo uma capa frontal).
+    capa = cover if cover else ler_capa(path)
+    gravar_tags(path, tags, capa=capa, opcoes=_opcoes_download(),
+                vocabulario=vocabulario_tidal())
 
 
 def tag_m4a(path: str, tags: dict[str, str], cover: Optional[bytes] = None) -> None:
-    from mutagen.mp4 import MP4, MP4Cover  # noqa: PLC0415
+    from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
-    audio = MP4(path)
-    audio.delete()
-    audio["\xa9nam"] = [tags.get("TITLE", "")]
-    audio["\xa9ART"] = [tags.get("ARTIST", "")]
-    audio["aART"] = [tags.get("ALBUMARTIST", "")]
-    audio["\xa9alb"] = [tags.get("ALBUM", "")]
-    audio["trkn"] = [(int(tags.get("TRACKNUMBER", 0) or 0), int(tags.get("TRACKTOTAL", 0) or 0))]
-    audio["disk"] = [(int(tags.get("DISCNUMBER", 1) or 1), int(tags.get("DISCTOTAL", 1) or 1))]
-    if tags.get("DATE"):
-        audio["\xa9day"] = [tags["DATE"]]
-    if tags.get("GENRE"):
-        audio["\xa9gen"] = [tags["GENRE"]]
-    if tags.get("COPYRIGHT"):
-        audio["cprt"] = [tags["COPYRIGHT"]]
-    if tags.get("LYRICS"):
-        audio["\xa9lyr"] = [tags["LYRICS"]]
-    if tags.get("BPM"):
-        audio["tmpo"] = [int(tags["BPM"])]
-    if tags.get("ITUNESADVISORY"):
-        audio["rtng"] = [1]
-    for key in ("ISRC", "BARCODE", "TIDALTRACKID", "TIDALALBUMID", "UNSYNCEDLYRICS",
-                "REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK",
-                "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_ALBUM_PEAK"):
-        if tags.get(key):
-            audio[f"----:com.apple.iTunes:{key}"] = _freeform(tags[key])
-    if cover:
-        fmt = MP4Cover.FORMAT_PNG if image_mime(cover) == "image/png" else MP4Cover.FORMAT_JPEG
-        audio["covr"] = [MP4Cover(cover, imageformat=fmt)]
-    audio.save()
+    # O `delete()` antigo apagava tudo (inclusive a capa) e o disco ausente
+    # virava (1, 1); os dois comportamentos são mantidos. Diferenças que o
+    # núcleo impõe e não mudam o significado: átomo de texto vazio e
+    # `trkn (0, 0)` não são mais gravados (ausência = mesmo recado), e uma
+    # chave fora da lista antiga agora vira freeform em vez de ser ignorada.
+    completas = dict(tags)
+    if completas.get("DISCNUMBER") in (None, "", "0"):
+        completas["DISCNUMBER"] = "1"
+    if completas.get("DISCTOTAL") in (None, "", "0"):
+        completas["DISCTOTAL"] = "1"
+    gravar_tags(path, completas, capa=cover, opcoes=_opcoes_download(),
+                vocabulario=vocabulario_tidal())
 
 
 def tag_file(path: str, tags: dict[str, str], cover: Optional[bytes] = None) -> None:
-    """Grava tags conforme a extensão. Levanta em erro (quem chama decide)."""
+    """Grava tags conforme a extensão. Levanta em erro (quem chama decide).
+
+    Só FLAC/M4A (e ``.mp4`` de áudio), como sempre: MP3 não é formato de
+    download do Tidal aqui -- quem retagueia MP3 é o comando ``tags``,
+    direto pelo núcleo.
+    """
     ext = os.path.splitext(path)[1].lower()
     if ext == ".flac":
         tag_flac(path, tags, cover)
@@ -167,6 +186,12 @@ def tag_video_file(path: str, video: Video, *, album: Optional[Album] = None,
     MPEG-TS não possui um padrão de tags equivalente; nesse caso o downloader
     mantém o arquivo e grava um sidecar JSON. MP4 recebe tags nativas que
     players de iOS, macOS e bibliotecas de mídia reconhecem.
+
+    Fica LOCAL de propósito (não delega ao ``ultra_core.tags``): é contêiner
+    de VÍDEO, não faixa de áudio -- só preenche título/artista/álbum/capa e
+    o ``TIDALVIDEOID``, sem apagar átomo nenhum do contêiner e sem a
+    semântica de faixa (número/total, link tags) do núcleo. Se um dia o
+    núcleo ganhar um modo vídeo, esta função é o ponto de troca.
     """
     from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm  # noqa: PLC0415
 
