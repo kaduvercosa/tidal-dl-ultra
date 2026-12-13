@@ -296,17 +296,56 @@ def stats_args(sub):
     return sub.add_parser("stats", help="estatísticas dos seus downloads")
 
 
+def _add_retro_args(p) -> None:
+    """Salvaguardas dos retroativos, iguais às do qobuz: workers/resume/undo."""
+    p.add_argument("--max-workers", "--concurrency", dest="max_workers",
+                   type=int, metavar="N", default=None,
+                   help="arquivos processados ao mesmo tempo (padrão: max_workers "
+                        "do config.ini, ou 1; máximo efetivo: 3)")
+    skip = p.add_mutually_exclusive_group()
+    skip.add_argument("--resume", action="store_true", default=False,
+                      help="continua uma execução interrompida (CTRL+C, queda de "
+                           "rede) e refaz os arquivos com falha: pula os já feitos")
+    skip.add_argument("--incremental", action="store_true", default=False,
+                      help="só processa arquivos novos ou alterados desde a última "
+                           "execução nesta pasta (mais os com falha)")
+    p.add_argument("--no-undo", dest="no_undo", action="store_true", default=False,
+                   help="não guarda o estado anterior; sem isso cada execução cria "
+                        "um registro para desfazer (são mantidas as 5 últimas)")
+    undo = p.add_mutually_exclusive_group()
+    undo.add_argument("--undo", nargs="?", const="last", metavar="ID", default=None,
+                      help="desfaz uma execução (a mais recente, ou a do ID dado; "
+                           "veja --undo-list) e não consulta o Tidal")
+    undo.add_argument("--undo-list", dest="undo_list", action="store_true",
+                      default=False,
+                      help="lista as execuções que podem ser desfeitas")
+    p.add_argument("--undo-force", dest="undo_force", action="store_true",
+                   default=False,
+                   help="com --undo: restaura mesmo arquivos alterados depois")
+
+
 def lyrics_args(sub):
     p = sub.add_parser(
         "lyrics", usage="tidal-dl lyrics [opções] [DIR]",
         help="preenche letras ausentes na biblioteca local",
-        description="Varre FLAC/M4A/MP3, lê artista e faixa dos metadados e busca "
-                    "em Musixmatch e LRCLIB sem baixar o áudio novamente.",
+        description="Varre FLAC/M4A/MP3 e busca a letra na mesma cascata do "
+                    "download: a do próprio Tidal primeiro (pelo TIDALTRACKID "
+                    "gravado, com login), depois as fontes do ultra-core, "
+                    "respeitando lyrics_providers e a tradução do config.ini "
+                    "e o --proxy. Sem login, roda a cascata sem o Tidal.",
     )
     p.add_argument("DIR", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
+    p.add_argument("--provedor", "--lyrics-provider", dest="lyrics_providers",
+                   action="append", metavar="NOME", default=None,
+                   help="busca letras só nesta fonte (vários: separe por vírgula "
+                        "ou repita a opção; a ordem da cascata não muda). Sem a "
+                        "opção, usa lyrics_providers do config.ini")
     p.add_argument("--force", action="store_true", default=False, help="substitui letras já existentes")
-    p.add_argument("--dry-run", action="store_true", default=False, help="não grava; apenas mostra o que faria")
+    p.add_argument("--dry-run", action="store_true", default=False,
+                   help="SIMULA: consulta as fontes e mostra o que faria, sem "
+                        "gravar letra, .lrc nem progresso (também vale p/ --undo)")
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
+    _add_retro_args(p)
     return p
 
 
@@ -448,16 +487,23 @@ def organize_args(sub):
 def tags_args(sub):
     p = sub.add_parser(
         "tags", usage="tidal-dl tags [opções] [DIR]",
-        help="normaliza as tags da biblioteca local (sem rede)",
-        description="Varre FLAC/MP3/M4A, lê as tags e regrava normalizando pelo "
-                    "ultra-core: campos multivalorados, número/total e link tags do "
-                    "Tidal derivadas do COMMENT. Preserva a capa e as tags de outro "
-                    "serviço (ex.: Qobuz). Não busca metadados novos: sem rede, sem API.",
+        help="corrige retroativamente as tags da biblioteca local (API do Tidal)",
+        description="Varre FLAC/MP3/M4A, identifica cada faixa pelo TIDALTRACKID "
+                    "ou pela link tag/COMMENT gravados e remonta as tags a partir "
+                    "dos metadados atuais do Tidal, pelo ultra-core. Preserva a "
+                    "capa, as letras e as tags de outro serviço (ex.: Qobuz). Sem "
+                    "login, com --offline ou sem ID identificável, só normaliza "
+                    "local (multivalorado, número/total, link tags), sem rede. "
+                    "Use --dry-run para simular e --undo para desfazer.",
     )
     p.add_argument("DIR", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
+    p.add_argument("--offline", action="store_true", default=False,
+                   help="não consulta a API: só normaliza as tags locais (sem rede)")
     p.add_argument("--dry-run", action="store_true", default=False,
-                   help="não grava; mostra as mudanças que faria em cada arquivo")
+                   help="SIMULA: mostra o diff real de cada arquivo sem gravar "
+                        "nada (também vale p/ --undo)")
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
+    _add_retro_args(p)
     return p
 
 

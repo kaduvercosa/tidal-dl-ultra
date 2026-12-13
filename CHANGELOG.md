@@ -36,6 +36,29 @@
   álbum baixado com `--no-sentinel` ou por versão antiga fica de fora.
   Vídeo que falhou continua se retomando pelo `dl` (o `retry` é de faixas,
   como no qobuz).
+- **`tags` retroativo completo (API do Tidal)**: `tidal-dl tags [DIR]`
+  identifica cada FLAC/MP3/M4A pelo `TIDALTRACKID` ou pela link
+  tag/COMMENT gravados (só com `TIDALALBUMID`, casa número/disco ou
+  título dentro do álbum) e remonta as tags a partir dos metadados
+  atuais do Tidal, pelo ultra-core — equivalente ao `tags` do
+  qobuz-dl-ultra, com `--dry-run` (diff por campo), `--max-workers`
+  (máximo efetivo 3), `--resume`/`--incremental` e
+  `--undo`/`--undo-list`/`--no-undo`/`--undo-force` (diário ao lado do
+  config, 5 execuções). Capa, letras, COMMENT técnico e vocabulário de
+  outro serviço são preservados; sem login, com `--offline` ou sem ID,
+  cai na normalização local anterior, sem rede.
+- **`lyrics` retroativo completo**: a letra do próprio Tidal entra como
+  primeiro provedor também no comando retroativo (pelo `TIDALTRACKID`
+  gravado, com login), a cascata respeita `lyrics_providers` e a
+  tradução do config.ini (ou `--provedor NOME`), grava `.lrc` quando
+  sincronizada (`save_lrc`) e ganha as mesmas salvaguardas do `tags`
+  (`--max-workers`/`--resume`/`--incremental`/`--undo`, cobrindo letra
+  embutida e `.lrc`). Sem login, continua rodando a cascata sem o Tidal.
+- **Correção: `--proxy` na cascata de letras.** O proxy (flag, config ou
+  ambiente) agora vale também nas fontes de letra do ultra-core — a
+  engine recebe uma sessão HTTP já configurada com o proxy — no download
+  e no comando `lyrics`, que também passou a respeitar
+  `lyrics_providers`/tradução do config.ini.
 
 ## 0.3.1 - 2026-12-13
 

@@ -1,9 +1,17 @@
 """Comando de letras retroativas para uma biblioteca já baixada.
 
-Não depende do login Tidal: lê artista/álbum/faixa dos metadados locais e usa
-a mesma cascata do download (ultra-core, sem o provedor Tidal, que exige a
-API). Arquivos que já possuem
-letra são preservados por padrão; ``--force`` é a única opção que os substitui.
+Equivalente ao ``lyrics`` do qobuz-dl-ultra, com o vocabulário do Tidal:
+varre FLAC/M4A/MP3, lê artista/álbum/faixa/ISRC e o ``TIDALTRACKID`` dos
+metadados locais e busca a letra na mesma cascata do download -- a letra
+do próprio Tidal primeiro (quando há ID gravado e login), depois a
+cascata do ultra-core respeitando ``lyrics_providers``/tradução do
+config.ini (ou ``--provedor``) e o ``--proxy``. Arquivos que já possuem
+letra são preservados por padrão; ``--force`` é a única opção que os
+substitui. Salvaguardas iguais às do qobuz: ``--dry-run``,
+``--max-workers`` (máximo efetivo 3), ``--resume``/``--incremental`` e
+undo (``--undo``/``--undo-list``/``--no-undo``/``--undo-force``, cobrindo
+letra embutida e ``.lrc``; ver ``retro_journal``). Sem login, a cascata
+roda sem o provedor Tidal, como antes.
 """
 
 from __future__ import annotations
@@ -11,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import os
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Optional
 
 from tidal_dl import lyrics, ui
 
@@ -25,6 +33,8 @@ class AudioInfo:
     title: str = ""
     album: str = ""
     has_lyrics: bool = False
+    track_id: Optional[int] = None
+    isrc: str = ""
 
 
 def _value(tags: Any, *keys: str) -> str:
@@ -44,6 +54,8 @@ def read_audio_info(path: str) -> AudioInfo:
     """Lê tags sem alterar o arquivo. Importa mutagen somente quando usado."""
     from mutagen import File  # noqa: PLC0415
 
+    from tidal_dl.tags_cmd import extrair_ids  # noqa: PLC0415
+
     audio = File(path, easy=False)
     if audio is None:
         return AudioInfo(path)
@@ -54,17 +66,41 @@ def read_audio_info(path: str) -> AudioInfo:
         title = _value(tags, "TITLE", "title")
         album = _value(tags, "ALBUM", "album")
         existing = _value(tags, "LYRICS", "UNSYNCEDLYRICS", "lyrics")
+        isrc = _value(tags, "ISRC", "isrc")
+        brutas = {
+            str(k).upper(): [str(v) for v in (v if isinstance(v, list) else [v])]
+            for k, v in dict(tags).items()
+        }
     elif suffix in (".m4a", ".mp4"):
         artist = _value(tags, "\xa9ART", "artist", "ARTIST")
         title = _value(tags, "\xa9nam", "title", "TITLE")
         album = _value(tags, "\xa9alb", "album", "ALBUM")
         existing = _value(tags, "\xa9lyr", "UNSYNCEDLYRICS", "lyrics")
+        isrc = _value(tags, "----:com.apple.iTunes:ISRC")
+        brutas = {}
+        for chave, valores in dict(tags).items():
+            nome = str(chave).rsplit(":", 1)[-1].upper()
+            brutas[nome] = [
+                v.decode("utf-8", "replace") if isinstance(v, bytes) else str(v)
+                for v in (valores if isinstance(valores, list) else [valores])
+            ]
     else:
         artist = _value(tags, "TPE1", "artist")
         title = _value(tags, "TIT2", "title")
         album = _value(tags, "TALB", "album")
         existing = bool(tags.getall("USLT") if hasattr(tags, "getall") else False)
-    return AudioInfo(path, artist, title, album, bool(existing))
+        isrc = _value(tags, "TSRC")
+        brutas = {}
+        if hasattr(tags, "getall"):
+            for frame in tags.getall("TXXX"):
+                brutas[str(frame.desc).upper()] = [str(v) for v in frame.text]
+            for frame in tags.getall("WXXX"):
+                brutas[str(frame.desc).upper()] = [str(frame.url)]
+            comm = tags.getall("COMM")
+            if comm:
+                brutas["COMMENT"] = [str(comm[0].text[0])] if comm[0].text else []
+    track_id, _album_id = extrair_ids(brutas)
+    return AudioInfo(path, artist, title, album, bool(existing), track_id, isrc)
 
 
 def write_lyrics(path: str, plain: str, synced: str) -> None:
@@ -112,66 +148,167 @@ def iter_audio_files(root: str):
                 yield os.path.join(folder, name)
 
 
+def _settings_efetivo(args: Any, settings: Any) -> Any:
+    """Settings do comando: config + ``--provedor`` (vence o config.ini)."""
+    provedores = getattr(args, "lyrics_providers", None)
+    if not provedores:
+        return settings
+    import copy  # noqa: PLC0415
+
+    efetivo = copy.copy(settings) if settings is not None else None
+    if efetivo is None:
+        from tidal_dl.settings import TidalDLSettings  # noqa: PLC0415
+
+        efetivo = TidalDLSettings()
+    efetivo.lyrics_providers = ",".join(
+        nome.strip() for item in provedores for nome in str(item).split(",")
+        if nome.strip()
+    )
+    return efetivo
+
+
 async def cmd_lyrics(
     args: Any,
     *,
     directory: str,
+    settings: Any = None,
+    api: Any = None,
+    journal_base: Optional[str] = None,
     http: Any = None,
     sleep=asyncio.sleep,
 ) -> int:
+    from tidal_dl.retro_journal import DiarioRetro, abrir_progresso, cmd_undo  # noqa: PLC0415
+
     root = os.path.expanduser(getattr(args, "DIR", None) or directory)
+    desfazer = cmd_undo(journal_base, "lyrics", args, ui)
+    if desfazer is not None:
+        return desfazer
     if not os.path.isdir(root):
         ui.error(f"Pasta não encontrada: {root}")
         return 1
+    settings = _settings_efetivo(args, settings)
     own_http = http is None
     if own_http:
-        from tidal_dl.net import create_client  # noqa: PLC0415
+        from tidal_dl.net import create_client, proxy_efetivo  # noqa: PLC0415
 
-        http = create_client(requests_per_minute=60, retries=2, base_delay=1.0, sleep=sleep)
-    buscador = lyrics.BuscadorLetras(http=http)
+        http = create_client(
+            requests_per_minute=60, retries=2, base_delay=1.0, sleep=sleep,
+            proxy=proxy_efetivo(settings) if settings is not None else "",
+        )
+    buscador = lyrics.BuscadorLetras(settings=settings, http=http)
     force = bool(getattr(args, "force", False))
     dry = bool(getattr(args, "dry_run", False))
     limit = int(getattr(args, "limit", None) or 0)
+    workers = int(
+        getattr(args, "max_workers", None)
+        or getattr(settings, "max_workers", None)
+        or 1
+    )
+    workers = max(1, min(workers, 3))  # máximo efetivo, igual ao qobuz
+    save_lrc = bool(getattr(settings, "save_lrc", True))
     stats = {"found": 0, "updated": 0, "skipped": 0, "missing": 0, "failed": 0}
+    progresso = abrir_progresso(
+        journal_base, "lyrics", root,
+        resume=bool(getattr(args, "resume", False)),
+        incremental=bool(getattr(args, "incremental", False)),
+        dry_run=dry, ui=ui,
+    )
+    diario = None
+    if journal_base and not dry and not getattr(args, "no_undo", False):
+        try:
+            diario = DiarioRetro.create(
+                journal_base, "lyrics", root, incluir_lrc=True
+            )
+        except OSError as exc:
+            buscador.fechar()
+            if own_http and http is not None:
+                await http.aclose()
+            ui.error(
+                f"Não foi possível criar o registro para desfazer ({exc}). "
+                "Nada foi alterado. Use --no-undo para rodar sem backup."
+            )
+            return 1
     try:
         files = list(iter_audio_files(root))
+        pulados = 0
+        if progresso is not None:
+            files, pulados = progresso.filter_pending(files)
         if limit > 0:
             files = files[:limit]
         ui.banner("TIDAL-DL-ULTRA  ·  LETRAS RETROATIVAS")
         ui.kv("Pasta", root)
-        ui.kv("Arquivos", len(files))
+        ui.kv("Arquivos", f"{len(files)}" + (f" (+{pulados} pulados)" if pulados else ""))
         ui.kv("Modo", "simulação" if dry else ("substituir existentes" if force else "preencher ausentes"))
-        for index, path in enumerate(files, start=1):
-            try:
-                info = await asyncio.to_thread(read_audio_info, path)
-                label = f"[{index}/{len(files)}] {info.artist} - {info.title}".strip(" -")
-                if not info.artist or not info.title:
-                    stats["missing"] += 1
-                    ui.warn(f"{label}: tags ARTIST/TITLE ausentes")
-                    continue
-                if info.has_lyrics and not force:
-                    stats["skipped"] += 1
-                    continue
-                resultado = await buscador.buscar(
-                    artist=info.artist, title=info.title, album=info.album
-                )
-                source = resultado.source
-                plain = resultado.plain
-                synced = resultado.lrc or ""
-                if not plain and not synced:
-                    stats["missing"] += 1
-                    ui.warn(f"{label}: nenhum provedor encontrou letra")
-                    continue
-                stats["found"] += 1
-                if not dry:
-                    await asyncio.to_thread(write_lyrics, path, plain, synced)
-                    stats["updated"] += 1
-                    ui.ok(f"{label}: letra atualizada ({source})")
-                else:
-                    ui.info(f"{label}: encontraria letra ({source})")
-            except Exception as exc:
-                stats["failed"] += 1
-                ui.error(f"{path}: {exc}")
+        if workers > 1:
+            ui.kv("Workers", workers)
+        semaforo = asyncio.Semaphore(workers)
+
+        async def processar(index: int, path: str) -> None:
+            async with semaforo:
+                status = "ok"
+                try:
+                    info = await asyncio.to_thread(read_audio_info, path)
+                    label = f"[{index}/{len(files)}] {info.artist} - {info.title}".strip(" -")
+                    if not info.artist or not info.title:
+                        stats["missing"] += 1
+                        status = "sem_tags"
+                        ui.warn(f"{label}: tags ARTIST/TITLE ausentes")
+                    elif info.has_lyrics and not force:
+                        stats["skipped"] += 1
+                        status = "ja_tinha"
+                    else:
+                        resposta = None
+                        if api is not None and info.track_id:
+                            resposta = await api.get_lyrics(info.track_id)
+                        resultado = await buscador.buscar(
+                            resposta_tidal=resposta,
+                            artist=info.artist, title=info.title,
+                            album=info.album, isrc=info.isrc,
+                        )
+                        plain, synced = resultado.plain, resultado.lrc or ""
+                        if not plain and not synced:
+                            stats["missing"] += 1
+                            status = "sem_letra"
+                            ui.warn(f"{label}: nenhum provedor encontrou letra")
+                        else:
+                            stats["found"] += 1
+                            if dry:
+                                ui.info(f"{label}: encontraria letra ({resultado.source})")
+                            else:
+                                snap = (
+                                    await asyncio.to_thread(diario.snapshot, path)
+                                    if diario is not None else None
+                                )
+                                await asyncio.to_thread(
+                                    write_lyrics, path, plain, synced
+                                )
+                                if synced and save_lrc:
+                                    lrc_path = os.path.splitext(path)[0] + ".lrc"
+                                    await asyncio.to_thread(
+                                        _gravar_lrc, lrc_path, synced
+                                    )
+                                if diario is not None:
+                                    await asyncio.to_thread(diario.record, snap)
+                                stats["updated"] += 1
+                                ui.ok(f"{label}: letra atualizada ({resultado.source})")
+                except Exception as exc:
+                    stats["failed"] += 1
+                    status = "falha"
+                    ui.error(f"{path}: {exc}")
+                if progresso is not None:
+                    progresso.record(path, status)
+
+        try:
+            await asyncio.gather(
+                *(processar(i, p) for i, p in enumerate(files, start=1))
+            )
+        except KeyboardInterrupt:
+            ui.warn("Interrompido. Rode de novo com --resume para continuar.")
+            return 130
+        if diario is not None:
+            diario.fechar()
+        if progresso is not None:
+            progresso.finish()
         ui.section("RESULTADO")
         for key, label in (
             ("found", "Com letra encontrada"), ("updated", "Atualizados"),
@@ -179,8 +316,15 @@ async def cmd_lyrics(
             ("failed", "Falhas"),
         ):
             ui.kv(label, stats[key])
+        if diario is not None and diario.recorded:
+            ui.kv("Undo", f"{diario.recorded} arquivo(s) -- `tidal-dl lyrics --undo` desfaz")
         return 1 if stats["failed"] else 0
     finally:
         buscador.fechar()
         if own_http and http is not None:
             await http.aclose()
+
+
+def _gravar_lrc(path: str, synced: str) -> None:
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(synced if synced.endswith("\n") else synced + "\n")
