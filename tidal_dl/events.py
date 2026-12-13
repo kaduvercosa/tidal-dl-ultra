@@ -1,0 +1,285 @@
+# ==============================================================================
+# MÓDULO: events.py (TIDAL-DL-ULTRA)
+# DESCRIÇÃO: Eventos de progresso da sessão de download, no mesmo formato do
+#            qobuz-dl-ultra (``events.py`` de lá). Alimentam os hooks
+#            (``hooks.py``: webhook, ntfy e reescaneamento Plex/Jellyfin).
+#
+# Este módulo só usa a biblioteca padrão e NUNCA levanta erro: um assinante
+# com defeito vira aviso no log e o download segue. Quem emite é o
+# ``downloader.py`` (álbum, faixa avulsa, playlist e vídeo passam por ele).
+#
+# Contrato (também em docs/EVENTOS_E_HOOKS.md): cada evento é um objeto com
+# `v` (versão do formato), `ts` (ISO 8601 em UTC) e `evento`. Eventos:
+#   sessao_iniciada     comando, versao
+#   lancamento_iniciado pasta, tipo, titulo, artista, id, faixas
+#   faixa               pasta, numero, id, titulo, artista, situacao, motivo, nova
+#   lancamento_concluido pasta, tipo, tipo_lancamento, titulo, artista, id,
+#                        url, completo, resumo, faixas_novas, qualidade
+#   sessao_concluida    ok, interrompida, duracao_s, lancamentos,
+#                        lancamentos_incompletos, faixas_novas, faixas_falhas,
+#                        faixas_puladas
+# ==============================================================================
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+logger = logging.getLogger(__name__)
+
+# Sobe quando um campo existente muda de significado (campo novo não conta).
+VERSAO_ESQUEMA = 1
+
+# Mesmo texto que o downloader grava como `motivo` quando a faixa já estava
+# no disco. É o que separa "baixou agora" de "já tinha": só a primeira conta
+# como arquivo novo (reescanear a biblioteca do servidor de música sem ter
+# arquivo novo seria barulho à toa).
+MOTIVO_EXISTENTE = "Arquivo já existente"
+
+EVENTOS_CONHECIDOS = (
+    "sessao_iniciada",
+    "lancamento_iniciado",
+    "faixa",
+    "lancamento_concluido",
+    "sessao_concluida",
+)
+
+_SITUACAO_CONCLUIDA = {"ok", "complete", "completo", "concluido"}
+
+
+def _agora() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+# O downloader renomeia a pasta do álbum durante o trabalho
+# ("[IN PROGRESS] X" -> "X", ou "[INCOMPLETE] X" se falhou). Para anunciar o
+# lançamento uma vez só, a chave ignora esses prefixos.
+_PREFIXOS_DE_PASTA = (
+    "[IN PROGRESS] ",
+    "[IN PROGRESS]",
+    "[INCOMPLETE] ",
+    "[INCOMPLETE]",
+)
+
+
+def _chave_pasta(pasta: str) -> str:
+    caminho = os.path.abspath(str(pasta))
+    topo, nome = os.path.split(caminho)
+    for prefixo in _PREFIXOS_DE_PASTA:
+        if nome.startswith(prefixo):
+            nome = nome[len(prefixo) :]
+            break
+    return os.path.join(topo, nome)
+
+
+def _situacao(valor: Any) -> str:
+    texto = str(valor or "").strip().lower()
+    return "concluido" if texto in _SITUACAO_CONCLUIDA else (texto or "pendente")
+
+
+class _Estado:
+    """Tudo que muda durante a sessão. Um objeto só, para os testes poderem
+    zerar (``reiniciar``) sem mexer em vários globais."""
+
+    def __init__(self) -> None:
+        self.trava = threading.RLock()
+        self.assinantes: list[Callable[[dict[str, Any]], None]] = []
+        self.anunciados: set[str] = set()
+        self.ultimo_fim: dict[str, tuple] = {}
+        # (pasta, id da faixa) -> (situacao, nova): o estado FINAL de cada faixa.
+        self.faixas: dict[tuple[str, str], tuple[str, bool]] = {}
+        self.lancamentos: list[dict[str, Any]] = []
+        self.inicio = time.monotonic()
+
+
+_estado = _Estado()
+
+
+def reiniciar() -> None:
+    """Zera contadores, assinantes e anúncios (início de sessão e testes)."""
+    with _estado.trava:
+        _estado.assinantes = []
+        _estado.anunciados = set()
+        _estado.ultimo_fim = {}
+        _estado.faixas = {}
+        _estado.lancamentos = []
+        _estado.inicio = time.monotonic()
+
+
+def assinar(funcao: Callable[[dict[str, Any]], None]) -> None:
+    """Registra uma função chamada (de forma síncrona) a cada evento. Os hooks usam isto."""
+    with _estado.trava:
+        if funcao not in _estado.assinantes:
+            _estado.assinantes.append(funcao)
+
+
+def desassinar(funcao: Callable[[dict[str, Any]], None]) -> None:
+    with _estado.trava:
+        if funcao in _estado.assinantes:
+            _estado.assinantes.remove(funcao)
+
+
+def emitir(evento: str, **campos: Any) -> dict[str, Any]:
+    """Monta o evento e avisa os assinantes. Nunca levanta erro."""
+    carga: dict[str, Any] = {"v": VERSAO_ESQUEMA, "ts": _agora(), "evento": evento}
+    carga.update(campos)
+    try:
+        with _estado.trava:
+            assinantes = list(_estado.assinantes)
+        for funcao in assinantes:
+            try:
+                funcao(carga)
+            except Exception as exc:
+                # Um assinante com defeito não pode derrubar o download.
+                logger.debug("Assinante de eventos falhou: %s", exc, exc_info=True)
+    except Exception as exc:
+        logger.debug("Falha ao emitir evento %s: %s", evento, exc, exc_info=True)
+    return carga
+
+
+# ----------------------------------------------------------------------------
+# Eventos prontos (é o que o resto do programa chama)
+# ----------------------------------------------------------------------------
+def sessao_iniciada(comando: str | None, versao: str = "") -> None:
+    with _estado.trava:
+        _estado.inicio = time.monotonic()
+    emitir("sessao_iniciada", comando=comando or "interactive", versao=versao)
+
+
+def lancamento_iniciado(
+    pasta: str,
+    tipo: str = "",
+    titulo: str = "",
+    artista: str = "",
+    item_id: Any = "",
+    faixas: int | None = None,
+) -> None:
+    """Anuncia o lançamento UMA vez por pasta e por execução (retomar um álbum
+    interrompido, ou chamar de novo por faixa de playlist, não repete)."""
+    chave = _chave_pasta(pasta)
+    with _estado.trava:
+        if chave in _estado.anunciados:
+            return
+        _estado.anunciados.add(chave)
+    emitir(
+        "lancamento_iniciado",
+        pasta=pasta,
+        tipo=tipo,
+        titulo=titulo,
+        artista=artista,
+        id=item_id,
+        faixas=faixas,
+    )
+
+
+def faixa(
+    pasta: str,
+    numero: Any,
+    item_id: Any,
+    titulo: str,
+    artista: Any = "",
+    situacao: str = "",
+    motivo: str = "",
+) -> None:
+    estado = _situacao(situacao)
+    ja_existia = MOTIVO_EXISTENTE.lower() in (motivo or "").lower()
+    nova = estado == "concluido" and not ja_existia
+    with _estado.trava:
+        _estado.faixas[(_chave_pasta(pasta), str(item_id))] = (estado, nova)
+    emitir(
+        "faixa",
+        pasta=pasta,
+        numero=numero,
+        id=item_id,
+        titulo=titulo,
+        artista=artista if isinstance(artista, str) else str(artista or ""),
+        situacao=estado,
+        motivo=motivo or "",
+        nova=nova,
+    )
+
+
+def lancamento_concluido(
+    pasta: str,
+    completo: bool,
+    *,
+    tipo: str = "",
+    tipo_lancamento: str = "",
+    titulo: str = "",
+    artista: str = "",
+    item_id: Any = "",
+    url: str = "",
+    resumo: dict[str, Any] | None = None,
+    faixas_novas: int = 0,
+    qualidade: dict[str, Any] | None = None,
+) -> None:
+    """Fim de um álbum, faixa avulsa, playlist ou vídeo.
+
+    ``resumo`` traz as contagens (``total``, ``concluidas``, ``puladas``,
+    ``falhas``, ``pendentes``) e ``qualidade`` o formato entregue
+    (``formato``, ``bit_depth``, ``sampling_rate`` em kHz) -- os mesmos
+    campos do qobuz-dl-ultra.
+    """
+    resumo = dict(resumo or {})
+    qualidade = dict(qualidade or {})
+    chave = _chave_pasta(pasta)
+    assinatura = (bool(completo), tuple(sorted(resumo.items())), str(item_id))
+    with _estado.trava:
+        # Chamar de novo para a mesma pasta, com o mesmo resultado, não
+        # repete o evento (faixa avulsa dentro de lote, retomada...).
+        if _estado.ultimo_fim.get(chave) == assinatura:
+            return
+        _estado.ultimo_fim[chave] = assinatura
+        _estado.lancamentos.append(
+            {
+                "pasta": pasta,
+                "titulo": titulo,
+                "artista": artista,
+                "completo": bool(completo),
+                "faixas_novas": int(faixas_novas or 0),
+            }
+        )
+    emitir(
+        "lancamento_concluido",
+        pasta=pasta,
+        tipo=tipo,
+        tipo_lancamento=tipo_lancamento,
+        titulo=titulo,
+        artista=artista,
+        id=item_id,
+        url=url,
+        completo=bool(completo),
+        resumo=resumo,
+        faixas_novas=int(faixas_novas or 0),
+        qualidade={
+            "formato": qualidade.get("formato", ""),
+            "bit_depth": qualidade.get("bit_depth"),
+            "sampling_rate": qualidade.get("sampling_rate"),
+        },
+    )
+
+
+def resumo_sessao() -> dict[str, Any]:
+    """Totais da sessão até agora (para o evento final e para os hooks)."""
+    with _estado.trava:
+        estados = list(_estado.faixas.values())
+        lancamentos = list(_estado.lancamentos)
+        duracao = time.monotonic() - _estado.inicio
+    return {
+        "duracao_s": round(duracao, 1),
+        "lancamentos": len(lancamentos),
+        "lancamentos_incompletos": sum(1 for x in lancamentos if not x["completo"]),
+        "faixas_novas": sum(1 for _s, nova in estados if nova),
+        "faixas_falhas": sum(1 for s, _n in estados if s == "falha"),
+        "faixas_puladas": sum(1 for s, _n in estados if s == "pulada"),
+    }
+
+
+def sessao_concluida(ok: bool, interrompida: bool = False) -> dict[str, Any]:
+    resumo = resumo_sessao()
+    emitir("sessao_concluida", ok=bool(ok), interrompida=bool(interrompida), **resumo)
+    return resumo

@@ -179,8 +179,35 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
   Multi-disco: subpasta `CD 01` + nome normal
   Fora desta fatia de propósito: `retry`, hooks, perfis, inspetor
   completo (`sync/import-playlist` entraram na fatia própria, acima). Multi-disco: subpasta `CD 01` + nome normal
+  Fora desta fatia de propósito: `retry`, `sync/import-playlist`,
+  perfis, inspetor completo (hooks entraram depois, ver abaixo). Multi-disco: subpasta `CD 01` + nome normal
   (`track_format`); `multiple_disc_track_format` é só compatibilidade de
   config.ini. Pasta Atmos: `[ATMOS]`, sem espaço.
+
+- Hooks pós-download (`events.py` + `hooks.py`, equivalentes ao
+  qobuz-dl-ultra): eventos de sessão/lançamento/faixa no mesmo formato
+  (`v`/`ts`/`evento`, payloads iguais) emitidos pelo `downloader.py`
+  (álbum/faixa/playlist/vídeo; já-existente é `concluido` com
+  `nova: false` e álbum pulado pelo banco conclui completo com
+  `faixas_novas: 0`); `--webhook` (POST JSON, HMAC opcional em
+  `X-Tidal-DL-Signature`, eventos padrão lançamento+sessão), `--ntfy`
+  (padrão só sessão; título `Tidal-DL:`) e `--rescan plex,jellyfin`
+  (uma vez no fim, só com arquivo novo; Plex por seção, Jellyfin
+  `/Library/Refresh`). Flags no fim de `commands.add_common_arg` (grupo
+  "eventos e hooks" na ajuda, só flags em accent); `preparar`/`encerrar`
+  em volta do `run_online` no `cli.async_main` (só comandos que baixam;
+  Ctrl+C sem rede; falha de hook vira aviso, nunca derruba o download).
+  Config: mesmas chaves do qobuz, precedência flag > `TIDAL_DL_<CHAVE>`
+  > config.ini (leitura em `hooks.carregar`, NÃO em `settings.py`);
+  não-secretas (`hook_http_timeout`, `webhook_events`, `ntfy_events`,
+  `rescan`, `plex_url`, `plex_section`, `jellyfin_url`) na tabela
+  (`settings.CHAVES_EXTRAS`, completar/get/set/show) e segredos
+  (`webhook_url`, `webhook_secret`, `ntfy`, `ntfy_token`, `plex_token`,
+  `jellyfin_api_key`) fora dela (get = `<redacted>`, set recusado pelo
+  núcleo, fora do show). Docs: `docs/EVENTOS_E_HOOKS.md`. Fora do
+  escopo desta fatia (existem no qobuz): comandos `--on-complete/
+  --on-error/--on-finish`, `--events` em arquivo e rescan
+  Navidrome/Subsonic.
 
 ## 4. Qualidade
 
@@ -189,6 +216,7 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
 - `pytest` (408 testes em 2026-12-13), Ruff com política declarada no
 - `pytest` (432 testes em 2026-12-13), Ruff com política declarada no
 - `pytest` (428 testes em 2026-12-13), Ruff com política declarada no
+- `pytest` (430 testes em 2026-12-13), Ruff com política declarada no
   `pyproject.toml` (`E9,F` no repositório inteiro; ampliar aos poucos),
   mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
   (corrigir um a um e tirar da lista), Vulture `--min-confidence 80`.
@@ -225,6 +253,7 @@ sugestões para o ultra-core 0.2.
 | 2026-12-13 | **Fatia retroativos completos — `tags`/`lyrics` pela API + proxy nas letras:** `tags` retagueia pela API do Tidal (ID/link tag/COMMENT; só álbum casa número/título), remontando o dicionário e preservando capa/letra/COMMENT/vocabulário alheio, com `--max-workers` (teto 3)/`--resume`/`--incremental`/`--undo` equivalentes ao qobuz (`retro_journal.py`: progresso + diário tags/capa/.lrc ao lado do config, 5 execuções); sem login/`--offline`/sem ID, normalização local anterior. `lyrics` completo: Tidal primeiro pelo ID gravado, `lyrics_providers`/tradução do config ou `--provedor`, `.lrc` (`save_lrc`), mesmas salvaguardas. Correção: `--proxy` vale na cascata de letras (sessão `httpx.Client(proxy=...)` injetada na engine do núcleo, download e comando) e o comando `lyrics` respeita providers/tradução do config. Fora (divergência de plataforma/escopo): capas Apple/`--covers-only`/`--suggest-names`/`--report`/`--watch`/`--refazer-pausas` do qobuz não têm equivalente; `GENRE`/ReplayGain de álbum não vêm da API v1 e são preservados. 9 testes novos offline (API falsa) | `tidal_dl/tags_cmd.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/retro_journal.py`, `tidal_dl/lyrics.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/welcome.py`, `tests/unit/test_retro_completo.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Bônus `artists`/`sync-db`/`watch`:** equivalentes ao qobuz (flags/saída) sobre a API/cliente existentes e o schema v6; `artists` sincroniza favoritos+discografias (álbuns+EPs/singles), revisa alfabética/sorteio, `--json` e checklist do Notas `[TIDAL_ID:...]`; `sync-db` restaura IDs das tags FLAC/MP3/M4A com fallback ISRC conferido e qualidade inferida; `watch` por polling stdlib (sem dependência nova) com debounce 15 s injetando letras; os três sem login quando a API não é precisa. Fora, registrado: playlist de controle/`--criar-playlist-vazia` (sem endpoint de criar playlist no cliente) e tela com checkbox do qobuz (prompt de texto); 33 testes novos offline com API falsa, suíte 432 verde | `tidal_dl/artist_review.py`, `tidal_dl/sync_db.py`, `tidal_dl/watcher.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/welcome.py`, `tests/unit/test_artist_review.py`, `tests/unit/test_sync_database.py`, `tests/unit/test_watcher.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Fatia sync/import-playlist (equivalente ao qobuz):** comandos `sync-playlist`/`sp` (URL + `-y` + flags comuns) e `import-playlist`/`ip` (fonte + `-n/--name` + `--auto`, sem as comuns) com as mesmas fontes do qobuz (TXT/CSV/JSON Exportify/Soundiiz/TuneMyMusic/Last.fm/ListenBrainz JSPF+listens; link público ListenBrainz/Deezer) + link do próprio Tidal lido pela API; módulos `playlist_import.py`/`platform_fetcher.py`/`sync_playlist.py` espelhando os homônimos, matching fuzzy no cliente (75%/60%, `--auto` funcionando), download comum `download_playlist_tracks`/`escrever_m3u8`; sync com sem-tag por ISRC/título+artista (nunca removido), links respeitados e órfã para `_removidas/` só após download ok; **sem cópia para a conta**: o cliente da API só lê playlists/favoritos (GET), sem endpoint de escrita verificado -- nada inventado, menu avisa; sem dependência nova (a-Shell); 29 testes novos offline com API fake | `tidal_dl/playlist_import.py`, `tidal_dl/platform_fetcher.py`, `tidal_dl/sync_playlist.py`, `tidal_dl/api.py`, `tidal_dl/core.py`, `tidal_dl/downloader.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/welcome.py`, `tests/unit/test_sync_import_playlist.py`, `README.md`, `CHANGELOG.md` |
+| 2026-12-13 | **Hooks pós-download (webhook, ntfy, Plex/Jellyfin):** `events.py` novo (eventos sessão/lançamento/faixa no formato do qobuz) emitido pelo `downloader.py` e `hooks.py` novo (`--webhook` com HMAC opcional, `--ntfy`, `--rescan plex,jellyfin` só com arquivo novo; flag > `TIDAL_DL_<CHAVE>` > config.ini; falha vira aviso, Ctrl+C sem rede); flags no `add_common_arg`, sessão em volta do `run_online` no `cli.py`; chaves não-secretas na tabela de padrões e segredos fora dela (get `<redacted>`, fora do show); 31 testes novos offline (HTTP falso); docs `docs/EVENTOS_E_HOOKS.md`; fora do escopo: `--on-*`, `--events`, Navidrome/Subsonic | `tidal_dl/events.py`, `tidal_dl/hooks.py`, `tidal_dl/downloader.py`, `tidal_dl/cli.py`, `tidal_dl/commands.py`, `tidal_dl/settings.py`, `tests/unit/test_hooks.py`, `docs/EVENTOS_E_HOOKS.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Release 0.3.1 preparada:** versão 0.3.0 → 0.3.1 com a cor da home/ajuda (só comandos e rótulos antes de `:` em `accent_color`, resto na cor padrão do terminal, via `ultra-core` 0.4.1, PR #12); seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.1 datada. Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Release 0.3.0 preparada:** versão 0.2.3 → 0.3.0 reunindo os Lotes 1 a 3 da unificação com o qobuz-dl-ultra (COMMENT/link tags, biblioteca e UI/config pelo `ultra-core` 0.4.0, PRs #8, #9 e #10) — mesma organização e complexidade do irmão; seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.0 datada, resumida de forma legível; §5 atualizado (Fases 3 e 4 concluídas, ultra-core 0.3.0/0.4.0 no PyPI). Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Cor da home/ajuda (ultra-core 0.4.1):** só comandos, logo e rótulos curtos antes de `:` em accent (`Login:`/`Qualidade:`/`Pasta:`/`Baixados:` do painel Sessão inclusos); bordas/títulos e texto depois do `:` na cor padrão do terminal (`caixa(neutro=True)`); dependência `ultra-core>=0.4.1,<0.5` (CI falha na instalação até publicar a 0.4.1); doctor idem nos rótulos com `:`; download intacto | `tidal_dl/welcome.py`, `pyproject.toml`, `requirements.txt`, `CHANGELOG.md`, `SKILL.md` |
