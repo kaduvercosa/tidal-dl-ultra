@@ -1,6 +1,6 @@
 # Changelog
 
-## Não lançado
+## [0.4.0] - 2026-12-13
 
 - **Inspetor completo (`inspect` equivalente ao qobuz-dl-ultra):** relatório
   de arquivo em painéis (técnico, tags por assunto, capas com dimensões,
