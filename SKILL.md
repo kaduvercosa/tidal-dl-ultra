@@ -120,6 +120,34 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
   serviço é ignorada (biblioteca mista). A `fila` do qobuz (links do
   Atalho do iOS, `dl @fila`) NÃO entrou: depende do modo atalho/perfis,
   que o tidal não tem — fatia própria, junto com atalho/perfis.
+- Playlists (fatia sync/import, equivalente ao qobuz): `playlist_import.py`
+  (parser TXT/CSV/JSON: Exportify/Soundiiz/TuneMyMusic/Last.fm/ListenBrainz
+  JSPF+listens) e `platform_fetcher.py` (link público ListenBrainz/Deezer,
+  só API pública; Spotify/Apple/YouTube/Qobuz/SoundCloud pedem exportar o
+  arquivo) espelham os módulos homônimos do qobuz; matching fuzzy no
+  cliente (`api.get_track_ids_from_list`, limiares do qobuz: >=75% aceita,
+  60-75% pergunta ou `--auto` aceita -- no qobuz a flag não chegava ao
+  matching); fluxo/menu em `core.import_playlist_from_url_or_file` +
+  `download_from_playlist_file` e download comum em
+  `downloader.download_playlist_tracks`/`escrever_m3u8` (usado também pelo
+  `dl` de playlist). `sync_playlist.py`: espelha playlist ⇄ pasta do `dl`
+  (`playlist_folder`), scan por `TIDALTRACKID` (FLAC/MP3/M4A via
+  `ultra_core.tags.ler_tags`), sem-tag reconhecido por ISRC ou
+  título+artista e nunca removido, links `.playlist_links.json`
+  respeitados (só o link some), órfã só sai depois de download novo ok.
+  **Limite de API (evidência no cliente):** `api.py` só faz GET em
+  playlists/favoritos (`playlists/{uuid}`, `.../items`,
+  `users/{id}/favorites/*`); não há endpoint de criar/editar playlist
+  nem de favoritar conhecido/verificado neste cliente, então
+  `import-playlist` NÃO copia para a conta (opções 2/3 do qobuz) nem
+  inventa escrita: menu avisa e o destino é a pasta local com `.m3u8`.
+  Link de playlist do próprio Tidal entra no import lido pela API, sem
+  matching. Órfã do sync vai para `_removidas/` (sem `send2trash`: o
+  a-Shell não tem lixeira; nada é apagado, como `_duplicatas`). A
+  absorção álbum→playlist que CRIA links no qobuz continua não existindo
+  no tidal (o sync só respeita links presentes). Flags iguais às do
+  qobuz: `sync-playlist/sp URL [-y]` + comuns de download;
+  `import-playlist/ip FONTE [-n NOME] [--auto]` sem as comuns.
 - UI/config (Fase 4): `tidal_dl/ui.py`/`color.py`/`interactive_ui.py` são
   fachadas sobre `ultra_core.ui` (terminal/caixas `accent_color`, árvore
   `[01/15]` com ramos ao vivo no sequencial e bloco atômico
@@ -149,6 +177,8 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
   playlist; não inventar) e a tela com checkbox (`artist_checklist.py`
   do qobuz, sem equivalente no ultra-core; vale o prompt de texto).
   Multi-disco: subpasta `CD 01` + nome normal
+  Fora desta fatia de propósito: `retry`, hooks, perfis, inspetor
+  completo (`sync/import-playlist` entraram na fatia própria, acima). Multi-disco: subpasta `CD 01` + nome normal
   (`track_format`); `multiple_disc_track_format` é só compatibilidade de
   config.ini. Pasta Atmos: `[ATMOS]`, sem espaço.
 
@@ -158,6 +188,7 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
 - `pytest` (413 testes em 2026-12-13), Ruff com política declarada no
 - `pytest` (408 testes em 2026-12-13), Ruff com política declarada no
 - `pytest` (432 testes em 2026-12-13), Ruff com política declarada no
+- `pytest` (428 testes em 2026-12-13), Ruff com política declarada no
   `pyproject.toml` (`E9,F` no repositório inteiro; ampliar aos poucos),
   mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
   (corrigir um a um e tirar da lista), Vulture `--min-confidence 80`.
@@ -193,6 +224,7 @@ sugestões para o ultra-core 0.2.
 | 2026-12-13 | **Fatia `retry` (equivalente ao qobuz):** comando `tidal-dl retry [PASTA]` sem flags de download, mesma saída/códigos do irmão (snapshot conferido); pendências descobertas pela sentinela `.streamrip.json` (lá é o `.report.json`), que o downloader passa a gravar também em álbum parcial (pré-download e no fim, `success` real + `kind`/`number`/`error` por faixa; banco de dedup só quando completa); `download_album(only_track_ids/force_album_dir/suppress_*)` + `core.retry_album` espelham o qobuz; só faixas (vídeo/avulsa/playlist fora, como lá); sentinela de outro serviço ignorada; `fila` fora de propósito (depende de atalho/perfis, fatia própria); 14 testes novos (413 no total), Ruff/Vulture limpos, mypy só com os 3 erros pré-existentes de `lyrics.py` | `tidal_dl/retry_missing.py`, `tidal_dl/downloader.py`, `tidal_dl/core.py`, `tidal_dl/cli.py`, `tidal_dl/commands.py`, `tidal_dl/welcome.py`, `tests/unit/test_retry_missing.py`, `tests/unit/test_downloader.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Fatia retroativos completos — `tags`/`lyrics` pela API + proxy nas letras:** `tags` retagueia pela API do Tidal (ID/link tag/COMMENT; só álbum casa número/título), remontando o dicionário e preservando capa/letra/COMMENT/vocabulário alheio, com `--max-workers` (teto 3)/`--resume`/`--incremental`/`--undo` equivalentes ao qobuz (`retro_journal.py`: progresso + diário tags/capa/.lrc ao lado do config, 5 execuções); sem login/`--offline`/sem ID, normalização local anterior. `lyrics` completo: Tidal primeiro pelo ID gravado, `lyrics_providers`/tradução do config ou `--provedor`, `.lrc` (`save_lrc`), mesmas salvaguardas. Correção: `--proxy` vale na cascata de letras (sessão `httpx.Client(proxy=...)` injetada na engine do núcleo, download e comando) e o comando `lyrics` respeita providers/tradução do config. Fora (divergência de plataforma/escopo): capas Apple/`--covers-only`/`--suggest-names`/`--report`/`--watch`/`--refazer-pausas` do qobuz não têm equivalente; `GENRE`/ReplayGain de álbum não vêm da API v1 e são preservados. 9 testes novos offline (API falsa) | `tidal_dl/tags_cmd.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/retro_journal.py`, `tidal_dl/lyrics.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/welcome.py`, `tests/unit/test_retro_completo.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Bônus `artists`/`sync-db`/`watch`:** equivalentes ao qobuz (flags/saída) sobre a API/cliente existentes e o schema v6; `artists` sincroniza favoritos+discografias (álbuns+EPs/singles), revisa alfabética/sorteio, `--json` e checklist do Notas `[TIDAL_ID:...]`; `sync-db` restaura IDs das tags FLAC/MP3/M4A com fallback ISRC conferido e qualidade inferida; `watch` por polling stdlib (sem dependência nova) com debounce 15 s injetando letras; os três sem login quando a API não é precisa. Fora, registrado: playlist de controle/`--criar-playlist-vazia` (sem endpoint de criar playlist no cliente) e tela com checkbox do qobuz (prompt de texto); 33 testes novos offline com API falsa, suíte 432 verde | `tidal_dl/artist_review.py`, `tidal_dl/sync_db.py`, `tidal_dl/watcher.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/welcome.py`, `tests/unit/test_artist_review.py`, `tests/unit/test_sync_database.py`, `tests/unit/test_watcher.py`, `README.md`, `CHANGELOG.md` |
+| 2026-12-13 | **Fatia sync/import-playlist (equivalente ao qobuz):** comandos `sync-playlist`/`sp` (URL + `-y` + flags comuns) e `import-playlist`/`ip` (fonte + `-n/--name` + `--auto`, sem as comuns) com as mesmas fontes do qobuz (TXT/CSV/JSON Exportify/Soundiiz/TuneMyMusic/Last.fm/ListenBrainz JSPF+listens; link público ListenBrainz/Deezer) + link do próprio Tidal lido pela API; módulos `playlist_import.py`/`platform_fetcher.py`/`sync_playlist.py` espelhando os homônimos, matching fuzzy no cliente (75%/60%, `--auto` funcionando), download comum `download_playlist_tracks`/`escrever_m3u8`; sync com sem-tag por ISRC/título+artista (nunca removido), links respeitados e órfã para `_removidas/` só após download ok; **sem cópia para a conta**: o cliente da API só lê playlists/favoritos (GET), sem endpoint de escrita verificado -- nada inventado, menu avisa; sem dependência nova (a-Shell); 29 testes novos offline com API fake | `tidal_dl/playlist_import.py`, `tidal_dl/platform_fetcher.py`, `tidal_dl/sync_playlist.py`, `tidal_dl/api.py`, `tidal_dl/core.py`, `tidal_dl/downloader.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/welcome.py`, `tests/unit/test_sync_import_playlist.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Release 0.3.1 preparada:** versão 0.3.0 → 0.3.1 com a cor da home/ajuda (só comandos e rótulos antes de `:` em `accent_color`, resto na cor padrão do terminal, via `ultra-core` 0.4.1, PR #12); seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.1 datada. Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Release 0.3.0 preparada:** versão 0.2.3 → 0.3.0 reunindo os Lotes 1 a 3 da unificação com o qobuz-dl-ultra (COMMENT/link tags, biblioteca e UI/config pelo `ultra-core` 0.4.0, PRs #8, #9 e #10) — mesma organização e complexidade do irmão; seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.0 datada, resumida de forma legível; §5 atualizado (Fases 3 e 4 concluídas, ultra-core 0.3.0/0.4.0 no PyPI). Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Cor da home/ajuda (ultra-core 0.4.1):** só comandos, logo e rótulos curtos antes de `:` em accent (`Login:`/`Qualidade:`/`Pasta:`/`Baixados:` do painel Sessão inclusos); bordas/títulos e texto depois do `:` na cor padrão do terminal (`caixa(neutro=True)`); dependência `ultra-core>=0.4.1,<0.5` (CI falha na instalação até publicar a 0.4.1); doctor idem nos rótulos com `:`; download intacto | `tidal_dl/welcome.py`, `pyproject.toml`, `requirements.txt`, `CHANGELOG.md`, `SKILL.md` |
