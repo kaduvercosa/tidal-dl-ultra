@@ -1,6 +1,6 @@
 # Changelog
 
-## Não lançado
+## 0.3.1 - 2026-12-13
 
 - **Home e ajuda: só os comandos e os rótulos coloridos.** Bordas,
   títulos e explicações da tela inicial (inclusive o painel Sessão) e da
