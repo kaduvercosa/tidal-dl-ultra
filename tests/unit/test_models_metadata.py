@@ -48,16 +48,17 @@ def test_build_tags_completo():
     s = Stream(5, "LOSSLESS", "flac", ["u"], album_replay_gain=-7.0, album_peak=0.99)
     tags = md.build_tags(t, _album(), s, lyrics="la")
     assert tags["TITLE"] == "S (Live)" and tags["TRACKNUMBER"] == "3" and tags["TRACKTOTAL"] == "10"
-    assert tags["REPLAYGAIN_TRACK_GAIN"] == "-6.50 dB" and tags["REPLAYGAIN_ALBUM_PEAK"] == "0.990000"
+    assert tags["REPLAYGAIN_TRACK_GAIN"] == "-6.5 dB" and tags["REPLAYGAIN_ALBUM_PEAK"] == "0.99"  # cru, igual ao qobuz
     assert tags["TIDALTRACKID"] == "5" and tags["TIDALALBUMID"] == "1" and tags["BARCODE"] == "123"
-    assert tags["ITUNESADVISORY"] == "1" and tags["BPM"] == "120" and tags["LYRICS"] == "la" and tags["YEAR"] == "2020"
+    assert tags["ITUNESADVISORY"] == "1" and tags["BPM"] == "120" and tags["LYRICS"] == "la"
+    assert tags["DATE"] == "2020-05-01" and "YEAR" not in tags and "GENRE" not in tags
 
 
 def test_build_tags_omite_vazios_e_prefere_gain_do_stream():
     t = Track.from_dict({"id": 5, "title": "S", "artist": {"name": "A"}, "replayGain": -1.0})
     s = Stream(5, "LOSSLESS", "flac", ["u"], replay_gain=-9.0)
     tags = md.build_tags(t, _album(releaseDate="", upc=""), s)
-    assert tags["REPLAYGAIN_TRACK_GAIN"] == "-9.00 dB"
+    assert tags["REPLAYGAIN_TRACK_GAIN"] == "-9.0 dB"
     for k in ("DATE", "YEAR", "ISRC", "BARCODE", "LYRICS", "ITUNESADVISORY", "REPLAYGAIN_ALBUM_GAIN"):
         assert k not in tags
 

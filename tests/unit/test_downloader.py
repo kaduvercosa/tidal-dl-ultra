@@ -53,8 +53,9 @@ def test_album_atmos_nao_usa_nome_de_qualidade_pcm(tmp_path):
     dl = sc.downloader()
     res = run(sc.downloader().download_album(10))
     assert res.ok
-    assert " [ATMOS" in dl.album_folder(Album(10, "Alb", artist=Artist(name="Art"),
-                                             audio_quality="DOLBY_ATMOS"))
+    pasta = dl.album_folder(Album(10, "Alb", artist=Artist(name="Art"),
+                                  audio_quality="DOLBY_ATMOS"))
+    assert pasta.endswith("[ATMOS]") and "[ATMOS ]" not in pasta  # sem espaço
     assert (1, "DOLBY_ATMOS") in sc.asked
 
 
@@ -190,7 +191,10 @@ def test_multi_disco_usa_subpastas_cd(tmp_path):
     assert res.ok
     fs = files(res.folder)
     assert any(f.startswith("CD 01") for f in fs) and any(f.startswith("CD 02") for f in fs)
-    assert any("1.01 - Song1.flac" in f.replace(os.sep, "/") or "01.01 - Song1.flac" in f for f in fs)
+    # Subpasta diz o disco; o nome é o normal, sem duplicar (igual ao qobuz).
+    normalizados = [f.replace(os.sep, "/") for f in fs]
+    assert any(f.endswith("CD 01/01. Song1.flac") for f in normalizados)
+    assert not any("1.01" in f or "01.01" in f for f in normalizados)
 
 
 def test_faixa_avulsa_vai_para_pasta_do_album_e_dedup(tmp_path):

@@ -471,7 +471,12 @@ class Downloader:
             "quality": QUALITY_MAP[self.settings.quality],
         }
         fallback = f"{album.album_artist} - {album.full_title}"
-        return os.path.join(self.settings.directory, render_path(self.settings.folder_format, values, fallback))
+        template = self.settings.folder_format
+        if not depth:
+            # Sem profundidade (ex.: Atmos), "[{format} {bit_depth}]" viraria
+            # "[ATMOS ]" com espaço: o placeholder vazio sai com o espaço dele.
+            template = template.replace(" {bit_depth}", "").replace("{bit_depth} ", "")
+        return os.path.join(self.settings.directory, render_path(template, values, fallback))
 
     def track_basename(self, track: Track, album: Album, *, multi_disc: bool) -> str:
         values = {
@@ -480,7 +485,13 @@ class Downloader:
             "track_artist": sanitize_component(track.artist_names), "album_artist": sanitize_component(album.album_artist),
             "explicit": "(Explicit)" if track.explicit else "", "track_id": track.id,
         }
-        template = self.settings.multiple_disc_track_format if multi_disc else self.settings.track_format
+        # Multi-disco igual ao qobuz: quem diz o disco é a subpasta "CD 01";
+        # o nome da faixa é o normal (track_format), sem duplicar o disco
+        # ("CD 01/01. Faixa", não "CD 01/1.01 - Faixa"). A chave
+        # multiple_disc_track_format continua aceita no config.ini por
+        # compatibilidade, mas não nomeia mais a faixa com subpasta.
+        _ = multi_disc
+        template = self.settings.track_format
         return sanitize_component(" ".join(render_template(template, values, f"{values['track_number']}. {values['track_title']}").split()))
 
     def _existing(self, folder: str, base: str) -> Optional[str]:
@@ -573,7 +584,10 @@ class Downloader:
                 tags = metadata.build_tags(
                     track, album, stream, total_tracks=total_tracks,
                     total_discs=album.number_of_volumes, lyrics=lyrics_plain,
-                    lyrics_synced=lrc or "",
+                    lyrics_synced=lrc or "", lyrics_source=lyrics_source,
+                    cover=cover if self.settings.embed_art else None,
+                    cover_size=self.settings.cover_size,
+                    bit_depth=bit_depth, sample_rate=rate,
                 )
 
             os.replace(audio_path, final)

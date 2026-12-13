@@ -1,6 +1,23 @@
 # Changelog
 
 ## Não lançado
+- **Unificação com o qobuz-dl-ultra, lote 1 (parte Tidal):** o download passa a gravar o
+  COMMENT técnico no mesmo formato do qobuz (`Fonte: Tidal`, qualidade entregue, máximo no
+  Tidal quando o catálogo oferece tier acima, hi-res, duração, tipo, lançamento, `Trk ID`,
+  URLs da faixa/álbum/artista, capa embutida e letra), gerando as link tags
+  `TIDAL_TRACK_URL`/`TIDAL_ALBUM_URL`/`TIDAL_ARTIST_URL` pelo ultra-core; grava `LABEL`;
+  removido o código morto de `GENRE` (o modelo/API usado não captura gênero — nada é
+  inventado); só `DATE`, sem `YEAR` duplicado (um `YEAR` antigo sai ao retaguear com data);
+  `COPYRIGHT` sem o literal `n/a`; ReplayGain no formato cru do qobuz (sem arredondar);
+  preservação das tags desconhecidas/de outro vocabulário igual ao qobuz (retaguear não
+  apaga mais `QOBUZTRACKID` nem a capa existente) em vez da limpeza total; multi-disco sem
+  duplicar (subpasta `CD 01` + nome normal da faixa; a chave `multiple_disc_track_format`
+  continua aceita no config.ini por compatibilidade, mas não nomeia mais a faixa com
+  subpasta); seletor de `accent_color` no assistente de configuração (8 presets do qobuz +
+  RGB personalizado); aliases `interactive`/`search` (ambos funcionam, além de `fun`/`i`);
+  `--delay` continua aceitando frações (`--delay 0.5`); flags globais
+  `--quiet`/`--verbose`/`--no-color` também depois do subcomando; pasta Atmos vira
+  `[ATMOS]`, sem espaço; texto do `--quiet` corrigido para "mostra só avisos e erros".
 
 ## 0.2.3 - 2026-12-13
 - **Tags pelo ultra-core e comando `tags` retroativo (Fase 2 do núcleo compartilhado):** a

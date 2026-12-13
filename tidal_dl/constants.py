@@ -58,7 +58,11 @@ DOLBY_ATMOS_TIER = "DOLBY_ATMOS"
 #   album_artist, explicit, track_id
 DEFAULT_FOLDER = "{release_type}/{album_artist} - {album_title} ({year}) [{format} {bit_depth}]"
 DEFAULT_TRACK = "{track_number}. {track_title} {explicit}"
-DEFAULT_MULTIPLE_DISC_TRACK = "{disc_number}.{track_number} - {track_title}"
+# Multi-disco: subpasta "CD 01" + nome normal da faixa (igual ao qobuz); o
+# formato antigo "{disc_number}.{track_number} - ..." duplicava o disco.
+# A chave multiple_disc_track_format segue aceita no config.ini (compat.),
+# mas o nome com subpasta é sempre o track_format.
+DEFAULT_MULTIPLE_DISC_TRACK = DEFAULT_TRACK
 
 FOLDER_PLACEHOLDERS = {
     "release_type", "album_artist", "album_title", "year", "format",
