@@ -99,13 +99,26 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
   núcleo; bônus `completion` (parser real), `update` (só confere no PyPI),
   `proxy`/`--proxy`, `--progress-json`, `--ui`, `--log-level`, `-v`.
   Fora desta fatia de propósito: `retry`, `sync/import-playlist`, hooks,
-  perfis, inspetor completo. Multi-disco: subpasta `CD 01` + nome normal
+  perfis, inspetor completo. Bônus `artists`/`sync-db`/`watch`
+  (`artist_review.py`/`sync_db.py`/`watcher.py`, fatia seguinte): mesmos
+  comandos/flags/saída do qobuz sobre favoritos+discografias existentes
+  (álbuns + filtro `EPSANDSINGLES`, 2 consultas/artista) e o schema v6
+  (`followed_artists`/`artist_releases`); checklist do Notas com
+  `[TIDAL_ID:...]`; `sync-db` lê FLAC/MP3/M4A pelo núcleo, fallback ISRC
+  conferido, qualidade inferida do arquivo; `watch` por polling stdlib
+  (sem `watchdog`/dependência nova, debounce 15 s, letras via
+  `cmd_lyrics`); os três sem login quando a API não é precisa (API sob
+  demanda na CLI). Fora, registrado: playlist de controle e
+  `--criar-playlist-vazia` do qobuz (cliente Tidal sem endpoint de criar
+  playlist; não inventar) e a tela com checkbox (`artist_checklist.py`
+  do qobuz, sem equivalente no ultra-core; vale o prompt de texto).
+  Multi-disco: subpasta `CD 01` + nome normal
   (`track_format`); `multiple_disc_track_format` é só compatibilidade de
   config.ini. Pasta Atmos: `[ATMOS]`, sem espaço.
 
 ## 4. Qualidade
 
-- `pytest` (399 testes em 2026-12-13), Ruff com política declarada no
+- `pytest` (432 testes em 2026-12-13), Ruff com política declarada no
   `pyproject.toml` (`E9,F` no repositório inteiro; ampliar aos poucos),
   mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
   (corrigir um a um e tirar da lista), Vulture `--min-confidence 80`.
@@ -137,6 +150,7 @@ sugestões para o ultra-core 0.2.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-13 | **Bônus `artists`/`sync-db`/`watch`:** equivalentes ao qobuz (flags/saída) sobre a API/cliente existentes e o schema v6; `artists` sincroniza favoritos+discografias (álbuns+EPs/singles), revisa alfabética/sorteio, `--json` e checklist do Notas `[TIDAL_ID:...]`; `sync-db` restaura IDs das tags FLAC/MP3/M4A com fallback ISRC conferido e qualidade inferida; `watch` por polling stdlib (sem dependência nova) com debounce 15 s injetando letras; os três sem login quando a API não é precisa. Fora, registrado: playlist de controle/`--criar-playlist-vazia` (sem endpoint de criar playlist no cliente) e tela com checkbox do qobuz (prompt de texto); 33 testes novos offline com API falsa, suíte 432 verde | `tidal_dl/artist_review.py`, `tidal_dl/sync_db.py`, `tidal_dl/watcher.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/welcome.py`, `tests/unit/test_artist_review.py`, `tests/unit/test_sync_database.py`, `tests/unit/test_watcher.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Release 0.3.1 preparada:** versão 0.3.0 → 0.3.1 com a cor da home/ajuda (só comandos e rótulos antes de `:` em `accent_color`, resto na cor padrão do terminal, via `ultra-core` 0.4.1, PR #12); seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.1 datada. Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Release 0.3.0 preparada:** versão 0.2.3 → 0.3.0 reunindo os Lotes 1 a 3 da unificação com o qobuz-dl-ultra (COMMENT/link tags, biblioteca e UI/config pelo `ultra-core` 0.4.0, PRs #8, #9 e #10) — mesma organização e complexidade do irmão; seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.0 datada, resumida de forma legível; §5 atualizado (Fases 3 e 4 concluídas, ultra-core 0.3.0/0.4.0 no PyPI). Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Cor da home/ajuda (ultra-core 0.4.1):** só comandos, logo e rótulos curtos antes de `:` em accent (`Login:`/`Qualidade:`/`Pasta:`/`Baixados:` do painel Sessão inclusos); bordas/títulos e texto depois do `:` na cor padrão do terminal (`caixa(neutro=True)`); dependência `ultra-core>=0.4.1,<0.5` (CI falha na instalação até publicar a 0.4.1); doctor idem nos rótulos com `:`; download intacto | `tidal_dl/welcome.py`, `pyproject.toml`, `requirements.txt`, `CHANGELOG.md`, `SKILL.md` |

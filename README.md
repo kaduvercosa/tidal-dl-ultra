@@ -133,6 +133,9 @@ tidal-dl interactive                     # idem (aliases: search/interactive/fun
 tidal-dl search -t track get lucky       # tipos: album | track | artist | playlist
 tidal-dl lucky -t album -n 3 pink floyd  # baixa direto os 3 primeiros
 
+tidal-dl artists                         # revisa artistas seguidos (alfabética; --modo sorteio)
+tidal-dl sync-db ~/Music                 # restaura no banco os IDs das faixas da pasta
+tidal-dl watch ~/Music                   # observa a pasta e injeta letras em arquivos novos
 tidal-dl stats                           # estatísticas do que você baixou
 tidal-dl completion zsh                  # script de autocompletar (bash|zsh|fish)
 tidal-dl update                          # confere versão nova no PyPI (não instala)
@@ -196,6 +199,19 @@ tidal-dl inspect [ARQUIVO_OU_PASTA] [--resumo] [--auditar] [--json] [--limit N]
 ```
 
 `duplicates` nunca apaga: `--mover` leva as sobras para `PASTA/_duplicatas` (com diário para `--desfazer`). `organize` reaplica os formatos às tags locais sem rede, sem sobrescrever destinos e com journal de undo ao lado do `config.ini`.
+
+```sh
+tidal-dl artists [--modo alfabetica|sorteio] [--sem-sincronizar] [--json]
+tidal-dl artists --sincronizar-checklist [ARQUIVO] [--espelhar] [--atualizar-seguidos]
+tidal-dl sync-db [PASTA]     # = --sync-db [PASTA]
+tidal-dl watch [PASTA]       # = --watch [PASTA] e lyrics --watch
+```
+
+`artists` (alias `artist-review`) sincroniza os artistas favoritados e as discografias (álbuns + EPs/singles) no `library.db` e mostra quem tem lançamento novo pendente: `m 1,3` marca como conferido, `o N` abre o perfil, `q` sai; `--modo sorteio` sorteia um (pendentes primeiro). `--json` emite `id`/`nome`/`URL` sem interface. A checklist do Apple Notas (`- [x] Nome - [TIDAL_ID:123] - URL`, padrão `tracklist-artists.txt` ao lado do `config.ini`) espelha os estados no banco e devolve em JSON as linhas dos seguidos que faltam na Nota; `--espelhar` faz a Nota mandar (reabre desmarcados) e `--atualizar-seguidos` atualiza a lista pela API antes. Sem login: `--sem-sincronizar` e a checklist sem `--atualizar-seguidos`. Diferente do qobuz-dl-ultra, confirmar **não cria playlist de controle** na conta (o cliente do Tidal não tem endpoint de criar playlist) e a lista é o prompt de texto, sem a tela com checkbox.
+
+`sync-db` varre FLAC/MP3/M4A, lê `TIDALTRACKID`/`TIDALALBUMID` das tags e restaura os registros no banco de downloads (qualidade inferida do arquivo: um FLAC 16-bit restaurado não bloqueia o upgrade para 24-bit). Sem tag de ID, busca por ISRC na API conferindo o ISRC do resultado; sem login, restaura só pelas tags.
+
+`watch` fica observando a pasta (polling com a biblioteca padrão, nenhuma dependência nova — funciona no a-Shell) e, após 15 s sem arquivo novo, injeta letras nas subpastas onde apareceu áudio novo, igual ao `lyrics`. Ctrl+C para.
 
 ## ⚙️ Configuração
 

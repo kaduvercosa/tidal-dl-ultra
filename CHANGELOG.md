@@ -1,5 +1,25 @@
 # Changelog
 
+## Não lançado
+
+- **Bônus `artists`, `sync-db` e `watch`** (equivalentes ao qobuz-dl-ultra):
+  `artists`/`artist-review` sincroniza artistas favoritados e discografias
+  (álbuns + EPs/singles) no `library.db` compartilhado e revisa em ordem
+  alfabética (`m 1,3` confirma, `o N` abre o perfil) ou por sorteio
+  (`--modo sorteio`, pendentes primeiro), com `--sem-sincronizar`, `--json`
+  e a checklist do Apple Notas (`--sincronizar-checklist [ARQUIVO]`,
+  `--espelhar`, `--atualizar-seguidos`; marcador `[TIDAL_ID:...]`). Fora,
+  registrado: playlist de controle/`--criar-playlist-vazia` (o cliente do
+  Tidal não tem endpoint de criar playlist) e a tela com checkbox do
+  qobuz (vale o prompt de texto). `sync-db [PASTA]` (e `--sync-db`)
+  restaura no banco de downloads os `TIDALTRACKID`/`TIDALALBUMID` das
+  tags de FLAC/MP3/M4A, com fallback de busca por ISRC conferido e
+  qualidade inferida do arquivo. `watch [PASTA]` (e `--watch`,
+  `lyrics --watch`) observa a pasta por polling da biblioteca padrão
+  (nenhuma dependência nova, a-Shell) e injeta letras em arquivos novos
+  após 15 s de silêncio, só nas subpastas afetadas. Os três rodam sem
+  login quando nada precisa da API.
+
 ## 0.3.1 - 2026-12-13
 
 - **Home e ajuda: só os comandos e os rótulos coloridos.** Bordas,

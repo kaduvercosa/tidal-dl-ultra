@@ -2,7 +2,9 @@
 
 Comandos que NÃO precisam de login (doctor, scan, library, stats, lyrics,
 inspect, tags, duplicates, cleanup, organize, config, logout) rodam mesmo com token expirado ou config
-quebrado -- justamente quando são necessários. Os demais criam ``TidalDL`` e renovam o token sozinhos.
+quebrado -- justamente quando são necessários. ``artists``/``sync-db``/``watch``
+também entram por aqui e só pedem a API (login) sob demanda. Os demais criam
+``TidalDL`` e renovam o token sozinhos.
 """
 
 from __future__ import annotations
@@ -36,6 +38,10 @@ OFFLINE = {
     "cleanup": "cleanup", "clean": "cleanup",
     "organize": "organize", "rename": "organize",
     "logout": "logout", "completion": "completion", "update": "update",
+    # Bônus artists/sync-db/watch: rodam sem login quando nada precisa da
+    # API (a API é pedida sob demanda); ver artist_review/sync_db/watcher.
+    "artists": "artists", "artist-review": "artists",
+    "sync-db": "sync-db", "watch": "watch",
 }
 SYNC = {"sync-favorites", "sf"}
 DOWNLOAD_CMDS = {"dl", "search", "interactive", "fun", "i", "lucky"} | SYNC
@@ -447,6 +453,16 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
             ui.info("Não havia banco de dados para apagar.")
         return 0
 
+    # Flags legadas `--sync-db [PASTA]`/`--watch [PASTA]`: o mesmo que os
+    # subcomandos (igual ao qobuz, a flag manda sobre o subcomando).
+    for flag, comando in (("sync_db", "sync-db"), ("watch", "watch")):
+        valor = getattr(args, flag, None)
+        if valor:
+            command = comando
+            args.command = comando
+            args.DIR = None if valor == "DEFAULT" else valor
+            break
+
     if not command:
         from tidal_dl.welcome import print_welcome
 
@@ -493,6 +509,10 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
 
                 return cmd_update()
             if kind == "lyrics":
+                if getattr(args, "lyrics_watch", False):
+                    from tidal_dl.watcher import cmd_watch
+
+                    return await cmd_watch(args, directory=directory)
                 from tidal_dl.lyrics_cmd import cmd_lyrics
 
                 return await cmd_lyrics(args, directory=directory)
@@ -528,6 +548,43 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
                     folder_format=getattr(args, "folder_format", None) or settings.folder_format,
                     track_format=getattr(args, "track_format", None) or settings.track_format,
                 )
+            if kind in ("artists", "sync-db", "watch"):
+                # API sob demanda: só cria TidalDL (e exige login) se o
+                # comando realmente precisar dela.
+                _tidal: list = []
+
+                async def obter_api():
+                    if not _tidal:
+                        tidal = TidalDL(settings, paths=paths)
+                        await tidal.initialize()
+                        _tidal.append(tidal)
+                    return _tidal[0].api
+
+                try:
+                    if kind == "artists":
+                        from tidal_dl.artist_review import cmd_artist_review
+
+                        return await cmd_artist_review(
+                            args,
+                            obter_api=obter_api,
+                            library_db=paths["library_db"],
+                            config_dir=paths["config_path"],
+                        )
+                    if kind == "sync-db":
+                        from tidal_dl.sync_db import cmd_sync_db
+
+                        return await cmd_sync_db(
+                            args,
+                            directory=directory,
+                            db_path=paths["tidal_db"],
+                            obter_api=obter_api,
+                        )
+                    from tidal_dl.watcher import cmd_watch
+
+                    return await cmd_watch(args, directory=directory)
+                finally:
+                    for tidal in _tidal:
+                        await tidal.aclose()
             from tidal_dl.library_cmd import cmd_library, cmd_scan
 
             if kind == "doctor":

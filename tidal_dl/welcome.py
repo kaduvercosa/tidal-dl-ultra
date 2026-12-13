@@ -53,6 +53,9 @@ COMMAND_DESCRIPTIONS_PT = {
     "config": "Configuração (config.ini): assistente, show/path/get/set/completar.",
     "completion": "Gera o script de autocompletar do shell (bash/zsh/fish).",
     "update": "Confere se há versão nova no PyPI (não instala nada).",
+    "artists": "Lista artistas seguidos em ordem alfabética ou sorteia um para você conferir no Tidal e marcar como revisado.",
+    "sync-db": "Restaura no banco de downloads os IDs das faixas que já estão numa pasta (o mesmo que --sync-db).",
+    "watch": "Observa a pasta e injeta letras em arquivos novos (o mesmo que --watch).",
 }
 
 # Uso/exemplo por comando p/ a tabela da home (sem o nome do programa).
@@ -77,6 +80,9 @@ COMMAND_USAGE = {
     "config": ("config [show|path|get|set|completar|reset]", "config get quality"),
     "completion": ("completion bash|zsh|fish", "completion zsh"),
     "update": ("update", ""),
+    "artists": ("artists [--modo alfabetica|sorteio] [opções]", "artists --modo sorteio"),
+    "sync-db": ("sync-db [PASTA]", "sync-db"),
+    "watch": ("watch [PASTA]", "watch"),
 }
 
 FLAG_DESCRIPTIONS_PT = {
@@ -86,6 +92,8 @@ FLAG_DESCRIPTIONS_PT = {
     "version": "mostra a versão e sai",
     "reset": "cria/reseta o config.ini (assistente)",
     "purge": "apaga o banco de downloads-já-feitos",
+    "sync_db": "escaneia uma pasta local pra recuperar IDs do Tidal perdidos no banco",
+    "watch": "observa uma pasta e roda retro-tagging sozinho quando chegam arquivos novos",
     "ui_layout": "layout do seletor: auto|cartao|compacto|tabela",
     "log_level": "nível de log (DEBUG|INFO|WARNING|ERROR)",
     "proxy": "proxy HTTP(S) p/ as requisições",
