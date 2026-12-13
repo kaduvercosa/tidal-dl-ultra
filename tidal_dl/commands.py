@@ -222,6 +222,38 @@ def sync_favorites_args(sub):
     return p
 
 
+def retry_args(sub):
+    """Define o subcomando 'retry' e seus argumentos (igual ao qobuz: sem flags).
+
+    Qualidade/pasta/opções de download vêm do config.ini, como lá -- o
+    `retry` só aceita a PASTA onde procurar as pendências.
+    """
+    p = sub.add_parser(
+        "retry",
+        usage="tidal-dl retry [PASTA]",
+        description=(
+            "Repete as faixas que ficaram pendentes em álbuns já baixados: as "
+            "indisponíveis na sua região/conta e as que falharam. A lista vem "
+            "da sentinela .streamrip.json de cada álbum, então só funciona em "
+            "pastas baixadas por esta versão (as sem sentinela são ignoradas). "
+            "As faixas voltam para a mesma pasta; o que já estava baixado não "
+            "é tocado."
+        ),
+        help="repete as faixas puladas ou que falharam em álbuns já baixados",
+    )
+    p.add_argument(
+        "DIR",
+        nargs="?",
+        default=None,
+        metavar="PASTA",
+        help=(
+            "pasta com os álbuns (procura em todas as subpastas); padrão: a "
+            "pasta de downloads do config.ini"
+        ),
+    )
+    return p
+
+
 def scan_args(sub):
     p = sub.add_parser(
         "scan", aliases=["library-scan"], usage="tidal-dl scan [opções] [DIR]",
@@ -483,7 +515,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", metavar="comando", title="comandos")
     parser._eh_raiz = True
     for fn in (login_args, logout_args, user_args, dl_args, search_args, lucky_args,
-               sync_favorites_args, scan_args, library_args, doctor_args, stats_args,
+               sync_favorites_args, retry_args, scan_args, library_args, doctor_args, stats_args,
                lyrics_args, inspect_args, tags_args, duplicates_args, cleanup_args,
                organize_args, config_args, completion_args, update_args):
         fn(sub)

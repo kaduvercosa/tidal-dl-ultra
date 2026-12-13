@@ -38,7 +38,7 @@ OFFLINE = {
     "logout": "logout", "completion": "completion", "update": "update",
 }
 SYNC = {"sync-favorites", "sf"}
-DOWNLOAD_CMDS = {"dl", "search", "interactive", "fun", "i", "lucky"} | SYNC
+DOWNLOAD_CMDS = {"dl", "search", "interactive", "fun", "i", "lucky", "retry"} | SYNC
 
 
 def _load_settings(paths: dict, args) -> TidalDLSettings:
@@ -387,6 +387,11 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
             from tidal_dl.library_cmd import cmd_sync_favorites
 
             return await cmd_sync_favorites(args, tidal)
+        if command == "retry":
+            from tidal_dl.retry_missing import run_retry
+
+            retry_root = getattr(args, "DIR", None) or settings.directory
+            return await run_retry(tidal, retry_root)
         raise TidalDLException(f"comando desconhecido: {command}")
     finally:
         await tidal.aclose()

@@ -134,7 +134,14 @@ def test_falha_marca_incomplete_e_retoma(tmp_path):
     res = run(sc.downloader().download_album(10))
     assert not res.ok and res.successful == 1 and res.failed == 1
     assert os.path.basename(res.folder).startswith("[INCOMPLETE] ")
-    assert not sentinel.has_sentinel(res.folder) and db.is_downloaded(sc.db, 10, "album") is None
+    # Álbum parcial GRAVA a sentinela (é o rastro do `retry`, como o
+    # .report.json do qobuz), mas não entra no banco de dedup.
+    assert sentinel.has_sentinel(res.folder) and db.is_downloaded(sc.db, 10, "album") is None
+    payload = sentinel.read_sentinel(res.folder)
+    assert payload["tracks_downloaded"] == 1
+    assert [t["success"] for t in payload["tracks"]] == [True, False]
+    assert "sem permissão" in payload["tracks"][1]["error"]
+    assert sentinel.validate_folder(res.folder, payload)  # parcial é detectado
     assert "sem permissão" in res.tracks[1].error
     # o problema some: retoma, reaproveitando a faixa 1
     sc.forbidden.clear()

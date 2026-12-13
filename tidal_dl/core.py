@@ -536,6 +536,35 @@ class TidalDL:
             return False
         raise TidalDLException(f"tipo de item desconhecido: {kind}")
 
+    async def retry_album(self, album_id: Any, album_dir: str, track_ids: Any) -> bool:
+        """Repete as faixas `track_ids` de um álbum já baixado (comando `retry`).
+
+        Mesmo contrato do `retry_album` do qobuz-dl-ultra: reusa o download
+        normal de álbum, mas grava na pasta `album_dir` (a que já existe, não
+        a recalculada pelo folder_format), mexe só nas faixas pedidas e deixa
+        cabeçalho/resumo para quem chamou. Não consulta o banco de "já
+        baixado": o álbum consta lá justamente por ter sido baixado antes.
+        Erros viram log e `False`, como em `download_from_id`.
+        """
+        _api, dl = self._need()
+        try:
+            result = await dl.download_album(
+                album_id,
+                only_track_ids={str(t) for t in track_ids},
+                force_album_dir=album_dir,
+                suppress_header=True,
+                suppress_summary=True,
+            )
+            return result.ok
+        except AuthenticationError:
+            raise
+        except TidalDLException as exc:
+            logger.error(f"Erro ao repetir o álbum {album_id}: {exc}")
+        except Exception as exc:  # noqa: BLE001 -- um álbum ruim não derruba o retry dos outros
+            logger.error(f"Erro inesperado repetindo o álbum {album_id}: {exc}")
+            logger.debug("Detalhes do erro inesperado", exc_info=True)
+        return False
+
     async def _download_artist(self, artist_id: Any, include_eps: bool) -> bool:
         api, dl = self._need()
         info = await api.get_artist(artist_id)

@@ -85,6 +85,24 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
   `--auditar`/`--json`/`--limit`, tags/capa/sentinela do núcleo; o
   inspetor completo do qobuz — navegador, espectro, `--comparar` — ficou
   p/ fatia seguinte).
+- `retry` (fatia pós-0.3.1, igual ao qobuz): `tidal_dl/retry_missing.py`
+  espelha o homônimo do irmão (mesmos nomes/mensagens/códigos 0/1/2, saída
+  `REPETIR PULADAS`/`RESUMO DAS PENDENTES` conferida por snapshot); muda a
+  fonte das pendências — sentinela `.streamrip.json` aqui, `.report.json`
+  lá. Para isso o `downloader.download_album` grava a sentinela também em
+  álbum parcial (antes de baixar, tudo pendente; no fim, `success` real +
+  `kind`/`number`/`error` por faixa — chaves extras que o payload único do
+  núcleo preserva) e só marca o banco de dedup quando completa; parcial
+  continua `[INCOMPLETE]`, `validate_folder` o detecta e o reconcile não o
+  marca completo. `download_album(only_track_ids, force_album_dir,
+  suppress_header, suppress_summary)` espelha os atributos do downloader
+  do qobuz; `core.TidalDL.retry_album` idem. Sem flags de download (só
+  `PASTA` opcional), como lá. Só faixas: vídeo fora da sentinela (mora em
+  `Videos/`, quebraria o `validate_folder`) e do retry; faixa avulsa e
+  playlist não registram pendência (igual ao qobuz). Sentinela de outro
+  serviço é ignorada (biblioteca mista). A `fila` do qobuz (links do
+  Atalho do iOS, `dl @fila`) NÃO entrou: depende do modo atalho/perfis,
+  que o tidal não tem — fatia própria, junto com atalho/perfis.
 - UI/config (Fase 4): `tidal_dl/ui.py`/`color.py`/`interactive_ui.py` são
   fachadas sobre `ultra_core.ui` (terminal/caixas `accent_color`, árvore
   `[01/15]` com ramos ao vivo no sequencial e bloco atômico
@@ -105,7 +123,7 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest` (399 testes em 2026-12-13), Ruff com política declarada no
+- `pytest` (413 testes em 2026-12-13), Ruff com política declarada no
   `pyproject.toml` (`E9,F` no repositório inteiro; ampliar aos poucos),
   mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
   (corrigir um a um e tirar da lista), Vulture `--min-confidence 80`.
@@ -137,6 +155,7 @@ sugestões para o ultra-core 0.2.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-13 | **Fatia `retry` (equivalente ao qobuz):** comando `tidal-dl retry [PASTA]` sem flags de download, mesma saída/códigos do irmão (snapshot conferido); pendências descobertas pela sentinela `.streamrip.json` (lá é o `.report.json`), que o downloader passa a gravar também em álbum parcial (pré-download e no fim, `success` real + `kind`/`number`/`error` por faixa; banco de dedup só quando completa); `download_album(only_track_ids/force_album_dir/suppress_*)` + `core.retry_album` espelham o qobuz; só faixas (vídeo/avulsa/playlist fora, como lá); sentinela de outro serviço ignorada; `fila` fora de propósito (depende de atalho/perfis, fatia própria); 14 testes novos (413 no total), Ruff/Vulture limpos, mypy só com os 3 erros pré-existentes de `lyrics.py` | `tidal_dl/retry_missing.py`, `tidal_dl/downloader.py`, `tidal_dl/core.py`, `tidal_dl/cli.py`, `tidal_dl/commands.py`, `tidal_dl/welcome.py`, `tests/unit/test_retry_missing.py`, `tests/unit/test_downloader.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Release 0.3.1 preparada:** versão 0.3.0 → 0.3.1 com a cor da home/ajuda (só comandos e rótulos antes de `:` em `accent_color`, resto na cor padrão do terminal, via `ultra-core` 0.4.1, PR #12); seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.1 datada. Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Release 0.3.0 preparada:** versão 0.2.3 → 0.3.0 reunindo os Lotes 1 a 3 da unificação com o qobuz-dl-ultra (COMMENT/link tags, biblioteca e UI/config pelo `ultra-core` 0.4.0, PRs #8, #9 e #10) — mesma organização e complexidade do irmão; seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.0 datada, resumida de forma legível; §5 atualizado (Fases 3 e 4 concluídas, ultra-core 0.3.0/0.4.0 no PyPI). Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Cor da home/ajuda (ultra-core 0.4.1):** só comandos, logo e rótulos curtos antes de `:` em accent (`Login:`/`Qualidade:`/`Pasta:`/`Baixados:` do painel Sessão inclusos); bordas/títulos e texto depois do `:` na cor padrão do terminal (`caixa(neutro=True)`); dependência `ultra-core>=0.4.1,<0.5` (CI falha na instalação até publicar a 0.4.1); doctor idem nos rótulos com `:`; download intacto | `tidal_dl/welcome.py`, `pyproject.toml`, `requirements.txt`, `CHANGELOG.md`, `SKILL.md` |
