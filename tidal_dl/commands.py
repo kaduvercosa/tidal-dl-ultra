@@ -281,24 +281,45 @@ def lyrics_args(sub):
 def inspect_args(sub):
     p = sub.add_parser(
         "inspect", usage="tidal-dl inspect [opções] [ARQUIVO_OU_PASTA]",
-        help="inspeciona tags, capa, letras e sentinela de um arquivo de áudio local",
-        description="Mostra dados técnicos, tags organizadas, capa, letra, sentinela da "
-                    "pasta e um diagnóstico do que falta corrigir, sem alterar arquivos. "
-                    "Com um ARQUIVO inspeciona direto; com uma PASTA (ou sem argumento, "
-                    "a pasta de downloads) resume todas as faixas dela.",
+        help="inspeciona tags, capa, letras e autenticidade de um arquivo de áudio local",
+        description="Mostra TUDO sobre uma faixa de áudio local: dados técnicos, tags "
+                    "organizadas por assunto, capas, letras, sentinela da pasta, um "
+                    "diagnóstico do que falta corrigir e uma checagem heurística de "
+                    "autenticidade (é genuinamente lossless/hi-res ou um upsample de "
+                    "fonte lossy?). Sem argumento abre um navegador de arquivos; com um "
+                    "ARQUIVO inspeciona direto; com uma PASTA e --resumo, resume todas "
+                    "as faixas dela.",
     )
     p.add_argument("caminho", nargs="?", default=None, metavar="ARQUIVO_OU_PASTA",
-                   help="arquivo de áudio (inspeciona direto) ou pasta (resume as faixas; "
-                        "padrão: diretório de downloads)")
+                   help="arquivo de áudio (inspeciona direto) ou pasta (onde começar a "
+                        "navegação; padrão: a pasta do config.ini; sem ela, detecta "
+                        "pelo dispositivo)")
     p.add_argument("--resumo", action="store_true", default=False,
-                   help="resume todas as faixas da pasta (formato, qualidade, capa, problemas)")
+                   help="resume todas as faixas da pasta (formato, qualidade, capa, "
+                        "problemas) sem abrir o navegador")
     p.add_argument("--auditar", action="store_true", default=False,
                    help="com PASTA: confere se o nome da pasta, a sentinela e o comentário "
                         "de cada arquivo batem com a qualidade real do áudio (só leitura; "
                         "implica --resumo)")
     p.add_argument("--json", action="store_true", default=False,
                    help="imprime só o JSON do relatório (para scripts); com PASTA, o resumo dela")
-    p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
+    p.add_argument("--completo", action="store_true", default=False,
+                   help="também decodifica o áudio inteiro (integridade) e mede volume "
+                        "e pico com o ffmpeg")
+    p.add_argument("--sem-espectro", dest="sem_espectro", action="store_true", default=False,
+                   help="pula a análise espectral de autenticidade (bem mais rápido, "
+                        "ideal no celular)")
+    p.add_argument("--comparar", action="store_true", default=False,
+                   help="compara o ARQUIVO com o Tidal (com login) e mostra o que o "
+                        "`tags` mudaria (simulação; nada é gravado)")
+    p.add_argument("--abrir", choices=["tidal", "album", "artista", "qobuz", "apple",
+                                        "apple-album"],
+                   metavar="DESTINO", default=None,
+                   help="abre no app o link gravado no ARQUIVO: tidal (faixa), album, "
+                        "artista, qobuz, apple (faixa) ou apple-album; no a-Shell usa "
+                        "o comando `open`")
+    p.add_argument("--limit", type=int, default=None, metavar="N",
+                   help="com PASTA --resumo: limita a N arquivos")
     return p
 
 

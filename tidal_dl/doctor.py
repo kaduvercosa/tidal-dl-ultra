@@ -36,6 +36,7 @@ OPTIONAL_MODULES = {
     "rapidfuzz": "match fuzzy mais rápido no scan",
     "brotli": "respostas HTTP comprimidas",
     "cryptography": "baixar vídeos com segmentos HLS criptografados (AES-128)",
+    "numpy": "análise espectral no inspect (extra analyze)",
 }
 
 
@@ -81,8 +82,10 @@ def check_binaries() -> list[Check]:
 
     path = encontrar_binario("ffmpeg")
     if path:
-        return [Check(PASS, "ffmpeg", path + " (opcional: só como plano B do remux)")]
-    return [Check(PASS, "ffmpeg", "ausente (ok: o remux FLAC é feito em Python puro)")]
+        return [Check(PASS, "ffmpeg", path + " (opcional: plano B do remux e "
+                        "inspect --completo/espectral)")]
+    return [Check(PASS, "ffmpeg", "ausente (ok: remux FLAC em Python puro; "
+                    "inspect --completo/espectral degradam com aviso)")]
 
 
 def check_platform() -> list[Check]:

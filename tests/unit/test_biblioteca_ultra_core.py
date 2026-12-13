@@ -510,7 +510,7 @@ def test_inspect_arquivo_e_pasta(tmp_path, capsys):
                            json=False, limit=None)
     assert run(cmd_inspect(args, directory=str(tmp_path))) == 0
     out = capsys.readouterr().out
-    assert "TÉCNICO" in out and "SENTINELA DA PASTA" in out and "DIAGNÓSTICO" in out
+    assert "INSPETOR DE ÁUDIO" in out and "SENTINELA DA PASTA" in out and "DIAGNÓSTICO" in out
 
     args = SimpleNamespace(caminho=str(tmp_path), resumo=True, auditar=True,
                            json=True, limit=None)
@@ -530,7 +530,7 @@ def test_inspect_auditar_detecta_divergencia(tmp_path, capsys):
                            json=False, limit=None)
     assert run(cmd_inspect(args, directory=str(tmp_path))) == 1
     out = capsys.readouterr().out
-    assert "AUDITORIA" in out and "sem sentinela" in out
+    assert "AUDITORIA DA PASTA" in out and "sentinela" in out
 
 
 # --------------------------------------------------------------- CLI

@@ -34,9 +34,12 @@ dependencies = [
 
 [project.optional-dependencies]
 speed = ["rapidfuzz", "brotli"]
+# Análise espectral do `inspect` (numpy é compilado: no a-Shell pode não
+# existir; sem ele o inspect avisa e mostra o resto do relatório).
+analyze = ["numpy"]
 keyring = ["keyring"]
 video = ["cryptography"]
-all = ["tidal-dl-ultra[speed,keyring,video]", "platformdirs"]
+all = ["tidal-dl-ultra[speed,keyring,video,analyze]", "platformdirs"]
 dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "mypy", "vulture>=2.11"]
 
 [project.scripts]
@@ -76,6 +79,12 @@ warn_unused_ignores = true
 # O ultra-core publica py.typed; o override só tolera instalação antiga/sem tipos.
 [[tool.mypy.overrides]]
 module = ["ultra_core.*"]
+ignore_missing_imports = true
+
+# Extra opcional compilado (análise espectral do inspect): pode não estar
+# instalado no ambiente de tipagem (a-Shell/CI sem o extra).
+[[tool.mypy.overrides]]
+module = ["numpy", "numpy.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

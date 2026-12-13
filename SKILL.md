@@ -99,13 +99,13 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
   núcleo; bônus `completion` (parser real), `update` (só confere no PyPI),
   `proxy`/`--proxy`, `--progress-json`, `--ui`, `--log-level`, `-v`.
   Fora desta fatia de propósito: `retry`, `sync/import-playlist`, hooks,
-  perfis, inspetor completo. Multi-disco: subpasta `CD 01` + nome normal
+  perfis (inspetor completo entrou em fatia própria, ver acima). Multi-disco: subpasta `CD 01` + nome normal
   (`track_format`); `multiple_disc_track_format` é só compatibilidade de
   config.ini. Pasta Atmos: `[ATMOS]`, sem espaço.
 
 ## 4. Qualidade
 
-- `pytest` (399 testes em 2026-12-13), Ruff com política declarada no
+- `pytest` (420 testes em 2026-12-13), Ruff com política declarada no
   `pyproject.toml` (`E9,F` no repositório inteiro; ampliar aos poucos),
   mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
   (corrigir um a um e tirar da lista), Vulture `--min-confidence 80`.
@@ -137,6 +137,7 @@ sugestões para o ultra-core 0.2.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-13 | **Inspetor completo (inspect equivalente ao qobuz):** novo `inspect_data.py` (técnico/campos/grupos/capas com dimensões sem Pillow/letras/diagnóstico ISSUES, `--completo` integridade+volume ffmpeg) e `inspect_cmd.py` reescrito (painéis accent, navegador prompt_toolkit mesmas teclas do seletor com degradação p/ resumo sem TTY, heurística espectral + gráfico HTML `-spec.html` com extra `analyze`=numpy e degradação sem extra/ffmpeg, `--sem-espectro`, `--comparar` API com login + simulação do `tags` offline numa cópia — sem login só simulação, `--abrir tidal/album/artista/qobuz/apple/apple-album`, JSON de pasta vira objeto como no qobuz mantendo chaves antigas no arquivo); `doctor` lista numpy opcional; 21 testes novos offline (completo, espectral com/sem extra via numpy falso, comparar iguais/diferentes, navegação sem TTY) | `tidal_dl/inspect_data.py`, `tidal_dl/inspect_cmd.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/doctor.py`, `tidal_dl/welcome.py`, `pyproject.toml`, `tests/unit/test_inspect_completo.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Release 0.3.1 preparada:** versão 0.3.0 → 0.3.1 com a cor da home/ajuda (só comandos e rótulos antes de `:` em `accent_color`, resto na cor padrão do terminal, via `ultra-core` 0.4.1, PR #12); seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.1 datada. Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Release 0.3.0 preparada:** versão 0.2.3 → 0.3.0 reunindo os Lotes 1 a 3 da unificação com o qobuz-dl-ultra (COMMENT/link tags, biblioteca e UI/config pelo `ultra-core` 0.4.0, PRs #8, #9 e #10) — mesma organização e complexidade do irmão; seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.0 datada, resumida de forma legível; §5 atualizado (Fases 3 e 4 concluídas, ultra-core 0.3.0/0.4.0 no PyPI). Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Cor da home/ajuda (ultra-core 0.4.1):** só comandos, logo e rótulos curtos antes de `:` em accent (`Login:`/`Qualidade:`/`Pasta:`/`Baixados:` do painel Sessão inclusos); bordas/títulos e texto depois do `:` na cor padrão do terminal (`caixa(neutro=True)`); dependência `ultra-core>=0.4.1,<0.5` (CI falha na instalação até publicar a 0.4.1); doctor idem nos rótulos com `:`; download intacto | `tidal_dl/welcome.py`, `pyproject.toml`, `requirements.txt`, `CHANGELOG.md`, `SKILL.md` |
