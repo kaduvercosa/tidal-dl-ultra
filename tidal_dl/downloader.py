@@ -21,7 +21,7 @@ import shutil
 import subprocess
 import time
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from tidal_dl import db as dbm
 from tidal_dl import historico
@@ -92,6 +92,7 @@ class TrackResult:
     item_kind: str = "faixa"
     item_index: int = 0
     item_total: int = 0
+    number: str = ""  # número da faixa no álbum (sentinela/retry)
     size_bytes: int = 0
     elapsed: float = 0.0
 
@@ -936,7 +937,33 @@ class Downloader:
             return "manifesto informou profundidade menor que a esperada"
         return reason
 
-    async def download_album(self, album_id: Any) -> AlbumResult:
+    async def download_album(
+        self,
+        album_id: Any,
+        *,
+        only_track_ids: Optional[set[str]] = None,
+        force_album_dir: Optional[str] = None,
+        suppress_header: bool = False,
+        suppress_summary: bool = False,
+    ) -> AlbumResult:
+        """Baixa um álbum inteiro -- ou, no `retry`, só as faixas pedidas.
+
+        Os parâmetros do `retry` espelham os atributos homônimos do
+        downloader do qobuz-dl-ultra (`force_album_dir`, `only_track_ids`,
+        `suppress_album_summary` + o `suppress_header` da chamada): grava na
+        pasta que já existe (não na recalculada pelo folder_format), mexe só
+        nas faixas de `only_track_ids`, não consulta o banco de "já baixado"
+        (o álbum consta lá justamente por ter sido baixado antes) e deixa
+        cabeçalho/resumo para quem chamou (`retry_missing`).
+
+        Persistência das falhas: a sentinela (`.streamrip.json`) é gravada
+        também quando o álbum fica parcial -- com o `success` REAL de cada
+        faixa e o `error` de quem falhou -- e já antes de baixar (tudo
+        pendente), para um Ctrl+C/morte do processo não apagar o rastro.
+        É dela que o comando `retry` descobre o que falta, como o qobuz
+        descobre pelo `.report.json`. O banco de dedup continua só para
+        álbum completo: parcial não entra, senão o `dl` pularia o resto.
+        """
         album, tracks, videos = await self.api.get_album_with_items(album_id)
         self._album_cache[album.id] = album
         result = AlbumResult(album.id, album.full_title, album.album_artist)
@@ -949,9 +976,10 @@ class Downloader:
             )
         )
         atmos_folder = ("ATMOS", None, "") if album_atmos else None
-        final_dir = self.album_folder(album, quality_override=atmos_folder)
+        final_dir = force_album_dir or self.album_folder(album, quality_override=atmos_folder)
         result.folder = final_dir
-        if self.db_path:
+        retry_mode = only_track_ids is not None
+        if self.db_path and not retry_mode:
             prev = await dbm.a_is_downloaded(self.db_path, album.id, "album", album_quality)
             if prev is not None:
                 ui.skip(
@@ -961,8 +989,24 @@ class Downloader:
                 result.skipped = True
                 return result
 
+        # Itens do álbum na ordem da sentinela (faixas, depois vídeos) e o
+        # que a sentinela anterior já sabia deles (retomada/retry).
+        # Número com zero à esquerda ("03"), como o `numero` do report do
+        # qobuz -- é o rótulo que o `retry` mostra ("03. Giorgio (baixada)").
+        itens: list[tuple[str, Any, str]] = [
+            ("faixa", track, str(track.track_number or index).zfill(2))
+            for index, track in enumerate(tracks, start=1)
+        ] + [
+            ("vídeo", video, str(index).zfill(2))
+            for index, video in enumerate(videos, start=1)
+        ]
+        anteriores = await asyncio.to_thread(self._sentinel_tracks, final_dir)
+
+        def selecionado(kind: str, item: Any) -> bool:
+            return only_track_ids is None or str(item.id) in only_track_ids
+
         multi = album.number_of_volumes > 1
-        total_items = len(tracks) + len(videos)
+        total_items = sum(1 for kind, item, _n in itens if selecionado(kind, item))
         mode = self._configure_mode(total_items)
 
         # Qualidade alvo no cabeçalho, forma do qobuz (uma linha QUALIDADE);
@@ -972,22 +1016,31 @@ class Downloader:
             "Dolby Atmos" if album_atmos
             else QUALITY_LABELS.get(self.settings.quality, "?")
         )
-        header_rows = [
-            ("Título", album.full_title),
-            ("Artista", album.album_artist),
-            ("Ano", str(album.year)),
-            ("Faixas", str(len(tracks) or album.number_of_tracks)),
-        ]
-        if videos:
-            header_rows.append(("Vídeos", str(len(videos))))
-        header_rows += [("Qualidade", qualidade_label), ("Modo", mode)]
-        ui.header("ÁLBUM", header_rows)
+        if not suppress_header:
+            header_rows = [
+                ("Título", album.full_title),
+                ("Artista", album.album_artist),
+                ("Ano", str(album.year)),
+                ("Faixas", str(len(tracks) or album.number_of_tracks)),
+            ]
+            if videos:
+                header_rows.append(("Vídeos", str(len(videos))))
+            header_rows += [("Qualidade", qualidade_label), ("Modo", mode)]
+            ui.header("ÁLBUM", header_rows)
 
         if not tracks and not videos:
             ui.warn("Álbum sem faixas disponíveis.")
             return result
 
         work = await asyncio.to_thread(self._prepare_workdir, final_dir)
+        # Sentinela "tudo pendente" antes de baixar: se o processo morrer no
+        # meio, a pasta [INCOMPLETE] continua dizendo o que falta (o `retry`
+        # acha); no fim ela é regravada com o resultado real de cada faixa.
+        await self._write_album_sentinel(
+            album,
+            self._merged_results(itens, {}, anteriores, selecionado),
+            work,
+        )
         cover = await self._cover(album, self.settings.embedded_art_size)
         if self.settings.save_cover_file:
             cover_sol = await self._cover(album, self.settings.saved_art_size)
@@ -997,7 +1050,10 @@ class Downloader:
         total = len(tracks)
         video_dir = self.album_video_folder(album)
         jobs = []
+        job_keys: list[tuple[str, str]] = []
         for index, track in enumerate(tracks, start=1):
+            if not selecionado("faixa", track):
+                continue
             base = self.track_basename(track, album, multi_disc=multi)
             sub = os.path.join(work, pasta_disco(track.volume_number)) if multi else work
             jobs.append(self._download_one(
@@ -1009,16 +1065,20 @@ class Downloader:
                 ),
                 titulo=track.full_title,
             ))
+            job_keys.append(("faixa", str(track.id)))
         for index, video in enumerate(videos, start=1):
+            if not selecionado("vídeo", video):
+                continue
             jobs.append(self._download_video_one(
                 video, video_dir, album=album, cover=cover,
                 label=video.full_title,
                 indice=ui.format_index(index, len(videos), playlist=True),
             ))
+            job_keys.append(("vídeo", str(video.id)))
         inicio_album = time.monotonic()
         try:
             with progress.sigint_guard():
-                result.tracks = await run_limited(jobs, self._workers)
+                feitos = await run_limited(jobs, self._workers)
         except BaseException:
             progress.abort_event.set()
             await asyncio.to_thread(self._finish_workdir, work, final_dir, False)
@@ -1033,9 +1093,15 @@ class Downloader:
                             remove_quiet(os.path.join(root, filename))
             raise
 
-        ok = result.failed == 0
+        for feito in feitos:
+            if feito.path.startswith(work):
+                feito.path = final_dir + feito.path[len(work):]
+        result.tracks = self._merged_results(
+            itens, dict(zip(job_keys, feitos)), anteriores, selecionado
+        )
+        ok = bool(result.tracks) and result.failed == 0
         target_dir = final_dir
-        if ok:
+        if ok and not force_album_dir:
             real_track = next((track for track in result.tracks if track.success and not track.skipped
                                and track.bit_depth and track.file_format not in ("EAC3", "AC4")), None)
             if real_track is not None:
@@ -1045,39 +1111,133 @@ class Downloader:
                     target_dir = corrected
         final = await asyncio.to_thread(self._finish_workdir, work, target_dir, ok)
         result.folder = final
-        for track in result.tracks:
-            if track.path.startswith(work):
-                track.path = final + track.path[len(work):]
-        for index, track in enumerate(result.tracks[:len(tracks)], start=1):
-            track.item_kind, track.item_index, track.item_total = "faixa", index, len(tracks)
-        for index, video_result in enumerate(result.tracks[len(tracks):], start=1):
-            video_result.item_kind, video_result.item_index, video_result.item_total = "vídeo", index, len(videos)
-        self._print_summary(
-            "ÁLBUM", album.full_title, result,
-            elapsed=time.monotonic() - inicio_album,
-        )
-        if ok:
-            await self._record_album(album, result, final)
-        else:
-            ui.warn(f"{result.failed} faixa(s) falharam: pasta marcada como [INCOMPLETE]. Rode o mesmo comando de novo para retomar.")
+        if final != final_dir:
+            for track in result.tracks:
+                if track.path.startswith(final_dir):
+                    track.path = final + track.path[len(final_dir):]
+        if not suppress_summary:
+            self._print_summary(
+                "ÁLBUM", album.full_title, result,
+                elapsed=time.monotonic() - inicio_album,
+            )
+        await self._record_album(album, result, final, complete=ok)
+        if not ok and not suppress_summary:
+            ui.warn(
+                f"{result.failed} faixa(s) falharam: pasta marcada como [INCOMPLETE]. "
+                "Rode o mesmo comando de novo para retomar, ou `tidal-dl retry` "
+                "para repetir só as pendentes."
+            )
         return result
 
-    async def _record_album(self, album: Album, result: AlbumResult, final: str) -> None:
-        ranks = [QUALITY_BY_NAME.get(track.quality, self.settings.quality) for track in result.tracks if track.quality]
+    def _sentinel_tracks(self, final_dir: str) -> dict[tuple[str, str], dict]:
+        """Faixas da sentinela que já existe (pasta final/[INCOMPLETE]/[IN PROGRESS]).
+
+        Chave ``(kind, id)`` com kind ``faixa``/``vídeo`` (sentinela antiga,
+        sem kind, é faixa). Só vale sentinela do próprio Tidal: numa
+        biblioteca mista, a do qobuz não diz nada sobre este álbum.
+        """
+        progress_dir, incomplete = self._variants(final_dir)
+        for pasta in (incomplete, progress_dir, final_dir):
+            payload = sentinel.read_sentinel(pasta)
+            if not payload or payload.get("source") != "tidal":
+                continue
+            faixas: dict[tuple[str, str], dict] = {}
+            for faixa in payload.get("tracks") or []:
+                if not isinstance(faixa, dict) or faixa.get("id") is None:
+                    continue
+                kind = "vídeo" if faixa.get("kind") == "video" else "faixa"
+                faixas[(kind, str(faixa["id"]))] = faixa
+            return faixas
+        return {}
+
+    @staticmethod
+    def _merged_results(
+        itens: list[tuple[str, Any, str]],
+        feitos: dict[tuple[str, str], TrackResult],
+        anteriores: dict[tuple[str, str], dict],
+        selecionado: Callable[[str, Any], bool],
+    ) -> list[TrackResult]:
+        """Resultado de TODOS os itens: o que baixou agora + o que já estava.
+
+        Quem não foi tentado nesta rodada (retry) mantém o estado da
+        sentinela anterior -- sucesso continua sucesso (pulada), pendência
+        continua pendência com o erro anterior. Quem foi tentado e ainda
+        não tem resultado (sentinela pré-download) entra pendente.
+        """
+        resultados: list[TrackResult] = []
+        totais = {
+            "faixa": sum(1 for kind, _i, _n in itens if kind == "faixa"),
+            "vídeo": sum(1 for kind, _i, _n in itens if kind == "vídeo"),
+        }
+        indices = {"faixa": 0, "vídeo": 0}
+        for kind, item, numero in itens:
+            indices[kind] += 1
+            feito = feitos.get((kind, str(item.id)))
+            if feito is None:
+                anterior = anteriores.get((kind, str(item.id)), {})
+                sucesso = bool(anterior.get("success")) and not selecionado(kind, item)
+                feito = TrackResult(
+                    item.id,
+                    item.full_title,
+                    success=sucesso,
+                    skipped=sucesso,
+                    path=str(anterior.get("path") or "") if sucesso else "",
+                    error="" if sucesso else str(anterior.get("error") or ""),
+                )
+            feito.item_kind = kind
+            feito.item_index = indices[kind]
+            feito.item_total = totais[kind]
+            feito.number = numero
+            resultados.append(feito)
+        return resultados
+
+    async def _write_album_sentinel(
+        self, album: Album, results: list[TrackResult], folder: str
+    ) -> None:
+        """Grava a sentinela do álbum (completa ou parcial) em ``folder``.
+
+        Só faixas: vídeo mora em outra pasta (``Videos/``) e o
+        ``validate_folder`` conta arquivos de áudio NESTA pasta -- vídeo na
+        sentinela marcaria todo álbum com vídeo como parcial para sempre.
+        Vídeo que falhou se retoma rodando o `dl` de novo, como antes (o
+        `retry` do qobuz também é só de faixas).
+        """
+        if not self.settings.write_sentinel:
+            return
+        faixas = [track for track in results if track.item_kind == "faixa"]
+        ranks = [QUALITY_BY_NAME.get(track.quality, self.settings.quality) for track in faixas if track.quality]
         quality = min(ranks) if ranks else self.settings.quality
-        first = next((track for track in result.tracks if track.file_format), None)
-        if self.settings.write_sentinel:
-            payload = sentinel.build_payload(
-                "tidal", album.id, album.full_title, album.album_artist,
-                album.number_of_tracks or len(result.tracks),
-                [{"id": str(track.track_id), "title": track.title, "success": track.success,
-                  "path": os.path.basename(track.path) if track.path else None} for track in result.tracks],
-                release_date=album.release_date,
-                quality={"tier": QUALITY_MAP.get(quality), "format": first.file_format if first else "",
-                         "bit_depth": first.bit_depth if first else None},
-            )
-            await asyncio.to_thread(sentinel.write_sentinel, final, payload)
-        if self.db_path:
+        first = next((track for track in faixas if track.file_format), None)
+        payload = sentinel.build_payload(
+            "tidal", album.id, album.full_title, album.album_artist,
+            album.number_of_tracks or len(faixas),
+            [
+                {
+                    "id": str(track.track_id),
+                    "title": track.title,
+                    "success": track.success,
+                    "path": os.path.basename(track.path) if track.path else None,
+                    "kind": "track",
+                    "number": track.number,
+                    **({"error": track.error} if track.error else {}),
+                }
+                for track in faixas
+            ],
+            release_date=album.release_date,
+            quality={"tier": QUALITY_MAP.get(quality), "format": first.file_format if first else "",
+                     "bit_depth": first.bit_depth if first else None},
+        )
+        await asyncio.to_thread(sentinel.write_sentinel, folder, payload)
+
+    async def _record_album(
+        self, album: Album, result: AlbumResult, final: str, *, complete: bool = True
+    ) -> None:
+        """Sentinela sempre (é o rastro do `retry`); banco só se completo."""
+        await self._write_album_sentinel(album, result.tracks, final)
+        if complete and self.db_path:
+            ranks = [QUALITY_BY_NAME.get(track.quality, self.settings.quality) for track in result.tracks if track.quality]
+            quality = min(ranks) if ranks else self.settings.quality
+            first = next((track for track in result.tracks if track.file_format), None)
             await dbm.a_mark_downloaded(self.db_path, album.id, "album", quality=quality, saved_path=final,
                                         file_format=first.file_format if first else "",
                                         bit_depth=first.bit_depth if first else None,

@@ -129,6 +129,8 @@ tidal-dl organize ~/Music --dry-run                          # prévia da reorga
 tidal-dl dl https://tidal.com/browse/artist/123 --eps      # discografia (+ EPs/singles)
 tidal-dl dl https://tidal.com/browse/video/123456 --video-quality high
 tidal-dl dl lista.txt                                      # várias URLs, uma por linha
+tidal-dl retry                                             # repete faixas puladas/que falharam
+tidal-dl retry ~/Music                                     # idem, procurando em ~/Music
 
 tidal-dl search daft punk                # busca de álbuns; escolha por número (1,3-5)
 tidal-dl interactive                     # idem (aliases: search/interactive/fun/i)
@@ -145,6 +147,8 @@ Qualidades (`-q`): `0` AAC 96 · `1` AAC 320 · `2` FLAC 16/44.1 · `3` Hi-Res l
 As flags globais `--quiet` (mostra só avisos e erros), `-v`/`--verbose`, `--no-color`, `--ui auto|cartao|compacto|tabela` (layout do seletor), `--log-level` e `--proxy URL` valem antes **e depois** do subcomando (ex.: `tidal-dl dl URL --quiet`), igual ao qobuz-dl-ultra. A tela inicial, a ajuda (`--help`) e o `doctor` saem nos mesmos painéis do qobuz, na sua **cor de destaque** (`accent_color`: presets ou RGB personalizado no assistente de configuração, com preview). O seletor interativo tem layout compacto (tecla `c`), ordenação (tecla `o`: relevância/data/título/artista/qualidade) e busca em caixa com histórico (↑/↓).
 
 Opções úteis: `-d PASTA`, `-ff` / `-tf` (formatos), `--max-workers N` (1 = sequencial com barra; >1 = paralelo), `--delay SEG` (força sequencial), `--no-progress`, `--no-db`, `--no-lyrics`, `--no-lyrics-fallback`, `--no-cover`, `--no-sentinel`, `--remux auto|python|ffmpeg|none`, `--video-directory PASTA`, `--video-quality low|medium|high`.
+
+**Faixas que ficaram para trás:** quando um álbum baixa parcial (faixa indisponível na sua região/conta ou falha de rede), a pasta fica `[INCOMPLETE]` e a sentinela `.streamrip.json` dela registra o que faltou e por quê. `tidal-dl retry [PASTA]` (igual ao qobuz-dl-ultra, sem flags de download: qualidade e opções vêm do `config.ini`) procura essas pendências na pasta de downloads (ou na PASTA dada, em todas as subpastas) e repete só as faixas pendentes, na mesma pasta, sem tocar no que já baixou. Faixa que segue indisponível não conta como falha; o código de saída é `1` só se alguma faixa falhar de novo e `2` se a pasta não existir. Álbum baixado com `--no-sentinel` (ou por versão antiga) não tem pendência registrada e fica de fora.
 
 ### Modo sequencial x paralelo
 
