@@ -2,7 +2,9 @@
 
 Comandos que NÃO precisam de login (doctor, scan, library, stats, lyrics,
 inspect, tags, duplicates, cleanup, organize, config, logout) rodam mesmo com token expirado ou config
-quebrado -- justamente quando são necessários. Os demais criam ``TidalDL`` e renovam o token sozinhos.
+quebrado -- justamente quando são necessários. ``tags``/``lyrics`` usam a API
+quando há login (retaguear/letra do Tidal) e degradam sem ele (normalização
+local/cascata sem o Tidal). Os demais criam ``TidalDL`` e renovam o token sozinhos.
 """
 
 from __future__ import annotations
@@ -395,6 +397,44 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
                 clean_leftovers(root, TMP_PREFIX)
 
 
+async def _api_retro(args, settings: TidalDLSettings, paths: dict):
+    """(api, http) p/ os retroativos, ou (None, None) sem login/undo/offline.
+
+    ``tags``/``lyrics`` não EXIGEM login: sem credencial (ou com --undo/
+    --undo-list/--offline) devolve None e o comando degrada (normalização
+    local / cascata sem o provedor Tidal). Com credencial, o cliente nasce
+    com o proxy efetivo (flag > config > ambiente), como no download.
+    """
+    if getattr(args, "undo", None) or getattr(args, "undo_list", False):
+        return None, None
+    if getattr(args, "offline", False):
+        return None, None
+    store = CredentialStore(
+        paths["credentials_file"], use_keyring=not settings.disable_keyring
+    )
+    try:
+        creds = store.load()
+    except Exception:  # credencial ilegível = sem login p/ o retroativo
+        creds = None
+    if creds is None:
+        return None, None
+    from tidal_dl.api import TidalAPI
+
+    http = create_client(
+        requests_per_minute=settings.requests_per_minute,
+        retries=settings.retries,
+        proxy=proxy_efetivo(settings),
+    )
+    api = TidalAPI(http, creds, on_refresh=lambda c: store.save(c))
+    try:
+        await api.ensure_token()
+    except AuthenticationError:
+        await http.aclose()
+        ui.warn("Token expirado: rodando sem a API. Rode `tidal-dl login`.")
+        return None, None
+    return api, http
+
+
 async def async_main(argv: Optional[list[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -495,7 +535,15 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
             if kind == "lyrics":
                 from tidal_dl.lyrics_cmd import cmd_lyrics
 
-                return await cmd_lyrics(args, directory=directory)
+                api, http = await _api_retro(args, settings, paths)
+                try:
+                    return await cmd_lyrics(
+                        args, directory=directory, settings=settings, api=api,
+                        journal_base=paths["config_path"],
+                    )
+                finally:
+                    if http is not None:
+                        await http.aclose()
             if kind == "inspect":
                 from tidal_dl.inspect_cmd import cmd_inspect
 
@@ -503,7 +551,15 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
             if kind == "tags":
                 from tidal_dl.tags_cmd import cmd_tags
 
-                return await cmd_tags(args, directory=directory)
+                api, http = await _api_retro(args, settings, paths)
+                try:
+                    return await cmd_tags(
+                        args, directory=directory, settings=settings, api=api,
+                        journal_base=paths["config_path"],
+                    )
+                finally:
+                    if http is not None:
+                        await http.aclose()
             if kind == "duplicates":
                 from tidal_dl.duplicates_cmd import cmd_duplicates
 

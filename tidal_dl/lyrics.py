@@ -399,29 +399,69 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
     return _EngineTidal(opcoes_de_settings(settings))
 
 
+def sessao_com_proxy(proxy: str) -> Any:
+    """Cliente HTTP síncrono com proxy, p/ injetar na engine do núcleo.
+
+    A engine aceita ``session=`` injetável (``httpx.Client``); sem injeção
+    ela cria a própria sessão e o ``--proxy``/config do tidal não valia na
+    cascata de letras -- era o bug. httpx >= 0.26 usa ``proxy=``; versões
+    antigas, ``proxies=`` (mesmo cuidado de ``net.HttpxBackend``).
+    """
+    import httpx  # noqa: PLC0415 - import tardio de propósito
+
+    try:
+        return httpx.Client(proxy=proxy, follow_redirects=True, timeout=30.0)
+    except TypeError:
+        kwargs: dict[str, Any] = {"proxies": proxy}
+        return httpx.Client(follow_redirects=True, timeout=30.0, **kwargs)
+
+
 class BuscadorLetras:
     """Composição Tidal + cascata do núcleo (+ reserva plana antiga).
 
     Uma instância por downloader/comando: a engine (sessão HTTP síncrona do
     núcleo) é criada na primeira busca com fallback e reutilizada; a busca
     roda em thread separada para não travar o loop assíncrono.
+
+    ``proxy`` explícito vence; sem ele vale o proxy efetivo do config
+    (``settings.proxy``/ambiente, via ``net.proxy_efetivo``). Com proxy, a
+    engine recebe uma sessão ``httpx.Client`` já configurada; sem proxy,
+    a sessão padrão do núcleo (que respeita o ambiente por conta própria).
     """
 
-    def __init__(self, settings: Any = None, http: Any = None, engine: Any = None):
+    def __init__(
+        self, settings: Any = None, http: Any = None, engine: Any = None,
+        proxy: str = "",
+    ):
         self.settings = settings
         self.http = http
         self._engine = engine
+        self._sessao: Any = None
+        if proxy:
+            self.proxy = proxy
+        elif settings is not None:
+            from tidal_dl.net import proxy_efetivo  # noqa: PLC0415
+
+            self.proxy = proxy_efetivo(settings)
+        else:
+            self.proxy = ""
         self._musixmatch = MusixmatchClient(http) if http is not None else None
 
     def _engine_ou_cria(self) -> Any:
         if self._engine is None:
-            self._engine = _criar_engine(self.settings)
+            if self.proxy:
+                self._sessao = sessao_com_proxy(self.proxy)
+            self._engine = _criar_engine(self.settings, session=self._sessao)
         return self._engine
 
     def fechar(self) -> None:
         if self._engine is not None:
             self._engine.close()
             self._engine = None
+        if self._sessao is not None:
+            # Sessão injetada não é fechada pela engine (_owns_session=False).
+            self._sessao.close()
+            self._sessao = None
 
     async def buscar(
         self,
