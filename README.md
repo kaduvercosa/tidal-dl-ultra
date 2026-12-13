@@ -30,7 +30,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * **Retomada inteligente**: pasta `[IN PROGRESS]` durante o download; se algo falha vira `[INCOMPLETE]` e a próxima execução só baixa o que faltou. Arquivos temporários usam `~tmp_` (sem ponto, para o app Arquivos do iOS).
 * **Álbuns, faixas, playlists (com `.m3u` e `.m3u8`), artistas e vídeos musicais**, multi-disco em `CD 01`, `CD 02`. Vídeos associados a álbuns ficam em `video_directory/Albums/...`, fora da árvore de músicas.
 * **Vídeo (HLS)**: escolhe a variante pela qualidade (`--video-quality low/medium/high`), decripta segmentos AES-128 quando o CDN usa (mecanismo padrão do próprio HLS, não é DRM), remux para `.mp4` via ffmpeg quando disponível — sem ffmpeg, fica um `.ts` (toca normalmente no VLC e na maioria dos players).
-* **Letras com reforço**: usa a letra do Tidal quando existe; se não existir, tenta **Musixmatch** e depois [LRCLIB](https://lrclib.net) — sempre de forma assíncrona, sem travar outros downloads. Desative com `--no-lyrics-fallback`.
+* **Letras com reforço**: a letra do Tidal é o primeiro provedor da cascata do [ultra-core](https://pypi.org/project/ultra-core/) (a mesma do qobuz-dl-ultra: LrcRed, BetterLyrics, BiniLyrics, Musixmatch, Unison, LyricsPlus, SimpMusic, [LRCLIB](https://lrclib.net), KuGou e Megalobiz, com tradução bilíngue opcional). Sem letra sincronizada em nenhuma fonte, a letra plana continua sendo gravada. Desative o reforço com `--no-lyrics-fallback`.
 * **Letras retroativas**: `tidal-dl lyrics [DIR]` preenche letras em FLAC/M4A/MP3 que já estão na biblioteca, sem baixar o áudio novamente. Use `--dry-run` para revisar ou `--force` para substituir letras existentes.
 * **Diagnóstico por item**: o resumo mostra índice de faixa/vídeo, qualidade alvo, qualidade entregue e o motivo de qualquer limitação ou fallback.
 * **Dedup** por banco (`tidal_dl.db`) + **sentinela** `.streamrip.json` em cada álbum completo (vídeos usam só o banco).
@@ -182,7 +182,7 @@ O `scan` decide por: tag `TIDALALBUMID` → UPC → nome exato → fuzzy. Só ma
 | Windows | `%APPDATA%\tidal-dl\` |
 | Qualquer | `$CONFIG_DIR/tidal-dl/` (tem prioridade) |
 
-Chaves principais: `directory`, `video_directory`, `quality`, `video_quality`, `allow_quality_fallback`, `folder_format`, `track_format`, `embed_art`, `save_cover_file`, `lyrics`, `lyrics_fallback`, `save_lrc`, `max_workers`, `progress_bar`, `retries`, `remux`, `no_database`, `write_sentinel`, `disable_keyring`. Argumento na linha de comando > `config.ini` > padrão.
+Chaves principais: `directory`, `video_directory`, `quality`, `video_quality`, `allow_quality_fallback`, `folder_format`, `track_format`, `embed_art`, `save_cover_file`, `lyrics`, `lyrics_fallback`, `lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`, `save_lrc`, `max_workers`, `progress_bar`, `retries`, `remux`, `no_database`, `write_sentinel`, `disable_keyring`. Argumento na linha de comando > `config.ini` > padrão.
 
 ## 🔧 Solução de problemas
 
@@ -207,6 +207,6 @@ Os testes usam um Tidal falso (`tests/unit/fakes.py`, `scenario.py`): nunca toca
 
 Este projeto é independente e **não é afiliado ao Tidal**. Use apenas com a sua própria assinatura, para uso pessoal, e respeite os Termos de Serviço e as leis de direitos autorais do seu país. Você é responsável pelo uso que fizer. As credenciais de cliente OAuth embutidas são as usadas pela comunidade de ferramentas Tidal e podem ser substituídas por variáveis de ambiente (`TIDAL_DL_CLIENT_ID`, `TIDAL_DL_CLIENT_SECRET`, `TIDAL_DL_CLIENT_ID_PKCE`, `TIDAL_DL_CLIENT_SECRET_PKCE`).
 
-O download de vídeo foi implementado e testado com manifestos HLS sintéticos (inclusive com segmentos criptografados), mas nunca contra o CDN real do Tidal -- avise se algo não bater. A criptografia AES-128 que ele eventualmente decripta é o mecanismo padrão do próprio formato HLS (a chave vem no manifesto entregue pela sua sessão autenticada), não um DRM como Widevine/FairPlay. O fallback de letras tenta Musixmatch e depois consulta o [LRCLIB](https://lrclib.net), um banco aberto mantido justamente para esse tipo de consulta; desative com `--no-lyrics-fallback` se preferir usar só as letras do próprio Tidal.
+O download de vídeo foi implementado e testado com manifestos HLS sintéticos (inclusive com segmentos criptografados), mas nunca contra o CDN real do Tidal -- avise se algo não bater. A criptografia AES-128 que ele eventualmente decripta é o mecanismo padrão do próprio formato HLS (a chave vem no manifesto entregue pela sua sessão autenticada), não um DRM como Widevine/FairPlay. O reforço de letras usa a cascata do ultra-core (núcleo compartilhado com o qobuz-dl-ultra); desative com `--no-lyrics-fallback` se preferir usar só as letras do próprio Tidal.
 
 Licença: GPL-3.0 (ver `LICENSE`).

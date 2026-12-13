@@ -43,6 +43,9 @@ class Scenario:
         self.creds = auth.Credentials("tok", "ref", 9e12, "7", "BR")
         self.api = TidalAPI(self.client, self.creds)
         self.dir = str(tmp_path / "music")
+        # Sem tradução nos testes: com ela, a cascata consultaria provedores
+        # externos de verdade atrás da versão bilíngue (rede real proibida).
+        settings.setdefault("lyrics_translation_lang", "")
         self.settings = TidalDLSettings(directory=self.dir, **settings)
         self.settings.validate()
         self.db = str(tmp_path / "t.db")

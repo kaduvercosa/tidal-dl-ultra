@@ -9,10 +9,6 @@
   2026-09-24; conferir login PKCE, Hi-Res, Dolby Atmos e vídeo contra o CDN
   real (o changelog admite trechos nunca testados fora de manifestos
   sintéticos).
-- [ ] **Fase 1 do núcleo compartilhado — letras**: desacoplar a engine de
-  letras no qobuz-dl-ultra, criar o pacote `ultra-core` e trocar o
-  `tidal_dl/lyrics.py` pela cascata completa (11 provedores + tradução),
-  mantendo a letra do Tidal como primeiro provedor.
 
 ## Qualidade
 
@@ -28,6 +24,8 @@
 
 - [x] 2026-12-13: PR #3 do Dependabot mergeado (actions/checkout v7,
   actions/setup-python v7).
+- [x] 2026-12-13: Fase 1 — letras pela cascata do ultra-core (Tidal como
+  primeiro provedor, reserva plana mantida).
 - [x] 2026-12-13: Fase 0 — release 0.2.2 preparada (versão, changelog,
   limpeza, `SKILL.md`/`todo.md`, mypy/Vulture configurados, `NameError`
   dos comandos `lyrics`/`inspect` corrigido).

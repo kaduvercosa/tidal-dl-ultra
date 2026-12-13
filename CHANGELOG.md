@@ -1,6 +1,14 @@
 # Changelog
 
 ## Não lançado
+- **Letras pela cascata do ultra-core (Fase 1 do núcleo compartilhado):** o tidal passa a
+  depender de `ultra-core>=0.1.1,<0.2` e a busca de letra sincronizada vira a mesma do
+  qobuz-dl-ultra (11 provedores, tradução bilíngue, HTTP resiliente), com a letra do próprio
+  Tidal como primeiro provedor. Novas chaves no config.ini: `lyrics_providers` (fontes da
+  cascata; vazio = todas), `lyrics_word_sync` e `lyrics_translation_lang` (padrão `pt`;
+  vazio desliga a tradução). Sem letra sincronizada em nenhuma fonte, a letra plana do
+  Tidal/Musixmatch/LRCLIB continua sendo gravada como antes. O comando `lyrics` usa a mesma
+  cascata (sem o provedor Tidal, que exige a API).
 
 ## 0.2.2 - 2026-12-13
 - **Release de retomada (Fase 0 do núcleo compartilhado com o qobuz-dl-ultra):** a versão no código

@@ -16,7 +16,8 @@ Versão do pacote: `0.2.2` (`tidal_dl/__init__.py`).
 ## 2. Regras que não se quebram
 
 - **Núcleo 100% Python puro**: instala no a-Shell (iOS/iPadOS) sem compilar
-  nada. Dependências obrigatórias: `httpx`, `mutagen`, `colorama`,
+  nada. Dependências obrigatórias: `ultra-core>=0.1.1,<0.2` (núcleo
+  compartilhado, Python puro), `httpx`, `mutagen`, `colorama`,
   `prompt_toolkit`, `tqdm`. Recursos compilados (`rapidfuzz`, `brotli`,
   `cryptography`, `keyring`) são extras opcionais com degradação elegante.
 - **Somente streams sem criptografia de áudio.** Vídeo HLS com AES-128 é o
@@ -40,8 +41,11 @@ Versão do pacote: `0.2.2` (`tidal_dl/__init__.py`).
   vídeo, retomada por Range/segmento, pastas `[IN PROGRESS]`/`[INCOMPLETE]`.
 - `tidal_dl/metadata.py`: tags FLAC/M4A/MP3, ReplayGain, capa, IDs do
   Tidal (`TIDALTRACKID`/`TIDALALBUMID`), UPC.
-- `tidal_dl/lyrics.py` + `lyrics_cmd.py`: letra do Tidal com reforço
-  Musixmatch → LRCLIB; comando retroativo `lyrics`.
+- `tidal_dl/lyrics.py` + `lyrics_cmd.py`: composição Tidal + cascata do
+  ultra-core (`BuscadorLetras`; Tidal é o primeiro provedor via subclasse
+  da engine, candidata capturada sem gravar — quem grava é o fluxo do
+  tidal, incluindo letra plana de reserva Musixmatch → LRCLIB); comando
+  retroativo `lyrics` usa a mesma cascata sem o provedor Tidal.
 - `tidal_dl/library_scan.py` + `library_db.py` + `sentinel.py` +
   `favorites_sync.py`: catálogo local, scan offline, sync de favoritos.
 - `tidal_dl/cli.py` + `commands.py` + `core.py` + `ui.py` +
@@ -50,7 +54,7 @@ Versão do pacote: `0.2.2` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest` (322 testes em 2026-12-13), Ruff com política declarada no
+- `pytest` (333 testes em 2026-12-13), Ruff com política declarada no
   `pyproject.toml` (`E9,F` no repositório inteiro; ampliar aos poucos),
   mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
   (corrigir um a um e tirar da lista), Vulture `--min-confidence 80`.
@@ -63,13 +67,19 @@ Versão do pacote: `0.2.2` (`tidal_dl/__init__.py`).
 
 Plano desenhado em 2026-12-13: extrair um pacote `ultra-core` (repositório
 separado, PyPI) com letras, tags genéricas, biblioteca, UI e configuração,
-mantendo os dois programas e suas CLIs. Fases: 0) esta release de retomada;
-1) letras; 2) tags; 3) biblioteca; 4) UI/config; 5) reavaliar um terceiro
-serviço como adaptador. Auth, API, manifesto e orquestração
-(`cli`/`core`/`downloader`) ficam em cada programa.
+mantendo os dois programas e suas CLIs. Fases: 0) release de retomada
+(concluída, 0.2.2); 1) letras (concluída em 2026-12-13: ultra-core 0.1.1 no
+PyPI, qobuz e tidal dependendo dele); 2) tags; 3) biblioteca; 4) UI/config;
+5) reavaliar um terceiro serviço como adaptador. Auth, API, manifesto e
+orquestração (`cli`/`core`/`downloader`) ficam em cada programa.
+Limitação conhecida do ultra-core 0.1: sem ponto de extensão público para
+provedor externo nem busca sem gravação (a composição usa subclasse +
+captura em `_deliver`) e sem letra plana (reserva antiga mantida no tidal);
+sugestões para o ultra-core 0.2.
 
 ## 6. Registro de alterações
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
 | 2026-12-13 | **Fase 0 — release 0.2.2 de retomada:** versão 0.1.1 → 0.2.2 juntando as seções não lançadas 0.2.1/0.2.2 do changelog; corrigido `NameError` nos comandos `lyrics`/`inspect` (`directory` usado antes da definição); removidos `downloader.py.bak`, `validar_testes.py` e `setup.py`; criados este `SKILL.md` e o `todo.md`; Ruff `E9,F` declarado, mypy com baseline e Vulture configurados no `pyproject.toml` (workflow de CI aguarda adição manual); `CustomHelpFormatter` respeita `max_help_position`; handler de SIGINT com parâmetros `_` | `tidal_dl/__init__.py`, `tidal_dl/cli.py`, `tidal_dl/commands.py`, `tidal_dl/core.py`, `tidal_dl/progress.py`, `CHANGELOG.md`, `pyproject.toml`, `SKILL.md`, `todo.md` |
+| 2026-12-13 | **Fase 1 — letras pelo ultra-core:** dependência `ultra-core>=0.1.1,<0.2`; `BuscadorLetras` compõe Tidal (primeiro provedor, subclasse da engine com tradução bilíngue) + cascata do núcleo + reserva plana Musixmatch/LRCLIB; novas chaves `lyrics_providers`/`lyrics_word_sync`/`lyrics_translation_lang`; comando `lyrics` na mesma cascata; 10 testes novos | `tidal_dl/lyrics.py`, `tidal_dl/downloader.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/settings.py`, `pyproject.toml`, `requirements.txt`, `tests/unit/test_lyrics_ultra_core.py`, `README.md`, `CHANGELOG.md` |

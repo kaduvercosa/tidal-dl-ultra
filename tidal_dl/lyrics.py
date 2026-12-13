@@ -1,8 +1,16 @@
-"""Letras do Tidal e provedores de fallback.
+"""Letras: Tidal primeiro, cascata do ultra-core depois.
 
-O fluxo de fallback é deliberadamente pequeno e explícito:
+Desde a Fase 1 do núcleo compartilhado, a busca de letra sincronizada é a
+mesma do qobuz-dl-ultra (``ultra_core.letras.LyricsEngine``: 11 provedores,
+tradução bilíngue, HTTP resiliente), com a letra do próprio Tidal injetada
+como primeiro provedor da cascata (``_EngineTidal``). A engine do núcleo só
+entrega letra sincronizada e grava direto no arquivo; aqui ela é usada só
+para BUSCAR (a candidata é capturada em ``_deliver``), porque quem grava é
+o fluxo do tidal (tags FLAC/M4A + ``.lrc`` opcional, incluindo letra plana).
 
-    Tidal -> Musixmatch -> LRCLIB
+Se a cascata não achar sincronizada, vale a reserva plana antiga
+(Musixmatch -> LRCLIB, clientes assíncronos abaixo): é a única duplicação
+restante e some quando o núcleo souber entregar letra plana.
 
 O Musixmatch não exige uma chave fornecida pelo usuário, mas entrega um token
 de sessão temporário pelo endpoint mobile. Ele fica somente em memória. A API
@@ -16,7 +24,11 @@ import asyncio
 import json
 import logging
 import re
+import threading
+from dataclasses import dataclass
 from typing import Any, Optional
+
+from tidal_dl import __version__, ui
 
 logger = logging.getLogger(__name__)
 
@@ -234,3 +246,247 @@ async def fetch_lrclib_lyrics(http: Any, artist: str, title: str, album: str = "
     if not plain and not synced:
         return {}
     return {"lyrics": plain, "subtitles": synced}
+
+
+# ---------------------------------------------------------------------------
+# Cascata do ultra-core com o Tidal como primeiro provedor
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ResultadoLetra:
+    """Letra encontrada: texto plano, LRC (ou None) e a fonte."""
+
+    plain: str = ""
+    lrc: Optional[str] = None
+    source: str = ""
+
+
+class _TerminalTidal:
+    """Adapta o ``ui`` do tidal ao contrato de terminal da engine.
+
+    A busca roda com ``quiet=True`` (quem imprime é o downloader/comando),
+    então isto só aparece em linhas de erro da engine; o lock é o mesmo
+    ``ui.print_lock`` do resto do programa.
+    """
+
+    print_lock = ui.print_lock
+
+    @staticmethod
+    def tree_last() -> str:
+        return "└─" if ui.unicode_enabled() else "`-"
+
+    @staticmethod
+    def tree_mid() -> str:
+        return "├─" if ui.unicode_enabled() else "|-"
+
+    @staticmethod
+    def join_meta(*partes: Any) -> str:
+        return " · ".join(str(p) for p in partes if p)
+
+    @staticmethod
+    def tail(*partes: Any) -> str:
+        return " ".join(str(p) for p in partes if p)
+
+    @staticmethod
+    def tagged_lines(kind: str, message: Any) -> list:
+        return [f"[{kind}] {message}"]
+
+
+def opcoes_de_settings(settings: Any) -> Any:
+    """Mapeia a configuração do tidal para o ``OpcoesLetra`` do núcleo.
+
+    Padrões: todos os provedores, sem sync por palavra e tradução para
+    português (mesmos padrões do qobuz-dl-ultra). Nome de provedor inválido
+    no config.ini não derruba o download: volta para "todos" com aviso.
+    """
+    from ultra_core.letras.provedores import OpcoesLetra, normalizar_provedores_de_letra
+
+    try:
+        provedores = normalizar_provedores_de_letra(
+            getattr(settings, "lyrics_providers", "") or ""
+        )
+    except ValueError as exc:
+        logger.warning("lyrics_providers inválido (%s); usando todos", exc)
+        provedores = ()
+    return OpcoesLetra(
+        lyrics_providers=provedores,
+        lyrics_word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
+        lyrics_translation_lang=str(
+            getattr(settings, "lyrics_translation_lang", "pt") or ""
+        ),
+    )
+
+
+def _criar_engine(settings: Any = None, session: Any = None) -> Any:
+    """Engine do núcleo com o Tidal como primeiro provedor da cascata.
+
+    Limitação do ultra-core 0.1: não há ponto de extensão público para
+    provedor externo nem modo "só buscar, sem gravar". A composição usa
+    subclasse (``_provider_tidal`` + tabelas da cascata) e captura a
+    candidata em ``_deliver``; sugestão para o ultra-core 0.2 é uma API
+    pública de provedor inicial e de busca sem gravação.
+    """
+    from ultra_core.letras.engine import LyricsCandidate, LyricsEngine
+
+    class _EngineTidal(LyricsEngine):
+        # Tidal primeiro; o provedor "qobuz" do núcleo sai (sem resposta do
+        # Qobuz ele nunca entrega nada neste programa).
+        PROVIDERS = ("_provider_tidal",) + tuple(
+            nome for nome in LyricsEngine.PROVIDERS if nome != "_provider_qobuz"
+        )
+        PROVIDER_RANKS = {
+            **LyricsEngine.PROVIDER_RANKS,
+            "_provider_tidal": LyricsEngine.PROVIDER_RANKS["_provider_qobuz"],
+        }
+        PROVIDER_LABELS = {**LyricsEngine.PROVIDER_LABELS, "_provider_tidal": "Tidal"}
+        # Com tradução pedida, a letra sincronizada do Tidal fica de reserva
+        # enquanto as fontes que traduzem tentam a versão bilíngue (mesmo
+        # papel do provedor Qobuz no qobuz-dl-ultra).
+        TRANSLATION_SEEKERS = ("_provider_tidal",) + tuple(
+            nome
+            for nome in LyricsEngine.TRANSLATION_SEEKERS
+            if nome != "_provider_qobuz"
+        )
+        TRANSLATING_PROVIDERS = tuple(
+            nome
+            for nome in LyricsEngine.TRANSLATING_PROVIDERS
+            if nome != "_provider_qobuz"
+        )
+
+        def __init__(self, opcoes: Any) -> None:
+            super().__init__(
+                session=session,
+                settings=opcoes,
+                user_agent=(
+                    f"tidal-dl-ultra/{__version__} "
+                    "(https://github.com/kaduvercosa/tidal-dl-ultra)"
+                ),
+                terminal=_TerminalTidal,
+            )
+            # Resposta do Tidal da busca corrente, por thread: downloads
+            # paralelos compartilham a engine sem misturar respostas.
+            self._local = threading.local()
+            self.candidata: Any = None
+
+        def _provider_tidal(self, query: Any) -> Any:
+            lrc = synced_lyrics(getattr(self._local, "resposta", None) or {})
+            if not lrc:
+                return None
+            return LyricsCandidate(lrc, "Tidal", True)
+
+        def _deliver(self, _file_path, candidate, result, embed_lyrics, save_lrc, _dry_run=False):  # noqa: ANN001, ANN202
+            # Só captura: quem grava (tags/.lrc) é o fluxo do tidal.
+            self.candidata = candidate
+            result["synchronized"] = candidate.synchronized
+            result["bilingual"] = candidate.bilingual
+            result["language"] = candidate.language
+            result["embedded"] = bool(embed_lyrics)
+            result["saved_external"] = bool(save_lrc)
+            result["success"] = True
+            result["source"] = candidate.source
+            return True
+
+        def buscar(self, resposta_tidal: Any, artist: str, title: str,
+                   album: str, isrc: str = "", duration: int = 0) -> Any:
+            """Roda a cascata e devolve a candidata (ou None), sem gravar."""
+            self._local.resposta = resposta_tidal or {}
+            self.candidata = None
+            try:
+                self.fetch_and_inject(
+                    "",
+                    artist,
+                    title,
+                    album,
+                    save_lrc=False,
+                    embed_lyrics=True,
+                    isrc=isrc or None,
+                    duration=duration or None,
+                    quiet=True,
+                )
+            finally:
+                self._local.resposta = {}
+            return self.candidata
+
+    return _EngineTidal(opcoes_de_settings(settings))
+
+
+class BuscadorLetras:
+    """Composição Tidal + cascata do núcleo (+ reserva plana antiga).
+
+    Uma instância por downloader/comando: a engine (sessão HTTP síncrona do
+    núcleo) é criada na primeira busca com fallback e reutilizada; a busca
+    roda em thread separada para não travar o loop assíncrono.
+    """
+
+    def __init__(self, settings: Any = None, http: Any = None, engine: Any = None):
+        self.settings = settings
+        self.http = http
+        self._engine = engine
+        self._musixmatch = MusixmatchClient(http) if http is not None else None
+
+    def _engine_ou_cria(self) -> Any:
+        if self._engine is None:
+            self._engine = _criar_engine(self.settings)
+        return self._engine
+
+    def fechar(self) -> None:
+        if self._engine is not None:
+            self._engine.close()
+            self._engine = None
+
+    async def buscar(
+        self,
+        *,
+        resposta_tidal: Optional[dict] = None,
+        artist: str,
+        title: str,
+        album: str = "",
+        isrc: str = "",
+        duration: int = 0,
+        fallback: bool = True,
+    ) -> ResultadoLetra:
+        """Letra da faixa: Tidal primeiro, cascata depois, plana de reserva.
+
+        Sem ``fallback``, só a letra do próprio Tidal (plana ou LRC). Com
+        fallback, a cascata do núcleo decide a sincronizada (Tidal é o
+        primeiro provedor dela); se nada sincronizado aparecer, a letra
+        plana do Tidal — ou, sem ela, Musixmatch/LRCLIB — é a reserva.
+        Nunca levanta: letra não pode derrubar o download.
+        """
+        data = resposta_tidal or {}
+        plain_tidal = plain_lyrics(data)
+        if not fallback:
+            lrc = synced_lyrics(data)
+            return ResultadoLetra(
+                plain_tidal, lrc, "Tidal" if plain_tidal or lrc else ""
+            )
+        candidata = None
+        try:
+            engine = self._engine_ou_cria()
+            candidata = await asyncio.to_thread(
+                engine.buscar, data, artist, title, album, isrc, duration
+            )
+        except Exception as exc:  # cascata opcional: cai para a reserva
+            logger.debug("cascata de letras indisponível para %s - %s: %s", artist, title, exc)
+        if candidata is not None and candidata.text:
+            plain = plain_tidal or plain_lyrics({"subtitles": candidata.text})
+            return ResultadoLetra(plain, candidata.text, candidata.source)
+        lrc_tidal = synced_lyrics(data)
+        if lrc_tidal:
+            # A cascata entrega a reserva do Tidal quando roda; chegar aqui
+            # com LRC do Tidal significa que ela nem rodou (falha ao criar a
+            # engine/sessão) — a letra sincronizada não pode se perder.
+            return ResultadoLetra(plain_tidal, lrc_tidal, "Tidal")
+        if plain_tidal:
+            return ResultadoLetra(plain_tidal, None, "Tidal")
+        if self.http is not None and self._musixmatch is not None:
+            reserva = await self._musixmatch.fetch(artist, title)
+            plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
+            if plain or lrc:
+                return ResultadoLetra(plain, lrc, str(reserva.get("_source") or "Musixmatch"))
+            reserva = await fetch_lrclib_lyrics(self.http, artist, title, album)
+            plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
+            if plain or lrc:
+                return ResultadoLetra(plain, lrc, "LRCLIB")
+        return ResultadoLetra()
