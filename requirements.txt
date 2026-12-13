@@ -1,5 +1,5 @@
 # Núcleo (Python puro; instala no a-Shell). Extras: pip install "tidal-dl-ultra[all]"
-ultra-core>=0.2.0,<0.3
+ultra-core>=0.3.0,<0.4
 httpx
 mutagen
 colorama>=0.4.6

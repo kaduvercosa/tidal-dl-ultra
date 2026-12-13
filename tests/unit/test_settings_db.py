@@ -31,7 +31,7 @@ def test_config_ausente_usa_defaults(tmp_path):
 
 
 @pytest.mark.parametrize("bad", [
-    {"quality": 9}, {"remux": "xyz"}, {"folder_format": "{nao_existe}"}, {"track_format": "{album_title}"},
+    {"quality": 9}, {"remux": "xyz"}, {"folder_format": "{nao_existe}"}, {"track_format": "{nao_existe}"},
 ])
 def test_validate_rejeita(bad):
     with pytest.raises(ConfigError):

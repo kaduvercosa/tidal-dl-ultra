@@ -43,6 +43,12 @@ COMMAND_DESCRIPTIONS_PT = {
     "scan": "Casa sua pasta de música com o catálogo (tag de ID, UPC, nome, fuzzy) e grava sentinelas.",
     "library": "Status e manutenção do catálogo local (missing, history, reconcile, reset-stuck).",
     "doctor": "Diagnostica ambiente, config, login, bancos e sentinelas (somente leitura).",
+    "inspect": "Inspeciona tags, capa, letras e sentinela de um arquivo ou pasta local.",
+    "tags": "Normaliza as tags da biblioteca local pelo ultra-core (sem rede).",
+    "lyrics": "Preenche letras ausentes na biblioteca local.",
+    "duplicates": "Acha faixas repetidas e tira as sobras do caminho, sem apagar (--mover/--desfazer).",
+    "cleanup": "Limpa temporários abandonados e pastas vazias (simula por padrão; --apagar remove).",
+    "organize": "Reaplica os formatos de pasta/faixa na biblioteca local, com prévia e undo.",
     "stats": "Mostra estatísticas dos seus downloads.",
     "config": "Assistente de configuração (config.ini): pasta, qualidade, formatos.",
 }

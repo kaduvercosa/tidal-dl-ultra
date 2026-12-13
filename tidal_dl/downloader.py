@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from tidal_dl import db as dbm
+from tidal_dl import historico
 from tidal_dl import fmp4, lyrics as lyr, metadata, progress, sentinel, ui
 from tidal_dl.color import GREEN, INFO as CYAN, RED, RESET, YELLOW
 from tidal_dl.constants import (
@@ -46,13 +47,20 @@ from tidal_dl.manifest import resolve_stream, resolve_video_playback
 from tidal_dl.models import Album, Stream, Track, Video
 from tidal_dl.net import NetworkError
 from tidal_dl.settings import TidalDLSettings
+from ultra_core.biblioteca.nomes import (
+    caminho_playlist,
+    nome_faixa,
+    nome_faixa_playlist,
+    nome_pasta_album,
+    pasta_disco,
+    sufixo_qualidade,
+)
+
 from tidal_dl.utils import (
     cover_url,
     encontrar_binario,
     human_size,
     remove_quiet,
-    render_path,
-    render_template,
     retry_async,
     sanitize_component,
     truncate_name,
@@ -464,35 +472,60 @@ class Downloader:
         fmt, depth, rate = quality_override or quality_fields(
             album.audio_quality, self.settings.quality, album.audio_modes, album.media_metadata_tags
         )
+        # Nome único da biblioteca compartilhada (ultra-core): template
+        # padrão com {quality_tag} ("FLAC 24", "AAC", "ATMOS" -- nunca
+        # "[ATMOS ]"), sanitização fullwidth e truncamento de pasta do
+        # qobuz. Templates antigos do config.ini (ex.: "[{format}
+        # {bit_depth}]") continuam valendo: todos os placeholders seguem
+        # disponíveis, e placeholder vazio não deixa espaço sobrando.
         values = {
             "release_type": album.release_type, "album_artist": album.album_artist,
-            "album_title": album.full_title, "year": album.year, "format": fmt,
-            "bit_depth": depth or "", "sampling_rate": rate, "album_id": album.id,
-            "quality": QUALITY_MAP[self.settings.quality],
+            "artist": album.album_artist,
+            "album_title": album.full_title, "album_title_base": album.title,
+            "album": album.full_title, "album_version": album.version,
+            "version_tag": f"({album.version})" if album.version else "",
+            "year": album.year, "release_date": album.release_date,
+            "format": fmt, "bit_depth": depth or "", "sampling_rate": rate,
+            "quality_tag": sufixo_qualidade(fmt, depth),
+            "album_id": album.id, "quality": QUALITY_MAP[self.settings.quality],
+            "label": album.label, "copyright": album.copyright,
+            "upc": album.upc, "barcode": album.upc,
+            "track_count": album.number_of_tracks,
+            "disc_count": album.number_of_volumes,
+            "explicit": album.explicit,
+            "media_type": album.release_type,
         }
-        fallback = f"{album.album_artist} - {album.full_title}"
         template = self.settings.folder_format
         if not depth:
-            # Sem profundidade (ex.: Atmos), "[{format} {bit_depth}]" viraria
-            # "[ATMOS ]" com espaço: o placeholder vazio sai com o espaço dele.
+            # Template antigo "[{format} {bit_depth}]" sem profundidade
+            # (Atmos/AAC...): o placeholder vazio sai com o espaço dele,
+            # para nunca virar "[ATMOS ]".
             template = template.replace(" {bit_depth}", "").replace("{bit_depth} ", "")
-        return os.path.join(self.settings.directory, render_path(template, values, fallback))
+        rel = nome_pasta_album(values, template)
+        return os.path.join(self.settings.directory, rel)
 
     def track_basename(self, track: Track, album: Album, *, multi_disc: bool) -> str:
-        values = {
-            "track_number": f"{track.track_number:02d}", "disc_number": f"{track.volume_number:02d}",
-            "track_title": sanitize_component(track.full_title), "track_title_base": sanitize_component(track.title),
-            "track_artist": sanitize_component(track.artist_names), "album_artist": sanitize_component(album.album_artist),
-            "explicit": "(Explicit)" if track.explicit else "", "track_id": track.id,
-        }
-        # Multi-disco igual ao qobuz: quem diz o disco é a subpasta "CD 01";
-        # o nome da faixa é o normal (track_format), sem duplicar o disco
-        # ("CD 01/01. Faixa", não "CD 01/1.01 - Faixa"). A chave
-        # multiple_disc_track_format continua aceita no config.ini por
-        # compatibilidade, mas não nomeia mais a faixa com subpasta.
+        # Nome único (ultra-core): template padrão pelo título BASE (sem
+        # "(versão)" -- a versão continua nas tags) e marcador de explícito
+        # "🅴" igual ao qobuz (antes "(Explicit)"). Template do config.ini
+        # continua valendo, com todos os placeholders disponíveis.
+        # Multi-disco: quem diz o disco é a subpasta "CD 01"; o nome é o
+        # normal (track_format), sem duplicar o disco. A chave
+        # multiple_disc_track_format segue aceita por compatibilidade, mas
+        # não nomeia mais a faixa com subpasta.
         _ = multi_disc
-        template = self.settings.track_format
-        return sanitize_component(" ".join(render_template(template, values, f"{values['track_number']}. {values['track_title']}").split()))
+        values = {
+            "track_number": track.track_number, "disc_number": track.volume_number,
+            "track_title": track.full_title, "track_title_base": track.title,
+            "version": track.version,
+            "track_artist": track.artist_names, "artist": track.artist_names,
+            "album_artist": album.album_artist, "albumartist": album.album_artist,
+            "album_title": album.full_title, "album_title_base": album.title,
+            "explicit": track.explicit, "track_id": track.id,
+            "isrc": track.isrc, "year": album.year,
+            "release_date": album.release_date,
+        }
+        return nome_faixa(values, self.settings.track_format)
 
     def _existing(self, folder: str, base: str) -> Optional[str]:
         for ext in ("flac", "m4a", "mp4"):
@@ -661,6 +694,15 @@ class Downloader:
                     + (f" e {rate / 1000:g} kHz" if rate else "")
                 )
             real_quality = format_real_quality(stream.codec, bit_depth, rate) or stream.quality
+            if self.db_path:
+                # Linha do tempo p/ `duplicates --historico` (melhor esforço,
+                # igual ao qobuz: nunca derruba o download).
+                await asyncio.to_thread(
+                    historico.registrar, self.db_path, track.id, track.isrc,
+                    track.full_title, track.artist_names, result.file_format,
+                    bit_depth or "", f"{rate / 1000:g}" if rate else "",
+                    os.path.dirname(final),
+                )
             ui.ok(f" └─ Concluído: {label} ({human_size(size)}, {result.file_format} {real_quality})")
         except FATAL:
             raise
@@ -848,7 +890,7 @@ class Downloader:
         jobs = []
         for index, track in enumerate(tracks, start=1):
             base = self.track_basename(track, album, multi_disc=multi)
-            sub = os.path.join(work, f"CD {track.volume_number:02d}") if multi else work
+            sub = os.path.join(work, pasta_disco(track.volume_number)) if multi else work
             jobs.append(self._download_one(track, album, sub, base, cover=cover, total_tracks=total,
                                            label=f"[{index}/{total}] {track.full_title}",
                                            requested_quality=album_quality))
@@ -957,7 +999,7 @@ class Downloader:
             ("Modo", mode),
         ])
         
-        sub = os.path.join(folder, f"CD {track.volume_number:02d}") if multi else folder
+        sub = os.path.join(folder, pasta_disco(track.volume_number)) if multi else folder
         base = self.track_basename(track, album, multi_disc=multi)
         cover = await self._cover(album)
         with progress.sigint_guard():
@@ -980,9 +1022,10 @@ class Downloader:
         playlist = await self.api.get_playlist(uuid)
         tracks = await self.api.get_playlist_tracks(uuid)
         result = AlbumResult(uuid, playlist.title, playlist.creator)
-        rel = render_path(self.settings.playlist_folder,
-                          {"playlist_title": playlist.title, "playlist_id": uuid, "creator": playlist.creator},
-                          playlist.title)
+        rel = caminho_playlist(
+            playlist.title, self.settings.playlist_folder,
+            playlist_id=uuid, creator=playlist.creator,
+        )
         folder = os.path.join(self.settings.directory, rel)
         result.folder = folder
         mode = self._configure_mode(len(tracks))
@@ -1000,11 +1043,16 @@ class Downloader:
         ])
         os.makedirs(folder, exist_ok=True)
         total = len(tracks)
-        width = max(2, len(str(total)))
 
         async def one(index: int, item: Track) -> TrackResult:
             album = await self._album_for(item)
-            base = sanitize_component(f"{index:0{width}d}. {item.artist_names} - {item.full_title}")
+            # Igual ao qobuz: "artista - título", SEM índice numérico.
+            base = nome_faixa_playlist({
+                "artist": item.artist_names, "track_artist": item.artist_names,
+                "track_title": item.full_title, "track_title_base": item.title,
+                "album_title": album.full_title, "album_artist": album.album_artist,
+                "explicit": item.explicit, "track_id": item.id,
+            })
             cover = await self._cover(album)
             return await self._download_one(item, album, folder, base, cover=cover,
                                             total_tracks=album.number_of_tracks,
@@ -1015,13 +1063,20 @@ class Downloader:
         for index, track_result in enumerate(result.tracks, start=1):
             track_result.item_kind, track_result.item_index, track_result.item_total = "faixa", index, len(tracks)
         self._print_summary("PLAYLIST", playlist.title, result)
-        paths = [os.path.relpath(track.path, folder) for track in result.tracks if track.success and track.path]
-        if paths:
+        entradas = [
+            (track, item) for track, item in zip(result.tracks, tracks)
+            if track.success and track.path
+        ]
+        if entradas:
+            # Igual ao qobuz: só ".m3u8", com "#EXTINF" por faixa.
             playlist_name = sanitize_component(playlist.title)
-            content = "#EXTM3U\n" + "\n".join(paths) + "\n"
-            for extension in (".m3u", ".m3u8"):
-                with open(os.path.join(folder, playlist_name + extension), "w", encoding="utf-8") as fh:
-                    fh.write(content)
+            linhas = ["#EXTM3U"]
+            for track, item in entradas:
+                duracao = int(item.duration or 0)
+                linhas.append(f"#EXTINF:{duracao},{item.artist_names} - {item.full_title}")
+                linhas.append(os.path.relpath(track.path, folder))
+            with open(os.path.join(folder, playlist_name + ".m3u8"), "w", encoding="utf-8") as fh:
+                fh.write("\n".join(linhas) + "\n")
         return result
 
     async def _ffmpeg_remux_generic(self, src: str, dst: str, *, extra: list[str] = ()) -> bool:

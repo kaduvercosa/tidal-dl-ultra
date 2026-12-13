@@ -11,9 +11,7 @@ import logging
 import os
 import re
 import shutil
-import string
-import unicodedata
-from typing import Any, Awaitable, Callable, Iterable, Optional, TypeVar
+from typing import Any, Awaitable, Callable, Optional, TypeVar
 from urllib.parse import urlsplit
 
 from tidal_dl.constants import IMAGE_URL, OK_MAX_CHARACTER_LENGTH
@@ -117,71 +115,47 @@ def encontrar_binario(nome: str) -> Optional[str]:
 
 
 # ---------------------------------------------------------------------------
-# Nomes de arquivo
+# Nomes de arquivo: desenho único da biblioteca compartilhada (ultra-core)
 # ---------------------------------------------------------------------------
+# Sanitização fullwidth + reservados do Windows, truncamento no meio e
+# renderização de templates são os mesmos do qobuz-dl-ultra
+# (``ultra_core.biblioteca.nomes``). As funções abaixo mantêm as assinaturas
+# históricas do tidal; só a regra por baixo unificou (ex.: "AC/DC" vira
+# "AC／DC", não mais "AC - DC").
 
-_RESERVED = re.compile(r'[<>:"\\|?*\x00-\x1f]')
-_WIN_RESERVED_NAMES = {
-    "con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10)),
-}
+from ultra_core.biblioteca.nomes import (  # noqa: E402
+    render_path,
+    render_template,
+    truncar_nome_faixa,
+    validate_template,
+)
+from ultra_core.biblioteca.nomes import (  # noqa: E402
+    sanitize_component as _sanitize_component_nucleo,
+)
+
+# Reexportados: assinaturas históricas do tidal sobre a regra única do núcleo.
+__all__ = ["render_path", "render_template", "validate_template"]
 
 
 def sanitize_component(value: Any, *, max_len: int = 200) -> str:
-    """Torna um valor seguro como UM componente de caminho.
+    """Um componente de caminho seguro e nunca vazio (``"_"`` se sobrar nada).
 
-    ``/`` vira `` - `` (AC/DC não cria subpasta), caracteres reservados somem,
-    espaços/pontos finais saem (Windows) e nomes reservados ganham ``_``.
+    Ilegais do Windows viram fullwidth (``AC／DC``), nomes reservados
+    (``CON``...) ganham ``_`` e espaços/pontos finais saem.
     """
-    s = unicodedata.normalize("NFC", str(value if value is not None else ""))
-    s = s.replace("/", " - ")
-    s = _RESERVED.sub("", s)
-    s = re.sub(r"\s+", " ", s).strip().rstrip(". ")
-    if s.lower() in _WIN_RESERVED_NAMES:
-        s = f"_{s}"
-    return s[:max_len].rstrip(". ") or "_"
+    return _sanitize_component_nucleo(value, max_len=max_len)
 
 
 def truncate_name(name: str, budget: int = OK_MAX_CHARACTER_LENGTH, ext: str = "") -> str:
-    """Corta ``name`` para caber em ``budget`` caracteres contando a extensão."""
+    """Corta ``name`` para caber em ``budget`` caracteres contando a extensão.
+
+    No limite padrão (180) vale o truncamento no meio do qobuz
+    (``110...60``: preserva começo e fim); limites menores cortam seco.
+    """
+    if budget >= OK_MAX_CHARACTER_LENGTH:
+        return truncar_nome_faixa(name, limite=budget, extensao=ext)
     room = max(8, budget - len(ext))
     return name if len(name) <= room else name[:room].rstrip(". ")
-
-
-class _SafeDict(dict):
-    def __missing__(self, key: str) -> str:
-        raise KeyError(key)
-
-
-def validate_template(template: str, allowed: Iterable[str]) -> list[str]:
-    """Devolve os placeholders desconhecidos de ``template`` (lista vazia = ok)."""
-    allowed = set(allowed)
-    unknown = []
-    try:
-        for _, field, _, _ in string.Formatter().parse(template):
-            if field and field.split(".")[0].split("[")[0] not in allowed:
-                unknown.append(field)
-    except ValueError as exc:
-        return [f"template inválido: {exc}"]
-    return unknown
-
-
-def render_template(template: str, values: dict, fallback: str) -> str:
-    """Formata ``template``; se faltar chave ou for inválido, usa ``fallback``."""
-    try:
-        return template.format_map(_SafeDict(values))
-    except (KeyError, IndexError, ValueError):
-        return fallback.format_map(_SafeDict(values)) if "{" in fallback else fallback
-
-
-def render_path(template: str, values: dict, fallback: str) -> str:
-    """Como render_template, mas os VALORES e cada componente separado por ``/`` são sanitizados."""
-    values = {
-        k: (sanitize_component(v) if isinstance(v, str) and v.strip() else v)
-        for k, v in values.items()
-    }
-    raw = render_template(template, values, fallback)
-    parts = [sanitize_component(p) for p in raw.replace("\\", "/").split("/") if p.strip()]
-    return os.path.join(*parts) if parts else "_"
 
 
 # ---------------------------------------------------------------------------

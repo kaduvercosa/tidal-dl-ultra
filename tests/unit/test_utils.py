@@ -25,7 +25,7 @@ def test_parse_url(url, expected):
 
 
 def test_sanitize_component():
-    assert u.sanitize_component("AC/DC: Back In Black?.") == "AC - DC Back In Black"
+    assert u.sanitize_component("AC/DC: Back In Black?.") == "AC／DC： Back In Black？"  # fullwidth, igual ao qobuz
     assert u.sanitize_component("CON") == "_CON"
     assert u.sanitize_component("   ") == "_"
     assert len(u.sanitize_component("x" * 500)) == 200
@@ -33,7 +33,7 @@ def test_sanitize_component():
 
 def test_render_path_sanitiza_valores_e_mantem_vazios():
     out = u.render_path("{a}/{b}{c}", {"a": "X/Y", "b": "z", "c": ""}, "fb")
-    assert out == os.path.join("X - Y", "z")
+    assert out == os.path.join("X／Y", "z")  # "/" do valor vira fullwidth, não subpasta
 
 
 def test_render_path_fallback_em_chave_desconhecida():

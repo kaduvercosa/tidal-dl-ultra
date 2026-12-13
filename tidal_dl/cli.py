@@ -1,7 +1,7 @@
 """Ponto de entrada do tidal-dl-ultra (``tidal-dl``).
 
 Comandos que NÃO precisam de login (doctor, scan, library, stats, lyrics,
-inspect, tags, config, logout) rodam mesmo com token expirado ou config
+inspect, tags, duplicates, cleanup, organize, config, logout) rodam mesmo com token expirado ou config
 quebrado -- justamente quando são necessários. Os demais criam ``TidalDL`` e renovam o token sozinhos.
 """
 
@@ -32,6 +32,9 @@ OFFLINE = {
     "doctor": "doctor", "check": "doctor", "scan": "scan", "library-scan": "scan",
     "library": "library", "lib": "library", "stats": "stats", "lyrics": "lyrics",
     "inspect": "inspect", "tags": "tags", "config": "config",
+    "duplicates": "duplicates", "dups": "duplicates",
+    "cleanup": "cleanup", "clean": "cleanup",
+    "organize": "organize", "rename": "organize",
     "logout": "logout",
 }
 SYNC = {"sync-favorites", "sf"}
@@ -395,6 +398,30 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
                 from tidal_dl.tags_cmd import cmd_tags
 
                 return await cmd_tags(args, directory=directory)
+            if kind == "duplicates":
+                from tidal_dl.duplicates_cmd import cmd_duplicates
+
+                return await cmd_duplicates(
+                    args,
+                    directory=getattr(args, "DIR", None) or directory,
+                    db_path=paths["tidal_db"],
+                )
+            if kind == "cleanup":
+                from tidal_dl.library_cleanup import cmd_cleanup
+
+                return await cmd_cleanup(
+                    args, directory=getattr(args, "DIR", None) or directory
+                )
+            if kind == "organize":
+                from tidal_dl.library_organizer import cmd_organize
+
+                return await cmd_organize(
+                    args,
+                    directory=directory,
+                    journal_base=paths["config_path"],
+                    folder_format=getattr(args, "folder_format", None) or settings.folder_format,
+                    track_format=getattr(args, "track_format", None) or settings.track_format,
+                )
             from tidal_dl.library_cmd import cmd_library, cmd_scan
 
             if kind == "doctor":

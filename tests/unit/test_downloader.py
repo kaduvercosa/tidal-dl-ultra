@@ -98,10 +98,11 @@ def test_video_de_album_tem_raiz_separada_mesmo_com_configuracao_antiga(tmp_path
 def test_album_completo(tmp_path):
     sc = Scenario(tmp_path)
     res = run(sc.downloader().download_album(10))
-    assert res.ok and res.successful == 2 and res.folder.endswith("Album/Art - Alb (2020) [FLAC 24]".replace("/", os.sep))
+    # 2 faixas = Single (heurística única de release type, igual ao qobuz)
+    assert res.ok and res.successful == 2 and res.folder.endswith("Single/Art - Alb (2020) [FLAC 24]".replace("/", os.sep))
     fs = files(sc.dir)
-    base = "Album/Art - Alb (2020) [FLAC 24]/"
-    for name in ("01. Song1.flac", "02. Song2 (Explicit).flac", "01. Song1.lrc", "cover.jpg", ".streamrip.json"):
+    base = "Single/Art - Alb (2020) [FLAC 24]/"
+    for name in ("01. Song1.flac", "02. Song2 🅴.flac", "01. Song1.lrc", "cover.jpg", ".streamrip.json"):
         assert (base + name).replace("/", os.sep) in fs
     assert not any(f.startswith("~tmp_") or "~tmp_" in f for f in fs)
     audio = open(os.path.join(res.folder, "01. Song1.flac"), "rb").read()
@@ -180,7 +181,7 @@ def test_erro_fatal_aborta_e_deixa_incomplete(tmp_path):
     sc.api.creds.refresh_token = ""
     with pytest.raises(AuthenticationError):
         run(sc.downloader().download_album(10))
-    folders = [d for d in os.listdir(os.path.join(sc.dir, "Album"))]
+    folders = [d for d in os.listdir(os.path.join(sc.dir, "Single"))]
     assert folders == ["[INCOMPLETE] Art - Alb (2020) [FLAC 24]"]
     assert not any("~tmp_" in f for f in files(sc.dir))
 
@@ -201,20 +202,24 @@ def test_faixa_avulsa_vai_para_pasta_do_album_e_dedup(tmp_path):
     sc = Scenario(tmp_path)
     dl = sc.downloader()
     res = run(dl.download_track(2))
-    assert res.ok and os.path.basename(res.tracks[0].path) == "02. Song2 (Explicit).flac"
+    assert res.ok and os.path.basename(res.tracks[0].path) == "02. Song2 🅴.flac"
     assert not sentinel.has_sentinel(res.folder)  # faixa avulsa não vira álbum "completo"
     res2 = run(sc.downloader().download_track(2))
     assert res2.skipped
 
 
-def test_playlist_numera_e_gera_m3u8(tmp_path):
+def test_playlist_sem_indice_e_gera_m3u8(tmp_path):
     sc = Scenario(tmp_path)
     res = run(sc.downloader().download_playlist("pl-1"))
     assert res.ok
+    # Igual ao qobuz: pasta "Playlist/" singular e faixa sem índice.
+    assert res.folder.endswith(os.path.join("Playlist", "Minha Lista"))
     fs = files(res.folder)
-    assert "01. Art - Song1.flac" in fs and "02. Art - Song2.flac" in fs
+    assert "Art - Song1.flac" in fs and "Art - Song2.flac" in fs
+    assert "Minha Lista.m3u" not in fs  # só .m3u8, igual ao qobuz
     m3u = open(os.path.join(res.folder, "Minha Lista.m3u8"), encoding="utf-8").read().splitlines()
-    assert m3u[0] == "#EXTM3U" and len(m3u) == 3
+    assert m3u[0] == "#EXTM3U" and len(m3u) == 5
+    assert m3u[1].startswith("#EXTINF:") and m3u[2] == "Art - Song1.flac"
 
 
 def test_remux_none_mantem_mp4(tmp_path):
@@ -405,7 +410,7 @@ def test_resumo_mostra_puladas_falhas_e_fallback(tmp_path, capsys):
     sc.protected = set()
     (tmp_path / "x").mkdir()
     import shutil
-    shutil.rmtree(os.path.join(sc.dir, "Album"))     # apaga tudo e refaz com fallback + falha
+    shutil.rmtree(os.path.join(sc.dir, "Single"))     # apaga tudo e refaz com fallback + falha
     sc.protected = {(1, "HI_RES_LOSSLESS")}
     sc.forbidden = {(2, q) for q in ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")}
     import tidal_dl.db as dbm

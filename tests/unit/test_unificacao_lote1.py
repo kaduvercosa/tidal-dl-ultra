@@ -184,7 +184,7 @@ def test_multi_disco_nome_normal_e_atmos_sem_espaco(tmp_path):
     dl = Downloader(SimpleNamespace(http=None), settings)
     album = _album()
     track = _track()
-    assert dl.track_basename(track, album, multi_disc=True) == "03. Faixa (Explicit)"
+    assert dl.track_basename(track, album, multi_disc=True) == "03. Faixa 🅴"  # marcador único (Fase 3)
     atmos = Album(10, "Alb", artist=Artist(name="Art"), audio_quality="DOLBY_ATMOS")
     pasta = dl.album_folder(atmos)
     assert pasta.endswith("[ATMOS]") and "[ATMOS ]" not in pasta

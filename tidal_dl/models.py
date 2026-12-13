@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from ultra_core.biblioteca.nomes import rotulo_release_type
+
 from tidal_dl.constants import QUALITY_BY_NAME
 
 
@@ -125,7 +127,20 @@ class Album:
 
     @property
     def release_type(self) -> str:
-        return {"EP": "EP", "SINGLE": "Single"}.get(self.type, "Album")
+        """Rótulo único de release type (heurística do qobuz, via ultra-core).
+
+        Palavras-chave no título/versão (live, greatest hits, "... EP") e a
+        contagem real de faixas (<=3 Single, 4-7 EP, >7 Album) valem mais
+        que o ``type`` da API -- o mesmo álbum cai na mesma pasta nos dois
+        programas. Sem contagem, cai para duração e depois para o ``type``.
+        """
+        return rotulo_release_type(
+            self.type,
+            track_count=self.number_of_tracks,
+            title=self.title,
+            version=self.version,
+            duration_seconds=self.duration,
+        )
 
     @property
     def max_quality_rank(self) -> Optional[int]:

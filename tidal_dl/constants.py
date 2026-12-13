@@ -51,35 +51,37 @@ DOLBY_CODECS = ("eac3", "ec-3", "ec+3", "ac-4", "ac4", "atmos")
 # informa "DOLBY_ATMOS" como o audioQuality dela.
 DOLBY_ATMOS_TIER = "DOLBY_ATMOS"
 
-# Nome padrão de pasta/arquivo (mesma filosofia do qobuz-dl-ultra).
-# Placeholders de pasta: album_artist, album_title, year, format, bit_depth,
-#   sampling_rate, album_id, release_type
-# Placeholders de faixa: track_number, disc_number, track_title, track_artist,
-#   album_artist, explicit, track_id
-DEFAULT_FOLDER = "{release_type}/{album_artist} - {album_title} ({year}) [{format} {bit_depth}]"
-DEFAULT_TRACK = "{track_number}. {track_title} {explicit}"
-# Multi-disco: subpasta "CD 01" + nome normal da faixa (igual ao qobuz); o
-# formato antigo "{disc_number}.{track_number} - ..." duplicava o disco.
-# A chave multiple_disc_track_format segue aceita no config.ini (compat.),
-# mas o nome com subpasta é sempre o track_format.
-DEFAULT_MULTIPLE_DISC_TRACK = DEFAULT_TRACK
+# Nome padrão de pasta/arquivo: o desenho único da biblioteca compartilhada
+# (ultra_core.biblioteca.nomes, Fase 3) -- os mesmos templates, placeholders
+# e limites do qobuz-dl-ultra. Quem já tem folder_format/track_format/
+# playlist_folder no config.ini continua com o formato dele; só o padrão
+# de quem não configurou nada mudou para o padrão único.
+from ultra_core.biblioteca.nomes import (
+    DEFAULT_FOLDER,
+    DEFAULT_MULTIPLE_DISC_TRACK,
+    DEFAULT_TRACK,
+    FOLDER_PLACEHOLDERS,
+    MARK_IN_PROGRESS,
+    MARK_INCOMPLETE,
+    OK_MAX_CHARACTER_LENGTH,
+    TEMPLATE_PASTA_PLAYLIST,
+    TRACK_PLACEHOLDERS,
+)
 
-FOLDER_PLACEHOLDERS = {
-    "release_type", "album_artist", "album_title", "year", "format",
-    "bit_depth", "sampling_rate", "album_id", "quality",
-}
-TRACK_PLACEHOLDERS = {
-    "track_number", "disc_number", "track_title", "track_artist",
-    "album_artist", "explicit", "track_id", "track_title_base",
-}
+# Pasta de playlist padrão: "Playlist/<nome>", singular, igual ao qobuz
+# (antes era "Playlists/{playlist_title}"; a chave playlist_folder do
+# config.ini continua valendo para quem a definiu).
+DEFAULT_PLAYLIST_FOLDER = TEMPLATE_PASTA_PLAYLIST
 
-# Limite de caracteres de nome de arquivo (pasta + faixa + extensão).
-OK_MAX_CHARACTER_LENGTH = 180
-
-# Marcadores de estado do álbum no NOME da pasta (mesmos do qobuz-dl-ultra;
-# o `scan` entende ambos).
-MARK_IN_PROGRESS = "[IN PROGRESS] "
-MARK_INCOMPLETE = "[INCOMPLETE] "
+__all__ = [
+    "API_URL", "LISTEN_URL", "AUTH_URL", "IMAGE_URL",
+    "QUALITY_MAP", "QUALITY_BY_NAME", "QUALITY_LABELS", "DEFAULT_QUALITY",
+    "DOLBY_CODECS", "DOLBY_ATMOS_TIER",
+    "DEFAULT_FOLDER", "DEFAULT_TRACK", "DEFAULT_MULTIPLE_DISC_TRACK",
+    "DEFAULT_PLAYLIST_FOLDER", "FOLDER_PLACEHOLDERS", "TRACK_PLACEHOLDERS",
+    "OK_MAX_CHARACTER_LENGTH", "MARK_IN_PROGRESS", "MARK_INCOMPLETE",
+    "TMP_PREFIX", "CHUNK_SIZE",
+]
 
 # Prefixo de arquivo temporário (sem ponto: o iOS/Arquivos esconde arquivos
 # que começam com "." e o a-Shell lista mal esse tipo de coisa).

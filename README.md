@@ -36,6 +36,8 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * **Tags retroativas**: `tidal-dl tags [DIR]` normaliza as tags de FLAC/MP3/M4A já no disco pelo núcleo compartilhado [ultra-core](https://pypi.org/project/ultra-core/) (o mesmo do qobuz-dl-ultra): campos multivalorados, número/total e link tags do Tidal derivadas do COMMENT, preservando a capa e as tags de outro serviço (ex.: as do Qobuz numa biblioteca mista). Sem rede e sem login — não busca metadados novos. Use `--dry-run` para ver as mudanças por arquivo antes de gravar.
 * **Diagnóstico por item**: o resumo mostra índice de faixa/vídeo, qualidade alvo, qualidade entregue e o motivo de qualquer limitação ou fallback.
 * **Dedup** por banco (`tidal_dl.db`) + **sentinela** `.streamrip.json` em cada álbum completo (vídeos usam só o banco).
+* **Biblioteca compartilhada com o qobuz-dl-ultra** (ultra-core): mesmo catálogo `library.db` (schema único), mesmo banco de dedup, mesma sentinela, mesmos nomes de pasta/faixa (templates, sanitização fullwidth, marcador `🅴`, título sem versão, pasta `Playlist/` singular sem índice, release type pela mesma heurística) e mesmo scan — uma biblioteca mista funciona nos dois programas.
+* **Organização da biblioteca**: `tidal-dl duplicates` (faixas repetidas, `--mover`/`--desfazer`/`--por-isrc`/`--versoes`/`--historico`), `tidal-dl cleanup` (temporários abandonados e pastas vazias, simula por padrão), `tidal-dl organize` (reaplica os formatos locais com prévia `--dry-run` e `--undo`) e `tidal-dl inspect` (arquivo ou pasta: tags, capa, letra, sentinela e diagnóstico; `--auditar` confere pasta/sentinela/COMMENT contra o áudio).
 * **Somente streams de áudio sem criptografia.** Se o Tidal devolver um stream de áudio protegido, o programa tenta a qualidade abaixo; não há descriptografia de áudio no projeto. (Vídeo é diferente: a criptografia AES-128 do HLS é padrão do formato, resolvida com a própria chave que o manifesto entrega — não é DRM.)
 
 ## 📥 Instalação
@@ -117,6 +119,11 @@ tidal-dl dl https://tidal.com/browse/playlist/UUID         # playlist (+ .m3u/.m
 tidal-dl lyrics ~/Music                                      # completa letras locais
 tidal-dl tags ~/Music --dry-run                              # normaliza tags locais (sem rede)
 tidal-dl inspect ~/Music --json                              # confere qualidade e tags
+tidal-dl inspect ~/Music/Album/Artista\ -\ Álbum/01.\ Faixa.flac  # detalhe de uma faixa
+tidal-dl duplicates ~/Music                                  # faixas repetidas (só lista)
+tidal-dl duplicates ~/Music --mover                          # sobras vão p/ _duplicatas (sem apagar)
+tidal-dl cleanup ~/Music                                     # temporários/pastas vazias (simula)
+tidal-dl organize ~/Music --dry-run                          # prévia da reorganização local
 tidal-dl dl https://tidal.com/browse/artist/123 --eps      # discografia (+ EPs/singles)
 tidal-dl dl https://tidal.com/browse/video/123456 --video-quality high
 tidal-dl dl lista.txt                                      # várias URLs, uma por linha
@@ -145,10 +152,11 @@ Cada álbum/faixa/playlist termina com um resumo (📊) mostrando quantas faixas
 
 ### Variáveis de formatação
 
-Pasta (`folder_format`): `{release_type}` `{album_artist}` `{album_title}` `{year}` `{format}` `{bit_depth}` `{sampling_rate}` `{album_id}` `{quality}`
-Faixa (`track_format`): `{track_number}` `{disc_number}` `{track_title}` `{track_title_base}` `{track_artist}` `{album_artist}` `{explicit}` `{track_id}`
+Pasta (`folder_format`): `{release_type}` `{album_artist}` `{album_title}` `{album_title_base}` `{year}` `{quality_tag}` `{format}` `{bit_depth}` `{sampling_rate}` `{album_id}` `{quality}` `{label}` `{upc}` `{track_count}` …
+Faixa (`track_format`): `{track_number}` `{disc_number}` `{track_title}` `{track_title_base}` `{track_artist}` `{album_artist}` `{album_title}` `{explicit}` `{track_id}` `{isrc}` `{year}` …
+Playlist (`playlist_folder`): `{playlist_title}` `{playlist_id}` `{creator}`
 
-Padrão da pasta: `{release_type}/{album_artist} - {album_title} ({year}) [{format} {bit_depth}]`.
+Padrões (os mesmos do qobuz-dl-ultra): pasta `{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]` (ex.: `[FLAC 24]`, `[AAC]`, `[ATMOS]`), faixa `{track_number}. {track_title_base} {explicit}` (título sem a versão, explícito como `🅴`) e playlist `Playlist/{playlist_title}` com faixas `artista - título`, sem índice. Quem já tem `folder_format`/`track_format`/`playlist_folder` no `config.ini` continua com o formato dele — só o padrão de quem não configurou mudou. Caracteres ilegais no Windows viram fullwidth (`AC／DC`), nomes reservados (`CON`…) ganham `_` e nomes longos são truncados no meio, igual ao qobuz. O `{release_type}` segue a mesma heurística nos dois programas (palavras-chave e contagem de faixas valem mais que o tipo da API: ≤3 Single, 4–7 EP, >7 Album).
 
 ## 🗂️ Catálogo local, scan e sync
 
@@ -175,7 +183,16 @@ tidal-dl doctor [--json]                   # diagnóstico (somente leitura, sem 
 
 **Biblioteca grande:** rode `sync-favorites` (sem download), depois `scan`, e só então `--download-missing`.
 
-O `scan` decide por: tag `TIDALALBUMID` → UPC → nome exato → fuzzy. Só marca sozinho quando o match é único e a contagem de faixas bate; dúvida vai para revisão manual. Pastas `[INCOMPLETE]` nunca viram "completas". Multi-disco conta como um álbum.
+O `scan` decide por: tag `TIDALALBUMID` → UPC → nome exato → fuzzy. Só marca sozinho quando o match é único e a contagem de faixas bate; dúvida vai para revisão manual. Pastas `[INCOMPLETE]` nunca viram "completas". Multi-disco conta como um álbum. Sentinelas do qobuz numa biblioteca mista entram no mesmo catálogo pelo `library reconcile`.
+
+```sh
+tidal-dl duplicates [PASTA] [--por-isrc] [--mover|--desfazer|--historico|--versoes] [--json]
+tidal-dl cleanup [PASTA] [--apagar] [--idade HORAS]     # simula por padrão
+tidal-dl organize [PASTA] [--dry-run] [--show-files] [--include-playlists] [--undo|--undo-list]
+tidal-dl inspect [ARQUIVO_OU_PASTA] [--resumo] [--auditar] [--json] [--limit N]
+```
+
+`duplicates` nunca apaga: `--mover` leva as sobras para `PASTA/_duplicatas` (com diário para `--desfazer`). `organize` reaplica os formatos às tags locais sem rede, sem sobrescrever destinos e com journal de undo ao lado do `config.ini`.
 
 ## ⚙️ Configuração
 
