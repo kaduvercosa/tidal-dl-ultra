@@ -6,7 +6,6 @@ import pytest
 
 from fakes import FakeBackend, jresp, make_client
 from tidal_dl import exceptions as ex
-from tidal_dl import net
 from tidal_dl.net import HttpClient, NetworkError, RateLimiter, Response, raise_for_status
 
 

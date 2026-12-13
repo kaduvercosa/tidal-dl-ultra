@@ -1,7 +1,6 @@
 """Testes das barras de progresso e do guard de CTRL+C."""
 
 import io
-import os
 import signal
 
 import pytest

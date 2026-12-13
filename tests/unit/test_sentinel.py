@@ -1,6 +1,5 @@
 """Testes da sentinela .streamrip.json (dedup pelo disco)."""
 
-import json
 import os
 
 import pytest

@@ -164,7 +164,7 @@ def sigint_guard() -> Iterator[None]:
     except (ValueError, OSError, AttributeError):
         original = signal.SIG_DFL
 
-    def handler(signum, frame):
+    def handler(_signum, _frame):
         abort_event.set()
         raise KeyboardInterrupt
 

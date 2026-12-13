@@ -257,7 +257,6 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
         def add_card_line(fragments, hovered=False, is_checked=False, border_style="class:meta"):
             final_fragments = []
             current_w = 0
-            row_st = "class:hovered" if hovered else ("class:highlight" if is_checked else "")
             border_st = "class:hovered" if hovered else border_style
             vt = "┃" if is_checked else "│"
             final_fragments.append((border_st, f" {vt} "))
@@ -299,7 +298,6 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
                 res.append(("[SetCursorPosition]", ""))
 
             style = "class:highlight" if checked else ""
-            title_style = "class:highlight"
 
             ptr = "➤" if hovered else " "
             if is_multi:

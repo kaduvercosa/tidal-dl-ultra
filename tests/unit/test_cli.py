@@ -264,3 +264,18 @@ def test_cmd_user(capsys, tmp_path):
     assert asyncio.run(cli.cmd_user(t)) == 0
     out = capsys.readouterr().out
     assert "fulano" in out and "HIFI_PLUS" in out and "HI_RES_LOSSLESS" in out
+
+
+def test_inspect_e_lyrics_sem_pasta_nao_quebram(tmp_path, monkeypatch):
+    # Regressão: `directory` era usado antes de ser definido no despacho
+    # dos comandos offline (NameError em `lyrics` e `inspect`).
+    assert run(["inspect", str(tmp_path)]) == 0
+    recebido = {}
+
+    async def falso_cmd_lyrics(args, *, directory):
+        recebido["directory"] = directory
+        return 0
+
+    monkeypatch.setattr("tidal_dl.lyrics_cmd.cmd_lyrics", falso_cmd_lyrics)
+    assert run(["lyrics", str(tmp_path), "--dry-run"]) == 0
+    assert recebido["directory"]
