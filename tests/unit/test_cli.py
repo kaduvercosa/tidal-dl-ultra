@@ -272,7 +272,7 @@ def test_inspect_e_lyrics_sem_pasta_nao_quebram(tmp_path, monkeypatch):
     assert run(["inspect", str(tmp_path)]) == 0
     recebido = {}
 
-    async def falso_cmd_lyrics(args, *, directory):
+    async def falso_cmd_lyrics(args, *, directory, **_kwargs):
         recebido["directory"] = directory
         return 0
 

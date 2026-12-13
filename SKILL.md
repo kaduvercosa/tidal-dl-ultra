@@ -52,16 +52,33 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
   apaga vocabulário alheio nem capa existente; `YEAR` antigo sai quando há
   `DATE`) e sem quebra multivalorada; disco M4A ausente vira `(1, 1)`.
   `tag_video_file` fica local (contêiner de vídeo, `TIDALVIDEOID`).
-- `tidal_dl/tags_cmd.py`: comando retroativo mínimo `tags` (offline, sem
-  rede/API): lê FLAC/MP3/M4A pelo núcleo e regrava normalizando só os
-  campos conhecidos (`CAMPOS_NORMALIZADOS`); capa e vocabulário alheio
-  (Qobuz/Apple/desconhecidas) não são mencionados e o núcleo preserva
-  intactos. `--dry-run` mostra a mudança por campo; `--limit N`.
+- `tidal_dl/tags_cmd.py` + `retro_journal.py`: comando retroativo
+  completo `tags`, equivalente ao qobuz: identifica FLAC/MP3/M4A pelo
+  `TIDALTRACKID`/link tag/COMMENT (só `TIDALALBUMID`: casa número/disco
+  ou título no álbum), consulta `TidalAPI.get_track`/`get_album` (cache
+  de álbum entre workers) e remonta o dicionário com `build_tags`
+  (`CAMPOS_DA_API` ausente na API apaga o valor velho); capa, letras,
+  `GENRE`, ReplayGain de álbum, COMMENT existente (qualidade entregue;
+  só ganha links que faltam) e vocabulário alheio são preservados.
+  `--dry-run` (diff por campo), `--max-workers` (teto 3), `--resume`/
+  `--incremental` (progresso `<config>/tags_progress.json`) e
+  `--undo`/`--undo-list`/`--no-undo`/`--undo-force` (diário
+  `<config>/tags_undo/`, tags+capa, 5 execuções; link tag alheia em MP3
+  volta como TXXX). Sem login/`--offline`/sem ID: normalização local da
+  fatia mínima (só `CAMPOS_NORMALIZADOS`), sem rede. `--limit N` fica
+  (extra do tidal).
 - `tidal_dl/lyrics.py` + `lyrics_cmd.py`: composição Tidal + cascata do
   ultra-core (`BuscadorLetras`; Tidal é o primeiro provedor via subclasse
   da engine, candidata capturada sem gravar — quem grava é o fluxo do
-  tidal, incluindo letra plana de reserva Musixmatch → LRCLIB); comando
-  retroativo `lyrics` usa a mesma cascata sem o provedor Tidal.
+  tidal, incluindo letra plana de reserva Musixmatch → LRCLIB). O proxy
+  efetivo (flag/config/ambiente) entra na cascata via sessão
+  `httpx.Client(proxy=...)` injetada na engine (`session=` do núcleo;
+  sem proxy, sessão padrão dele). Comando retroativo `lyrics` completo:
+  Tidal primeiro pelo `TIDALTRACKID` gravado (com login; sem login,
+  cascata sem o Tidal), `lyrics_providers`/tradução do config (ou
+  `--provedor`), `.lrc` com `save_lrc`, e as mesmas salvaguardas do
+  `tags` (workers teto 3, resume/incremental, undo cobrindo letra
+  embutida e `.lrc`); `--force`/`--limit` ficam (extras do tidal).
 - Biblioteca (Fase 3): `tidal_dl/vocabulario.py` fixa o
   `VocabularioBiblioteca` do Tidal (`source="tidal"`, tag `TIDALALBUMID`,
   dedup `tidal_dl.db`) e `library_db.py`/`db.py`/`sentinel.py`/
@@ -125,6 +142,7 @@ Versão do pacote: `0.3.1` (`tidal_dl/__init__.py`).
 
 - `pytest` (420 testes em 2026-12-13), Ruff com política declarada no
 - `pytest` (413 testes em 2026-12-13), Ruff com política declarada no
+- `pytest` (408 testes em 2026-12-13), Ruff com política declarada no
   `pyproject.toml` (`E9,F` no repositório inteiro; ampliar aos poucos),
   mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
   (corrigir um a um e tirar da lista), Vulture `--min-confidence 80`.
@@ -158,6 +176,7 @@ sugestões para o ultra-core 0.2.
 | :--- |:--- |:--- |
 | 2026-12-13 | **Inspetor completo (inspect equivalente ao qobuz):** novo `inspect_data.py` (técnico/campos/grupos/capas com dimensões sem Pillow/letras/diagnóstico ISSUES, `--completo` integridade+volume ffmpeg) e `inspect_cmd.py` reescrito (painéis accent, navegador prompt_toolkit mesmas teclas do seletor com degradação p/ resumo sem TTY, heurística espectral + gráfico HTML `-spec.html` com extra `analyze`=numpy e degradação sem extra/ffmpeg, `--sem-espectro`, `--comparar` API com login + simulação do `tags` offline numa cópia — sem login só simulação, `--abrir tidal/album/artista/qobuz/apple/apple-album`, JSON de pasta vira objeto como no qobuz mantendo chaves antigas no arquivo); `doctor` lista numpy opcional; 21 testes novos offline (completo, espectral com/sem extra via numpy falso, comparar iguais/diferentes, navegação sem TTY) | `tidal_dl/inspect_data.py`, `tidal_dl/inspect_cmd.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/doctor.py`, `tidal_dl/welcome.py`, `pyproject.toml`, `tests/unit/test_inspect_completo.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Fatia `retry` (equivalente ao qobuz):** comando `tidal-dl retry [PASTA]` sem flags de download, mesma saída/códigos do irmão (snapshot conferido); pendências descobertas pela sentinela `.streamrip.json` (lá é o `.report.json`), que o downloader passa a gravar também em álbum parcial (pré-download e no fim, `success` real + `kind`/`number`/`error` por faixa; banco de dedup só quando completa); `download_album(only_track_ids/force_album_dir/suppress_*)` + `core.retry_album` espelham o qobuz; só faixas (vídeo/avulsa/playlist fora, como lá); sentinela de outro serviço ignorada; `fila` fora de propósito (depende de atalho/perfis, fatia própria); 14 testes novos (413 no total), Ruff/Vulture limpos, mypy só com os 3 erros pré-existentes de `lyrics.py` | `tidal_dl/retry_missing.py`, `tidal_dl/downloader.py`, `tidal_dl/core.py`, `tidal_dl/cli.py`, `tidal_dl/commands.py`, `tidal_dl/welcome.py`, `tests/unit/test_retry_missing.py`, `tests/unit/test_downloader.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-13 | **Fatia retroativos completos — `tags`/`lyrics` pela API + proxy nas letras:** `tags` retagueia pela API do Tidal (ID/link tag/COMMENT; só álbum casa número/título), remontando o dicionário e preservando capa/letra/COMMENT/vocabulário alheio, com `--max-workers` (teto 3)/`--resume`/`--incremental`/`--undo` equivalentes ao qobuz (`retro_journal.py`: progresso + diário tags/capa/.lrc ao lado do config, 5 execuções); sem login/`--offline`/sem ID, normalização local anterior. `lyrics` completo: Tidal primeiro pelo ID gravado, `lyrics_providers`/tradução do config ou `--provedor`, `.lrc` (`save_lrc`), mesmas salvaguardas. Correção: `--proxy` vale na cascata de letras (sessão `httpx.Client(proxy=...)` injetada na engine do núcleo, download e comando) e o comando `lyrics` respeita providers/tradução do config. Fora (divergência de plataforma/escopo): capas Apple/`--covers-only`/`--suggest-names`/`--report`/`--watch`/`--refazer-pausas` do qobuz não têm equivalente; `GENRE`/ReplayGain de álbum não vêm da API v1 e são preservados. 9 testes novos offline (API falsa) | `tidal_dl/tags_cmd.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/retro_journal.py`, `tidal_dl/lyrics.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/welcome.py`, `tests/unit/test_retro_completo.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Release 0.3.1 preparada:** versão 0.3.0 → 0.3.1 com a cor da home/ajuda (só comandos e rótulos antes de `:` em `accent_color`, resto na cor padrão do terminal, via `ultra-core` 0.4.1, PR #12); seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.1 datada. Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Release 0.3.0 preparada:** versão 0.2.3 → 0.3.0 reunindo os Lotes 1 a 3 da unificação com o qobuz-dl-ultra (COMMENT/link tags, biblioteca e UI/config pelo `ultra-core` 0.4.0, PRs #8, #9 e #10) — mesma organização e complexidade do irmão; seção *Não lançado* do `CHANGELOG.md` virou a seção 0.3.0 datada, resumida de forma legível; §5 atualizado (Fases 3 e 4 concluídas, ultra-core 0.3.0/0.4.0 no PyPI). Publicar (tag/release/PyPI) continua sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Cor da home/ajuda (ultra-core 0.4.1):** só comandos, logo e rótulos curtos antes de `:` em accent (`Login:`/`Qualidade:`/`Pasta:`/`Baixados:` do painel Sessão inclusos); bordas/títulos e texto depois do `:` na cor padrão do terminal (`caixa(neutro=True)`); dependência `ultra-core>=0.4.1,<0.5` (CI falha na instalação até publicar a 0.4.1); doctor idem nos rótulos com `:`; download intacto | `tidal_dl/welcome.py`, `pyproject.toml`, `requirements.txt`, `CHANGELOG.md`, `SKILL.md` |
