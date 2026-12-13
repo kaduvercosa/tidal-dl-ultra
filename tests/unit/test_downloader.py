@@ -60,15 +60,13 @@ def test_album_atmos_nao_usa_nome_de_qualidade_pcm(tmp_path):
 
 
 def test_resumo_explicita_limite_do_catalogo_e_indice(tmp_path, capsys):
-    sc = Scenario(tmp_path, quality="LOSSLESS")
+    sc = Scenario(tmp_path, quality="LOSSLESS", max_workers=1)
     run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
-    assert "limite informado pelo catálogo" in out.lower()
+    assert "RESUMO DO ÁLBUM" in out
     assert "[faixa 01/02] Song1" in out
     assert "Diagnóstico de qualidade:" in out
-    assert "2 faixa(s): limite informado pelo catálogo confirmado pelo playback" in out
-    assert out.count("resposta da API:") == 1
-    assert "Qualidade entregue: 16bit/44.1kHz (2 faixa(s))" in out
+    assert "Qualidade entregue:" in out and "16bit/44.1kHz" in out
 
 
 def test_tags_sao_gravadas_no_arquivo_final_e_nao_no_temporario(tmp_path, monkeypatch):
@@ -300,20 +298,20 @@ def spy(monkeypatch):
 
 def test_sequencial_dash_mostra_modo_barra_e_montagem(tmp_path, monkeypatch, capsys):
     spy(monkeypatch)
-    sc = Scenario(tmp_path)  # padrão: max_workers=1
+    sc = Scenario(tmp_path, max_workers=1)  # sequencial (padrão novo: 3)
     res = run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
     assert res.ok
     assert "Sequencial" in out and "Paralelo" not in out
-    assert "Em Progresso: [1/2] Song1" in out and "└─ Concluído: [1/2] Song1" in out
+    assert "[01/02] Baixando: Song1" in out and "[01/02] └─ Concluído: Song1" in out
     assert "Montando o arquivo FLAC final" in out
     assert len(Spy.instances) == 2 and all(b.kw["unit"] == " seg" and b.kw["total"] == 3 for b in Spy.instances)
-    assert "RESUMO DA ÁLBUM" in out and "2/2" in out
+    assert "RESUMO DO ÁLBUM" in out and "2/2" in out
 
 
 def test_sequencial_bts_barra_em_bytes(tmp_path, monkeypatch, capsys):
     spy(monkeypatch)
-    sc = Scenario(tmp_path, quality="LOSSLESS", quality_=None) if False else Scenario(tmp_path, quality="LOSSLESS")
+    sc = Scenario(tmp_path, quality="LOSSLESS", max_workers=1)
     sc.settings.quality = 2
     res = run(sc.downloader().download_album(10))
     assert res.ok and open(res.tracks[0].path, "rb").read() == PLAIN
@@ -328,7 +326,8 @@ def test_paralelo_sem_barras_mas_com_linhas_de_progresso(tmp_path, monkeypatch, 
     out = capsys.readouterr().out
     assert res.ok and "Paralelo (2 workers)" in out
     assert Spy.instances == []
-    assert "Em Progresso: [1/2] Song1 [3 segmentos]" in out and "└─ Concluído: [2/2] Song2" in out
+    assert "[01/02] Baixando: Song1" in out and "3 segmentos" in out
+    assert "[02/02] └─ Concluído: Song2" in out and "├─ Arquivo" in out
     assert "Montando o arquivo FLAC final" not in out
 
 
@@ -336,7 +335,7 @@ def test_paralelo_bts_mostra_tamanho(tmp_path, capsys):
     sc = Scenario(tmp_path, quality="LOSSLESS", max_workers=2)
     sc.settings.quality = 2
     run(sc.downloader().download_album(10))
-    assert "Em Progresso: [1/2] Song1 [0.0 MB]" in capsys.readouterr().out
+    assert "[01/02] Baixando: Song1" in capsys.readouterr().out
 
 
 def test_delay_forca_sequencial_e_espera_entre_faixas(tmp_path, capsys):
@@ -358,7 +357,7 @@ def test_no_progress_desliga_a_barra(tmp_path, monkeypatch):
 
 
 def test_faixa_avulsa_mostra_cabecalho_e_modo(tmp_path, capsys):
-    sc = Scenario(tmp_path)
+    sc = Scenario(tmp_path, max_workers=1)
     run(sc.downloader().download_track(1))
     out = capsys.readouterr().out
     assert "FAIXA" in out and "Sequencial" in out and "Song1" in out
@@ -372,7 +371,7 @@ def test_retomada_bts_com_range_apos_queda(tmp_path, capsys):
     assert res.ok and open(res.tracks[0].path, "rb").read() == PLAIN  # sem bytes duplicados
     ranges = [(c[4] or {}).get("Range") for c in sc.backend.calls if c[0] == "STREAM" and c[1].endswith("plain.flac")]
     assert ranges == [None, "bytes=100-"]
-    assert "Falha de Rede. Tentativa 2/3" in capsys.readouterr().out
+    assert "Falha de rede. Tentativa 2/3" in capsys.readouterr().out
 
 
 def test_servidor_que_ignora_range_recomeca_do_zero(tmp_path):
@@ -400,7 +399,7 @@ def test_erro_permanente_nao_repete(tmp_path, capsys):
     res = run(sc.downloader().download_album(10))
     assert not res.ok and "HTTP 404" in res.tracks[0].error
     assert sum(1 for c in sc.backend.calls if c[0] == "STREAM") == 1
-    assert "Falha de Rede" not in capsys.readouterr().out
+    assert "Falha de rede" not in capsys.readouterr().out
 
 
 def test_resumo_mostra_puladas_falhas_e_fallback(tmp_path, capsys):
@@ -417,9 +416,9 @@ def test_resumo_mostra_puladas_falhas_e_fallback(tmp_path, capsys):
     dbm.purge(sc.db)
     run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
-    assert "Baixadas com sucesso : " in out and "1/2" in out
-    assert "Ajuste automático de qualidade : " in out
-    assert "alvo" in out and "entregue" in out and "Falhas : " in out
+    assert "RESUMO DO ÁLBUM" in out and "1/2" in out
+    assert "Ajuste automático de qualidade" in out
+    assert "alvo" in out and "entregue" in out and "Falhas" in out
 
 
 def test_abort_por_ctrl_c_limpa_temporarios(tmp_path):

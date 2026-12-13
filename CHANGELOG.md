@@ -1,6 +1,28 @@
 # Changelog
 
 ## Não lançado
+- **UI/config pelo ultra-core e comandos `completion`/`update` (Fase 4 do núcleo
+  compartilhado):** a dependência sobe para `ultra-core>=0.4.0,<0.5` e a tela
+  inteira passa a ser a mesma do qobuz-dl-ultra — árvore de download
+  (`[01/15] Baixando: …`, ramos ao vivo no sequencial, bloco atômico
+  `Arquivo`/`Origem`/`Letras` com um único `└─` no paralelo, sem emoji),
+  cabeçalhos `ÁLBUM`/`FAIXA`/`PLAYLIST`/`LOTE` e resumos `RESUMO …` em caixa na
+  cor `accent_color`, home/ajuda/`doctor` em painéis (sessão e primeiros passos
+  do Tidal como dados), mensagens `[+]/[!]/[*]/[-]`, fallback ASCII e quebra por
+  células. Seletor interativo equivalente: layout tabela/cartão/compacto
+  (`interactive_layout`, tecla `c`), ordenação (tecla `o`), qualidade em tons do
+  accent (sem dourado fixo) e busca em caixa com histórico ↑/↓. Config unificado:
+  mesmos nomes/polaridades/padrões do qobuz (**`max_workers` padrão vira 3** para
+  quem não tem a chave; `embedded_art_size`/`saved_art_size` padrão `org`),
+  migração/leitura das chaves antigas (`default_quality`, `no_fallback`,
+  `fetch_lyrics`/`embed_lyrics`, `no_lrc_files`, `cover_size`,
+  `default_folder`…), `config show|path|get|set|completar|reset` e assistente
+  com o seletor de accent do núcleo (presets + RGB + preview). Bônus sem risco:
+  `completion bash|zsh|fish` (gerado do parser real), `update` (só confere no
+  PyPI, não instala), `proxy`/`--proxy` parametrizado e `--progress-json`.
+  Ficam para fatias seguintes, de propósito: `retry`, `sync-playlist`/
+  `import-playlist`, hooks, perfis e o inspetor completo
+  (interativo/`--completo`/espectral/`--comparar`).
 - **Biblioteca pelo ultra-core e comandos de organização (Fase 3 do núcleo
   compartilhado):** a dependência sobe para `ultra-core>=0.3.0,<0.4` e o catálogo
   (`library.db`, schema único v6 — um banco v1 antigo migra sem perda), o banco de

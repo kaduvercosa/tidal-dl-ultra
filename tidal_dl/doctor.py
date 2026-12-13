@@ -28,7 +28,8 @@ from typing import Optional
 
 PASS, WARN, FAIL = "PASS", "WARN", "FAIL"
 
-REQUIRED_MODULES = ["httpx", "mutagen", "colorama"]
+REQUIRED_MODULES = ["ultra_core", "httpx", "mutagen", "colorama",
+                    "prompt_toolkit", "tqdm"]
 OPTIONAL_MODULES = {
     "keyring": "guardar o token no cofre do sistema (não existe no a-Shell)",
     "platformdirs": "pasta de config padrão do sistema",
@@ -283,26 +284,48 @@ def resolve_directory(config_file: str) -> Optional[str]:
     return cfg.get("tidal", "directory", fallback=None)
 
 
+# Próximo passo sugerido por checagem com aviso/falha (painel do doctor).
+_ACOES = (
+    ("Login", "rode `tidal-dl login` (PKCE, Lossless/Hi-Res)"),
+    ("config.ini", "rode `tidal-dl config` para criar pelo assistente"),
+    ("Valores do config", "corrija a chave nomeada ou rode `tidal-dl config completar`"),
+    ("Dependências", "rode `pip install -U tidal-dl-ultra`"),
+    ("Pasta de downloads", "confira `directory` com `tidal-dl config get directory`"),
+    ("library.db", "rode `tidal-dl sync-favorites` e depois `tidal-dl scan`"),
+    ("tidal_dl.db", "é criado no primeiro download; nada a fazer"),
+    ("Sentinelas", "rode `tidal-dl library reconcile --fix`"),
+    ("Álbuns presos", "rode `tidal-dl library reset-stuck`"),
+)
+
+
 def render(results: list[Check]) -> int:
-    """Imprime pela camada ``ui`` e devolve o código de saída (1 se houve FAIL)."""
+    """Painéis do núcleo (ok/aviso/FALHA + próximos passos); devolve o código."""
+    from ultra_core.ui import render_doctor
+
     from tidal_dl import ui
 
-    ui.banner("TIDAL-DL-ULTRA  ·  DOCTOR")
-    for r in results:
-        line = f"{r.level:<4}  {r.name}" + (f": {r.detail}" if r.detail else "")
-        if r.level == FAIL:
-            ui.error(line)
-        elif r.level == WARN:
-            ui.warn(line)
-        else:
-            ui.emit_always(f"  {line}")
     fails = sum(1 for r in results if r.level == FAIL)
     warns = sum(1 for r in results if r.level == WARN)
-    ui.blank()
-    if fails:
-        ui.error(f"{fails} verificação(ões) FALHARAM, {warns} aviso(s).")
-    else:
-        ui.ok(f"Nenhuma falha. {warns} aviso(s) informativo(s).")
+    acoes = []
+    for r in results:
+        if r.level == PASS:
+            continue
+        for trecho, fazer in _ACOES:
+            if trecho in r.name:
+                acoes.append((r.name, fazer))
+                break
+    resumo = (
+        f"{fails} verificação(ões) FALHARAM, {warns} aviso(s)."
+        if fails else f"Nenhuma falha. {warns} aviso(s) informativo(s)."
+    )
+    texto = render_doctor(
+        "Doctor",
+        [(r.level, r.name, r.detail) for r in results],
+        acoes=acoes,
+        resumo=resumo,
+        terminal=ui.padrao,
+    )
+    ui.emit_always("\n" + texto)
     return 1 if fails else 0
 
 

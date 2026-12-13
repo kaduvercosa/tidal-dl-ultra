@@ -115,13 +115,13 @@ def test_interactive_com_selecao(tmp_path, monkeypatch):
     # de pedir um número por input() de texto -- mocka core._tui_select
     # (mesma técnica usada nos testes do qobuz-dl-ultra) pra não precisar
     # de um terminal de verdade rodando em CI.
-    async def escolhe_primeiro(title, options, is_multi=False, item_category="album"):
+    async def escolhe_primeiro(title, options, is_multi=False, item_category="album", **kw):
         return [(options[0], 0)]
 
     monkeypatch.setattr(core, "_tui_select", escolhe_primeiro)
     assert run(t.interactive("art", "album")) is True
 
-    async def cancela(title, options, is_multi=False, item_category="album"):
+    async def cancela(title, options, is_multi=False, item_category="album", **kw):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(core, "_tui_select", cancela)

@@ -265,32 +265,19 @@ class ResultadoLetra:
 class _TerminalTidal:
     """Adapta o ``ui`` do tidal ao contrato de terminal da engine.
 
-    A busca roda com ``quiet=True`` (quem imprime é o downloader/comando),
-    então isto só aparece em linhas de erro da engine; o lock é o mesmo
-    ``ui.print_lock`` do resto do programa.
+    É o terminal do ultra-core (mesmo desenho do qobuz): ``tagged_lines``
+    anota o resultado da letra no bloco atômico do paralelo e vira ramo
+    ``├─`` no sequencial, com o índice da faixa. A busca roda com
+    ``quiet=True`` (quem imprime o resultado é o downloader), então isto
+    aparece nas linhas de erro da engine e na anotação da vista.
     """
 
     print_lock = ui.print_lock
-
-    @staticmethod
-    def tree_last() -> str:
-        return "└─" if ui.unicode_enabled() else "`-"
-
-    @staticmethod
-    def tree_mid() -> str:
-        return "├─" if ui.unicode_enabled() else "|-"
-
-    @staticmethod
-    def join_meta(*partes: Any) -> str:
-        return " · ".join(str(p) for p in partes if p)
-
-    @staticmethod
-    def tail(*partes: Any) -> str:
-        return " ".join(str(p) for p in partes if p)
-
-    @staticmethod
-    def tagged_lines(kind: str, message: Any) -> list:
-        return [f"[{kind}] {message}"]
+    tree_last = staticmethod(ui.tree_last)
+    tree_mid = staticmethod(ui.tree_mid)
+    join_meta = staticmethod(ui.join_meta)
+    tail = staticmethod(ui.tail)
+    tagged_lines = staticmethod(ui.tagged_lines)
 
 
 def opcoes_de_settings(settings: Any) -> Any:

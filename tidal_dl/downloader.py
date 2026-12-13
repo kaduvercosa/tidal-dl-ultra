@@ -1,10 +1,13 @@
-"""Downloader do tidal-dl-ultra: álbuns, faixas e playlists.
+"""Downloader do tidal-dl-ultra: álbuns, faixas, playlists e vídeos.
 
-Esta versão mantém a implementação enviada pelo usuário e corrige:
-- saída do resumo compatível com os testes;
-- propagação de ``skipped`` para vídeos já existentes;
-- stderr do ffmpeg isolado em plataformas iOS/a-Shell.
-- ADICIONADO: Sondagem prévia do manifesto para exibir QUALIDADE ALVO e QUALIDADE ADQUIRIDA dinamicamente no painel.
+Terminal (Fase 4 do núcleo compartilhado): a árvore de cada faixa é a do
+ultra-core, igual à do qobuz-dl-ultra -- sequencial com ramos ao vivo
+(``├─ Áudio transferido``, ``├─ Procurando letras``, ``├─ Letras``) e um
+único ``└─ Concluído``; paralelo com a largada ``Baixando:`` e o bloco
+atômico no fim (``Arquivo``/``Origem``/``Letras`` num ``└─`` só), índice
+``01/15`` (``02.05`` multi-disco, ``05`` playlist), sem emoji na árvore.
+Cabeçalhos ÁLBUM/FAIXA/PLAYLIST/VÍDEO e o resumo final são caixas accent
+do núcleo; o dado de qualidade/capa é o do Tidal (Atmos parametrizado).
 """
 
 from __future__ import annotations
@@ -16,13 +19,13 @@ import logging
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from tidal_dl import db as dbm
 from tidal_dl import historico
 from tidal_dl import fmp4, lyrics as lyr, metadata, progress, sentinel, ui
-from tidal_dl.color import GREEN, INFO as CYAN, RED, RESET, YELLOW
 from tidal_dl.constants import (
     CHUNK_SIZE,
     DOLBY_ATMOS_TIER,
@@ -46,7 +49,7 @@ from tidal_dl import hls
 from tidal_dl.manifest import resolve_stream, resolve_video_playback
 from tidal_dl.models import Album, Stream, Track, Video
 from tidal_dl.net import NetworkError
-from tidal_dl.settings import TidalDLSettings
+from tidal_dl.settings import TidalDLSettings, tamanho_capa
 from ultra_core.biblioteca.nomes import (
     caminho_playlist,
     nome_faixa,
@@ -89,6 +92,8 @@ class TrackResult:
     item_kind: str = "faixa"
     item_index: int = 0
     item_total: int = 0
+    size_bytes: int = 0
+    elapsed: float = 0.0
 
 
 @dataclass
@@ -215,7 +220,6 @@ class Downloader:
         self._warned_remux = False
         self._parallel = False
         self._workers = 1
-        self._lyrics_print_lock = asyncio.Lock()
         self._letras = lyr.BuscadorLetras(settings, http=self.api.http)
 
     def _video_root(self) -> str:
@@ -307,9 +311,15 @@ class Downloader:
             length = int(self._hdr(response.headers, "content-length") or 0)
             total = state["bytes"] + length if length else 0
             state["total"] = total
-            if self._parallel and not state.get("announced"):
-                size = f" [{total / (1024 * 1024):.1f} MB]" if total else ""
-                ui.step(f"Em Progresso: {name}{size}")
+            if not state.get("announced"):
+                # Largada da árvore: no paralelo sai com o tamanho quando o
+                # servidor o informa; no sequencial já saiu antes (a barra
+                # acompanha o resto). Capa entra como métrica, igual ao qobuz.
+                meta = ui.join_meta(
+                    f"{total / (1024 * 1024):.1f} MB" if total else "",
+                    state.get("capa", ""),
+                )
+                ui.progress(ui.tail(f"Baixando: {name}", meta))
                 state["announced"] = True
 
             with progress.track_bar(total, " ⬇️", enabled=bar_on, initial=state["bytes"]) as bar:
@@ -338,8 +348,9 @@ class Downloader:
 
     async def _dash_attempt(self, urls: list, tmp: str, state: dict, name: str, bar_on: bool) -> None:
         done = state["seg"]
-        if self._parallel and not state.get("announced"):
-            ui.step(f"Em Progresso: {name} [{len(urls)} segmentos]")
+        if not state.get("announced"):
+            meta = ui.join_meta(f"{len(urls)} segmentos", state.get("capa", ""))
+            ui.progress(ui.tail(f"Baixando: {name}", meta))
             state["announced"] = True
         with progress.track_bar(len(urls), " ↪️", unit="seg", enabled=bar_on, initial=done) as bar:
             with open(tmp, "ab" if done else "wb") as out:
@@ -353,15 +364,14 @@ class Downloader:
                     bar.update(1)
                     bar.set_postfix_str(human_size(state["bytes"]))
 
-    async def _download_stream(self, stream: Stream, tmp: str, name: str) -> int:
+    async def _download_stream(self, stream: Stream, tmp: str, name: str,
+                               capa: str = "") -> int:
         attempts = self.settings.retries
         bar_on = self.settings.progress_bar and not self._parallel
-        state: dict = {"bytes": 0, "seg": 0}
-        if not self._parallel:
-            ui.step(f"Em Progresso: {name}")
+        state: dict = {"bytes": 0, "seg": 0, "capa": capa}
 
         def warn_retry(number: int, exc: BaseException) -> None:
-            ui.warn(f"Falha de Rede. Tentativa {number + 1}/{attempts} para {name} ({exc})")
+            ui.warn(f"Falha de rede. Tentativa {number + 1}/{attempts} para {name} ({exc})")
 
         async def once() -> None:
             if progress.abort_event.is_set():
@@ -453,13 +463,30 @@ class Downloader:
             return {}
         raise DownloadError("não foi possível converter o stream para FLAC (remux Python e ffmpeg falharam)")
 
-    async def _cover(self, album: Album) -> Optional[bytes]:
+    async def _cover(self, album: Album, tamanho: Any = None) -> Optional[bytes]:
+        """Capa no tamanho pedido (``embedded_art_size``/``saved_art_size``).
+
+        ``org`` = o maior que a CDN do Tidal entrega (1280). Cache por
+        (capa, tamanho): embutida e solta podem ser tamanhos diferentes,
+        como no qobuz.
+        """
         if not album.cover or not (self.settings.embed_art or self.settings.save_cover_file):
             return None
-        if album.cover not in self._cover_cache:
-            url = cover_url(album.cover, self.settings.cover_size)
-            self._cover_cache[album.cover] = await self._fetch_bytes(url) if url else None
-        return self._cover_cache[album.cover]
+        lado = tamanho_capa(
+            self.settings.embedded_art_size if tamanho is None else tamanho
+        )
+        chave = f"{album.cover}:{lado}"
+        if chave not in self._cover_cache:
+            url = cover_url(album.cover, lado)
+            self._cover_cache[chave] = await self._fetch_bytes(url) if url else None
+        return self._cover_cache[chave]
+
+    def _capa_meta(self, cover: Optional[bytes]) -> str:
+        """Métrica de capa da largada (``capa Tidal (1280)``), forma do qobuz."""
+        if not cover or not self.settings.embed_art:
+            return ""
+        rotulo = str(self.settings.embedded_art_size or "org")
+        return f"capa Tidal ({rotulo})"
 
     async def _album_for(self, track: Track) -> Album:
         if track.album_id in self._album_cache:
@@ -535,6 +562,44 @@ class Downloader:
         return None
 
     async def _download_one(self, track: Track, album: Album, folder: str, base: str, *, cover: Optional[bytes],
+                            total_tracks: int, label: str, requested_quality: Optional[int] = None,
+                            indice: str = "", titulo: str = "") -> TrackResult:
+        """Uma faixa dentro da árvore do núcleo (índice + vista por tarefa).
+
+        O estado da vista é ``contextvars``: no paralelo cada tarefa tem a
+        sua, e o bloco atômico do fechamento não mistura linhas de faixas
+        diferentes. Já-existe não fecha árvore; falha fecha com
+        ``Não concluída`` quando houve ramo aberto.
+        """
+        titulo = titulo or track.full_title
+        indice = indice or ui.format_index(
+            track.track_number, total_tracks,
+            track.volume_number, album.number_of_volumes,
+        )
+        token_vista = ui.begin_track_view(parallel=self._parallel)
+        token_indice = ui.set_track_index(indice)
+        try:
+            result = await self._download_one_inner(
+                track, album, folder, base, cover=cover,
+                total_tracks=total_tracks, label=titulo,
+                requested_quality=requested_quality,
+            )
+            ui.finish_track_view(titulo, success=result.success)
+            if self.settings.progress_json:
+                ui.emit_json({
+                    "evento": "faixa_pulada" if result.skipped else (
+                        "faixa_concluida" if result.success else "faixa_falhou"
+                    ),
+                    "indice": indice, "titulo": titulo,
+                    "qualidade": result.quality, "formato": result.file_format,
+                    "bytes": result.size_bytes, "erro": result.error or None,
+                })
+            return result
+        finally:
+            ui.reset_track_index(token_indice)
+            ui.end_track_view(token_vista)
+
+    async def _download_one_inner(self, track: Track, album: Album, folder: str, base: str, *, cover: Optional[bytes],
                             total_tracks: int, label: str, requested_quality: Optional[int] = None) -> TrackResult:
         requested_quality = effective_quality(album, self.settings.quality) if requested_quality is None else requested_quality
         result = TrackResult(
@@ -544,7 +609,7 @@ class Downloader:
         os.makedirs(folder, exist_ok=True)
         found = self._existing(folder, base)
         if found:
-            ui.skip(f"{label}: já existe")
+            ui.skip(f"Pulando: {label} (já existe)")
             result.success = result.skipped = True
             result.path = found
             return result
@@ -569,7 +634,18 @@ class Downloader:
                     else None
                 ),
             )
-            size = await self._download_stream(stream, tmp, label)
+            inicio = time.monotonic()
+            size = await self._download_stream(
+                stream, tmp, label, capa=self._capa_meta(cover)
+            )
+            result.size_bytes = size
+            result.elapsed = time.monotonic() - inicio
+            # Ramo "Áudio transferido" no sequencial; no paralelo as
+            # métricas são anotadas p/ o bloco atômico (Arquivo/Origem).
+            ui.done(ui.tail(
+                f"Concluído: {label}",
+                ui.stats_text(size, result.elapsed, size),
+            ))
             bit_depth, rate = stream.bit_depth, stream.sample_rate
             audio_path, ext = tmp, stream.extension
             if stream.is_dash and stream.is_flac:
@@ -577,7 +653,7 @@ class Downloader:
                     ext = "mp4"
                 else:
                     if not self._parallel:
-                        ui.step(" └─ ⚙️ Montando o arquivo FLAC final...")
+                        ui.step(f"{ui.tree_mid()} Montando o arquivo FLAC final")
                     info = await self._remux_flac(tmp, remux_tmp)
                     remove_quiet(tmp)
                     audio_path = remux_tmp
@@ -588,8 +664,7 @@ class Downloader:
 
             lyrics_plain, lrc, lyrics_source = "", None, ""
             if self.settings.lyrics:
-                async with self._lyrics_print_lock:
-                    ui.step(f" 🔎 Procurando letras para: {label}...", plain=True)
+                ui.search(f"Procurando letras: {label}")
                 data = await self.api.get_lyrics(track.id)
                 resultado = await self._letras.buscar(
                     resposta_tidal=data,
@@ -603,13 +678,24 @@ class Downloader:
                 lyrics_plain, lrc, lyrics_source = (
                     resultado.plain, resultado.lrc, resultado.source,
                 )
-                async with self._lyrics_print_lock:
-                    if lrc:
-                        ui.ok(f" └─ 📝 Letras sincronizadas encontradas ({lyrics_source})")
-                    elif lyrics_plain:
-                        ui.ok(f" └─ 📝 Letras (sem sincronia) encontradas ({lyrics_source})")
-                    else:
-                        ui.warn(" └─ ⚠️ Nenhuma letra encontrada (Tidal e cascata do ultra-core)")
+                if lrc:
+                    ui.lyrics(ui.tail(
+                        f"Letras: {label}",
+                        ui.join_meta("sincronizadas", f"via {lyrics_source}"),
+                    ))
+                elif lyrics_plain:
+                    ui.lyrics(ui.tail(
+                        f"Letras: {label}",
+                        ui.join_meta("sem sincronia", f"via {lyrics_source}"),
+                    ))
+                else:
+                    # Aviso amarelo imediato no sequencial; no paralelo é
+                    # anotado p/ o ramo Letras do bloco (tagged_lines).
+                    for linha in ui.tagged_lines("warn", ui.tail(
+                        f"Nenhuma letra encontrada: {label}",
+                        "via Tidal e cascata do ultra-core",
+                    )):
+                        ui.emit_always(linha)
 
             final = os.path.join(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
             tags = None
@@ -619,7 +705,7 @@ class Downloader:
                     total_discs=album.number_of_volumes, lyrics=lyrics_plain,
                     lyrics_synced=lrc or "", lyrics_source=lyrics_source,
                     cover=cover if self.settings.embed_art else None,
-                    cover_size=self.settings.cover_size,
+                    cover_size=self.settings.embedded_art_size,
                     bit_depth=bit_depth, sample_rate=rate,
                 )
 
@@ -703,7 +789,10 @@ class Downloader:
                     bit_depth or "", f"{rate / 1000:g}" if rate else "",
                     os.path.dirname(final),
                 )
-            ui.ok(f" └─ Concluído: {label} ({human_size(size)}, {result.file_format} {real_quality})")
+            # Quem fecha a árvore é o wrapper (finish_track_view): aqui
+            # só registramos a qualidade entregue p/ o resumo. A forma é
+            # a do qobuz -- qualidade no cabeçalho/resumo, não no └─.
+            _ = real_quality
         except FATAL:
             raise
         except asyncio.CancelledError:
@@ -742,7 +831,14 @@ class Downloader:
         os.replace(work, target)
         return target
 
-    def _print_summary(self, kind: str, title: str, result: AlbumResult) -> None:
+    def _print_summary(self, kind: str, title: str, result: AlbumResult,
+                       elapsed: float | None = None) -> None:
+        """Resumo final em caixa accent (``RESUMO DO ÁLBUM`` etc.).
+
+        Forma do qobuz (``summary_downloads`` do núcleo); conteúdo do
+        Tidal: diagnóstico de qualidade por item continua, como notas da
+        caixa -- alvo × entregue, fallback e motivo, sem inventar dado.
+        """
         total = len(result.tracks)
         skipped = sum(1 for track in result.tracks if track.skipped)
         failed = result.failed
@@ -753,13 +849,6 @@ class Downloader:
             and QUALITY_BY_NAME.get(track.quality, 9)
             < (track.requested_quality if track.requested_quality is not None else self.settings.quality)
         ]
-        ui.emit(f"\n{CYAN}{'-' * 44}{RESET}")
-        ui.emit(f" 📊 RESUMO DA {kind}: {title}")
-        ui.emit(f"Baixadas com sucesso : {GREEN}{downloaded}/{total}{RESET}")
-        if skipped:
-            ui.emit(f"Já existiam (puladas) : {YELLOW}{skipped}{RESET}")
-        if lowered_tracks:
-            ui.emit(f"Ajuste automático de qualidade : {YELLOW}{len(lowered_tracks)} faixa(s){RESET}")
         quality_diagnostics: dict[str, tuple[int, str]] = {}
         delivered_qualities: dict[str, int] = {}
         for track in result.tracks:
@@ -771,43 +860,62 @@ class Downloader:
                 delivered = format_real_quality("", track.bit_depth, track.sample_rate) or track.quality
                 delivered_qualities[delivered] = delivered_qualities.get(delivered, 0) + 1
         compact_audio_items = len(delivered_qualities) == 1 and not failed and not skipped
+        notas: list[str] = []
+        if lowered_tracks:
+            notas.append(
+                f"Ajuste automático de qualidade: {len(lowered_tracks)} faixa(s)"
+            )
         if result.tracks:
-            ui.emit("Itens:")
+            notas.append("Itens:")
             for track in result.tracks:
                 prefix = self._result_prefix(track)
                 if track.success:
                     if track.item_kind == "vídeo":
                         delivered = f"{track.quality or '?'} / {track.file_format or '?'}"
-                        ui.emit(f"  • {prefix} {track.title}: {delivered}")
+                        notas.append(f"• {prefix} {track.title}: {delivered}")
                     else:
                         delivered = format_real_quality("", track.bit_depth, track.sample_rate) or track.quality
                         requested = track.requested_quality if track.requested_quality is not None else self.settings.quality
                         wanted = QUALITY_LABELS.get(requested, QUALITY_MAP.get(requested, "?"))
                         if compact_audio_items:
-                            ui.emit(f"  • {prefix} {track.title}")
+                            notas.append(f"• {prefix} {track.title}")
                             continue
                         actual_rank = QUALITY_BY_NAME.get((track.quality or "").upper())
                         same_quality = actual_rank == requested
                         if requested >= 4 and (track.bit_depth or 0) < 24:
                             same_quality = False
-                        if same_quality:
-                            status = f"entregue {delivered}"
-                        else:
-                            status = f"alvo {wanted} → entregue {delivered}"
-                        ui.emit(f"  • {prefix} {track.title}: {status}")
+                        status = (
+                            f"entregue {delivered}" if same_quality
+                            else f"alvo {wanted} → entregue {delivered}"
+                        )
+                        notas.append(f"• {prefix} {track.title}: {status}")
                 elif track.error:
-                    ui.emit(f"  • {prefix} {track.title}: falhou -- {track.error}")
+                    notas.append(f"• {prefix} {track.title}: falhou -- {track.error}")
         if compact_audio_items:
             delivered, count = next(iter(delivered_qualities.items()))
-            ui.emit(f"Qualidade entregue: {delivered} ({count} faixa(s))")
+            notas.append(f"Qualidade entregue: {delivered} ({count} faixa(s))")
         if quality_diagnostics:
-            ui.emit("Diagnóstico de qualidade:")
+            notas.append("Diagnóstico de qualidade:")
             for group, (count, example) in quality_diagnostics.items():
                 detail = "" if example == group else f" -- {example}"
-                ui.emit(f"  • {count} faixa(s): {group}{detail}")
-        if failed:
-            ui.emit(f"Falhas : {RED}{failed}{RESET}")
-        ui.emit(f"{CYAN}{'-' * 44}{RESET}\n")
+                notas.append(f"• {count} faixa(s): {group}{detail}")
+        rotulo = {
+            "ÁLBUM": "DO ÁLBUM", "PLAYLIST": "DA PLAYLIST",
+            "VÍDEO": "DO VÍDEO", "FAIXA": "DA FAIXA", "LOTE": "DO LOTE",
+        }.get(kind, f"DO {kind}")
+        total_bytes = sum(track.size_bytes for track in result.tracks) or None
+        ui.summary_downloads(
+            rotulo, title, downloaded, total,
+            existing=skipped, failed=failed, notes=notas,
+            elapsed=elapsed, total_bytes=total_bytes,
+        )
+        if self.settings.progress_json:
+            ui.emit_json({
+                "evento": "resumo", "tipo": kind.lower(), "titulo": title,
+                "baixadas": downloaded, "total": total,
+                "ja_existentes": skipped, "falhas": failed,
+                "bytes": total_bytes,
+            })
 
     @staticmethod
     def _result_prefix(track: TrackResult) -> str:
@@ -846,7 +954,10 @@ class Downloader:
         if self.db_path:
             prev = await dbm.a_is_downloaded(self.db_path, album.id, "album", album_quality)
             if prev is not None:
-                ui.skip(f"{album.album_artist} - {album.full_title}: já baixado ({prev or 'sem caminho'})")
+                ui.skip(
+                    f"Pulando: {album.album_artist} - {album.full_title} "
+                    f"(já existe: {prev or 'sem caminho'})"
+                )
                 result.skipped = True
                 return result
 
@@ -854,26 +965,22 @@ class Downloader:
         total_items = len(tracks) + len(videos)
         mode = self._configure_mode(total_items)
 
-        # A qualidade sera identificada durante o download.
-        # Nao sondar previamente: isso duplica chamadas ao playback.
-        acquired_label = "Será determinada pelo download"
-        target_label = acquired_label
-        
+        # Qualidade alvo no cabeçalho, forma do qobuz (uma linha QUALIDADE);
+        # a entregue por faixa vai no resumo. Sem sondar o playback antes:
+        # isso duplicaria chamadas -- o dado é o alvo configurado/Atmos.
+        qualidade_label = (
+            "Dolby Atmos" if album_atmos
+            else QUALITY_LABELS.get(self.settings.quality, "?")
+        )
         header_rows = [
-            ("Álbum", album.full_title), 
+            ("Título", album.full_title),
             ("Artista", album.album_artist),
-            ("Ano", str(album.year)), 
-            ("Faixas", str(len(tracks) or album.number_of_tracks))
+            ("Ano", str(album.year)),
+            ("Faixas", str(len(tracks) or album.number_of_tracks)),
         ]
-        
         if videos:
             header_rows.append(("Vídeos", str(len(videos))))
-            
-        header_rows += [
-            ("Qualidade alvo", target_label),
-            ("Qualidade adquirida", acquired_label),
-            ("Modo", mode),
-        ]
+        header_rows += [("Qualidade", qualidade_label), ("Modo", mode)]
         ui.header("ÁLBUM", header_rows)
 
         if not tracks and not videos:
@@ -881,24 +988,34 @@ class Downloader:
             return result
 
         work = await asyncio.to_thread(self._prepare_workdir, final_dir)
-        cover = await self._cover(album)
-        if cover and self.settings.save_cover_file:
-            with open(os.path.join(work, "cover.jpg"), "wb") as fh:
-                fh.write(cover)
+        cover = await self._cover(album, self.settings.embedded_art_size)
+        if self.settings.save_cover_file:
+            cover_sol = await self._cover(album, self.settings.saved_art_size)
+            if cover_sol:
+                with open(os.path.join(work, "cover.jpg"), "wb") as fh:
+                    fh.write(cover_sol)
         total = len(tracks)
         video_dir = self.album_video_folder(album)
         jobs = []
         for index, track in enumerate(tracks, start=1):
             base = self.track_basename(track, album, multi_disc=multi)
             sub = os.path.join(work, pasta_disco(track.volume_number)) if multi else work
-            jobs.append(self._download_one(track, album, sub, base, cover=cover, total_tracks=total,
-                                           label=f"[{index}/{total}] {track.full_title}",
-                                           requested_quality=album_quality))
+            jobs.append(self._download_one(
+                track, album, sub, base, cover=cover, total_tracks=total,
+                label=track.full_title, requested_quality=album_quality,
+                indice=ui.format_index(
+                    track.track_number or index, total,
+                    track.volume_number, album.number_of_volumes,
+                ),
+                titulo=track.full_title,
+            ))
         for index, video in enumerate(videos, start=1):
             jobs.append(self._download_video_one(
                 video, video_dir, album=album, cover=cover,
-                label=f"[vídeo {index}/{len(videos)}] {video.full_title}"
+                label=video.full_title,
+                indice=ui.format_index(index, len(videos), playlist=True),
             ))
+        inicio_album = time.monotonic()
         try:
             with progress.sigint_guard():
                 result.tracks = await run_limited(jobs, self._workers)
@@ -935,7 +1052,10 @@ class Downloader:
             track.item_kind, track.item_index, track.item_total = "faixa", index, len(tracks)
         for index, video_result in enumerate(result.tracks[len(tracks):], start=1):
             video_result.item_kind, video_result.item_index, video_result.item_total = "vídeo", index, len(videos)
-        self._print_summary("ÁLBUM", album.full_title, result)
+        self._print_summary(
+            "ÁLBUM", album.full_title, result,
+            elapsed=time.monotonic() - inicio_album,
+        )
         if ok:
             await self._record_album(album, result, final)
         else:
@@ -972,7 +1092,10 @@ class Downloader:
         if self.db_path:
             previous = await dbm.a_is_downloaded(self.db_path, track.id, "track", track_quality)
             if previous:
-                ui.skip(f"{track.artist_names} - {track.full_title}: já baixada")
+                ui.skip(
+                    f"Pulando: {track.artist_names} - {track.full_title} "
+                    f"(já existe: {previous})"
+                )
                 result.skipped = True
                 return result
         track_atmos = (is_dolby_atmos(track.audio_quality, track.audio_modes, track.media_metadata_tags)
@@ -985,29 +1108,39 @@ class Downloader:
         result.folder = folder
         multi = album.number_of_volumes > 1
         mode = self._configure_mode(1)
-        
-        acquired_label = "Será determinada pelo download"
-        target_label = acquired_label
-
+        qualidade_label = (
+            "Dolby Atmos" if track_atmos
+            else QUALITY_LABELS.get(self.settings.quality, "?")
+        )
         ui.header("FAIXA", [
-            ("Título", track.full_title), 
+            ("Título", track.full_title),
             ("Artista", track.artist_names),
-            ("Álbum", album.full_title), 
+            ("Álbum", album.full_title),
             ("Ano", str(album.year or "?")),
-            ("Qualidade alvo", target_label),
-            ("Qualidade adquirida", acquired_label),
+            ("Qualidade", qualidade_label),
             ("Modo", mode),
         ])
-        
+
         sub = os.path.join(folder, pasta_disco(track.volume_number)) if multi else folder
         base = self.track_basename(track, album, multi_disc=multi)
-        cover = await self._cover(album)
+        cover = await self._cover(album, self.settings.embedded_art_size)
+        inicio = time.monotonic()
         with progress.sigint_guard():
-            single = await self._download_one(track, album, sub, base, cover=cover,
-                                              total_tracks=album.number_of_tracks,
-                                              label=f"{track.artist_names} - {track.full_title}",
-                                              requested_quality=track_quality)
+            single = await self._download_one(
+                track, album, sub, base, cover=cover,
+                total_tracks=album.number_of_tracks,
+                label=track.full_title, requested_quality=track_quality,
+                indice=ui.format_index(
+                    track.track_number, album.number_of_tracks,
+                    track.volume_number, album.number_of_volumes,
+                ),
+                titulo=track.full_title,
+            )
         result.tracks = [single]
+        self._print_summary(
+            "FAIXA", track.full_title, result,
+            elapsed=time.monotonic() - inicio,
+        )
         single.item_kind, single.item_index, single.item_total = "faixa", 1, 1
         if single.success and not single.skipped and self.db_path:
             await dbm.a_mark_downloaded(self.db_path, track.id, "track",
@@ -1029,16 +1162,11 @@ class Downloader:
         folder = os.path.join(self.settings.directory, rel)
         result.folder = folder
         mode = self._configure_mode(len(tracks))
-        
-        acquired_label = "Será determinada pelo download"
-        target_label = acquired_label
-
         ui.header("PLAYLIST", [
-            ("Título", playlist.title), 
+            ("Título", playlist.title),
             ("Criador", playlist.creator or "?"),
             ("Faixas", str(len(tracks))),
-            ("Qualidade alvo", target_label),
-            ("Qualidade adquirida", acquired_label),
+            ("Qualidade", QUALITY_LABELS.get(self.settings.quality, "?")),
             ("Modo", mode),
         ])
         os.makedirs(folder, exist_ok=True)
@@ -1053,16 +1181,24 @@ class Downloader:
                 "album_title": album.full_title, "album_artist": album.album_artist,
                 "explicit": item.explicit, "track_id": item.id,
             })
-            cover = await self._cover(album)
-            return await self._download_one(item, album, folder, base, cover=cover,
-                                            total_tracks=album.number_of_tracks,
-                                            label=f"[{index}/{total}] {item.artist_names} - {item.full_title}")
+            cover = await self._cover(album, self.settings.embedded_art_size)
+            titulo = f"{item.artist_names} - {item.full_title}"
+            return await self._download_one(
+                item, album, folder, base, cover=cover,
+                total_tracks=album.number_of_tracks, label=titulo,
+                indice=ui.format_index(index, total, playlist=True),
+                titulo=titulo,
+            )
 
+        inicio = time.monotonic()
         with progress.sigint_guard():
             result.tracks = await run_limited([one(index, item) for index, item in enumerate(tracks, start=1)], self._workers)
         for index, track_result in enumerate(result.tracks, start=1):
             track_result.item_kind, track_result.item_index, track_result.item_total = "faixa", index, len(tracks)
-        self._print_summary("PLAYLIST", playlist.title, result)
+        self._print_summary(
+            "PLAYLIST", playlist.title, result,
+            elapsed=time.monotonic() - inicio,
+        )
         entradas = [
             (track, item) for track, item in zip(result.tracks, tracks)
             if track.success and track.path
@@ -1115,15 +1251,32 @@ class Downloader:
 
     async def _download_video_one(
         self, video: Video, dest_dir: str, *, album: Optional[Album] = None,
-        cover: Optional[bytes] = None, label: Optional[str] = None
+        cover: Optional[bytes] = None, label: Optional[str] = None,
+        indice: str = "",
+    ) -> TrackResult:
+        label = label or video.full_title
+        token_vista = ui.begin_track_view(parallel=self._parallel)
+        token_indice = ui.set_track_index(indice)
+        try:
+            result = await self._download_video_inner(
+                video, dest_dir, album=album, cover=cover, label=label
+            )
+            ui.finish_track_view(label, success=result.success)
+            return result
+        finally:
+            ui.reset_track_index(token_indice)
+            ui.end_track_view(token_vista)
+
+    async def _download_video_inner(
+        self, video: Video, dest_dir: str, *, album: Optional[Album] = None,
+        cover: Optional[bytes] = None, label: str = "",
     ) -> TrackResult:
         os.makedirs(dest_dir, exist_ok=True)
         base = self.video_filename(video)
-        label = label or f"{video.artist_names} - {video.full_title}"
         if self.db_path:
             saved = await dbm.a_is_downloaded(self.db_path, video.id, "video")
             if saved and os.path.isfile(saved):
-                ui.skip(f"{label}: já existe")
+                ui.skip(f"Pulando: {label} (já existe)")
                 return TrackResult(video.id, video.full_title, success=True, skipped=True, path=saved)
 
         result = TrackResult(video.id, video.full_title)
@@ -1132,15 +1285,15 @@ class Downloader:
             if not video.available:
                 raise NonStreamable("vídeo indisponível na sua região/conta")
             top_url = await resolve_video_playback(self.api, video.id, self.settings.video_quality)
-            if not self._parallel:
-                ui.step(f"Em Progresso: {label}")
 
             def warn_retry(number: int, exc: BaseException) -> None:
-                ui.warn(f"Falha de Rede. Tentativa {number + 1}/{self.settings.retries} para {label} ({exc})")
+                ui.warn(f"Falha de rede. Tentativa {number + 1}/{self.settings.retries} para {label} ({exc})")
 
             playlist = await hls.resolve_media_playlist(self.api.http, top_url, self.settings.video_quality)
-            if self._parallel:
-                ui.step(f"Em Progresso: {label} [{len(playlist.segments)} segmentos]")
+            ui.progress(ui.tail(
+                f"Baixando: {label}", f"{len(playlist.segments)} segmentos"
+            ))
+            inicio = time.monotonic()
             bar_on = self.settings.progress_bar and not self._parallel
             with progress.track_bar(len(playlist.segments), " ↪️", unit="seg", enabled=bar_on) as bar:
                 stats = await hls.download_hls(self.api.http, top_url, tmp,
@@ -1180,7 +1333,15 @@ class Downloader:
             result.path = final
             result.quality = self.settings.video_quality
             result.file_format = "MP4" if final.endswith(".mp4") else "TS"
-            ui.ok(f" └─ Concluído: {label} ({human_size(stats['bytes'])}, {result.file_format})")
+            result.size_bytes = int(stats["bytes"])
+            result.elapsed = time.monotonic() - inicio
+            ui.done(ui.tail(
+                f"Concluído: {label}",
+                ui.join_meta(
+                    ui.stats_text(result.size_bytes, result.elapsed, result.size_bytes),
+                    result.file_format,
+                ),
+            ))
             if self.db_path:
                 await dbm.a_mark_downloaded(self.db_path, video.id, "video", quality=0,
                                             saved_path=final, file_format=result.file_format,
@@ -1206,18 +1367,21 @@ class Downloader:
         os.makedirs(video_dir, exist_ok=True)
         result.folder = video_dir
         mode = self._configure_mode(1)
-        
         ui.header("VÍDEO", [
             ("Título", video.full_title), ("Artista", video.artist_names),
             ("Ano", str(video.year or "?")),
-            ("Qualidade alvo", self.settings.video_quality),
-            ("Qualidade adquirida", self.settings.video_quality),
+            ("Qualidade", self.settings.video_quality),
             ("Modo", mode),
         ])
-        
-        track_result = await self._download_video_one(video, video_dir)
+        inicio = time.monotonic()
+        track_result = await self._download_video_one(
+            video, video_dir, indice=ui.format_index(1, 1)
+        )
         result.tracks = [track_result]
         result.skipped = track_result.skipped
         track_result.item_kind, track_result.item_index, track_result.item_total = "vídeo", 1, 1
-        self._print_summary("VÍDEO", video.full_title, result)
+        self._print_summary(
+            "VÍDEO", video.full_title, result,
+            elapsed=time.monotonic() - inicio,
+        )
         return result

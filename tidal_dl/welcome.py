@@ -1,10 +1,10 @@
 """Tela inicial (``tidal-dl`` sem argumentos): logo, sessão, comandos e flags.
 
-Mesmo desenho do ``_print_welcome_screen`` do qobuz-dl-ultra (logo em blocos
-que se adapta à largura do terminal, comandos e flags extraídos do próprio
-argparse), com um bloco extra de SESSÃO e de PRIMEIROS PASSOS: quem abre o
-programa pela primeira vez no a-Shell vê na hora se está logado e o que
-digitar em seguida. Só lê arquivos locais (nada de rede).
+Fase 4: os painéis são os do ultra-core (``render_home``, o mesmo desenho
+do qobuz-dl-ultra -- logo/versão, início rápido, comandos em tabela ou
+cartões, flags globais, dicas, até 110 colunas). O que é do tidal entra
+como dado: sessão (login/qualidade/pasta/baixados, só arquivos locais) e
+primeiros passos viram o início rápido de quem ainda não logou.
 """
 
 from __future__ import annotations
@@ -15,9 +15,10 @@ import sys
 import time
 from typing import Optional
 
+from ultra_core.ui import ComandoInfo, render_home
+from ultra_core.ui.cor import CINZA
+
 from tidal_dl import __version__, db as dbm, ui
-from tidal_dl.color import BG, INFO as CYAN, MUTED, OFF, RESET
-from tidal_dl.color import HIGHLIGHT as ACCENT
 from tidal_dl.constants import QUALITY_LABELS
 
 _LOGO_FONT = {
@@ -50,7 +51,33 @@ COMMAND_DESCRIPTIONS_PT = {
     "cleanup": "Limpa temporários abandonados e pastas vazias (simula por padrão; --apagar remove).",
     "organize": "Reaplica os formatos de pasta/faixa na biblioteca local, com prévia e undo.",
     "stats": "Mostra estatísticas dos seus downloads.",
-    "config": "Assistente de configuração (config.ini): pasta, qualidade, formatos.",
+    "config": "Configuração (config.ini): assistente, show/path/get/set/completar.",
+    "completion": "Gera o script de autocompletar do shell (bash/zsh/fish).",
+    "update": "Confere se há versão nova no PyPI (não instala nada).",
+}
+
+# Uso/exemplo por comando p/ a tabela da home (sem o nome do programa).
+COMMAND_USAGE = {
+    "login": ("login", "login"),
+    "logout": ("logout", ""),
+    "user": ("user", ""),
+    "dl": ("dl [opções] ITEM...", "dl https://tidal.com/browse/album/123456"),
+    "search": ("search [-t TIPO] [TERMO...]", "search daft punk"),
+    "lucky": ("lucky [-t TIPO] [-n N] TERMO...", "lucky -t album -n 3 pink floyd"),
+    "sync-favorites": ("sync-favorites [opções]", "sync-favorites --download-missing"),
+    "scan": ("scan [opções] [DIR]", "scan"),
+    "library": ("library [ação]", "library missing"),
+    "doctor": ("doctor [--json]", "doctor"),
+    "inspect": ("inspect [opções] [ARQUIVO_OU_PASTA]", "inspect --auditar"),
+    "tags": ("tags [opções] [DIR]", "tags --dry-run"),
+    "lyrics": ("lyrics [opções] [DIR]", "lyrics --dry-run"),
+    "duplicates": ("duplicates [PASTA] [opções]", "duplicates --mover"),
+    "cleanup": ("cleanup [PASTA] [--apagar]", "cleanup"),
+    "organize": ("organize [opções] [PASTA]", "organize --dry-run"),
+    "stats": ("stats", ""),
+    "config": ("config [show|path|get|set|completar|reset]", "config get quality"),
+    "completion": ("completion bash|zsh|fish", "completion zsh"),
+    "update": ("update", ""),
 }
 
 FLAG_DESCRIPTIONS_PT = {
@@ -58,6 +85,11 @@ FLAG_DESCRIPTIONS_PT = {
     "verbose": "mensagens de depuração",
     "no_color": "desliga as cores",
     "version": "mostra a versão e sai",
+    "reset": "cria/reseta o config.ini (assistente)",
+    "purge": "apaga o banco de downloads-já-feitos",
+    "ui_layout": "layout do seletor: auto|cartao|compacto|tabela",
+    "log_level": "nível de log (DEBUG|INFO|WARNING|ERROR)",
+    "proxy": "proxy HTTP(S) p/ as requisições",
 }
 
 
@@ -72,20 +104,26 @@ def _render_word(word: str) -> list[str]:
     return rows
 
 
-def print_logo(cols: int) -> None:
-    """Logo TIDAL-DL / ULTRA; em tela estreita (iPhone em pé) cai para TDL."""
+def logo_texto(cols: int, *, centrar: bool = True) -> str:
+    """Logo TIDAL-DL / ULTRA; em tela estreita (iPhone em pé) cai p/ TDL.
+
+    ``centrar=False`` devolve as linhas cruas (o ``render_home`` do núcleo
+    centraliza o bloco; pad aqui dentro deslocaria o logo).
+    """
     line1, line2 = _render_word("TIDAL-DL"), _render_word("ULTRA")
-    width = len(line1[0])
-    if cols >= width + 5:
+    if cols >= len(line1[0]) + 5:
+        linhas = []
         for word in (line1, line2):
-            pad = " " * max((cols - len(word[0])) // 2, 0)
-            for row in word:
-                ui.emit(f"{CYAN}{pad}{row}{OFF}")
-    else:
-        short = _render_word("TDL")
-        pad = " " * max((cols - len(short[0])) // 2, 0)
-        for row in short:
-            ui.emit(f"{CYAN}{pad}{row}{OFF}")
+            pad = " " * max((cols - len(word[0])) // 2, 0) if centrar else ""
+            linhas += [pad + row for row in word]
+        return "\n".join(linhas)
+    short = _render_word("TDL")
+    pad = " " * max((cols - len(short[0])) // 2, 0)
+    return "\n".join(pad + row for row in short)
+
+
+def print_logo(cols: int) -> None:
+    ui.emit(logo_texto(cols))
 
 
 def extract_subcommands(parser: argparse.ArgumentParser) -> list[tuple[str, Optional[str], str]]:
@@ -141,45 +179,72 @@ def session_lines(paths: dict, settings) -> list[tuple[str, str, bool]]:
     return rows
 
 
-def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings) -> None:
-    cols = ui.width()
-    prog = program_name()
-    ui.blank()
-    print_logo(cols)
-    version = f"v{__version__}"
-    ui.emit(f"{RESET}{' ' * max((cols - len(version)) // 2, 0)}{version}\n")
-
-    ui.rule("=")
-    ui.emit(f"{ACCENT}{BG}Uso: {prog} <comando>{OFF}")
-    ui.wrapped(f"{ACCENT}Help:{RESET} {prog} <comando> --help {MUTED}(todas as opções do comando){OFF}", indent=2)
-    ui.blank()
-
-    ui.emit(f"{ACCENT}{BG}SESSÃO:{OFF}\n")
-    logged = True
-    for label, value, ok in session_lines(paths, settings):
-        if label == "Login":
-            logged = ok and "não logado" not in value
-        ui.wrapped(f"{ACCENT}{label}:{OFF} {value}", indent=2)
-    ui.blank()
-
-    if not logged:
-        ui.emit(f"{ACCENT}{BG}PRIMEIROS PASSOS:{OFF}\n")
-        ui.wrapped(f"1) {ACCENT}{prog} login{OFF}  {MUTED}(entra na conta){OFF}", indent=2)
-        ui.wrapped(f"2) {ACCENT}{prog} dl <URL do Tidal>{OFF}  {MUTED}(baixa){OFF}", indent=2)
-        ui.wrapped(f"3) {ACCENT}{prog} doctor{OFF}  {MUTED}(se algo não funcionar){OFF}", indent=2)
-        ui.blank()
-
-    ui.emit(f"{ACCENT}{BG}COMANDOS:{OFF}\n")
+def comandos_info(parser: argparse.ArgumentParser) -> list[ComandoInfo]:
+    """Comandos do parser real como dados da home/help do núcleo."""
+    infos = []
     for name, aliases, help_text in extract_subcommands(parser):
-        label = name if not aliases else f"{name} ({aliases})"
-        ui.wrapped(f"{ACCENT}{label}{OFF}", indent=2)
-        ui.wrapped(COMMAND_DESCRIPTIONS_PT.get(name, help_text), indent=4)
-        ui.blank()
+        uso, exemplo = COMMAND_USAGE.get(name, (name, ""))
+        infos.append(ComandoInfo(
+            nome=name,
+            descricao=COMMAND_DESCRIPTIONS_PT.get(name, help_text),
+            aliases=aliases or "",
+            uso=uso,
+            exemplo=exemplo,
+        ))
+    return infos
 
-    ui.emit(f"{ACCENT}{BG}FLAGS GLOBAIS:{RESET} {MUTED}(valem para qualquer comando){OFF}\n" if cols >= 62
-            else f"{BG}FLAGS GLOBAIS:{RESET}\n")
-    for flag_str, dest, help_text in extract_global_flags(parser):
-        ui.emit(f" {ACCENT}{flag_str}{OFF}")
-        ui.wrapped(FLAG_DESCRIPTIONS_PT.get(dest, help_text), indent=4)
-        ui.blank()
-    ui.rule("=")
+
+def flags_info(parser: argparse.ArgumentParser) -> list[tuple[str, str]]:
+    return [
+        (flag_str, FLAG_DESCRIPTIONS_PT.get(dest, help_text))
+        for flag_str, dest, help_text in extract_global_flags(parser)
+    ]
+
+
+def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings) -> None:
+    """Home nos painéis do núcleo + painel de sessão do tidal."""
+    prog = program_name()
+    sessao = session_lines(paths, settings)
+    logged = not any(
+        label == "Login" and (not ok or "não logado" in value)
+        for label, value, ok in sessao
+    )
+    if logged:
+        inicio_rapido = [
+            ("1", f"{prog} dl <URL do Tidal>", "baixa álbum/faixa/playlist/artista/vídeo"),
+            ("2", f"{prog} search <termo>", "busca e escolhe o que baixar"),
+            ("3", f"{prog} doctor", "se algo não funcionar"),
+        ]
+    else:
+        # Primeiros passos do tidal, como dados do início rápido.
+        inicio_rapido = [
+            ("1", f"{prog} login", "entra na conta (PKCE: Lossless/Hi-Res)"),
+            ("2", f"{prog} dl <URL do Tidal>", "baixa"),
+            ("3", f"{prog} doctor", "se algo não funcionar"),
+        ]
+    dicas = [
+        (f"{prog} <comando> --help", "todas as opções do comando"),
+        (f"{prog} config get quality", "lê uma chave do config.ini (set/completar também)"),
+    ]
+    total = ui.raw_width(fallback=(100, 24))
+    texto = render_home(
+        prog,
+        comandos_info(parser),
+        versao=f"v{__version__}",
+        logo=logo_texto(min(total, 110)),
+        flags=flags_info(parser),
+        inicio_rapido=inicio_rapido,
+        dicas=dicas,
+        terminal=ui.padrao,
+    )
+    ui.emit_always("\n" + texto)
+    # Sessão: painel do tidal no mesmo desenho (bordas cinza, título
+    # accent, mesma largura/margem dos painéis da home).
+    caixa = min(max(total, 24), 110)
+    margem = " " * ((total - caixa) // 2) if total > caixa else ""
+    linhas = [f"{label}: {value}" for label, value, _ok in sessao]
+    painel = ui.padrao.caixa(
+        "Sessão", linhas, cor_borda=CINZA, largura_exata=caixa
+    )
+    ui.emit_always("")
+    ui.emit_always("\n".join(margem + linha for linha in painel))
