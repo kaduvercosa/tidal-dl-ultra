@@ -219,7 +219,91 @@ class TidalAPI:
             body = body[kind]
         return Page.from_dict(body)
 
+    async def get_track_ids_from_list(
+        self,
+        tracks_list: list[dict],
+        *,
+        auto: bool = False,
+        perguntar: Callable[[str], str] = input,
+    ) -> list[int]:
+        """Casa ``[{"artist", "title"}]`` com faixas do Tidal (import-playlist).
+
+        Mesmo matching do qobuz-dl-ultra (``Client.get_track_ids_from_list``):
+        busca "artista título", similaridade fuzzy de "artista título" e
+        limiares iguais -- >= 75% aceita sozinho, 60-75% pergunta (ou
+        aceita com ``auto=True``, o ``--auto`` do comando; no qobuz a
+        flag existe mas não chegava ao matching), abaixo pula avisando.
+        Erro de busca numa faixa não derruba as outras.
+        """
+        from tidal_dl import fuzzy, ui
+
+        ui.step(
+            "Correspondência de faixas com o catálogo do Tidal "
+            "(fuzzy; duvidosas " + ("aceitas com --auto" if auto else "perguntadas") + ")..."
+        )
+        valid_track_ids: list[int] = []
+        auto_accept = 0.75
+        prompt_threshold = 0.60
+        for item in tracks_list:
+            artist = str(item.get("artist") or "")
+            title = str(item.get("title") or "")
+            query = f"{artist} {title}".strip()
+            try:
+                page = await self.search("tracks", query, limit=5)
+            except Exception as exc:
+                ui.warn(f"Erro ao procurar por '{query}': {exc}")
+                continue
+            best: Optional[Track] = None
+            highest = 0.0
+            target = f"{artist} {title}".lower()
+            for raw in page.items:
+                if not isinstance(raw, dict):
+                    continue
+                candidate = Track.from_dict(raw)
+                ratio = fuzzy.ratio(
+                    target, f"{candidate.artist_names} {candidate.full_title}".lower()
+                )
+                if ratio > highest:
+                    highest, best = ratio, candidate
+            if best is not None and highest >= auto_accept:
+                valid_track_ids.append(best.id)
+            elif best is not None and highest >= prompt_threshold:
+                if auto:
+                    valid_track_ids.append(best.id)
+                    ui.detail(
+                        f"[+] Aceita com --auto ({highest * 100:.0f}%): "
+                        f"{artist} - {title} → {best.artist_names} - {best.full_title}"
+                    )
+                    continue
+                ui.warn(
+                    f"Correspondência limítrofe ({highest * 100:.0f}% de semelhança)"
+                )
+                ui.detail(f"Procurado: {artist} - {title}")
+                ui.detail(f"Achado no Tidal: {best.artist_names} - {best.full_title}")
+                try:
+                    choice = perguntar("  Baixar esta faixa mesmo assim? [s/N]: ")
+                except (EOFError, KeyboardInterrupt):
+                    choice = ""
+                if choice.strip().lower() in ("s", "sim", "y", "yes"):
+                    valid_track_ids.append(best.id)
+                    ui.ok("Faixa aceita manualmente.")
+                else:
+                    ui.warn("Faixa ignorada manualmente.")
+            else:
+                ui.warn(
+                    f"Pulando: '{query}' (melhor correspondência: "
+                    f"{highest * 100:.0f}% de semelhança)"
+                )
+        ui.ok(
+            f"Correspondência: {len(valid_track_ids)} de "
+            f"{len(tracks_list)} faixas encontradas no Tidal."
+        )
+        return valid_track_ids
+
     # -- favoritos ---------------------------------------------------------
+    # Só leitura (GET): este cliente não conhece endpoint verificado de
+    # criar/editar playlist nem de favoritar, então import-playlist baixa
+    # localmente em vez de inventar escrita na conta (ver SKILL.md).
 
     async def favorite_albums_page(self, *, limit: int = 100, offset: int = 0) -> Page:
         body = await self.get(

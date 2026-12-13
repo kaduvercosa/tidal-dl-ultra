@@ -38,7 +38,10 @@ OFFLINE = {
     "logout": "logout", "completion": "completion", "update": "update",
 }
 SYNC = {"sync-favorites", "sf"}
-DOWNLOAD_CMDS = {"dl", "search", "interactive", "fun", "i", "lucky"} | SYNC
+DOWNLOAD_CMDS = {
+    "dl", "search", "interactive", "fun", "i", "lucky",
+    "sync-playlist", "sp", "import-playlist", "ip",
+} | SYNC
 
 
 def _load_settings(paths: dict, args) -> TidalDLSettings:
@@ -387,6 +390,18 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
             from tidal_dl.library_cmd import cmd_sync_favorites
 
             return await cmd_sync_favorites(args, tidal)
+        if command in ("sync-playlist", "sp"):
+            from tidal_dl.sync_playlist import sync_playlist
+
+            ok = await sync_playlist(tidal, args.URL, auto_confirm=args.yes)
+            return 0 if ok else 1
+        if command in ("import-playlist", "ip"):
+            ok = await tidal.import_playlist_from_url_or_file(
+                source=args.SOURCE,
+                name=args.name or None,
+                auto=args.auto,
+            )
+            return 0 if ok else 1
         raise TidalDLException(f"comando desconhecido: {command}")
     finally:
         await tidal.aclose()

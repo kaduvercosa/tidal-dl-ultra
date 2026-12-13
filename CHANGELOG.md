@@ -1,5 +1,29 @@
 # Changelog
 
+## Não lançado
+
+- **`sync-playlist` (`sp`) e `import-playlist` (`ip`), equivalentes aos do
+  qobuz-dl-ultra.** `import-playlist` aceita as mesmas fontes: arquivo
+  TXT/CSV/JSON exportado (Exportify, Soundiiz, TuneMyMusic, Last.fm,
+  ListenBrainz JSPF/listens) ou link de playlist pública do ListenBrainz
+  ou do Deezer — mais link de playlist do próprio Tidal, lido pela API
+  sem matching —, com as mesmas flags (`-n/--name`, `--auto` aceitando
+  correspondências de 60–75% sem perguntar; acima de 75% aceita sozinho)
+  e download para `Playlist/<nome>` com `.m3u8`, na mesma árvore
+  sequencial/paralela. `sync-playlist URL` (com `-y/--yes` e as flags
+  comuns de download, como no qobuz) espelha a playlist do Tidal na
+  pasta local: baixa o que falta, reconhece arquivo sem tag
+  `TIDALTRACKID` por ISRC ou título+artista (nunca removido), respeita
+  links `.playlist_links.json` e só remove órfãs depois que os downloads
+  novos dão certo, reescrevendo o `.m3u8` na ordem remota.
+  Divergências impostas pela plataforma: criar a playlist na conta
+  (opção 2/3 do menu no qobuz) não existe — o cliente da API v1 só lê
+  playlists/favoritos (GET), sem endpoint de escrita verificado, e
+  endpoint não se inventa; o menu avisa e o destino é local. Órfã do
+  sync vai para `_removidas/` na pasta (recuperável, nada é apagado) em
+  vez da lixeira do sistema, porque o tidal não depende de `send2trash`
+  e o a-Shell não tem lixeira. Sem dependência nova.
+
 ## 0.3.1 - 2026-12-13
 
 - **Home e ajuda: só os comandos e os rótulos coloridos.** Bordas,

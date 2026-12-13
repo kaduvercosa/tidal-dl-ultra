@@ -222,6 +222,66 @@ def sync_favorites_args(sub):
     return p
 
 
+def sync_playlist_args(sub):
+    # Mesmas flags do qobuz-dl-ultra: URL + --yes, mais as comuns de
+    # download (add_common_arg, como lá o sync-playlist também recebe).
+    p = sub.add_parser(
+        "sync-playlist", aliases=["sp"],
+        usage="tidal-dl sync-playlist [opções] <URL>",
+        help="sincroniza uma pasta local com uma playlist do Tidal",
+        description="Sincroniza uma pasta local com uma playlist do Tidal. "
+                    "Baixa faixas ausentes e remove faixas que não estão mais "
+                    "na playlist (movidas para _removidas/, nada é apagado; "
+                    "arquivo sem tag TIDALTRACKID nunca é removido). A pasta "
+                    "é a mesma do `dl` de playlist (playlist_folder).",
+    )
+    p.add_argument("URL", help="URL da playlist do Tidal (ex. https://tidal.com/browse/playlist/UUID)")
+    p.add_argument("--yes", "-y", action="store_true", default=False,
+                   help="pula o aviso de confirmação antes de remover/baixar")
+    add_common_arg(p)
+    return p
+
+
+def import_playlist_args(sub):
+    # Mesmas flags do qobuz-dl-ultra: fonte + --name/--auto (sem as
+    # comuns de download, como lá). Divergência da plataforma: no
+    # qobuz o menu também cria a playlist na conta; o cliente da API
+    # do Tidal só lê playlists/favoritos, então aqui o destino é a
+    # pasta local (ver core.import_playlist_from_url_or_file).
+    p = sub.add_parser(
+        "import-playlist", aliases=["ip"],
+        usage="tidal-dl import-playlist [opções] <URL_OU_ARQUIVO>",
+        help="importa playlist por link (ListenBrainz, Deezer, Tidal) ou arquivo (TXT, CSV, JSON)",
+        description=(
+            "Importa uma playlist de qualquer plataforma via link público ou arquivo "
+            "exportado (TXT, CSV, JSON), casa as faixas no Tidal e baixa para a "
+            "pasta da playlist (com .m3u8).\n\n"
+            "Fontes suportadas:\n"
+            "  Link ListenBrainz: listenbrainz.org/playlist/...\n"
+            "  Link Deezer      : deezer.com/playlist/... (só playlist pública)\n"
+            "  Link Tidal       : tidal.com/browse/playlist/... (lido pela API)\n"
+            "  TXT : um 'Artista - Título' por linha\n"
+            "  CSV : colunas 'artist,title' (Exportify/Soundiiz/TuneMyMusic)\n"
+            "  JSON: Spotify (Exportify), ListenBrainz (playlist JSPF ou histórico "
+            "de escutas) e Last.fm\n\n"
+            "Spotify, Apple Music, YouTube e Qobuz não abrem por link sem login: "
+            "exporte a playlist para CSV/JSON (Exportify, Soundiiz, TuneMyMusic) "
+            "e importe o arquivo. Criar a playlist na conta Tidal não está "
+            "disponível: o cliente da API só lê playlists/favoritos."
+        ),
+    )
+    p.add_argument(
+        "SOURCE", metavar="URL_OU_ARQUIVO",
+        help="link de playlist pública (ListenBrainz, Deezer, Tidal) "
+             "ou caminho para arquivo exportado (.txt, .csv, .json).",
+    )
+    p.add_argument("--name", "-n", metavar="NOME", type=str, default=None,
+                   help="nome da pasta local onde as faixas serão salvas (padrão: nome da playlist/arquivo)")
+    p.add_argument("--auto", action="store_true", default=False,
+                   help="aceita automaticamente correspondências duvidosas (>=60% de similaridade)")
+    return p
+
+
 def scan_args(sub):
     p = sub.add_parser(
         "scan", aliases=["library-scan"], usage="tidal-dl scan [opções] [DIR]",
@@ -483,7 +543,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", metavar="comando", title="comandos")
     parser._eh_raiz = True
     for fn in (login_args, logout_args, user_args, dl_args, search_args, lucky_args,
-               sync_favorites_args, scan_args, library_args, doctor_args, stats_args,
+               sync_favorites_args, sync_playlist_args, import_playlist_args,
+               scan_args, library_args, doctor_args, stats_args,
                lyrics_args, inspect_args, tags_args, duplicates_args, cleanup_args,
                organize_args, config_args, completion_args, update_args):
         fn(sub)

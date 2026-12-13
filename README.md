@@ -37,6 +37,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * **Diagnóstico por item**: o resumo mostra índice de faixa/vídeo, qualidade alvo, qualidade entregue e o motivo de qualquer limitação ou fallback.
 * **Dedup** por banco (`tidal_dl.db`) + **sentinela** `.streamrip.json` em cada álbum completo (vídeos usam só o banco).
 * **Biblioteca compartilhada com o qobuz-dl-ultra** (ultra-core): mesmo catálogo `library.db` (schema único), mesmo banco de dedup, mesma sentinela, mesmos nomes de pasta/faixa (templates, sanitização fullwidth, marcador `🅴`, título sem versão, pasta `Playlist/` singular sem índice, release type pela mesma heurística) e mesmo scan — uma biblioteca mista funciona nos dois programas.
+* **Playlists de outras plataformas e sync**: `import-playlist` lê TXT, CSV e JSON exportados (Exportify, Soundiiz, TuneMyMusic, Last.fm, ListenBrainz) ou o link de uma playlist pública do ListenBrainz ou do Deezer (e link de playlist do próprio Tidal), casa as faixas no Tidal (fuzzy) e baixa para a pasta da playlist com `.m3u8`. `sync-playlist` mantém uma playlist do Tidal e a pasta local em sincronia (baixa o que falta, move o que saiu para `_removidas/`). Criar a playlist na conta Tidal não está disponível: o cliente da API só lê playlists/favoritos.
 * **Organização da biblioteca**: `tidal-dl duplicates` (faixas repetidas, `--mover`/`--desfazer`/`--por-isrc`/`--versoes`/`--historico`), `tidal-dl cleanup` (temporários abandonados e pastas vazias, simula por padrão), `tidal-dl organize` (reaplica os formatos locais com prévia `--dry-run` e `--undo`) e `tidal-dl inspect` (arquivo ou pasta: tags, capa, letra, sentinela e diagnóstico; `--auditar` confere pasta/sentinela/COMMENT contra o áudio).
 * **Somente streams de áudio sem criptografia.** Se o Tidal devolver um stream de áudio protegido, o programa tenta a qualidade abaixo; não há descriptografia de áudio no projeto. (Vídeo é diferente: a criptografia AES-128 do HLS é padrão do formato, resolvida com a própria chave que o manifesto entrega — não é DRM.)
 
@@ -127,6 +128,9 @@ tidal-dl organize ~/Music --dry-run                          # prévia da reorga
 tidal-dl dl https://tidal.com/browse/artist/123 --eps      # discografia (+ EPs/singles)
 tidal-dl dl https://tidal.com/browse/video/123456 --video-quality high
 tidal-dl dl lista.txt                                      # várias URLs, uma por linha
+tidal-dl sync-playlist https://tidal.com/browse/playlist/UUID   # pasta ⇄ playlist (alias: sp; -y não pergunta)
+tidal-dl import-playlist playlist.csv                      # arquivo exportado (alias: ip; -n NOME, --auto)
+tidal-dl import-playlist https://listenbrainz.org/playlist/UUID  # ou link público do Deezer/Tidal
 
 tidal-dl search daft punk                # busca de álbuns; escolha por número (1,3-5)
 tidal-dl interactive                     # idem (aliases: search/interactive/fun/i)
@@ -194,6 +198,10 @@ tidal-dl cleanup [PASTA] [--apagar] [--idade HORAS]     # simula por padrão
 tidal-dl organize [PASTA] [--dry-run] [--show-files] [--include-playlists] [--undo|--undo-list]
 tidal-dl inspect [ARQUIVO_OU_PASTA] [--resumo] [--auditar] [--json] [--limit N]
 ```
+
+**Importar playlist por link: `import-playlist`.** Além de arquivos (TXT, CSV, JSON), aceita o link de uma playlist **pública** do ListenBrainz (`listenbrainz.org/playlist/...`) ou do Deezer, e link de playlist do próprio Tidal (lido pela API, sem matching). Arquivos JSON do ListenBrainz (playlist JSPF ou histórico de escutas) também funcionam. Spotify, Apple Music, YouTube e Qobuz não abrem por link sem login: exporte para CSV/JSON (Exportify, Soundiiz, TuneMyMusic) e importe o arquivo. O matching aceita sozinho a partir de 75% de similaridade e pergunta nas duvidosas (60–75%); `--auto` aceita as duvidosas sem perguntar. Diferente do qobuz-dl-ultra, não há opção de criar a playlist na conta: o cliente da API do Tidal usado pelo programa só lê playlists e favoritos, sem endpoint verificado de escrita — o destino é a pasta local `Playlist/<nome>` com `.m3u8`.
+
+**Sincronizar playlist: `sync-playlist URL`.** Compara a playlist do Tidal com a pasta local (a mesma do `dl` de playlist): baixa o que falta, move o que saiu para `_removidas/` dentro da pasta (nada é apagado; `-y` pula a confirmação) e reescreve o `.m3u8` na ordem da playlist. Arquivo sem tag `TIDALTRACKID` é reconhecido por ISRC ou título+artista e nunca é removido; remoção só acontece depois que todos os downloads novos dão certo.
 
 `duplicates` nunca apaga: `--mover` leva as sobras para `PASTA/_duplicatas` (com diário para `--desfazer`). `organize` reaplica os formatos às tags locais sem rede, sem sobrescrever destinos e com journal de undo ao lado do `config.ini`.
 

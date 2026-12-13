@@ -22,6 +22,11 @@
 
 ## Concluído recentemente
 
+- [x] 2026-12-13: fatia `sync-playlist`/`import-playlist` equivalente ao
+  qobuz-dl-ultra (fontes/flags/matching/sync local; cópia para a conta
+  fora porque o cliente da API só lê playlists/favoritos). Restam das
+  fatias futuras: `retry`, hooks, perfis e o inspetor completo.
+
 - [x] 2026-12-13: PR #3 do Dependabot mergeado (actions/checkout v7,
   actions/setup-python v7).
 - [x] 2026-12-13: Fase 1 — letras pela cascata do ultra-core (Tidal como

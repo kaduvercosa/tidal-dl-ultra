@@ -901,6 +901,7 @@ class Downloader:
                 notas.append(f"• {count} faixa(s): {group}{detail}")
         rotulo = {
             "ÁLBUM": "DO ÁLBUM", "PLAYLIST": "DA PLAYLIST",
+            "PLAYLIST IMPORTADA": "DA PLAYLIST IMPORTADA",
             "VÍDEO": "DO VÍDEO", "FAIXA": "DA FAIXA", "LOTE": "DO LOTE",
         }.get(kind, f"DO {kind}")
         total_bytes = sum(track.size_bytes for track in result.tracks) or None
@@ -1151,26 +1152,69 @@ class Downloader:
                                         release_date=album.release_date)
         return result
 
-    async def download_playlist(self, uuid: str) -> AlbumResult:
-        playlist = await self.api.get_playlist(uuid)
-        tracks = await self.api.get_playlist_tracks(uuid)
-        result = AlbumResult(uuid, playlist.title, playlist.creator)
-        rel = caminho_playlist(
-            playlist.title, self.settings.playlist_folder,
-            playlist_id=uuid, creator=playlist.creator,
-        )
-        folder = os.path.join(self.settings.directory, rel)
+    @staticmethod
+    def escrever_m3u8(folder: str, title: str, entradas: list[tuple[Track, str]]) -> str:
+        """Grava ``<pasta>/<nome>.m3u8`` na ordem dada; devolve o caminho.
+
+        Igual ao qobuz: só ".m3u8", com "#EXTINF" por faixa e caminho
+        relativo à pasta da playlist (link p/ arquivo de álbum vira
+        ``../...``, como no ``make_m3u`` de lá).
+        """
+        os.makedirs(folder, exist_ok=True)
+        caminho = os.path.join(folder, sanitize_component(title) + ".m3u8")
+        linhas = ["#EXTM3U"]
+        for item, path in entradas:
+            duracao = int(item.duration or 0)
+            linhas.append(f"#EXTINF:{duracao},{item.artist_names} - {item.full_title}")
+            linhas.append(os.path.relpath(path, folder))
+        with open(caminho, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(linhas) + "\n")
+        return caminho
+
+    async def download_playlist_tracks(
+        self,
+        title: str,
+        tracks: list[Track],
+        folder: str,
+        *,
+        creator: str = "",
+        header_kind: str = "PLAYLIST",
+        header_rows: Optional[list[tuple[str, str]]] = None,
+        indices: Optional[list[int]] = None,
+        total_indice: Optional[int] = None,
+        ordem_m3u: Optional[list[Track]] = None,
+        caminhos_existentes: Optional[dict[int, str]] = None,
+        write_m3u: bool = True,
+    ) -> AlbumResult:
+        """Baixa ``tracks`` para a pasta da playlist (núcleo comum).
+
+        Usado por ``dl`` de playlist, ``import-playlist`` e
+        ``sync-playlist`` -- mesma árvore sequencial/paralela, mesmo nome
+        "artista - título" sem índice e mesmo resumo em caixa. No sync,
+        ``tracks`` é só o que falta: ``indices``/``total_indice`` mantêm
+        a posição na playlist remota e ``ordem_m3u`` +
+        ``caminhos_existentes`` fazem o .m3u8 sair completo, na ordem
+        remota, incluindo o que já estava no disco (tag, sem tag
+        reconhecido ou link).
+        """
+        result = AlbumResult(title, title, creator)
         result.folder = folder
         mode = self._configure_mode(len(tracks))
-        ui.header("PLAYLIST", [
-            ("Título", playlist.title),
-            ("Criador", playlist.creator or "?"),
+        # ``header_rows`` são as linhas do meio (sync/import); Título,
+        # Qualidade e Modo são sempre do núcleo comum.
+        meio = header_rows if header_rows is not None else [
+            ("Criador", creator or "?"),
             ("Faixas", str(len(tracks))),
+        ]
+        ui.header(header_kind, [
+            ("Título", title),
+            *meio,
             ("Qualidade", QUALITY_LABELS.get(self.settings.quality, "?")),
             ("Modo", mode),
         ])
         os.makedirs(folder, exist_ok=True)
-        total = len(tracks)
+        posicoes = indices or list(range(1, len(tracks) + 1))
+        total = total_indice or len(tracks)
 
         async def one(index: int, item: Track) -> TrackResult:
             album = await self._album_for(item)
@@ -1192,27 +1236,44 @@ class Downloader:
 
         inicio = time.monotonic()
         with progress.sigint_guard():
-            result.tracks = await run_limited([one(index, item) for index, item in enumerate(tracks, start=1)], self._workers)
-        for index, track_result in enumerate(result.tracks, start=1):
-            track_result.item_kind, track_result.item_index, track_result.item_total = "faixa", index, len(tracks)
+            result.tracks = await run_limited(
+                [one(index, item) for index, item in zip(posicoes, tracks)],
+                self._workers,
+            )
+        for index, track_result in zip(posicoes, result.tracks):
+            track_result.item_kind = "faixa"
+            track_result.item_index, track_result.item_total = index, total
         self._print_summary(
-            "PLAYLIST", playlist.title, result,
-            elapsed=time.monotonic() - inicio,
+            header_kind, title, result, elapsed=time.monotonic() - inicio,
         )
-        entradas = [
-            (track, item) for track, item in zip(result.tracks, tracks)
-            if track.success and track.path
-        ]
-        if entradas:
-            # Igual ao qobuz: só ".m3u8", com "#EXTINF" por faixa.
-            playlist_name = sanitize_component(playlist.title)
-            linhas = ["#EXTM3U"]
-            for track, item in entradas:
-                duracao = int(item.duration or 0)
-                linhas.append(f"#EXTINF:{duracao},{item.artist_names} - {item.full_title}")
-                linhas.append(os.path.relpath(track.path, folder))
-            with open(os.path.join(folder, playlist_name + ".m3u8"), "w", encoding="utf-8") as fh:
-                fh.write("\n".join(linhas) + "\n")
+        if write_m3u:
+            baixados = {
+                item.id: res.path
+                for item, res in zip(tracks, result.tracks)
+                if res.success and res.path
+            }
+            existentes = caminhos_existentes or {}
+            entradas = []
+            for item in (ordem_m3u if ordem_m3u is not None else tracks):
+                path = baixados.get(item.id) or existentes.get(item.id)
+                if path:
+                    entradas.append((item, path))
+            if entradas:
+                self.escrever_m3u8(folder, title, entradas)
+        return result
+
+    async def download_playlist(self, uuid: str) -> AlbumResult:
+        playlist = await self.api.get_playlist(uuid)
+        tracks = await self.api.get_playlist_tracks(uuid)
+        rel = caminho_playlist(
+            playlist.title, self.settings.playlist_folder,
+            playlist_id=uuid, creator=playlist.creator,
+        )
+        folder = os.path.join(self.settings.directory, rel)
+        result = await self.download_playlist_tracks(
+            playlist.title, tracks, folder, creator=playlist.creator,
+        )
+        result.album_id = uuid
         return result
 
     async def _ffmpeg_remux_generic(self, src: str, dst: str, *, extra: list[str] = ()) -> bool:
