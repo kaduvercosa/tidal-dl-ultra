@@ -16,7 +16,6 @@ import time
 from typing import Optional
 
 from ultra_core.ui import ComandoInfo, render_home
-from ultra_core.ui.cor import CINZA
 
 from tidal_dl import __version__, db as dbm, ui
 from tidal_dl.constants import QUALITY_LABELS
@@ -238,13 +237,17 @@ def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings) -> Non
         terminal=ui.padrao,
     )
     ui.emit_always("\n" + texto)
-    # Sessão: painel do tidal no mesmo desenho (bordas cinza, título
-    # accent, mesma largura/margem dos painéis da home).
+    # Sessão: painel do tidal no mesmo desenho da home (neutro: bordas e
+    # título na cor padrão, como os demais painéis; mesma largura/margem;
+    # só o rótulo antes do ":" leva accent).
     caixa = min(max(total, 24), 110)
     margem = " " * ((total - caixa) // 2) if total > caixa else ""
-    linhas = [f"{label}: {value}" for label, value, _ok in sessao]
-    painel = ui.padrao.caixa(
-        "Sessão", linhas, cor_borda=CINZA, largura_exata=caixa
-    )
+    # Rótulo antes do ":" em accent, valor na cor padrão (regra da home).
+    accent, reset = ui.padrao.accent.escape, ui.c(ui.RESET)
+    linhas = [
+        f"{accent}{label}:{reset} {value}" if accent else f"{label}: {value}"
+        for label, value, _ok in sessao
+    ]
+    painel = ui.padrao.caixa("Sessão", linhas, largura_exata=caixa, neutro=True)
     ui.emit_always("")
     ui.emit_always("\n".join(margem + linha for linha in painel))
