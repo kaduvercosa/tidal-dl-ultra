@@ -20,6 +20,22 @@
   solta) e o de arquivo ganha `tecnico`/`campos`/`grupos`/`capas`/`letras`/
   `autenticidade` mantendo as chaves antigas. `doctor` passa a listar o
   numpy opcional e o papel do ffmpeg no inspect.
+- **Comando `retry` (igual ao qobuz-dl-ultra):** `tidal-dl retry [PASTA]`
+  repete as faixas que ficaram pendentes em álbuns já baixados — as
+  indisponíveis na região/conta e as que falharam — na mesma pasta, sem
+  tocar no que já baixou. Sem flags de download (qualidade e opções vêm do
+  `config.ini`); a PASTA é opcional (padrão: pasta de downloads) e a busca
+  é recursiva. Mesma saída do irmão (cabeçalho `REPETIR PULADAS`, linha por
+  faixa, `RESUMO DAS PENDENTES`) e mesmos códigos de saída: `0` sem falhas
+  (seguir indisponível não é falha), `1` com falha repetida, `2` pasta não
+  encontrada. A lista de pendências vem da sentinela `.streamrip.json` de
+  cada álbum (no qobuz é o `.report.json`): álbum parcial agora grava a
+  sentinela com o sucesso real e o erro de cada faixa — inclusive se o
+  processo morrer no meio — mas continua fora do banco de dedup até
+  completar. Sentinelas do qobuz numa biblioteca mista são ignoradas, e
+  álbum baixado com `--no-sentinel` ou por versão antiga fica de fora.
+  Vídeo que falhou continua se retomando pelo `dl` (o `retry` é de faixas,
+  como no qobuz).
 
 ## 0.3.1 - 2026-12-13
 
