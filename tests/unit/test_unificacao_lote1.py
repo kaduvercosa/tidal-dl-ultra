@@ -214,6 +214,7 @@ def test_wizard_grava_accent_color(tmp_path, monkeypatch):
         str(tmp_path / "videos"),  # pasta de vídeo
         "high",                    # qualidade de vídeo
         "1",                       # workers
+        "",                        # layout do seletor (auto)
         "s",                       # letras
         "3",                       # accent: Verde Menta
         "",                        # confirmar cor

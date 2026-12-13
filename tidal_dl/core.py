@@ -15,13 +15,13 @@ from typing import Any, Optional
 try:
     from prompt_toolkit import PromptSession
     from prompt_toolkit.application import Application
+    from prompt_toolkit.history import History
     from prompt_toolkit.application.current import get_app
     from prompt_toolkit.formatted_text import FormattedText
     from prompt_toolkit.key_binding import KeyBindings
     from prompt_toolkit.layout.containers import HSplit, ScrollOffsets, Window
     from prompt_toolkit.layout.controls import FormattedTextControl
     from prompt_toolkit.layout.layout import Layout
-    from prompt_toolkit.utils import get_cwidth
 except ImportError:  # pragma: no cover - mensagem só aparece sem a dependência instalada
     sys.exit("Erro: por favor instale o prompt_toolkit executando: pip install prompt_toolkit")
 
@@ -35,9 +35,8 @@ from tidal_dl.exceptions import (
     ResourceNotFoundError,
     TidalDLException,
 )
-from tidal_dl.interactive_ui import _align_text, _get_table_layout, pt_style, prompt_style
 from tidal_dl.models import Album, Artist, Playlist, Track
-from tidal_dl.net import HttpClient, create_client
+from tidal_dl.net import HttpClient, create_client, proxy_efetivo
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.utils import get_config_paths, human_duration, parse_url
 
@@ -45,73 +44,86 @@ logger = logging.getLogger(__name__)
 
 SEARCH_KINDS = {"album": "albums", "track": "tracks", "artist": "artists", "playlist": "playlists"}
 
-# Rótulo curto pra coluna QUALIDADE da TUI. "24b"/"24bit" aciona o destaque
-# dourado em _tui_select (mesma regra do qobuz-dl-ultra: `"24b" in ql`).
+# Rótulo curto pra coluna QUALIDADE da TUI. A classe de cor (tons do
+# accent, sem dourado fixo) vem de interactive_ui.qualidade_classe.
 QUALITY_SHORT = {
     "LOW": "AAC ~96k", "HIGH": "AAC 320k", "LOSSLESS": "FLAC 16bit", "HI_RES_LOSSLESS": "FLAC 24bit",
 }
 
 
 # ==============================================================================
-# TUI de seleção em tela cheia (prompt_toolkit) -- portada do qobuz-dl-ultra
-# (qobuz_dl/core.py::_tui_select) praticamente linha a linha, só trocando o
-# import do tema (agora tidal_dl.interactive_ui) e os nomes de import no
-# topo. Usada pelo modo interativo (`interactive()` abaixo) no lugar do
-# menu por número + input() de texto que havia antes.
+# TUI de seleção em tela cheia (prompt_toolkit) sobre a base do ultra-core:
+# layout/compacto/ordenação/tema são os do núcleo (o mesmo seletor do
+# qobuz-dl-ultra); a tela em si é local, como o desenho da Fase 4 prevê.
 # ==============================================================================
-async def _tui_select(title, options_dicts, is_multi=False, item_category="album"):
-    """Tela de seleção em tela cheia (prompt_toolkit), usada pelo modo
-    interativo (busca de álbum/faixa/artista/playlist).
+async def _tui_select(title, options_dicts, is_multi=False, item_category="album",
+                      layout_preferencia="auto", ordenar="relevancia"):
+    """Tela de seleção em tela cheia (prompt_toolkit) sobre a base do núcleo.
 
-    Args:
-        title: texto do cabeçalho.
-        options_dicts: lista de dicts ``{"id": ..., "meta": {...}}`` (ver
-            ``TidalDL._search_option``), ou lista de strings simples pra
-            menus tipo "filter".
-        is_multi: se True, permite selecionar vários com [espaço] e
-            confirmar com [Enter]; se False, [Enter] já seleciona o item
-            sob o cursor.
-        item_category: "album" | "track" | "playlist" | "artist" | "filter".
+    Layout tabela/cartão/compacto (``resolver_layout`` +
+    ``interactive_layout``), linha compacta de 1 linha com painel de
+    detalhes do item focado, ordenação (``ordenar_itens``) e qualidade em
+    tons do accent são os do ultra-core -- o mesmo seletor do qobuz. A
+    tela (key bindings/navegação) é local, como o núcleo prevê.
 
-    Atalhos: ↑/↓ ou j/k move; PageUp/PageDown pula 10; g/G vai pro
-    primeiro/último; 1-9 pula direto pra posição; r força redesenho;
-    espaço/t (multi) marca um/todos; Enter confirma; Ctrl+C/Esc cancela.
+    Atalhos: ↑/↓ ou j/k move; PageUp/PageDown pula 10; g/G primeiro/
+    último; 1-9 pula direto; ``o`` ordena (relevância/data/título/
+    artista/qualidade); ``c`` alterna compacto; espaço/t (multi) marca
+    um/todos; Enter confirma; Ctrl+C/Esc cancela.
 
-    Retorna:
-        - is_multi=True:  lista de tuplas (item, índice_original)
-        - is_multi=False: tupla única (item, índice_original)
-        - Ctrl+C/Esc: propaga KeyboardInterrupt (capturado no chamador)
+    Retorna lista de ``(item, índice_original)`` (multi) ou a tupla
+    única; Ctrl+C/Esc propaga KeyboardInterrupt.
     """
+    from ultra_core.ui.seletor import (
+        fragmentos_compactos,
+        layout_tabela,
+        linhas_detalhe_compacto,
+        ordenar_itens,
+        resolver_layout,
+        textos_linha_compacta,
+    )
+    from ultra_core.ui.texto import alinhar, largura_celulas
+
+    from tidal_dl.interactive_ui import qualidade_classe, tema_atual
+
+    # Itens ordenáveis sem perder o índice original (o retorno é por ele).
+    entradas = []
+    for idx, opt in enumerate(options_dicts):
+        meta = dict(opt.get("meta", {})) if isinstance(opt, dict) else {}
+        entradas.append({**meta, "_opt": opt, "_idx": idx})
+    criterios = ["relevancia", "data_desc", "titulo", "artista", "qualidade"]
+    criterio = ordenar if ordenar in criterios else "relevancia"
+
+    def _ordenar(crit):
+        if crit == "qualidade":
+            # O degrau do núcleo lê o rótulo do qobuz (24/96); o do Tidal
+            # (FLAC 24bit/AAC 320k) ordena pelo mesmo degrau traduzido.
+            from tidal_dl.interactive_ui import qualidade_classe
+
+            return sorted(
+                entradas,
+                key=lambda e: int(qualidade_classe(e.get("quality"))[-1]),
+                reverse=True,
+            )
+        return ordenar_itens(entradas, crit)
+
+    ordem = _ordenar(criterio)
+    preferencia = layout_preferencia or "auto"
     bindings = KeyBindings()
-    selected_indices = set()
+    selected_indices: set[int] = set()  # índices ORIGINAIS marcados
     cursor_pos = 0
 
-    def _move_up(event):
+    def _mover(delta):
         nonlocal cursor_pos
-        cursor_pos = max(0, cursor_pos - 1)
+        if ordem:
+            cursor_pos = max(0, min(len(ordem) - 1, cursor_pos + delta))
 
-    def _move_down(event):
-        nonlocal cursor_pos
-        if options_dicts:
-            cursor_pos = min(len(options_dicts) - 1, cursor_pos + 1)
-
-    bindings.add("up")(_move_up)
-    bindings.add("k")(_move_up)
-    bindings.add("down")(_move_down)
-    bindings.add("j")(_move_down)
-
-    _PAGE_JUMP = 10
-
-    @bindings.add("pageup")
-    def _(event):
-        nonlocal cursor_pos
-        cursor_pos = max(0, cursor_pos - _PAGE_JUMP)
-
-    @bindings.add("pagedown")
-    def _(event):
-        nonlocal cursor_pos
-        if options_dicts:
-            cursor_pos = min(len(options_dicts) - 1, cursor_pos + _PAGE_JUMP)
+    bindings.add("up")(lambda event: _mover(-1))
+    bindings.add("k")(lambda event: _mover(-1))
+    bindings.add("down")(lambda event: _mover(1))
+    bindings.add("j")(lambda event: _mover(1))
+    bindings.add("pageup")(lambda event: _mover(-10))
+    bindings.add("pagedown")(lambda event: _mover(10))
 
     @bindings.add("g")
     def _(event):
@@ -121,57 +133,70 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
     @bindings.add("G")
     def _(event):
         nonlocal cursor_pos
-        if options_dicts:
-            cursor_pos = len(options_dicts) - 1
+        if ordem:
+            cursor_pos = len(ordem) - 1
 
-    def _make_digit_jump(n):
+    def _salto(n):
         def _jump(event):
             nonlocal cursor_pos
-            idx = n - 1
-            if options_dicts and idx < len(options_dicts):
-                cursor_pos = idx
-
+            if ordem and n - 1 < len(ordem):
+                cursor_pos = n - 1
         return _jump
 
     for _digit in range(1, 10):
-        bindings.add(str(_digit))(_make_digit_jump(_digit))
+        bindings.add(str(_digit))(_salto(_digit))
+
+    @bindings.add("o")
+    def _(event):
+        nonlocal criterio, ordem, cursor_pos
+        criterio = criterios[(criterios.index(criterio) + 1) % len(criterios)]
+        atual = ordem[cursor_pos]["_idx"] if ordem else None
+        ordem = _ordenar(criterio)
+        cursor_pos = next(
+            (i for i, e in enumerate(ordem) if e["_idx"] == atual), 0
+        )
+
+    @bindings.add("c")
+    def _(event):
+        nonlocal preferencia
+        preferencia = "cartao" if preferencia == "compacto" else "compacto"
 
     @bindings.add("r")
     def _(event):
         event.app.invalidate()
 
     if is_multi:
-
         @bindings.add("space")
         def _(event):
-            if not options_dicts:
+            if not ordem:
                 return
-            if cursor_pos in selected_indices:
-                selected_indices.remove(cursor_pos)
+            idx = ordem[cursor_pos]["_idx"]
+            if idx in selected_indices:
+                selected_indices.remove(idx)
             else:
-                selected_indices.add(cursor_pos)
+                selected_indices.add(idx)
+            _mover(1)
 
         @bindings.add("t")
         def _(event):
-            if not options_dicts:
-                return
-            if len(selected_indices) == len(options_dicts):
+            if len(selected_indices) == len(entradas):
                 selected_indices.clear()
             else:
-                selected_indices.update(range(len(options_dicts)))
+                selected_indices.update(e["_idx"] for e in entradas)
 
     @bindings.add("enter")
     def _(event):
-        if not options_dicts:
+        if not ordem:
             return
         if is_multi:
             if not selected_indices:
-                selected_indices.add(cursor_pos)
-            event.app.exit(
-                result=[(options_dicts[i], i) for i in sorted(list(selected_indices))]
-            )
+                selected_indices.add(ordem[cursor_pos]["_idx"])
+            event.app.exit(result=[
+                (options_dicts[i], i) for i in sorted(selected_indices)
+            ])
         else:
-            event.app.exit(result=(options_dicts[cursor_pos], cursor_pos))
+            entrada = ordem[cursor_pos]
+            event.app.exit(result=(entrada["_opt"], entrada["_idx"]))
 
     @bindings.add("c-c")
     def _(event):
@@ -181,410 +206,256 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
     def _(event):
         event.app.exit(exception=KeyboardInterrupt)
 
-    def get_header_text():
+    def _colunas():
         try:
-            columns = get_app().output.get_size().columns
+            return get_app().output.get_size().columns
         except Exception:
-            columns, _ = shutil.get_terminal_size((80, 24))
+            return shutil.get_terminal_size((80, 24)).columns
 
-        is_table, widths, headers, borders = _get_table_layout(columns, is_multi, item_category)
+    def _layout(columns):
+        is_table, widths, headers, borders = layout_tabela(
+            columns, is_multi, item_category
+        )
+        modo = resolver_layout(preferencia, is_table, item_category, columns)
+        return modo, widths, headers, borders
 
-        prefix_len = 5 if is_multi else 3
-        hdr_pref = " " * prefix_len
+    # Campos da tabela por categoria (larguras/cabeçalhos vêm do núcleo).
+    _CAMPOS = {
+        "album": ["title", "artist", "type", "year", "tracks_count", "quality"],
+        "track": ["title", "artist", "album", "type", "year", "quality"],
+        "playlist": ["name", "owner", "count", "duration"],
+        "artist": ["name", "count"],
+    }
 
+    def _prefixo(hovered, checked):
+        ptr = "➤" if hovered else " "
+        if is_multi:
+            return f" {ptr} {'*' if checked else '◇'} "
+        return f" {ptr} "
+
+    def get_header_text():
+        columns = _colunas()
+        modo, widths, headers, borders = _layout(columns)
         res = [("class:title", f"\n === {title} ===\n\n")]
-
-        if is_table:
-            res.append(("class:meta", hdr_pref + borders["top"] + "\n"))
-            res.append(("class:meta", hdr_pref + "│ "))
+        if modo == "tabela":
+            pref = " " * (5 if is_multi else 3)
+            res.append(("class:meta", pref + borders["top"] + "\n"))
+            res.append(("class:meta", pref + "│ "))
             for idx, (h, w) in enumerate(zip(headers, widths)):
-                res.append(("class:table_header", _align_text(h, w)))
-                if idx < len(headers) - 1:
-                    res.append(("class:meta", " │ "))
-                else:
-                    res.append(("class:meta", " │\n"))
-            res.append(("class:meta", hdr_pref + borders["mid"]))
-
+                res.append(("class:table_header", alinhar(h, w)))
+                res.append(("class:meta", " │ " if idx < len(headers) - 1 else " │\n"))
+            res.append(("class:meta", pref + borders["mid"]))
         return res
 
+    def _linha(res, fragments, columns, fill_bg=False):
+        """Uma linha truncada por células e preenchida até a largura."""
+        atual = 0
+        for estilo, texto in fragments:
+            largura = largura_celulas(texto)
+            if atual + largura > columns:
+                permitido = max(0, columns - atual)
+                corte, usado = "", 0
+                for char in texto:
+                    cw = largura_celulas(char)
+                    if usado + cw > permitido:
+                        break
+                    corte += char
+                    usado += cw
+                res.append(("class:hovered" if fill_bg else estilo, corte))
+                atual += usado
+                break
+            res.append(("class:hovered" if fill_bg else estilo, texto))
+            atual += largura
+        if atual < columns:
+            res.append(("class:hovered" if fill_bg else "", " " * (columns - atual)))
+        res.append(("", "\n"))
+
     def get_list_text():
-        try:
-            columns = get_app().output.get_size().columns
-        except Exception:
-            columns, _ = shutil.get_terminal_size((80, 24))
-
-        is_table, widths, headers, borders = _get_table_layout(columns, is_multi, item_category)
-        res = []
-
-        def add_line(fragments, fill_bg=False):
-            final_fragments = []
-            current_w = 0
-            for st, txt in fragments:
-                txt_w = get_cwidth(txt)
-                if current_w + txt_w > columns:
-                    allowed = max(0, columns - current_w)
-                    trunc_txt = ""
-                    temp_w = 0
-                    for char in txt:
-                        cw = get_cwidth(char)
-                        if temp_w + cw > allowed:
-                            break
-                        trunc_txt += char
-                        temp_w += cw
-                    if fill_bg:
-                        final_fragments.append(("class:hovered", trunc_txt))
-                    else:
-                        final_fragments.append((st, trunc_txt))
-                    current_w += temp_w
-                    break
-                else:
-                    if fill_bg:
-                        final_fragments.append(("class:hovered", txt))
-                    else:
-                        final_fragments.append((st, txt))
-                    current_w += txt_w
-
-            padding = max(0, columns - current_w)
-            if padding > 0:
-                pad_st = "class:hovered" if fill_bg else ""
-                final_fragments.append((pad_st, " " * padding))
-
-            final_fragments.append(("", "\n"))
-            res.extend(final_fragments)
-
+        columns = _colunas()
+        modo, widths, _headers, borders = _layout(columns)
+        res: list = []
         inner_w = max(10, columns - 6)
 
-        def add_card_line(fragments, hovered=False, is_checked=False, border_style="class:meta"):
-            final_fragments = []
-            current_w = 0
-            border_st = "class:hovered" if hovered else border_style
-            vt = "┃" if is_checked else "│"
-            final_fragments.append((border_st, f" {vt} "))
+        def card_line(fragments, hovered, checked, border_st):
+            vt = "┃" if checked else "│"
+            linha = [(border_st, f" {vt} ")]
+            for estilo, texto in fragments:
+                uso = "class:hovered" if hovered else (
+                    "class:highlight" if checked else estilo
+                )
+                linha.append((uso, texto))
+            # Preenche até a borda direita do cartão.
+            usado = sum(largura_celulas(t) for _e, t in linha)
+            if usado < inner_w + 4:
+                pad_st = "class:hovered" if hovered else (
+                    "class:highlight" if checked else ""
+                )
+                linha.append((pad_st, " " * (inner_w + 4 - usado)))
+            linha.append((border_st, f" {vt}"))
+            _linha(res, linha, columns)
 
-            for st, txt in fragments:
-                txt_w = get_cwidth(txt)
-                if current_w + txt_w > inner_w:
-                    allowed = max(0, inner_w - current_w)
-                    trunc_txt = ""
-                    temp_w = 0
-                    for char in txt:
-                        cw = get_cwidth(char)
-                        if temp_w + cw > allowed:
-                            break
-                        trunc_txt += char
-                        temp_w += cw
-                    st_use = "class:hovered" if hovered else ("class:highlight" if is_checked else st)
-                    final_fragments.append((st_use, trunc_txt))
-                    current_w += temp_w
-                    break
-                else:
-                    st_use = "class:hovered" if hovered else ("class:highlight" if is_checked else st)
-                    final_fragments.append((st_use, txt))
-                    current_w += txt_w
-
-            padding = max(0, inner_w - current_w)
-            if padding > 0:
-                pad_st = "class:hovered" if hovered else ("class:highlight" if is_checked else "")
-                final_fragments.append((pad_st, " " * padding))
-
-            final_fragments.append((border_st, f" {vt}\n"))
-            res.extend(final_fragments)
-
-        for i, opt in enumerate(options_dicts):
-            hovered = i == cursor_pos
-            checked = i in selected_indices
-
+        for pos, entrada in enumerate(ordem):
+            opt = entrada["_opt"]
+            hovered = pos == cursor_pos
+            checked = entrada["_idx"] in selected_indices
             if hovered:
                 res.append(("[SetCursorPosition]", ""))
+            prefix = _prefixo(hovered, checked)
+            row_st = "class:hovered" if hovered else (
+                "class:highlight" if checked else ""
+            )
+            tit_st = "class:hovered" if hovered else (
+                "class:highlight" if checked else "class:item_title"
+            )
+            border_st = "class:hovered" if hovered else (
+                "class:highlight" if checked else "class:meta"
+            )
+            if isinstance(opt, str) or item_category == "filter":
+                texto = opt if isinstance(opt, str) else str(entrada.get("title", ""))
+                if modo == "cartao":
+                    top = "┏" if checked else "╭"
+                    hz = "━" if checked else "─"
+                    res.append((border_st, f" {top}{hz * (inner_w + 2)}{'┓' if checked else '╮'}\n"))
+                    card_line([(tit_st, f"{prefix}{texto}")], hovered, checked, border_st)
+                    res.append((border_st, f" {'┗' if checked else '╰'}{hz * (inner_w + 2)}{'┛' if checked else '╯'}\n"))
+                else:
+                    _linha(res, [(row_st, f"{prefix}{texto}")], columns, fill_bg=hovered)
+                continue
 
-            style = "class:highlight" if checked else ""
-
-            ptr = "➤" if hovered else " "
-            if is_multi:
-                chk = "*" if checked else "◇"
-                prefix = f" {ptr} {chk} "
-            else:
-                prefix = f" {ptr} "
-
-            row_st = "class:hovered" if hovered else style
-            tit_st = "class:hovered" if hovered else ("class:highlight" if checked else "class:item_title")
-            border_st = "class:hovered" if hovered else ("class:highlight" if checked else "class:meta")
-
-            if not is_table:
-                top_l = "┏" if checked else "╭"
-                top_r = "┓" if checked else "╮"
+            meta = {k: v for k, v in entrada.items() if not k.startswith("_")}
+            ql = str(meta.get("quality", ""))
+            ql_st = "class:hovered" if hovered else (
+                "class:highlight" if checked else qualidade_classe(ql)
+            )
+            if modo == "compacto":
+                principal, secundario, ano, qualidade = textos_linha_compacta(
+                    meta, item_category, columns
+                )
+                frags = []
+                for tipo, texto in fragmentos_compactos(
+                    prefix, principal, secundario, ano, qualidade, columns
+                ):
+                    estilo = {
+                        "prefix": row_st, "title": tit_st,
+                        "sub": "class:meta", "fill": "",
+                        "year": "class:meta", "quality": ql_st,
+                    }[tipo]
+                    frags.append((estilo, texto))
+                _linha(res, frags, columns, fill_bg=hovered)
+            elif modo == "tabela":
+                campos = _CAMPOS.get(item_category, [])
+                celulas = []
+                for campo, largura in zip(campos, widths):
+                    valor = meta.get(campo, "")
+                    if campo == "count" and item_category == "artist" and valor != "":
+                        valor = f"{valor} lançamentos"
+                    celulas.append((campo, alinhar(valor, largura)))
+                linha = [(row_st, prefix), (row_st, "│ ")]
+                for idx, (campo, texto) in enumerate(celulas):
+                    estilo = ql_st if campo == "quality" else (
+                        tit_st if idx == 0 else row_st
+                    )
+                    linha.append((estilo, texto))
+                    linha.append((row_st, " │ " if idx < len(celulas) - 1 else " │"))
+                _linha(res, linha, columns, fill_bg=False)
+                if pos < len(ordem) - 1:
+                    _linha(
+                        res,
+                        [("class:meta", " " * len(prefix) + borders["mid"])],
+                        columns,
+                    )
+            else:  # cartão
+                top = "┏" if checked else "╭"
                 hz = "━" if checked else "─"
-                res.append((border_st, f" {top_l}{hz * (inner_w + 2)}{top_r}\n"))
-
-            if item_category == "filter" and isinstance(opt, str):
-                if is_table:
-                    add_line([(tit_st, f"{prefix}{opt}")], fill_bg=hovered)
-                else:
-                    add_card_line([(tit_st, f"{prefix}{opt}")], hovered=hovered, is_checked=checked, border_style=border_st)
-
-            elif isinstance(opt, str):
-                if is_table:
-                    add_line([(row_st, f"{prefix}{opt}")], fill_bg=hovered)
-                else:
-                    add_card_line([(row_st, f"{prefix}{opt}")], hovered=hovered, is_checked=checked, border_style=border_st)
-
-            else:
-                meta = opt.get("meta", {})
-                ql = meta.get("quality", "")
-                typ = meta.get("type", "")
-
-                ql_color = "fg:#c59b27 bold" if "24b" in ql else "fg:#5fa8d3"
-                ql_st = "class:hovered" if hovered else ("class:highlight" if checked else ql_color)
-
-                raw_typ = typ.strip().lower()
-                if raw_typ == "album":
-                    typ_st = "class:type_album"
-                elif raw_typ == "ep":
-                    typ_st = "class:type_ep"
-                elif raw_typ == "single":
-                    typ_st = "class:type_single"
-                elif raw_typ in ("track", "faixa"):
-                    typ_st = "class:type_track"
-                elif raw_typ == "compilation":
-                    typ_st = "class:type_comp"
-                else:
-                    typ_st = "class:type_other"
-
+                res.append((border_st, f" {top}{hz * (inner_w + 2)}{'┓' if checked else '╮'}\n"))
+                principal, secundario, ano, _qual = textos_linha_compacta(
+                    meta, item_category, columns
+                )
+                titulo_linha = [(tit_st, f"{prefix}{principal}")]
+                if ql:
+                    ql_str = f"[{ql}]"
+                    pad = inner_w - largura_celulas(titulo_linha[0][1]) - largura_celulas(ql_str)
+                    if pad > 0:
+                        titulo_linha.append(("", " " * pad))
+                        titulo_linha.append((ql_st, ql_str))
+                card_line(titulo_linha, hovered, checked, border_st)
                 if hovered:
-                    typ_st = "class:hovered"
-                elif checked:
-                    typ_st = "class:highlight"
+                    for estilo, texto in linhas_detalhe_compacto(
+                        meta, item_category, columns
+                    )[1:]:
+                        if texto.strip():
+                            card_line([(row_st, f"  {texto.strip()}")],
+                                      hovered, checked, border_st)
+                elif secundario or ano:
+                    detalhe = " · ".join(p for p in (secundario, ano) if p)
+                    card_line([(row_st, f"   {detalhe}")], hovered, checked, border_st)
+                res.append((border_st, f" {'┗' if checked else '╰'}{hz * (inner_w + 2)}{'┛' if checked else '╯'}\n"))
 
-                if item_category == "album":
-                    tit_str = meta.get("title", "")
-                    art = meta.get("artist", "")
-                    yr = meta.get("year", "")
-                    fx = str(meta.get("tracks_count", ""))
-
-                    if is_table:
-                        tit_align = _align_text(tit_str, widths[0])
-                        art_align = _align_text(art, widths[1])
-                        typ_align = _align_text(typ, widths[2])
-                        yr_align = _align_text(yr, widths[3])
-                        fx_align = _align_text(fx, widths[4])
-                        ql_align = _align_text(ql, widths[5])
-
-                        if hovered:
-                            p1 = f"│ {tit_align} │ {art_align} │ {typ_align} │ {yr_align} │ {fx_align} │ "
-                            add_line([(style, prefix), (row_st, p1), (ql_st, ql_align), (row_st, " │")], fill_bg=False)
-                        else:
-                            add_line(
-                                [
-                                    (style, prefix), (style, "│ "), (tit_st, tit_align), (style, " │ "),
-                                    (style, art_align), (style, " │ "), (typ_st, typ_align), (style, " │ "),
-                                    (style, yr_align), (style, " │ "), (style, fx_align), (style, " │ "),
-                                    (ql_st, ql_align), (style, " │"),
-                                ],
-                                fill_bg=False,
-                            )
-                    else:
-                        l1 = [(tit_st, f"{prefix}{tit_str}")]
-                        ql_str = f"[{ql}]"
-                        pad_len = inner_w - get_cwidth(l1[0][1]) - get_cwidth(ql_str)
-                        if pad_len > 0:
-                            l1.append(("", " " * pad_len))
-                            l1.append((ql_st, ql_str))
-                        add_card_line(l1, hovered=hovered, is_checked=checked, border_style=border_st)
-
-                        if hovered:
-                            add_card_line([(row_st, f"   👤 {art}")], hovered=hovered, is_checked=checked, border_style=border_st)
-                            add_card_line([(row_st, f"   💿 {typ} · {yr}")], hovered=hovered, is_checked=checked, border_style=border_st)
-                            add_card_line([(row_st, f"   🎵 {fx} faixas")], hovered=hovered, is_checked=checked, border_style=border_st)
-                            add_card_line([(row_st, f"   🎚 {ql}")], hovered=hovered, is_checked=checked, border_style=border_st)
-                        else:
-                            add_card_line(
-                                [(style, f"   👤 {art} · "), (typ_st, typ), (style, f" · {yr}")],
-                                hovered=hovered, is_checked=checked, border_style=border_st,
-                            )
-
-                elif item_category == "track":
-                    tit_str = meta.get("title", "")
-                    art = meta.get("artist", "")
-                    alb = meta.get("album", "")
-                    dur = meta.get("duration", "")
-
-                    if is_table:
-                        tit_align = _align_text(tit_str, widths[0])
-                        art_align = _align_text(art, widths[1])
-                        alb_align = _align_text(alb, widths[2])
-                        typ_align = _align_text(typ, widths[3])
-                        dur_align = _align_text(dur, widths[4])
-                        ql_align = _align_text(ql, widths[5])
-
-                        if hovered:
-                            p1 = f"│ {tit_align} │ {art_align} │ {alb_align} │ {typ_align} │ {dur_align} │ "
-                            add_line([(style, prefix), (row_st, p1), (ql_st, ql_align), (row_st, " │")], fill_bg=False)
-                        else:
-                            add_line(
-                                [
-                                    (style, prefix), (style, "│ "), (tit_st, tit_align), (style, " │ "),
-                                    (style, art_align), (style, " │ "), (style, alb_align), (style, " │ "),
-                                    (typ_st, typ_align), (style, " │ "), (style, dur_align), (style, " │ "),
-                                    (ql_st, ql_align), (style, " │"),
-                                ],
-                                fill_bg=False,
-                            )
-                    else:
-                        l1 = [(tit_st, f"{prefix}{tit_str}")]
-                        ql_str = f"[{ql}]"
-                        pad_len = inner_w - get_cwidth(l1[0][1]) - get_cwidth(ql_str)
-                        if pad_len > 0:
-                            l1.append(("", " " * pad_len))
-                            l1.append((ql_st, ql_str))
-                        add_card_line(l1, hovered=hovered, is_checked=checked, border_style=border_st)
-
-                        if hovered:
-                            add_card_line([(row_st, f"   👤 {art}")], hovered=hovered, is_checked=checked, border_style=border_st)
-                            add_card_line([(row_st, f"   💿 {alb}")], hovered=hovered, is_checked=checked, border_style=border_st)
-                            add_card_line([(row_st, f"   📀 {typ} · ⏱ {dur}")], hovered=hovered, is_checked=checked, border_style=border_st)
-                            add_card_line([(row_st, f"   🎚 {ql}")], hovered=hovered, is_checked=checked, border_style=border_st)
-                        else:
-                            add_card_line(
-                                [(style, f"   👤 {art} · "), (typ_st, typ), (style, f" · ⏱ {dur}")],
-                                hovered=hovered, is_checked=checked, border_style=border_st,
-                            )
-
-                elif item_category == "playlist":
-                    n = meta.get("name", "")
-                    o = meta.get("owner", "")
-                    c = str(meta.get("count", 0))
-                    dur = meta.get("duration", "--:--")
-
-                    if is_table:
-                        n_align = _align_text(n, widths[0])
-                        o_align = _align_text(o, widths[1])
-                        c_align = _align_text(c, widths[2])
-                        dur_align = _align_text(dur, widths[3])
-
-                        if hovered:
-                            p1 = f"│ {n_align} │ {o_align} │ {c_align} │ {dur_align} │"
-                            add_line([(style, prefix), (row_st, p1)], fill_bg=False)
-                        else:
-                            add_line(
-                                [
-                                    (style, prefix), (style, "│ "), (tit_st, n_align), (style, " │ "),
-                                    (style, o_align), (style, " │ "), (style, c_align), (style, " │ "),
-                                    (style, dur_align), (style, " │"),
-                                ],
-                                fill_bg=False,
-                            )
-                    else:
-                        add_card_line([(tit_st, f"{prefix}{n}")], hovered=hovered, is_checked=checked, border_style=border_st)
-                        if hovered:
-                            add_card_line([(row_st, f"   👤 {o}")], hovered=hovered, is_checked=checked, border_style=border_st)
-                            add_card_line([(row_st, f"   🎵 {c} faixas")], hovered=hovered, is_checked=checked, border_style=border_st)
-                            add_card_line([(row_st, f"   ⏱ {dur}")], hovered=hovered, is_checked=checked, border_style=border_st)
-                        else:
-                            add_card_line([(style, f"   👤 {o} · 🎵 {c} · ⏱ {dur}")], hovered=hovered, is_checked=checked, border_style=border_st)
-
-                elif item_category == "artist":
-                    n = meta.get("name", "")
-                    c_str = f"{meta.get('count', '')} lançamentos".strip()
-
-                    if is_table:
-                        n_align = _align_text(n, widths[0])
-                        c_align = _align_text(c_str, widths[1])
-
-                        if hovered:
-                            p1 = f"│ {n_align} │ {c_align} │"
-                            add_line([(style, prefix), (row_st, p1)], fill_bg=False)
-                        else:
-                            add_line(
-                                [
-                                    (style, prefix), (style, "│ "), (tit_st, n_align), (style, " │ "),
-                                    (style, c_align), (style, " │"),
-                                ],
-                                fill_bg=False,
-                            )
-                    else:
-                        add_card_line([(tit_st, f"{prefix}👤 {n}")], hovered=hovered, is_checked=checked, border_style=border_st)
-                        if hovered:
-                            add_card_line([(row_st, f"   🎵 {c_str}")], hovered=hovered, is_checked=checked, border_style=border_st)
-                            add_card_line([(row_st, "   [Enter] para baixar discografia")], hovered=hovered, is_checked=checked, border_style=border_st)
-                        else:
-                            add_card_line([(style, f"   🎵 {c_str}")], hovered=hovered, is_checked=checked, border_style=border_st)
-
-            if not is_table:
-                bot_l = "┗" if checked else "╰"
-                bot_r = "┛" if checked else "╯"
-                hz = "━" if checked else "─"
-                res.append((border_st, f" {bot_l}{hz * (inner_w + 2)}{bot_r}\n"))
-            else:
-                if i < len(options_dicts) - 1:
-                    empty_prefix = " " * len(prefix)
-                    add_line([("class:meta", empty_prefix + borders["mid"])], fill_bg=False)
-
-        if not is_table:
-            res.append(("", " \n" * 8))
-
+        if modo == "cartao":
+            res.append(("", " \n" * 4))
         if res and res[-1][1].endswith("\n"):
             res[-1] = (res[-1][0], res[-1][1][:-1])
+        return res
 
+    def get_detail_text():
+        """Painel de detalhes do item focado (só no compacto)."""
+        columns = _colunas()
+        modo, _w, _h, _b = _layout(columns)
+        if modo != "compacto" or not ordem:
+            return []
+        entrada = ordem[cursor_pos]
+        meta = {k: v for k, v in entrada.items() if not k.startswith("_")}
+        res = [("class:meta", " " + "─" * max(8, columns - 2) + "\n")]
+        for estilo, texto in linhas_detalhe_compacto(meta, item_category, columns):
+            res.append((estilo, texto + "\n"))
         return res
 
     def get_footer_text():
-        try:
-            columns = get_app().output.get_size().columns
-        except Exception:
-            columns, _ = shutil.get_terminal_size((80, 24))
-
-        is_table, widths, headers, borders = _get_table_layout(columns, is_multi, item_category)
+        columns = _colunas()
+        modo, _w, _h, borders = _layout(columns)
         res = []
-
-        if is_table and options_dicts:
-            table_prefix = " " * (5 if is_multi else 3)
-            res.append(("class:meta", table_prefix + borders["bot"] + "\n"))
-
+        if modo == "tabela" and ordem:
+            pref = " " * (5 if is_multi else 3)
+            res.append(("class:meta", pref + borders["bot"] + "\n"))
         res.append(("", "\n"))
-
-        if options_dicts:
-            res.append(("class:meta", f" Item {cursor_pos + 1} de {len(options_dicts)}\n"))
-
+        if ordem:
+            res.append((
+                "class:meta",
+                f" Item {cursor_pos + 1} de {len(ordem)}"
+                f" · ordem: {criterio} · layout: {modo}\n",
+            ))
         if is_multi:
             res.append(("class:checkbox", f" * Selecionados: {len(selected_indices)}\n"))
-            footer_msg = " [↑↓/jk] Mover   [Espaço] Selecionar   [t] Todos   [1-9] Ir para   [Enter] Confirmar"
+            msg = (" [↑↓/jk] Mover  [Espaço] Selecionar  [t] Todos  [o] Ordenar"
+                   "  [c] Compacto  [Enter] Confirmar")
         elif item_category == "artist":
-            footer_msg = " [↑↓/jk] Mover   [1-9] Ir para   [Enter] Abrir artista"
+            msg = " [↑↓/jk] Mover  [o] Ordenar  [c] Compacto  [Enter] Abrir artista"
         else:
-            footer_msg = " [↑↓/jk] Mover   [1-9] Ir para   [Enter] Confirmar"
+            msg = " [↑↓/jk] Mover  [o] Ordenar  [c] Compacto  [Enter] Confirmar"
+        from ultra_core.ui.texto import truncar
 
-        if get_cwidth(footer_msg) > columns:
-            trunc_msg = ""
-            w = 0
-            for char in footer_msg:
-                cw = get_cwidth(char)
-                if w + cw > columns - 1:
-                    break
-                trunc_msg += char
-                w += cw
-            res.append(("class:footer", trunc_msg + "\n"))
-        else:
-            res.append(("class:footer", footer_msg + "\n"))
-
+        res.append(("class:footer", truncar(msg, max(8, columns - 1)) + "\n"))
         return res
 
-    header_window = Window(content=FormattedTextControl(text=get_header_text), dont_extend_height=True)
-    list_window = Window(
-        content=FormattedTextControl(text=get_list_text, focusable=True),
-        scroll_offsets=ScrollOffsets(top=2, bottom=8),
-        wrap_lines=False,
-    )
-    footer_window = Window(content=FormattedTextControl(text=get_footer_text), dont_extend_height=True)
-
-    layout = Layout(HSplit([header_window, list_window, footer_window]))
+    layout = Layout(HSplit([
+        Window(content=FormattedTextControl(text=get_header_text),
+               dont_extend_height=True),
+        Window(content=FormattedTextControl(text=get_list_text, focusable=True),
+               scroll_offsets=ScrollOffsets(top=2, bottom=8), wrap_lines=False),
+        Window(content=FormattedTextControl(text=get_detail_text),
+               dont_extend_height=True),
+        Window(content=FormattedTextControl(text=get_footer_text),
+               dont_extend_height=True),
+    ]))
     app = Application(
-        layout=layout, key_bindings=bindings, full_screen=True, style=pt_style, mouse_support=True,
+        layout=layout, key_bindings=bindings, full_screen=True,
+        style=tema_atual(), mouse_support=True,
     )
-
     res = await app.run_async()
     if isinstance(res, Exception):
         raise res
     return res
+
 
 
 class TidalDL:
@@ -622,7 +493,9 @@ class TidalDL:
             raise AuthenticationError("Você não está logado. Rode: tidal-dl login")
         if self._http is None:
             self._http = create_client(
-                requests_per_minute=self.settings.requests_per_minute, retries=self.settings.retries
+                requests_per_minute=self.settings.requests_per_minute,
+                retries=self.settings.retries,
+                proxy=proxy_efetivo(self.settings),
             )
         self.api = TidalAPI(self._http, creds, on_refresh=self._persist)
         await self.api.ensure_token()
@@ -686,7 +559,20 @@ class TidalDL:
         kind, ident = parsed
         return await self.download_from_id(ident, kind, include_eps=include_eps)
 
+    def _seletor_kwargs(self) -> dict:
+        """Layout/ordenação do seletor vindos do config (iguais ao qobuz)."""
+        return {
+            "layout_preferencia": self.settings.interactive_layout,
+            "ordenar": "data_desc" if self.settings.interactive_sort_date else "relevancia",
+        }
+
     async def download_urls(self, urls: list[str], *, include_eps: bool = False) -> dict:
+        import time
+
+        lote = len(urls) > 1
+        comeco = time.monotonic()
+        if lote:
+            ui.header("LOTE", [("URLs", str(len(urls)))])
         ok = failed = 0
         for u in urls:
             try:
@@ -697,6 +583,11 @@ class TidalDL:
                 ui.error(f"{u}: {exc}")
                 good = False
             ok, failed = (ok + 1, failed) if good else (ok, failed + 1)
+        if lote:
+            ui.summary_downloads(
+                "DO LOTE", f"{len(urls)} URLs", ok, len(urls),
+                failed=failed, elapsed=time.monotonic() - comeco,
+            )
         return {"ok": ok, "failed": failed}
 
     # -- busca -------------------------------------------------------------
@@ -752,7 +643,7 @@ class TidalDL:
             return False
         options = [self._search_option(kind, it) for it in items]
         try:
-            picks = await _tui_select(f"RESULTADOS: {query}", options, is_multi=True, item_category=kind)
+            picks = await _tui_select(f"RESULTADOS: {query}", options, is_multi=True, item_category=kind, **self._seletor_kwargs())
         except KeyboardInterrupt:
             ui.info("Cancelado.")
             return False
@@ -775,14 +666,16 @@ class TidalDL:
             ql = QUALITY_SHORT.get(a.audio_quality, a.audio_quality or "?")
             return {"id": str(a.id), "meta": {
                 "title": a.full_title, "artist": a.album_artist, "type": a.release_type,
-                "year": a.year, "tracks_count": a.number_of_tracks, "quality": ql,
+                "year": a.year, "date": a.release_date,
+                "tracks_count": a.number_of_tracks, "quality": ql,
             }}
         if kind == "track":
             t = Track.from_dict(item)
             ql = QUALITY_SHORT.get(t.audio_quality, t.audio_quality or "?")
             return {"id": str(t.id), "meta": {
                 "title": t.full_title, "artist": t.artist_names, "album": t.album_title,
-                "type": "Faixa", "duration": human_duration(t.duration), "quality": ql,
+                "type": "Faixa", "duration": human_duration(t.duration),
+                "year": t.year, "date": t.release_date, "quality": ql,
             }}
         if kind == "playlist":
             p = Playlist.from_dict(item)
@@ -855,25 +748,68 @@ class TidalDL:
         return await self._select_and_download(f"MEUS FAVORITOS: {choice}", kind, raw_items)
 
     async def _interactive_search_loop(self, kind: str) -> bool:
-        """Pede o termo e executa uma seleção nesta invocação.
+        """Pede o termo (caixa de busca do núcleo, com histórico ↑/↓) e
+        executa uma seleção nesta invocação.
 
         Ctrl+C/Esc cancela a tela atual; depois de uma seleção/download o
         controle volta ao chamador, em vez de reabrir o menu interativo.
         """
-        session = PromptSession()
+        from ultra_core.ui import HistoricoBusca, render_caixa_busca
+
+        from tidal_dl.interactive_ui import tema_prompt_atual
+
         rotulo = {"album": "álbuns", "track": "faixas", "artist": "artistas", "playlist": "playlists"}[kind]
+        # Modelo ↑/↓ do núcleo (dedup/limite) + persistência local simples
+        # ao lado do config.ini (o núcleo não grava arquivo).
+        historico = HistoricoBusca()
+        arquivo_hist = os.path.join(
+            get_config_paths()["config_path"], "search-history.txt"
+        )
+        termos: list[str] = []
+        try:
+            with open(arquivo_hist, encoding="utf-8") as arquivo:
+                termos = [linha.strip() for linha in arquivo if linha.strip()]
+        except OSError:
+            termos = []
+        for termo in termos:
+            historico.registrar(termo)
+
+        class _HistoricoPT(History):
+            """Adaptador prompt_toolkit sobre o HistoricoBusca do núcleo."""
+
+            def load_history_strings(self):
+                yield from reversed(termos)
+
+            def store_string(self, string):
+                historico.registrar(string)
+                if string.strip() and (not termos or termos[-1] != string.strip()):
+                    termos.append(string.strip())
+                    del termos[:-50]
+                    try:
+                        os.makedirs(os.path.dirname(arquivo_hist), exist_ok=True)
+                        with open(arquivo_hist, "w", encoding="utf-8") as arquivo:
+                            arquivo.write("\n".join(termos) + "\n")
+                    except OSError:
+                        pass  # histórico é conforto, nunca bloqueia a busca
+
+        session = PromptSession(history=_HistoricoPT())
         any_ok = False
         while True:
-            ui.section(f"BUSCAR {rotulo.upper()}")
-            prompt_message = FormattedText([
-                ("class:prompt_text", " O que você está procurando? "),
-                ("class:prompt_hint", "[Ctrl+C volta ao menu]\n"),
-                ("class:prompt_cursor", " ❯ "),
-            ])
+            caixa = render_caixa_busca(
+                f"BUSCAR {rotulo.upper()}",
+                placeholder="O que você está procurando?",
+                terminal=ui.padrao,
+            )
+            ui.emit_always("\n" + "\n".join(caixa[:-1]))
             try:
-                query = await session.prompt_async(prompt_message, style=prompt_style)
+                query = await session.prompt_async(
+                    FormattedText([("class:prompt_cursor", " ❯ ")]),
+                    style=tema_prompt_atual(),
+                )
             except (EOFError, KeyboardInterrupt):
                 return any_ok
+            finally:
+                ui.emit_always(caixa[-1])
             query = query.strip()
             if not query:
                 continue
@@ -890,7 +826,7 @@ class TidalDL:
         (busca normal OU favoritos) + download do que for escolhido."""
         options = [self._search_option(kind, it) for it in raw_items]
         try:
-            picks = await _tui_select(title, options, is_multi=True, item_category=kind)
+            picks = await _tui_select(title, options, is_multi=True, item_category=kind, **self._seletor_kwargs())
         except KeyboardInterrupt:
             ui.info("Cancelado.")
             return False

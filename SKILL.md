@@ -16,8 +16,8 @@ Versão do pacote: `0.2.3` (`tidal_dl/__init__.py`).
 ## 2. Regras que não se quebram
 
 - **Núcleo 100% Python puro**: instala no a-Shell (iOS/iPadOS) sem compilar
-  nada. Dependências obrigatórias: `ultra-core>=0.3.0,<0.4` (núcleo
-  compartilhado de letras, tags e biblioteca, Python puro), `httpx`, `mutagen`, `colorama`,
+  nada. Dependências obrigatórias: `ultra-core>=0.4.0,<0.5` (núcleo
+  compartilhado de letras, tags, biblioteca, UI e config, Python puro), `httpx`, `mutagen`, `colorama`,
   `prompt_toolkit`, `tqdm`. Recursos compilados (`rapidfuzz`, `brotli`,
   `cryptography`, `keyring`) são extras opcionais com degradação elegante.
 - **Somente streams sem criptografia de áudio.** Vídeo HLS com AES-128 é o
@@ -85,19 +85,27 @@ Versão do pacote: `0.2.3` (`tidal_dl/__init__.py`).
   `--auditar`/`--json`/`--limit`, tags/capa/sentinela do núcleo; o
   inspetor completo do qobuz — navegador, espectro, `--comparar` — ficou
   p/ fatia seguinte).
-- `tidal_dl/cli.py` + `commands.py` + `core.py` + `ui.py` +
-  `interactive_ui.py`: CLI, modo interativo (prompt_toolkit; comandos
-  `search`/`interactive`/`fun`/`i`), progresso sequencial/paralelo.
-  Flags globais `--quiet`/`--verbose`/`--no-color` valem antes e depois do
-  subcomando (default SUPPRESS nos subparsers); o assistente de
-  configuração pergunta a `accent_color` (`_pick_accent_color`, presets de
-  `color.ACCENT_PRESETS`, mesmos do qobuz). Multi-disco: subpasta `CD 01`
-  + nome normal (`track_format`); `multiple_disc_track_format` é só
-  compatibilidade de config.ini. Pasta Atmos: `[ATMOS]`, sem espaço.
+- UI/config (Fase 4): `tidal_dl/ui.py`/`color.py`/`interactive_ui.py` são
+  fachadas sobre `ultra_core.ui` (terminal/caixas `accent_color`, árvore
+  `[01/15]` com ramos ao vivo no sequencial e bloco atômico
+  Arquivo/Origem/Letras no paralelo, home/help/doctor em painéis, seletor
+  tabela/cartão/compacto com ordenar e tons do accent, busca em caixa com
+  histórico); a tela prompt_toolkit continua local em `core.py`
+  (`_tui_select`). `settings.py` lê a tabela unificada do núcleo
+  (`ultra_core.configuracao`, seção `[tidal]`, extras de vídeo/proxy;
+  chaves antigas migram, nova manda; `max_workers` padrão 3,
+  `embedded/saved_art_size` padrão `org`). `config
+  show|path|get|set|completar|reset`, assistente com `escolher_accent` do
+  núcleo; bônus `completion` (parser real), `update` (só confere no PyPI),
+  `proxy`/`--proxy`, `--progress-json`, `--ui`, `--log-level`, `-v`.
+  Fora desta fatia de propósito: `retry`, `sync/import-playlist`, hooks,
+  perfis, inspetor completo. Multi-disco: subpasta `CD 01` + nome normal
+  (`track_format`); `multiple_disc_track_format` é só compatibilidade de
+  config.ini. Pasta Atmos: `[ATMOS]`, sem espaço.
 
 ## 4. Qualidade
 
-- `pytest` (389 testes em 2026-12-13), Ruff com política declarada no
+- `pytest` (399 testes em 2026-12-13), Ruff com política declarada no
   `pyproject.toml` (`E9,F` no repositório inteiro; ampliar aos poucos),
   mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
   (corrigir um a um e tirar da lista), Vulture `--min-confidence 80`.
@@ -115,7 +123,8 @@ mantendo os dois programas e suas CLIs. Fases: 0) release de retomada
 PyPI, qobuz e tidal dependendo dele); 2) tags (concluída em 2026-12-13: ultra-core 0.2.0 no PyPI, gravação
 delegada ao núcleo e comando `tags` mínimo); 3) biblioteca (adotada em
 2026-12-13 sobre o ultra-core 0.3.0 ainda não publicado — PR aguardando
-a publicação p/ o CI passar); 4) UI/config;
+a publicação p/ o CI passar); 4) UI/config (adotada em 2026-12-13 sobre o ultra-core 0.4.0 ainda
+não publicado — PR aguardando a publicação p/ o CI passar);
 5) reavaliar um terceiro serviço como adaptador. Auth, API, manifesto e
 orquestração (`cli`/`core`/`downloader`) ficam em cada programa.
 Limitação conhecida do ultra-core 0.1: sem ponto de extensão público para
@@ -127,6 +136,7 @@ sugestões para o ultra-core 0.2.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-13 | **Fase 4 — UI/config pelo ultra-core + completion/update:** dependência `ultra-core>=0.4.0,<0.5`; fachadas `ui`/`color`/`interactive_ui` sobre `ultra_core.ui` (árvore paralela atômica e sequencial ao vivo, caixas accent, home/help/doctor em painéis, seletor compacto/ordenar/tons do accent, busca em caixa com histórico); `settings` na tabela unificada com migração das chaves antigas (`max_workers` padrão 3, capas `org`); `config show/path/get/set/completar/reset` + wizard com `escolher_accent`; bônus `completion`, `update` (só confere), `proxy`, `--progress-json`; fora de propósito: retry, sync/import-playlist, hooks, perfis, inspetor completo; 10 testes novos de contrato snapshot/config | `tidal_dl/ui.py`, `tidal_dl/color.py`, `tidal_dl/interactive_ui.py`, `tidal_dl/settings.py`, `tidal_dl/downloader.py`, `tidal_dl/core.py`, `tidal_dl/cli.py`, `tidal_dl/commands.py`, `tidal_dl/welcome.py`, `tidal_dl/doctor.py`, `tidal_dl/completion.py`, `tidal_dl/atualizacao.py`, `tidal_dl/net.py`, `tests/unit/test_ui_config_ultra_core.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Fase 3 — biblioteca pelo ultra-core + duplicates/cleanup/organize/inspect:** dependência `ultra-core>=0.3.0,<0.4`; `vocabulario.py` + shims `library_db`/`db`/`sentinel`/`library_scan` sobre `ultra_core.biblioteca` (catálogo v6 migração v1 sem perda, dedup único, sentinela payload único lendo qobuz antigo, scan misto no mesmo catálogo); nomes únicos (templates `{quality_tag}`/título base/`🅴`, `Playlist/` singular sem índice, `.m3u8` EXTINF, fullwidth+reservados, truncamento no meio, release-type heurístico; config antigo mantido); comandos `duplicates` (`--mover/--desfazer/--por-isrc/--versoes/--historico/--json` + `identidade.py`/`historico.py`), `cleanup`, `organize` (journal/undo) e `inspect` expandido (`--resumo/--auditar`); 22 testes novos | `tidal_dl/vocabulario.py`, `tidal_dl/library_db.py`, `tidal_dl/db.py`, `tidal_dl/sentinel.py`, `tidal_dl/library_scan.py`, `tidal_dl/constants.py`, `tidal_dl/settings.py`, `tidal_dl/utils.py`, `tidal_dl/models.py`, `tidal_dl/downloader.py`, `tidal_dl/duplicates_cmd.py`, `tidal_dl/identidade.py`, `tidal_dl/historico.py`, `tidal_dl/library_cleanup.py`, `tidal_dl/library_organizer.py`, `tidal_dl/inspect_cmd.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tests/unit/test_biblioteca_ultra_core.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Unificação lote 1 (parte Tidal):** COMMENT técnico no formato do qobuz com vocabulário Tidal + link tags no download; `LABEL`; `GENRE` morto removido (modelo sem gênero, nada inventado); só `DATE` sem `YEAR`; `COPYRIGHT` sem `n/a`; ReplayGain cru; preservação de tags desconhecidas igual ao qobuz (fim da limpeza total); multi-disco sem duplicar (`CD 01` + nome normal); seletor de `accent_color` no wizard; aliases `interactive`/`search`; `--delay` float confirmado; flags globais após o subcomando; `[ATMOS]` sem espaço; texto do `--quiet`; teste de contrato com álbum fictício + preservação de `QOBUZTRACKID` | `tidal_dl/metadata.py`, `tidal_dl/downloader.py`, `tidal_dl/constants.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/welcome.py`, `tests/unit/test_unificacao_lote1.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Fase 0 — release 0.2.2 de retomada:** versão 0.1.1 → 0.2.2 juntando as seções não lançadas 0.2.1/0.2.2 do changelog; corrigido `NameError` nos comandos `lyrics`/`inspect` (`directory` usado antes da definição); removidos `downloader.py.bak`, `validar_testes.py` e `setup.py`; criados este `SKILL.md` e o `todo.md`; Ruff `E9,F` declarado, mypy com baseline e Vulture configurados no `pyproject.toml` (workflow de CI aguarda adição manual); `CustomHelpFormatter` respeita `max_help_position`; handler de SIGINT com parâmetros `_` | `tidal_dl/__init__.py`, `tidal_dl/cli.py`, `tidal_dl/commands.py`, `tidal_dl/core.py`, `tidal_dl/progress.py`, `CHANGELOG.md`, `pyproject.toml`, `SKILL.md`, `todo.md` |

@@ -93,7 +93,7 @@ tidal-dl -r            # roda o assistente de configuração (cria ou substitui 
 tidal-dl -p            # apaga o banco de downloads-já-feitos (tidal_dl.db) -- não mexe nos arquivos
 ```
 
-Na primeira vez que você rodar qualquer comando sem ter um `config.ini`, o assistente roda sozinho.
+Na primeira vez que você rodar um comando de download/login sem ter um `config.ini`, o assistente roda sozinho (`config`, `doctor`, `completion` e `update` funcionam antes, sem assistente).
 
 ## 🔑 Login
 
@@ -134,21 +134,24 @@ tidal-dl search -t track get lucky       # tipos: album | track | artist | playl
 tidal-dl lucky -t album -n 3 pink floyd  # baixa direto os 3 primeiros
 
 tidal-dl stats                           # estatísticas do que você baixou
+tidal-dl completion zsh                  # script de autocompletar (bash|zsh|fish)
+tidal-dl update                          # confere versão nova no PyPI (não instala)
 ```
 
 Qualidades (`-q`): `0` AAC 96 · `1` AAC 320 · `2` FLAC 16/44.1 · `3` Hi-Res legado · `4` FLAC até 24/192.
 
-As flags globais `--quiet` (mostra só avisos e erros), `--verbose` e `--no-color` valem antes **e depois** do subcomando (ex.: `tidal-dl dl URL --quiet`), igual ao qobuz-dl-ultra. O assistente de configuração (`tidal-dl config` / `-r`) também pergunta a **cor de destaque** (`accent_color`: 8 presets ou RGB personalizado, mesmos do qobuz).
+As flags globais `--quiet` (mostra só avisos e erros), `-v`/`--verbose`, `--no-color`, `--ui auto|cartao|compacto|tabela` (layout do seletor), `--log-level` e `--proxy URL` valem antes **e depois** do subcomando (ex.: `tidal-dl dl URL --quiet`), igual ao qobuz-dl-ultra. A tela inicial, a ajuda (`--help`) e o `doctor` saem nos mesmos painéis do qobuz, na sua **cor de destaque** (`accent_color`: presets ou RGB personalizado no assistente de configuração, com preview). O seletor interativo tem layout compacto (tecla `c`), ordenação (tecla `o`: relevância/data/título/artista/qualidade) e busca em caixa com histórico (↑/↓).
 
 Opções úteis: `-d PASTA`, `-ff` / `-tf` (formatos), `--max-workers N` (1 = sequencial com barra; >1 = paralelo), `--delay SEG` (força sequencial), `--no-progress`, `--no-db`, `--no-lyrics`, `--no-lyrics-fallback`, `--no-cover`, `--no-sentinel`, `--remux auto|python|ffmpeg|none`, `--video-directory PASTA`, `--video-quality low|medium|high`.
 
 ### Modo sequencial x paralelo
 
-* **Sequencial** (`--max-workers 1`, o padrão): uma faixa por vez, com barra de progresso em tempo real. Melhor para acompanhar o que está acontecendo e para conexões instáveis (cada faixa retoma de onde parou se cair).
-* **Paralelo** (`--max-workers N`, N > 1): várias faixas ao mesmo tempo. Barras desenhadas por cima umas das outras ficam ilegíveis, então cada faixa mostra uma linha "Em Progresso" e depois "Concluído".
+* **Sequencial** (`--max-workers 1`): uma faixa por vez, com barra de progresso e os ramos da árvore ao vivo (`[01/15] Baixando: …`, `├─ Áudio transferido`, `├─ Letras: …`, `└─ Concluído: …`), igual ao qobuz-dl-ultra. Melhor para acompanhar o que está acontecendo e para conexões instáveis (cada faixa retoma de onde parou se cair).
+* **Paralelo** (`--max-workers N`, N > 1; **o padrão agora é 3**, igual ao qobuz — quem tem `max_workers` no `config.ini` mantém o seu): várias faixas ao mesmo tempo, sem barras; cada faixa fecha num bloco único com `Arquivo`/`Origem`/`Letras`.
 * `--delay` sempre força o modo sequencial ("Safety Delay"), mesmo com `--max-workers` alto.
+* `--progress-json` emite o progresso em JSON (uma linha por evento), para scripts.
 
-Cada álbum/faixa/playlist termina com um resumo (📊) mostrando quantas faixas foram baixadas, puladas, tiveram fallback de qualidade ou falharam.
+Cabeçalho (`ÁLBUM`/`FAIXA`/`PLAYLIST`/`LOTE`) e resumo (`RESUMO DO ÁLBUM` etc.) saem em caixa na cor de destaque, mostrando baixadas, já existentes, falhas e o diagnóstico de qualidade.
 
 ### Variáveis de formatação
 
@@ -196,7 +199,18 @@ tidal-dl inspect [ARQUIVO_OU_PASTA] [--resumo] [--auditar] [--json] [--limit N]
 
 ## ⚙️ Configuração
 
-`tidal-dl config` abre um assistente; `tidal-dl config --show` mostra tudo; `--reset` apaga. O arquivo é o `config.ini` (seção `[tidal]`), em:
+`tidal-dl config` abre um assistente; as ações scriptáveis são as mesmas do qobuz:
+
+```sh
+tidal-dl config show              # tudo, em painel (atalho: config --show)
+tidal-dl config path              # caminho do config.ini
+tidal-dl config get quality       # lê uma chave (só o valor)
+tidal-dl config set quality 2     # grava validando (cria o arquivo se preciso)
+tidal-dl config completar         # acrescenta as chaves que faltam com o padrão
+tidal-dl config reset             # assistente de novo (atalho global: -r)
+```
+
+O arquivo é o `config.ini` (seção `[tidal]`), em:
 
 | Ambiente | Pasta |
 |---|---|
@@ -205,7 +219,7 @@ tidal-dl inspect [ARQUIVO_OU_PASTA] [--resumo] [--auditar] [--json] [--limit N]
 | Windows | `%APPDATA%\tidal-dl\` |
 | Qualquer | `$CONFIG_DIR/tidal-dl/` (tem prioridade) |
 
-Chaves principais: `directory`, `video_directory`, `quality`, `video_quality`, `allow_quality_fallback`, `folder_format`, `track_format`, `embed_art`, `save_cover_file`, `lyrics`, `lyrics_fallback`, `lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`, `save_lrc`, `max_workers`, `progress_bar`, `retries`, `remux`, `no_database`, `write_sentinel`, `disable_keyring`. Argumento na linha de comando > `config.ini` > padrão.
+Chaves principais (mesmos nomes/polaridades/padrões do qobuz-dl-ultra): `directory`, `video_directory`, `quality`, `video_quality`, `allow_quality_fallback`, `folder_format`, `track_format`, `embed_art`, `save_cover_file`, `embedded_art_size`/`saved_art_size` (`org` = maior capa), `lyrics`, `lyrics_fallback`, `lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`, `save_lrc`, `max_workers` (padrão 3), `progress_bar`, `progress_json`, `interactive_layout`, `interactive_sort_date`, `default_limit`, `accent_color` (`R;G;B`), `proxy` (ou `--proxy`/`TIDAL_DL_PROXY`/`HTTPS_PROXY`), `retries`, `remux`, `no_database`, `write_sentinel`, `disable_keyring`. Chaves antigas (`default_quality`, `no_fallback`, `fetch_lyrics`, `no_lrc_files`, `cover_size`, `default_folder`…) continuam lidas e migram para os nomes novos; a chave nova manda quando as duas existem. Argumento na linha de comando > `config.ini` > padrão.
 
 ## 🔧 Solução de problemas
 

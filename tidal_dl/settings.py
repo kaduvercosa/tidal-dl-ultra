@@ -1,19 +1,33 @@
 """Configuração do tidal-dl-ultra (config.ini) e settings em runtime.
 
-Espelha o papel do settings.py do qobuz-dl-ultra: uma classe com defaults,
-leitura do ``config.ini`` e sobreposição pelos argumentos de linha de comando
-(argumento explícito > config.ini > default).
+Fase 4 do núcleo compartilhado: nomes, polaridades e defaults das chaves
+comuns são os da tabela única do ultra-core
+(``ultra_core.configuracao.CHAVES_COMUNS``) -- os mesmos do qobuz-dl-ultra.
+A leitura migra as chaves antigas dos dois programas (``default_quality``,
+``no_fallback``, ``fetch_lyrics``/``embed_lyrics``, ``no_lrc_files``,
+``cover_size`` -> ``embedded_art_size``/``saved_art_size``,
+``default_folder`` -> ``directory``): a chave nova manda quando existe, a
+antiga continua valendo quando é a única presente, e nenhum config.ini
+existente precisa mudar. Valor inválido é erro claro nomeando a chave.
+
+Só o que a plataforma impõe fica fora da tabela comum, como extras do
+Tidal: vídeo (``video_directory``/``video_quality``/``remux``), a cascata
+de letras opcional (``lyrics_fallback``) e ``proxy``.
 """
 
 from __future__ import annotations
 
-import configparser
 import os
 from dataclasses import dataclass, field, fields
 from typing import Any
 
-from ultra_core.biblioteca.nomes import (
-    PLACEHOLDERS_PASTA_PLAYLIST,
+from ultra_core.biblioteca.nomes import PLACEHOLDERS_PASTA_PLAYLIST
+from ultra_core.configuracao import (
+    ChaveConfig,
+    ErroConfig,
+    ler_config,
+    ler_valores,
+    secao_padrao,
 )
 
 from tidal_dl.constants import (
@@ -37,6 +51,58 @@ from tidal_dl.utils import (
 
 SECTION = "tidal"
 
+# Defaults que são do serviço (a tabela comum deixa ``directory``/``quality``
+# sem default de propósito: pasta e escala de qualidade são da plataforma).
+# ``max_workers=3`` é o default unificado da tabela (o tidal usava 1; quem
+# já tem a chave no config.ini continua com o valor dele).
+# ``accent_color`` vazio = azul-aço padrão do núcleo (o assistente grava o
+# valor escolhido; ``config completar`` acrescenta o padrão explícito).
+_PADROES_PROGRAMA: dict[str, Any] = {
+    "directory": None,  # resolvido por default_download_folder()
+    "quality": DEFAULT_QUALITY,
+    "accent_color": "",
+    "folder_format": DEFAULT_FOLDER,
+    "track_format": DEFAULT_TRACK,
+    "multiple_disc_track_format": DEFAULT_MULTIPLE_DISC_TRACK,
+    "playlist_folder": DEFAULT_PLAYLIST_FOLDER,
+}
+
+# Chaves só do Tidal (vídeo/Atmos é da plataforma), na mesma tabela.
+CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
+    ChaveConfig("video_directory", "texto", None, descricao="pasta de downloads de vídeo"),
+    ChaveConfig(
+        "video_quality", "escolha", "high",
+        opcoes=("low", "medium", "high"), descricao="qualidade de vídeo",
+    ),
+    ChaveConfig(
+        "remux", "escolha", "auto",
+        opcoes=("auto", "python", "ffmpeg", "none"),
+        descricao="como converter o DASH em FLAC",
+    ),
+    ChaveConfig(
+        "lyrics_fallback", "bool", "true",
+        descricao="cascata do ultra-core quando o Tidal não tem letra sincronizada",
+    ),
+    ChaveConfig(
+        "proxy", "texto", "",
+        descricao="proxy HTTP(S) (ex.: http://host:porta); vazio = direto/env",
+    ),
+)
+
+
+def tamanho_capa(valor: Any) -> int:
+    """``embedded_art_size``/``saved_art_size`` -> lado em px p/ a CDN.
+
+    ``org`` (default unificado, o maior que o Tidal entrega) e qualquer
+    valor não numérico viram 1280, o tamanho histórico do tidal; número
+    explícito (ex.: ``640``, ou o antigo ``cover_size = 1280`` migrado)
+    vale como está.
+    """
+    texto = str(valor or "").strip().lower()
+    if texto.isdigit() and int(texto) > 0:
+        return int(texto)
+    return 1280
+
 
 @dataclass
 class TidalDLSettings:
@@ -50,8 +116,11 @@ class TidalDLSettings:
     multiple_disc_track_format: str = DEFAULT_MULTIPLE_DISC_TRACK
     embed_art: bool = True
     save_cover_file: bool = True  # cover.jpg na pasta do álbum
-    cover_size: int = 1280
-    lyrics: bool = True  # embute letra
+    # Tamanhos de capa separados, iguais ao qobuz (default "org" = maior).
+    # O antigo cover_size único migra para os dois na leitura.
+    embedded_art_size: str = "org"
+    saved_art_size: str = "org"
+    lyrics: bool = True  # busca e embute letra sincronizada
     lyrics_fallback: bool = True  # cascata do ultra-core quando o Tidal não tem letra sincronizada
     lyrics_providers: str = ""  # fontes da cascata separadas por vírgula; "" = todas
     lyrics_word_sync: bool = False  # sincronização por palavra quando a fonte oferece
@@ -60,14 +129,30 @@ class TidalDLSettings:
     no_database: bool = False
     write_sentinel: bool = True
     disable_keyring: bool = field(default_factory=is_ios)  # a-Shell não tem keyring
-    max_workers: int = 1  # 1 = sequencial (com barra); >1 = paralelo (sem barras)
+    max_workers: int = 3  # default unificado; 1 = sequencial (com barra), >1 = paralelo
     progress_bar: bool = True
+    progress_json: bool = False  # progresso em JSON (mesma chave do qobuz)
+    interactive_layout: str = "auto"  # auto | cartao | compacto | tabela
+    interactive_sort_date: bool = False  # seletor ordenado por data
+    default_limit: int = 500
     retries: int = 5
     requests_per_minute: int = 240
     delay: float = 0.0  # pausa (s) entre faixas
     remux: str = "auto"  # auto | python | ffmpeg | none
     playlist_folder: str = DEFAULT_PLAYLIST_FOLDER  # "Playlist/{playlist_title}" (singular, igual ao qobuz)
     accent_color: str = ""
+    proxy: str = ""
+
+    # Compatibilidade: o tamanho único antigo continua legível como o da
+    # capa embutida (quem gravava cover_size=1280 lê o mesmo número).
+    @property
+    def cover_size(self) -> int:
+        return tamanho_capa(self.embedded_art_size)
+
+    @cover_size.setter
+    def cover_size(self, valor: int) -> None:
+        self.embedded_art_size = str(valor)
+        self.saved_art_size = str(valor)
 
     # -- validação ---------------------------------------------------------
 
@@ -79,6 +164,11 @@ class TidalDLSettings:
         self.video_quality = (self.video_quality or "HIGH").upper()
         if self.video_quality not in ("LOW", "MEDIUM", "HIGH"):
             raise ConfigError(f"video_quality inválida: {self.video_quality} (use LOW, MEDIUM ou HIGH)")
+        if self.interactive_layout not in ("auto", "cartao", "compacto", "tabela"):
+            raise ConfigError(
+                f"interactive_layout inválido: {self.interactive_layout} "
+                "(use auto, cartao, compacto ou tabela)"
+            )
         self.max_workers = max(1, min(int(self.max_workers), 16))
         self.retries = max(1, min(int(self.retries), 10))
         for name, tpl, allowed in (
@@ -98,31 +188,37 @@ class TidalDLSettings:
 
     @classmethod
     def from_config(cls, config_file: str) -> "TidalDLSettings":
-        cfg = configparser.ConfigParser(interpolation=None)
-        try:
-            cfg.read(config_file, encoding="utf-8")
-        except configparser.Error as exc:
-            raise ConfigError(f"config.ini ilegível: {exc}") from exc
+        """Lê o config.ini pela tabela unificada do núcleo (com migração).
+
+        Seção ``[tidal]`` quando existe, senão ``[DEFAULT]`` (formato
+        antigo). Chave desconhecida é ignorada; valor inválido levanta
+        ``ConfigError`` nomeando a chave -- nada de fallback silencioso.
+        """
         base = cls()
-        if not cfg.has_section(SECTION):
+        if not os.path.isfile(config_file):
             return base
-        kwargs: dict[str, Any] = {}
-        for f in fields(cls):
-            if not cfg.has_option(SECTION, f.name):
-                continue
-            raw = cfg.get(SECTION, f.name)
-            default = getattr(base, f.name)
-            try:
-                if isinstance(default, bool):
-                    kwargs[f.name] = cfg.getboolean(SECTION, f.name)
-                elif isinstance(default, int):
-                    kwargs[f.name] = int(raw)
-                elif isinstance(default, float):
-                    kwargs[f.name] = float(raw)
-                else:
-                    kwargs[f.name] = raw
-            except ValueError as exc:
-                raise ConfigError(f"valor inválido em [{SECTION}] {f.name}={raw!r}") from exc
+        try:
+            cfg = ler_config(config_file)
+            secao = secao_padrao(cfg, SECTION)
+            padroes = {
+                nome: (getattr(base, nome) if valor is None else valor)
+                for nome, valor in _PADROES_PROGRAMA.items()
+            }
+            # disable_keyring: no iOS o padrão é automático (a-Shell sem
+            # keyring); a tabela comum diz false, o programa injeta o dele.
+            padroes["disable_keyring"] = base.disable_keyring
+            padroes["video_directory"] = base.video_directory
+            valores = ler_valores(
+                cfg, secao, extras=CHAVES_EXTRAS, padroes_programa=padroes
+            )
+        except ErroConfig as exc:
+            raise ConfigError(str(exc)) from exc
+        nomes = {f.name for f in fields(cls)}
+        kwargs = {nome: valor for nome, valor in valores.items() if nome in nomes}
+        # video_quality na tabela é minúscula (escolha); em runtime é o
+        # enum da API em maiúsculas, como sempre foi.
+        if "video_quality" in kwargs:
+            kwargs["video_quality"] = str(kwargs["video_quality"]).upper()
         st = cls(**kwargs)
         st.directory = os.path.expanduser(st.directory)
         st.video_directory = os.path.expanduser(st.video_directory)
@@ -134,7 +230,7 @@ class TidalDLSettings:
             "directory": "directory", "video_directory": "video_directory", "quality": "quality",
             "video_quality": "video_quality", "folder_format": "folder_format",
             "track_format": "track_format", "max_workers": "max_workers", "delay": "delay",
-            "remux": "remux",
+            "remux": "remux", "proxy": "proxy",
         }
         for arg, attr in mapping.items():
             val = getattr(args, arg, None)
@@ -148,6 +244,8 @@ class TidalDLSettings:
             self.write_sentinel = False
         if getattr(args, "no_progress", False):
             self.progress_bar = False
+        if getattr(args, "progress_json", False):
+            self.progress_json = True
         if getattr(args, "no_lyrics", False):
             self.lyrics = False
         if getattr(args, "no_lyrics_fallback", False):
@@ -157,6 +255,9 @@ class TidalDLSettings:
         if getattr(args, "no_cover", False):
             self.embed_art = False
             self.save_cover_file = False
+        layout = getattr(args, "ui_layout", None) or getattr(args, "interactive_layout", None)
+        if layout:
+            self.interactive_layout = str(layout)
         if is_ios():
             # ANTES: só prefixava se a variável TIDAL_DL_IOS_HOME estivesse
             # setada explicitamente -- mas is_ios() também detecta o a-Shell
@@ -177,15 +278,30 @@ class TidalDLSettings:
         return self
 
     def save(self, config_file: str) -> None:
-        cfg = configparser.ConfigParser(interpolation=None)
-        cfg.read(config_file, encoding="utf-8")
-        if not cfg.has_section(SECTION):
-            cfg.add_section(SECTION)
-        for f in fields(self):
-            val = getattr(self, f.name)
-            cfg.set(SECTION, f.name, str(val).lower() if isinstance(val, bool) else str(val))
+        """Grava todas as chaves (nomes unificados) preservando o resto.
+
+        Chaves de outra seção ficam; comentários não sobrevivem ao
+        configparser (quem edita preservando o arquivo é o
+        ``config set/completar`` do núcleo). Chaves antigas migradas saem,
+        porque a nova já carrega o valor. Gravação atômica 0600.
+        """
+        import configparser
         import io
 
+        cfg = configparser.ConfigParser(interpolation=None)
+        if os.path.isfile(config_file):
+            cfg.read(config_file, encoding="utf-8")
+        if not cfg.has_section(SECTION):
+            cfg.add_section(SECTION)
+        for antiga in ("cover_size", "default_quality", "default_folder",
+                       "no_fallback", "no_lrc_files", "fetch_lyrics",
+                       "embed_lyrics"):
+            cfg.remove_option(SECTION, antiga)
+        for f in fields(self):
+            val = getattr(self, f.name)
+            if f.name == "video_quality":
+                val = str(val).lower()
+            cfg.set(SECTION, f.name, str(val).lower() if isinstance(val, bool) else str(val))
         buf = io.StringIO()
         cfg.write(buf)
         atomic_write_text(config_file, buf.getvalue(), mode=0o600)

@@ -22,9 +22,9 @@ classifiers = [
 
 # NÚCLEO 100% Python puro: instala no a-Shell (iOS) sem compilar nada.
 dependencies = [
-    # Núcleo compartilhado com o qobuz-dl-ultra (letras, tags e biblioteca); faixa
+    # Núcleo compartilhado com o qobuz-dl-ultra (letras, tags, biblioteca, UI e config); faixa
     # estreita porque a API ainda é 0.x. Python puro, instala no a-Shell.
-    "ultra-core>=0.3.0,<0.4",
+    "ultra-core>=0.4.0,<0.5",
     "httpx",
     "mutagen",
     "colorama>=0.4.6",

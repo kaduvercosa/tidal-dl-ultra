@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import sys
 from typing import Optional
 
 from tidal_dl import db as dbm, ui
 from tidal_dl.auth import CredentialStore, login_device, login_pkce
-from tidal_dl.color import ACCENT_PRESETS, GREEN, OFF, accent_preview
 from tidal_dl.commands import build_parser
 from tidal_dl.constants import QUALITY_LABELS, TMP_PREFIX
 from tidal_dl.core import TidalDL, read_url_file
@@ -24,7 +24,7 @@ from tidal_dl.exceptions import (
     ConfigError,
     TidalDLException,
 )
-from tidal_dl.net import NetworkError, create_client
+from tidal_dl.net import NetworkError, create_client, proxy_efetivo
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.utils import clean_leftovers, get_config_paths
 
@@ -35,7 +35,7 @@ OFFLINE = {
     "duplicates": "duplicates", "dups": "duplicates",
     "cleanup": "cleanup", "clean": "cleanup",
     "organize": "organize", "rename": "organize",
-    "logout": "logout",
+    "logout": "logout", "completion": "completion", "update": "update",
 }
 SYNC = {"sync-favorites", "sf"}
 DOWNLOAD_CMDS = {"dl", "search", "interactive", "fun", "i", "lucky"} | SYNC
@@ -53,7 +53,7 @@ def _load_settings(paths: dict, args) -> TidalDLSettings:
 
 async def cmd_login(args, settings: TidalDLSettings, paths: dict, http=None) -> int:
     store = CredentialStore(paths["credentials_file"], use_keyring=not settings.disable_keyring)
-    http = http or create_client()
+    http = http or create_client(proxy=proxy_efetivo(settings))
     try:
         if getattr(args, "device", False):
             ui.warn("Login por dispositivo: limitado a AAC 320 kbps. Prefira `tidal-dl login`.")
@@ -162,74 +162,137 @@ async def _prompt(text: str, default: str) -> str:
 
 
 def _pick_accent_color(atual: str = "") -> str:
-    """Seletor de cor de destaque do assistente (mesmos presets do qobuz).
+    """Seletor de ``accent_color`` do assistente: o do ultra-core.
 
-    Devolve o ``"R;G;B"`` escolhido para gravar em ``accent_color``; a cor
-    vale a partir da próxima execução (é lida 1x no import de color.py).
-    Enter mantém a cor atual quando ela já é um preset (ou o padrão).
+    Presets + RGB personalizado + preview escuro/claro
+    (``escolher_accent``), igual ao qobuz. Enter mantém o preset atual
+    quando a cor já é um deles (o núcleo, sozinho, voltaria ao padrão).
+    A cor escolhida já vale na sessão (``ui.configure(accent=...)``).
     """
-    ui.section("COR DE DESTAQUE DO PROGRAMA")
-    ui.detail("Aparece em nomes de faixas, cabeçalhos, barras e progresso.", indent=2)
-    padrao = 1
-    for idx, (name, rgb, escape) in enumerate(ACCENT_PRESETS, 1):
-        if rgb and rgb == atual:
-            padrao = idx
-        if escape:
-            preview = accent_preview(escape, "━━ [FAIXA] ARTISTA The Weeknd")
-            ui.emit(f" {idx:2}. {name:<22} {preview}")
-        else:
-            ui.emit(f" {idx:2}. {name}")
-    ui.blank()
-    while True:
-        choice = input(f"Escolha (1-{len(ACCENT_PRESETS)}) [Enter = {padrao}]: ").strip()
-        if not choice:
-            choice = str(padrao)
+    from ultra_core.ui import PRESETS_ACCENT, escolher_accent
+
+    atual_idx = next(
+        (i for i, preset in enumerate(PRESETS_ACCENT, 1) if preset.rgb == atual),
+        0,
+    )
+
+    def ler(prompt: str) -> str:
+        if atual_idx and "Escolha" in prompt:
+            prompt = prompt.replace(
+                "[Enter = 1 padrão]", f"[Enter = {atual_idx} atual]"
+            )
+            return input(prompt).strip() or str(atual_idx)
+        return input(prompt)
+
+    escolhida = escolher_accent(
+        ler=ler,
+        escrever=lambda texto: ui.emit_always(texto),
+        cor=ui.color_enabled(),
+        largura=ui.raw_width(),
+    )
+    ui.configure(accent=escolhida)
+    return escolhida
+
+
+def _config_show(cfg_file: str, st: TidalDLSettings) -> int:
+    """``config show``: painel accent com todas as chaves (proxy redigido)."""
+    painel = ui.painel("CONFIG", cols=72)
+    painel.kv("Arquivo", cfg_file)
+    for key, val in vars(st).items():
+        texto = str(val)
+        if key == "proxy" and "@" in texto:
+            texto = texto.split("@", 1)[0].rsplit(":", 1)[0] + ":<redacted>@…"
+        painel.kv(key, texto)
+    painel.emit()
+    return 0
+
+
+def _cmd_config_acao(args, paths: dict) -> int | None:
+    """Ações não-interativas do ``config``; None = cair no assistente."""
+    from ultra_core.configuracao import ErroConfig, completar, definir, obter
+
+    from tidal_dl.settings import CHAVES_EXTRAS, SECTION
+
+    cfg_file = paths["config_file"]
+    acao = getattr(args, "acao", None)
+    if getattr(args, "show", False):
+        acao = "show"
+    if getattr(args, "reset", False):
+        acao = "reset"
+    if acao in (None, "reset"):
+        return None
+    if acao == "path":
+        ui.emit_always(cfg_file)
+        return 0
+    if acao == "show":
         try:
-            idx = int(choice)
-            if 1 <= idx <= len(ACCENT_PRESETS):
-                name, rgb, escape = ACCENT_PRESETS[idx - 1]
-                break
-        except ValueError:
-            pass
-        ui.warn(f"Escolha entre 1 e {len(ACCENT_PRESETS)}.")
-    if rgb is None:
-        ui.emit("\n Digite os valores RGB separados por ponto e vírgula.")
-        ui.emit(" Exemplo: 255;100;50 (vermelho), 0;200;150 (teal)\n")
-        while True:
-            raw = input(" Código RGB (R;G;B): ").strip()
-            raw = raw.replace(",", ";").replace(" ", ";")
-            parts_str = [x.strip() for x in raw.split(";") if x.strip()]
-            try:
-                parts = [int(x) for x in parts_str]
-                if len(parts) == 3 and all(0 <= x <= 255 for x in parts):
-                    rgb = ";".join(str(x) for x in parts)
-                    escape = ui.c(f"\033[38;2;{parts[0]};{parts[1]};{parts[2]}m")
-                    break
-            except ValueError:
-                pass
-            ui.warn("Formato inválido. Use três números de 0 a 255, ex: 150;80;220")
-    ui.emit("\n Preview da sua cor:")
-    ui.emit(accent_preview(escape or "", "━━ [FAIXA] ARTISTA The Weeknd\n"))
-    confirm = input(" Confirmar esta cor? (Enter = sim, n = escolher outra): ").strip().lower()
-    if confirm in ("n", "nao", "não", "no"):
-        return _pick_accent_color(atual)
-    ui.emit(f"\n {GREEN}Cor salva: {escape}━━ {name.strip()}{OFF}")
-    return rgb
+            st = TidalDLSettings.from_config(cfg_file)
+        except ConfigError as exc:
+            ui.warn(f"{exc} -- mostrando os padrões.")
+            st = TidalDLSettings()
+        return _config_show(cfg_file, st)
+    if acao in ("set", "completar") and not os.path.exists(cfg_file):
+        # Scriptável desde a primeira vez: cria o config.ini mínimo e a
+        # ação do núcleo preenche o resto (sem assistente interativo).
+        os.makedirs(os.path.dirname(cfg_file) or ".", exist_ok=True)
+        with open(cfg_file, "w", encoding="utf-8") as arquivo:
+            arquivo.write(f"[{SECTION}]\n")
+        os.chmod(cfg_file, 0o600)
+    chave = getattr(args, "chave", None)
+    valor = getattr(args, "valor", None)
+    try:
+        if acao == "get":
+            if not chave:
+                ui.error("Uso: tidal-dl config get CHAVE")
+                return 2
+            ui.emit_always(obter(cfg_file, SECTION, chave, extras=CHAVES_EXTRAS))
+            return 0
+        if acao == "set":
+            if not chave or valor is None:
+                ui.error("Uso: tidal-dl config set CHAVE VALOR")
+                return 2
+            if chave.lower() == "quality" and not (
+                valor.isdigit() and 0 <= int(valor) <= 4
+            ):
+                ui.error("quality inválido: use 0, 1, 2, 3 ou 4")
+                return 2
+            antigo = definir(
+                cfg_file, SECTION, chave, valor,
+                criar=bool(getattr(args, "nova", False)), extras=CHAVES_EXTRAS,
+            )
+            if chave.lower() == "accent_color":
+                ui.configure(accent=valor)
+            ui.ok(
+                f"{chave.lower()} = {valor}"
+                + (f" (antes: {antigo})" if antigo is not None else " (nova)")
+            )
+            return 0
+        if acao == "completar":
+            acrescentadas = completar(cfg_file, SECTION, extras=CHAVES_EXTRAS)
+            if acrescentadas:
+                ui.ok(
+                    "Chaves acrescentadas com o padrão (sem mudar o "
+                    f"comportamento): {', '.join(acrescentadas)}"
+                )
+            else:
+                ui.info("Nada a completar: todas as chaves já estão no config.ini.")
+            return 0
+    except (ErroConfig, OSError) as exc:
+        ui.error(str(exc))
+        return 2
+    return None
 
 
 async def cmd_config(args, paths: dict) -> int:
     cfg_file = paths["config_file"]
+    acao_rc = _cmd_config_acao(args, paths)
+    if acao_rc is not None:
+        return acao_rc
     try:
         st = TidalDLSettings.from_config(cfg_file)
     except ConfigError as exc:
         ui.warn(f"{exc} -- começando dos padrões.")
         st = TidalDLSettings()
-    if getattr(args, "show", False):
-        ui.banner("TIDAL-DL-ULTRA  ·  CONFIG")
-        ui.kv("Arquivo", cfg_file)
-        for key, val in vars(st).items():
-            ui.kv(key, val)
-        return 0
     ui.banner("TIDAL-DL-ULTRA  ·  CONFIGURAÇÃO")
     ui.info("Enter mantém o valor entre colchetes.")
     st.directory = os.path.expanduser(await _prompt("Pasta de downloads", st.directory))
@@ -251,7 +314,21 @@ async def cmd_config(args, paths: dict) -> int:
             break
         ui.warn("Digite low, medium ou high.")
     ui.detail("1 = sequencial (com barra de progresso); mais que 1 = paralelo (sem barras).", indent=2)
-    st.max_workers = int(await _prompt("Downloads paralelos (1-16)", str(st.max_workers)) or st.max_workers)
+    while True:
+        bruto = await _prompt("Downloads paralelos (1-16)", str(st.max_workers))
+        if bruto.isdigit() and 1 <= int(bruto) <= 16:
+            st.max_workers = int(bruto)
+            break
+        ui.warn("Digite um número de 1 a 16.")
+    while True:
+        layout = (await _prompt(
+            "Layout do seletor (auto/cartao/compacto/tabela)",
+            st.interactive_layout,
+        )).strip().lower()
+        if layout in ("auto", "cartao", "compacto", "tabela"):
+            st.interactive_layout = layout
+            break
+        ui.warn("Digite auto, cartao, compacto ou tabela.")
     lyr = await _prompt("Baixar letras? (s/n)", "s" if st.lyrics else "n")
     st.lyrics = lyr.lower().startswith(("s", "y"))
     st.accent_color = await asyncio.to_thread(_pick_accent_color, st.accent_color)
@@ -261,6 +338,7 @@ async def cmd_config(args, paths: dict) -> int:
         ui.error(str(exc))
         return 1
     st.save(cfg_file)
+    ui.configure(accent=st.accent_color, layout_interativo=st.interactive_layout)
     ui.ok(f"Configuração salva em {cfg_file}")
     return 0
 
@@ -320,8 +398,14 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
 async def async_main(argv: Optional[list[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    ui.configure(quiet=args.quiet, verbose=args.verbose, color=not args.no_color)
-    ui.install_logging()
+    ui.configure(quiet=args.quiet, verbose=args.verbose,
+                 color=False if args.no_color else None)
+    if getattr(args, "ui_layout", None):
+        ui.configure(layout_interativo=args.ui_layout)
+    nivel_log = getattr(args, "log_level", None)
+    ui.install_logging(
+        level=getattr(logging, nivel_log) if nivel_log else None
+    )
 
     command = args.command
     paths = get_config_paths()
@@ -330,7 +414,11 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
     # sozinho na primeira vez (config.ini ainda não existe) -- a MENOS que
     # `-r`/`--reset` já tenha sido pedido explicitamente, para não rodar 2x.
     first_run = not os.path.isfile(paths["config_file"])
-    if getattr(args, "reset", False) or (first_run and command):
+    # Comandos de leitura/manutenção não disparam o assistente de primeira
+    # vez: `config path/get`, `completion`, `update` e `doctor` têm que
+    # funcionar (e ser scriptáveis) antes de existir config.ini.
+    sem_assistente = command in ("config", "completion", "update", "doctor", "check")
+    if getattr(args, "reset", False) or (first_run and command and not sem_assistente):
         import argparse as _argparse
 
         rc = await cmd_config(_argparse.Namespace(show=False), paths)
@@ -374,6 +462,15 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
             settings = TidalDLSettings.from_config(paths["config_file"]) if os.path.exists(
                 paths["config_file"]
             ) else TidalDLSettings()
+            # Sem validate(): comando offline (doctor!) roda mesmo com
+            # config quebrado -- só o que afeta a tela é aplicado aqui.
+            if getattr(args, "proxy", None):
+                settings.proxy = args.proxy
+            if getattr(args, "ui_layout", None):
+                settings.interactive_layout = args.ui_layout
+            if settings.accent_color:
+                ui.configure(accent=settings.accent_color)
+            ui.configure(layout_interativo=settings.interactive_layout)
             kind = OFFLINE.get(command, "login")
             from tidal_dl import doctor
 
@@ -386,6 +483,15 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
                 return cmd_stats(paths)
             if kind == "config":
                 return await cmd_config(args, paths)
+            if kind == "completion":
+                from tidal_dl.completion import gerar_completion
+
+                ui.emit_always(gerar_completion(parser, args.shell), end="")
+                return 0
+            if kind == "update":
+                from tidal_dl.atualizacao import cmd_update
+
+                return cmd_update()
             if kind == "lyrics":
                 from tidal_dl.lyrics_cmd import cmd_lyrics
 
@@ -444,6 +550,9 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
             return await cmd_library(args, directory=directory)
 
         settings = _load_settings(paths, args)
+        if settings.accent_color:
+            ui.configure(accent=settings.accent_color)
+        ui.configure(layout_interativo=settings.interactive_layout)
         if command in DOWNLOAD_CMDS or command in ("user", "me"):
             return await run_online(command, args, settings, paths)
     except ConfigError as exc:

@@ -52,8 +52,8 @@ def test_parser_rejeita_qualidade_invalida():
 def test_sem_comando_mostra_tela_inicial(capsys):
     assert run([]) == 0
     out = capsys.readouterr().out
-    for trecho in ("█", "SESSÃO:", "não logado", "PRIMEIROS PASSOS:", "COMANDOS:", "sync-favorites (sf)",
-                   "FLAGS GLOBAIS:", "--no-color"):
+    for trecho in ("█", "Sessão", "não logado", "Início rápido", "Comandos", "sync-favorites",
+                   "Flags globais", "--no-color", "login"):
         assert trecho in out
 
 
@@ -64,7 +64,7 @@ def test_tela_inicial_logado_nao_mostra_primeiros_passos(capsys):
         Credentials("t", "r", time.time() + 7200, "1", "BR", "pkce"))
     assert run([]) == 0
     out = capsys.readouterr().out
-    assert "PKCE · país BR" in out and "PRIMEIROS PASSOS" not in out
+    assert "PKCE · país BR" in out and "entra na conta" not in out
 
 
 def test_logo_adapta_a_tela_estreita(capsys):
@@ -80,7 +80,7 @@ def test_ajuda_em_portugues(capsys):
     from tidal_dl.commands import build_parser
     build_parser().print_help()
     out = capsys.readouterr().out
-    assert "opções:" in out and "mostra esta mensagem de ajuda e sai" in out and "show this help" not in out
+    assert "Comandos" in out and "Flags globais" in out and "show this help" not in out
     assert "Uso:" in out
 
 

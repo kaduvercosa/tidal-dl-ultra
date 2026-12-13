@@ -81,7 +81,7 @@ def comentario_tecnico(
     bit_depth: Optional[int] = None,
     sample_rate: Optional[int] = None,
     cover: Optional[bytes] = None,
-    cover_size: Optional[int] = None,
+    cover_size: Any = None,
     lyrics: str = "",
     lyrics_synced: str = "",
     lyrics_source: str = "",
@@ -156,7 +156,12 @@ def comentario_tecnico(
     if cover:
         capa = f"Capa embutida: {_tamanho_legivel(len(cover))}"
         if cover_size:
-            capa += f" | Solicitada: {cover_size}x{cover_size}"
+            # "org" (default unificado) sai como no qobuz; número vira NxN.
+            solicitada = (
+                f"{cover_size}x{cover_size}"
+                if str(cover_size).isdigit() else str(cover_size)
+            )
+            capa += f" | Solicitada: {solicitada}"
         linhas.append(capa)
         linhas.append("Capa: Tidal")
     if lyrics_source and (lyrics_synced or lyrics):
@@ -177,7 +182,7 @@ def build_tags(
     lyrics_synced: str = "",
     lyrics_source: str = "",
     cover: Optional[bytes] = None,
-    cover_size: Optional[int] = None,
+    cover_size: Any = None,
     bit_depth: Optional[int] = None,
     sample_rate: Optional[int] = None,
 ) -> dict[str, str]:

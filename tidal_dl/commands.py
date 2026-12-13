@@ -4,17 +4,20 @@ Mesma organização do commands.py do qobuz-dl-ultra: uma função por
 subcomando e um ``build_parser()`` que monta tudo. Argumentos de download
 têm ``default=None`` de propósito: só o que o usuário digitar sobrepõe o
 config.ini (ver ``TidalDLSettings.apply_args``).
+
+Ajuda (Fase 4): ``tidal-dl --help`` é a home em painéis do ultra-core e
+``tidal-dl <comando> --help`` é o painel de ajuda do comando
+(``render_ajuda_comando``), com opções agrupadas do parser real -- o
+mesmo desenho do qobuz, sem texto de ajuda duplicado à mão.
 """
 
 from __future__ import annotations
 
 import argparse
-import re
 import shutil
 import sys
 
 from tidal_dl import __version__
-from tidal_dl.color import BG, INFO as CYAN, OFF
 from tidal_dl.constants import QUALITY_LABELS
 
 LIBRARY_ACTIONS = ["status", "missing", "list", "history", "reconcile", "reset-stuck", "unmark"]
@@ -34,30 +37,80 @@ class CustomHelpFormatter(argparse.RawTextHelpFormatter):
 
 
 class ColoredArgumentParser(argparse.ArgumentParser):
-    """Traduz os textos padrão do argparse para português e colore títulos/flags."""
+    """Parser cuja ajuda sai nos painéis do ultra-core (home/help)."""
 
     def __init__(self, *args, **kwargs):
         kwargs["formatter_class"] = CustomHelpFormatter
         super().__init__(*args, **kwargs)
+        self._eh_raiz = False
+        self._nome_comando = ""
 
     def print_help(self, file=None):
-        text = self.format_help()
-        for en, pt in (
-            ("positional arguments:", "argumentos posicionais:"),
-            ("optional arguments:", "opções:"),
-            ("options:", "opções:"),
-            ("show this help message and exit", "mostra esta mensagem de ajuda e sai"),
-            ("usage:", "Uso:"),
-        ):
-            text = text.replace(en, pt)
-        text = re.sub(r"^([\w][\w\s]*:)$", f"\n{CYAN}{BG}\\1{OFF}", text, flags=re.MULTILINE)
-        text = re.sub(
-            r"^(\s+)(-[^\n]{2,}?)( {2,}.*|)$",
-            lambda m: f"{m.group(1)}{CYAN}{m.group(2)}{OFF}{m.group(3)}",
-            text,
-            flags=re.MULTILINE,
+        from tidal_dl import ui
+
+        destino = file or sys.stdout
+        if self._nome_comando:
+            destino.write(self._ajuda_comando() + "\n")
+            return
+        if self._eh_raiz:
+            from ultra_core.ui import render_home
+
+            from tidal_dl import welcome
+
+            texto = render_home(
+                "tidal-dl",
+                welcome.comandos_info(self),
+                versao=f"v{__version__}",
+                flags=welcome.flags_info(self),
+                dicas=[("tidal-dl <comando> --help", "todas as opções do comando")],
+                terminal=ui.padrao,
+            )
+            destino.write(texto + "\n")
+            return
+        destino.write(self.format_help())
+
+    def _ajuda_comando(self) -> str:
+        from ultra_core.ui import render_ajuda_comando
+
+        from tidal_dl import ui, welcome
+
+        uso = self.format_usage().strip()
+        for prefixo in ("usage: ", "Uso: "):
+            if uso.startswith(prefixo):
+                uso = uso[len(prefixo):]
+                break
+        grupos = []
+        for grupo in self._action_groups:
+            itens = []
+            for acao in grupo._group_actions:
+                if acao.help is argparse.SUPPRESS:
+                    continue
+                if acao.option_strings:
+                    rotulo = ", ".join(acao.option_strings)
+                    if acao.metavar:
+                        rotulo += f" {acao.metavar}"
+                    elif acao.nargs not in (0, None):
+                        rotulo += f" {str(acao.dest).upper()}"
+                else:
+                    rotulo = str(acao.metavar or acao.dest)
+                ajuda = (acao.help or "").replace("%(prog)s", "tidal-dl")
+                itens.append((rotulo, ajuda))
+            if itens:
+                titulo = {
+                    "positional arguments": "Argumentos",
+                    "options": "Opções",
+                    "optional arguments": "Opções",
+                }.get(grupo.title or "", (grupo.title or "Opções").capitalize())
+                grupos.append((titulo, itens))
+        _uso, exemplo = welcome.COMMAND_USAGE.get(self._nome_comando, ("", ""))
+        return render_ajuda_comando(
+            "tidal-dl",
+            uso,
+            self.description or "",
+            grupos,
+            exemplo=exemplo,
+            terminal=ui.padrao,
         )
-        (file or sys.stdout).write(text.lstrip("\n"))
 
 
 def _quality_help() -> str:
@@ -81,6 +134,8 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
                    help="pausa entre faixas (força modo sequencial: Safety Delay)")
     p.add_argument("--no-progress", action="store_true", default=False,
                    help="sem barra de progresso (útil em logs/cron)")
+    p.add_argument("--progress-json", action="store_true", default=False,
+                   help="progresso em JSON (uma linha por evento, p/ scripts)")
     p.add_argument("--remux", choices=["auto", "python", "ffmpeg", "none"], default=None,
                    help="como converter o DASH em FLAC (auto = Python puro, ffmpeg como plano B)")
     p.add_argument("--no-db", action="store_true", default=False, help="ignora o banco de dedup")
@@ -354,9 +409,51 @@ def tags_args(sub):
 
 
 def config_args(sub):
-    p = sub.add_parser("config", help="assistente de configuração (config.ini)")
-    p.add_argument("--show", action="store_true", default=False, help="só mostra a configuração atual")
+    p = sub.add_parser(
+        "config",
+        usage="tidal-dl config [show|path|get|set|completar|reset] [CHAVE] [VALOR]",
+        help="configuração (config.ini): assistente e get/set",
+        description="Sem ação, abre o assistente. Ações: show (mostra tudo), "
+                    "path (caminho do config.ini), get CHAVE, set CHAVE VALOR "
+                    "(validado pela tabela unificada; --nova cria chave fora "
+                    "da tabela), completar (acrescenta as chaves que faltam "
+                    "com o padrão, sem mudar comportamento) e reset "
+                    "(assistente de novo). Chaves antigas (cover_size, "
+                    "default_quality, no_fallback...) continuam lidas.",
+    )
+    p.add_argument("acao", nargs="?", default=None,
+                   choices=["show", "path", "get", "set", "completar", "reset"],
+                   metavar="ação", help="show|path|get|set|completar|reset")
+    p.add_argument("chave", nargs="?", default=None, metavar="CHAVE")
+    p.add_argument("valor", nargs="?", default=None, metavar="VALOR")
+    p.add_argument("--show", action="store_true", default=False,
+                   help="só mostra a configuração atual (atalho de `config show`)")
+    p.add_argument("--nova", action="store_true", default=False,
+                   help="com set: cria a chave mesmo fora da tabela")
+    p.add_argument("--reset", action="store_true", default=False,
+                   help="atalho de `config reset` (assistente)")
     return p
+
+
+def completion_args(sub):
+    p = sub.add_parser(
+        "completion", usage="tidal-dl completion bash|zsh|fish",
+        help="gera o script de autocompletar do shell",
+        description="Imprime o script de autocompletar gerado do parser real "
+                    "(comandos, aliases e flags). Ex.: "
+                    "`tidal-dl completion zsh > ~/.zsh/completions/_tidal-dl`.",
+    )
+    p.add_argument("shell", choices=["bash", "zsh", "fish"], metavar="SHELL")
+    return p
+
+
+def update_args(sub):
+    return sub.add_parser(
+        "update", help="confere se há versão nova no PyPI",
+        description="Consulta o PyPI e avisa se há versão mais nova do "
+                    "tidal-dl-ultra. Não instala nada (no a-Shell, quem "
+                    "atualiza é você: pip install -U tidal-dl-ultra).",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -372,14 +469,28 @@ def build_parser() -> argparse.ArgumentParser:
                         help="apaga o banco de dados de downloads-já-feitos (tidal_dl.db)")
     parser.add_argument("--quiet", action="store_true", default=False,
                         help="mostra só avisos e erros")
-    parser.add_argument("--verbose", action="store_true", default=False, help="mensagens de depuração")
+    parser.add_argument("-v", "--verbose", action="store_true", default=False,
+                        help="mensagens de depuração")
     parser.add_argument("--no-color", action="store_true", default=False, help="sem cores")
+    parser.add_argument("--ui", dest="ui_layout", default=None,
+                        choices=["auto", "cartao", "compacto", "tabela"],
+                        help="layout do seletor interativo (interactive_layout)")
+    parser.add_argument("--log-level", dest="log_level", default=None,
+                        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+                        help="nível de log")
+    parser.add_argument("--proxy", default=None, metavar="URL",
+                        help="proxy HTTP(S) p/ as requisições (ex.: http://host:porta)")
     sub = parser.add_subparsers(dest="command", metavar="comando", title="comandos")
+    parser._eh_raiz = True
     for fn in (login_args, logout_args, user_args, dl_args, search_args, lucky_args,
                sync_favorites_args, scan_args, library_args, doctor_args, stats_args,
                lyrics_args, inspect_args, tags_args, duplicates_args, cleanup_args,
-               organize_args, config_args):
+               organize_args, config_args, completion_args, update_args):
         fn(sub)
+    # Nome do comando em cada subparser p/ a ajuda em painel.
+    for nome, subparser in sub.choices.items():
+        if not getattr(subparser, "_nome_comando", ""):
+            subparser._nome_comando = nome
     # Flags globais também DEPOIS do subcomando, igual ao qobuz-dl-ultra
     # (``tidal-dl dl URL --quiet``). default=SUPPRESS: a ausência depois do
     # comando não apaga o que veio antes dele; presente, vale True.
@@ -390,8 +501,17 @@ def build_parser() -> argparse.ArgumentParser:
         vistos.add(id(subparser))
         subparser.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS,
                                help="mostra só avisos e erros")
-        subparser.add_argument("--verbose", action="store_true", default=argparse.SUPPRESS,
-                               help="mensagens de depuração")
+        subparser.add_argument("-v", "--verbose", action="store_true",
+                               default=argparse.SUPPRESS, help="mensagens de depuração")
         subparser.add_argument("--no-color", action="store_true", default=argparse.SUPPRESS,
                                help="sem cores")
+        subparser.add_argument("--ui", dest="ui_layout", default=argparse.SUPPRESS,
+                               choices=["auto", "cartao", "compacto", "tabela"],
+                               help="layout do seletor interativo")
+        subparser.add_argument("--log-level", dest="log_level",
+                               default=argparse.SUPPRESS,
+                               choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+                               help="nível de log")
+        subparser.add_argument("--proxy", default=argparse.SUPPRESS, metavar="URL",
+                               help="proxy HTTP(S) p/ as requisições")
     return parser

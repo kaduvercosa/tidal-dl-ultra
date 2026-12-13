@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import json as _json
 import logging
 import time
@@ -102,16 +103,32 @@ class Backend(Protocol):
 class HttpxBackend:
     """Backend baseado em ``httpx`` (import tardio: o módulo carrega sem ele)."""
 
-    def __init__(self, *, timeout: float = 30.0, verify: bool = True):
+    def __init__(self, *, timeout: float = 30.0, verify: bool = True,
+                 proxy: str = ""):
         import httpx  # noqa: PLC0415 - import tardio de propósito
 
         self._httpx = httpx
+        kwargs: dict[str, Any] = {}
+        if proxy:
+            # httpx >= 0.26 usa proxy=; versões antigas, proxies=.
+            try:
+                self._client = httpx.AsyncClient(
+                    follow_redirects=True,
+                    timeout=httpx.Timeout(timeout, connect=15.0),
+                    verify=verify, proxy=proxy,
+                    headers={"User-Agent": USER_AGENT},
+                    limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+                )
+                return
+            except TypeError:
+                kwargs["proxies"] = proxy
         self._client = httpx.AsyncClient(
             follow_redirects=True,
             timeout=httpx.Timeout(timeout, connect=15.0),
             verify=verify,
             headers={"User-Agent": USER_AGENT},
             limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            **kwargs,
         )
 
     async def request(self, method, url, *, params=None, data=None, headers=None, timeout=None):
@@ -285,9 +302,23 @@ class HttpClient:
 def create_client(**kwargs: Any) -> HttpClient:
     """Cria o cliente real. Falha com mensagem clara se httpx faltar."""
     try:
-        backend = HttpxBackend(timeout=kwargs.pop("timeout", 30.0), verify=kwargs.pop("verify", True))
+        backend = HttpxBackend(
+            timeout=kwargs.pop("timeout", 30.0),
+            verify=kwargs.pop("verify", True),
+            proxy=kwargs.pop("proxy", "") or "",
+        )
     except ImportError as exc:  # pragma: no cover
         raise TidalDLException(
             "O pacote 'httpx' não está instalado. Rode: pip install httpx"
         ) from exc
     return HttpClient(backend, **kwargs)
+
+
+def proxy_efetivo(settings: Any) -> str:
+    """Proxy efetivo: config/flag > TIDAL_DL_PROXY > HTTPS_PROXY do ambiente."""
+    return (
+        getattr(settings, "proxy", "")
+        or os.environ.get("TIDAL_DL_PROXY", "")
+        or os.environ.get("HTTPS_PROXY", "")
+        or os.environ.get("https_proxy", "")
+    )
