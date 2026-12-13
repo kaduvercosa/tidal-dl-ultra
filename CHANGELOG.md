@@ -1,6 +1,8 @@
 # Changelog
 
 ## Não lançado
+
+## 0.2.3 - 2026-12-13
 - **Tags pelo ultra-core e comando `tags` retroativo (Fase 2 do núcleo compartilhado):** a
   dependência sobe para `ultra-core>=0.2.0,<0.3` e a gravação de tags do download
   (`tag_flac`/`tag_m4a`/`tag_file`) passa a delegar ao `ultra_core.tags.gravar_tags` com o

@@ -11,7 +11,7 @@ Downloader de terminal para o Tidal (Lossless/Hi-Res, FLAC até 24-bit/192
 kHz), irmão do qobuz-dl-ultra: mesma organização de pastas/nomes, mesmo
 catálogo local (`library.db`), mesma sentinela `.streamrip.json`. Uma
 biblioteca que mistura os dois serviços funciona com os dois programas.
-Versão do pacote: `0.2.2` (`tidal_dl/__init__.py`).
+Versão do pacote: `0.2.3` (`tidal_dl/__init__.py`).
 
 ## 2. Regras que não se quebram
 
@@ -80,11 +80,9 @@ Plano desenhado em 2026-12-13: extrair um pacote `ultra-core` (repositório
 separado, PyPI) com letras, tags genéricas, biblioteca, UI e configuração,
 mantendo os dois programas e suas CLIs. Fases: 0) release de retomada
 (concluída, 0.2.2); 1) letras (concluída em 2026-12-13: ultra-core 0.1.1 no
-PyPI, qobuz e tidal dependendo dele); 2) tags; 3) biblioteca; 4) UI/config;
-5) reavaliar um terceiro serviço como adaptador. Fase 2 (tags) em andamento
-em 2026-12-13: núcleo 0.2.0 com `ultra_core.tags` ainda não publicado; este
-programa já delega a gravação e ganhou o comando `tags` mínimo (o CI só
-instala depois da publicação da 0.2.0 no PyPI). Auth, API, manifesto e
+PyPI, qobuz e tidal dependendo dele); 2) tags (concluída em 2026-12-13: ultra-core 0.2.0 no PyPI, gravação
+delegada ao núcleo e comando `tags` mínimo); 3) biblioteca; 4) UI/config;
+5) reavaliar um terceiro serviço como adaptador. Auth, API, manifesto e
 orquestração (`cli`/`core`/`downloader`) ficam em cada programa.
 Limitação conhecida do ultra-core 0.1: sem ponto de extensão público para
 provedor externo nem busca sem gravação (a composição usa subclasse +
@@ -98,3 +96,4 @@ sugestões para o ultra-core 0.2.
 | 2026-12-13 | **Fase 0 — release 0.2.2 de retomada:** versão 0.1.1 → 0.2.2 juntando as seções não lançadas 0.2.1/0.2.2 do changelog; corrigido `NameError` nos comandos `lyrics`/`inspect` (`directory` usado antes da definição); removidos `downloader.py.bak`, `validar_testes.py` e `setup.py`; criados este `SKILL.md` e o `todo.md`; Ruff `E9,F` declarado, mypy com baseline e Vulture configurados no `pyproject.toml` (workflow de CI aguarda adição manual); `CustomHelpFormatter` respeita `max_help_position`; handler de SIGINT com parâmetros `_` | `tidal_dl/__init__.py`, `tidal_dl/cli.py`, `tidal_dl/commands.py`, `tidal_dl/core.py`, `tidal_dl/progress.py`, `CHANGELOG.md`, `pyproject.toml`, `SKILL.md`, `todo.md` |
 | 2026-12-13 | **Fase 2c — tags pelo ultra-core + comando `tags`:** dependência `ultra-core>=0.2.0,<0.3`; gravação do download delegada ao núcleo com vocabulário Tidal sem mudar comportamento (limpeza total, texto único, capa FLAC preservada, disco M4A `(1, 1)`); `tag_video_file` local documentado; comando retroativo mínimo `tags` (offline, `--dry-run`/`--limit`, preservação de capa e vocabulário Qobuz testada nos 3 formatos); 23 testes novos | `tidal_dl/metadata.py`, `tidal_dl/tags_cmd.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `pyproject.toml`, `requirements.txt`, `tests/unit/test_tags_ultra_core.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Fase 1 — letras pelo ultra-core:** dependência `ultra-core>=0.1.1,<0.2`; `BuscadorLetras` compõe Tidal (primeiro provedor, subclasse da engine com tradução bilíngue) + cascata do núcleo + reserva plana Musixmatch/LRCLIB; novas chaves `lyrics_providers`/`lyrics_word_sync`/`lyrics_translation_lang`; comando `lyrics` na mesma cascata; 10 testes novos | `tidal_dl/lyrics.py`, `tidal_dl/downloader.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/settings.py`, `pyproject.toml`, `requirements.txt`, `tests/unit/test_lyrics_ultra_core.py`, `README.md`, `CHANGELOG.md` |
+| 2026-12-13 | **Release 0.2.3 preparada:** versão 0.2.2 → 0.2.3 reunindo as Fases 1 e 2 do núcleo compartilhado (cascata de letras e tags pelo `ultra-core`, comando `tags` novo); seção do `CHANGELOG.md` datada | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
