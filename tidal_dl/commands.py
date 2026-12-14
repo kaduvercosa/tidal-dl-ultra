@@ -271,11 +271,15 @@ def logout_args(sub):
 def user_args(sub):
     # Mesmos apelidos do qobuz-dl-ultra: auth/account/profile/me/info
     # mostram a conta; entrar é `login`, sair é `logout`.
-    return sub.add_parser(
+    p = sub.add_parser(
         "user",
         aliases=["me", "auth", "account", "profile", "info"],
+        usage="tidal-dl user [--json]",
         help="mostra conta, país e assinatura",
     )
+    p.add_argument("--json", action="store_true", default=False,
+                   help="saída em JSON (conta e assinatura como a API devolve)")
+    return p
 
 
 def dl_args(sub):
@@ -458,6 +462,8 @@ def library_args(sub):
     p.add_argument("--limit", type=int, default=None, metavar="N")
     p.add_argument("--fix", action="store_true", default=False)
     p.add_argument("--dry-run", action="store_true", default=False)
+    p.add_argument("--json", action="store_true", default=False,
+                   help="saída em JSON (status, missing, list, history e reconcile)")
     return p
 
 
@@ -477,7 +483,13 @@ def doctor_args(sub):
 
 
 def stats_args(sub):
-    return sub.add_parser("stats", help="estatísticas dos seus downloads")
+    p = sub.add_parser("stats", usage="tidal-dl stats [--artistas] [--json]",
+                       help="estatísticas dos seus downloads",
+                       description="Mostra estatísticas detalhadas sobre sua biblioteca.")
+    p.add_argument("--artistas", action="store_true", default=False,
+                   help="mostra a lista completa de todos os artistas únicos baixados")
+    p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
+    return p
 
 
 def _add_retro_args(p) -> None:
@@ -874,6 +886,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="cria/reseta o arquivo de configuração (assistente interativo)")
     parser.add_argument("-p", "--purge", action="store_true", default=False,
                         help="apaga o banco de dados de downloads-já-feitos (tidal_dl.db)")
+    parser.add_argument("-sc", "--show-config", action="store_true", default=False,
+                        help="mostra a configuração atual")
     parser.add_argument("--sync-db", metavar="PASTA", nargs="?", const="DEFAULT", default=None,
                         help="escaneia um diretório local para restaurar IDs ausentes do Tidal no banco de dados")
     parser.add_argument("--watch", metavar="PASTA", nargs="?", const="DEFAULT", default=None,

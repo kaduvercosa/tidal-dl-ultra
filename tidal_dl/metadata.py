@@ -27,7 +27,15 @@ import logging
 import os
 from typing import Any, Optional
 
-from tidal_dl.constants import DOLBY_ATMOS_TIER, DOLBY_CODECS, QUALITY_BY_NAME, QUALITY_LABELS
+from ultra_core.biblioteca.nomes import classificar_release_type
+
+from tidal_dl.constants import (
+    DEFAULT_VARIOUS_ARTISTS_ALIASES,
+    DOLBY_ATMOS_TIER,
+    DOLBY_CODECS,
+    QUALITY_BY_NAME,
+    QUALITY_LABELS,
+)
 from tidal_dl.models import Album, Stream, Track, Video
 
 logger = logging.getLogger(__name__)
@@ -38,7 +46,54 @@ COVER_SOURCE_TAG = "COVER_SOURCE"
 COVER_SOURCE_APPLE = "Apple/iTunes"
 COVER_SOURCE_TIDAL = "Tidal"
 COVER_SOURCE_UNKNOWN = "Desconhecida"
+# Artigos iniciais movidos para o fim no nome de ordenação, a mesma lista
+# do _make_sort_name do qobuz-dl-ultra.
+_ARTIGOS_SORT = (
+    "The ", "A ", "An ", "Os ", "As ", "O ", "Los ", "Las ", "El ", "La ",
+    "Les ", "Le ", "L'", "Die ", "Das ", "Der ", "Gli ", "I ", "Il ",
+)
 
+
+def make_sort_name(name: str) -> str:
+    """Nome de ordenação: "The Beatles" -> "Beatles, The" (igual ao qobuz)."""
+    texto = str(name or "")
+    for artigo in _ARTIGOS_SORT:
+        if texto.startswith(artigo):
+            return texto[len(artigo):].strip() + ", " + artigo.strip()
+    return texto
+
+
+def _nomes_unicos(nomes: list[str]) -> list[str]:
+    return list(dict.fromkeys(n.strip() for n in nomes if n and n.strip()))
+
+
+def _nomes_faixa(track: Track) -> list[str]:
+    nomes = _nomes_unicos([a.name for a in track.artists])
+    return nomes or _nomes_unicos([track.artist.name])
+
+
+def _nomes_album(album: Album) -> list[str]:
+    principais = [a.name for a in album.artists if (a.type or "").upper() == "MAIN"]
+    nomes = _nomes_unicos(principais) or _nomes_unicos([a.name for a in album.artists])
+    return nomes or _nomes_unicos([album.artist.name])
+
+
+def _eh_coletanea(album: Album, release_type: str) -> bool:
+    """COMPILATION=1: classificação compilation ou álbum-artista Various.
+
+    Mesma regra do qobuz (classificação corrigida, não o type cru da API,
+    para a tag não discordar da pasta; aliases padrão de Various Artists).
+    """
+    if release_type == "compilation":
+        return True
+    aliases = {a.casefold() for a in DEFAULT_VARIOUS_ARTISTS_ALIASES}
+    return any(nome.casefold() in aliases for nome in _nomes_album(album))
+
+
+def _idioma_letra(language: str) -> str:
+    """Idioma da letra p/ tag/COMMENT; "unknown" do núcleo vira ausência."""
+    texto = str(language or "").strip()
+    return "" if texto.lower() == "unknown" else texto
 
 def image_mime(data: bytes) -> str:
     if data[:3] == b"\xff\xd8\xff":
@@ -93,6 +148,8 @@ def comentario_tecnico(
     lyrics: str = "",
     lyrics_synced: str = "",
     lyrics_source: str = "",
+    lyrics_language: str = "",
+    lyrics_bilingual: bool = False,
 ) -> str:
     """COMMENT técnico no mesmo formato do qobuz-dl-ultra, vocabulário Tidal.
 
@@ -176,9 +233,12 @@ def comentario_tecnico(
         linhas.append(capa)
         linhas.append(f"Capa: {cover_source or COVER_SOURCE_TIDAL}")
     if lyrics_source and (lyrics_synced or lyrics):
-        linhas.append(
-            f"Letra: {lyrics_source} ({'sincronizada' if lyrics_synced else 'sem sincronia'})"
-        )
+        from tidal_dl.lyrics import linha_comentario_letra  # noqa: PLC0415
+
+        linhas.append(linha_comentario_letra(
+            lyrics_source, synced=bool(lyrics_synced),
+            language=lyrics_language, bilingual=lyrics_bilingual,
+        ))
     return "\n".join(linhas)
 
 
@@ -220,6 +280,8 @@ def build_tags(
     lyrics: str = "",
     lyrics_synced: str = "",
     lyrics_source: str = "",
+    lyrics_language: str = "",
+    lyrics_bilingual: bool = False,
     cover: Optional[bytes] = None,
     cover_size: Any = None,
     cover_source: Optional[str] = None,
@@ -247,6 +309,20 @@ def build_tags(
     copyright_ = (track.copyright or album.copyright or "").strip()
     if copyright_.lower() == "n/a":
         copyright_ = ""  # sem copyright é ausência, nunca o literal "n/a"
+    # RELEASETYPE minúsculo (album/single/ep/compilation/live), como o
+    # MusicBrainz e o qobuz: mesma classificação da pasta (contagem real
+    # de faixas e palavras-chave valem mais que o type da API). Sem tipo
+    # reconhecido, não grava nada.
+    release_type = classificar_release_type(
+        title=album.title, version=album.version,
+        track_count=album.number_of_tracks,
+        duration_seconds=album.duration,
+        api_release_type=album.type,
+    )
+    if release_type == "unknown":
+        release_type = ""
+    idioma = _idioma_letra(lyrics_language)
+    tem_letra = bool(lyrics_synced or lyrics)
 
     # TITLE com 🅴 quando explícita, igual ao qobuz (o marcador também vai
     # no nome do arquivo e no ITUNESADVISORY).
@@ -256,7 +332,9 @@ def build_tags(
     tags: dict[str, Any] = {
         "TITLE": titulo,
         "ARTIST": track.artist_names,
+        "ARTISTSORT": ", ".join(make_sort_name(n) for n in _nomes_faixa(track)),
         "ALBUMARTIST": album.album_artist,
+        "ALBUMARTISTSORT": ", ".join(make_sort_name(n) for n in _nomes_album(album)),
         "ALBUM": album.full_title,
         "TRACKNUMBER": track_number or track.track_number or None,
         "TRACKTOTAL": total_tracks or album.number_of_tracks or None,
@@ -271,6 +349,20 @@ def build_tags(
         "BPM": track.bpm,
         "LYRICS": lyrics_synced or lyrics or None,
         "UNSYNCEDLYRICS": lyrics or None,
+        # Origem/idioma/bilinguismo da letra, como o núcleo grava no qobuz
+        # (LYRICS_SOURCE/LANG/BILINGUAL; bilíngue sempre 1/0 quando há
+        # letra com fonte conhecida, idioma só quando conhecido).
+        "LYRICS_SOURCE": lyrics_source if tem_letra else None,
+        # Sincronizada sem idioma conhecido grava "unknown", como o
+        # núcleo faz com Musixmatch/LRCLIB no qobuz; plana só com idioma.
+        "LYRICS_LANG": (
+            (idioma or "unknown") if lyrics_synced and lyrics_source
+            else (idioma if tem_letra else None)
+        ),
+        "LYRICS_BILINGUAL": (
+            ("1" if lyrics_bilingual else "0")
+            if tem_letra and lyrics_source else None
+        ),
         "REPLAYGAIN_TRACK_GAIN": _db(tg),
         "REPLAYGAIN_TRACK_PEAK": _peak(tp),
         "REPLAYGAIN_ALBUM_GAIN": _db(stream.album_replay_gain),
@@ -278,11 +370,24 @@ def build_tags(
         "TIDALTRACKID": track.id or None,
         "TIDALALBUMID": album.id or None,
         "ITUNESADVISORY": "1" if track.explicit else None,
+        # EXPLICIT/RATING: ícone nativo 🅴 em players FLAC, igual ao qobuz.
+        "EXPLICIT": "1" if track.explicit else None,
+        "RATING": "Explicit" if track.explicit else None,
+        "RELEASETYPE": release_type or None,
+        # MEDIATYPE é o product_type cru em maiúsculas no qobuz; aqui o
+        # equivalente que o modelo captura é o type da API (ALBUM/EP/...).
+        "MEDIATYPE": (album.type or "").strip().upper() or None,
+        "COMPILATION": "1" if _eh_coletanea(album, release_type) else None,
+        # Só com capa embutida nesta gravação: sem capa nova, a origem da
+        # capa existente (preservada) não é alegada nem apagada.
+        COVER_SOURCE_TAG: (cover_source or COVER_SOURCE_TIDAL) if cover else None,
         "COMMENT": comentario_tecnico(
             track, album, stream, bit_depth=bit_depth, sample_rate=sample_rate,
             cover=cover, cover_size=cover_size, cover_source=cover_source,
             lyrics=lyrics,
             lyrics_synced=lyrics_synced, lyrics_source=lyrics_source,
+            lyrics_language=lyrics_language,
+            lyrics_bilingual=lyrics_bilingual,
         ),
     }
     if cover:
@@ -345,6 +450,13 @@ def _opcoes_download(tags: dict[str, str]):
     from ultra_core.tags import OpcoesTags  # noqa: PLC0415
 
     remover = frozenset({"YEAR"}) if tags.get("DATE") else frozenset()
+    # Explícito/coletânea que a API diz que NÃO é: a tag velha sai (o qobuz
+    # grava "" nesses campos; aqui ausência no dicionário + remoção é o
+    # mesmo recado, sem deixar EXPLICIT=1 de uma gravação anterior).
+    remover |= frozenset(
+        chave for chave in ("ITUNESADVISORY", "EXPLICIT", "RATING", "COMPILATION")
+        if chave not in tags
+    )
     return OpcoesTags(
         preservar_desconhecidas=True,
         multi_value_fields=frozenset(),

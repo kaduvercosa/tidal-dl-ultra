@@ -101,6 +101,39 @@
   `TIDAL_DL_ATALHO_BATIDA_S`, `TIDAL_DL_ATALHO_LIMITE_S`). Teste sem
   baixar nada: `python3 -m tidal_dl.atalho`. Passo a passo em
   `docs/IOS_ATALHO.md`. Fora do iOS, só o texto final muda.
+- **Paridade qobuz × tidal, lote 1:** corrigido o prompt de busca
+  interativa, que chamava `render_caixa_busca(placeholder=...)` — parâmetro
+  que o ultra-core não tem — e quebrava com `TypeError` ao abrir a busca;
+  agora usa `pergunta=` e trata a caixa como texto, como manda o núcleo.
+- **Tags deriváveis iguais às do qobuz-dl-ultra:** `ARTISTSORT`/
+  `ALBUMARTISTSORT` (artigo inicial vai para o fim: "The Beatles" →
+  "Beatles, The"), `RELEASETYPE` minúsculo pela mesma classificação da
+  pasta, `COMPILATION=1` em coletânea/Various Artists, `EXPLICIT=1` +
+  `RATING=Explicit` em faixa explícita, `MEDIATYPE` com o tipo da API e
+  `COVER_SOURCE=Tidal` quando a capa embutida vem da CDN do Tidal (com a
+  linha `Capa: Tidal` no COMMENT). O `tags` retroativo conhece os campos
+  novos e preserva origem de capa/letra.
+- **Letra completa:** `LYRICS_SOURCE`/`LYRICS_LANG`/`LYRICS_BILINGUAL`
+  nas tags, COMMENT com idioma/bilinguismo (`Letra: X (sincronizada,
+  bilíngue EN+PT)`) e `.lrc` com cabeçalho `[by:]`/`[la:]` e marcas
+  normalizadas, no download e no comando `lyrics` retroativo (FLAC, M4A
+  e MP3). A API de letras do Tidal não informa idioma: letra só do Tidal
+  grava `LYRICS_LANG=unknown`, como Musixmatch/LRCLIB no qobuz.
+- **Cabeçalhos completos:** álbum com Tipo, Gravadora, Duração, Destino e
+  discos na linha de faixas; faixa com posição no álbum, Duração,
+  Gravadora, ISRC e Destino; playlist com Duração e Destino; lote de URLs
+  com Modo e Destino. Linha sem dado do modelo/API some da caixa — gênero
+  continua fora, porque o modelo não o captura.
+- **Miudezas:** `stats --artistas/--json` (top artistas e lista completa;
+  `artist_list` no JSON só com `--artistas`), `library --json`
+  (status/missing/list/history/reconcile; erro código 2 em
+  reset-stuck/unmark), `user --json` (conta/assinatura sem credencial),
+  aliases `cfg` e `upgrade`, flag global `-sc`/`--show-config`,
+  placeholders `{album_url}` na pasta e `{bit_depth}`/`{sampling_rate}`
+  na faixa, `quality.sampling_rate` (kHz) na sentinela, `cover.jpg`
+  também em faixa avulsa (`save_cover_file`) e marcador
+  `<nº>. <título> [INDISPONÍVEL].missing.txt` por faixa que não baixou
+  (removido quando ela baixa no retry), igual ao qobuz.
 
 ## [0.4.0] - 2026-12-13
 
