@@ -45,6 +45,15 @@ logger = logging.getLogger(__name__)
 
 SEARCH_KINDS = {"album": "albums", "track": "tracks", "artist": "artists", "playlist": "playlists"}
 
+# Busca/favoritos: a API v1 pagina de 100 em 100 (``limit``/``offset``);
+# o cliente junta as páginas até o limite pedido, com teto de 500
+# resultados (o ``default_limit`` padrão) para a TUI não virar uma
+# lista sem fim. O ``lucky`` baixa sem seleção, então o teto dele é
+# menor: 100 resultados por invocação.
+PAGINA_BUSCA = 100
+TETO_BUSCA = 500
+TETO_LUCKY = 100
+
 # Rótulo curto pra coluna QUALIDADE da TUI. A classe de cor (tons do
 # accent, sem dourado fixo) vem de interactive_ui.qualidade_classe.
 QUALITY_SHORT = {
@@ -521,7 +530,6 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
     return res
 
 
-
 class TidalDL:
     def __init__(
         self,
@@ -582,6 +590,16 @@ class TidalDL:
         api, dl = self._need()
         kind = kind.lower()
         if self.settings.dry_run:
+            if self.settings.tag_only and not getattr(
+                    self, "_avisou_dry_tag_only", False):
+                # Combinação ambígua: o --dry-run vence (nada é gravado,
+                # nem tags) e o aviso deixa isso explícito, uma vez só.
+                self._avisou_dry_tag_only = True
+                ui.warn(
+                    "--dry-run com --tag-only: o --dry-run vence; "
+                    "nada será gravado, nem as tags. Rode só com "
+                    "--tag-only para reaplicar as tags."
+                )
             return await self._dry_run(item_id, kind, include_eps=include_eps)
         if self.settings.tag_only:
             return await self._tag_only(item_id, kind, include_eps=include_eps)
@@ -680,7 +698,14 @@ class TidalDL:
         ui.info(f"{info.get('name', artist_id)}: {len(albums)} álbum(ns).")
         ok = True
         for a in albums:
-            ok = (await dl.download_album(a.id)).ok and ok
+            try:
+                ok = (await dl.download_album(a.id)).ok and ok
+            except AuthenticationError:
+                raise
+            except Exception as exc:
+                logger.debug("Erro inesperado no álbum %s", a.id, exc_info=True)
+                ui.error(f"{a.full_title}: erro inesperado: {exc}")
+                ok = False
         return ok
 
 
@@ -738,7 +763,20 @@ class TidalDL:
                     ui.info(f"[dry-run]   faixa: {track.artist_names} - {track.full_title}")
                 return True
             if kind == "video":
-                ui.info(f"[dry-run] Vídeo: {item_id}")
+                # Resolve o ID como os outros tipos: vídeo inexistente
+                # é falha, não sucesso silencioso.
+                video = await api.get_video(item_id)
+                ui.info(
+                    f"[dry-run] Vídeo: {video.artist_names} - "
+                    f"{video.full_title}"
+                )
+                ui.info(f"[dry-run] pasta: {dl._video_root()}")
+                if not video.available:
+                    ui.warn(
+                        "[dry-run] indisponível na sua região/conta; "
+                        "o download falharia"
+                    )
+                    return False
                 return True
         except ResourceNotFoundError:
             ui.error(f"{kind} {item_id} não encontrado.")
@@ -857,6 +895,18 @@ class TidalDL:
             return False
         raise TidalDLException(f"tipo de item desconhecido: {kind}")
 
+    async def _baixar_sem_abortar(self, ident: Any, kind: str) -> bool:
+        """``download_from_id`` de um item do lote: erro inesperado vira
+        falha do item (com aviso), sem abortar os próximos. Auth sobe."""
+        try:
+            return await self.download_from_id(ident, kind)
+        except AuthenticationError:
+            raise
+        except Exception as exc:
+            logger.debug("Erro inesperado em %s %s", kind, ident, exc_info=True)
+            ui.error(f"{kind} {ident}: erro inesperado: {exc}")
+            return False
+
     async def handle_url(self, url: str, *, include_eps: bool = False) -> bool:
         parsed = parse_url(url)
         if not parsed:
@@ -902,6 +952,12 @@ class TidalDL:
                 raise
             except TidalDLException as exc:
                 ui.error(f"{u}: {exc}")
+                good = False
+            except Exception as exc:
+                # Um item que quebra de forma inesperada conta como falha
+                # dele, não do lote inteiro: os próximos ainda baixam.
+                logger.debug("Erro inesperado em %s", u, exc_info=True)
+                ui.error(f"{u}: erro inesperado: {exc}")
                 good = False
             ok, failed = (ok + 1, failed) if good else (ok, failed + 1)
         if lote:
@@ -1128,19 +1184,47 @@ class TidalDL:
     # -- busca -------------------------------------------------------------
 
     def _limite_busca(self, limit: Optional[int] = None) -> int:
-        """``-l/--limit`` ou o ``default_limit`` do config, teto de 100.
+        """``-l/--limit`` ou o ``default_limit`` do config, teto de 500.
 
-        A busca da API v1 pagina de 100 em 100 e este cliente faz uma
-        chamada só: pedir mais que 100 não traz mais resultado, então o
-        teto é explícito em vez de fingir que veio tudo.
+        A busca da API v1 pagina de 100 em 100; ``search``/favoritos
+        juntam as páginas com ``offset`` até este limite, então o
+        ``default_limit=500`` padrão entrega até 500 resultados.
+        Pedir acima do teto avisa e vale 500, em vez de fingir que
+        veio tudo.
         """
         bruto = limit if limit is not None else getattr(self.settings, "default_limit", 500)
-        return max(1, min(int(bruto or 20), 100))
+        pedido = int(bruto or 20)
+        if pedido > TETO_BUSCA:
+            ui.warn(
+                f"Limite de busca {pedido} acima do teto de {TETO_BUSCA}; "
+                f"usando {TETO_BUSCA}."
+            )
+        return max(1, min(pedido, TETO_BUSCA))
 
     async def search(self, kind: str, query: str, limit: int = 15) -> list[dict]:
         api, _ = self._need()
-        page = await api.search(SEARCH_KINDS[kind], query, limit=limit)
-        items = page.items
+        limite = max(1, int(limit or 15))
+        items: list[dict] = []
+        vistos: set = set()
+        offset = 0
+        while len(items) < limite:
+            page = await api.search(
+                SEARCH_KINDS[kind], query,
+                limit=min(PAGINA_BUSCA, limite - len(items)), offset=offset,
+            )
+            if not page.items:
+                break
+            for item in page.items:
+                chave = item.get("id") or item.get("uuid") if isinstance(item, dict) else None
+                if chave is not None:
+                    if chave in vistos:
+                        continue
+                    vistos.add(chave)
+                items.append(item)
+            offset += len(page.items)
+            if not page.has_more:
+                break
+        items = items[:limite]
         if self.settings.filter_label and kind in ("album", "track"):
             # --filter-label na busca: só descarta gravadora conhecida e
             # diferente; resultado sem label na listagem continua (o
@@ -1208,7 +1292,19 @@ class TidalDL:
         return str(item.get("uuid")), f"{item.get('title')} ({item.get('numberOfTracks', '?')} faixas)"
 
     async def lucky(self, query: str, kind: str = "album", number: int = 1) -> bool:
-        items = await self.search(kind, query, limit=max(number, 1))
+        # Validado: -n 0/negativo é erro (antes saía 0 sem baixar nada)
+        # e acima do teto limita com aviso (antes -n 500 não tinha teto
+        # e, com a busca paginada, baixaria 500 sem seleção nenhuma).
+        if int(number) < 1:
+            ui.error(f"lucky: -n precisa ser pelo menos 1 (recebido: {number}).")
+            return False
+        if int(number) > TETO_LUCKY:
+            ui.warn(
+                f"lucky: -n {number} acima do teto de {TETO_LUCKY}; "
+                f"baixando os {TETO_LUCKY} primeiros."
+            )
+            number = TETO_LUCKY
+        items = await self.search(kind, query, limit=number)
         if not items:
             ui.warn(f"Nada encontrado para: {query}")
             return False
@@ -1216,7 +1312,7 @@ class TidalDL:
         for it in items[:number]:
             ident, text = self.describe(kind, it)
             ui.info(f"Sorte: {text}")
-            ok = await self.download_from_id(ident, kind) and ok
+            ok = await self._baixar_sem_abortar(ident, kind) and ok
         return ok
 
     async def interactive(
@@ -1227,9 +1323,8 @@ class TidalDL:
         múltipla com [espaço]/[t], atalhos 1-9/g/G, Ctrl+C/Esc cancela
         (mesmo estilo/atalhos do qobuz-dl-ultra).
 
-        ANTES: menu por número + input() de texto (``parse_selection``),
-        sem pré-visualização de metadados além de uma linha corrida por
-        resultado.
+        ANTES: menu por número + input() de texto, sem pré-visualização
+        de metadados além de uma linha corrida por resultado.
 
         ``ask`` é aceito só por compatibilidade com chamadores antigos e é
         ignorado (a seleção agora é sempre pela TUI); testes devem mockar
@@ -1330,12 +1425,31 @@ class TidalDL:
             return False
         kind = self._TYPE_MENU[choice]
         method = getattr(self.api, self._FAVORITE_PAGE_METHOD[kind])
+        limite = self._limite_busca()
+        raw_items: list = []
+        offset = 0
         try:
-            page = await method(limit=self._limite_busca())
+            # Pagina de 100 em 100 respeitando ``page.has_more``, até o
+            # limite da busca -- antes era uma chamada só e a lista
+            # parava na primeira página.
+            while len(raw_items) < limite:
+                page = await method(
+                    limit=min(PAGINA_BUSCA, limite - len(raw_items)),
+                    offset=offset,
+                )
+                if not page.items:
+                    break
+                raw_items.extend(
+                    e.get("item") if isinstance(e.get("item"), dict) else e
+                    for e in page.items
+                )
+                offset += len(page.items)
+                if not page.has_more:
+                    break
         except TidalDLException as exc:
             ui.error(f"Não deu pra buscar seus favoritos: {exc}")
             return False
-        raw_items = [e.get("item") if isinstance(e.get("item"), dict) else e for e in (page.items or [])]
+        raw_items = raw_items[:limite]
         ok = await self._select_and_download(f"MEUS FAVORITOS: {choice}", kind, raw_items)
         return ok if ok in (NAV_HOME, NAV_NEW_SEARCH) else bool(ok)
 
@@ -1451,32 +1565,8 @@ class TidalDL:
             return False
         ok = True
         for opt, _idx in picks:
-            ok = await self.download_from_id(opt["id"], kind) and ok
+            ok = await self._baixar_sem_abortar(opt["id"], kind) and ok
         return ok
-
-
-
-
-def parse_selection(text: str, maximum: int) -> list[int]:
-    """``"1,3-5"`` -> ``[1, 3, 4, 5]`` (só valores em 1..maximum, sem repetir)."""
-    if not text or text.lower() in ("q", "quit", "sair"):
-        return []
-    picked: list[int] = []
-    for part in text.replace(" ", "").split(","):
-        if not part:
-            continue
-        try:
-            if "-" in part:
-                a, b = (int(x) for x in part.split("-", 1))
-                rng = range(min(a, b), max(a, b) + 1)
-            else:
-                rng = range(int(part), int(part) + 1)
-        except ValueError:
-            continue
-        for n in rng:
-            if 1 <= n <= maximum and n not in picked:
-                picked.append(n)
-    return picked
 
 
 def read_url_file(path: str) -> list[str]:

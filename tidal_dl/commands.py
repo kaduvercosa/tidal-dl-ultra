@@ -225,6 +225,64 @@ def _data_de_lancamento(texto: str) -> str:
     return texto
 
 
+def _numero_lucky(texto: str) -> int:
+    """``type=`` do ``lucky -n``: pelo menos 1 (0 saía 0 sem baixar).
+
+    Acima do teto de 100 o core limita com aviso; aqui só o inválido
+    é recusado na hora, com código de saída 2 do argparse.
+    """
+    try:
+        numero = int(texto)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"-n precisa ser um número inteiro (recebido: {texto!r})"
+        ) from None
+    if numero < 1:
+        raise argparse.ArgumentTypeError(
+            f"-n precisa ser pelo menos 1 (recebido: {numero})"
+        )
+    return numero
+
+
+def _inteiro_na_faixa(nome: str, minimo: int):
+    """``type=`` de limite inteiro: recusa abaixo do mínimo na hora.
+
+    0/negativo em --limit/--every/--max-depth não pode virar "sem
+    limite"/"usa o padrão" em silêncio; é erro do parser (código 2),
+    como o ``lucky -n``.
+    """
+
+    def converter(texto: str) -> int:
+        try:
+            numero = int(texto)
+        except ValueError:
+            raise argparse.ArgumentTypeError(
+                f"{nome} precisa ser um número inteiro (recebido: {texto!r})"
+            ) from None
+        if numero < minimo:
+            raise argparse.ArgumentTypeError(
+                f"{nome} precisa ser pelo menos {minimo} (recebido: {numero})"
+            )
+        return numero
+
+    return converter
+
+
+def _limiar_fuzzy(texto: str) -> float:
+    """``type=`` do ``scan --fuzzy-threshold``: número entre 0 e 1."""
+    try:
+        numero = float(texto)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"--fuzzy-threshold precisa ser um número (recebido: {texto!r})"
+        ) from None
+    if not 0.0 <= numero <= 1.0:
+        raise argparse.ArgumentTypeError(
+            f"--fuzzy-threshold precisa ficar entre 0 e 1 (recebido: {numero})"
+        )
+    return numero
+
+
 def _provedor_de_letra(texto: str) -> tuple[str, ...]:
     """``type=`` do --provedor: valida os nomes na hora, com os válidos."""
     from tidal_dl.lyrics import normalizar_provedores_tidal
@@ -329,7 +387,7 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
     # Capa Apple + arquivos auxiliares + MusicBrainz: mesmas flags do
     # qobuz-dl-ultra (lotes 4/5 da paridade).
     letras.add_argument("--og-cover", action="store_true", default=False,
-                   help="baixa a capa na qualidade original (Apple HQ com prova de identidade; no Tidal força org, ignora os tamanhos)")
+                   help="busca a capa Apple HQ com prova de identidade; sem correspondência, a do Tidal no tamanho configurado (embedded/saved_art_size)")
     letras.add_argument("--no-credits", action="store_true", default=False,
                    help="desativa a geração do arquivo Tracklist.txt (Créditos e Notas do Álbum)")
     letras.add_argument("--with-credits", action="store_true", default=False,
@@ -436,13 +494,16 @@ def dl_args(sub):
     p.add_argument("-b", "--blacklist", metavar="ARQUIVO", default=None,
                    help="arquivo de texto com palavras-chave para ignorar (blacklist)")
     p.add_argument("--dry-run", action="store_true", default=False,
-                   help="simula o que seria baixado sem baixar nem gravar nada")
+                   help="simula o que seria baixado sem baixar nem gravar nada "
+                        "(sem hooks/webhook/ntfy; com --tag-only, o --dry-run "
+                        "vence e nem as tags são gravadas)")
     p.add_argument("--since", metavar="DATA", type=_data_de_lancamento, default=None,
                    help="baixa apenas lançamentos a partir desta data (YYYY-MM-DD ou YYYY)")
     p.add_argument("--before", metavar="DATA", type=_data_de_lancamento, default=None,
                    help="baixa apenas lançamentos até esta data, inclusive (YYYY-MM-DD ou YYYY)")
     p.add_argument("--tag-only", action="store_true", default=False,
-                   help="reaplica as tags nos arquivos já baixados sem baixar novamente; pula ausentes")
+                   help="reaplica as tags nos arquivos já baixados sem baixar novamente; "
+                        "pula ausentes (com --dry-run, nada é gravado)")
     add_common_arg(p)
     return p
 
@@ -456,7 +517,7 @@ def search_args(sub):
     p.add_argument("QUERY", nargs="*", help="termo de busca (omita pra abrir o modo interativo completo)")
     p.add_argument("-t", "--type", choices=SEARCH_TYPES, default="album", help="tipo (padrão: album)")
     p.add_argument("-l", "--limit", metavar="N", type=int, default=None,
-                   help="limite de resultados da pesquisa (padrão: default_limit do config.ini; teto de 100, uma página da API)")
+                   help="limite de resultados da pesquisa (padrão: default_limit do config.ini; pagina de 100 em 100 até o limite, teto de 500)")
     p.add_argument("-sd", "--sort-date", dest="sort_date", action="store_true", default=False,
                    help="ordena os resultados da busca por data de lançamento, do mais novo ao mais antigo")
     p.add_argument("-sq", "--skip-quality", dest="skip_quality", action="store_true", default=False,
@@ -471,7 +532,8 @@ def lucky_args(sub):
                        help="baixa direto o(s) primeiro(s) resultado(s)")
     p.add_argument("QUERY", nargs="+")
     p.add_argument("-t", "--type", choices=["album", "track", "artist", "playlist"], default="album")
-    p.add_argument("-n", "--number", type=int, default=1, help="quantos resultados (padrão 1)")
+    p.add_argument("-n", "--number", type=_numero_lucky, default=1,
+                   help="quantos resultados baixar (padrão 1; mínimo 1, teto de 100)")
     add_common_arg(p)
     return p
 
@@ -488,8 +550,8 @@ def sync_favorites_args(sub):
                    help="baixa os favoritados desde a última sincronização")
     p.add_argument("--download-missing", action="store_true", default=False,
                    help="baixa TODOS os favoritos ainda não completos no disco")
-    p.add_argument("--limit", type=int, metavar="N", default=None, help="máximo de álbuns por execução")
-    p.add_argument("--every", type=int, metavar="MIN", default=None,
+    p.add_argument("--limit", type=_inteiro_na_faixa("--limit", 1), metavar="N", default=None, help="máximo de álbuns por execução")
+    p.add_argument("--every", type=_inteiro_na_faixa("--every", 1), metavar="MIN", default=None,
                    help="repete a cada MIN minutos (modo contínuo)")
     p.add_argument("--dry-run", action="store_true", default=False, help="só mostra o diff")
     p.add_argument("--yes", "-y", action="store_true", default=False, help="não pede confirmação")
@@ -600,8 +662,9 @@ def scan_args(sub):
                    help="não adota pastas com tag de ID que não estão nos favoritos")
     p.add_argument("--no-review", action="store_true", default=False, help="não pergunta sobre dúvidas")
     p.add_argument("--rescan", action="store_true", default=False, help="reexamina pastas com sentinela")
-    p.add_argument("--max-depth", type=int, default=4, metavar="N")
-    p.add_argument("--fuzzy-threshold", type=float, default=0.85, metavar="0-1")
+    p.add_argument("--max-depth", type=_inteiro_na_faixa("--max-depth", 0), default=4, metavar="N",
+                   help="profundidade da varredura (0 = só a pasta dada; padrão: 4)")
+    p.add_argument("--fuzzy-threshold", type=_limiar_fuzzy, default=0.85, metavar="0-1")
     p.add_argument("--json", metavar="ARQUIVO", default=None, help="salva o relatório em JSON")
     return p
 

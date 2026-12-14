@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import configparser
 import os
-import shutil
 
 from ultra_core.ui.cor import (
     AMARELO,
@@ -32,9 +31,7 @@ from ultra_core.ui.cor import (
     VERMELHO_CLARO,
     VERDE,
     Accent,
-    analisar_rgb,
     detectar_cor,
-    preview_accent,
 )
 
 try:  # colorama é dependência declarada; sem ela, só o Windows legado perde.
@@ -127,16 +124,3 @@ ACCENT_PRESETS = [
     (preset.nome, preset.rgb, preset.escape if COLOR_ON else ("" if preset.rgb else None))
     for preset in PRESETS_ACCENT
 ]
-
-
-def accent_preview(escape: str, label: str = "") -> str:
-    """Preview escuro/claro do assistente (o do núcleo, mesma largura)."""
-    cols, _ = shutil.get_terminal_size((80, 24))
-    rgb = analisar_rgb(
-        ";".join(
-            parte
-            for parte in (escape or "").replace("\033[38;2;", "").rstrip("m").split(";")
-            if parte.isdigit()
-        )
-    )
-    return preview_accent(rgb or ACCENT.rgb, cor=COLOR_ON and bool(escape), largura=cols)

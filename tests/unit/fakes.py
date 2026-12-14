@@ -30,6 +30,31 @@ def make_segment(payload: bytes) -> bytes:
     return box(b"moof", b"\0" * 16) + box(b"mdat", payload)
 
 
+def make_flac(sample_rate=44100, channels=2, bits=16) -> bytes:
+    """FLAC mínimo válido (STREAMINFO + PADDING), p/ o mutagen taguear.
+
+    O fake antigo (``fLaC`` + ``P``*200) não era FLAC de verdade: a
+    gravação de tags falhava em silêncio e os testes passavam com o
+    arquivo sem tags. Desde a fatia 2 falha de tags é falha da faixa,
+    então o áudio falso precisa aceitar tags como o real.
+    """
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((sample_rate << 44) | ((channels - 1) << 41)
+           | ((bits - 1) << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    padding = bytes([0x81]) + (160).to_bytes(3, "big") + bytes(160)
+    return b"fLaC" + bytes([0x00, 0, 0, 34]) + info + padding
+
+
+def make_m4a() -> bytes:
+    """M4A mínimo que o mutagen aceita taguear (ftyp M4A + moov vazio)."""
+    return box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + box(b"moov", b"")
+
+
 def dash_mpd(base: str, segments: int = 2) -> str:
     return (
         '<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period><AdaptationSet>'

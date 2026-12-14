@@ -25,7 +25,11 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
   autenticada), não DRM.
 - **Honestidade de qualidade**: o terminal mostra a qualidade alvo e a
   real entregue por faixa; fallback de tier só quando a API confirma
-  indisponibilidade, nunca por falha de rede/auth.
+  indisponibilidade, nunca por falha de rede/auth. O pedido ao playback
+  é exatamente a qualidade configurada (`-q`/`quality`/assistente/
+  pergunta da busca, via `downloader.effective_quality`); só pedir 4
+  sonda o tier máximo acima do que o catálogo anuncia. O dedup consulta
+  o banco na qualidade pedida.
 - Código, comentários, mensagens, testes e commits em **português
   brasileiro**.
 - Testes nunca tocam a rede real: Tidal falso em `tests/unit/fakes.py` e
@@ -35,10 +39,20 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
 
 - `tidal_dl/api.py` + `auth.py`: cliente da API e login (PKCE para
   Lossless/Hi-Res; device-code só AAC 320). Token em `credentials.json`
-  (0600) ou keyring quando existe.
+  (0600) ou keyring quando existe (backend fail/null = ausente).
+  `CredentialStore.delete_detalhado` devolve as falhas ao apagar;
+  `logout` reporta e sai 1 se o token pode ter ficado no keyring (nunca
+  diz "Token apagado" com token vivo). `doctor` consulta o keyring
+  (serviço do perfil) quando o config não desliga o keyring.
 - `tidal_dl/downloader.py` + `manifest.py` + `fmp4.py` + `hls.py`:
   download DASH (FLAC em MP4 fragmentado, remux em Python puro), HLS de
   vídeo, retomada por Range/segmento, pastas `[IN PROGRESS]`/`[INCOMPLETE]`.
+  Falha ao gravar tags/`.lrc` (ou tags/sidecar de vídeo) é falha da
+  faixa/vídeo, nunca sucesso: fora do banco de completos/sentinela como
+  completo, áudio/vídeo guardado como `<arquivo>.incompleto` p/ a
+  retomada baixar de novo (não pula pelo "já existe"). `--dry-run`
+  resolve também vídeo (ID inválido falha), não dispara hooks de sessão
+  e vence o `--tag-only` com aviso (nada gravado, nem tags).
 - `tidal_dl/metadata.py`: `build_tags` (vocabulário do Tidal: ReplayGain
   cru, IDs `TIDALTRACKID`/`TIDALALBUMID`, UPC, `LABEL`, só `DATE` sem
   `YEAR`, sem `GENRE` — o modelo/API v1 não captura gênero e campo não
@@ -77,6 +91,10 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
   (`CAMPOS_DA_API` ausente na API apaga o valor velho); capa, letras,
   `GENRE`, ReplayGain de álbum, COMMENT existente (qualidade entregue;
   só ganha links que faltam) e vocabulário alheio são preservados.
+  Toggles `no_*_tag`/`no_link_tags`/`no_album_url_tag` do config valem
+  como no download (`_campos_desligados`: campo desligado não regrava e
+  o valor velho sai, inclusive `GENRE`/créditos que a API não traz);
+  vale também na normalização local.
   `--dry-run` (diff por campo), `--max-workers` (teto 3), `--resume`/
   `--incremental` (progresso `<config>/tags_progress.json`) e
   `--undo`/`--undo-list`/`--no-undo`/`--undo-force` (diário
@@ -93,7 +111,9 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
   sem proxy, sessão padrão dele). Comando retroativo `lyrics` completo:
   Tidal primeiro pelo `TIDALTRACKID` gravado (com login; sem login,
   cascata sem o Tidal), `lyrics_providers`/tradução do config (ou
-  `--provedor`), `.lrc` com `save_lrc`, e as mesmas salvaguardas do
+  `--provedor`), `lyrics_fallback=false` (só Tidal, sem cascata),
+  `only_synced_lyrics` (descarta a plana) e `embed_lyrics=false` (só
+  `.lrc`) como no download, `.lrc` com `save_lrc`, e as mesmas salvaguardas do
   `tags` (workers teto 3, resume/incremental, undo cobrindo letra
   embutida e `.lrc`); `--force`/`--limit` ficam (extras do tidal).
 - Biblioteca (Fase 3): `tidal_dl/vocabulario.py` fixa o
@@ -175,7 +195,9 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
   (`ultra_core.configuracao`, seção `[tidal]`, extras de vídeo/proxy;
   chaves antigas migram, nova manda; `max_workers` padrão 3,
   `embedded/saved_art_size` padrão `org`). `config
-  show|path|get|set|completar|reset`, assistente em 6 etapas
+  show|path|get|set|completar|reset` (show em painel e `--json` redige
+  a credencial do proxy pela mesma fonte, `cli._opcoes_visiveis`),
+  assistente em 6 etapas
   (`assistente.py`: cor primeiro, login embutido, pasta/qualidade/
   nomes/preferências, resumo; retomada via `assistente_incompleto`); bônus `completion` (parser real), `update` (confere e instala: --check/-y/--json, igual ao qobuz),
   `proxy`/`--proxy`, `--progress-json`, `--ui`, `--log-level`, `-v`.
@@ -192,6 +214,10 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
   `--criar-playlist-vazia` do qobuz (cliente Tidal sem endpoint de criar
   playlist; não inventar) e a tela com checkbox (`artist_checklist.py`
   do qobuz, sem equivalente no ultra-core; vale o prompt de texto).
+  Busca/favoritos do menu paginam com `offset` de 100 em 100 até o
+  limite (`-l`/`default_limit`, teto 500 com aviso; `core.PAGINA_BUSCA`/
+  `TETO_BUSCA`), respeitando `page.has_more`; `lucky -n` validado
+  (mínimo 1 no parser e no core, teto 100 com aviso).
   Multi-disco: subpasta `CD 01` + nome normal (`track_format`);
   `multiple_disc_track_format` é só compatibilidade de config.ini.
   Pasta Atmos: `[ATMOS]`, sem espaço.
@@ -208,7 +234,8 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
   `/Library/Refresh`). Flags no fim de `commands.add_common_arg` (grupo
   "eventos e hooks" na ajuda, só flags em accent); `preparar`/`encerrar`
   em volta do `run_online` no `cli.async_main` (só comandos que baixam;
-  Ctrl+C sem rede; falha de hook vira aviso, nunca derruba o download).
+  Ctrl+C sem rede; falha de hook vira aviso, nunca derruba o download;
+  em `--dry-run` `preparar` devolve None: sem eventos/webhook/ntfy).
   Config: mesmas chaves do qobuz, precedência flag > `TIDAL_DL_<CHAVE>`
   > config.ini (leitura em `hooks.carregar`, NÃO em `settings.py`);
   não-secretas (`hook_http_timeout`, `webhook_events`, `ntfy_events`,
@@ -280,23 +307,28 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest`: 853 testes (2026-12-14, release 0.5.1).
+- `pytest`: 898 testes (2026-12-14, após a fatia 3 dos restantes sobre
+  as fatias 1/2; 883 na fatia 2, 868 na fatia 1, 853 na release 0.5.1).
+  Cobertura com piso de 80% no `pyproject.toml` (`[tool.coverage]`;
+  `pytest --cov` exige, medido 81,76% em 2026-12-14). O CI só exige o
+  piso quando o `tests.yml` ganhar `--cov=tidal_dl` (manual, ver
+  `todo.md`).
 - Ruff com política declarada no `pyproject.toml` (`E9,F` no repositório
   inteiro; ampliar aos poucos): `ruff check .` limpo localmente
-  (2026-12-14). O CI (`.github/workflows/ruff.yml`) ainda lista só 7
-  arquivos; a versão varrendo o repositório inteiro está pronta para o
-  dono colar (o app do GitHub usado nos PRs não tem permissão de
-  Workflows). Sem `ruff format --check` por enquanto: 107 arquivos
+  (2026-12-14). O CI (`.github/workflows/ruff.yml`) já varre o
+  repositório inteiro (colado manualmente pelo dono; o app do GitHub
+  usado nos PRs não tem permissão de Workflows). Sem `ruff format --check` por enquanto: 107 arquivos
   seriam reformatados de uma vez (churn grande, decisão futura); a
   formatação continua no workflow manual `ruff-autofix.yml`.
 - mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
   (corrigir um a um e tirar da lista); fora da baseline restam 3 erros
   pré-existentes em `tidal_dl/lyrics.py`. Vulture
   `--min-confidence 80` limpo.
-- O workflow de CI com mypy/Vulture (`.github/workflows/qualidade.yml`)
-  ainda **não** existe pelo mesmo motivo de permissão; o conteúdo pronto
-  (mypy + Vulture, sem bloquear, espelhando o ultra-core) foi entregue ao
-  dono para adição manual.
+- O workflow de CI com mypy/Vulture entrou com o nome errado,
+  `.github/workflows/qualidade. yml` (com espaço, commit `c9bd7a8`), e o
+  GitHub não o executa assim: **precisa ser renomeado manualmente pelo
+  dono para `qualidade.yml`** (fora de PR; o app não tem permissão de
+  Workflows). Ver `todo.md`.
 
 ## 5. Rumo: núcleo compartilhado com o qobuz-dl-ultra
 
@@ -320,6 +352,9 @@ adaptador), sem prazo.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-14 | **Restantes, fatia 3 (sobre as fatias 1+2) — códigos de saída, limites, lote, capa e docs:** `user` (texto e `--json`), `scan` com `failed` e `artists` com discografia/confirmação que falhou saem 1 (antes 0); cancelar o `sync-favorites` na confirmação sai 1 (`run_sync` devolve `cancelled`), coerente com sync/import/busca e com playlist vazia (1 nos três comandos, nada local removido). Limites validados no parser (código 2) e na chamada direta: `sync-favorites --limit/--every` >= 1 (0 virava sem limite, negativo fatiava quase tudo em `pick_download_targets`, que agora levanta `ValueError`), `scan --max-depth` >= 0 com 0 valendo (o `or 4` ignorava) e `--fuzzy-threshold` em 0–1 (0 idem). `cli.main` captura exceção inesperada: mensagem limpa + código 1, detalhe só no log debug (sem traceback cru); lote não aborta por um item (`download_urls`, `lucky`, discografia e seleção via `_baixar_sem_abortar`; auth continua subindo). Capa: `_cover` não força mais `org` com `og_cover` — Apple HQ segue maior que couber e o fallback Tidal respeita `embedded/saved_art_size` (inclusive o `cover_size` do COMMENT; cenário falso serve os tamanhos da CDN). `ALL_PROXY`/`all_proxy` lidos em `proxy_efetivo` depois do `HTTPS_PROXY` (README prometia; teste do retro limpa a variável). README corrigido: só `.m3u8`, seleção é TUI, lista só-do-qobuz sem modo atalho/capa Apple/limit-rate/hooks, deps a-Shell completas (ultra-core/prompt_toolkit/tqdm), códigos de saída documentados, bullet duplicado removido. Código morto removido (confirmado sem uso): `undo_artists`, `accent_preview` (+ imports órfãos), `nome_do_motor`/`melhor_match`, `formatar_taxa`, `_probe_playback_quality`, `parse_selection` (+ teste dele). Piso de cobertura 80% no `pyproject.toml` (medido 81,76%; CI exige quando o dono acrescentar `--cov=tidal_dl` ao `tests.yml`); `qualidade. yml` com espaço segue aguardando renomeação manual. 22 testes novos em `test_restantes_fatia3.py` (20 falhavam antes; 2 travam o já coerente), 898 no total | `tidal_dl/cli.py`, `tidal_dl/library_cmd.py`, `tidal_dl/favorites_sync.py`, `tidal_dl/artist_review.py`, `tidal_dl/commands.py`, `tidal_dl/core.py`, `tidal_dl/downloader.py`, `tidal_dl/net.py`, `tidal_dl/color.py`, `tidal_dl/fuzzy.py`, `tidal_dl/rede.py`, `tidal_dl/settings.py`, `pyproject.toml`, `tests/unit/test_restantes_fatia3.py`, `tests/unit/test_core.py`, `tests/unit/test_bloco_download_lote3.py`, `tests/unit/test_retro_completo.py`, `tests/unit/scenario.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `todo.md` |
+| 2026-12-14 | **Graves, fatia 1 — qualidade ignorada, proxy no JSON e busca sem paginação:** `effective_quality` retornava sempre 4 (álbum/faixa/playlist sondavam o tier máximo e o dedup consultava o banco em 4); agora devolve a qualidade configurada (`-q`/`quality`/assistente/pergunta da busca), com `--no-fallback -q 2` funcionando em álbum só-LOSSLESS, fallback descendo a partir do pedido e dedup na qualidade pedida (pedir 4 segue sondando o máximo); `quality_request_reason` não chama mais de limite do catálogo o que é escolha de quem pediu. `config show --json` despejava `vars(st)` cru e vazava a senha do proxy: painel e JSON passam pela mesma `_opcoes_visiveis` (redige `proxy` e `proxy_cli`). Busca parava em 100 (uma página) mesmo com `default_limit=500`: `core.search` e os favoritos do menu paginam com `offset` de 100 em 100 até o limite (teto 500 com aviso, `page.has_more` respeitado, duplicados entre páginas descartados); `lucky -n` validado (0/negativo é erro no parser e no core, acima de 100 limita com aviso). Registrado que `.github/workflows/qualidade. yml` (com espaço, `c9bd7a8`) precisa de renomeação manual para `qualidade.yml` (fora do PR, app sem permissão de Workflows) e que o `ruff.yml` já varre o repositório inteiro. 15 testes novos em `test_graves_fatia1.py` (14 falhavam antes; só configured=4 passava), teto atualizado em `test_bloco_download_lote3.py`; 868 testes, Ruff/Vulture limpos, mypy só os 3 erros pré-existentes de `lyrics.py` | `tidal_dl/downloader.py`, `tidal_dl/cli.py`, `tidal_dl/core.py`, `tidal_dl/commands.py`, `tests/unit/test_graves_fatia1.py`, `tests/unit/test_bloco_download_lote3.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `todo.md` |
+| 2026-12-14 | **Médios, fatia 2 (sobre a fatia 1) — retroativos x config, keyring, tags/.lrc e dry-run:** `tags` passa `settings` ao `build_tags` e remove os campos dos toggles `no_*_tag`/`no_link_tags`/`no_album_url_tag` (`_campos_desligados`, incl. `GENRE`/créditos sem dado na API), pela API e na normalização local, com diff fiel; `lyrics` passa `fallback=` (`lyrics_fallback=false` = só Tidal), descarta a plana com `only_synced_lyrics` e grava só `.lrc` com `embed_lyrics=false`. `doctor` consulta o keyring (serviço do perfil) quando o config não o desliga — login só no cofre não vira "não logado"; `logout` usa `delete_detalhado` e reporta falha ao apagar do keyring (sai 1, sem dizer "Token apagado" com token vivo); backend fail/null vale como ausente. Falha ao gravar tags/`.lrc` (e tags/sidecar de vídeo) é falha da faixa/vídeo: fora do banco/sentinela como completo, áudio em `.incompleto` p/ a retomada baixar de novo. `--dry-run` de vídeo resolve o ID (inválido falha), hooks de sessão não disparam em dry-run (`hooks.preparar` devolve None) e `--dry-run --tag-only` avisa que o dry-run vence. Fake BTS do cenário vira FLAC/M4A mínimo válido (`fakes.make_flac`/`make_m4a`): antes a falha de tags era engolida e os testes passavam sem tags. 15 testes novos em `test_medios_fatia2.py` (14 falhavam antes), 883 no total | `tidal_dl/tags_cmd.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/doctor.py`, `tidal_dl/auth.py`, `tidal_dl/cli.py`, `tidal_dl/downloader.py`, `tidal_dl/core.py`, `tidal_dl/hooks.py`, `tidal_dl/commands.py`, `tests/unit/test_medios_fatia2.py`, `tests/unit/fakes.py`, `tests/unit/scenario.py`, `tests/unit/test_downloader.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Lote barato — qualidade e faxina documental:** `ruff check .` (E9,F, repositório inteiro) conferido limpo localmente, sem mudança de código; `ruff format --check` fora por enquanto (107 arquivos reformatariam — churn grande, decisão futura, justificativa na §4); workflows `ruff.yml` (varredura inteira) e `qualidade.yml` (mypy + Vulture sem bloquear) prontos para o dono colar, pois o app não tem permissão de Workflows; faxina deste arquivo (seção 4 duplicada por merge, contagem 645 → 853 testes, trechos repetidos e itens já entregues) e do `todo.md` (baseline do mypy sem `library_db`, contagens do Ruff conferidas, concluídos 0.5.0/0.5.1) | `SKILL.md`, `todo.md`, `CHANGELOG.md`, `pyproject.toml` |
 | 2026-12-14 | **Assistente em 6 etapas (desenho aprovado pelo dono):** `assistente.py` novo — boas-vindas em caixa (perfil novo nomeado), cor de destaque primeiro aplicada/gravada, login embutido (PKCE em caixa/dispositivo/pular, existente manter/trocar, keyring × credentials.json como no qobuz, nota a-Shell), pasta validada/criada, qualidade com aviso AAC no device, nomes com Atual+Exemplo e validação por etapa, preferências, resumo+confirmação e próximos passos curtos (sem despejar a home); uma pergunta por bloco, prompt `- `, título/comandos/rótulos antes de `:` em accent e explicações na cor padrão; Ctrl+C/EOF limpos (130, sem traceback) com retomada pela chave `assistente_incompleto` sem repetir cor/login; primeira execução com download já loga; `cmd_login` usa o mesmo miolo; ultra-core intocado; testes em `test_assistente.py` | `tidal_dl/assistente.py`, `tidal_dl/cli.py`, `tests/unit/test_assistente.py`, `tests/unit/test_cli.py`, `tests/unit/test_unificacao_lote1.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Release 0.5.1:** versão 0.5.0 → 0.5.1 com o assistente de primeira configuração em 6 etapas (cor primeiro, login embutido, resumo com confirmação, retomada sem repetir cor/login); seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.1 datada; 853 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |

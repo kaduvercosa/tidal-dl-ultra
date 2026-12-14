@@ -126,8 +126,10 @@ async def cmd_scan(
         sentinel_enabled=not getattr(args, "no_sentinel", False),
         adopt_unknown=not getattr(args, "no_adopt", False),
         rescan=bool(getattr(args, "rescan", False)),
-        max_depth=int(getattr(args, "max_depth", 4) or 4),
-        fuzzy_threshold=float(getattr(args, "fuzzy_threshold", 0.85) or 0.85),
+        # Sem ``or``: --max-depth 0 (só a raiz) e --fuzzy-threshold 0 são
+        # valores válidos, não "usa o padrão" (o parser valida a faixa).
+        max_depth=int(getattr(args, "max_depth", 4)),
+        fuzzy_threshold=float(getattr(args, "fuzzy_threshold", 0.85)),
         dedup_writer=None if dry else _make_dedup_writer(downloads_db, quality),
         progress=progress,
     )
@@ -160,7 +162,9 @@ async def cmd_scan(
         ui.ok(f"Relatório salvo em {json_path}")
     elif report["review"] and not _interactive():
         ui.info("Dica: use --json ARQUIVO para salvar os itens de revisão.")
-    return 0
+    # Pasta que falhou na varredura não é sucesso: script/cron que roda o
+    # scan precisa enxergar a falha no código de saída.
+    return 1 if report["failed"] else 0
 
 
 async def _review_loop(lib: LibraryDB, report: dict, *, sentinel: bool) -> None:
@@ -358,6 +362,17 @@ async def cmd_sync_favorites(
     lib: Optional[LibraryDB] = None,
     sleep=asyncio.sleep,
 ) -> int:
+    # O parser já recusa --limit/--every inválidos (código 2); esta
+    # conferência cobre quem chama cmd_sync_favorites direto (testes,
+    # biblioteca) -- 0/negativo nunca vira "sem limite" em silêncio.
+    limite = getattr(args, "limit", None)
+    if limite is not None and int(limite) < 1:
+        ui.error(f"--limit precisa ser pelo menos 1 (recebido: {limite}).")
+        return 2
+    every = getattr(args, "every", None)
+    if every is not None and int(every) < 1:
+        ui.error(f"--every precisa ser pelo menos 1 (recebido: {every}).")
+        return 2
     lib = lib or LibraryDB(library_db_path())
     download_new = bool(getattr(args, "download_new", False))
     download_missing = bool(getattr(args, "download_missing", False))
@@ -412,6 +427,11 @@ async def cmd_sync_favorites(
             ui.detail(f"- {_label(a)}")
         if dry:
             ui.info("Simulação: nada foi gravado.")
+        if res.get("cancelled"):
+            # Cancelar na confirmação não é sucesso (mesma regra do
+            # sync-playlist/import/busca): nada do pedido foi baixado.
+            ui.warn("Sincronização cancelada pelo usuário.")
+            return 1
         return 1 if res["download"]["failed"] else 0
 
     if not watch:

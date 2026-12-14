@@ -396,14 +396,16 @@ def test_playlist_no_m3u_e_as_albums(tmp_path):
     assert "../" in conteudo
 
 
-def test_og_cover_forca_org(tmp_path):
+def test_og_cover_respeita_tamanho_no_tidal(tmp_path):
+    # og_cover liga a Apple HQ; a capa do Tidal sai no tamanho pedido
+    # (embedded/saved_art_size), sem forçar "org" (1280).
     sc = Scenario(tmp_path, tracks=1, og_cover=True,
                   embedded_art_size="640", saved_art_size="320")
     dl = sc.downloader()
     album = Album(10, "Alb", artist=Artist(name="Art"), cover="aa-bb-cc")
     capa = run(dl._cover(album, "640"))
-    assert capa  # veio do 1280 (org), único tamanho no cenário
-    assert list(dl._cover_cache) == ["aa-bb-cc:1280"]
+    assert capa
+    assert list(dl._cover_cache) == ["aa-bb-cc:640"]
 
 
 # --------------------------------------------------------------------- core
@@ -452,8 +454,9 @@ def test_busca_limite_e_skip_quality(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "_tui_select", escolhe_primeiro)
     assert run(t.interactive("art", "album", limit=5)) is True
     assert limites == [5]
-    # Teto de 100 (uma página da API).
-    assert t._limite_busca(500) == 100
+    # Pagina de 100 em 100 até o limite; teto de 500 (default_limit).
+    assert t._limite_busca(500) == 500
+    assert t._limite_busca(1000) == 500
 
 
 def test_busca_pergunta_qualidade(tmp_path, monkeypatch):

@@ -39,7 +39,11 @@ class Scenario:
         self.backend.stream = stream
         for t in range(1, tracks + 1):
             self.add_track_files(t)
-        self.backend.files[COVER] = b"\xff\xd8\xff" + b"c" * 40
+        # A CDN falsa serve a capa nos tamanhos que o programa pede
+        # (embedded/saved_art_size), não só no 1280 ("org").
+        for lado in (80, 160, 320, 640, 750, 1080, 1280):
+            url = f"https://resources.tidal.com/images/aa/bb/cc/{lado}x{lado}.jpg"
+            self.backend.files[url] = b"\xff\xd8\xff" + b"c" * 40
         self.creds = auth.Credentials("tok", "ref", 9e12, "7", "BR")
         self.api = TidalAPI(self.client, self.creds)
         self.dir = str(tmp_path / "music")
@@ -64,7 +68,8 @@ class Scenario:
         self.backend.files[f"https://cdn/{t}/init.mp4"] = fakes.make_init(96000, 2, 24)
         for n in (1, 2):
             self.backend.files[f"https://cdn/{t}/seg{n}.m4s"] = fakes.make_segment(b"F%d" % t * 300)
-        self.backend.files[f"https://cdn/{t}/plain.flac"] = b"fLaC" + b"P" * 200
+        self.backend.files[f"https://cdn/{t}/plain.flac"] = fakes.make_flac()
+        self.backend.files[f"https://cdn/{t}/plain.m4a"] = fakes.make_m4a()
 
     def playback(self, tid: int, tier: str):
         if (tid, tier) in self.protected:
@@ -79,7 +84,11 @@ class Scenario:
         if tier == "HI_RES_LOSSLESS":
             return {"manifestMimeType": "application/dash+xml", "audioQuality": tier, "assetPresentation": "FULL",
                     "encryptionType": "NONE", "manifest": fakes.b64(fakes.dash_mpd(f"https://cdn/{tid}", 2))}
-        body = {"urls": [f"https://cdn/{tid}/plain.flac"], "codecs": "flac" if tier != "HIGH" else "mp4a.40.2",
+        # HIGH é AAC: o arquivo é M4A de verdade (tagável), não FLAC
+        # com extensão .m4a -- senão a gravação de tags falha.
+        ext = "m4a" if tier == "HIGH" else "flac"
+        body = {"urls": [f"https://cdn/{tid}/plain.{ext}"],
+                "codecs": "flac" if tier != "HIGH" else "mp4a.40.2",
                 "encryptionType": "NONE"}
         return {"manifestMimeType": "application/vnd.tidal.bts", "audioQuality": tier, "assetPresentation": "FULL",
                 "manifest": fakes.b64(json.dumps(body))}

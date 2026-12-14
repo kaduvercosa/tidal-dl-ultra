@@ -362,13 +362,27 @@ def quality_fields(
 
 
 def effective_quality(album: Album, configured: int) -> int:
-    return 4
+    """Qualidade a pedir ao playback: a configurada, sem subir nem descer.
+
+    Vale para ``-q/--quality``, ``quality`` do config.ini, a etapa do
+    assistente e a pergunta da busca -- todos deságuam em
+    ``settings.quality``. O máximo que o catálogo anuncia
+    (``album.audio_quality``) não é teto nem piso do pedido: com 4 o
+    playback é sondado no tier máximo mesmo num álbum só-LOSSLESS (o
+    catálogo pode subestimar a faixa) e com menos que 4 o pedido sai
+    exatamente no tier escolhido -- o fallback, quando permitido,
+    desce a partir dele, e o dedup consulta o banco nessa qualidade.
+    """
+    return max(0, min(int(configured), 4))
+
 
 def quality_request_reason(album: Album, configured: int, requested: int) -> str:
     if requested >= 4:
         return "sondagem do tier máximo; Playback define a qualidade disponível por faixa"
     maximum = album.max_quality_rank
-    if maximum is None:
+    if maximum is None or maximum >= requested:
+        # Pedido abaixo do máximo do catálogo é escolha de quem pediu
+        # (-q/config/assistente/busca), não limite da plataforma.
         return ""
     return f"Playback/catalogo limitou a faixa a {QUALITY_MAP[maximum]} ({QUALITY_LABELS[maximum]})"
 
@@ -545,27 +559,6 @@ class Downloader:
                 return str(value)
         return ""
         
-    async def _probe_playback_quality(self, track: Track, target_quality: int, album_atmos: bool) -> str:
-        """Determina a qualidade real fazendo um pre-fetch do manifesto da faixa."""
-        try:
-            stream = await resolve_stream(
-                self.api, track.id, target_quality,
-                allow_fallback=True,
-                preferred_tier=(
-                    DOLBY_ATMOS_TIER
-                    if is_dolby_atmos(track.audio_quality, track.audio_modes, track.media_metadata_tags)
-                    or album_atmos
-                    else None
-                )
-            )
-            if is_dolby_codec(stream.codec):
-                return "Dolby Atmos"
-            
-            rq = format_real_quality(stream.codec, stream.bit_depth, stream.sample_rate) or stream.quality
-            c = "FLAC" if stream.is_flac else "AAC"
-            return f"{c} {rq.replace('bit', '-bit')}"
-        except Exception:
-            return "Desconhecida"
 
     def _partes_efetivas(self) -> int:
         """Conexões por arquivo BTS, no orçamento total de ~16 conexões."""
@@ -1000,8 +993,9 @@ class Downloader:
         """
         if not album.cover or not (self.settings.embed_art or self.settings.save_cover_file):
             return None
-        if self.settings.og_cover:
-            tamanho = "org"  # --og-cover: maior tamanho, ignora os tamanhos
+        # og_cover liga a busca Apple HQ (maior que couber); quando a capa
+        # vem do Tidal, o tamanho pedido vale (embedded/saved_art_size),
+        # sem forçar "org" por cima da configuração.
         lado = tamanho_capa(
             self.settings.embedded_art_size if tamanho is None else tamanho
         )
@@ -1552,8 +1546,7 @@ class Downloader:
                     lyrics_language=lyrics_language if embutir else "",
                     lyrics_bilingual=lyrics_bilingual if embutir else False,
                     cover=cover if self.settings.embed_art else None,
-                    cover_size="org" if self.settings.og_cover
-                    else self.settings.embedded_art_size,
+                    cover_size=self.settings.embedded_art_size,
                     cover_source=cover_source,
                     musicbrainz_ids=musicbrainz_ids,
                     bit_depth=bit_depth, sample_rate=rate,
@@ -1562,6 +1555,12 @@ class Downloader:
                 )
 
             os.replace(audio_path, final)
+            # Falha de pós-processamento (tags/.lrc) NÃO conta sucesso:
+            # sem isso a faixa entrava no banco/sentinela como completa
+            # e nunca era retomada. O desfecho é falha (abaixo), com o
+            # áudio guardado fora do nome final p/ a retomada não pular
+            # pelo "já existe".
+            falhas_pos: list[str] = []
             if tags is not None:
                 try:
                     await asyncio.to_thread(
@@ -1573,18 +1572,24 @@ class Downloader:
                     if not self._warned_tags:
                         ui.warn("mutagen não instalado: arquivos ficarão SEM tags (pip install mutagen)")
                         self._warned_tags = True
+                    falhas_pos.append(
+                        "falha ao gravar tags (mutagen não instalado; "
+                        "pip install mutagen)"
+                    )
                 except Exception as exc:
-                    ui.warn(f"{label}: falha ao gravar tags ({exc}); arquivo mantido")
+                    falhas_pos.append(f"falha ao gravar tags ({exc})")
             if lrc and self.settings.save_lrc:
+                caminho_lrc = os.path.splitext(final)[0] + ".lrc"
                 try:
                     # .lrc do qobuz/núcleo: cabeçalho [by:]/[la:] e marcas
                     # normalizadas (a tag guarda o texto da fonte).
-                    with open(os.path.splitext(final)[0] + ".lrc", "w", encoding="utf-8") as fh:
+                    with open(caminho_lrc, "w", encoding="utf-8") as fh:
                         fh.write(lyr.conteudo_arquivo_lrc(
                             lrc, lyrics_source, lyrics_language,
                         ))
-                except OSError:
-                    pass
+                except OSError as exc:
+                    remove_quiet(caminho_lrc)  # .lrc parcial não fica
+                    falhas_pos.append(f"falha ao gravar .lrc ({exc})")
             probed = await asyncio.to_thread(self._probe_audio_file, final)
             if probed.get("bit_depth"):
                 bit_depth = probed["bit_depth"]
@@ -1600,6 +1605,20 @@ class Downloader:
                     os.replace(final, final + ".corrupt")
                 raise DownloadError(
                     "verificação de áudio falhou (arquivo guardado como .corrupt)"
+                )
+            if falhas_pos:
+                # Fora do nome final: sentinela/banco registram a falha
+                # e a retomada (mesmo comando ou `retry`) baixa de novo
+                # em vez de pular pelo arquivo existente sem tags/.lrc.
+                guardado = final + ".incompleto"
+                try:
+                    os.replace(final, guardado)
+                    detalhe = f"áudio guardado como {os.path.basename(guardado)}"
+                except OSError as exc:
+                    detalhe = f"não foi possível renomear o áudio ({exc})"
+                raise DownloadError(
+                    "; ".join(falhas_pos)
+                    + f" ({detalhe}; rode de novo para retomar)"
                 )
             result.success = True
             result.path = final
@@ -2863,11 +2882,15 @@ class Downloader:
             else:
                 os.replace(tmp, final)
 
+            # Mesma regra do áudio: falha ao gravar tags/sidecar não
+            # conta sucesso nem entra no banco; o vídeo sai do nome
+            # final (.incompleto) p/ a retomada baixar de novo.
+            falhas_pos: list[str] = []
             if final.endswith(".mp4"):
                 try:
                     await asyncio.to_thread(metadata.tag_video_file, final, video, album=album, cover=cover)
                 except Exception as exc:
-                    ui.warn(f"{label}: vídeo salvo, mas não foi possível gravar tags ({exc})")
+                    falhas_pos.append(f"falha ao gravar tags do vídeo ({exc})")
             else:
                 sidecar = {
                     "title": video.full_title, "artist": video.artist_names,
@@ -2876,8 +2899,24 @@ class Downloader:
                     "release_date": album.release_date if album else video.release_date,
                     "tidal_video_id": video.id,
                 }
-                with open(final + ".json", "w", encoding="utf-8") as fh:
-                    json.dump(sidecar, fh, ensure_ascii=False, indent=2)
+                try:
+                    with open(final + ".json", "w", encoding="utf-8") as fh:
+                        json.dump(sidecar, fh, ensure_ascii=False, indent=2)
+                except OSError as exc:
+                    remove_quiet(final + ".json")
+                    falhas_pos.append(
+                        f"falha ao gravar o sidecar do vídeo ({exc})")
+            if falhas_pos:
+                guardado = final + ".incompleto"
+                try:
+                    os.replace(final, guardado)
+                    detalhe = f"vídeo guardado como {os.path.basename(guardado)}"
+                except OSError as exc:
+                    detalhe = f"não foi possível renomear o vídeo ({exc})"
+                raise DownloadError(
+                    "; ".join(falhas_pos)
+                    + f" ({detalhe}; rode de novo para retomar)"
+                )
             result.success = True
             result.path = final
             result.quality = self.settings.video_quality

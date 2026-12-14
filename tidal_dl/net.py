@@ -358,7 +358,8 @@ def validar_proxy(texto: Any) -> str:
 
 
 def proxy_efetivo(settings: Any) -> str:
-    """Proxy efetivo: --proxy > TIDAL_DL_PROXY > config.ini > HTTPS_PROXY.
+    """Proxy efetivo: --proxy > TIDAL_DL_PROXY > config.ini > HTTPS_PROXY
+    > ALL_PROXY.
 
     A mesma precedência do qobuz-dl-ultra (``rede.configurar``) e dos hooks
     dos dois programas (flag > ambiente > config.ini).
@@ -369,6 +370,8 @@ def proxy_efetivo(settings: Any) -> str:
         or getattr(settings, "proxy", "")
         or os.environ.get("HTTPS_PROXY", "")
         or os.environ.get("https_proxy", "")
+        or os.environ.get("ALL_PROXY", "")
+        or os.environ.get("all_proxy", "")
     )
     return validar_proxy(bruto)
 

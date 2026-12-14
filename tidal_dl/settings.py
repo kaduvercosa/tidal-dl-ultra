@@ -149,8 +149,8 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
     # Bloco comum de download (lote 3) + múltiplos discos/letras:
     # mesmas chaves/padrões do qobuz-dl-ultra onde a plataforma não
     # impõe diferença. ``og_cover`` nasce ligado (capa Apple HQ dos
-    # lotes 4/5, mesmo padrão do qobuz; ligado também força "org" nos
-    # tamanhos do Tidal) e ``blacklist`` segue o padrão de lá
+    # lotes 4/5, mesmo padrão do qobuz; a capa do Tidal respeita
+    # embedded/saved_art_size) e ``blacklist`` segue o padrão de lá
     # (blacklist.txt no diretório atual, só vale se existir).
     ChaveConfig("no_m3u", "bool", "false",
                 descricao="não criar .m3u8 ao baixar playlists"),
@@ -171,7 +171,7 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
     ChaveConfig("only_synced_lyrics", "bool", "false",
                 descricao="só grava letra sincronizada (descarta a plana)"),
     ChaveConfig("og_cover", "bool", "true",
-                descricao="capa Apple HQ; no Tidal, sempre no maior tamanho (org)"),
+                descricao="capa Apple HQ; no Tidal, respeita embedded/saved_art_size"),
     ChaveConfig("embed_lyrics", "bool", "true",
                 descricao="embutir a letra nas tags (false = só .lrc)"),
     ChaveConfig("multi_value_tags", "bool", "false",

@@ -2,12 +2,12 @@
 
 ## Prioridades
 
-- [ ] **Colar os workflows prontos** (o app do GitHub usado para abrir PRs
-  não tem permissão de Workflows, então a gravação é manual):
-  `.github/workflows/ruff.yml` atualizado para varrer o repositório
-  inteiro (`ruff check .`, política `E9,F` do `pyproject.toml`; hoje o CI
-  lista só 7 arquivos) e `.github/workflows/qualidade.yml` novo (mypy +
-  Vulture, sem bloquear). Conteúdos entregues ao dono em 2026-12-14.
+- [ ] **Renomear o workflow de qualidade** (manual, fora de PR: o app do
+  GitHub usado para abrir PRs não tem permissão de Workflows): o arquivo
+  entrou como `.github/workflows/qualidade. yml` (com espaço antes do
+  `yml`, commit `c9bd7a8`) e o GitHub não o executa assim; renomear para
+  `.github/workflows/qualidade.yml` na interface do GitHub. O
+  `ruff.yml` já varre o repositório inteiro (`ruff check .`).
 - [ ] **Validar contra a conta real**: conferir login PKCE, Hi-Res, Dolby
   Atmos e vídeo contra o CDN real, e o assistente de primeira
   configuração da 0.5.1 (nunca testado contra conta real nem no
@@ -23,7 +23,11 @@
 - [ ] Ampliar a política do Ruff além de `E9,F` (conferido em 2026-12-14:
   `E,F` completo = 113 apontamentos; `ruff format --check .` reformataria
   107 arquivos — adotar aos poucos, sem churn de uma vez).
-- [ ] Cobertura de testes no CI com piso, como no qobuz-dl-ultra.
+- [ ] Cobertura no CI: o piso de 80% já está no `pyproject.toml`
+  (`pytest --cov` exige localmente; medido 81,76% em 2026-12-14);
+  falta acrescentar `--cov=tidal_dl` ao comando do
+  `.github/workflows/tests.yml` (manual, fora de PR, como a
+  renomeação do `qualidade. yml` acima) para o CI exigir o piso.
 
 ## Concluído recentemente
 
