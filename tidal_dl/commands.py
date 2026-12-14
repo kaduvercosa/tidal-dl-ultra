@@ -755,6 +755,13 @@ def lyrics_args(sub):
                         "gravar letra, .lrc nem progresso (também vale p/ --undo)")
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
     _add_retro_args(p)
+    p.add_argument("--refazer-pausas", dest="refazer_pausas", action="store_true",
+                   default=False,
+                   help="refaz as pausas ♪ ♪ ♪ das letras do Tidal já gravadas, "
+                        "pela regra atual (só marcadores explícitos com pausa de "
+                        "3 s ou mais). Só olha arquivos cuja letra já tem o "
+                        "símbolo e só regrava os que mudam; não insere nem troca "
+                        "nenhuma outra letra. Combine com --dry-run para ver antes")
     p.add_argument("--watch", dest="lyrics_watch", action="store_true", default=False,
                    help="fica observando a PASTA e injeta letras nos arquivos de áudio novos "
                         "que aparecerem; é o mesmo que a flag global --watch")
@@ -902,12 +909,17 @@ def tags_args(sub):
         help="corrige retroativamente as tags da biblioteca local (API do Tidal)",
         description="Varre FLAC/MP3/M4A, identifica cada faixa pelo TIDALTRACKID "
                     "ou pela link tag/COMMENT gravados e remonta as tags a partir "
-                    "dos metadados atuais do Tidal, pelo ultra-core. Preserva a "
-                    "capa, as letras e as tags de outro serviço (ex.: Qobuz). Sem "
+                    "dos metadados atuais do Tidal, pelo ultra-core. Também tenta "
+                    "trocar a capa embutida por uma capa em alta resolução da "
+                    "Apple/iTunes, mas só quando a correspondência é validada "
+                    "(sem certeza, a capa atual é mantida). Preserva as letras e "
+                    "as tags de outro serviço (ex.: Qobuz). Escolha o que "
+                    "alterar: --tags-only (só tags), --covers-only (só capas) ou "
+                    "nenhuma das duas / --both (tags e capas, o padrão). Sem "
                     "login, com --offline ou sem ID identificável, só normaliza "
                     "local (número/total, link tags; multivalorado só com "
-                    "--multi-tags/multi_value_tags), sem rede. "
-                    "Use --dry-run para simular e --undo para desfazer.",
+                    "--multi-tags/multi_value_tags), sem rede e sem pesquisar "
+                    "capa. Use --dry-run para simular e --undo para desfazer.",
     )
     p.add_argument("DIR", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
     p.add_argument("--offline", action="store_true", default=False,
@@ -928,6 +940,49 @@ def tags_args(sub):
     multi.add_argument("--no-multi-tags", action="store_true", default=False,
                        help='grava artistas como texto único "A, B" '
                             "(sobrescreve config.ini)")
+    p.add_argument("--continuous-track-numbers", dest="continuous_track_numbers",
+                   action="store_true", default=False,
+                   help="grava o número da faixa seguido em álbuns com vários "
+                        "discos (1 a 11, em vez de reiniciar em cada disco); "
+                        "DISCNUMBER/DISCTOTAL continuam gravados e o nome do "
+                        "arquivo continua por disco (ou "
+                        "continuous_track_numbers = true no config.ini)")
+    # O que alterar: só tags, só capas ou os dois (padrão), igual ao qobuz.
+    what = p.add_mutually_exclusive_group()
+    what.add_argument("--tags-only", dest="tags_only", action="store_true",
+                      default=False,
+                      help="só regrava as tags de metadados; NÃO consulta a "
+                           "Apple/iTunes e a capa embutida fica como está")
+    what.add_argument("--covers-only", dest="covers_only", action="store_true",
+                      default=False,
+                      help="só troca a capa embutida (quando a Apple/iTunes tem "
+                           "uma validada e de resolução maior); NÃO regrava "
+                           "nenhuma tag de metadados")
+    p.add_argument("--force-covers", dest="force_covers", action="store_true",
+                   default=False,
+                   help="troca a capa embutida SEMPRE que a Apple/iTunes "
+                        "devolver uma capa validada, mesmo que a atual tenha "
+                        "resolução igual ou maior (ou seja quadrada e a nova "
+                        "não). POR SUA CONTA E RISCO: se a Apple devolver uma "
+                        "capa de outra edição, ela será gravada. Não vale com "
+                        "--tags-only")
+    what.add_argument("--both", dest="both", action="store_true", default=False,
+                      help="regrava as tags E troca a capa quando validada "
+                           "(é o padrão)")
+    p.add_argument("--suggest-names", dest="suggest_names", action="store_true",
+                   default=False,
+                   help="só lê as tags da pasta e sugere artistas com vírgula "
+                        "no nome (como \"Tyler, The Creator\") para o "
+                        "artists_with_comma do config.ini; não consulta o "
+                        "Tidal nem grava nada")
+    p.add_argument("--report", dest="report", nargs="?",
+                   const="relatorio_biblioteca.html", default=None,
+                   metavar="ARQUIVO",
+                   help="só lê a pasta e gera um relatório do que está "
+                        "faltando (sem capa, sem ISRC, ID do Tidal "
+                        "inválido...): HTML, ou CSV se o nome terminar em "
+                        ".csv (padrão: relatorio_biblioteca.html); não "
+                        "consulta o Tidal nem grava nos arquivos de música")
     _add_retro_args(p)
     return p
 

@@ -638,6 +638,9 @@ async def _api_retro(args, settings: TidalDLSettings, paths: dict):
     """
     if getattr(args, "undo", None) or getattr(args, "undo_list", False):
         return None, None
+    # Só leitura das tags locais (como no qobuz): não autentica.
+    if getattr(args, "suggest_names", False) or getattr(args, "report", None):
+        return None, None
     if getattr(args, "offline", False):
         return None, None
     store = CredentialStore(

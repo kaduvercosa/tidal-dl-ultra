@@ -80,7 +80,7 @@ COMMAND_USAGE = {
     "library": ("library [ação] [--json]", "library missing"),
     "doctor": ("doctor [--fix] [--json]", "doctor"),
     "inspect": ("inspect [opções] [ARQUIVO_OU_PASTA]", "inspect ~/Music/faixa.flac --completo"),
-    "tags": ("tags [opções] [DIR]", "tags --dry-run"),
+    "tags": ("tags [--tags-only | --covers-only] [--dry-run] [DIR]", "tags --report"),
     "lyrics": ("lyrics [opções] [DIR]", "lyrics --dry-run"),
     "duplicates": ("duplicates [PASTA] [opções]", "duplicates --mover"),
     "cleanup": ("cleanup [PASTA] [--apagar]", "cleanup"),

@@ -176,6 +176,9 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
                 descricao="embutir a letra nas tags (false = só .lrc)"),
     ChaveConfig("multi_value_tags", "bool", "false",
                 descricao="artistas como tags multivaloradas de verdade"),
+    ChaveConfig("artists_with_comma", "texto", "",
+                descricao="artistas com vírgula no nome, separados por ; "
+                          "(ex.: Tyler, The Creator; Earth, Wind & Fire)"),
     ChaveConfig("musicbrainz", "bool", "false",
                 descricao="gravar IDs do MusicBrainz quando a correspondência confere"),
     ChaveConfig("interactive_skip_quality", "bool", "false",
@@ -269,6 +272,21 @@ def tamanho_capa(valor: Any) -> int:
     return 1280
 
 
+def nomes_com_virgula(settings: Any = None) -> tuple[str, ...]:
+    """Nomes do ``artists_with_comma`` do config (separados por ``;``).
+
+    Aceita também lista/tupla (settings montado à mão nos testes), como o
+    ``_parse_names_with_comma`` do qobuz. A lista embutida do núcleo
+    (``NOMES_COM_VIRGULA_PADRAO``) entra na união em quem grava.
+    """
+    bruto = getattr(settings, "artists_with_comma", "") or ""
+    if isinstance(bruto, (list, tuple)):
+        nomes = [str(nome).strip() for nome in bruto]
+    else:
+        nomes = [parte.strip() for parte in str(bruto).split(";")]
+    return tuple(nome for nome in nomes if nome)
+
+
 @dataclass
 class TidalDLSettings:
     directory: str = field(default_factory=default_download_folder)
@@ -331,6 +349,9 @@ class TidalDLSettings:
     fallback_folder_format: str = DEFAULT_FOLDER
     embed_lyrics: bool = True
     multi_value_tags: bool = False
+    # Nomes com vírgula protegidos na quebra multivalorada, separados por
+    # ";" (mesma chave/formato do qobuz; `tags --suggest-names` sugere).
+    artists_with_comma: str = ""
     interactive_skip_quality: bool = False
     filter_label: str = ""
     blacklist: str = "blacklist.txt"
