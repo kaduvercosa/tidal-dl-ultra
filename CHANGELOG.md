@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.5.1] - 2026-12-14
+
+- **Assistente de primeira configuração em 6 etapas:** boas-vindas em
+  caixa listando as etapas, cor de destaque primeiro (já aplicada e
+  gravada, valendo em todas as telas seguintes), login embutido
+  (navegador PKCE recomendado, código de dispositivo ou pular; login
+  existente reconhecido com manter/trocar; token no cofre de senhas ou
+  em `credentials.json`), pasta de downloads/vídeo validada e criada na
+  hora, qualidade, nomes com exemplo do resultado, preferências e
+  resumo com confirmação antes de salvar, terminando com próximos
+  passos curtos em vez de despejar a home inteira. Uma pergunta por
+  bloco, prompt `- ` na linha seguinte, título de etapa/comandos/
+  rótulos antes de `:` na cor de destaque e explicações na cor padrão.
+  Interromper (Ctrl+C/EOF) sai limpo com código 130, sem traceback, e
+  retoma sem repetir cor nem login. A primeira execução com comando de
+  download já passa pelo login, sem falhar depois por falta dele.
+
 ## [0.5.0] - 2026-12-13
 
 Paridade completa com o qobuz-dl-ultra sobre o ultra-core 0.5.0

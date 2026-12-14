@@ -1,0 +1,246 @@
+"""Assistente de primeira configuração em 6 etapas (desenho aprovado).
+
+Cor primeiro já valendo nas telas seguintes, login embutido, uma
+pergunta por bloco, resumo com confirmação e retomada sem repetir
+cor/login quando interrompido.
+"""
+
+import asyncio
+import builtins
+import os
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from tidal_dl import assistente, cli, ui
+from tidal_dl.auth import CredentialStore, Credentials
+from tidal_dl.settings import TidalDLSettings
+
+
+@pytest.fixture(autouse=True)
+def _terminal_limpo(monkeypatch):
+    # O assistente muda accent/cor da sessão; isola do resto da suíte.
+    monkeypatch.delenv("TIDAL_DL_PROFILE", raising=False)
+    ui.configure(cor=False, accent="95;168;211")
+    yield
+    ui.configure(cor=False, accent="95;168;211")
+
+
+def _paths(tmp_path):
+    base = tmp_path / "tidal-dl"
+    return {
+        "config_file": str(base / "config.ini"),
+        "credentials_file": str(base / "credentials.json"),
+    }
+
+
+def _responder(monkeypatch, respostas):
+    fila = iter(respostas)
+    monkeypatch.setattr(
+        builtins, "input", lambda prompt="": next(fila)
+    )
+
+
+def _rodar(paths, http=None):
+    args = SimpleNamespace(show=False, acao="reset", yes=True)
+    return asyncio.run(cli.cmd_config(args, paths, http=http))
+
+
+# Boas-vindas, cor (escolha+confirmar), login pulado, pastas, qualidade,
+# nomes, preferências e resumo: tudo no padrão.
+_PADRAO = ["", "", "", "3", "", "", "", "", "", "", "", "", "", ""]
+
+
+def test_fluxo_completo_pulando_login(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    paths = _paths(tmp_path)
+    _responder(monkeypatch, list(_PADRAO))
+    assert _rodar(paths) == 0
+    out = capsys.readouterr().out
+    # Etapas na ordem aprovada, cor antes do login.
+    marcos = [
+        "PRIMEIRA CONFIGURAÇÃO",
+        "ETAPA 1 DE 6 · COR DE DESTAQUE",
+        "ETAPA 2 DE 6 · LOGIN",
+        "ETAPA 3 DE 6 · PASTA DE DOWNLOADS",
+        "ETAPA 4 DE 6 · QUALIDADE",
+        "ETAPA 5 DE 6 · NOMES DAS PASTAS E FAIXAS",
+        "ETAPA 6 DE 6 · PREFERÊNCIAS",
+        "RESUMO",
+        "Próximos passos:",
+    ]
+    posicoes = [out.index(marco) for marco in marcos]
+    assert posicoes == sorted(posicoes)
+    # Sem despejar a home depois; resumo e próximos passos curtos.
+    assert "Início rápido" not in out
+    assert "tidal-dl search daft punk" in out
+    assert "Login:      pulado" in out
+    # Pastas criadas na hora e config completo, sem marca de retomada.
+    assert (tmp_path / "TidalDownloads").is_dir()
+    assert (tmp_path / "TidalVideos").is_dir()
+    cfg = open(paths["config_file"], encoding="utf-8").read()
+    assert "accent_color = 95;168;211" in cfg
+    assert assistente.CHAVE_INCOMPLETO not in cfg
+
+
+def test_login_pkce_embutido_com_armazenamento(tmp_path, monkeypatch, capsys):
+    from fakes import jresp, make_client
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TIDAL_DL_DISABLE_KEYRING", raising=False)
+    paths = _paths(tmp_path)
+    client, _ = make_client(
+        lambda *a: jresp(
+            {
+                "access_token": "A",
+                "refresh_token": "R",
+                "expires_in": 3600,
+                "user": {"userId": 123456, "countryCode": "BR"},
+            }
+        )
+    )
+    respostas = [
+        "",  # boas-vindas
+        "", "",  # cor: padrão + confirmar
+        "1",  # login pelo navegador
+        "2",  # token em credentials.json
+        "https://tidal.com/android/login/auth?code=abc",
+        "", "", "", "", "", "", "", "", "", "",  # etapas 3-6 + resumo
+    ]
+    _responder(monkeypatch, respostas)
+    assert _rodar(paths, http=client) == 0
+    out = capsys.readouterr().out
+    assert "LOGIN PELO NAVEGADOR" in out
+    assert "Conta: usuário 123456 · país BR" in out
+    assert "Token salvo em:" in out
+    assert "Login:      usuário 123456 · país BR" in out
+    creds = CredentialStore(paths["credentials_file"]).load()
+    assert creds is not None and creds.auth_method == "pkce"
+    cfg = open(paths["config_file"], encoding="utf-8").read()
+    assert "disable_keyring = true" in cfg
+
+
+def test_login_existente_mantido_sem_rede(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    paths = _paths(tmp_path)
+    os.makedirs(os.path.dirname(paths["config_file"]), exist_ok=True)
+    TidalDLSettings(
+        directory=str(tmp_path / "musica"),
+        video_directory=str(tmp_path / "videos"),
+        disable_keyring=True,
+    ).save(paths["config_file"])
+    CredentialStore(paths["credentials_file"]).save(
+        Credentials("t", "r", time.time() + 7200, "7", "BR", "pkce")
+    )
+    # Boas-vindas, cor, manter login (Enter), resto no padrão.
+    _responder(monkeypatch, [""] * 14)
+    assert _rodar(paths) == 0
+    out = capsys.readouterr().out
+    assert "Você já está logado (usuário 7, país BR" in out
+    assert "Manter este login?" in out
+    assert "Como você quer entrar" not in out
+    assert CredentialStore(paths["credentials_file"]).load().access_token == "t"
+
+
+def test_interrupcao_apos_cor_retoma_sem_repetir(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    paths = _paths(tmp_path)
+
+    fila = ["", "", ""]
+
+    def input_fila(prompt=""):
+        if fila:
+            return fila.pop(0)
+        raise EOFError
+
+    monkeypatch.setattr(builtins, "input", input_fila)
+    assert _rodar(paths) == 130
+    out = capsys.readouterr().out
+    assert "Traceback" not in out
+    assert "Configuração interrompida" in out
+    # Cor gravada e marca na etapa 2.
+    assert assistente.etapa_pendente(paths["config_file"]) == 2
+    cfg = open(paths["config_file"], encoding="utf-8").read()
+    assert "accent_color = 95;168;211" in cfg
+
+    # Retomada: sem etapa 1, direto ao login (pulado) e ao resto.
+    _responder(
+        monkeypatch,
+        ["", "3", "", "", "", "", "", "", "", "", "", ""],
+    )
+    assert _rodar(paths) == 0
+    out = capsys.readouterr().out
+    assert "Retomando da etapa 2" in out
+    assert "ETAPA 1 DE 6" not in out
+    assert "ETAPA 2 DE 6 · LOGIN" in out
+    assert assistente.etapa_pendente(paths["config_file"]) == 0
+
+
+def test_resumo_recusado_guarda_cor_e_login(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    paths = _paths(tmp_path)
+    respostas = list(_PADRAO)
+    respostas[4] = str(tmp_path / "outra-pasta")  # etapa 3
+    respostas[-1] = "n"  # recusa o resumo
+    _responder(monkeypatch, respostas)
+    assert _rodar(paths) == 130
+    out = capsys.readouterr().out
+    assert "Nada mais foi salvo" in out
+    # Cor/login (etapas 1-2) gravados; a pasta da etapa 3, não.
+    assert assistente.etapa_pendente(paths["config_file"]) == 3
+    st = TidalDLSettings.from_config(paths["config_file"])
+    assert st.accent_color == "95;168;211"
+    assert st.directory == "TidalDownloads"
+
+
+def test_perfil_novo_na_boas_vindas(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("TIDAL_DL_PROFILE", "casa")
+    _responder(monkeypatch, ["n"])  # não começar
+    assert _rodar(_paths(tmp_path)) == 130
+    out = capsys.readouterr().out
+    assert "Perfil: casa (novo)" in out
+
+
+def test_pasta_e_formato_invalidos_repetem(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    arquivo = tmp_path / "arquivo.txt"
+    arquivo.write_text("x", encoding="utf-8")
+    respostas = [
+        "", "", "", "3",  # boas-vindas, cor, login pulado
+        str(arquivo), str(tmp_path / "musica"),  # pasta inválida, depois ok
+        "",  # vídeo
+        "", "",  # qualidade
+        "{desconhecido}", "",  # formato inválido, depois padrão
+        "",  # faixa
+        "", "", "",  # preferências
+        "",  # resumo
+    ]
+    _responder(monkeypatch, respostas)
+    assert _rodar(_paths(tmp_path)) == 0
+    out = capsys.readouterr().out
+    assert "Não consegui criar" in out or "não é uma pasta gravável" in out
+    assert "Placeholder desconhecido" in out
+
+
+def test_cor_escolhida_vale_nas_etapas_seguintes(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    ui.configure(cor=True)
+    try:
+        respostas = list(_PADRAO)
+        respostas[1] = "2"  # Roxo Lavanda
+        _responder(monkeypatch, respostas)
+        assert _rodar(_paths(tmp_path)) == 0
+        out = capsys.readouterr().out
+    finally:
+        ui.configure(cor=None, accent="")
+    # Título da etapa 2 já no roxo escolhido (180;140;255).
+    trecho = out[out.index("ETAPA 2 DE 6") - 40 : out.index("ETAPA 2 DE 6")]
+    assert "180;140;255" in trecho
+
+
+@pytest.mark.parametrize("resposta", ["n", "nao"])
+def test_nao_comecar_sai_limpo(tmp_path, monkeypatch, capsys, resposta):
+    _responder(monkeypatch, [resposta])
+    assert _rodar(_paths(tmp_path)) == 130
+    assert "Traceback" not in capsys.readouterr().out

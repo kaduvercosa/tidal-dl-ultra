@@ -23,9 +23,10 @@ import sys
 from typing import Optional
 
 from tidal_dl import db as dbm, perfil, ui
-from tidal_dl.auth import CredentialStore, login_device, login_pkce
+from tidal_dl import assistente
+from tidal_dl.auth import METHOD_DEVICE, METHOD_PKCE, CredentialStore
 from tidal_dl.commands import build_parser
-from tidal_dl.constants import QUALITY_LABELS, TMP_PREFIX
+from tidal_dl.constants import TMP_PREFIX
 from tidal_dl.core import TidalDL, read_url_file
 from tidal_dl.exceptions import (
     AuthenticationError,
@@ -73,47 +74,38 @@ def _load_settings(paths: dict, args) -> TidalDLSettings:
 
 
 async def cmd_login(args, settings: TidalDLSettings, paths: dict, http=None) -> int:
-    store = CredentialStore(paths["credentials_file"], use_keyring=not settings.disable_keyring)
-    http = http or create_client(proxy=proxy_efetivo(settings))
+    metodo = METHOD_DEVICE if getattr(args, "device", False) else METHOD_PKCE
+    if metodo == METHOD_DEVICE:
+        ui.warn("Login por dispositivo: limitado a AAC 320 kbps. Prefira `tidal-dl login`.")
+        ui.emit_always("")
     try:
-        if getattr(args, "device", False):
-            ui.warn("Login por dispositivo: limitado a AAC 320 kbps. Prefira `tidal-dl login`.")
-
-            def show_code(url: str, code: str) -> None:
-                ui.info("Abra o link abaixo, entre na conta e confirme:")
-                ui.emit_always(f"\n  {url}\n")
-                ui.info(f"Código: {code}")
-                ui.step("Aguardando autorização...")
-
-            creds = await login_device(http, show_code=show_code, sleep=asyncio.sleep)
-        else:
-
-            def show_url(url: str) -> None:
-                ui.section("LOGIN")
-                ui.info("1) Copie e abra a URL abaixo no navegador (Safari/Chrome).")
-                ui.info("2) ENTRE na sua conta Tidal e autorize.")
-                ui.info("3) A página final dá erro ou fica em branco: é normal. Copie a URL")
-                ui.info("   da barra de endereço; ela COMEÇA com tidal.com/android/login/auth?code=")
-                ui.info("   (não é a URL abaixo, que é só o começo do login).")
-                ui.emit_always(f"\n{url}\n")
-                ui.detail("Se o app do Tidal abrir sozinho no fim, abra o link de novo em outro "
-                          "navegador ou em aba anônima.", indent=2)
-
-            async def ask() -> str:
-                return await asyncio.to_thread(input, "URL colada: ")
-
-            creds = await login_pkce(http, show_url=show_url, ask_redirect=ask, on_error=ui.warn)
+        creds, where = await assistente.fazer_login(
+            settings, paths, metodo, http=http
+        )
+    except assistente._Interrompido:
+        ui.emit_always("")
+        ui.warn("Login cancelado.")
+        return 130
     except (AuthenticationError, ValueError) as exc:
         ui.error(f"Login falhou: {exc}")
         return 1
-    except (EOFError, KeyboardInterrupt):
-        ui.warn("Login cancelado.")
-        return 130
-    finally:
-        await http.aclose()
-    where = store.save(creds)
-    ui.ok(f"Login feito (usuário {creds.user_id}, país {creds.country_code}, {creds.auth_method}).")
-    ui.detail(f"Token salvo em: {where}")
+    ui.emit_always("")
+    ui.ok("Login feito.")
+    metodo_txt = (
+        "pelo navegador (Hi-Res liberado)"
+        if creds.auth_method == METHOD_PKCE
+        else "por dispositivo (só AAC)"
+    )
+    ui.emit_always(
+        "    "
+        + assistente._rotulo(
+            f"Conta: usuário {creds.user_id} · país "
+            f"{creds.country_code} · {metodo_txt}"
+        )
+    )
+    ui.emit_always(
+        "    " + assistente._rotulo(f"Token salvo em: {assistente._onde_token(where)}")
+    )
     return 0
 
 
@@ -221,42 +213,9 @@ def cmd_stats(paths: dict, artistas: bool = False, como_json: bool = False) -> i
     return 0
 
 
-async def _prompt(text: str, default: str) -> str:
-    ans = await asyncio.to_thread(input, f"{text} [{default}]: ")
-    return ans.strip() or default
-
-
-def _pick_accent_color(atual: str = "") -> str:
-    """Seletor de ``accent_color`` do assistente: o do ultra-core.
-
-    Presets + RGB personalizado + preview escuro/claro
-    (``escolher_accent``), igual ao qobuz. Enter mantém o preset atual
-    quando a cor já é um deles (o núcleo, sozinho, voltaria ao padrão).
-    A cor escolhida já vale na sessão (``ui.configure(accent=...)``).
-    """
-    from ultra_core.ui import PRESETS_ACCENT, escolher_accent
-
-    atual_idx = next(
-        (i for i, preset in enumerate(PRESETS_ACCENT, 1) if preset.rgb == atual),
-        0,
-    )
-
-    def ler(prompt: str) -> str:
-        if atual_idx and "Escolha" in prompt:
-            prompt = prompt.replace(
-                "[Enter = 1 padrão]", f"[Enter = {atual_idx} atual]"
-            )
-            return input(prompt).strip() or str(atual_idx)
-        return input(prompt)
-
-    escolhida = escolher_accent(
-        ler=ler,
-        escrever=lambda texto: ui.emit_always(texto),
-        cor=ui.color_enabled(),
-        largura=ui.raw_width(),
-    )
-    ui.configure(accent=escolhida)
-    return escolhida
+# O seletor de accent mora no assistente (etapa 1); o nome histórico
+# continua importável daqui.
+_pick_accent_color = assistente.escolher_cor
 
 
 # Chaves de hook não-secretas (hooks.py): aparecem no `config show` com o
@@ -456,82 +415,21 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
     return None
 
 
-async def cmd_config(args, paths: dict) -> int:
-    cfg_file = paths["config_file"]
+async def cmd_config(args, paths: dict, http=None) -> int:
+    """`config`: ações scriptáveis ou o assistente de 6 etapas (reset)."""
     acao_rc = _cmd_config_acao(args, paths)
     if acao_rc is not None:
         return acao_rc
-    # Assistente (reset): confirma antes de sobrescrever, como o qobuz;
-    # -y/--yes pula, e arquivo que ainda não existe não pergunta nada.
-    if (
-        os.path.isfile(cfg_file)
-        and not getattr(args, "yes", False)
+    # Assistente (reset): confirma antes de sobrescrever um config
+    # completo, como o qobuz; -y/--yes pula, arquivo inexistente ou
+    # assistente incompleto (retomada) não pergunta nada.
+    confirmar = (
+        not getattr(args, "yes", False)
         and getattr(args, "acao", None) == "reset"
-    ):
-        ui.emit_always(
-            "Isto recria o config.ini e apaga as opções atuais.\nContinuar? [s/N] ",
-            end="",
-        )
-        try:
-            resposta = input().strip().lower()
-        except EOFError:
-            resposta = ""
-        if resposta not in ("s", "sim", "y", "yes"):
-            ui.info("Nada foi alterado.")
-            return 0
-    try:
-        st = TidalDLSettings.from_config(cfg_file)
-    except ConfigError as exc:
-        ui.warn(f"{exc} -- começando dos padrões.")
-        st = TidalDLSettings()
-    ui.banner("TIDAL-DL-ULTRA  ·  CONFIGURAÇÃO")
-    ui.info("Enter mantém o valor entre colchetes.")
-    st.directory = os.path.expanduser(await _prompt("Pasta de downloads", st.directory))
-    for k, v in QUALITY_LABELS.items():
-        ui.detail(f"{k} = {v}", indent=2)
-    while True:
-        q = await _prompt("Qualidade (0-4)", str(st.quality))
-        if q.isdigit() and int(q) in QUALITY_LABELS:
-            st.quality = int(q)
-            break
-        ui.warn("Digite um número de 0 a 4.")
-    st.folder_format = await _prompt("Formato da pasta", st.folder_format)
-    st.track_format = await _prompt("Formato da faixa", st.track_format)
-    st.video_directory = os.path.expanduser(await _prompt("Pasta de downloads de vídeo", st.video_directory))
-    while True:
-        vq = (await _prompt("Qualidade de vídeo (low/medium/high)", st.video_quality.lower())).strip().upper()
-        if vq in ("LOW", "MEDIUM", "HIGH"):
-            st.video_quality = vq
-            break
-        ui.warn("Digite low, medium ou high.")
-    ui.detail("1 = sequencial (com barra de progresso); mais que 1 = paralelo (sem barras).", indent=2)
-    while True:
-        bruto = await _prompt("Downloads paralelos (1-16)", str(st.max_workers))
-        if bruto.isdigit() and 1 <= int(bruto) <= 16:
-            st.max_workers = int(bruto)
-            break
-        ui.warn("Digite um número de 1 a 16.")
-    while True:
-        layout = (await _prompt(
-            "Layout do seletor (auto/cartao/compacto/tabela)",
-            st.interactive_layout,
-        )).strip().lower()
-        if layout in ("auto", "cartao", "compacto", "tabela"):
-            st.interactive_layout = layout
-            break
-        ui.warn("Digite auto, cartao, compacto ou tabela.")
-    lyr = await _prompt("Baixar letras? (s/n)", "s" if st.lyrics else "n")
-    st.lyrics = lyr.lower().startswith(("s", "y"))
-    st.accent_color = await asyncio.to_thread(_pick_accent_color, st.accent_color)
-    try:
-        st.validate()
-    except ConfigError as exc:
-        ui.error(str(exc))
-        return 1
-    st.save(cfg_file)
-    ui.configure(accent=st.accent_color, layout_interativo=st.interactive_layout)
-    ui.ok(f"Configuração salva em {cfg_file}")
-    return 0
+    )
+    return await assistente.executar(
+        paths, confirmar_reset=confirmar, http=http
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -916,7 +814,11 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             settings = TidalDLSettings()
         return _config_show(paths["config_file"], settings)
 
-    first_run = not os.path.isfile(paths["config_file"])
+    # Primeira vez = sem config.ini OU assistente interrompido no meio
+    # (marca de retomada: cor/login já feitos não se repetem).
+    first_run = not os.path.isfile(
+        paths["config_file"]
+    ) or bool(assistente.etapa_pendente(paths["config_file"]))
     # Comandos de leitura/manutenção não disparam o assistente de primeira
     # vez: `config path/get`, `completion`, `update` e `doctor` têm que
     # funcionar (e ser scriptáveis) antes de existir config.ini.
@@ -933,19 +835,13 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             _argparse.Namespace(show=False, acao="reset", yes=True), paths
         )
         if getattr(args, "reset", False):
-            if rc == 0:
-                # Reset deu certo: cai direto na página inicial (mesmo texto
-                # que apareceria rodando `tidal-dl` sem argumentos), em vez
-                # de só voltar pro shell -- evita ter que rodar o comando de
-                # novo pra ver os próximos passos.
-                from tidal_dl.welcome import print_welcome
-
-                try:
-                    settings = TidalDLSettings.from_config(paths["config_file"])
-                except ConfigError:
-                    settings = TidalDLSettings()
-                print_welcome(parser, paths, settings)
+            # O assistente já termina com os próximos passos curtos;
+            # nada de despejar a home inteira depois do reset.
             return rc
+        if rc != 0 or assistente.etapa_pendente(paths["config_file"]):
+            # Interrompido (ou resumo recusado): não segue para o comando
+            # pedido -- ele falharia por falta de login/configuração.
+            return rc or 130
 
     # `-p`/`--purge`: apaga o banco de downloads-já-feitos e sai (sem pedir
     # confirmação, igual ao qobuz-dl-ultra -- é reversível, só perde o dedup).

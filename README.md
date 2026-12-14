@@ -102,7 +102,7 @@ tidal-dl -p            # apaga o banco de downloads-já-feitos (tidal_dl.db) -- 
 tidal-dl -sc           # mostra a configuração atual (atalho global de config show; --show-config)
 ```
 
-Na primeira vez que você rodar um comando de download/login sem ter um `config.ini`, o assistente roda sozinho (`config`/`cfg`, `doctor`, `completion`, `update`/`upgrade` e `-sc` funcionam antes, sem assistente).
+Na primeira vez que você rodar um comando de download sem ter um `config.ini`, o assistente roda sozinho, em 6 etapas numeradas: cor de destaque (já valendo nas telas seguintes), login embutido (navegador, dispositivo ou pular), pasta de downloads, qualidade, nomes das pastas/faixas e preferências, com resumo para confirmar no fim. Interromper no meio não perde a cor nem o login já feitos: rodar de novo retoma de onde parou. `config`/`cfg`, `doctor`, `completion`, `update`/`upgrade` e `-sc` funcionam antes, sem assistente.
 
 ## 🔑 Login
 
