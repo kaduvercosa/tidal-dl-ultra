@@ -103,8 +103,28 @@ def read_audio_info(path: str) -> AudioInfo:
     return AudioInfo(path, artist, title, album, bool(existing), track_id, isrc)
 
 
-def write_lyrics(path: str, plain: str, synced: str) -> None:
-    """Atualiza somente os campos de letra e preserva os demais metadados."""
+def write_lyrics(path: str, plain: str, synced: str, source: str = "",
+                 language: str = "unknown", bilingual: bool = False) -> None:
+    """Atualiza os campos de letra e preserva os demais metadados.
+
+    Além do texto: ``LYRICS_SOURCE``/``LYRICS_LANG``/``LYRICS_BILINGUAL``
+    e a linha "Letra: ..." do COMMENT (com idioma), como o núcleo grava
+    no qobuz-dl-ultra. Sincronizada sem idioma conhecido grava
+    ``LYRICS_LANG=unknown`` (candidatas Musixmatch/LRCLIB de lá); plana
+    só grava idioma quando conhecido. No MP3, a fonte é a descrição do
+    frame USLT e o idioma dele é o ISO 639-2 do núcleo (``uslt_lang``).
+    """
+    from ultra_core.letras.comentario import merge_flac, merge_mp3  # noqa: PLC0415
+
+    idioma = str(language or "").strip()
+    idioma_conhecido = idioma if idioma.lower() != "unknown" else ""
+    lang_tag = (idioma or "unknown") if synced and source else idioma_conhecido
+    linha = (
+        lyrics.linha_comentario_letra(
+            source, synced=bool(synced), language=language, bilingual=bilingual,
+        )
+        if source and (synced or plain) else ""
+    )
     suffix = os.path.splitext(path)[1].lower()
     if suffix == ".flac":
         from mutagen.flac import FLAC  # noqa: PLC0415
@@ -114,6 +134,13 @@ def write_lyrics(path: str, plain: str, synced: str) -> None:
             audio["LYRICS"] = [synced]
         if plain:
             audio["UNSYNCEDLYRICS"] = [plain]
+        if source:
+            audio["LYRICS_SOURCE"] = [source]
+            audio["LYRICS_BILINGUAL"] = ["1" if bilingual else "0"]
+            if lang_tag:
+                audio["LYRICS_LANG"] = [lang_tag]
+            if linha:
+                audio["COMMENT"] = [merge_flac(audio.get("COMMENT"), linha)]
         audio.save()
         return
     if suffix in (".m4a", ".mp4"):
@@ -125,17 +152,55 @@ def write_lyrics(path: str, plain: str, synced: str) -> None:
             audio["----:com.apple.iTunes:UNSYNCEDLYRICS"] = [
                 MP4FreeForm(plain.encode("utf-8"))
             ]
+        if source:
+            audio["----:com.apple.iTunes:LYRICS_SOURCE"] = [
+                MP4FreeForm(source.encode("utf-8"))
+            ]
+            audio["----:com.apple.iTunes:LYRICS_BILINGUAL"] = [
+                MP4FreeForm(b"1" if bilingual else b"0")
+            ]
+            if lang_tag:
+                audio["----:com.apple.iTunes:LYRICS_LANG"] = [
+                    MP4FreeForm(lang_tag.encode("utf-8"))
+                ]
+            if linha:
+                atual = audio.get("\xa9cmt") or []
+                audio["\xa9cmt"] = [merge_flac(list(atual), linha)]
         audio.save()
         return
     if suffix == ".mp3":
-        from mutagen.id3 import ID3, ID3NoHeaderError, USLT  # noqa: PLC0415
+        from mutagen.id3 import COMM, ID3, ID3NoHeaderError, TXXX, USLT  # noqa: PLC0415
+        from ultra_core.letras.idiomas import uslt_lang  # noqa: PLC0415
 
         try:
             tags = ID3(path)
         except ID3NoHeaderError:
             tags = ID3()
         tags.delall("USLT")
-        tags.add(USLT(encoding=3, lang="und", desc="", text=synced or plain))
+        tags.add(USLT(
+            encoding=3, lang=uslt_lang(language, bilingual),
+            desc=source or "", text=synced or plain,
+        ))
+        if source:
+            if lang_tag:
+                tags.delall("TXXX:LYRICS_LANG")
+                tags.add(TXXX(encoding=3, desc="LYRICS_LANG", text=lang_tag))
+            tags.delall("TXXX:LYRICS_BILINGUAL")
+            tags.add(TXXX(
+                encoding=3, desc="LYRICS_BILINGUAL",
+                text="1" if bilingual else "0",
+            ))
+            if linha:
+                comm = next(
+                    (f for f in tags.getall("COMM")
+                     if any(str(t).strip() for t in (f.text or []))),
+                    None,
+                )
+                if comm is not None:
+                    atual = next((str(t) for t in comm.text if str(t).strip()), "")
+                    comm.text = [merge_mp3(atual, linha)]
+                else:
+                    tags.add(COMM(encoding=3, lang="eng", desc="", text=[linha]))
         tags.save(path)
         return
     raise ValueError(f"extensão sem suporte a letras: {suffix}")
@@ -280,12 +345,15 @@ async def cmd_lyrics(
                                     if diario is not None else None
                                 )
                                 await asyncio.to_thread(
-                                    write_lyrics, path, plain, synced
+                                    write_lyrics, path, plain, synced,
+                                    resultado.source, resultado.language,
+                                    resultado.bilingual,
                                 )
                                 if synced and save_lrc:
                                     lrc_path = os.path.splitext(path)[0] + ".lrc"
                                     await asyncio.to_thread(
-                                        _gravar_lrc, lrc_path, synced
+                                        _gravar_lrc, lrc_path, synced,
+                                        resultado.source, resultado.language,
                                     )
                                 if diario is not None:
                                     await asyncio.to_thread(diario.record, snap)
@@ -325,6 +393,9 @@ async def cmd_lyrics(
             await http.aclose()
 
 
-def _gravar_lrc(path: str, synced: str) -> None:
+def _gravar_lrc(path: str, synced: str, source: str = "",
+                language: str = "") -> None:
+    """``.lrc`` com cabeçalho [by:]/[la:] e marcas normalizadas (núcleo)."""
+    conteudo = lyrics.conteudo_arquivo_lrc(synced, source, language)
     with open(path, "w", encoding="utf-8") as handle:
-        handle.write(synced if synced.endswith("\n") else synced + "\n")
+        handle.write(conteudo if conteudo.endswith("\n") else conteudo + "\n")

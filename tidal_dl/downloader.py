@@ -182,6 +182,103 @@ def _url_tidal(tipo: str, item_id: Any, url: str = "") -> str:
     return url or (f"https://tidal.com/{tipo}/{item_id}" if item_id else "")
 
 
+# Rótulo do tipo de lançamento no cabeçalho (classificação interna em
+# inglês), o mesmo mapa do qobuz-dl-ultra.
+_TIPO_LANCAMENTO_ROTULO = {
+    "Album": "Álbum", "Live": "Ao vivo", "Compilation": "Coletânea",
+}
+
+
+def rotulo_tipo_lancamento(tipo: Any) -> str:
+    """Tipo p/ o cabeçalho ("Álbum", "EP", "Single"...); vazio se desconhecido."""
+    texto = str(tipo or "").strip()
+    if not texto or texto == "Desconhecido":
+        return ""
+    return _TIPO_LANCAMENTO_ROTULO.get(texto, texto)
+
+
+def rotulo_destino(path: Any, base: Any = None) -> str:
+    """Pasta de destino p/ o cabeçalho: relativa a ``base`` quando couber.
+
+    Mesmo ``destination_label`` do qobuz-dl-ultra.
+    """
+    if not path:
+        return ""
+    texto = str(path)
+    if base:
+        try:
+            rel = os.path.relpath(texto, str(base))
+        except ValueError:  # outro drive no Windows
+            return texto
+        if rel != "." and not rel.startswith(".."):
+            return rel
+    return texto
+
+
+def cabecalho_download(kind: str, rows: list) -> None:
+    """Cabeçalho de download sem linhas vazias (``print_download_header``).
+
+    Campo que o modelo/API não traz (gravadora, ISRC, duração...) some da
+    caixa em vez de sair em branco -- nada é inventado.
+    """
+    ui.header(kind, [(r, v) for r, v in rows if v not in (None, "")])
+
+
+def _rotulo_faixa_missing(track: Track, volumes: int) -> str:
+    """Número da faixa no ``.missing.txt``: "03" ou "02.03" multi-disco."""
+    numero = f"{track.track_number or 0:02d}"
+    if volumes and volumes > 1:
+        return f"{track.volume_number or 1:02d}.{numero}"
+    return numero
+
+
+def criar_missing_placeholder(track: Track, folder: str, reason: str,
+                              volumes: int = 1) -> None:
+    """Marcador ``<nº>. <título> [INDISPONÍVEL].missing.txt`` na pasta.
+
+    Mesmo arquivo/conteúdo do qobuz-dl-ultra (``create_missing_placeholder``):
+    quem abre a pasta vê o que falta e por quê, sem abrir a sentinela.
+    Best-effort: nunca derruba o download.
+    """
+    try:
+        numero = _rotulo_faixa_missing(track, volumes)
+        titulo = track.full_title.replace("/", "-").replace("\\", "-")
+        caminho = os.path.join(
+            folder, f"{numero}. {titulo} [INDISPONÍVEL].missing.txt"
+        )
+        os.makedirs(folder, exist_ok=True)
+        with open(caminho, "w", encoding="utf-8") as fh:
+            fh.write(f"Faixa: {numero}. {track.full_title}\n")
+            fh.write(f"Artista: {track.artist_names}\n")
+            fh.write(f"Duração: {track.duration or 0}s\n")
+            fh.write(f"Motivo: {reason}\n")
+            fh.write("Status: Faixa indisponível para streaming na conta/região.\n")
+    except Exception as exc:  # marcador é bônus, não requisito
+        logger.debug("Falha ao criar .missing.txt em %s: %s", folder, exc)
+
+
+def remover_missing_placeholder(folder: str, track: Track) -> bool:
+    """Apaga o ``.missing.txt`` da faixa que acabou de baixar (retry).
+
+    Mesmo critério do qobuz: sufixo ". <título> [INDISPONÍVEL].missing.txt".
+    """
+    seguro = track.full_title.replace("/", "-").replace("\\", "-")
+    sufixo = f". {seguro} [INDISPONÍVEL].missing.txt"
+    removido = False
+    try:
+        nomes = os.listdir(folder)
+    except OSError:
+        return False
+    for nome in nomes:
+        if nome.endswith(sufixo):
+            try:
+                os.remove(os.path.join(folder, nome))
+                removido = True
+            except OSError:
+                continue
+    return removido
+
+
 def is_dolby_codec(codec: str) -> bool:
     codec_l = (codec or "").lower()
     return any(dc in codec_l for dc in DOLBY_CODECS)
@@ -579,6 +676,7 @@ class Downloader:
             "format": fmt, "bit_depth": depth or "", "sampling_rate": rate,
             "quality_tag": sufixo_qualidade(fmt, depth),
             "album_id": album.id, "quality": QUALITY_MAP[self.settings.quality],
+            "album_url": _url_tidal("album", album.id, album.url),
             "label": album.label, "copyright": album.copyright,
             "upc": album.upc, "barcode": album.upc,
             "track_count": album.number_of_tracks,
@@ -605,6 +703,13 @@ class Downloader:
         # multiple_disc_track_format segue aceita por compatibilidade, mas
         # não nomeia mais a faixa com subpasta.
         _ = multi_disc
+        # {bit_depth}/{sampling_rate} da faixa: a qualidade que o álbum
+        # anuncia p/ o pedido configurado (a mesma conta da pasta; a taxa
+        # exata só o manifesto diz, e nome de arquivo não espera por ele).
+        _fmt, _depth, _rate = quality_fields(
+            album.audio_quality, self.settings.quality,
+            album.audio_modes, album.media_metadata_tags,
+        )
         values = {
             "track_number": track.track_number, "disc_number": track.volume_number,
             "track_title": track.full_title, "track_title_base": track.title,
@@ -614,6 +719,7 @@ class Downloader:
             "album_title": album.full_title, "album_title_base": album.title,
             "explicit": track.explicit, "track_id": track.id,
             "isrc": track.isrc, "year": album.year,
+            "bit_depth": _depth or "", "sampling_rate": _rate,
             "release_date": album.release_date,
         }
         return nome_faixa(values, self.settings.track_format)
@@ -736,6 +842,7 @@ class Downloader:
                 ext = "m4a"
 
             lyrics_plain, lrc, lyrics_source = "", None, ""
+            lyrics_language, lyrics_bilingual = "unknown", False
             if self.settings.lyrics:
                 ui.search(f"Procurando letras: {label}")
                 data = await self.api.get_lyrics(track.id)
@@ -751,6 +858,8 @@ class Downloader:
                 lyrics_plain, lrc, lyrics_source = (
                     resultado.plain, resultado.lrc, resultado.source,
                 )
+                lyrics_language = resultado.language
+                lyrics_bilingual = resultado.bilingual
                 if lrc:
                     ui.lyrics(ui.tail(
                         f"Letras: {label}",
@@ -777,6 +886,8 @@ class Downloader:
                     track, album, stream, total_tracks=total_tracks,
                     total_discs=album.number_of_volumes, lyrics=lyrics_plain,
                     lyrics_synced=lrc or "", lyrics_source=lyrics_source,
+                    lyrics_language=lyrics_language,
+                    lyrics_bilingual=lyrics_bilingual,
                     cover=cover if self.settings.embed_art else None,
                     cover_size=self.settings.embedded_art_size,
                     bit_depth=bit_depth, sample_rate=rate,
@@ -797,8 +908,12 @@ class Downloader:
                     ui.warn(f"{label}: falha ao gravar tags ({exc}); arquivo mantido")
             if lrc and self.settings.save_lrc:
                 try:
+                    # .lrc do qobuz/núcleo: cabeçalho [by:]/[la:] e marcas
+                    # normalizadas (a tag guarda o texto da fonte).
                     with open(os.path.splitext(final)[0] + ".lrc", "w", encoding="utf-8") as fh:
-                        fh.write(lrc)
+                        fh.write(lyr.conteudo_arquivo_lrc(
+                            lrc, lyrics_source, lyrics_language,
+                        ))
                 except OSError:
                     pass
             probed = await asyncio.to_thread(self._probe_audio_file, final)
@@ -1099,16 +1214,30 @@ class Downloader:
             else QUALITY_LABELS.get(self.settings.quality, "?")
         )
         if not suppress_header:
+            # Cabeçalho completo do qobuz: tipo/gravadora/duração/destino
+            # e discos na linha de faixas. Sem gênero: o modelo não o
+            # captura (não inventar campo de API).
+            faixas_label = str(len(tracks) or album.number_of_tracks)
+            if album.number_of_volumes > 1:
+                faixas_label += f" · {album.number_of_volumes} discos"
+            duracao_album = album.duration or sum(t.duration or 0 for t in tracks)
             header_rows = [
                 ("Título", album.full_title),
                 ("Artista", album.album_artist),
-                ("Ano", str(album.year)),
-                ("Faixas", str(len(tracks) or album.number_of_tracks)),
+                ("Tipo", rotulo_tipo_lancamento(album.release_type)),
+                ("Ano", str(album.year) if album.release_date else ""),
+                ("Gravadora", album.label),
+                ("Faixas", faixas_label),
             ]
             if videos:
                 header_rows.append(("Vídeos", str(len(videos))))
-            header_rows += [("Qualidade", qualidade_label), ("Modo", mode)]
-            ui.header("ÁLBUM", header_rows)
+            header_rows += [
+                ("Duração", ui.format_clock(duracao_album)),
+                ("Qualidade", qualidade_label),
+                ("Modo", mode),
+                ("Destino", rotulo_destino(final_dir, self.settings.directory)),
+            ]
+            cabecalho_download("ÁLBUM", header_rows)
         events.lancamento_iniciado(
             final_dir, "album", album.full_title, album.album_artist,
             album.id, total_items,
@@ -1191,6 +1320,18 @@ class Downloader:
         result.tracks = self._merged_results(
             itens, dict(zip(job_keys, feitos)), anteriores, selecionado
         )
+        # .missing.txt por faixa que não baixou (e remoção da que baixou
+        # agora, no retry), igual ao qobuz. Na pasta de trabalho: o
+        # marcador acompanha a renomeação p/ [INCOMPLETE]/final.
+        for track, feito in zip(tracks, result.tracks[:len(tracks)]):
+            if feito.success:
+                remover_missing_placeholder(work, track)
+            else:
+                criar_missing_placeholder(
+                    track, work,
+                    feito.error or "Faixa indisponível para streaming na conta/região.",
+                    album.number_of_volumes,
+                )
         ok = bool(result.tracks) and result.failed == 0
         target_dir = final_dir
         if ok and not force_album_dir:
@@ -1330,7 +1471,15 @@ class Downloader:
             ],
             release_date=album.release_date,
             quality={"tier": QUALITY_MAP.get(quality), "format": first.file_format if first else "",
-                     "bit_depth": first.bit_depth if first else None},
+                     "bit_depth": first.bit_depth if first else None,
+                     # Taxa em kHz (96, 44.1), como a sentinela do qobuz.
+                     "sampling_rate": (
+                         int(first.sample_rate / 1000)
+                         if first and first.sample_rate
+                         and float(first.sample_rate / 1000).is_integer()
+                         else (first.sample_rate / 1000
+                               if first and first.sample_rate else None)
+                     )},
         )
         await asyncio.to_thread(sentinel.write_sentinel, folder, payload)
 
@@ -1387,13 +1536,24 @@ class Downloader:
             "Dolby Atmos" if track_atmos
             else QUALITY_LABELS.get(self.settings.quality, "?")
         )
-        ui.header("FAIXA", [
+        # Cabeçalho completo do qobuz: posição no álbum, duração,
+        # gravadora e ISRC (só o que o modelo traz).
+        if track.track_number and album.number_of_tracks:
+            faixa_label = f"{track.track_number} de {album.number_of_tracks}"
+        else:
+            faixa_label = str(track.track_number) if track.track_number else ""
+        cabecalho_download("FAIXA", [
             ("Título", track.full_title),
             ("Artista", track.artist_names),
             ("Álbum", album.full_title),
-            ("Ano", str(album.year or "?")),
+            ("Faixa", faixa_label),
+            ("Ano", str(album.year) if album.release_date else ""),
+            ("Duração", ui.format_clock(track.duration)),
+            ("Gravadora", album.label),
+            ("ISRC", track.isrc),
             ("Qualidade", qualidade_label),
             ("Modo", mode),
+            ("Destino", rotulo_destino(folder, self.settings.directory)),
         ])
         events.lancamento_iniciado(
             folder, "track", track.full_title, track.artist_names, track.id, 1
@@ -1402,6 +1562,14 @@ class Downloader:
         sub = os.path.join(folder, pasta_disco(track.volume_number)) if multi else folder
         base = self.track_basename(track, album, multi_disc=multi)
         cover = await self._cover(album, self.settings.embedded_art_size)
+        # cover.jpg solta também na faixa avulsa (save_cover_file), como
+        # no álbum: na raiz da pasta do álbum, tamanho saved_art_size.
+        if self.settings.save_cover_file:
+            cover_sol = await self._cover(album, self.settings.saved_art_size)
+            if cover_sol:
+                os.makedirs(folder, exist_ok=True)
+                with open(os.path.join(folder, "cover.jpg"), "wb") as fh:
+                    fh.write(cover_sol)
         inicio = time.monotonic()
         with progress.sigint_guard():
             single = await self._download_one(
@@ -1415,6 +1583,14 @@ class Downloader:
                 titulo=track.full_title,
             )
         result.tracks = [single]
+        if single.success:
+            remover_missing_placeholder(folder, track)
+        else:
+            criar_missing_placeholder(
+                track, folder,
+                single.error or "Faixa indisponível para streaming na conta/região.",
+                album.number_of_volumes,
+            )
         self._print_summary(
             "FAIXA", track.full_title, result,
             elapsed=time.monotonic() - inicio,
@@ -1486,15 +1662,26 @@ class Downloader:
         mode = self._configure_mode(len(tracks))
         # ``header_rows`` são as linhas do meio (sync/import); Título,
         # Qualidade e Modo são sempre do núcleo comum.
-        meio = header_rows if header_rows is not None else [
+        meio = list(header_rows) if header_rows is not None else [
             ("Criador", creator or "?"),
             ("Faixas", str(len(tracks))),
         ]
-        ui.header(header_kind, [
+        # Duração (soma das faixas que vão baixar) e destino, como no
+        # cabeçalho de playlist do qobuz; sync/import já trazem Destino.
+        rotulos = {rotulo for rotulo, _v in meio}
+        if "Duração" not in rotulos:
+            meio.append((
+                "Duração",
+                ui.format_clock(sum(t.duration or 0 for t in tracks)),
+            ))
+        cabecalho_download(header_kind, [
             ("Título", title),
             *meio,
             ("Qualidade", QUALITY_LABELS.get(self.settings.quality, "?")),
             ("Modo", mode),
+            *([] if "Destino" in rotulos else [
+                ("Destino", rotulo_destino(folder, self.settings.directory)),
+            ]),
         ])
         events.lancamento_iniciado(
             folder, "playlist", title, creator, title, len(tracks)

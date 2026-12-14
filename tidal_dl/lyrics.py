@@ -255,11 +255,80 @@ async def fetch_lrclib_lyrics(http: Any, artist: str, title: str, album: str = "
 
 @dataclass
 class ResultadoLetra:
-    """Letra encontrada: texto plano, LRC (ou None) e a fonte."""
+    """Letra encontrada: texto plano, LRC (ou None), fonte, idioma e
+    bilinguismo (os mesmos campos da candidata do núcleo: ``language``
+    livre, ex. "en", "en+pt", "unknown" quando a fonte não diz)."""
 
     plain: str = ""
     lrc: Optional[str] = None
     source: str = ""
+    language: str = "unknown"
+    bilingual: bool = False
+
+
+_LRC_TIMESTAMP = re.compile(r"\[(\d{2,}):(\d{2})\.(\d{1,3})\]")
+
+
+def normalizar_lrc(lrc_text: str) -> str:
+    """LRC no formato canônico do núcleo (``_normalize_lrc`` da engine).
+
+    Toda marca vira ``[mm:ss.mmm]`` (marcas múltiplas na linha ficam);
+    linha sem marca sai como veio (sem espaço no fim). É o formato do
+    arquivo ``.lrc`` do qobuz -- a tag LYRICS guarda o texto da fonte.
+    """
+    if not lrc_text:
+        return lrc_text
+    normalizadas = []
+    for raw_line in lrc_text.splitlines():
+        line = raw_line.rstrip()
+        matches = list(_LRC_TIMESTAMP.finditer(line))
+        if not matches:
+            normalizadas.append(line)
+            continue
+        timestamps = []
+        for match in matches:
+            ms = (
+                int(match.group(1)) * 60000
+                + int(match.group(2)) * 1000
+                + int(match.group(3).ljust(3, "0")[:3])
+            )
+            timestamps.append(f"[{ms // 60000:02d}:{(ms % 60000) / 1000:06.3f}]")
+        text = _LRC_TIMESTAMP.sub("", line).lstrip()
+        normalizadas.append("".join(timestamps) + text)
+    return "\n".join(normalizadas)
+
+
+def linha_comentario_letra(source: str, *, synced: bool,
+                           language: str = "", bilingual: bool = False) -> str:
+    """Linha "Letra: ..." do COMMENT, com idioma quando conhecido.
+
+    Sincronizada usa a linha do núcleo (``build_line``, a do qobuz:
+    "Letra: X (sincronizada, bilíngue EN+PT)"); plana mantém o recado
+    "sem sincronia" do tidal, com o idioma ao lado quando há.
+    """
+    idioma = str(language or "").strip()
+    if idioma.lower() == "unknown":
+        idioma = ""
+    if synced:
+        from ultra_core.letras.comentario import build_line  # noqa: PLC0415
+
+        return build_line(source, bilingual=bilingual, language=idioma or None)
+    detalhe = "sem sincronia" + (f", {idioma.upper()}" if idioma else "")
+    return f"Letra: {source} ({detalhe})"
+
+
+def conteudo_arquivo_lrc(synced: str, source: str = "", language: str = "") -> str:
+    """Conteúdo do ``.lrc``: cabeçalho ``[by:]``/``[la:]`` + LRC normalizado.
+
+    Mesmo desenho do ``_save_lrc_file`` do núcleo (o arquivo do qobuz):
+    fonte e idioma no cabeçalho -- idioma desconhecido sai "unknown",
+    como nas candidatas Musixmatch/LRCLIB de lá -- e marcas canônicas.
+    """
+    cabecalho = []
+    if source:
+        cabecalho.append(f"[by:{source}]")
+    cabecalho.append(f"[la:{language or 'unknown'}]")
+    return "\n".join(cabecalho) + "\n" + normalizar_lrc(synced)
 
 
 class _TerminalTidal:
@@ -488,7 +557,7 @@ class BuscadorLetras:
             lrc = synced_lyrics(data)
             return ResultadoLetra(
                 plain_tidal, lrc, "Tidal" if plain_tidal or lrc else ""
-            )
+            )  # idioma: a API do Tidal não o informa (unknown)
         candidata = None
         try:
             engine = self._engine_ou_cria()
@@ -499,7 +568,11 @@ class BuscadorLetras:
             logger.debug("cascata de letras indisponível para %s - %s: %s", artist, title, exc)
         if candidata is not None and candidata.text:
             plain = plain_tidal or plain_lyrics({"subtitles": candidata.text})
-            return ResultadoLetra(plain, candidata.text, candidata.source)
+            return ResultadoLetra(
+                plain, candidata.text, candidata.source,
+                language=str(getattr(candidata, "language", "") or "unknown"),
+                bilingual=bool(getattr(candidata, "bilingual", False)),
+            )
         lrc_tidal = synced_lyrics(data)
         if lrc_tidal:
             # A cascata entrega a reserva do Tidal quando roda; chegar aqui

@@ -601,7 +601,22 @@ class TidalDL:
         lote = len(urls) > 1
         comeco = time.monotonic()
         if lote:
-            ui.header("LOTE", [("URLs", str(len(urls)))])
+            # Cabeçalho do lote como o do qobuz (total/modo/destino); a
+            # duração total não existe aqui -- as URLs ainda não foram
+            # resolvidas, e duração não se inventa.
+            from tidal_dl.downloader import cabecalho_download, rotulo_destino
+
+            if self.settings.delay > 0:
+                modo = "Sequencial (Safety Delay ativo)"
+            elif int(self.settings.max_workers) > 1:
+                modo = f"Paralelo ({int(self.settings.max_workers)} workers)"
+            else:
+                modo = "Sequencial"
+            cabecalho_download("LOTE", [
+                ("URLs", str(len(urls))),
+                ("Modo", modo),
+                ("Destino", rotulo_destino(self.settings.directory)),
+            ])
         ok = failed = 0
         for u in urls:
             try:
@@ -1037,12 +1052,17 @@ class TidalDL:
         session = PromptSession(history=_HistoricoPT())
         any_ok = False
         while True:
+            # Contrato do núcleo: render_caixa_busca(tipo, pergunta=...)
+            # devolve a caixa como TEXTO. (Antes: placeholder=..., que o
+            # núcleo não tem -- TypeError em runtime ao abrir a busca --
+            # e a caixa era tratada como lista de linhas.)
             caixa = render_caixa_busca(
-                f"BUSCAR {rotulo.upper()}",
-                placeholder="O que você está procurando?",
+                rotulo,
+                pergunta="O que você está procurando?",
                 terminal=ui.padrao,
             )
-            ui.emit_always("\n" + "\n".join(caixa[:-1]))
+            linhas_caixa = caixa.splitlines()
+            ui.emit_always("\n" + "\n".join(linhas_caixa[:-1]))
             try:
                 query = await session.prompt_async(
                     FormattedText([("class:prompt_cursor", " ❯ ")]),
@@ -1051,7 +1071,7 @@ class TidalDL:
             except (EOFError, KeyboardInterrupt):
                 return any_ok
             finally:
-                ui.emit_always(caixa[-1])
+                ui.emit_always(linhas_caixa[-1])
             query = query.strip()
             if not query:
                 continue

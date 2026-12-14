@@ -26,10 +26,10 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * **Lossless e Hi-Res** (FLAC até 24-bit/192 kHz conforme o plano) e AAC. O programa respeita o máximo publicado pelo álbum e mostra a qualidade real de cada faixa (por exemplo, `24bit/48kHz`). Só desce um degrau quando a API confirma que o tier está indisponível (`--no-fallback` desliga); falha de rede, autenticação, rate limit ou manifesto inválido não vira fallback silencioso.
 * **Python puro, sem ffmpeg obrigatório.** O Tidal entrega Hi-Res como DASH (FLAC dentro de MP4 fragmentado); o remux para FLAC nativo é feito em Python (`fmp4.py`), sem re-encode. ffmpeg é só plano B.
 * **Funciona no a-Shell**: dependências obrigatórias sem extensão nativa (`httpx`, `mutagen`, `colorama`, `prompt_toolkit` e `tqdm`), sem keyring por padrão (token em arquivo `0600`), sem `aiosqlite`/`tenacity`; saída adaptada a tela estreita. `rapidfuzz`, `brotli` e `cryptography` ficam opcionais porque podem exigir wheels específicos no iOS.
-* **Tags completas**: título/artista/álbum, faixa/disco, data, ISRC, `BARCODE` (UPC), copyright, BPM, **ReplayGain de faixa e álbum**, capa, letra e IDs do Tidal (`TIDALTRACKID`, `TIDALALBUMID`) — os IDs permitem ao `scan` reconhecer seus álbuns com certeza. FLAC e M4A.
+* **Tags completas**: título/artista/álbum, faixa/disco, data, ISRC, `BARCODE` (UPC), copyright, BPM, **ReplayGain de faixa e álbum**, capa, letra e IDs do Tidal (`TIDALTRACKID`, `TIDALALBUMID`) — os IDs permitem ao `scan` reconhecer seus álbuns com certeza. FLAC e M4A. As deriváveis são as mesmas do qobuz-dl-ultra: `ARTISTSORT`/`ALBUMARTISTSORT` ("The Beatles" → "Beatles, The"), `RELEASETYPE` minúsculo, `COMPILATION`, `EXPLICIT`/`RATING`, `MEDIATYPE` e `COVER_SOURCE` com a fonte real da capa (`Tidal`).
 * **Vídeos identificados**: MP4 recebe título, artista, álbum, data, capa e `TIDALVIDEOID`; quando o formato inevitável é MPEG-TS, as mesmas informações ficam em um sidecar JSON ao lado do vídeo.
-* **Letras**: embutidas nas tags e, quando sincronizadas, também em `.lrc`.
-* **Retomada inteligente**: pasta `[IN PROGRESS]` durante o download; se algo falha vira `[INCOMPLETE]` e a próxima execução só baixa o que faltou. Arquivos temporários usam `~tmp_` (sem ponto, para o app Arquivos do iOS).
+* **Letras**: embutidas nas tags com `LYRICS_SOURCE`/`LYRICS_LANG`/`LYRICS_BILINGUAL` e, quando sincronizadas, também em `.lrc` com cabeçalho `[by:]`/`[la:]` e marcas normalizadas, igual ao qobuz-dl-ultra. O COMMENT registra fonte, sincronia, idioma e bilinguismo.
+* **Retomada inteligente**: pasta `[IN PROGRESS]` durante o download; se algo falha vira `[INCOMPLETE]` e a próxima execução só baixa o que faltou. Cada faixa que não baixou deixa um marcador `<nº>. <título> [INDISPONÍVEL].missing.txt` na pasta (some quando ela baixa no retry), igual ao qobuz-dl-ultra. Arquivos temporários usam `~tmp_` (sem ponto, para o app Arquivos do iOS).
 * **Álbuns, faixas, playlists (com `.m3u` e `.m3u8`), artistas e vídeos musicais**, multi-disco em `CD 01`, `CD 02`. Vídeos associados a álbuns ficam em `video_directory/Albums/...`, fora da árvore de músicas.
 * **Vídeo (HLS)**: escolhe a variante pela qualidade (`--video-quality low/medium/high`), decripta segmentos AES-128 quando o CDN usa (mecanismo padrão do próprio HLS, não é DRM), remux para `.mp4` via ffmpeg quando disponível — sem ffmpeg, fica um `.ts` (toca normalmente no VLC e na maioria dos players).
 * **Letras com reforço**: a letra do Tidal é o primeiro provedor da cascata do [ultra-core](https://pypi.org/project/ultra-core/) (a mesma do qobuz-dl-ultra: LrcRed, BetterLyrics, BiniLyrics, Musixmatch, Unison, LyricsPlus, SimpMusic, [LRCLIB](https://lrclib.net), KuGou e Megalobiz, com tradução bilíngue opcional). Sem letra sincronizada em nenhuma fonte, a letra plana continua sendo gravada. Desative o reforço com `--no-lyrics-fallback`.
@@ -37,7 +37,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * **Tags do download iguais às do qobuz-dl-ultra**: COMMENT técnico (`Fonte: Tidal`, qualidade, duração, tipo, lançamento, ID e URLs da faixa/álbum/artista, capa e letra) com link tags `TIDAL_TRACK_URL`/`TIDAL_ALBUM_URL`/`TIDAL_ARTIST_URL` derivadas, `LABEL`, só `DATE` (sem `YEAR` duplicado), ReplayGain no formato cru e preservação das tags já existentes de outro vocabulário (ex.: `QOBUZTRACKID` ao retaguear) em vez de limpeza total. Álbum multi-disco: subpasta `CD 01` + nome normal da faixa, sem duplicar o disco no nome.
 * **Tags retroativas**: `tidal-dl tags [DIR]` corrige as tags de FLAC/MP3/M4A já no disco a partir dos metadados atuais do Tidal (identifica a faixa pelo `TIDALTRACKID` ou pela link tag/COMMENT gravados; só com `TIDALALBUMID`, casa número/disco ou título no álbum), gravando pelo núcleo compartilhado [ultra-core](https://pypi.org/project/ultra-core/), o mesmo do qobuz-dl-ultra. Preserva capa, letras, COMMENT técnico e tags de outro serviço (ex.: as do Qobuz numa biblioteca mista). Mesmas salvaguardas do irmão: `--dry-run` (diff por campo), `--max-workers N` (máximo efetivo 3), `--resume`/`--incremental` e `--undo`/`--undo-list`. Sem login, com `--offline` ou sem ID identificável, só normaliza local (multivalorado, número/total, link tags), sem rede.
 * **Diagnóstico por item**: o resumo mostra índice de faixa/vídeo, qualidade alvo, qualidade entregue e o motivo de qualquer limitação ou fallback.
-* **Dedup** por banco (`tidal_dl.db`) + **sentinela** `.streamrip.json` em cada álbum completo (vídeos usam só o banco).
+* **Dedup** por banco (`tidal_dl.db`) + **sentinela** `.streamrip.json` em cada álbum (com `quality.sampling_rate` em kHz; vídeos usam só o banco). Com `save_cover_file`, o `cover.jpg` solto sai também no download de faixa avulsa, na pasta do álbum dela.
 * **Biblioteca compartilhada com o qobuz-dl-ultra** (ultra-core): mesmo catálogo `library.db` (schema único), mesmo banco de dedup, mesma sentinela, mesmos nomes de pasta/faixa (templates, sanitização fullwidth, marcador `🅴`, título sem versão, pasta `Playlist/` singular sem índice, release type pela mesma heurística) e mesmo scan — uma biblioteca mista funciona nos dois programas.
 * **Organização da biblioteca**: `tidal-dl duplicates` (faixas repetidas, `--mover`/`--desfazer`/`--por-isrc`/`--versoes`/`--historico`), `tidal-dl cleanup` (temporários abandonados e pastas vazias, simula por padrão), `tidal-dl organize` (reaplica os formatos locais com prévia `--dry-run` e `--undo`) e `tidal-dl inspect` (inspetor completo, igual ao qobuz-dl-ultra: arquivo em painéis com tags por assunto, capa, letra, sentinela, diagnóstico e autenticidade espectral com gráfico HTML; pasta abre navegador de arquivos, `--resumo` resume, `--auditar` confere pasta/sentinela/COMMENT contra o áudio, `--completo` decodifica e mede volume com ffmpeg, `--comparar` confere contra o Tidal e simula o `tags`, `--abrir` abre o link gravado).
 * **Playlists de outras plataformas e sync**: `import-playlist` lê TXT, CSV e JSON exportados (Exportify, Soundiiz, TuneMyMusic, Last.fm, ListenBrainz) ou o link de uma playlist pública do ListenBrainz ou do Deezer (e link de playlist do próprio Tidal), casa as faixas no Tidal (fuzzy) e baixa para a pasta da playlist com `.m3u8`. `sync-playlist` mantém uma playlist do Tidal e a pasta local em sincronia (baixa o que falta, move o que saiu para `_removidas/`). Criar a playlist na conta Tidal não está disponível: o cliente da API só lê playlists/favoritos.
@@ -97,16 +97,17 @@ Docker (NAS): `docker build -t tidal-dl-ultra . && docker run -it -v ./config:/c
 ```sh
 tidal-dl -r            # roda o assistente de configuração (cria ou substitui o config.ini)
 tidal-dl -p            # apaga o banco de downloads-já-feitos (tidal_dl.db) -- não mexe nos arquivos
+tidal-dl -sc           # mostra a configuração atual (atalho global de config show; --show-config)
 ```
 
-Na primeira vez que você rodar um comando de download/login sem ter um `config.ini`, o assistente roda sozinho (`config`, `doctor`, `completion` e `update` funcionam antes, sem assistente).
+Na primeira vez que você rodar um comando de download/login sem ter um `config.ini`, o assistente roda sozinho (`config`/`cfg`, `doctor`, `completion`, `update`/`upgrade` e `-sc` funcionam antes, sem assistente).
 
 ## 🔑 Login
 
 ```sh
 tidal-dl login            # PKCE: Lossless / Hi-Res (recomendado)
 tidal-dl login --device   # código de dispositivo: só AAC 320 kbps
-tidal-dl user             # conta, país, plano e qualidade máxima
+tidal-dl user             # conta, país, plano e qualidade máxima (--json p/ scripts, sem credencial)
 tidal-dl logout           # apaga o token
 ```
 
@@ -151,9 +152,9 @@ tidal-dl sync-db ~/Music                 # restaura no banco os IDs das faixas d
 tidal-dl watch ~/Music                   # observa a pasta e injeta letras em arquivos novos
 tidal-dl fila baixar                     # baixa a fila do Atalho (o mesmo que dl @fila)
 tidal-dl --perfil casa dl URL            # outra conta (config/token/bancos próprios)
-tidal-dl stats                           # estatísticas do que você baixou
+tidal-dl stats                           # estatísticas do que você baixou (--artistas lista todos; --json p/ scripts)
 tidal-dl completion zsh                  # script de autocompletar (bash|zsh|fish)
-tidal-dl update                          # confere versão nova no PyPI (não instala)
+tidal-dl update                          # confere versão nova no PyPI (não instala; alias: upgrade)
 ```
 
 Qualidades (`-q`): `0` AAC 96 · `1` AAC 320 · `2` FLAC 16/44.1 · `3` Hi-Res legado · `4` FLAC até 24/192.
@@ -171,12 +172,12 @@ Opções úteis: `-d PASTA`, `-ff` / `-tf` (formatos), `--max-workers N` (1 = se
 * `--delay` sempre força o modo sequencial ("Safety Delay"), mesmo com `--max-workers` alto.
 * `--progress-json` emite o progresso em JSON (uma linha por evento), para scripts.
 
-Cabeçalho (`ÁLBUM`/`FAIXA`/`PLAYLIST`/`LOTE`) e resumo (`RESUMO DO ÁLBUM` etc.) saem em caixa na cor de destaque, mostrando baixadas, já existentes, falhas e o diagnóstico de qualidade.
+Cabeçalho (`ÁLBUM`/`FAIXA`/`PLAYLIST`/`LOTE`) e resumo (`RESUMO DO ÁLBUM` etc.) saem em caixa na cor de destaque, mostrando baixadas, já existentes, falhas e o diagnóstico de qualidade. O cabeçalho é o completo do qobuz-dl-ultra: álbum com Tipo/Gravadora/Duração/Destino/discos, faixa com posição/Duração/Gravadora/ISRC/Destino, playlist com Duração/Destino e lote com Modo/Destino (linha sem dado da API some da caixa; gênero não entra porque o modelo não o captura).
 
 ### Variáveis de formatação
 
-Pasta (`folder_format`): `{release_type}` `{album_artist}` `{album_title}` `{album_title_base}` `{year}` `{quality_tag}` `{format}` `{bit_depth}` `{sampling_rate}` `{album_id}` `{quality}` `{label}` `{upc}` `{track_count}` …
-Faixa (`track_format`): `{track_number}` `{disc_number}` `{track_title}` `{track_title_base}` `{track_artist}` `{album_artist}` `{album_title}` `{explicit}` `{track_id}` `{isrc}` `{year}` …
+Pasta (`folder_format`): `{release_type}` `{album_artist}` `{album_title}` `{album_title_base}` `{year}` `{quality_tag}` `{format}` `{bit_depth}` `{sampling_rate}` `{album_id}` `{album_url}` `{quality}` `{label}` `{upc}` `{track_count}` …
+Faixa (`track_format`): `{track_number}` `{disc_number}` `{track_title}` `{track_title_base}` `{track_artist}` `{album_artist}` `{album_title}` `{explicit}` `{track_id}` `{isrc}` `{year}` `{bit_depth}` `{sampling_rate}` … (na faixa, `{bit_depth}`/`{sampling_rate}` são a qualidade que o álbum anuncia para o pedido configurado; em Hi-Res a taxa exata só o manifesto diz, então `{sampling_rate}` sai vazio em vez de inventar um máximo)
 Playlist (`playlist_folder`): `{playlist_title}` `{playlist_id}` `{creator}`
 
 Padrões (os mesmos do qobuz-dl-ultra): pasta `{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]` (ex.: `[FLAC 24]`, `[AAC]`, `[ATMOS]`), faixa `{track_number}. {track_title_base} {explicit}` (título sem a versão, explícito como `🅴`) e playlist `Playlist/{playlist_title}` com faixas `artista - título`, sem índice. Quem já tem `folder_format`/`track_format`/`playlist_folder` no `config.ini` continua com o formato dele — só o padrão de quem não configurou mudou. Caracteres ilegais no Windows viram fullwidth (`AC／DC`), nomes reservados (`CON`…) ganham `_` e nomes longos são truncados no meio, igual ao qobuz. O `{release_type}` segue a mesma heurística nos dois programas (palavras-chave e contagem de faixas valem mais que o tipo da API: ≤3 Single, 4–7 EP, >7 Album).
@@ -194,7 +195,7 @@ tidal-dl sync-favorites --download-new --every 60    # modo contínuo (NAS)
 tidal-dl scan "/musica"                    # casa pastas do disco com o catálogo (offline)
 tidal-dl scan --dry-run --json rel.json
 
-tidal-dl library                           # status
+tidal-dl library                           # status (--json em status/missing/list/history/reconcile)
 tidal-dl library missing                   # favoritos ainda não baixados
 tidal-dl library history                   # últimas sincronizações
 tidal-dl library reconcile [DIR] [--fix]   # sentinelas do disco ⇄ catálogo
@@ -254,7 +255,7 @@ Formato dos eventos, assinatura do webhook, segurança e limites: [`docs/EVENTOS
 
 ## ⚙️ Configuração
 
-`tidal-dl config` abre um assistente; as ações scriptáveis são as mesmas do qobuz:
+`tidal-dl config` (alias `cfg`) abre um assistente; as ações scriptáveis são as mesmas do qobuz (`tidal-dl -sc`/`--show-config` é o atalho global do `config show`):
 
 ```sh
 tidal-dl config show              # tudo, em painel (atalho: config --show)

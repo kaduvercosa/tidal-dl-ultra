@@ -43,6 +43,7 @@ OFFLINE = {
     "cleanup": "cleanup", "clean": "cleanup",
     "organize": "organize", "rename": "organize",
     "logout": "logout", "completion": "completion", "update": "update",
+    "upgrade": "update", "cfg": "config",
     # Bônus artists/sync-db/watch: rodam sem login quando nada precisa da
     # API (a API é pedida sob demanda); ver artist_review/sync_db/watcher.
     "artists": "artists", "artist-review": "artists",
@@ -110,24 +111,44 @@ async def cmd_login(args, settings: TidalDLSettings, paths: dict, http=None) -> 
     return 0
 
 
-async def cmd_user(tidal: TidalDL) -> int:
+async def cmd_user(tidal: TidalDL, como_json: bool = False) -> int:
     api = tidal.api
-    ui.banner("TIDAL-DL-ULTRA  ·  CONTA")
     creds = api.creds
+    info: dict = {}
+    sub: dict = {}
+    erro = ""
+    try:
+        info = await api.user_info()
+        sub = await api.subscription()
+    except TidalDLException as exc:
+        erro = str(exc)
+    if como_json:
+        # Conta/assinatura como a API devolve (o --json do auth do qobuz
+        # traz o bruto do endpoint); credencial/token nunca entram.
+        dados = {
+            "id": creds.user_id,
+            "pais": creds.country_code,
+            "login": creds.auth_method,
+            "conta": info,
+            "assinatura": sub,
+        }
+        if erro:
+            dados["erro"] = erro
+        ui.emit_json(dados)
+        return 0
+    ui.banner("TIDAL-DL-ULTRA  ·  CONTA")
     ui.kv("Usuário (ID)", creds.user_id)
     ui.kv("País", creds.country_code)
     ui.kv("Login", creds.auth_method + ("" if creds.auth_method == "pkce" else " (só AAC)"))
-    try:
-        info = await api.user_info()
-        if info.get("username") or info.get("email"):
-            ui.kv("Conta", info.get("username") or info.get("email"))
-        sub = await api.subscription()
-        s = sub.get("subscription") or {}
-        ui.kv("Plano", s.get("type", "?"))
-        ui.kv("Status", sub.get("status", "?"))
-        ui.kv("Qualidade máxima", sub.get("highestSoundQuality", "?"))
-    except TidalDLException as exc:
-        ui.warn(f"Não foi possível ler o plano: {exc}")
+    if erro:
+        ui.warn(f"Não foi possível ler o plano: {erro}")
+        return 0
+    if info.get("username") or info.get("email"):
+        ui.kv("Conta", info.get("username") or info.get("email"))
+    plano = sub.get("subscription") or {}
+    ui.kv("Plano", plano.get("type", "?"))
+    ui.kv("Status", sub.get("status", "?"))
+    ui.kv("Qualidade máxima", sub.get("highestSoundQuality", "?"))
     return 0
 
 
@@ -145,8 +166,16 @@ def cmd_logout(paths: dict, settings: TidalDLSettings) -> int:
 # ---------------------------------------------------------------------------
 
 
-def cmd_stats(paths: dict) -> int:
+def cmd_stats(paths: dict, artistas: bool = False, como_json: bool = False) -> int:
     st = dbm.get_stats(paths["tidal_db"])
+    if como_json:
+        # Mesmas chaves do get_stats do núcleo (as do stats --json do
+        # qobuz); artist_list só entra com --artistas, como lá.
+        dados = dict(st or {})
+        if not artistas:
+            dados.pop("artist_list", None)
+        ui.emit_json(dados)
+        return 0
     ui.banner("TIDAL-DL-ULTRA  ·  ESTATÍSTICAS")
     if not st["total"]:
         ui.info("Nenhum download registrado ainda.")
@@ -163,6 +192,22 @@ def cmd_stats(paths: dict) -> int:
         peak = max(st["by_year"].values())
         for year, n in st["by_year"].items():
             ui.kv(str(year), f"{ui.bar_gauge(n, peak, 12)} {n}")
+    if st.get("unique_artists"):
+        ui.kv("Artistas únicos", st["unique_artists"])
+    if st.get("top_artists"):
+        ui.section("TOP ARTISTAS")
+        peak = max(n for _nome, n in st["top_artists"]) or 1
+        for rank, (nome, n) in enumerate(st["top_artists"], 1):
+            ui.detail(f"{rank:>2}. {nome} {ui.bar_gauge(n, peak, 12)} {n}", indent=2)
+    if artistas and st.get("artist_list"):
+        ui.section(f"TODOS OS ARTISTAS ({st['unique_artists']})")
+        for nome in st["artist_list"]:
+            ui.detail(f"· {nome}", indent=2)
+    elif st.get("artist_list"):
+        ui.detail(
+            "Dica: use  tidal-dl stats --artistas  para ver a lista completa.",
+            indent=2,
+        )
     if st["latest"]:
         ui.section("ÚLTIMOS")
         for r in st["latest"]:
@@ -487,7 +532,7 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
         return 1
     try:
         if command in ("user", "me"):
-            return await cmd_user(tidal)
+            return await cmd_user(tidal, bool(getattr(args, "json", False)))
         if command == "dl":
             fontes = _expand_sources(args.SOURCE)
             from tidal_dl import fila as _fila
@@ -646,17 +691,29 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             getattr(args, "items", []),
             _fila.Fila(paths["fila_dir"]),
         )
-    if command == "config" and getattr(args, "acao", None) == "perfis":
+    if command in ("config", "cfg") and getattr(args, "acao", None) == "perfis":
         return _listar_perfis(paths["config_file"], bool(getattr(args, "json", False)))
 
     # `-r`/`--reset`: (re)cria o config.ini pelo assistente e sai. Também roda
     # sozinho na primeira vez (config.ini ainda não existe) -- a MENOS que
     # `-r`/`--reset` já tenha sido pedido explicitamente, para não rodar 2x.
+    # `-sc`/`--show-config`: mostra a configuração e sai (igual ao qobuz),
+    # sem assistente de primeira execução.
+    if getattr(args, "show_config", False):
+        try:
+            settings = TidalDLSettings.from_config(paths["config_file"])
+        except ConfigError as exc:
+            ui.warn(f"{exc} -- mostrando os padrões.")
+            settings = TidalDLSettings()
+        return _config_show(paths["config_file"], settings)
+
     first_run = not os.path.isfile(paths["config_file"])
     # Comandos de leitura/manutenção não disparam o assistente de primeira
     # vez: `config path/get`, `completion`, `update` e `doctor` têm que
     # funcionar (e ser scriptáveis) antes de existir config.ini.
-    sem_assistente = command in ("config", "completion", "update", "doctor", "check")
+    sem_assistente = command in (
+        "config", "cfg", "completion", "update", "upgrade", "doctor", "check",
+    )
     if getattr(args, "reset", False) or (first_run and command and not sem_assistente):
         import argparse as _argparse
 
@@ -729,7 +786,11 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             if kind == "logout":
                 return cmd_logout(paths, settings)
             if kind == "stats":
-                return cmd_stats(paths)
+                return cmd_stats(
+                    paths,
+                    artistas=bool(getattr(args, "artistas", False)),
+                    como_json=bool(getattr(args, "json", False)),
+                )
             if kind == "config":
                 return await cmd_config(args, paths)
             if kind == "completion":

@@ -65,12 +65,23 @@ def _tags(**kw):
 def test_contrato_chaves_e_formato_do_album_ficticio():
     tags = _tags()
     assert set(tags) == {
-        "TITLE", "ARTIST", "ALBUMARTIST", "ALBUM", "TRACKNUMBER", "TRACKTOTAL",
+        "TITLE", "ARTIST", "ARTISTSORT", "ALBUMARTIST", "ALBUMARTISTSORT",
+        "ALBUM", "TRACKNUMBER", "TRACKTOTAL",
         "DISCNUMBER", "DISCTOTAL", "DATE", "ISRC", "BARCODE", "COPYRIGHT",
-        "LABEL", "BPM", "LYRICS", "UNSYNCEDLYRICS", "REPLAYGAIN_TRACK_GAIN",
+        "LABEL", "BPM", "LYRICS", "UNSYNCEDLYRICS",
+        "LYRICS_SOURCE", "LYRICS_LANG", "LYRICS_BILINGUAL",
+        "REPLAYGAIN_TRACK_GAIN",
         "REPLAYGAIN_TRACK_PEAK", "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_ALBUM_PEAK",
-        "TIDALTRACKID", "TIDALALBUMID", "ITUNESADVISORY", "COMMENT",
+        "TIDALTRACKID", "TIDALALBUMID", "ITUNESADVISORY", "EXPLICIT",
+        "RATING", "RELEASETYPE", "MEDIATYPE", "COVER_SOURCE", "COMMENT",
     }
+    # Tags deriváveis do lote 1 de paridade (valores do qobuz-dl-ultra).
+    assert tags["RELEASETYPE"] == "album" and tags["MEDIATYPE"] == "ALBUM"
+    assert tags["EXPLICIT"] == "1" and tags["RATING"] == "Explicit"
+    assert tags["COVER_SOURCE"] == "Tidal"
+    assert tags["LYRICS_SOURCE"] == "Tidal"
+    assert tags["LYRICS_LANG"] == "unknown" and tags["LYRICS_BILINGUAL"] == "0"
+    assert "COMPILATION" not in tags
     assert "YEAR" not in tags and "GENRE" not in tags  # só DATE; gênero não existe no modelo
     assert tags["LABEL"] == "Selo X" and tags["DATE"] == "2020-05-01"
     # ReplayGain cru, igual ao qobuz (sem arredondar).
