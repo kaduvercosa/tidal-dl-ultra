@@ -452,8 +452,9 @@ def test_busca_limite_e_skip_quality(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "_tui_select", escolhe_primeiro)
     assert run(t.interactive("art", "album", limit=5)) is True
     assert limites == [5]
-    # Teto de 100 (uma página da API).
-    assert t._limite_busca(500) == 100
+    # Pagina de 100 em 100 até o limite; teto de 500 (default_limit).
+    assert t._limite_busca(500) == 500
+    assert t._limite_busca(1000) == 500
 
 
 def test_busca_pergunta_qualidade(tmp_path, monkeypatch):

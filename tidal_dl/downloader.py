@@ -362,13 +362,27 @@ def quality_fields(
 
 
 def effective_quality(album: Album, configured: int) -> int:
-    return 4
+    """Qualidade a pedir ao playback: a configurada, sem subir nem descer.
+
+    Vale para ``-q/--quality``, ``quality`` do config.ini, a etapa do
+    assistente e a pergunta da busca -- todos deságuam em
+    ``settings.quality``. O máximo que o catálogo anuncia
+    (``album.audio_quality``) não é teto nem piso do pedido: com 4 o
+    playback é sondado no tier máximo mesmo num álbum só-LOSSLESS (o
+    catálogo pode subestimar a faixa) e com menos que 4 o pedido sai
+    exatamente no tier escolhido -- o fallback, quando permitido,
+    desce a partir dele, e o dedup consulta o banco nessa qualidade.
+    """
+    return max(0, min(int(configured), 4))
+
 
 def quality_request_reason(album: Album, configured: int, requested: int) -> str:
     if requested >= 4:
         return "sondagem do tier máximo; Playback define a qualidade disponível por faixa"
     maximum = album.max_quality_rank
-    if maximum is None:
+    if maximum is None or maximum >= requested:
+        # Pedido abaixo do máximo do catálogo é escolha de quem pediu
+        # (-q/config/assistente/busca), não limite da plataforma.
         return ""
     return f"Playback/catalogo limitou a faixa a {QUALITY_MAP[maximum]} ({QUALITY_LABELS[maximum]})"
 

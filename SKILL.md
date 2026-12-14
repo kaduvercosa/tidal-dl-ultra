@@ -25,7 +25,11 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
   autenticada), não DRM.
 - **Honestidade de qualidade**: o terminal mostra a qualidade alvo e a
   real entregue por faixa; fallback de tier só quando a API confirma
-  indisponibilidade, nunca por falha de rede/auth.
+  indisponibilidade, nunca por falha de rede/auth. O pedido ao playback
+  é exatamente a qualidade configurada (`-q`/`quality`/assistente/
+  pergunta da busca, via `downloader.effective_quality`); só pedir 4
+  sonda o tier máximo acima do que o catálogo anuncia. O dedup consulta
+  o banco na qualidade pedida.
 - Código, comentários, mensagens, testes e commits em **português
   brasileiro**.
 - Testes nunca tocam a rede real: Tidal falso em `tests/unit/fakes.py` e
@@ -175,7 +179,9 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
   (`ultra_core.configuracao`, seção `[tidal]`, extras de vídeo/proxy;
   chaves antigas migram, nova manda; `max_workers` padrão 3,
   `embedded/saved_art_size` padrão `org`). `config
-  show|path|get|set|completar|reset`, assistente em 6 etapas
+  show|path|get|set|completar|reset` (show em painel e `--json` redige
+  a credencial do proxy pela mesma fonte, `cli._opcoes_visiveis`),
+  assistente em 6 etapas
   (`assistente.py`: cor primeiro, login embutido, pasta/qualidade/
   nomes/preferências, resumo; retomada via `assistente_incompleto`); bônus `completion` (parser real), `update` (confere e instala: --check/-y/--json, igual ao qobuz),
   `proxy`/`--proxy`, `--progress-json`, `--ui`, `--log-level`, `-v`.
@@ -192,6 +198,10 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
   `--criar-playlist-vazia` do qobuz (cliente Tidal sem endpoint de criar
   playlist; não inventar) e a tela com checkbox (`artist_checklist.py`
   do qobuz, sem equivalente no ultra-core; vale o prompt de texto).
+  Busca/favoritos do menu paginam com `offset` de 100 em 100 até o
+  limite (`-l`/`default_limit`, teto 500 com aviso; `core.PAGINA_BUSCA`/
+  `TETO_BUSCA`), respeitando `page.has_more`; `lucky -n` validado
+  (mínimo 1 no parser e no core, teto 100 com aviso).
   Multi-disco: subpasta `CD 01` + nome normal (`track_format`);
   `multiple_disc_track_format` é só compatibilidade de config.ini.
   Pasta Atmos: `[ATMOS]`, sem espaço.
@@ -280,23 +290,23 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest`: 853 testes (2026-12-14, release 0.5.1).
+- `pytest`: 868 testes (2026-12-14, após a fatia 1 dos graves; 853 na release 0.5.1).
 - Ruff com política declarada no `pyproject.toml` (`E9,F` no repositório
   inteiro; ampliar aos poucos): `ruff check .` limpo localmente
-  (2026-12-14). O CI (`.github/workflows/ruff.yml`) ainda lista só 7
-  arquivos; a versão varrendo o repositório inteiro está pronta para o
-  dono colar (o app do GitHub usado nos PRs não tem permissão de
-  Workflows). Sem `ruff format --check` por enquanto: 107 arquivos
+  (2026-12-14). O CI (`.github/workflows/ruff.yml`) já varre o
+  repositório inteiro (colado manualmente pelo dono; o app do GitHub
+  usado nos PRs não tem permissão de Workflows). Sem `ruff format --check` por enquanto: 107 arquivos
   seriam reformatados de uma vez (churn grande, decisão futura); a
   formatação continua no workflow manual `ruff-autofix.yml`.
 - mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
   (corrigir um a um e tirar da lista); fora da baseline restam 3 erros
   pré-existentes em `tidal_dl/lyrics.py`. Vulture
   `--min-confidence 80` limpo.
-- O workflow de CI com mypy/Vulture (`.github/workflows/qualidade.yml`)
-  ainda **não** existe pelo mesmo motivo de permissão; o conteúdo pronto
-  (mypy + Vulture, sem bloquear, espelhando o ultra-core) foi entregue ao
-  dono para adição manual.
+- O workflow de CI com mypy/Vulture entrou com o nome errado,
+  `.github/workflows/qualidade. yml` (com espaço, commit `c9bd7a8`), e o
+  GitHub não o executa assim: **precisa ser renomeado manualmente pelo
+  dono para `qualidade.yml`** (fora de PR; o app não tem permissão de
+  Workflows). Ver `todo.md`.
 
 ## 5. Rumo: núcleo compartilhado com o qobuz-dl-ultra
 
@@ -320,6 +330,7 @@ adaptador), sem prazo.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-14 | **Graves, fatia 1 — qualidade ignorada, proxy no JSON e busca sem paginação:** `effective_quality` retornava sempre 4 (álbum/faixa/playlist sondavam o tier máximo e o dedup consultava o banco em 4); agora devolve a qualidade configurada (`-q`/`quality`/assistente/pergunta da busca), com `--no-fallback -q 2` funcionando em álbum só-LOSSLESS, fallback descendo a partir do pedido e dedup na qualidade pedida (pedir 4 segue sondando o máximo); `quality_request_reason` não chama mais de limite do catálogo o que é escolha de quem pediu. `config show --json` despejava `vars(st)` cru e vazava a senha do proxy: painel e JSON passam pela mesma `_opcoes_visiveis` (redige `proxy` e `proxy_cli`). Busca parava em 100 (uma página) mesmo com `default_limit=500`: `core.search` e os favoritos do menu paginam com `offset` de 100 em 100 até o limite (teto 500 com aviso, `page.has_more` respeitado, duplicados entre páginas descartados); `lucky -n` validado (0/negativo é erro no parser e no core, acima de 100 limita com aviso). Registrado que `.github/workflows/qualidade. yml` (com espaço, `c9bd7a8`) precisa de renomeação manual para `qualidade.yml` (fora do PR, app sem permissão de Workflows) e que o `ruff.yml` já varre o repositório inteiro. 15 testes novos em `test_graves_fatia1.py` (14 falhavam antes; só configured=4 passava), teto atualizado em `test_bloco_download_lote3.py`; 868 testes, Ruff/Vulture limpos, mypy só os 3 erros pré-existentes de `lyrics.py` | `tidal_dl/downloader.py`, `tidal_dl/cli.py`, `tidal_dl/core.py`, `tidal_dl/commands.py`, `tests/unit/test_graves_fatia1.py`, `tests/unit/test_bloco_download_lote3.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `todo.md` |
 | 2026-12-14 | **Lote barato — qualidade e faxina documental:** `ruff check .` (E9,F, repositório inteiro) conferido limpo localmente, sem mudança de código; `ruff format --check` fora por enquanto (107 arquivos reformatariam — churn grande, decisão futura, justificativa na §4); workflows `ruff.yml` (varredura inteira) e `qualidade.yml` (mypy + Vulture sem bloquear) prontos para o dono colar, pois o app não tem permissão de Workflows; faxina deste arquivo (seção 4 duplicada por merge, contagem 645 → 853 testes, trechos repetidos e itens já entregues) e do `todo.md` (baseline do mypy sem `library_db`, contagens do Ruff conferidas, concluídos 0.5.0/0.5.1) | `SKILL.md`, `todo.md`, `CHANGELOG.md`, `pyproject.toml` |
 | 2026-12-14 | **Assistente em 6 etapas (desenho aprovado pelo dono):** `assistente.py` novo — boas-vindas em caixa (perfil novo nomeado), cor de destaque primeiro aplicada/gravada, login embutido (PKCE em caixa/dispositivo/pular, existente manter/trocar, keyring × credentials.json como no qobuz, nota a-Shell), pasta validada/criada, qualidade com aviso AAC no device, nomes com Atual+Exemplo e validação por etapa, preferências, resumo+confirmação e próximos passos curtos (sem despejar a home); uma pergunta por bloco, prompt `- `, título/comandos/rótulos antes de `:` em accent e explicações na cor padrão; Ctrl+C/EOF limpos (130, sem traceback) com retomada pela chave `assistente_incompleto` sem repetir cor/login; primeira execução com download já loga; `cmd_login` usa o mesmo miolo; ultra-core intocado; testes em `test_assistente.py` | `tidal_dl/assistente.py`, `tidal_dl/cli.py`, `tests/unit/test_assistente.py`, `tests/unit/test_cli.py`, `tests/unit/test_unificacao_lote1.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Release 0.5.1:** versão 0.5.0 → 0.5.1 com o assistente de primeira configuração em 6 etapas (cor primeiro, login embutido, resumo com confirmação, retomada sem repetir cor/login); seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.1 datada; 853 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |

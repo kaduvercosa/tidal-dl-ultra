@@ -45,6 +45,15 @@ logger = logging.getLogger(__name__)
 
 SEARCH_KINDS = {"album": "albums", "track": "tracks", "artist": "artists", "playlist": "playlists"}
 
+# Busca/favoritos: a API v1 pagina de 100 em 100 (``limit``/``offset``);
+# o cliente junta as páginas até o limite pedido, com teto de 500
+# resultados (o ``default_limit`` padrão) para a TUI não virar uma
+# lista sem fim. O ``lucky`` baixa sem seleção, então o teto dele é
+# menor: 100 resultados por invocação.
+PAGINA_BUSCA = 100
+TETO_BUSCA = 500
+TETO_LUCKY = 100
+
 # Rótulo curto pra coluna QUALIDADE da TUI. A classe de cor (tons do
 # accent, sem dourado fixo) vem de interactive_ui.qualidade_classe.
 QUALITY_SHORT = {
@@ -1128,19 +1137,47 @@ class TidalDL:
     # -- busca -------------------------------------------------------------
 
     def _limite_busca(self, limit: Optional[int] = None) -> int:
-        """``-l/--limit`` ou o ``default_limit`` do config, teto de 100.
+        """``-l/--limit`` ou o ``default_limit`` do config, teto de 500.
 
-        A busca da API v1 pagina de 100 em 100 e este cliente faz uma
-        chamada só: pedir mais que 100 não traz mais resultado, então o
-        teto é explícito em vez de fingir que veio tudo.
+        A busca da API v1 pagina de 100 em 100; ``search``/favoritos
+        juntam as páginas com ``offset`` até este limite, então o
+        ``default_limit=500`` padrão entrega até 500 resultados.
+        Pedir acima do teto avisa e vale 500, em vez de fingir que
+        veio tudo.
         """
         bruto = limit if limit is not None else getattr(self.settings, "default_limit", 500)
-        return max(1, min(int(bruto or 20), 100))
+        pedido = int(bruto or 20)
+        if pedido > TETO_BUSCA:
+            ui.warn(
+                f"Limite de busca {pedido} acima do teto de {TETO_BUSCA}; "
+                f"usando {TETO_BUSCA}."
+            )
+        return max(1, min(pedido, TETO_BUSCA))
 
     async def search(self, kind: str, query: str, limit: int = 15) -> list[dict]:
         api, _ = self._need()
-        page = await api.search(SEARCH_KINDS[kind], query, limit=limit)
-        items = page.items
+        limite = max(1, int(limit or 15))
+        items: list[dict] = []
+        vistos: set = set()
+        offset = 0
+        while len(items) < limite:
+            page = await api.search(
+                SEARCH_KINDS[kind], query,
+                limit=min(PAGINA_BUSCA, limite - len(items)), offset=offset,
+            )
+            if not page.items:
+                break
+            for item in page.items:
+                chave = item.get("id") or item.get("uuid") if isinstance(item, dict) else None
+                if chave is not None:
+                    if chave in vistos:
+                        continue
+                    vistos.add(chave)
+                items.append(item)
+            offset += len(page.items)
+            if not page.has_more:
+                break
+        items = items[:limite]
         if self.settings.filter_label and kind in ("album", "track"):
             # --filter-label na busca: só descarta gravadora conhecida e
             # diferente; resultado sem label na listagem continua (o
@@ -1208,7 +1245,19 @@ class TidalDL:
         return str(item.get("uuid")), f"{item.get('title')} ({item.get('numberOfTracks', '?')} faixas)"
 
     async def lucky(self, query: str, kind: str = "album", number: int = 1) -> bool:
-        items = await self.search(kind, query, limit=max(number, 1))
+        # Validado: -n 0/negativo é erro (antes saía 0 sem baixar nada)
+        # e acima do teto limita com aviso (antes -n 500 não tinha teto
+        # e, com a busca paginada, baixaria 500 sem seleção nenhuma).
+        if int(number) < 1:
+            ui.error(f"lucky: -n precisa ser pelo menos 1 (recebido: {number}).")
+            return False
+        if int(number) > TETO_LUCKY:
+            ui.warn(
+                f"lucky: -n {number} acima do teto de {TETO_LUCKY}; "
+                f"baixando os {TETO_LUCKY} primeiros."
+            )
+            number = TETO_LUCKY
+        items = await self.search(kind, query, limit=number)
         if not items:
             ui.warn(f"Nada encontrado para: {query}")
             return False
@@ -1330,12 +1379,31 @@ class TidalDL:
             return False
         kind = self._TYPE_MENU[choice]
         method = getattr(self.api, self._FAVORITE_PAGE_METHOD[kind])
+        limite = self._limite_busca()
+        raw_items: list = []
+        offset = 0
         try:
-            page = await method(limit=self._limite_busca())
+            # Pagina de 100 em 100 respeitando ``page.has_more``, até o
+            # limite da busca -- antes era uma chamada só e a lista
+            # parava na primeira página.
+            while len(raw_items) < limite:
+                page = await method(
+                    limit=min(PAGINA_BUSCA, limite - len(raw_items)),
+                    offset=offset,
+                )
+                if not page.items:
+                    break
+                raw_items.extend(
+                    e.get("item") if isinstance(e.get("item"), dict) else e
+                    for e in page.items
+                )
+                offset += len(page.items)
+                if not page.has_more:
+                    break
         except TidalDLException as exc:
             ui.error(f"Não deu pra buscar seus favoritos: {exc}")
             return False
-        raw_items = [e.get("item") if isinstance(e.get("item"), dict) else e for e in (page.items or [])]
+        raw_items = raw_items[:limite]
         ok = await self._select_and_download(f"MEUS FAVORITOS: {choice}", kind, raw_items)
         return ok if ok in (NAV_HOME, NAV_NEW_SEARCH) else bool(ok)
 

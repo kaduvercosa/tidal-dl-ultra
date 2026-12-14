@@ -2,11 +2,32 @@
 
 ## Não lançado
 
+- **Qualidade pedida volta a valer:** `-q/--quality`, `quality` do
+  `config.ini`, a etapa do assistente e a pergunta da busca eram
+  ignorados e todo download sondava o tier máximo (4). Agora o pedido
+  sai exatamente no tier escolhido em álbum, faixa e playlist: com
+  `--no-fallback`, `-q 2` num álbum só-LOSSLESS funciona; o fallback
+  desce a partir da qualidade pedida; e o banco de dedup é consultado
+  nessa qualidade (álbum já baixado em 2 não baixa de novo ao pedir 2).
+  Pedir 4 continua sondando o tier máximo mesmo se o catálogo anunciar
+  menos.
+- **`config show --json` não vaza mais a senha do proxy:** o JSON
+  despejava as opções cruas, incluindo `proxy` com credencial do
+  `config.ini`; agora redige igual ao painel (e ao qobuz-dl-ultra),
+  incluindo o `proxy_cli` do `--proxy`.
+- **Busca e favoritos paginam:** a busca parava em 100 resultados (uma
+  página da API) mesmo com `default_limit = 500`; agora pagina com
+  `offset` de 100 em 100 até o limite pedido (teto de 500, com aviso
+  acima disso), e os favoritos do menu interativo fazem o mesmo
+  respeitando o fim da lista. `lucky -n` é validado: `-n 0` é erro
+  (antes saía 0 sem baixar) e acima de 100 limita com aviso.
 - **Qualidade (interno):** Ruff conferido no repositório inteiro
   (`ruff check .`, política `E9,F` declarada no `pyproject.toml`) e
-  faxina da documentação interna (`SKILL.md`/`todo.md`). Os workflows de
-  CI atualizados (Ruff no repositório inteiro e qualidade com mypy +
-  Vulture sem bloquear) aguardam adição manual pelo dono.
+  faxina da documentação interna (`SKILL.md`/`todo.md`). O workflow do
+  Ruff já varre o repositório inteiro; o de qualidade (mypy + Vulture
+  sem bloquear) entrou com o nome `.github/workflows/qualidade. yml`
+  (com espaço) e precisa ser renomeado manualmente para
+  `qualidade.yml` para o GitHub executá-lo.
 
 ## [0.5.1] - 2026-12-14
 
