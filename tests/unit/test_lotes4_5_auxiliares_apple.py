@@ -62,7 +62,7 @@ def _com_apple(sc, faixas_apple=None):
 def _capturar_tags(monkeypatch):
     capturadas = []
 
-    def fake_tag_file(path, tags, cover=None):
+    def fake_tag_file(path, tags, cover=None, settings=None):
         capturadas.append((path, dict(tags), cover))
 
     monkeypatch.setattr("tidal_dl.metadata.tag_file", fake_tag_file)

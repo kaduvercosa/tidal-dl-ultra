@@ -346,11 +346,12 @@ async def sync_playlist(
     if not to_download_ids and not orphan_files:
         for tid in orphan_links:
             _remove_link(target, tid)
-        tidal.downloader.escrever_m3u8(
-            target, playlist.title,
-            [(item, existentes[item.id]) for item in ordem if item.id in existentes],
-        )
-        ui.ok("A pasta já está sincronizada com a playlist! (.m3u8 atualizado)")
+        if not tidal.settings.no_m3u:
+            tidal.downloader.escrever_m3u8(
+                target, playlist.title,
+                [(item, existentes[item.id]) for item in ordem if item.id in existentes],
+            )
+        ui.ok("A pasta já está sincronizada com a playlist!")
         return True
 
     if orphan_files:
@@ -392,14 +393,18 @@ async def sync_playlist(
             total_indice=len(ordem),
             ordem_m3u=ordem,
             caminhos_existentes=existentes,
+            # Sync quer a playlist na pasta dela: --playlist-as-albums
+            # e os filtros de seleção são do dl, não da sincronização.
+            como_albuns=False,
         )
         downloaded = result.successful - sum(1 for t in result.tracks if t.skipped)
         downloads_ok = result.failed == 0
     else:
-        tidal.downloader.escrever_m3u8(
-            target, playlist.title,
-            [(item, existentes[item.id]) for item in ordem if item.id in existentes],
-        )
+        if not tidal.settings.no_m3u:
+            tidal.downloader.escrever_m3u8(
+                target, playlist.title,
+                [(item, existentes[item.id]) for item in ordem if item.id in existentes],
+            )
 
     removed = 0
     removals_ok = True

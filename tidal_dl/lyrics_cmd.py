@@ -225,10 +225,9 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
         from tidal_dl.settings import TidalDLSettings  # noqa: PLC0415
 
         efetivo = TidalDLSettings()
-    efetivo.lyrics_providers = ",".join(
-        nome.strip() for item in provedores for nome in str(item).split(",")
-        if nome.strip()
-    )
+    from tidal_dl.lyrics import normalizar_provedores_tidal  # noqa: PLC0415
+
+    efetivo.lyrics_providers = ",".join(normalizar_provedores_tidal(provedores))
     return efetivo
 
 
