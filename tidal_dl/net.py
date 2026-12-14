@@ -26,6 +26,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Optional, Protocol
+from urllib.parse import urlsplit, urlunsplit
 
 from tidal_dl.exceptions import (
     ApiError,
@@ -314,11 +315,74 @@ def create_client(**kwargs: Any) -> HttpClient:
     return HttpClient(backend, **kwargs)
 
 
+ESQUEMAS_PROXY = ("http", "https", "socks5", "socks5h")
+
+
+def _ocultar_credenciais(url: str) -> str:
+    """``http://user:senha@host:8080`` -> ``http://***@host:8080``."""
+    try:
+        partes = urlsplit(url)
+    except ValueError:
+        return "<proxy inválido>"
+    if "@" not in partes.netloc:
+        return url
+    host = partes.netloc.rsplit("@", 1)[1]
+    return urlunsplit(partes._replace(netloc=f"***@{host}"))
+
+
+def validar_proxy(texto: Any) -> str:
+    """URL do proxy limpa, ou "" se vazia. ``NetworkError`` se inválida.
+
+    Mesmas regras do qobuz-dl-ultra (``rede.validar_proxy``): aceita
+    http/https/socks5/socks5h; sem esquema (``host:8080``) assume http://;
+    senha no endereço nunca aparece na mensagem de erro.
+    """
+    bruto = (str(texto) if texto is not None else "").strip()
+    if not bruto or bruto.lower() in ("0", "off", "no", "none", "sem", "false"):
+        return ""
+    if "://" not in bruto:
+        bruto = f"http://{bruto}"
+    try:
+        partes = urlsplit(bruto)
+        _ = partes.port  # levanta ValueError se a porta for inválida
+    except ValueError:
+        raise NetworkError(
+            "proxy inválido (porta?). Exemplo: --proxy http://127.0.0.1:8080"
+        ) from None
+    if partes.scheme.lower() not in ESQUEMAS_PROXY or not partes.hostname:
+        raise NetworkError(
+            f"proxy inválido: {_ocultar_credenciais(bruto)!r}. Use "
+            "http://, https://, socks5:// ou socks5h:// (ex.: http://127.0.0.1:8080)."
+        )
+    return bruto
+
+
 def proxy_efetivo(settings: Any) -> str:
-    """Proxy efetivo: config/flag > TIDAL_DL_PROXY > HTTPS_PROXY do ambiente."""
-    return (
-        getattr(settings, "proxy", "")
+    """Proxy efetivo: --proxy > TIDAL_DL_PROXY > config.ini > HTTPS_PROXY.
+
+    A mesma precedência do qobuz-dl-ultra (``rede.configurar``) e dos hooks
+    dos dois programas (flag > ambiente > config.ini).
+    """
+    bruto = (
+        getattr(settings, "proxy_cli", "")
         or os.environ.get("TIDAL_DL_PROXY", "")
+        or getattr(settings, "proxy", "")
         or os.environ.get("HTTPS_PROXY", "")
         or os.environ.get("https_proxy", "")
     )
+    return validar_proxy(bruto)
+
+
+def aplicar_proxy_ambiente(settings: Any) -> str:
+    """Põe o proxy efetivo em HTTP(S)_PROXY/ALL_PROXY p/ quem lê do ambiente.
+
+    É o que faz o proxy valer também nos hooks (httpx), no `update` e na
+    fila (urllib) -- o mesmo truque do qobuz (``rede.aplicar_proxy``).
+    Devolve o proxy aplicado ("" se nenhum).
+    """
+    url = proxy_efetivo(settings)
+    if url:
+        for nome in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            os.environ[nome] = url
+            os.environ[nome.lower()] = url
+    return url

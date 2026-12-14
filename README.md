@@ -106,15 +106,15 @@ Na primeira vez que você rodar um comando de download/login sem ter um `config.
 ```sh
 tidal-dl login            # PKCE: Lossless / Hi-Res (recomendado)
 tidal-dl login --device   # código de dispositivo: só AAC 320 kbps
-tidal-dl user             # conta, país, plano e qualidade máxima
-tidal-dl logout           # apaga o token
+tidal-dl user             # conta, país, plano e qualidade máxima (auth/me idem)
+tidal-dl logout           # apaga o token salvo neste aparelho
 ```
 
 No login PKCE o programa mostra uma URL **de login**. Abra no navegador (pode ser o Safari do próprio iPhone), **entre na conta e autorize**. No fim o Tidal redireciona para uma página que dá erro ou fica em branco (é normal): **copie a URL da barra de endereço nesse momento** e cole no terminal. Ela começa com `https://tidal.com/android/login/auth?code=...`. O token renova sozinho.
 
 Erros comuns: colar de volta a URL de login que o programa mostrou (o programa avisa e pergunta de novo, até 3 vezes, sem precisar recomeçar); ou, se o app do Tidal estiver instalado, ele abrir sozinho no fim do login e "engolir" o redirecionamento — nesse caso abra o link de novo em outro navegador ou em aba anônima.
 
-O token fica em `credentials.json` (permissão 0600) ao lado do `config.ini`, ou no keyring do sistema quando existe. **Nunca compartilhe esse arquivo.**
+O token fica em `credentials.json` (permissão 0600) ao lado do `config.ini`, ou no keyring do sistema quando existe — o mesmo modelo do qobuz-dl-ultra. `disable_keyring = true` força o arquivo (é o padrão no a-Shell, onde não há keyring) e `TIDAL_DL_DISABLE_KEYRING` vence o `config.ini`. O `logout` apaga o token de todos os lugares. **Nunca compartilhe esse arquivo.**
 
 ## 💻 Uso
 
@@ -275,8 +275,24 @@ O arquivo é o `config.ini` (seção `[tidal]`), em:
 | Windows | `%APPDATA%\tidal-dl\` |
 | Qualquer | `$CONFIG_DIR/tidal-dl/` (tem prioridade) |
 
-Chaves principais (mesmos nomes/polaridades/padrões do qobuz-dl-ultra): `directory`, `video_directory`, `quality`, `video_quality`, `allow_quality_fallback`, `folder_format`, `track_format`, `embed_art`, `save_cover_file`, `embedded_art_size`/`saved_art_size` (`org` = maior capa), `lyrics`, `lyrics_fallback`, `lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`, `save_lrc`, `max_workers` (padrão 3), `progress_bar`, `progress_json`, `interactive_layout`, `interactive_sort_date`, `default_limit`, `accent_color` (`R;G;B`), `proxy` (ou `--proxy`/`TIDAL_DL_PROXY`/`HTTPS_PROXY`), `retries`, `remux`, `no_database`, `write_sentinel`, `disable_keyring`. Chaves antigas (`default_quality`, `no_fallback`, `fetch_lyrics`, `no_lrc_files`, `cover_size`, `default_folder`…) continuam lidas e migram para os nomes novos; a chave nova manda quando as duas existem. Argumento na linha de comando > `config.ini` > padrão.
+Chaves principais (mesmos nomes/polaridades/padrões do qobuz-dl-ultra): `directory`, `video_directory`, `quality`, `video_quality`, `allow_quality_fallback`, `folder_format`, `track_format`, `embed_art`, `save_cover_file`, `embedded_art_size`/`saved_art_size` (`org` = maior capa), `lyrics`, `lyrics_fallback`, `lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`, `save_lrc`, `max_workers` (padrão 3), `progress_bar`, `progress_json`, `interactive_layout`, `interactive_sort_date`, `default_limit`, `accent_color` (`R;G;B`), `proxy` (precedência: `--proxy` > `TIDAL_DL_PROXY` > `config.ini` > `HTTPS_PROXY`; vale p/ download, letras, hooks, fila e `update`), `retries`, `remux`, `no_database`, `write_sentinel`, `disable_keyring`. Chaves antigas (`default_quality`, `no_fallback`, `fetch_lyrics`, `no_lrc_files`, `cover_size`, `default_folder`…) continuam lidas e migram para os nomes novos; a chave nova manda quando as duas existem. Argumento na linha de comando > `config.ini` > padrão.
 
+
+**Variáveis de ambiente.** Os dois programas ultra leem os mesmos sufixos, trocando só o prefixo (`TIDAL_DL_*` aqui, `QOBUZ_DL_*` no qobuz-dl-ultra):
+
+| Sufixo | Para quê |
+|---|---|
+| `_PROFILE` | perfil de conta (o mesmo que `--perfil NOME`) |
+| `_IOS_HOME` | pasta base no a-Shell/iOS |
+| `_PROXY` | proxy (a flag `--proxy` vence; a variável vence o `config.ini`) |
+| `_DISABLE_KEYRING` | `1` = token em `credentials.json` 0600; `0` = keyring (vence o `config.ini`) |
+| `_BOX` / `_BOX_WIDTH` | desenho/largura das caixas do terminal |
+| `_FILA_DIR` / `_FILA_REDE` | pasta da fila do Atalho / `0` desliga a consulta do nome do link |
+| `_STARTUP_TIMING` | `1` registra tempos de inicialização no log |
+| `_MXM_TRADUCAO` / `_MXM_ISRC` | `off` desliga tradução/ISRC do Musixmatch nas letras |
+| `_<CHAVE>` de hooks | ex.: `TIDAL_DL_WEBHOOK_URL`, `TIDAL_DL_NTFY_TOKEN` (flag > ambiente > `config.ini`) |
+
+Sem prefixo, valem nos dois: `CONFIG_DIR` (pasta de configuração) e `HTTPS_PROXY`/`ALL_PROXY`. Só daqui (a plataforma impõe): `TIDAL_DL_CLIENT_ID`/`TIDAL_DL_CLIENT_SECRET` e os `_PKCE` (credenciais de cliente OAuth). Só do qobuz, sem equivalente aqui: app_id/bundle do Web Player, atalho `icloud:`, modo `--atalho`, capa Apple, cache de metadados, limite de banda, checagem de update em segundo plano (aqui o `update` é manual) e hooks `--on-*`/`--events`. O núcleo compartilhado também lê `QOBUZ_DL_SQLITE_WAL` e `ULTRA_CORE_MXM_*` nos dois programas.
 
 ## Atalho do iOS, fila e perfis
 

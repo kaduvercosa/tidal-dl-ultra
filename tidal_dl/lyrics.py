@@ -305,6 +305,21 @@ def opcoes_de_settings(settings: Any) -> Any:
     )
 
 
+def _traduzir_env_mxm() -> None:
+    """TIDAL_DL_MXM_TRADUCAO/ISRC valem como ULTRA_CORE_MXM_* na engine.
+
+    A engine do núcleo lê ULTRA_CORE_MXM_* (e o nome antigo do qobuz);
+    sem isto, o prefixo deste programa não teria efeito. O nome do núcleo,
+    se já estiver no ambiente, manda.
+    """
+    import os
+
+    for sufixo in ("MXM_TRADUCAO", "MXM_ISRC"):
+        valor = os.environ.get(f"TIDAL_DL_{sufixo}")
+        if valor is not None:
+            os.environ.setdefault(f"ULTRA_CORE_{sufixo}", valor)
+
+
 def _criar_engine(settings: Any = None, session: Any = None) -> Any:
     """Engine do núcleo com o Tidal como primeiro provedor da cascata.
 
@@ -314,6 +329,7 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
     candidata em ``_deliver``; sugestão para o ultra-core 0.2 é uma API
     pública de provedor inicial e de busca sem gravação.
     """
+    _traduzir_env_mxm()
     from ultra_core.letras.engine import LyricsCandidate, LyricsEngine
 
     class _EngineTidal(LyricsEngine):

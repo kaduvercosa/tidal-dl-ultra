@@ -197,7 +197,7 @@ def test_keyring_do_store_e_por_perfil(config_dir, monkeypatch):
             gravados.pop((servico, usuario), None)
 
     falso = KeyringFalso()
-    monkeypatch.setattr(CredentialStore, "_keyring", lambda self: falso)
+    monkeypatch.setattr(CredentialStore, "_keyring", lambda self, **_kw: falso)
     padrao = CredentialStore(get_config_paths()["credentials_file"], use_keyring=True)
     assert padrao.save(Credentials("tok-padrao")) == "keyring"
     monkeypatch.setenv(perfil.ENV, "casa")

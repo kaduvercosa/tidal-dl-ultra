@@ -231,7 +231,10 @@ def test_proxy_config_flag_e_ambiente(tmp_path, monkeypatch):
     assert proxy_efetivo(st) == "http://host:3128"
     monkeypatch.setenv("TIDAL_DL_PROXY", "http://env:3128")
     assert proxy_efetivo(TidalDLSettings()) == "http://env:3128"
-    assert proxy_efetivo(st) == "http://host:3128"  # config manda no ambiente
+    # Lote 7: precedência igual à do qobuz/hooks: flag > ambiente > config.
+    assert proxy_efetivo(st) == "http://env:3128"
+    st.proxy_cli = "http://flag:3128"
+    assert proxy_efetivo(st) == "http://flag:3128"
     cfg = tmp_path / "config.ini"
     cfg.write_text("[tidal]\nproxy = http://cfg:3128\n", encoding="utf-8")
     assert TidalDLSettings.from_config(str(cfg)).proxy == "http://cfg:3128"

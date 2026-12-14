@@ -31,7 +31,12 @@ from tidal_dl.exceptions import (
     ConfigError,
     TidalDLException,
 )
-from tidal_dl.net import NetworkError, create_client, proxy_efetivo
+from tidal_dl.net import (
+    NetworkError,
+    aplicar_proxy_ambiente,
+    create_client,
+    proxy_efetivo,
+)
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.utils import clean_leftovers, get_config_paths
 
@@ -229,6 +234,8 @@ def _config_show(cfg_file: str, st: TidalDLSettings) -> int:
     painel.kv("Perfil", perfil.nome_ativo() or "padrão")
     painel.kv("Arquivo", cfg_file)
     for key, val in vars(st).items():
+        if key == "proxy_cli":
+            continue  # flag da sessão; o proxy do INI já aparece como proxy
         texto = str(val)
         if key == "proxy" and "@" in texto:
             texto = texto.split("@", 1)[0].rsplit(":", 1)[0] + ":<redacted>@…"
@@ -486,7 +493,7 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
         ui.error(str(exc))
         return 1
     try:
-        if command in ("user", "me"):
+        if command in ("user", "me", "auth", "account", "profile", "info"):
             return await cmd_user(tidal)
         if command == "dl":
             fontes = _expand_sources(args.SOURCE)
@@ -564,7 +571,7 @@ async def _api_retro(args, settings: TidalDLSettings, paths: dict):
     ``tags``/``lyrics`` não EXIGEM login: sem credencial (ou com --undo/
     --undo-list/--offline) devolve None e o comando degrada (normalização
     local / cascata sem o provedor Tidal). Com credencial, o cliente nasce
-    com o proxy efetivo (flag > config > ambiente), como no download.
+    com o proxy efetivo (flag > ambiente > config), como no download.
     """
     if getattr(args, "undo", None) or getattr(args, "undo_list", False):
         return None, None
@@ -611,7 +618,34 @@ async def async_main(argv: Optional[list[str]] = None) -> int:
             os.environ[perfil.ENV] = anterior
 
 
+def _startup_timing(stage: str, started: Optional[float] = None) -> None:
+    """Métricas de inicialização só quando pedidas (TIDAL_DL_STARTUP_TIMING=1).
+
+    Mesmo nome/semântica do QOBUZ_DL_STARTUP_TIMING do qobuz-dl-ultra.
+    Nunca registra credenciais.
+    """
+    if os.environ.get("TIDAL_DL_STARTUP_TIMING", "").strip().lower() not in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        return
+    import time as _time
+
+    elapsed = _time.perf_counter() - started if started is not None else None
+    if elapsed is None:
+        logging.getLogger(__name__).warning("[startup-timing] %s", stage)
+    else:
+        logging.getLogger(__name__).warning(
+            "[startup-timing] %s: %.3fs", stage, elapsed
+        )
+
+
 async def _async_main(argv: Optional[list[str]] = None) -> int:
+    import time as _time
+
+    _inicio = _time.perf_counter()
     # Perfil de conta: já foi lido na importação (tidal_dl/__init__.py);
     # repetir aqui cobre quem chama async_main(argv) direto e transforma
     # nome inválido em erro limpo (código 2), sem cair no perfil padrão.
@@ -633,6 +667,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
 
     command = args.command
     paths = get_config_paths()
+    _startup_timing("parser e caminhos prontos", _inicio)
 
     # Fila sem baixar e `config perfis`: só mexem na pasta da fila/do
     # perfil, sem login, sem assistente de primeira execução e sem ler o
@@ -656,7 +691,11 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # Comandos de leitura/manutenção não disparam o assistente de primeira
     # vez: `config path/get`, `completion`, `update` e `doctor` têm que
     # funcionar (e ser scriptáveis) antes de existir config.ini.
-    sem_assistente = command in ("config", "completion", "update", "doctor", "check")
+    # `logout` também: apagar o login tem que funcionar sem config (e com
+    # ele quebrado), como no qobuz-dl-ultra.
+    sem_assistente = command in (
+        "config", "completion", "update", "doctor", "check", "logout",
+    )
     if getattr(args, "reset", False) or (first_run and command and not sem_assistente):
         import argparse as _argparse
 
@@ -714,7 +753,16 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             # Sem validate(): comando offline (doctor!) roda mesmo com
             # config quebrado -- só o que afeta a tela é aplicado aqui.
             if getattr(args, "proxy", None):
-                settings.proxy = args.proxy
+                settings.proxy_cli = args.proxy
+            try:
+                aplicar_proxy_ambiente(settings)
+            except NetworkError:
+                # doctor/config/logout/completion rodam mesmo com o proxy
+                # do config quebrado; quem usa rede recebe o erro claro.
+                if command not in (
+                    "doctor", "check", "config", "logout", "completion", "stats",
+                ):
+                    raise
             if getattr(args, "ui_layout", None):
                 settings.interactive_layout = args.ui_layout
             if settings.accent_color:
@@ -872,10 +920,11 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             return await cmd_library(args, directory=directory)
 
         settings = _load_settings(paths, args)
+        aplicar_proxy_ambiente(settings)
         if settings.accent_color:
             ui.configure(accent=settings.accent_color)
         ui.configure(layout_interativo=settings.interactive_layout)
-        if command in ("user", "me"):
+        if command in ("user", "me", "auth", "account", "profile", "info"):
             return await run_online(command, args, settings, paths)
         if command in DOWNLOAD_CMDS:
             # Hooks (hooks.py): None (e custo zero) quando nada foi

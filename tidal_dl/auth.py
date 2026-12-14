@@ -20,6 +20,9 @@ Tokens ficam em ``credentials.json`` (permissão 0600) ao lado do config.ini, ou
 no keyring do sistema quando ele existe e ``use_keyring`` está ligado
 (um serviço por perfil: ``tidal-dl-ultra`` ou ``tidal-dl-ultra:<perfil>``). No
 a-Shell não há keyring: o arquivo dentro do sandbox do app é o caminho normal.
+É o mesmo modelo do qobuz-dl-ultra (``qobuz_dl/auth.py``, lote 7): padrão de
+``disable_keyring`` ligado no iOS, ``TIDAL_DL_DISABLE_KEYRING`` vence o INI e
+o ``logout`` apaga de todos os lugares.
 """
 
 from __future__ import annotations
@@ -117,15 +120,17 @@ class CredentialStore:
 
         return perfil.servico_keyring(KEYRING_SERVICE)
 
-    def _keyring(self):
-        if not self.use_keyring:
+    def _keyring(self, *, forcar: bool = False):
+        if not self.use_keyring and not forcar:
             return None
         try:
             import keyring
 
-            name = keyring.get_keyring().__class__.__name__.lower()
-            if "fail" in name or "null" in name:
-                return None
+            get_keyring = getattr(keyring, "get_keyring", None)
+            if callable(get_keyring):
+                name = get_keyring().__class__.__name__.lower()
+                if "fail" in name or "null" in name:
+                    return None
             return keyring
         except Exception:
             return None
@@ -167,8 +172,10 @@ class CredentialStore:
         return creds if creds and creds.access_token else None
 
     def delete(self) -> bool:
+        """Apaga o login de TODOS os lugares (logout), mesmo com o keyring
+        desligado no config: quem pede logout quer o token fora daqui."""
         removed = False
-        kr = self._keyring()
+        kr = self._keyring(forcar=True)
         if kr is not None:
             try:
                 kr.delete_password(self.servico_keyring, "credentials")
