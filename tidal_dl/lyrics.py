@@ -43,6 +43,49 @@ MXM_HEADERS = {
 _LRC_LINE = re.compile(r"^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]")
 
 
+# Fontes aceitas no --provedor/lyrics_providers deste programa: as do
+# núcleo, com "tidal" no lugar de "qobuz" (a fonte da casa é o Tidal;
+# o ultra-core 0.4.1 ainda não conhece o nome "tidal", por isso a
+# normalização é local -- ver opcoes_de_settings).
+PROVEDORES_TIDAL: tuple[str, ...] = (
+    "tidal", "lrcred", "betterlyrics", "binilyrics", "musixmatch",
+    "unison", "lyricsplus", "simpmusic", "lrclib", "kugou", "megalobiz",
+)
+
+
+def normalizar_provedores_tidal(valor: Any) -> tuple[str, ...]:
+    """Texto/lista de provedores -> tupla canônica (vazio = todas).
+
+    ``qobuz`` é aceito como apelido de ``tidal`` (config.ini copiado
+    do programa irmão continua valendo, com o mesmo significado: a
+    fonte da casa). Nome desconhecido levanta ``ValueError`` listando
+    os válidos.
+    """
+    if valor is None:
+        return ()
+    if isinstance(valor, str):
+        itens = re.split(r"[,;\s]+", valor)
+    else:
+        itens = []
+        for item in valor:
+            itens.extend(re.split(r"[,;\s]+", str(item)))
+    escolhidos: list[str] = []
+    for item in itens:
+        nome = item.strip().lower()
+        if not nome:
+            continue
+        if nome == "qobuz":
+            nome = "tidal"
+        if nome not in PROVEDORES_TIDAL:
+            raise ValueError(
+                f"provedor de letra desconhecido: {nome!r} "
+                f"(valores: {', '.join(PROVEDORES_TIDAL)})"
+            )
+        if nome not in escolhidos:
+            escolhidos.append(nome)
+    return tuple(n for n in PROVEDORES_TIDAL if n in escolhidos)
+
+
 def plain_lyrics(resp: dict) -> str:
     """Texto sem tempos. Se só há LRC, remove as marcas de tempo."""
     text = str((resp or {}).get("lyrics") or "").strip()
@@ -287,10 +330,10 @@ def opcoes_de_settings(settings: Any) -> Any:
     português (mesmos padrões do qobuz-dl-ultra). Nome de provedor inválido
     no config.ini não derruba o download: volta para "todos" com aviso.
     """
-    from ultra_core.letras.provedores import OpcoesLetra, normalizar_provedores_de_letra
+    from ultra_core.letras.provedores import OpcoesLetra
 
     try:
-        provedores = normalizar_provedores_de_letra(
+        provedores = normalizar_provedores_tidal(
             getattr(settings, "lyrics_providers", "") or ""
         )
     except ValueError as exc:
@@ -483,9 +526,18 @@ class BuscadorLetras:
         Nunca levanta: letra não pode derrubar o download.
         """
         data = resposta_tidal or {}
-        plain_tidal = plain_lyrics(data)
+        # --provedor restringe TODAS as fontes, inclusive a reserva
+        # plana: quem pediu só "lrclib" não recebe letra do Tidal.
+        try:
+            restricao = normalizar_provedores_tidal(
+                getattr(self.settings, "lyrics_providers", "") or ""
+            )
+        except ValueError:
+            restricao = ()
+        permite = (lambda nome: not restricao or nome in restricao)
+        plain_tidal = plain_lyrics(data) if permite("tidal") else ""
         if not fallback:
-            lrc = synced_lyrics(data)
+            lrc = synced_lyrics(data) if permite("tidal") else None
             return ResultadoLetra(
                 plain_tidal, lrc, "Tidal" if plain_tidal or lrc else ""
             )
@@ -500,7 +552,7 @@ class BuscadorLetras:
         if candidata is not None and candidata.text:
             plain = plain_tidal or plain_lyrics({"subtitles": candidata.text})
             return ResultadoLetra(plain, candidata.text, candidata.source)
-        lrc_tidal = synced_lyrics(data)
+        lrc_tidal = synced_lyrics(data) if permite("tidal") else None
         if lrc_tidal:
             # A cascata entrega a reserva do Tidal quando roda; chegar aqui
             # com LRC do Tidal significa que ela nem rodou (falha ao criar a
@@ -509,12 +561,14 @@ class BuscadorLetras:
         if plain_tidal:
             return ResultadoLetra(plain_tidal, None, "Tidal")
         if self.http is not None and self._musixmatch is not None:
-            reserva = await self._musixmatch.fetch(artist, title)
-            plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
-            if plain or lrc:
-                return ResultadoLetra(plain, lrc, str(reserva.get("_source") or "Musixmatch"))
-            reserva = await fetch_lrclib_lyrics(self.http, artist, title, album)
-            plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
-            if plain or lrc:
-                return ResultadoLetra(plain, lrc, "LRCLIB")
+            if permite("musixmatch"):
+                reserva = await self._musixmatch.fetch(artist, title)
+                plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
+                if plain or lrc:
+                    return ResultadoLetra(plain, lrc, str(reserva.get("_source") or "Musixmatch"))
+            if permite("lrclib"):
+                reserva = await fetch_lrclib_lyrics(self.http, artist, title, album)
+                plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
+                if plain or lrc:
+                    return ResultadoLetra(plain, lrc, "LRCLIB")
         return ResultadoLetra()

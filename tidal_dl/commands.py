@@ -117,6 +117,76 @@ def _quality_help() -> str:
     return "qualidade: " + "; ".join(f"{k}={v}" for k, v in QUALITY_LABELS.items())
 
 
+
+
+# Os 24 toggles --no-*-tag + --no-link-tags, com os textos do qobuz.
+# Gênero/compositor/regente/conjunto/obra/créditos: o modelo da API v1
+# usado aqui não captura esses dados (metadata.py), então hoje o toggle
+# só garante que nada seja gravado se o dado um dia existir -- igual ao
+# qobuz quando o álbum não traz o campo.
+_TOGGLES_TAG_AJUDA = (
+    ("--no-album-artist-tag", "não adiciona a tag do artista do álbum"),
+    ("--no-album-title-tag", "não adiciona a tag de título do álbum"),
+    ("--no-track-artist-tag", "não adiciona a tag do artista da faixa"),
+    ("--no-track-title-tag", "não adiciona a tag de título da faixa"),
+    ("--no-release-date-tag", "não adiciona a tag da data de lançamento"),
+    ("--no-media-type-tag", "não adiciona a tag do tipo de mídia (media type)"),
+    ("--no-genre-tag", "não adiciona a tag do gênero"),
+    ("--no-replaygain-tag", "não adiciona tags de ReplayGain nos arquivos de áudio"),
+    ("--no-album-url-tag", "não adiciona a tag TIDAL_ALBUM_URL nos arquivos de áudio"),
+    ("--no-track-number-tag", "não adiciona o número da faixa"),
+    ("--no-track-total-tag", "não adiciona o total de faixas"),
+    ("--no-disc-number-tag", "não adiciona o número do disco"),
+    ("--no-disc-total-tag", "não adiciona o total de discos"),
+    ("--no-composer-tag", "não adiciona a tag do compositor"),
+    ("--no-conductor-tag", "não adiciona a tag do regente (música clássica)"),
+    ("--no-ensemble-tag", "não adiciona a tag do conjunto/orquestra/coro (música clássica)"),
+    ("--no-work-tag", "não adiciona a tag da obra (música clássica)"),
+    ("--no-credits-tag", "não adiciona as tags de créditos (produtor, mixagem, letrista...)"),
+    ("--no-release-type-tag", "não adiciona a tag RELEASETYPE (album, single, ep, compilation, live)"),
+    ("--no-link-tags", "não grava os links do Tidal em tags próprias (TIDAL_*_URL), só no COMMENT"),
+    ("--no-explicit-tag", "não adiciona a tag de conteúdo explícito"),
+    ("--no-copyright-tag", "não adiciona a tag de copyright"),
+    ("--no-label-tag", "não adiciona a tag da gravadora/selo"),
+    ("--no-upc-tag", "não adiciona a tag do UPC/código de barras"),
+    ("--no-isrc-tag", "não adiciona a tag do ISRC"),
+)
+
+
+def _data_de_lancamento(texto: str) -> str:
+    """``type=`` de --since/--before: valida na hora (YYYY ou YYYY-MM-DD)."""
+    from tidal_dl.selecao import normalizar_data
+
+    try:
+        normalizar_data(texto)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+    return texto
+
+
+def _provedor_de_letra(texto: str) -> tuple[str, ...]:
+    """``type=`` do --provedor: valida os nomes na hora, com os válidos."""
+    from tidal_dl.lyrics import normalizar_provedores_tidal
+
+    try:
+        return normalizar_provedores_tidal(texto)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def _add_provedor_arg(p: argparse.ArgumentParser) -> None:
+    """--provedor NOME[,NOME]: restringe a busca de letras (lyrics e downloads)."""
+    p.add_argument(
+        "--provedor", "--lyrics-provider", dest="lyrics_providers",
+        action="extend", type=_provedor_de_letra, metavar="NOME",
+        default=argparse.SUPPRESS,
+        help="busca letras só nesta fonte: tidal, lrcred, betterlyrics, "
+             "binilyrics, musixmatch, unison, lyricsplus, simpmusic, lrclib, "
+             "kugou ou megalobiz (vários: separe por vírgula ou repita a opção; "
+             "a ordem da cascata não muda). Sem a opção, usa todas. Também lê "
+             "lyrics_providers do config.ini",
+    )
+
 def add_common_arg(p: argparse.ArgumentParser) -> None:
     """Opções compartilhadas por todo comando que baixa."""
     p.add_argument("-d", "--directory", metavar="PASTA", default=None, help="pasta de downloads")
@@ -141,12 +211,72 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-db", action="store_true", default=False, help="ignora o banco de dedup")
     p.add_argument("--no-sentinel", action="store_true", default=False,
                    help="não grava .streamrip.json nas pastas")
+    p.add_argument("--no-fallback", action="store_true", default=False,
+                   help="falha em vez de baixar em qualidade menor quando a pedida não existir")
+    # Seleção (mesmas flags do qobuz-dl-ultra).
+    p.add_argument("--albums-only", action="store_true", default=False,
+                   help="não baixa singles, EPs ou lançamentos de vários artistas (VA)")
+    p.add_argument("--no-m3u", action="store_true", default=False,
+                   help="não cria arquivos .m3u8 ao baixar playlists")
+    p.add_argument("-fbff", "--fallback-folder-format", metavar="PADRÃO", default=None,
+                   help="padrão alternativo (fallback) para pastas quando o formato principal falhar")
+    p.add_argument("-s", "--smart-discography", action="store_true", default=False,
+                   help="tenta filtrar álbuns de spam/tributos ao buscar a discografia de um artista")
+    p.add_argument("--playlist-as-albums", action="store_true", default=False,
+                   help="baixa itens de playlist usando a estrutura de pastas do álbum de origem")
+    p.add_argument("--filter-label", metavar="GRAVADORA", default=None,
+                   help="baixa só lançamentos desta gravadora (nome; o Tidal não expõe ID de gravadora)")
+    # Letras.
     p.add_argument("--no-lyrics", action="store_true", default=False, help="não busca letras")
     p.add_argument("--no-lyrics-fallback", action="store_true", default=False,
                    help="não completa letras faltantes no Tidal usando Musixmatch/LRCLIB")
-    p.add_argument("--no-cover", action="store_true", default=False, help="não baixa/embute capa")
-    p.add_argument("--no-fallback", action="store_true", default=False,
-                   help="falha em vez de baixar em qualidade menor quando a pedida não existir")
+    p.add_argument("--no-lrc-files", action="store_true", default=False,
+                   help="não salva letras sincronizadas em arquivos .lrc externos")
+    p.add_argument("--no-embed-lyrics", action="store_true", default=False,
+                   help="não embute letras nas tags do arquivo de áudio (salva apenas como .lrc)")
+    _add_provedor_arg(p)
+    p.add_argument("--lyrics-word-sync", action="store_true", default=False,
+                   help="grava letras sincronizadas por palavra (LRC estendido) quando a "
+                        "fonte oferece; a maioria dos players só lê por linha")
+    # Capa e arte.
+    capa = p.add_argument_group("opções de capa e arte")
+    capa.add_argument("-e", "--embed-art", action="store_true", default=False,
+                      help="embute a capa no arquivo de áudio")
+    capa.add_argument("--og-cover", action="store_true", default=False,
+                      help="baixa a capa na qualidade original (maior tamanho, ignora os tamanhos)")
+    capa.add_argument("--no-cover", action="store_true", default=False,
+                      help="não salva o cover.jpg na pasta (embutir é o embed_art/-e)")
+    capa.add_argument("--embedded-art-size", metavar="TAMANHO", default=None,
+                      help="tamanho da arte embutida: pixels (ex.: 640, 1280), max ou org "
+                           "(padrão: org, ou embedded_art_size do config.ini)")
+    capa.add_argument("--saved-art-size", metavar="TAMANHO", default=None,
+                      help="tamanho da capa salva no diretório: pixels, max ou org "
+                           "(padrão: org, ou saved_art_size do config.ini)")
+    # Múltiplos discos.
+    discos = p.add_argument_group("opções para múltiplos discos")
+    discos.add_argument("--multiple-disc-prefix", metavar="PREFIXO", default=None,
+                        help="prefixo para álbuns com múltiplos discos (padrão: CD, ou o valor do config.ini)")
+    discos.add_argument("--multiple-disc-one-dir", action="store_true", default=False,
+                        help="armazena todos os lançamentos com discos múltiplos no mesmo diretório base")
+    discos.add_argument("--continuous-track-numbers", action="store_true", default=False,
+                        help="grava o número da faixa seguido em álbuns com vários discos (1 a 11, "
+                             "em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL continuam "
+                             "gravados e o nome do arquivo continua por disco")
+    discos.add_argument("--multiple-disc-track-format", metavar="FORMATO", default=None,
+                        help="formato da faixa para lançamentos com múltiplos discos "
+                             "(vale com --multiple-disc-one-dir)")
+    # Tags.
+    tags = p.add_argument_group("opções de tags")
+    for flag, ajuda in _TOGGLES_TAG_AJUDA:
+        tags.add_argument(flag, action="store_true", default=False, help=ajuda)
+    tags.add_argument("--multi-tags", dest="multi_value_tags", action="store_true", default=False,
+                      help="grava artistas como tags múltiplas de verdade: ARTIST/ALBUMARTIST "
+                           "com um valor por artista, em vez de um texto único com vírgula")
+    tags.add_argument("--no-multi-tags", action="store_true", default=False,
+                      help="desativa temporariamente as tags múltiplas (sobrescreve config.ini)")
+    tags.add_argument("--musicbrainz", action="store_true", default=False,
+                      help="grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, "
+                           "versão, álbum e artista conferem; adiciona cerca de 1 s por faixa")
     # Hooks pós-download (--webhook, --ntfy, --rescan), iguais ao qobuz.
     from tidal_dl.hooks import adicionar_args as _adicionar_args_hooks
 
@@ -181,6 +311,16 @@ def dl_args(sub):
                         "de links do modo Atalho (python3 -m tidal_dl.fila adicionar LINK)")
     p.add_argument("--eps", action="store_true", default=False,
                    help="em URL de artista, inclui EPs e singles")
+    p.add_argument("-b", "--blacklist", metavar="ARQUIVO", default=None,
+                   help="arquivo de texto com palavras-chave para ignorar (blacklist)")
+    p.add_argument("--dry-run", action="store_true", default=False,
+                   help="simula o que seria baixado sem baixar nem gravar nada")
+    p.add_argument("--since", metavar="DATA", type=_data_de_lancamento, default=None,
+                   help="baixa apenas lançamentos a partir desta data (YYYY-MM-DD ou YYYY)")
+    p.add_argument("--before", metavar="DATA", type=_data_de_lancamento, default=None,
+                   help="baixa apenas lançamentos até esta data, inclusive (YYYY-MM-DD ou YYYY)")
+    p.add_argument("--tag-only", action="store_true", default=False,
+                   help="reaplica as tags nos arquivos já baixados sem baixar novamente; pula ausentes")
     add_common_arg(p)
     return p
 
@@ -193,6 +333,13 @@ def search_args(sub):
                                     "opção de favoritos) -- estilo qobuz-dl-ultra.")
     p.add_argument("QUERY", nargs="*", help="termo de busca (omita pra abrir o modo interativo completo)")
     p.add_argument("-t", "--type", choices=SEARCH_TYPES, default="album", help="tipo (padrão: album)")
+    p.add_argument("-l", "--limit", metavar="N", type=int, default=None,
+                   help="limite de resultados da pesquisa (padrão: default_limit do config.ini)")
+    p.add_argument("-sd", "--sort-date", dest="sort_date", action="store_true", default=False,
+                   help="ordena os resultados da busca por data de lançamento, do mais novo ao mais antigo")
+    p.add_argument("-sq", "--skip-quality", dest="skip_quality", action="store_true", default=False,
+                   help="não pergunta a qualidade no fim da seleção: usa a de -q ou do "
+                        "config.ini (também interactive_skip_quality no config.ini)")
     add_common_arg(p)
     return p
 
@@ -398,11 +545,7 @@ def lyrics_args(sub):
                     "e o --proxy. Sem login, roda a cascata sem o Tidal.",
     )
     p.add_argument("DIR", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
-    p.add_argument("--provedor", "--lyrics-provider", dest="lyrics_providers",
-                   action="append", metavar="NOME", default=None,
-                   help="busca letras só nesta fonte (vários: separe por vírgula "
-                        "ou repita a opção; a ordem da cascata não muda). Sem a "
-                        "opção, usa lyrics_providers do config.ini")
+    _add_provedor_arg(p)
     p.add_argument("--force", action="store_true", default=False, help="substitui letras já existentes")
     p.add_argument("--dry-run", action="store_true", default=False,
                    help="SIMULA: consulta as fontes e mostra o que faria, sem "

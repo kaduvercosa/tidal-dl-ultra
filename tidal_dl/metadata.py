@@ -12,10 +12,14 @@ Comportamento do caminho de download (unificação com o qobuz-dl-ultra,
 lote 1): ``preservar_desconhecidas=True``, igual ao qobuz -- tag que já
 estava no arquivo e não está no dicionário (desconhecida ou de outro
 vocabulário, ex.: ``QOBUZTRACKID`` ao retaguear) sobrevive, e a capa
-existente fica quando nenhuma nova é entregue. ``multi_value_fields``
-continua vazio (o download sempre gravou ``ARTIST`` etc. como texto único
-``"A, B"``; quebrar em valores múltiplos é normalização do comando
-retroativo ``tags``, não uma mudança silenciosa do download). O COMMENT
+existente fica quando nenhuma nova é entregue. Sem ``--multi-tags``,
+``ARTIST`` etc. continuam texto único ``"A, B"``; com a opção, os
+artistas estruturados do modelo viram valores múltiplos de verdade no
+mesmo campo (igual ao qobuz; não há campos plurais ARTISTS/...). Os
+toggles ``--no-*-tag`` omitem a tag correspondente; gênero, compositor,
+regente, conjunto, obra e créditos não têm dado no modelo da API v1
+(ver ``build_tags``), então esses toggles hoje só garantem a omissão.
+O COMMENT
 técnico segue o mesmo formato do qobuz (``Fonte:``/``Qualidade:``/...),
 com o vocabulário do Tidal; as link tags ``TIDAL_*_URL`` derivam dele no
 núcleo.
@@ -174,7 +178,7 @@ def comentario_tecnico(
 def build_tags(
     track: Track,
     album: Album,
-    stream: Stream,
+    stream: Optional[Stream] = None,
     *,
     total_tracks: Optional[int] = None,
     total_discs: Optional[int] = None,
@@ -185,7 +189,11 @@ def build_tags(
     cover_size: Any = None,
     bit_depth: Optional[int] = None,
     sample_rate: Optional[int] = None,
-) -> dict[str, str]:
+    settings: Any = None,
+    track_number: Optional[int] = None,
+    musicbrainz_ids: Optional[dict] = None,
+    incluir_comentario: bool = True,
+) -> dict[str, Any]:
     """Dicionário ``CHAVE -> valor`` (estilo Vorbis). Valores vazios são omitidos.
 
     ``LYRICS`` prefere a versão SINCRONIZADA (LRC, ``[mm:ss.xx] ...``) quando
@@ -197,47 +205,102 @@ def build_tags(
     ``UNSYNCEDLYRICS`` guarda sempre a versão plana à parte, pros players/
     taggers que procuram especificamente por ela.
     """
-    tg = stream.replay_gain if stream.replay_gain is not None else track.replay_gain
-    tp = stream.peak if stream.peak is not None else track.peak
-    # Sem GENRE: o modelo/API v1 usado aqui não captura gênero do álbum
-    # (Album não tem o campo); o código antigo lia um atributo inexistente
-    # e nunca gravava nada. Não inventar campo de API não verificado.
+    # stream=None é o --tag-only: sem baixar o áudio não há manifesto;
+    # replay gain vem da faixa e o COMMENT existente é preservado
+    # (incluir_comentario=False), sem inventar qualidade entregue.
+    tg = stream.replay_gain if stream and stream.replay_gain is not None else track.replay_gain
+    tp = stream.peak if stream and stream.peak is not None else track.peak
+    # Sem GENRE/COMPOSER/CONDUCTOR/ENSEMBLE/WORK/créditos: o modelo/API
+    # v1 usado aqui não captura gênero nem créditos do álbum/faixa
+    # (Album/Track não têm os campos); o código antigo lia um atributo
+    # inexistente e nunca gravava nada. Não inventar campo de API não
+    # verificado -- os toggles --no-genre-tag etc. existem por paridade
+    # e passam a valer se o dado um dia for capturado.
     copyright_ = (track.copyright or album.copyright or "").strip()
     if copyright_.lower() == "n/a":
         copyright_ = ""  # sem copyright é ausência, nunca o literal "n/a"
 
+    def ligado(nome: str) -> bool:
+        """True se o toggle --no-<nome>-tag NÃO foi pedido."""
+        return not getattr(settings, f"no_{nome}_tag", False)
+
+    # RELEASETYPE/MEDIATYPE deriváveis do que o modelo já tem (mesma
+    # classificação da pasta; tipo cru da API), como no qobuz.
+    release_type = album.release_type
+    mediatype = (album.type or "").strip().upper()
+
     tags: dict[str, Any] = {
-        "TITLE": track.full_title,
-        "ARTIST": track.artist_names,
-        "ALBUMARTIST": album.album_artist,
-        "ALBUM": album.full_title,
-        "TRACKNUMBER": track.track_number or None,
-        "TRACKTOTAL": total_tracks or album.number_of_tracks or None,
-        "DISCNUMBER": track.volume_number or None,
-        "DISCTOTAL": total_discs or album.number_of_volumes or None,
+        "TITLE": track.full_title if ligado("track_title") else None,
+        "ARTIST": track.artist_names if ligado("track_artist") else None,
+        "ALBUMARTIST": album.album_artist if ligado("album_artist") else None,
+        "ALBUM": album.full_title if ligado("album_title") else None,
+        "TRACKNUMBER": (
+            (track_number if track_number is not None else track.track_number) or None
+        ) if ligado("track_number") else None,
+        "TRACKTOTAL": (total_tracks or album.number_of_tracks or None)
+        if ligado("track_total") else None,
+        "DISCNUMBER": (track.volume_number or None) if ligado("disc_number") else None,
+        "DISCTOTAL": (total_discs or album.number_of_volumes or None)
+        if ligado("disc_total") else None,
         # Só DATE, igual ao qobuz (YEAR junto duplicava o ano).
-        "DATE": album.release_date or None,
-        "ISRC": track.isrc or None,
-        "BARCODE": album.upc or None,
-        "COPYRIGHT": copyright_ or None,
-        "LABEL": album.label or None,
+        "DATE": (album.release_date or None) if ligado("release_date") else None,
+        "ISRC": (track.isrc or None) if ligado("isrc") else None,
+        "BARCODE": (album.upc or None) if ligado("upc") else None,
+        "COPYRIGHT": (copyright_ or None) if ligado("copyright") else None,
+        "LABEL": (album.label or None) if ligado("label") else None,
+        "MEDIATYPE": (mediatype or None) if ligado("media_type") else None,
+        "RELEASETYPE": (
+            release_type.lower()
+            if release_type and release_type != "Desconhecido"
+            else None
+        ) if ligado("release_type") else None,
         "BPM": track.bpm,
         "LYRICS": lyrics_synced or lyrics or None,
         "UNSYNCEDLYRICS": lyrics or None,
-        "REPLAYGAIN_TRACK_GAIN": _db(tg),
-        "REPLAYGAIN_TRACK_PEAK": _peak(tp),
-        "REPLAYGAIN_ALBUM_GAIN": _db(stream.album_replay_gain),
-        "REPLAYGAIN_ALBUM_PEAK": _peak(stream.album_peak),
+        "REPLAYGAIN_TRACK_GAIN": _db(tg) if ligado("replaygain") else None,
+        "REPLAYGAIN_TRACK_PEAK": _peak(tp) if ligado("replaygain") else None,
+        "REPLAYGAIN_ALBUM_GAIN": _db(stream.album_replay_gain if stream else None) if ligado("replaygain") else None,
+        "REPLAYGAIN_ALBUM_PEAK": _peak(stream.album_peak if stream else None) if ligado("replaygain") else None,
         "TIDALTRACKID": track.id or None,
         "TIDALALBUMID": album.id or None,
-        "ITUNESADVISORY": "1" if track.explicit else None,
+        "ITUNESADVISORY": ("1" if track.explicit else None) if ligado("explicit") else None,
         "COMMENT": comentario_tecnico(
             track, album, stream, bit_depth=bit_depth, sample_rate=sample_rate,
             cover=cover, cover_size=cover_size, lyrics=lyrics,
             lyrics_synced=lyrics_synced, lyrics_source=lyrics_source,
-        ),
+        ) if incluir_comentario and stream is not None else None,
     }
-    return {k: str(v) for k, v in tags.items() if v not in (None, "", 0)}
+    # IDs do MusicBrainz (modo --musicbrainz): só chegam aqui se a busca
+    # estrita confirmou título, versão, álbum e artista (musicbrainz.py).
+    if musicbrainz_ids:
+        if musicbrainz_ids.get("track"):
+            tags["MUSICBRAINZ_TRACKID"] = str(musicbrainz_ids["track"])
+        if musicbrainz_ids.get("album"):
+            tags["MUSICBRAINZ_ALBUMID"] = str(musicbrainz_ids["album"])
+        artistas = [str(a) for a in musicbrainz_ids.get("artists") or [] if a]
+        if artistas:
+            tags["MUSICBRAINZ_ARTISTID"] = artistas if len(artistas) > 1 else artistas[0]
+    resultado: dict[str, Any] = {}
+    for chave, valor in tags.items():
+        if valor in (None, "", 0):
+            continue
+        resultado[chave] = (
+            [str(v) for v in valor] if isinstance(valor, (list, tuple)) else str(valor)
+        )
+    # --multi-tags: artistas estruturados viram valores múltiplos no
+    # próprio campo (lista exata do modelo, sem quebrar nome com
+    # vírgula); campo com um artista só continua texto único.
+    if getattr(settings, "multi_value_tags", False):
+        nomes_faixa = list(dict.fromkeys(a.name for a in track.artists if a.name))
+        if len(nomes_faixa) > 1 and "ARTIST" in resultado:
+            resultado["ARTIST"] = nomes_faixa
+        principais = [a for a in album.artists if (a.type or "").upper() == "MAIN"]
+        nomes_album = list(
+            dict.fromkeys(a.name for a in (principais or album.artists) if a.name)
+        )
+        if len(nomes_album) > 1 and "ALBUMARTIST" in resultado:
+            resultado["ALBUMARTIST"] = nomes_album
+    return resultado
 
 
 def vocabulario_tidal():
@@ -264,32 +327,40 @@ def vocabulario_tidal():
     )
 
 
-def _opcoes_download(tags: dict[str, str]):
+def _opcoes_download(tags: dict[str, Any], settings: Any = None):
     """Opções de gravação do download (ver topo): preservação igual ao qobuz.
 
     Com DATE no dicionário, um YEAR antigo do arquivo sai (o download não
     grava mais YEAR junto de DATE); sem DATE, o YEAR existente é preservado
     como qualquer outra tag desconhecida -- apagar seria perder o ano.
+    ``--no-link-tags`` desliga a derivação das TIDAL_*_URL do COMMENT;
+    ``--no-album-url-tag`` remove só a do álbum (``remover_chaves``
+    também bloqueia a derivação dela no núcleo).
     """
     from ultra_core.tags import OpcoesTags  # noqa: PLC0415
 
-    remover = frozenset({"YEAR"}) if tags.get("DATE") else frozenset()
+    remover = {"YEAR"} if tags.get("DATE") else set()
+    if getattr(settings, "no_album_url_tag", False):
+        remover.add("TIDAL_ALBUM_URL")
     return OpcoesTags(
         preservar_desconhecidas=True,
         multi_value_fields=frozenset(),
-        remover_chaves=remover,
+        remover_chaves=frozenset(remover),
+        aplicar_link_tags=not getattr(settings, "no_link_tags", False),
     )
 
 
-def tag_flac(path: str, tags: dict[str, str], cover: Optional[bytes] = None) -> None:
+def tag_flac(path: str, tags: dict[str, Any], cover: Optional[bytes] = None,
+             settings: Any = None) -> None:
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
     # Preservação (igual ao qobuz): sem capa nova, a embutida existente fica.
-    gravar_tags(path, tags, capa=cover, opcoes=_opcoes_download(tags),
+    gravar_tags(path, tags, capa=cover, opcoes=_opcoes_download(tags, settings),
                 vocabulario=vocabulario_tidal())
 
 
-def tag_m4a(path: str, tags: dict[str, str], cover: Optional[bytes] = None) -> None:
+def tag_m4a(path: str, tags: dict[str, Any], cover: Optional[bytes] = None,
+            settings: Any = None) -> None:
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
     # Disco ausente vira (1, 1), como sempre. Com a preservação igual ao
@@ -302,11 +373,13 @@ def tag_m4a(path: str, tags: dict[str, str], cover: Optional[bytes] = None) -> N
         completas["DISCNUMBER"] = "1"
     if completas.get("DISCTOTAL") in (None, "", "0"):
         completas["DISCTOTAL"] = "1"
-    gravar_tags(path, completas, capa=cover, opcoes=_opcoes_download(completas),
+    gravar_tags(path, completas, capa=cover,
+                opcoes=_opcoes_download(completas, settings),
                 vocabulario=vocabulario_tidal())
 
 
-def tag_file(path: str, tags: dict[str, str], cover: Optional[bytes] = None) -> None:
+def tag_file(path: str, tags: dict[str, Any], cover: Optional[bytes] = None,
+             settings: Any = None) -> None:
     """Grava tags conforme a extensão. Levanta em erro (quem chama decide).
 
     Só FLAC/M4A (e ``.mp4`` de áudio), como sempre: MP3 não é formato de
@@ -315,9 +388,9 @@ def tag_file(path: str, tags: dict[str, str], cover: Optional[bytes] = None) -> 
     """
     ext = os.path.splitext(path)[1].lower()
     if ext == ".flac":
-        tag_flac(path, tags, cover)
+        tag_flac(path, tags, cover, settings=settings)
     elif ext in (".m4a", ".mp4"):
-        tag_m4a(path, tags, cover)
+        tag_m4a(path, tags, cover, settings=settings)
     else:
         raise ValueError(f"extensão sem suporte a tags: {ext}")
 

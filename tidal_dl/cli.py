@@ -489,6 +489,20 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
         if command in ("user", "me"):
             return await cmd_user(tidal)
         if command == "dl":
+            # Blacklist: arquivo explícito que não existe é aviso (o
+            # padrão blacklist.txt ausente é silêncio, igual ao qobuz);
+            # carregada, diz quantas palavras valem.
+            from tidal_dl import selecao as _selecao
+
+            explicita = getattr(args, "blacklist", None)
+            if explicita and not os.path.isfile(os.path.expanduser(explicita)):
+                ui.warn(f"Blacklist não encontrada: {explicita} (seguindo sem filtro)")
+            else:
+                palavras = _selecao.carregar_blacklist(settings.blacklist)
+                if palavras:
+                    ui.info(
+                        f"Blacklist: {len(palavras)} palavra(s) de {settings.blacklist}"
+                    )
             fontes = _expand_sources(args.SOURCE)
             from tidal_dl import fila as _fila
 
@@ -519,7 +533,10 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
             return 0
         if command in ("search", "interactive", "fun", "i"):
             if args.QUERY:
-                ok = await tidal.interactive(" ".join(args.QUERY), args.type)
+                ok = await tidal.interactive(
+                    " ".join(args.QUERY), args.type,
+                    limit=getattr(args, "limit", None),
+                )
             else:
                 # Sem TERMO: abre o fluxo completo -- primeiro escolhe o tipo
                 # (ou "Favoritos"), depois pergunta o termo, só então mostra

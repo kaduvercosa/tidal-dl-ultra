@@ -25,7 +25,8 @@ try:
 except ImportError:  # pragma: no cover - mensagem só aparece sem a dependência instalada
     sys.exit("Erro: por favor instale o prompt_toolkit executando: pip install prompt_toolkit")
 
-from tidal_dl import ui
+from tidal_dl import selecao, ui
+from tidal_dl.constants import QUALITY_LABELS
 from tidal_dl.api import TidalAPI
 from tidal_dl.auth import CredentialStore, Credentials
 from tidal_dl.downloader import Downloader
@@ -517,6 +518,10 @@ class TidalDL:
         """Baixa um item. Devolve True se tudo deu certo (ou já existia)."""
         api, dl = self._need()
         kind = kind.lower()
+        if self.settings.dry_run:
+            return await self._dry_run(item_id, kind, include_eps=include_eps)
+        if self.settings.tag_only:
+            return await self._tag_only(item_id, kind, include_eps=include_eps)
         try:
             if kind == "album":
                 return (await dl.download_album(item_id)).ok
@@ -565,20 +570,229 @@ class TidalDL:
             logger.debug("Detalhes do erro inesperado", exc_info=True)
         return False
 
+    def _filtrar_albuns(self, albums: list[Album], artista: str = "") -> list[Album]:
+        """Filtros de seleção sobre a discografia (--smart-discography,
+        --albums-only, --since/--before, --filter-label, blacklist).
+
+        --albums-only vence o --eps: quem pede só álbuns não recebe
+        single/EP mesmo com os dois ligados. Gravadora ausente na
+        listagem não descarta aqui (o download_album confere com o
+        álbum completo); data ausente também não descarta.
+        """
+        st = self.settings
+        total = len(albums)
+        if st.smart_discography:
+            albums = selecao.smart_discography(albums, artista)
+        blacklist = selecao.carregar_blacklist(st.blacklist)
+        mantidos = []
+        for album in albums:
+            if st.albums_only and selecao.albums_only_descarta(album):
+                continue
+            if not selecao.album_no_intervalo(album, st):
+                continue
+            if album.label and st.filter_label and not selecao.gravadora_casa(
+                album.label, st.filter_label
+            ):
+                continue
+            if selecao.na_blacklist(album.title, album.version, blacklist):
+                continue
+            mantidos.append(album)
+        if len(mantidos) < total:
+            ui.info(
+                f"Filtros de seleção: {total - len(mantidos)} lançamento(s) "
+                f"fora, {len(mantidos)} para baixar."
+            )
+        return mantidos
+
     async def _download_artist(self, artist_id: Any, include_eps: bool) -> bool:
         api, dl = self._need()
         info = await api.get_artist(artist_id)
         albums = await api.get_artist_albums(artist_id)
-        if include_eps:
+        if include_eps and not self.settings.albums_only:
             extra = await api.get_artist_albums(artist_id, eps_and_singles=True)
             seen = {a.id for a in albums}
             albums += [a for a in extra if a.id not in seen]
+        albums = self._filtrar_albuns(albums, str(info.get("name") or ""))
         albums.sort(key=lambda a: (a.release_date or "9999", a.title))
         ui.info(f"{info.get('name', artist_id)}: {len(albums)} álbum(ns).")
         ok = True
         for a in albums:
             ok = (await dl.download_album(a.id)).ok and ok
         return ok
+
+
+    # -- --dry-run / --tag-only -------------------------------------------
+    async def _dry_run(self, item_id: Any, kind: str, *, include_eps: bool = False) -> bool:
+        """``--dry-run``: resolve e lista o que baixaria, sem gravar nada.
+
+        Nenhuma escrita: sem arquivo, sem banco, sem sentinela, sem
+        pasta. Os filtros de seleção aparecem como "pularia".
+        """
+        api, dl = self._need()
+        try:
+            if kind == "album":
+                album, tracks, videos = await api.get_album_with_items(item_id)
+                motivo = dl._motivo_pular_album(album)
+                ui.info(f"[dry-run] Álbum: {album.album_artist} - {album.full_title}")
+                if motivo:
+                    ui.info(f"[dry-run] pularia: {motivo}")
+                    return True
+                ui.info(f"[dry-run] pasta: {dl.album_folder(album)}")
+                for track in tracks:
+                    ui.info(f"[dry-run]   faixa: {track.full_title}")
+                for video in videos:
+                    ui.info(f"[dry-run]   vídeo: {video.full_title}")
+                return True
+            if kind == "track":
+                track = await api.get_track(item_id)
+                album = await dl._album_for(track)
+                ui.info(
+                    f"[dry-run] Faixa: {track.artist_names} - {track.full_title} "
+                    f"(álbum: {album.full_title})"
+                )
+                ui.info(f"[dry-run] pasta: {dl.album_folder(album)}")
+                return True
+            if kind == "artist":
+                info = await api.get_artist(item_id)
+                albums = await api.get_artist_albums(item_id)
+                if include_eps and not self.settings.albums_only:
+                    extra = await api.get_artist_albums(item_id, eps_and_singles=True)
+                    seen = {a.id for a in albums}
+                    albums += [a for a in extra if a.id not in seen]
+                albums = self._filtrar_albuns(albums, str(info.get("name") or ""))
+                ui.info(f"[dry-run] Artista: {info.get('name', item_id)}")
+                for album in albums:
+                    ui.info(
+                        f"[dry-run]   álbum: {album.full_title} "
+                        f"({album.release_date or 'sem data'})"
+                    )
+                return True
+            if kind == "playlist":
+                playlist = await api.get_playlist(str(item_id))
+                tracks = await api.get_playlist_tracks(str(item_id))
+                ui.info(f"[dry-run] Playlist: {playlist.title} ({len(tracks)} faixas)")
+                for track in tracks:
+                    ui.info(f"[dry-run]   faixa: {track.artist_names} - {track.full_title}")
+                return True
+            if kind == "video":
+                ui.info(f"[dry-run] Vídeo: {item_id}")
+                return True
+        except ResourceNotFoundError:
+            ui.error(f"{kind} {item_id} não encontrado.")
+            return False
+        raise TidalDLException(f"tipo de item desconhecido: {kind}")
+
+    def _arquivo_da_faixa(self, track: Track, album: Album) -> Optional[str]:
+        """Arquivo local da faixa p/ o --tag-only, ou None.
+
+        Primeiro o banco de dedup (caminho salvo do download), depois a
+        pasta do álbum (com subpastas de disco) conferindo o
+        TIDALTRACKID de cada FLAC/M4A. Sem varrer a biblioteca inteira:
+        quem baixou fora do layout atual recebe "não encontrado".
+        """
+        if self.downloads_db:
+            from tidal_dl import db as dbm
+
+            caminho = dbm.is_downloaded(self.downloads_db, track.id, "track")
+            if caminho and os.path.isfile(caminho):
+                return caminho
+        _api, dl = self._need()
+        pasta = dl.album_folder(album)
+        if not os.path.isdir(pasta):
+            return None
+        from ultra_core.tags import ler_tags
+
+        for root, _dirs, files in os.walk(pasta):
+            for nome in sorted(files):
+                if not nome.lower().endswith((".flac", ".m4a")):
+                    continue
+                caminho = os.path.join(root, nome)
+                try:
+                    tags = ler_tags(caminho)
+                except Exception:
+                    continue
+                valores = tags.get("TIDALTRACKID") or []
+                if valores and str(valores[0]) == str(track.id):
+                    return caminho
+        return None
+
+    async def _retag(self, track: Track, album: Album, total_tracks: int) -> bool:
+        """Reaplica as tags numa faixa existente (--tag-only)."""
+        caminho = self._arquivo_da_faixa(track, album)
+        if not caminho:
+            ui.warn(f"Não encontrado no disco: {track.full_title} (pulando)")
+            return False
+        from tidal_dl import metadata
+
+        mb_ids = None
+        if self.settings.musicbrainz and track.isrc:
+            from tidal_dl import musicbrainz as _mb
+
+            mb_ids = await _mb.lookup_matching(
+                isrc=track.isrc, title=track.title, version=track.version,
+                album=album.title, album_version=album.version,
+                artists=[a.name for a in track.artists if a.name],
+                artist_text=track.artist_names, upc=album.upc,
+                duration=track.duration or None,
+                proxy=proxy_efetivo(self.settings),
+            )
+        _api, dl = self._need()
+        tags = metadata.build_tags(
+            track, album, None, total_tracks=total_tracks,
+            total_discs=album.number_of_volumes, settings=self.settings,
+            track_number=await dl._numero_continuo(track, album),
+            musicbrainz_ids=mb_ids, incluir_comentario=False,
+        )
+        # Sem capa/letra novas: a preservação do núcleo mantém a capa
+        # embutida, a letra e o COMMENT que já estão no arquivo.
+        metadata.tag_file(caminho, tags, None, settings=self.settings)
+        ui.ok(f"Tags reaplicadas: {caminho}")
+        return True
+
+    async def _tag_only(self, item_id: Any, kind: str, *, include_eps: bool = False) -> bool:
+        """``--tag-only``: só reaplica tags no que já está no disco.
+
+        Não baixa áudio, capa nem letra; faixa ausente é pulada com
+        aviso e o resultado é False se alguma faltou.
+        """
+        api, _dl = self._need()
+        try:
+            if kind == "album":
+                album, tracks, _videos = await api.get_album_with_items(item_id)
+                ok = True
+                for track in tracks:
+                    ok = await self._retag(track, album, len(tracks)) and ok
+                return ok
+            if kind == "track":
+                track = await api.get_track(item_id)
+                album = await _dl._album_for(track)
+                return await self._retag(track, album, album.number_of_tracks)
+            if kind == "artist":
+                info = await api.get_artist(item_id)
+                albums = await api.get_artist_albums(item_id)
+                if include_eps and not self.settings.albums_only:
+                    extra = await api.get_artist_albums(item_id, eps_and_singles=True)
+                    seen = {a.id for a in albums}
+                    albums += [a for a in extra if a.id not in seen]
+                albums = self._filtrar_albuns(albums, str(info.get("name") or ""))
+                ok = True
+                for album in albums:
+                    ok = await self._tag_only(album.id, "album") and ok
+                return ok
+            if kind == "playlist":
+                tracks = await api.get_playlist_tracks(str(item_id))
+                ok = True
+                for track in tracks:
+                    album = await _dl._album_for(track)
+                    ok = await self._retag(track, album, album.number_of_tracks) and ok
+                return ok
+            if kind == "video":
+                ui.warn("--tag-only não se aplica a vídeo (tags de vídeo vão no download).")
+                return False
+        except ResourceNotFoundError:
+            ui.error(f"{kind} {item_id} não encontrado.")
+            return False
+        raise TidalDLException(f"tipo de item desconhecido: {kind}")
 
     async def handle_url(self, url: str, *, include_eps: bool = False) -> bool:
         parsed = parse_url(url)
@@ -829,15 +1043,77 @@ class TidalDL:
                 ("Faixas", str(len(tracks))),
                 ("Destino", folder),
             ],
+            como_albuns=False,
         )
         return result.failed == 0 and len(tracks) == len(track_ids)
 
     # -- busca -------------------------------------------------------------
 
+    def _limite_busca(self, limit: Optional[int] = None) -> int:
+        """``-l/--limit`` ou o ``default_limit`` do config, teto de 100.
+
+        A busca da API v1 pagina de 100 em 100 e este cliente faz uma
+        chamada só: pedir mais que 100 não traz mais resultado, então o
+        teto é explícito em vez de fingir que veio tudo.
+        """
+        bruto = limit if limit is not None else self.settings.default_limit
+        return max(1, min(int(bruto or 20), 100))
+
     async def search(self, kind: str, query: str, limit: int = 15) -> list[dict]:
         api, _ = self._need()
         page = await api.search(SEARCH_KINDS[kind], query, limit=limit)
-        return page.items
+        items = page.items
+        if self.settings.filter_label and kind in ("album", "track"):
+            # --filter-label na busca: só descarta gravadora conhecida e
+            # diferente; resultado sem label na listagem continua (o
+            # download confere com o álbum completo).
+            mantidos = []
+            for item in items:
+                if kind == "album":
+                    label = Album.from_dict(item).label
+                else:
+                    label = str((item.get("album") or {}).get("label") or "")
+                if label and not selecao.gravadora_casa(
+                    label, self.settings.filter_label
+                ):
+                    continue
+                mantidos.append(item)
+            if len(mantidos) < len(items):
+                ui.info(
+                    f"--filter-label: {len(items) - len(mantidos)} resultado(s) "
+                    "de outra gravadora fora."
+                )
+            items = mantidos
+        return items
+
+    async def _perguntar_qualidade(self) -> bool:
+        """Pergunta a qualidade após a seleção (paridade com o qobuz).
+
+        ``-sq/--skip-quality`` (ou ``interactive_skip_quality`` no
+        config) pula e vale a qualidade configurada. Cancelar aqui
+        cancela o download. Devolve False só no cancelamento.
+        """
+        if self.settings.interactive_skip_quality:
+            return True
+        opcoes = [f"{k} - {v}" for k, v in QUALITY_LABELS.items()]
+        try:
+            escolha = await _tui_select(
+                "QUALIDADE", opcoes, is_multi=False, item_category="filter"
+            )
+        except KeyboardInterrupt:
+            ui.info("Cancelado.")
+            return False
+        # O seletor devolve (opção, índice) no modo simples; mocks e
+        # versões antigas devolvem lista de pares -- aceitar as duas.
+        if isinstance(escolha, list):
+            if not escolha:
+                ui.info("Cancelado.")
+                return False
+            escolha = escolha[0]
+        texto = str(escolha[0]) if isinstance(escolha, tuple) else str(escolha)
+        if texto[:1].isdigit() and int(texto[0]) in QUALITY_LABELS:
+            self.settings.quality = int(texto[0])
+        return True
 
     @staticmethod
     def describe(kind: str, item: dict) -> tuple[str, str]:
@@ -865,7 +1141,8 @@ class TidalDL:
             ok = await self.download_from_id(ident, kind) and ok
         return ok
 
-    async def interactive(self, query: str, kind: str = "album", ask=None) -> bool:
+    async def interactive(self, query: str, kind: str = "album", ask=None,
+                          limit: Optional[int] = None) -> bool:
         """Busca e abre a TUI de seleção em tela cheia (prompt_toolkit) --
         tabela alinhada em telas largas, cartões em telas estreitas, seleção
         múltipla com [espaço]/[t], atalhos 1-9/g/G, Ctrl+C/Esc cancela
@@ -879,7 +1156,7 @@ class TidalDL:
         ignorado (a seleção agora é sempre pela TUI); testes devem mockar
         o ``_tui_select`` deste módulo.
         """
-        items = await self.search(kind, query, limit=20)
+        items = await self.search(kind, query, limit=self._limite_busca(limit))
         if not items:
             ui.warn(f"Nada encontrado para: {query}")
             return False
@@ -891,6 +1168,8 @@ class TidalDL:
             return False
         if not picks:
             ui.info("Nada selecionado.")
+            return False
+        if not await self._perguntar_qualidade():
             return False
         ok = True
         for opt, _idx in picks:
@@ -1055,7 +1334,7 @@ class TidalDL:
             query = query.strip()
             if not query:
                 continue
-            items = await self.search(kind, query, limit=20)
+            items = await self.search(kind, query, limit=self._limite_busca())
             if not items:
                 ui.warn(f"Nada encontrado para: {query}")
                 continue
@@ -1074,6 +1353,8 @@ class TidalDL:
             return False
         if not picks:
             ui.info("Nada selecionado.")
+            return False
+        if not await self._perguntar_qualidade():
             return False
         ok = True
         for opt, _idx in picks:
