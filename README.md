@@ -155,12 +155,12 @@ tidal-dl fila baixar                     # baixa a fila do Atalho (o mesmo que d
 tidal-dl --perfil casa dl URL            # outra conta (config/token/bancos próprios)
 tidal-dl stats                           # estatísticas do que você baixou
 tidal-dl completion zsh                  # script de autocompletar (bash|zsh|fish)
-tidal-dl update                          # confere versão nova no PyPI (não instala)
+tidal-dl update                          # confere o PyPI e atualiza (--check só confere; -y sem perguntar)
 ```
 
 Qualidades (`-q`): `0` AAC 96 · `1` AAC 320 · `2` FLAC 16/44.1 · `3` Hi-Res legado · `4` FLAC até 24/192.
 
-As flags globais `--quiet` (mostra só avisos e erros), `-v`/`--verbose`, `--no-color`, `--ui auto|cartao|compacto|tabela` (layout do seletor), `--log-level` e `--proxy URL` valem antes **e depois** do subcomando (ex.: `tidal-dl dl URL --quiet`), igual ao qobuz-dl-ultra. A tela inicial, a ajuda (`--help`) e o `doctor` saem nos mesmos painéis do qobuz, na sua **cor de destaque** (`accent_color`: presets ou RGB personalizado no assistente de configuração, com preview). O seletor interativo tem layout compacto (tecla `c`), ordenação (tecla `o`: relevância/data/título/artista/qualidade) e busca em caixa com histórico (↑/↓).
+As flags globais `--quiet` (mostra só avisos e erros), `-v`/`--verbose`, `--no-color`, `--ui auto|compact|comfortable` (densidade; `--layout auto|cartao|compacto|tabela` é o layout do seletor, e os valores antigos de `--ui` mapeiam para ele), `--log-level` e `--proxy URL` valem antes **e depois** do subcomando (ex.: `tidal-dl dl URL --quiet`), igual ao qobuz-dl-ultra. A tela inicial, a ajuda (`--help`) e o `doctor` saem nos mesmos painéis do qobuz, na sua **cor de destaque** (`accent_color`: presets ou RGB personalizado no assistente de configuração, com preview). O seletor interativo tem layout compacto (tecla `c`), ordenação (tecla `o`: relevância/data/título/artista/qualidade; `a`/`y`/`Y` diretas), `n` nova pesquisa, `m` menu e `b` artista e busca em caixa com histórico (↑/↓).
 
 Opções úteis: `-d PASTA`, `-ff` / `-tf` (formatos), `--max-workers N` (1 = sequencial com barra; >1 = paralelo), `--delay SEG` (força sequencial), `--no-progress`, `--no-db`, `--no-lyrics`, `--no-lyrics-fallback`, `--no-cover`, `--og-cover`, `--no-credits`/`--with-credits`, `--musicbrainz`, `--no-sentinel`, `--remux auto|python|ffmpeg|none`, `--video-directory PASTA`, `--video-quality low|medium|high`.
 
@@ -256,10 +256,10 @@ Formato dos eventos, assinatura do webhook, segurança e limites: [`docs/EVENTOS
 
 ## ⚙️ Configuração
 
-`tidal-dl config` abre um assistente; as ações scriptáveis são as mesmas do qobuz:
+`tidal-dl config` sem ação mostra a configuração (igual ao qobuz); o assistente é `config reset` (ou `-r`). As ações scriptáveis são as mesmas do qobuz:
 
 ```sh
-tidal-dl config show              # tudo, em painel (atalho: config --show)
+tidal-dl config                   # mostra tudo, em painel (= config show; alias: cfg)
 tidal-dl config path              # caminho do config.ini
 tidal-dl config get quality       # lê uma chave (só o valor)
 tidal-dl config set quality 2     # grava validando (cria o arquivo se preciso)
@@ -277,7 +277,7 @@ O arquivo é o `config.ini` (seção `[tidal]`), em:
 | Windows | `%APPDATA%\tidal-dl\` |
 | Qualquer | `$CONFIG_DIR/tidal-dl/` (tem prioridade) |
 
-Chaves principais (mesmos nomes/polaridades/padrões do qobuz-dl-ultra): `directory`, `video_directory`, `quality`, `video_quality`, `allow_quality_fallback`, `folder_format`, `track_format`, `embed_art`, `save_cover_file`, `embedded_art_size`/`saved_art_size` (`org` = maior capa), `lyrics`, `lyrics_fallback`, `lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`, `save_lrc`, `max_workers` (padrão 3), `progress_bar`, `progress_json`, `interactive_layout`, `interactive_sort_date`, `default_limit`, `accent_color` (`R;G;B`), `proxy` (precedência: `--proxy` > `TIDAL_DL_PROXY` > `config.ini` > `HTTPS_PROXY`; vale p/ download, letras, hooks, fila e `update`), `retries`, `remux`, `no_database`, `write_sentinel`, `disable_keyring`. Chaves antigas (`default_quality`, `no_fallback`, `fetch_lyrics`, `no_lrc_files`, `cover_size`, `default_folder`…) continuam lidas e migram para os nomes novos; a chave nova manda quando as duas existem. Argumento na linha de comando > `config.ini` > padrão.
+Chaves principais (mesmos nomes/polaridades/padrões do qobuz-dl-ultra): `directory`, `video_directory`, `quality`, `video_quality`, `allow_quality_fallback`, `folder_format`, `track_format`, `embed_art`, `save_cover_file`, `embedded_art_size`/`saved_art_size` (`org` = maior capa), `lyrics`, `lyrics_fallback`, `lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`, `save_lrc`, `max_workers` (padrão 3), `progress_bar`, `progress_json`, `interactive_layout`, `interactive_sort_date`, `default_limit`, `multiple_disc_prefix`, `multiple_disc_one_dir`, `multiple_disc_track_format`, `continuous_track_numbers`, `only_synced_lyrics`, `og_cover`, `no_credits`, `musicbrainz`, `accent_color` (`R;G;B`), `proxy` (precedência: `--proxy` > `TIDAL_DL_PROXY` > `config.ini` > `HTTPS_PROXY`; vale p/ download, letras, hooks, fila e `update`), `retries`, `remux`, `no_database`, `write_sentinel`, `disable_keyring`. Chaves antigas (`default_quality`, `no_fallback`, `fetch_lyrics`, `no_lrc_files`, `cover_size`, `default_folder`…) continuam lidas e migram para os nomes novos; a chave nova manda quando as duas existem. Argumento na linha de comando > `config.ini` > padrão.
 
 
 **Variáveis de ambiente.** Os dois programas ultra leem os mesmos sufixos, trocando só o prefixo (`TIDAL_DL_*` aqui, `QOBUZ_DL_*` no qobuz-dl-ultra):

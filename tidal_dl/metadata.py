@@ -226,6 +226,7 @@ def build_tags(
     musicbrainz_ids: Any = None,
     bit_depth: Optional[int] = None,
     sample_rate: Optional[int] = None,
+    track_number: Optional[int] = None,
 ) -> dict[str, Any]:
     """Dicionário ``CHAVE -> valor`` (estilo Vorbis). Valores vazios são omitidos.
 
@@ -247,12 +248,17 @@ def build_tags(
     if copyright_.lower() == "n/a":
         copyright_ = ""  # sem copyright é ausência, nunca o literal "n/a"
 
+    # TITLE com 🅴 quando explícita, igual ao qobuz (o marcador também vai
+    # no nome do arquivo e no ITUNESADVISORY).
+    titulo = track.full_title
+    if track.explicit and "🅴" not in titulo:
+        titulo = f"{titulo} 🅴"
     tags: dict[str, Any] = {
-        "TITLE": track.full_title,
+        "TITLE": titulo,
         "ARTIST": track.artist_names,
         "ALBUMARTIST": album.album_artist,
         "ALBUM": album.full_title,
-        "TRACKNUMBER": track.track_number or None,
+        "TRACKNUMBER": track_number or track.track_number or None,
         "TRACKTOTAL": total_tracks or album.number_of_tracks or None,
         "DISCNUMBER": track.volume_number or None,
         "DISCTOTAL": total_discs or album.number_of_volumes or None,
@@ -357,17 +363,11 @@ def tag_flac(path: str, tags: dict[str, str], cover: Optional[bytes] = None) -> 
 def tag_m4a(path: str, tags: dict[str, str], cover: Optional[bytes] = None) -> None:
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
-    # Disco ausente vira (1, 1), como sempre. Com a preservação igual ao
-    # qobuz, tag/capa existentes fora do dicionário sobrevivem (o `delete()`
-    # antigo apagava tudo). Átomo de texto vazio e `trkn (0, 0)` não são
-    # gravados (ausência = mesmo recado) e chave fora da lista antiga vira
-    # freeform em vez de ser ignorada.
-    completas = dict(tags)
-    if completas.get("DISCNUMBER") in (None, "", "0"):
-        completas["DISCNUMBER"] = "1"
-    if completas.get("DISCTOTAL") in (None, "", "0"):
-        completas["DISCTOTAL"] = "1"
-    gravar_tags(path, completas, capa=cover, opcoes=_opcoes_download(completas),
+    # Disco ausente NÃO é inventado (padrão único com o qobuz): sem
+    # DISCNUMBER/DISCTOTAL no dicionário, o M4A fica sem o átomo de disco,
+    # em vez de ganhar um (1, 1) que a API não informou. Com a preservação
+    # igual ao qobuz, tag/capa existentes fora do dicionário sobrevivem.
+    gravar_tags(path, tags, capa=cover, opcoes=_opcoes_download(tags),
                 vocabulario=vocabulario_tidal())
 
 
@@ -404,14 +404,17 @@ def tag_video_file(path: str, video: Video, *, album: Optional[Album] = None,
     from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm  # noqa: PLC0415
 
     audio = MP4(path)
-    audio["\xa9nam"] = [video.full_title]
+    titulo_video = video.full_title
+    if video.explicit and "🅴" not in titulo_video:
+        titulo_video = f"{titulo_video} 🅴"
+    audio["\xa9nam"] = [titulo_video]
     audio["\xa9ART"] = [video.artist_names]
     if album:
         audio["\xa9alb"] = [album.full_title]
         audio["aART"] = [album.album_artist]
         if album.release_date:
             audio["\xa9day"] = [album.release_date]
-        if album.copyright:
+        if album.copyright and album.copyright.strip().lower() != "n/a":
             audio["cprt"] = [album.copyright]
         
         # Sem ©gen: o modelo não captura gênero (ver build_tags).

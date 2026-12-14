@@ -147,7 +147,7 @@ def test_tag_flac_sem_capa_nova_preserva_capa_existente(tmp_path):
     assert ler_capa(path) == png_minimo()
 
 
-def test_tag_m4a_preserva_desconhecidas_disco_padrao_e_freeform(tmp_path):
+def test_tag_m4a_preserva_desconhecidas_sem_inventar_disco_e_freeform(tmp_path):
     path = m4a_minimo(tmp_path / "a.m4a")
     gravar_tags(path, {"QOBUZTRACKID": "555", "TITLE": "Antes", "YEAR": "1999"},
                 capa=png_minimo(), vocabulario=VOCAB_QOBUZ)
@@ -157,7 +157,8 @@ def test_tag_m4a_preserva_desconhecidas_disco_padrao_e_freeform(tmp_path):
     assert ler_capa(path) == png_minimo()  # sem capa nova, a existente fica
     assert lidas["TIDAL_TRACK_URL"] == ["https://tidal.com/track/999"]
     assert lidas["ARTIST"] == ["A, B"]
-    assert lidas["DISCNUMBER"] == ["1"] and lidas["DISCTOTAL"] == ["1"]
+    # Lote 2: disco ausente não é inventado (igual ao qobuz).
+    assert "DISCNUMBER" not in lidas and "DISCTOTAL" not in lidas
     assert lidas["TRACKNUMBER"] == ["3"] and lidas["TRACKTOTAL"] == ["10"]
     assert lidas["ISRC"] == ["US1234567890"] and lidas["TIDALTRACKID"] == ["999"]
     assert lidas["ITUNESADVISORY"] == ["1"] and lidas["BPM"] == ["120"]

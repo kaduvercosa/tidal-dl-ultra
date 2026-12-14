@@ -114,6 +114,15 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
         descricao="id(s) da biblioteca de música no Plex (vírgula p/ vários)",
     ),
     ChaveConfig("jellyfin_url", "texto", "", descricao="URL do servidor Jellyfin"),
+    # Múltiplos discos / letras: mesmas chaves do qobuz-dl-ultra.
+    ChaveConfig("multiple_disc_prefix", "texto", "CD",
+                descricao="prefixo da subpasta de disco (CD 01, CD 02...)"),
+    ChaveConfig("multiple_disc_one_dir", "bool", "false",
+                descricao="todos os discos no mesmo diretório base"),
+    ChaveConfig("continuous_track_numbers", "bool", "false",
+                descricao="TRACKNUMBER seguido (1..N) em álbuns com vários discos"),
+    ChaveConfig("only_synced_lyrics", "bool", "false",
+                descricao="só grava letra sincronizada (descarta a plana)"),
 )
 
 
@@ -141,6 +150,10 @@ class TidalDLSettings:
     folder_format: str = DEFAULT_FOLDER
     track_format: str = DEFAULT_TRACK
     multiple_disc_track_format: str = DEFAULT_MULTIPLE_DISC_TRACK
+    multiple_disc_prefix: str = "CD"
+    multiple_disc_one_dir: bool = False
+    continuous_track_numbers: bool = False
+    only_synced_lyrics: bool = False
     embed_art: bool = True
     save_cover_file: bool = True  # cover.jpg na pasta do álbum
     # Capa Apple HQ + links Apple Music (mesma chave/default do qobuz):
@@ -281,6 +294,8 @@ class TidalDLSettings:
             "video_quality": "video_quality", "folder_format": "folder_format",
             "track_format": "track_format", "max_workers": "max_workers", "delay": "delay",
             "remux": "remux", "proxy": "proxy_cli",
+            "multiple_disc_prefix": "multiple_disc_prefix",
+            "multiple_disc_track_format": "multiple_disc_track_format",
         }
         for arg, attr in mapping.items():
             val = getattr(args, arg, None)
@@ -313,7 +328,21 @@ class TidalDLSettings:
             self.no_credits = False
         if getattr(args, "musicbrainz", False):
             self.musicbrainz = True
-        layout = getattr(args, "ui_layout", None) or getattr(args, "interactive_layout", None)
+        if getattr(args, "multiple_disc_one_dir", False):
+            self.multiple_disc_one_dir = True
+        if getattr(args, "continuous_track_numbers", False):
+            self.continuous_track_numbers = True
+        if getattr(args, "only_synced_lyrics", False):
+            self.only_synced_lyrics = True
+        # --ui é densidade (compact|comfortable); valor antigo de layout
+        # (cartao|compacto|tabela) mapeia p/ o layout do seletor, e
+        # --layout explícito manda. ui_layout é o nome antigo do dest.
+        from tidal_dl.commands import normalizar_ui
+
+        _densidade, layout = normalizar_ui(
+            getattr(args, "ui", None) or getattr(args, "ui_layout", None),
+            getattr(args, "interactive_layout", None),
+        )
         if layout:
             self.interactive_layout = str(layout)
         if is_ios():

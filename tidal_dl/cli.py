@@ -43,11 +43,11 @@ from tidal_dl.utils import clean_leftovers, get_config_paths
 OFFLINE = {
     "doctor": "doctor", "check": "doctor", "scan": "scan", "library-scan": "scan",
     "library": "library", "lib": "library", "stats": "stats", "lyrics": "lyrics",
-    "inspect": "inspect", "tags": "tags", "config": "config",
+    "inspect": "inspect", "tags": "tags", "config": "config", "cfg": "config",
     "duplicates": "duplicates", "dups": "duplicates",
     "cleanup": "cleanup", "clean": "cleanup",
     "organize": "organize", "rename": "organize",
-    "logout": "logout", "completion": "completion", "update": "update",
+    "logout": "logout", "completion": "completion", "update": "update", "upgrade": "update",
     # Bônus artists/sync-db/watch: rodam sem login quando nada precisa da
     # API (a API é pedida sob demanda); ver artist_review/sync_db/watcher.
     "artists": "artists", "artist-review": "artists",
@@ -290,7 +290,11 @@ def _listar_perfis(cfg_file: str, como_json: bool) -> int:
 
 
 def _cmd_config_acao(args, paths: dict) -> int | None:
-    """Ações não-interativas do ``config``; None = cair no assistente."""
+    """Ações não-interativas do ``config``; None = assistente (reset).
+
+    Sem ação é ``show``, igual ao qobuz; o assistente só pelo caminho
+    explícito (``config reset``, ``--reset`` ou ``-r``).
+    """
     from ultra_core.configuracao import ErroConfig, completar, definir, obter
 
     from tidal_dl.settings import CHAVES_EXTRAS, SECTION
@@ -301,7 +305,9 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
         acao = "show"
     if getattr(args, "reset", False):
         acao = "reset"
-    if acao in (None, "reset"):
+    if acao is None:
+        acao = "show"
+    if acao == "reset":
         return None
     if acao == "perfis":
         return _listar_perfis(cfg_file, bool(getattr(args, "json", False)))
@@ -314,6 +320,13 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
         except ConfigError as exc:
             ui.warn(f"{exc} -- mostrando os padrões.")
             st = TidalDLSettings()
+        if getattr(args, "json", False):
+            ui.emit_json({
+                "perfil": perfil.nome_ativo() or "padrao",
+                "arquivo": cfg_file,
+                "opcoes": {k: str(v) for k, v in vars(st).items()},
+            })
+            return 0
         return _config_show(cfg_file, st)
     if acao in ("set", "completar") and not os.path.exists(cfg_file):
         # Scriptável desde a primeira vez: cria o config.ini mínimo e a
@@ -352,14 +365,37 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
             )
             return 0
         if acao == "completar":
+            # Canônico (igual ao qobuz): painel/JSON com o que entrou,
+            # sem alterar nenhuma opção que já existia.
             acrescentadas = completar(cfg_file, SECTION, extras=CHAVES_EXTRAS)
-            if acrescentadas:
-                ui.ok(
-                    "Chaves acrescentadas com o padrão (sem mudar o "
-                    f"comportamento): {', '.join(acrescentadas)}"
-                )
-            else:
-                ui.info("Nada a completar: todas as chaves já estão no config.ini.")
+            from ultra_core.configuracao import tabela_completa
+
+            _tabela = tabela_completa(CHAVES_EXTRAS)
+            novas = {
+                chave: (_tabela[chave].padrao or "")
+                for chave in acrescentadas if chave in _tabela
+            }
+            if getattr(args, "json", False):
+                ui.emit_json({
+                    "arquivo": cfg_file, "secao": SECTION,
+                    "acrescentadas": novas,
+                })
+                return 0
+            if not acrescentadas:
+                ui.painel("✅ CONFIG COMPLETO").kv("Arquivo", cfg_file).detail(
+                    "Todas as opções já estão no config.ini. Nada foi alterado."
+                ).emit()
+                return 0
+            painel = ui.painel("🧩 CONFIG COMPLETADO")
+            painel.kv("Arquivo", cfg_file)
+            painel.kv("Seção", f"[{SECTION}]")
+            painel.kv("Acrescentadas", str(len(acrescentadas)))
+            painel.rule()
+            for chave, valor in novas.items():
+                painel.kv(chave, valor if valor != "" else "(vazio)")
+            painel.rule()
+            painel.detail("Nenhuma opção que já existia foi alterada.")
+            painel.emit()
             return 0
     except (ErroConfig, OSError) as exc:
         ui.error(str(exc))
@@ -372,6 +408,24 @@ async def cmd_config(args, paths: dict) -> int:
     acao_rc = _cmd_config_acao(args, paths)
     if acao_rc is not None:
         return acao_rc
+    # Assistente (reset): confirma antes de sobrescrever, como o qobuz;
+    # -y/--yes pula, e arquivo que ainda não existe não pergunta nada.
+    if (
+        os.path.isfile(cfg_file)
+        and not getattr(args, "yes", False)
+        and getattr(args, "acao", None) == "reset"
+    ):
+        ui.emit_always(
+            "Isto recria o config.ini e apaga as opções atuais.\nContinuar? [s/N] ",
+            end="",
+        )
+        try:
+            resposta = input().strip().lower()
+        except EOFError:
+            resposta = ""
+        if resposta not in ("s", "sim", "y", "yes"):
+            ui.info("Nada foi alterado.")
+            return 0
     try:
         st = TidalDLSettings.from_config(cfg_file)
     except ConfigError as exc:
@@ -525,8 +579,13 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
                 return 1
             return 0
         if command in ("search", "interactive", "fun", "i"):
+            if getattr(args, "sort_date", False):
+                settings.interactive_sort_date = True
             if args.QUERY:
-                ok = await tidal.interactive(" ".join(args.QUERY), args.type)
+                ok = await tidal.interactive(
+                    " ".join(args.QUERY), args.type,
+                    limit=getattr(args, "limit", None),
+                )
             else:
                 # Sem TERMO: abre o fluxo completo -- primeiro escolhe o tipo
                 # (ou "Favoritos"), depois pergunta o termo, só então mostra
@@ -658,8 +717,16 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     ui.configure(quiet=args.quiet, verbose=args.verbose,
                  color=False if args.no_color else None)
-    if getattr(args, "ui_layout", None):
-        ui.configure(layout_interativo=args.ui_layout)
+    from tidal_dl.commands import normalizar_ui
+
+    _densidade, _layout = normalizar_ui(
+        getattr(args, "ui", None), getattr(args, "interactive_layout", None)
+    )
+    if _densidade:
+        ui.configure(ui_mode=_densidade)
+    if _layout:
+        ui.configure(layout_interativo=_layout)
+        args.interactive_layout = _layout
     nivel_log = getattr(args, "log_level", None)
     ui.install_logging(
         level=getattr(logging, nivel_log) if nivel_log else None
@@ -681,7 +748,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             getattr(args, "items", []),
             _fila.Fila(paths["fila_dir"]),
         )
-    if command == "config" and getattr(args, "acao", None) == "perfis":
+    if command in ("config", "cfg") and getattr(args, "acao", None) == "perfis":
         return _listar_perfis(paths["config_file"], bool(getattr(args, "json", False)))
 
     # `-r`/`--reset`: (re)cria o config.ini pelo assistente e sai. Também roda
@@ -694,12 +761,15 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # `logout` também: apagar o login tem que funcionar sem config (e com
     # ele quebrado), como no qobuz-dl-ultra.
     sem_assistente = command in (
-        "config", "completion", "update", "doctor", "check", "logout",
+        "config", "cfg", "completion", "update", "upgrade", "doctor",
+        "check", "logout",
     )
     if getattr(args, "reset", False) or (first_run and command and not sem_assistente):
         import argparse as _argparse
 
-        rc = await cmd_config(_argparse.Namespace(show=False), paths)
+        rc = await cmd_config(
+            _argparse.Namespace(show=False, acao="reset", yes=True), paths
+        )
         if getattr(args, "reset", False):
             if rc == 0:
                 # Reset deu certo: cai direto na página inicial (mesmo texto
@@ -763,8 +833,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     "doctor", "check", "config", "logout", "completion", "stats",
                 ):
                     raise
-            if getattr(args, "ui_layout", None):
-                settings.interactive_layout = args.ui_layout
+            if getattr(args, "interactive_layout", None):
+                settings.interactive_layout = args.interactive_layout
             if settings.accent_color:
                 ui.configure(accent=settings.accent_color)
             ui.configure(layout_interativo=settings.interactive_layout)
@@ -788,7 +858,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             if kind == "update":
                 from tidal_dl.atualizacao import cmd_update
 
-                return cmd_update()
+                return cmd_update(args)
             if kind == "lyrics":
                 if getattr(args, "lyrics_watch", False):
                     from tidal_dl.watcher import cmd_watch
@@ -901,15 +971,28 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             from tidal_dl.library_cmd import cmd_library, cmd_scan
 
             if kind == "doctor":
+                fixes = []
+                if getattr(args, "fix", False):
+                    fixes = doctor.apply_fixes(
+                        config_file=paths["config_file"], directory=directory,
+                        credentials_file=paths["credentials_file"],
+                    )
                 results = doctor.run_checks(
                     config_file=paths["config_file"], downloads_db=paths["tidal_db"],
                     library_db=paths["library_db"], directory=directory,
                     credentials_file=paths["credentials_file"],
                 )
                 if getattr(args, "json", False):
-                    print(json.dumps(doctor.to_json(results), ensure_ascii=False, indent=2))
+                    saida = doctor.to_json(results)
+                    if getattr(args, "fix", False):
+                        saida = {"verificacoes": saida,
+                                 "correcoes": [vars(f) for f in fixes]}
+                    print(json.dumps(saida, ensure_ascii=False, indent=2))
                     return 1 if any(r.level == doctor.FAIL for r in results) else 0
-                return doctor.render(results)
+                codigo = doctor.render(results)
+                if getattr(args, "fix", False):
+                    doctor.render_fixes(fixes)
+                return codigo
             if not settings.write_sentinel:
                 args.no_sentinel = True
             if kind == "scan":

@@ -186,6 +186,19 @@ def _emitir_concluido(
     )
 
 
+def emitir_progresso(evento: str, **campos: Any) -> None:
+    """Uma linha JSON por evento do ``--progress-json`` (formato único).
+
+    Mesmo formato nos dois programas: ``evento`` (faixa_iniciada/
+    faixa_concluida/faixa_falhou/faixa_pulada/resumo), ``ts`` epoch e os
+    mesmos nomes de campo (track_id/indice/titulo/artista/qualidade/
+    formato/bytes/erro/caminho). Campo None sai do objeto.
+    """
+    registro = {"evento": evento, "ts": round(time.time(), 3)}
+    registro.update({k: v for k, v in campos.items() if v is not None})
+    ui.emit_always(json.dumps(registro, ensure_ascii=False, default=str))
+
+
 def _url_tidal(tipo: str, item_id: Any, url: str = "") -> str:
     return url or (f"https://tidal.com/{tipo}/{item_id}" if item_id else "")
 
@@ -828,11 +841,9 @@ class Downloader:
         # "(versão)" -- a versão continua nas tags) e marcador de explícito
         # "🅴" igual ao qobuz (antes "(Explicit)"). Template do config.ini
         # continua valendo, com todos os placeholders disponíveis.
-        # Multi-disco: quem diz o disco é a subpasta "CD 01"; o nome é o
-        # normal (track_format), sem duplicar o disco. A chave
-        # multiple_disc_track_format segue aceita por compatibilidade, mas
-        # não nomeia mais a faixa com subpasta.
-        _ = multi_disc
+        # Multi-disco usa multiple_disc_track_format (padrão = o mesmo
+        # template normal, então o nome não muda sem customizar; quem
+        # customiza a chave passa a ser obedecido, igual ao qobuz).
         values = {
             "track_number": track.track_number, "disc_number": track.volume_number,
             "track_title": track.full_title, "track_title_base": track.title,
@@ -844,7 +855,20 @@ class Downloader:
             "isrc": track.isrc, "year": album.year,
             "release_date": album.release_date,
         }
-        return nome_faixa(values, self.settings.track_format)
+        template = (
+            self.settings.multiple_disc_track_format
+            if multi_disc and self.settings.multiple_disc_track_format
+            else self.settings.track_format
+        )
+        return nome_faixa(values, template)
+
+    def _pasta_faixa(self, base_dir: str, track: Track, multi_disc: bool) -> str:
+        """Pasta da faixa: subpasta de disco (prefixo configurável), ou a
+        base direto com multiple_disc_one_dir / disco único."""
+        if not multi_disc or getattr(self.settings, "multiple_disc_one_dir", False):
+            return base_dir
+        prefixo = getattr(self.settings, "multiple_disc_prefix", "CD") or "CD"
+        return os.path.join(base_dir, pasta_disco(track.volume_number, prefixo))
 
     def _existing(self, folder: str, base: str) -> Optional[str]:
         for ext in ("flac", "m4a", "mp4"):
@@ -871,7 +895,9 @@ class Downloader:
     async def _download_one(self, track: Track, album: Album, folder: str, base: str, *, cover: Optional[bytes],
                             total_tracks: int, label: str, requested_quality: Optional[int] = None,
                             indice: str = "", titulo: str = "",
-                            cover_source: Optional[str] = None) -> TrackResult:
+                            cover_source: Optional[str] = None,
+                            numero_tag: Optional[int] = None,
+                            total_tag: Optional[int] = None) -> TrackResult:
         """Uma faixa dentro da árvore do núcleo (índice + vista por tarefa).
 
         O estado da vista é ``contextvars``: no paralelo cada tarefa tem a
@@ -886,12 +912,18 @@ class Downloader:
         )
         token_vista = ui.begin_track_view(parallel=self._parallel)
         token_indice = ui.set_track_index(indice)
+        if self.settings.progress_json:
+            emitir_progresso(
+                "faixa_iniciada", track_id=track.id, indice=indice,
+                titulo=titulo, artista=track.artist_names,
+            )
         try:
             result = await self._download_one_inner(
                 track, album, folder, base, cover=cover,
                 total_tracks=total_tracks, label=titulo,
                 requested_quality=requested_quality,
                 cover_source=cover_source,
+                numero_tag=numero_tag, total_tag=total_tag,
             )
             ui.finish_track_view(titulo, success=result.success)
             events.faixa(
@@ -904,14 +936,15 @@ class Downloader:
                 events.MOTIVO_EXISTENTE if result.skipped else result.error,
             )
             if self.settings.progress_json:
-                ui.emit_json({
-                    "evento": "faixa_pulada" if result.skipped else (
+                emitir_progresso(
+                    "faixa_pulada" if result.skipped else (
                         "faixa_concluida" if result.success else "faixa_falhou"
                     ),
-                    "indice": indice, "titulo": titulo,
-                    "qualidade": result.quality, "formato": result.file_format,
-                    "bytes": result.size_bytes, "erro": result.error or None,
-                })
+                    track_id=track.id, indice=indice, titulo=titulo,
+                    artista=track.artist_names, qualidade=result.quality or None,
+                    formato=result.file_format or None, bytes=result.size_bytes,
+                    erro=result.error or None, caminho=result.path or None,
+                )
             return result
         finally:
             ui.reset_track_index(token_indice)
@@ -919,7 +952,9 @@ class Downloader:
 
     async def _download_one_inner(self, track: Track, album: Album, folder: str, base: str, *, cover: Optional[bytes],
                             total_tracks: int, label: str, requested_quality: Optional[int] = None,
-                            cover_source: Optional[str] = None) -> TrackResult:
+                            cover_source: Optional[str] = None,
+                            numero_tag: Optional[int] = None,
+                            total_tag: Optional[int] = None) -> TrackResult:
         requested_quality = effective_quality(album, self.settings.quality) if requested_quality is None else requested_quality
         result = TrackResult(
             track.id, track.full_title, requested_quality=requested_quality,
@@ -1002,6 +1037,10 @@ class Downloader:
                 lyrics_plain, lrc, lyrics_source = (
                     resultado.plain, resultado.lrc, resultado.source,
                 )
+                if getattr(self.settings, "only_synced_lyrics", False) and not lrc:
+                    # only_synced_lyrics: letra plana é descartada, igual
+                    # ao comportamento (sempre sincronizado) do qobuz.
+                    lyrics_plain = ""
                 if lrc:
                     ui.lyrics(ui.tail(
                         f"Letras: {label}",
@@ -1029,7 +1068,9 @@ class Downloader:
             tags = None
             if ext in ("flac", "m4a"):
                 tags = metadata.build_tags(
-                    track, album, stream, total_tracks=total_tracks,
+                    track, album, stream,
+                    total_tracks=total_tag if total_tag is not None else total_tracks,
+                    track_number=numero_tag,
                     total_discs=album.number_of_volumes, lyrics=lyrics_plain,
                     lyrics_synced=lrc or "", lyrics_source=lyrics_source,
                     cover=cover if self.settings.embed_art else None,
@@ -1243,12 +1284,12 @@ class Downloader:
             elapsed=elapsed, total_bytes=total_bytes,
         )
         if self.settings.progress_json:
-            ui.emit_json({
-                "evento": "resumo", "tipo": kind.lower(), "titulo": title,
-                "baixadas": downloaded, "total": total,
-                "ja_existentes": skipped, "falhas": failed,
-                "bytes": total_bytes,
-            })
+            emitir_progresso(
+                "resumo", tipo=kind.lower(), titulo=title,
+                baixadas=downloaded, total=total,
+                ja_existentes=skipped, falhas=failed,
+                bytes=total_bytes, tempo_s=round(elapsed, 3) if elapsed else None,
+            )
 
     @staticmethod
     def _result_prefix(track: TrackResult) -> str:
@@ -1452,13 +1493,25 @@ class Downloader:
         video_dir = self.album_video_folder(album)
         jobs = []
         job_keys: list[tuple[str, str]] = []
+        # TRACKTOTAL é por disco (igual ao qobuz); com
+        # continuous_track_numbers o TRACKNUMBER segue 1..N no álbum todo
+        # e o total vira o do álbum. DISCNUMBER/DISCTOTAL não mudam.
+        total_por_disco: dict[int, int] = {}
+        for track in tracks:
+            disco = track.volume_number or 1
+            total_por_disco[disco] = total_por_disco.get(disco, 0) + 1
+        continua = bool(getattr(self.settings, "continuous_track_numbers", False))
         for index, track in enumerate(tracks, start=1):
             if not selecionado("faixa", track):
                 continue
             base = self.track_basename(track, album, multi_disc=multi)
-            sub = os.path.join(work, pasta_disco(track.volume_number)) if multi else work
+            sub = self._pasta_faixa(work, track, multi)
             jobs.append(self._download_one_com_report(
                 track, album, sub, base, cover=cover, total_tracks=total,
+                numero_tag=index if continua else None,
+                total_tag=total if continua else total_por_disco.get(
+                    track.volume_number or 1, total
+                ),
                 label=track.full_title, requested_quality=album_quality,
                 indice=ui.format_index(
                     track.track_number or index, total,
@@ -1656,7 +1709,11 @@ class Downloader:
                     "id": str(track.track_id),
                     "title": track.title,
                     "success": track.success,
-                    "path": os.path.basename(track.path) if track.path else None,
+                    # Caminho relativo à pasta do álbum (com a subpasta
+                    # de disco), igual ao qobuz -- basename perdia o CD 01/.
+                    "path": (
+                        os.path.relpath(track.path, folder) if track.path else None
+                    ),
                     "kind": "track",
                     "number": track.number,
                     **({"error": track.error} if track.error else {}),
@@ -1734,7 +1791,7 @@ class Downloader:
             folder, "track", track.full_title, track.artist_names, track.id, 1
         )
 
-        sub = os.path.join(folder, pasta_disco(track.volume_number)) if multi else folder
+        sub = self._pasta_faixa(folder, track, multi)
         base = self.track_basename(track, album, multi_disc=multi)
         cover, cover_source = await self._capa_com_origem(
             album, self.settings.embedded_art_size, track=track
@@ -1792,7 +1849,12 @@ class Downloader:
         linhas = ["#EXTM3U"]
         for item, path in entradas:
             duracao = int(item.duration or 0)
-            linhas.append(f"#EXTINF:{duracao},{item.artist_names} - {item.full_title}")
+            # Formato único: "#EXTINF:{dur}, {artista} - {titulo}" com o
+            # 🅴 do TITLE quando explícita, e newline no fim do arquivo.
+            titulo = item.full_title
+            if item.explicit and "🅴" not in titulo:
+                titulo = f"{titulo} 🅴"
+            linhas.append(f"#EXTINF:{duracao}, {item.artist_names} - {titulo}")
             linhas.append(os.path.relpath(path, folder))
         with open(caminho, "w", encoding="utf-8") as fh:
             fh.write("\n".join(linhas) + "\n")

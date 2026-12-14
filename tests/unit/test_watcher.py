@@ -155,5 +155,5 @@ def test_cmd_watch_pasta_inexistente_e_ctrl_c(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(watcher, "watch_directory", interrompe)
     rc = run(watcher.cmd_watch(SimpleNamespace(DIR=None), directory=str(tmp_path)))
-    assert rc == 0
+    assert rc == 130  # Ctrl+C = 130 (lote 2)
     assert "interrompido" in capsys.readouterr().out
