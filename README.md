@@ -45,7 +45,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 * **Playlists de outras plataformas e sync**: `import-playlist` lê TXT, CSV e JSON exportados (Exportify, Soundiiz, TuneMyMusic, Last.fm, ListenBrainz) ou o link de uma playlist pública do ListenBrainz ou do Deezer (e link de playlist do próprio Tidal), casa as faixas no Tidal (fuzzy) e baixa para a pasta da playlist com `.m3u8`. `sync-playlist` mantém uma playlist do Tidal e a pasta local em sincronia (baixa o que falta, move o que saiu para `_removidas/`). Criar a playlist na conta Tidal não está disponível: o cliente da API só lê playlists/favoritos.
 * **Organização da biblioteca**: `tidal-dl duplicates` (faixas repetidas, `--mover`/`--desfazer`/`--por-isrc`/`--versoes`/`--historico`), `tidal-dl cleanup` (temporários abandonados e pastas vazias, simula por padrão), `tidal-dl organize` (reaplica os formatos locais com prévia `--dry-run` e `--undo`) e `tidal-dl inspect` (arquivo ou pasta: tags, capa, letra, sentinela e diagnóstico; `--auditar` confere pasta/sentinela/COMMENT contra o áudio).
 * **Hooks pós-download** (iguais aos do qobuz-dl-ultra, desligados por padrão): `--webhook URL` (POST em JSON por lançamento e no fim da sessão, com assinatura HMAC opcional), `--ntfy TOPICO` (notificação no celular ao fim) e `--rescan plex,jellyfin` (pede ao servidor de música que reescaneie, uma vez no fim e só se baixou faixa nova). Falha de hook vira aviso e nunca derruba o download; tokens ficam ocultos no `config show`/`get`. Detalhes em [`docs/EVENTOS_E_HOOKS.md`](docs/EVENTOS_E_HOOKS.md).
-* **Perfis de conta e fila do Atalho do iOS**, iguais aos do qobuz-dl-ultra: `--perfil NOME` separa `config.ini`, token, bancos e fila por conta; `tidal-dl fila adicionar|listar|nome|repetir|limpar|baixar` e `dl @fila` esvaziam a fila de links que um Atalho rápido alimenta enquanto um download roda.
+* **Modo Atalho do iOS completo** (`dl --atalho`), igual ao qobuz-dl-ultra: o download roda no "Execute Long Command" do a-Shell avisando cada etapa no banner do iOS (barra de progresso e Dynamic Island, anel que anda dentro da faixa), com terminal silencioso, resumo em texto puro para a notificação (`--atalho-json` acrescenta a linha JSON), vigia contra travamento e banner desde o primeiro segundo. **Perfis de conta e fila** também iguais: `--perfil NOME` separa `config.ini`, token, bancos e fila por conta; `tidal-dl fila adicionar|listar|nome|repetir|limpar|baixar` e `dl --atalho @fila` esvaziam a fila de links que um Atalho rápido alimenta enquanto um download roda.
 * **Somente streams de áudio sem criptografia.** Se o Tidal devolver um stream de áudio protegido, o programa tenta a qualidade abaixo; não há descriptografia de áudio no projeto. (Vídeo é diferente: a criptografia AES-128 do HLS é padrão do formato, resolvida com a própria chave que o manifesto entrega — não é DRM.)
 
 ## 📥 Instalação
@@ -298,21 +298,26 @@ Sem prefixo, valem nos dois: `CONFIG_DIR` (pasta de configuração) e `HTTPS_PRO
 
 ## Atalho do iOS, fila e perfis
 
-### 📲 Fila de links (a-Shell "Execute Long Command")
+### 📲 Baixar por um Atalho do iOS (a-Shell "Execute Long Command")
 
-O iOS só roda um Long Command por vez, mas um Atalho rápido (**Execute Command**) pode gravar links numa fila que o download em andamento lê sozinho. Passo a passo: [`docs/IOS_ATALHO.md`](docs/IOS_ATALHO.md).
+Com `--atalho`, o download roda no **Execute Long Command** do a-Shell e avisa cada etapa no banner do iOS (barra de progresso e Dynamic Island), com resumo em texto puro no fim para a notificação. O iOS só roda um Long Command por vez, mas um Atalho rápido (**Execute Command**) pode gravar links numa fila que o download em andamento lê sozinho. Passo a passo, fila de links e solução de problemas: [`docs/IOS_ATALHO.md`](docs/IOS_ATALHO.md).
 
 ```sh
+# No Atalho, em "Execute Long Command" (todos os links num comando só):
+tidal-dl dl --atalho "LINK1" "LINK2" "LINK3"
+
 # Atalho rápido "Adicionar à fila" (Execute Command): o link vem do Compartilhar
 python3 -m tidal_dl.fila adicionar "LINK"
 
 # Execute Long Command: baixa os links dados e depois esvazia a fila, um por vez
-tidal-dl dl @fila          # ou: dl LINK1 @fila
+tidal-dl dl --atalho @fila          # ou: dl --atalho LINK1 @fila
+
+# Teste sem baixar nada (álbum, playlist e 2 faixas, com 1 falha):
+python3 -m tidal_dl.atalho
 ```
 
 **Baixar a fila direto no a-Shell (sem o Long Command):** o Atalho só adiciona e você baixa quando quiser, com `tidal-dl fila baixar` (o mesmo que `tidal-dl dl @fila`, com a saída normal do terminal). `tidal-dl fila` lista o que espera, baixa e falhou; `fila nome LINK` mostra `[ ÁLBUM ] Artista — Título`; `fila repetir` devolve os que falharam e `fila limpar [tudo|pendentes|falhos]` apaga links. Só o `baixar` pede login. Se algum link não baixar, ele fica guardado, o código de saída é 1 e `fila repetir` o devolve à fila.
 
-> Limite atual: o modo `--atalho` do qobuz-dl-ultra (banner de progresso do iOS/Dynamic Island, resumo em texto para a notificação e vigia contra travamento) ainda não existe no tidal — a fila funciona igual, mas o download sai com a saída normal do terminal.
 
 ### 🌐 Várias contas: `--perfil NOME`
 

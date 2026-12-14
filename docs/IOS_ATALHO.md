@@ -2,35 +2,66 @@
 
 # 📲 Baixar por um Atalho do iOS (a-Shell "Execute Long Command")
 
-A fila de links é a mesma do qobuz-dl-ultra: um Atalho rápido adiciona links enquanto um download roda, e o comando em andamento os encontra sozinho.
+Com `--atalho`, o download roda dentro da ação **Execute Long Command** do a-Shell e avisa cada etapa no banner do iOS (barra de progresso e Dynamic Island).
 
 ```bash
-# Atalho rápido "Adicionar à fila" (Execute Command): o link vem do Compartilhar
-python3 -m tidal_dl.fila adicionar "LINK"
+# No Atalho, em "Execute Long Command" (todos os links num comando só):
+tidal-dl dl --atalho "LINK1" "LINK2" "LINK3"
 
-# Execute Long Command: baixa os links dados e depois esvazia a fila, um por vez
-tidal-dl dl @fila          # ou: dl LINK1 @fila
-
-python3 -m tidal_dl.fila listar     # o que está esperando, baixando e falhou
-python3 -m tidal_dl.fila repetir    # devolve à fila os links que falharam
-python3 -m tidal_dl.fila limpar     # esvazia (aceita: tudo | pendentes | falhos)
+# Teste sem baixar nada (álbum, playlist e 2 faixas, com 1 falha):
+python3 -m tidal_dl.atalho
 ```
 
-> **Limite atual:** o modo `--atalho` do qobuz-dl-ultra — banner de progresso do iOS (barra e Dynamic Island), resumo em texto puro para a notificação, `--atalho-json` e o vigia contra travamento — ainda **não** existe no tidal-dl-ultra. A fila funciona igual, mas o download sai com a saída normal do terminal (cores e barras), e o Execute Long Command devolve essa saída inteira no fim. É a próxima fatia natural depois desta.
+- **Banner:** o iOS mostra só um título (~30 caracteres) e, embaixo, o `N of M` com o total de todos os links. Por isso o título gira a cada 3 s: andamento (`Álbum 2/3 · faixa 4/14`), etapa atual (`Gravando tags e capa`) e nome do item. Uma falha (`⚠ Faixa 7 falhou · segue`) fica parada por cerca de 8 s e o rodízio volta. O total cresce conforme cada link é lido e a barra nunca volta.
+- **Álbum, playlist, faixa e lote de faixas:** o total do álbum e o da playlist são conhecidos antes de baixar (a playlist é anunciada antes da 1ª faixa). Se todos os links forem de faixa, o total é o número de links.
+- **Texto no fim:** o Execute Long Command só devolve a saída quando termina. No modo atalho o terminal fica mudo (sem cores nem redesenho de linha; avisos e erros continuam saindo). O resumo começa pelo status e pelos totais (é o que a notificação mostra) e segue com um bloco por tipo, com o tipo entre colchetes (`[ ÁLBUM ]`, `[ PLAYLIST ]`, `[ FAIXA ]` ou `[ FAIXAS AVULSAS ]`, `[ VÍDEO ]` ou `[ VÍDEOS ]`; no plural quando há mais de um). Cada item leva `✓` (tudo certo) ou `⚠` (falha ou pendência), os detalhes alinhados logo abaixo e as faixas que falharam. Links da fila que não baixaram aparecem em `[ LINKS QUE FALHARAM ]`. O banner usa o mesmo rótulo (`[ ÁLBUM ] 2/3 · faixa 4/12`). Mostre com **Show Notification** ou **Show Result**.
 
-- **Fila de links (acrescentar com um download rodando):** o iOS só roda um Long Command por vez, mas um Atalho rápido (**Execute Command**) pode gravar links numa fila que o comando em andamento lê sozinho. O comando termina quando a fila esvazia: esperar parado faria o iOS cancelar por falta de progresso. Cada link baixa sozinho, um por vez. Um link adicionado depois do fim fica pendente até o próximo comando.
+  Exemplo do resumo final:
+
+  ```text
+  Concluído com 1 falha · 4 min 12 s
+  12 novas · 1 falha
+
+  [ ÁLBUM ]
+  ✓ Artista A — Primeiro álbum
+    5 faixas · 1 min 40 s
+
+  [ PLAYLIST ]
+  ⚠ Minha playlist
+    5 novas · 1 falha · 2 min 05 s
+      falhou: 04 Nome da faixa
+
+  [ FAIXAS AVULSAS ]
+  ✓ 2 faixas
+  ```
+- **`--atalho-json`:** acrescenta no fim uma linha JSON (`{"ok":true,"albuns":3,"novas":35,"falhas":0}`) para o Atalho decidir o que fazer. Fica desligado por padrão porque quebra feio no alerta.
+- **Código de saída:** igual ao qobuz-dl-ultra — download que rodou e terminou sai **0** mesmo com faixas/links que falharam (o resumo e o JSON dizem o que falhou; um código diferente de 0 faria o iOS mostrar erro em vez do resumo). Interrompido/travado sai **1**; erro antes de baixar (login, configuração) mantém o código do programa. Sem `--atalho`, o `dl` continua saindo **1** quando algo falha.
+- **Parar:** o iOS roda um comando longo por vez e o botão de parar só atua entre comandos. Com todos os links num comando, ele não interrompe no meio; para poder parar entre álbuns, use um Execute Long Command por link (o banner recomeça a cada link).
+- **Fila de links (acrescentar com um download rodando):** o iOS só roda um Long Command por vez, mas um Atalho rápido (**Execute Command**) pode gravar links numa fila que o comando em andamento lê sozinho.
+
+  ```bash
+  # Atalho rápido "Adicionar à fila" (Execute Command): o link vem do Compartilhar
+  python3 -m tidal_dl.fila adicionar "LINK"
+
+  # Execute Long Command: baixa os links dados e depois esvazia a fila, um por vez
+  tidal-dl dl --atalho @fila          # ou: dl --atalho LINK1 @fila
+
+  python3 -m tidal_dl.fila listar     # o que está esperando, baixando e falhou
+  python3 -m tidal_dl.fila repetir    # devolve à fila os links que falharam
+  python3 -m tidal_dl.fila limpar     # esvazia (aceita: tudo | pendentes | falhos)
+  ```
 
   **Baixar a fila direto no a-Shell (sem o Long Command do Atalho).** O Atalho só precisa adicionar; quando quiser baixar, abra o a-Shell e rode:
 
   ```bash
   tidal-dl fila baixar                # baixa a fila, um link por vez (saída normal do terminal)
   tidal-dl fila baixar "LINK"         # baixa este link primeiro e depois a fila
-  tidal-dl dl -q 2 @fila              # o mesmo, mas com opções de download (qualidade, pasta...)
+  tidal-dl dl -q 2 @fila             # o mesmo, mas com opções de download (qualidade, pasta...)
   ```
 
-  É a mesma fila do Atalho (pasta `fila/`, ao lado do `config.ini`): o que o Atalho adicionou aparece aqui. Se algum link não baixar, ele fica em `.falhou`, o código de saída é 1 e `tidal-dl fila repetir` o devolve à fila (o código 1 também vale quando a fila está ocupada por outro download). Se Ctrl+C interromper um link, ele volta à fila e nada se perde. Só um consumidor roda por vez: com um Long Command em andamento, o `fila baixar` avisa `Outro download da fila já está rodando` e não baixa nada (se o outro foi encerrado à força, espere cerca de 30 s).
+  É a mesma fila do Atalho (pasta `fila/`, ao lado do `config.ini`): o que o Atalho adicionou aparece aqui. Sem `--atalho`, a saída é a de sempre (barras de progresso e cores), e não o resumo em texto para a notificação. O comando termina quando a fila esvazia; se algum link não baixar, ele fica em `.falhou`, o código de saída é 1 e `tidal-dl fila repetir` o devolve à fila (o código 1 também vale quando a fila está ocupada por outro download). Se Ctrl+C interromper um link, ele volta à fila e nada se perde. Só um consumidor roda por vez: com um Long Command do Atalho em andamento, o `fila baixar` avisa `Outro download da fila já está rodando` e não baixa nada (se o outro foi encerrado à força, espere cerca de 30 s).
 
-  O `fila baixar` usa as opções do `config.ini` (qualidade, pasta, letras...) e aceita `--max-workers`; opções só de linha de comando entram por `dl [opções] @fila`. Ele usa o mesmo banco de dedup do `dl`: faixa que já está no disco não baixa de novo.
+  O `fila baixar` usa as opções do `config.ini` (qualidade, pasta, letras...); opções só de linha de comando entram por `dl [opções] @fila`. Ele usa o mesmo banco de dedup do `dl`: faixa que já está no disco não baixa de novo. Os hooks do `config.ini` (webhook, ntfy, `--rescan`) também valem.
 
   **Gerenciar a fila pelo a-Shell** (mesmas ações do `python3 -m tidal_dl.fila`, sem login e sem o `python3 -m`):
 
@@ -44,7 +75,7 @@ python3 -m tidal_dl.fila limpar     # esvazia (aceita: tudo | pendentes | falhos
 
   Os Atalhos continuam usando `python3 -m tidal_dl.fila ...`, que é mais rápido por não carregar o programa inteiro. Com `--perfil NOME` (ou `TIDAL_DL_PROFILE=NOME`) a fila é a do perfil: `tidal-dl --perfil casa fila listar`. No `python3 -m tidal_dl.fila` o perfil só vale pela variável: `TIDAL_DL_PROFILE=casa python3 -m tidal_dl.fila listar`.
 
-  O alerta do "adicionar" diz se há download rodando (`Há um download em andamento: este link entra sozinho.`) ou não (`Nenhum download rodando: inicie o Long Command.`): use o texto num **If** do Atalho para iniciar o Long Command só quando for preciso. Link repetido ou que não é do Tidal é recusado (álbum, faixa, playlist, artista e vídeo são aceitos). A fila fica em `fila/`, ao lado do `config.ini`, um arquivo por link (por isso dois Atalhos nunca se atrapalham).
+  O alerta do "adicionar" diz se há download rodando (`Há um download em andamento: este link entra sozinho.`) ou não (`Nenhum download rodando: inicie o Long Command.`): use o texto num **If** do Atalho para iniciar o Long Command só quando for preciso. Link repetido ou que não é do Tidal é recusado (álbum, faixa, playlist, artista e vídeo são aceitos). O banner ganha a tela `Fila: 2 esperando · link 3/5` e o resumo final traz `Fila: 5 links · 1 não baixou` e a lista dos links que falharam. A fila fica em `fila/`, ao lado do `config.ini`, um arquivo por link (por isso dois Atalhos nunca se atrapalham). O comando termina quando a fila esvazia: esperar parado faria o iOS cancelar por falta de progresso. Cada link baixa sozinho, sem o paralelismo do lote de faixas. Um link adicionado depois do fim fica pendente até o próximo Long Command.
 
   **Nome e artista:** o `adicionar` (confirmação) e o `listar` mostram `[ ÁLBUM ] Artista — Título`, não o id. O nome vem da API do Tidal com o token do `credentials.json` do perfil em uso (até 4 s por link, 8 s no total do `listar`) e fica em `nomes.json`, na pasta da fila, então cada link é consultado uma vez. Diferente do Qobuz, o Tidal não tem consulta pública: sem login neste perfil — ou com o token só no chaveiro do sistema, que o comando rápido não lê — aparece `[ ÁLBUM ] <id>` e a última linha diz o motivo (`Sem o nome: sem login neste perfil (rode: tidal-dl login)`, `Sem o nome: HTTP 401: ...`). Token vencido também aparece assim; o próximo `tidal-dl dl` renova sozinho. `TIDAL_DL_FILA_REDE=0` desliga a consulta.
 
@@ -52,4 +83,15 @@ python3 -m tidal_dl.fila limpar     # esvazia (aceita: tudo | pendentes | falhos
 
   **Confirmação do Atalho:** depois do `Se`/`Caso contrário` (link recebido ou colado), mostre o **Resultado do Se** com **Mostrar**, não o `output` de um dos dois Execute: o `output` de um ramo que não rodou vem vazio e nada aparece.
 
-- **Se der erro no Atalho:** `timeout` (erro desconhecido) costuma ser o iOS desistindo do comando; o programa pode continuar rodando em segundo plano e, nesse caso, a tentativa seguinte mostra `Another long command is already running`. Feche o a-Shell no seletor de apps, espere um minuto e rode de novo.
+  **Vigia contra travamento:** se nada andar por 7 min (nenhum byte baixado, evento ou linha de progresso), o programa cancela o download travado, devolve o link à fila e mostra `⚠ Travou: sem sinal de vida há 7 min 05 s; cancelado` no resumo. Se o processo nem assim responder em 20 s (laço bloqueado, thread presa), ele **se encerra à força** e solta a marca “download em andamento”, para o Atalho seguinte não ficar recusando (`Outro download da fila já está rodando`). Ao fim da sessão, se o Python não sair sozinho em 15 s, também sai à força, em vez de ficar rodando em segundo plano no a-Shell. `TIDAL_DL_ATALHO_LIMITE_S=600` muda o tempo; `0` desliga o vigia.
+
+  **No iPad o banner só mostra o anel.** O iOS desenha apenas o botão de parar e o anel de progresso (o título do `progress` só aparece onde há Dynamic Island); o programa não consegue mudar isso. Para ver as informações mesmo assim:
+
+  - **Andamento ao vivo:** quem baixa grava o que o banner diria (etapa da partida, `[ ÁLBUM ] 1 · faixa 4/12` e o nome do álbum). `python3 -m tidal_dl.fila listar`, como **Execute Command** (roda ao lado do Long Command), mostra na hora `Download em andamento.` e `Agora: Artista — Álbum`, também em `dl LINK` sem fila. Deixe a opção LISTAR FILA do menu para isso.
+  - **Aviso antes de baixar:** em BAIXAR DIRETAMENTE, antes do Long Command, ponha um **Execute Command** com `python3 -m tidal_dl.fila nome "Entrada do Atalho"` (devolve `[ ÁLBUM ] Artista — Título`) e um **Mostrar Notificação** com esse resultado.
+
+- **Partida:** o iOS cancela o Long Command que fica muito tempo sem informar progresso, e o programa leva um tempo para carregar, entrar na conta e ler o link. Por isso o banner começa no primeiro segundo (`Tidal · carregando · 2 s`, `Tidal · entrando na conta · 9 s`, `Tidal · lendo o link · 13 s`), com os segundos subindo de 2 em 2, até o banner normal assumir. Só com `--atalho` na linha de comando o aviso sai já na importação do programa. O título anda desde o início do programa (`Tidal · lendo a configuração · 4 s` → `preparando` → `entrando na conta` → `lendo o link`), também com `TIDAL_DL_ATALHO=1` sem a flag. No iPad o banner mostra só o botão de parar e o **anel** (o título não aparece), então cada etapa da partida também avança o anel (`1/6` → `5/6`, sem fechar); ao começar o download o anel passa a contar as faixas. Se um `progress` falhar de passagem, o banner tenta de novo no tique seguinte em vez de ficar parado (só desiste se o `progress` nunca funcionou). Na fila de links, antes de o álbum aparecer, o título alterna entre `Fila · link 1/1` e `Tidal · lendo o link · N s`.
+- **Anel de progresso (downloads grandes):** o iOS pode cancelar o Long Command que fica muito tempo sem informar progresso (no Atalho aparece como erro ou `timeout`, e o download segue vivo em segundo plano). Cada faixa vale 1000 unidades do anel: os bytes baixados ocupam de 0 a 85 % dela e os 15 % finais são reserva para o pós-processamento (conversão, tags, capa, letras), por isso o iOS pode mostrar `3400 of 12000` em vez de `3 of 12` (o título continua com `faixa 4/12`). Se por 8 s nada mexer (pós-processamento, rede parada, leitura de uma playlist enorme), o anel avança 1 unidade, **sempre**: mesmo com o progresso real parado ou atrás do anel; se a reserva acabar, o total cresce para o anel nunca parar. O anel nunca volta atrás e só fecha com todas as faixas prontas. `TIDAL_DL_ATALHO_ESCALA=1` volta a contar só faixas prontas; `TIDAL_DL_ATALHO_BATIDA_S=15` muda o tempo e `0` desliga o avanço. `python3 -m tidal_dl.atalho` mostra o anel andando dentro de cada faixa simulada.
+- **Se der erro no Atalho:** `timeout` (erro desconhecido) costuma ser o iOS desistindo do comando; o programa pode continuar rodando em segundo plano e, nesse caso, a tentativa seguinte mostra `Another long command is already running`. Feche o a-Shell no seletor de apps, espere um minuto e rode de novo. Se o banner da partida parar num passo (por exemplo `entrando na conta`), é ali que o comando trava.
+- **Ligar sem flag:** `TIDAL_DL_ATALHO=1` vale só para comandos que baixam.
+- **Precisa do comando `progress`** do a-Shell com suporte a Long Command; sem ele, o banner some sozinho e o download segue. Fora do iOS só o texto final muda.

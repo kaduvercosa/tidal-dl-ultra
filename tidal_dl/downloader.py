@@ -25,7 +25,7 @@ from typing import Any, Callable, Optional
 
 from tidal_dl import db as dbm
 from tidal_dl import apple_links, events, historico, musicbrainz, postprocess
-from tidal_dl import fmp4, lyrics as lyr, metadata, progress, sentinel, ui
+from tidal_dl import fmp4, lyrics as lyr, metadata, progress, progresso_bytes, sentinel, ui, vigia
 from tidal_dl.constants import (
     CHUNK_SIZE,
     DOLBY_ATMOS_TIER,
@@ -420,6 +420,8 @@ class Downloader:
                         out.write(chunk)
                         state["bytes"] += len(chunk)
                         bar.update(len(chunk))
+                        vigia.pulso()  # bytes chegando = não está travado (vigia do Atalho)
+                        progresso_bytes.registrar(tmp, state["bytes"], total or None)
         if total and state["bytes"] < total:
             raise DownloadError("download incompleto")
 
@@ -453,6 +455,9 @@ class Downloader:
                     state["bytes"] += len(data)
                     bar.update(1)
                     bar.set_postfix_str(human_size(state["bytes"]))
+                    vigia.pulso()  # segmento chegou = não está travado (vigia do Atalho)
+                    # Fração por segmentos: o total em bytes só se sabe no fim.
+                    progresso_bytes.registrar(tmp, state["seg"], len(urls))
 
     async def _download_stream(self, stream: Stream, tmp: str, name: str,
                                capa: str = "") -> int:
@@ -471,12 +476,15 @@ class Downloader:
             else:
                 await self._bts_attempt(stream.urls[0], tmp, state, name, bar_on)
 
-        await retry_async(
-            once, attempts=attempts, base_delay=2.0, max_delay=32.0,
-            retry_on=(NetworkError, DownloadError, OSError),
-            give_up_on=(asyncio.CancelledError, KeyboardInterrupt, PermanentDownloadError),
-            sleep=self._sleep, on_retry=warn_retry,
-        )
+        try:
+            await retry_async(
+                once, attempts=attempts, base_delay=2.0, max_delay=32.0,
+                retry_on=(NetworkError, DownloadError, OSError),
+                give_up_on=(asyncio.CancelledError, KeyboardInterrupt, PermanentDownloadError),
+                sleep=self._sleep, on_retry=warn_retry,
+            )
+        finally:
+            progresso_bytes.concluir(tmp)  # sai da conta do anel do Atalho
         if state["bytes"] == 0:
             raise DownloadError("download vazio")
         return state["bytes"]
@@ -2070,11 +2078,20 @@ class Downloader:
             ))
             inicio = time.monotonic()
             bar_on = self.settings.progress_bar and not self._parallel
+
+            def ao_progresso(_bytes: int, prontos: int, total_seg: int) -> None:
+                vigia.pulso()  # segmento de vídeo = sinal de vida (vigia do Atalho)
+                progresso_bytes.registrar(tmp, prontos, total_seg)
+
             with progress.track_bar(len(playlist.segments), " ↪️", unit="seg", enabled=bar_on) as bar:
-                stats = await hls.download_hls(self.api.http, top_url, tmp,
-                                               quality=self.settings.video_quality, retries=self.settings.retries,
-                                               sleep=self._sleep, bar=bar, on_retry=warn_retry,
-                                               abort_check=progress.abort_event.is_set, playlist=playlist)
+                try:
+                    stats = await hls.download_hls(self.api.http, top_url, tmp,
+                                                   quality=self.settings.video_quality, retries=self.settings.retries,
+                                                   sleep=self._sleep, bar=bar, on_retry=warn_retry,
+                                                   abort_check=progress.abort_event.is_set, playlist=playlist,
+                                                   on_progress=ao_progresso)
+                finally:
+                    progresso_bytes.concluir(tmp)  # sai da conta do anel do Atalho
 
             ext = "mp4" if stats["fragmented"] else "ts"
             final = os.path.join(dest_dir, f"{base}.{ext}")

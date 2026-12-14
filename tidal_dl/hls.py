@@ -205,7 +205,10 @@ async def download_hls(
     on_retry: Optional[Callable[[int, BaseException], None]] = None,
     abort_check: Optional[Callable[[], bool]] = None,
     playlist: Optional[MediaPlaylist] = None,
+    on_progress: Optional[Callable[[int, int, int], None]] = None,
 ) -> dict:
+    """Baixa os segmentos HLS. ``on_progress(bytes, segmentos_prontos,
+    segmentos_total)`` avisa a cada segmento (anel/vigia do modo Atalho)."""
     if playlist is None:
         playlist = await resolve_media_playlist(api_http, top_url, quality)
     key_cache: dict[str, bytes] = {}
@@ -227,7 +230,7 @@ async def download_hls(
     with open(dest_path, "wb") as output:
         if playlist.init_url:
             output.write(await _get_bytes(api_http, playlist.init_url))
-        for segment in playlist.segments:
+        for indice, segment in enumerate(playlist.segments, 1):
             if abort_check and abort_check():
                 raise KeyboardInterrupt
 
@@ -244,6 +247,8 @@ async def download_hls(
             )
             output.write(data)
             total_bytes += len(data)
+            if on_progress is not None:
+                on_progress(total_bytes, indice, len(playlist.segments))
             if bar is not None:
                 bar.update(1)
                 set_postfix = getattr(bar, "set_postfix_str", None)
