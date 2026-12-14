@@ -134,6 +134,35 @@
   também em faixa avulsa (`save_cover_file`) e marcador
   `<nº>. <título> [INDISPONÍVEL].missing.txt` por faixa que não baixou
   (removido quando ela baixa no retry), igual ao qobuz.
+- **Bloco comum de download (paridade com o qobuz-dl-ultra, lote 3):**
+  as flags/config do irmão passam a existir e funcionar aqui —
+  letras (`--no-lrc-files`, `--no-embed-lyrics`, `--provedor`
+  com `tidal` como primeiro provedor e `qobuz` como apelido dele,
+  `--lyrics-word-sync`), capa (`-e`/`--embed-art`, `--og-cover`,
+  `--embedded-art-size`, `--saved-art-size`), multi-disco
+  (`--multiple-disc-prefix`, `--multiple-disc-one-dir`,
+  `--continuous-track-numbers`, `--multiple-disc-track-format` com o
+  padrão histórico do qobuz prefixando o disco), seleção
+  (`--albums-only`, `--no-m3u`, `--fallback-folder-format`,
+  `--smart-discography`, `--playlist-as-albums`), tags (os 24 toggles
+  `--no-*-tag` + `--no-link-tags`, `--multi-tags` com valores
+  múltiplos de verdade em `ARTIST`/`ALBUMARTIST`, `--musicbrainz`
+  opt-in e estrito — ID só quando título/versão/álbum/artista
+  conferem — e as tags deriváveis `RELEASETYPE`/`MEDIATYPE`), busca
+  (`-l`/`--limit` com teto de 100 por página da API, `-sd`/`--sort-date`,
+  `-sq`/`--skip-quality`; sem `-sq` a busca agora pergunta a qualidade
+  após a seleção, como no qobuz, e `--filter-label` também filtra os
+  resultados) e `dl` (`-b`/`--blacklist`, `--dry-run` sem gravar nada,
+  `--since`/`--before` inclusivos, `--tag-only` reaplicando tags no
+  que já está no disco sem baixar áudio/capa/letra). Mudanças de
+  hábito documentadas: `--no-cover` agora desliga só o `cover.jpg`
+  (embutir é o `-e`/`embed_art`, igual ao qobuz) e `og_cover` nasce
+  ligado (capa Apple HQ dos lotes 4/5, mesmo padrão do qobuz; ligado
+  também força `org` nos dois tamanhos de capa do Tidal).
+  Toggles de tag sem dado na plataforma (`GENRE`, `COMPOSER`,
+  `CONDUCTOR`, `ENSEMBLE`, `WORK`, créditos) são aceitos e passam a
+  valer se o dado um dia for capturado — o modelo/API v1 não captura
+  gênero nem créditos, e campo não verificado não se inventa.
 
 ## [0.4.0] - 2026-12-13
 

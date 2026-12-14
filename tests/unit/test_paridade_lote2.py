@@ -189,7 +189,13 @@ def test_track_basename_multi_disc_format():
     track = Track(id=1, title="Song", track_number=3, volume_number=2)
     album = Album(id=2, title="Alb")
     assert dl.track_basename(track, album, multi_disc=False).startswith("03")
+    # Com subpasta de disco, quem diz o disco é a pasta e o nome é o
+    # normal (lote 3, igual ao qobuz); o multiple_disc_track_format
+    # nomeia com --multiple-disc-one-dir, sem subpasta.
+    assert dl.track_basename(track, album, multi_disc=True).startswith("03")
+    dl.settings.multiple_disc_one_dir = True
     assert "2-03" in dl.track_basename(track, album, multi_disc=True)
+    dl.settings.multiple_disc_one_dir = False
     # Pasta de disco: prefixo e one-dir.
     dl.settings.multiple_disc_prefix = "Disco"
     assert dl._pasta_faixa("/m", track, True).endswith("Disco 02")

@@ -60,7 +60,10 @@ def test_apply_args_so_sobrepoe_o_que_veio(tmp_path):
                            no_cover=True, no_sentinel=True)
     st.apply_args(args)
     assert st.quality == 0 and st.max_workers == 4 and st.no_database and not st.lyrics
-    assert not st.allow_quality_fallback and not st.embed_art and not st.write_sentinel
+    # --no-cover desliga só o cover.jpg (paridade com o qobuz); embutir
+    # a capa é o embed_art/-e e continua como estava.
+    assert not st.allow_quality_fallback and st.embed_art and not st.save_cover_file
+    assert not st.write_sentinel
     assert st.directory == str(tmp_path)
 
 

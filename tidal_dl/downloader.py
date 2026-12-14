@@ -51,6 +51,7 @@ from tidal_dl.models import Album, Stream, Track, Video
 from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover
 from tidal_dl.metadata import COVER_SOURCE_APPLE, COVER_SOURCE_TIDAL
 from tidal_dl.net import NetworkError
+from tidal_dl import selecao
 from tidal_dl.settings import TidalDLSettings, tamanho_capa
 from ultra_core.biblioteca.nomes import (
     caminho_playlist,
@@ -397,7 +398,8 @@ class Downloader:
         self.db_path = None if settings.no_database else db_path
         self._sleep = sleep
         self._album_cache: dict[int, Album] = {}
-        self._cover_cache: dict[tuple, Optional[bytes]] = {}
+        self._cover_cache: dict[str, Optional[bytes]] = {}
+        self._album_tracks_cache: dict[int, list[Track]] = {}
         # Capa Apple por álbum: (bytes, origem) -- buscada uma vez por
         # álbum; None = tentou e a Apple não serviu (cai p/ o Tidal).
         self._apple_cache: dict[Any, Optional[tuple]] = {}
@@ -408,6 +410,8 @@ class Downloader:
         self._parallel = False
         self._workers = 1
         self._letras = lyr.BuscadorLetras(settings, http=self.api.http)
+        # Blacklist (-b): arquivo ausente = sem filtro (padrão do qobuz).
+        self._blacklist = selecao.carregar_blacklist(settings.blacklist)
 
     def _video_root(self) -> str:
         root = os.path.expanduser(self.settings.video_directory)
@@ -754,6 +758,8 @@ class Downloader:
         """
         if not album.cover or not (self.settings.embed_art or self.settings.save_cover_file):
             return None
+        if self.settings.og_cover:
+            tamanho = "org"  # --og-cover: maior tamanho, ignora os tamanhos
         lado = tamanho_capa(
             self.settings.embedded_art_size if tamanho is None else tamanho
         )
@@ -933,13 +939,45 @@ class Downloader:
             "explicit": album.explicit,
             "media_type": album.release_type,
         }
-        template = self.settings.folder_format
-        if not depth:
-            # Template antigo "[{format} {bit_depth}]" sem profundidade
-            # (Atmos/AAC...): o placeholder vazio sai com o espaço dele,
-            # para nunca virar "[ATMOS ]".
-            template = template.replace(" {bit_depth}", "").replace("{bit_depth} ", "")
-        rel = nome_pasta_album(values, template)
+        def renderizar(template: str) -> str:
+            if not depth:
+                # Template antigo "[{format} {bit_depth}]" sem profundidade
+                # (Atmos/AAC...): o placeholder vazio sai com o espaço dele,
+                # para nunca virar "[ATMOS ]".
+                template = template.replace(" {bit_depth}", "").replace("{bit_depth} ", "")
+            return nome_pasta_album(values, template)
+
+        # --fallback-folder-format: se o formato principal falhar (erro
+        # de template ou resultado vazio/com placeholder cru), tenta o
+        # alternativo e, por fim, o padrão do núcleo -- mesma escada do
+        # qobuz, sem derrubar o download por nome de pasta.
+        rel = ""
+        for template in (
+            self.settings.folder_format,
+            self.settings.fallback_folder_format,
+        ):
+            # Placeholder que não existe nos valores é falha do
+            # template (o núcleo renderizaria um nome genérico e o
+            # fallback nunca entraria).
+            nomes = {
+                trecho.split("}")[0].split(":")[0].split("!")[0]
+                for trecho in template.split("{")[1:]
+                if "}" in trecho
+            }
+            if any(nome and nome not in values for nome in nomes):
+                rel = ""
+                continue
+            try:
+                rel = renderizar(template)
+            except Exception:
+                rel = ""
+            if rel and rel != "." and "{" not in rel:
+                break
+            rel = ""
+        if not rel:
+            from tidal_dl.constants import DEFAULT_FOLDER
+
+            rel = renderizar(DEFAULT_FOLDER)
         return os.path.join(self.settings.directory, rel)
 
     def track_basename(self, track: Track, album: Album, *, multi_disc: bool) -> str:
@@ -947,9 +985,11 @@ class Downloader:
         # "(versão)" -- a versão continua nas tags) e marcador de explícito
         # "🅴" igual ao qobuz (antes "(Explicit)"). Template do config.ini
         # continua valendo, com todos os placeholders disponíveis.
-        # Multi-disco usa multiple_disc_track_format (padrão = o mesmo
-        # template normal, então o nome não muda sem customizar; quem
-        # customiza a chave passa a ser obedecido, igual ao qobuz).
+        # Multi-disco com subpasta: quem diz o disco é a subpasta
+        # "CD 01" e o nome é o normal (track_format), sem duplicar o
+        # disco. Com --multiple-disc-one-dir não há subpasta e quem
+        # nomeia é o multiple_disc_track_format (ex.: "2.03 - Título"),
+        # igual ao qobuz.
         # {bit_depth}/{sampling_rate} da faixa: a qualidade que o álbum
         # anuncia p/ o pedido configurado (a mesma conta da pasta; a taxa
         # exata só o manifesto diz, e nome de arquivo não espera por ele).
@@ -971,7 +1011,7 @@ class Downloader:
         }
         template = (
             self.settings.multiple_disc_track_format
-            if multi_disc and self.settings.multiple_disc_track_format
+            if multi_disc and self.settings.multiple_disc_one_dir
             else self.settings.track_format
         )
         return nome_faixa(values, template)
@@ -1011,7 +1051,8 @@ class Downloader:
                             indice: str = "", titulo: str = "",
                             cover_source: Optional[str] = None,
                             numero_tag: Optional[int] = None,
-                            total_tag: Optional[int] = None) -> TrackResult:
+                            total_tag: Optional[int] = None,
+                            numero_continuo: Optional[int] = None) -> TrackResult:
         """Uma faixa dentro da árvore do núcleo (índice + vista por tarefa).
 
         O estado da vista é ``contextvars``: no paralelo cada tarefa tem a
@@ -1038,6 +1079,7 @@ class Downloader:
                 requested_quality=requested_quality,
                 cover_source=cover_source,
                 numero_tag=numero_tag, total_tag=total_tag,
+                numero_continuo=numero_continuo,
             )
             ui.finish_track_view(titulo, success=result.success)
             events.faixa(
@@ -1068,7 +1110,8 @@ class Downloader:
                             total_tracks: int, label: str, requested_quality: Optional[int] = None,
                             cover_source: Optional[str] = None,
                             numero_tag: Optional[int] = None,
-                            total_tag: Optional[int] = None) -> TrackResult:
+                            total_tag: Optional[int] = None,
+                            numero_continuo: Optional[int] = None) -> TrackResult:
         requested_quality = effective_quality(album, self.settings.quality) if requested_quality is None else requested_quality
         result = TrackResult(
             track.id, track.full_title, requested_quality=requested_quality,
@@ -1184,19 +1227,27 @@ class Downloader:
                     musicbrainz_ids = await mb_task
             tags = None
             if ext in ("flac", "m4a"):
+                # --no-embed-lyrics: a letra não entra nas tags (o .lrc
+                # continua, se save_lrc); a linha "Letra:" do COMMENT só
+                # existe quando a letra foi embutida.
+                embutir = self.settings.embed_lyrics
                 tags = metadata.build_tags(
                     track, album, stream,
                     total_tracks=total_tag if total_tag is not None else total_tracks,
-                    track_number=numero_tag,
-                    total_discs=album.number_of_volumes, lyrics=lyrics_plain,
-                    lyrics_synced=lrc or "", lyrics_source=lyrics_source,
-                    lyrics_language=lyrics_language,
-                    lyrics_bilingual=lyrics_bilingual,
+                    total_discs=album.number_of_volumes,
+                    lyrics=lyrics_plain if embutir else "",
+                    lyrics_synced=(lrc or "") if embutir else "",
+                    lyrics_source=lyrics_source if embutir else "",
+                    lyrics_language=lyrics_language if embutir else "",
+                    lyrics_bilingual=lyrics_bilingual if embutir else False,
                     cover=cover if self.settings.embed_art else None,
-                    cover_size=self.settings.embedded_art_size,
+                    cover_size="org" if self.settings.og_cover
+                    else self.settings.embedded_art_size,
                     cover_source=cover_source,
                     musicbrainz_ids=musicbrainz_ids,
                     bit_depth=bit_depth, sample_rate=rate,
+                    settings=self.settings,
+                    track_number=numero_tag if numero_tag is not None else numero_continuo,
                 )
 
             os.replace(audio_path, final)
@@ -1205,6 +1256,7 @@ class Downloader:
                     await asyncio.to_thread(
                         metadata.tag_file, final, tags,
                         cover if self.settings.embed_art else None,
+                        settings=self.settings,
                     )
                 except ImportError:
                     if not self._warned_tags:
@@ -1433,6 +1485,50 @@ class Downloader:
             return "manifesto informou profundidade menor que a esperada"
         return reason
 
+
+    def _motivo_pular_album(self, album: Album) -> str:
+        """Motivo p/ pular o álbum pelos filtros de seleção, ou "".
+
+        ``--albums-only``, ``--since``/``--before`` e ``--filter-label``
+        conferidos no álbum inteiro (a listagem do artista já filtra
+        antes, mas URL direta de álbum também respeita). Blacklist é
+        por título de lançamento/faixa e mora em quem lista os itens.
+        """
+        st = self.settings
+        if st.albums_only and selecao.albums_only_descarta(album):
+            return "single/EP/VA (--albums-only)"
+        if not selecao.album_no_intervalo(album, st):
+            return (
+                f"lançamento de {album.release_date} fora do intervalo "
+                f"({st.since_date or '...'} a {st.before_date or '...'})"
+            )
+        if st.filter_label and not selecao.gravadora_casa(album.label, st.filter_label):
+            return f"gravadora {album.label or '?'} fora do filtro ({st.filter_label})"
+        return ""
+
+    async def _numero_continuo(self, track: Track, album: Album) -> Optional[int]:
+        """Posição 1..N da faixa no álbum (``--continuous-track-numbers``).
+
+        Só em multi-disco; sem a lista de faixas do álbum não dá para
+        saber o deslocamento dos discos anteriores, então busca (com
+        cache) em vez de inventar número.
+        """
+        if not self.settings.continuous_track_numbers:
+            return None
+        if album.number_of_volumes <= 1:
+            return None
+        faixas = self._album_tracks_cache.get(album.id)
+        if faixas is None:
+            try:
+                faixas = await self.api.get_album_tracks(album.id)
+            except Exception:
+                return None
+            self._album_tracks_cache[album.id] = faixas
+        for indice, item in enumerate(faixas, start=1):
+            if item.id == track.id:
+                return indice
+        return None
+
     async def download_album(
         self,
         album_id: Any,
@@ -1475,6 +1571,53 @@ class Downloader:
         final_dir = force_album_dir or self.album_folder(album, quality_override=atmos_folder)
         result.folder = final_dir
         retry_mode = only_track_ids is not None
+        # Posição 1..N de cada faixa (numeração contínua), calculada
+        # antes de qualquer filtro p/ faixa pulada não renumerar o álbum.
+        posicoes = {
+            track.id: indice
+            for indice, track in enumerate(
+                sorted(tracks, key=lambda t: (t.volume_number, t.track_number)),
+                start=1,
+            )
+        }
+        if not retry_mode:
+            # Filtros de seleção (--albums-only/--since/--before/
+            # --filter-label/blacklist do título): pular sem baixar e
+            # sem contar como falha, igual ao qobuz. O retry ignora:
+            # quem pede a faixa pelo id já decidiu.
+            motivo = self._motivo_pular_album(album)
+            if not motivo and selecao.na_blacklist(album.title, album.version, self._blacklist):
+                motivo = "título na blacklist"
+            if motivo:
+                ui.skip(
+                    f"Pulando: {album.album_artist} - {album.full_title} ({motivo})"
+                )
+                result.skipped = True
+                total = len(tracks) + len(videos) or album.number_of_tracks
+                _emitir_concluido(
+                    result, pasta=final_dir, tipo="album",
+                    tipo_lancamento=album.release_type, titulo=album.full_title,
+                    artista=album.album_artist, item_id=album.id,
+                    url=_url_tidal("album", album.id, album.url), completo=True,
+                    resumo={"total": total, "concluidas": total, "puladas": total,
+                            "falhas": 0, "pendentes": 0},
+                )
+                return result
+            if self._blacklist:
+                # Faixa/vídeo na blacklist sai da lista (e da sentinela):
+                # não é falha nem pendência. A posição original fica
+                # guardada p/ a numeração contínua não renumerar o álbum.
+                mantidas = []
+                for track in tracks:
+                    if selecao.na_blacklist(track.title, track.version, self._blacklist):
+                        ui.skip(f"Blacklist: pulando {track.full_title}")
+                    else:
+                        mantidas.append(track)
+                tracks = mantidas
+                videos = [
+                    v for v in videos
+                    if not selecao.na_blacklist(v.title, v.version, self._blacklist)
+                ]
         if self.db_path and not retry_mode:
             prev = await dbm.a_is_downloaded(self.db_path, album.id, "album", album_quality)
             if prev is not None:
@@ -1655,6 +1798,11 @@ class Downloader:
                     track.volume_number, album.number_of_volumes,
                 ),
                 titulo=track.full_title, cover_source=cover_source,
+                numero_continuo=(
+                    posicoes.get(track.id)
+                    if multi and self.settings.continuous_track_numbers
+                    else None
+                ),
                 report_pasta=work, numero=track.track_number or index,
             ))
             job_keys.append(("faixa", str(track.id)))
@@ -1902,6 +2050,33 @@ class Downloader:
         track = await self.api.get_track(track_id)
         album = await self._album_for(track)
         result = AlbumResult(track.album_id, album.full_title, album.album_artist)
+        # Filtros de seleção valem p/ a faixa avulsa também (data,
+        # gravadora, blacklist) -- menos --albums-only, que é sobre a
+        # lista de lançamentos: quem pede a faixa pelo link já decidiu.
+        motivo = ""
+        if not selecao.album_no_intervalo(album, self.settings):
+            motivo = f"lançamento de {album.release_date} fora do intervalo"
+        elif self.settings.filter_label and not selecao.gravadora_casa(
+            album.label, self.settings.filter_label
+        ):
+            motivo = f"gravadora fora do filtro ({self.settings.filter_label})"
+        elif selecao.na_blacklist(track.title, track.version, self._blacklist) or (
+            selecao.na_blacklist(album.title, album.version, self._blacklist)
+        ):
+            motivo = "título na blacklist"
+        if motivo:
+            ui.skip(f"Pulando: {track.artist_names} - {track.full_title} ({motivo})")
+            result.skipped = True
+            result.folder = self.album_folder(album)
+            _emitir_concluido(
+                result, pasta=result.folder, tipo="track",
+                tipo_lancamento=album.release_type, titulo=track.full_title,
+                artista=track.artist_names, item_id=track.id,
+                url=_url_tidal("track", track.id, track.url), completo=True,
+                resumo={"total": 1, "concluidas": 1, "puladas": 1,
+                        "falhas": 0, "pendentes": 0},
+            )
+            return result
         track_quality = effective_quality(album, self.settings.quality)
         if self.db_path:
             previous = await dbm.a_is_downloaded(self.db_path, track.id, "track", track_quality)
@@ -1972,9 +2147,10 @@ class Downloader:
                 cover if cover_source == COVER_SOURCE_APPLE
                 else await self._cover(album, self.settings.saved_art_size)
             )
-            if cover_sol:
+            destino_capa = os.path.join(folder, "cover.jpg")
+            if cover_sol and not os.path.exists(destino_capa):
                 os.makedirs(folder, exist_ok=True)
-                with open(os.path.join(folder, "cover.jpg"), "wb") as fh:
+                with open(destino_capa, "wb") as fh:
                     fh.write(cover_sol)
         inicio = time.monotonic()
         with progress.sigint_guard():
@@ -1987,6 +2163,7 @@ class Downloader:
                     track.volume_number, album.number_of_volumes,
                 ),
                 titulo=track.full_title, cover_source=cover_source,
+                numero_continuo=await self._numero_continuo(track, album),
                 report_pasta=folder, numero=track.track_number or 1,
                 tipo_default="faixa", titulo_default=album.full_title,
             )
@@ -2062,6 +2239,8 @@ class Downloader:
         ordem_m3u: Optional[list[Track]] = None,
         caminhos_existentes: Optional[dict[int, str]] = None,
         write_m3u: bool = True,
+        aplicar_filtros: bool = False,
+        como_albuns: Optional[bool] = None,
     ) -> AlbumResult:
         """Baixa ``tracks`` para a pasta da playlist (núcleo comum).
 
@@ -2074,6 +2253,24 @@ class Downloader:
         remota, incluindo o que já estava no disco (tag, sem tag
         reconhecido ou link).
         """
+        if aplicar_filtros:
+            # dl de playlist: blacklist/data/gravadora/albums-only
+            # filtram a lista (sync/import não: a lista deles já é a
+            # decisão -- quem sincroniza quer a playlist inteira).
+            mantidas: list[Track] = []
+            for item in tracks:
+                if selecao.na_blacklist(item.title, item.version, self._blacklist):
+                    ui.skip(f"Blacklist: pulando {item.full_title}")
+                    continue
+                album_item = await self._album_for(item)
+                motivo = self._motivo_pular_album(album_item)
+                if motivo:
+                    ui.skip(f"Pulando: {item.full_title} ({motivo})")
+                    continue
+                mantidas.append(item)
+            tracks = mantidas
+        if como_albuns is None:
+            como_albuns = self.settings.playlist_as_albums
         result = AlbumResult(title, title, creator)
         result.folder = folder
         mode = self._configure_mode(len(tracks))
@@ -2109,22 +2306,46 @@ class Downloader:
 
         async def one(index: int, item: Track) -> TrackResult:
             album = await self._album_for(item)
-            # Igual ao qobuz: "artista - título", SEM índice numérico.
-            base = nome_faixa_playlist({
-                "artist": item.artist_names, "track_artist": item.artist_names,
-                "track_title": item.full_title, "track_title_base": item.title,
-                "album_title": album.full_title, "album_artist": album.album_artist,
-                "explicit": item.explicit, "track_id": item.id,
-            })
             cover, cover_source = await self._capa_com_origem(
                 album, self.settings.embedded_art_size, track=item
             )
             titulo = f"{item.artist_names} - {item.full_title}"
+            if como_albuns:
+                # --playlist-as-albums: a faixa mora na pasta do álbum
+                # (com subpasta de disco), nomeada pelo track_format; o
+                # .m3u8 da playlist aponta p/ lá (../), igual ao qobuz.
+                pasta_album = self.album_folder(album)
+                multi = album.number_of_volumes > 1
+                destino = self._pasta_faixa(pasta_album, item, multi)
+                base = self.track_basename(item, album, multi_disc=multi)
+                if self.settings.save_cover_file:
+                    destino_capa = os.path.join(pasta_album, "cover.jpg")
+                    if not os.path.exists(destino_capa):
+                        cover_sol = (
+                            cover if cover_source == COVER_SOURCE_APPLE
+                            else await self._cover(
+                                album, self.settings.saved_art_size
+                            )
+                        )
+                        if cover_sol:
+                            os.makedirs(pasta_album, exist_ok=True)
+                            with open(destino_capa, "wb") as fh:
+                                fh.write(cover_sol)
+            else:
+                # Igual ao qobuz: "artista - título", SEM índice numérico.
+                destino = folder
+                base = nome_faixa_playlist({
+                    "artist": item.artist_names, "track_artist": item.artist_names,
+                    "track_title": item.full_title, "track_title_base": item.title,
+                    "album_title": album.full_title, "album_artist": album.album_artist,
+                    "explicit": item.explicit, "track_id": item.id,
+                })
             return await self._download_one_com_report(
-                item, album, folder, base, cover=cover,
+                item, album, destino, base, cover=cover,
                 total_tracks=album.number_of_tracks, label=titulo,
                 indice=ui.format_index(index, total, playlist=True),
                 titulo=titulo, cover_source=cover_source,
+                numero_continuo=await self._numero_continuo(item, album),
                 report_pasta=folder, numero=index,
                 tipo_default="playlist", titulo_default=title,
             )
@@ -2145,7 +2366,7 @@ class Downloader:
         self._print_summary(
             header_kind, title, result, elapsed=time.monotonic() - inicio,
         )
-        if write_m3u:
+        if write_m3u and not self.settings.no_m3u:
             baixados = {
                 item.id: res.path
                 for item, res in zip(tracks, result.tracks)
@@ -2176,6 +2397,7 @@ class Downloader:
         folder = os.path.join(self.settings.directory, rel)
         result = await self.download_playlist_tracks(
             playlist.title, tracks, folder, creator=playlist.creator,
+            aplicar_filtros=True,
         )
         result.album_id = uuid
         return result
