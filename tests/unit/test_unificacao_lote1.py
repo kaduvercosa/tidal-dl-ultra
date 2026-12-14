@@ -70,6 +70,7 @@ def test_contrato_chaves_e_formato_do_album_ficticio():
         "LABEL", "BPM", "LYRICS", "UNSYNCEDLYRICS", "REPLAYGAIN_TRACK_GAIN",
         "REPLAYGAIN_TRACK_PEAK", "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_ALBUM_PEAK",
         "TIDALTRACKID", "TIDALALBUMID", "ITUNESADVISORY", "COMMENT",
+        "COVER_SOURCE",  # origem da capa (lote 5, igual ao qobuz)
     }
     assert "YEAR" not in tags and "GENRE" not in tags  # só DATE; gênero não existe no modelo
     assert tags["LABEL"] == "Selo X" and tags["DATE"] == "2020-05-01"

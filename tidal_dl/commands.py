@@ -145,6 +145,17 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument("--no-lyrics-fallback", action="store_true", default=False,
                    help="não completa letras faltantes no Tidal usando Musixmatch/LRCLIB")
     p.add_argument("--no-cover", action="store_true", default=False, help="não baixa/embute capa")
+    # Capa Apple + arquivos auxiliares + MusicBrainz: mesmas flags do
+    # qobuz-dl-ultra (lotes 4/5 da paridade).
+    p.add_argument("--og-cover", action="store_true", default=False,
+                   help="baixa a capa na qualidade original (Apple HQ, com prova de identidade)")
+    p.add_argument("--no-credits", action="store_true", default=False,
+                   help="desativa a geração do arquivo Tracklist.txt (Créditos e Notas do Álbum)")
+    p.add_argument("--with-credits", action="store_true", default=False,
+                   help="força a geração do arquivo Tracklist.txt (sobrescreve o config.ini)")
+    p.add_argument("--musicbrainz", action="store_true", default=False,
+                   help="grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, "
+                        "versão, álbum e artista conferem; adiciona cerca de 1 s por faixa")
     p.add_argument("--no-fallback", action="store_true", default=False,
                    help="falha em vez de baixar em qualidade menor quando a pedida não existir")
     # Hooks pós-download (--webhook, --ntfy, --rescan), iguais ao qobuz.

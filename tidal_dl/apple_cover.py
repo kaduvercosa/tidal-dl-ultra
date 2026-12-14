@@ -1,0 +1,134 @@
+"""Capa Apple HQ no Tidal (implementação em ``ultra_core.apple.capa``).
+
+Lote 5 da paridade com o qobuz-dl-ultra: mesma busca, mesma prova de
+identidade por UPC/ISRC (duração, posição, nº de faixas, imagem quando
+há Pillow) e mesmos links Apple Music. Este módulo reexporta o núcleo,
+injeta o vocabulário do Tidal e adapta o cliente HTTP do programa
+(``net.HttpClient``: proxy/rate-limit/retry de sempre) à interface que a
+busca espera (``get``/``head`` estilo httpx).
+"""
+
+from __future__ import annotations
+
+import sys as _sys
+import types as _types
+from typing import Any
+
+from ultra_core.apple import capa as _nucleo
+
+from tidal_dl.apple_vocabulario import VOCABULARIO_TIDAL
+
+# Reexports explícitos (mypy enxerga; o globals() abaixo cobre o resto).
+from ultra_core.apple.capa import (
+    asyncio as asyncio,
+    difflib as difflib,
+    re as re,
+    unicodedata as unicodedata,
+    urllib as urllib,
+    Optional as Optional,
+    apple_links as apple_links,
+    VocabularioApple as VocabularioApple,
+    vocabulario_de as vocabulario_de,
+    make_async_client as make_async_client,
+    _TRANSLITERACAO as _TRANSLITERACAO,
+    extrair_essencia as extrair_essencia,
+    extrair_titulo_completo as extrair_titulo_completo,
+    _EDICOES_ALBUM as _EDICOES_ALBUM,
+    _PALAVRAS_NEUTRAS_ALBUM as _PALAVRAS_NEUTRAS_ALBUM,
+    edicao_album as edicao_album,
+    titulo_album_comparavel as titulo_album_comparavel,
+    album_titulo_completo as album_titulo_completo,
+    _SUFIXO_EDICAO_INOFENSIVO as _SUFIXO_EDICAO_INOFENSIVO,
+    _PAREN_MARCADOR_VERSAO as _PAREN_MARCADOR_VERSAO,
+    _MARCADORES_VERSAO as _MARCADORES_VERSAO,
+    _APPLE_SINGLE as _APPLE_SINGLE,
+    apple_release_kind as apple_release_kind,
+    _APPLE_FALLBACK_COUNTRIES as _APPLE_FALLBACK_COUNTRIES,
+    termo_de_busca as termo_de_busca,
+    extrair_titulo_comparavel as extrair_titulo_comparavel,
+    _ROMANOS as _ROMANOS,
+    _NUMEROS_POR_EXTENSO as _NUMEROS_POR_EXTENSO,
+    _NUMERO_DE_SERIE as _NUMERO_DE_SERIE,
+    numeros_do_titulo as numeros_do_titulo,
+    faixas_equivalentes as faixas_equivalentes,
+    contar_faixas_em_comum as contar_faixas_em_comum,
+    marcadores_versao as marcadores_versao,
+    _SEPARADORES_ARTISTAS as _SEPARADORES_ARTISTAS,
+    _partes_artista as _partes_artista,
+    score_artista as score_artista,
+    faixas_mesma_lista as faixas_mesma_lista,
+)
+
+globals().update(
+    {nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")}
+)
+
+
+class _Resposta:
+    """Resposta no formato que a busca/MusicBrainz esperam (estilo httpx)."""
+
+    def __init__(self, resp: Any):
+        self.status_code = int(getattr(resp, "status", 0) or 0)
+        self.headers = dict(getattr(resp, "headers", {}) or {})
+        self.content = bytes(getattr(resp, "content", b"") or b"")
+        self._resp = resp
+
+    def json(self) -> Any:
+        return self._resp.json()
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+    async def aclose(self) -> None:
+        return None
+
+
+class ClienteHttpTidal:
+    """Adapta ``net.HttpClient`` (request/stream) p/ get/head estilo httpx.
+
+    Assim a busca na Apple e o MusicBrainz passam pelo mesmo proxy, rate
+    limit e retry das requisições ao Tidal -- e pelos fakes dos testes.
+    """
+
+    def __init__(self, http: Any):
+        self._http = http
+
+    async def get(self, url: str, params: Any = None, headers: Any = None,
+                  timeout: Any = None, **_kw: Any) -> _Resposta:
+        resp = await self._http.request(
+            "GET", url, params=params, headers=headers, timeout=timeout
+        )
+        return _Resposta(resp)
+
+    async def head(self, url: str, headers: Any = None, timeout: Any = None,
+                   **_kw: Any) -> _Resposta:
+        resp = await self._http.request(
+            "HEAD", url, headers=headers, timeout=timeout
+        )
+        return _Resposta(resp)
+
+    async def aclose(self) -> None:
+        # O cliente é do programa (api.http): quem fecha é o dono dele.
+        return None
+
+
+async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
+    """Busca da capa Apple com o vocabulário do Tidal (ver núcleo)."""
+    kwargs.setdefault("vocabulario", VOCABULARIO_TIDAL)
+    return await _nucleo.get_apple_hq_cover(*args, **kwargs)
+
+
+# Wrappers deste shim: atribuição neles NÃO propaga p/ o núcleo
+# (senão o núcleo passaria a chamar o wrapper: recursão).
+_WRAPPERS = {'get_apple_hq_cover'}
+
+
+class _ModuloShim(_types.ModuleType):
+    def __setattr__(self, nome: str, valor: Any) -> None:
+        super().__setattr__(nome, valor)
+        if nome not in _WRAPPERS and hasattr(_nucleo, nome):
+            setattr(_nucleo, nome, valor)
+
+
+_sys.modules[__name__].__class__ = _ModuloShim

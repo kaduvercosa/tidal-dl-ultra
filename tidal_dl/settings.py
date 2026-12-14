@@ -143,6 +143,16 @@ class TidalDLSettings:
     multiple_disc_track_format: str = DEFAULT_MULTIPLE_DISC_TRACK
     embed_art: bool = True
     save_cover_file: bool = True  # cover.jpg na pasta do álbum
+    # Capa Apple HQ + links Apple Music (mesma chave/default do qobuz):
+    # og_cover liga a busca na Apple com prova de identidade por UPC/ISRC;
+    # desligada, vale só a capa do Tidal e nenhum link Apple novo.
+    og_cover: bool = True
+    # Arquivos auxiliares (mesmas chaves/defaults do qobuz): no_credits
+    # desliga o "<Álbum> - Tracklist.txt"; .report.json/report.html e
+    # collection_index.jsonl são sempre gerados. musicbrainz (opt-in)
+    # grava os IDs do MusicBrainz com correspondência estrita.
+    no_credits: bool = False
+    musicbrainz: bool = False
     # Tamanhos de capa separados, iguais ao qobuz (default "org" = maior).
     # O antigo cover_size único migra para os dois na leitura.
     embedded_art_size: str = "org"
@@ -295,6 +305,14 @@ class TidalDLSettings:
         if getattr(args, "no_cover", False):
             self.embed_art = False
             self.save_cover_file = False
+        if getattr(args, "og_cover", False):
+            self.og_cover = True
+        if getattr(args, "no_credits", False):
+            self.no_credits = True
+        if getattr(args, "with_credits", False):
+            self.no_credits = False
+        if getattr(args, "musicbrainz", False):
+            self.musicbrainz = True
         layout = getattr(args, "ui_layout", None) or getattr(args, "interactive_layout", None)
         if layout:
             self.interactive_layout = str(layout)

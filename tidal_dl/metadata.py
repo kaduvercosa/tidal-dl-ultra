@@ -32,6 +32,13 @@ from tidal_dl.models import Album, Stream, Track, Video
 
 logger = logging.getLogger(__name__)
 
+# Origem da capa gravada em COVER_SOURCE e na linha "Capa: ..." do COMMENT
+# (mesmos textos do qobuz-dl-ultra; lote 5 da paridade).
+COVER_SOURCE_TAG = "COVER_SOURCE"
+COVER_SOURCE_APPLE = "Apple/iTunes"
+COVER_SOURCE_TIDAL = "Tidal"
+COVER_SOURCE_UNKNOWN = "Desconhecida"
+
 
 def image_mime(data: bytes) -> str:
     if data[:3] == b"\xff\xd8\xff":
@@ -82,6 +89,7 @@ def comentario_tecnico(
     sample_rate: Optional[int] = None,
     cover: Optional[bytes] = None,
     cover_size: Any = None,
+    cover_source: Optional[str] = None,
     lyrics: str = "",
     lyrics_synced: str = "",
     lyrics_source: str = "",
@@ -153,6 +161,9 @@ def comentario_tecnico(
     ):
         if url:
             linhas.append(f"{rotulo}: {url}")
+    # Links Apple Music achados junto com a capa (lote 5): logo abaixo dos
+    # links do Tidal, como no qobuz. Bônus: nunca derruba a gravação.
+    linhas.extend(_linhas_links_apple(track, album))
     if cover:
         capa = f"Capa embutida: {_tamanho_legivel(len(cover))}"
         if cover_size:
@@ -163,12 +174,40 @@ def comentario_tecnico(
             )
             capa += f" | Solicitada: {solicitada}"
         linhas.append(capa)
-        linhas.append("Capa: Tidal")
+        linhas.append(f"Capa: {cover_source or COVER_SOURCE_TIDAL}")
     if lyrics_source and (lyrics_synced or lyrics):
         linhas.append(
             f"Letra: {lyrics_source} ({'sincronizada' if lyrics_synced else 'sem sincronia'})"
         )
     return "\n".join(linhas)
+
+
+def _item_apple(track: Track) -> dict:
+    """Dict neutro da faixa p/ o registro de links Apple (ultra-core)."""
+    return {
+        "id": track.id,
+        "title": track.title,
+        "version": track.version,
+        "track_number": track.track_number,
+        "media_number": track.volume_number,
+        "duration": track.duration,
+    }
+
+
+def _linhas_links_apple(track: Track, album: Album) -> list:
+    """Linhas "Faixa/Álbum Apple Music" do COMMENT (ver apple_links.py).
+
+    Usa o que a busca da capa achou nesta execução; sem registro (capa do
+    Tidal, og_cover desligado), nenhuma linha nova -- as que o arquivo já
+    tinha são preservadas pela gravação do núcleo.
+    """
+    try:
+        from tidal_dl import apple_links
+
+        return apple_links.linhas_para(album.id, _item_apple(track))
+    except Exception:  # os links são um bônus: nunca derrubam as tags
+        logger.debug("Falha ao montar os links do Apple Music", exc_info=True)
+        return []
 
 
 def build_tags(
@@ -183,9 +222,11 @@ def build_tags(
     lyrics_source: str = "",
     cover: Optional[bytes] = None,
     cover_size: Any = None,
+    cover_source: Optional[str] = None,
+    musicbrainz_ids: Any = None,
     bit_depth: Optional[int] = None,
     sample_rate: Optional[int] = None,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Dicionário ``CHAVE -> valor`` (estilo Vorbis). Valores vazios são omitidos.
 
     ``LYRICS`` prefere a versão SINCRONIZADA (LRC, ``[mm:ss.xx] ...``) quando
@@ -233,11 +274,32 @@ def build_tags(
         "ITUNESADVISORY": "1" if track.explicit else None,
         "COMMENT": comentario_tecnico(
             track, album, stream, bit_depth=bit_depth, sample_rate=sample_rate,
-            cover=cover, cover_size=cover_size, lyrics=lyrics,
+            cover=cover, cover_size=cover_size, cover_source=cover_source,
+            lyrics=lyrics,
             lyrics_synced=lyrics_synced, lyrics_source=lyrics_source,
         ),
     }
-    return {k: str(v) for k, v in tags.items() if v not in (None, "", 0)}
+    if cover:
+        # Origem da capa em tag própria, igual ao qobuz (COVER_SOURCE).
+        tags[COVER_SOURCE_TAG] = cover_source or COVER_SOURCE_TIDAL
+    # IDs do MusicBrainz (modo --musicbrainz): só chegam aqui se a busca
+    # estrita confirmou título, versão, álbum e artista.
+    if musicbrainz_ids:
+        if musicbrainz_ids.get("track"):
+            tags["MUSICBRAINZ_TRACKID"] = str(musicbrainz_ids["track"])
+        if musicbrainz_ids.get("album"):
+            tags["MUSICBRAINZ_ALBUMID"] = str(musicbrainz_ids["album"])
+        ids_artistas = [str(a) for a in musicbrainz_ids.get("artists") or [] if a]
+        if ids_artistas:
+            # Igual ao qobuz: vários artistas = valores múltiplos de verdade.
+            tags["MUSICBRAINZ_ARTISTID"] = (
+                ids_artistas if len(ids_artistas) > 1 else ids_artistas[0]
+            )
+    return {
+        k: (v if isinstance(v, list) else str(v))
+        for k, v in tags.items()
+        if v not in (None, "", 0)
+    }
 
 
 def vocabulario_tidal():
@@ -260,6 +322,9 @@ def vocabulario_tidal():
             ("Faixa Tidal:", "TIDAL_TRACK_URL", "Tidal (faixa)"),
             ("Álbum Tidal:", "TIDAL_ALBUM_URL", "Tidal (álbum)"),
             ("Artista Tidal:", "TIDAL_ARTIST_URL", "Tidal (artista)"),
+            # Links Apple Music (lote 5), mesmas tags do qobuz.
+            ("Faixa Apple Music:", "APPLE_MUSIC_TRACK_URL", "Apple Music (faixa)"),
+            ("Álbum Apple Music:", "APPLE_MUSIC_ALBUM_URL", "Apple Music (álbum)"),
         ),
     )
 

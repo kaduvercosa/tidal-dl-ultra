@@ -113,7 +113,11 @@ TAGS_DOWNLOAD = {
 def test_vocabulario_tidal():
     vocab = md.vocabulario_tidal()
     assert vocab.chaves_id == ("TIDALTRACKID", "TIDALALBUMID")
-    assert vocab.campos_link == ("TIDAL_TRACK_URL", "TIDAL_ALBUM_URL", "TIDAL_ARTIST_URL")
+    assert vocab.campos_link == (
+        "TIDAL_TRACK_URL", "TIDAL_ALBUM_URL", "TIDAL_ARTIST_URL",
+        # Links Apple Music do lote 5, mesmas tags do qobuz.
+        "APPLE_MUSIC_TRACK_URL", "APPLE_MUSIC_ALBUM_URL",
+    )
 
 
 def test_tag_flac_preserva_desconhecidas_e_texto_unico(tmp_path):
