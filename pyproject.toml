@@ -66,8 +66,10 @@ line-length = 110
 target-version = "py310"
 
 [tool.ruff.lint]
-# Política atual do CI (ruff.yml), agora declarada: erros de sintaxe e
-# pyflakes no repositório inteiro. Ampliar aos poucos, como no qobuz-dl-ultra.
+# Política declarada: erros de sintaxe e pyflakes no repositório inteiro
+# (`ruff check .`). Ampliar aos poucos, como no qobuz-dl-ultra. Sem
+# `ruff format --check` por enquanto (107 arquivos reformatariam de uma
+# vez); ver SKILL.md, seção 4.
 select = ["E9", "F"]
 
 [tool.mypy]
