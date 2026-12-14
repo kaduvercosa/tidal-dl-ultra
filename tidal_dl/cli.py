@@ -213,10 +213,17 @@ def _pick_accent_color(atual: str = "") -> str:
 # webhook_secret, ntfy, ntfy_token, plex_token, jellyfin_api_key) ficam
 # fora da tabela e não aparecem aqui.
 _HOOKS_VISIVEIS = {
+    "events_file": "",
+    "on_complete": "",
+    "on_error": "",
+    "on_finish": "",
+    "hook_timeout": "60",
     "hook_http_timeout": "10",
     "webhook_events": "",
     "ntfy_events": "",
     "rescan": "",
+    "subsonic_url": "",
+    "subsonic_user": "",
     "plex_url": "",
     "plex_section": "",
     "jellyfin_url": "",

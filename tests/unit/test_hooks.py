@@ -122,9 +122,12 @@ def test_comando_que_nao_baixa_nao_liga():
 
 
 def test_rescan_desconhecido_avisa_e_dedup(_limpo):
-    c = hooks.carregar(_args(rescan="Plex, jellyfin,plex,navidrome"), None, "tidal", {})
-    assert c.rescan == ("plex", "jellyfin")
-    assert any("navidrome" in a for a in _limpo)
+    # navidrome é apelido de subsonic (lote 3); desconhecido avisa.
+    c = hooks.carregar(
+        _args(rescan="Plex, jellyfin,plex,navidrome,desconhecido"), None, "tidal", {}
+    )
+    assert c.rescan == ("plex", "jellyfin", "subsonic")
+    assert any("desconhecido" in a for a in _limpo)
 
 
 def test_eventos_desconhecidos_avisam_e_caem_no_padrao(_limpo):

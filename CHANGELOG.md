@@ -31,6 +31,28 @@
   `CONDUCTOR`, `ENSEMBLE`, `WORK`, créditos) são aceitos e passam a
   valer se o dado um dia for capturado — o modelo/API v1 não captura
   gênero nem créditos, e campo não verificado não se inventa.
+- **Hooks de comando e engine/rede (paridade, lote 3 parte B):**
+  `--events ARQUIVO|-` grava NDJSON (um evento JSON por linha);
+  `--on-complete`/`--on-error`/`--on-finish` rodam comando do usuário
+  com os dados em `TIDAL_DL_*` e o JSON do evento no stdin (no
+  iOS/a-Shell, onde processo não abre, avisa uma vez e sugere
+  webhook/ntfy); `--rescan` ganha `navidrome`/`subsonic`/`gonic`
+  (protocolo Subsonic, token MD5) além de Plex/Jellyfin; hooks agora
+  disparam também em `sync-playlist`, `import-playlist`, `retry` e
+  `fila baixar` (flags nos comandos de download comuns; nos demais,
+  config/env). Engine adaptada ao DASH/BTS: `--verify-download`
+  (decodifica com ffmpeg; corrompido vira `.corrupt` e rebaixa, sem
+  ffmpeg avisa e mantém), `--check-storage`/`--no-check-storage`
+  (estimativa conservadora antes do álbum; ligado por padrão, como no
+  qobuz), `--limit-rate` (balde global; flag > `TIDAL_DL_LIMIT_RATE` >
+  config, inválido é erro claro), `--segment-workers` (segmentos DASH
+  em paralelo com escrita em ordem e retomada contígua; 0 =
+  automático pelo orçamento de ~16 conexões), `--download-parts`
+  (arquivo BTS em faixas de bytes paralelas 1–4, com volta para uma
+  conexão sem Range; no DASH quem manda é o `--segment-workers`),
+  pipeline ligado por padrão com `--max-workers > 1` (`--no-pipeline`
+  desliga) e `--adaptive-workers` (falha de rede corta pela metade,
+  4 bons sobem 1). `fila baixar` aceita as opções de rede.
 
 ## [0.4.0] - 2026-12-13
 

@@ -49,7 +49,7 @@ from tidal_dl import hls
 from tidal_dl.manifest import resolve_stream, resolve_video_playback
 from tidal_dl.models import Album, Stream, Track, Video
 from tidal_dl.net import NetworkError
-from tidal_dl import selecao
+from tidal_dl import rede, selecao
 from tidal_dl.settings import TidalDLSettings, tamanho_capa
 from ultra_core.biblioteca.nomes import (
     caminho_playlist,
@@ -255,14 +255,68 @@ def quality_request_reason(album: Album, configured: int, requested: int) -> str
     return f"Playback/catalogo limitou a faixa a {QUALITY_MAP[maximum]} ({QUALITY_LABELS[maximum]})"
 
 
-async def run_limited(coros: list, limit: int) -> list:
-    sem = asyncio.Semaphore(max(1, limit))
+def _falha_de_rede(resultado: Any) -> bool:
+    """Resultado de faixa que falhou por rede (p/ o --adaptive-workers)."""
+    erro = str(getattr(resultado, "error", "") or "").lower()
+    if getattr(resultado, "success", True) or not erro:
+        return False
+    return any(
+        marca in erro
+        for marca in ("rede", "http", "timeout", "conex", "download", "segmento")
+    )
 
-    async def guarded(c):
-        async with sem:
-            return await c
 
-    tasks = [asyncio.ensure_future(guarded(c)) for c in coros]
+async def run_limited(coros: list, limit: int, *, adaptive: bool = False) -> list:
+    """Roda ``coros`` com no máximo ``limit`` ao mesmo tempo, na ordem.
+
+    Com ``adaptive`` (--adaptive-workers): falha de rede corta o limite
+    pela metade (mínimo 1) e 4 downloads bons seguidos sobem 1, nunca
+    acima do teto inicial — mesma regra do qobuz.
+    """
+    teto = max(1, limit)
+    if not adaptive:
+        sem = asyncio.Semaphore(teto)
+
+        async def guarded(c):
+            async with sem:
+                return await c
+
+        tasks = [asyncio.ensure_future(guarded(c)) for c in coros]
+        try:
+            return list(await asyncio.gather(*tasks))
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+
+    estado = {"atual": teto, "rodando": 0, "bons": 0}
+    cond = asyncio.Condition()
+
+    async def guarded_adaptive(c):
+        async with cond:
+            while estado["rodando"] >= estado["atual"]:
+                await cond.wait()
+            estado["rodando"] += 1
+        try:
+            resultado = await c
+        finally:
+            async with cond:
+                estado["rodando"] -= 1
+                cond.notify_all()
+        async with cond:
+            if _falha_de_rede(resultado):
+                estado["atual"] = max(1, estado["atual"] // 2)
+                estado["bons"] = 0
+            elif getattr(resultado, "success", False):
+                estado["bons"] += 1
+                if estado["bons"] >= 4 and estado["atual"] < teto:
+                    estado["atual"] += 1
+                    estado["bons"] = 0
+            cond.notify_all()
+        return resultado
+
+    tasks = [asyncio.ensure_future(guarded_adaptive(c)) for c in coros]
     try:
         return list(await asyncio.gather(*tasks))
     except BaseException:
@@ -289,6 +343,13 @@ class Downloader:
         self._letras = lyr.BuscadorLetras(settings, http=self.api.http)
         # Blacklist (-b): arquivo ausente = sem filtro (padrão do qobuz).
         self._blacklist = selecao.carregar_blacklist(settings.blacklist)
+        # Limite de banda global (--limit-rate > TIDAL_DL_LIMIT_RATE >
+        # config; a precedência flag>config já veio das settings).
+        rede.configurar_limite(settings.limit_rate)
+        self._warned_verify = False
+        # Pipeline: semáforos de rede/pós-processamento da rodada atual.
+        self._sem_rede: Optional[asyncio.Semaphore] = None
+        self._sem_pos: Optional[asyncio.Semaphore] = None
 
     def _video_root(self) -> str:
         root = os.path.expanduser(self.settings.video_directory)
@@ -321,6 +382,38 @@ class Downloader:
         self._workers = workers
         return label
 
+    async def _rodar_jobs(self, jobs: list) -> list:
+        """Roda os jobs da rodada com pipeline/adaptive conforme settings.
+
+        Pipeline (padrão com workers > 1; ``--no-pipeline`` desliga): a
+        vaga de rede é liberada assim que o áudio baixa e o
+        pós-processamento (remux/letras/tags/verificação) roda num
+        semáforo próprio — até ``workers`` baixando + ``workers``
+        pós-processando. Sem pipeline, a vaga é da faixa inteira, como
+        sempre foi.
+        """
+        pipeline = (
+            self._parallel
+            and self._workers > 1
+            and not self.settings.no_pipeline
+            and len(jobs) > 1
+        )
+        if pipeline:
+            self._sem_rede = asyncio.Semaphore(self._workers)
+            self._sem_pos = asyncio.Semaphore(self._workers)
+            limite = self._workers * 2
+        else:
+            self._sem_rede = None
+            self._sem_pos = None
+            limite = self._workers
+        try:
+            return await run_limited(
+                jobs, limite, adaptive=self.settings.adaptive_workers
+            )
+        finally:
+            self._sem_rede = None
+            self._sem_pos = None
+
     @staticmethod
     def _hdr(headers: dict, name: str) -> str:
         lname = name.lower()
@@ -351,7 +444,117 @@ class Downloader:
         except Exception:
             return "Desconhecida"
 
+    def _partes_efetivas(self) -> int:
+        """Conexões por arquivo BTS, no orçamento total de ~16 conexões."""
+        pedido = max(1, min(int(self.settings.download_parts or 1), 4))
+        teto = max(1, 16 // max(1, self._workers))
+        return max(1, min(pedido, teto))
+
+    def _segmentos_efetivos(self) -> int:
+        """Segmentos DASH em paralelo por faixa (0 = automático).
+
+        Automático divide o orçamento de ~16 conexões entre as faixas
+        em paralelo (mínimo 2), como o segment_workers do qobuz.
+        """
+        pedido = int(self.settings.segment_workers or 0)
+        if pedido > 0:
+            return max(1, min(pedido, 16))
+        base = min(8, max(2, (os.cpu_count() or 4) * 2))
+        return max(2, min(base, 16 // max(1, self._workers)))
+
+    async def _bts_em_partes(
+        self, url: str, tmp: str, state: dict, name: str, bar_on: bool, partes: int
+    ) -> bool:
+        """Download BTS em faixas de bytes paralelas (--download-parts).
+
+        Sonda com ``Range: bytes=0-0``; sem 206/total, devolve False e
+        quem chama volta para a conexão única. Cada parte escreve no
+        seu deslocamento e corta no fim da faixa pedida (servidor que
+        ignora o fim do Range não corrompe o arquivo).
+        """
+        async with self.api.http.stream(
+            url, headers={"Range": "bytes=0-0"}
+        ) as response:
+            if response.status in (401, 403, 404, 451):
+                raise PermanentDownloadError(
+                    f"HTTP {response.status}: áudio indisponível (região, direitos ou sessão)"
+                )
+            if response.status != 206:
+                return False
+            content_range = self._hdr(response.headers, "content-range")
+            total = 0
+            if "/" in content_range:
+                fim = content_range.rsplit("/", 1)[1].strip()
+                total = int(fim) if fim.isdigit() else 0
+            if total <= 0:
+                return False
+        state["total"] = total
+        if not state.get("announced"):
+            meta = ui.join_meta(
+                f"{total / (1024 * 1024):.1f} MB", state.get("capa", "")
+            )
+            ui.progress(ui.tail(f"Baixando: {name}", meta))
+            state["announced"] = True
+        faixas = []
+        tamanho = (total + partes - 1) // partes
+        for inicio in range(0, total, tamanho):
+            faixas.append((inicio, min(total, inicio + tamanho) - 1))
+        with open(tmp, "wb") as out:
+            out.truncate(total)
+        baixados = [0]
+
+        async def uma_parte(inicio: int, fim: int) -> None:
+            esperado = fim - inicio + 1
+            async with self.api.http.stream(
+                url, headers={"Range": f"bytes={inicio}-{fim}"}
+            ) as response:
+                if response.status not in (200, 206):
+                    raise DownloadError(f"HTTP {response.status} ao baixar o áudio")
+                escritos = 0
+                with open(tmp, "r+b") as out:
+                    out.seek(inicio)
+                    async for chunk in response.iter_chunks(CHUNK_SIZE):
+                        if progress.abort_event.is_set():
+                            raise KeyboardInterrupt
+                        if escritos >= esperado:
+                            break
+                        pedaco = chunk[: esperado - escritos]
+                        out.write(pedaco)
+                        escritos += len(pedaco)
+                        baixados[0] += len(pedaco)
+                        await rede.consumir(len(pedaco))
+                if escritos < esperado:
+                    raise DownloadError("download incompleto (parte)")
+
+        with progress.track_bar(total, " ⬇️", enabled=bar_on) as bar:
+            tarefas = [
+                asyncio.ensure_future(uma_parte(inicio, fim))
+                for inicio, fim in faixas
+            ]
+            try:
+                while tarefas:
+                    feitos, pendentes = await asyncio.wait(
+                        tarefas, timeout=0.2
+                    )
+                    bar.update(baixados[0] - bar.n if hasattr(bar, "n") else 0)
+                    for tarefa in feitos:
+                        tarefa.result()  # levanta o erro da parte
+                    tarefas = list(pendentes)
+            except BaseException:
+                for tarefa in tarefas:
+                    tarefa.cancel()
+                await asyncio.gather(*tarefas, return_exceptions=True)
+                state["bytes"] = 0
+                raise
+            bar.update(total - (bar.n if hasattr(bar, "n") else 0))
+        state["bytes"] = total
+        return True
+
     async def _bts_attempt(self, url: str, tmp: str, state: dict, name: str, bar_on: bool) -> None:
+        partes = self._partes_efetivas()
+        if partes > 1 and not state["bytes"]:
+            if await self._bts_em_partes(url, tmp, state, name, bar_on, partes):
+                return
         headers = {"Range": f"bytes={state['bytes']}-"} if state["bytes"] else None
         async with self.api.http.stream(url, headers=headers) as response:
             if response.status in (401, 403, 404, 451):
@@ -398,6 +601,7 @@ class Downloader:
                         out.write(chunk)
                         state["bytes"] += len(chunk)
                         bar.update(len(chunk))
+                        await rede.consumir(len(chunk))
         if total and state["bytes"] < total:
             raise DownloadError("download incompleto")
 
@@ -410,6 +614,7 @@ class Downloader:
                 raise DownloadError(f"HTTP {response.status} em segmento DASH")
             async for chunk in response.iter_chunks(CHUNK_SIZE):
                 buf += chunk
+                await rede.consumir(len(chunk))
         if not buf:
             raise DownloadError("segmento DASH vazio")
         return bytes(buf)
@@ -420,17 +625,52 @@ class Downloader:
             meta = ui.join_meta(f"{len(urls)} segmentos", state.get("capa", ""))
             ui.progress(ui.tail(f"Baixando: {name}", meta))
             state["announced"] = True
+        trabalhadores = self._segmentos_efetivos()
         with progress.track_bar(len(urls), " ↪️", unit="seg", enabled=bar_on, initial=done) as bar:
             with open(tmp, "ab" if done else "wb") as out:
-                for index in range(done, len(urls)):
-                    if progress.abort_event.is_set():
-                        raise KeyboardInterrupt
-                    data = await self._fetch_segment(urls[index])
-                    out.write(data)
-                    state["seg"] = index + 1
-                    state["bytes"] += len(data)
-                    bar.update(1)
-                    bar.set_postfix_str(human_size(state["bytes"]))
+                if trabalhadores <= 1 or len(urls) - done <= 1:
+                    for index in range(done, len(urls)):
+                        if progress.abort_event.is_set():
+                            raise KeyboardInterrupt
+                        data = await self._fetch_segment(urls[index])
+                        out.write(data)
+                        state["seg"] = index + 1
+                        state["bytes"] += len(data)
+                        bar.update(1)
+                        bar.set_postfix_str(human_size(state["bytes"]))
+                    return
+                # Segmentos em paralelo, escrita em ordem: state["seg"]
+                # só avança no prefixo contíguo já gravado, então a
+                # retomada continua por contagem, como no sequencial.
+                pendentes: dict[int, asyncio.Task] = {}
+                proximo_buscar = done
+                proximo_gravar = done
+                try:
+                    while proximo_gravar < len(urls):
+                        while (
+                            proximo_buscar < len(urls)
+                            and len(pendentes) < trabalhadores
+                        ):
+                            pendentes[proximo_buscar] = asyncio.ensure_future(
+                                self._fetch_segment(urls[proximo_buscar])
+                            )
+                            proximo_buscar += 1
+                        if progress.abort_event.is_set():
+                            raise KeyboardInterrupt
+                        data = await pendentes.pop(proximo_gravar)
+                        out.write(data)
+                        state["seg"] = proximo_gravar + 1
+                        state["bytes"] += len(data)
+                        bar.update(1)
+                        bar.set_postfix_str(human_size(state["bytes"]))
+                        proximo_gravar += 1
+                except BaseException:
+                    for tarefa in pendentes.values():
+                        tarefa.cancel()
+                    await asyncio.gather(
+                        *pendentes.values(), return_exceptions=True
+                    )
+                    raise
 
     async def _download_stream(self, stream: Stream, tmp: str, name: str,
                                capa: str = "") -> int:
@@ -717,6 +957,54 @@ class Downloader:
             ui.reset_track_index(token_indice)
             ui.end_track_view(token_vista)
 
+    async def _verificar_audio(self, caminho: str, label: str) -> bool:
+        """``--verify-download``: decodifica o arquivo inteiro com ffmpeg.
+
+        Sem ffmpeg: avisa uma vez e mantém o arquivo (verificação é
+        opcional, não pode virar falha). Com ffmpeg e erro de decode:
+        False — quem chama renomeia para ``.corrupt`` e trata como falha.
+        """
+        exe = encontrar_binario("ffmpeg")
+        if not exe:
+            if not self._warned_verify:
+                ui.warn(
+                    "--verify-download: ffmpeg não encontrado; "
+                    "arquivos mantidos sem verificação."
+                )
+                self._warned_verify = True
+            return True
+        proc = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                exe, "-v", "error", "-i", caminho, "-f", "null", "-",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _saida, erro = await asyncio.wait_for(
+                proc.communicate(), timeout=FFMPEG_TIMEOUT
+            )
+        except asyncio.TimeoutError:
+            if proc is not None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                with contextlib.suppress(Exception):
+                    await proc.wait()
+            ui.warn(f"{label}: verificação passou do prazo; arquivo mantido")
+            return True
+        except (OSError, NotImplementedError) as exc:
+            if not self._warned_verify:
+                ui.warn(f"--verify-download indisponível aqui ({exc}); mantendo arquivos.")
+                self._warned_verify = True
+            return True
+        if proc.returncode != 0:
+            detalhe = erro.decode("utf-8", "replace").strip().splitlines()
+            ui.error(
+                f"{label}: áudio corrompido na verificação"
+                + (f" ({detalhe[-1][:120]})" if detalhe else "")
+            )
+            return False
+        return True
+
     async def _download_one_inner(self, track: Track, album: Album, folder: str, base: str, *, cover: Optional[bytes],
                             total_tracks: int, label: str, requested_quality: Optional[int] = None,
                             numero_continuo: Optional[int] = None) -> TrackResult:
@@ -728,14 +1016,27 @@ class Downloader:
         os.makedirs(folder, exist_ok=True)
         found = self._existing(folder, base)
         if found:
-            ui.skip(f"Pulando: {label} (já existe)")
-            result.success = result.skipped = True
-            result.path = found
-            return result
+            if self.settings.verify_after_download and not await self._verificar_audio(
+                found, label
+            ):
+                # Existente corrompido: guarda como .corrupt e baixa de novo.
+                with contextlib.suppress(OSError):
+                    os.replace(found, found + ".corrupt")
+                ui.warn(f"{label}: arquivo existente corrompido; baixando de novo")
+            else:
+                ui.skip(f"Pulando: {label} (já existe)")
+                result.success = result.skipped = True
+                result.path = found
+                return result
 
         tmp = os.path.join(folder, f"{TMP_PREFIX}{track.id}.part")
         remux_tmp = os.path.join(folder, f"{TMP_PREFIX}{track.id}.flac")
+        sem_rede, sem_pos = self._sem_rede, self._sem_pos
+        rede_presa = pos_presa = False
         try:
+            if sem_rede is not None:
+                await sem_rede.acquire()
+                rede_presa = True
             if not track.available:
                 raise NonStreamable("faixa indisponível na sua região/conta")
 
@@ -759,6 +1060,14 @@ class Downloader:
             )
             result.size_bytes = size
             result.elapsed = time.monotonic() - inicio
+            # Pipeline: áudio no disco, vaga de rede liberada; o resto
+            # (remux/letras/tags/verificação) é pós-processamento.
+            if rede_presa and sem_rede is not None:
+                sem_rede.release()
+                rede_presa = False
+            if sem_pos is not None:
+                await sem_pos.acquire()
+                pos_presa = True
             # Ramo "Áudio transferido" no sequencial; no paralelo as
             # métricas são anotadas p/ o bloco atômico (Arquivo/Origem).
             ui.done(ui.tail(
@@ -884,6 +1193,14 @@ class Downloader:
             if probed.get("codec"):
                 result.file_format = probed["codec"].upper()
 
+            if self.settings.verify_after_download and not await self._verificar_audio(
+                final, label
+            ):
+                with contextlib.suppress(OSError):
+                    os.replace(final, final + ".corrupt")
+                raise DownloadError(
+                    "verificação de áudio falhou (arquivo guardado como .corrupt)"
+                )
             result.success = True
             result.path = final
             result.quality = stream.quality
@@ -950,6 +1267,10 @@ class Downloader:
             ui.error(f"{label}: {result.error}")
             logger.debug("falha em %s", track.id, exc_info=True)
         finally:
+            if rede_presa and sem_rede is not None:
+                sem_rede.release()
+            if pos_presa and sem_pos is not None:
+                sem_pos.release()
             remove_quiet(tmp)
             remove_quiet(remux_tmp)
             if self.settings.delay:
@@ -1290,6 +1611,28 @@ class Downloader:
             )
             return result
 
+        if self.settings.check_storage and not retry_mode:
+            # --check-storage: estimativa conservadora antes de começar;
+            # não caber pula o álbum com erro (não é falha de faixa).
+            from tidal_dl import armazenamento
+
+            estimativa = armazenamento.estimativa_album(tracks, album_quality)
+            if estimativa:
+                try:
+                    armazenamento.ensure_free_space(
+                        self.settings.directory, estimativa
+                    )
+                except armazenamento.InsufficientStorageError as exc:
+                    ui.error(str(exc))
+                    _emitir_concluido(
+                        result, pasta=final_dir, tipo="album",
+                        tipo_lancamento=album.release_type,
+                        titulo=album.full_title, artista=album.album_artist,
+                        item_id=album.id,
+                        url=_url_tidal("album", album.id, album.url),
+                        completo=False,
+                    )
+                    return result
         work = await asyncio.to_thread(self._prepare_workdir, final_dir)
         # Sentinela "tudo pendente" antes de baixar: se o processo morrer no
         # meio, a pasta [INCOMPLETE] continua dizendo o que falta (o `retry`
@@ -1351,7 +1694,7 @@ class Downloader:
         inicio_album = time.monotonic()
         try:
             with progress.sigint_guard():
-                feitos = await run_limited(jobs, self._workers)
+                feitos = await self._rodar_jobs(jobs)
         except BaseException:
             progress.abort_event.set()
             await asyncio.to_thread(self._finish_workdir, work, final_dir, False)
@@ -1803,9 +2146,8 @@ class Downloader:
 
         inicio = time.monotonic()
         with progress.sigint_guard():
-            result.tracks = await run_limited(
-                [one(index, item) for index, item in zip(posicoes, tracks)],
-                self._workers,
+            result.tracks = await self._rodar_jobs(
+                [one(index, item) for index, item in zip(posicoes, tracks)]
             )
         for index, track_result in zip(posicoes, result.tracks):
             track_result.item_kind = "faixa"

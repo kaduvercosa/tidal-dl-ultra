@@ -22,12 +22,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import sys
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Any, Callable, TextIO
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +89,9 @@ class _Estado:
 
     def __init__(self) -> None:
         self.trava = threading.RLock()
+        self.arquivo: TextIO | None = None
+        self.fecha_arquivo = False
+        self.destino = ""
         self.assinantes: list[Callable[[dict[str, Any]], None]] = []
         self.anunciados: set[str] = set()
         self.ultimo_fim: dict[str, tuple] = {}
@@ -100,7 +105,8 @@ _estado = _Estado()
 
 
 def reiniciar() -> None:
-    """Zera contadores, assinantes e anúncios (início de sessão e testes)."""
+    """Fecha o destino e zera contadores/assinantes (início de sessão e testes)."""
+    fechar()
     with _estado.trava:
         _estado.assinantes = []
         _estado.anunciados = set()
@@ -108,6 +114,55 @@ def reiniciar() -> None:
         _estado.faixas = {}
         _estado.lancamentos = []
         _estado.inicio = time.monotonic()
+        _estado.destino = ""
+
+
+def configurar(destino: str | None) -> bool:
+    """Liga a gravação NDJSON em ``destino`` (``--events``): arquivo
+    (append, linha a linha) ou ``-`` para o stderr. ``None``/vazio
+    desliga. Devolve True se ficou gravando. Igual ao qobuz: stderr,
+    não stdout, porque o stdout é da tela do programa."""
+    fechar()
+    destino = (destino or "").strip()
+    if not destino or destino.lower() in {"off", "no", "false", "0"}:
+        return False
+    with _estado.trava:
+        _estado.destino = destino
+        if destino == "-":
+            _estado.arquivo = sys.stderr
+            _estado.fecha_arquivo = False
+            return True
+        try:
+            caminho = os.path.abspath(os.path.expanduser(destino))
+            pasta = os.path.dirname(caminho)
+            if pasta:
+                os.makedirs(pasta, exist_ok=True)
+            _estado.arquivo = open(caminho, "a", encoding="utf-8", buffering=1)
+            _estado.fecha_arquivo = True
+            return True
+        except OSError as exc:
+            logger.warning(
+                "Eventos desligados: não consegui abrir %s (%s)", destino, exc
+            )
+            _estado.arquivo = None
+            return False
+
+
+def fechar() -> None:
+    """Fecha o arquivo de eventos (se for nosso). Pode chamar à vontade."""
+    with _estado.trava:
+        arquivo, fechar_ao_fim = _estado.arquivo, _estado.fecha_arquivo
+        _estado.arquivo = None
+        _estado.fecha_arquivo = False
+    if arquivo is not None and fechar_ao_fim:
+        try:
+            arquivo.close()
+        except OSError as exc:
+            logger.debug("Falha ao fechar o arquivo de eventos: %s", exc)
+
+
+def gravando() -> bool:
+    return _estado.arquivo is not None
 
 
 def assinar(funcao: Callable[[dict[str, Any]], None]) -> None:
@@ -124,12 +179,24 @@ def desassinar(funcao: Callable[[dict[str, Any]], None]) -> None:
 
 
 def emitir(evento: str, **campos: Any) -> dict[str, Any]:
-    """Monta o evento e avisa os assinantes. Nunca levanta erro."""
+    """Monta o evento, grava uma linha (se ``--events``) e avisa os
+    assinantes. Nunca levanta erro."""
     carga: dict[str, Any] = {"v": VERSAO_ESQUEMA, "ts": _agora(), "evento": evento}
     carga.update(campos)
     try:
         with _estado.trava:
+            arquivo = _estado.arquivo
             assinantes = list(_estado.assinantes)
+            if arquivo is not None:
+                linha = json.dumps(
+                    carga, ensure_ascii=False, separators=(",", ":"), default=str
+                )
+                try:
+                    arquivo.write(linha + "\n")
+                    arquivo.flush()
+                except (OSError, ValueError) as exc:
+                    logger.warning("Eventos desligados: falha ao gravar (%s)", exc)
+                    _estado.arquivo = None
         for funcao in assinantes:
             try:
                 funcao(carga)

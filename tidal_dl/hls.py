@@ -177,6 +177,9 @@ async def _get_bytes(api_http: Any, url: str) -> bytes:
         buffer = bytearray()
         async for chunk in response.iter_chunks(1 << 17):
             buffer += chunk
+            from tidal_dl import rede
+
+            await rede.consumir(len(chunk))
     if not buffer:
         raise DownloadError("segmento HLS vazio")
     return bytes(buffer)
