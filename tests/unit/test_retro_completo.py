@@ -268,7 +268,10 @@ def test_lyrics_respeita_config_provedor_e_api(tmp_path, monkeypatch):
     assert buscador.buscas[0]["isrc"] == "BRXXX2400001"
     lidas = ler_tags(path)
     assert lidas["LYRICS"] == ["[00:01.00] letra plana"]
-    assert (tmp_path / "a.lrc").read_text(encoding="utf-8").startswith("[00:01.00]")
+    # .lrc do lote 1: cabeçalho [by:]/[la:] e marca normalizada.
+    assert (tmp_path / "a.lrc").read_text(encoding="utf-8") == (
+        "[by:LRCLIB]\n[la:unknown]\n[00:01.000]letra plana\n"
+    )
     # --provedor vence o config.ini.
     _BuscadorFalso.instancias.clear()
     assert asyncio.run(cmd_lyrics(

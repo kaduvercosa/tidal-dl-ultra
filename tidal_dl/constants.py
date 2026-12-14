@@ -73,6 +73,14 @@ from ultra_core.biblioteca.nomes import (
 # config.ini continua valendo para quem a definiu).
 DEFAULT_PLAYLIST_FOLDER = TEMPLATE_PASTA_PLAYLIST
 
+# Nomes de álbum-artista que indicam coletânea (COMPILATION=1), os mesmos
+# padrões do qobuz-dl-ultra (lá configuráveis em config.ini; aqui ainda não
+# há a chave -- a tabela comum do núcleo não a traz).
+DEFAULT_VARIOUS_ARTISTS_ALIASES = (
+    "Various Artists", "VA", "Artisti Vari", "Vários Artistas",
+    "Varios Artistas",
+)
+
 __all__ = [
     "API_URL", "LISTEN_URL", "AUTH_URL", "IMAGE_URL",
     "QUALITY_MAP", "QUALITY_BY_NAME", "QUALITY_LABELS", "DEFAULT_QUALITY",
@@ -80,6 +88,7 @@ __all__ = [
     "DEFAULT_FOLDER", "DEFAULT_TRACK", "DEFAULT_MULTIPLE_DISC_TRACK",
     "DEFAULT_PLAYLIST_FOLDER", "FOLDER_PLACEHOLDERS", "TRACK_PLACEHOLDERS",
     "OK_MAX_CHARACTER_LENGTH", "MARK_IN_PROGRESS", "MARK_INCOMPLETE",
+    "DEFAULT_VARIOUS_ARTISTS_ALIASES",
     "TMP_PREFIX", "CHUNK_SIZE",
 ]
 
