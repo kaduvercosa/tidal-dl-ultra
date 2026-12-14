@@ -187,7 +187,7 @@
   4 bons sobem 1). `fila baixar` aceita as opções de rede. No modo
   `--atalho`, o vigia e o anel de progresso continuam recebendo sinal
   de vida nos caminhos sequencial e paralelo de segmentos e no BTS
-  com `--limit-rate`.
+  com `--limit-rate`, sem perder o sinal de vida do banner.
 
 ## [0.4.0] - 2026-12-13
 
