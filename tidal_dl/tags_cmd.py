@@ -16,8 +16,11 @@ O que NÃO muda: capa embutida e vocabulário alheio (Qobuz/Apple/
 desconhecidas) são preservados pelo núcleo; letras existentes ficam
 (quem mexe em letra é o ``lyrics``); ``GENRE`` existente fica (o modelo
 da API v1 não captura gênero -- campo não verificado não se inventa nem
-se apaga); ReplayGain de álbum existente fica (só o manifesto de
-playback o traz, e retaguear não baixa áudio). O COMMENT técnico
+se apaga), salvo se ``no_genre_tag`` estiver ligado; ReplayGain de álbum
+existente fica (só o manifesto de playback o traz, e retaguear não baixa
+áudio). Os toggles ``no_*_tag``/``no_link_tags``/``no_album_url_tag`` do
+config.ini valem aqui como no download: campo desligado não é regravado
+e o valor velho sai do arquivo (ver ``_campos_desligados``). O COMMENT técnico
 existente é preservado (ele registra a qualidade ENTREGUE no download,
 que o retroativo não conhece), só ganhando as linhas de link que
 faltarem; sem COMMENT, um é montado sem alegar qualidade entregue.
@@ -84,6 +87,62 @@ CAMPOS_DA_API = frozenset(
 
 _RE_TRACK_URL = re.compile(r"tidal\.com/(?:browse/)?track/(\d+)")
 _RE_ALBUM_URL = re.compile(r"tidal\.com/(?:browse/)?album/(\d+)")
+
+# Toggle ``no_<nome>_tag`` do config.ini -> campos que ele desliga.
+# Espelha o que ``metadata.build_tags`` omite no download e cobre também
+# os campos que a API não traz (GENRE/COMPOSER/...): no retroativo eles
+# podem existir no arquivo, e o toggle manda removê-los. Créditos são os
+# campos de crédito sem toggle próprio (compositor/regente têm o deles).
+_CAMPOS_POR_TOGGLE = {
+    "album_artist": ("ALBUMARTIST", "ALBUMARTISTSORT"),
+    "album_title": ("ALBUM",),
+    "track_artist": ("ARTIST", "ARTISTSORT"),
+    "track_title": ("TITLE",),
+    "release_date": ("DATE", "YEAR"),
+    "media_type": ("MEDIATYPE",),
+    "release_type": ("RELEASETYPE",),
+    "genre": ("GENRE",),
+    "track_number": ("TRACKNUMBER",),
+    "track_total": ("TRACKTOTAL",),
+    "disc_number": ("DISCNUMBER",),
+    "disc_total": ("DISCTOTAL",),
+    "composer": ("COMPOSER",),
+    "conductor": ("CONDUCTOR",),
+    "ensemble": ("ENSEMBLE",),
+    "work": ("WORK",),
+    "credits": ("PERFORMER", "LYRICIST", "PRODUCER", "ENGINEER",
+                "MIXER", "ARRANGER"),
+    "replaygain": ("REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK",
+                   "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_ALBUM_PEAK"),
+    "explicit": ("ITUNESADVISORY", "EXPLICIT", "RATING"),
+    "copyright": ("COPYRIGHT",),
+    "label": ("LABEL",),
+    "upc": ("BARCODE",),
+    "isrc": ("ISRC",),
+}
+
+
+def _campos_desligados(settings: Any) -> frozenset:
+    """Campos que os toggles ``no_*_tag``/link do config mandam tirar."""
+    desligados: set[str] = set()
+    for nome, campos in _CAMPOS_POR_TOGGLE.items():
+        if getattr(settings, f"no_{nome}_tag", False):
+            desligados.update(campos)
+    if getattr(settings, "no_link_tags", False):
+        desligados.update(vocabulario_tidal().campos_link)
+    elif getattr(settings, "no_album_url_tag", False):
+        desligados.add("TIDAL_ALBUM_URL")
+    return frozenset(desligados)
+
+
+def _opcoes(settings: Any, remover: frozenset = frozenset()):
+    """``OpcoesTags`` do retroativo: remoção + link tags conforme config."""
+    from ultra_core.tags import OpcoesTags  # noqa: PLC0415
+
+    return OpcoesTags(
+        remover_chaves=frozenset(remover) | _campos_desligados(settings),
+        aplicar_link_tags=not getattr(settings, "no_link_tags", False),
+    )
 
 
 @dataclass
@@ -153,19 +212,22 @@ def _dicionario_normalizacao(antes: dict[str, list[str]]) -> dict[str, Any]:
 
 def _esperado(
     antes: dict[str, list[str]], dicionario: dict[str, Any], ext: str,
-    remover: frozenset = frozenset(),
+    remover: frozenset = frozenset(), settings: Any = None,
 ) -> dict[str, list[str]]:
     """Como os campos ficam depois da regravação (prévia exata do diff).
 
     Espelha o que ``gravar_tags`` faz com o dicionário entregue: normalização
     de valores (multivalorado, espaços), ``YEAR``/``DATE`` no MP3/M4A (data
-    completa vence; ano sozinho vira a data), remoção explícita e link tags
-    do Tidal sincronizadas com o COMMENT entregue (ou o existente).
+    completa vence; ano sozinho vira a data), remoção explícita (incl. os
+    campos desligados pelos toggles do config) e link tags do Tidal
+    sincronizadas com o COMMENT entregue (ou o existente), salvo se
+    ``no_link_tags``/``no_album_url_tag`` desligarem a derivação.
     """
-    from ultra_core.tags import OpcoesTags, normalizar_tags, urls_do_comentario  # noqa: PLC0415
+    from ultra_core.tags import normalizar_tags, urls_do_comentario  # noqa: PLC0415
 
     vocabulario = vocabulario_tidal()
-    novas = normalizar_tags(dicionario, OpcoesTags())
+    remover = frozenset(remover) | _campos_desligados(settings)
+    novas = normalizar_tags(dicionario, _opcoes(settings))
     for chave in remover:
         novas.pop(chave, None)
     if ext != ".flac":
@@ -190,7 +252,11 @@ def _esperado(
         comentario = "\n".join(comentario)
     urls = urls_do_comentario(str(comentario), vocabulario)
     for campo in vocabulario.campos_link:
-        if campo in urls:
+        if campo in remover:
+            novas.pop(campo, None)  # toggle desligou: nem deriva do COMMENT
+        elif getattr(settings, "no_link_tags", False):
+            pass  # sem derivação; o que já estava fica (remover já tirou)
+        elif campo in urls:
             novas[campo] = [urls[campo]]
         elif campo not in dicionario:
             novas.pop(campo, None)
@@ -199,11 +265,12 @@ def _esperado(
 
 def _mudancas(
     antes: dict[str, list[str]], dicionario: dict[str, Any], ext: str,
-    remover: frozenset = frozenset(),
+    remover: frozenset = frozenset(), settings: Any = None,
 ) -> list[str]:
-    esperado = _esperado(antes, dicionario, ext, remover)
+    esperado = _esperado(antes, dicionario, ext, remover, settings)
     chaves = sorted(
-        set(esperado) | set(remover) | set(vocabulario_tidal().campos_link)
+        set(esperado) | set(remover) | _campos_desligados(settings)
+        | set(vocabulario_tidal().campos_link)
     )
     return [
         f"{chave}: {_resumo(antes.get(chave))} -> {_resumo(esperado.get(chave))}"
@@ -218,37 +285,47 @@ def _rotulo(antes: dict[str, list[str]], path: str) -> str:
     return f"{artista} - {titulo}".strip(" -") or os.path.basename(path)
 
 
-def processar_arquivo(path: str, *, dry_run: bool = False) -> ResultadoArquivo:
+def processar_arquivo(path: str, *, dry_run: bool = False,
+                      settings: Any = None) -> ResultadoArquivo:
     """Normalização local (sem rede) de um arquivo: lê, diffa e regrava.
 
     Regrava mesmo sem mudança de valor: a normalização também é do
     contêiner (frame/átomo no lugar certo), e o relatório separa quem só
     foi regravado de quem mudou de valor. Capa e vocabulário alheio são
     preservados pelo núcleo (``capa=None`` + padrão de preservação).
+    Campo desligado por toggle ``no_*_tag`` do config sai do arquivo.
     """
-    from ultra_core.tags import OpcoesTags, gravar_tags, ler_tags  # noqa: PLC0415
+    from ultra_core.tags import gravar_tags, ler_tags  # noqa: PLC0415
 
     vocabulario = vocabulario_tidal()
     antes = ler_tags(path, vocabulario)
     ext = os.path.splitext(path)[1].lower()
     dicionario = _dicionario_normalizacao(antes)
+    for chave in _campos_desligados(settings):
+        dicionario.pop(chave, None)
     resultado = ResultadoArquivo(
         path=path, rotulo=_rotulo(antes, path),
-        mudancas=_mudancas(antes, dicionario, ext), fonte="local",
+        mudancas=_mudancas(antes, dicionario, ext, settings=settings),
+        fonte="local",
     )
     if not dry_run:
         gravar_tags(path, dicionario, capa=None,
-                    opcoes=OpcoesTags(), vocabulario=vocabulario)
+                    opcoes=_opcoes(settings), vocabulario=vocabulario)
     return resultado
 
 
 def _dicionario_da_api(
-    antes: dict[str, list[str]], track: Any, album: Any, ext: str
+    antes: dict[str, list[str]], track: Any, album: Any, ext: str,
+    settings: Any = None,
 ) -> tuple[dict[str, Any], frozenset]:
     """Dicionário remontado da API + chaves velhas a remover.
 
     Ver o topo do módulo: COMMENT existente preservado (+ links que
-    faltam), letra/gênero/ReplayGain de álbum fora do dicionário (ficam).
+    faltam, salvo se os toggles de link estiverem desligados),
+    letra/gênero/ReplayGain de álbum fora do dicionário (ficam, salvo
+    toggle ``no_*_tag`` ligado). ``settings`` vai ao ``build_tags``,
+    como no download: toggle desligado omite o campo e a remoção tira
+    o valor velho.
     """
     from tidal_dl.metadata import build_tags  # noqa: PLC0415
     from tidal_dl.models import Stream  # noqa: PLC0415
@@ -260,12 +337,19 @@ def _dicionario_da_api(
         track_id=track.id, quality="", codec="flac" if ext == ".flac" else "aac",
         urls=[], replay_gain=track.replay_gain, peak=track.peak,
     )
-    tags = build_tags(track, album, stream)
+    tags = build_tags(track, album, stream, settings=settings)
+    for chave in _campos_desligados(settings):
+        tags.pop(chave, None)
     comentario_antigo = "\n".join(antes.get("COMMENT", [])).strip()
     if comentario_antigo:
         linhas = comentario_antigo.splitlines()
         for linha in tags.get("COMMENT", "").splitlines():
             rotulo = linha.split(":", 1)[0] + ":"
+            if getattr(settings, "no_link_tags", False):
+                continue  # não acrescenta linha de link nova
+            if (rotulo == "Álbum Tidal:"
+                    and getattr(settings, "no_album_url_tag", False)):
+                continue
             if rotulo in ("Faixa Tidal:", "Álbum Tidal:", "Artista Tidal:") and not any(
                 existente.startswith(rotulo) for existente in linhas
             ):
@@ -274,6 +358,7 @@ def _dicionario_da_api(
     remover = frozenset(
         chave for chave in CAMPOS_DA_API if chave not in tags
     ) | (frozenset({"YEAR"}) if tags.get("DATE") else frozenset())
+    remover |= _campos_desligados(settings)
     return tags, remover
 
 
@@ -325,10 +410,10 @@ def _casar_faixa(faixas: list, antes: dict[str, list[str]]) -> Optional[Any]:
 
 async def _processar_com_api(
     path: str, api: Any, cache: _CacheAlbuns, *, dry_run: bool,
-    diario: Any = None,
+    diario: Any = None, settings: Any = None,
 ) -> ResultadoArquivo:
     """Retagueia um arquivo pela API; sem ID identificável, normaliza local."""
-    from ultra_core.tags import OpcoesTags, gravar_tags, ler_tags  # noqa: PLC0415
+    from ultra_core.tags import gravar_tags, ler_tags  # noqa: PLC0415
 
     vocabulario = vocabulario_tidal()
     antes = await asyncio.to_thread(ler_tags, path, vocabulario)
@@ -345,7 +430,7 @@ async def _processar_com_api(
             if diario is not None and not dry_run else None
         )
         resultado = await asyncio.to_thread(
-            processar_arquivo, path, dry_run=dry_run
+            processar_arquivo, path, dry_run=dry_run, settings=settings
         )
         if diario is not None and not dry_run:
             await asyncio.to_thread(diario.record, snap)
@@ -353,10 +438,13 @@ async def _processar_com_api(
         return resultado
     album = await cache.album(album_id)
     ext = os.path.splitext(path)[1].lower()
-    dicionario, remover = _dicionario_da_api(antes, track, album, ext)
+    dicionario, remover = _dicionario_da_api(
+        antes, track, album, ext, settings=settings)
     resultado = ResultadoArquivo(
         path=path, rotulo=_rotulo(antes, path),
-        mudancas=_mudancas(antes, dicionario, ext, remover), fonte="api",
+        mudancas=_mudancas(antes, dicionario, ext, remover,
+                           settings=settings),
+        fonte="api",
     )
     if not dry_run:
         snap = (
@@ -365,7 +453,7 @@ async def _processar_com_api(
         )
         await asyncio.to_thread(
             gravar_tags, path, dicionario, capa=None,
-            opcoes=OpcoesTags(remover_chaves=remover), vocabulario=vocabulario,
+            opcoes=_opcoes(settings, remover), vocabulario=vocabulario,
         )
         if diario is not None:
             await asyncio.to_thread(diario.record, snap)
@@ -449,7 +537,8 @@ async def cmd_tags(
             try:
                 if usar_api and cache is not None:
                     resultado = await _processar_com_api(
-                        path, api, cache, dry_run=dry, diario=diario
+                        path, api, cache, dry_run=dry, diario=diario,
+                        settings=settings,
                     )
                 else:
                     snap = (
@@ -457,7 +546,8 @@ async def cmd_tags(
                         if diario is not None and not dry else None
                     )
                     resultado = await asyncio.to_thread(
-                        processar_arquivo, path, dry_run=dry
+                        processar_arquivo, path, dry_run=dry,
+                        settings=settings,
                     )
                     if diario is not None and not dry:
                         await asyncio.to_thread(diario.record, snap)

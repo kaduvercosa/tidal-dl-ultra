@@ -591,6 +591,16 @@ class TidalDL:
         api, dl = self._need()
         kind = kind.lower()
         if self.settings.dry_run:
+            if self.settings.tag_only and not getattr(
+                    self, "_avisou_dry_tag_only", False):
+                # Combinação ambígua: o --dry-run vence (nada é gravado,
+                # nem tags) e o aviso deixa isso explícito, uma vez só.
+                self._avisou_dry_tag_only = True
+                ui.warn(
+                    "--dry-run com --tag-only: o --dry-run vence; "
+                    "nada será gravado, nem as tags. Rode só com "
+                    "--tag-only para reaplicar as tags."
+                )
             return await self._dry_run(item_id, kind, include_eps=include_eps)
         if self.settings.tag_only:
             return await self._tag_only(item_id, kind, include_eps=include_eps)
@@ -747,7 +757,20 @@ class TidalDL:
                     ui.info(f"[dry-run]   faixa: {track.artist_names} - {track.full_title}")
                 return True
             if kind == "video":
-                ui.info(f"[dry-run] Vídeo: {item_id}")
+                # Resolve o ID como os outros tipos: vídeo inexistente
+                # é falha, não sucesso silencioso.
+                video = await api.get_video(item_id)
+                ui.info(
+                    f"[dry-run] Vídeo: {video.artist_names} - "
+                    f"{video.full_title}"
+                )
+                ui.info(f"[dry-run] pasta: {dl._video_root()}")
+                if not video.available:
+                    ui.warn(
+                        "[dry-run] indisponível na sua região/conta; "
+                        "o download falharia"
+                    )
+                    return False
                 return True
         except ResourceNotFoundError:
             ui.error(f"{kind} {item_id} não encontrado.")
