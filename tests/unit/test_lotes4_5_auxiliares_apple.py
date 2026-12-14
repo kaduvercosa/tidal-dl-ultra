@@ -80,10 +80,18 @@ def test_album_capa_apple_links_e_auxiliares(tmp_path, monkeypatch):
     assert open(os.path.join(pasta, "cover.jpg"), "rb").read() == CAPA_APPLE
     assert tags and all(t[1]["COVER_SOURCE"] == "Apple/iTunes" for t in tags)
     assert all(t[2] == CAPA_APPLE for t in tags)
-    comentario = tags[0][1]["COMMENT"]
-    assert "Capa: Apple/iTunes" in comentario
-    assert "Faixa Apple Music: https://music.apple.com/br/album/alb/111?i=221" in comentario
-    assert "Álbum Apple Music: https://music.apple.com/br/album/alb/111" in comentario
+    # Ordem de conclusão varia no paralelo/pipeline: cada faixa traz o
+    # link dela (221 p/ Song1, 222 p/ Song2), não o da vizinha.
+    por_titulo = {t[1]["TITLE"].replace(" 🅴", ""): t[1]["COMMENT"] for t in tags}
+    assert set(por_titulo) == {"Song1", "Song2"}
+    for numero in (1, 2):
+        comentario = por_titulo[f"Song{numero}"]
+        assert "Capa: Apple/iTunes" in comentario
+        assert (
+            f"Faixa Apple Music: https://music.apple.com/br/album/alb/111?i={220 + numero}"
+            in comentario
+        )
+        assert "Álbum Apple Music: https://music.apple.com/br/album/alb/111" in comentario
     # Auxiliares iguais aos do qobuz.
     tracklist = open(os.path.join(pasta, "Alb - Tracklist.txt"), encoding="utf-8").read()
     assert "ÁLBUM : Alb" in tracklist and "[01] Song1" in tracklist
