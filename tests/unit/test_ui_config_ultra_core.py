@@ -40,7 +40,9 @@ def _normalizar(texto: str) -> str:
 def _linhas_arvore(texto: str) -> list[str]:
     return [
         linha.rstrip() for linha in _normalizar(texto).splitlines()
-        if linha.startswith("[")
+        # Só a árvore indexada; "[*] Gerando Digital Booklet..." (lote 4)
+        # é linha de etapa, não da árvore.
+        if re.match(r"\[\d", linha)
     ]
 
 

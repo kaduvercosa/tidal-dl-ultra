@@ -521,8 +521,9 @@ def test_integracao_import_e_sync_com_tidal_falso(tmp_path):
         str(arq), perguntar=lambda _p: "1")) is True
     pasta = os.path.join(sc.dir, "Playlist", "mix")
     assert sorted(os.listdir(pasta)) == [
+        ".report.json", ".report.json.lock",  # auxiliares do lote 4 (lock igual ao qobuz)
         "Art - Song1.flac", "Art - Song1.lrc",
-        "Art - Song2.flac", "Art - Song2.lrc", "mix.m3u8"]
+        "Art - Song2.flac", "Art - Song2.lrc", "mix.m3u8", "report.html"]
     # Sync na mesma pasta: tags TIDALTRACKID gravadas no download são
     # reconhecidas, nada rebaixa e o .m3u8 ganha o nome da playlist.
     assert run(sp.sync_playlist(

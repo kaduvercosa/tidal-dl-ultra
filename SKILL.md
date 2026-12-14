@@ -16,7 +16,7 @@ Versão do pacote: `0.4.0` (`tidal_dl/__init__.py`).
 ## 2. Regras que não se quebram
 
 - **Núcleo 100% Python puro**: instala no a-Shell (iOS/iPadOS) sem compilar
-  nada. Dependências obrigatórias: `ultra-core>=0.4.1,<0.5` (núcleo
+  nada. Dependências obrigatórias: `ultra-core>=0.5.0,<0.6` (núcleo
   compartilhado de letras, tags, biblioteca, UI e config, Python puro), `httpx`, `mutagen`, `colorama`,
   `prompt_toolkit`, `tqdm`. Recursos compilados (`rapidfuzz`, `brotli`,
   `cryptography`, `keyring`) são extras opcionais com degradação elegante.
@@ -52,6 +52,23 @@ Versão do pacote: `0.4.0` (`tidal_dl/__init__.py`).
   apaga vocabulário alheio nem capa existente; `YEAR` antigo sai quando há
   `DATE`) e sem quebra multivalorada; disco M4A ausente vira `(1, 1)`.
   `tag_video_file` fica local (contêiner de vídeo, `TIDALVIDEOID`).
+- Capa Apple + auxiliares + MusicBrainz (lotes 4/5 da paridade, geração
+  no ultra-core 0.5.0): shims `apple_cover.py`/`apple_links.py`/
+  `apple_certeza.py`/`apple_memoria.py`/`postprocess.py`/
+  `report_viewer.py`/`musicbrainz.py` + `apple_vocabulario.py`
+  (`VOCABULARIO_TIDAL`: envs `TIDAL_DL_APPLE_COVER_*`, pasta de config do
+  diário). A busca Apple roda pelo cliente HTTP do programa
+  (`ClienteHttpTidal` adapta `net.HttpClient` p/ get/head estilo httpx:
+  proxy/rate-limit/retry valem p/ Apple e MusicBrainz), uma vez por álbum
+  (cache+lock), com prova UPC/ISRC/duração/posição/contagem/lista/imagem;
+  `og_cover` (padrão true) desliga a busca — no qobuz a chave existe mas
+  não desliga (divergência anotada). Álbum gera Tracklist.txt (sem
+  gênero/compositor/descrição: API não expõe; textos de ausência do
+  qobuz), `.report.json`+`report.html` (álbum/faixa/playlist) e
+  `collection_index.jsonl` ao lado do banco; eventos continuam saindo do
+  downloader (postprocess não emite, p/ não duplicar). `no_credits`/
+  `musicbrainz` são as chaves/flags do qobuz; MB é opt-in estrito em
+  paralelo com o download.
 - `tidal_dl/tags_cmd.py` + `retro_journal.py`: comando retroativo
   completo `tags`, equivalente ao qobuz: identifica FLAC/MP3/M4A pelo
   `TIDALTRACKID`/link tag/COMMENT (só `TIDALALBUMID`: casa número/disco
@@ -296,3 +313,4 @@ sugestões para o ultra-core 0.2.
 | 2026-12-13 | **Fase 2c — tags pelo ultra-core + comando `tags`:** dependência `ultra-core>=0.2.0,<0.3`; gravação do download delegada ao núcleo com vocabulário Tidal sem mudar comportamento (limpeza total, texto único, capa FLAC preservada, disco M4A `(1, 1)`); `tag_video_file` local documentado; comando retroativo mínimo `tags` (offline, `--dry-run`/`--limit`, preservação de capa e vocabulário Qobuz testada nos 3 formatos); 23 testes novos | `tidal_dl/metadata.py`, `tidal_dl/tags_cmd.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `pyproject.toml`, `requirements.txt`, `tests/unit/test_tags_ultra_core.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Fase 1 — letras pelo ultra-core:** dependência `ultra-core>=0.1.1,<0.2`; `BuscadorLetras` compõe Tidal (primeiro provedor, subclasse da engine com tradução bilíngue) + cascata do núcleo + reserva plana Musixmatch/LRCLIB; novas chaves `lyrics_providers`/`lyrics_word_sync`/`lyrics_translation_lang`; comando `lyrics` na mesma cascata; 10 testes novos | `tidal_dl/lyrics.py`, `tidal_dl/downloader.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/settings.py`, `pyproject.toml`, `requirements.txt`, `tests/unit/test_lyrics_ultra_core.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Release 0.2.3 preparada:** versão 0.2.2 → 0.2.3 reunindo as Fases 1 e 2 do núcleo compartilhado (cascata de letras e tags pelo `ultra-core`, comando `tags` novo); seção do `CHANGELOG.md` datada | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
+- 2026-12-13: lotes 4/5 — capa Apple HQ + links, Tracklist/report/collection_index e MusicBrainz opt-in via ultra-core 0.5.0 (PR, sem merge/publicação).

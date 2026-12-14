@@ -1,5 +1,38 @@
 # Changelog
 
+## Não lançado
+
+- **Capa Apple HQ + links Apple Music (igual ao qobuz-dl-ultra):** a capa
+  do álbum/faixa/playlist agora é buscada primeiro na Apple, na maior
+  resolução que couber (cascata até 10000×10000, teto de 16 MiB), com a
+  mesma prova de identidade do irmão (UPC/ISRC, duração, posição, nº de
+  faixas, lista de faixas separando edição padrão de Deluxe e imagem de
+  referência quando há Pillow). Sem correspondência confiável, vale a capa
+  do Tidal nos tamanhos configurados. A origem vai na tag `COVER_SOURCE`
+  (`Apple/iTunes` ou `Tidal`) e na linha `Capa: ...` do COMMENT; os links
+  achados viram linhas `Faixa/Álbum Apple Music:` no COMMENT e as tags
+  `APPLE_MUSIC_TRACK_URL`/`APPLE_MUSIC_ALBUM_URL`. Chave `og_cover`
+  (padrão `true`, mesma do qobuz) liga/desliga a busca; `--og-cover` força.
+  Variáveis `TIDAL_DL_APPLE_COVER_MATCH=normal` (volta à conferência só
+  por texto) e `TIDAL_DL_APPLE_COVER_ERROS` (diário `apple_cover_erros.json`
+  na pasta de config; `off` desliga), no padrão das do qobuz.
+- **Arquivos auxiliares iguais aos do qobuz-dl-ultra:** álbum gera
+  `<Álbum> - Tracklist.txt` (créditos/notas, com as letras anexadas ao
+  fim; `--no-credits`/`no_credits = true` desliga, `--with-credits`
+  força), `.report.json` oculto + `report.html` na pasta (álbum, faixa
+  avulsa e playlist) e uma linha por álbum no `collection_index.jsonl` ao
+  lado do banco. A sentinela `.streamrip.json` e o `retry` continuam como
+  estavam. O Tidal não expõe gênero/compositor/descrição, então o
+  Tracklist usa os textos de ausência do qobuz (`Unknown Genre` etc.).
+- **IDs do MusicBrainz (opt-in, igual ao qobuz):** `--musicbrainz` ou
+  `musicbrainz = true` grava `MUSICBRAINZ_TRACKID`/`ALBUMID`/`ARTISTID`
+  só quando título, versão, álbum e artista conferem (cerca de 1 s por
+  faixa, em paralelo com o download; falha nunca derruba a faixa).
+- A geração dos auxiliares, a capa Apple e o MusicBrainz moram no
+  ultra-core 0.5.0 (`ultra_core.apple`, `ultra_core.auxiliares`,
+  `ultra_core.musicbrainz`), compartilhados com o qobuz-dl-ultra;
+  dependência sobe para `ultra-core>=0.5.0,<0.6`.
+
 ## [0.4.0] - 2026-12-13
 
 - **Inspetor completo (`inspect` equivalente ao qobuz-dl-ultra):** relatório
