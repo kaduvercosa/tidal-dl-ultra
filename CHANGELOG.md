@@ -1,7 +1,17 @@
 # Changelog
 
-## [Não lançado]
+## [0.5.0] - 2026-12-13
 
+Paridade completa com o qobuz-dl-ultra sobre o ultra-core 0.5.0
+(dependência `ultra-core>=0.5.0,<0.6`): lotes 1 (prompt de busca, tags
+deriváveis, letra completa, cabeçalhos, miudezas), 2 (padrão único de
+hábitos: `--ui` densidade, `config`/`update`/`doctor`, busca/TUI,
+arquivos e progresso), 3A/3B (bloco comum de download, hooks de
+comando e engine/rede adaptada ao DASH/BTS), 4/5 (capa Apple HQ,
+arquivos auxiliares e MusicBrainz opt-in), 6 (modo `--atalho` completo
+do iOS) e 7 (auth/envs e proxy no mesmo modelo do irmão). Só diverge o
+que a plataforma impõe (sem gênero/créditos na API v1, capa `org` =
+1280 na CDN, `--provedor tidal` como primeiro provedor de letras).
 
 - **Auth/envs no mesmo modelo do qobuz (lote 7 da paridade):** `logout`
   apaga o token de todos os lugares mesmo com `disable_keyring = true`
