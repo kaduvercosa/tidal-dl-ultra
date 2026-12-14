@@ -1,5 +1,20 @@
 # Changelog
 
+## Não lançado
+
+- **Multi-tags do retroativo igual ao qobuz:** `tidal-dl tags` ganha
+  `--multi-tags`/`--no-multi-tags` (grupo mutuamente exclusivo,
+  precedência CLI > `multi_value_tags` do config.ini), com o modo no
+  cabeçalho (`Multi-tags: ATIVADO/DESATIVADO`). **Mudança de
+  comportamento:** a normalização offline (e a remontagem pela API)
+  dividia `"A, B"` sempre, mesmo com a opção desligada; agora respeita
+  a opção -- desligado (padrão) grava texto único, como no download, e
+  quem rodava `tags --offline` esperando a divisão passa a precisar de
+  `--multi-tags` ou de `multi_value_tags = true` no config.ini. Com a
+  opção ligada, `ARTISTSORT`/`ALBUMARTISTSORT` também viram valores
+  múltiplos no próprio campo (antes continuavam texto com vírgula),
+  no download e no retroativo.
+
 ## [0.5.2] - 2026-12-14
 
 - **Códigos de saída que não mentem:** `user` saía 0 mesmo sem conseguir

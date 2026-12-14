@@ -406,7 +406,8 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
         tags.add_argument(flag, action="store_true", default=False, help=ajuda)
     tags.add_argument("--multi-tags", dest="multi_value_tags", action="store_true", default=False,
                    help="grava artistas como tags múltiplas de verdade: ARTIST/ALBUMARTIST "
-                        "com um valor por artista, em vez de um texto único com vírgula")
+                        "(e os *SORT) com um valor por artista, em vez de um "
+                        "texto único com vírgula (sobrescreve config.ini)")
     tags.add_argument("--no-multi-tags", action="store_true", default=False,
                    help="desativa temporariamente as tags múltiplas (sobrescreve config.ini)")
     # Engine/rede (mesmas flags do qobuz, adaptadas ao DASH/BTS).
@@ -904,7 +905,8 @@ def tags_args(sub):
                     "dos metadados atuais do Tidal, pelo ultra-core. Preserva a "
                     "capa, as letras e as tags de outro serviço (ex.: Qobuz). Sem "
                     "login, com --offline ou sem ID identificável, só normaliza "
-                    "local (multivalorado, número/total, link tags), sem rede. "
+                    "local (número/total, link tags; multivalorado só com "
+                    "--multi-tags/multi_value_tags), sem rede. "
                     "Use --dry-run para simular e --undo para desfazer.",
     )
     p.add_argument("DIR", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
@@ -914,6 +916,18 @@ def tags_args(sub):
                    help="SIMULA: mostra o diff real de cada arquivo sem gravar "
                         "nada (também vale p/ --undo)")
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
+    # Igual ao qobuz: liga/desliga por execução, por cima do
+    # multi_value_tags do config.ini (apply_args: CLI > config).
+    multi = p.add_mutually_exclusive_group()
+    multi.add_argument("--multi-tags", dest="multi_value_tags",
+                       action="store_true", default=False,
+                       help="grava artistas como tags múltiplas de verdade: "
+                            "ARTIST/ALBUMARTIST (e os *SORT) com um valor por "
+                            "artista, em vez de um texto único com vírgula "
+                            "(sobrescreve config.ini)")
+    multi.add_argument("--no-multi-tags", action="store_true", default=False,
+                       help='grava artistas como texto único "A, B" '
+                            "(sobrescreve config.ini)")
     _add_retro_args(p)
     return p
 

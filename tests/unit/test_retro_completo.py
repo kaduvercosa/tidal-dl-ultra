@@ -122,6 +122,7 @@ def test_tags_retagueia_pela_api_preservando_o_resto(tmp_path, capsys):
     api = ApiFalsa()
     rc = asyncio.run(cmd_tags(
         _args(DIR=str(tmp_path)), directory=str(tmp_path), api=api,
+        settings=TidalDLSettings(multi_value_tags=True),
         journal_base=str(tmp_path / "cfg"),
     ))
     assert rc == 0
@@ -151,6 +152,7 @@ def test_tags_so_com_album_casa_numero_e_sem_id_normaliza(tmp_path, capsys):
     api = ApiFalsa()
     rc = asyncio.run(cmd_tags(
         _args(DIR=str(tmp_path)), directory=str(tmp_path), api=api,
+        settings=TidalDLSettings(multi_value_tags=True),
         journal_base=str(tmp_path / "cfg"),
     ))
     assert rc == 0

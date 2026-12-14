@@ -341,7 +341,9 @@ def test_comparar_diferentes(arquivo, capsys):
 def test_comparar_sem_login_so_simula_tags(tmp_path, capsys):
     caminho = flac_minimo(tmp_path / "01. Um.flac", dict(TAGS_COMPLETAS))
     # Tag crua via mutagen (o gravar_tags já normalizaria na escrita):
-    # ARTIST multivalorado num texto só é o que a simulação do `tags` quebra.
+    # ARTIST multivalorado num texto só NÃO é mais quebrado pela simulação
+    # do `tags` offline sem multi-tags (padrão desligado, igual ao qobuz):
+    # texto único já é o normalizado.
     from mutagen.flac import FLAC
 
     audio = FLAC(caminho)
@@ -350,7 +352,7 @@ def test_comparar_sem_login_so_simula_tags(tmp_path, capsys):
     assert run(comparar_com_tidal(caminho, api=None)) == 0
     out = capsys.readouterr().out
     assert "sem login" in out
-    assert "SIMULAÇÃO DO `tags`" in out and "ARTIST" in out
+    assert "SIMULAÇÃO DO `tags`" in out and "já normalizado" in out
 
 
 def test_comparar_recusa_pasta_e_formato(tmp_path, arquivo, capsys):

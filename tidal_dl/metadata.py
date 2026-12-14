@@ -434,17 +434,21 @@ def build_tags(
         )
     # --multi-tags: artistas estruturados viram valores múltiplos no
     # próprio campo (lista exata do modelo, sem quebrar nome com
-    # vírgula); campo com um artista só continua texto único.
+    # vírgula), inclusive os *SORT, igual ao qobuz; campo com um artista
+    # só continua texto único.
     if getattr(settings, "multi_value_tags", False):
-        nomes_faixa = list(dict.fromkeys(a.name for a in track.artists if a.name))
+        nomes_faixa = _nomes_faixa(track)
         if len(nomes_faixa) > 1 and "ARTIST" in resultado:
             resultado["ARTIST"] = nomes_faixa
-        principais = [a for a in album.artists if (a.type or "").upper() == "MAIN"]
-        nomes_album = list(
-            dict.fromkeys(a.name for a in (principais or album.artists) if a.name)
-        )
+            if "ARTISTSORT" in resultado:
+                resultado["ARTISTSORT"] = [make_sort_name(n) for n in nomes_faixa]
+        nomes_album = _nomes_album(album)
         if len(nomes_album) > 1 and "ALBUMARTIST" in resultado:
             resultado["ALBUMARTIST"] = nomes_album
+            if "ALBUMARTISTSORT" in resultado:
+                resultado["ALBUMARTISTSORT"] = [
+                    make_sort_name(n) for n in nomes_album
+                ]
     return resultado
 
 

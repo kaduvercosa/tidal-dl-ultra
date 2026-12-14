@@ -20,7 +20,12 @@ se apaga), salvo se ``no_genre_tag`` estiver ligado; ReplayGain de álbum
 existente fica (só o manifesto de playback o traz, e retaguear não baixa
 áudio). Os toggles ``no_*_tag``/``no_link_tags``/``no_album_url_tag`` do
 config.ini valem aqui como no download: campo desligado não é regravado
-e o valor velho sai do arquivo (ver ``_campos_desligados``). O COMMENT técnico
+e o valor velho sai do arquivo (ver ``_campos_desligados``). O
+``multi_value_tags`` também vale (flag ``--multi-tags``/
+``--no-multi-tags`` por execução, por cima do config, igual ao qobuz):
+ligado, artista vira valores múltiplos no próprio campo; desligado,
+texto único ``"A, B"`` -- inclusive na normalização local, que antes
+dividia sempre. O COMMENT técnico
 existente é preservado (ele registra a qualidade ENTREGUE no download,
 que o retroativo não conhece), só ganhando as linhas de link que
 faltarem; sem COMMENT, um é montado sem alegar qualidade entregue.
@@ -136,10 +141,19 @@ def _campos_desligados(settings: Any) -> frozenset:
 
 
 def _opcoes(settings: Any, remover: frozenset = frozenset()):
-    """``OpcoesTags`` do retroativo: remoção + link tags conforme config."""
-    from ultra_core.tags import OpcoesTags  # noqa: PLC0415
+    """``OpcoesTags`` do retroativo: remoção + link tags + multi-tags.
 
+    Multi-tags desligado (padrão) passa ``multi_value_fields`` vazio,
+    como o download (``metadata._opcoes_download``): o núcleo não quebra
+    ``"A, B"`` por conta própria, nem na normalização local nem na
+    remontagem pela API. Ligado, vale o padrão do núcleo (divide os
+    campos multivalorados), igual ao qobuz.
+    """
+    from ultra_core.tags import CAMPOS_MULTI_VALOR_PADRAO, OpcoesTags  # noqa: PLC0415
+
+    multi = bool(getattr(settings, "multi_value_tags", False))
     return OpcoesTags(
+        multi_value_fields=CAMPOS_MULTI_VALOR_PADRAO if multi else frozenset(),
         remover_chaves=frozenset(remover) | _campos_desligados(settings),
         aplicar_link_tags=not getattr(settings, "no_link_tags", False),
     )
@@ -526,6 +540,9 @@ async def cmd_tags(
     else:
         modo = "normalizar local (sem login; rode `tidal-dl login` p/ a API)"
     ui.kv("Modo", modo)
+    ui.kv("Multi-tags",
+          "ATIVADO" if getattr(settings, "multi_value_tags", False)
+          else "DESATIVADO")
     if workers > 1:
         ui.kv("Workers", workers)
 
