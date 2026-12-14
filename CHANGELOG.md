@@ -1,6 +1,6 @@
 # Changelog
 
-## Não lançado
+## [0.5.1] - 2026-12-14
 
 - **Assistente de primeira configuração em 6 etapas:** boas-vindas em
   caixa listando as etapas, cor de destaque primeiro (já aplicada e
