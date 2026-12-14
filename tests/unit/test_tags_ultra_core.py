@@ -16,7 +16,12 @@ from ultra_core.tags import OpcoesTags, VocabularioServico, gravar_tags, ler_cap
 
 from tidal_dl import metadata as md
 from tidal_dl.commands import build_parser
+from tidal_dl.settings import TidalDLSettings
 from tidal_dl.tags_cmd import cmd_tags, processar_arquivo
+
+# A normalização só divide multivalorado com multi-tags ligado (igual ao
+# qobuz); estes testes de contrato exercitam esse modo.
+MULTI = TidalDLSettings(multi_value_tags=True)
 
 VOCAB_QOBUZ = VocabularioServico(
     nome_fonte="Qobuz",
@@ -206,7 +211,7 @@ def _semear_qobuz(path):
 
 def test_contrato_vocabulario_qobuz_sem_perda(arquivo):
     _semear_qobuz(arquivo)
-    resultado = processar_arquivo(arquivo)
+    resultado = processar_arquivo(arquivo, settings=MULTI)
     # Normalizou o que é conhecido (multivalorado quebrado)...
     assert any(m.startswith("ARTIST:") for m in resultado.mudancas)
     lidas = ler_tags(arquivo, VOCAB_QOBUZ)
@@ -218,7 +223,7 @@ def test_contrato_vocabulario_qobuz_sem_perda(arquivo):
     assert lidas["COMMENT"] == [COMENTARIO_QOBUZ]
     assert ler_capa(arquivo) == png_minimo()
     # Idempotente: rodar de novo não muda mais nada (prévia == regravação).
-    assert processar_arquivo(arquivo).mudancas == []
+    assert processar_arquivo(arquivo, settings=MULTI).mudancas == []
 
 
 def test_contrato_mp3_frame_wxxx_do_qobuz_fica_wxxx(tmp_path):
@@ -261,7 +266,7 @@ def test_link_tag_tidal_orfa_sai_na_normalizacao(tmp_path):
 def test_dry_run_mostra_e_nao_altera(arquivo):
     _semear_qobuz(arquivo)
     antes = hashlib.sha256(open(arquivo, "rb").read()).hexdigest()
-    resultado = processar_arquivo(arquivo, dry_run=True)
+    resultado = processar_arquivo(arquivo, dry_run=True, settings=MULTI)
     assert resultado.mudancas  # ARTIST seria quebrado
     assert hashlib.sha256(open(arquivo, "rb").read()).hexdigest() == antes
     assert ler_tags(arquivo, VOCAB_QOBUZ)["ARTIST"] == ["A, B"]
@@ -283,7 +288,8 @@ def test_cmd_tags_varre_pasta_e_ignora_mp4(tmp_path, capsys):
     (tmp_path / "notas.txt").write_text("nada")
     bytes_video = open(video, "rb").read()
     args = SimpleNamespace(DIR=str(tmp_path), dry_run=False, limit=None)
-    assert asyncio.run(cmd_tags(args, directory=str(tmp_path))) == 0
+    assert asyncio.run(cmd_tags(args, directory=str(tmp_path),
+                                settings=MULTI)) == 0
     out = capsys.readouterr().out
     assert "TAGS RETROATIVAS" in out and "Regravados" in out
     for ext in CRIADORES:
@@ -296,7 +302,8 @@ def test_cmd_tags_varre_pasta_e_ignora_mp4(tmp_path, capsys):
 def test_cmd_tags_dry_run_e_pasta_inexistente(tmp_path, capsys):
     _semear_qobuz(flac_minimo(tmp_path / "a.flac"))
     args = SimpleNamespace(DIR=str(tmp_path), dry_run=True, limit=1)
-    assert asyncio.run(cmd_tags(args, directory=str(tmp_path))) == 0
+    assert asyncio.run(cmd_tags(args, directory=str(tmp_path),
+                                settings=MULTI)) == 0
     out = capsys.readouterr().out
     assert "simulação" in out and "ARTIST:" in out
     assert ler_tags(str(tmp_path / "a.flac"), VOCAB_QOBUZ)["ARTIST"] == ["A, B"]
@@ -308,7 +315,7 @@ def test_nome_com_virgula_nao_e_quebrado(tmp_path):
     path = flac_minimo(tmp_path / "a.flac")
     gravar_tags(path, {"TITLE": "Faixa", "ARTIST": "Tyler, The Creator, Outro"},
                 opcoes=SEM_QUEBRA)
-    processar_arquivo(path)
+    processar_arquivo(path, settings=MULTI)
     assert ler_tags(path)["ARTIST"] == ["Tyler, The Creator", "Outro"]
 
 

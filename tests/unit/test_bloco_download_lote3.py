@@ -263,6 +263,8 @@ def test_build_tags_multi_e_musicbrainz():
     )
     assert tags["ARTIST"] == ["Art", "Convidado"]
     assert tags["ALBUMARTIST"] == ["Art", "Outro"]
+    assert tags["ARTISTSORT"] == ["Art", "Convidado"]
+    assert tags["ALBUMARTISTSORT"] == ["Art", "Outro"]
     assert tags["MUSICBRAINZ_TRACKID"] == "t1"
     assert tags["MUSICBRAINZ_ARTISTID"] == ["x1", "x2"]
 
