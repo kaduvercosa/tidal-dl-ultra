@@ -51,7 +51,7 @@ def test_build_tags_completo():
                          "explicit": True, "isrc": "I1", "replayGain": -6.5, "peak": 0.98, "bpm": 120})
     s = Stream(5, "LOSSLESS", "flac", ["u"], album_replay_gain=-7.0, album_peak=0.99)
     tags = md.build_tags(t, _album(), s, lyrics="la")
-    assert tags["TITLE"] == "S (Live)" and tags["TRACKNUMBER"] == "3" and tags["TRACKTOTAL"] == "10"
+    assert tags["TITLE"] == "S (Live) 🅴"  # TITLE com 🅴 (lote 2) and tags["TRACKNUMBER"] == "3" and tags["TRACKTOTAL"] == "10"
     assert tags["REPLAYGAIN_TRACK_GAIN"] == "-6.5 dB" and tags["REPLAYGAIN_ALBUM_PEAK"] == "0.99"  # cru, igual ao qobuz
     assert tags["TIDALTRACKID"] == "5" and tags["TIDALALBUMID"] == "1" and tags["BARCODE"] == "123"
     assert tags["ITUNESADVISORY"] == "1" and tags["BPM"] == "120" and tags["LYRICS"] == "la"

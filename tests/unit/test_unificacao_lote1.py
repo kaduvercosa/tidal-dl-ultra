@@ -221,6 +221,6 @@ def test_wizard_grava_accent_color(tmp_path, monkeypatch):
         "",                        # confirmar cor
     ])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(respostas))
-    args = SimpleNamespace(show=False)
+    args = SimpleNamespace(show=False, acao="reset", yes=True)  # assistente explícito (lote 2)
     assert asyncio.run(cli.cmd_config(args, {"config_file": str(cfg)})) == 0
     assert "accent_color = 100;220;160" in cfg.read_text(encoding="utf-8")

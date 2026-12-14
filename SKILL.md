@@ -176,7 +176,7 @@ Versão do pacote: `0.4.0` (`tidal_dl/__init__.py`).
   chaves antigas migram, nova manda; `max_workers` padrão 3,
   `embedded/saved_art_size` padrão `org`). `config
   show|path|get|set|completar|reset`, assistente com `escolher_accent` do
-  núcleo; bônus `completion` (parser real), `update` (só confere no PyPI),
+  núcleo; bônus `completion` (parser real), `update` (confere e instala: --check/-y/--json, igual ao qobuz),
   `proxy`/`--proxy`, `--progress-json`, `--ui`, `--log-level`, `-v`.
   Fora desta fatia de propósito: `retry`, `sync/import-playlist`, hooks,
   perfis (inspetor completo entrou em fatia própria, ver acima). Multi-disco: subpasta `CD 01` + nome normal

@@ -6,7 +6,8 @@ Portado dos scripts de diagnóstico do libsync (``env-doctor.sh``,
 ``check-sentinels.sh``, ``album-status-report.sh``, ``check-dedup.sh``),
 unificados num comando só. Regras herdadas:
 
-  * SOMENTE LEITURA: não instala nada, não faz rede, não grava nada.
+  * SOMENTE LEITURA, a não ser com ``--fix`` (ver ``apply_fixes``):
+    não instala nada, não faz rede.
   * Níveis PASS / WARN / FAIL; só FAIL derruba o código de saída.
   * Nunca imprime segredo (tokens/senhas): só diz se existem.
 
@@ -44,6 +45,15 @@ OPTIONAL_MODULES = {
 class Check:
     level: str
     name: str
+    detail: str = ""
+
+
+@dataclass
+class Fix:
+    """Resultado de uma correção tentada por ``doctor --fix``."""
+
+    name: str
+    ok: bool
     detail: str = ""
 
 
@@ -99,7 +109,7 @@ def check_platform() -> list[Check]:
 def check_config(config_file: str) -> list[Check]:
     out: list[Check] = []
     if not os.path.isfile(config_file):
-        return [Check(WARN, "config.ini", f"não encontrado: {config_file} (usará os padrões; `tidal-dl config` cria)")]
+        return [Check(WARN, "config.ini", f"não encontrado: {config_file} (usará os padrões; `tidal-dl config reset` cria)")]
     out.append(Check(PASS, "config.ini", config_file))
     if os.name == "posix":
         mode = stat.S_IMODE(os.stat(config_file).st_mode)
@@ -259,6 +269,39 @@ def check_sentinels(directory: Optional[str]) -> list[Check]:
     return [Check(PASS, "Sentinelas", f"{len(records)} álbum(ns) com sentinela consistente")]
 
 
+def apply_fixes(
+    *, config_file: str, directory: Optional[str],
+    credentials_file: Optional[str] = None,
+) -> list[Fix]:
+    """Corrige só o que é seguro e não perde nada (``doctor --fix``).
+
+    Mesmo padrão do qobuz-dl-ultra: chmod 600 no config.ini (e no token,
+    que aqui é arquivo próprio) e criar a pasta de downloads que falta.
+    Nada é apagado nem reescrito.
+    """
+    fixes: list[Fix] = []
+    for nome, caminho in (("Permissão do config", config_file),
+                          ("Permissão do token", credentials_file)):
+        if not caminho or not os.path.isfile(caminho) or os.name != "posix":
+            continue
+        mode = stat.S_IMODE(os.stat(caminho).st_mode)
+        if mode & 0o077:
+            try:
+                os.chmod(caminho, 0o600)
+                fixes.append(Fix(nome, True, f"{oct(mode)} -> 0o600"))
+            except OSError as exc:
+                fixes.append(Fix(nome, False, str(exc)))
+    if directory:
+        pasta = os.path.expanduser(directory)
+        if not os.path.isdir(pasta):
+            try:
+                os.makedirs(pasta, exist_ok=True)
+                fixes.append(Fix("Pasta de downloads", True, f"criada: {pasta}"))
+            except OSError as exc:
+                fixes.append(Fix("Pasta de downloads", False, f"{pasta}: {exc}"))
+    return fixes
+
+
 def run_checks(
     *, config_file: str, downloads_db: str, library_db: str, directory: Optional[str],
     credentials_file: Optional[str] = None,
@@ -290,7 +333,7 @@ def resolve_directory(config_file: str) -> Optional[str]:
 # Próximo passo sugerido por checagem com aviso/falha (painel do doctor).
 _ACOES = (
     ("Login", "rode `tidal-dl login` (PKCE, Lossless/Hi-Res)"),
-    ("config.ini", "rode `tidal-dl config` para criar pelo assistente"),
+    ("config.ini", "rode `tidal-dl config reset` para criar pelo assistente"),
     ("Valores do config", "corrija a chave nomeada ou rode `tidal-dl config completar`"),
     ("Dependências", "rode `pip install -U tidal-dl-ultra`"),
     ("Pasta de downloads", "confira `directory` com `tidal-dl config get directory`"),
@@ -334,3 +377,16 @@ def render(results: list[Check]) -> int:
 
 def to_json(results: list[Check]) -> list[dict]:
     return [asdict(r) for r in results]
+
+
+def render_fixes(fixes: list[Fix]) -> None:
+    """Painel com o que o ``--fix`` fez (mesmo desenho do qobuz)."""
+    from tidal_dl import ui
+
+    painel = ui.painel("🔧 CORREÇÕES")
+    if not fixes:
+        painel.ok("Nada a corrigir automaticamente.")
+    for fix in fixes:
+        linha = f"{fix.name}: {fix.detail}" if fix.detail else fix.name
+        (painel.ok if fix.ok else painel.error)(linha)
+    painel.emit()

@@ -50,6 +50,24 @@ QUALITY_SHORT = {
     "LOW": "AAC ~96k", "HIGH": "AAC 320k", "LOSSLESS": "FLAC 16bit", "HI_RES_LOSSLESS": "FLAC 24bit",
 }
 
+# Sentinelas de navegação da TUI (mesmas teclas do qobuz: n/m/b). O
+# _tui_select devolve (sentinela, -1) e quem chamou decide o fluxo.
+NAV_NEW_SEARCH = "__tidal_nav_new_search__"
+NAV_HOME = "__tidal_nav_home__"
+NAV_ARTIST = "__tidal_nav_artist__"
+# Critérios do ciclo [o] e das teclas diretas a/y/Y (iguais nos dois).
+CRITERIOS_ORDENACAO = ("relevancia", "data_desc", "titulo", "artista", "qualidade")
+TECLAS_ORDENACAO = {"a": "titulo", "y": "data_desc", "Y": "data_asc"}
+
+
+def proximo_criterio(atual: str) -> str:
+    """Próximo critério do ciclo [o] (data_asc entra no ciclo como data_desc)."""
+    if atual not in CRITERIOS_ORDENACAO:
+        return CRITERIOS_ORDENACAO[0]
+    return CRITERIOS_ORDENACAO[
+        (CRITERIOS_ORDENACAO.index(atual) + 1) % len(CRITERIOS_ORDENACAO)
+    ]
+
 
 # ==============================================================================
 # TUI de seleção em tela cheia (prompt_toolkit) sobre a base do ultra-core:
@@ -66,13 +84,17 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
     tons do accent são os do ultra-core -- o mesmo seletor do qobuz. A
     tela (key bindings/navegação) é local, como o núcleo prevê.
 
-    Atalhos: ↑/↓ ou j/k move; PageUp/PageDown pula 10; g/G primeiro/
-    último; 1-9 pula direto; ``o`` ordena (relevância/data/título/
-    artista/qualidade); ``c`` alterna compacto; espaço/t (multi) marca
-    um/todos; Enter confirma; Ctrl+C/Esc cancela.
+    Atalhos (os mesmos do qobuz): ↑/↓ ou j/k move; PageUp/PageDown pula
+    10; g/G primeiro/último; 1-9 pula direto; ``o`` ordena em ciclo
+    (relevância/data/título/artista/qualidade); ``a`` título, ``y`` data
+    novo→antigo, ``Y`` data antigo→novo; ``n`` nova pesquisa e ``m`` menu
+    inicial (listas de resultados); ``b`` volta ao artista (álbum/faixa);
+    ``c`` alterna compacto; espaço/t (multi) marca um/todos; Enter
+    confirma; Ctrl+C/Esc cancela.
 
-    Retorna lista de ``(item, índice_original)`` (multi) ou a tupla
-    única; Ctrl+C/Esc propaga KeyboardInterrupt.
+    Retorna lista de ``(item, índice_original)`` (multi), a tupla única ou
+    ``(NAV_*, -1)`` nas teclas de navegação; Ctrl+C/Esc propaga
+    KeyboardInterrupt.
     """
     from ultra_core.ui.seletor import (
         fragmentos_compactos,
@@ -91,8 +113,7 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
     for idx, opt in enumerate(options_dicts):
         meta = dict(opt.get("meta", {})) if isinstance(opt, dict) else {}
         entradas.append({**meta, "_opt": opt, "_idx": idx})
-    criterios = ["relevancia", "data_desc", "titulo", "artista", "qualidade"]
-    criterio = ordenar if ordenar in criterios else "relevancia"
+    criterio = ordenar if ordenar in CRITERIOS_ORDENACAO else "relevancia"
 
     def _ordenar(crit):
         if crit == "qualidade":
@@ -105,6 +126,15 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
                 key=lambda e: int(qualidade_classe(e.get("quality"))[-1]),
                 reverse=True,
             )
+        if crit == "data_asc":
+            def _ano(e):
+                try:
+                    return int(str(e.get("year", "") or "")[:4])
+                except ValueError:
+                    return 0
+
+            # Sem ano sempre no fim, como no qobuz.
+            return sorted(entradas, key=lambda e: (_ano(e) == 0, _ano(e)))
         return ordenar_itens(entradas, crit)
 
     ordem = _ordenar(criterio)
@@ -146,15 +176,44 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
     for _digit in range(1, 10):
         bindings.add(str(_digit))(_salto(_digit))
 
-    @bindings.add("o")
-    def _(event):
+    def _aplicar_criterio(novo):
         nonlocal criterio, ordem, cursor_pos
-        criterio = criterios[(criterios.index(criterio) + 1) % len(criterios)]
+        criterio = novo
         atual = ordem[cursor_pos]["_idx"] if ordem else None
         ordem = _ordenar(criterio)
         cursor_pos = next(
             (i for i, e in enumerate(ordem) if e["_idx"] == atual), 0
         )
+
+    @bindings.add("o")
+    def _(event):
+        _aplicar_criterio(proximo_criterio(criterio))
+
+    def _tecla_ordenacao(crit):
+        def _handler(event):
+            _aplicar_criterio(crit)
+
+        return _handler
+
+    for _tecla, _crit in TECLAS_ORDENACAO.items():
+        bindings.add(_tecla)(_tecla_ordenacao(_crit))
+
+    if item_category != "filter":
+        @bindings.add("n")
+        def _(event):
+            event.app.exit(result=(NAV_NEW_SEARCH, -1))
+
+        @bindings.add("m")
+        def _(event):
+            event.app.exit(result=(NAV_HOME, -1))
+
+    def _ir_para_artista(event):
+        # b: volta ao artista do item sob o cursor (id vai junto).
+        artista_id = ordem[cursor_pos].get("artist_id") if ordem else None
+        event.app.exit(result=(NAV_ARTIST, artista_id))
+
+    if item_category in {"album", "track"}:
+        bindings.add("b")(_ir_para_artista)
 
     @bindings.add("c")
     def _(event):
@@ -426,12 +485,16 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
             ))
         if is_multi:
             res.append(("class:checkbox", f" * Selecionados: {len(selected_indices)}\n"))
-            msg = (" [↑↓/jk] Mover  [Espaço] Selecionar  [t] Todos  [o] Ordenar"
-                   "  [c] Compacto  [Enter] Confirmar")
+            msg = (" [↑↓/jk] Mover  [Espaço] Selecionar  [t] Todos  [o/a/y/Y] Ordenar"
+                   "  [n] Nova pesquisa  [m] Menu  [b] Artista  [c] Compacto  [Enter] Confirmar")
         elif item_category == "artist":
-            msg = " [↑↓/jk] Mover  [o] Ordenar  [c] Compacto  [Enter] Abrir artista"
-        else:
+            msg = (" [↑↓/jk] Mover  [o/a/y/Y] Ordenar  [n] Nova pesquisa"
+                   "  [m] Menu  [c] Compacto  [Enter] Abrir artista")
+        elif item_category == "filter":
             msg = " [↑↓/jk] Mover  [o] Ordenar  [c] Compacto  [Enter] Confirmar"
+        else:
+            msg = (" [↑↓/jk] Mover  [o/a/y/Y] Ordenar  [n] Nova pesquisa"
+                   "  [m] Menu  [c] Compacto  [Enter] Confirmar")
         from ultra_core.ui.texto import truncar
 
         res.append(("class:footer", truncar(msg, max(8, columns - 1)) + "\n"))
@@ -865,7 +928,15 @@ class TidalDL:
             ok = await self.download_from_id(ident, kind) and ok
         return ok
 
-    async def interactive(self, query: str, kind: str = "album", ask=None) -> bool:
+    def _limite_busca(self, limit: int | None = None) -> int:
+        """Limite da busca: flag > ``default_limit`` do config (padrão 500)."""
+        if limit is None:
+            limit = int(getattr(self.settings, "default_limit", 500) or 500)
+        return max(1, int(limit))
+
+    async def interactive(
+        self, query: str, kind: str = "album", ask=None, limit: int | None = None
+    ) -> bool:
         """Busca e abre a TUI de seleção em tela cheia (prompt_toolkit) --
         tabela alinhada em telas largas, cartões em telas estreitas, seleção
         múltipla com [espaço]/[t], atalhos 1-9/g/G, Ctrl+C/Esc cancela
@@ -879,23 +950,12 @@ class TidalDL:
         ignorado (a seleção agora é sempre pela TUI); testes devem mockar
         o ``_tui_select`` deste módulo.
         """
-        items = await self.search(kind, query, limit=20)
+        items = await self.search(kind, query, limit=self._limite_busca(limit))
         if not items:
             ui.warn(f"Nada encontrado para: {query}")
             return False
-        options = [self._search_option(kind, it) for it in items]
-        try:
-            picks = await _tui_select(f"RESULTADOS: {query}", options, is_multi=True, item_category=kind, **self._seletor_kwargs())
-        except KeyboardInterrupt:
-            ui.info("Cancelado.")
-            return False
-        if not picks:
-            ui.info("Nada selecionado.")
-            return False
-        ok = True
-        for opt, _idx in picks:
-            ok = await self.download_from_id(opt["id"], kind) and ok
-        return ok
+        ok = await self._select_and_download(f"RESULTADOS: {query}", kind, items)
+        return ok if ok in (NAV_HOME, NAV_NEW_SEARCH) else bool(ok)
 
     @staticmethod
     def _search_option(kind: str, item: dict) -> dict:
@@ -910,6 +970,7 @@ class TidalDL:
                 "title": a.full_title, "artist": a.album_artist, "type": a.release_type,
                 "year": a.year, "date": a.release_date,
                 "tracks_count": a.number_of_tracks, "quality": ql,
+                "artist_id": a.artist.id or (a.artists[0].id if a.artists else None),
             }}
         if kind == "track":
             t = Track.from_dict(item)
@@ -918,6 +979,7 @@ class TidalDL:
                 "title": t.full_title, "artist": t.artist_names, "album": t.album_title,
                 "type": "Faixa", "duration": human_duration(t.duration),
                 "year": t.year, "date": t.release_date, "quality": ql,
+                "artist_id": t.artist.id or (t.artists[0].id if t.artists else None),
             }}
         if kind == "playlist":
             p = Playlist.from_dict(item)
@@ -961,7 +1023,9 @@ class TidalDL:
                 ok = await self._interactive_favorites_menu()
             else:
                 ok = await self._interactive_search_loop(self._TYPE_MENU[choice])
-            any_ok = any_ok or ok
+            if ok in (NAV_HOME, NAV_NEW_SEARCH):
+                continue  # [m]/[n] nos resultados: volta ao menu inicial
+            any_ok = any_ok or bool(ok)
             # Uma invocação interativa executa uma seleção/download. Não
             # reabra automaticamente o menu depois que a operação terminou.
             return any_ok
@@ -982,12 +1046,13 @@ class TidalDL:
         kind = self._TYPE_MENU[choice]
         method = getattr(self.api, self._FAVORITE_PAGE_METHOD[kind])
         try:
-            page = await method(limit=100)
+            page = await method(limit=self._limite_busca())
         except TidalDLException as exc:
             ui.error(f"Não deu pra buscar seus favoritos: {exc}")
             return False
         raw_items = [e.get("item") if isinstance(e.get("item"), dict) else e for e in (page.items or [])]
-        return await self._select_and_download(f"MEUS FAVORITOS: {choice}", kind, raw_items)
+        ok = await self._select_and_download(f"MEUS FAVORITOS: {choice}", kind, raw_items)
+        return ok if ok in (NAV_HOME, NAV_NEW_SEARCH) else bool(ok)
 
     async def _interactive_search_loop(self, kind: str) -> bool:
         """Pede o termo (caixa de busca do núcleo, com histórico ↑/↓) e
@@ -1055,23 +1120,40 @@ class TidalDL:
             query = query.strip()
             if not query:
                 continue
-            items = await self.search(kind, query, limit=20)
+            items = await self.search(kind, query, limit=self._limite_busca())
             if not items:
                 ui.warn(f"Nada encontrado para: {query}")
                 continue
             ok = await self._select_and_download(f"RESULTADOS: {query}", kind, items)
-            any_ok = any_ok or ok
+            if ok == NAV_NEW_SEARCH:
+                continue  # [n]: nova pesquisa do mesmo tipo
+            if ok == NAV_HOME:
+                return NAV_HOME  # [m]: menu inicial (interactive_menu reabre)
+            any_ok = any_ok or bool(ok)
             return any_ok
 
-    async def _select_and_download(self, title: str, kind: str, raw_items: list[dict]) -> bool:
+    async def _select_and_download(self, title: str, kind: str, raw_items: list[dict]):
         """Tabela de seleção (múltipla) a partir de uma lista já buscada
-        (busca normal OU favoritos) + download do que for escolhido."""
+        (busca normal OU favoritos) + download do que for escolhido.
+
+        Devolve True/False, ou a sentinela NAV_* quando a pessoa aperta
+        n/m (quem chamou decide o fluxo); b baixa a discografia do artista
+        do item focado, como o "voltar ao artista" do qobuz.
+        """
         options = [self._search_option(kind, it) for it in raw_items]
         try:
             picks = await _tui_select(title, options, is_multi=True, item_category=kind, **self._seletor_kwargs())
         except KeyboardInterrupt:
             ui.info("Cancelado.")
             return False
+        if isinstance(picks, tuple) and picks and isinstance(picks[0], str) \
+                and picks[0].startswith("__tidal_nav_"):
+            if picks[0] == NAV_ARTIST:
+                if picks[1]:
+                    return await self.download_from_id(picks[1], "artist")
+                ui.warn("Este item não informa o artista.")
+                return False
+            return picks[0]
         if not picks:
             ui.info("Nada selecionado.")
             return False
