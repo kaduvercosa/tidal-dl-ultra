@@ -16,4 +16,4 @@ def pytest_runtest_logreport(report):
     if report.failed:
         detalhe = str(report.longrepr)[-1500:].replace("%", "%25")
         detalhe = detalhe.replace("\r", "%0D").replace("\n", "%0A")
-        print(f"::error title={report.nodeid}::{detalhe}", flush=True)
+        os.write(2, f"\n::error title={report.nodeid}::{detalhe}\n".encode())
