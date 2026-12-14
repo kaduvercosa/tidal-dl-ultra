@@ -39,7 +39,12 @@ speed = ["rapidfuzz", "brotli"]
 analyze = ["numpy"]
 keyring = ["keyring"]
 video = ["cryptography"]
-all = ["tidal-dl-ultra[speed,keyring,video,analyze]", "platformdirs"]
+# Fingerprint de áudio do --find-duplicates (Chromaprint/AcoustID): o
+# pyacoustid é Python puro, mas chama o programa fpcalc, que o pip não
+# instala e não existe no a-Shell; sem os dois a flag degrada para o
+# híbrido MD5/ID/metadados, com aviso. Nada compilado é obrigatório.
+duplicates = ["pyacoustid"]
+all = ["tidal-dl-ultra[speed,keyring,video,analyze,duplicates]", "platformdirs"]
 dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "mypy", "vulture>=2.11"]
 
 [project.scripts]
@@ -87,6 +92,12 @@ ignore_missing_imports = true
 # instalado no ambiente de tipagem (a-Shell/CI sem o extra).
 [[tool.mypy.overrides]]
 module = ["numpy", "numpy.*"]
+ignore_missing_imports = true
+
+# Extra opcional do --find-duplicates (pyacoustid): idem, pode não estar
+# instalado no ambiente de tipagem.
+[[tool.mypy.overrides]]
+module = ["acoustid", "acoustid.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

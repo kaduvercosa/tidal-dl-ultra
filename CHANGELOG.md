@@ -2,6 +2,20 @@
 
 ## Não lançado
 
+- **`--find-duplicates` na raiz, igual ao qobuz:** a flag legada
+  `--find-duplicates [PASTA]` (sem pasta, a do `config.ini`) lista os
+  grupos de faixas repetidas agrupando pelo fingerprint de áudio
+  Chromaprint/AcoustID — a mesma gravação mesmo com tags ou formato
+  diferentes — com a mesma saída e o mesmo código de saída 0 do
+  qobuz-dl-ultra em qualquer resultado da varredura. Precisa do extra
+  opcional novo `duplicates` (`pip install "tidal-dl-ultra[duplicates]"`,
+  pyacoustid) e do programa `fpcalc` do Chromaprint, que o pip não
+  instala; sem um dos dois (no a-Shell é o normal: nada compilado é
+  obrigatório) a flag avisa o que falta, com a instrução de instalação,
+  e degrada para o híbrido do comando `duplicates` (MD5 do áudio FLAC,
+  ID/ISRC, metadados), sem abortar. Varre FLAC/MP3/M4A e pula a pasta
+  `_duplicatas`, como o resto da biblioteca. O `doctor` passa a mostrar
+  o módulo opcional `acoustid` e o binário `fpcalc` (WARN quando falta).
 - **Multi-tags do retroativo igual ao qobuz:** `tidal-dl tags` ganha
   `--multi-tags`/`--no-multi-tags` (grupo mutuamente exclusivo,
   precedência CLI > `multi_value_tags` do config.ini), com o modo no

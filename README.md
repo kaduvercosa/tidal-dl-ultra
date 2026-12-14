@@ -82,7 +82,7 @@ Dicas para o a-Shell:
 * Deixe a tela ligada durante downloads longos (o iOS suspende apps em segundo plano).
 * Em rede móvel ruim use `--concurrency 1`.
 * `python -m tidal_dl doctor` mostra o que falta, sem mexer em nada.
-* Sem ffmpeg tudo funciona: o remux FLAC é interno (o `inspect --completo`/espectral só degrada com aviso). A análise espectral do `inspect` usa o extra opcional `analyze` (numpy, compilado): `pip install "tidal-dl-ultra[analyze]"`; sem ele, o relatório sai sem o veredito de autenticidade.
+* Sem ffmpeg tudo funciona: o remux FLAC é interno (o `inspect --completo`/espectral só degrada com aviso). A análise espectral do `inspect` usa o extra opcional `analyze` (numpy, compilado): `pip install "tidal-dl-ultra[analyze]"`; sem ele, o relatório sai sem o veredito de autenticidade. O fingerprint de áudio do `--find-duplicates` usa o extra opcional `duplicates` (pyacoustid) e o programa `fpcalc`; sem eles, a flag degrada para MD5/ID/metadados com aviso.
 
 ### 💻 Desktop / servidor
 
@@ -132,6 +132,7 @@ tidal-dl inspect ~/Music/Album/Artista\ -\ Álbum/01.\ Faixa.flac --completo  # 
 tidal-dl inspect ~/Music/Album/Artista\ -\ Álbum/01.\ Faixa.flac --comparar  # x Tidal + simulação do tags
 tidal-dl duplicates ~/Music                                  # faixas repetidas (só lista)
 tidal-dl duplicates ~/Music --mover                          # sobras vão p/ _duplicatas (sem apagar)
+tidal-dl --find-duplicates ~/Music                           # idem por fingerprint de áudio (Chromaprint)
 tidal-dl cleanup ~/Music                                     # temporários/pastas vazias (simula)
 tidal-dl organize ~/Music --dry-run                          # prévia da reorganização local
 tidal-dl dl https://tidal.com/browse/artist/123 --eps      # discografia (+ EPs/singles)
@@ -228,6 +229,8 @@ tidal-dl inspect [ARQUIVO_OU_PASTA] [--resumo] [--auditar] [--json] [--completo]
 **Sincronizar playlist: `sync-playlist URL`.** Compara a playlist do Tidal com a pasta local (a mesma do `dl` de playlist): baixa o que falta, move o que saiu para `_removidas/` dentro da pasta (nada é apagado; `-y` pula a confirmação) e reescreve o `.m3u8` na ordem da playlist. Arquivo sem tag `TIDALTRACKID` é reconhecido por ISRC ou título+artista e nunca é removido; remoção só acontece depois que todos os downloads novos dão certo.
 
 `duplicates` nunca apaga: `--mover` leva as sobras para `PASTA/_duplicatas` (com diário para `--desfazer`). `organize` reaplica os formatos às tags locais sem rede, sem sobrescrever destinos e com journal de undo ao lado do `config.ini`.
+
+A flag legada da raiz `--find-duplicates [PASTA]` (igual à do qobuz-dl-ultra; sem pasta, usa a do `config.ini`) só lista os grupos de faixas repetidas, agrupando pelo fingerprint de áudio Chromaprint/AcoustID — a mesma gravação mesmo com tags ou formato diferentes. Precisa do extra opcional `duplicates` (`pip install "tidal-dl-ultra[duplicates]"`, pyacoustid) **e** do programa `fpcalc` do Chromaprint, que o pip não instala (`apt install libchromaprint-tools` ou `brew install chromaprint`). Sem um dos dois — no a-Shell é o normal, nada compilado é obrigatório — a flag avisa o que falta e degrada para o híbrido do `duplicates` (MD5 do áudio FLAC, ID/ISRC, metadados), sem abortar. Sai 0 em qualquer resultado da varredura, como no qobuz.
 
 ```sh
 tidal-dl artists [--modo alfabetica|sorteio] [--sem-sincronizar] [--json]

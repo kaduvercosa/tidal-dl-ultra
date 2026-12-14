@@ -55,6 +55,9 @@ OFFLINE = {
     # API (a API é pedida sob demanda); ver artist_review/sync_db/watcher.
     "artists": "artists", "artist-review": "artists",
     "sync-db": "sync-db", "watch": "watch",
+    # Flag legada da raiz (sem subcomando, igual ao qobuz): só lista os
+    # grupos por fingerprint; ver duplicates_cmd.cmd_find_duplicates.
+    "find-duplicates": "find-duplicates",
 }
 SYNC = {"sync-favorites", "sf"}
 DOWNLOAD_CMDS = {
@@ -667,7 +670,8 @@ async def _api_retro(args, settings: TidalDLSettings, paths: dict):
 
 
 _FLAGS_COM_VALOR_GLOBAIS = frozenset(
-    {"--perfil", "--profile", "--proxy", "--ui", "--log-level"}
+    {"--perfil", "--profile", "--proxy", "--ui", "--log-level",
+     "--sync-db", "--find-duplicates", "--watch"}
 )
 
 
@@ -879,9 +883,12 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             ui.info("Não havia banco de dados para apagar.")
         return 0
 
-    # Flags legadas `--sync-db [PASTA]`/`--watch [PASTA]`: o mesmo que os
-    # subcomandos (igual ao qobuz, a flag manda sobre o subcomando).
-    for flag, comando in (("sync_db", "sync-db"), ("watch", "watch")):
+    # Flags legadas `--sync-db [PASTA]`/`--find-duplicates [PASTA]`/
+    # `--watch [PASTA]`: o mesmo que os subcomandos, quando há um (igual
+    # ao qobuz, a flag manda sobre o subcomando).
+    for flag, comando in (("sync_db", "sync-db"),
+                          ("find_duplicates", "find-duplicates"),
+                          ("watch", "watch")):
         valor = getattr(args, flag, None)
         if valor:
             command = comando
@@ -1002,6 +1009,12 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     args,
                     directory=getattr(args, "DIR", None) or directory,
                     db_path=paths["tidal_db"],
+                )
+            if kind == "find-duplicates":
+                from tidal_dl.duplicates_cmd import cmd_find_duplicates
+
+                return await cmd_find_duplicates(
+                    getattr(args, "DIR", None) or directory
                 )
             if kind == "cleanup":
                 from tidal_dl.library_cleanup import cmd_cleanup

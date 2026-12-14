@@ -137,7 +137,13 @@ Versão do pacote: `0.5.2` (`tidal_dl/__init__.py`).
 - Comandos de biblioteca (mesmas flags do qobuz): `duplicates_cmd.py`
   (+ `identidade.py` ISRC/versões e `historico.py` `track_history` no
   `tidal_dl.db`, gravado a cada download real; nunca apaga, sobras vão
-  p/ `_duplicatas` com diário), `library_cleanup.py` (simula por padrão),
+  p/ `_duplicatas` com diário; a flag legada da raiz
+  `--find-duplicates [PASTA]` lista os grupos por fingerprint
+  Chromaprint/AcoustID com o extra opcional `duplicates` (pyacoustid) +
+  programa `fpcalc`, degradando com aviso para o híbrido
+  MD5/ID/metadados sem um dos dois — a-Shell — e sai 0 em qualquer
+  resultado, como no qobuz; `doctor` conhece `acoustid`/`fpcalc`),
+  `library_cleanup.py` (simula por padrão),
   `library_organizer.py` (reaplica templates das tags locais via núcleo,
   conflito bloqueia o álbum, journal `organize_undo/` ao lado do config,
   `--undo`), `inspect_cmd.py` expandido (arquivo/pasta, `--resumo`/
