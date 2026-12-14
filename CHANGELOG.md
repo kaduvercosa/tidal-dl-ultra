@@ -184,7 +184,10 @@
   conexão sem Range; no DASH quem manda é o `--segment-workers`),
   pipeline ligado por padrão com `--max-workers > 1` (`--no-pipeline`
   desliga) e `--adaptive-workers` (falha de rede corta pela metade,
-  4 bons sobem 1). `fila baixar` aceita as opções de rede.
+  4 bons sobem 1). `fila baixar` aceita as opções de rede. No modo
+  `--atalho`, o vigia e o anel de progresso continuam recebendo sinal
+  de vida nos caminhos sequencial e paralelo de segmentos e no BTS
+  com `--limit-rate`.
 
 ## [0.4.0] - 2026-12-13
 
