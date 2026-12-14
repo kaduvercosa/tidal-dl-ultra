@@ -152,7 +152,17 @@ async def cmd_user(tidal: TidalDL, como_json: bool = False) -> int:
 
 def cmd_logout(paths: dict, settings: TidalDLSettings) -> int:
     store = CredentialStore(paths["credentials_file"], use_keyring=not settings.disable_keyring)
-    if store.delete():
+    apagou, falhas = store.delete_detalhado()
+    if falhas:
+        # Não mentir: token que ficou no keyring volta no próximo load().
+        for falha in falhas:
+            ui.error(f"Logout incompleto: {falha}.")
+        ui.warn(
+            "O login pode continuar ativo neste aparelho. Destrave o "
+            "keyring do sistema e rode `tidal-dl logout` de novo."
+        )
+        return 1
+    if apagou:
         ui.ok("Token apagado.")
     else:
         ui.info("Não havia token salvo.")
@@ -1057,6 +1067,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     config_file=paths["config_file"], downloads_db=paths["tidal_db"],
                     library_db=paths["library_db"], directory=directory,
                     credentials_file=paths["credentials_file"],
+                    use_keyring=not settings.disable_keyring,
                 )
                 if getattr(args, "json", False):
                     saida = doctor.to_json(results)

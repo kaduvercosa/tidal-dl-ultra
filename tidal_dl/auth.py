@@ -128,7 +128,14 @@ class CredentialStore:
 
             get_keyring = getattr(keyring, "get_keyring", None)
             if callable(get_keyring):
-                name = get_keyring().__class__.__name__.lower()
+                backend = get_keyring()
+                # Backend fail/null = keyring instalado sem cofre
+                # utilizável (ex.: Linux headless): vale como ausente.
+                # A classe se chama só "Keyring"; o módulo é que diz
+                # (keyring.backends.fail / .null).
+                name = (
+                    f"{type(backend).__module__}.{type(backend).__name__}"
+                ).lower()
                 if "fail" in name or "null" in name:
                     return None
             return keyring
@@ -171,23 +178,47 @@ class CredentialStore:
         creds = Credentials.from_dict(data) if isinstance(data, dict) else None
         return creds if creds and creds.access_token else None
 
-    def delete(self) -> bool:
-        """Apaga o login de TODOS os lugares (logout), mesmo com o keyring
-        desligado no config: quem pede logout quer o token fora daqui."""
+    def delete_detalhado(self) -> tuple[bool, list[str]]:
+        """Apaga o login de TODOS os lugares; devolve ``(apagou_algo, falhas)``.
+
+        Mesmo com o keyring desligado no config: quem pede logout quer o
+        token fora daqui. Falha ao apagar (keyring travado, arquivo sem
+        permissão) NÃO é engolida: volta em ``falhas`` para o ``logout``
+        não dizer "Token apagado" com o token vivo no cofre, que o
+        próximo ``load()`` ressuscitaria. Item ausente não é falha:
+        confere antes com ``get_password``/existência do arquivo.
+        """
         removed = False
+        falhas: list[str] = []
         kr = self._keyring(forcar=True)
         if kr is not None:
             try:
-                kr.delete_password(self.servico_keyring, "credentials")
+                presente = kr.get_password(self.servico_keyring, "credentials")
+            except Exception as exc:
+                presente = None
+                falhas.append(f"keyring ilegível ({exc})")
+            if presente:
+                try:
+                    kr.delete_password(self.servico_keyring, "credentials")
+                    if kr.get_password(self.servico_keyring, "credentials"):
+                        falhas.append(
+                            "o token continua no keyring após apagar")
+                    else:
+                        removed = True
+                except Exception as exc:
+                    falhas.append(f"não foi possível apagar do keyring ({exc})")
+        if os.path.exists(self.path):
+            try:
+                os.remove(self.path)
                 removed = True
-            except Exception:
-                pass
-        try:
-            os.remove(self.path)
-            removed = True
-        except OSError:
-            pass
-        return removed
+            except OSError as exc:
+                falhas.append(f"não foi possível apagar {self.path} ({exc})")
+        return removed, falhas
+
+    def delete(self) -> bool:
+        """True só se apagou algo e nada falhou (ver ``delete_detalhado``)."""
+        removed, falhas = self.delete_detalhado()
+        return removed and not falhas
 
 
 # ---------------------------------------------------------------------------

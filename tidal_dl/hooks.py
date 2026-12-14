@@ -834,9 +834,15 @@ def preparar(
     ambiente: Mapping[str, str] | None = None,
 ) -> Automacao | None:
     """Liga eventos e hooks conforme a configuração. Devolve None (e não custa
-    nada) quando o comando não baixa ou nada foi configurado."""
+    nada) quando o comando não baixa ou nada foi configurado.
+
+    Em ``--dry-run`` também devolve None: simulação não grava nada --
+    sem arquivo de eventos, sem webhook/ntfy e sem comando de sessão.
+    """
     comando = getattr(arguments, "command", None)
     if comando not in COMANDOS_DE_DOWNLOAD:
+        return None
+    if getattr(arguments, "dry_run", False):
         return None
     cfg = carregar(arguments, config, section, ambiente)
     if not cfg.algo_ligado():

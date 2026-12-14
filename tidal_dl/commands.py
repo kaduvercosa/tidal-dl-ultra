@@ -455,13 +455,16 @@ def dl_args(sub):
     p.add_argument("-b", "--blacklist", metavar="ARQUIVO", default=None,
                    help="arquivo de texto com palavras-chave para ignorar (blacklist)")
     p.add_argument("--dry-run", action="store_true", default=False,
-                   help="simula o que seria baixado sem baixar nem gravar nada")
+                   help="simula o que seria baixado sem baixar nem gravar nada "
+                        "(sem hooks/webhook/ntfy; com --tag-only, o --dry-run "
+                        "vence e nem as tags são gravadas)")
     p.add_argument("--since", metavar="DATA", type=_data_de_lancamento, default=None,
                    help="baixa apenas lançamentos a partir desta data (YYYY-MM-DD ou YYYY)")
     p.add_argument("--before", metavar="DATA", type=_data_de_lancamento, default=None,
                    help="baixa apenas lançamentos até esta data, inclusive (YYYY-MM-DD ou YYYY)")
     p.add_argument("--tag-only", action="store_true", default=False,
-                   help="reaplica as tags nos arquivos já baixados sem baixar novamente; pula ausentes")
+                   help="reaplica as tags nos arquivos já baixados sem baixar novamente; "
+                        "pula ausentes (com --dry-run, nada é gravado)")
     add_common_arg(p)
     return p
 
