@@ -10,4 +10,9 @@ if any(a.startswith(("--perfil", "--profile")) for a in _sys.argv) or (
 
     _perfil.preparar_ou_sair(_sys.argv[1:])
 
+if "--atalho" in _sys.argv:  # modo Atalho do iOS: avisar o iOS já na partida
+    from tidal_dl import _partida
+
+    _partida.ligar()
+
 __version__ = "0.4.0"

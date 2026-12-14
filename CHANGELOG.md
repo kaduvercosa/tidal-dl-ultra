@@ -1,5 +1,34 @@
 # Changelog
 
+## Não lançado
+
+- **Modo `--atalho` completo (Atalho do iOS), equivalente ao
+  qobuz-dl-ultra:** `tidal-dl dl --atalho "LINK..."` roda dentro do
+  "Execute Long Command" do a-Shell e avisa cada etapa no banner do iOS
+  (barra de progresso e Dynamic Island; título girando entre andamento
+  `[ ÁLBUM ] 1/3 · faixa 4/12`, etapa atual e nome, falha parada ~8 s).
+  Terminal silencioso e sem cores; no fim, um resumo em texto puro para
+  a notificação (status e totais na primeira linha, blocos `[ ÁLBUM ]`,
+  `[ PLAYLIST ]`, `[ FAIXAS AVULSAS ]`, `[ VÍDEO ]` e
+  `[ LINKS QUE FALHARAM ]`), com `--atalho-json` acrescentando a linha
+  JSON (`{"ok":true,"albuns":3,"novas":35,"falhas":0}`, mesmo formato do
+  irmão). Anel de progresso fino (1000 unidades por faixa: bytes em
+  0–85 %, reserva para o pós-processamento e batida de 8 s que sempre
+  anda, para o iOS não cancelar download grande), partida antecipada
+  (banner desde o primeiro segundo: `Tidal · carregando → lendo a
+  configuração → preparando → entrando na conta → lendo o link`) e vigia
+  contra travamento (sem sinal de vida por 7 min cancela; se o processo
+  não responder, encerra à força e solta a fila). Integra com a fila e
+  os perfis: `dl --atalho @fila` ganha a tela `Fila: N esperando · link
+  X/Y` no banner e a lista de links que falharam no resumo, e
+  `--perfil NOME` usa a fila/config da conta. Mesmos códigos de saída do
+  irmão no modo atalho (terminou = 0 mesmo com falhas, o resumo/JSON diz
+  o que falhou; interrompido/travado = 1) e mesmas variáveis
+  (`TIDAL_DL_ATALHO=1`, `TIDAL_DL_ATALHO_ESCALA`,
+  `TIDAL_DL_ATALHO_BATIDA_S`, `TIDAL_DL_ATALHO_LIMITE_S`). Teste sem
+  baixar nada: `python3 -m tidal_dl.atalho`. Passo a passo em
+  `docs/IOS_ATALHO.md`. Fora do iOS, só o texto final muda.
+
 ## [0.4.0] - 2026-12-13
 
 - **Inspetor completo (`inspect` equivalente ao qobuz-dl-ultra):** relatório

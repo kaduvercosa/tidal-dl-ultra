@@ -118,8 +118,8 @@ Versão do pacote: `0.4.0` (`tidal_dl/__init__.py`).
   `Videos/`, quebraria o `validate_folder`) e do retry; faixa avulsa e
   playlist não registram pendência (igual ao qobuz). Sentinela de outro
   serviço é ignorada (biblioteca mista). A `fila` do qobuz (links do
-  Atalho do iOS, `dl @fila`) NÃO entrou: depende do modo atalho/perfis,
-  que o tidal não tem — fatia própria, junto com atalho/perfis.
+  Atalho do iOS, `dl @fila`) entrou depois, com perfis e o modo
+  `--atalho` (ver abaixo).
 - Playlists (fatia sync/import, equivalente ao qobuz): `playlist_import.py`
   (parser TXT/CSV/JSON: Exportify/Soundiiz/TuneMyMusic/Last.fm/ListenBrainz
   JSPF+listens) e `platform_fetcher.py` (link público ListenBrainz/Deezer,
@@ -240,10 +240,39 @@ Versão do pacote: `0.4.0` (`tidal_dl/__init__.py`).
   pela variável). Nome do link: API v1 com o token do `credentials.json`
   do perfil, sem renovar (sem login/keyring-only/token vencido →
   `[ ÁLBUM ] <id>` + motivo; `TIDAL_DL_FILA_REDE=0` desliga) — o Tidal não
-  tem consulta pública como o Qobuz. **Fora/limite:** modo `--atalho` do
-  qobuz (banner iOS/Dynamic Island, resumo p/ notificação,
-  `--atalho-json`, vigia, `_partida`) ainda não existe; a fila baixa com a
-  saída normal do terminal (`docs/IOS_ATALHO.md` registra).
+  tem consulta pública como o Qobuz.
+- Modo `--atalho` completo (equivalente ao qobuz): `atalho.py` (banner
+  iOS/Dynamic Island via `progress` do a-Shell, só pela thread do laço,
+  máx. 2×/s; título girando andamento/etapa/nome + tela da fila; resumo em
+  texto puro p/ notificação com blocos `[ ÁLBUM ]`/`[ PLAYLIST ]`/
+  `[ FAIXAS AVULSAS ]`/`[ VÍDEO ]`/`[ LINKS QUE FALHARAM ]`;
+  `--atalho-json` mesmo formato; `python3 -m tidal_dl.atalho` simula),
+  `_partida.py` (banner desde a importação com `--atalho` e do início do
+  `async_main` com `TIDAL_DL_ATALHO=1`: carregando → lendo a configuração
+  → preparando → entrando na conta → lendo o link, anel por etapa),
+  `progresso_bytes.py` (anel fino: 1000 unidades/faixa, bytes 0–85 %,
+  reserva + batida de 8 s que sempre anda; ligado no BTS/DASH do
+  `downloader.py` e no HLS de vídeo via `hls.download_hls(on_progress=)`)
+  e `vigia.py` (pulso de `events.emitir`/bytes/espelho; 420 s sem sinal
+  cancela a tarefa + `progress.abort_event`, +20 s `os._exit` soltando a
+  fila, saída forçada 15 s após o fim via `cli.main`). Flags no
+  `add_common_arg` (dl/search/lucky/sync-playlist/sync-favorites);
+  `atalho.COMANDOS_DE_DOWNLOAD` inclui também retry/import-playlist
+  (ambiente liga) e **não** `fila` (como no qobuz: o banner antecipado
+  ligaria nas ações locais; Long Command = `dl --atalho @fila`, cola em
+  `cli._baixar_fontes` com `definir_link`/`problemas`/
+  `registrar_link_falho`). Terminal mudo/sem cor no modo; espelho em
+  `ui.padrao.espelho` (a fachada `ui.estado_temporario` trata `espelho`
+  porque o do ultra-core ainda não conhece — fatia futura no núcleo).
+  Códigos de saída do modo = qobuz (terminou = 0 mesmo com falhas, via
+  `Atalho.processou()` no cli; interrompido/travado = 1; sem `--atalho`
+  o `dl` segue saindo 1 com falha). Variáveis `TIDAL_DL_ATALHO[_ESCALA|
+  _BATIDA_S|_LIMITE_S]`; `conftest` põe limite 0/escala 1/batida 0.
+  Divergências de plataforma: tipos album/track/playlist/video, bloco
+  `[ VÍDEO ]`, `search` no lugar de comando vazio. Fatia futura no
+  ultra-core: `atalho/_partida/vigia/progresso_bytes` são neutros e
+  idênticos nos dois programas — candidatos a migrar p/ o núcleo numa
+  rodada própria (não mexer no núcleo junto).
 
 ## 4. Qualidade
 
@@ -278,6 +307,7 @@ sugestões para o ultra-core 0.2.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-13 | **Modo `--atalho` completo (Lote 6, equivalente ao qobuz-dl-ultra 2.6.9.9):** `atalho.py`/`_partida.py`/`vigia.py`/`progresso_bytes.py` novos (só stdlib, espelhando os homônimos: banner iOS/Dynamic Island, anel fino com batida, resumo p/ notificação + `--atalho-json` mesmo formato, partida antecipada, vigia anti-travamento com saída forçada); cola em `cli.py` (quiet/sem cor, fases da partida, preparar/encerrar junto aos hooks, `dl --atalho @fila` com tela da fila e links falhos no resumo, código de saída 0 ao terminar mesmo com falhas como no irmão — sem `--atalho` o `dl` segue 1), flags no `add_common_arg`, pulso/bytes no `events.py`/`downloader.py` (BTS/DASH) e `hls.py` (vídeo), espelho via `ui.padrao.espelho` + `ui.estado_temporario(espelho=)` na fachada; docs `docs/IOS_ATALHO.md` espelhando o do qobuz + README/CHANGELOG *Não lançado*; snapshot do resumo idêntico ao do qobuz (simulação nos dois); testes novos offline em `test_atalho.py`/`test_atalho_anel.py`/`test_partida.py`/`test_vigia.py`/`test_progresso_bytes.py` | `tidal_dl/atalho.py`, `tidal_dl/_partida.py`, `tidal_dl/vigia.py`, `tidal_dl/progresso_bytes.py`, `tidal_dl/cli.py`, `tidal_dl/commands.py`, `tidal_dl/__init__.py`, `tidal_dl/events.py`, `tidal_dl/downloader.py`, `tidal_dl/hls.py`, `tidal_dl/ui.py`, `tidal_dl/fila.py`, `tests/unit/test_atalho*.py`, `tests/unit/test_partida.py`, `tests/unit/test_vigia.py`, `tests/unit/test_progresso_bytes.py`, `docs/IOS_ATALHO.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Release 0.4.0:** versão 0.3.1 → 0.4.0 reunindo as fatias do tidal (inspect completo, retry, tags/lyrics retroativos + proxy nas letras, artists/sync-db/watch, sync/import-playlist, hooks, perfis + fila; PRs #13–#19 integrados sequencialmente via #20–#25); seção *Não lançado* do `CHANGELOG.md` virou a seção 0.4.0 datada; 620 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Inspetor completo (inspect equivalente ao qobuz):** novo `inspect_data.py` (técnico/campos/grupos/capas com dimensões sem Pillow/letras/diagnóstico ISSUES, `--completo` integridade+volume ffmpeg) e `inspect_cmd.py` reescrito (painéis accent, navegador prompt_toolkit mesmas teclas do seletor com degradação p/ resumo sem TTY, heurística espectral + gráfico HTML `-spec.html` com extra `analyze`=numpy e degradação sem extra/ffmpeg, `--sem-espectro`, `--comparar` API com login + simulação do `tags` offline numa cópia — sem login só simulação, `--abrir tidal/album/artista/qobuz/apple/apple-album`, JSON de pasta vira objeto como no qobuz mantendo chaves antigas no arquivo); `doctor` lista numpy opcional; 21 testes novos offline (completo, espectral com/sem extra via numpy falso, comparar iguais/diferentes, navegação sem TTY) | `tidal_dl/inspect_data.py`, `tidal_dl/inspect_cmd.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `tidal_dl/doctor.py`, `tidal_dl/welcome.py`, `pyproject.toml`, `tests/unit/test_inspect_completo.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Fatia `retry` (equivalente ao qobuz):** comando `tidal-dl retry [PASTA]` sem flags de download, mesma saída/códigos do irmão (snapshot conferido); pendências descobertas pela sentinela `.streamrip.json` (lá é o `.report.json`), que o downloader passa a gravar também em álbum parcial (pré-download e no fim, `success` real + `kind`/`number`/`error` por faixa; banco de dedup só quando completa); `download_album(only_track_ids/force_album_dir/suppress_*)` + `core.retry_album` espelham o qobuz; só faixas (vídeo/avulsa/playlist fora, como lá); sentinela de outro serviço ignorada; `fila` fora de propósito (depende de atalho/perfis, fatia própria); 14 testes novos (413 no total), Ruff/Vulture limpos, mypy só com os 3 erros pré-existentes de `lyrics.py` | `tidal_dl/retry_missing.py`, `tidal_dl/downloader.py`, `tidal_dl/core.py`, `tidal_dl/cli.py`, `tidal_dl/commands.py`, `tidal_dl/welcome.py`, `tests/unit/test_retry_missing.py`, `tests/unit/test_downloader.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

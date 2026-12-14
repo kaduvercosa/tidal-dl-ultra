@@ -9,20 +9,19 @@
 #   andamento o encontra sozinho.
 #
 #     adicionar (rápido):  python3 -m tidal_dl.fila adicionar "LINK"
-#     baixar (Long):       tidal-dl dl @fila
+#     baixar (Long):       tidal-dl dl --atalho @fila
 #     baixar (no a-Shell): tidal-dl fila baixar      (ou: tidal-dl dl @fila)
 #
-#   `@fila` pode vir junto de links normais: `dl LINK1 @fila`.
+#   `@fila` pode vir junto de links normais: `dl --atalho LINK1 @fila`.
 #
 #   O mesmo conjunto de ações existe como subcomando do programa:
 #   `tidal-dl fila adicionar|listar|nome|repetir|limpar|baixar` (`executar` daqui
 #   cuida das cinco primeiras, sem login; o `baixar` roda pelo `dl @fila`).
 #   Com `--perfil NOME` (ou TIDAL_DL_PROFILE) a fila é a do perfil.
 #
-#   Limite desta fatia: o modo `--atalho` do qobuz-dl-ultra (banner de
-#   progresso do iOS, resumo para a notificação, vigia contra travamento)
-#   ainda não existe no tidal; a fila funciona igual, mas o download sai
-#   com a saída normal do terminal (ver docs/IOS_ATALHO.md).
+#   Com `--atalho` (atalho.py) o banner do iOS ganha a tela da fila e o
+#   resumo final lista os links que falharam; sem ele, o download sai com
+#   a saída normal do terminal (ver docs/IOS_ATALHO.md).
 #
 # Como a fila é guardada (sem trava, sem banco)
 #   Uma pasta `fila/` ao lado do config.ini, um arquivo por link:
@@ -851,7 +850,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="python3 -m tidal_dl.fila",
         description=(
             "Fila de links do modo Atalho do iOS. Para baixar a fila: "
-            "tidal-dl dl @fila (no Atalho) ou tidal-dl fila baixar "
+            "tidal-dl dl --atalho @fila (no Atalho) ou tidal-dl fila baixar "
             "(direto no a-Shell)"
         ),
     )

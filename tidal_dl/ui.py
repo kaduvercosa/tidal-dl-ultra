@@ -162,7 +162,34 @@ wrap_indented = _term.wrap_indented
 labeled_lines = _term.labeled_lines
 resumo_linhas = _term.resumo_linhas
 install_logging = _term.install_logging
-estado_temporario = _term.estado_temporario
+
+
+def estado_temporario(**kwargs: Any):
+    """`estado_temporario` do núcleo + `espelho` (modo Atalho).
+
+    O do ultra-core ainda não conhece `espelho`; a fachada guarda e
+    restaura `padrao.espelho` em volta, como o `ui.py` do qobuz faz.
+    (Fatia futura: o núcleo aprender `espelho` e isto some.)
+    """
+    import contextlib
+
+    espelho = kwargs.pop("espelho", _SEM_ESPELHO)
+
+    @contextlib.contextmanager
+    def _ctx():
+        anterior = padrao.espelho
+        if espelho is not _SEM_ESPELHO:
+            padrao.espelho = espelho
+        try:
+            with _term.estado_temporario(**kwargs):
+                yield
+        finally:
+            padrao.espelho = anterior
+
+    return _ctx()
+
+
+_SEM_ESPELHO = object()
 
 
 def painel(titulo: Any, cols: int | None = None) -> Painel:

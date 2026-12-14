@@ -152,6 +152,11 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
 
     _adicionar_args_hooks(p)
 
+    # Modo Atalho do iOS (a-Shell "Execute Long Command"): --atalho.
+    from tidal_dl.atalho import adicionar_args as _adicionar_args_atalho
+
+    _adicionar_args_atalho(p)
+
 
 def login_args(sub):
     p = sub.add_parser("login", usage="tidal-dl login [--device]", help="entra na sua conta Tidal",
@@ -609,7 +614,8 @@ def fila_args(sub):
     Só o ``baixar`` entra na conta (é o ``dl [LINK...] @fila`` com a saída
     normal do terminal); as demais ações mexem só na pasta da fila, sem
     login. Sem opções de download além das de rede: qualidade, pasta etc.
-    entram por ``dl [opções] @fila``.
+    entram por ``dl [opções] @fila`` (e o banner do Atalho, por
+    ``dl --atalho @fila``).
     """
     p = sub.add_parser(
         "fila",
@@ -621,7 +627,8 @@ def fila_args(sub):
             "título; 'repetir' devolve à fila os que falharam; 'limpar "
             "[tudo|pendentes|falhos]' apaga links; 'baixar' baixa a fila, um link "
             "por vez, com a saída normal do terminal (o mesmo que dl @fila; links "
-            "dados depois de 'baixar' vão primeiro). Só o 'baixar' entra na conta; "
+            "dados depois de 'baixar' vão primeiro; com banner do iOS e resumo "
+            "para a notificação, use dl --atalho @fila). Só o 'baixar' entra na conta; "
             "as demais ações não pedem login. Com --perfil NOME a fila é a do perfil. "
             "O 'baixar' usa as opções do config.ini e aceita as de rede "
             "(--max-workers); para qualidade, pasta e outras opções de download, "
