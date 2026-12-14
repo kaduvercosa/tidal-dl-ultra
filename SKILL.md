@@ -179,9 +179,7 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
   (`assistente.py`: cor primeiro, login embutido, pasta/qualidade/
   nomes/preferências, resumo; retomada via `assistente_incompleto`); bônus `completion` (parser real), `update` (confere e instala: --check/-y/--json, igual ao qobuz),
   `proxy`/`--proxy`, `--progress-json`, `--ui`, `--log-level`, `-v`.
-  Fora desta fatia de propósito: `retry`, `sync/import-playlist`, hooks,
-  perfis (inspetor completo entrou em fatia própria, ver acima). Multi-disco: subpasta `CD 01` + nome normal
-  perfis, inspetor completo. Bônus `artists`/`sync-db`/`watch`
+  Bônus `artists`/`sync-db`/`watch`
   (`artist_review.py`/`sync_db.py`/`watcher.py`, fatia seguinte): mesmos
   comandos/flags/saída do qobuz sobre favoritos+discografias existentes
   (álbuns + filtro `EPSANDSINGLES`, 2 consultas/artista) e o schema v6
@@ -194,13 +192,9 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
   `--criar-playlist-vazia` do qobuz (cliente Tidal sem endpoint de criar
   playlist; não inventar) e a tela com checkbox (`artist_checklist.py`
   do qobuz, sem equivalente no ultra-core; vale o prompt de texto).
-  Multi-disco: subpasta `CD 01` + nome normal
-  Fora desta fatia de propósito: `retry`, hooks, perfis, inspetor
-  completo (`sync/import-playlist` entraram na fatia própria, acima). Multi-disco: subpasta `CD 01` + nome normal
-  Fora desta fatia de propósito: `retry`, `sync/import-playlist`,
-  perfis, inspetor completo (hooks entraram depois, ver abaixo). Multi-disco: subpasta `CD 01` + nome normal
-  (`track_format`); `multiple_disc_track_format` é só compatibilidade de
-  config.ini. Pasta Atmos: `[ATMOS]`, sem espaço.
+  Multi-disco: subpasta `CD 01` + nome normal (`track_format`);
+  `multiple_disc_track_format` é só compatibilidade de config.ini.
+  Pasta Atmos: `[ATMOS]`, sem espaço.
 
 - Hooks pós-download (`events.py` + `hooks.py`, equivalentes ao
   qobuz-dl-ultra): eventos de sessão/lançamento/faixa no mesmo formato
@@ -222,17 +216,9 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
   (`settings.CHAVES_EXTRAS`, completar/get/set/show) e segredos
   (`webhook_url`, `webhook_secret`, `ntfy`, `ntfy_token`, `plex_token`,
   `jellyfin_api_key`) fora dela (get = `<redacted>`, set recusado pelo
-  núcleo, fora do show). Docs: `docs/EVENTOS_E_HOOKS.md`. Fora do
-  escopo desta fatia (existem no qobuz): comandos `--on-complete/
-  --on-error/--on-finish`, `--events` em arquivo e rescan
-  Navidrome/Subsonic.
-
-## 4. Qualidade
-
-- `pytest` (645 testes em 2026-12-13), Ruff com política declarada no
-  inspetor completo (perfis e fila entraram depois, ver abaixo). Multi-disco: subpasta `CD 01` + nome normal
-  (`track_format`); `multiple_disc_track_format` é só compatibilidade de
-  config.ini. Pasta Atmos: `[ATMOS]`, sem espaço.
+  núcleo, fora do show). Docs: `docs/EVENTOS_E_HOOKS.md`. Os comandos
+  `--on-complete/--on-error/--on-finish`, o `--events` em arquivo e o
+  rescan Navidrome/Subsonic entraram depois (lote 3 da paridade, PR B).
 
 - Perfis + fila do Atalho (equivalentes ao qobuz): `perfil.py` (só stdlib,
   lido na importação em `tidal_dl/__init__.py` via `preparar_ou_sair`, porque
@@ -294,13 +280,23 @@ Versão do pacote: `0.5.1` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-  `pyproject.toml` (`E9,F` no repositório inteiro; ampliar aos poucos),
-  mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
-  (corrigir um a um e tirar da lista), Vulture `--min-confidence 80`.
-- O workflow de CI com mypy/Vulture ainda **não** existe: o app do GitHub
-  usado para abrir PRs não tem permissão de Workflows. O conteúdo pronto
-  fica no corpo do PR da Fase 0 para adição manual em
-  `.github/workflows/qualidade.yml`.
+- `pytest`: 853 testes (2026-12-14, release 0.5.1).
+- Ruff com política declarada no `pyproject.toml` (`E9,F` no repositório
+  inteiro; ampliar aos poucos): `ruff check .` limpo localmente
+  (2026-12-14). O CI (`.github/workflows/ruff.yml`) ainda lista só 7
+  arquivos; a versão varrendo o repositório inteiro está pronta para o
+  dono colar (o app do GitHub usado nos PRs não tem permissão de
+  Workflows). Sem `ruff format --check` por enquanto: 107 arquivos
+  seriam reformatados de uma vez (churn grande, decisão futura); a
+  formatação continua no workflow manual `ruff-autofix.yml`.
+- mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
+  (corrigir um a um e tirar da lista); fora da baseline restam 3 erros
+  pré-existentes em `tidal_dl/lyrics.py`. Vulture
+  `--min-confidence 80` limpo.
+- O workflow de CI com mypy/Vulture (`.github/workflows/qualidade.yml`)
+  ainda **não** existe pelo mesmo motivo de permissão; o conteúdo pronto
+  (mypy + Vulture, sem bloquear, espelhando o ultra-core) foi entregue ao
+  dono para adição manual.
 
 ## 5. Rumo: núcleo compartilhado com o qobuz-dl-ultra
 
@@ -316,15 +312,15 @@ pelo núcleo e comandos duplicates/cleanup/organize/inspect);
 caixas accent/home/help/doctor/TUI e config unificada com migração);
 5) reavaliar um terceiro serviço como adaptador. Auth, API, manifesto e
 orquestração (`cli`/`core`/`downloader`) ficam em cada programa.
-Limitação conhecida do ultra-core 0.1: sem ponto de extensão público para
-provedor externo nem busca sem gravação (a composição usa subclasse +
-captura em `_deliver`) e sem letra plana (reserva antiga mantida no tidal);
-sugestões para o ultra-core 0.2.
+Estado em 2026-12-14: paridade completa sobre o ultra-core 0.5.0
+(0.5.0/0.5.1); resta a fase 5 (reavaliar um terceiro serviço como
+adaptador), sem prazo.
 
 ## 6. Registro de alterações
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-14 | **Lote barato — qualidade e faxina documental:** `ruff check .` (E9,F, repositório inteiro) conferido limpo localmente, sem mudança de código; `ruff format --check` fora por enquanto (107 arquivos reformatariam — churn grande, decisão futura, justificativa na §4); workflows `ruff.yml` (varredura inteira) e `qualidade.yml` (mypy + Vulture sem bloquear) prontos para o dono colar, pois o app não tem permissão de Workflows; faxina deste arquivo (seção 4 duplicada por merge, contagem 645 → 853 testes, trechos repetidos e itens já entregues) e do `todo.md` (baseline do mypy sem `library_db`, contagens do Ruff conferidas, concluídos 0.5.0/0.5.1) | `SKILL.md`, `todo.md`, `CHANGELOG.md`, `pyproject.toml` |
 | 2026-12-14 | **Assistente em 6 etapas (desenho aprovado pelo dono):** `assistente.py` novo — boas-vindas em caixa (perfil novo nomeado), cor de destaque primeiro aplicada/gravada, login embutido (PKCE em caixa/dispositivo/pular, existente manter/trocar, keyring × credentials.json como no qobuz, nota a-Shell), pasta validada/criada, qualidade com aviso AAC no device, nomes com Atual+Exemplo e validação por etapa, preferências, resumo+confirmação e próximos passos curtos (sem despejar a home); uma pergunta por bloco, prompt `- `, título/comandos/rótulos antes de `:` em accent e explicações na cor padrão; Ctrl+C/EOF limpos (130, sem traceback) com retomada pela chave `assistente_incompleto` sem repetir cor/login; primeira execução com download já loga; `cmd_login` usa o mesmo miolo; ultra-core intocado; testes em `test_assistente.py` | `tidal_dl/assistente.py`, `tidal_dl/cli.py`, `tests/unit/test_assistente.py`, `tests/unit/test_cli.py`, `tests/unit/test_unificacao_lote1.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Release 0.5.1:** versão 0.5.0 → 0.5.1 com o assistente de primeira configuração em 6 etapas (cor primeiro, login embutido, resumo com confirmação, retomada sem repetir cor/login); seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.1 datada; 853 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Release 0.5.0:** versão 0.4.0 → 0.5.0 reunindo a paridade completa com o qobuz-dl-ultra sobre o ultra-core 0.5.0 (`ultra-core>=0.5.0,<0.6`): lotes 1, 2, 3A/3B, 4/5, 6 (atalho) e 7 (auth/envs), integrados um a um sobre o master (PRs originais #27–#33 via substitutos #34–#39, conflitos resolvidos preservando todas as funcionalidades; `og_cover` ligado = Apple HQ + `org` no Tidal, MusicBrainz no shim do núcleo, multi-disco com subpasta nomeia pelo `track_format`); seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.0 datada com resumo dos lotes; 843 testes. Tag/release/PyPI continuam sendo decisão do dono | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md`, `pyproject.toml` |
@@ -351,4 +347,3 @@ sugestões para o ultra-core 0.2.
 | 2026-12-13 | **Fase 2c — tags pelo ultra-core + comando `tags`:** dependência `ultra-core>=0.2.0,<0.3`; gravação do download delegada ao núcleo com vocabulário Tidal sem mudar comportamento (limpeza total, texto único, capa FLAC preservada, disco M4A `(1, 1)`); `tag_video_file` local documentado; comando retroativo mínimo `tags` (offline, `--dry-run`/`--limit`, preservação de capa e vocabulário Qobuz testada nos 3 formatos); 23 testes novos | `tidal_dl/metadata.py`, `tidal_dl/tags_cmd.py`, `tidal_dl/commands.py`, `tidal_dl/cli.py`, `pyproject.toml`, `requirements.txt`, `tests/unit/test_tags_ultra_core.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Fase 1 — letras pelo ultra-core:** dependência `ultra-core>=0.1.1,<0.2`; `BuscadorLetras` compõe Tidal (primeiro provedor, subclasse da engine com tradução bilíngue) + cascata do núcleo + reserva plana Musixmatch/LRCLIB; novas chaves `lyrics_providers`/`lyrics_word_sync`/`lyrics_translation_lang`; comando `lyrics` na mesma cascata; 10 testes novos | `tidal_dl/lyrics.py`, `tidal_dl/downloader.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/settings.py`, `pyproject.toml`, `requirements.txt`, `tests/unit/test_lyrics_ultra_core.py`, `README.md`, `CHANGELOG.md` |
 | 2026-12-13 | **Release 0.2.3 preparada:** versão 0.2.2 → 0.2.3 reunindo as Fases 1 e 2 do núcleo compartilhado (cascata de letras e tags pelo `ultra-core`, comando `tags` novo); seção do `CHANGELOG.md` datada | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
-- 2026-12-13: lotes 4/5 — capa Apple HQ + links, Tracklist/report/collection_index e MusicBrainz opt-in via ultra-core 0.5.0 (PR, sem merge/publicação).

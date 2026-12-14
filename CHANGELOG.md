@@ -1,5 +1,13 @@
 # Changelog
 
+## Não lançado
+
+- **Qualidade (interno):** Ruff conferido no repositório inteiro
+  (`ruff check .`, política `E9,F` declarada no `pyproject.toml`) e
+  faxina da documentação interna (`SKILL.md`/`todo.md`). Os workflows de
+  CI atualizados (Ruff no repositório inteiro e qualidade com mypy +
+  Vulture sem bloquear) aguardam adição manual pelo dono.
+
 ## [0.5.1] - 2026-12-14
 
 - **Assistente de primeira configuração em 6 etapas:** boas-vindas em
