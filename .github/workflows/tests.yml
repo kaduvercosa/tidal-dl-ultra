@@ -48,4 +48,4 @@ jobs:
           python -m pip install -e ".[dev,video]"
 
       - name: Run unit tests
-        run: python -m pytest -q
+        run: python -m pytest -q --cov=tidal_dl
