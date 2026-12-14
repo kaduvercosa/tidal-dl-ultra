@@ -14,6 +14,7 @@ argparse, em ``tidal_dl/__init__.py``.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import logging
@@ -504,22 +505,30 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict,
     não havia ``@fila`` ou quando a fila está ocupada por outro download);
     o ``fila baixar`` usa isso para o código de saída, como no qobuz.
     """
+    from tidal_dl import atalho as _atalho
     from tidal_dl import fila as _fila
 
     if _fila.TOKEN not in fontes:
         return await tidal.download_urls(fontes, include_eps=include_eps)
     fila_obj = _fila.Fila(paths.get("fila_dir") or os.path.join(paths["config_path"], "fila"))
     problemas = [0]
+    modo = _atalho.ativo()  # modo Atalho: banner ganha a tela da fila
 
     async def baixar(links: list[str]) -> None:
         summary = await tidal.download_urls(links, include_eps=include_eps)
         problemas[0] += summary["failed"]
 
     def ao_link(indice: int, total: int, esperando: int) -> None:
+        if modo is not None:
+            modo.definir_link(indice, total, esperando)
+            return
         titulo = f"Fila: link {indice}/{total}"
         if esperando:
             titulo += f" · {esperando} esperando"
         _fila.publicar_andamento(titulo, fila=fila_obj)
+
+    def total_problemas() -> int:
+        return problemas[0] + (modo.problemas() if modo is not None else 0)
 
     try:
         resultado = await _fila.consumir(
@@ -527,7 +536,8 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict,
             [f for f in fontes if f != _fila.TOKEN],
             fila=fila_obj,
             ao_link=ao_link,
-            problemas=lambda: problemas[0],
+            problemas=total_problemas,
+            ao_falhar=modo.registrar_link_falho if modo is not None else None,
         )
     except _fila.FilaOcupada as exc:
         ui.warn(str(exc))
@@ -540,9 +550,13 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict,
 
 
 async def run_online(command: str, args, settings: TidalDLSettings, paths: dict) -> int:
+    from tidal_dl import _partida
+
     tidal = TidalDL(settings, paths=paths)
     try:
+        _partida.fase("entrando na conta")  # banner da partida (modo Atalho)
         await tidal.initialize()
+        _partida.fase("lendo o link")
     except AuthenticationError as exc:
         ui.error(str(exc))
         return 1
@@ -662,6 +676,64 @@ async def _api_retro(args, settings: TidalDLSettings, paths: dict):
     return api, http
 
 
+_FLAGS_COM_VALOR_GLOBAIS = frozenset(
+    {"--perfil", "--profile", "--proxy", "--ui", "--log-level"}
+)
+
+
+def _find_command(argv: list) -> str | None:
+    """Primeiro argumento que é o nome (ou apelido) de um subcomando; None se não há."""
+    parser = build_parser()
+    sub_action = next(
+        (a for a in parser._actions if isinstance(a, argparse._SubParsersAction)),
+        None,
+    )
+    names = set(sub_action.choices) if sub_action is not None else set()
+    # O valor de --perfil/--proxy/... não é comando (um perfil pode se
+    # chamar "stats"): pula o argumento que vem logo depois dessas flags.
+    pula = False
+    for arg in argv:
+        if pula:
+            pula = False
+            continue
+        if arg in _FLAGS_COM_VALOR_GLOBAIS:
+            pula = True
+            continue
+        if arg in names:
+            return arg
+    return None
+
+
+def _atalho_pedido(argv: list[str]) -> bool:
+    """O modo Atalho foi pedido (flag ou ambiente) para um comando que baixa?"""
+    from tidal_dl import atalho as _atalho
+
+    pedido = _atalho.ligado(argparse.Namespace(atalho="--atalho" in argv))
+    return pedido and _find_command(argv) in _atalho.COMANDOS_DE_DOWNLOAD
+
+
+def _partida_antecipada(argv: list[str]) -> None:
+    """Modo Atalho: o banner do iOS passa a andar desde o início do `async_main`.
+
+    Sem isto o título ficava em "carregando" até a leitura do config terminar
+    (o batimento só nascia mais adiante). Vale também para `TIDAL_DL_ATALHO=1`
+    sem `--atalho` na linha de comando (o aviso da importação só ouve a flag).
+    Comando que não baixa nunca liga o batimento (a importação pode ter
+    ligado o primeiro aviso com `--atalho` num comando errado).
+    """
+    from tidal_dl import _partida
+
+    if not _atalho_pedido(argv):
+        _partida.parar()
+        return
+    if not _partida.ligado():
+        _partida.ligar()
+    _partida.fase("lendo a configuração")
+    _partida.iniciar_batimento()
+    # Terminal mudo e sem cores desde o primeiro texto (como o qobuz).
+    ui.configure(quiet=True, color=False)
+
+
 async def async_main(argv: Optional[list[str]] = None) -> int:
     # O perfil vale para ESTA execução: restaura a variável ao sair, para
     # uma chamada seguinte no mesmo processo (testes, uso como biblioteca)
@@ -708,15 +780,29 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # Perfil de conta: já foi lido na importação (tidal_dl/__init__.py);
     # repetir aqui cobre quem chama async_main(argv) direto e transforma
     # nome inválido em erro limpo (código 2), sem cair no perfil padrão.
+    argv_lista = list(argv) if argv is not None else sys.argv[1:]
     try:
-        perfil.preparar(list(argv) if argv is not None else sys.argv[1:])
+        perfil.preparar(argv_lista)
     except perfil.PerfilErro as exc:
         ui.error(f"Erro: {exc}")
         return 2
+    _partida_antecipada(argv_lista)
     parser = build_parser()
     args = parser.parse_args(argv)
-    ui.configure(quiet=args.quiet, verbose=args.verbose,
-                 color=False if args.no_color else None)
+    from tidal_dl import atalho as _atalho
+
+    modo_atalho = _atalho.aplicavel(args)  # --atalho ou TIDAL_DL_ATALHO=1
+    if modo_atalho:
+        # Avisa o iOS desde já (o login pode demorar e o Long Command é
+        # cancelado se ficar muito tempo sem progresso); o `--atalho` na linha
+        # de comando já ligou isto na importação do pacote.
+        from tidal_dl import _partida
+
+        _partida.ligar()
+        _partida.fase("preparando")
+        _partida.iniciar_batimento()
+    ui.configure(quiet=args.quiet or modo_atalho, verbose=args.verbose,
+                 color=False if args.no_color or modo_atalho else None)
     from tidal_dl.commands import normalizar_ui
 
     _densidade, _layout = normalizar_ui(
@@ -1024,17 +1110,34 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             automacao = _hooks.preparar(
                 args, cfg_hooks, secao_hooks, _versao_pacote
             )
+            # Modo Atalho do iOS (--atalho): banner de progresso + resumo
+            # em texto puro (None, e custo zero, quando desligado).
+            from tidal_dl import _partida
+            from tidal_dl import atalho as _atalho
+
+            modo = _atalho.preparar(
+                args, _versao_pacote, automacao_ativa=automacao is not None
+            )
+            _partida.parar()  # o modo completo assume o banner (ou não há banner)
             sessao_ok = False
             interrompida = False
             try:
                 codigo = await run_online(command, args, settings, paths)
                 sessao_ok = codigo == 0
+                if modo is not None and codigo == 1 and modo.processou():
+                    # Como no qobuz: download que rodou e terminou sai 0
+                    # mesmo com falhas (o resumo/JSON diz o que falhou; um
+                    # código != 0 faria o iOS mostrar erro em vez do
+                    # resumo). Sem o modo atalho, o `dl` continua saindo 1.
+                    sessao_ok = True
+                    return 0
                 return codigo
-            except KeyboardInterrupt:
+            except (KeyboardInterrupt, asyncio.CancelledError):
                 interrompida = True
                 raise
             finally:
                 await _hooks.encerrar(automacao, sessao_ok, interrompida)
+                await _atalho.encerrar(modo, sessao_ok, interrompida)
     except ConfigError as exc:
         ui.error(f"Configuração inválida: {exc}")
         return 2
@@ -1051,13 +1154,31 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     return 2
 
 
+def _armar_saida_do_atalho(codigo: int) -> None:
+    """Modo Atalho: se o Python não sair sozinho, sai à força (não fica no a-Shell)."""
+    from tidal_dl import vigia
+
+    if vigia.limite_do_ambiente() > 0 and _atalho_pedido(sys.argv[1:]):
+        vigia.armar_saida(codigo)
+
+
 def main() -> None:
+    codigo = 0
     try:
-        code = asyncio.run(async_main())
+        codigo = asyncio.run(async_main())
     except KeyboardInterrupt:
         ui.warn("\nInterrompido. Rode o mesmo comando de novo para retomar.")
-        code = 130
-    sys.exit(code)
+        # No modo Atalho, interromper sai 1 (como no qobuz); fora dele, 130.
+        codigo = 1 if _atalho_pedido(sys.argv[1:]) else 130
+    except asyncio.CancelledError:
+        # O vigia cancelou um download travado (o resumo já saiu): sai 1,
+        # sem traceback, como no qobuz. Cancelamento sem modo atalho sobe.
+        if not _atalho_pedido(sys.argv[1:]):
+            raise
+        codigo = 1
+    finally:
+        _armar_saida_do_atalho(codigo)
+    sys.exit(codigo)
 
 
 if __name__ == "__main__":
