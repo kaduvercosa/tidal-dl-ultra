@@ -125,30 +125,58 @@ def check_config(config_file: str) -> list[Check]:
 
 
 def check_credentials(credentials_file: str, *, use_keyring: bool = False) -> list[Check]:
-    """Confere o login SEM mostrar o token: só existência, permissão e validade."""
+    """Confere o login SEM mostrar o token: só existência, permissão e validade.
+
+    Com ``use_keyring`` (config sem ``disable_keyring``), consulta o
+    cofre do sistema antes do arquivo -- o mesmo lugar e o mesmo nome
+    de serviço por perfil que o ``CredentialStore.load()`` usa; login
+    só no keyring não pode virar "não logado" aqui.
+    """
     import json
     import time
 
     creds = None
     where = credentials_file
+    avisos: list[Check] = []
     if use_keyring:
-        try:
-            import keyring
+        from tidal_dl.auth import CredentialStore
 
-            blob = keyring.get_password("tidal-dl-ultra", "credentials")
-            if blob:
-                creds, where = json.loads(blob), "keyring"
-        except Exception:
-            pass
+        # Mesmo filtro do load(): sem o extra (a-Shell) ou com backend
+        # fail/null (sem cofre utilizável), vale só o arquivo.
+        store = CredentialStore(credentials_file, use_keyring=True)
+        kr = store._keyring()
+        blob = None
+        if kr is not None:
+            try:
+                blob = kr.get_password(store.servico_keyring, "credentials")
+            except Exception as exc:
+                avisos.append(Check(
+                    WARN, "Login",
+                    f"keyring indisponível ({exc}); conferindo só o arquivo"))
+        if blob:
+            try:
+                lidas = json.loads(blob)
+            except ValueError as exc:
+                return avisos + [Check(
+                    FAIL, "Login",
+                    f"credenciais no keyring ilegíveis: {exc} "
+                    "(rode `tidal-dl login`)")]
+            if isinstance(lidas, dict):
+                creds, where = lidas, "keyring"
     if creds is None:
         if not os.path.isfile(credentials_file):
-            return [Check(WARN, "Login", "não logado (rode `tidal-dl login`)")]
+            return avisos + [Check(WARN, "Login",
+                                   "não logado (rode `tidal-dl login`)")]
         try:
             with open(credentials_file, encoding="utf-8") as fh:
                 creds = json.load(fh)
         except (OSError, ValueError) as exc:
-            return [Check(FAIL, "Login", f"credentials.json ilegível: {exc}")]
-    out = []
+            return avisos + [Check(FAIL, "Login",
+                                   f"credentials.json ilegível: {exc}")]
+    if not isinstance(creds, dict):
+        return avisos + [Check(FAIL, "Login",
+                               "credenciais ilegíveis (rode `tidal-dl login`)")]
+    out = list(avisos)
     if where != "keyring" and os.name == "posix":
         mode = stat.S_IMODE(os.stat(credentials_file).st_mode)
         if mode & 0o077:
@@ -158,6 +186,8 @@ def check_credentials(credentials_file: str, *, use_keyring: bool = False) -> li
     left = float(creds.get("token_expiry") or 0) - time.time()
     method = creds.get("auth_method", "?")
     note = "" if method == "pkce" else " (device-code: limitado a AAC; use `tidal-dl login` para Lossless)"
+    if where == "keyring":
+        note += " (token no keyring)"
     if left <= 0 and not creds.get("refresh_token"):
         out.append(Check(FAIL, "Login", "token expirado e sem refresh_token"))
     elif left <= 0:
@@ -304,7 +334,7 @@ def apply_fixes(
 
 def run_checks(
     *, config_file: str, downloads_db: str, library_db: str, directory: Optional[str],
-    credentials_file: Optional[str] = None,
+    credentials_file: Optional[str] = None, use_keyring: bool = False,
 ) -> list[Check]:
     results: list[Check] = [check_python()]
     results += check_platform()
@@ -312,7 +342,7 @@ def run_checks(
     results += check_binaries()
     results += check_config(config_file)
     if credentials_file:
-        results += check_credentials(credentials_file)
+        results += check_credentials(credentials_file, use_keyring=use_keyring)
     results += check_directory(directory)
     results += check_downloads_db(downloads_db)
     results += check_library_db(library_db)

@@ -225,6 +225,25 @@ def _data_de_lancamento(texto: str) -> str:
     return texto
 
 
+def _numero_lucky(texto: str) -> int:
+    """``type=`` do ``lucky -n``: pelo menos 1 (0 saía 0 sem baixar).
+
+    Acima do teto de 100 o core limita com aviso; aqui só o inválido
+    é recusado na hora, com código de saída 2 do argparse.
+    """
+    try:
+        numero = int(texto)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"-n precisa ser um número inteiro (recebido: {texto!r})"
+        ) from None
+    if numero < 1:
+        raise argparse.ArgumentTypeError(
+            f"-n precisa ser pelo menos 1 (recebido: {numero})"
+        )
+    return numero
+
+
 def _provedor_de_letra(texto: str) -> tuple[str, ...]:
     """``type=`` do --provedor: valida os nomes na hora, com os válidos."""
     from tidal_dl.lyrics import normalizar_provedores_tidal
@@ -436,13 +455,16 @@ def dl_args(sub):
     p.add_argument("-b", "--blacklist", metavar="ARQUIVO", default=None,
                    help="arquivo de texto com palavras-chave para ignorar (blacklist)")
     p.add_argument("--dry-run", action="store_true", default=False,
-                   help="simula o que seria baixado sem baixar nem gravar nada")
+                   help="simula o que seria baixado sem baixar nem gravar nada "
+                        "(sem hooks/webhook/ntfy; com --tag-only, o --dry-run "
+                        "vence e nem as tags são gravadas)")
     p.add_argument("--since", metavar="DATA", type=_data_de_lancamento, default=None,
                    help="baixa apenas lançamentos a partir desta data (YYYY-MM-DD ou YYYY)")
     p.add_argument("--before", metavar="DATA", type=_data_de_lancamento, default=None,
                    help="baixa apenas lançamentos até esta data, inclusive (YYYY-MM-DD ou YYYY)")
     p.add_argument("--tag-only", action="store_true", default=False,
-                   help="reaplica as tags nos arquivos já baixados sem baixar novamente; pula ausentes")
+                   help="reaplica as tags nos arquivos já baixados sem baixar novamente; "
+                        "pula ausentes (com --dry-run, nada é gravado)")
     add_common_arg(p)
     return p
 
@@ -456,7 +478,7 @@ def search_args(sub):
     p.add_argument("QUERY", nargs="*", help="termo de busca (omita pra abrir o modo interativo completo)")
     p.add_argument("-t", "--type", choices=SEARCH_TYPES, default="album", help="tipo (padrão: album)")
     p.add_argument("-l", "--limit", metavar="N", type=int, default=None,
-                   help="limite de resultados da pesquisa (padrão: default_limit do config.ini; teto de 100, uma página da API)")
+                   help="limite de resultados da pesquisa (padrão: default_limit do config.ini; pagina de 100 em 100 até o limite, teto de 500)")
     p.add_argument("-sd", "--sort-date", dest="sort_date", action="store_true", default=False,
                    help="ordena os resultados da busca por data de lançamento, do mais novo ao mais antigo")
     p.add_argument("-sq", "--skip-quality", dest="skip_quality", action="store_true", default=False,
@@ -471,7 +493,8 @@ def lucky_args(sub):
                        help="baixa direto o(s) primeiro(s) resultado(s)")
     p.add_argument("QUERY", nargs="+")
     p.add_argument("-t", "--type", choices=["album", "track", "artist", "playlist"], default="album")
-    p.add_argument("-n", "--number", type=int, default=1, help="quantos resultados (padrão 1)")
+    p.add_argument("-n", "--number", type=_numero_lucky, default=1,
+                   help="quantos resultados baixar (padrão 1; mínimo 1, teto de 100)")
     add_common_arg(p)
     return p
 

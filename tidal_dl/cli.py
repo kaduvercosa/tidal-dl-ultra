@@ -152,7 +152,17 @@ async def cmd_user(tidal: TidalDL, como_json: bool = False) -> int:
 
 def cmd_logout(paths: dict, settings: TidalDLSettings) -> int:
     store = CredentialStore(paths["credentials_file"], use_keyring=not settings.disable_keyring)
-    if store.delete():
+    apagou, falhas = store.delete_detalhado()
+    if falhas:
+        # Não mentir: token que ficou no keyring volta no próximo load().
+        for falha in falhas:
+            ui.error(f"Logout incompleto: {falha}.")
+        ui.warn(
+            "O login pode continuar ativo neste aparelho. Destrave o "
+            "keyring do sistema e rode `tidal-dl logout` de novo."
+        )
+        return 1
+    if apagou:
         ui.ok("Token apagado.")
     else:
         ui.info("Não havia token salvo.")
@@ -240,17 +250,31 @@ _HOOKS_VISIVEIS = {
 }
 
 
+def _opcoes_visiveis(st: TidalDLSettings) -> dict[str, str]:
+    """``vars(st)`` como texto, com a credencial do proxy redigida.
+
+    Uma fonte só para o painel e para o ``config show --json``: o JSON
+    despejava ``vars(st)`` cru e vazava a senha do proxy do config.ini
+    (e a do ``--proxy`` em ``proxy_cli``), enquanto o painel redigia --
+    igual ao qobuz-dl-ultra, que redige nos dois formatos.
+    """
+    opcoes: dict[str, str] = {}
+    for key, val in vars(st).items():
+        texto = str(val)
+        if key in ("proxy", "proxy_cli") and "@" in texto:
+            texto = texto.split("@", 1)[0].rsplit(":", 1)[0] + ":<redacted>@…"
+        opcoes[key] = texto
+    return opcoes
+
+
 def _config_show(cfg_file: str, st: TidalDLSettings) -> int:
     """``config show``: painel accent com todas as chaves (proxy redigido)."""
     painel = ui.painel("CONFIG", cols=72)
     painel.kv("Perfil", perfil.nome_ativo() or "padrão")
     painel.kv("Arquivo", cfg_file)
-    for key, val in vars(st).items():
+    for key, texto in _opcoes_visiveis(st).items():
         if key == "proxy_cli":
             continue  # flag da sessão; o proxy do INI já aparece como proxy
-        texto = str(val)
-        if key == "proxy" and "@" in texto:
-            texto = texto.split("@", 1)[0].rsplit(":", 1)[0] + ":<redacted>@…"
         painel.kv(key, texto)
     valores_hooks = dict(_HOOKS_VISIVEIS)
     try:
@@ -336,7 +360,7 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
             ui.emit_json({
                 "perfil": perfil.nome_ativo() or "padrao",
                 "arquivo": cfg_file,
-                "opcoes": {k: str(v) for k, v in vars(st).items()},
+                "opcoes": _opcoes_visiveis(st),
             })
             return 0
         return _config_show(cfg_file, st)
@@ -1043,6 +1067,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     config_file=paths["config_file"], downloads_db=paths["tidal_db"],
                     library_db=paths["library_db"], directory=directory,
                     credentials_file=paths["credentials_file"],
+                    use_keyring=not settings.disable_keyring,
                 )
                 if getattr(args, "json", False):
                     saida = doctor.to_json(results)

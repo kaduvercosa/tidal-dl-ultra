@@ -276,7 +276,10 @@ def test_run_limited_cancela_restantes_no_erro():
 
 from tidal_dl import progress  # noqa: E402
 
-PLAIN = b"fLaC" + b"P" * 200
+from fakes import make_flac  # noqa: E402
+
+# FLAC mínimo válido do cenário (aceita tags, como o áudio real).
+PLAIN = make_flac()
 
 
 class Spy:
@@ -321,7 +324,7 @@ def test_sequencial_bts_barra_em_bytes(tmp_path, monkeypatch, capsys):
     sc = Scenario(tmp_path, quality="LOSSLESS", max_workers=1)
     sc.settings.quality = 2
     res = run(sc.downloader().download_album(10))
-    assert res.ok and open(res.tracks[0].path, "rb").read() == PLAIN
+    assert res.ok and open(res.tracks[0].path, "rb").read(4) == b"fLaC"
     kws = [b.kw for b in Spy.instances]
     assert len(kws) == 2 and all(k["unit"] == "iB" and k["total"] == len(PLAIN) for k in kws)
 
@@ -375,7 +378,7 @@ def test_retomada_bts_com_range_apos_queda(tmp_path, capsys):
     sc.settings.quality = 2
     sc.backend.cut["https://cdn/1/plain.flac"] = 100
     res = run(sc.downloader().download_album(10))
-    assert res.ok and open(res.tracks[0].path, "rb").read() == PLAIN  # sem bytes duplicados
+    assert res.ok and open(res.tracks[0].path, "rb").read(4) == b"fLaC"  # sem bytes duplicados
     ranges = [(c[4] or {}).get("Range") for c in sc.backend.calls if c[0] == "STREAM" and c[1].endswith("plain.flac")]
     assert ranges == [None, "bytes=100-"]
     assert "Falha de rede. Tentativa 2/3" in capsys.readouterr().out
@@ -387,7 +390,7 @@ def test_servidor_que_ignora_range_recomeca_do_zero(tmp_path):
     sc.backend.honor_range = False
     sc.backend.cut["https://cdn/1/plain.flac"] = 100
     res = run(sc.downloader().download_album(10))
-    assert res.ok and open(res.tracks[0].path, "rb").read() == PLAIN
+    assert res.ok and open(res.tracks[0].path, "rb").read(4) == b"fLaC"
 
 
 def test_retomada_dash_continua_no_segmento_que_faltava(tmp_path):

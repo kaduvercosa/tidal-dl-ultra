@@ -2,11 +2,61 @@
 
 ## Não lançado
 
+- **Qualidade pedida volta a valer:** `-q/--quality`, `quality` do
+  `config.ini`, a etapa do assistente e a pergunta da busca eram
+  ignorados e todo download sondava o tier máximo (4). Agora o pedido
+  sai exatamente no tier escolhido em álbum, faixa e playlist: com
+  `--no-fallback`, `-q 2` num álbum só-LOSSLESS funciona; o fallback
+  desce a partir da qualidade pedida; e o banco de dedup é consultado
+  nessa qualidade (álbum já baixado em 2 não baixa de novo ao pedir 2).
+  Pedir 4 continua sondando o tier máximo mesmo se o catálogo anunciar
+  menos.
+- **`config show --json` não vaza mais a senha do proxy:** o JSON
+  despejava as opções cruas, incluindo `proxy` com credencial do
+  `config.ini`; agora redige igual ao painel (e ao qobuz-dl-ultra),
+  incluindo o `proxy_cli` do `--proxy`.
+- **Busca e favoritos paginam:** a busca parava em 100 resultados (uma
+  página da API) mesmo com `default_limit = 500`; agora pagina com
+  `offset` de 100 em 100 até o limite pedido (teto de 500, com aviso
+  acima disso), e os favoritos do menu interativo fazem o mesmo
+  respeitando o fim da lista. `lucky -n` é validado: `-n 0` é erro
+  (antes saía 0 sem baixar) e acima de 100 limita com aviso.
+- **Retroativos respeitam o config.ini:** o `tags` ignorava os toggles
+  `no_*_tag`/`no_link_tags`/`no_album_url_tag` (retagueava tudo, mesmo
+  com o campo desligado no config) e o `lyrics` ignorava
+  `lyrics_fallback = false` (rodava a cascata mesmo assim),
+  `only_synced_lyrics` (gravava letra plana) e `embed_lyrics = false`
+  (embutia a letra). Agora valem como no download: campo desligado sai
+  do arquivo no `tags` (pela API e na normalização local), e o `lyrics`
+  limita a busca ao Tidal sem fallback, descarta a plana com
+  `only_synced_lyrics` e grava só o `.lrc` com `embed_lyrics = false`.
+- **Keyring sem mentira:** o `doctor` nunca consultava o keyring, então
+  login guardado só no cofre aparecia como "não logado"; agora consulta
+  o cofre (inclusive o serviço do perfil ativo) quando o config não
+  desliga o keyring. E o `logout` engolia falha ao apagar do keyring e
+  dizia "Token apagado" com o token vivo no cofre (que o próximo uso
+  ressuscitava): agora reporta a falha, avisa que o login pode
+  continuar ativo e sai com código 1. Keyring instalado sem backend
+  utilizável (fail/null, ex.: Linux headless) vale como ausente.
+- **Falha ao gravar tags/.lrc não conta sucesso:** a faixa entrava no
+  banco e na sentinela como completa e nunca era retomada. Agora é
+  falha da faixa (álbum `[INCOMPLETE]`, fora do banco de completos),
+  com o áudio guardado como `<arquivo>.incompleto` para a retomada
+  (mesmo comando ou `retry`) baixar de novo em vez de pular pelo
+  "já existe". Vale também para tags/sidecar de vídeo.
+- **`--dry-run` sem gravar nada de verdade:** vídeo nem resolvia o ID
+  (ID inválido saía com sucesso); agora resolve e mostra artista,
+  título e pasta, e ID inexistente/indisponível falha. Hooks de sessão
+  (eventos, webhook, ntfy, comandos) não disparam mais em dry-run. Com
+  `--dry-run --tag-only`, o `--dry-run` vence — nada é gravado, nem as
+  tags — com aviso explícito.
 - **Qualidade (interno):** Ruff conferido no repositório inteiro
   (`ruff check .`, política `E9,F` declarada no `pyproject.toml`) e
-  faxina da documentação interna (`SKILL.md`/`todo.md`). Os workflows de
-  CI atualizados (Ruff no repositório inteiro e qualidade com mypy +
-  Vulture sem bloquear) aguardam adição manual pelo dono.
+  faxina da documentação interna (`SKILL.md`/`todo.md`). O workflow do
+  Ruff já varre o repositório inteiro; o de qualidade (mypy + Vulture
+  sem bloquear) entrou com o nome `.github/workflows/qualidade. yml`
+  (com espaço) e precisa ser renomeado manualmente para
+  `qualidade.yml` para o GitHub executá-lo.
 
 ## [0.5.1] - 2026-12-14
 

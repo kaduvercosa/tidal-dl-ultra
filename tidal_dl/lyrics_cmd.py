@@ -5,7 +5,11 @@ varre FLAC/M4A/MP3, lê artista/álbum/faixa/ISRC e o ``TIDALTRACKID`` dos
 metadados locais e busca a letra na mesma cascata do download -- a letra
 do próprio Tidal primeiro (quando há ID gravado e login), depois a
 cascata do ultra-core respeitando ``lyrics_providers``/tradução do
-config.ini (ou ``--provedor``) e o ``--proxy``. Arquivos que já possuem
+config.ini (ou ``--provedor``) e o ``--proxy``. As demais chaves de
+letra do config valem como no download: ``lyrics_fallback = false``
+limita a busca à letra do próprio Tidal, ``only_synced_lyrics``
+descarta a letra plana e ``embed_lyrics = false`` grava só o ``.lrc``
+(quando há sincronizada e ``save_lrc``). Arquivos que já possuem
 letra são preservados por padrão; ``--force`` é a única opção que os
 substitui. Salvaguardas iguais às do qobuz: ``--dry-run``,
 ``--max-workers`` (máximo efetivo 3), ``--resume``/``--incremental`` e
@@ -270,6 +274,11 @@ async def cmd_lyrics(
     )
     workers = max(1, min(workers, 3))  # máximo efetivo, igual ao qobuz
     save_lrc = bool(getattr(settings, "save_lrc", True))
+    # Mesmas chaves do download: sem fallback a cascata não roda,
+    # only_synced descarta a plana e embed_lyrics=false só grava .lrc.
+    fallback = bool(getattr(settings, "lyrics_fallback", True))
+    only_synced = bool(getattr(settings, "only_synced_lyrics", False))
+    embed = bool(getattr(settings, "embed_lyrics", True))
     stats = {"found": 0, "updated": 0, "skipped": 0, "missing": 0, "failed": 0}
     progresso = abrir_progresso(
         journal_base, "lyrics", root,
@@ -317,7 +326,9 @@ async def cmd_lyrics(
                         stats["missing"] += 1
                         status = "sem_tags"
                         ui.warn(f"{label}: tags ARTIST/TITLE ausentes")
-                    elif info.has_lyrics and not force:
+                    elif info.has_lyrics and not force and embed:
+                        # Com embed_lyrics=false o alvo é o .lrc: letra
+                        # embutida existente não pula a geração dele.
                         stats["skipped"] += 1
                         status = "ja_tinha"
                     else:
@@ -328,26 +339,55 @@ async def cmd_lyrics(
                             resposta_tidal=resposta,
                             artist=info.artist, title=info.title,
                             album=info.album, isrc=info.isrc,
+                            fallback=fallback,
                         )
                         plain, synced = resultado.plain, resultado.lrc or ""
+                        if only_synced and not synced:
+                            plain = ""  # só sincronizada, como no download
                         if not plain and not synced:
                             stats["missing"] += 1
                             status = "sem_letra"
-                            ui.warn(f"{label}: nenhum provedor encontrou letra")
+                            if only_synced and resultado.plain:
+                                ui.warn(
+                                    f"{label}: só letra plana encontrada e "
+                                    "only_synced_lyrics (só sincronizada) "
+                                    "está ligado; nada gravado"
+                                )
+                            else:
+                                ui.warn(f"{label}: nenhum provedor encontrou letra")
+                        elif not embed and not (synced and save_lrc):
+                            # embed_lyrics=false e sem .lrc para gravar:
+                            # achou, mas o config manda não gravar nada.
+                            stats["found"] += 1
+                            stats["skipped"] += 1
+                            status = "sem_gravar"
+                            ui.warn(
+                                f"{label}: letra encontrada "
+                                f"({resultado.source}), mas embed_lyrics "
+                                "está desligado e não há .lrc para gravar; "
+                                "nada gravado"
+                            )
                         else:
                             stats["found"] += 1
                             if dry:
-                                ui.info(f"{label}: encontraria letra ({resultado.source})")
+                                destino = (
+                                    "letra embutida" if embed else "só o .lrc"
+                                )
+                                ui.info(
+                                    f"{label}: encontraria letra "
+                                    f"({resultado.source}; gravaria {destino})"
+                                )
                             else:
                                 snap = (
                                     await asyncio.to_thread(diario.snapshot, path)
                                     if diario is not None else None
                                 )
-                                await asyncio.to_thread(
-                                    write_lyrics, path, plain, synced,
-                                    resultado.source, resultado.language,
-                                    resultado.bilingual,
-                                )
+                                if embed:
+                                    await asyncio.to_thread(
+                                        write_lyrics, path, plain, synced,
+                                        resultado.source, resultado.language,
+                                        resultado.bilingual,
+                                    )
                                 if synced and save_lrc:
                                     lrc_path = os.path.splitext(path)[0] + ".lrc"
                                     await asyncio.to_thread(
