@@ -351,7 +351,40 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
                         "com um valor por artista, em vez de um texto único com vírgula")
     tags.add_argument("--no-multi-tags", action="store_true", default=False,
                    help="desativa temporariamente as tags múltiplas (sobrescreve config.ini)")
-    # Hooks pós-download (--webhook, --ntfy, --rescan), iguais ao qobuz.
+    # Engine/rede (mesmas flags do qobuz, adaptadas ao DASH/BTS).
+    qualidade.add_argument("--verify-download", dest="verify_after_download",
+                   action="store_true", default=False,
+                   help="decodifica cada faixa com ffmpeg logo após o download "
+                        "para detectar corrupção real no áudio")
+    qualidade.add_argument("--check-storage", dest="check_storage",
+                   action="store_true", default=None,
+                   help="verifica o espaço livre antes de iniciar cada álbum (padrão)")
+    qualidade.add_argument("--no-check-storage", dest="check_storage",
+                   action="store_false", default=None,
+                   help="desativa a verificação automática de espaço livre antes do álbum")
+    qualidade.add_argument("--limit-rate", dest="limit_rate", metavar="TAXA", default=None,
+                   help="limita a velocidade total de download (ex.: 500k, 2M, "
+                        "1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). "
+                        "Também limit_rate no config.ini ou TIDAL_DL_LIMIT_RATE")
+    rede.add_argument("--segment-workers", type=int, metavar="N", default=None,
+                   help="segmentos DASH baixados em paralelo por faixa "
+                        "(0 = automático pelo orçamento de conexões)")
+    rede.add_argument("--download-parts", type=int, metavar="N", default=None,
+                   help="conexões por arquivo de áudio inteiro BTS (1 a 4; "
+                        "padrão: 1). No DASH quem manda é --segment-workers. "
+                        "Se o servidor não aceitar Range, volta para uma conexão")
+    rede.add_argument("--no-pipeline", dest="no_pipeline",
+                   action="store_true", default=False,
+                   help="desliga o pipeline de download (por padrão, com "
+                        "--max-workers > 1, a vaga de rede é liberada assim "
+                        "que o arquivo baixa e tags/letras/verificação rodam "
+                        "em paralelo com os próximos downloads)")
+    rede.add_argument("--adaptive-workers", dest="adaptive_workers",
+                   action="store_true", default=False,
+                   help="ajusta o número de downloads simultâneos: corta pela "
+                        "metade quando há falha de rede e sobe 1 a cada 4 "
+                        "downloads bons (nunca passa de --max-workers)")
+    # Hooks pós-download (--events, --on-complete, --webhook...), iguais ao qobuz.
     from tidal_dl.hooks import adicionar_args as _adicionar_args_hooks
 
     _adicionar_args_hooks(p)
@@ -877,7 +910,8 @@ def fila_args(sub):
             "para a notificação, use dl --atalho @fila). Só o 'baixar' entra na conta; "
             "as demais ações não pedem login. Com --perfil NOME a fila é a do perfil. "
             "O 'baixar' usa as opções do config.ini e aceita as de rede "
-            "(--max-workers); para qualidade, pasta e outras opções de download, "
+            "(--max-workers, --segment-workers, --download-parts, --limit-rate); "
+            "para qualidade, pasta e outras opções de download, "
             "use: tidal-dl dl [opções] @fila."
         ),
         help="fila de links do Atalho: adicionar, listar, repetir, limpar e baixar",
@@ -899,6 +933,12 @@ def fila_args(sub):
     rede.add_argument("--max-workers", "--concurrency", dest="max_workers", type=int,
                       metavar="N", default=None,
                       help="downloads paralelos (padrão: 3, ou max_workers do config.ini)")
+    rede.add_argument("--segment-workers", type=int, metavar="N", default=None,
+                      help="segmentos DASH em paralelo por faixa (0 = automático)")
+    rede.add_argument("--download-parts", type=int, metavar="N", default=None,
+                      help="conexões por arquivo BTS inteiro (1 a 4)")
+    rede.add_argument("--limit-rate", dest="limit_rate", metavar="TAXA", default=None,
+                      help="limita a velocidade total de download (ex.: 500k, 2M)")
     return p
 
 
