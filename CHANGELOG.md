@@ -1,5 +1,34 @@
 # Changelog
 
+## Não lançado
+
+- **Paridade lote 2 (hábitos iguais aos do qobuz-dl-ultra):** `--ui` vira
+  densidade (`auto|compact|comfortable`); o layout do seletor é
+  `--layout/--interactive-layout` (valores antigos `--ui cartao|compacto|tabela`
+  continuam valendo, mapeando para o layout). `config` sem ação mostra a
+  configuração (`show`); o assistente fica em `config reset`/`-r` (com
+  confirmação, salvo `-y`), e `config` ganha o alias `cfg`. `update` confere
+  e instala de verdade pelo jeito certo (pip/pipx/Docker/a-Shell), com
+  `--check` (código 10 se há versão nova), `-y` e `--json`; a home ganha o
+  aviso de versão nova (`TIDAL_DL_NO_UPDATE_CHECK=1` desliga) e `--help` da
+  raiz é a home completa (Sessão + aviso). `doctor --fix` corrige o seguro
+  (chmod 600 no config/token e cria a pasta de downloads). Ajuda agrupada
+  por assunto, com painel de chaves de formato; `--max-workers` corrigido
+  (padrão real 3); `--log-level` aceita `CRITICAL`.
+- **Busca/TUI:** `search -l/--limit` e `-sd/--sort-date`; `default_limit`
+  passa a valer de verdade. Seletor com `n` (nova pesquisa), `m` (menu),
+  `b` (artista) e ordenação `o`/`a`/`y`/`Y`, iguais ao qobuz.
+- **Arquivos:** `TITLE` com `🅴`; `TRACKTOTAL` por disco;
+  `multiple_disc_track_format`, `multiple_disc_prefix`,
+  `multiple_disc_one_dir`, `continuous_track_numbers` e
+  `only_synced_lyrics` ligados (flags e config); M4A não inventa disco;
+  `.m3u8` no formato único (`#EXTINF:{dur}, {artista} - {titulo}` com `🅴`
+  e newline final); sentinela com caminho relativo à pasta do álbum
+  (inclui a subpasta de disco). `--progress-json` no formato único: uma
+  linha por evento, com `ts` e eventos
+  `faixa_iniciada/faixa_concluida/faixa_falhou/faixa_pulada/resumo`.
+  Ctrl+C sai com código 130 também no `watch`.
+
 ## [0.4.0] - 2026-12-13
 
 - **Inspetor completo (`inspect` equivalente ao qobuz-dl-ultra):** relatório

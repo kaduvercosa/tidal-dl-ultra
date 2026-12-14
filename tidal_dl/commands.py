@@ -5,7 +5,8 @@ subcomando e um ``build_parser()`` que monta tudo. Argumentos de download
 têm ``default=None`` de propósito: só o que o usuário digitar sobrepõe o
 config.ini (ver ``TidalDLSettings.apply_args``).
 
-Ajuda (Fase 4): ``tidal-dl --help`` é a home em painéis do ultra-core e
+Ajuda: ``tidal-dl --help`` é a home completa (a mesma de rodar sem
+argumentos) e
 ``tidal-dl <comando> --help`` é o painel de ajuda do comando
 (``render_ajuda_comando``), com opções agrupadas do parser real -- o
 mesmo desenho do qobuz, sem texto de ajuda duplicado à mão.
@@ -46,26 +47,24 @@ class ColoredArgumentParser(argparse.ArgumentParser):
         self._nome_comando = ""
 
     def print_help(self, file=None):
-        from tidal_dl import ui
 
         destino = file or sys.stdout
         if self._nome_comando:
             destino.write(self._ajuda_comando() + "\n")
             return
         if self._eh_raiz:
-            from ultra_core.ui import render_home
-
+            # --help da raiz = home, igual a rodar sem argumentos (e igual
+            # ao qobuz): logo, sessão, comandos, flags e aviso de update.
             from tidal_dl import welcome
+            from tidal_dl.settings import TidalDLSettings
+            from tidal_dl.utils import get_config_paths
 
-            texto = render_home(
-                "tidal-dl",
-                welcome.comandos_info(self),
-                versao=f"v{__version__}",
-                flags=welcome.flags_info(self),
-                dicas=[("tidal-dl <comando> --help", "todas as opções do comando")],
-                terminal=ui.padrao,
-            )
-            destino.write(texto + "\n")
+            paths = get_config_paths()
+            try:
+                settings = TidalDLSettings.from_config(paths["config_file"])
+            except Exception:
+                settings = TidalDLSettings()
+            welcome.print_welcome(self, paths, settings)
             return
         destino.write(self.format_help())
 
@@ -102,6 +101,7 @@ class ColoredArgumentParser(argparse.ArgumentParser):
                     "optional arguments": "Opções",
                 }.get(grupo.title or "", (grupo.title or "Opções").capitalize())
                 grupos.append((titulo, itens))
+        grupos += list(getattr(self, "paineis_extras", ()))
         _uso, exemplo = welcome.COMMAND_USAGE.get(self._nome_comando, ("", ""))
         return render_ajuda_comando(
             "tidal-dl",
@@ -113,40 +113,126 @@ class ColoredArgumentParser(argparse.ArgumentParser):
         )
 
 
+# Chaves dos padrões de nome (-ff, -tf): painel próprio no fim da ajuda
+# dos comandos que baixam, igual ao qobuz-dl-ultra.
+CHAVES_PASTA = (
+    "release_type, album_artist, album_title, album_title_base, year, "
+    "format, bit_depth, sampling_rate, quality_tag, quality, album_id, "
+    "label, copyright, upc, barcode, release_date, media_type, "
+    "album_version, disc_count, track_count, explicit"
+)
+CHAVES_FAIXA = (
+    "track_number, disc_number, track_title, track_title_base, "
+    "track_artist, album_artist, album_title, album_title_base, "
+    "track_id, isrc, year, release_date, explicit"
+)
+PAINEL_CHAVES = (
+    "Chaves de formato",
+    [
+        ("Pasta (-ff)", CHAVES_PASTA),
+        ("Faixa (-tf, --multiple-disc-track-format)", CHAVES_FAIXA),
+        ("Playlist (playlist_folder)", "playlist_title, playlist_id, creator"),
+    ],
+)
+
+# Valores do --ui: densidade (padrão único com o qobuz) + os antigos de
+# layout do seletor, aceitos e mapeados p/ --layout sem quebrar scripts.
+UI_DENSIDADES = ("auto", "compact", "comfortable")
+UI_LAYOUTS_ANTIGOS = ("cartao", "compacto", "tabela")
+LAYOUTS_SELETOR = ("auto", "cartao", "compacto", "tabela")
+
+
+def normalizar_ui(valor, layout=None):
+    """``--ui``/``--layout`` -> ``(densidade, layout)``.
+
+    ``--ui compact|comfortable|auto`` é densidade (igual ao qobuz);
+    ``--ui cartao|compacto|tabela`` (valor antigo daqui) vira o layout do
+    seletor, como se fosse ``--layout``. ``--layout`` explícito manda.
+    """
+    densidade = None
+    if valor in UI_LAYOUTS_ANTIGOS:
+        layout = layout or valor
+    elif valor:
+        densidade = valor
+    return densidade, layout
+
+
+def _add_ui_args(parser, suppress=False):
+    """``--ui`` (densidade) + ``--layout`` (seletor), globais e por comando."""
+    padrao = argparse.SUPPRESS if suppress else None
+    parser.add_argument(
+        "--ui", dest="ui", default=padrao,
+        choices=[*UI_DENSIDADES, *UI_LAYOUTS_ANTIGOS],
+        help="densidade visual: auto detecta a largura; compact usa "
+             "cartões para celular/iPad; comfortable privilegia detalhes "
+             "(cartao|compacto|tabela, valores antigos, viram --layout)",
+    )
+    parser.add_argument(
+        "--layout", "--interactive-layout", dest="interactive_layout",
+        default=padrao, choices=list(LAYOUTS_SELETOR),
+        help="layout do seletor interativo (interactive_layout no config.ini)",
+    )
+
+
 def _quality_help() -> str:
     return "qualidade: " + "; ".join(f"{k}={v}" for k, v in QUALITY_LABELS.items())
 
 
 def add_common_arg(p: argparse.ArgumentParser) -> None:
-    """Opções compartilhadas por todo comando que baixa."""
-    p.add_argument("-d", "--directory", metavar="PASTA", default=None, help="pasta de downloads")
-    p.add_argument("-q", "--quality", metavar="N", type=int, choices=range(5), default=None,
+    """Opções compartilhadas por todo comando que baixa, agrupadas por
+    assunto na ajuda (mesmos grupos do qobuz-dl-ultra)."""
+    p.paineis_extras = [PAINEL_CHAVES]  # type: ignore[attr-defined]
+    qualidade = p.add_argument_group("qualidade e execução")
+    qualidade.add_argument("-q", "--quality", metavar="N", type=int, choices=range(5), default=None,
                    help=_quality_help())
-    p.add_argument("--video-directory", metavar="PASTA", default=None,
-                   help="pasta de downloads de vídeo (padrão: TidalVideos)")
-    p.add_argument("--video-quality", choices=["low", "medium", "high", "LOW", "MEDIUM", "HIGH"],
+    qualidade.add_argument("--video-quality", choices=["low", "medium", "high", "LOW", "MEDIUM", "HIGH"],
                    default=None, help="qualidade de vídeo (padrão: high)")
-    p.add_argument("-ff", "--folder-format", metavar="FMT", default=None, help="formato do nome da pasta")
-    p.add_argument("-tf", "--track-format", metavar="FMT", default=None, help="formato do nome da faixa")
-    p.add_argument("--max-workers", "--concurrency", dest="max_workers", type=int, metavar="N", default=None,
-                   help="downloads paralelos (padrão: 1 = sequencial, com barra de progresso)")
-    p.add_argument("--delay", type=float, metavar="SEG", default=None,
-                   help="pausa entre faixas (força modo sequencial: Safety Delay)")
-    p.add_argument("--no-progress", action="store_true", default=False,
-                   help="sem barra de progresso (útil em logs/cron)")
-    p.add_argument("--progress-json", action="store_true", default=False,
-                   help="progresso em JSON (uma linha por evento, p/ scripts)")
-    p.add_argument("--remux", choices=["auto", "python", "ffmpeg", "none"], default=None,
-                   help="como converter o DASH em FLAC (auto = Python puro, ffmpeg como plano B)")
-    p.add_argument("--no-db", action="store_true", default=False, help="ignora o banco de dedup")
-    p.add_argument("--no-sentinel", action="store_true", default=False,
-                   help="não grava .streamrip.json nas pastas")
-    p.add_argument("--no-lyrics", action="store_true", default=False, help="não busca letras")
-    p.add_argument("--no-lyrics-fallback", action="store_true", default=False,
-                   help="não completa letras faltantes no Tidal usando Musixmatch/LRCLIB")
-    p.add_argument("--no-cover", action="store_true", default=False, help="não baixa/embute capa")
-    p.add_argument("--no-fallback", action="store_true", default=False,
+    qualidade.add_argument("--no-fallback", action="store_true", default=False,
                    help="falha em vez de baixar em qualidade menor quando a pedida não existir")
+    qualidade.add_argument("--remux", choices=["auto", "python", "ffmpeg", "none"], default=None,
+                   help="como converter o DASH em FLAC (auto = Python puro, ffmpeg como plano B)")
+    qualidade.add_argument("--no-db", action="store_true", default=False, help="ignora o banco de dedup")
+    qualidade.add_argument("--no-progress", action="store_true", default=False,
+                   help="sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false)")
+    qualidade.add_argument("--progress-json", action="store_true", default=False,
+                   help="progresso em JSON (uma linha por evento, com ts, p/ scripts)")
+    pastas = p.add_argument_group("pastas e nomes")
+    pastas.add_argument("-d", "--directory", metavar="PASTA", default=None, help="pasta de downloads")
+    pastas.add_argument("--video-directory", metavar="PASTA", default=None,
+                   help="pasta de downloads de vídeo (padrão: TidalVideos)")
+    pastas.add_argument("-ff", "--folder-format", metavar="FORMATO", default=None,
+                   help="formato do nome da pasta (chaves no fim desta ajuda)")
+    pastas.add_argument("-tf", "--track-format", metavar="FORMATO", default=None,
+                   help="formato do nome da faixa (chaves no fim desta ajuda)")
+    pastas.add_argument("--no-sentinel", action="store_true", default=False,
+                   help="não grava .streamrip.json nas pastas")
+    discos = p.add_argument_group("opções para múltiplos discos")
+    discos.add_argument("--multiple-disc-prefix", default=None, metavar="PREFIXO",
+                   help="prefixo da subpasta de disco (padrão: CD, ou multiple_disc_prefix do config.ini)")
+    discos.add_argument("--multiple-disc-one-dir", action="store_true", default=False,
+                   help="armazena todos os discos no mesmo diretório base")
+    discos.add_argument("--multiple-disc-track-format", default=None, metavar="FORMATO",
+                   help="formato da faixa em álbuns com múltiplos discos")
+    discos.add_argument("--continuous-track-numbers", dest="continuous_track_numbers",
+                   action="store_true", default=False,
+                   help="grava o número da faixa seguido em álbuns com vários discos "
+                        "(1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL "
+                        "continuam gravados (ou continuous_track_numbers = true no config.ini)")
+    letras = p.add_argument_group("letras e capa")
+    letras.add_argument("--no-lyrics", action="store_true", default=False, help="não busca letras")
+    letras.add_argument("--no-lyrics-fallback", action="store_true", default=False,
+                   help="não completa letras faltantes no Tidal usando Musixmatch/LRCLIB")
+    letras.add_argument("--only-synced-lyrics", dest="only_synced_lyrics",
+                   action="store_true", default=False,
+                   help="só grava letra sincronizada (descarta a plana; "
+                        "ou only_synced_lyrics = true no config.ini)")
+    letras.add_argument("--no-cover", action="store_true", default=False, help="não baixa/embute capa")
+    rede = p.add_argument_group("opções de download paralelo")
+    rede.add_argument("--max-workers", "--concurrency", dest="max_workers", type=int, metavar="N", default=None,
+                   help="downloads paralelos (padrão: 3; 1 = sequencial; "
+                        "também lê max_workers do config.ini)")
+    rede.add_argument("--delay", type=float, metavar="SEGUNDOS", default=None,
+                   help="pausa entre faixas (força modo sequencial: Safety Delay)")
     # Hooks pós-download (--webhook, --ntfy, --rescan), iguais ao qobuz.
     from tidal_dl.hooks import adicionar_args as _adicionar_args_hooks
 
@@ -193,6 +279,10 @@ def search_args(sub):
                                     "opção de favoritos) -- estilo qobuz-dl-ultra.")
     p.add_argument("QUERY", nargs="*", help="termo de busca (omita pra abrir o modo interativo completo)")
     p.add_argument("-t", "--type", choices=SEARCH_TYPES, default="album", help="tipo (padrão: album)")
+    p.add_argument("-l", "--limit", metavar="N", type=int, default=None,
+                   help="limite de resultados da pesquisa (padrão: default_limit do config.ini, ou 500)")
+    p.add_argument("-sd", "--sort-date", dest="sort_date", action="store_true", default=False,
+                   help="ordena os resultados da busca por data de lançamento, do mais novo ao mais antigo")
     add_common_arg(p)
     return p
 
@@ -350,8 +440,17 @@ def library_args(sub):
 
 
 def doctor_args(sub):
-    p = sub.add_parser("doctor", aliases=["check"], help="diagnostica a instalação (somente leitura)")
-    p.add_argument("--json", action="store_true", default=False)
+    p = sub.add_parser(
+        "doctor", aliases=["check"], usage="tidal-dl doctor [--fix] [--json]",
+        help="verifica a saúde da instalação e da biblioteca",
+        description="Diagnostica ambiente, config, login, bancos e sentinelas, sem "
+                    "rede e sem nunca mostrar segredos. Somente leitura, a não ser com "
+                    "--fix, que corrige só o seguro: chmod 600 no config.ini e no token "
+                    "e criar a pasta de downloads que falta.",
+    )
+    p.add_argument("--fix", action="store_true", default=False,
+                   help="corrige o que é seguro (permissão do config/token, pasta de downloads)")
+    p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
     return p
 
 
@@ -363,8 +462,8 @@ def _add_retro_args(p) -> None:
     """Salvaguardas dos retroativos, iguais às do qobuz: workers/resume/undo."""
     p.add_argument("--max-workers", "--concurrency", dest="max_workers",
                    type=int, metavar="N", default=None,
-                   help="arquivos processados ao mesmo tempo (padrão: max_workers "
-                        "do config.ini, ou 1; máximo efetivo: 3)")
+                   help="arquivos processados ao mesmo tempo (padrão: 3, ou "
+                        "max_workers do config.ini; máximo efetivo: 3)")
     skip = p.add_mutually_exclusive_group()
     skip.add_argument("--resume", action="store_true", default=False,
                       help="continua uma execução interrompida (CTRL+C, queda de "
@@ -575,10 +674,11 @@ def tags_args(sub):
 
 def config_args(sub):
     p = sub.add_parser(
-        "config",
+        "config", aliases=["cfg"],
         usage="tidal-dl config [show|path|get|set|completar|reset|perfis] [CHAVE] [VALOR]",
-        help="configuração (config.ini): assistente e get/set",
-        description="Sem ação, abre o assistente. Ações: show (mostra tudo), "
+        help="mostra e altera o config.ini (show, path, get, set, completar, reset, perfis)",
+        description="Sem ação, mostra a configuração (show). O assistente é o "
+                    "reset (ou -r/--reset). Ações: show (mostra tudo), "
                     "path (caminho do config.ini), get CHAVE, set CHAVE VALOR "
                     "(validado pela tabela unificada; --nova cria chave fora "
                     "da tabela), completar (acrescenta as chaves que faltam "
@@ -598,8 +698,9 @@ def config_args(sub):
                    help="com set: cria a chave mesmo fora da tabela")
     p.add_argument("--reset", action="store_true", default=False,
                    help="atalho de `config reset` (assistente)")
-    p.add_argument("--json", action="store_true", default=False,
-                   help="com perfis: saída em JSON")
+    p.add_argument("-y", "--yes", dest="yes", action="store_true", default=False,
+                   help="com reset: não pede confirmação")
+    p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
     return p
 
 
@@ -645,7 +746,7 @@ def fila_args(sub):
     rede = p.add_argument_group("opções de rede (valem só para 'baixar')")
     rede.add_argument("--max-workers", "--concurrency", dest="max_workers", type=int,
                       metavar="N", default=None,
-                      help="downloads paralelos (padrão: o do config.ini)")
+                      help="downloads paralelos (padrão: 3, ou max_workers do config.ini)")
     return p
 
 
@@ -722,12 +823,20 @@ def watch_args(sub):
 
 
 def update_args(sub):
-    return sub.add_parser(
-        "update", help="confere se há versão nova no PyPI",
-        description="Consulta o PyPI e avisa se há versão mais nova do "
-                    "tidal-dl-ultra. Não instala nada (no a-Shell, quem "
-                    "atualiza é você: pip install -U tidal-dl-ultra).",
+    p = sub.add_parser(
+        "update", aliases=["upgrade"], usage="tidal-dl update [--check] [-y] [--json]",
+        help="confere o PyPI e atualiza o programa (pip, pipx, Docker, a-Shell)",
+        description="Confere no PyPI se há uma versão mais nova do tidal-dl-ultra e, "
+                    "havendo, mostra (ou roda, depois de perguntar) o comando certo para "
+                    "o seu jeito de instalação: pip, pipx, código-fonte, Docker ou a-Shell. "
+                    "Com --check só confere (código de saída 10 se há versão nova).",
     )
+    p.add_argument("--check", action="store_true", default=False,
+                   help="só confere: código de saída 0 se está em dia, 10 se há versão nova")
+    p.add_argument("-y", "--yes", dest="yes", action="store_true", default=False,
+                   help="não pergunta antes de rodar a atualização")
+    p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
+    return p
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -751,11 +860,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-v", "--verbose", action="store_true", default=False,
                         help="mensagens de depuração")
     parser.add_argument("--no-color", action="store_true", default=False, help="sem cores")
-    parser.add_argument("--ui", dest="ui_layout", default=None,
-                        choices=["auto", "cartao", "compacto", "tabela"],
-                        help="layout do seletor interativo (interactive_layout)")
+    _add_ui_args(parser)
     parser.add_argument("--log-level", dest="log_level", default=None,
-                        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+                        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
                         help="nível de log")
     parser.add_argument("--proxy", default=None, metavar="URL",
                         help="proxy HTTP(S) p/ as requisições (ex.: http://host:porta)")
@@ -795,12 +902,10 @@ def build_parser() -> argparse.ArgumentParser:
                                default=argparse.SUPPRESS, help="mensagens de depuração")
         subparser.add_argument("--no-color", action="store_true", default=argparse.SUPPRESS,
                                help="sem cores")
-        subparser.add_argument("--ui", dest="ui_layout", default=argparse.SUPPRESS,
-                               choices=["auto", "cartao", "compacto", "tabela"],
-                               help="layout do seletor interativo")
+        _add_ui_args(subparser, suppress=True)
         subparser.add_argument("--log-level", dest="log_level",
                                default=argparse.SUPPRESS,
-                               choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+                               choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
                                help="nível de log")
         subparser.add_argument("--proxy", default=argparse.SUPPRESS, metavar="URL",
                                help="proxy HTTP(S) p/ as requisições")

@@ -1,10 +1,12 @@
-"""Tela inicial (``tidal-dl`` sem argumentos): logo, sessão, comandos e flags.
+"""Tela inicial (``tidal-dl`` sem argumentos e ``--help`` da raiz).
 
-Fase 4: os painéis são os do ultra-core (``render_home``, o mesmo desenho
-do qobuz-dl-ultra -- logo/versão, início rápido, comandos em tabela ou
-cartões, flags globais, dicas, até 110 colunas). O que é do tidal entra
-como dado: sessão (login/qualidade/pasta/baixados, só arquivos locais) e
-primeiros passos viram o início rápido de quem ainda não logou.
+Os painéis são os do ultra-core (``render_home``, o mesmo desenho do
+qobuz-dl-ultra -- logo/versão, início rápido, comandos em tabela ou
+cartões, flags globais, dicas, até 110 colunas), mais o painel Sessão
+(login/qualidade/pasta/baixados, só arquivos locais) e o aviso de versão
+nova no PyPI -- os dois, como no qobuz. A checagem roda em segundo plano
+enquanto a tela é montada e pode ser desligada com
+``TIDAL_DL_NO_UPDATE_CHECK=1``.
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ COMMAND_DESCRIPTIONS_PT = {
     "import-playlist": "Importa uma playlist por link público (ListenBrainz, Deezer, Tidal) ou por arquivo exportado (TXT, CSV, JSON) e baixa as faixas.",
     "scan": "Casa sua pasta de música com o catálogo (tag de ID, UPC, nome, fuzzy) e grava sentinelas.",
     "library": "Status e manutenção do catálogo local (missing, history, reconcile, reset-stuck).",
-    "doctor": "Diagnostica ambiente, config, login, bancos e sentinelas (somente leitura).",
+    "doctor": "Diagnostica ambiente, config, login, bancos e sentinelas (--fix corrige o seguro).",
     "inspect": "Inspeciona tags, capa, letras e autenticidade de um arquivo local (navegador, --completo, --comparar).",
     "tags": "Corrige as tags da biblioteca local pela API do Tidal (IDs gravados), com undo.",
     "lyrics": "Preenche letras ausentes na biblioteca local (Tidal + cascata), com undo.",
@@ -53,10 +55,10 @@ COMMAND_DESCRIPTIONS_PT = {
     "cleanup": "Limpa temporários abandonados e pastas vazias (simula por padrão; --apagar remove).",
     "organize": "Reaplica os formatos de pasta/faixa na biblioteca local, com prévia e undo.",
     "stats": "Mostra estatísticas dos seus downloads.",
-    "config": "Configuração (config.ini): assistente, show/path/get/set/completar/perfis.",
+    "config": "Mostra e altera o config.ini: show (padrão), path, get, set, completar, reset (assistente) e perfis.",
     "fila": "Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixar (direto no terminal, o mesmo que dl @fila).",
     "completion": "Gera o script de autocompletar do shell (bash/zsh/fish).",
-    "update": "Confere se há versão nova no PyPI (não instala nada).",
+    "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
     "artists": "Lista artistas seguidos em ordem alfabética ou sorteia um para você conferir no Tidal e marcar como revisado.",
     "sync-db": "Restaura no banco de downloads os IDs das faixas que já estão numa pasta (o mesmo que --sync-db).",
     "watch": "Observa a pasta e injeta letras em arquivos novos (o mesmo que --watch).",
@@ -76,7 +78,7 @@ COMMAND_USAGE = {
     "import-playlist": ("import-playlist [opções] <URL_OU_ARQUIVO>", "import-playlist playlist.csv"),
     "scan": ("scan [opções] [DIR]", "scan"),
     "library": ("library [ação]", "library missing"),
-    "doctor": ("doctor [--json]", "doctor"),
+    "doctor": ("doctor [--fix] [--json]", "doctor"),
     "inspect": ("inspect [opções] [ARQUIVO_OU_PASTA]", "inspect ~/Music/faixa.flac --completo"),
     "tags": ("tags [opções] [DIR]", "tags --dry-run"),
     "lyrics": ("lyrics [opções] [DIR]", "lyrics --dry-run"),
@@ -87,7 +89,7 @@ COMMAND_USAGE = {
     "config": ("config [show|path|get|set|completar|reset|perfis]", "config get quality"),
     "fila": ("fila [adicionar|listar|nome|repetir|limpar|baixar] [LINK ...]", "fila baixar"),
     "completion": ("completion bash|zsh|fish", "completion zsh"),
-    "update": ("update", ""),
+    "update": ("update [--check] [-y]", "update --check"),
     "artists": ("artists [--modo alfabetica|sorteio] [opções]", "artists --modo sorteio"),
     "sync-db": ("sync-db [PASTA]", "sync-db"),
     "watch": ("watch [PASTA]", "watch"),
@@ -102,8 +104,9 @@ FLAG_DESCRIPTIONS_PT = {
     "purge": "apaga o banco de downloads-já-feitos",
     "sync_db": "escaneia uma pasta local pra recuperar IDs do Tidal perdidos no banco",
     "watch": "observa uma pasta e roda retro-tagging sozinho quando chegam arquivos novos",
-    "ui_layout": "layout do seletor: auto|cartao|compacto|tabela",
-    "log_level": "nível de log (DEBUG|INFO|WARNING|ERROR)",
+    "ui": "densidade visual: auto|compact|comfortable",
+    "interactive_layout": "layout do seletor: auto|cartao|compacto|tabela",
+    "log_level": "nível de log (DEBUG|INFO|WARNING|ERROR|CRITICAL)",
     "proxy": "proxy HTTP(S) p/ as requisições",
     "perfil": "outra conta: config/token/bancos/fila em perfis/NOME",
 }
@@ -217,8 +220,45 @@ def flags_info(parser: argparse.ArgumentParser) -> list[tuple[str, str]]:
     ]
 
 
-def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings) -> None:
-    """Home nos painéis do núcleo + painel de sessão do tidal."""
+def _start_update_probe(timeout: float = 1.2):
+    """Consulta o PyPI em segundo plano; devolve ``esperar()`` (versão ou None).
+
+    Sem terminal (pipe/script) ou com a checagem desligada, não consulta:
+    a home sai igual, sem rede. ``TIDAL_DL_UPDATE_CHECK=1`` força.
+    """
+    import threading
+
+    from tidal_dl import atualizacao
+
+    forcado = os.environ.get("TIDAL_DL_UPDATE_CHECK", "").strip() == "1"
+    if atualizacao.desativada() or not (forcado or sys.stdout.isatty()):
+        return lambda: None
+    achado: list = []
+
+    def _consultar() -> None:
+        try:
+            achado.append(atualizacao.nova_versao_disponivel(timeout=timeout))
+        except Exception:
+            pass  # sem rede/timeout: a home sai sem aviso, como antes
+
+    worker = threading.Thread(target=_consultar, daemon=True)
+    worker.start()
+
+    def _esperar():
+        worker.join(timeout + 0.3)
+        return achado[0] if achado else None
+
+    return _esperar
+
+
+def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings,
+                  nova_versao=None) -> None:
+    """Home nos painéis do núcleo + Sessão + aviso de update.
+
+    ``nova_versao`` injetável p/ teste (texto da versão nova, ou ``""``
+    para nenhum aviso); sem ela, vale a checagem em segundo plano.
+    """
+    esperar_update = (lambda: nova_versao) if nova_versao is not None else _start_update_probe()
     prog = program_name()
     sessao = session_lines(paths, settings)
     logged = not any(
@@ -254,6 +294,16 @@ def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings) -> Non
         terminal=ui.padrao,
     )
     ui.emit_always("\n" + texto)
+    nova = esperar_update()
+    if nova:
+        from ultra_core.ui import render_aviso_update
+
+        from tidal_dl.atualizacao import COMANDO_ATUALIZAR
+
+        ui.emit_always("")
+        ui.emit_always(render_aviso_update(
+            __version__, nova, comando=COMANDO_ATUALIZAR, terminal=ui.padrao,
+        ))
     # Sessão: painel do tidal no mesmo desenho da home (neutro: bordas e
     # título na cor padrão, como os demais painéis; mesma largura/margem;
     # só o rótulo antes do ":" leva accent).

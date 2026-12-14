@@ -151,4 +151,5 @@ async def cmd_watch(
         await watch_directory(root, processar=processar)
     except KeyboardInterrupt:
         ui.error("Monitoramento interrompido pelo usuário (CTRL+C).")
+        return 130  # Ctrl+C = 130 nos dois programas
     return 0
