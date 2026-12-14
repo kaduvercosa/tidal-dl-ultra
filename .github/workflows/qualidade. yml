@@ -1,0 +1,43 @@
+name: Qualidade
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    # Toda segunda-feira, 06:00 em America/Recife (09:00 UTC).
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualidade:
+    name: mypy + código sem uso (vulture)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Instala as ferramentas
+        run: >-
+          pip install mypy "vulture>=2.11" "ultra-core>=0.5.0,<0.6"
+          httpx mutagen colorama prompt_toolkit tqdm cryptography keyring
+
+      # Não bloqueia: baseline conhecida de 3 erros pré-existentes em
+      # tidal_dl/lyrics.py e módulos fora da verificação em
+      # [[tool.mypy.overrides]] no pyproject.toml.
+      - name: mypy (não bloqueia)
+        continue-on-error: true
+        run: mypy tidal_dl
+
+      - name: Vulture (não bloqueia)
+        continue-on-error: true
+        run: vulture tidal_dl --min-confidence 80
