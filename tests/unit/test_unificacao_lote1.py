@@ -219,19 +219,26 @@ def test_seletor_accent_color_presets_e_personalizada(monkeypatch):
 def test_wizard_grava_accent_color(tmp_path, monkeypatch):
     cfg = tmp_path / "config.ini"
     respostas = iter([
+        "",                        # boas-vindas
+        "3",                       # accent: Verde Menta (etapa 1, primeiro)
+        "",                        # confirmar cor
+        "3",                       # login: pular por enquanto
         str(tmp_path / "musica"),  # pasta
-        "4",                       # qualidade
-        "",                        # formato da pasta (padrão via _prompt? não: vazio mantém)
-        "",                        # formato da faixa
         str(tmp_path / "videos"),  # pasta de vídeo
+        "4",                       # qualidade de áudio
         "high",                    # qualidade de vídeo
+        "",                        # formato da pasta
+        "",                        # formato da faixa
+        "s",                       # letras
         "1",                       # workers
         "",                        # layout do seletor (auto)
-        "s",                       # letras
-        "3",                       # accent: Verde Menta
-        "",                        # confirmar cor
+        "",                        # resumo: salvar
     ])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(respostas))
     args = SimpleNamespace(show=False, acao="reset", yes=True)  # assistente explícito (lote 2)
-    assert asyncio.run(cli.cmd_config(args, {"config_file": str(cfg)})) == 0
+    paths = {
+        "config_file": str(cfg),
+        "credentials_file": str(tmp_path / "credentials.json"),
+    }
+    assert asyncio.run(cli.cmd_config(args, paths)) == 0
     assert "accent_color = 100;220;160" in cfg.read_text(encoding="utf-8")

@@ -113,11 +113,14 @@ def test_reset_global_roda_o_assistente_uma_unica_vez(monkeypatch, capsys):
     # -r/--reset é o ÚNICO "reset" do programa (o antigo `config --reset`, que
     # só apagava o arquivo sem perguntar nada, foi removido: colidia com esta
     # flag global e confundia -- "reset" agora sempre quer dizer "assistente").
-    respostas = iter(["", "", "", "", "", "", "", "", ""])
+    # Assistente de 6 etapas: boas-vindas, cor, login pulado (3) e o
+    # resto no padrão (Enter).
+    respostas = iter(["", "", "", "3"] + [""] * 10)
     monkeypatch.setattr(builtins, "input", lambda prompt="": next(respostas, ""))
     assert run(["-r"]) == 0
     out = capsys.readouterr().out
-    assert "CONFIGURAÇÃO" in out and out.count("CONFIGURAÇÃO") == 1  # não rodou 2x
+    assert "PRIMEIRA CONFIGURAÇÃO" in out and out.count("PRIMEIRA CONFIGURAÇÃO") == 1
+    assert "Início rápido" not in out  # sem despejar a home depois do reset
     from tidal_dl.utils import get_config_paths
     assert os.path.isfile(get_config_paths()["config_file"])
 
@@ -141,11 +144,11 @@ def test_primeira_execucao_roda_assistente_automaticamente(monkeypatch, tmp_path
     from tidal_dl.utils import get_config_paths
 
     os.remove(get_config_paths()["config_file"])  # simula instalação nova (sem env fixture)
-    respostas = iter([""] * 9)
+    respostas = iter(["", "", "", "3"] + [""] * 10)
     monkeypatch.setattr(builtins, "input", lambda prompt="": next(respostas, ""))
     assert run(["stats"]) == 0  # comando comum: o assistente roda ANTES, sozinho
     out = capsys.readouterr().out
-    assert "CONFIGURAÇÃO" in out and "Nenhum download registrado" in out  # rodou o wizard E o comando pedido
+    assert "PRIMEIRA CONFIGURAÇÃO" in out and "Nenhum download registrado" in out
     assert os.path.isfile(get_config_paths()["config_file"])
 
 
