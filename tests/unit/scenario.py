@@ -39,7 +39,11 @@ class Scenario:
         self.backend.stream = stream
         for t in range(1, tracks + 1):
             self.add_track_files(t)
-        self.backend.files[COVER] = b"\xff\xd8\xff" + b"c" * 40
+        # A CDN falsa serve a capa nos tamanhos que o programa pede
+        # (embedded/saved_art_size), não só no 1280 ("org").
+        for lado in (80, 160, 320, 640, 750, 1080, 1280):
+            url = f"https://resources.tidal.com/images/aa/bb/cc/{lado}x{lado}.jpg"
+            self.backend.files[url] = b"\xff\xd8\xff" + b"c" * 40
         self.creds = auth.Credentials("tok", "ref", 9e12, "7", "BR")
         self.api = TidalAPI(self.client, self.creds)
         self.dir = str(tmp_path / "music")

@@ -559,27 +559,6 @@ class Downloader:
                 return str(value)
         return ""
         
-    async def _probe_playback_quality(self, track: Track, target_quality: int, album_atmos: bool) -> str:
-        """Determina a qualidade real fazendo um pre-fetch do manifesto da faixa."""
-        try:
-            stream = await resolve_stream(
-                self.api, track.id, target_quality,
-                allow_fallback=True,
-                preferred_tier=(
-                    DOLBY_ATMOS_TIER
-                    if is_dolby_atmos(track.audio_quality, track.audio_modes, track.media_metadata_tags)
-                    or album_atmos
-                    else None
-                )
-            )
-            if is_dolby_codec(stream.codec):
-                return "Dolby Atmos"
-            
-            rq = format_real_quality(stream.codec, stream.bit_depth, stream.sample_rate) or stream.quality
-            c = "FLAC" if stream.is_flac else "AAC"
-            return f"{c} {rq.replace('bit', '-bit')}"
-        except Exception:
-            return "Desconhecida"
 
     def _partes_efetivas(self) -> int:
         """Conexões por arquivo BTS, no orçamento total de ~16 conexões."""
@@ -1014,8 +993,9 @@ class Downloader:
         """
         if not album.cover or not (self.settings.embed_art or self.settings.save_cover_file):
             return None
-        if self.settings.og_cover:
-            tamanho = "org"  # --og-cover: maior tamanho, ignora os tamanhos
+        # og_cover liga a busca Apple HQ (maior que couber); quando a capa
+        # vem do Tidal, o tamanho pedido vale (embedded/saved_art_size),
+        # sem forçar "org" por cima da configuração.
         lado = tamanho_capa(
             self.settings.embedded_art_size if tamanho is None else tamanho
         )
@@ -1566,8 +1546,7 @@ class Downloader:
                     lyrics_language=lyrics_language if embutir else "",
                     lyrics_bilingual=lyrics_bilingual if embutir else False,
                     cover=cover if self.settings.embed_art else None,
-                    cover_size="org" if self.settings.og_cover
-                    else self.settings.embedded_art_size,
+                    cover_size=self.settings.embedded_art_size,
                     cover_source=cover_source,
                     musicbrainz_ids=musicbrainz_ids,
                     bit_depth=bit_depth, sample_rate=rate,

@@ -396,14 +396,16 @@ def test_playlist_no_m3u_e_as_albums(tmp_path):
     assert "../" in conteudo
 
 
-def test_og_cover_forca_org(tmp_path):
+def test_og_cover_respeita_tamanho_no_tidal(tmp_path):
+    # og_cover liga a Apple HQ; a capa do Tidal sai no tamanho pedido
+    # (embedded/saved_art_size), sem forçar "org" (1280).
     sc = Scenario(tmp_path, tracks=1, og_cover=True,
                   embedded_art_size="640", saved_art_size="320")
     dl = sc.downloader()
     album = Album(10, "Alb", artist=Artist(name="Art"), cover="aa-bb-cc")
     capa = run(dl._cover(album, "640"))
-    assert capa  # veio do 1280 (org), único tamanho no cenário
-    assert list(dl._cover_cache) == ["aa-bb-cc:1280"]
+    assert capa
+    assert list(dl._cover_cache) == ["aa-bb-cc:640"]
 
 
 # --------------------------------------------------------------------- core

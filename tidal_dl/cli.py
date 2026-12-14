@@ -133,14 +133,16 @@ async def cmd_user(tidal: TidalDL, como_json: bool = False) -> int:
         if erro:
             dados["erro"] = erro
         ui.emit_json(dados)
-        return 0
+        # Falha ao ler conta/assinatura não é sucesso, nem em JSON:
+        # script que confere o código de saída precisa enxergar o erro.
+        return 1 if erro else 0
     ui.banner("TIDAL-DL-ULTRA  ·  CONTA")
     ui.kv("Usuário (ID)", creds.user_id)
     ui.kv("País", creds.country_code)
     ui.kv("Login", creds.auth_method + ("" if creds.auth_method == "pkce" else " (só AAC)"))
     if erro:
         ui.warn(f"Não foi possível ler o plano: {erro}")
-        return 0
+        return 1
     if info.get("username") or info.get("email"):
         ui.kv("Conta", info.get("username") or info.get("email"))
     plano = sub.get("subscription") or {}
@@ -1176,6 +1178,15 @@ def main() -> None:
         # sem traceback, como no qobuz. Cancelamento sem modo atalho sobe.
         if not _atalho_pedido(sys.argv[1:]):
             raise
+        codigo = 1
+    except Exception as exc:
+        # Última rede: exceção inesperada vira mensagem limpa + código 1,
+        # nunca traceback cru no terminal (o detalhe vai p/ o log, que só
+        # aparece com -v/--log-level DEBUG).
+        logging.getLogger(__name__).debug(
+            "Erro inesperado", exc_info=True
+        )
+        ui.error(f"Erro inesperado: {exc}")
         codigo = 1
     finally:
         _armar_saida_do_atalho(codigo)

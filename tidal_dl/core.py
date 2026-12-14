@@ -530,7 +530,6 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
     return res
 
 
-
 class TidalDL:
     def __init__(
         self,
@@ -699,7 +698,14 @@ class TidalDL:
         ui.info(f"{info.get('name', artist_id)}: {len(albums)} álbum(ns).")
         ok = True
         for a in albums:
-            ok = (await dl.download_album(a.id)).ok and ok
+            try:
+                ok = (await dl.download_album(a.id)).ok and ok
+            except AuthenticationError:
+                raise
+            except Exception as exc:
+                logger.debug("Erro inesperado no álbum %s", a.id, exc_info=True)
+                ui.error(f"{a.full_title}: erro inesperado: {exc}")
+                ok = False
         return ok
 
 
@@ -889,6 +895,18 @@ class TidalDL:
             return False
         raise TidalDLException(f"tipo de item desconhecido: {kind}")
 
+    async def _baixar_sem_abortar(self, ident: Any, kind: str) -> bool:
+        """``download_from_id`` de um item do lote: erro inesperado vira
+        falha do item (com aviso), sem abortar os próximos. Auth sobe."""
+        try:
+            return await self.download_from_id(ident, kind)
+        except AuthenticationError:
+            raise
+        except Exception as exc:
+            logger.debug("Erro inesperado em %s %s", kind, ident, exc_info=True)
+            ui.error(f"{kind} {ident}: erro inesperado: {exc}")
+            return False
+
     async def handle_url(self, url: str, *, include_eps: bool = False) -> bool:
         parsed = parse_url(url)
         if not parsed:
@@ -934,6 +952,12 @@ class TidalDL:
                 raise
             except TidalDLException as exc:
                 ui.error(f"{u}: {exc}")
+                good = False
+            except Exception as exc:
+                # Um item que quebra de forma inesperada conta como falha
+                # dele, não do lote inteiro: os próximos ainda baixam.
+                logger.debug("Erro inesperado em %s", u, exc_info=True)
+                ui.error(f"{u}: erro inesperado: {exc}")
                 good = False
             ok, failed = (ok + 1, failed) if good else (ok, failed + 1)
         if lote:
@@ -1288,7 +1312,7 @@ class TidalDL:
         for it in items[:number]:
             ident, text = self.describe(kind, it)
             ui.info(f"Sorte: {text}")
-            ok = await self.download_from_id(ident, kind) and ok
+            ok = await self._baixar_sem_abortar(ident, kind) and ok
         return ok
 
     async def interactive(
@@ -1299,9 +1323,8 @@ class TidalDL:
         múltipla com [espaço]/[t], atalhos 1-9/g/G, Ctrl+C/Esc cancela
         (mesmo estilo/atalhos do qobuz-dl-ultra).
 
-        ANTES: menu por número + input() de texto (``parse_selection``),
-        sem pré-visualização de metadados além de uma linha corrida por
-        resultado.
+        ANTES: menu por número + input() de texto, sem pré-visualização
+        de metadados além de uma linha corrida por resultado.
 
         ``ask`` é aceito só por compatibilidade com chamadores antigos e é
         ignorado (a seleção agora é sempre pela TUI); testes devem mockar
@@ -1542,32 +1565,8 @@ class TidalDL:
             return False
         ok = True
         for opt, _idx in picks:
-            ok = await self.download_from_id(opt["id"], kind) and ok
+            ok = await self._baixar_sem_abortar(opt["id"], kind) and ok
         return ok
-
-
-
-
-def parse_selection(text: str, maximum: int) -> list[int]:
-    """``"1,3-5"`` -> ``[1, 3, 4, 5]`` (só valores em 1..maximum, sem repetir)."""
-    if not text or text.lower() in ("q", "quit", "sair"):
-        return []
-    picked: list[int] = []
-    for part in text.replace(" ", "").split(","):
-        if not part:
-            continue
-        try:
-            if "-" in part:
-                a, b = (int(x) for x in part.split("-", 1))
-                rng = range(min(a, b), max(a, b) + 1)
-            else:
-                rng = range(int(part), int(part) + 1)
-        except ValueError:
-            continue
-        for n in rng:
-            if 1 <= n <= maximum and n not in picked:
-                picked.append(n)
-    return picked
 
 
 def read_url_file(path: str) -> list[str]:
