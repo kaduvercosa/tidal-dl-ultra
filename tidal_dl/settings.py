@@ -108,6 +108,18 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
     # (webhook_url, webhook_secret, ntfy, ntfy_token, plex_token,
     # jellyfin_api_key) ficam fora, como credenciais: `config get` os
     # devolve como <redacted> e `config set` os recusa (ultra-core).
+    ChaveConfig("events_file", "texto", "",
+                descricao="arquivo NDJSON de eventos (--events; - = stderr)"),
+    ChaveConfig("on_complete", "texto", "",
+                descricao="comando ao concluir cada lançamento (TIDAL_DL_*)"),
+    ChaveConfig("on_error", "texto", "",
+                descricao="comando quando um lançamento termina incompleto"),
+    ChaveConfig("on_finish", "texto", "",
+                descricao="comando uma vez, no fim da sessão de download"),
+    ChaveConfig(
+        "hook_timeout", "int", "60", minimo=0,
+        descricao="prazo (s) dos comandos de hook",
+    ),
     ChaveConfig(
         "hook_http_timeout", "int", "10", minimo=0,
         descricao="prazo (s) das requisições dos hooks",
@@ -122,8 +134,12 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
     ),
     ChaveConfig(
         "rescan", "texto", "",
-        descricao="servidores p/ reescanear no fim: plex, jellyfin",
+        descricao="servidores p/ reescanear no fim: navidrome, subsonic, plex, jellyfin",
     ),
+    ChaveConfig("subsonic_url", "texto", "",
+                descricao="URL do servidor Navidrome/Subsonic"),
+    ChaveConfig("subsonic_user", "texto", "",
+                descricao="usuário do Navidrome/Subsonic"),
     ChaveConfig("plex_url", "texto", "", descricao="URL do servidor Plex"),
     ChaveConfig(
         "plex_section", "texto", "",
@@ -172,6 +188,19 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
                 descricao="baixar só lançamentos a partir desta data (YYYY ou YYYY-MM-DD)"),
     ChaveConfig("before_date", "texto", "",
                 descricao="baixar só lançamentos até esta data (YYYY ou YYYY-MM-DD)"),
+    # Engine/rede (lote 3, parte B): mesmos nomes/padrões do qobuz.
+    ChaveConfig("check_storage", "bool", "true",
+                descricao="verificar espaço livre antes de cada álbum"),
+    ChaveConfig("verify_after_download", "bool", "false",
+                descricao="decodificar cada faixa com ffmpeg após baixar"),
+    ChaveConfig("segment_workers", "int", "0", minimo=0,
+                descricao="segmentos DASH em paralelo por faixa (0 = automático)"),
+    ChaveConfig("download_parts", "int", "1", minimo=1,
+                descricao="conexões por arquivo BTS inteiro (1 a 4)"),
+    ChaveConfig("adaptive_workers", "bool", "false",
+                descricao="ajustar downloads simultâneos conforme falhas de rede"),
+    ChaveConfig("limit_rate", "texto", "",
+                descricao="limite total de banda (ex.: 500k, 2M; 0 desliga)"),
     ChaveConfig("no_album_artist_tag", "bool", "false",
                 descricao="não gravar a tag (album artist)"),
     ChaveConfig("no_album_title_tag", "bool", "false",
@@ -307,6 +336,14 @@ class TidalDLSettings:
     blacklist: str = "blacklist.txt"
     since_date: str = ""
     before_date: str = ""
+    # Engine/rede (lote 3, parte B).
+    check_storage: bool = True
+    verify_after_download: bool = False
+    segment_workers: int = 0  # 0 = automático (orçamento de conexões)
+    download_parts: int = 1
+    adaptive_workers: bool = False
+    no_pipeline: bool = False  # só flag de sessão, como no qobuz
+    limit_rate: str = ""
     # Só de sessão (flags do dl, sem chave de config, como no qobuz):
     dry_run: bool = False
     tag_only: bool = False
@@ -402,6 +439,17 @@ class TidalDLSettings:
             setattr(self, nome, valor)
         if not str(self.multiple_disc_prefix or "").strip():
             raise ConfigError("multiple_disc_prefix vazio (ex.: CD)")
+        self.segment_workers = max(0, min(int(self.segment_workers or 0), 16))
+        self.download_parts = max(1, min(int(self.download_parts or 1), 4))
+        # limit-rate inválido é erro claro já na validação (flag, config
+        # ou TIDAL_DL_LIMIT_RATE), nunca um limite silenciosamente off.
+        from tidal_dl.rede import RedeErro, interpretar_taxa
+
+        bruto_limite = self.limit_rate or os.environ.get("TIDAL_DL_LIMIT_RATE", "")
+        try:
+            interpretar_taxa(bruto_limite)
+        except RedeErro as exc:
+            raise ConfigError(str(exc)) from exc
 
     # -- config.ini --------------------------------------------------------
 
@@ -469,6 +517,9 @@ class TidalDLSettings:
             "saved_art_size": "saved_art_size",
             "filter_label": "filter_label", "blacklist": "blacklist",
             "since": "since_date", "before": "before_date",
+            "segment_workers": "segment_workers",
+            "download_parts": "download_parts",
+            "limit_rate": "limit_rate",
         }
         for arg, attr in mapping.items():
             val = getattr(args, arg, None)
@@ -538,6 +589,14 @@ class TidalDLSettings:
                 setattr(self, nome, True)
         if getattr(args, "no_multi_tags", False):
             self.multi_value_tags = False
+        if getattr(args, "verify_after_download", False):
+            self.verify_after_download = True
+        if getattr(args, "check_storage", None) is not None:
+            self.check_storage = bool(args.check_storage)
+        if getattr(args, "adaptive_workers", False):
+            self.adaptive_workers = True
+        if getattr(args, "no_pipeline", False):
+            self.no_pipeline = True
         if getattr(args, "sort_date", False):
             self.interactive_sort_date = True
         if getattr(args, "skip_quality", False):
@@ -596,8 +655,8 @@ class TidalDLSettings:
                        "embed_lyrics"):
             cfg.remove_option(SECTION, antiga)
         for f in fields(self):
-            if f.name in ("proxy_cli", "dry_run", "tag_only"):
-                continue  # sessão: proxy_cli/dry_run/tag_only não vão ao INI
+            if f.name in ("proxy_cli", "dry_run", "tag_only", "no_pipeline"):
+                continue  # sessão: não vão ao config.ini
             val = getattr(self, f.name)
             if f.name == "video_quality":
                 val = str(val).lower()

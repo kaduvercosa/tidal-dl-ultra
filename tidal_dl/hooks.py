@@ -27,6 +27,8 @@ import hmac
 import json
 import logging
 import os
+import secrets
+import sys
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping
 from urllib.parse import urlparse
@@ -36,6 +38,9 @@ from tidal_dl import events
 logger = logging.getLogger(__name__)
 
 # Comandos que baixam. Os outros (config, stats, tags...) não disparam hooks.
+# `search` entra aqui (o qobuz não tem comando search separado: é o
+# interactive); `fila` só chega no `fila baixar`. None = sem subcomando
+# (modo interativo direto), como no qobuz.
 COMANDOS_DE_DOWNLOAD = frozenset(
     {
         "dl",
@@ -44,12 +49,21 @@ COMANDOS_DE_DOWNLOAD = frozenset(
         "interactive",
         "i",
         "fun",
+        "sync-playlist",
+        "sp",
+        "import-playlist",
+        "ip",
         "sync-favorites",
         "sf",
+        "retry",
+        "fila",
+        None,
     }
 )
 
-SERVIDORES = ("plex", "jellyfin")
+# navidrome/gonic falam o protocolo Subsonic: apelidos de "subsonic".
+SERVIDORES = ("subsonic", "plex", "jellyfin")
+_APELIDOS = {"navidrome": "subsonic", "gonic": "subsonic"}
 
 _EVENTOS_WEBHOOK_PADRAO = ("lancamento_concluido", "sessao_concluida")
 _EVENTOS_NTFY_PADRAO = ("sessao_concluida",)
@@ -64,6 +78,11 @@ _AGENTE = "tidal-dl-ultra"
 class ConfigHooks:
     """Tudo que os hooks precisam. Vazio = desligado."""
 
+    eventos_arquivo: str = ""
+    on_complete: str = ""
+    on_error: str = ""
+    on_finish: str = ""
+    timeout_comando: float = 60.0
     timeout_http: float = 10.0
     webhook_url: str = ""
     webhook_segredo: str = ""
@@ -72,6 +91,9 @@ class ConfigHooks:
     ntfy_token: str = ""
     ntfy_eventos: tuple[str, ...] = _EVENTOS_NTFY_PADRAO
     rescan: tuple[str, ...] = ()
+    subsonic_url: str = ""
+    subsonic_user: str = ""
+    subsonic_password: str = ""
     plex_url: str = ""
     plex_token: str = ""
     plex_section: str = ""
@@ -79,10 +101,17 @@ class ConfigHooks:
     jellyfin_api_key: str = ""
 
     def tem_hooks(self) -> bool:
-        return bool(self.webhook_url or self.ntfy or self.rescan)
+        return bool(
+            self.on_complete
+            or self.on_error
+            or self.on_finish
+            or self.webhook_url
+            or self.ntfy
+            or self.rescan
+        )
 
     def algo_ligado(self) -> bool:
-        return self.tem_hooks()
+        return bool(self.eventos_arquivo) or self.tem_hooks()
 
 
 def _avisar(mensagem: str) -> None:
@@ -172,14 +201,21 @@ def carregar(
 
     servidores = []
     for nome in _lista(ler("rescan", "rescan")):
+        nome = _APELIDOS.get(nome, nome)
         if nome in SERVIDORES:
             if nome not in servidores:
                 servidores.append(nome)
         else:
             _avisar(
-                f"--rescan: servidor desconhecido '{nome}' (use: plex, jellyfin)."
+                f"--rescan: servidor desconhecido '{nome}' "
+                f"(use: navidrome, subsonic, plex, jellyfin)."
             )
     return ConfigHooks(
+        eventos_arquivo=ler("events_file", "events_file"),
+        on_complete=ler("on_complete", "on_complete"),
+        on_error=ler("on_error", "on_error"),
+        on_finish=ler("on_finish", "on_finish"),
+        timeout_comando=_numero(ler("hook_timeout"), 60.0),
         timeout_http=_numero(ler("hook_http_timeout"), 10.0),
         webhook_url=ler("webhook_url", "webhook"),
         webhook_segredo=ler("webhook_secret"),
@@ -192,6 +228,9 @@ def carregar(
             ler("ntfy_events"), _EVENTOS_NTFY_PADRAO, "ntfy_events"
         ),
         rescan=tuple(servidores),
+        subsonic_url=ler("subsonic_url"),
+        subsonic_user=ler("subsonic_user"),
+        subsonic_password=ler("subsonic_password"),
         plex_url=ler("plex_url"),
         plex_token=ler("plex_token"),
         plex_section=ler("plex_section"),
@@ -203,6 +242,37 @@ def carregar(
 def adicionar_args(parser: Any) -> None:
     """Acrescenta as flags de hooks a um subcomando de download."""
     grupo = parser.add_argument_group("eventos e hooks")
+    grupo.add_argument(
+        "--events",
+        dest="events_file",
+        metavar="ARQUIVO",
+        default=None,
+        help=(
+            "grava um evento JSON por linha (progresso de faixas e álbuns) em "
+            "ARQUIVO; use - para o stderr"
+        ),
+    )
+    grupo.add_argument(
+        "--on-complete",
+        dest="on_complete",
+        metavar="COMANDO",
+        default=None,
+        help="roda COMANDO ao concluir cada álbum/faixa/playlist (dados em TIDAL_DL_*)",
+    )
+    grupo.add_argument(
+        "--on-error",
+        dest="on_error",
+        metavar="COMANDO",
+        default=None,
+        help="roda COMANDO quando um álbum/faixa/playlist termina incompleto",
+    )
+    grupo.add_argument(
+        "--on-finish",
+        dest="on_finish",
+        metavar="COMANDO",
+        default=None,
+        help="roda COMANDO uma vez, no fim da sessão de download",
+    )
     grupo.add_argument(
         "--webhook",
         dest="webhook",
@@ -224,7 +294,7 @@ def adicionar_args(parser: Any) -> None:
         default=None,
         help=(
             "pede ao servidor de música que reescaneie a biblioteca se baixou "
-            "arquivo novo: plex, jellyfin (separe com vírgula)"
+            "arquivo novo: navidrome, subsonic, plex, jellyfin (separe com vírgula)"
         ),
     )
 
@@ -256,6 +326,121 @@ def _duracao_texto(segundos: Any) -> str:
     if minutos:
         return f"{minutos} min {resto:02d} s"
     return f"{resto} s"
+
+
+def variaveis_de_ambiente(ev: Mapping[str, Any]) -> dict[str, str]:
+    """As variáveis TIDAL_DL_* que o comando do usuário recebe."""
+    resumo = ev.get("resumo") or {}
+
+    def texto(valor: Any) -> str:
+        return "" if valor is None else str(valor)
+
+    dados = {
+        "EVENTO": ev.get("evento"),
+        "TITULO": ev.get("titulo"),
+        "ARTISTA": ev.get("artista"),
+        "PASTA": ev.get("pasta"),
+        "ID": ev.get("id"),
+        "TIPO": ev.get("tipo_lancamento") or ev.get("tipo"),
+        "URL": ev.get("url"),
+        "COMPLETO": "1" if ev.get("completo") else "0",
+        "OK": "1" if ev.get("ok") else "0",
+        "QUALIDADE": _qualidade_texto(ev.get("qualidade")),
+        "FAIXAS_TOTAL": resumo.get("total"),
+        "FAIXAS_OK": resumo.get("concluidas"),
+        "FAIXAS_FALHAS": resumo.get("falhas", ev.get("faixas_falhas")),
+        "FAIXAS_PULADAS": resumo.get("puladas", ev.get("faixas_puladas")),
+        "FAIXAS_NOVAS": ev.get("faixas_novas"),
+        "LANCAMENTOS": ev.get("lancamentos"),
+        "DURACAO_S": ev.get("duracao_s"),
+        "JSON": json.dumps(ev, ensure_ascii=False, separators=(",", ":"), default=str),
+    }
+    return {f"TIDAL_DL_{k}": texto(v) for k, v in dados.items()}
+
+
+# ----------------------------------------------------------------------------
+# Comando do usuário (--on-complete/--on-error/--on-finish)
+# ----------------------------------------------------------------------------
+_AVISOU_SEM_SUBPROCESSO = False
+
+
+def _sem_subprocesso() -> bool:
+    """True onde abrir um processo não é permitido. No iOS/a-Shell isso
+    pode ENCERRAR o app inteiro (não levanta erro), então nem se tenta."""
+    return sys.platform in {"ios", "emscripten", "wasi"}
+
+
+def _matar(processo: Any) -> None:
+    try:
+        processo.kill()
+    except ProcessLookupError:
+        pass  # já terminou sozinho entre o prazo estourar e o kill
+
+
+async def executar_comando(
+    comando: str, ev: Mapping[str, Any], timeout: float = 60.0
+) -> bool:
+    """Roda ``comando`` no shell com os dados do evento em TIDAL_DL_* e o
+    JSON do evento no stdin. True se saiu com código 0. Nunca levanta."""
+    global _AVISOU_SEM_SUBPROCESSO
+    if not str(comando or "").strip():
+        return False
+    ambiente = dict(os.environ)
+    ambiente.update(variaveis_de_ambiente(ev))
+    pasta = str(ev.get("pasta") or "")
+    cwd = pasta if pasta and os.path.isdir(pasta) else None
+    entrada = (
+        json.dumps(ev, ensure_ascii=False, separators=(",", ":"), default=str) + "\n"
+    ).encode("utf-8")
+    if _sem_subprocesso():
+        if not _AVISOU_SEM_SUBPROCESSO:
+            _AVISOU_SEM_SUBPROCESSO = True
+            _avisar(
+                "Não consegui rodar o comando do hook neste ambiente "
+                "(o iOS não abre processos). Use --webhook ou --ntfy no lugar."
+            )
+        return False
+    try:
+        processo = await asyncio.create_subprocess_shell(
+            comando,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=ambiente,
+            cwd=cwd,
+        )
+    except (OSError, NotImplementedError, ValueError) as exc:
+        if not _AVISOU_SEM_SUBPROCESSO:
+            _AVISOU_SEM_SUBPROCESSO = True
+            _avisar(
+                "Não consegui rodar o comando do hook neste ambiente "
+                f"({type(exc).__name__}). Use --webhook ou --ntfy no lugar."
+            )
+        logger.debug("subprocess indisponível: %s", exc)
+        return False
+    try:
+        saida, erro = await asyncio.wait_for(
+            processo.communicate(entrada), timeout=timeout
+        )
+    except asyncio.TimeoutError:
+        _matar(processo)
+        await processo.wait()
+        _avisar(f"Hook passou de {timeout:g}s e foi interrompido: {comando[:60]}")
+        return False
+    except asyncio.CancelledError:
+        _matar(processo)
+        raise
+    codigo = processo.returncode
+    if saida:
+        logger.debug("hook stdout: %s", saida.decode("utf-8", "replace")[:500])
+    if codigo != 0:
+        detalhe = erro.decode("utf-8", "replace").strip().splitlines()
+        _avisar(
+            f"Hook terminou com código {codigo}: {comando[:60]}"
+            + (f" ({detalhe[-1][:120]})" if detalhe else "")
+        )
+        return False
+    return True
 
 
 def texto_evento(ev: Mapping[str, Any]) -> tuple[str, str, bool]:
@@ -401,6 +586,38 @@ def _base(url: str) -> str:
     return str(url or "").strip().rstrip("/")
 
 
+async def _rescan_subsonic(cliente: Any, cfg: ConfigHooks) -> tuple[bool, str]:
+    """Navidrome, Gonic e outros servidores Subsonic: ``/rest/startScan``."""
+    if not (cfg.subsonic_url and cfg.subsonic_user and cfg.subsonic_password):
+        return False, "faltam subsonic_url, subsonic_user ou subsonic_password"
+    sal = secrets.token_hex(4)
+    # MD5 aqui é exigência do protocolo Subsonic (token = md5(senha + sal)).
+    token = hashlib.md5(
+        (cfg.subsonic_password + sal).encode("utf-8"), usedforsecurity=False
+    ).hexdigest()
+    params = {
+        "u": cfg.subsonic_user,
+        "t": token,
+        "s": sal,
+        "v": "1.16.1",
+        "c": _AGENTE,
+        "f": "json",
+    }
+    ok, detalhe, resposta = await _requisitar(
+        cliente, "get", f"{_base(cfg.subsonic_url)}/rest/startScan", params=params
+    )
+    if not ok:
+        return False, detalhe
+    try:
+        corpo = resposta.json().get("subsonic-response", {})
+    except (ValueError, AttributeError):
+        return True, detalhe  # HTTP ok e corpo ilegível: não dá para dizer mais
+    if corpo.get("status") == "ok":
+        return True, "varredura iniciada"
+    erro = (corpo.get("error") or {}).get("message", "resposta de erro")
+    return False, str(erro)
+
+
 async def _rescan_plex(cliente: Any, cfg: ConfigHooks) -> tuple[bool, str]:
     """Plex: ``GET /library/sections/<id>/refresh`` (uma ou mais seções)."""
     secoes = [s.strip() for s in cfg.plex_section.split(",") if s.strip()]
@@ -440,10 +657,12 @@ async def _rescan_jellyfin(cliente: Any, cfg: ConfigHooks) -> tuple[bool, str]:
 
 
 _RESCAN: dict[str, Callable[[Any, ConfigHooks], Awaitable[tuple[bool, str]]]] = {
+    "subsonic": _rescan_subsonic,
     "plex": _rescan_plex,
     "jellyfin": _rescan_jellyfin,
 }
 _NOMES_AMIGAVEIS = {
+    "subsonic": "Navidrome/Subsonic",
     "plex": "Plex",
     "jellyfin": "Jellyfin",
 }
@@ -503,6 +722,10 @@ class Automacao:
         if nome == "sessao_concluida":
             self._ev_sessao = ev  # tratado em finalizar(), depois do rescan
             return
+        if nome == "lancamento_concluido":
+            comando = self.cfg.on_complete if ev.get("completo") else self.cfg.on_error
+            if comando:
+                self._agendar(self._rodar_comando, comando, ev)
         if self.cfg.webhook_url and nome in self.cfg.webhook_eventos:
             self._agendar(self._rodar_webhook, ev)
         if self.cfg.ntfy and nome in self.cfg.ntfy_eventos:
@@ -531,6 +754,10 @@ class Automacao:
         except Exception as exc:
             # Hook com defeito não derruba o download: vira aviso no log.
             logger.warning("Hook falhou: %s", exc, exc_info=True)
+
+    async def _rodar_comando(self, comando: str, ev: dict[str, Any]) -> None:
+        async with self._fila:
+            await executar_comando(comando, ev, timeout=self.cfg.timeout_comando)
 
     async def _rodar_webhook(self, ev: dict[str, Any]) -> None:
         async with self._fila:
@@ -576,6 +803,8 @@ class Automacao:
         cfg = self.cfg
         if cfg.rescan:
             await self._proteger(self._passo_rescan, ev)
+        if cfg.on_finish:
+            await self._proteger(self._rodar_comando, cfg.on_finish, ev)
         if cfg.webhook_url and "sessao_concluida" in cfg.webhook_eventos:
             await self._proteger(self._rodar_webhook, ev)
         if cfg.ntfy and "sessao_concluida" in cfg.ntfy_eventos:
@@ -613,6 +842,8 @@ def preparar(
     if not cfg.algo_ligado():
         return None
     events.reiniciar()
+    if cfg.eventos_arquivo:
+        events.configurar(cfg.eventos_arquivo)
     automacao = Automacao(cfg)
     automacao.iniciar()
     events.sessao_iniciada(comando, versao)
@@ -629,3 +860,5 @@ async def encerrar(
         await automacao.finalizar(ok, interrompida)
     except Exception as exc:
         logger.warning("Falha ao encerrar os hooks: %s", exc, exc_info=True)
+    finally:
+        events.fechar()
