@@ -168,7 +168,8 @@ class TidalDLSettings:
     remux: str = "auto"  # auto | python | ffmpeg | none
     playlist_folder: str = DEFAULT_PLAYLIST_FOLDER  # "Playlist/{playlist_title}" (singular, igual ao qobuz)
     accent_color: str = ""
-    proxy: str = ""
+    proxy: str = ""  # do config.ini
+    proxy_cli: str = ""  # do --proxy (não grava no INI; ver net.proxy_efetivo)
 
     # Compatibilidade: o tamanho único antigo continua legível como o da
     # capa embutida (quem gravava cover_size=1280 lê o mesmo número).
@@ -223,7 +224,7 @@ class TidalDLSettings:
         """
         base = cls()
         if not os.path.isfile(config_file):
-            return base
+            return cls._com_env_disable_keyring(base)
         try:
             cfg = ler_config(config_file)
             secao = secao_padrao(cfg, SECTION)
@@ -249,6 +250,18 @@ class TidalDLSettings:
         st = cls(**kwargs)
         st.directory = os.path.expanduser(st.directory)
         st.video_directory = os.path.expanduser(st.video_directory)
+        return cls._com_env_disable_keyring(st)
+
+    @staticmethod
+    def _com_env_disable_keyring(st: "TidalDLSettings") -> "TidalDLSettings":
+        """TIDAL_DL_DISABLE_KEYRING vence o config.ini (como no qobuz)."""
+        do_ambiente = os.environ.get("TIDAL_DL_DISABLE_KEYRING")
+        if do_ambiente is not None:
+            texto = do_ambiente.strip().lower()
+            if texto in ("1", "true", "yes", "y", "on", "sim", "s"):
+                st.disable_keyring = True
+            elif texto in ("0", "false", "no", "n", "off", "nao", "não", ""):
+                st.disable_keyring = False
         return st
 
     def apply_args(self, args: Any) -> "TidalDLSettings":
@@ -257,7 +270,7 @@ class TidalDLSettings:
             "directory": "directory", "video_directory": "video_directory", "quality": "quality",
             "video_quality": "video_quality", "folder_format": "folder_format",
             "track_format": "track_format", "max_workers": "max_workers", "delay": "delay",
-            "remux": "remux", "proxy": "proxy",
+            "remux": "remux", "proxy": "proxy_cli",
         }
         for arg, attr in mapping.items():
             val = getattr(args, arg, None)
@@ -325,6 +338,8 @@ class TidalDLSettings:
                        "embed_lyrics"):
             cfg.remove_option(SECTION, antiga)
         for f in fields(self):
+            if f.name == "proxy_cli":
+                continue  # flag da sessão, não é chave do config.ini
             val = getattr(self, f.name)
             if f.name == "video_quality":
                 val = str(val).lower()

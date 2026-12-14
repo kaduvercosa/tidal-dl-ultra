@@ -1,5 +1,23 @@
 # Changelog
 
+## [Não lançado]
+
+- **Auth/envs no mesmo modelo do qobuz (lote 7 da paridade):** `logout`
+  apaga o token de todos os lugares mesmo com `disable_keyring = true`
+  (antes o item do keyring podia ficar); `TIDAL_DL_DISABLE_KEYRING` vence
+  o `config.ini` (como o `QOBUZ_DL_DISABLE_KEYRING`); `user` ganha os
+  apelidos do qobuz (`auth`, `account`, `profile`, `info`, além de `me`).
+- **Proxy com escopo e precedência iguais aos do qobuz:** `--proxy` >
+  `TIDAL_DL_PROXY` > `proxy` no `config.ini` > `HTTPS_PROXY` herdado
+  (antes o config vencia a variável), com a mesma validação de esquemas
+  (http/https/socks5/socks5h, `host:porta` assume http, senha nunca na
+  mensagem) e valendo também para hooks, `update` e a consulta do nome
+  na fila — não só download/letras.
+- **Envs equivalentes às do qobuz:** `TIDAL_DL_MXM_TRADUCAO`/
+  `TIDAL_DL_MXM_ISRC` (`off` desliga tradução/ISRC do Musixmatch na
+  cascata de letras) e `TIDAL_DL_STARTUP_TIMING=1` (tempos de
+  inicialização no log). Tabela completa no README.
+
 ## [0.4.0] - 2026-12-13
 
 - **Inspetor completo (`inspect` equivalente ao qobuz-dl-ultra):** relatório

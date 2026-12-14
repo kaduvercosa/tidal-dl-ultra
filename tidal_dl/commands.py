@@ -163,11 +163,17 @@ def login_args(sub):
 
 
 def logout_args(sub):
-    return sub.add_parser("logout", help="apaga o token salvo")
+    return sub.add_parser("logout", help="apaga o token salvo neste aparelho")
 
 
 def user_args(sub):
-    return sub.add_parser("user", aliases=["me"], help="mostra conta, país e assinatura")
+    # Mesmos apelidos do qobuz-dl-ultra: auth/account/profile/me/info
+    # mostram a conta; entrar é `login`, sair é `logout`.
+    return sub.add_parser(
+        "user",
+        aliases=["me", "auth", "account", "profile", "info"],
+        help="mostra conta, país e assinatura",
+    )
 
 
 def dl_args(sub):

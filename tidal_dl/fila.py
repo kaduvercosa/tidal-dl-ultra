@@ -164,6 +164,35 @@ def _rede_ligada() -> bool:
     }
 
 
+def _aplicar_proxy_do_ini() -> None:
+    """Proxy (TIDAL_DL_PROXY > config.ini) em HTTPS_PROXY p/ o urllib.
+
+    Mesma precedência do programa (flag não existe aqui: o `python3 -m
+    tidal_dl.fila` roda sozinho, como no qobuz-dl-ultra).
+    """
+    if os.environ.get("TIDAL_DL_PROXY"):
+        proxy = os.environ["TIDAL_DL_PROXY"].strip()
+    else:
+        proxy = ""
+        try:
+            import configparser
+
+            from tidal_dl.utils import get_config_paths
+
+            cfg = configparser.ConfigParser(interpolation=None)
+            cfg.read(get_config_paths()["config_file"], encoding="utf-8")
+            secao = "tidal" if cfg.has_section("tidal") else "DEFAULT"
+            proxy = cfg.get(secao, "proxy", fallback="").strip()
+        except Exception:
+            proxy = ""
+    if proxy:
+        if "://" not in proxy:
+            proxy = f"http://{proxy}"
+        for nome in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            os.environ[nome] = proxy
+            os.environ[nome.lower()] = proxy
+
+
 def _ler_credenciais() -> tuple[str, str]:
     """(token, país) do `credentials.json` do perfil em uso; ("", "US") sem login."""
     try:
@@ -231,6 +260,7 @@ def buscar_nome(
     chave = chave_do_link(link)
     if chave is None or not _rede_ligada() or timeout <= 0:
         return None
+    _aplicar_proxy_do_ini()
     tipo, ident = chave
     token, pais = _ler_credenciais()
     if not token and abrir is None:
