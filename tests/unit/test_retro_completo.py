@@ -309,7 +309,8 @@ def test_lyrics_undo_e_incremental(tmp_path, monkeypatch):
 
 
 def test_proxy_chega_a_engine_da_cascata(monkeypatch):
-    for var in ("TIDAL_DL_PROXY", "HTTPS_PROXY", "https_proxy"):
+    for var in ("TIDAL_DL_PROXY", "HTTPS_PROXY", "https_proxy",
+                "ALL_PROXY", "all_proxy"):
         monkeypatch.delenv(var, raising=False)
     capturado = {}
 

@@ -496,23 +496,6 @@ async def confirm_artists(
     return {"confirmed": confirmed, "failed": failed}
 
 
-async def undo_artists(
-    artists: list[dict], lib: LibraryDB, *, source: str = SOURCE
-) -> dict:
-    """Desfaz a conferência dos artistas (só o banco local)."""
-    undone: list[dict] = []
-    failed: list[dict] = []
-    for artist in artists:
-        ok = await asyncio.to_thread(
-            lib.unmark_artist_reviewed, source, artist["source_artist_id"]
-        )
-        if ok:
-            undone.append(artist)
-        else:
-            failed.append({"artist": artist, "error": "o artista não está conferido"})
-    return {"undone": undone, "failed": failed}
-
-
 def _report(result: dict) -> None:
     if result["confirmed"]:
         ui.ok(f"Conferidos: {len(result['confirmed'])}.")
@@ -527,7 +510,8 @@ async def _review_one(
     *,
     source: str = SOURCE,
     url_opener: Callable[[str], bool] = _open_profile_url,
-) -> bool:
+) -> bool | None:
+    """True = conferido; False = voltou/cancelou; None = falhou ao confirmar."""
     releases = await asyncio.to_thread(
         lib.get_artist_releases,
         source,
@@ -554,7 +538,7 @@ async def _review_one(
                 ui.ok(f"Conferido: {artist['name']}.")
                 return True
             ui.warn(f"Não foi possível confirmar: {result['failed'][0]['error']}.")
-            return False
+            return None
         if answer in {"v", "voltar", "q", "sair"}:
             return False
         ui.warn("Escolha o, m ou v.")
@@ -682,6 +666,10 @@ async def cmd_artist_review(
         session = PromptSession()
     profile_opener = url_opener or _open_profile_url
 
+    # Falha parcial (discografia que não atualizou, confirmação que não
+    # gravou) não some no código de saída: a revisão continua, mas o
+    # comando sai 1 no fim.
+    falhou = False
     if not getattr(arguments, "sem_sincronizar", False):
         try:
             summary = await refresh_artist_catalog(
@@ -695,6 +683,7 @@ async def cmd_artist_review(
             f"lançamentos novos detectados: {summary['releases_new']}."
         )
         if summary["failures"]:
+            falhou = True
             ui.warn(
                 f"{len(summary['failures'])} discografia(s) não puderam ser atualizadas; "
                 "a última revisão dessas não foi alterada."
@@ -705,24 +694,25 @@ async def cmd_artist_review(
         ui.info(
             "Nenhum artista disponível. Sincronize os artistas seguidos no Tidal primeiro."
         )
-        return 0
+        return 1 if falhou else 0
 
     mode = getattr(arguments, "modo", "alfabetica")
     if mode == "sorteio":
         pending = [a for a in artists if int(a.get("pending_count") or 0) > 0]
         candidates = pending or artists
         chosen = chooser(candidates)
-        await _review_one(chosen, lib, session, url_opener=profile_opener)
-        return 0
+        revisao = await _review_one(
+            chosen, lib, session, url_opener=profile_opener)
+        return 1 if falhou or revisao is None else 0
 
     _show_roster(artists)
     while True:
         try:
             answer = (await session.prompt_async("Marcar: ")).strip().casefold()
         except (EOFError, KeyboardInterrupt):
-            return 0
+            return 1 if falhou else 0
         if answer in {"q", "sair", ""}:
-            return 0
+            return 1 if falhou else 0
         if answer in {"o", "abrir"}:
             ui.warn("Informe o número do artista, por exemplo: o 4.")
             continue
@@ -757,6 +747,8 @@ async def cmd_artist_review(
             ui.warn("Um dos números informados não corresponde a um artista da lista.")
             continue
         result = await confirm_artists([artists[index] for index in selected], lib)
+        if result["failed"]:
+            falhou = True
         _report(result)
         artists = await asyncio.to_thread(lib.get_followed_artists, SOURCE)
         _show_roster(artists)

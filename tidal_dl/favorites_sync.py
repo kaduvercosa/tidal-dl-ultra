@@ -153,7 +153,13 @@ def pick_download_targets(
                 if a["download_status"] != STATUS_COMPLETE]
     else:
         rows = []
-    return rows[:limit] if limit else rows
+    if limit is None:
+        return rows
+    if int(limit) < 1:
+        # 0 caía no "sem limite" e negativo fatiava quase tudo: limite
+        # inválido é erro de quem chamou, nunca interpretação silenciosa.
+        raise ValueError(f"limit precisa ser pelo menos 1 (recebido: {limit})")
+    return rows[: int(limit)]
 
 
 async def download_albums(
@@ -231,8 +237,10 @@ async def run_sync(
             elif download_new:
                 targets = pick_download_targets(lib, source=source, only_ids=refresh["new_ids"], limit=limit)
         dl = {"downloaded": 0, "failed": 0, "failures": []}
+        cancelled = False
         if targets:
             if confirm is not None and not await confirm(targets):
+                cancelled = True
                 targets = []
             else:
                 dl = await download_albums(
@@ -246,7 +254,8 @@ async def run_sync(
                 albums_removed=refresh["removed"], albums_downloaded=dl["downloaded"],
             )
         return {"status": "complete", "run_id": run_id, "dry_run": dry_run,
-                "refresh": refresh, "targets": len(targets), "download": dl}
+                "refresh": refresh, "targets": len(targets), "download": dl,
+                "cancelled": cancelled}
     except asyncio.CancelledError:
         if run_id is not None:
             await asyncio.to_thread(lib.interrupt_sync_run, run_id)

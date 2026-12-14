@@ -23,7 +23,11 @@
 - [ ] Ampliar a política do Ruff além de `E9,F` (conferido em 2026-12-14:
   `E,F` completo = 113 apontamentos; `ruff format --check .` reformataria
   107 arquivos — adotar aos poucos, sem churn de uma vez).
-- [ ] Cobertura de testes no CI com piso, como no qobuz-dl-ultra.
+- [ ] Cobertura no CI: o piso de 80% já está no `pyproject.toml`
+  (`pytest --cov` exige localmente; medido 81,76% em 2026-12-14);
+  falta acrescentar `--cov=tidal_dl` ao comando do
+  `.github/workflows/tests.yml` (manual, fora de PR, como a
+  renomeação do `qualidade. yml` acima) para o CI exigir o piso.
 
 ## Concluído recentemente
 

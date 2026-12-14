@@ -244,6 +244,45 @@ def _numero_lucky(texto: str) -> int:
     return numero
 
 
+def _inteiro_na_faixa(nome: str, minimo: int):
+    """``type=`` de limite inteiro: recusa abaixo do mínimo na hora.
+
+    0/negativo em --limit/--every/--max-depth não pode virar "sem
+    limite"/"usa o padrão" em silêncio; é erro do parser (código 2),
+    como o ``lucky -n``.
+    """
+
+    def converter(texto: str) -> int:
+        try:
+            numero = int(texto)
+        except ValueError:
+            raise argparse.ArgumentTypeError(
+                f"{nome} precisa ser um número inteiro (recebido: {texto!r})"
+            ) from None
+        if numero < minimo:
+            raise argparse.ArgumentTypeError(
+                f"{nome} precisa ser pelo menos {minimo} (recebido: {numero})"
+            )
+        return numero
+
+    return converter
+
+
+def _limiar_fuzzy(texto: str) -> float:
+    """``type=`` do ``scan --fuzzy-threshold``: número entre 0 e 1."""
+    try:
+        numero = float(texto)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            f"--fuzzy-threshold precisa ser um número (recebido: {texto!r})"
+        ) from None
+    if not 0.0 <= numero <= 1.0:
+        raise argparse.ArgumentTypeError(
+            f"--fuzzy-threshold precisa ficar entre 0 e 1 (recebido: {numero})"
+        )
+    return numero
+
+
 def _provedor_de_letra(texto: str) -> tuple[str, ...]:
     """``type=`` do --provedor: valida os nomes na hora, com os válidos."""
     from tidal_dl.lyrics import normalizar_provedores_tidal
@@ -348,7 +387,7 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
     # Capa Apple + arquivos auxiliares + MusicBrainz: mesmas flags do
     # qobuz-dl-ultra (lotes 4/5 da paridade).
     letras.add_argument("--og-cover", action="store_true", default=False,
-                   help="baixa a capa na qualidade original (Apple HQ com prova de identidade; no Tidal força org, ignora os tamanhos)")
+                   help="busca a capa Apple HQ com prova de identidade; sem correspondência, a do Tidal no tamanho configurado (embedded/saved_art_size)")
     letras.add_argument("--no-credits", action="store_true", default=False,
                    help="desativa a geração do arquivo Tracklist.txt (Créditos e Notas do Álbum)")
     letras.add_argument("--with-credits", action="store_true", default=False,
@@ -511,8 +550,8 @@ def sync_favorites_args(sub):
                    help="baixa os favoritados desde a última sincronização")
     p.add_argument("--download-missing", action="store_true", default=False,
                    help="baixa TODOS os favoritos ainda não completos no disco")
-    p.add_argument("--limit", type=int, metavar="N", default=None, help="máximo de álbuns por execução")
-    p.add_argument("--every", type=int, metavar="MIN", default=None,
+    p.add_argument("--limit", type=_inteiro_na_faixa("--limit", 1), metavar="N", default=None, help="máximo de álbuns por execução")
+    p.add_argument("--every", type=_inteiro_na_faixa("--every", 1), metavar="MIN", default=None,
                    help="repete a cada MIN minutos (modo contínuo)")
     p.add_argument("--dry-run", action="store_true", default=False, help="só mostra o diff")
     p.add_argument("--yes", "-y", action="store_true", default=False, help="não pede confirmação")
@@ -623,8 +662,9 @@ def scan_args(sub):
                    help="não adota pastas com tag de ID que não estão nos favoritos")
     p.add_argument("--no-review", action="store_true", default=False, help="não pergunta sobre dúvidas")
     p.add_argument("--rescan", action="store_true", default=False, help="reexamina pastas com sentinela")
-    p.add_argument("--max-depth", type=int, default=4, metavar="N")
-    p.add_argument("--fuzzy-threshold", type=float, default=0.85, metavar="0-1")
+    p.add_argument("--max-depth", type=_inteiro_na_faixa("--max-depth", 0), default=4, metavar="N",
+                   help="profundidade da varredura (0 = só a pasta dada; padrão: 4)")
+    p.add_argument("--fuzzy-threshold", type=_limiar_fuzzy, default=0.85, metavar="0-1")
     p.add_argument("--json", metavar="ARQUIVO", default=None, help="salva o relatório em JSON")
     return p
 

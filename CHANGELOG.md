@@ -1,6 +1,48 @@
 # Changelog
 
-## Não lançado
+## [0.5.2] - 2026-12-14
+
+- **Códigos de saída que não mentem:** `user` saía 0 mesmo sem conseguir
+  ler conta/assinatura (também no `--json`), `scan` saía 0 com pastas
+  que falharam na varredura e `artists` saía 0 com discografia que não
+  atualizou ou confirmação que não gravou; agora os três saem 1.
+  Cancelar o `sync-favorites` na confirmação também sai 1, como já
+  acontecia no `sync-playlist`/`import-playlist`/busca (playlist vazia
+  continua saindo 1 nos três comandos de playlist: nada foi baixado
+  nem sincronizado, e nada local é removido).
+- **Limites validados:** `sync-favorites --limit 0`/negativo (0 virava
+  "sem limite" e negativo baixava quase tudo) e `--every 0`/negativo
+  são erro de uso (código 2), como o `lucky -n`. `scan --max-depth 0`
+  era ignorado e virava 4; agora 0 vale (só a pasta dada) e negativo é
+  erro. `--fuzzy-threshold` fora de 0–1 também é erro (0 era ignorado).
+- **Erro inesperado sem traceback e lote que não aborta:** exceção não
+  prevista vira mensagem limpa ("Erro inesperado: ...") com código 1
+  (detalhe no log com `-v`), em vez de traceback cru. E um item que
+  quebra de forma inesperada num lote (`dl` com várias URLs, `lucky`,
+  discografia de artista, seleção da busca) conta como falha dele: os
+  próximos itens continuam baixando.
+- **Capa no tamanho configurado com `og_cover`:** ligado, o `og_cover`
+  forçava a capa do Tidal sempre no maior tamanho (`org`/1280),
+  ignorando `embedded_art_size`/`saved_art_size`. Agora a busca Apple
+  HQ continua (maior que couber, com prova de identidade) e, sem
+  correspondência na Apple, a capa do Tidal sai no tamanho pedido.
+- **`ALL_PROXY` lido de verdade:** o README prometia e o programa só
+  lia `HTTPS_PROXY`; agora a precedência é `--proxy` >
+  `TIDAL_DL_PROXY` > `config.ini` > `HTTPS_PROXY` > `ALL_PROXY`.
+- **Documentação corrigida:** playlist gera só `.m3u8` (não `.m3u`), a
+  seleção da busca é a TUI (não "escolha por número"), a lista do que
+  é "só do qobuz" não cita mais o que já existe aqui (modo `--atalho`,
+  capa Apple, `--limit-rate`, hooks `--on-*`/`--events`) e a instalação
+  no a-Shell lista todas as dependências (`ultra-core`,
+  `prompt_toolkit` e `tqdm` faltavam).
+- **Qualidade (interno):** código morto removido (`undo_artists`,
+  `accent_preview`, `nome_do_motor`/`melhor_match`, `formatar_taxa`,
+  `_probe_playback_quality`, `parse_selection`) e piso de cobertura de
+  80% no `pyproject.toml` (`pytest --cov` exige; medido 81,76%). Para
+  o CI exigir o piso, o `tests.yml` precisa ganhar `--cov=tidal_dl`
+  manualmente, e o workflow de qualidade segue aguardando a
+  renomeação manual de `.github/workflows/qualidade. yml` (com
+  espaço) para `qualidade.yml`.
 
 - **Qualidade pedida volta a valer:** `-q/--quality`, `quality` do
   `config.ini`, a etapa do assistente e a pergunta da busca eram

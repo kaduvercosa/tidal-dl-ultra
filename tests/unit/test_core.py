@@ -7,7 +7,7 @@ import pytest
 from scenario import Scenario
 from tidal_dl import core
 from tidal_dl.auth import CredentialStore, Credentials
-from tidal_dl.core import TidalDL, parse_selection, read_url_file
+from tidal_dl.core import TidalDL, read_url_file
 from tidal_dl.exceptions import AuthenticationError, TidalDLException
 
 
@@ -139,12 +139,6 @@ def test_refresh_renovado_e_persistido(tmp_path):
     assert store.load().access_token == "novo"
 
 
-@pytest.mark.parametrize("text,maximum,expected", [
-    ("1,3-5", 10, [1, 3, 4, 5]), ("5-3", 10, [3, 4, 5]), ("2,2,2", 5, [2]), ("0,9,99", 5, []),
-    ("q", 5, []), ("", 5, []), ("abc,2", 5, [2]),
-])
-def test_parse_selection(text, maximum, expected):
-    assert parse_selection(text, maximum) == expected
 
 
 def test_read_url_file(tmp_path):

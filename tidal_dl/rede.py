@@ -80,17 +80,6 @@ def interpretar_taxa(texto: Any) -> Optional[int]:
     return taxa
 
 
-def formatar_taxa(bytes_por_s: int) -> str:
-    """``2097152`` -> ``2 MiB/s`` (para mensagens)."""
-    valor = float(bytes_por_s)
-    for unidade in ("B/s", "KiB/s", "MiB/s", "GiB/s"):
-        if valor < 1024 or unidade == "GiB/s":
-            texto = f"{valor:.1f}".rstrip("0").rstrip(".")
-            return f"{texto} {unidade}"
-        valor /= 1024
-    return f"{bytes_por_s} B/s"  # pragma: no cover
-
-
 class LimitadorBanda:
     """Balde simples: cada pedaço reserva o seu tempo na fila de bytes.
 
