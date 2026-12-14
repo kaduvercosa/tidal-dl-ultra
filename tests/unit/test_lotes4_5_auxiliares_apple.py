@@ -1,0 +1,201 @@
+"""Lotes 4/5 da paridade: capa Apple, auxiliares e MusicBrainz no Tidal.
+
+Tudo offline: o backend falso do Scenario também responde pela Apple
+(itunes/mzstatic) e pelo MusicBrainz, como responderia a rede real.
+"""
+
+import asyncio
+import json
+import os
+
+import pytest
+
+import fakes
+from scenario import Scenario
+from tidal_dl import apple_links
+from tidal_dl.settings import TidalDLSettings
+
+CAPA_APPLE = b"\xff\xd8\xff" + b"A" * 60
+
+
+def run(c):
+    return asyncio.run(c)
+
+
+@pytest.fixture(autouse=True)
+def _registro_apple_limpo():
+    # O registro de links é global do processo (como no qobuz): sem limpar,
+    # um teste vazaria links Apple p/ os seguintes.
+    apple_links.limpar_registro()
+    yield
+    apple_links.limpar_registro()
+
+
+def _faixa_apple(numero):
+    return {
+        "wrapperType": "track", "kind": "song", "artistName": "Art",
+        "collectionName": "Alb", "trackName": f"Song{numero}",
+        "artworkUrl100": "https://is1.mzstatic.com/image/thumb/a/100x100bb.jpg",
+        "collectionId": 111, "trackId": 220 + numero,
+        "trackViewUrl": f"https://music.apple.com/br/album/alb/111?i={220 + numero}&uo=4",
+        "collectionViewUrl": "https://music.apple.com/br/album/alb/111?uo=4",
+        "trackNumber": numero, "discNumber": 1, "trackCount": 2,
+    }
+
+
+def _com_apple(sc, faixas_apple=None):
+    """Backend do Scenario + Apple falsa (lookup/busca e CDN da capa)."""
+    original = sc.handler
+    faixas = faixas_apple if faixas_apple is not None else [_faixa_apple(1), _faixa_apple(2)]
+
+    def handler(method, url, params, data, headers):
+        if "mzstatic.com" in url:
+            return fakes.Response(200, {}, CAPA_APPLE)
+        if "itunes.apple.com" in url or "music.apple.com" in url:
+            return fakes.jresp({"resultCount": len(faixas), "results": faixas})
+        return original(method, url, params, data, headers)
+
+    sc.backend.handler = handler
+    return sc
+
+
+def _capturar_tags(monkeypatch):
+    capturadas = []
+
+    def fake_tag_file(path, tags, cover=None):
+        capturadas.append((path, dict(tags), cover))
+
+    monkeypatch.setattr("tidal_dl.metadata.tag_file", fake_tag_file)
+    return capturadas
+
+
+def test_album_capa_apple_links_e_auxiliares(tmp_path, monkeypatch):
+    apple_links.limpar_registro()
+    sc = _com_apple(Scenario(tmp_path, lyrics=False))
+    tags = _capturar_tags(monkeypatch)
+    res = run(sc.downloader().download_album(10))
+    assert res.ok
+    pasta = res.folder
+    # Capa solta é a da Apple; tags dizem a origem e trazem os links.
+    assert open(os.path.join(pasta, "cover.jpg"), "rb").read() == CAPA_APPLE
+    assert tags and all(t[1]["COVER_SOURCE"] == "Apple/iTunes" for t in tags)
+    assert all(t[2] == CAPA_APPLE for t in tags)
+    comentario = tags[0][1]["COMMENT"]
+    assert "Capa: Apple/iTunes" in comentario
+    assert "Faixa Apple Music: https://music.apple.com/br/album/alb/111?i=221" in comentario
+    assert "Álbum Apple Music: https://music.apple.com/br/album/alb/111" in comentario
+    # Auxiliares iguais aos do qobuz.
+    tracklist = open(os.path.join(pasta, "Alb - Tracklist.txt"), encoding="utf-8").read()
+    assert "ÁLBUM : Alb" in tracklist and "[01] Song1" in tracklist
+    report = json.load(open(os.path.join(pasta, ".report.json"), encoding="utf-8"))
+    assert report["tipo"] == "album" and report["identificacao"]["id"] == "10"
+    assert report["progresso"]["resumo"]["concluidas"] == 2
+    assert "Alb" in open(os.path.join(pasta, "report.html"), encoding="utf-8").read()
+    indice = [json.loads(l) for l in open(tmp_path / "collection_index.jsonl", encoding="utf-8")]
+    assert indice[-1]["album_id"] == "10"
+    assert indice[-1]["url"] == "https://tidal.com/album/10"
+    assert indice[-1]["caminho"] == os.path.abspath(pasta)
+
+
+def test_og_cover_desligado_nao_consulta_apple(tmp_path, monkeypatch):
+    sc = _com_apple(Scenario(tmp_path, lyrics=False, og_cover=False))
+    tags = _capturar_tags(monkeypatch)
+    res = run(sc.downloader().download_album(10))
+    assert res.ok
+    assert not any("itunes.apple.com" in c[1] for c in sc.backend.calls)
+    assert tags and all(t[1]["COVER_SOURCE"] == "Tidal" for t in tags)
+    assert "Apple Music" not in tags[0][1]["COMMENT"]
+    assert open(os.path.join(res.folder, "cover.jpg"), "rb").read() != CAPA_APPLE
+
+
+def test_apple_recusada_cai_para_capa_do_tidal(tmp_path, monkeypatch):
+    # Mesmo nome/artista, mas a lista de faixas da Apple é outra edição:
+    # a prova de identidade (lista de faixas) recusa.
+    outra = [dict(_faixa_apple(1), trackName="Outra1"),
+             dict(_faixa_apple(2), trackName="Outra2")]
+    sc = _com_apple(Scenario(tmp_path, lyrics=False), faixas_apple=outra)
+    tags = _capturar_tags(monkeypatch)
+    res = run(sc.downloader().download_album(10))
+    assert res.ok
+    assert tags and all(t[1]["COVER_SOURCE"] == "Tidal" for t in tags)
+    assert open(os.path.join(res.folder, "cover.jpg"), "rb").read() != CAPA_APPLE
+
+
+def test_no_credits_desliga_tracklist_mas_report_fica(tmp_path):
+    sc = Scenario(tmp_path, lyrics=False, no_credits=True, og_cover=False)
+    res = run(sc.downloader().download_album(10))
+    assert res.ok
+    assert not os.path.exists(os.path.join(res.folder, "Alb - Tracklist.txt"))
+    assert os.path.isfile(os.path.join(res.folder, ".report.json"))
+    assert os.path.isfile(os.path.join(res.folder, "report.html"))
+
+
+def test_playlist_tem_report(tmp_path):
+    sc = Scenario(tmp_path, lyrics=False, og_cover=False)
+    res = run(sc.downloader().download_playlist("pl-1"))
+    assert res.ok
+    report = json.load(open(os.path.join(res.folder, ".report.json"), encoding="utf-8"))
+    assert report["tipo"] == "playlist"
+    assert report["progresso"]["resumo"]["concluidas"] == 2
+    assert os.path.isfile(os.path.join(res.folder, "report.html"))
+
+
+def test_musicbrainz_opt_in_grava_ids(tmp_path, monkeypatch):
+    sc = Scenario(tmp_path, lyrics=False, og_cover=False, musicbrainz=True)
+    original = sc.handler
+    chamadas = []
+
+    def handler(method, url, params, data, headers):
+        if "musicbrainz.org" in url:
+            chamadas.append((url, headers))
+            isrc = (params.get("query") or "").removeprefix("isrc:")
+            numero = isrc[-1]
+            return fakes.jresp({"count": 1, "recordings": [{
+                "id": f"rec-{numero}", "title": f"Song{numero}",
+                "artist-credit": [{"name": "Art",
+                                   "artist": {"id": "art-1", "name": "Art"}}],
+                "releases": [{"id": "rel-1", "title": "Alb", "barcode": "999"}],
+            }]})
+        return original(method, url, params, data, headers)
+
+    sc.backend.handler = handler
+    tags = _capturar_tags(monkeypatch)
+    res = run(sc.downloader().download_album(10))
+    assert res.ok and len(chamadas) == 2
+    assert all(t[1]["MUSICBRAINZ_ALBUMID"] == "rel-1" for t in tags)
+    assert all(t[1]["MUSICBRAINZ_ARTISTID"] == "art-1" for t in tags)
+    assert {t[1]["MUSICBRAINZ_TRACKID"] for t in tags} == {"rec-1", "rec-2"}
+
+
+def test_musicbrainz_desligado_nao_consulta(tmp_path, monkeypatch):
+    sc = Scenario(tmp_path, lyrics=False, og_cover=False)
+    tags = _capturar_tags(monkeypatch)
+    res = run(sc.downloader().download_album(10))
+    assert res.ok
+    assert not any("musicbrainz.org" in c[1] for c in sc.backend.calls)
+    assert all("MUSICBRAINZ_TRACKID" not in t[1] for t in tags)
+
+
+def test_config_e_flags_das_chaves_novas(tmp_path):
+    # Defaults iguais aos do qobuz e round-trip pelo config.ini.
+    settings = TidalDLSettings(directory=str(tmp_path))
+    assert (settings.og_cover, settings.no_credits, settings.musicbrainz) == (True, False, False)
+    caminho = str(tmp_path / "config.ini")
+    settings.og_cover = False
+    settings.musicbrainz = True
+    settings.save(caminho)
+    texto = open(caminho, encoding="utf-8").read()
+    assert "og_cover = false" in texto and "musicbrainz = true" in texto
+    assert "no_credits = false" in texto
+    # Flags nos comandos de download.
+    from tidal_dl import commands
+
+    parser = commands.build_parser()
+    args = parser.parse_args(["dl", "https://tidal.com/album/10", "--og-cover",
+                              "--no-credits", "--musicbrainz"])
+    aplicadas = TidalDLSettings(directory=str(tmp_path))
+    aplicadas.apply_args(args)
+    assert aplicadas.og_cover and aplicadas.no_credits and aplicadas.musicbrainz
+    args = parser.parse_args(["dl", "https://tidal.com/album/10", "--with-credits"])
+    aplicadas.apply_args(args)
+    assert aplicadas.no_credits is False

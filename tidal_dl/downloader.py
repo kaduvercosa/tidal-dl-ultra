@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from tidal_dl import db as dbm
-from tidal_dl import events, historico
+from tidal_dl import apple_links, events, historico, musicbrainz, postprocess
 from tidal_dl import fmp4, lyrics as lyr, metadata, progress, sentinel, ui
 from tidal_dl.constants import (
     CHUNK_SIZE,
@@ -48,6 +48,8 @@ from tidal_dl.exceptions import (
 from tidal_dl import hls
 from tidal_dl.manifest import resolve_stream, resolve_video_playback
 from tidal_dl.models import Album, Stream, Track, Video
+from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover
+from tidal_dl.metadata import COVER_SOURCE_APPLE, COVER_SOURCE_TIDAL
 from tidal_dl.net import NetworkError
 from tidal_dl.settings import TidalDLSettings, tamanho_capa
 from ultra_core.biblioteca.nomes import (
@@ -71,6 +73,12 @@ from tidal_dl.utils import (
 
 logger = logging.getLogger(__name__)
 FFMPEG_TIMEOUT = 120
+
+# Capa Apple HQ (lote 5, igual ao qobuz): cascata de tamanhos do CDN da
+# Apple, do maior p/ o menor, com teto de tamanho -- acima disso tenta o
+# próximo; nenhum servindo, cai p/ a capa do Tidal.
+MAX_COVER_BYTES = 16 * 1024 * 1024
+_APPLE_COVER_SIZES = ("10000x10000bb", "6000x6000bb", "3000x3000bb", "1200x1200bb", "600x600bb")
 FATAL = (AuthenticationError, PreviewOnly)
 
 
@@ -279,7 +287,12 @@ class Downloader:
         self.db_path = None if settings.no_database else db_path
         self._sleep = sleep
         self._album_cache: dict[int, Album] = {}
-        self._cover_cache: dict[str, Optional[bytes]] = {}
+        self._cover_cache: dict[tuple, Optional[bytes]] = {}
+        # Capa Apple por álbum: (bytes, origem) -- buscada uma vez por
+        # álbum; None = tentou e a Apple não serviu (cai p/ o Tidal).
+        self._apple_cache: dict[Any, Optional[tuple]] = {}
+        self._apple_locks: dict[Any, asyncio.Lock] = {}
+        self._http_apple = ClienteHttpTidal(getattr(api, "http", None))
         self._warned_tags = False
         self._warned_remux = False
         self._parallel = False
@@ -527,6 +540,93 @@ class Downloader:
             return {}
         raise DownloadError("não foi possível converter o stream para FLAC (remux Python e ffmpeg falharam)")
 
+    async def _capa_apple(self, album: Album, track: Optional[Track] = None,
+                          faixas: Optional[list] = None) -> Optional[tuple]:
+        """Capa Apple HQ do álbum: (bytes, COVER_SOURCE_APPLE) ou None.
+
+        Mesma busca/prova de identidade do qobuz (ultra-core): UPC do
+        álbum, ISRC/duração/posição da faixa quando há uma em mãos, nº de
+        faixas, lista de faixas (separa Deluxe de padrão) e a capa 1280 do
+        Tidal como imagem de referência. Os links Apple Music achados
+        ficam registrados p/ as tags/COMMENT. Busca uma vez por álbum;
+        qualquer falha devolve None (capa do Tidal).
+        """
+        if album.id in self._apple_cache:
+            return self._apple_cache[album.id]
+        # Playlist paralela: várias faixas do mesmo álbum pedem a capa ao
+        # mesmo tempo -- uma busca só, as outras esperam o cache.
+        async with self._apple_locks.setdefault(album.id, asyncio.Lock()):
+            if album.id in self._apple_cache:
+                return self._apple_cache[album.id]
+            return await self._capa_apple_buscar(album, track, faixas)
+
+    async def _capa_apple_buscar(self, album: Album,
+                                 track: Optional[Track] = None,
+                                 faixas: Optional[list] = None) -> Optional[tuple]:
+        resultado: Optional[tuple] = None
+        captura = apple_links.iniciar_captura()
+        try:
+            url, _fonte, _motivo = await get_apple_hq_cover(
+                session=self._http_apple,
+                upc=album.upc or None,
+                isrc=track.isrc if track else None,
+                artist=album.album_artist,
+                # Título + versão: "Rare (Deluxe)" não busca a edição padrão.
+                album=album.full_title,
+                track_title=track.full_title if track else None,
+                release_kind=(
+                    "single" if album.release_type == "Single" else "full"
+                ),
+                strict_edition=True,
+                album_tracks=[f.full_title for f in (faixas or [])] or None,
+                deep_album_search=bool(faixas),
+                fallback_countries=bool(faixas),
+                duration=(track.duration or None) if track else None,
+                track_number=(track.track_number or None) if track else None,
+                disc_number=(track.volume_number or None) if track else None,
+                album_track_count=album.number_of_tracks or None,
+                reference_cover_url=cover_url(album.cover, 1280) or None,
+            )
+            if url:
+                dados = await self._baixar_capa_apple(url)
+                if dados:
+                    resultado = (dados, COVER_SOURCE_APPLE)
+        except Exception:
+            logger.debug("Capa Apple indisponível p/ %s", album.id, exc_info=True)
+            resultado = None
+        finally:
+            apple_links.finalizar_captura(
+                captura, album.id, track.id if track else None
+            )
+        self._apple_cache[album.id] = resultado
+        return resultado
+
+    async def _baixar_capa_apple(self, url: str) -> Optional[bytes]:
+        """Baixa a capa Apple na maior resolução que couber no teto."""
+        import re as _re
+
+        for tamanho in _APPLE_COVER_SIZES:
+            candidata = _re.sub(r"/\d+x\d+bb\.(jpg|png)$", f"/{tamanho}.\\1", url)
+            try:
+                resp = await self._http_apple.get(candidata, timeout=30)
+            except Exception:
+                continue
+            if resp.status_code == 200 and 0 < len(resp.content) <= MAX_COVER_BYTES:
+                return resp.content
+        return None
+
+    async def _capa_com_origem(self, album: Album, tamanho: Any = None,
+                               track: Optional[Track] = None,
+                               faixas: Optional[list] = None) -> tuple:
+        """(bytes|None, origem): Apple HQ quando og_cover, senão Tidal."""
+        if not (self.settings.embed_art or self.settings.save_cover_file):
+            return None, COVER_SOURCE_TIDAL
+        if getattr(self.settings, "og_cover", True):
+            apple = await self._capa_apple(album, track, faixas)
+            if apple:
+                return apple
+        return await self._cover(album, tamanho), COVER_SOURCE_TIDAL
+
     async def _cover(self, album: Album, tamanho: Any = None) -> Optional[bytes]:
         """Capa no tamanho pedido (``embedded_art_size``/``saved_art_size``).
 
@@ -545,12 +645,140 @@ class Downloader:
             self._cover_cache[chave] = await self._fetch_bytes(url) if url else None
         return self._cover_cache[chave]
 
-    def _capa_meta(self, cover: Optional[bytes]) -> str:
+    def _capa_meta(self, cover: Optional[bytes],
+                   cover_source: Optional[str] = None) -> str:
         """Métrica de capa da largada (``capa Tidal (1280)``), forma do qobuz."""
         if not cover or not self.settings.embed_art:
             return ""
+        if cover_source == COVER_SOURCE_APPLE:
+            return "capa Apple (HQ)"
         rotulo = str(self.settings.embedded_art_size or "org")
         return f"capa Tidal ({rotulo})"
+
+    async def _musicbrainz_ids(self, track: Track, album: Album) -> Any:
+        """IDs do MusicBrainz (opt-in), correspondência estrita do núcleo.
+
+        Nunca derruba o download: sem correspondência ou com falha, None
+        e as tags saem sem os IDs, como no qobuz.
+        """
+        try:
+            return await musicbrainz.lookup_matching(
+                isrc=track.isrc or "",
+                title=track.title,
+                version=track.version,
+                album=album.title,
+                album_version=album.version,
+                artists=[a.name for a in track.artists if a.name],
+                artist_text=track.artist_names,
+                upc=album.upc or "",
+                duration=track.duration or None,
+                session=self._http_apple,
+            )
+        except Exception:
+            logger.debug("MusicBrainz: falha ao buscar IDs", exc_info=True)
+            return None
+
+    # -- arquivos auxiliares (lote 4, iguais aos do qobuz) ----------------
+    def _gerar_tracklist(self, album: Album, tracks: list, pasta: str) -> None:
+        """``<Álbum> - Tracklist.txt`` na pasta (desliga com no_credits).
+
+        Mesmo formato do qobuz (geração no ultra-core); o Tidal não expõe
+        gênero/compositor/descrição, então valem os textos de ausência de
+        lá ("Unknown Genre" etc.) -- divergência que a plataforma impõe.
+        """
+        if getattr(self.settings, "no_credits", False):
+            return
+        from ultra_core.auxiliares import tracklist as _tracklist
+
+        if os.path.isfile(
+            _tracklist.caminho_tracklist(pasta, album.full_title, sanitize_component)
+        ):
+            return
+        ui.step("Gerando Digital Booklet...")
+        fmt, depth, rate = quality_fields(
+            album.audio_quality, self.settings.quality,
+            album.audio_modes, album.media_metadata_tags,
+        )
+        qualidade = (
+            f"{fmt} ({depth}-Bit / {rate} kHz)" if depth and rate else fmt
+        )
+        dados = {
+            "titulo": album.full_title,
+            "artista": album.album_artist or "Unknown Artist",
+            "compositor": "N/A",
+            "rotulo": album.label or "Independent",
+            "genero": "Unknown Genre",
+            "data_lancamento": album.release_date or "Unknown Date",
+            "qualidade": qualidade,
+            "explicito": album.explicit,
+            "total_discos": album.number_of_volumes,
+            "descricao": "",
+            "faixas": [
+                {
+                    "numero": track.track_number or indice,
+                    "disco": track.volume_number,
+                    "titulo": track.full_title,
+                    "explicito": track.explicit,
+                    "duracao": track.duration,
+                    "artista": track.artist_names,
+                    "creditos": [],
+                }
+                for indice, track in enumerate(tracks, start=1)
+            ],
+        }
+        try:
+            if _tracklist.gerar_tracklist(
+                pasta, dados, sanitizar=sanitize_component
+            ):
+                ui.ok("Digital Booklet gerado.")
+        except Exception:
+            logger.debug("Falha ao gerar o Tracklist.txt", exc_info=True)
+
+    def _anexar_letras_tracklist(self, album: Album, pasta: str) -> None:
+        """Anexa as letras baixadas ao Tracklist.txt (extra, nunca falha)."""
+        if getattr(self.settings, "no_credits", False):
+            return
+        from ultra_core.auxiliares import tracklist as _tracklist
+
+        try:
+            if _tracklist.anexar_letras(
+                pasta, album.full_title, sanitizar=sanitize_component,
+                extensoes=(".flac", ".m4a", ".mp4", ".mp3"),
+            ):
+                ui.ok("Letras formatadas e anexadas ao Digital Booklet.")
+        except Exception:
+            logger.debug("Falha ao anexar letras ao Digital Booklet", exc_info=True)
+
+    async def _report_faixa(self, pasta: str, track: Track, album: Album,
+                            numero: Any, resultado: TrackResult, *,
+                            tipo_default: str = "album",
+                            titulo_default: Optional[str] = None,
+                            id_default: str = "") -> None:
+        """Atualiza a faixa no .report.json (status/motivo do qobuz)."""
+        if resultado.success and resultado.skipped:
+            status, motivo = "ok", "Arquivo já existente"
+        elif resultado.success:
+            status, motivo = "ok", ""
+        else:
+            status, motivo = "falha", resultado.error or ""
+        try:
+            await postprocess.update_track_status(
+                pasta,
+                numero=str(numero).zfill(2),
+                item_id=track.id,
+                titulo=track.full_title,
+                status=status,
+                artista=track.artist_names,
+                artista_album=album.album_artist,
+                tipo_lancamento=album.release_type,
+                motivo=motivo,
+                isrc=track.isrc or "",
+                tipo_default=tipo_default,
+                titulo_default=titulo_default,
+                id_default=id_default,
+            )
+        except Exception:
+            logger.debug("Falha ao atualizar o relatório", exc_info=True)
 
     async def _album_for(self, track: Track) -> Album:
         if track.album_id in self._album_cache:
@@ -625,9 +853,25 @@ class Downloader:
                 return path
         return None
 
+    async def _download_one_com_report(self, track: Track, album: Album,
+                                       *args: Any, report_pasta: str,
+                                       numero: Any, tipo_default: str = "album",
+                                       titulo_default: Optional[str] = None,
+                                       id_default: str = "",
+                                       **kwargs: Any) -> TrackResult:
+        """Baixa a faixa e registra o desfecho no .report.json da pasta."""
+        resultado = await self._download_one(track, album, *args, **kwargs)
+        await self._report_faixa(
+            report_pasta, track, album, numero, resultado,
+            tipo_default=tipo_default, titulo_default=titulo_default,
+            id_default=id_default,
+        )
+        return resultado
+
     async def _download_one(self, track: Track, album: Album, folder: str, base: str, *, cover: Optional[bytes],
                             total_tracks: int, label: str, requested_quality: Optional[int] = None,
-                            indice: str = "", titulo: str = "") -> TrackResult:
+                            indice: str = "", titulo: str = "",
+                            cover_source: Optional[str] = None) -> TrackResult:
         """Uma faixa dentro da árvore do núcleo (índice + vista por tarefa).
 
         O estado da vista é ``contextvars``: no paralelo cada tarefa tem a
@@ -647,6 +891,7 @@ class Downloader:
                 track, album, folder, base, cover=cover,
                 total_tracks=total_tracks, label=titulo,
                 requested_quality=requested_quality,
+                cover_source=cover_source,
             )
             ui.finish_track_view(titulo, success=result.success)
             events.faixa(
@@ -673,7 +918,8 @@ class Downloader:
             ui.end_track_view(token_vista)
 
     async def _download_one_inner(self, track: Track, album: Album, folder: str, base: str, *, cover: Optional[bytes],
-                            total_tracks: int, label: str, requested_quality: Optional[int] = None) -> TrackResult:
+                            total_tracks: int, label: str, requested_quality: Optional[int] = None,
+                            cover_source: Optional[str] = None) -> TrackResult:
         requested_quality = effective_quality(album, self.settings.quality) if requested_quality is None else requested_quality
         result = TrackResult(
             track.id, track.full_title, requested_quality=requested_quality,
@@ -687,6 +933,11 @@ class Downloader:
             result.path = found
             return result
 
+        # MusicBrainz (opt-in) em paralelo com o download, como no qobuz:
+        # a consulta de ~1 s/faixa não soma ao tempo da faixa.
+        mb_task = None
+        if getattr(self.settings, "musicbrainz", False) and track.isrc:
+            mb_task = asyncio.ensure_future(self._musicbrainz_ids(track, album))
         tmp = os.path.join(folder, f"{TMP_PREFIX}{track.id}.part")
         remux_tmp = os.path.join(folder, f"{TMP_PREFIX}{track.id}.flac")
         try:
@@ -709,7 +960,7 @@ class Downloader:
             )
             inicio = time.monotonic()
             size = await self._download_stream(
-                stream, tmp, label, capa=self._capa_meta(cover)
+                stream, tmp, label, capa=self._capa_meta(cover, cover_source)
             )
             result.size_bytes = size
             result.elapsed = time.monotonic() - inicio
@@ -771,6 +1022,10 @@ class Downloader:
                         ui.emit_always(linha)
 
             final = os.path.join(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
+            musicbrainz_ids = None
+            if mb_task is not None:
+                with contextlib.suppress(Exception):
+                    musicbrainz_ids = await mb_task
             tags = None
             if ext in ("flac", "m4a"):
                 tags = metadata.build_tags(
@@ -779,6 +1034,8 @@ class Downloader:
                     lyrics_synced=lrc or "", lyrics_source=lyrics_source,
                     cover=cover if self.settings.embed_art else None,
                     cover_size=self.settings.embedded_art_size,
+                    cover_source=cover_source,
+                    musicbrainz_ids=musicbrainz_ids,
                     bit_depth=bit_depth, sample_rate=rate,
                 )
 
@@ -875,6 +1132,8 @@ class Downloader:
             ui.error(f"{label}: {result.error}")
             logger.debug("falha em %s", track.id, exc_info=True)
         finally:
+            if mb_task is not None and not mb_task.done():
+                mb_task.cancel()
             remove_quiet(tmp)
             remove_quiet(remux_tmp)
             if self.settings.delay:
@@ -1133,9 +1392,59 @@ class Downloader:
             self._merged_results(itens, {}, anteriores, selecionado),
             work,
         )
-        cover = await self._cover(album, self.settings.embedded_art_size)
+        # Arquivos auxiliares iguais aos do qobuz (lote 4): Tracklist.txt
+        # e .report.json nascem na pasta de trabalho e acompanham o rename
+        # p/ a pasta final/[INCOMPLETE]; o report.html sai a cada atualização.
+        self._gerar_tracklist(album, tracks, work)
+        fmt_alvo, depth_alvo, rate_alvo = quality_fields(
+            album.audio_quality, self.settings.quality,
+            album.audio_modes, album.media_metadata_tags,
+        )
+        try:
+            await postprocess.init_report(
+                work,
+                tipo="album",
+                titulo=album.full_title,
+                artista=album.album_artist,
+                tipo_lancamento=album.release_type,
+                item_id=str(album.id),
+                extra={
+                    "rotulo": album.label or "",
+                    "genero": "",
+                    "upc": album.upc or "",
+                    "url": _url_tidal("album", album.id, album.url),
+                },
+                qualidade={
+                    "formato": fmt_alvo,
+                    "bit_depth": depth_alvo,
+                    "sampling_rate": rate_alvo,
+                },
+                faixas_previstas=[
+                    {
+                        "numero": str(track.track_number or indice).zfill(2),
+                        "id": track.id,
+                        "titulo": track.full_title,
+                        "artista": track.artist_names,
+                        "artista_album": album.album_artist,
+                        "tipo_lancamento": album.release_type,
+                        "isrc": track.isrc or "",
+                        "compositor": "",
+                    }
+                    for indice, track in enumerate(tracks, start=1)
+                ],
+            )
+        except Exception:
+            logger.debug("Falha ao iniciar o relatório", exc_info=True)
+        cover, cover_source = await self._capa_com_origem(
+            album, self.settings.embedded_art_size, faixas=tracks
+        )
         if self.settings.save_cover_file:
-            cover_sol = await self._cover(album, self.settings.saved_art_size)
+            # Apple serve embutida e solta (maior que couber, como no
+            # qobuz); Tidal respeita saved_art_size.
+            cover_sol = (
+                cover if cover_source == COVER_SOURCE_APPLE
+                else await self._cover(album, self.settings.saved_art_size)
+            )
             if cover_sol:
                 with open(os.path.join(work, "cover.jpg"), "wb") as fh:
                     fh.write(cover_sol)
@@ -1148,14 +1457,15 @@ class Downloader:
                 continue
             base = self.track_basename(track, album, multi_disc=multi)
             sub = os.path.join(work, pasta_disco(track.volume_number)) if multi else work
-            jobs.append(self._download_one(
+            jobs.append(self._download_one_com_report(
                 track, album, sub, base, cover=cover, total_tracks=total,
                 label=track.full_title, requested_quality=album_quality,
                 indice=ui.format_index(
                     track.track_number or index, total,
                     track.volume_number, album.number_of_volumes,
                 ),
-                titulo=track.full_title,
+                titulo=track.full_title, cover_source=cover_source,
+                report_pasta=work, numero=track.track_number or index,
             ))
             job_keys.append(("faixa", str(track.id)))
         for index, video in enumerate(videos, start=1):
@@ -1214,6 +1524,31 @@ class Downloader:
             track.item_kind, track.item_index, track.item_total = "faixa", index, len(tracks)
         for index, video_result in enumerate(result.tracks[len(tracks):], start=1):
             video_result.item_kind, video_result.item_index, video_result.item_total = "vídeo", index, len(videos)
+        # Fecha os auxiliares na pasta final (lote 4): letras no booklet,
+        # .report.json/report.html finalizados e a linha no
+        # collection_index.jsonl ao lado do banco, como no qobuz.
+        self._anexar_letras_tracklist(album, final)
+        try:
+            await postprocess.finalize_report(final, completo=ok)
+            if self.db_path:
+                primeira = next(
+                    (t for t in result.tracks if t.file_format), None
+                )
+                postprocess.generate_index_entry(
+                    self.db_path,
+                    str(album.id),
+                    album.full_title,
+                    album.album_artist,
+                    final,
+                    primeira.file_format if primeira else fmt_alvo,
+                    primeira.bit_depth if primeira else depth_alvo,
+                    (primeira.sample_rate / 1000
+                     if primeira and primeira.sample_rate else rate_alvo),
+                    album.release_date,
+                    _url_tidal("album", album.id, album.url),
+                )
+        except Exception:
+            logger.debug("Falha ao fechar os arquivos auxiliares", exc_info=True)
         if not suppress_summary:
             self._print_summary(
                 "ÁLBUM", album.full_title, result,
@@ -1401,10 +1736,12 @@ class Downloader:
 
         sub = os.path.join(folder, pasta_disco(track.volume_number)) if multi else folder
         base = self.track_basename(track, album, multi_disc=multi)
-        cover = await self._cover(album, self.settings.embedded_art_size)
+        cover, cover_source = await self._capa_com_origem(
+            album, self.settings.embedded_art_size, track=track
+        )
         inicio = time.monotonic()
         with progress.sigint_guard():
-            single = await self._download_one(
+            single = await self._download_one_com_report(
                 track, album, sub, base, cover=cover,
                 total_tracks=album.number_of_tracks,
                 label=track.full_title, requested_quality=track_quality,
@@ -1412,8 +1749,14 @@ class Downloader:
                     track.track_number, album.number_of_tracks,
                     track.volume_number, album.number_of_volumes,
                 ),
-                titulo=track.full_title,
+                titulo=track.full_title, cover_source=cover_source,
+                report_pasta=folder, numero=track.track_number or 1,
+                tipo_default="faixa", titulo_default=album.full_title,
             )
+        try:
+            await postprocess.finalize_report(folder, completo=single.success)
+        except Exception:
+            logger.debug("Falha ao finalizar o relatório", exc_info=True)
         result.tracks = [single]
         self._print_summary(
             "FAIXA", track.full_title, result,
@@ -1512,13 +1855,17 @@ class Downloader:
                 "album_title": album.full_title, "album_artist": album.album_artist,
                 "explicit": item.explicit, "track_id": item.id,
             })
-            cover = await self._cover(album, self.settings.embedded_art_size)
+            cover, cover_source = await self._capa_com_origem(
+                album, self.settings.embedded_art_size, track=item
+            )
             titulo = f"{item.artist_names} - {item.full_title}"
-            return await self._download_one(
+            return await self._download_one_com_report(
                 item, album, folder, base, cover=cover,
                 total_tracks=album.number_of_tracks, label=titulo,
                 indice=ui.format_index(index, total, playlist=True),
-                titulo=titulo,
+                titulo=titulo, cover_source=cover_source,
+                report_pasta=folder, numero=index,
+                tipo_default="playlist", titulo_default=title,
             )
 
         inicio = time.monotonic()
@@ -1530,6 +1877,10 @@ class Downloader:
         for index, track_result in zip(posicoes, result.tracks):
             track_result.item_kind = "faixa"
             track_result.item_index, track_result.item_total = index, total
+        try:
+            await postprocess.finalize_report(folder, completo=result.ok)
+        except Exception:
+            logger.debug("Falha ao finalizar o relatório", exc_info=True)
         self._print_summary(
             header_kind, title, result, elapsed=time.monotonic() - inicio,
         )
