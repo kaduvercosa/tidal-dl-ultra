@@ -11,7 +11,7 @@ Downloader de terminal para o Tidal (Lossless/Hi-Res, FLAC 16-bit/44,1 kHz
 ou 24-bit com taxa por faixa), irmão do qobuz-dl-ultra: mesma organização de pastas/nomes, mesmo
 catálogo local (`library.db`), mesma sentinela `.streamrip.json`. Uma
 biblioteca que mistura os dois serviços funciona com os dois programas.
-Versão do pacote: `0.5.4` (`tidal_dl/__init__.py`).
+Versão do pacote: `0.5.5` (`tidal_dl/__init__.py`).
 
 ## 2. Regras que não se quebram
 
@@ -378,9 +378,8 @@ Versão do pacote: `0.5.4` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest`: 976 testes (2026-12-15, fatia tags/resumo sobre o
-  ultra-core 0.7 do clone, ainda não publicado: 973 passam e 3 pulam
-  sem `cryptography`; 961 na release 0.5.4, 949 na 0.5.3).
+- `pytest`: 989 testes (2026-12-15, release 0.5.5 sobre o ultra-core
+  0.8.0 do PyPI; 976 na fatia tags/resumo, 961 na release 0.5.4).
   Cobertura com piso de 80% no `pyproject.toml` (`[tool.coverage]`;
   `pytest --cov` exige, medido 81,76% em 2026-12-14). O CI só exige o
   piso quando o `tests.yml` ganhar `--cov=tidal_dl` (manual, ver
@@ -418,18 +417,17 @@ pelo núcleo e comandos duplicates/cleanup/organize/inspect);
 caixas accent/home/help/doctor/TUI e config unificada com migração);
 5) reavaliar um terceiro serviço como adaptador. Auth, API, manifesto e
 orquestração (`cli`/`core`/`downloader`) ficam em cada programa.
-Estado em 2026-12-14: paridade completa sobre o ultra-core 0.6.0
-(0.5.4, visual unificado); resta a fase 5 (reavaliar um terceiro serviço
-como adaptador), sem prazo. Em 2026-12-15 a fatia tags/resumo subiu a dependência para
-`ultra-core>=0.7.0,<0.8` (PR kaduvercosa/ultra-core#9, mergeada) e a
-fatia qualidade real (PR, sem merge/publicação) sobe para
-`ultra-core>=0.8.0,<0.9` (PR kaduvercosa/ultra-core#10): CI só verde
-depois de publicar o núcleo 0.8.0 -- ordem é núcleo primeiro.
+Estado em 2026-12-15: paridade sobre o ultra-core 0.8.0 (publicado no
+PyPI antes dos programas, na ordem combinada); a 0.5.5 reúne a fatia
+tags/resumo (ultra-core 0.7, PR #53) e a qualidade real (ultra-core
+0.8, PR #54), dependência `ultra-core>=0.8.0,<0.9`. Resta a fase 5
+(reavaliar um terceiro serviço como adaptador), sem prazo.
 
 ## 6. Registro de alterações
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-15 | **Release 0.5.5:** qualidade real em tudo (ultra-core 0.8.0, já no PyPI) + fatia tags/resumo (ultra-core 0.7, PR #53, mergeada sem publicar) reunidas; versão 0.5.4 → 0.5.5, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.5 datada cobrindo as duas fatias; 989 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Qualidade real em tudo (ultra-core 0.8):** fim do "192 kHz" fixo do tier 4 e dos defaults inventados do manifesto; qualidade por faixa = probe > STREAMINFO > playback real (desconhecida sem número; AAC por bitrate, Atmos só com sinal real); cabeçalho pedida/máx. do catálogo (faixa única sonda playback 1x e reaproveita), árvore e resumo agrupado com codec, diagnóstico só com divergência real e motivo certo; pasta corrigida no fim sempre com ≥1 conhecida (completo/parcial/avulsa/retry/`--playlist-as-albums`) com bits+taxa `[FLAC 24／96]`, misto explícito, destino nunca sobrescrito, playlist normal sem qualidade; templates reais (`{quality_tag}` agregado, `{quality}` tier real/`MIXED`, bits/taxa só uniforme, faixa renomeada após probe); COMMENT real + `Máx. no Tidal:` só nome do tier; sentinela/banco/índice/hooks/report/tracklist com qualidade por faixa + agregado (leitura antiga mantida); organize/sync-db pelo probe; dependência `ultra-core>=0.8.0,<0.9` -- CI vermelho até o núcleo 0.8.0 publicar, ordem núcleo primeiro; 13 testes novos em `test_qualidade_real.py` | `tidal_dl/qualidade.py`, `tidal_dl/downloader.py`, `tidal_dl/manifest.py`, `tidal_dl/metadata.py`, `tidal_dl/constants.py`, `tidal_dl/postprocess.py`, `tidal_dl/events.py`, `tidal_dl/hooks.py`, `tidal_dl/library_organizer.py`, `tidal_dl/sync_db.py`, `tests/unit/test_qualidade_real.py`, `pyproject.toml`, `requirements.txt`, `README.md`, `CHANGELOG.md`, `docs/EVENTOS_E_HOOKS.md`, `SKILL.md` |
 | 2026-12-15 | **Tags sem apagar à toa + resumo estruturado (ultra-core 0.7):** diff do retroativo parte do arquivo e modela a preservação do núcleo (fim do diff fantasma `COVER_SOURCE: 'Apple/iTunes' -> (vazio)` e da regravação que nunca convergia; sem mudança real nada regrava -- API, local e covers-only sem troca, que não diz mais "regravado"); campo factual vazio na API preserva o existente (BPM/ReplayGain/ISRC/BARCODE/COPYRIGHT/LABEL/DATE/totais/RELEASETYPE/MEDIATYPE/sorts/IDs), remoção automática só booleanos explícito/coletânea + `YEAR` com `DATE`; mapa de toggles sobe p/ `metadata.campos_desligados` e toggle ligado remove de arquivo existente também no download; letra MP3 guarda/preserva `TXXX:UNSYNCEDLYRICS`. Resumo final consome o `summary_downloads` estruturado do ultra-core 0.7 (PR kaduvercosa/ultra-core#9: `itens`/`qualidade`/`diagnostico`, painel 72, itens 5 + "… e mais N" com falhas/puladas todas, `[01/15]`, decimais com vírgula, nada cinza) em álbum/faixa/playlist/vídeo/lote/retry; dependência `ultra-core>=0.7.0,<0.8` no `pyproject.toml` e no `requirements.txt` (defasado) -- CI vermelho até o núcleo 0.7.0 publicar, ordem núcleo primeiro. 15 testes novos em `test_tags_resumo.py` (snapshots 40/80 do resumo, convergência sem fantasma, factuais/booleanos/toggles, letra MP3), 976 no total (973 passam, 3 pulam sem `cryptography`), Ruff/Vulture limpos, mypy só os 3 pré-existentes de `lyrics.py` | `tidal_dl/tags_cmd.py`, `tidal_dl/metadata.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/downloader.py`, `tidal_dl/ui.py`, `tests/unit/test_tags_resumo.py`, `pyproject.toml`, `requirements.txt`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Release 0.5.4:** visual unificado de todos os modos sobre o ultra-core 0.6.0 (publicado no PyPI); versão 0.5.3 → 0.5.4, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.4 datada; 961 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |

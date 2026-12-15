@@ -1,6 +1,6 @@
 # Changelog
 
-## [Não lançado]
+## [0.5.5] - 2026-12-15
 
 - **Qualidade real em tudo (ultra-core 0.8):** acabou o "192 kHz"
   fixo do tier 4 aparecendo como se fosse do conteúdo. A qualidade de
@@ -31,9 +31,8 @@
   banco, índice, hooks/eventos, `.report.json` e Tracklist guardam
   qualidade real por faixa + agregado explícito (sem 1ª faixa nem
   mínimo disfarçado; leitura de registros antigos mantida).
-  Dependência sobe para `ultra-core>=0.8.0,<0.9`: **o CI só fica
-  verde depois que o ultra-core 0.8.0 for publicado no PyPI** --
-  ordem de merge/publicação é núcleo primeiro, este programa depois.
+  Dependência sobe para `ultra-core>=0.8.0,<0.9` (núcleo 0.8.0 já
+  publicado no PyPI antes deste programa, na ordem combinada).
 
 - **Tags retroativas sem apagar à toa:** o diff do `tidal-dl tags`
   passa a modelar a preservação do núcleo (parte do que já está no
@@ -63,10 +62,8 @@
   `[01/15]` com continuação alinhada, qualidade/diagnóstico em frase
   única (empilhados no estreito, lado a lado no largo) e decimais com
   vírgula. Vale para álbum/faixa/playlist/vídeo, lote e o resumo do
-  `retry`. Dependência sobe para `ultra-core>=0.7.0,<0.8` (o
-  `requirements.txt`, defasado em `<0.6`, acompanha): **o CI só fica
-  verde depois que o ultra-core 0.7.0 for publicado no PyPI** -- ordem
-  de merge/publicação é núcleo primeiro, este programa depois.
+  `retry`. (Entrou sobre o ultra-core 0.7; a dependência final desta
+  versão é a 0.8, do item acima.)
 
 ## [0.5.4] - 2026-12-14
 
