@@ -25,7 +25,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 
 ## ✨ Funcionalidades
 
-* **Lossless e Hi-Res** (FLAC até 24-bit/192 kHz conforme o plano) e AAC. O programa pede exatamente a qualidade configurada (`-q/--quality`, `quality` do config.ini, assistente ou pergunta da busca; com 4, sonda o tier máximo mesmo se o catálogo anunciar menos) e mostra a qualidade real de cada faixa (por exemplo, `24bit/48kHz`). Só desce um degrau quando a API confirma que o tier está indisponível (`--no-fallback` desliga); falha de rede, autenticação, rate limit ou manifesto inválido não vira fallback silencioso.
+* **Lossless e Hi-Res** (FLAC 16-bit/44,1 kHz ou 24-bit com a taxa de cada faixa, conforme o plano) e AAC. O programa pede exatamente a qualidade configurada (`-q/--quality`, `quality` do config.ini, assistente ou pergunta da busca; com 4, sonda o tier máximo mesmo se o catálogo anunciar menos) e mostra a qualidade **real entregue** de cada faixa (por exemplo, `FLAC 24bit/48kHz`, `AAC 320 kbps`) — no cabeçalho (`Qualidade pedida: Hi-Res Lossless (FLAC 24-bit, taxa por faixa)`, mais `Máx. no catálogo` quando o catálogo anuncia menos), na árvore, no resumo agrupado com codec e nas tags. Nada de taxa prometida: sem fonte confiável, a qualidade sai como desconhecida, nunca inventada. Só desce um degrau quando a API confirma que o tier está indisponível (`--no-fallback` desliga); falha de rede, autenticação, rate limit ou manifesto inválido não vira fallback silencioso.
 * **Python puro, sem ffmpeg obrigatório.** O Tidal entrega Hi-Res como DASH (FLAC dentro de MP4 fragmentado); o remux para FLAC nativo é feito em Python (`fmp4.py`), sem re-encode. ffmpeg é só plano B.
 * **Funciona no a-Shell**: dependências obrigatórias sem extensão nativa (`ultra-core`, `httpx`, `mutagen`, `colorama`, `prompt_toolkit` e `tqdm`), sem keyring por padrão (token em arquivo `0600`), sem `aiosqlite`/`tenacity`; saída adaptada a tela estreita. `rapidfuzz`, `brotli` e `cryptography` ficam opcionais porque podem exigir wheels específicos no iOS.
 * **Tags completas**: título/artista/álbum, faixa/disco, data, ISRC, `BARCODE` (UPC), copyright, BPM, **ReplayGain de faixa e álbum**, capa, letra e IDs do Tidal (`TIDALTRACKID`, `TIDALALBUMID`) — os IDs permitem ao `scan` reconhecer seus álbuns com certeza. FLAC e M4A.
@@ -56,7 +56,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 1. Instale o **a-Shell** na App Store.
 2. Instale as dependências (todas Python puro):
    ```sh
-   pip install "ultra-core>=0.7.0,<0.8" httpx mutagen colorama prompt_toolkit tqdm
+   pip install "ultra-core>=0.8.0,<0.9" httpx mutagen colorama prompt_toolkit tqdm
    ```
 3. Instale o programa (PyPI, quando publicado) **ou** copie a pasta do projeto para dentro do a-Shell:
    ```sh
@@ -161,7 +161,7 @@ tidal-dl completion zsh                  # script de autocompletar (bash|zsh|fis
 tidal-dl update                          # confere o PyPI e atualiza (--check só confere; -y sem perguntar)
 ```
 
-Qualidades (`-q`): `0` AAC 96 · `1` AAC 320 · `2` FLAC 16/44.1 · `3` Hi-Res legado · `4` FLAC até 24/192.
+Qualidades (`-q`): `0` AAC 96 · `1` AAC 320 · `2` FLAC 16-bit/44,1 kHz · `3` Hi-Res legado (taxa por faixa) · `4` Hi-Res Lossless (FLAC 24-bit, taxa por faixa).
 
 Códigos de saída (para scripts): `0` = deu certo; `1` = algo falhou (inclusive `user` sem ler o plano, `scan` com pasta que falhou, `artists` com discografia/confirmação que falhou, playlist vazia no `dl`/`sync-playlist`/`import-playlist` e cancelamento na confirmação/seleção); `2` = uso/config inválidos (ex.: `sync-favorites --limit 0`, `scan --max-depth -1`); `130` = Ctrl+C. Um item que quebra no meio de um lote (`dl` com várias URLs, `lucky`, discografia, seleção da busca) conta como falha dele e os próximos continuam.
 
@@ -187,10 +187,10 @@ Cabeçalho (`ÁLBUM`/`FAIXA`/`PLAYLIST`/`LOTE`) e resumo (`RESUMO DO ÁLBUM` etc
 ### Variáveis de formatação
 
 Pasta (`folder_format`): `{release_type}` `{album_artist}` `{album_title}` `{album_title_base}` `{year}` `{quality_tag}` `{format}` `{bit_depth}` `{sampling_rate}` `{album_id}` `{album_url}` `{quality}` `{label}` `{upc}` `{track_count}` …
-Faixa (`track_format`): `{track_number}` `{disc_number}` `{track_title}` `{track_title_base}` `{track_artist}` `{album_artist}` `{album_title}` `{explicit}` `{track_id}` `{isrc}` `{year}` `{bit_depth}` `{sampling_rate}` … (na faixa, `{bit_depth}`/`{sampling_rate}` são a qualidade que o álbum anuncia para o pedido configurado; em Hi-Res a taxa exata só o manifesto diz, então `{sampling_rate}` sai vazio em vez de inventar um máximo)
+Faixa (`track_format`): `{track_number}` `{disc_number}` `{track_title}` `{track_title_base}` `{track_artist}` `{album_artist}` `{album_title}` `{explicit}` `{track_id}` `{isrc}` `{year}` `{bit_depth}` `{sampling_rate}` … (na faixa, `{format}`/`{quality_tag}`/`{quality}`/`{bit_depth}`/`{sampling_rate}` são a qualidade real entregue daquela faixa: o arquivo é renomeado após o download quando o template usa algum deles; AAC não ganha bits/taxa e desconhecida sai vazia, sem órfão)
 Playlist (`playlist_folder`): `{playlist_title}` `{playlist_id}` `{creator}`
 
-Padrões (os mesmos do qobuz-dl-ultra): pasta `{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]` (ex.: `[FLAC 24]`, `[AAC]`, `[ATMOS]`), faixa `{track_number}. {track_title_base} {explicit}` (título sem a versão, explícito como `🅴`) e playlist `Playlist/{playlist_title}` com faixas `artista - título`, sem índice. Quem já tem `folder_format`/`track_format`/`playlist_folder` no `config.ini` continua com o formato dele — só o padrão de quem não configurou mudou. Caracteres ilegais no Windows viram fullwidth (`AC／DC`), nomes reservados (`CON`…) ganham `_` e nomes longos são truncados no meio, igual ao qobuz. O `{release_type}` segue a mesma heurística nos dois programas (palavras-chave e contagem de faixas valem mais que o tipo da API: ≤3 Single, 4–7 EP, >7 Album).
+Padrões (os mesmos do qobuz-dl-ultra): pasta `{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]` (ex.: `[FLAC 24／96]`, `[FLAC 16／44.1]`, `[AAC 320]`, `[ATMOS]`; álbum misto sai explícito, ex.: `[FLAC 24／96 · 16／44.1]`), faixa `{track_number}. {track_title_base} {explicit}` (título sem a versão, explícito como `🅴`) e playlist `Playlist/{playlist_title}` com faixas `artista - título`, sem índice. Quem já tem `folder_format`/`track_format`/`playlist_folder` no `config.ini` continua com o formato dele — só o padrão de quem não configurou mudou. Caracteres ilegais no Windows viram fullwidth (`AC／DC`), nomes reservados (`CON`…) ganham `_` e nomes longos são truncados no meio, igual ao qobuz. A pasta nasce provisória só com o formato (`[FLAC]`) e é **corrigida no fim do download** pela qualidade real entregue (completo, parcial, faixa avulsa, `retry` e `--playlist-as-albums`; playlist normal continua sem qualidade na pasta): `{quality_tag}` é o agregado real, `{bit_depth}`/`{sampling_rate}` da pasta só valem quando o álbum é uniforme (misto sai vazio, sem espaço órfão) e `{quality}` é o tier real entregue (`MIXED` quando misto), nunca o configurado. Renomear nunca sobrescreve uma pasta de destino existente — nesse caso a pasta atual é mantida e um aviso é mostrado. A barra de `[FLAC 24/96]` vira fullwidth (`／`) no disco para não criar subpasta, igual a `AC／DC`. O `{release_type}` segue a mesma heurística nos dois programas (palavras-chave e contagem de faixas valem mais que o tipo da API: ≤3 Single, 4–7 EP, >7 Album).
 
 ## 🗂️ Catálogo local, scan e sync
 

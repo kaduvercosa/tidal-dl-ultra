@@ -290,9 +290,11 @@ def lancamento_concluido(
     """Fim de um álbum, faixa avulsa, playlist ou vídeo.
 
     ``resumo`` traz as contagens (``total``, ``concluidas``, ``puladas``,
-    ``falhas``, ``pendentes``) e ``qualidade`` o formato entregue
-    (``formato``, ``bit_depth``, ``sampling_rate`` em kHz) -- os mesmos
-    campos do qobuz-dl-ultra.
+    ``falhas``, ``pendentes``) e ``qualidade`` o agregado REAL
+    entregue: ``formato``/``bit_depth``/``sampling_rate`` (kHz) só
+    quando uniforme (campos do qobuz-dl-ultra), mais
+    ``quality_tag``/``misto``/``grupos``/``texto``/``desconhecidas``
+    explícitos -- nunca a 1ª faixa como se fosse o álbum.
     """
     resumo = dict(resumo or {})
     qualidade = dict(qualidade or {})
@@ -329,6 +331,14 @@ def lancamento_concluido(
             "formato": qualidade.get("formato", ""),
             "bit_depth": qualidade.get("bit_depth"),
             "sampling_rate": qualidade.get("sampling_rate"),
+            **{
+                chave: qualidade[chave]
+                for chave in (
+                    "quality_tag", "misto", "grupos", "texto",
+                    "desconhecidas", "tier",
+                )
+                if chave in qualidade
+            },
         },
     )
 

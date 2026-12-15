@@ -33,12 +33,18 @@ from ultra_core.biblioteca.nomes import (
     nome_pasta_album,
     pasta_disco,
     rotulo_release_type,
-    sufixo_qualidade,
     titulo_sem_versao,
 )
 from ultra_core.biblioteca.scan import is_disc_folder
 
 from tidal_dl import ui
+from tidal_dl.qualidade import (
+    QualidadeReal,
+    agregar_qualidades,
+    sondar_qualidade,
+    template_sem_vazios,
+    tier_da_qualidade,
+)
 
 logger = logging.getLogger(__name__)
 AUDIO_EXTENSIONS = (".flac", ".mp3", ".m4a")
@@ -85,27 +91,39 @@ def metadata_for_file(path: str) -> dict[str, Any]:
     year = date[:4] if date else ""
     extension = os.path.splitext(path)[1].lower()
 
-    bit_depth: Any = None
-    sample_rate: Any = None
     duration = 0.0
     try:
         from mutagen import File
 
         audio = File(path)
         info = getattr(audio, "info", None)
-        bit_depth = getattr(info, "bits_per_sample", None)
-        sample_rate = getattr(info, "sample_rate", None)
         duration = float(getattr(info, "length", 0) or 0)
     except Exception:
         pass
-    if sample_rate:
-        sampling_rate = f"{float(sample_rate) / 1000:g}"
-    else:
-        sampling_rate = _first(tags, "SAMPLING_RATE", "SAMPLINGRATE")
-    if bit_depth is None:
-        bit_depth = _first(tags, "BIT_DEPTH", "BITDEPTH")
-    file_format = {".mp3": "MP3", ".m4a": "AAC"}.get(extension, "FLAC")
-    bit_depth_text = str(bit_depth) if bit_depth not in (None, "") else ""
+    # Qualidade REAL do arquivo (probe do núcleo): AAC sai por
+    # bitrate (nunca 16bit/44,1 do contêiner), ec-3 é EAC3 (nunca
+    # Atmos deduzido), desconhecida não inventa número. Tags
+    # BIT_DEPTH/SAMPLING_RATE só preenchem FLAC sem probe.
+    qualidade = sondar_qualidade(path) or QualidadeReal()
+    if not qualidade.conhecida and extension == ".flac":
+        bits_tag = _first(tags, "BIT_DEPTH", "BITDEPTH")
+        taxa_tag = _first(tags, "SAMPLING_RATE", "SAMPLINGRATE")
+        try:
+            qualidade = QualidadeReal(
+                formato="FLAC",
+                bits=int(bits_tag) if bits_tag.isdigit() else None,
+                taxa_hz=(
+                    int(round(float(taxa_tag.replace(",", ".")) * 1000))
+                    if taxa_tag else None
+                ),
+            )
+        except ValueError:
+            qualidade = QualidadeReal(formato="FLAC")
+    file_format = qualidade.formato or ""
+    bit_depth_text = str(qualidade.bits) if qualidade.bits else ""
+    sampling_rate = (
+        f"{qualidade.taxa_hz / 1000:g}" if qualidade.taxa_hz else ""
+    )
 
     version = _first(tags, "VERSION", "ALBUM_VERSION")
     media_type = _first(tags, "MEDIATYPE", "RELEASETYPE")
@@ -160,8 +178,9 @@ def metadata_for_file(path: str) -> dict[str, Any]:
         "format": file_format,
         "bit_depth": bit_depth_text,
         "sampling_rate": sampling_rate,
-        "quality_tag": sufixo_qualidade(file_format, bit_depth_text or None),
-        "quality": file_format,
+        "quality_tag": qualidade.rotulo_pasta,
+        "quality": tier_da_qualidade(qualidade),
+        "_qualidade": qualidade,
         "media_type": release_type,
         "release_type": release_type,
         "explicit": is_explicit,
@@ -198,13 +217,23 @@ def _album_root(source: str) -> str:
 def _destination(
     root: str, source: str, attrs: dict[str, Any],
     folder_format: str, track_format: str,
+    attrs_pasta: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
-    """(destino da faixa, pasta do álbum) pelos templates únicos do núcleo."""
-    template = folder_format
-    if not attrs.get("bit_depth"):
-        template = template.replace(" {bit_depth}", "").replace("{bit_depth} ", "")
-    album_dir = os.path.join(root, nome_pasta_album(attrs, template))
-    stem = nome_faixa(attrs, track_format, extensao=Path(source).suffix)
+    """(destino da faixa, pasta do álbum) pelos templates únicos do núcleo.
+
+    A pasta usa ``attrs_pasta`` (agregado real do álbum: misto não
+    separa as faixas em pastas diferentes nem rotula pela 1ª); o nome
+    da faixa usa a qualidade real dela.
+    """
+    pasta = attrs_pasta or attrs
+    album_dir = os.path.join(
+        root,
+        nome_pasta_album(pasta, template_sem_vazios(folder_format, pasta)),
+    )
+    stem = nome_faixa(
+        attrs, template_sem_vazios(track_format, attrs),
+        extensao=Path(source).suffix,
+    )
     if not stem or stem == "_":
         raise ValueError("o formato da faixa produziu um nome vazio")
     disc_count = _number(attrs.get("disc_count"), 1)
@@ -238,14 +267,50 @@ def _plan_moves(
     def key(path: str) -> str:
         return os.path.normcase(os.path.abspath(path))
 
+    # 1ª passada: metadados + agregado real por pasta de álbum.
+    metadados: dict[str, dict[str, Any]] = {}
+    agregados: dict[str, Any] = {}
+    for source in audio:
+        try:
+            metadados[source] = metadata_for_file(source)
+        except Exception:
+            metadados[source] = {}
+    for source in audio:
+        root_key = key(_album_root(source))
+        agregados.setdefault(root_key, []).append(
+            metadados[source].get("_qualidade") or QualidadeReal()
+        )
+    agregados = {
+        root_key: agregar_qualidades(qualidades)
+        for root_key, qualidades in agregados.items()
+    }
+
     for source in audio:
         root_key = key(_album_root(source))
         try:
-            attrs = metadata_for_file(source)
+            attrs = metadados[source]
             if not attrs.get("track_title") or not attrs.get("album_title"):
                 raise ValueError("tags TITLE/ALBUM ausentes; não é seguro calcular o destino")
+            agregado = agregados[root_key]
+            taxa = agregado.sampling_rate_khz
+            attrs_pasta = {
+                **attrs,
+                "format": agregado.formato or ("ATMOS" if agregado.atmos else ""),
+                "bit_depth": agregado.bit_depth or "",
+                "sampling_rate": (
+                    int(taxa) if taxa is not None and float(taxa).is_integer()
+                    else (taxa if taxa is not None else "")
+                ),
+                "quality_tag": agregado.quality_tag,
+                "quality": (
+                    tier_da_qualidade(agregado.distintas[0])
+                    if agregado.uniforme
+                    else ("MIXED" if agregado.misto else "")
+                ),
+            }
             destination, album_dir = _destination(
-                root, source, attrs, folder_format, track_format
+                root, source, attrs, folder_format, track_format,
+                attrs_pasta=attrs_pasta,
             )
             album_dirs.setdefault(root_key, set()).add(key(album_dir))
             changed = key(source) != key(destination)

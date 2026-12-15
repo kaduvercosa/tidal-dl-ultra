@@ -2,6 +2,39 @@
 
 ## [Não lançado]
 
+- **Qualidade real em tudo (ultra-core 0.8):** acabou o "192 kHz"
+  fixo do tier 4 aparecendo como se fosse do conteúdo. A qualidade de
+  cada faixa é a real entregue (probe do arquivo > STREAMINFO do
+  remux > campos reais do playback; sem fonte confiável, qualidade
+  desconhecida, nunca default inventado — os defaults do manifesto
+  foram removidos). Cabeçalho pré-download mostra
+  `Qualidade pedida: Hi-Res Lossless (FLAC 24-bit, taxa por faixa)` e
+  `Máx. no catálogo` quando o catálogo anuncia menos; faixa única
+  sonda o playback antes (1 chamada reaproveitada) e mostra a real.
+  A árvore ganha a qualidade de cada faixa (`Concluído: Song1 FLAC
+  24bit/96kHz`, `AAC 320 kbps`, `Dolby Atmos` só com sinal real de
+  Atmos — `ec-3` sozinho é EAC3). O resumo agrupa pelo agregado com
+  codec, diagnóstico só com divergência real e motivo certo (stream
+  protegido/plano não viram "limite do catálogo"), e existentes/
+  puladas entram pelo probe do arquivo. **A pasta é corrigida no fim
+  sempre que há ≥1 faixa conhecida** (completo, parcial, faixa
+  avulsa, `retry`, `--playlist-as-albums`), com bits e taxa:
+  `[FLAC 24／96]`, misto explícito `[FLAC 24／96 · 16／44.1]`,
+  `[AAC 320]`; playlist normal continua sem qualidade na pasta e
+  destino existente nunca é sobrescrito. Templates: `{quality_tag}`
+  é o agregado real, `{bit_depth}`/`{sampling_rate}` da pasta só
+  quando uniforme, `{quality}` é o tier real entregue (`MIXED` no
+  misto) e o nome da faixa com placeholder de qualidade é renomeado
+  após o probe. COMMENT `Qualidade:` sai pelo real
+  (`FLAC 16-bit / 44,1 kHz`, `AAC 320 kbps`) e `Máx. no Tidal:` só
+  com o nome do tier do catálogo, sem taxa prometida. Sentinela,
+  banco, índice, hooks/eventos, `.report.json` e Tracklist guardam
+  qualidade real por faixa + agregado explícito (sem 1ª faixa nem
+  mínimo disfarçado; leitura de registros antigos mantida).
+  Dependência sobe para `ultra-core>=0.8.0,<0.9`: **o CI só fica
+  verde depois que o ultra-core 0.8.0 for publicado no PyPI** --
+  ordem de merge/publicação é núcleo primeiro, este programa depois.
+
 - **Tags retroativas sem apagar à toa:** o diff do `tidal-dl tags`
   passa a modelar a preservação do núcleo (parte do que já está no
   arquivo), então campo preservado -- ex.: `COVER_SOURCE` com a capa

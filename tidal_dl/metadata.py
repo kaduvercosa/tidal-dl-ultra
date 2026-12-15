@@ -41,11 +41,10 @@ from ultra_core.biblioteca.nomes import classificar_release_type
 
 from tidal_dl.constants import (
     DEFAULT_VARIOUS_ARTISTS_ALIASES,
-    DOLBY_ATMOS_TIER,
-    DOLBY_CODECS,
     QUALITY_BY_NAME,
-    QUALITY_LABELS,
+    QUALITY_NAMES,
 )
+from tidal_dl.qualidade import QualidadeReal, qualidade_do_playback
 from tidal_dl.models import Album, Stream, Track, Video
 
 logger = logging.getLogger(__name__)
@@ -178,11 +177,6 @@ def _peak(v: Optional[float]) -> Optional[str]:
     return f"{v}" if v is not None else None
 
 
-def _khz_label(rate_hz: float) -> str:
-    khz = rate_hz / 1000
-    return str(int(khz)) if float(khz).is_integer() else f"{khz:g}"
-
-
 def _tamanho_legivel(n: int) -> str:
     # Mesmo espírito do humanize.naturalsize(binary=True) do qobuz.
     valor = float(n)
@@ -215,6 +209,7 @@ def comentario_tecnico(
     lyrics_source: str = "",
     lyrics_language: str = "",
     lyrics_bilingual: bool = False,
+    qualidade_real: Optional[QualidadeReal] = None,
 ) -> str:
     """COMMENT técnico no mesmo formato do qobuz-dl-ultra, vocabulário Tidal.
 
@@ -224,37 +219,33 @@ def comentario_tecnico(
     deriva as link tags), capa embutida e letra. O que o modelo não tem
     não é inventado: sem capa nova não há linha de capa, sem letra não há
     linha de letra.
+
+    A linha ``Qualidade:`` é a qualidade REAL da faixa
+    (``qualidade_real`` do probe/remux/playback, ``rotulo_longo`` do
+    núcleo): AAC sai ``AAC 320 kbps``, Atmos só com sinal real de
+    Atmos, e sem fonte confiável sai ``qualidade desconhecida`` --
+    nunca bits/taxa assumidos do tier. ``Máx. no Tidal:`` é só o nome
+    do tier do catálogo, sem taxa prometida.
     """
-    codec = (stream.codec or "").lower()
-    atmos = stream.audio_mode.upper() == DOLBY_ATMOS_TIER or any(
-        dc in codec for dc in DOLBY_CODECS
-    )
-    bit = bit_depth if bit_depth is not None else stream.bit_depth
-    rate = sample_rate if sample_rate is not None else stream.sample_rate
     qualidade = (stream.quality or "").upper()
+    real = qualidade_real or qualidade_do_playback(
+        stream, bit_depth=bit_depth, sample_rate=sample_rate
+    )
+    atmos = real.atmos
     if atmos:
         linha_qualidade = "Dolby Atmos"
         hires = False
-    else:
-        if stream.is_flac:
-            formato = "FLAC"
-            if bit is None and qualidade == "LOSSLESS":
-                bit, rate = 16, rate or 44100
-            elif bit is None and qualidade in ("HI_RES", "HI_RES_LOSSLESS"):
-                bit = 24 if qualidade == "HI_RES_LOSSLESS" else 16
-        else:
-            formato = "AAC"
-            if bit is None:
-                bit, rate = 16, rate or 44100
-        # Mesmo desenho do qobuz: "FLAC 24-bit / 96 kHz / Estéreo".
-        cabeca = f"{formato} {bit}-bit" if bit else formato
-        partes = [cabeca]
-        if rate:
-            partes.append(f"{_khz_label(rate)} kHz")
-        linha_qualidade = " / ".join(partes) + " / Estéreo"
-        hires = bool((bit and bit > 16) or (rate and rate > 44100)) or (
-            bit is None and qualidade in ("HI_RES", "HI_RES_LOSSLESS")
+    elif real.conhecida:
+        # Mesmo desenho do qobuz: "FLAC 24-bit / 96 kHz / Estéreo"
+        # (vírgula decimal do rotulo_longo: "44,1 kHz").
+        linha_qualidade = f"{real.rotulo_longo} / Estéreo"
+        hires = bool(
+            (real.bits is not None and real.bits > 16)
+            or (real.taxa_hz is not None and real.taxa_hz > 44100)
         )
+    else:
+        linha_qualidade = real.rotulo_longo  # "qualidade desconhecida"
+        hires = False
 
     linhas = ["Fonte: Tidal", f"Qualidade: {linha_qualidade}"]
     rank_entregue = QUALITY_BY_NAME.get(qualidade)
@@ -263,7 +254,7 @@ def comentario_tecnico(
         if r is not None
     ]
     if not atmos and rank_entregue is not None and ranks_max and max(ranks_max) > rank_entregue:
-        linhas.append(f"Máx. no Tidal: {QUALITY_LABELS[max(ranks_max)]}")
+        linhas.append(f"Máx. no Tidal: {QUALITY_NAMES[max(ranks_max)]}")
     dur = int(track.duration or 0)
     rel = album.release_date or ""
     if len(rel) >= 10 and rel[4] == "-" and rel[7] == "-":
@@ -356,6 +347,7 @@ def build_tags(
     settings: Any = None,
     track_number: Optional[int] = None,
     incluir_comentario: bool = True,
+    qualidade_real: Optional[QualidadeReal] = None,
 ) -> dict[str, Any]:
     """Dicionário ``CHAVE -> valor`` (estilo Vorbis). Valores vazios são omitidos.
 
@@ -473,6 +465,7 @@ def build_tags(
             lyrics_synced=lyrics_synced, lyrics_source=lyrics_source,
             lyrics_language=lyrics_language,
             lyrics_bilingual=lyrics_bilingual,
+            qualidade_real=qualidade_real,
         ) if incluir_comentario and stream is not None else None,
     }
     if cover:

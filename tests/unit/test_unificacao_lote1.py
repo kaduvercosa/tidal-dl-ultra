@@ -111,8 +111,9 @@ def test_comment_maximo_so_quando_catalogo_oferece_acima():
         _track(), _album(), _stream(quality="LOSSLESS", bit_depth=16, sample_rate=44100),
     )
     linhas = entregue_menor["COMMENT"].splitlines()
-    assert "Qualidade: FLAC 16-bit / 44.1 kHz / Estéreo" in linhas
-    assert "Máx. no Tidal: FLAC 24-bit até 192 kHz" in linhas
+    assert "Qualidade: FLAC 16-bit / 44,1 kHz / Estéreo" in linhas
+    # Máx. é só o nome do tier do catálogo, sem taxa prometida.
+    assert "Máx. no Tidal: Hi-Res Lossless" in linhas
     assert "Hi-res: Não" in linhas
     # Sem capa/letra novas, sem as linhas equivalentes (nada inventado).
     assert not any(l.startswith(("Capa", "Letra:")) for l in linhas)
@@ -130,7 +131,8 @@ def test_comment_atmos_e_aac_e_url_do_modelo():
         _track(), _album(), _stream(quality="HIGH", codec="mp4a.40.2",
                                      bit_depth=None, sample_rate=None),
     )
-    assert "Qualidade: AAC 16-bit / 44.1 kHz / Estéreo" in aac.splitlines()
+    # AAC sai por bitrate do tier, nunca bits/taxa do contêiner.
+    assert "Qualidade: AAC 320 kbps / Estéreo" in aac.splitlines()
 
 
 def test_copyright_na_omitido():

@@ -230,7 +230,8 @@ def test_nome_pasta_fullwidth_e_sufixo(tmp_path):
     album = Album(10, "Back: In Black", artist=Artist(name="AC/DC"),
                   release_date="1980-07-25", number_of_tracks=10)
     pasta = dl.album_folder(album)
-    assert pasta.endswith(os.path.join("Album", "AC／DC - Back： In Black (1980) [FLAC 24]"))
+    # Provisória (antes de baixar): só o formato, sem bits/taxa estimados.
+    assert pasta.endswith(os.path.join("Album", "AC／DC - Back： In Black (1980) [FLAC]"))
     atmos = Album(11, "Alb", artist=Artist(name="Art"), number_of_tracks=10,
                   audio_quality="DOLBY_ATMOS", release_date="2020-01-01")
     assert dl.album_folder(atmos).endswith("[ATMOS]")
@@ -434,7 +435,7 @@ def test_organize_dry_run_move_e_undo(tmp_path, capsys):
         str(raiz), folder_format=DEFAULT_FOLDER, track_format=DEFAULT_TRACK,
         journal_base=str(journal),
     )
-    destino = raiz / "Album" / "Art - Alb (2020) [FLAC 16]"
+    destino = raiz / "Album" / "Art - Alb (2020) [FLAC 16／44.1]"
     assert resultado["moved"] >= 4 and resultado["errors"] == 0
     assert (destino / "01. Um.flac").is_file()
     assert (destino / "02. Dois (Live) 🅴.flac").is_file()
@@ -451,7 +452,7 @@ def test_organize_dry_run_move_e_undo(tmp_path, capsys):
 
 def test_organize_conflito_bloqueia_album(tmp_path):
     raiz = _biblioteca_desorganizada(tmp_path)
-    destino = raiz / "Album" / "Art - Alb (2020) [FLAC 16]"
+    destino = raiz / "Album" / "Art - Alb (2020) [FLAC 16／44.1]"
     destino.mkdir(parents=True)
     (destino / "01. Um.flac").write_bytes(b"outro arquivo")
     resultado = organize_directory(

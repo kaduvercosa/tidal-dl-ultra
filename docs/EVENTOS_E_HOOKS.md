@@ -45,8 +45,15 @@ significado com um `v` novo. É esse objeto que o webhook recebe no corpo.
 - `nova` é `true` só para faixa baixada **agora**. Faixa que já estava no disco
   (`motivo` "Arquivo já existente") é `concluido` com `nova: false`.
 - `resumo`: `total`, `concluidas`, `puladas`, `falhas`, `pendentes`.
-- `qualidade`: `formato`, `bit_depth`, `sampling_rate` (em kHz), do formato
-  entregue.
+- `qualidade`: agregado real entregue. `formato`, `bit_depth` e
+  `sampling_rate` (em kHz) só valem quando o lançamento é uniforme;
+  sempre vêm também `quality_tag` (ex.: `FLAC 24/96`,
+  `FLAC 24/96 · 16/44.1`, `AAC 320`), `misto`, `grupos` (um item por
+  qualidade distinta, com `rotulo`/`formato`/`bit_depth`/
+  `sampling_rate`/`bitrate_kbps`/`faixas`), `texto` (resumo com
+  codec), `desconhecidas` e `tier` (tier real entregue, `MIXED` no
+  misto). Nos hooks, `TIDAL_DL_QUALIDADE` traz o `quality_tag` do
+  agregado.
 - Durante o download a pasta do álbum tem o prefixo `[IN PROGRESS]`. Os eventos
   `lancamento_iniciado` e `faixa` podem trazer esse caminho;
   `lancamento_concluido` traz o caminho final (ou `[INCOMPLETE] ...` se faltou

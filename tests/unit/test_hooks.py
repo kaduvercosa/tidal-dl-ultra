@@ -571,8 +571,16 @@ def test_downloader_emite_eventos_do_album(tmp_path):
     assert fim["completo"] is True and fim["faixas_novas"] == 2
     assert fim["resumo"] == {"total": 2, "concluidas": 2, "puladas": 0,
                              "falhas": 0, "pendentes": 0}
-    assert fim["qualidade"] == {"formato": "FLAC", "bit_depth": 24,
-                                "sampling_rate": 96}
+    # Agregado explícito + campos legados (uniforme).
+    assert fim["qualidade"]["formato"] == "FLAC"
+    assert fim["qualidade"]["bit_depth"] == 24
+    assert fim["qualidade"]["sampling_rate"] == 96
+    assert fim["qualidade"]["quality_tag"] == "FLAC 24/96"
+    assert fim["qualidade"]["misto"] is False
+    assert fim["qualidade"]["grupos"] == [
+        {"rotulo": "24bit/96kHz", "formato": "FLAC", "bit_depth": 24,
+         "sampling_rate": 96, "faixas": 2}
+    ]
     assert fim["pasta"] == res.folder
 
     # Segunda execução (já no banco): concluído completo, nada novo.

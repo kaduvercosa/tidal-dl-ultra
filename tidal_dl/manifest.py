@@ -53,14 +53,17 @@ def _is_dolby_stream(stream: Stream) -> bool:
     codec = (stream.codec or "").lower()
     return stream.audio_mode.upper() == DOLBY_ATMOS_TIER or any(token in codec for token in DOLBY_CODECS)
 
-# Valores típicos por tier quando a resposta não informa profundidade/taxa.
-_TIER_DEFAULTS = {
-    "LOW": (16, 44100),
-    "HIGH": (16, 44100),
-    "LOSSLESS": (16, 44100),
-    "HI_RES": (16, 44100),
-    "HI_RES_LOSSLESS": (24, 96000),
-}
+def _inteiro_positivo(valor: Any) -> Optional[int]:
+    """``int`` positivo de verdade, ou ``None`` (lixo não vira qualidade)."""
+    if isinstance(valor, bool):
+        return None
+    if isinstance(valor, int):
+        return valor if valor > 0 else None
+    if isinstance(valor, float) and valor > 0 and valor.is_integer():
+        return int(valor)
+    if isinstance(valor, str) and valor.strip().isdigit():
+        return int(valor.strip()) or None
+    return None
 
 
 def _is_protected(enc: Any) -> bool:
@@ -115,13 +118,18 @@ def stream_from_playback(info: dict, track_id: int) -> Stream:
     raw = _decode_b64(info.get("manifest") or "")
     tier = str(info.get("audioQuality") or "").upper()
     audio_mode = str(info.get("audioMode") or "").upper()
-    depth_d, rate_d = _TIER_DEFAULTS.get(tier, (16, 44100))
+    # Qualidade real: bitDepth/sampleRate só quando a resposta os traz
+    # (presença/unidade não verificadas contra conta real). Ausentes,
+    # ficam None -- NUNCA o default do tier (24/96, 16/44,1) disfarçado
+    # de real em tags/resumo/pasta; quem refina é o STREAMINFO do remux
+    # e o probe do arquivo (tidal_dl.qualidade).
     common = dict(
         track_id=track_id,
         quality=tier,
         audio_mode=audio_mode,
-        bit_depth=info.get("bitDepth") or depth_d,
-        sample_rate=info.get("sampleRate") or rate_d,
+        atmos=audio_mode == DOLBY_ATMOS_TIER or tier == DOLBY_ATMOS_TIER,
+        bit_depth=_inteiro_positivo(info.get("bitDepth")),
+        sample_rate=_inteiro_positivo(info.get("sampleRate")),
         replay_gain=_f(info.get("trackReplayGain")),
         peak=_f(info.get("trackPeakAmplitude")),
         album_replay_gain=_f(info.get("albumReplayGain")),
@@ -181,6 +189,10 @@ async def resolve_stream(
             info = await api.playback_info(track_id, DOLBY_ATMOS_TIER)
             stream = stream_from_playback(info, track_id)
             if _is_dolby_stream(stream):
+                # Sinal real de Atmos: o tier Atmos foi pedido pelo
+                # catálogo da faixa e o playback confirmou stream Dolby
+                # (codec ec-3 sozinho, sem esse pedido, é só EAC3).
+                stream.atmos = True
                 return stream
             logger.debug(
                 "faixa %s: solicitação Atmos retornou stream não-Atmos; usando fallback PCM",

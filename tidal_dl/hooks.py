@@ -303,7 +303,16 @@ def adicionar_args(parser: Any) -> None:
 # Textos
 # ----------------------------------------------------------------------------
 def _qualidade_texto(q: Mapping[str, Any] | None) -> str:
+    """Texto da qualidade p/ ``TIDAL_DL_QUALIDADE``: agregado real.
+
+    Misto sai como ``quality_tag`` (``FLAC 24/96 · 16/44.1``);
+    uniforme, ``FLAC 24/96``/``AAC 320``; registro antigo sem
+    agregado cai no formato/bits/taxa de sempre.
+    """
     q = q or {}
+    tag = str(q.get("quality_tag") or "").strip()
+    if tag:
+        return tag
     formato = str(q.get("formato") or "").strip()
     bits, taxa = q.get("bit_depth"), q.get("sampling_rate")
     if bits and taxa:

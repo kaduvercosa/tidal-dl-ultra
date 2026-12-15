@@ -796,7 +796,10 @@ class TidalDL:
             if caminho and os.path.isfile(caminho):
                 return caminho
         _api, dl = self._need()
-        pasta = dl.album_folder(album)
+        # A pasta real é corrigida p/ a qualidade entregue; a
+        # provisória ([FLAC]) não encontra o álbum já baixado.
+        provisoria = dl.album_folder(album)
+        pasta = dl._pasta_album_existente(album, provisoria) or provisoria
         if not os.path.isdir(pasta):
             return None
         from ultra_core.tags import ler_tags

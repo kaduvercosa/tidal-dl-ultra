@@ -347,11 +347,20 @@ def test_placeholders_album_url_bit_depth_e_sampling_rate(tmp_path, monkeypatch)
     sc.settings.quality = 2
     dl = sc.downloader()
     album = _album(audioQuality="LOSSLESS")
+    # Antes de baixar, bits/taxa são desconhecidos: placeholders
+    # vazios saem sem órfão (nada de 16/44,1 assumido).
     pasta = dl.album_folder(album)
-    assert pasta.endswith("Alb [16/44.1]")
-    assert dl.track_basename(_track(), album, multi_disc=False) == (
-        "16bit 44.1kHz Song"
-    )
+    assert pasta.endswith("Alb")
+    assert dl.track_basename(_track(), album, multi_disc=False) == "Song"
+    # Com a qualidade real (agregado/faixa), os valores aparecem.
+    from tidal_dl.qualidade import QualidadeReal, agregar_qualidades
+
+    real = QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)
+    pasta_real = dl.album_folder(album, agregado=agregar_qualidades([real]))
+    assert pasta_real.endswith("Alb [16/44.1]")
+    assert dl.track_basename(
+        _track(), album, multi_disc=False, qualidade=real
+    ) == "16bit 44.1kHz Song"
 
     # {album_url}: valor entregue ao template é a URL do álbum (a do
     # modelo; sem ela, a canônica pelo ID).
