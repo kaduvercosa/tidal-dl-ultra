@@ -60,7 +60,13 @@ no config.ini) numera 1..N em álbum multi-disco, como no download e no
 qobuz: só com a lista completa de faixas do álbum vinda da API
 (``len == number_of_tracks``); lista parcial, disco único ou
 normalização local mantêm a numeração por disco -- número não se
-inventa. ``DISCNUMBER``/``DISCTOTAL`` continuam gravados.
+inventa. ``DISCNUMBER``/``DISCTOTAL`` continuam gravados. Sem a
+contínua, o ``TRACKTOTAL`` é por disco em todos os caminhos (download
+de álbum/faixa avulsa/playlist/``--playlist-as-albums``, ``--tag-only``
+e este retroativo): multi-disco busca a lista completa do álbum e
+conta as faixas do disco; sem a lista completa o total é
+omitido/preservado, nunca o total do álbum disfarçado de total do
+disco. Com a contínua valendo, ``TRACKTOTAL`` é o total do álbum.
 
 ``--suggest-names`` e ``--report [ARQUIVO]`` são só leitura (sem login,
 sem rede), como no qobuz: ver ``name_suggest`` e ``library_report``.
@@ -745,15 +751,15 @@ async def _processar_com_api(
     album = await cache.album(album_id)
     ext = os.path.splitext(path)[1].lower()
 
-    # Lista de faixas do álbum: p/ a numeração contínua e p/ a prova de
-    # identidade da capa. Falha nela não derruba o retag (sem lista, a
-    # numeração fica por disco e a busca de capa segue sem ela).
+    # Lista de faixas do álbum: p/ a numeração contínua, p/ o
+    # TRACKTOTAL por disco no multi (também sem contínua -- antes o
+    # retroativo gravava o total do álbum) e p/ a prova de identidade
+    # da capa. Falha nela não derruba o retag (sem lista completa, o
+    # total por disco é omitido/preservado, nunca inventado, e a busca
+    # de capa segue sem ela).
     faixas: list = []
-    precisa_faixas = modo != "tags" or (
-        modo != "covers"
-        and getattr(settings, "continuous_track_numbers", False)
-        and int(getattr(album, "number_of_volumes", 1) or 1) > 1
-    )
+    multi_disco = int(getattr(album, "number_of_volumes", 1) or 1) > 1
+    precisa_faixas = modo != "tags" or (modo != "covers" and multi_disco)
     if precisa_faixas:
         try:
             faixas = await cache.faixas(album_id)
@@ -763,6 +769,10 @@ async def _processar_com_api(
     if modo != "covers" and getattr(
             settings, "continuous_track_numbers", False):
         numeracao = _numeracao_continua(album, track, faixas)
+    if numeracao is None and modo != "covers" and multi_disco:
+        from tidal_dl.metadata import total_do_disco  # noqa: PLC0415
+
+        numeracao = (None, total_do_disco(track, album, faixas))
 
     # Capa Apple (modos both/covers): busca validada + comparação
     # conservadora; qualquer falha mantém a capa atual e o retag segue.

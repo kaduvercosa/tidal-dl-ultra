@@ -57,7 +57,14 @@ class Scenario:
     # -- dados ---------------------------------------------------------
     def track_json(self, t: int, album=None):
         vol = 1 if self.volumes == 1 else 1 + (t - 1) * self.volumes // self.n
-        return {"id": t, "title": f"Song{t}", "trackNumber": t if self.volumes == 1 else 1, "volumeNumber": vol,
+        # Número por disco, como a API real (antes toda faixa multi era
+        # nº 1, o que escondia a numeração disco/faixa nos testes).
+        numero = 1 + sum(
+            1 for outro in range(1, t)
+            if (1 if self.volumes == 1
+                else 1 + (outro - 1) * self.volumes // self.n) == vol
+        )
+        return {"id": t, "title": f"Song{t}", "trackNumber": numero, "volumeNumber": vol,
                 "artist": {"id": 1, "name": "Art"}, "artists": [{"id": 1, "name": "Art", "type": "MAIN"}],
                 "album": {"id": album or self.album_id, "title": "Alb", "cover": "aa-bb-cc"},
                 "isrc": f"I{t}", "replayGain": -5.0, "explicit": t == 2}

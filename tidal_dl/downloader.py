@@ -4,8 +4,15 @@ Terminal (Fase 4 do núcleo compartilhado): a árvore de cada faixa é a do
 ultra-core, igual à do qobuz-dl-ultra -- sequencial com ramos ao vivo
 (``├─ Áudio transferido``, ``├─ Procurando letras``, ``├─ Letras``) e um
 único ``└─ Concluído``; paralelo com a largada ``Baixando:`` e o bloco
-atômico no fim (``Arquivo``/``Origem``/``Letras`` num ``└─`` só), índice
-``01/15`` (``02.05`` multi-disco, ``05`` playlist), sem emoji na árvore.
+atômico no fim (``Arquivo``/``Origem``/``Letras`` num ``└─`` só), sem
+emoji na árvore. Um índice só em toda exibição (árvore, barra paralela
+e resumo, pelo ``format_index`` do ultra-core, igual ao qobuz): álbum
+de 1 disco ``[01/03]`` (faixa/total do álbum), multi-disco ``[01.01]``
+(disco.faixa), faixa avulsa ``[03/12]`` com o total conhecido e
+``[03]`` sem ele (não inventar), playlist ``[01/20]`` (posição/total).
+O resumo carrega o índice pronto por item (``TrackResult.indice``),
+nunca recalcula posição/total -- era assim que o multi-disco saía
+``[01/06]`` no resumo e ``[01.01]`` na árvore.
 Cabeçalhos ÁLBUM/FAIXA/PLAYLIST/VÍDEO e o resumo final são caixas accent
 do núcleo; o dado de qualidade/capa é o do Tidal (Atmos parametrizado).
 """
@@ -119,7 +126,12 @@ class TrackResult:
     item_kind: str = "faixa"
     item_index: int = 0
     item_total: int = 0
-    number: str = ""  # número da faixa no álbum (sentinela/retry)
+    # Índice de exibição PRONTO (``01/03`` 1 disco, ``01.01`` multi,
+    # ``01/20`` playlist, ``03/12``/``03`` avulsa): árvore, barra
+    # paralela e resumo mostram este mesmo texto, sem recalcular.
+    indice: str = ""
+    disc: int = 0  # disco da faixa (sentinela; 0 = sem disco, ex.: vídeo)
+    number: str = ""  # número da faixa no disco (sentinela/retry)
     size_bytes: int = 0
     elapsed: float = 0.0
 
@@ -324,6 +336,41 @@ def _rotulo_faixa_missing(track: Track, volumes: int) -> str:
     if volumes and volumes > 1:
         return f"{track.volume_number or 1:02d}.{numero}"
     return numero
+
+
+def indice_da_faixa(
+    track: Track, album: Album, total_album: Any = None, *, fallback: Any = None
+) -> str:
+    """Índice de exibição da faixa do álbum, pelo ``format_index`` do núcleo.
+
+    1 disco: ``01/03`` (faixa/total do álbum); multi-disco: ``01.01``
+    (disco.faixa, o total não entra); total desconhecido: ``03`` --
+    nunca inventar o denominador. ``fallback`` é o número usado quando
+    a API não traz ``track_number`` (posição na lista do álbum).
+    """
+    numero = track.track_number or fallback
+    total = total_album if total_album else (album.number_of_tracks or None)
+    return ui.format_index(
+        numero, total, track.volume_number, album.number_of_volumes
+    )
+
+
+def numero_do_report(
+    track: Track, album: Album, *, fallback: Any = None
+) -> str:
+    """``numero`` da faixa no ``.report.json``: "03" ou "02.03" multi.
+
+    O report do núcleo só guarda ``numero`` (não há campo de disco):
+    no multi-disco o disco vai embutido nele (``01.01``, ``01.02``,
+    ``02.01``...), que também é a ordem de ordenação do report --
+    antes era só o número da faixa e o multi saía intercalado
+    (01, 01, 02, 02). Na sentinela o disco vai em campo próprio
+    (``disc``), ao lado do ``number`` da faixa.
+    """
+    return ui.format_index(
+        track.track_number or fallback, None,
+        track.volume_number, album.number_of_volumes,
+    )
 
 
 def criar_missing_placeholder(track: Track, folder: str, reason: str,
@@ -1242,6 +1289,8 @@ class Downloader:
         try:
             await postprocess.update_track_status(
                 pasta,
+                # "03" 1 disco/playlist, "02.03" multi (disco embutido,
+                # ver numero_do_report); zfill só completa o zero.
                 numero=str(numero).zfill(2),
                 item_id=track.id,
                 titulo=track.full_title,
@@ -1756,10 +1805,11 @@ class Downloader:
         ``Não concluída`` quando houve ramo aberto.
         """
         titulo = titulo or track.full_title
-        indice = indice or ui.format_index(
-            track.track_number, total_tracks,
-            track.volume_number, album.number_of_volumes,
-        )
+        # Sem índice do chamador: o da faixa no álbum (total_tracks é o
+        # total do ÁLBUM; multi-disco o format_index ignora o total e
+        # mostra disco.faixa). Quem chama com outro contexto (playlist)
+        # passa o índice pronto.
+        indice = indice or indice_da_faixa(track, album, total_tracks)
         token_vista = ui.begin_track_view(parallel=self._parallel)
         token_indice = ui.set_track_index(indice)
         if self.settings.progress_json:
@@ -1783,6 +1833,12 @@ class Downloader:
             # Linha de conclusão da árvore ganha a qualidade REAL da
             # faixa (sequencial e bloco paralelo), como métrica ao lado
             # do título -- nunca a configurada.
+            # O resumo mostra este mesmo índice (pronto, por item) e a
+            # sentinela guarda o disco ao lado do número da faixa.
+            result.indice = indice
+            result.disc = track.volume_number or 1
+            if not result.number and track.track_number:
+                result.number = str(track.track_number).zfill(2)
             titulo_fim = titulo
             if result.success and not result.skipped:
                 titulo_fim = ui.tail(titulo, rotulo_qualidade_faixa(result))
@@ -2041,7 +2097,11 @@ class Downloader:
                 embutir = self.settings.embed_lyrics
                 tags = metadata.build_tags(
                     track, album, stream,
-                    total_tracks=total_tag if total_tag is not None else total_tracks,
+                    # TRACKTOTAL por disco (total_tag de quem chama; na
+                    # numeração contínua, o do álbum). None = não
+                    # conhecido: build_tags só cai no total do álbum em
+                    # disco único, nunca o disfarça de total do disco.
+                    total_tracks=total_tag,
                     total_discs=album.number_of_volumes,
                     lyrics=lyrics_plain if embutir else "",
                     lyrics_synced=(lrc or "") if embutir else "",
@@ -2308,7 +2368,11 @@ class Downloader:
 
         itens: list[ui.ItemResumo] = []
         for track in result.tracks:
-            indice = (
+            # Índice pronto por item (o mesmo da árvore/barra): 1 disco
+            # 01/03, multi 01.01, playlist 01/20, avulsa 03/12 ou 03.
+            # O fallback posição/total só cobre resultado montado sem
+            # índice (compatibilidade), nunca recalcula o multi-disco.
+            indice = track.indice or (
                 f"{track.item_index:02d}/{track.item_total:02d}"
                 if track.item_index and track.item_total else ""
             )
@@ -2435,28 +2499,67 @@ class Downloader:
             return f"gravadora {album.label or '?'} fora do filtro ({st.filter_label})"
         return ""
 
-    async def _numero_continuo(self, track: Track, album: Album) -> Optional[int]:
-        """Posição 1..N da faixa no álbum (``--continuous-track-numbers``).
+    async def _faixas_do_album(self, album: Album) -> list:
+        """Lista de faixas do álbum (cache por id); [] se a API falhar.
 
-        Só em multi-disco; sem a lista de faixas do álbum não dá para
-        saber o deslocamento dos discos anteriores, então busca (com
-        cache) em vez de inventar número.
+        É o dado que permite o ``TRACKTOTAL`` por disco e a numeração
+        contínua fora do download de álbum (faixa avulsa, playlist,
+        ``--playlist-as-albums``, ``--tag-only``): sem a lista completa
+        o total por disco não se inventa.
         """
-        if not self.settings.continuous_track_numbers:
-            return None
-        if album.number_of_volumes <= 1:
-            return None
         faixas = self._album_tracks_cache.get(album.id)
         if faixas is None:
             try:
                 faixas = await self.api.get_album_tracks(album.id)
             except Exception:
-                return None
+                return []
             self._album_tracks_cache[album.id] = faixas
-        for indice, item in enumerate(faixas, start=1):
+        return faixas
+
+    async def _numero_continuo(self, track: Track, album: Album) -> Optional[int]:
+        """Posição 1..N da faixa no álbum (``--continuous-track-numbers``).
+
+        Só em multi-disco; sem a lista de faixas do álbum não dá para
+        saber o deslocamento dos discos anteriores, então busca (com
+        cache) em vez de inventar número. A posição é na ordem
+        disco/faixa (a mesma do download de álbum e do retroativo),
+        não na ordem crua que a API devolver.
+        """
+        if not self.settings.continuous_track_numbers:
+            return None
+        if album.number_of_volumes <= 1:
+            return None
+        faixas = await self._faixas_do_album(album)
+        ordenadas = sorted(
+            faixas, key=lambda t: (t.volume_number or 1, t.track_number or 0)
+        )
+        for indice, item in enumerate(ordenadas, start=1):
             if item.id == track.id:
                 return indice
         return None
+
+    async def _numeracao_tag(
+        self, track: Track, album: Album, faixas: Any = None
+    ) -> tuple[Optional[int], Optional[int]]:
+        """(número contínuo|None, ``TRACKTOTAL``) coerentes p/ as tags.
+
+        Numeração contínua valendo de verdade (multi-disco + lista com
+        a faixa): número 1..N e total do álbum. Senão: número por disco
+        (None aqui = o ``track_number`` da faixa) e total POR DISCO
+        (``metadata.total_do_disco``; busca a lista do álbum quando
+        multi-disco e ela não veio de quem chama). Total desconhecido
+        sai None: o ``build_tags`` omite/preserva em vez de gravar o
+        total do álbum como se fosse o do disco.
+        """
+        numero = await self._numero_continuo(track, album)
+        if numero is not None:
+            total = album.number_of_tracks or len(
+                faixas or self._album_tracks_cache.get(album.id) or []
+            )
+            return numero, total or None
+        if faixas is None and album.number_of_volumes > 1:
+            faixas = await self._faixas_do_album(album)
+        return None, metadata.total_do_disco(track, album, faixas)
 
     async def download_album(
         self,
@@ -2520,6 +2623,12 @@ class Downloader:
                 start=1,
             )
         }
+        # Lista completa do álbum e total anunciado, ANTES da blacklist:
+        # índice [01/03], TRACKTOTAL por disco e numeração contínua são
+        # do álbum, não da lista filtrada (faixa filtrada não renumera
+        # nem encolhe o total das outras).
+        faixas_album = list(tracks)
+        total_album = album.number_of_tracks or len(faixas_album)
         if not retry_mode:
             # Filtros de seleção (--albums-only/--since/--before/
             # --filter-label/blacklist do título): pular sem baixar e
@@ -2578,14 +2687,26 @@ class Downloader:
                 return result
 
         # Itens do álbum na ordem da sentinela (faixas, depois vídeos) e o
-        # que a sentinela anterior já sabia deles (retomada/retry).
-        # Número com zero à esquerda ("03"), como o `numero` do report do
-        # qobuz -- é o rótulo que o `retry` mostra ("03. Giorgio (baixada)").
-        itens: list[tuple[str, Any, str]] = [
-            ("faixa", track, str(track.track_number or index).zfill(2))
+        # que a sentinela anterior já sabia deles (retomada/retry), cada
+        # um com número da faixa, índice de exibição pronto e disco --
+        # é o que alimenta resumo (índice), sentinela (number+disc) e o
+        # rótulo do `retry` ("01.01. Giorgio (baixada)" no multi).
+        itens: list[tuple[str, Any, str, str, int]] = [
+            (
+                "faixa", track,
+                str(track.track_number or posicoes.get(track.id) or index).zfill(2),
+                indice_da_faixa(
+                    track, album, total_album,
+                    fallback=posicoes.get(track.id),
+                ),
+                track.volume_number or 1,
+            )
             for index, track in enumerate(tracks, start=1)
         ] + [
-            ("vídeo", video, str(index).zfill(2))
+            (
+                "vídeo", video, str(index).zfill(2),
+                ui.format_index(index, len(videos)), 0,
+            )
             for index, video in enumerate(videos, start=1)
         ]
         anteriores = await asyncio.to_thread(self._sentinel_tracks, final_dir)
@@ -2594,7 +2715,9 @@ class Downloader:
             return only_track_ids is None or str(item.id) in only_track_ids
 
         multi = album.number_of_volumes > 1
-        total_items = sum(1 for kind, item, _n in itens if selecionado(kind, item))
+        total_items = sum(
+            1 for kind, item, *_resto in itens if selecionado(kind, item)
+        )
         mode = self._configure_mode(total_items)
 
         # Cabeçalho pré-download: qualidade PEDIDA nomeada como pedida
@@ -2708,7 +2831,11 @@ class Downloader:
                 qualidade={},
                 faixas_previstas=[
                     {
-                        "numero": str(track.track_number or indice).zfill(2),
+                        # Disco embutido no multi ("01.01"): report sem
+                        # intercalar 01, 01, 02, 02 (numero_do_report).
+                        "numero": numero_do_report(
+                            track, album, fallback=indice
+                        ),
                         "id": track.id,
                         "titulo": track.full_title,
                         "artista": track.artist_names,
@@ -2736,17 +2863,14 @@ class Downloader:
                 with open(os.path.join(work, "cover.jpg"), "wb") as fh:
                     fh.write(cover_sol)
                 ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
-        total = len(tracks)
         video_dir = self.album_video_folder(album)
         jobs = []
         job_keys: list[tuple[str, str]] = []
-        # TRACKTOTAL é por disco (igual ao qobuz); com
-        # continuous_track_numbers o TRACKNUMBER segue 1..N no álbum todo
-        # e o total vira o do álbum. DISCNUMBER/DISCTOTAL não mudam.
-        total_por_disco: dict[int, int] = {}
-        for track in tracks:
-            disco = track.volume_number or 1
-            total_por_disco[disco] = total_por_disco.get(disco, 0) + 1
+        # TRACKTOTAL é por disco (igual ao qobuz), contado na lista
+        # completa do álbum (antes da blacklist); com
+        # continuous_track_numbers o TRACKNUMBER segue 1..N no álbum
+        # todo (posição original, faixa filtrada não renumera) e o
+        # total vira o do álbum. DISCNUMBER/DISCTOTAL não mudam.
         continua = bool(getattr(self.settings, "continuous_track_numbers", False))
         for index, track in enumerate(tracks, start=1):
             if not selecionado("faixa", track):
@@ -2754,16 +2878,19 @@ class Downloader:
             base = self.track_basename(track, album, multi_disc=multi)
             sub = self._pasta_faixa(work, track, multi)
             jobs.append(self._download_one_com_report(
-                track, album, sub, base, cover=cover, total_tracks=total,
-                numero_tag=index if continua else None,
-                total_tag=total if continua else total_por_disco.get(
-                    track.volume_number or 1, total
+                track, album, sub, base, cover=cover,
+                total_tracks=total_album,
+                numero_tag=posicoes.get(track.id) if continua else None,
+                total_tag=(
+                    total_album if continua
+                    else metadata.total_do_disco(track, album, faixas_album)
                 ),
                 label=track.full_title, requested_quality=album_quality,
-                # Índice só com o número da faixa, como o qobuz ([01]).
-                indice=ui.format_index(
-                    track.track_number or index, None,
-                    track.volume_number, album.number_of_volumes,
+                # Um índice só, igual ao qobuz: [01/03] 1 disco,
+                # [01.01] multi-disco (árvore, barra e resumo).
+                indice=indice_da_faixa(
+                    track, album, total_album,
+                    fallback=posicoes.get(track.id),
                 ),
                 titulo=track.full_title, cover_source=cover_source,
                 numero_continuo=(
@@ -2771,7 +2898,10 @@ class Downloader:
                     if multi and self.settings.continuous_track_numbers
                     else None
                 ),
-                report_pasta=work, numero=track.track_number or index,
+                report_pasta=work,
+                numero=numero_do_report(
+                    track, album, fallback=posicoes.get(track.id)
+                ),
             ))
             job_keys.append(("faixa", str(track.id)))
         for index, video in enumerate(videos, start=1):
@@ -2780,7 +2910,7 @@ class Downloader:
             jobs.append(self._download_video_one(
                 video, video_dir, album=album, cover=cover,
                 label=video.full_title,
-                indice=ui.format_index(index, len(videos), playlist=True),
+                indice=ui.format_index(index, len(videos)),
             ))
             job_keys.append(("vídeo", str(video.id)))
         inicio_album = time.monotonic()
@@ -2933,7 +3063,7 @@ class Downloader:
 
     @staticmethod
     def _merged_results(
-        itens: list[tuple[str, Any, str]],
+        itens: list[tuple[str, Any, str, str, int]],
         feitos: dict[tuple[str, str], TrackResult],
         anteriores: dict[tuple[str, str], dict],
         selecionado: Callable[[str, Any], bool],
@@ -2948,11 +3078,11 @@ class Downloader:
         """
         resultados: list[TrackResult] = []
         totais = {
-            "faixa": sum(1 for kind, _i, _n in itens if kind == "faixa"),
-            "vídeo": sum(1 for kind, _i, _n in itens if kind == "vídeo"),
+            "faixa": sum(1 for kind, *_r in itens if kind == "faixa"),
+            "vídeo": sum(1 for kind, *_r in itens if kind == "vídeo"),
         }
         indices = {"faixa": 0, "vídeo": 0}
-        for kind, item, numero in itens:
+        for kind, item, numero, indice, disco in itens:
             indices[kind] += 1
             feito = feitos.get((kind, str(item.id)))
             if feito is None:
@@ -2992,6 +3122,11 @@ class Downloader:
             feito.item_index = indices[kind]
             feito.item_total = totais[kind]
             feito.number = numero
+            # Índice pronto e disco também p/ quem não baixou nesta
+            # rodada (retry/existente): resumo e sentinela não
+            # recalculam nem perdem o disco.
+            feito.indice = indice
+            feito.disc = disco
             resultados.append(feito)
         return resultados
 
@@ -3027,6 +3162,18 @@ class Downloader:
                     ),
                     "kind": "track",
                     "number": track.number,
+                    # Disco da faixa ao lado do número (antes só o
+                    # número: multi-disco era 01, 01, 02, 02 sem dizer
+                    # de que disco), com o total de discos p/ quem lê
+                    # saber se o disco entra no rótulo. Leitura antiga
+                    # ignora as chaves.
+                    **(
+                        {
+                            "disc": track.disc,
+                            "disc_total": album.number_of_volumes or 1,
+                        }
+                        if track.disc else {}
+                    ),
                     **({"error": track.error} if track.error else {}),
                     # Qualidade real POR FAIXA (nova); leitura antiga
                     # ignora a chave extra, leitura nova a usa.
@@ -3236,19 +3383,23 @@ class Downloader:
                 os.makedirs(folder, exist_ok=True)
                 with open(destino_capa, "wb") as fh:
                     fh.write(cover_sol)
+        # Numeração das tags: contínua (1..N + total do álbum) ou por
+        # disco (TRACKTOTAL do disco, buscando a lista do álbum no
+        # multi) -- antes a avulsa gravava o total do álbum sempre.
+        numero_continuo, total_tag = await self._numeracao_tag(track, album)
         inicio = time.monotonic()
         with progress.sigint_guard():
             single = await self._download_one_com_report(
                 track, album, sub, base, cover=cover,
                 total_tracks=album.number_of_tracks,
                 label=track.full_title, requested_quality=track_quality,
-                indice=ui.format_index(
-                    track.track_number, None,
-                    track.volume_number, album.number_of_volumes,
-                ),
+                # [03/12] com o total conhecido, [02.03] multi, [03]
+                # sem total (não inventar) -- árvore e resumo iguais.
+                indice=indice_da_faixa(track, album),
                 titulo=track.full_title, cover_source=cover_source,
-                numero_continuo=await self._numero_continuo(track, album),
-                report_pasta=folder, numero=track.track_number or 1,
+                numero_continuo=numero_continuo, total_tag=total_tag,
+                report_pasta=folder,
+                numero=numero_do_report(track, album, fallback=1),
                 tipo_default="faixa", titulo_default=album.full_title,
                 stream_pronto=stream_pronto,
                 fallback_pronto=fallback_pronto,
@@ -3497,12 +3648,18 @@ class Downloader:
                     "album_title": album.full_title, "album_artist": album.album_artist,
                     "explicit": item.explicit, "track_id": item.id,
                 })
+            # Tags da faixa são do álbum dela (também no
+            # --playlist-as-albums): TRACKTOTAL por disco, não o total
+            # do álbum nem o da playlist.
+            numero_continuo, total_tag = await self._numeracao_tag(item, album)
             return await self._download_one_com_report(
                 item, album, destino, base, cover=cover,
                 total_tracks=album.number_of_tracks, label=titulo,
-                indice=ui.format_index(index, total, playlist=True),
+                # Playlist: posição/total [01/20] na árvore, na barra
+                # paralela e no resumo (o mesmo índice pronto).
+                indice=ui.format_index(index, total),
                 titulo=titulo, cover_source=cover_source,
-                numero_continuo=await self._numero_continuo(item, album),
+                numero_continuo=numero_continuo, total_tag=total_tag,
                 report_pasta=folder, numero=index,
                 tipo_default="playlist", titulo_default=title,
                 renomear_qualidade=bool(como_albuns),
@@ -3635,6 +3792,7 @@ class Downloader:
             result = await self._download_video_inner(
                 video, dest_dir, album=album, cover=cover, label=label
             )
+            result.indice = indice
             ui.finish_track_view(label, success=result.success)
             events.faixa(
                 dest_dir,

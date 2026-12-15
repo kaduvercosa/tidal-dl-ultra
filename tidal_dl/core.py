@@ -818,8 +818,16 @@ class TidalDL:
                     return caminho
         return None
 
-    async def _retag(self, track: Track, album: Album, total_tracks: int) -> bool:
-        """Reaplica as tags numa faixa existente (--tag-only)."""
+    async def _retag(
+        self, track: Track, album: Album, faixas: Any = None
+    ) -> bool:
+        """Reaplica as tags numa faixa existente (--tag-only).
+
+        ``faixas`` é a lista do álbum quando quem chama já a tem
+        (``--tag-only`` de álbum/artista); sem ela, o multi-disco busca
+        a lista p/ o ``TRACKTOTAL`` por disco -- antes todo caminho do
+        ``--tag-only`` gravava o total do álbum.
+        """
         caminho = self._arquivo_da_faixa(track, album)
         if not caminho:
             ui.warn(f"Não encontrado no disco: {track.full_title} (pulando)")
@@ -839,10 +847,13 @@ class TidalDL:
                 proxy=proxy_efetivo(self.settings),
             )
         _api, dl = self._need()
+        numero_continuo, total_tag = await dl._numeracao_tag(
+            track, album, faixas
+        )
         tags = metadata.build_tags(
-            track, album, None, total_tracks=total_tracks,
+            track, album, None, total_tracks=total_tag,
             total_discs=album.number_of_volumes, settings=self.settings,
-            track_number=await dl._numero_continuo(track, album),
+            track_number=numero_continuo,
             musicbrainz_ids=mb_ids, incluir_comentario=False,
         )
         # Sem capa/letra novas: a preservação do núcleo mantém a capa
@@ -863,12 +874,12 @@ class TidalDL:
                 album, tracks, _videos = await api.get_album_with_items(item_id)
                 ok = True
                 for track in tracks:
-                    ok = await self._retag(track, album, len(tracks)) and ok
+                    ok = await self._retag(track, album, tracks) and ok
                 return ok
             if kind == "track":
                 track = await api.get_track(item_id)
                 album = await _dl._album_for(track)
-                return await self._retag(track, album, album.number_of_tracks)
+                return await self._retag(track, album)
             if kind == "artist":
                 info = await api.get_artist(item_id)
                 albums = await api.get_artist_albums(item_id)
@@ -886,7 +897,7 @@ class TidalDL:
                 ok = True
                 for track in tracks:
                     album = await _dl._album_for(track)
-                    ok = await self._retag(track, album, album.number_of_tracks) and ok
+                    ok = await self._retag(track, album) and ok
                 return ok
             if kind == "video":
                 ui.warn("--tag-only não se aplica a vídeo (tags de vídeo vão no download).")

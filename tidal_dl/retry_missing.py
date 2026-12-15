@@ -42,6 +42,15 @@ class PendingTrack:
     titulo: str
     situacao: str  # "pulada" | "falha" | "pendente"
     motivo: str = ""
+    disco: int = 0  # disco da faixa (sentinela nova; antiga não traz)
+    disco_total: int = 0
+
+    @property
+    def rotulo_numero(self) -> str:
+        """``01.01`` multi-disco, ``03`` disco único/sem disco conhecido."""
+        if self.disco and self.disco_total > 1 and self.numero:
+            return f"{self.disco:02d}.{self.numero.zfill(2)}"
+        return self.numero
 
 
 @dataclass
@@ -97,6 +106,10 @@ def read_pending(folder: str) -> PendingAlbum | None:
                 titulo=str(faixa.get("title") or "Faixa"),
                 situacao=_situacao(faixa),
                 motivo=str(faixa.get("error") or ""),
+                disco=int(faixa.get("disc") or 0)
+                if str(faixa.get("disc") or "").isdigit() else 0,
+                disco_total=int(faixa.get("disc_total") or 0)
+                if str(faixa.get("disc_total") or "").isdigit() else 0,
             )
         )
     if not pendentes:
@@ -185,7 +198,7 @@ async def retry_album_folder(app: TidalDL, pending: PendingAlbum) -> dict[str, i
 
     counts = {"baixadas": 0, "indisponiveis": 0, "falhas": 0}
     for track in pending.tracks:
-        label = f"{track.numero}. {track.titulo}".strip(". ")
+        label = f"{track.rotulo_numero}. {track.titulo}".strip(". ")
         remaining = still.get(track.id)
         if remaining is None:
             counts["baixadas"] += 1

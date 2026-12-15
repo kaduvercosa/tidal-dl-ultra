@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.5.6] - 2026-12-15
+
+- **Numeração de disco/faixa igual ao qobuz:** um índice só em toda
+  exibição (árvore, barra paralela e resumo, pelo `format_index` do
+  ultra-core, com zero à esquerda) -- álbum de 1 disco `[01/03]`
+  (faixa/total; antes a árvore mostrava só `[01]`), multi-disco
+  `[01.01]` (disco.faixa; antes o resumo recalculava posição/total e
+  mostrava `[01/06]`), faixa avulsa `[03/12]` com o total conhecido e
+  `[03]` sem ele (sem inventar denominador; o resumo da avulsa era
+  `[01/01]`) e playlist `[01/20]` (posição/total; antes `[01]` na
+  árvore). O resumo carrega o índice pronto por item, sem recalcular.
+  **Mudança de comportamento nas tags:** o `TRACKTOTAL` passa a ser
+  por disco em todos os caminhos -- download de álbum (já era), faixa
+  avulsa, playlist, `--playlist-as-albums`, `--tag-only` e `tags`
+  retroativo gravavam o total do álbum em álbum multi-disco; agora
+  buscam a lista completa do álbum e contam as faixas do disco, e sem
+  a lista completa o total é omitido/preservado em vez de inventado
+  (com `--continuous-track-numbers`, número 1..N e total do álbum,
+  como antes). O disco também vai registrado nos arquivos de
+  controle: `.report.json` com `numero` `01.01` no multi-disco (antes
+  só o número da faixa, report intercalado 01, 01, 02, 02) e
+  sentinela `.streamrip.json` com `disc`/`disc_total` por faixa (o
+  `retry` mostra `01.01. Título`; sentinela antiga continua lida).
+  Nome de arquivo, pastas `CD 01`, template one-dir, tracklist e as
+  demais tags não mudam.
+
 ## [0.5.5] - 2026-12-15
 
 - **Qualidade real em tudo (ultra-core 0.8):** acabou o "192 kHz"
