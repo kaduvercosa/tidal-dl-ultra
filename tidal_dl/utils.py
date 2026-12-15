@@ -83,6 +83,95 @@ def default_download_folder() -> str:
     return "TidalDownloads"
 
 
+def documentos_ios() -> str:
+    """Pasta gravável do a-Shell: ``TIDAL_DL_IOS_HOME`` ou ``$HOME/Documents``.
+
+    No a-Shell o shell chama ``~/Documents`` de ``~``, mas o ``$HOME`` do
+    Python é a raiz do container do app
+    (``.../Containers/Data/Application/<UUID>``), um nível acima -- e
+    gravar ali dá ``[Errno 1] Operation not permitted``. Toda pasta de
+    download no iOS tem que morar dentro de ``Documents`` (ou numa pasta
+    externa escolhida, iCloud/Arquivos).
+    """
+    ios_home = os.environ.get("TIDAL_DL_IOS_HOME")
+    if ios_home:
+        return ios_home
+    return os.path.join(os.environ.get("HOME", ""), "Documents")
+
+
+def _resto_no_container(caminho: str) -> Optional[str]:
+    """Parte de ``caminho`` depois de ``Containers/Data/Application/<UUID>``.
+
+    ``""`` quando o caminho É a raiz do container, ``None`` quando ele
+    não está dentro de container nenhum. Vale p/ o container atual e p/
+    o de uma instalação antiga (o UUID muda a cada reinstalação).
+    """
+    partes = [p for p in caminho.replace("\\", "/").split("/") if p]
+    for i in range(len(partes) - 3):
+        if partes[i:i + 3] == ["Containers", "Data", "Application"]:
+            return "/".join(partes[i + 4:])
+    return None
+
+
+def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
+    """Normaliza/valida ``directory``/``video_directory`` já na partida.
+
+    - vazio ou raiz do sistema de arquivos: ``ValueError`` nomeando a
+      chave e o caminho (nunca um ``[Errno 1]`` pelado no meio do álbum);
+    - no iOS/a-Shell, ``~/...`` resolve dentro de ``~/Documents`` (o
+      ``~`` do shell), não na raiz do container (o ``$HOME`` do Python);
+    - absoluto dentro do container sem ``/Documents`` (inclusive de
+      container antigo) é remapeado p/ dentro de ``~/Documents``
+      preservando o resto do caminho;
+    - relativo no iOS nasce dentro de ``~/Documents``; fora do iOS,
+      relativo e absoluto externos passam como vieram (só ``~`` expande).
+    """
+    texto = str(valor or "").strip()
+    if not texto:
+        raise ValueError(
+            f"{rotulo} vazio: informe a pasta de downloads "
+            "(ex.: ~/Documents/TidalDownloads no a-Shell)."
+        )
+    ios = is_ios()
+    if texto == "~" or texto.startswith(("~/", "~\\")):
+        resto = texto[1:].lstrip("/\\")
+        if ios:
+            base = documentos_ios()
+            # "~/Documents/X" e "~/X" são a mesma pasta p/ quem digita
+            # no a-Shell: sem duplicar o Documents.
+            if resto == "Documents" or resto.startswith(("Documents/", "Documents\\")):
+                resto = resto[len("Documents"):].lstrip("/\\")
+            return os.path.normpath(os.path.join(base, resto)) if resto else base
+        return os.path.normpath(os.path.expanduser(texto))
+    expandido = os.path.expanduser(texto)
+    if ios and not os.path.isabs(expandido):
+        # Relativo no a-Shell: dentro de Documents, nunca contra um CWD
+        # que pode ser a raiz do container. "../X" sobe e o remapeamento
+        # do container abaixo traz de volta p/ Documents/X.
+        expandido = os.path.normpath(os.path.join(documentos_ios(), expandido))
+    if os.path.isabs(expandido):
+        normalizado = os.path.normpath(expandido)
+        if os.path.dirname(normalizado) == normalizado:
+            raise ValueError(
+                f"{rotulo} inválido: '{texto}' é a raiz do sistema de "
+                "arquivos, não uma pasta de downloads."
+            )
+        if ios:
+            resto_container = _resto_no_container(normalizado)
+            if (
+                resto_container is not None
+                and resto_container != "Documents"
+                and not resto_container.startswith("Documents/")
+            ):
+                base = documentos_ios()
+                return (
+                    os.path.join(base, resto_container)
+                    if resto_container else base
+                )
+        return normalizado
+    return expandido
+
+
 def default_video_folder() -> str:
     """Mesma auto-detecção de ``default_download_folder()``, para vídeos.
 

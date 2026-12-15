@@ -81,6 +81,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
    ```
 
 Dicas para o a-Shell:
+* `directory`/`video_directory` com `~/...` (ex.: `~/TidalDownloads`) são entendidos como dentro de `~/Documents` — o `~` do shell —, não na raiz do container do app (o `$HOME` do Python, onde gravar dá `[Errno 1] Operation not permitted`). Caminho absoluto de container antigo, sem `/Documents`, também é remapeado para `~/Documents`; pasta externa (iCloud/Arquivos) fica onde está.
 * Deixe a tela ligada durante downloads longos (o iOS suspende apps em segundo plano).
 * Em rede móvel ruim use `--concurrency 1`.
 * `python -m tidal_dl doctor` mostra o que falta, sem mexer em nada.

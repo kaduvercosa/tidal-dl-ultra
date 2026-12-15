@@ -38,7 +38,12 @@ from tidal_dl.constants import (
 from tidal_dl.exceptions import AuthenticationError, ConfigError
 from tidal_dl.net import create_client, proxy_efetivo
 from tidal_dl.settings import SECTION, TidalDLSettings
-from tidal_dl.utils import is_ios, render_template, validate_template
+from tidal_dl.utils import (
+    is_ios,
+    normalizar_pasta_download,
+    render_template,
+    validate_template,
+)
 
 CHAVE_INCOMPLETO = "assistente_incompleto"
 
@@ -464,7 +469,16 @@ def _pasta_valida(pergunta: str, atual: str) -> str:
     """Pergunta uma pasta, cria/valida na hora e repete se inutilizável."""
     while True:
         valor = _perguntar(f"{pergunta} [{atual}]") or atual
-        caminho = os.path.expanduser(valor)
+        try:
+            # "~/..." no a-Shell é ~/Documents (o ~ do shell), não a
+            # raiz do container do $HOME do Python -- expanduser cru
+            # criava na raiz e o makedirs morria com EPERM em loop.
+            caminho = normalizar_pasta_download(valor, pergunta)
+        except ValueError as exc:
+            ui.emit_always("")
+            ui.warn(str(exc))
+            ui.emit_always("")
+            continue
         try:
             os.makedirs(caminho, exist_ok=True)
         except OSError as exc:

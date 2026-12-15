@@ -45,6 +45,7 @@ from tidal_dl.utils import (
     default_download_folder,
     default_video_folder,
     is_ios,
+    normalizar_pasta_download,
     validate_template,
 )
 
@@ -407,7 +408,31 @@ class TidalDLSettings:
 
     # -- validação ---------------------------------------------------------
 
+    def _normalizar_pastas(self, *, estrito: bool) -> None:
+        """``directory``/``video_directory`` normalizadas já na partida.
+
+        No a-Shell, ``~/...`` no config.ini expandia pelo ``$HOME`` do
+        Python (raiz do container, um nível acima do ``Documents``) e o
+        download morria com ``[Errno 1] Operation not permitted`` depois
+        do cabeçalho. A normalização (``utils.normalizar_pasta_download``)
+        traz ``~/...`` e absoluto de container sem ``/Documents`` p/
+        dentro de ``~/Documents``. Estrito (``validate``): vazio/raiz é
+        ``ConfigError`` nomeando a chave e o caminho. Não-estrito (ler o
+        config p/ comando offline/doctor): o valor quebrado fica como
+        veio, p/ o doctor rodar e apontar o problema em vez de cair.
+        """
+        for nome in ("directory", "video_directory"):
+            try:
+                setattr(
+                    self, nome,
+                    normalizar_pasta_download(getattr(self, nome), nome),
+                )
+            except ValueError as exc:
+                if estrito:
+                    raise ConfigError(str(exc)) from exc
+
     def validate(self) -> None:
+        self._normalizar_pastas(estrito=True)
         if self.quality not in QUALITY_MAP:
             raise ConfigError(f"quality inválida: {self.quality} (use 0-4)")
         if self.remux not in ("auto", "python", "ffmpeg", "none"):
@@ -484,6 +509,7 @@ class TidalDLSettings:
         """
         base = cls()
         if not os.path.isfile(config_file):
+            base._normalizar_pastas(estrito=False)
             return cls._com_env_disable_keyring(base)
         try:
             cfg = ler_config(config_file)
@@ -508,8 +534,9 @@ class TidalDLSettings:
         if "video_quality" in kwargs:
             kwargs["video_quality"] = str(kwargs["video_quality"]).upper()
         st = cls(**kwargs)
-        st.directory = os.path.expanduser(st.directory)
-        st.video_directory = os.path.expanduser(st.video_directory)
+        # Sem expanduser cru: "~/..." no a-Shell tem que cair em
+        # ~/Documents, não na raiz do container (ver _normalizar_pastas).
+        st._normalizar_pastas(estrito=False)
         return cls._com_env_disable_keyring(st)
 
     @staticmethod
@@ -547,7 +574,10 @@ class TidalDLSettings:
             if val is not None:
                 if attr == "video_quality":
                     val = str(val).upper()
-                setattr(self, attr, os.path.expanduser(val) if attr in ("directory", "video_directory") else val)
+                # directory/video_directory crus: quem expande/normaliza
+                # é o validate() (~/... no a-Shell -> ~/Documents, não a
+                # raiz do container que o expanduser cru devolveria).
+                setattr(self, attr, val)
         if getattr(args, "no_db", False):
             self.no_database = True
         if getattr(args, "no_sentinel", False):
@@ -636,22 +666,11 @@ class TidalDLSettings:
         )
         if layout:
             self.interactive_layout = str(layout)
-        if is_ios():
-            # ANTES: só prefixava se a variável TIDAL_DL_IOS_HOME estivesse
-            # setada explicitamente -- mas is_ios() também detecta o a-Shell
-            # sozinho (via "Containers/Data/Application" no $HOME), e nesse
-            # caso `ios_home` ficava vazio e o prefixo nunca era aplicado,
-            # deixando pastas relativas passadas por -d/-D (ou lidas de um
-            # config.ini antigo) resolverem contra o CWD em vez de
-            # ~/Documents. Mesma auto-detecção do default_video_folder().
-            ios_home = os.environ.get("TIDAL_DL_IOS_HOME") or os.path.join(
-                os.environ.get("HOME", ""), "Documents"
-            )
-            if ios_home:
-                if self.directory and not os.path.isabs(self.directory):
-                    self.directory = os.path.join(ios_home, self.directory)
-                if self.video_directory and not os.path.isabs(self.video_directory):
-                    self.video_directory = os.path.join(ios_home, self.video_directory)
+        # Pastas relativas/~/.../de container no iOS: a normalização da
+        # partida mora no validate() (_normalizar_pastas), valendo p/
+        # flag, config.ini e construção direta -- antes só o relativo
+        # passado por flag era prefixado aqui, e "~/..." (config ou -d)
+        # expandia p/ a raiz do container e morria com EPERM.
         self.validate()
         return self
 

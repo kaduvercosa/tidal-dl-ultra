@@ -1,5 +1,34 @@
 # Changelog
 
+## [Não lançado]
+
+- **EPERM do a-Shell com `directory ~/...`:** no iPhone o álbum
+  mostrava o cabeçalho e morria com `[Errno 1] Operation not
+  permitted` na raiz do container do app, um nível acima do
+  `Documents` -- o `~` do shell é `~/Documents`, mas o `$HOME` do
+  Python é a raiz do container, e `directory`/`video_directory` com
+  `~/...` expandiam para lá. Agora as duas pastas são
+  normalizadas/validadas na partida: no iOS, `~/...`, caminho
+  relativo e absoluto dentro do container sem `/Documents`
+  (inclusive de container antigo, cujo UUID muda a cada
+  reinstalação) resolvem para dentro de `~/Documents`, preservando
+  o resto do caminho; pasta externa (iCloud/Arquivos) fica onde
+  está; vazio ou raiz é recusado com erro claro nomeando a chave e
+  o caminho. A pasta de trabalho do álbum/playlist/vídeo é criada
+  **antes** do cabeçalho (erro nomeando o caminho, sem caixa órfã),
+  a pré-verificação de espaço virou best-effort (`disk_usage` que
+  falha vira aviso e o download segue, em vez de derrubar o álbum)
+  e cada item ficou isolado igual ao qobuz: `makedirs`/dedup de
+  faixa e vídeo dentro do try do item e vídeo só-prévia
+  (`PreviewOnly`) vira falha do item com aviso e pasta
+  `[INCOMPLETE]`, sem levar as faixas junto. Três furos da mesma
+  foto: pasta `[FLAC]` órfã quando a qualidade é desconhecida (a
+  tag provisória sai, como no qobuz), rótulo `QUALIDADE DO
+  PLAYBACK` truncado em terminal de 40 colunas (rótulo longo
+  empilha inteiro, valor recuado) e diagnóstico com `44.1` de
+  ponto (agora `44,1 kHz`, como o resto do resumo; pasta/tags
+  mantêm o ponto).
+
 ## [0.5.6] - 2026-12-15
 
 - **Numeração de disco/faixa igual ao qobuz:** um índice só em toda

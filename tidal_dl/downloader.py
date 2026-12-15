@@ -85,6 +85,7 @@ from tidal_dl.utils import (
     cover_url,
     encontrar_binario,
     human_size,
+    normalizar_pasta_download,
     remove_quiet,
     retry_async,
     sanitize_component,
@@ -628,6 +629,12 @@ class Downloader:
     def __init__(self, api: Any, settings: TidalDLSettings, *, db_path: Optional[str] = None,
                  sleep=asyncio.sleep):
         self.api = api
+        # Partida do download: directory/video_directory normalizadas
+        # mesmo com settings montadas à mão (sem validate) -- "~/..." no
+        # a-Shell cai em ~/Documents, não na raiz do container (EPERM).
+        # Best-effort: vazio/raiz fica como veio e a criação da pasta de
+        # trabalho devolve o erro nomeando o caminho.
+        settings._normalizar_pastas(estrito=False)
         self.settings = settings
         self.db_path = None if settings.no_database else db_path
         self._sleep = sleep
@@ -655,7 +662,14 @@ class Downloader:
         self._sem_pos: Optional[asyncio.Semaphore] = None
 
     def _video_root(self) -> str:
-        root = os.path.expanduser(self.settings.video_directory)
+        # Settings já normalizadas na partida (~/... do a-Shell em
+        # ~/Documents); normalizar de novo cobre troca manual posterior.
+        try:
+            root = normalizar_pasta_download(
+                self.settings.video_directory, "video_directory"
+            )
+        except ValueError:
+            root = os.path.expanduser(self.settings.video_directory)
         music = os.path.abspath(os.path.expanduser(self.settings.directory))
         return os.path.join(root, "Videos") if os.path.abspath(root) == music else root
 
@@ -1336,9 +1350,11 @@ class Downloader:
         ``{format}`` só quando uniforme (misto/desconhecida: vazios,
         sem órfão) e ``{quality}`` é o tier real entregue, ``MIXED``
         no misto -- nunca o configurado. Agregado só com
-        desconhecidas: sem tag de qualidade falsa. Com conhecidas +
-        desconhecidas, a tag descreve as conhecidas (o resumo e a
-        sentinela contam as desconhecidas).
+        desconhecidas (ou vazio: nada baixou): sem tag de qualidade
+        falsa -- a provisória ``[FLAC]`` sai, como no qobuz, em vez de
+        ficar órfã prometendo um formato que ninguém entregou. Com
+        conhecidas + desconhecidas, a tag descreve as conhecidas (o
+        resumo e a sentinela contam as desconhecidas).
         """
         if quality_override is not None and agregado is None:
             fmt_o, depth_o, rate_o = quality_override
@@ -1354,7 +1370,7 @@ class Downloader:
                     bits=depth_o, taxa_hz=taxa_o, atmos=fmt_o == "ATMOS",
                 )
             ])
-        if agregado is not None and agregado.total:
+        if agregado is not None:
             taxa = agregado.sampling_rate_khz
             values_qualidade = {
                 "format": agregado.formato or ("ATMOS" if agregado.atmos else ""),
@@ -1617,14 +1633,13 @@ class Downloader:
     ) -> str:
         """Corrige o nome da pasta p/ o agregado real; devolve a pasta final.
 
-        Só renomeia com ≥1 qualidade conhecida; sem nenhuma, a pasta
-        provisória fica (sem tag falsa nova) -- exceto que ela já só
-        traz o formato estimado. Destino existente: mantém a atual e
-        avisa, sem sobrescrever. Atualiza caminhos dos resultados e a
-        qualidade da sentinela, quando há uma na pasta.
+        Com ≥1 qualidade conhecida, a tag vira a real; sem nenhuma
+        (desconhecida), a tag provisória ``[FLAC]``/``[AAC]`` sai --
+        pasta sem qualidade no nome, como no qobuz, em vez de órfã
+        prometendo formato não entregue. Destino existente: mantém a
+        atual e avisa, sem sobrescrever. Atualiza caminhos dos
+        resultados e a qualidade da sentinela, quando há uma na pasta.
         """
-        if not agregado.distintas:
-            return pasta_atual
         destino = self.album_folder(album, agregado=agregado)
         # Pasta [INCOMPLETE] continua incompleta, só troca a qualidade.
         nome_atual = os.path.basename(pasta_atual.rstrip("/\\"))
@@ -1936,28 +1951,41 @@ class Downloader:
         )
         if fallback_pronto:
             result.fallback_steps.extend(fallback_pronto)
-        os.makedirs(folder, exist_ok=True)
-        found = self._existing(folder, base)
-        if found:
-            if self.settings.verify_after_download and not await self._verificar_audio(
-                found, label
-            ):
-                # Existente corrompido: guarda como .corrupt e baixa de novo.
-                with contextlib.suppress(OSError):
-                    os.replace(found, found + ".corrupt")
-                ui.warn(f"{label}: arquivo existente corrompido; baixando de novo")
-            else:
-                ui.skip(f"Pulando: {label} (já existe)")
-                result.success = result.skipped = True
-                result.path = found
-                # Existente entra no agregado/resumo pela qualidade do
-                # arquivo (probe), não pela configurada.
-                qualidade_existente = garantir_qualidade(result)
-                if renomear_qualidade:
-                    result.path = self._renomear_faixa_qualidade(
-                        track, album, found, qualidade_existente
-                    )
-                return result
+        # Isolamento por item (igual ao qobuz): criar a pasta e o dedup
+        # moram DENTRO do try da faixa -- um EPERM aqui é falha desta
+        # faixa (resumo + [INCOMPLETE]), não a morte do álbum inteiro.
+        try:
+            os.makedirs(folder, exist_ok=True)
+            found = self._existing(folder, base)
+            if found:
+                if self.settings.verify_after_download and not await self._verificar_audio(
+                    found, label
+                ):
+                    # Existente corrompido: guarda como .corrupt e baixa de novo.
+                    with contextlib.suppress(OSError):
+                        os.replace(found, found + ".corrupt")
+                    ui.warn(f"{label}: arquivo existente corrompido; baixando de novo")
+                else:
+                    ui.skip(f"Pulando: {label} (já existe)")
+                    result.success = result.skipped = True
+                    result.path = found
+                    # Existente entra no agregado/resumo pela qualidade do
+                    # arquivo (probe), não pela configurada.
+                    qualidade_existente = garantir_qualidade(result)
+                    if renomear_qualidade:
+                        result.path = self._renomear_faixa_qualidade(
+                            track, album, found, qualidade_existente
+                        )
+                    return result
+        except FATAL:
+            raise
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            result.error = str(exc) or type(exc).__name__
+            ui.error(f"{label}: {result.error}")
+            logger.debug("falha ao preparar faixa %s", track.id, exc_info=True)
+            return result
 
         # MusicBrainz (opt-in) em paralelo com o download, como no qobuz:
         # a consulta de ~1 s/faixa não soma ao tempo da faixa.
@@ -2252,7 +2280,13 @@ class Downloader:
                 result.quality_reason = (
                     f"o manifesto respondeu HI_RES_LOSSLESS, mas a qualidade "
                     f"real é {bit_depth} bits"
-                    + (f" e {rate / 1000:g} kHz" if rate else "")
+                    # Diagnóstico é texto p/ gente: decimal com vírgula
+                    # (44,1 kHz), como no resto do resumo -- o ponto fica
+                    # só nos nomes de pasta/tags (decisão anterior).
+                    + (
+                        f" e {rate / 1000:g} kHz".replace(".", ",")
+                        if rate else ""
+                    )
                 )
             if self.db_path:
                 # Linha do tempo p/ `duplicates --historico` (melhor esforço,
@@ -2720,6 +2754,73 @@ class Downloader:
         )
         mode = self._configure_mode(total_items)
 
+        events.lancamento_iniciado(
+            final_dir, "album", album.full_title, album.album_artist,
+            album.id, total_items,
+        )
+        # Pasta de trabalho ANTES do cabeçalho: no a-Shell o álbum
+        # mostrava o cabeçalho e morria num "[Errno 1] Operation not
+        # permitted" pelado ao criar a pasta (directory ~/... na raiz do
+        # container). Agora a pré-verificação de espaço (best-effort:
+        # disk_usage que falha vira aviso, não morte) e a criação da
+        # pasta acontecem primeiro -- e, se a pasta não der, o erro
+        # nomeia o caminho e a chave, sem cabeçalho órfão na tela.
+        work = ""
+        if tracks or videos:
+            if self.settings.check_storage and not retry_mode:
+                # --check-storage: estimativa conservadora antes de
+                # começar; não caber pula o álbum com erro (não é falha
+                # de faixa); não conseguir medir só avisa e segue.
+                from tidal_dl import armazenamento
+
+                estimativa = armazenamento.estimativa_album(
+                    tracks, album_quality
+                )
+                if estimativa:
+                    try:
+                        medicao = armazenamento.ensure_free_space(
+                            self.settings.directory, estimativa
+                        )
+                    except armazenamento.InsufficientStorageError as exc:
+                        ui.error(str(exc))
+                        _emitir_concluido(
+                            result, pasta=final_dir, tipo="album",
+                            tipo_lancamento=album.release_type,
+                            titulo=album.full_title,
+                            artista=album.album_artist,
+                            item_id=album.id,
+                            url=_url_tidal("album", album.id, album.url),
+                            completo=False,
+                        )
+                        return result
+                    if medicao.erro:
+                        ui.warn(
+                            "Não consegui verificar o espaço livre em "
+                            f"{self.settings.directory} ({medicao.erro}); "
+                            "seguindo sem a pré-verificação "
+                            "(--no-check-storage desliga o aviso)."
+                        )
+            try:
+                work = await asyncio.to_thread(
+                    self._prepare_workdir, final_dir
+                )
+            except OSError as exc:
+                ui.error(
+                    f"Não consegui criar a pasta do álbum em {final_dir}: "
+                    f"{exc}. Confira `directory` no config.ini "
+                    f"({self.settings.directory}) -- no a-Shell ela tem "
+                    "que ficar dentro de ~/Documents."
+                )
+                _emitir_concluido(
+                    result, pasta=final_dir, tipo="album",
+                    tipo_lancamento=album.release_type,
+                    titulo=album.full_title, artista=album.album_artist,
+                    item_id=album.id,
+                    url=_url_tidal("album", album.id, album.url),
+                    completo=False,
+                )
+                return result
+
         # Cabeçalho pré-download: qualidade PEDIDA nomeada como pedida
         # (sem 192) + máximo do catálogo quando ele anuncia menos.
         # Álbum não sonda o playback de todas as faixas; Atmos do
@@ -2761,10 +2862,6 @@ class Downloader:
                 ("Destino", rotulo_destino(final_dir, self.settings.directory)),
             ]
             cabecalho_download("ÁLBUM", header_rows)
-        events.lancamento_iniciado(
-            final_dir, "album", album.full_title, album.album_artist,
-            album.id, total_items,
-        )
 
         if not tracks and not videos:
             ui.warn("Álbum sem faixas disponíveis.")
@@ -2775,30 +2872,6 @@ class Downloader:
                 url=_url_tidal("album", album.id, album.url), completo=False,
             )
             return result
-
-        if self.settings.check_storage and not retry_mode:
-            # --check-storage: estimativa conservadora antes de começar;
-            # não caber pula o álbum com erro (não é falha de faixa).
-            from tidal_dl import armazenamento
-
-            estimativa = armazenamento.estimativa_album(tracks, album_quality)
-            if estimativa:
-                try:
-                    armazenamento.ensure_free_space(
-                        self.settings.directory, estimativa
-                    )
-                except armazenamento.InsufficientStorageError as exc:
-                    ui.error(str(exc))
-                    _emitir_concluido(
-                        result, pasta=final_dir, tipo="album",
-                        tipo_lancamento=album.release_type,
-                        titulo=album.full_title, artista=album.album_artist,
-                        item_id=album.id,
-                        url=_url_tidal("album", album.id, album.url),
-                        completo=False,
-                    )
-                    return result
-        work = await asyncio.to_thread(self._prepare_workdir, final_dir)
         # Sentinela "tudo pendente" antes de baixar: se o processo morrer no
         # meio, a pasta [INCOMPLETE] continua dizendo o que falta (o `retry`
         # acha); no fim ela é regravada com o resultado real de cada faixa.
@@ -2923,9 +2996,10 @@ class Downloader:
             # áudio que já está na pasta de trabalho.
             agregado_parcial = self._agregado_pasta(work, [])
             self._sentinela_parcial(work, agregado_parcial)
-            destino_parcial = (
-                self.album_folder(album, agregado=agregado_parcial)
-                if agregado_parcial.distintas else final_dir
+            # Sem qualidade conhecida, a tag provisória sai (sem [FLAC]
+            # órfão no [INCOMPLETE]), como no fechamento normal.
+            destino_parcial = self.album_folder(
+                album, agregado=agregado_parcial
             )
             await asyncio.to_thread(
                 self._finish_workdir, work, destino_parcial, False, final_dir
@@ -2960,17 +3034,15 @@ class Downloader:
                     album.number_of_volumes,
                 )
         ok = bool(result.tracks) and result.failed == 0
-        # Pasta corrigida SEMPRE que houver ≥1 faixa com qualidade
-        # real conhecida: completo, parcial, retry (force_album_dir
-        # incluído) -- pelo agregado de TODAS as faixas concluídas
-        # (novas + existentes), nunca pela 1ª faixa nem forçando FLAC
-        # (AAC continua AAC, Atmos misto sai misto). Sem nenhuma
-        # conhecida, fica o nome provisório/original, sem tag falsa.
+        # Pasta corrigida SEMPRE pelo agregado real: completo, parcial,
+        # retry (force_album_dir incluído) -- agregado de TODAS as
+        # faixas concluídas (novas + existentes), nunca pela 1ª faixa
+        # nem forçando FLAC (AAC continua AAC, Atmos misto sai misto).
+        # Sem nenhuma qualidade conhecida (nada baixou, só vídeo ou
+        # probe mudo), a tag provisória [FLAC]/[AAC] sai em vez de
+        # ficar órfã, como no qobuz.
         agregado = agregado_resultado(result)
-        target_dir = (
-            self.album_folder(album, agregado=agregado)
-            if agregado.distintas else final_dir
-        )
+        target_dir = self.album_folder(album, agregado=agregado)
         final = await asyncio.to_thread(
             self._finish_workdir, work, target_dir, ok, final_dir
         )
@@ -3380,9 +3452,14 @@ class Downloader:
             )
             destino_capa = os.path.join(folder, "cover.jpg")
             if cover_sol and not os.path.exists(destino_capa):
-                os.makedirs(folder, exist_ok=True)
-                with open(destino_capa, "wb") as fh:
-                    fh.write(cover_sol)
+                # Capa solta é bônus: EPERM aqui não derruba a faixa --
+                # quem decide o desfecho é o download dela (isolado).
+                try:
+                    os.makedirs(folder, exist_ok=True)
+                    with open(destino_capa, "wb") as fh:
+                        fh.write(cover_sol)
+                except OSError as exc:
+                    ui.warn(f"Não consegui salvar a capa em {folder}: {exc}")
         # Numeração das tags: contínua (1..N + total do álbum) ou por
         # disco (TRACKTOTAL do disco, buscando a lista do álbum no
         # multi) -- antes a avulsa gravava o total do álbum sempre.
@@ -3419,7 +3496,9 @@ class Downloader:
         # inteira: faixa nova + o que já morava nela), antes do
         # resumo/banco/evento apontarem p/ ela.
         agregado = self._agregado_pasta(folder, [single])
-        if single.success and agregado.distintas:
+        if single.success:
+            # Sem qualidade conhecida, _corrigir_pasta tira a tag
+            # provisória [FLAC] em vez de deixá-la órfã.
             folder = self._corrigir_pasta(album, folder, agregado, [single])
             result.folder = folder
         try:
@@ -3579,6 +3658,23 @@ class Downloader:
             linhas_qualidade.append(
                 ("Atmos", "disponível no catálogo (por faixa)")
             )
+        # Pasta antes do cabeçalho, como no álbum: erro nomeando o
+        # caminho em vez de cabeçalho + "[Errno 1]" pelado (a-Shell).
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as exc:
+            ui.error(
+                f"Não consegui criar a pasta da playlist em {folder}: "
+                f"{exc}. Confira `directory` no config.ini "
+                f"({self.settings.directory}) -- no a-Shell ela tem que "
+                "ficar dentro de ~/Documents."
+            )
+            _emitir_concluido(
+                result, pasta=folder, tipo="playlist",
+                titulo=title, artista=creator, item_id=title,
+                url="", completo=False,
+            )
+            return result
         cabecalho_download(header_kind, [
             ("Título", title),
             *meio,
@@ -3591,7 +3687,6 @@ class Downloader:
         events.lancamento_iniciado(
             folder, "playlist", title, creator, title, len(tracks)
         )
-        os.makedirs(folder, exist_ok=True)
         posicoes = indices or list(range(1, len(tracks) + 1))
         total = total_indice or len(tracks)
         # --playlist-as-albums: álbum/pasta de cada faixa p/ corrigir
@@ -3600,7 +3695,7 @@ class Downloader:
         albuns_das_faixas: dict[int, Album] = {}
         pastas_das_faixas: dict[int, str] = {}
 
-        async def one(index: int, item: Track) -> TrackResult:
+        async def _one(index: int, item: Track) -> TrackResult:
             album = await self._album_for(item)
             cover, cover_source = await self._capa_com_origem(
                 album, self.settings.embedded_art_size, track=item
@@ -3665,6 +3760,26 @@ class Downloader:
                 renomear_qualidade=bool(como_albuns),
             )
 
+        async def one(index: int, item: Track) -> TrackResult:
+            # Isolamento por item: preparar a faixa (álbum, capa,
+            # makedirs da pasta do álbum) falhando é falha dela, não
+            # da playlist inteira -- igual ao álbum/qobuz.
+            try:
+                return await _one(index, item)
+            except FATAL:
+                raise
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                titulo = f"{item.artist_names} - {item.full_title}"
+                erro = str(exc) or type(exc).__name__
+                ui.error(f"{titulo}: {erro}")
+                logger.debug(
+                    "falha ao preparar faixa %s da playlist",
+                    item.id, exc_info=True,
+                )
+                return TrackResult(item.id, item.full_title, error=erro)
+
         inicio = time.monotonic()
         with progress.sigint_guard():
             result.tracks = await self._rodar_jobs(
@@ -3686,9 +3801,7 @@ class Downloader:
                 grupos[chave][2].append(track_result)
             for album_item, pasta_item, resultados in grupos.values():
                 agregado_album = self._agregado_pasta(pasta_item, resultados)
-                if agregado_album.distintas and any(
-                    r.success for r in resultados
-                ):
+                if any(r.success for r in resultados):
                     self._corrigir_pasta(
                         album_item, pasta_item, agregado_album, resultados
                     )
@@ -3812,17 +3925,24 @@ class Downloader:
         self, video: Video, dest_dir: str, *, album: Optional[Album] = None,
         cover: Optional[bytes] = None, label: str = "",
     ) -> TrackResult:
-        os.makedirs(dest_dir, exist_ok=True)
-        base = self.video_filename(video)
-        if self.db_path:
-            saved = await dbm.a_is_downloaded(self.db_path, video.id, "video")
-            if saved and os.path.isfile(saved):
-                ui.skip(f"Pulando: {label} (já existe)")
-                return TrackResult(video.id, video.full_title, success=True, skipped=True, path=saved)
-
         result = TrackResult(video.id, video.full_title)
         tmp = os.path.join(dest_dir, f"{TMP_PREFIX}{video.id}.video")
         try:
+            # Isolamento por item (igual ao qobuz): criar a pasta e o
+            # dedup dentro do try -- EPERM aqui é falha deste vídeo
+            # (resumo + [INCOMPLETE] no álbum), não a morte do álbum.
+            os.makedirs(dest_dir, exist_ok=True)
+            base = self.video_filename(video)
+            if self.db_path:
+                saved = await dbm.a_is_downloaded(
+                    self.db_path, video.id, "video"
+                )
+                if saved and os.path.isfile(saved):
+                    ui.skip(f"Pulando: {label} (já existe)")
+                    return TrackResult(
+                        video.id, video.full_title,
+                        success=True, skipped=True, path=saved,
+                    )
             if not video.available:
                 raise NonStreamable("vídeo indisponível na sua região/conta")
             top_url = await resolve_video_playback(self.api, video.id, self.settings.video_quality)
@@ -3917,7 +4037,18 @@ class Downloader:
                                             saved_path=final, file_format=result.file_format,
                                             artist=video.artist_names, title=video.full_title,
                                             release_date=video.release_date)
-        except FATAL:
+        except PreviewOnly as exc:
+            # Vídeo só-prévia NÃO derruba o álbum (antes era FATAL e
+            # levava as faixas junto): vira falha do item, com aviso --
+            # o álbum fecha [INCOMPLETE] e o resumo conta o vídeo.
+            result.error = str(exc) or type(exc).__name__
+            ui.warn(
+                f"{label}: {result.error} "
+                "O vídeo fica pendente; o resto do álbum continua."
+            )
+            logger.debug("vídeo %s só prévia", video.id, exc_info=True)
+            remove_quiet(tmp)
+        except AuthenticationError:
             remove_quiet(tmp)
             raise
         except asyncio.CancelledError:
@@ -3934,8 +4065,32 @@ class Downloader:
         video = await self.api.get_video(video_id)
         result = AlbumResult(video.id, video.full_title, video.artist_names)
         video_dir = self._video_root()
-        os.makedirs(video_dir, exist_ok=True)
         result.folder = video_dir
+        try:
+            # Pasta antes do cabeçalho; erro nomeando o caminho (EPERM
+            # do a-Shell não sai pelado depois da caixa).
+            os.makedirs(video_dir, exist_ok=True)
+        except OSError as exc:
+            erro = (
+                f"Não consegui criar a pasta de vídeo em {video_dir}: "
+                f"{exc}. Confira `video_directory` no config.ini "
+                f"({self.settings.video_directory}) -- no a-Shell ela "
+                "tem que ficar dentro de ~/Documents."
+            )
+            ui.error(erro)
+            falha = TrackResult(video.id, video.full_title, error=erro)
+            falha.item_kind, falha.item_index, falha.item_total = (
+                "vídeo", 1, 1,
+            )
+            result.tracks = [falha]
+            _emitir_concluido(
+                result, pasta=video_dir, tipo="video",
+                tipo_lancamento="Video",
+                titulo=video.full_title, artista=video.artist_names,
+                item_id=video.id, url=_url_tidal("video", video.id),
+                completo=False,
+            )
+            return result
         mode = self._configure_mode(1)
         ui.header("VÍDEO", [
             ("Título", video.full_title), ("Artista", video.artist_names),

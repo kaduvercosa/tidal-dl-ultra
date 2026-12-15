@@ -32,10 +32,14 @@ class StorageCheck:
     path: str
     free_bytes: int
     required_bytes: int
+    # Erro ao medir (disk_usage levantou OSError): espaço DESCONHECIDO,
+    # não insuficiente -- a pré-verificação é best-effort e quem chama
+    # avisa e segue, em vez de o álbum morrer num EPERM do statvfs.
+    erro: str = ""
 
     @property
     def enough(self) -> bool:
-        return self.free_bytes >= self.required_bytes
+        return bool(self.erro) or self.free_bytes >= self.required_bytes
 
 
 def estimate_audio_bytes(
@@ -93,7 +97,15 @@ def check_free_space(path: str, required_bytes: int) -> StorageCheck:
         if pai == alvo:
             break
         alvo = pai
-    free = shutil.disk_usage(alvo).free
+    try:
+        free = shutil.disk_usage(alvo).free
+    except OSError as exc:
+        # No a-Shell o statvfs de um caminho fora de Documents devolve
+        # EPERM: medir é best-effort, nunca motivo p/ derrubar o álbum.
+        return StorageCheck(
+            path=path, free_bytes=0,
+            required_bytes=max(0, required_bytes), erro=str(exc),
+        )
     return StorageCheck(
         path=path, free_bytes=free, required_bytes=max(0, required_bytes)
     )

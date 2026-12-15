@@ -45,7 +45,12 @@ from ultra_core.ui.apresentacao import (
 )
 from ultra_core.ui.cor import RESET
 from ultra_core.ui.terminal import Painel, TerminalUI
-from ultra_core.ui.texto import largura_celulas, truncar
+from ultra_core.ui.texto import (
+    largura_celulas,
+    preencher,
+    quebrar_linhas,
+    truncar,
+)
 
 from tidal_dl.color import ACCENT
 
@@ -196,7 +201,54 @@ box_style_name = _term.box_style_name
 box_width = _term.box_width
 box = _term.box
 emit_box = _term.emit_box
-header = _term.header
+
+
+def header(
+    kind: Any,
+    rows: Any,
+    cols: int | None = None,
+    fit: bool = False,
+    lead: bool = True,
+) -> None:
+    """Cabeçalho do núcleo, sem truncar rótulo em tela estreita.
+
+    Em 40 colunas (iPhone/a-Shell) a coluna de rótulos do núcleo tem
+    teto de metade da caixa e ``QUALIDADE DO PLAYBACK`` saía
+    ``QUALIDADE DO P...``. Rótulo acima do teto empilha: nome inteiro
+    numa linha (accent, maiúsculas como os outros) e o valor recuado
+    na seguinte; os demais pares mantêm o alinhamento de sempre. Sem
+    rótulo longo, é o ``header`` do núcleo intacto.
+    """
+    lista = [(str(rotulo), valor) for rotulo, valor in rows]
+    if fit or not lista:
+        _term.header(kind, lista, cols=cols, fit=fit, lead=lead)
+        return
+    interno = padrao.largura_caixa(cols) - 4
+    teto = max(4, interno // 2)
+    if all(largura_celulas(rotulo) <= teto for rotulo, _v in lista):
+        _term.header(kind, lista, cols=cols, fit=fit, lead=lead)
+        return
+    coluna = max(
+        (largura_celulas(r) for r, _v in lista if largura_celulas(r) <= teto),
+        default=teto,
+    )
+    linhas: list[str] = []
+    for rotulo, valor in lista:
+        nome = rotulo.upper()
+        if largura_celulas(nome) > teto:
+            linhas.append(f"{padrao.accent.escape}{nome}{c(RESET)}")
+            linhas += [
+                "  " + parte
+                for parte in quebrar_linhas(valor, max(12, interno - 2))
+            ]
+            continue
+        partes = quebrar_linhas(valor, max(12, interno - coluna - 2))
+        tag = preencher(nome, coluna)
+        linhas.append(f"{padrao.accent.escape}{tag}{c(RESET)}  {partes[0]}")
+        linhas += [" " * (coluna + 2) + parte for parte in partes[1:]]
+    padrao.emit_box(str(kind), linhas, cols=cols, lead=lead)
+
+
 summary = _term.summary
 summary_downloads = _term.summary_downloads
 stats_text = _term.stats_text
