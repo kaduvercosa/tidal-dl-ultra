@@ -74,7 +74,6 @@ from ultra_core.auxiliares.relatorio import (
     _aplicar_compatibilidade_legada as _aplicar_compatibilidade_legada,
     _organizar_report as _organizar_report,
     _save_report as _save_report,
-    generate_index_entry as generate_index_entry,
     update_collection_report as update_collection_report,
 )
 
@@ -115,7 +114,8 @@ async def resumable_track_ids(directory: str) -> Any:
 
 # Wrappers deste shim: atribuição neles NÃO propaga p/ o núcleo
 # (senão o núcleo passaria a chamar o wrapper: recursão).
-_WRAPPERS = {'_scan_track_ids', 'resumable_track_ids'}
+_WRAPPERS = {'_scan_track_ids', 'resumable_track_ids',
+             'atualizar_qualidade_report', 'generate_index_entry'}
 
 
 class _ModuloShim(_types.ModuleType):
@@ -126,3 +126,97 @@ class _ModuloShim(_types.ModuleType):
 
 
 _sys.modules[__name__].__class__ = _ModuloShim
+
+
+def atualizar_qualidade_report(
+    pasta: str,
+    agregado: dict | None,
+    por_faixa: dict | None = None,
+) -> bool:
+    """Grava a qualidade REAL (agregado + por faixa) no ``.report.json``.
+
+    O report nasce sem qualidade (nada de estimativa pré-download
+    guardada como se fosse do conteúdo); no fim do download esta
+    função preenche ``qualidade`` com o agregado explícito
+    (``formato``/``bit_depth``/``sampling_rate`` só quando uniforme,
+    ``grupos``/``quality_tag``/``misto`` sempre) e
+    ``faixas[].qualidade`` com a real de cada faixa. Leitura antiga
+    ignora as chaves novas; o ``report.html`` é regenerado pelo
+    ``_save_report`` do núcleo. Best-effort: nunca derruba o download.
+    """
+    caminho = os.path.join(pasta, REPORT_FILENAME)
+    if not os.path.isfile(caminho):
+        return False
+    try:
+        report = _load_report(caminho)
+        if not report:
+            return False
+        agregado = dict(agregado or {})
+        qualidade = report.setdefault("qualidade", {})
+        if not isinstance(qualidade, dict):
+            qualidade = {}
+            report["qualidade"] = qualidade
+        qualidade["formato"] = agregado.get("formato", "")
+        qualidade["bit_depth"] = agregado.get("bit_depth")
+        qualidade["sampling_rate"] = agregado.get("sampling_rate")
+        for chave in (
+            "quality_tag", "misto", "grupos", "desconhecidas", "texto", "tier",
+        ):
+            if chave in agregado:
+                qualidade[chave] = agregado[chave]
+        por_faixa = por_faixa or {}
+        for faixa in report.get("faixas") or []:
+            if isinstance(faixa, dict) and str(faixa.get("id")) in por_faixa:
+                faixa["qualidade"] = por_faixa[str(faixa["id"])]
+        _save_report(caminho, report)
+        return True
+    except Exception:
+        logger.debug("Falha ao atualizar qualidade do report", exc_info=True)
+        return False
+
+
+def generate_index_entry(  # noqa: F811 -- sobrescreve o reexport do núcleo
+    db_path: str,
+    album_id: str,
+    album_title: str,
+    artist_name: str,
+    dirn: str,
+    file_format: str,
+    bit_depth: Any,
+    sampling_rate: Any,
+    release_date: str,
+    url: str,
+    *,
+    qualidade_agregada: dict | None = None,
+) -> None:
+    """Linha do ``collection_index.jsonl`` com o agregado real.
+
+    ``formato``/``bit_depth``/``sampling_rate`` são os uniformes (ou
+    vazios no misto -- nunca a 1ª faixa); ``qualidade_agregada``
+    traz grupos/contagem/quality_tag explícitos. Sem o agregado,
+    delega ao núcleo (compatibilidade).
+    """
+    if qualidade_agregada is None:
+        _nucleo.generate_index_entry(
+            db_path, album_id, album_title, artist_name, dirn,
+            file_format, bit_depth, sampling_rate, release_date, url,
+        )
+        return
+    import json as _json
+
+    entry = {
+        "album_id": album_id,
+        "album_titulo": album_title,
+        "artista": artist_name,
+        "caminho": os.path.abspath(dirn),
+        "formato": file_format,
+        "bit_depth": bit_depth,
+        "sampling_rate": sampling_rate,
+        "qualidade_agregada": qualidade_agregada,
+        "data_lancamento": release_date,
+        "url": url,
+        "gerado_em": _now_iso(),
+    }
+    index_path = os.path.join(os.path.dirname(db_path), "collection_index.jsonl")
+    with open(index_path, "a", encoding="utf-8") as file:
+        file.write(_json.dumps(entry, ensure_ascii=False) + "\n")

@@ -336,6 +336,14 @@ class Stream:
     # um valor válido do enum), então checar `quality == "DOLBY_ATMOS"``
     # nunca detecta nada -- é audio_mode que tem que ser checado.
     audio_mode: str = ""
+    # Atmos CONFIRMADO pelo playback: audioMode=DOLBY_ATMOS, ou o tier
+    # Atmos pedido pelo catálogo da faixa e confirmado pelo stream
+    # Dolby devolvido (manifest.resolve_stream). Codec ec-3 sozinho
+    # não liga isto -- é EAC3 até prova em contrário.
+    atmos: bool = False
+    # Bitrate real quando alguma fonte o informa (probe do arquivo);
+    # o manifesto, hoje, não o traz -- fica None, sem default.
+    bitrate_kbps: Optional[int] = None
 
     @property
     def is_flac(self) -> bool:

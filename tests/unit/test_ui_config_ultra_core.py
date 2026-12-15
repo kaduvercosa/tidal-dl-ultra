@@ -58,8 +58,8 @@ def test_snapshot_sequencial_ramos_ao_vivo(tmp_path, tela):
     assert any(l.startswith("[01] ├─ Letras: Song1") for l in arvore)
     # Um único fechamento └─ por faixa, sem emoji na árvore.
     assert [l for l in arvore if "└─" in l] == [
-        "[01] └─ Concluído: Song1",
-        "[02] └─ Concluído: Song2",
+        "[01] └─ Concluído: Song1   FLAC 24bit/96kHz",
+        "[02] └─ Concluído: Song2   FLAC 24bit/96kHz",
     ]
     assert not any(emoji in tela.getvalue() for emoji in ("🔎", "📝", "⚠️", "🎵"))
     # Header e resumo em caixa accent (sem cor aqui, borda Unicode).

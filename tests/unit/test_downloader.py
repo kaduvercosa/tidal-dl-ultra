@@ -24,10 +24,12 @@ def files(root):
 
 
 def test_quality_fields():
-    assert quality_fields("HI_RES_LOSSLESS", 4) == ("FLAC", 24, "")
-    assert quality_fields("HI_RES_LOSSLESS", 2) == ("FLAC", 16, "44.1")
-    assert quality_fields("HI_RES_LOSSLESS", 1) == ("AAC", 16, "44.1")
-    assert quality_fields("LOSSLESS", 4) == ("FLAC", 16, "44.1")  # álbum limita o pedido
+    # Só estimativa provisória de formato: bits/taxa nunca estimados
+    # (a pasta é corrigida no fim pela qualidade real entregue).
+    assert quality_fields("HI_RES_LOSSLESS", 4) == ("FLAC", None, "")
+    assert quality_fields("HI_RES_LOSSLESS", 2) == ("FLAC", None, "")
+    assert quality_fields("HI_RES_LOSSLESS", 1) == ("AAC", None, "")
+    assert quality_fields("LOSSLESS", 4) == ("FLAC", None, "")
     assert quality_fields("DOLBY_ATMOS", 4) == ("ATMOS", None, "")
     assert quality_fields("HIGH", 4, ["DOLBY_ATMOS"]) == ("ATMOS", None, "")
     assert quality_fields("", 3)[0] == "FLAC"
@@ -45,7 +47,7 @@ def test_album_usa_o_maximo_publicado_sem_fallback_artificial(tmp_path):
         == ["HI_RES_LOSSLESS", "HI_RES", "LOSSLESS"]
         for index in range(0, len(sc.asked), 3)
     )
-    assert res.folder.endswith("[FLAC 16]")
+    assert res.folder.endswith("[FLAC 16／44.1]")  # real, com taxa
 
 
 def test_album_atmos_nao_usa_nome_de_qualidade_pcm(tmp_path):
@@ -97,9 +99,9 @@ def test_album_completo(tmp_path):
     sc = Scenario(tmp_path)
     res = run(sc.downloader().download_album(10))
     # 2 faixas = Single (heurística única de release type, igual ao qobuz)
-    assert res.ok and res.successful == 2 and res.folder.endswith("Single/Art - Alb (2020) [FLAC 24]".replace("/", os.sep))
+    assert res.ok and res.successful == 2 and res.folder.endswith("Single/Art - Alb (2020) [FLAC 24／96]".replace("/", os.sep))
     fs = files(sc.dir)
-    base = "Single/Art - Alb (2020) [FLAC 24]/"
+    base = "Single/Art - Alb (2020) [FLAC 24／96]/"
     for name in ("01. Song1.flac", "02. Song2 🅴.flac", "01. Song1.lrc", "cover.jpg", ".streamrip.json"):
         assert (base + name).replace("/", os.sep) in fs
     assert not any(f.startswith("~tmp_") or "~tmp_" in f for f in fs)
@@ -187,7 +189,8 @@ def test_erro_fatal_aborta_e_deixa_incomplete(tmp_path):
     with pytest.raises(AuthenticationError):
         run(sc.downloader().download_album(10))
     folders = [d for d in os.listdir(os.path.join(sc.dir, "Single"))]
-    assert folders == ["[INCOMPLETE] Art - Alb (2020) [FLAC 24]"]
+    # Parcial corrigida pela qualidade real das concluídas.
+    assert folders == ["[INCOMPLETE] Art - Alb (2020) [FLAC 24／96]"]
     assert not any("~tmp_" in f for f in files(sc.dir))
 
 
@@ -356,7 +359,7 @@ def test_delay_forca_sequencial_e_espera_entre_faixas(tmp_path, capsys):
 
     sc = Scenario(tmp_path, max_workers=4, delay=0.5)
     res = run(sc.downloader(sleep=sleep).download_album(10))
-    assert res.ok and "Sequencial (Safety Delay ativo)" in capsys.readouterr().out
+    assert res.ok and "Sequencial (Safety Delay" in capsys.readouterr().out
     assert waited == [0.5, 0.5]
 
 

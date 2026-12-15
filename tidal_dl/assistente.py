@@ -526,7 +526,7 @@ _EXEMPLO_PASTA = {
     "album_artist": "Daft Punk",
     "album_title": "Random Access Memories",
     "year": "2013",
-    "quality_tag": "FLAC 24-bit",
+    "quality_tag": "FLAC 24/96",
     "album_url": "https://tidal.com/browse/album/123",
     "artist": "Daft Punk",
     "title": "Give Life Back to Music",

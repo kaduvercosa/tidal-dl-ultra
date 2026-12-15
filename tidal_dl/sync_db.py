@@ -55,21 +55,19 @@ def _primeiro(tags: dict, *chaves: str) -> str:
 
 
 def _info_audio(file_path: str) -> tuple[Optional[int], Optional[float]]:
-    """``(bit_depth, sampling_rate_khz)`` do arquivo, quando legível."""
-    from mutagen import File
+    """``(bit_depth, sampling_rate_khz)`` reais do arquivo, quando legíveis.
 
-    try:
-        audio = File(file_path)
-    except Exception:
-        return None, None  # tag legível basta; info técnica é bônus
-    info = getattr(audio, "info", None)
-    if info is None:
+    Probe do núcleo: AAC/MP3 não ganham bits/taxa do contêiner
+    (``None``/``None``); FLAC devolve os do STREAMINFO.
+    """
+    from tidal_dl.qualidade import sondar_qualidade
+
+    qualidade = sondar_qualidade(file_path)
+    if qualidade is None:
         return None, None
-    bit_depth = getattr(info, "bits_per_sample", None)
-    sample_rate = getattr(info, "sample_rate", None)
     return (
-        int(bit_depth) if bit_depth else None,
-        (sample_rate / 1000.0) if sample_rate else None,
+        qualidade.bits,
+        (qualidade.taxa_hz / 1000.0) if qualidade.taxa_hz else None,
     )
 
 
@@ -98,7 +96,16 @@ def _qualidade_inferida(file_path: str, bit_depth: Optional[int]) -> int:
     """Tier do dedup (0-4) a partir do arquivo: o que ele é, não o teto."""
     if file_path.lower().endswith(".flac"):
         return 4 if (bit_depth or 0) > 16 else 2
-    return 1  # MP3/M4A: AAC 320 é o teto lossy do Tidal
+    from tidal_dl.qualidade import sondar_qualidade
+
+    qualidade = sondar_qualidade(file_path)
+    if (
+        qualidade is not None
+        and qualidade.bitrate_kbps is not None
+        and qualidade.bitrate_kbps <= 96
+    ):
+        return 0
+    return 1  # AAC/MP3 acima de 96 kbps: tier HIGH do dedup
 
 
 async def _buscar_por_isrc(api: Any, isrc: str) -> Optional[dict]:

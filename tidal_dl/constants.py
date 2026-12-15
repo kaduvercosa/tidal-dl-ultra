@@ -10,9 +10,12 @@ AUTH_URL = "https://auth.tidal.com/v1/oauth2"
 IMAGE_URL = "https://resources.tidal.com/images"
 
 # Qualidade: número -> valor de `audioquality` da API.
-#   0 LOW  = AAC ~96 kbps        1 HIGH = AAC ~320 kbps
-#   2 LOSSLESS = FLAC 16/44.1    3 HI_RES = FLAC (legado MQA, 16/44.1)
-#   4 HI_RES_LOSSLESS = FLAC 24-bit até 192 kHz
+#   0 LOW  = AAC 96 kbps         1 HIGH = AAC 320 kbps
+#   2 LOSSLESS = FLAC 16/44,1    3 HI_RES = FLAC (legado, taxa por faixa)
+#   4 HI_RES_LOSSLESS = FLAC 24-bit, taxa por faixa
+# O rótulo do tier NUNCA promete a taxa do conteúdo (o antigo "até
+# 192 kHz" fixo): a taxa real é por faixa e só playback/arquivo dizem
+# (fatia "qualidade real em tudo", 2026-12-15).
 QUALITY_MAP = {
     0: "LOW",
     1: "HIGH",
@@ -24,9 +27,18 @@ QUALITY_BY_NAME = {v: k for k, v in QUALITY_MAP.items()}
 QUALITY_LABELS = {
     0: "AAC 96 kbps",
     1: "AAC 320 kbps",
-    2: "FLAC 16-bit/44.1 kHz",
-    3: "FLAC (Hi-Res legado)",
-    4: "FLAC 24-bit até 192 kHz",
+    2: "FLAC 16-bit/44,1 kHz",
+    3: "FLAC (Hi-Res legado, taxa por faixa)",
+    4: "FLAC 24-bit, taxa por faixa",
+}
+# Nome do tier p/ cabeçalho/COMMENT ("Hi-Res Lossless", "Lossless"...):
+# o "Máx. no Tidal:" das tags é só o nome, sem taxa prometida.
+QUALITY_NAMES = {
+    0: "Low",
+    1: "High",
+    2: "Lossless",
+    3: "Hi-Res (legado)",
+    4: "Hi-Res Lossless",
 }
 DEFAULT_QUALITY = 4
 
@@ -60,12 +72,23 @@ from ultra_core.biblioteca.nomes import (
     DEFAULT_FOLDER,
     DEFAULT_MULTIPLE_DISC_TRACK,
     DEFAULT_TRACK,
-    FOLDER_PLACEHOLDERS,
     MARK_IN_PROGRESS,
     MARK_INCOMPLETE,
     OK_MAX_CHARACTER_LENGTH,
     TEMPLATE_PASTA_PLAYLIST,
-    TRACK_PLACEHOLDERS,
+)
+from ultra_core.biblioteca.nomes import (
+    FOLDER_PLACEHOLDERS as _FOLDER_PLACEHOLDERS_NUCLEO,
+)
+from ultra_core.biblioteca.nomes import (
+    TRACK_PLACEHOLDERS as _TRACK_PLACEHOLDERS_NUCLEO,
+)
+
+# Qualidade real também no nome da faixa (renomeada após o probe):
+# {format}/{quality_tag}/{quality} além de {bit_depth}/{sampling_rate}.
+FOLDER_PLACEHOLDERS = frozenset(_FOLDER_PLACEHOLDERS_NUCLEO)
+TRACK_PLACEHOLDERS = frozenset(
+    set(_TRACK_PLACEHOLDERS_NUCLEO) | {"format", "quality_tag", "quality"}
 )
 
 # Pasta de playlist padrão: "Playlist/<nome>", singular, igual ao qobuz
@@ -83,7 +106,8 @@ DEFAULT_VARIOUS_ARTISTS_ALIASES = (
 
 __all__ = [
     "API_URL", "LISTEN_URL", "AUTH_URL", "IMAGE_URL",
-    "QUALITY_MAP", "QUALITY_BY_NAME", "QUALITY_LABELS", "DEFAULT_QUALITY",
+    "QUALITY_MAP", "QUALITY_BY_NAME", "QUALITY_LABELS", "QUALITY_NAMES",
+    "DEFAULT_QUALITY",
     "DOLBY_CODECS", "DOLBY_ATMOS_TIER",
     "DEFAULT_FOLDER", "DEFAULT_TRACK", "DEFAULT_MULTIPLE_DISC_TRACK",
     "DEFAULT_PLAYLIST_FOLDER", "FOLDER_PLACEHOLDERS", "TRACK_PLACEHOLDERS",

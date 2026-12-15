@@ -157,10 +157,29 @@ async def retry_album_folder(app: TidalDL, pending: PendingAlbum) -> dict[str, i
     ids = [t.id for t in pending.tracks]
     await app.retry_album(pending.album_id, album_folder_for_retry(pending.folder), ids)
 
-    # A pasta pode ter mudado de nome ([INCOMPLETE] -> nome final): relê pelo
-    # caminho limpo e, se não achar, pelo original.
+    # A pasta pode ter mudado de nome ([INCOMPLETE] -> nome final, e a
+    # qualidade da pasta é corrigida p/ a real no fim do retry): relê
+    # pelo caminho limpo, pelo original e, se nenhum existir, procura
+    # a irmã cuja sentinela é deste álbum.
     clean = album_folder_for_retry(pending.folder)
     folder_now = clean if os.path.isdir(clean) else pending.folder
+    if not os.path.isdir(folder_now):
+        pai = os.path.dirname(os.path.abspath(pending.folder))
+        try:
+            for nome in sorted(os.listdir(pai)):
+                candidata = os.path.join(pai, nome)
+                if not os.path.isdir(candidata):
+                    continue
+                payload = sentinel.read_sentinel(candidata)
+                if (
+                    payload
+                    and payload.get("source") == "tidal"
+                    and str(payload.get("album_id") or "") == pending.album_id
+                ):
+                    folder_now = candidata
+                    break
+        except OSError:
+            pass
     after = await asyncio.to_thread(read_pending, folder_now)
     still = {t.id: t for t in (after.tracks if after else [])}
 
