@@ -45,6 +45,20 @@ Versão do pacote: `0.5.5` (`tidal_dl/__init__.py`).
   pergunta da busca, via `downloader.effective_quality`); só pedir 4
   sonda o tier máximo acima do que o catálogo anuncia. O dedup consulta
   o banco na qualidade pedida.
+- **Numeração de disco/faixa igual ao qobuz** (fatia 2026-12-15): um
+  índice só em toda exibição (árvore, barra paralela e resumo, pelo
+  `format_index` do ultra-core, zero à esquerda) — álbum 1 disco
+  `[01/03]` (faixa/total do álbum), multi-disco `[01.01]`
+  (disco.faixa), faixa avulsa `[03/12]` com total conhecido e `[03]`
+  sem ele (não inventar), playlist `[01/20]` (posição/total). O
+  resumo carrega o índice pronto por item (`TrackResult.indice`),
+  nunca recalcula posição/total (era o `[01/06]` do multi no resumo).
+  `TRACKTOTAL` é por disco em todos os caminhos (álbum, avulsa,
+  playlist, `--playlist-as-albums`, `--tag-only`, retroativo;
+  contínua 1..N = total do álbum), sem lista completa omite/preserva.
+  Disco registrado no `.report.json` (`numero` `01.01` no multi, sem
+  intercalar) e na sentinela (`disc`/`disc_total` por faixa). Nome de
+  arquivo, pastas `CD 01`, one-dir e tracklist não mudam.
 - Código, comentários, mensagens, testes e commits em **português
   brasileiro**.
 - Testes nunca tocam a rede real: Tidal falso em `tests/unit/fakes.py` e
@@ -67,7 +81,17 @@ Versão do pacote: `0.5.5` (`tidal_dl/__init__.py`).
   completo, áudio/vídeo guardado como `<arquivo>.incompleto` p/ a
   retomada baixar de novo (não pula pelo "já existe"). `--dry-run`
   resolve também vídeo (ID inválido falha), não dispara hooks de sessão
-  e vence o `--tag-only` com aviso (nada gravado, nem tags).
+  e vence o `--tag-only` com aviso (nada gravado, nem tags). Índice de
+  exibição único (`indice_da_faixa`/`numero_do_report` sobre o
+  `format_index` do núcleo; `TrackResult.indice` pronto p/ o resumo,
+  `disc` p/ a sentinela) e numeração das tags coerente
+  (`_numeracao_tag`: contínua 1..N + total do álbum, senão
+  `TRACKTOTAL` por disco buscando a lista do álbum com cache no
+  multi — avulsa/playlist/`--playlist-as-albums`/`--tag-only`
+  incluídos; índice/total calculados na lista completa do álbum,
+  antes da blacklist, p/ faixa filtrada não renumerar nem encolher
+  total). `.report.json` com `numero` `01.01` no multi (o report do
+  núcleo não tem campo de disco) e sentinela com `disc`/`disc_total`.
 - `tidal_dl/metadata.py`: `build_tags` (vocabulário do Tidal: ReplayGain
   cru, IDs `TIDALTRACKID`/`TIDALALBUMID`, UPC, `LABEL`, só `DATE` sem
   `YEAR`, sem `GENRE` — o modelo/API v1 não captura gênero e campo não
@@ -85,7 +109,11 @@ Versão do pacote: `0.5.5` (`tidal_dl/__init__.py`).
   `remover_chaves` e tira o campo de arquivo existente no download e no
   retroativo (antes o download só omitia); campo factual ausente/vazio
   preserva o existente, remoção automática só nos booleanos
-  explícito/coletânea e no `YEAR` com `DATE`.
+  explícito/coletânea e no `YEAR` com `DATE`. `total_do_disco` é a
+  regra única do `TRACKTOTAL` (disco único = total do álbum;
+  multi-disco só com a lista completa, contando o disco; sem ela
+  `None`) e o `build_tags` sem total explícito omite o `TRACKTOTAL`
+  no multi em vez de gravar o total do álbum como se fosse do disco.
   `tag_video_file` fica local (contêiner de vídeo, `TIDALVIDEOID`).
 - Capa Apple + auxiliares + MusicBrainz (lotes 4/5 da paridade, geração
   no ultra-core 0.5.0): shims `apple_cover.py`/`apple_links.py`/
@@ -109,7 +137,10 @@ Versão do pacote: `0.5.5` (`tidal_dl/__init__.py`).
   `TIDALTRACKID`/link tag/COMMENT (só `TIDALALBUMID`: casa número/disco
   ou título no álbum), consulta `TidalAPI.get_track`/`get_album` (cache
   de álbum entre workers) e remonta o dicionário com `build_tags`
-  (`CAMPOS_DA_API` ausente na API apaga o valor velho); capa, letras,
+  (`CAMPOS_DA_API` ausente/vazio na API preserva o valor existente,
+  só valor novo substitui; `TRACKTOTAL` por disco também sem a
+  contínua — multi-disco busca a lista completa do álbum, lista
+  parcial preserva o total gravado); capa, letras,
   `GENRE`, ReplayGain de álbum, COMMENT existente (qualidade entregue;
   só ganha links que faltam) e vocabulário alheio são preservados.
   Toggles `no_*_tag`/`no_link_tags`/`no_album_url_tag` do config valem
@@ -145,7 +176,9 @@ Versão do pacote: `0.5.5` (`tidal_dl/__init__.py`).
   identidade; o qobuz exige login no `tags` inteiro). Progresso por
   modo (`tags_progress.json` no padrão, `tags_tags_`/`tags_covers_` nos
   outros). `--continuous-track-numbers` no retroativo (flag ou config;
-  só multi-disco com lista completa da API, `_numeracao_continua`).
+  só multi-disco com lista completa da API, `_numeracao_continua`);
+  sem a contínua, `TRACKTOTAL` por disco no multi (busca a lista
+  completa mesmo no `--tags-only`; parcial preserva o gravado).
   Só leitura sem login: `--suggest-names` (`name_suggest.py`, espelho
   do qobuz p/ FLAC/MP3/M4A via núcleo; nova chave `artists_with_comma`
   separada por `;` em `CHAVES_EXTRAS`, unida à lista embutida do núcleo
@@ -211,8 +244,10 @@ Versão do pacote: `0.5.5` (`tidal_dl/__init__.py`).
   fonte das pendências — sentinela `.streamrip.json` aqui, `.report.json`
   lá. Para isso o `downloader.download_album` grava a sentinela também em
   álbum parcial (antes de baixar, tudo pendente; no fim, `success` real +
-  `kind`/`number`/`error` por faixa — chaves extras que o payload único do
-  núcleo preserva) e só marca o banco de dedup quando completa; parcial
+  `kind`/`number`/`disc`/`disc_total`/`error` por faixa — chaves extras
+  que o payload único do núcleo preserva; o rótulo do retry mostra
+  `01.01. Título` no multi, sentinela antiga sem disco lê igual) e só
+  marca o banco de dedup quando completa; parcial
   continua `[INCOMPLETE]`, `validate_folder` o detecta e o reconcile não o
   marca completo. `download_album(only_track_ids, force_album_dir,
   suppress_header, suppress_summary)` espelha os atributos do downloader
@@ -427,6 +462,7 @@ tags/resumo (ultra-core 0.7, PR #53) e a qualidade real (ultra-core
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-15 | **Numeração de disco/faixa igual ao qobuz:** um índice só em árvore/barra paralela/resumo pelo `format_index` do ultra-core (`[01/03]` 1 disco — antes a árvore passava `total=None` com comentário desatualizado e mostrava `[01]`; `[01.01]` multi — antes o resumo recalculava posição/total `[01/06]`; `[03/12]`/`[03]` avulsa com/sem total — resumo era `[01/01]`; `[01/20]` playlist — árvore era `[01]`), resumo com índice pronto por item (`TrackResult.indice`/`disc`); `TRACKTOTAL` por disco consistente em álbum (já era, agora contado na lista completa pré-blacklist, contínua pela posição original), avulsa, playlist, `--playlist-as-albums`, `--tag-only` e retroativo (buscam a lista completa do álbum no multi com cache; sem ela omite/preserva, nunca o total do álbum disfarçado; `metadata.total_do_disco` é a regra única e o `build_tags` omite no multi sem total explícito; `inspect --comparar` idem); disco no `.report.json` (`numero` `01.01` no multi, fim do intercalado 01,01,02,02 — o report do núcleo não tem campo de disco) e na sentinela (`disc`/`disc_total`, retry mostra `01.01. Título`, leitura antiga mantida); nome/pastas `CD 01`/one-dir/tracklist intactos; cenário falso com número por disco realista (antes toda faixa multi era nº 1); 15 testes novos em `test_numeracao_disco_faixa.py` + snapshots `[01]`→`[01/02]` atualizados, 1004 no total | `tidal_dl/downloader.py`, `tidal_dl/metadata.py`, `tidal_dl/core.py`, `tidal_dl/tags_cmd.py`, `tidal_dl/inspect_cmd.py`, `tidal_dl/retry_missing.py`, `tests/unit/test_numeracao_disco_faixa.py`, `tests/unit/scenario.py`, `tests/unit/test_downloader.py`, `tests/unit/test_ui_config_ultra_core.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Release 0.5.5:** qualidade real em tudo (ultra-core 0.8.0, já no PyPI) + fatia tags/resumo (ultra-core 0.7, PR #53, mergeada sem publicar) reunidas; versão 0.5.4 → 0.5.5, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.5 datada cobrindo as duas fatias; 989 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Qualidade real em tudo (ultra-core 0.8):** fim do "192 kHz" fixo do tier 4 e dos defaults inventados do manifesto; qualidade por faixa = probe > STREAMINFO > playback real (desconhecida sem número; AAC por bitrate, Atmos só com sinal real); cabeçalho pedida/máx. do catálogo (faixa única sonda playback 1x e reaproveita), árvore e resumo agrupado com codec, diagnóstico só com divergência real e motivo certo; pasta corrigida no fim sempre com ≥1 conhecida (completo/parcial/avulsa/retry/`--playlist-as-albums`) com bits+taxa `[FLAC 24／96]`, misto explícito, destino nunca sobrescrito, playlist normal sem qualidade; templates reais (`{quality_tag}` agregado, `{quality}` tier real/`MIXED`, bits/taxa só uniforme, faixa renomeada após probe); COMMENT real + `Máx. no Tidal:` só nome do tier; sentinela/banco/índice/hooks/report/tracklist com qualidade por faixa + agregado (leitura antiga mantida); organize/sync-db pelo probe; dependência `ultra-core>=0.8.0,<0.9` (núcleo 0.8.0 publicado no PyPI antes, na ordem combinada); 13 testes novos em `test_qualidade_real.py` | `tidal_dl/qualidade.py`, `tidal_dl/downloader.py`, `tidal_dl/manifest.py`, `tidal_dl/metadata.py`, `tidal_dl/constants.py`, `tidal_dl/postprocess.py`, `tidal_dl/events.py`, `tidal_dl/hooks.py`, `tidal_dl/library_organizer.py`, `tidal_dl/sync_db.py`, `tests/unit/test_qualidade_real.py`, `pyproject.toml`, `requirements.txt`, `README.md`, `CHANGELOG.md`, `docs/EVENTOS_E_HOOKS.md`, `SKILL.md` |
 | 2026-12-15 | **Tags sem apagar à toa + resumo estruturado (ultra-core 0.7):** diff do retroativo parte do arquivo e modela a preservação do núcleo (fim do diff fantasma `COVER_SOURCE: 'Apple/iTunes' -> (vazio)` e da regravação que nunca convergia; sem mudança real nada regrava -- API, local e covers-only sem troca, que não diz mais "regravado"); campo factual vazio na API preserva o existente (BPM/ReplayGain/ISRC/BARCODE/COPYRIGHT/LABEL/DATE/totais/RELEASETYPE/MEDIATYPE/sorts/IDs), remoção automática só booleanos explícito/coletânea + `YEAR` com `DATE`; mapa de toggles sobe p/ `metadata.campos_desligados` e toggle ligado remove de arquivo existente também no download; letra MP3 guarda/preserva `TXXX:UNSYNCEDLYRICS`. Resumo final consome o `summary_downloads` estruturado do ultra-core 0.7 (PR kaduvercosa/ultra-core#9: `itens`/`qualidade`/`diagnostico`, painel 72, itens 5 + "… e mais N" com falhas/puladas todas, `[01/15]`, decimais com vírgula, nada cinza) em álbum/faixa/playlist/vídeo/lote/retry; dependência `ultra-core>=0.7.0,<0.8` no `pyproject.toml` e no `requirements.txt` (defasado) -- CI vermelho até o núcleo 0.7.0 publicar, ordem núcleo primeiro. 15 testes novos em `test_tags_resumo.py` (snapshots 40/80 do resumo, convergência sem fantasma, factuais/booleanos/toggles, letra MP3), 976 no total (973 passam, 3 pulam sem `cryptography`), Ruff/Vulture limpos, mypy só os 3 pré-existentes de `lyrics.py` | `tidal_dl/tags_cmd.py`, `tidal_dl/metadata.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/downloader.py`, `tidal_dl/ui.py`, `tests/unit/test_tags_resumo.py`, `pyproject.toml`, `requirements.txt`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

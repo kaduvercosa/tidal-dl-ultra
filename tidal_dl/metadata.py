@@ -326,6 +326,36 @@ def _linhas_links_apple(track: Track, album: Album) -> list:
         return []
 
 
+def total_do_disco(
+    track: Track, album: Album, faixas: Any = None
+) -> Optional[int]:
+    """``TRACKTOTAL`` por disco: faixas do disco da faixa, não do álbum.
+
+    Igual ao ``_tracktotal_do_disco`` do qobuz: disco único usa o total
+    do álbum (é o total do disco); multi-disco só com a lista completa
+    de faixas do álbum (``len(faixas) == number_of_tracks``), contando
+    as do mesmo ``volume_number``. Sem a lista completa o total por
+    disco não é conhecido: devolve ``None`` e quem chama omite/preserva
+    o ``TRACKTOTAL`` em vez de gravar o total do álbum como se fosse o
+    do disco (número não se inventa). Com
+    ``continuous_track_numbers`` o total é o do álbum e quem chama
+    passa esse valor explicitamente ao ``build_tags``.
+    """
+    total_album = int(getattr(album, "number_of_tracks", 0) or 0)
+    if int(getattr(album, "number_of_volumes", 1) or 1) <= 1:
+        if total_album:
+            return total_album
+        return len(faixas) if faixas else None
+    if not total_album or not faixas or len(faixas) != total_album:
+        return None
+    disco = int(getattr(track, "volume_number", 0) or 1)
+    no_disco = sum(
+        1 for faixa in faixas
+        if int(getattr(faixa, "volume_number", 0) or 1) == disco
+    )
+    return no_disco or None
+
+
 def build_tags(
     track: Track,
     album: Album,
@@ -410,8 +440,15 @@ def build_tags(
         "TRACKNUMBER": (
             (track_number if track_number is not None else track.track_number) or None
         ) if ligado("track_number") else None,
-        "TRACKTOTAL": (total_tracks or album.number_of_tracks or None)
-        if ligado("track_total") else None,
+        # total_tracks explícito é o total por disco (ou o do álbum na
+        # numeração contínua), calculado por quem chama
+        # (total_do_disco). Sem ele: disco único cai no total do álbum;
+        # multi-disco omite -- o total do álbum não é o do disco e
+        # gravá-lo como TRACKTOTAL era o erro que esta fatia corrige.
+        "TRACKTOTAL": (
+            total_tracks if total_tracks is not None
+            else total_do_disco(track, album)
+        ) or None if ligado("track_total") else None,
         "DISCNUMBER": (track.volume_number or None) if ligado("disc_number") else None,
         "DISCTOTAL": (total_discs or album.number_of_volumes or None)
         if ligado("disc_total") else None,

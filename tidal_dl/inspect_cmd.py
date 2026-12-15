@@ -1474,7 +1474,7 @@ async def _comparar_com_api(api: Any, caminho: str) -> dict:
     """Tags locais x o que o download gravaria hoje (build_tags da API)."""
     from ultra_core.tags import ler_tags
 
-    from tidal_dl.metadata import build_tags, vocabulario_tidal
+    from tidal_dl.metadata import build_tags, total_do_disco, vocabulario_tidal
     from tidal_dl.models import Stream
 
     locais = ler_tags(caminho, vocabulario_tidal())
@@ -1486,10 +1486,20 @@ async def _comparar_com_api(api: Any, caminho: str) -> dict:
         getattr(track, "album", None), "id", None
     )
     album = await api.get_album(album_id)
+    # TRACKTOTAL esperado é por disco, como o download grava hoje:
+    # multi-disco precisa da lista completa do álbum; sem ela o campo
+    # sai do esperado e não é comparado (não inventar total).
+    faixas = []
+    if int(getattr(album, "number_of_volumes", 1) or 1) > 1:
+        try:
+            faixas = await api.get_album_tracks(album_id)
+        except Exception:
+            faixas = []
     esperado = build_tags(
         track,
         album,
         Stream(track_id=int(track.id), quality="", codec="flac", urls=[]),
+        total_tracks=total_do_disco(track, album, faixas),
     )
     iguais: list = []
     diferentes: list = []
