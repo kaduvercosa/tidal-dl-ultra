@@ -212,10 +212,25 @@ def check_credentials(credentials_file: str, *, use_keyring: bool = False) -> li
     return out
 
 
+def _pasta_normalizada(directory: str) -> str:
+    """Caminho real da pasta (``~/...`` do a-Shell -> ``~/Documents``).
+
+    Best-effort: valor quebrado (vazio/raiz) volta expandido como veio,
+    p/ o doctor apontar o problema em vez de cair -- quem recusa é o
+    ``validate()`` na partida do download.
+    """
+    from tidal_dl.utils import normalizar_pasta_download
+
+    try:
+        return normalizar_pasta_download(directory)
+    except ValueError:
+        return os.path.expanduser(directory)
+
+
 def check_directory(directory: Optional[str]) -> list[Check]:
     if not directory:
         return [Check(WARN, "Pasta de downloads", "não definida")]
-    directory = os.path.expanduser(directory)
+    directory = _pasta_normalizada(directory)
     if not os.path.isdir(directory):
         return [Check(WARN, "Pasta de downloads", f"ainda não existe: {directory}")]
     out = [Check(PASS, "Pasta de downloads", directory)]
@@ -296,11 +311,11 @@ def check_library_db(lib_path: str) -> list[Check]:
 
 
 def check_sentinels(directory: Optional[str]) -> list[Check]:
-    if not directory or not os.path.isdir(os.path.expanduser(directory)):
+    if not directory or not os.path.isdir(_pasta_normalizada(directory)):
         return []
     from tidal_dl.sentinel import discover_sentinels, sentinel_identity, validate_folder
 
-    records, failures, _ = discover_sentinels(os.path.expanduser(directory))
+    records, failures, _ = discover_sentinels(_pasta_normalizada(directory))
     bad = len(failures)
     for r in records:
         try:
@@ -337,7 +352,7 @@ def apply_fixes(
             except OSError as exc:
                 fixes.append(Fix(nome, False, str(exc)))
     if directory:
-        pasta = os.path.expanduser(directory)
+        pasta = _pasta_normalizada(directory)
         if not os.path.isdir(pasta):
             try:
                 os.makedirs(pasta, exist_ok=True)
