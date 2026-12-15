@@ -1090,7 +1090,7 @@ class Downloader:
             if _tracklist.gerar_tracklist(
                 pasta, dados, sanitizar=sanitize_component
             ):
-                ui.ok("Digital Booklet gerado.")
+                ui.ok("└─ Concluído: Digital Booklet.txt")
         except Exception:
             logger.debug("Falha ao gerar o Tracklist.txt", exc_info=True)
 
@@ -2133,6 +2133,7 @@ class Downloader:
             if cover_sol:
                 with open(os.path.join(work, "cover.jpg"), "wb") as fh:
                     fh.write(cover_sol)
+                ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
         total = len(tracks)
         video_dir = self.album_video_folder(album)
         jobs = []
@@ -2157,8 +2158,9 @@ class Downloader:
                     track.volume_number or 1, total
                 ),
                 label=track.full_title, requested_quality=album_quality,
+                # Índice só com o número da faixa, como o qobuz ([01]).
                 indice=ui.format_index(
-                    track.track_number or index, total,
+                    track.track_number or index, None,
                     track.volume_number, album.number_of_volumes,
                 ),
                 titulo=track.full_title, cover_source=cover_source,
@@ -2523,7 +2525,7 @@ class Downloader:
                 total_tracks=album.number_of_tracks,
                 label=track.full_title, requested_quality=track_quality,
                 indice=ui.format_index(
-                    track.track_number, album.number_of_tracks,
+                    track.track_number, None,
                     track.volume_number, album.number_of_volumes,
                 ),
                 titulo=track.full_title, cover_source=cover_source,

@@ -12,9 +12,12 @@ módulo só traduz o que é do programa:
   import; a CLI reconfigura com o settings carregado);
 - estilo/teto de caixa vêm das envs do tidal (``TIDAL_DL_BOX`` /
   ``TIDAL_DL_BOX_WIDTH``, espelho das ``QOBUZ_DL_BOX*`` do qobuz);
-- ``banner``/``section``/``kv`` (vocabulário histórico dos comandos de
-  biblioteca) desenham com as caixas/rótulos accent do núcleo, para
-  nenhum comando ficar com o desenho aberto antigo.
+- a apresentação de uma operação (tags/lyrics retroativos, manutenção,
+  sync, config...) é o desenho único de ``ultra_core.ui.apresentacao``
+  (painel com conteúdo, pares ``rótulo: valor`` com o rótulo em accent,
+  legenda de cores, bloco por item, resumo explicado): ``ui.apresentacao()``
+  devolve as primitivas ligadas a este terminal e os comandos montam os
+  blocos com elas -- nada de caixa-título vazia + pares soltos.
 
 Uso continua o de sempre::
 
@@ -30,8 +33,18 @@ import os
 from typing import Any
 
 from ultra_core.ui import terminal as _term
-from ultra_core.ui.cor import NEGRITO, RESET
-from ultra_core.ui.texto import largura_celulas, preencher, quebrar_linhas, truncar
+from ultra_core.ui.apresentacao import (
+    Apresentacao,
+    BlocoItem,
+    DiffCampo,
+    LinhaResumo,
+    Par,
+    colorir_rotulo,
+    juntar_blocos,
+)
+from ultra_core.ui.cor import RESET
+from ultra_core.ui.terminal import Painel, TerminalUI
+from ultra_core.ui.texto import largura_celulas, truncar
 
 from tidal_dl.color import ACCENT
 
@@ -39,8 +52,6 @@ from tidal_dl.color import ACCENT
 # um estado (quiet/verbose/cor/unicode/largura), uma árvore por tarefa.
 padrao = _term.padrao
 print_lock = _term.print_lock
-Painel = _term.Painel
-TerminalUI = _term.TerminalUI
 TqdmLoggingHandler = _term.TqdmLoggingHandler
 BOX_RULE = _term.BOX_RULE
 MIN_WIDTH = _term.MIN_WIDTH
@@ -127,12 +138,49 @@ end_track_view = _term.end_track_view
 finish_track_view = _term.finish_track_view
 anotar_ramo = _term.anotar_ramo
 tagged_lines = _term.tagged_lines
-ok = _term.ok
-warn = _term.warn
-error = _term.error
-info = _term.info
-skip = _term.skip
-detail = _term.detail
+def _colorir_comandos(mensagem: Any) -> Any:
+    """Comando entre crases em accent (`` `tidal-dl login` ``), resto padrão.
+
+    É a regra do Eduardo nas mensagens soltas: o comando sugerido nunca
+    sai sem cor e a explicação nunca sai colorida. Sem cor ligada (ou
+    texto que já tem ANSI), a mensagem volta intacta.
+    """
+    texto = str(mensagem)
+    if "\x1b[" in texto or not padrao.cor_ligada or "`" not in texto:
+        return mensagem
+    import re
+
+    def _trocar(m: Any) -> str:
+        conteudo = m.group(1)
+        if conteudo.startswith(("tidal-dl", "tdl ", "--", "pip ", "python3 ")):
+            return f"{padrao.accent.escape}{conteudo}{c(RESET)}"
+        return m.group(0)
+
+    return re.sub(r"`([^`]+)`", _trocar, texto)
+
+
+def ok(mensagem: Any) -> None:
+    _term.ok(_colorir_comandos(mensagem))
+
+
+def warn(mensagem: Any) -> None:
+    _term.warn(_colorir_comandos(mensagem))
+
+
+def error(mensagem: Any) -> None:
+    _term.error(_colorir_comandos(mensagem))
+
+
+def info(mensagem: Any) -> None:
+    _term.info(_colorir_comandos(mensagem))
+
+
+def skip(mensagem: Any) -> None:
+    _term.skip(_colorir_comandos(mensagem))
+
+
+def detail(mensagem: Any, indent: int = 4) -> None:
+    _term.detail(_colorir_comandos(mensagem), indent=indent)
 debug = _term.debug
 rule = _term.rule
 progress = _term.progress
@@ -197,12 +245,22 @@ def painel(titulo: Any, cols: int | None = None) -> Painel:
     return padrao.painel(titulo, cols=cols)
 
 
+def apresentacao(largura: int | None = None) -> Apresentacao:
+    """A apresentação unificada ligada ao terminal do programa.
+
+    É o desenho único de todos os modos (ultra-core 0.6): painel com
+    conteúdo, pares ``rótulo: valor``, legenda, bloco por item e resumo
+    explicado, com respiro único entre blocos.
+    """
+    return Apresentacao(padrao, largura=largura)
+
+
 def step(message: Any, plain: bool = False) -> None:
     """Etapa ``[*]`` no accent; ``plain`` mantém a linha sem destaque."""
     if plain:
         info(message)
     else:
-        _term.step(message)
+        _term.step(_colorir_comandos(message))
 
 
 def truncate(text: Any, limit: int) -> str:
@@ -213,56 +271,14 @@ def truncate(text: Any, limit: int) -> str:
     return truncar(texto, limit)
 
 
-# -- vocabulário histórico, no desenho novo ----------------------------------
-def banner(title: Any, cols: int | None = None) -> None:
-    """Título de comando como caixa accent fechada (antes: réguas abertas).
-
-    O prefixo ``TIDAL-DL-ULTRA · `` sai do título da caixa -- o nome do
-    programa já está no comando que a pessoa digitou; sobra o assunto.
-    """
-    texto = str(title)
-    for prefixo in ("TIDAL-DL-ULTRA  ·  ", "TIDAL-DL-ULTRA · "):
-        if texto.startswith(prefixo):
-            texto = texto[len(prefixo):]
-            break
-    emit_box(texto, [], cols=cols)
-
-
-def section(title: Any) -> None:
-    """Subtítulo de bloco: accent + negrito, com régua fina embaixo."""
-    texto = str(title)
-    emit(f"\n  {padrao.accent.escape}{c(NEGRITO)}{texto}{c(RESET)}")
-    emit(f"  {padrao.accent.escape}{light_bar_char() * max(8, largura_celulas(texto))}{c(RESET)}")
-
-
-def kv(label: Any, value: Any, label_width: int = 30, narrow_stack: bool = False) -> None:
-    """Par rótulo/valor com rótulo accent, medido por células.
-
-    Tela estreita empilha (rótulo, valor quebrado embaixo); nas outras o
-    valor alinha numa coluna só, como nos cabeçalhos em caixa do núcleo.
-    """
-    rotulo, valor = str(label), str(value)
-    total = width()
-    accent, reset = padrao.accent.escape, c(RESET)
-    if is_narrow():
-        if narrow_stack or largura_celulas(valor) > total - 4 - largura_celulas(rotulo):
-            emit(f"  {accent}{rotulo}:{reset}")
-            wrapped(valor, indent=4)
-        else:
-            emit(f"  {accent}{rotulo}:{reset} {valor}")
-        return
-    largura_rotulo = min(label_width, max(8, total // 2))
-    espaco = total - 2 - largura_rotulo - 2
-    if largura_celulas(valor) <= espaco:
-        emit(f"  {accent}{preencher(rotulo, largura_rotulo)}{reset}  {valor}")
-    else:
-        emit(f"  {accent}{rotulo}{reset}")
-        for linha in quebrar_linhas(valor, total - 4):
-            emit(f"    {linha}")
-
-
 __all__ = [
+    "Apresentacao",
     "BOX_RULE",
+    "BlocoItem",
+    "DiffCampo",
+    "LinhaResumo",
+    "Par",
+    "RESET",
     "LAYOUT_MEDIUM",
     "LAYOUT_NARROW",
     "LAYOUT_WIDE",
@@ -274,7 +290,7 @@ __all__ = [
     "TerminalUI",
     "TqdmLoggingHandler",
     "anotar_ramo",
-    "banner",
+    "apresentacao",
     "bar_gauge",
     "begin_track_view",
     "blank",
@@ -284,6 +300,7 @@ __all__ = [
     "box_width",
     "c",
     "color_enabled",
+    "colorir_rotulo",
     "compact_mode",
     "configure",
     "debug",
@@ -315,7 +332,7 @@ __all__ = [
     "is_quiet",
     "is_verbose",
     "join_meta",
-    "kv",
+    "juntar_blocos",
     "labeled_lines",
     "layout",
     "light_bar_char",
@@ -333,7 +350,6 @@ __all__ = [
     "resumo_linhas",
     "rule",
     "search",
-    "section",
     "separator",
     "set_track_index",
     "skip",

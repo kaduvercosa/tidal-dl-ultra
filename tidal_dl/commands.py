@@ -38,13 +38,52 @@ class CustomHelpFormatter(argparse.RawTextHelpFormatter):
 
 
 class ColoredArgumentParser(argparse.ArgumentParser):
-    """Parser cuja ajuda sai nos painéis do ultra-core (home/help)."""
+    """Parser cuja ajuda sai nos painéis do ultra-core (home/help).
+
+    Erro de uso no desenho único: usage curto, mensagem em pt-BR com o
+    rótulo/comando em accent e a lista de comandos quebrada em linhas
+    legíveis (nada da lista de 560 colunas do argparse cru).
+    """
 
     def __init__(self, *args, **kwargs):
         kwargs["formatter_class"] = CustomHelpFormatter
+        kwargs.setdefault("add_help", False)
         super().__init__(*args, **kwargs)
         self._eh_raiz = False
         self._nome_comando = ""
+        self.add_argument(
+            "-h", "--help", action="help",
+            help="mostra a ajuda geral (ou de um comando)",
+        )
+
+    def error(self, message):  # noqa: D102 -- argparse chama e sai 2
+        from tidal_dl import ui
+
+        ap = ui.apresentacao()
+        uso = self.format_usage().strip()
+        for prefixo in ("usage: ", "Uso: "):
+            if uso.startswith(prefixo):
+                uso = uso[len(prefixo):]
+                break
+        # Usage curto da raiz, igual ao qobuz; subcomando mantém o seu.
+        if self._eh_raiz:
+            uso = "tidal-dl [FLAGS] COMANDO [ARGUMENTOS]..."
+        texto = _traduzir_erro(message)
+        blocos: list = [
+            ap.pares([("Uso", uso)]),
+            ap.conclusao(texto, status="erro"),
+        ]
+        if self._eh_raiz and "comando" in message or "invalid choice" in message:
+            comandos = _nomes_comandos(self)
+            if comandos:
+                blocos.append(ap.titulo_secao("Comandos"))
+                blocos.append(ap.texto(", ".join(comandos), recuo=1))
+                blocos.append(ap.comando_sugerido(
+                    "tidal-dl <comando> -h",
+                    rotulo="Ajuda de um comando",
+                ))
+        sys.stderr.write(ap.juntar(*blocos) + "\n")
+        raise SystemExit(2)
 
     def print_help(self, file=None):
 
@@ -111,6 +150,50 @@ class ColoredArgumentParser(argparse.ArgumentParser):
             exemplo=exemplo,
             terminal=ui.padrao,
         )
+
+
+def _nomes_comandos(parser) -> list:
+    """Nomes primários dos subcomandos, na ordem da home."""
+    for acao in parser._actions:
+        if isinstance(acao, argparse._SubParsersAction):
+            return [escolha.dest for escolha in acao._choices_actions]
+    return []
+
+
+def _traduzir_erro(message: str) -> str:
+    """Mensagem do argparse em pt-BR, sem a lista gigante de escolhas."""
+    import re
+
+    texto = str(message)
+    m = re.match(
+        r"argument \S+: invalid choice: ('[^']*') \(choose from .*\)$",
+        texto, re.DOTALL,
+    )
+    if m:
+        return f"comando inválido: {m.group(1)}"
+    m = re.match(r"unrecognized arguments: (.+)$", texto, re.DOTALL)
+    if m:
+        return f"argumentos não reconhecidos: {m.group(1).strip()}"
+    m = re.match(r"the following arguments are required: (.+)$", texto, re.DOTALL)
+    if m:
+        return f"faltam argumentos obrigatórios: {m.group(1).strip()}"
+    m = re.match(r"argument (\S+): expected one argument$", texto)
+    if m:
+        return f"a opção {m.group(1)} precisa de um valor"
+    m = re.match(
+        r"argument (\S+): invalid (\w+) value: ('[^']*')$", texto)
+    if m:
+        return f"valor inválido para {m.group(1)}: {m.group(3)}"
+    m = re.match(
+        r"argument (\S+): invalid choice: ('[^']*') \(choose from ([^)]*)\)$",
+        texto, re.DOTALL,
+    )
+    if m:
+        return (
+            f"valor inválido para {m.group(1)}: {m.group(2)} "
+            f"(escolha entre {m.group(3)})"
+        )
+    return texto
 
 
 # Chaves dos padrões de nome (-ff, -tf): painel próprio no fim da ajuda
@@ -487,7 +570,7 @@ def dl_args(sub):
         description="Baixa álbuns, faixas, playlists, artistas e vídeos musicais a partir de URLs "
                     "do Tidal (ou de um .txt com uma URL por linha).",
     )
-    p.add_argument("SOURCE", nargs="+",
+    p.add_argument("SOURCE", metavar="URL_OU_ARQUIVO", nargs="+",
                    help="URL(s) do Tidal ou caminho de um .txt; @fila baixa também a fila "
                         "de links do modo Atalho (python3 -m tidal_dl.fila adicionar LINK)")
     p.add_argument("--eps", action="store_true", default=False,
@@ -656,7 +739,7 @@ def scan_args(sub):
         description="Casa cada álbum do disco com o catálogo (tag TIDALALBUMID, UPC, nome, fuzzy). "
                     "Funciona offline.",
     )
-    p.add_argument("DIR", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
+    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
     p.add_argument("--dry-run", action="store_true", default=False, help="classifica sem gravar")
     p.add_argument("--no-sentinel", action="store_true", default=False, help="não grava .streamrip.json")
     p.add_argument("--no-adopt", action="store_true", default=False,
@@ -747,7 +830,7 @@ def lyrics_args(sub):
                     "respeitando lyrics_providers e a tradução do config.ini "
                     "e o --proxy. Sem login, roda a cascata sem o Tidal.",
     )
-    p.add_argument("DIR", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
+    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
     _add_provedor_arg(p)
     p.add_argument("--force", action="store_true", default=False, help="substitui letras já existentes")
     p.add_argument("--dry-run", action="store_true", default=False,
@@ -921,7 +1004,7 @@ def tags_args(sub):
                     "--multi-tags/multi_value_tags), sem rede e sem pesquisar "
                     "capa. Use --dry-run para simular e --undo para desfazer.",
     )
-    p.add_argument("DIR", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
+    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
     p.add_argument("--offline", action="store_true", default=False,
                    help="não consulta a API: só normaliza as tags locais (sem rede)")
     p.add_argument("--dry-run", action="store_true", default=False,
@@ -1206,12 +1289,15 @@ def build_parser() -> argparse.ArgumentParser:
                              "o perfil padrão")
     sub = parser.add_subparsers(dest="command", metavar="comando", title="comandos")
     parser._eh_raiz = True
-    for fn in (login_args, logout_args, user_args, dl_args, search_args, lucky_args,
-               sync_favorites_args, retry_args, sync_playlist_args, import_playlist_args,
-               scan_args, library_args, doctor_args, stats_args,
-               lyrics_args, inspect_args, tags_args, duplicates_args, cleanup_args,
-               organize_args, config_args, fila_args, completion_args, update_args,
-               artists_args, sync_db_args, watch_args):
+    # Ordem da home igual à do qobuz-dl-ultra (busca/download primeiro,
+    # conta, biblioteca, manutenção e utilidades no fim).
+    for fn in (search_args, dl_args, import_playlist_args, lucky_args,
+               lyrics_args, tags_args, sync_playlist_args, stats_args,
+               inspect_args, user_args, login_args, logout_args, retry_args,
+               sync_favorites_args, artists_args, scan_args, library_args,
+               organize_args, doctor_args, config_args, duplicates_args,
+               cleanup_args, fila_args, sync_db_args, watch_args, update_args,
+               completion_args):
         fn(sub)
     # Nome do comando em cada subparser p/ a ajuda em painel.
     for nome, subparser in sub.choices.items():

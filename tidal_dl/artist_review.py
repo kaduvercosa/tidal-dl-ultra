@@ -429,6 +429,40 @@ def _open_profile_url(url: str) -> bool:
         return False
 
 
+def _tabela(cabecalhos: list, linhas: list, larguras: list) -> list:
+    """Tabela do desenho único (mesma do artists do qobuz), cabeçalho accent."""
+    from ultra_core.ui.texto import alinhar, largura_celulas, truncar
+
+    ap = ui.apresentacao()
+    accent = ui.padrao.accent.escape
+    reset = ui.c(ui.RESET)
+
+    def borda(esq: str, meio: str, dir_: str) -> str:
+        return esq + meio.join("─" * (w + 2) for w in larguras) + dir_
+
+    def linha(celulas: list, estilos: list | None = None) -> str:
+        partes = []
+        for i, (celula, largura) in enumerate(zip(celulas, larguras)):
+            texto = alinhar(truncar(str(celula), largura), largura)
+            estilo = (estilos or [""] * len(celulas))[i]
+            if estilo == "accent" and accent:
+                texto = f"{accent}{texto}{reset}"
+            elif estilo and ui.padrao.cor_ligada:
+                texto = f"{ui.c(estilo)}{texto}{reset}"
+            partes.append(f" {texto} ")
+        return "│" + "│".join(partes) + "│"
+
+    saida = [borda("┌", "┬", "┐"), linha(cabecalhos, ["accent"] * len(cabecalhos)),
+             borda("├", "┼", "┤")]
+    for celulas, estilos in linhas:
+        saida.append(linha(celulas, estilos))
+    saida.append(borda("└", "┴", "┘"))
+    # A tabela inteira cabe na largura única; se não couber, o chamador
+    # já dimensionou as colunas -- aqui só garante o teto visual.
+    _ = (ap, largura_celulas)
+    return saida
+
+
 def _show_roster(artists: list[dict]) -> None:
     if not artists:
         ui.info("Nenhum artista seguido foi encontrado na conta Tidal.")
@@ -439,37 +473,87 @@ def _show_roster(artists: list[dict]) -> None:
         if artist.get("last_reviewed_at")
         and not int(artist.get("pending_count") or 0)
     )
-    ui.emit(f"\n=== ARTISTAS SEGUIDOS · {done}/{len(artists)} conferidos ===")
-    for index, artist in enumerate(artists, start=1):
-        ui.emit(f"{index:>4}. {artist['name']}  {_status(artist)}")
-    ui.detail("o N abre o perfil · m 1,3 confirma · q sai", indent=0)
+    ap = ui.apresentacao()
+    largura_nome = min(
+        34, max(7, max(len(str(a["name"])) for a in artists))
+    )
+    linhas = []
+    for artist in artists:
+        pendentes = int(artist.get("pending_count") or 0)
+        conferido = str(artist.get("last_reviewed_at") or "")[:10]
+        if pendentes:
+            status, estilo = "COM NOVOS", "33"
+        elif conferido:
+            status, estilo = "CONFERIDO", "32"
+        else:
+            status, estilo = "NÃO VERIFICADO", "90"
+        linhas.append((
+            [
+                str(artist["name"]),
+                str(pendentes) if pendentes else "-",
+                status,
+                conferido or "-",
+            ],
+            ["", "33" if pendentes else "", estilo, ""],
+        ))
+    tabela = _tabela(
+        ["ARTISTA", "NOVOS", "STATUS", "CONFERIDO EM"],
+        linhas,
+        [largura_nome, 6, 14, 12],
+    )
+    numeradas = [
+        tabela[0], tabela[1], tabela[2],
+        *(
+            f"{i:>2} {linha}" if i < 100 else linha
+            for i, linha in enumerate(tabela[3:-1], start=1)
+        ),
+        "   " + tabela[-1],
+    ]
+    # Cabeçalho/bordas alinhados com a coluna do número.
+    numeradas[0] = "   " + numeradas[0]
+    numeradas[1] = "   " + numeradas[1]
+    numeradas[2] = "   " + numeradas[2]
+    ap.emitir(
+        ap.titulo_secao(
+            f"ARTISTAS SEGUIDOS · {done}/{len(artists)} conferidos"),
+        numeradas,
+        ap.texto("o N abre o perfil · m 1,3 confirma · q sai", recuo=0),
+    )
 
 
 def _show_artist(artist: dict, releases: list[dict]) -> None:
-    lines = [
-        "",
-        "=== ARTISTA SORTEADO ===",
-        str(artist["name"]),
-        _status(artist),
-        f"Perfil: {profile_url(artist['source_artist_id'])}",
-        "",
+    ap = ui.apresentacao()
+    blocos: list = [
+        ap.titulo_secao("ARTISTA SORTEADO"),
+        ap.pares([
+            ("Artista", artist["name"]),
+            ("Status", _status(artist)),
+            ("Perfil", profile_url(artist["source_artist_id"])),
+        ]),
     ]
     if releases:
-        lines.append("Lançamentos novos pendentes:")
-        for release in releases:
-            detail = " · ".join(
-                str(release.get(key))
-                for key in ("release_date", "release_type")
-                if release.get(key)
-            )
-            lines.append(
-                f"  - {release.get('title') or 'Unknown'}"
-                + (f" ({detail})" if detail else "")
-            )
+        largura_titulo = min(
+            49, max(10, max(len(str(r.get("title") or "")) for r in releases))
+        )
+        tabela = _tabela(
+            ["LANÇAMENTO", "TIPO", "DATA"],
+            [
+                ([
+                    str(r.get("title") or "Unknown"),
+                    str(r.get("release_type") or "-"),
+                    str(r.get("release_date") or "-")[:10],
+                ], ["", "", ""])
+                for r in releases
+            ],
+            [largura_titulo, 10, 10],
+        )
+        blocos.append(ap.titulo_secao("Lançamentos novos pendentes"))
+        blocos.append(tabela)
     else:
-        lines.append("Nenhum lançamento novo pendente.")
-    ui.emit("\n".join(lines))
-    ui.detail("o abre o perfil · m confirma · v volta", indent=0)
+        blocos.append(ap.conclusao(
+            "Nenhum lançamento novo pendente.", status="info"))
+    blocos.append(ap.texto("o abre o perfil · m confirma · v volta", recuo=0))
+    ap.emitir(*blocos)
 
 
 async def confirm_artists(

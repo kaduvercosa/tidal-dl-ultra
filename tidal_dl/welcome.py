@@ -36,10 +36,10 @@ _BLOCK = "\u2588"
 
 COMMAND_DESCRIPTIONS_PT = {
     "login": "Entra na sua conta Tidal (PKCE: Lossless/Hi-Res). Use --device só se não puder colar uma URL (AAC).",
-    "logout": "Apaga o token salvo neste aparelho.",
-    "user": "Mostra conta, país, plano de assinatura e a qualidade máxima liberada.",
-    "dl": "Baixa por URL de álbum, faixa, playlist, artista ou vídeo do Tidal, ou um .txt com uma lista de URLs.",
-    "search": "Busca interativa: procura álbuns/faixas/artistas/playlists e escolhe o que baixar por número.",
+    "logout": "Apaga o login salvo neste aparelho (keyring e credentials.json), sem apagar preferências.",
+    "user": "Mostra a conta e a assinatura (país, plano, qualidade máxima; --json traz o bruto). Também responde por auth, account, profile, me e info.",
+    "dl": "Baixa por URL de álbum, faixa, playlist, artista ou vídeo do Tidal, ou um arquivo de texto com uma lista dessas URLs.",
+    "search": "Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.",
     "lucky": "Baixa os N primeiros resultados de uma busca, sem passar URL.",
     "sync-favorites": "Sincroniza seus álbuns favoritos com o catálogo local (novos/removidos) e baixa o que falta.",
     "retry": "Repete as faixas puladas ou que falharam em álbuns já baixados, na mesma pasta (usa a sentinela .streamrip.json de cada álbum).",
@@ -47,15 +47,15 @@ COMMAND_DESCRIPTIONS_PT = {
     "import-playlist": "Importa uma playlist por link público (ListenBrainz, Deezer, Tidal) ou por arquivo exportado (TXT, CSV, JSON) e baixa as faixas.",
     "scan": "Casa sua pasta de música com o catálogo (tag de ID, UPC, nome, fuzzy) e grava sentinelas.",
     "library": "Status e manutenção do catálogo local (missing, history, reconcile, reset-stuck).",
-    "doctor": "Diagnostica ambiente, config, login, bancos e sentinelas (--fix corrige o seguro).",
-    "inspect": "Inspeciona tags, capa, letras e autenticidade de um arquivo local (navegador, --completo, --comparar).",
-    "tags": "Corrige as tags da biblioteca local pela API do Tidal (IDs gravados), com undo.",
-    "lyrics": "Preenche letras ausentes na biblioteca local (Tidal + cascata), com undo.",
-    "duplicates": "Acha faixas repetidas e tira as sobras do caminho, sem apagar (--mover/--desfazer).",
-    "cleanup": "Limpa temporários abandonados e pastas vazias (simula por padrão; --apagar remove).",
-    "organize": "Reaplica os formatos de pasta/faixa na biblioteca local, com prévia e undo.",
-    "stats": "Mostra estatísticas dos seus downloads.",
-    "config": "Mostra e altera o config.ini: show (padrão), path, get, set, completar, reset (assistente) e perfis.",
+    "doctor": "Diagnostica ambiente, config, bancos e sentinelas (--fix corrige o seguro).",
+    "inspect": "Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras, diagnóstico e autenticidade (ou resume uma pasta).",
+    "tags": "Varre uma pasta já baixada, regrava/corrige as tags de metadados (com ou sem multi-tags) e troca a capa pela da Apple/iTunes quando validada. Escolha: --tags-only (só tags), --covers-only (só capas) ou o padrão (os dois). Use --dry-run para simular, --undo para desfazer, --resume/--incremental em bibliotecas grandes e --report para um relatório da pasta.",
+    "lyrics": "Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.",
+    "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez; --por-isrc também junta a mesma gravação em lançamentos diferentes; --versoes só informa a mesma música em versões diferentes.",
+    "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
+    "organize": "Reaplica folder_format/track_format aos arquivos existentes, sem rede; use --dry-run para revisar e --undo para restaurar a organização anterior.",
+    "stats": "Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.",
+    "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam) e perfis. Credenciais ficam ocultas.",
     "fila": "Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixar (direto no terminal, o mesmo que dl @fila).",
     "completion": "Gera o script de autocompletar do shell (bash/zsh/fish).",
     "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
@@ -269,20 +269,27 @@ def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings,
     )
     if logged:
         inicio_rapido = [
-            ("1", f"{prog} dl <URL do Tidal>", "baixa álbum/faixa/playlist/artista/vídeo"),
-            ("2", f"{prog} search <termo>", "busca e escolhe o que baixar"),
-            ("3", f"{prog} doctor", "se algo não funcionar"),
+            ("1", f'{prog} dl "<URL>"',
+             "baixa um álbum, faixa, playlist, artista ou vídeo"),
+            ("2", f"{prog} search",
+             "ou procure pelo menu, sem copiar URL"),
+            ("3", f"{prog} doctor", "se algo der errado"),
         ]
     else:
-        # Primeiros passos do tidal, como dados do início rápido.
+        # Mesmo início rápido do qobuz: configurar, baixar, procurar.
         inicio_rapido = [
-            ("1", f"{prog} login", "entra na conta (PKCE: Lossless/Hi-Res)"),
-            ("2", f"{prog} dl <URL do Tidal>", "baixa"),
-            ("3", f"{prog} doctor", "se algo não funcionar"),
+            ("1", f"{prog} -r",
+             "configura conta, pasta e qualidade (só na primeira vez)"),
+            ("2", f'{prog} dl "<URL>"',
+             "baixa um álbum, faixa, playlist, artista ou vídeo"),
+            ("3", f"{prog} search",
+             "ou procure pelo menu, sem copiar URL"),
         ]
     dicas = [
-        (f"{prog} <comando> --help", "todas as opções do comando"),
-        (f"{prog} config get quality", "lê uma chave do config.ini (set/completar também)"),
+        (f"{prog} <comando> -h",
+         "ajuda completa de um comando e de todas as suas opções"),
+        (f"{prog} doctor",
+         "se algo der errado, diagnostica config, banco e ambiente"),
     ]
     total = ui.raw_width(fallback=(100, 24))
     texto = render_home(

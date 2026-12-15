@@ -748,7 +748,31 @@ def _texto_adicao(adicao: Adicao, nome: str = "") -> str:
         aviso = "Há um download em andamento: este link entra sozinho."
     else:
         aviso = "Nenhum download rodando: inicie o Long Command."
-    return f"Na fila: posição {adicao.posicao}\n{rotulo}\n{aviso}"
+    return f"{_rotulo_accent('Na fila')}: posição {adicao.posicao}\n{rotulo}\n{aviso}"
+
+
+def _rotulo_accent(texto: str) -> str:
+    """Rótulo antes de ``:`` em accent, só quando há cor de verdade.
+
+    A saída da fila é consumida pelo Atalho do iOS (texto puro): sem TTY
+    e sem FORCE_COLOR, ou com NO_COLOR, nada de ANSI -- igual ao qobuz.
+    """
+    if os.environ.get("NO_COLOR") or not (
+        sys.stdout.isatty() or os.environ.get("FORCE_COLOR")
+    ):
+        return texto
+    try:
+        from tidal_dl.color import ACCENT
+
+        escape = ACCENT.escape if hasattr(ACCENT, "escape") else str(ACCENT)
+    except Exception:
+        return texto
+    if not escape:
+        return texto
+    cabeca, sep, cauda = texto.partition(":")
+    if not sep:
+        return f"{escape}{texto}\x1b[0m"
+    return f"{escape}{cabeca}:{sep and ''}\x1b[0m{cauda}"
 
 
 def _aviso_sem_nome() -> str:
@@ -782,7 +806,7 @@ def _comando_listar(fila: Fila) -> int:
         estado = "Download em andamento."
     else:
         estado = "Nenhum download rodando."
-    linhas = [f"Fila: {' · '.join(partes)}", estado]
+    linhas = [f"{_rotulo_accent('Fila')}: {' · '.join(partes)}", estado]
     if ao_vivo:
         linhas.append(f"Agora: {ao_vivo['nome'] or ao_vivo['titulo']}")
         if ao_vivo["nome"] and ao_vivo["titulo"]:
@@ -796,7 +820,7 @@ def _comando_listar(fila: Fila) -> int:
         if not itens:
             continue
         linhas.append("")
-        linhas.append(titulo)
+        linhas.append(_rotulo_accent(titulo))
         for n, item in enumerate(itens, start=1):
             extra = f" ({item.motivo})" if item.motivo else ""
             restante = fim_da_rede - time.monotonic()

@@ -496,32 +496,52 @@ def cmd_undo(
     if not base_dir:
         ui.error("Registro de undo indisponível (sem pasta de configuração).")
         return 1
+    ap = ui.apresentacao()
     if getattr(args, "undo_list", False):
         runs = list_runs(base_dir, comando)
-        ui.banner(f"TIDAL-DL-ULTRA  ·  {comando.upper()} --UNDO-LIST")
         if not runs:
-            ui.info(f"Nenhuma execução do {comando} guardada para desfazer.")
+            ap.emitir(ap.conclusao(
+                f"Nenhuma execução do {comando} guardada para desfazer.",
+                status="atencao",
+            ))
             return 0
+        linhas = []
         for run in runs:
             quando = (
                 time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(run["started"]))
                 if run.get("started") else "?"
             )
-            ui.info(f"{run['id']}  {quando}  {run['arquivos']} arquivo(s)  {run['root']}")
+            linhas.append(
+                f"{run['id']}  {quando}  {run['arquivos']} arquivo(s)  {run['root']}"
+            )
+        ap.emitir(
+            ap.painel(
+                f"{comando.upper()} --UNDO-LIST",
+                pares=[("Execuções guardadas", len(runs))],
+                linhas=linhas,
+            ),
+            ap.comando_sugerido(
+                f"tidal-dl {comando} --undo <id>", rotulo="Para desfazer uma",
+            ),
+        )
         return 0
     dry = bool(getattr(args, "dry_run", False))
 
     def on_file(status: str, path: str) -> None:
         rotulos = {
-            "restored": "restaurado",
-            "would_restore": "restauraria",
-            "changed_since": "alterado depois da execução (use --undo-force)",
-            "missing": "não existe mais",
-            "error": "falha ao restaurar",
+            "restored": ("alterado", "restaurado"),
+            "would_restore": ("alterado", "restauraria"),
+            "changed_since": (
+                "atencao", "alterado depois da execução (use --undo-force)"),
+            "missing": ("atencao", "não existe mais"),
+            "error": ("erro", "falha ao restaurar"),
         }
-        (ui.warn if status in ("changed_since", "missing", "error") else ui.ok)(
-            f"{path}: {rotulos.get(status, status)}"
-        )
+        estado, texto = rotulos.get(status, ("atencao", status))
+        ui.blank()
+        ap.emitir(ap.bloco_item(ui.BlocoItem(
+            path.rsplit("/", 1)[-1], status=estado,
+            detalhes=[("Resultado", texto), ("Arquivo", path)],
+        )))
 
     resultado = undo(
         base_dir, comando, getattr(args, "undo", None),
@@ -530,11 +550,27 @@ def cmd_undo(
     if resultado is None:
         ui.error(f"Nenhuma execução do {comando} para desfazer.")
         return 1
-    ui.section("RESULTADO")
-    ui.kv("Execução", resultado["run"])
-    ui.kv("Restaurados" if not dry else "Restauraria",
-          resultado["restored"] if not dry else resultado["would_restore"])
-    ui.kv("Alterados depois", resultado["changed_since"])
-    ui.kv("Ausentes", resultado["missing"])
-    ui.kv("Falhas", resultado["errors"])
+    ap.emitir(ap.resumo(
+        "Resumo",
+        [
+            ui.LinhaResumo("Execução", resultado["run"]),
+            ui.LinhaResumo(
+                "Restauraria" if dry else "Restaurados",
+                resultado["would_restore"] if dry else resultado["restored"],
+                tom="verde",
+            ),
+            ui.LinhaResumo("Alterados depois", resultado["changed_since"],
+                           "não restaurados sem --undo-force",
+                           tom="amarelo" if resultado["changed_since"] else "cinza"),
+            ui.LinhaResumo("Ausentes", resultado["missing"],
+                           tom="amarelo" if resultado["missing"] else "cinza"),
+            ui.LinhaResumo("Erros", resultado["errors"],
+                           tom="vermelho" if resultado["errors"] else "cinza"),
+        ],
+        conclusao=(
+            "Simulação concluída -- nenhum arquivo foi alterado."
+            if dry else "Desfazer concluído."
+        ),
+        status_conclusao="erro" if resultado["errors"] else "alterado",
+    ))
     return 1 if resultado["errors"] else 0

@@ -139,19 +139,29 @@ async def cmd_user(tidal: TidalDL, como_json: bool = False) -> int:
         # Falha ao ler conta/assinatura não é sucesso, nem em JSON:
         # script que confere o código de saída precisa enxergar o erro.
         return 1 if erro else 0
-    ui.banner("TIDAL-DL-ULTRA  ·  CONTA")
-    ui.kv("Usuário (ID)", creds.user_id)
-    ui.kv("País", creds.country_code)
-    ui.kv("Login", creds.auth_method + ("" if creds.auth_method == "pkce" else " (só AAC)"))
+    ap = ui.apresentacao()
+    pares_conta: list = [
+        ("Usuário (ID)", creds.user_id),
+        ("País", creds.country_code),
+        ("Login", creds.auth_method
+         + ("" if creds.auth_method == "pkce" else " (só AAC)")),
+    ]
     if erro:
-        ui.warn(f"Não foi possível ler o plano: {erro}")
+        ap.emitir(
+            ap.painel("CONTA", pares=pares_conta),
+            ap.conclusao(f"Não foi possível ler o plano: {erro}",
+                         status="atencao"),
+        )
         return 1
     if info.get("username") or info.get("email"):
-        ui.kv("Conta", info.get("username") or info.get("email"))
+        pares_conta.append(("Conta", info.get("username") or info.get("email")))
     plano = sub.get("subscription") or {}
-    ui.kv("Plano", plano.get("type", "?"))
-    ui.kv("Status", sub.get("status", "?"))
-    ui.kv("Qualidade máxima", sub.get("highestSoundQuality", "?"))
+    pares_conta += [
+        ("Plano", plano.get("type", "?")),
+        ("Status", sub.get("status", "?")),
+        ("Qualidade máxima", sub.get("highestSoundQuality", "?")),
+    ]
+    ap.emitir(ap.painel("CONTA", pares=pares_conta))
     return 0
 
 
@@ -189,42 +199,83 @@ def cmd_stats(paths: dict, artistas: bool = False, como_json: bool = False) -> i
             dados.pop("artist_list", None)
         ui.emit_json(dados)
         return 0
-    ui.banner("TIDAL-DL-ULTRA  ·  ESTATÍSTICAS")
+    ap = ui.apresentacao()
     if not st["total"]:
-        ui.info("Nenhum download registrado ainda.")
+        ap.emitir(ap.conclusao(
+            "Nenhum download registrado ainda.", status="atencao"))
         return 0
-    ui.kv("Registros", st["total"])
-    for kind, n in st["by_type"].items():
-        ui.kv(f"  {kind}", n)
-    if st["by_format"]:
-        ui.section("FAIXAS POR FORMATO")
-        for fmt, n in st["by_format"].items():
-            ui.kv(fmt, n)
-    if st["by_year"]:
-        ui.section("ÁLBUNS POR ANO")
-        peak = max(st["by_year"].values())
-        for year, n in st["by_year"].items():
-            ui.kv(str(year), f"{ui.bar_gauge(n, peak, 12)} {n}")
-    if st.get("unique_artists"):
-        ui.kv("Artistas únicos", st["unique_artists"])
+    total = st["total"]
+
+    def pct(n: int) -> str:
+        return f"{n} ({round(100 * n / total)}%)" if total else str(n)
+
+    blocos: list = [ap.painel("BIBLIOTECA", pares=[
+        ("Downloads", total),
+        ("Álbuns", st.get("albums", 0)),
+        ("Avulsas", st.get("tracks", 0)),
+        ("Artistas", st.get("unique_artists", 0)),
+        ("Álbuns únicos", st.get("unique_albums", 0)),
+    ])]
+    qualidade: list = []
+    if st.get("hires") is not None:
+        qualidade.append(("Hi-Res ≥24bit", pct(st["hires"])))
+    if st.get("quality_met") is not None:
+        qualidade.append(("Meta atingida", pct(st["quality_met"])))
+    if st.get("quality_not_met"):
+        qualidade.append(("Reduzida", st["quality_not_met"]))
+    if st.get("bit_depths"):
+        qualidade.append((
+            "Bit depths",
+            " / ".join(f"{bd}bit→{n}" for bd, n in st["bit_depths"].items()),
+        ))
+    if st.get("sample_rates"):
+        def _khz(valor: object) -> str:
+            try:
+                numero = float(str(valor))
+            except ValueError:
+                return str(valor)
+            return f"{numero / 1000:.1f}kHz" if numero >= 1000 else f"{numero:g}kHz"
+
+        qualidade.append((
+            "Sample rates",
+            " / ".join(f"{_khz(sr)}→{n}" for sr, n in st["sample_rates"].items()),
+        ))
+    if qualidade:
+        blocos.append(ap.painel("QUALIDADE DE ÁUDIO", pares=qualidade))
+    if st.get("formats"):
+        blocos.append(ap.painel("FORMATOS", pares=[
+            (str(fmt), pct(n)) for fmt, n in st["formats"].items()
+        ]))
+    if st.get("oldest") or st.get("newest"):
+        def _data(valor: object) -> str:
+            texto = str(valor or "")[:10]
+            partes = texto.split("-")
+            if len(partes) == 3 and all(p.isdigit() for p in partes):
+                return f"{partes[2]}/{partes[1]}/{partes[0]}"
+            return texto or "-"
+
+        blocos.append(ap.painel("PERÍODO", pares=[
+            ("Mais antigo", _data(st.get("oldest"))),
+            ("Mais recente", _data(st.get("newest"))),
+        ]))
     if st.get("top_artists"):
-        ui.section("TOP ARTISTAS")
         peak = max(n for _nome, n in st["top_artists"]) or 1
-        for rank, (nome, n) in enumerate(st["top_artists"], 1):
-            ui.detail(f"{rank:>2}. {nome} {ui.bar_gauge(n, peak, 12)} {n}", indent=2)
+        blocos.append(ap.painel("TOP ARTISTAS", linhas=[
+            f"{rank:>2}. {nome} {ui.bar_gauge(n, peak, 17)} {n}"
+            for rank, (nome, n) in enumerate(st["top_artists"], 1)
+        ]))
     if artistas and st.get("artist_list"):
-        ui.section(f"TODOS OS ARTISTAS ({st['unique_artists']})")
-        for nome in st["artist_list"]:
-            ui.detail(f"· {nome}", indent=2)
+        blocos.append(ap.painel(
+            f"TODOS OS ARTISTAS ({st['unique_artists']})",
+            linhas=[f"· {nome}" for nome in st["artist_list"]],
+        ))
     elif st.get("artist_list"):
-        ui.detail(
-            "Dica: use  tidal-dl stats --artistas  para ver a lista completa.",
-            indent=2,
-        )
-    if st["latest"]:
-        ui.section("ÚLTIMOS")
-        for r in st["latest"]:
-            ui.detail(f"{r['artist']} - {r['album'] or r['title']}", indent=2)
+        blocos.append(ap.comando_sugerido(
+            "tidal-dl stats --artistas",
+            rotulo="Dica",
+            sufixo="para ver a lista completa",
+        ))
+    ap.emitir(*blocos)
     return 0
 
 
@@ -265,7 +316,11 @@ def _opcoes_visiveis(st: TidalDLSettings) -> dict[str, str]:
     """
     opcoes: dict[str, str] = {}
     for key, val in vars(st).items():
-        texto = str(val)
+        # true/false minúsculos, como o config show do qobuz (e o INI).
+        texto = (
+            "true" if val is True else "false" if val is False
+            else "" if val is None else str(val)
+        )
         if key in ("proxy", "proxy_cli") and "@" in texto:
             texto = texto.split("@", 1)[0].rsplit(":", 1)[0] + ":<redacted>@…"
         opcoes[key] = texto
@@ -273,19 +328,19 @@ def _opcoes_visiveis(st: TidalDLSettings) -> dict[str, str]:
 
 
 def _config_show(cfg_file: str, st: TidalDLSettings) -> int:
-    """``config show``: painel accent com todas as chaves (proxy redigido)."""
-    painel = ui.painel("CONFIG", cols=72)
-    painel.kv("Perfil", perfil.nome_ativo() or "padrão")
-    painel.kv("Arquivo", cfg_file)
-    for key, texto in _opcoes_visiveis(st).items():
-        if key == "proxy_cli":
-            continue  # flag da sessão; o proxy do INI já aparece como proxy
-        painel.kv(key, texto)
+    """``config show``: CONFIGURAÇÃO + [tidal], como o qobuz (proxy redigido)."""
+    from tidal_dl.settings import SECTION
+
+    pasta = os.path.dirname(cfg_file)
+    ap = ui.apresentacao()
+    opcoes = [
+        (key.upper(), texto if texto != "" else "(vazio)")
+        for key, texto in _opcoes_visiveis(st).items()
+        if key != "proxy_cli"  # flag da sessão; o proxy do INI já aparece
+    ]
     valores_hooks = dict(_HOOKS_VISIVEIS)
     try:
         import configparser
-
-        from tidal_dl.settings import SECTION
 
         cfg = configparser.ConfigParser(interpolation=None)
         cfg.read(cfg_file, encoding="utf-8")
@@ -296,9 +351,19 @@ def _config_show(cfg_file: str, st: TidalDLSettings) -> int:
             )
     except Exception:
         pass  # config quebrado: mostra os padrões, como o resto do show
-    for chave, valor in valores_hooks.items():
-        painel.kv(chave, valor)
-    painel.emit()
+    opcoes += [
+        (chave.upper(), valor if valor != "" else "(vazio)")
+        for chave, valor in valores_hooks.items()
+    ]
+    ap.emitir(
+        ap.painel("CONFIGURAÇÃO", pares=[
+            ("Perfil", perfil.nome_ativo() or "padrão"),
+            ("Arquivo", cfg_file),
+            ("Banco de downloads", os.path.join(pasta, "tidal_dl.db")),
+            ("Catálogo", os.path.join(pasta, "library.db")),
+        ]),
+        ap.painel(f"[{SECTION}]", pares=opcoes),
+    )
     return 0
 
 
@@ -317,16 +382,22 @@ def _listar_perfis(cfg_file: str, como_json: bool) -> int:
             }
         )
         return 0
-    painel = ui.painel("PERFIS", cols=72)
-    painel.kv("Em uso", ativo or "padrão")
-    painel.rule()
-    painel.text(f"{'*' if ativo is None else ' '} padrão")
-    for nome in existentes:
-        painel.text(f"{'*' if nome == ativo else ' '} {nome}")
-    painel.rule()
-    painel.detail("Use outro perfil com: tidal-dl --perfil NOME <comando>")
-    painel.detail("Um perfil novo nasce na primeira vez que você o usa.")
-    painel.emit()
+    ap = ui.apresentacao()
+    ap.emitir(
+        ap.painel(
+            "PERFIS",
+            pares=[("Em uso", ativo or "padrão")],
+            linhas=[
+                None,
+                f"{'*' if ativo is None else ' '} padrão",
+                *(f"{'*' if nome == ativo else ' '} {nome}" for nome in existentes),
+                None,
+                "Um perfil novo nasce na primeira vez que você o usa.",
+            ],
+        ),
+        ap.comando_sugerido(
+            "tidal-dl --perfil NOME <comando>", rotulo="Use outro perfil com"),
+    )
     return 0
 
 
@@ -362,10 +433,16 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
             ui.warn(f"{exc} -- mostrando os padrões.")
             st = TidalDLSettings()
         if getattr(args, "json", False):
+            from tidal_dl.settings import SECTION
+
+            pasta = os.path.dirname(cfg_file)
             ui.emit_json({
                 "perfil": perfil.nome_ativo() or "padrao",
                 "arquivo": cfg_file,
-                "opcoes": _opcoes_visiveis(st),
+                "estado": "ok",
+                "banco_de_downloads": os.path.join(pasta, "tidal_dl.db"),
+                "catalogo": os.path.join(pasta, "library.db"),
+                "opcoes": {SECTION: _opcoes_visiveis(st)},
             })
             return 0
         return _config_show(cfg_file, st)
@@ -422,21 +499,28 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
                     "acrescentadas": novas,
                 })
                 return 0
+            ap = ui.apresentacao()
             if not acrescentadas:
-                ui.painel("✅ CONFIG COMPLETO").kv("Arquivo", cfg_file).detail(
-                    "Todas as opções já estão no config.ini. Nada foi alterado."
-                ).emit()
+                ap.emitir(ap.painel("CONFIG COMPLETO", pares=[
+                    ("Arquivo", cfg_file),
+                ], linhas=[
+                    "Todas as opções já estão no config.ini. "
+                    "Nada foi alterado.",
+                ]))
                 return 0
-            painel = ui.painel("🧩 CONFIG COMPLETADO")
-            painel.kv("Arquivo", cfg_file)
-            painel.kv("Seção", f"[{SECTION}]")
-            painel.kv("Acrescentadas", str(len(acrescentadas)))
-            painel.rule()
-            for chave, valor in novas.items():
-                painel.kv(chave, valor if valor != "" else "(vazio)")
-            painel.rule()
-            painel.detail("Nenhuma opção que já existia foi alterada.")
-            painel.emit()
+            ap.emitir(ap.painel(
+                "CONFIG COMPLETADO",
+                pares=[
+                    ("Arquivo", cfg_file),
+                    ("Seção", f"[{SECTION}]"),
+                    ("Acrescentadas", len(acrescentadas)),
+                    *(
+                        (chave, valor if valor != "" else "(vazio)")
+                        for chave, valor in novas.items()
+                    ),
+                ],
+                linhas=["Nenhuma opção que já existia foi alterada."],
+            ))
             return 0
     except (ErroConfig, OSError) as exc:
         ui.error(str(exc))
@@ -861,7 +945,10 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         "config", "cfg", "completion", "update", "upgrade", "doctor",
         "check", "logout",
     )
-    if getattr(args, "reset", False) or (first_run and command and not sem_assistente):
+    if getattr(args, "reset", False) or (
+        first_run and not sem_assistente
+        and (command or sys.stdin.isatty())
+    ):
         import argparse as _argparse
 
         rc = await cmd_config(

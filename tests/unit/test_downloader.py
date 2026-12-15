@@ -313,7 +313,7 @@ def test_sequencial_dash_mostra_modo_barra_e_montagem(tmp_path, monkeypatch, cap
     out = capsys.readouterr().out
     assert res.ok
     assert "Sequencial" in out and "Paralelo" not in out
-    assert "[01/02] Baixando: Song1" in out and "[01/02] └─ Concluído: Song1" in out
+    assert "[01] Baixando: Song1" in out and "[01] └─ Concluído: Song1" in out
     assert "Montando o arquivo FLAC final" in out
     assert len(Spy.instances) == 2 and all(b.kw["unit"] == " seg" and b.kw["total"] == 3 for b in Spy.instances)
     assert "RESUMO DO ÁLBUM" in out and "2/2" in out
@@ -336,8 +336,8 @@ def test_paralelo_sem_barras_mas_com_linhas_de_progresso(tmp_path, monkeypatch, 
     out = capsys.readouterr().out
     assert res.ok and "Paralelo (2 workers)" in out
     assert Spy.instances == []
-    assert "[01/02] Baixando: Song1" in out and "3 segmentos" in out
-    assert "[02/02] └─ Concluído: Song2" in out and "├─ Arquivo" in out
+    assert "[01] Baixando: Song1" in out and "3 segmentos" in out
+    assert "[02] └─ Concluído: Song2" in out and "├─ Arquivo" in out
     assert "Montando o arquivo FLAC final" not in out
 
 
@@ -345,7 +345,7 @@ def test_paralelo_bts_mostra_tamanho(tmp_path, capsys):
     sc = Scenario(tmp_path, quality="LOSSLESS", max_workers=2)
     sc.settings.quality = 2
     run(sc.downloader().download_album(10))
-    assert "[01/02] Baixando: Song1" in capsys.readouterr().out
+    assert "[01] Baixando: Song1" in capsys.readouterr().out
 
 
 def test_delay_forca_sequencial_e_espera_entre_faixas(tmp_path, capsys):

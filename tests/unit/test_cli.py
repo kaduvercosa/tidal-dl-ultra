@@ -189,7 +189,7 @@ def test_stats_com_dados(capsys):
     db.mark_downloaded(p, 2, "track", quality=4, file_format="FLAC", artist="A", title="T")
     assert run(["stats"]) == 0
     out = capsys.readouterr().out
-    assert "Registros" in out and "FLAC" in out and "2021" in out
+    assert "BIBLIOTECA" in out and "Downloads" in out and "FLAC" in out and "2021" in out
 
 
 def test_login_pkce_grava_token(monkeypatch):

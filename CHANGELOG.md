@@ -1,5 +1,36 @@
 # Changelog
 
+## Não lançado
+
+- **Visual unificado com o qobuz-dl-ultra (ultra-core 0.6):** todos os
+  modos passam a usar o desenho único do núcleo
+  (`ultra_core.ui.apresentacao`): painel de 72 colunas com o conteúdo
+  dentro (acabou a caixa-título vazia com pares soltos), pares
+  "Rótulo: valor" com só o rótulo em `accent_color`, legenda de cores,
+  bloco por item com respiro e `[+]` verde/`[-]` cinza/`[!]` de atenção,
+  diff por campo (`~ CAMPO:` / `- velho` / `+ novo`), resumo explicado
+  e comando sugerido em accent. Vale para `tags`/`lyrics` retroativos
+  (inclusive `--suggest-names`/`--report` no entorno, `--undo`/
+  `--undo-list`), manutenção (`duplicates`, `cleanup`, `scan`,
+  `library`, `organize`, `inspect`), `stats` (mesmo conteúdo e mesma
+  contagem do qobuz no mesmo banco: painéis BIBLIOTECA, QUALIDADE DE
+  ÁUDIO, FORMATOS, PERÍODO e TOP ARTISTAS), TUI de busca (título,
+  cartão e rodapé iguais aos do qobuz), `artists` com tabela,
+  `sync-playlist`/`sync-favorites`, home (ordem de comandos, início
+  rápido e dicas iguais aos do irmão), `config show` (dois painéis,
+  `(vazio)`, `true`/`false`), `doctor` e `update` sem emoji no título,
+  `--dry-run` e `fila` com rótulo em accent. Erros do argparse e o
+  `-h` passam a falar pt-BR, com cor e lista de comandos legível.
+  **Mudanças de formato/comportamento:** o JSON do `config show --json`
+  ganha a estrutura do qobuz (`perfil`, `arquivo`, `estado`,
+  `banco_de_downloads`, `catalogo`, `opcoes: {"tidal": {...}}`); sem
+  config e sem comando em terminal, abre o assistente de primeira
+  configuração, como o irmão; o índice da árvore de download mostra só
+  o número da faixa (`[01]`, como o qobuz) e o booklet conclui com
+  `└─ Concluído: Digital Booklet.txt`. Dependência sobe para
+  `ultra-core>=0.6.0,<0.7` (o CI só fica verde depois que o
+  ultra-core 0.6.0 for publicado no PyPI).
+
 ## [0.5.3] - 2026-12-14
 
 - **Retroativos iguais ao qobuz-dl-ultra 2.7.1:** `tidal-dl tags` ganha
