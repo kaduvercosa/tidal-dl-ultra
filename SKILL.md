@@ -11,7 +11,7 @@ Downloader de terminal para o Tidal (Lossless/Hi-Res, FLAC até 24-bit/192
 kHz), irmão do qobuz-dl-ultra: mesma organização de pastas/nomes, mesmo
 catálogo local (`library.db`), mesma sentinela `.streamrip.json`. Uma
 biblioteca que mistura os dois serviços funciona com os dois programas.
-Versão do pacote: `0.5.2` (`tidal_dl/__init__.py`).
+Versão do pacote: `0.5.3` (`tidal_dl/__init__.py`).
 
 ## 2. Regras que não se quebram
 
@@ -106,7 +106,28 @@ Versão do pacote: `0.5.2` (`tidal_dl/__init__.py`).
   `<config>/tags_undo/`, tags+capa, 5 execuções; link tag alheia em MP3
   volta como TXXX). Sem login/`--offline`/sem ID: normalização local da
   fatia mínima (só `CAMPOS_NORMALIZADOS`), sem rede. `--limit N` fica
-  (extra do tidal).
+  (extra do tidal). Modos do qobuz 2.7.1: `--tags-only`/`--covers-only`/
+  `--both` (mutuamente exclusivos; sem flag em TTY pergunta, como lá) +
+  `--force-covers` (avisa sem efeito com `--tags-only`); o padrão troca
+  a capa pela Apple validada de resolução maior (mesma busca/prova do
+  download via `_buscar_capa_apple`, cache por álbum com reserva por
+  faixa, comparação conservadora `_decidir_capa` espelhando
+  `should_replace_embedded_cover`: área maior que todas, não-quadrada
+  não troca quadrada, ilegível preserva; `COVER_SOURCE` + linhas de
+  capa/links Apple no COMMENT; covers-only não regrava metadado).
+  Sem login/`--offline`/sem ID a capa não é pesquisada (sem prova de
+  identidade; o qobuz exige login no `tags` inteiro). Progresso por
+  modo (`tags_progress.json` no padrão, `tags_tags_`/`tags_covers_` nos
+  outros). `--continuous-track-numbers` no retroativo (flag ou config;
+  só multi-disco com lista completa da API, `_numeracao_continua`).
+  Só leitura sem login: `--suggest-names` (`name_suggest.py`, espelho
+  do qobuz p/ FLAC/MP3/M4A via núcleo; nova chave `artists_with_comma`
+  separada por `;` em `CHAVES_EXTRAS`, unida à lista embutida do núcleo
+  em `_opcoes`/`_opcoes_download`) e `--report [ARQUIVO]`
+  (`library_report.py`, HTML/CSV, IDs do Tidal numéricos, mesmas
+  regras do `inspect`). Flags de execução aplicadas em
+  `_settings_efetivo` (o caminho offline da CLI não chama `apply_args`;
+  isso também faz `--multi-tags` valer de verdade no CLI).
 - `tidal_dl/lyrics.py` + `lyrics_cmd.py`: composição Tidal + cascata do
   ultra-core (`BuscadorLetras`; Tidal é o primeiro provedor via subclasse
   da engine, candidata capturada sem gravar — quem grava é o fluxo do
@@ -121,6 +142,14 @@ Versão do pacote: `0.5.2` (`tidal_dl/__init__.py`).
   `.lrc`) como no download, `.lrc` com `save_lrc`, e as mesmas salvaguardas do
   `tags` (workers teto 3, resume/incremental, undo cobrindo letra
   embutida e `.lrc`); `--force`/`--limit` ficam (extras do tidal).
+  `--refazer-pausas` igual ao qobuz, adaptado ao dado: só letras de
+  fonte Tidal (ou sem fonte) que já têm ♪ ♪ ♪, pelo `TIDALTRACKID`
+  gravado, só regrava quando os tempos das pausas mudam
+  (`pause_marks` do núcleo), sem progresso (`--resume`/`--incremental`
+  ignorados com aviso) e sem tocar letra bilíngue. O LRC do Tidal não
+  traz fim de verso como a API do Qobuz: o marcador explícito é a linha
+  vazia/♪ e a pausa (≥3 s) é medida dele até o próximo verso
+  (`refazer_pausas_lrc`).
 - Biblioteca (Fase 3): `tidal_dl/vocabulario.py` fixa o
   `VocabularioBiblioteca` do Tidal (`source="tidal"`, tag `TIDALALBUMID`,
   dedup `tidal_dl.db`) e `library_db.py`/`db.py`/`sentinel.py`/
@@ -363,6 +392,8 @@ adaptador), sem prazo.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-14 | **Release 0.5.3:** fecha os furos de paridade com o qobuz-dl-ultra 2.7.1 — retroativos (`tags --tags-only`/`--covers-only`/`--both` + `--force-covers`, `--suggest-names` + `artists_with_comma`, `--report`, `--continuous-track-numbers`; `lyrics --refazer-pausas`) e `--find-duplicates` na raiz por fingerprint Chromaprint/AcoustID com degradação p/ o híbrido sem o extra `duplicates`/`fpcalc` — mais o `--multi-tags` do retroativo já mergeado; versão 0.5.2 → 0.5.3, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.3 datada; integração dos PRs #49 (mergeado) e #50 (dirty sobre o master novo, integrado localmente via PR substituto, conflito só no `CHANGELOG.md`); 949 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-14 | **Paridade retroativa com o qobuz 2.7.1:** `tags` ganha `--tags-only`/`--covers-only`/`--both` + `--force-covers` (pergunta em TTY sem flag, como lá; padrão passa a trocar a capa pela Apple validada maior — mudança de comportamento no CHANGELOG), `--suggest-names` + chave `artists_with_comma`, `--report` HTML/CSV só leitura e `--continuous-track-numbers` no retroativo; `lyrics` ganha `--refazer-pausas` adaptado ao LRC do Tidal (marcador explícito, pausa ≥3 s até o próximo verso; só fonte Tidal, sem progresso, bilíngue intocada). Desvios registrados nos docstrings: sem login/`--offline`/sem ID a capa não é pesquisada (degradação local do tidal mantida; qobuz exige login), suggest/report cobrem M4A e IDs numéricos, progresso por modo com arquivo histórico no padrão, flags de execução via `_settings_efetivo` (CLI offline não chamava `apply_args`, `--multi-tags` incluso). 22 testes novos em `test_paridade_retro_qobuz271.py` (20 falhavam antes), 927 no total, Ruff/Vulture limpos, mypy só os 3 erros pré-existentes de `lyrics.py` | `tidal_dl/commands.py`, `tidal_dl/tags_cmd.py`, `tidal_dl/name_suggest.py`, `tidal_dl/library_report.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/metadata.py`, `tidal_dl/settings.py`, `tidal_dl/cli.py`, `tidal_dl/welcome.py`, `tidal_dl/inspect_data.py`, `tests/unit/test_paridade_retro_qobuz271.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Multi-tags do retroativo igual ao qobuz:** `tags` ganha `--multi-tags`/`--no-multi-tags` (mutuamente exclusivos, CLI > `multi_value_tags` do config via `apply_args` já existente) com modo no cabeçalho; `_opcoes` do `tags_cmd` passa `multi_value_fields=frozenset()` com a opção desligada, como o download — antes a normalização offline (e a remontagem pela API) dividia `"A, B"` sempre, mesmo desligado (mudança de comportamento destacada no CHANGELOG: quem esperava a divisão no `--offline` precisa da flag ou da chave); `build_tags` grava `ARTISTSORT`/`ALBUMARTISTSORT` em lista com a opção ligada (antes texto com vírgula), reusando `_nomes_faixa`/`_nomes_album`. Testes antigos que assumiam a divisão sempre passam a ligar a opção (`test_tags_ultra_core`, `test_retro_completo`, simulação do `inspect`); 7 testes novos em `test_multi_tags_retroativo.py` | `tidal_dl/commands.py`, `tidal_dl/tags_cmd.py`, `tidal_dl/metadata.py`, `tests/unit/test_multi_tags_retroativo.py`, `tests/unit/test_tags_ultra_core.py`, `tests/unit/test_retro_completo.py`, `tests/unit/test_bloco_download_lote3.py`, `tests/unit/test_inspect_completo.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Release 0.5.2:** correções da auditoria do tidal em três fatias (qualidade pedida respeitada, proxy redigido no JSON, busca paginada, retroativos/keyring/tags/dry-run, exit codes/limites/main/capa/docs/código morto, piso de cobertura 80%); versão 0.5.1 → 0.5.2, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.2 datada; 898 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Restantes, fatia 3 (sobre as fatias 1+2) — códigos de saída, limites, lote, capa e docs:** `user` (texto e `--json`), `scan` com `failed` e `artists` com discografia/confirmação que falhou saem 1 (antes 0); cancelar o `sync-favorites` na confirmação sai 1 (`run_sync` devolve `cancelled`), coerente com sync/import/busca e com playlist vazia (1 nos três comandos, nada local removido). Limites validados no parser (código 2) e na chamada direta: `sync-favorites --limit/--every` >= 1 (0 virava sem limite, negativo fatiava quase tudo em `pick_download_targets`, que agora levanta `ValueError`), `scan --max-depth` >= 0 com 0 valendo (o `or 4` ignorava) e `--fuzzy-threshold` em 0–1 (0 idem). `cli.main` captura exceção inesperada: mensagem limpa + código 1, detalhe só no log debug (sem traceback cru); lote não aborta por um item (`download_urls`, `lucky`, discografia e seleção via `_baixar_sem_abortar`; auth continua subindo). Capa: `_cover` não força mais `org` com `og_cover` — Apple HQ segue maior que couber e o fallback Tidal respeita `embedded/saved_art_size` (inclusive o `cover_size` do COMMENT; cenário falso serve os tamanhos da CDN). `ALL_PROXY`/`all_proxy` lidos em `proxy_efetivo` depois do `HTTPS_PROXY` (README prometia; teste do retro limpa a variável). README corrigido: só `.m3u8`, seleção é TUI, lista só-do-qobuz sem modo atalho/capa Apple/limit-rate/hooks, deps a-Shell completas (ultra-core/prompt_toolkit/tqdm), códigos de saída documentados, bullet duplicado removido. Código morto removido (confirmado sem uso): `undo_artists`, `accent_preview` (+ imports órfãos), `nome_do_motor`/`melhor_match`, `formatar_taxa`, `_probe_playback_quality`, `parse_selection` (+ teste dele). Piso de cobertura 80% no `pyproject.toml` (medido 81,76%; CI exige quando o dono acrescentar `--cov=tidal_dl` ao `tests.yml`); `qualidade. yml` com espaço segue aguardando renomeação manual. 22 testes novos em `test_restantes_fatia3.py` (20 falhavam antes; 2 travam o já coerente), 898 no total | `tidal_dl/cli.py`, `tidal_dl/library_cmd.py`, `tidal_dl/favorites_sync.py`, `tidal_dl/artist_review.py`, `tidal_dl/commands.py`, `tidal_dl/core.py`, `tidal_dl/downloader.py`, `tidal_dl/net.py`, `tidal_dl/color.py`, `tidal_dl/fuzzy.py`, `tidal_dl/rede.py`, `tidal_dl/settings.py`, `pyproject.toml`, `tests/unit/test_restantes_fatia3.py`, `tests/unit/test_core.py`, `tests/unit/test_bloco_download_lote3.py`, `tests/unit/test_retro_completo.py`, `tests/unit/scenario.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `todo.md` |

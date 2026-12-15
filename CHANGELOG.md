@@ -1,7 +1,32 @@
 # Changelog
 
-## Não lançado
+## [0.5.3] - 2026-12-14
 
+- **Retroativos iguais ao qobuz-dl-ultra 2.7.1:** `tidal-dl tags` ganha
+  os três modos do irmão -- `--tags-only` (só tags; a Apple não é
+  consultada), `--covers-only` (só a capa embutida; nenhuma tag de
+  metadado é regravada) e `--both`/padrão (tags e capas; em terminal,
+  sem flag ele pergunta o que atualizar) -- mais `--force-covers`
+  (troca sempre que a Apple devolver uma capa validada, mesmo se for
+  pior; com `--tags-only` avisa que não tem efeito). **Mudança de
+  comportamento:** o `tags` padrão agora também procura a capa
+  Apple/iTunes validada (mesma busca/prova de identidade do download) e
+  troca a embutida quando ela tem resolução maior -- antes a capa era
+  sempre preservada; quem não quer isso usa `--tags-only`. Sem login,
+  com `--offline` ou sem ID identificável a capa não é pesquisada.
+  Entram também `--suggest-names` (só leitura: sugere artistas com
+  vírgula no nome para a nova chave `artists_with_comma` do config.ini,
+  separada por `;`, que passa a proteger esses nomes na quebra
+  multivalorada do download e do retroativo), `--report [ARQUIVO]`
+  (só leitura: relatório HTML, ou CSV se o nome terminar em `.csv`, do
+  que está faltando na pasta) e `--continuous-track-numbers` no
+  retroativo (numeração 1..N em multi-disco com a lista completa vinda
+  da API; a chave `continuous_track_numbers = true` também vale).
+  `tidal-dl lyrics` ganha `--refazer-pausas`: só olha letras do Tidal
+  já gravadas que têm ♪ ♪ ♪ e só regrava as em que as pausas mudam
+  pela regra atual (marcador explícito com pausa de 3 s ou mais), sem
+  inserir nem trocar nenhuma outra letra e sem usar o progresso do
+  `lyrics` normal (`--resume`/`--incremental` são ignorados com aviso).
 - **`--find-duplicates` na raiz, igual ao qobuz:** a flag legada
   `--find-duplicates [PASTA]` (sem pasta, a do `config.ini`) lista os
   grupos de faixas repetidas agrupando pelo fingerprint de áudio

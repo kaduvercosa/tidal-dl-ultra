@@ -16,12 +16,25 @@ substitui. Salvaguardas iguais às do qobuz: ``--dry-run``,
 undo (``--undo``/``--undo-list``/``--no-undo``/``--undo-force``, cobrindo
 letra embutida e ``.lrc``; ver ``retro_journal``). Sem login, a cascata
 roda sem o provedor Tidal, como antes.
+
+``--refazer-pausas`` espelha o modo homônimo do qobuz: só olha arquivos
+cuja letra embutida já tem ``♪ ♪ ♪`` e só regrava os em que as pausas
+mudam pela regra atual; não insere nem troca nenhuma outra letra e não
+usa o progresso do ``lyrics`` normal. Adaptação ao dado do Tidal: lá a
+letra do serviço traz linhas vazias de pausa com o fim do verso
+conhecido; aqui a letra sincronizada do Tidal é LRC (sem fim de verso),
+então o marcador explícito é a linha vazia/``♪`` do LRC e a pausa é
+medida dele até o próximo verso (símbolo só com 3 s ou mais). Só
+letras de fonte Tidal (ou sem fonte registrada) são refeitas, pelo
+``TIDALTRACKID`` gravado; letra bilíngue não é tocada (a consulta ao
+Tidal não entrega tradução -- quem decide é o ``lyrics`` normal).
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
+import re
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -39,6 +52,11 @@ class AudioInfo:
     has_lyrics: bool = False
     track_id: Optional[int] = None
     isrc: str = ""
+    # Letra embutida e sua origem (p/ o --refazer-pausas decidir sem rede).
+    lyrics_text: str = ""
+    lyrics_source: str = ""
+    lyrics_lang: str = ""
+    lyrics_bilingual: bool = False
 
 
 def _value(tags: Any, *keys: str) -> str:
@@ -92,7 +110,8 @@ def read_audio_info(path: str) -> AudioInfo:
         artist = _value(tags, "TPE1", "artist")
         title = _value(tags, "TIT2", "title")
         album = _value(tags, "TALB", "album")
-        existing = bool(tags.getall("USLT") if hasattr(tags, "getall") else False)
+        uslt = tags.getall("USLT") if hasattr(tags, "getall") else []
+        existing = str(uslt[0].text) if uslt and uslt[0].text else ""
         isrc = _value(tags, "TSRC")
         brutas = {}
         if hasattr(tags, "getall"):
@@ -103,8 +122,17 @@ def read_audio_info(path: str) -> AudioInfo:
             comm = tags.getall("COMM")
             if comm:
                 brutas["COMMENT"] = [str(comm[0].text[0])] if comm[0].text else []
+            if uslt and getattr(uslt[0], "desc", ""):
+                # No MP3 a fonte é a descrição do USLT (ver write_lyrics).
+                brutas.setdefault("LYRICS_SOURCE", [str(uslt[0].desc)])
     track_id, _album_id = extrair_ids(brutas)
-    return AudioInfo(path, artist, title, album, bool(existing), track_id, isrc)
+    return AudioInfo(
+        path, artist, title, album, bool(existing), track_id, isrc,
+        lyrics_text=str(existing or ""),
+        lyrics_source=_value(brutas, "LYRICS_SOURCE"),
+        lyrics_lang=_value(brutas, "LYRICS_LANG"),
+        lyrics_bilingual=_value(brutas, "LYRICS_BILINGUAL") in ("1", "true", "True"),
+    )
 
 
 def write_lyrics(path: str, plain: str, synced: str, source: str = "",
@@ -217,6 +245,58 @@ def iter_audio_files(root: str):
                 yield os.path.join(folder, name)
 
 
+_LRC_LINHA = re.compile(
+    r"^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]\s*(.*)$")
+_SIMBOLO_PAUSA = "♪ ♪ ♪"
+_PAUSA_MINIMA_MS = 3000  # mesma regra do qobuz: só pausas de 3 s ou mais
+
+
+def _tempo_ms(minutos: str, segundos: str, fracao: Any) -> int:
+    ms = int(minutos) * 60000 + int(segundos) * 1000
+    if fracao:
+        ms += int(str(fracao).ljust(3, "0")[:3])
+    return ms
+
+
+def refazer_pausas_lrc(synced: str) -> str:
+    """LRC do Tidal com as pausas ♪ ♪ ♪ refeitas pela regra atual.
+
+    Marcador explícito = linha LRC vazia ou só com o símbolo. O símbolo
+    fica (no tempo do marcador) só quando o próximo verso começa 3 s ou
+    mais depois dele; marcador de pausa curta sai. Linhas sem marca de
+    tempo e versos passam intactos. Ver o topo do módulo p/ a adaptação
+    (o LRC do Tidal não traz o fim do verso, como a API do Qobuz).
+    """
+    linhas = []
+    for linha in str(synced or "").splitlines():
+        achado = _LRC_LINHA.match(linha.strip())
+        if not achado:
+            if linha.strip():
+                linhas.append((None, linha))
+            continue
+        tempo = _tempo_ms(achado.group(1), achado.group(2), achado.group(3))
+        texto = achado.group(4).strip()
+        linhas.append((tempo, texto, linha.strip()))
+    saida = []
+    for indice, item in enumerate(linhas):
+        if item[0] is None:
+            saida.append(item[1])
+            continue
+        tempo, texto, original = item
+        if texto and texto != _SIMBOLO_PAUSA:
+            saida.append(original)
+            continue
+        proximo = next(
+            (outro[0] for outro in linhas[indice + 1:]
+             if outro[0] is not None and outro[1] and outro[1] != _SIMBOLO_PAUSA),
+            None,
+        )
+        if proximo is not None and proximo - tempo >= _PAUSA_MINIMA_MS:
+            marca = original.split("]", 1)[0] + "]"
+            saida.append(f"{marca} {_SIMBOLO_PAUSA}")
+    return "\n".join(saida)
+
+
 def _settings_efetivo(args: Any, settings: Any) -> Any:
     """Settings do comando: config + ``--provedor`` (vence o config.ini)."""
     provedores = getattr(args, "lyrics_providers", None)
@@ -279,13 +359,26 @@ async def cmd_lyrics(
     fallback = bool(getattr(settings, "lyrics_fallback", True))
     only_synced = bool(getattr(settings, "only_synced_lyrics", False))
     embed = bool(getattr(settings, "embed_lyrics", True))
-    stats = {"found": 0, "updated": 0, "skipped": 0, "missing": 0, "failed": 0}
-    progresso = abrir_progresso(
-        journal_base, "lyrics", root,
-        resume=bool(getattr(args, "resume", False)),
-        incremental=bool(getattr(args, "incremental", False)),
-        dry_run=dry, ui=ui,
-    )
+    refazer = bool(getattr(args, "refazer_pausas", False))
+    stats = {"found": 0, "updated": 0, "skipped": 0, "missing": 0, "failed": 0,
+             "updated_pausas": 0, "unchanged_pausas": 0}
+    if refazer:
+        # --refazer-pausas nunca usa o progresso do lyrics normal: ele só
+        # confere pausas e não pode marcar como "feito" arquivos que o
+        # lyrics normal ainda precisa analisar (mesmo aviso do qobuz).
+        if getattr(args, "incremental", False) or getattr(args, "resume", False):
+            ui.warn(
+                "--resume e --incremental não valem com --refazer-pausas "
+                "(este modo não grava progresso); a pasta toda é conferida."
+            )
+        progresso = None
+    else:
+        progresso = abrir_progresso(
+            journal_base, "lyrics", root,
+            resume=bool(getattr(args, "resume", False)),
+            incremental=bool(getattr(args, "incremental", False)),
+            dry_run=dry, ui=ui,
+        )
     diario = None
     if journal_base and not dry and not getattr(args, "no_undo", False):
         try:
@@ -311,10 +404,87 @@ async def cmd_lyrics(
         ui.banner("TIDAL-DL-ULTRA  ·  LETRAS RETROATIVAS")
         ui.kv("Pasta", root)
         ui.kv("Arquivos", f"{len(files)}" + (f" (+{pulados} pulados)" if pulados else ""))
-        ui.kv("Modo", "simulação" if dry else ("substituir existentes" if force else "preencher ausentes"))
+        if refazer:
+            ui.kv("Modo", "refazer pausas ♪ ♪ ♪ (só letras do Tidal que já "
+                          "têm o símbolo; nada mais é inserido nem trocado)"
+                  + (" -- simulação (--dry-run)" if dry else ""))
+        else:
+            ui.kv("Modo", "simulação" if dry else ("substituir existentes" if force else "preencher ausentes"))
         if workers > 1:
             ui.kv("Workers", workers)
         semaforo = asyncio.Semaphore(workers)
+
+        async def processar_refazer(label: str, path: str, info: Any) -> str:
+            """``--refazer-pausas`` de um arquivo; devolve o status."""
+            from ultra_core.letras.engine import pause_marks  # noqa: PLC0415
+
+            pausas_atuais = pause_marks(info.lyrics_text)
+            # Filtro local, sem rede: só entra quem tem letra do Tidal
+            # (ou sem fonte registrada) que já traz o símbolo.
+            if not info.has_lyrics or not info.lyrics_text:
+                stats["unchanged_pausas"] += 1
+                ui.skip(f"{label}: Arquivo sem letra: nada a refazer")
+                return "sem_letra"
+            if not pausas_atuais:
+                stats["unchanged_pausas"] += 1
+                ui.skip(f"{label}: A letra não tem ♪ ♪ ♪: nada a refazer")
+                return "sem_pausas"
+            fonte = (info.lyrics_source or "").strip()
+            if fonte and fonte.casefold() != "tidal":
+                stats["unchanged_pausas"] += 1
+                ui.skip(f"{label}: Letra de {fonte}: só letras do Tidal "
+                        "são refeitas")
+                return "outro_provedor"
+            if info.lyrics_bilingual:
+                stats["unchanged_pausas"] += 1
+                ui.skip(f"{label}: Letra bilíngue: o Tidal hoje entrega "
+                        "outro tipo de letra (tradução nova ou removida); "
+                        "rode o lyrics sem --refazer-pausas")
+                return "bilingue"
+            if api is None or not info.track_id:
+                stats["unchanged_pausas"] += 1
+                ui.warn(f"{label}: sem TIDALTRACKID gravado ou sem login: "
+                        "nada alterado")
+                return "sem_id"
+            resposta = await api.get_lyrics(info.track_id)
+            synced = lyrics.synced_lyrics(resposta)
+            if not synced:
+                stats["unchanged_pausas"] += 1
+                ui.skip(f"{label}: O Tidal não tem letra sincronizada para "
+                        "esta faixa hoje; nada alterado")
+                return "sem_sincronizada"
+            refeita = refazer_pausas_lrc(synced)
+            novas = pause_marks(refeita)
+            if novas == pausas_atuais:
+                stats["unchanged_pausas"] += 1
+                ui.skip(f"{label}: Pausas já corretas ({len(pausas_atuais)})")
+                return "pausas_corretas"
+            stats["updated_pausas"] += 1
+            stats["updated"] += 1
+            if dry:
+                ui.info(f"{label}: Pausas ♪ ♪ ♪ refeitas: "
+                        f"{len(pausas_atuais)} → {len(novas)} (simulação)")
+                return "pausas_refeitas"
+            snap = (
+                await asyncio.to_thread(diario.snapshot, path)
+                if diario is not None else None
+            )
+            plain = lyrics.plain_lyrics(resposta)
+            idioma = info.lyrics_lang or "unknown"
+            if embed:
+                await asyncio.to_thread(
+                    write_lyrics, path, plain, refeita, "Tidal", idioma, False,
+                )
+            if save_lrc:
+                lrc_path = os.path.splitext(path)[0] + ".lrc"
+                await asyncio.to_thread(
+                    _gravar_lrc, lrc_path, refeita, "Tidal", idioma,
+                )
+            if diario is not None:
+                await asyncio.to_thread(diario.record, snap)
+            ui.ok(f"{label}: Pausas ♪ ♪ ♪ refeitas: "
+                  f"{len(pausas_atuais)} → {len(novas)}")
+            return "pausas_refeitas"
 
         async def processar(index: int, path: str) -> None:
             async with semaforo:
@@ -322,7 +492,9 @@ async def cmd_lyrics(
                 try:
                     info = await asyncio.to_thread(read_audio_info, path)
                     label = f"[{index}/{len(files)}] {info.artist} - {info.title}".strip(" -")
-                    if not info.artist or not info.title:
+                    if refazer:
+                        status = await processar_refazer(label, path, info)
+                    elif not info.artist or not info.title:
                         stats["missing"] += 1
                         status = "sem_tags"
                         ui.warn(f"{label}: tags ARTIST/TITLE ausentes")
@@ -417,12 +589,20 @@ async def cmd_lyrics(
         if progresso is not None:
             progresso.finish()
         ui.section("RESULTADO")
-        for key, label in (
-            ("found", "Com letra encontrada"), ("updated", "Atualizados"),
-            ("skipped", "Já tinham letra"), ("missing", "Sem letra"),
-            ("failed", "Falhas"),
-        ):
-            ui.kv(label, stats[key])
+        if refazer:
+            for key, label in (
+                ("updated_pausas", "Pausas refeitas"),
+                ("unchanged_pausas", "Sem alteração"),
+                ("failed", "Falhas"),
+            ):
+                ui.kv(label, stats[key])
+        else:
+            for key, label in (
+                ("found", "Com letra encontrada"), ("updated", "Atualizados"),
+                ("skipped", "Já tinham letra"), ("missing", "Sem letra"),
+                ("failed", "Falhas"),
+            ):
+                ui.kv(label, stats[key])
         if diario is not None and diario.recorded:
             ui.kv("Undo", f"{diario.recorded} arquivo(s) -- `tidal-dl lyrics --undo` desfaz")
         return 1 if stats["failed"] else 0

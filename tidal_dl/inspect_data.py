@@ -57,7 +57,7 @@ MIN_COVER_SIDE = 500
 ISSUES = {
     "no_cover": (
         "Sem capa",
-        "Sem imagem embutida; baixar de novo com capa ou embutir manualmente.",
+        "Sem imagem embutida. `tags --covers-only` pode resolver.",
     ),
     "small_cover": (
         f"Capa pequena (< {MIN_COVER_SIDE}px)",
