@@ -1,6 +1,6 @@
 # Changelog
 
-## Não lançado
+## [0.5.4] - 2026-12-14
 
 - **Visual unificado com o qobuz-dl-ultra (ultra-core 0.6):** todos os
   modos passam a usar o desenho único do núcleo
@@ -28,8 +28,7 @@
   configuração, como o irmão; o índice da árvore de download mostra só
   o número da faixa (`[01]`, como o qobuz) e o booklet conclui com
   `└─ Concluído: Digital Booklet.txt`. Dependência sobe para
-  `ultra-core>=0.6.0,<0.7` (o CI só fica verde depois que o
-  ultra-core 0.6.0 for publicado no PyPI).
+  `ultra-core>=0.6.0,<0.7` (ultra-core 0.6.0 publicado no PyPI).
 
 ## [0.5.3] - 2026-12-14
 
