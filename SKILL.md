@@ -11,7 +11,7 @@ Downloader de terminal para o Tidal (Lossless/Hi-Res, FLAC 16-bit/44,1 kHz
 ou 24-bit com taxa por faixa), irmão do qobuz-dl-ultra: mesma organização de pastas/nomes, mesmo
 catálogo local (`library.db`), mesma sentinela `.streamrip.json`. Uma
 biblioteca que mistura os dois serviços funciona com os dois programas.
-Versão do pacote: `0.5.6` (`tidal_dl/__init__.py`).
+Versão do pacote: `0.5.7` (`tidal_dl/__init__.py`).
 
 ## 2. Regras que não se quebram
 
@@ -413,8 +413,8 @@ Versão do pacote: `0.5.6` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest`: 1019 testes (2026-12-15, fatia EPERM do a-Shell sobre a
-  release 0.5.6/ultra-core 0.8.0 do PyPI; 1004 na 0.5.6, 989 na 0.5.5).
+- `pytest`: 1019 testes (2026-12-15, release 0.5.7 sobre o ultra-core
+  0.8.0 do PyPI; 1004 na release 0.5.6, 989 na 0.5.5).
   Cobertura com piso de 80% no `pyproject.toml` (`[tool.coverage]`;
   `pytest --cov` exige, medido 81,76% em 2026-12-14). O CI só exige o
   piso quando o `tests.yml` ganhar `--cov=tidal_dl` (manual, ver
@@ -456,13 +456,15 @@ Estado em 2026-12-15: paridade sobre o ultra-core 0.8.0 (publicado no
 PyPI antes dos programas, na ordem combinada); a 0.5.5 reúne a fatia
 tags/resumo (ultra-core 0.7, PR #53) e a qualidade real (ultra-core
 0.8, PR #54), dependência `ultra-core>=0.8.0,<0.9`; a 0.5.6 (PR #55)
-iguala a numeração de disco/faixa à do qobuz. Resta a fase 5
+iguala a numeração de disco/faixa à do qobuz e a 0.5.7 (PR #56)
+corrige o EPERM do a-Shell com `directory ~/...`. Resta a fase 5
 (reavaliar um terceiro serviço como adaptador), sem prazo.
 
 ## 6. Registro de alterações
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-15 | **Release 0.5.7:** EPERM do a-Shell com `directory ~/...` (PR #56); versão 0.5.6 → 0.5.7, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.7 datada; 1019 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **EPERM do a-Shell (`directory ~/...`):** foto do iPhone (álbum 22 faixas + 5 vídeos, `--multi-tags`) morria após o cabeçalho com `[Errno 1]` na raiz do container — `~/...` expandia pelo `$HOME` do Python, um nível acima do `Documents` (`~` do shell), e a correção iOS só tratava caminho relativo. `directory`/`video_directory` normalizadas/validadas na partida (`utils.normalizar_pasta_download`, via `settings._normalizar_pastas`: estrito no `validate`, best-effort na leitura p/ doctor/offline; assistente e doctor na mesma regra): iOS `~/...`/relativo/absoluto de container sem `/Documents` (inclusive UUID antigo) → dentro de `~/Documents` preservando o resto, externo (iCloud) intacto, vazio/raiz recusado nomeando chave+caminho; pasta de trabalho de álbum/playlist/vídeo criada antes do cabeçalho com erro nomeando o caminho; `disk_usage` best-effort (`StorageCheck.erro`, aviso e segue); isolamento por item igual ao qobuz (makedirs/dedup de faixa/vídeo e preparação da playlist dentro do try; `PreviewOnly` de vídeo = falha do item com aviso + `[INCOMPLETE]`, não FATAL); três furos: tag `[FLAC]` provisória sai na qualidade desconhecida/vazia (álbum, parcial por exceção, avulsa, playlist-as-albums, álbum só de vídeos), rótulo longo do cabeçalho empilha inteiro em 40 colunas (`QUALIDADE DO PLAYBACK`, wrapper em `ui.header` só quando o núcleo truncaria) e diagnóstico `44,1 kHz` com vírgula (pasta/tags mantêm ponto); 15 testes novos em `test_ashell_eperm.py` (caso da foto em iOS simulado: álbum+vídeos, nada na raiz do container), 1019 no total, Ruff/Vulture limpos, mypy só os 3 pré-existentes de `lyrics.py`; sem merge/publicação nesta fatia | `tidal_dl/utils.py`, `tidal_dl/settings.py`, `tidal_dl/downloader.py`, `tidal_dl/armazenamento.py`, `tidal_dl/ui.py`, `tidal_dl/assistente.py`, `tidal_dl/doctor.py`, `tests/unit/test_ashell_eperm.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Release 0.5.6:** numeração de disco/faixa igual ao qobuz (PR #55); versão 0.5.5 → 0.5.6, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.6 datada; 1004 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Numeração de disco/faixa igual ao qobuz:** um índice só em árvore/barra paralela/resumo pelo `format_index` do ultra-core (`[01/03]` 1 disco — antes a árvore passava `total=None` com comentário desatualizado e mostrava `[01]`; `[01.01]` multi — antes o resumo recalculava posição/total `[01/06]`; `[03/12]`/`[03]` avulsa com/sem total — resumo era `[01/01]`; `[01/20]` playlist — árvore era `[01]`), resumo com índice pronto por item (`TrackResult.indice`/`disc`); `TRACKTOTAL` por disco consistente em álbum (já era, agora contado na lista completa pré-blacklist, contínua pela posição original), avulsa, playlist, `--playlist-as-albums`, `--tag-only` e retroativo (buscam a lista completa do álbum no multi com cache; sem ela omite/preserva, nunca o total do álbum disfarçado; `metadata.total_do_disco` é a regra única e o `build_tags` omite no multi sem total explícito; `inspect --comparar` idem); disco no `.report.json` (`numero` `01.01` no multi, fim do intercalado 01,01,02,02 — o report do núcleo não tem campo de disco) e na sentinela (`disc`/`disc_total`, retry mostra `01.01. Título`, leitura antiga mantida); nome/pastas `CD 01`/one-dir/tracklist intactos; cenário falso com número por disco realista (antes toda faixa multi era nº 1); 15 testes novos em `test_numeracao_disco_faixa.py` + snapshots `[01]`→`[01/02]` atualizados, 1004 no total | `tidal_dl/downloader.py`, `tidal_dl/metadata.py`, `tidal_dl/core.py`, `tidal_dl/tags_cmd.py`, `tidal_dl/inspect_cmd.py`, `tidal_dl/retry_missing.py`, `tests/unit/test_numeracao_disco_faixa.py`, `tests/unit/scenario.py`, `tests/unit/test_downloader.py`, `tests/unit/test_ui_config_ultra_core.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

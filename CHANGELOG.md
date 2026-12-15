@@ -1,6 +1,6 @@
 # Changelog
 
-## [Não lançado]
+## [0.5.7] - 2026-12-15
 
 - **EPERM do a-Shell com `directory ~/...`:** no iPhone o álbum
   mostrava o cabeçalho e morria com `[Errno 1] Operation not
