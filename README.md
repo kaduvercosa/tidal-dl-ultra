@@ -1,5 +1,7 @@
 # 𝗧𝗜𝗗𝗔𝗟-𝗗𝗟 𝗨𝗟𝗧𝗥𝗔
 
+[![Versão PyPI](https://img.shields.io/pypi/v/tidal-dl-ultra.svg)](https://pypi.org/project/tidal-dl-ultra/) [![Downloads PyPI](https://static.pepy.tech/personalized-badge/tidal-dl-ultra?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/tidal-dl-ultra) ![Docker Image CI](https://github.com/kaduvercosa/tidal-dl-ultra/actions/workflows/docker.yml/badge.svg) [![codecov](https://codecov.io/gh/kaduvercosa/tidal-dl-ultra/branch/master/graph/badge.svg)](https://codecov.io/gh/kaduvercosa/tidal-dl-ultra)
+
 __Baixe músicas Lossless e Hi-Res do [Tidal](https://tidal.com/) direto do terminal — inclusive no iPhone/iPad com o [a-Shell](https://holzschu.github.io/a-Shell_iOS/).__
 
 Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome de arquivo, mesmos marcadores `[IN PROGRESS]`/`[INCOMPLETE]`, mesmo catálogo local (`library.db`), scan, sync de favoritos e `doctor`. Uma biblioteca que mistura os dois serviços funciona com os dois programas.
