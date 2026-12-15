@@ -1,5 +1,40 @@
 # Changelog
 
+## [Não lançado]
+
+- **Tags retroativas sem apagar à toa:** o diff do `tidal-dl tags`
+  passa a modelar a preservação do núcleo (parte do que já está no
+  arquivo), então campo preservado -- ex.: `COVER_SOURCE` com a capa
+  mantida -- não vira mais diff fantasma (`'Apple/iTunes' -> (vazio)`)
+  nem regravação que nunca converge. Sem mudança real de valor (e sem
+  troca de capa) o arquivo não é regravado, no modo pela API, na
+  normalização local e no `--covers-only` sem troca (que também não
+  diz mais "regravado"). **Mudança de comportamento:** campo factual
+  que a API devolve vazio/ausente (BPM, ReplayGain de faixa, ISRC,
+  BARCODE, COPYRIGHT, LABEL, DATE, totais de faixa/disco, RELEASETYPE,
+  MEDIATYPE, sorts e IDs do Tidal) não apaga mais o valor existente --
+  ausência preserva, só valor novo substitui, igual ao qobuz. Remoção
+  automática só nos booleanos explícito/coletânea (ausência é o valor)
+  e no `YEAR` quando há `DATE`. Toggle `no_*_tag`/`no_link_tags`
+  ligado remove o campo de arquivo existente também no download (antes
+  só omitia do dicionário novo e o valor velho ficava). Letra MP3: a
+  plana vai no `TXXX:UNSYNCEDLYRICS` e o frame existente é preservado
+  quando só a sincronizada é nova.
+- **Resumo final no desenho único (ultra-core 0.7):** o resumo de
+  download sai da caixa antiga de 48 colunas com notas em texto livre
+  cinza para o `summary_downloads` estruturado do núcleo sobre
+  `Apresentacao`: largura `min(72, terminal-1)`, pares
+  `Rótulo: valor` com só o rótulo em `accent_color`, respiro entre
+  seções, itens resumidos (primeiros 5 + `… e mais N faixas`; falhas
+  e puladas sempre todas, com marcador de atenção/erro), prefixo curto
+  `[01/15]` com continuação alinhada, qualidade/diagnóstico em frase
+  única (empilhados no estreito, lado a lado no largo) e decimais com
+  vírgula. Vale para álbum/faixa/playlist/vídeo, lote e o resumo do
+  `retry`. Dependência sobe para `ultra-core>=0.7.0,<0.8` (o
+  `requirements.txt`, defasado em `<0.6`, acompanha): **o CI só fica
+  verde depois que o ultra-core 0.7.0 for publicado no PyPI** -- ordem
+  de merge/publicação é núcleo primeiro, este programa depois.
+
 ## [0.5.4] - 2026-12-14
 
 - **Visual unificado com o qobuz-dl-ultra (ultra-core 0.6):** todos os

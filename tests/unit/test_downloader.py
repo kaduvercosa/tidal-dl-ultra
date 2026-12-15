@@ -64,9 +64,9 @@ def test_resumo_explicita_limite_do_catalogo_e_indice(tmp_path, capsys):
     run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
     assert "RESUMO DO ÁLBUM" in out
-    assert "[faixa 01/02] Song1" in out
-    assert "Diagnóstico de qualidade:" in out
-    assert "Qualidade entregue:" in out and "16bit/44.1kHz" in out
+    assert "[01/02] Song1" in out
+    assert "Diagnóstico:" in out
+    assert "Qualidade entregue:" in out and "16bit/44,1kHz" in out
 
 
 def test_tags_sao_gravadas_no_arquivo_final_e_nao_no_temporario(tmp_path, monkeypatch):
@@ -427,7 +427,7 @@ def test_resumo_mostra_puladas_falhas_e_fallback(tmp_path, capsys):
     run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
     assert "RESUMO DO ÁLBUM" in out and "1/2" in out
-    assert "Ajuste automático de qualidade" in out
+    assert "ajuste automático de qualidade" in out
     assert "alvo" in out and "entregue" in out and "Falhas" in out
 
 

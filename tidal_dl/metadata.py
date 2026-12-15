@@ -16,9 +16,15 @@ existente fica quando nenhuma nova é entregue. Sem ``--multi-tags``,
 ``ARTIST`` etc. continuam texto único ``"A, B"``; com a opção, os
 artistas estruturados do modelo viram valores múltiplos de verdade no
 mesmo campo (igual ao qobuz; não há campos plurais ARTISTS/...). Os
-toggles ``--no-*-tag`` omitem a tag correspondente; gênero, compositor,
+toggles ``--no-*-tag`` omitem a tag correspondente E removem o valor
+velho de arquivo existente (``campos_desligados`` vira ``remover_chaves``
+na gravação, no download e no retroativo ``tags``); gênero, compositor,
 regente, conjunto, obra e créditos não têm dado no modelo da API v1
-(ver ``build_tags``), então esses toggles hoje só garantem a omissão.
+(ver ``build_tags``), então esses toggles hoje só garantem a omissão e a
+remoção do que já estava gravado. Campo factual que a API devolve vazio
+não apaga o valor existente: ausência preserva, só valor novo substitui
+(remoção automática só nos booleanos explícito/coletânea, cuja ausência
+é o valor, e no ``YEAR`` quando há ``DATE``).
 O COMMENT
 técnico segue o mesmo formato do qobuz (``Fonte:``/``Qualidade:``/...),
 com o vocabulário do Tidal; as link tags ``TIDAL_*_URL`` derivam dele no
@@ -56,6 +62,61 @@ _ARTIGOS_SORT = (
     "The ", "A ", "An ", "Os ", "As ", "O ", "Los ", "Las ", "El ", "La ",
     "Les ", "Le ", "L'", "Die ", "Das ", "Der ", "Gli ", "I ", "Il ",
 )
+
+# Toggle ``no_<nome>_tag`` do config.ini -> campos que ele desliga.
+# Espelha o que ``build_tags`` omite no download e cobre também os
+# campos que a API não traz (GENRE/COMPOSER/...): em arquivo existente
+# eles podem estar gravados, e o toggle manda removê-los (não só omitir
+# do dicionário novo). Créditos são os campos de crédito sem toggle
+# próprio (compositor/regente têm o deles). Download e retroativo
+# ``tags`` usam o mesmo mapa (``campos_desligados``).
+CAMPOS_POR_TOGGLE = {
+    "album_artist": ("ALBUMARTIST", "ALBUMARTISTSORT"),
+    "album_title": ("ALBUM",),
+    "track_artist": ("ARTIST", "ARTISTSORT"),
+    "track_title": ("TITLE",),
+    "release_date": ("DATE", "YEAR"),
+    "media_type": ("MEDIATYPE",),
+    "release_type": ("RELEASETYPE",),
+    "genre": ("GENRE",),
+    "track_number": ("TRACKNUMBER",),
+    "track_total": ("TRACKTOTAL",),
+    "disc_number": ("DISCNUMBER",),
+    "disc_total": ("DISCTOTAL",),
+    "composer": ("COMPOSER",),
+    "conductor": ("CONDUCTOR",),
+    "ensemble": ("ENSEMBLE",),
+    "work": ("WORK",),
+    "credits": ("PERFORMER", "LYRICIST", "PRODUCER", "ENGINEER",
+                "MIXER", "ARRANGER"),
+    "replaygain": ("REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK",
+                   "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_ALBUM_PEAK"),
+    "explicit": ("ITUNESADVISORY", "EXPLICIT", "RATING"),
+    "copyright": ("COPYRIGHT",),
+    "label": ("LABEL",),
+    "upc": ("BARCODE",),
+    "isrc": ("ISRC",),
+}
+
+# Booleanos cuja AUSÊNCIA é o valor: a API diz que não é explícita/não é
+# coletânea, então a tag velha sai. Todo o resto é factual: API vazia
+# preserva o valor existente (só valor novo substitui).
+CAMPOS_BOOLEANOS = frozenset(
+    {"ITUNESADVISORY", "EXPLICIT", "RATING", "COMPILATION"}
+)
+
+
+def campos_desligados(settings: Any) -> frozenset:
+    """Campos que os toggles ``no_*_tag``/link do config mandam tirar."""
+    desligados: set[str] = set()
+    for nome, campos in CAMPOS_POR_TOGGLE.items():
+        if getattr(settings, f"no_{nome}_tag", False):
+            desligados.update(campos)
+    if getattr(settings, "no_link_tags", False):
+        desligados.update(vocabulario_tidal().campos_link)
+    elif getattr(settings, "no_album_url_tag", False):
+        desligados.add("TIDAL_ALBUM_URL")
+    return frozenset(desligados)
 
 
 def make_sort_name(name: str) -> str:
@@ -485,9 +546,11 @@ def _opcoes_download(tags: dict[str, Any], settings: Any = None):
     Com DATE no dicionário, um YEAR antigo do arquivo sai (o download não
     grava mais YEAR junto de DATE); sem DATE, o YEAR existente é preservado
     como qualquer outra tag desconhecida -- apagar seria perder o ano.
-    ``--no-link-tags`` desliga a derivação das TIDAL_*_URL do COMMENT;
-    ``--no-album-url-tag`` remove só a do álbum (``remover_chaves``
-    também bloqueia a derivação dela no núcleo).
+    ``--no-link-tags`` desliga a derivação das TIDAL_*_URL do COMMENT e
+    remove as que já estavam no arquivo; ``--no-album-url-tag`` remove só
+    a do álbum (``remover_chaves`` também bloqueia a derivação dela no
+    núcleo). Toggle ``no_*_tag`` ligado remove o campo do arquivo
+    existente, não só omite do dicionário (``campos_desligados``).
     """
     from ultra_core.tags import NOMES_COM_VIRGULA_PADRAO, OpcoesTags  # noqa: PLC0415
 
@@ -497,12 +560,9 @@ def _opcoes_download(tags: dict[str, Any], settings: Any = None):
     # Explícito/coletânea que a API diz que NÃO é: a tag velha sai (o qobuz
     # grava "" nesses campos; aqui ausência no dicionário + remoção é o
     # mesmo recado, sem deixar EXPLICIT=1 de uma gravação anterior).
-    remover |= {
-        chave for chave in ("ITUNESADVISORY", "EXPLICIT", "RATING", "COMPILATION")
-        if chave not in tags
-    }
-    if getattr(settings, "no_album_url_tag", False):
-        remover.add("TIDAL_ALBUM_URL")
+    # Campo factual ausente (BPM, ISRC, LABEL...) preserva o existente.
+    remover |= {chave for chave in CAMPOS_BOOLEANOS if chave not in tags}
+    remover |= campos_desligados(settings)
     return OpcoesTags(
         preservar_desconhecidas=True,
         multi_value_fields=frozenset(),

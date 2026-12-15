@@ -29,7 +29,16 @@ desconhecidas) é preservado pelo núcleo; letras existentes ficam
 da API v1 não captura gênero -- campo não verificado não se inventa nem
 se apaga), salvo se ``no_genre_tag`` estiver ligado; ReplayGain de álbum
 existente fica (só o manifesto de playback o traz, e retaguear não baixa
-áudio). Os toggles ``no_*_tag``/``no_link_tags``/``no_album_url_tag`` do
+áudio). Campo factual que a API devolve vazio/ausente (BPM, ISRC,
+BARCODE, COPYRIGHT, LABEL, DATE, totais, RELEASETYPE, MEDIATYPE, sorts,
+IDs, ReplayGain de faixa) NÃO apaga o valor existente: ausência
+preserva, só valor novo substitui -- igual ao qobuz. Remoção automática
+só nos booleanos explícito/coletânea (ausência é o valor) e no ``YEAR``
+quando há ``DATE``. Sem mudança real de valor (e sem troca de capa) o
+arquivo não é regravado: o diff parte do que já está no arquivo e
+modela a preservação do núcleo, então campo preservado (ex.:
+``COVER_SOURCE`` com a capa mantida) não vira diff fantasma nem
+regravação à toa. Os toggles ``no_*_tag``/``no_link_tags``/``no_album_url_tag`` do
 config.ini valem aqui como no download: campo desligado não é regravado
 e o valor velho sai do arquivo (ver ``_campos_desligados``). O
 ``multi_value_tags`` também vale (flag ``--multi-tags``/
@@ -69,7 +78,11 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from tidal_dl import ui
-from tidal_dl.metadata import vocabulario_tidal
+from tidal_dl.metadata import CAMPOS_BOOLEANOS, campos_desligados, vocabulario_tidal
+
+# Nome histórico interno; o mapa de toggles mora em metadata (download e
+# retroativo removem os mesmos campos de arquivo existente).
+_campos_desligados = campos_desligados
 
 EXTENSOES = {".flac", ".mp3", ".m4a"}
 
@@ -95,10 +108,12 @@ CAMPOS_NORMALIZADOS = frozenset(
     }
 )
 
-# Campos que a remontagem pela API manda: se a API não os traz, o valor
-# velho sai (é o "remonta o dicionário inteiro" do qobuz). Fora daqui,
-# ausência na API preserva o que está no arquivo (letra, gênero,
-# ReplayGain de álbum, vocabulário alheio).
+# Campos que a remontagem pela API pode substituir quando traz valor
+# novo. Ausência/vazio na API NÃO apaga o valor existente (campo factual
+# preserva, igual ao qobuz); remoção automática só nos booleanos de
+# CAMPOS_BOOLEANOS (explícito/coletânea: ausência é o valor) e no YEAR
+# quando há DATE. Fora daqui, o arquivo também preserva o que tem
+# (letra, gênero, ReplayGain de álbum, vocabulário alheio).
 CAMPOS_DA_API = frozenset(
     {
         "TITLE", "ARTIST", "ALBUMARTIST", "ALBUM",
@@ -113,53 +128,6 @@ CAMPOS_DA_API = frozenset(
 
 _RE_TRACK_URL = re.compile(r"tidal\.com/(?:browse/)?track/(\d+)")
 _RE_ALBUM_URL = re.compile(r"tidal\.com/(?:browse/)?album/(\d+)")
-
-# Toggle ``no_<nome>_tag`` do config.ini -> campos que ele desliga.
-# Espelha o que ``metadata.build_tags`` omite no download e cobre também
-# os campos que a API não traz (GENRE/COMPOSER/...): no retroativo eles
-# podem existir no arquivo, e o toggle manda removê-los. Créditos são os
-# campos de crédito sem toggle próprio (compositor/regente têm o deles).
-_CAMPOS_POR_TOGGLE = {
-    "album_artist": ("ALBUMARTIST", "ALBUMARTISTSORT"),
-    "album_title": ("ALBUM",),
-    "track_artist": ("ARTIST", "ARTISTSORT"),
-    "track_title": ("TITLE",),
-    "release_date": ("DATE", "YEAR"),
-    "media_type": ("MEDIATYPE",),
-    "release_type": ("RELEASETYPE",),
-    "genre": ("GENRE",),
-    "track_number": ("TRACKNUMBER",),
-    "track_total": ("TRACKTOTAL",),
-    "disc_number": ("DISCNUMBER",),
-    "disc_total": ("DISCTOTAL",),
-    "composer": ("COMPOSER",),
-    "conductor": ("CONDUCTOR",),
-    "ensemble": ("ENSEMBLE",),
-    "work": ("WORK",),
-    "credits": ("PERFORMER", "LYRICIST", "PRODUCER", "ENGINEER",
-                "MIXER", "ARRANGER"),
-    "replaygain": ("REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK",
-                   "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_ALBUM_PEAK"),
-    "explicit": ("ITUNESADVISORY", "EXPLICIT", "RATING"),
-    "copyright": ("COPYRIGHT",),
-    "label": ("LABEL",),
-    "upc": ("BARCODE",),
-    "isrc": ("ISRC",),
-}
-
-
-def _campos_desligados(settings: Any) -> frozenset:
-    """Campos que os toggles ``no_*_tag``/link do config mandam tirar."""
-    desligados: set[str] = set()
-    for nome, campos in _CAMPOS_POR_TOGGLE.items():
-        if getattr(settings, f"no_{nome}_tag", False):
-            desligados.update(campos)
-    if getattr(settings, "no_link_tags", False):
-        desligados.update(vocabulario_tidal().campos_link)
-    elif getattr(settings, "no_album_url_tag", False):
-        desligados.add("TIDAL_ALBUM_URL")
-    return frozenset(desligados)
-
 
 def _opcoes(settings: Any, remover: frozenset = frozenset()):
     """``OpcoesTags`` do retroativo: remoção + link tags + multi-tags.
@@ -209,7 +177,7 @@ class ResultadoArquivo:
     capa_outcome: str = "not_searched"
     capa_detalhe: str = ""
     capa_trocada: bool = False
-    gravado: bool = True  # False = covers-only sem nada a gravar
+    gravado: bool = True  # False = sem mudança real: arquivo intacto
 
 
 def iter_tag_files(root: str):
@@ -274,21 +242,28 @@ def _esperado(
 ) -> dict[str, list[str]]:
     """Como os campos ficam depois da regravação (prévia exata do diff).
 
-    Espelha o que ``gravar_tags`` faz com o dicionário entregue: normalização
-    de valores (multivalorado, espaços), ``YEAR``/``DATE`` no MP3/M4A (data
-    completa vence; ano sozinho vira a data), remoção explícita (incl. os
-    campos desligados pelos toggles do config) e link tags do Tidal
-    sincronizadas com o COMMENT entregue (ou o existente), salvo se
-    ``no_link_tags``/``no_album_url_tag`` desligarem a derivação.
+    Espelha o que ``gravar_tags`` faz com o dicionário entregue, partindo
+    do que já está no arquivo (``antes``): campo fora do dicionário é
+    PRESERVADO pelo núcleo (``COVER_SOURCE`` com a capa mantida, campo
+    factual que a API devolveu vazio, letra, vocabulário alheio), então
+    ele entra no esperado com o valor atual e não vira diff fantasma.
+    Sobre essa base aplica o dicionário normalizado (multivalorado,
+    espaços), a remoção explícita (incl. os campos desligados pelos
+    toggles do config), ``YEAR``/``DATE`` no MP3/M4A quando um dos dois
+    é regravado (data completa vence; ano sozinho vira a data) e as
+    link tags do Tidal sincronizadas com o COMMENT entregue (ou o
+    existente), salvo se ``no_link_tags``/``no_album_url_tag``
+    desligarem a derivação.
     """
     from ultra_core.tags import normalizar_tags, urls_do_comentario  # noqa: PLC0415
 
     vocabulario = vocabulario_tidal()
     remover = frozenset(remover) | _campos_desligados(settings)
-    novas = normalizar_tags(dicionario, _opcoes(settings))
+    novas = {chave: list(valores) for chave, valores in antes.items()}
+    novas.update(normalizar_tags(dicionario, _opcoes(settings)))
     for chave in remover:
         novas.pop(chave, None)
-    if ext != ".flac":
+    if ext != ".flac" and ("DATE" in dicionario or "YEAR" in dicionario):
         if novas.get("DATE"):
             novas.pop("YEAR", None)
         elif novas.get("YEAR"):
@@ -296,7 +271,7 @@ def _esperado(
     if ext == ".m4a":
         # tmpo/rtng são inteiros no contêiner: "120.0" volta como "120".
         for chave in ("BPM", "ITUNESADVISORY"):
-            if novas.get(chave):
+            if chave in dicionario and novas.get(chave):
                 try:
                     novas[chave] = [str(int(float(novas[chave][0])) or 1)
                                     if chave == "ITUNESADVISORY"
@@ -326,10 +301,9 @@ def _mudancas(
     remover: frozenset = frozenset(), settings: Any = None,
 ) -> list[str]:
     esperado = _esperado(antes, dicionario, ext, remover, settings)
-    chaves = sorted(
-        set(esperado) | set(remover) | _campos_desligados(settings)
-        | set(vocabulario_tidal().campos_link) | {"COVER_SOURCE"}
-    )
+    # Antes x esperado, sem conjunto forçado: campo preservado tem o
+    # mesmo valor dos dois lados e não aparece (nada de diff fantasma).
+    chaves = sorted(set(antes) | set(esperado))
     return [
         f"{chave}: {_resumo(antes.get(chave))} -> {_resumo(esperado.get(chave))}"
         for chave in chaves
@@ -345,10 +319,9 @@ def _diffs(
     from ultra_core.ui import DiffCampo  # noqa: PLC0415
 
     esperado = _esperado(antes, dicionario, ext, remover, settings)
-    chaves = sorted(
-        set(esperado) | set(remover) | _campos_desligados(settings)
-        | set(vocabulario_tidal().campos_link) | {"COVER_SOURCE"}
-    )
+    # Antes x esperado, sem conjunto forçado: campo preservado tem o
+    # mesmo valor dos dois lados e não aparece (nada de diff fantasma).
+    chaves = sorted(set(antes) | set(esperado))
     return [
         DiffCampo(
             chave,
@@ -370,11 +343,11 @@ def processar_arquivo(path: str, *, dry_run: bool = False,
                       settings: Any = None) -> ResultadoArquivo:
     """Normalização local (sem rede) de um arquivo: lê, diffa e regrava.
 
-    Regrava mesmo sem mudança de valor: a normalização também é do
-    contêiner (frame/átomo no lugar certo), e o relatório separa quem só
-    foi regravado de quem mudou de valor. Capa e vocabulário alheio são
-    preservados pelo núcleo (``capa=None`` + padrão de preservação).
-    Campo desligado por toggle ``no_*_tag`` do config sai do arquivo.
+    Sem mudança real de valor não regrava (``gravado=False``): arquivo
+    já normalizado fica intacto, sem tocar mtime nem diário de undo.
+    Capa e vocabulário alheio são preservados pelo núcleo (``capa=None``
+    + padrão de preservação). Campo desligado por toggle ``no_*_tag``
+    do config sai do arquivo (e conta como mudança).
     """
     from ultra_core.tags import gravar_tags, ler_tags  # noqa: PLC0415
 
@@ -384,13 +357,14 @@ def processar_arquivo(path: str, *, dry_run: bool = False,
     dicionario = _dicionario_normalizacao(antes)
     for chave in _campos_desligados(settings):
         dicionario.pop(chave, None)
+    mudancas = _mudancas(antes, dicionario, ext, settings=settings)
     resultado = ResultadoArquivo(
         path=path, rotulo=_rotulo(antes, path),
-        mudancas=_mudancas(antes, dicionario, ext, settings=settings),
+        mudancas=mudancas,
         diffs=_diffs(antes, dicionario, ext, settings=settings),
-        fonte="local",
+        fonte="local", gravado=bool(mudancas),
     )
-    if not dry_run:
+    if not dry_run and mudancas:
         gravar_tags(path, dicionario, capa=None,
                     opcoes=_opcoes(settings), vocabulario=vocabulario)
     return resultado
@@ -488,8 +462,12 @@ def _dicionario_da_api(
             if linha not in comentario:
                 comentario = f"{comentario}\n{linha}" if comentario else linha
         tags["COMMENT"] = comentario
+    # Campo factual ausente/vazio na API preserva o valor do arquivo
+    # (BPM, ISRC, LABEL, DATE, totais, sorts, IDs...): só valor novo
+    # substitui. Remoção automática só nos booleanos explícito/coletânea
+    # (ausência é o valor), no YEAR quando há DATE e nos toggles.
     remover = frozenset(
-        chave for chave in CAMPOS_DA_API if chave not in tags
+        chave for chave in CAMPOS_BOOLEANOS if chave not in tags
     ) | (frozenset({"YEAR"}) if tags.get("DATE") else frozenset())
     remover |= _campos_desligados(settings)
     return tags, remover
@@ -846,12 +824,21 @@ async def _processar_com_api(
             numeracao=numeracao, capa=capa_bytes, capa_fonte=capa_fonte,
             linhas_apple=linhas_apple if modo == "both" else (),
         )
-        gravado = True
+        gravado = None  # decide pelo diff abaixo
+    mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings)
+    diffs = _diffs(antes, dicionario, ext, remover, settings=settings)
+    if gravado is None:
+        # Sem mudança real de valor e sem troca de capa, não regrava:
+        # arquivo já correto fica intacto (nada de "regravado" à toa).
+        gravado = bool(mudancas or trocar)
+    elif not gravado:
+        # Covers-only sem troca nem linhas novas: nada é gravado, então
+        # nada pode aparecer como mudança (ex.: link tag órfã que a
+        # sincronização do COMMENT removeria se houvesse gravação).
+        mudancas, diffs = [], []
     resultado = ResultadoArquivo(
         path=path, rotulo=_rotulo(antes, path),
-        mudancas=_mudancas(antes, dicionario, ext, remover,
-                           settings=settings),
-        diffs=_diffs(antes, dicionario, ext, remover, settings=settings),
+        mudancas=mudancas, diffs=diffs,
         fonte="api", capa_outcome=outcome, capa_detalhe=detalhe,
         capa_trocada=trocar, gravado=gravado,
     )
@@ -1256,12 +1243,7 @@ async def cmd_tags(
                 "sem ID do Tidal gravado: só normalização local, já normalizado",
             ))
         else:
-            detalhes.append((
-                "Resultado",
-                "já normalizado"
-                + ("" if dry or not resultado.gravado
-                   else " (regravado sem mudança de valor)"),
-            ))
+            detalhes.append(("Resultado", "já normalizado"))
         if modo != "tags":
             detalhes.append(("Capa", _linha_capa(resultado)))
             if resultado.capa_detalhe and resultado.capa_outcome != "replaced":
