@@ -489,7 +489,9 @@ def _opcoes_download(tags: dict[str, Any], settings: Any = None):
     ``--no-album-url-tag`` remove só a do álbum (``remover_chaves``
     também bloqueia a derivação dela no núcleo).
     """
-    from ultra_core.tags import OpcoesTags  # noqa: PLC0415
+    from ultra_core.tags import NOMES_COM_VIRGULA_PADRAO, OpcoesTags  # noqa: PLC0415
+
+    from tidal_dl.settings import nomes_com_virgula  # noqa: PLC0415
 
     remover = {"YEAR"} if tags.get("DATE") else set()
     # Explícito/coletânea que a API diz que NÃO é: a tag velha sai (o qobuz
@@ -504,9 +506,46 @@ def _opcoes_download(tags: dict[str, Any], settings: Any = None):
     return OpcoesTags(
         preservar_desconhecidas=True,
         multi_value_fields=frozenset(),
+        # Lista embutida do núcleo + artists_with_comma do config.ini,
+        # como o _nomes_protegidos do qobuz.
+        nomes_com_virgula=frozenset(NOMES_COM_VIRGULA_PADRAO)
+        | frozenset(nomes_com_virgula(settings)),
         remover_chaves=frozenset(remover),
         aplicar_link_tags=not getattr(settings, "no_link_tags", False),
     )
+
+
+def capas_embutidas(path: str) -> list[bytes]:
+    """Bytes de TODAS as capas embutidas (FLAC/MP3/M4A); [] se nenhuma.
+
+    O ``ler_capa`` do núcleo devolve só a primeira; a comparação de capas
+    do retroativo (``tags --covers-only``) e o relatório precisam de
+    todas, como o ``should_replace_embedded_cover`` do qobuz. Erro de
+    leitura devolve [] (quem chama decide se isso é "sem capa").
+    """
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        if ext == ".flac":
+            from mutagen.flac import FLAC  # noqa: PLC0415
+
+            return [bytes(pic.data) for pic in FLAC(path).pictures if pic.data]
+        if ext == ".mp3":
+            import mutagen.id3 as id3  # noqa: PLC0415
+
+            try:
+                tags = id3.ID3(path)
+            except id3.ID3NoHeaderError:
+                return []
+            return [bytes(frame.data) for frame in tags.getall("APIC")
+                    if getattr(frame, "data", None)]
+        if ext in (".m4a", ".mp4"):
+            from mutagen.mp4 import MP4  # noqa: PLC0415
+
+            audio = MP4(path)
+            return [bytes(capa) for capa in (audio.get("covr") or []) if capa]
+    except Exception:
+        logger.debug("Não foi possível ler as capas de %s", path, exc_info=True)
+    return []
 
 
 def tag_flac(path: str, tags: dict[str, Any], cover: Optional[bytes] = None,
