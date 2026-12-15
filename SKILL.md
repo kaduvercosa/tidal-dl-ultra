@@ -16,7 +16,7 @@ Versão do pacote: `0.5.4` (`tidal_dl/__init__.py`).
 ## 2. Regras que não se quebram
 
 - **Núcleo 100% Python puro**: instala no a-Shell (iOS/iPadOS) sem compilar
-  nada. Dependências obrigatórias: `ultra-core>=0.6.0,<0.7` (núcleo
+  nada. Dependências obrigatórias: `ultra-core>=0.7.0,<0.8` (núcleo
   compartilhado de letras, tags, biblioteca, UI e config, Python puro), `httpx`, `mutagen`, `colorama`,
   `prompt_toolkit`, `tqdm`. Recursos compilados (`rapidfuzz`, `brotli`,
   `cryptography`, `keyring`) são extras opcionais com degradação elegante.
@@ -65,6 +65,12 @@ Versão do pacote: `0.5.4` (`tidal_dl/__init__.py`).
   COMMENT), `preservar_desconhecidas=True` igual ao qobuz (retaguear não
   apaga vocabulário alheio nem capa existente; `YEAR` antigo sai quando há
   `DATE`) e sem quebra multivalorada; disco M4A ausente não é inventado (sem átomo de disco).
+  O mapa de toggles mora aqui (`CAMPOS_POR_TOGGLE`/`campos_desligados`/
+  `CAMPOS_BOOLEANOS`): toggle `no_*_tag`/`no_link_tags` ligado vira
+  `remover_chaves` e tira o campo de arquivo existente no download e no
+  retroativo (antes o download só omitia); campo factual ausente/vazio
+  preserva o existente, remoção automática só nos booleanos
+  explícito/coletânea e no `YEAR` com `DATE`.
   `tag_video_file` fica local (contêiner de vídeo, `TIDALVIDEOID`).
 - Capa Apple + auxiliares + MusicBrainz (lotes 4/5 da paridade, geração
   no ultra-core 0.5.0): shims `apple_cover.py`/`apple_links.py`/
@@ -92,9 +98,14 @@ Versão do pacote: `0.5.4` (`tidal_dl/__init__.py`).
   `GENRE`, ReplayGain de álbum, COMMENT existente (qualidade entregue;
   só ganha links que faltam) e vocabulário alheio são preservados.
   Toggles `no_*_tag`/`no_link_tags`/`no_album_url_tag` do config valem
-  como no download (`_campos_desligados`: campo desligado não regrava e
-  o valor velho sai, inclusive `GENRE`/créditos que a API não traz);
-  vale também na normalização local. `multi_value_tags` idem, com
+  como no download (`metadata.campos_desligados`, alias
+  `_campos_desligados`: campo desligado não regrava e o valor velho
+  sai, inclusive `GENRE`/créditos que a API não traz); vale também na
+  normalização local. O diff (`_esperado`) parte do arquivo atual e
+  modela a preservação do núcleo: campo preservado (`COVER_SOURCE` com
+  a capa mantida) não vira diff fantasma e, sem mudança real de valor
+  nem troca de capa, nada é regravado (API, local e covers-only sem
+  troca; `gravado=False`, sem "regravado" no relatório). `multi_value_tags` idem, com
   `--multi-tags`/`--no-multi-tags` por execução (CLI > config, igual ao
   qobuz) e modo no cabeçalho: `_opcoes` passa `multi_value_fields`
   vazio com a opção desligada (antes a normalização local e a
@@ -226,7 +237,12 @@ Versão do pacote: `0.5.4` (`tidal_dl/__init__.py`).
   qobuz: `sync-playlist/sp URL [-y]` + comuns de download;
   `import-playlist/ip FONTE [-n NOME] [--auto]` sem as comuns.
 - UI/config (Fase 4): `tidal_dl/ui.py`/`color.py`/`interactive_ui.py` são
-  fachadas sobre `ultra_core.ui` (terminal/caixas `accent_color`, árvore
+  fachadas sobre `ultra_core.ui` (terminal/caixas `accent_color`, resumo
+  final de download estruturado do ultra-core 0.7 -- `summary_downloads`
+  com `itens`/`qualidade`/`diagnostico`, painel de até 72, itens
+  resumidos 5 + "… e mais N" com falhas/puladas todas, decimais com
+  vírgula, nada cinza; lote e `retry` idem via `summary_downloads`/
+  `summary` --, árvore
   `[01/15]` com ramos ao vivo no sequencial e bloco atômico
   Arquivo/Origem/Letras no paralelo, home/help/doctor em painéis, seletor
   tabela/cartão/compacto com ordenar e tons do accent, busca em caixa com
@@ -347,9 +363,9 @@ Versão do pacote: `0.5.4` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest`: 961 testes (2026-12-14, release 0.5.4 com o visual
-  unificado sobre o ultra-core 0.6; 949 na release 0.5.3, 898 na fatia 3
-  dos restantes).
+- `pytest`: 976 testes (2026-12-15, fatia tags/resumo sobre o
+  ultra-core 0.7 do clone, ainda não publicado: 973 passam e 3 pulam
+  sem `cryptography`; 961 na release 0.5.4, 949 na 0.5.3).
   Cobertura com piso de 80% no `pyproject.toml` (`[tool.coverage]`;
   `pytest --cov` exige, medido 81,76% em 2026-12-14). O CI só exige o
   piso quando o `tests.yml` ganhar `--cov=tidal_dl` (manual, ver
@@ -362,9 +378,10 @@ Versão do pacote: `0.5.4` (`tidal_dl/__init__.py`).
   seriam reformatados de uma vez (churn grande, decisão futura); a
   formatação continua no workflow manual `ruff-autofix.yml`.
 - mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
-  (corrigir um a um e tirar da lista); com o ultra-core 0.6 local,
-  `mypy tidal_dl` fecha sem erros (os 3 antigos de `tidal_dl/lyrics.py`
-  sumiram). Vulture
+  (corrigir um a um e tirar da lista); `mypy tidal_dl` (não bloqueia no
+  CI) aponta só os 3 erros pré-existentes de `tidal_dl/lyrics.py` com
+  os extras opcionais instalados (sem eles, mais 4 de import ausente).
+  Vulture
   `--min-confidence 80` limpo.
 - O workflow de CI com mypy/Vulture entrou com o nome errado,
   `.github/workflows/qualidade. yml` (com espaço, commit `c9bd7a8`), e o
@@ -388,12 +405,16 @@ caixas accent/home/help/doctor/TUI e config unificada com migração);
 orquestração (`cli`/`core`/`downloader`) ficam em cada programa.
 Estado em 2026-12-14: paridade completa sobre o ultra-core 0.6.0
 (0.5.4, visual unificado); resta a fase 5 (reavaliar um terceiro serviço
-como adaptador), sem prazo.
+como adaptador), sem prazo. Em 2026-12-15 a fatia tags/resumo (PR, sem
+merge/publicação) sobe a dependência para `ultra-core>=0.7.0,<0.8`
+(resumo estruturado do núcleo, PR kaduvercosa/ultra-core#9): CI só
+verde depois de publicar o núcleo 0.7.0 -- ordem é núcleo primeiro.
 
 ## 6. Registro de alterações
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-15 | **Tags sem apagar à toa + resumo estruturado (ultra-core 0.7):** diff do retroativo parte do arquivo e modela a preservação do núcleo (fim do diff fantasma `COVER_SOURCE: 'Apple/iTunes' -> (vazio)` e da regravação que nunca convergia; sem mudança real nada regrava -- API, local e covers-only sem troca, que não diz mais "regravado"); campo factual vazio na API preserva o existente (BPM/ReplayGain/ISRC/BARCODE/COPYRIGHT/LABEL/DATE/totais/RELEASETYPE/MEDIATYPE/sorts/IDs), remoção automática só booleanos explícito/coletânea + `YEAR` com `DATE`; mapa de toggles sobe p/ `metadata.campos_desligados` e toggle ligado remove de arquivo existente também no download; letra MP3 guarda/preserva `TXXX:UNSYNCEDLYRICS`. Resumo final consome o `summary_downloads` estruturado do ultra-core 0.7 (PR kaduvercosa/ultra-core#9: `itens`/`qualidade`/`diagnostico`, painel 72, itens 5 + "… e mais N" com falhas/puladas todas, `[01/15]`, decimais com vírgula, nada cinza) em álbum/faixa/playlist/vídeo/lote/retry; dependência `ultra-core>=0.7.0,<0.8` no `pyproject.toml` e no `requirements.txt` (defasado) -- CI vermelho até o núcleo 0.7.0 publicar, ordem núcleo primeiro. 15 testes novos em `test_tags_resumo.py` (snapshots 40/80 do resumo, convergência sem fantasma, factuais/booleanos/toggles, letra MP3), 976 no total (973 passam, 3 pulam sem `cryptography`), Ruff/Vulture limpos, mypy só os 3 pré-existentes de `lyrics.py` | `tidal_dl/tags_cmd.py`, `tidal_dl/metadata.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/downloader.py`, `tidal_dl/ui.py`, `tests/unit/test_tags_resumo.py`, `pyproject.toml`, `requirements.txt`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Release 0.5.4:** visual unificado de todos os modos sobre o ultra-core 0.6.0 (publicado no PyPI); versão 0.5.3 → 0.5.4, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.4 datada; 961 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Visual unificado (ultra-core 0.6):** todos os modos migram p/ as primitivas `ultra_core.ui.apresentacao` (painel 72 com conteúdo, legenda, bloco `[+]`/`[-]` com diff, resumo explicado, comando em accent; só rótulo/comando coloridos) — retroativos tags/lyrics, manutenção, stats igual ao qobuz, TUI/artists, home/config/doctor, argparse/`-h` em pt-BR, dry-run/fila com accent; JSON do `config show` na estrutura do qobuz; dependência `ultra-core>=0.6.0,<0.7` (CI verde só após publicar o núcleo); 961 testes | `tidal_dl/`, `tests/unit/test_visual_unificado.py`, `CHANGELOG.md`, `README.md`, `pyproject.toml` |
 | 2026-12-14 | **Release 0.5.3:** fecha os furos de paridade com o qobuz-dl-ultra 2.7.1 — retroativos (`tags --tags-only`/`--covers-only`/`--both` + `--force-covers`, `--suggest-names` + `artists_with_comma`, `--report`, `--continuous-track-numbers`; `lyrics --refazer-pausas`) e `--find-duplicates` na raiz por fingerprint Chromaprint/AcoustID com degradação p/ o híbrido sem o extra `duplicates`/`fpcalc` — mais o `--multi-tags` do retroativo já mergeado; versão 0.5.2 → 0.5.3, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.3 datada; integração dos PRs #49 (mergeado) e #50 (dirty sobre o master novo, integrado localmente via PR substituto, conflito só no `CHANGELOG.md`); 949 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |

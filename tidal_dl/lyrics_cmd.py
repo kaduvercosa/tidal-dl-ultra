@@ -112,6 +112,12 @@ def read_audio_info(path: str) -> AudioInfo:
         album = _value(tags, "TALB", "album")
         uslt = tags.getall("USLT") if hasattr(tags, "getall") else []
         existing = str(uslt[0].text) if uslt and uslt[0].text else ""
+        if not existing and hasattr(tags, "getall"):
+            # Plana guardada à parte (TXXX:UNSYNCEDLYRICS) também é letra.
+            for frame in tags.getall("TXXX"):
+                if str(frame.desc).upper() == "UNSYNCEDLYRICS" and frame.text:
+                    existing = str(frame.text[0])
+                    break
         isrc = _value(tags, "TSRC")
         brutas = {}
         if hasattr(tags, "getall"):
@@ -144,7 +150,10 @@ def write_lyrics(path: str, plain: str, synced: str, source: str = "",
     no qobuz-dl-ultra. Sincronizada sem idioma conhecido grava
     ``LYRICS_LANG=unknown`` (candidatas Musixmatch/LRCLIB de lá); plana
     só grava idioma quando conhecido. No MP3, a fonte é a descrição do
-    frame USLT e o idioma dele é o ISO 639-2 do núcleo (``uslt_lang``).
+    frame USLT e o idioma dele é o ISO 639-2 do núcleo (``uslt_lang``);
+    a plana vai também no ``TXXX:UNSYNCEDLYRICS`` (como FLAC/M4A guardam
+    ``UNSYNCEDLYRICS`` à parte) e, sem plana nova, o frame existente é
+    preservado -- gravar a sincronizada não apaga a plana guardada.
     """
     from ultra_core.letras.comentario import merge_flac, merge_mp3  # noqa: PLC0415
 
@@ -213,6 +222,14 @@ def write_lyrics(path: str, plain: str, synced: str, source: str = "",
             encoding=3, lang=uslt_lang(language, bilingual),
             desc=source or "", text=synced or plain,
         ))
+        if plain:
+            # Plana à parte, como no FLAC/M4A; sem plana nova o
+            # TXXX:UNSYNCEDLYRICS existente fica (preservado acima, pois
+            # só os USLT foram apagados).
+            tags.delall("TXXX:UNSYNCEDLYRICS")
+            tags.add(TXXX(
+                encoding=3, desc="UNSYNCEDLYRICS", text=plain,
+            ))
         if source:
             if lang_tag:
                 tags.delall("TXXX:LYRICS_LANG")

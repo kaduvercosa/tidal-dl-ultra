@@ -1723,11 +1723,15 @@ class Downloader:
 
     def _print_summary(self, kind: str, title: str, result: AlbumResult,
                        elapsed: float | None = None) -> None:
-        """Resumo final em caixa accent (``RESUMO DO ÁLBUM`` etc.).
+        """Resumo final estruturado (``RESUMO DO ÁLBUM`` etc.).
 
-        Forma do qobuz (``summary_downloads`` do núcleo); conteúdo do
-        Tidal: diagnóstico de qualidade por item continua, como notas da
-        caixa -- alvo × entregue, fallback e motivo, sem inventar dado.
+        Desenho único do ultra-core 0.7 (``summary_downloads`` com
+        seções estruturadas sobre ``Apresentacao``): caixa de até 72
+        colunas, rótulos em accent, itens resumidos com falhas e
+        puladas todas, qualidade/diagnóstico em frase única e decimais
+        com vírgula -- nada de nota em texto livre cinza. O conteúdo de
+        qualidade continua o do Tidal: alvo × entregue, fallback e
+        motivo, sem inventar dado.
         """
         total = len(result.tracks)
         skipped = sum(1 for track in result.tracks if track.skipped)
@@ -1750,55 +1754,94 @@ class Downloader:
                 delivered = format_real_quality("", track.bit_depth, track.sample_rate) or track.quality
                 delivered_qualities[delivered] = delivered_qualities.get(delivered, 0) + 1
         compact_audio_items = len(delivered_qualities) == 1 and not failed and not skipped
-        notas: list[str] = []
-        if lowered_tracks:
-            notas.append(
-                f"Ajuste automático de qualidade: {len(lowered_tracks)} faixa(s)"
+
+        itens: list[ui.ItemResumo] = []
+        for track in result.tracks:
+            indice = (
+                f"{track.item_index:02d}/{track.item_total:02d}"
+                if track.item_index and track.item_total else ""
             )
-        if result.tracks:
-            notas.append("Itens:")
-            for track in result.tracks:
-                prefix = self._result_prefix(track)
-                if track.success:
-                    if track.item_kind == "vídeo":
-                        delivered = f"{track.quality or '?'} / {track.file_format or '?'}"
-                        notas.append(f"• {prefix} {track.title}: {delivered}")
-                    else:
-                        delivered = format_real_quality("", track.bit_depth, track.sample_rate) or track.quality
-                        requested = track.requested_quality if track.requested_quality is not None else self.settings.quality
-                        wanted = QUALITY_LABELS.get(requested, QUALITY_MAP.get(requested, "?"))
-                        if compact_audio_items:
-                            notas.append(f"• {prefix} {track.title}")
-                            continue
-                        actual_rank = QUALITY_BY_NAME.get((track.quality or "").upper())
-                        same_quality = actual_rank == requested
-                        if requested >= 4 and (track.bit_depth or 0) < 24:
-                            same_quality = False
-                        status = (
-                            f"entregue {delivered}" if same_quality
-                            else f"alvo {wanted} → entregue {delivered}"
-                        )
-                        notas.append(f"• {prefix} {track.title}: {status}")
-                elif track.error:
-                    notas.append(f"• {prefix} {track.title}: falhou -- {track.error}")
+            if track.skipped:
+                itens.append(ui.ItemResumo(
+                    track.title, status="pulada", indice=indice,
+                    detalhe="já existente",
+                ))
+            elif track.success:
+                if track.item_kind == "vídeo":
+                    delivered = f"{track.quality or '?'} / {track.file_format or '?'}"
+                    itens.append(ui.ItemResumo(
+                        track.title, indice=indice, detalhe=delivered,
+                    ))
+                elif compact_audio_items:
+                    # Qualidade uniforme vai na seção própria; item limpo.
+                    itens.append(ui.ItemResumo(track.title, indice=indice))
+                else:
+                    delivered = format_real_quality("", track.bit_depth, track.sample_rate) or track.quality
+                    requested = track.requested_quality if track.requested_quality is not None else self.settings.quality
+                    wanted = QUALITY_LABELS.get(requested, QUALITY_MAP.get(requested, "?"))
+                    actual_rank = QUALITY_BY_NAME.get((track.quality or "").upper())
+                    same_quality = actual_rank == requested
+                    if requested >= 4 and (track.bit_depth or 0) < 24:
+                        same_quality = False
+                    entregue = delivered.replace(".", ",")
+                    detalhe = (
+                        f"entregue {entregue}" if same_quality
+                        else f"alvo {wanted} → entregue {entregue}"
+                    )
+                    itens.append(ui.ItemResumo(
+                        track.title, indice=indice, detalhe=detalhe,
+                    ))
+            else:
+                itens.append(ui.ItemResumo(
+                    track.title, status="falha", indice=indice,
+                    detalhe=track.error or "falhou",
+                ))
+
+        qualidade = ""
         if compact_audio_items:
             delivered, count = next(iter(delivered_qualities.items()))
-            notas.append(f"Qualidade entregue: {delivered} ({count} faixa(s))")
-        if quality_diagnostics:
-            notas.append("Diagnóstico de qualidade:")
-            for group, (count, example) in quality_diagnostics.items():
-                detail = "" if example == group else f" -- {example}"
-                notas.append(f"• {count} faixa(s): {group}{detail}")
+            qualidade = (
+                f"{delivered.replace('.', ',')} · {count} "
+                f"{'faixa' if count == 1 else 'faixas'}"
+            )
+        elif delivered_qualities:
+            qualidade = " · ".join(
+                f"{qualidade_entregue.replace('.', ',')} ({count} "
+                f"{'faixa' if count == 1 else 'faixas'})"
+                for qualidade_entregue, count in delivered_qualities.items()
+            )
+        # Diagnóstico em frase única, sem repetir grupo + exemplo igual;
+        # o ajuste automático entra na mesma frase.
+        frases = []
+        if lowered_tracks:
+            frases.append(
+                f"ajuste automático de qualidade em "
+                f"{len(lowered_tracks)} faixa(s)"
+            )
+        for group, (count, example) in quality_diagnostics.items():
+            frase = f"{count} {'faixa' if count == 1 else 'faixas'}: {group}"
+            if example != group:
+                frase += f" -- {example}"
+            frases.append(frase)
+        diagnostico = "; ".join(frases)
+
         rotulo = {
             "ÁLBUM": "DO ÁLBUM", "PLAYLIST": "DA PLAYLIST",
             "PLAYLIST IMPORTADA": "DA PLAYLIST IMPORTADA",
             "VÍDEO": "DO VÍDEO", "FAIXA": "DA FAIXA", "LOTE": "DO LOTE",
         }.get(kind, f"DO {kind}")
         total_bytes = sum(track.size_bytes for track in result.tracks) or None
+        so_videos = bool(result.tracks) and all(
+            track.item_kind == "vídeo" for track in result.tracks
+        )
         ui.summary_downloads(
             rotulo, title, downloaded, total,
-            existing=skipped, failed=failed, notes=notas,
+            existing=skipped, failed=failed,
             elapsed=elapsed, total_bytes=total_bytes,
+            itens=itens,
+            unidade_itens="vídeos" if so_videos else "faixas",
+            qualidade=qualidade,
+            diagnostico=diagnostico,
         )
         if self.settings.progress_json:
             emitir_progresso(
@@ -1807,12 +1850,6 @@ class Downloader:
                 ja_existentes=skipped, falhas=failed,
                 bytes=total_bytes, tempo_s=round(elapsed, 3) if elapsed else None,
             )
-
-    @staticmethod
-    def _result_prefix(track: TrackResult) -> str:
-        if track.item_index and track.item_total:
-            return f"[{track.item_kind} {track.item_index:02d}/{track.item_total:02d}]"
-        return f"[{track.item_kind}]"
 
     @staticmethod
     def _quality_reason_group(reason: str) -> str:
