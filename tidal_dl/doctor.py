@@ -38,6 +38,8 @@ OPTIONAL_MODULES = {
     "brotli": "respostas HTTP comprimidas",
     "cryptography": "baixar vídeos com segmentos HLS criptografados (AES-128)",
     "numpy": "análise espectral no inspect (extra analyze)",
+    "acoustid": "fingerprint de áudio no --find-duplicates (extra duplicates; "
+                "precisa também do programa fpcalc)",
 }
 
 
@@ -90,12 +92,25 @@ def check_modules() -> list[Check]:
 def check_binaries() -> list[Check]:
     from tidal_dl.utils import encontrar_binario
 
+    checks = []
     path = encontrar_binario("ffmpeg")
     if path:
-        return [Check(PASS, "ffmpeg", path + " (opcional: plano B do remux e "
-                        "inspect --completo/espectral)")]
-    return [Check(PASS, "ffmpeg", "ausente (ok: remux FLAC em Python puro; "
-                    "inspect --completo/espectral degradam com aviso)")]
+        checks.append(Check(PASS, "ffmpeg", path + " (opcional: plano B do remux e "
+                            "inspect --completo/espectral)"))
+    else:
+        checks.append(Check(PASS, "ffmpeg", "ausente (ok: remux FLAC em Python puro; "
+                            "inspect --completo/espectral degradam com aviso)"))
+    # fpcalc (Chromaprint): só o --find-duplicates usa, e degrada sem ele
+    # -- WARN como no doctor do qobuz, nunca FAIL.
+    fpcalc = encontrar_binario("fpcalc")
+    if fpcalc:
+        checks.append(Check(PASS, "fpcalc", fpcalc + " (fingerprint de áudio "
+                            "do --find-duplicates)"))
+    else:
+        checks.append(Check(WARN, "fpcalc", "ausente (instale o Chromaprint só se "
+                            "for usar --find-duplicates; sem ele a flag degrada "
+                            "para MD5/ID/metadados)"))
+    return checks
 
 
 def check_platform() -> list[Check]:

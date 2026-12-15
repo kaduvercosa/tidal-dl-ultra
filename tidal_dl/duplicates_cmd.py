@@ -23,6 +23,14 @@ MD5 do áudio FLAC, ID do Tidal/ISRC nas tags ou metadados
 
 Qual cópia fica (nesta ordem): FLAC antes de outros formatos; maior
 arquivo; caminho mais curto; ordem alfabética (resultado determinístico).
+
+A flag legada da raiz, ``--find-duplicates [PASTA]`` (``cmd_find_duplicates``),
+espelha a do qobuz-dl-ultra: só lista os grupos, sem painel nem mover
+nada, e sai 0 em qualquer resultado da varredura. A assinatura é o
+fingerprint acústico Chromaprint/AcoustID quando o extra opcional
+``duplicates`` (pyacoustid) e o programa ``fpcalc`` existem; sem um dos
+dois (a-Shell: nada compilado é obrigatório), avisa com a instrução de
+instalação e degrada para o híbrido acima, arquivo a arquivo.
 """
 
 from __future__ import annotations
@@ -36,6 +44,7 @@ import unicodedata
 from typing import Any, Awaitable, Callable, Optional
 
 from tidal_dl import historico, identidade, ui
+from tidal_dl.utils import encontrar_binario
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +114,124 @@ async def find_duplicate_tracks(directory: str) -> dict[str, list[str]]:
         if fp:
             assinaturas.setdefault(fp, []).append(caminho)
     return {fp: paths for fp, paths in assinaturas.items() if len(paths) > 1}
+
+
+# ------------------------------------------------- flag legada --find-duplicates
+def _acustico_disponivel() -> tuple[bool, str]:
+    """``(disponível, o que falta)`` do fingerprint Chromaprint/AcoustID.
+
+    Precisa das duas peças: o pacote ``pyacoustid`` (extra opcional
+    ``duplicates``) e o programa ``fpcalc`` do Chromaprint, que o pip não
+    instala. O motivo (``"extra"``, ``"fpcalc"`` ou ``"ambos"``) decide a
+    instrução do aviso; sem as peças a varredura degrada, não aborta.
+    """
+    try:
+        import acoustid  # noqa: F401  (extra opcional; só a presença importa)
+    except ImportError:
+        tem_extra = False
+    else:
+        tem_extra = True
+    tem_fpcalc = encontrar_binario("fpcalc") is not None
+    if tem_extra and tem_fpcalc:
+        return True, ""
+    if not tem_extra and not tem_fpcalc:
+        return False, "ambos"
+    return False, "extra" if not tem_extra else "fpcalc"
+
+
+def _fingerprint_acustico(caminho: str) -> Optional[str]:
+    """Assinatura Chromaprint do áudio em si (ignora tags e formato)."""
+    try:
+        import acoustid
+
+        _duracao, fp = acoustid.fingerprint_file(caminho)
+    except Exception as exc:  # fpcalc falhou/arquivo ilegível: degrada
+        logger.debug("Fingerprint acústico falhou em %s: %s", caminho, exc)
+        return None
+    if isinstance(fp, bytes):
+        fp = fp.decode("ascii", "ignore")
+    return f"chromaprint:{fp}" if fp else None
+
+
+def _assinatura(caminho: str, acustico: bool) -> Optional[str]:
+    """Assinatura da flag legada: acústica se der, senão o híbrido local."""
+    if acustico:
+        fp = _fingerprint_acustico(caminho)
+        if fp:
+            return fp
+    return _fingerprint(caminho)
+
+
+def _avisar_degradacao(motivo: str) -> None:
+    """Aviso único, com a instrução exata do que falta (como o qobuz)."""
+    if motivo in ("extra", "ambos"):
+        ui.warn(
+            "--find-duplicates sem o fingerprint de áudio: falta o pacote "
+            "extra 'duplicates'. Instale com: "
+            "pip install 'tidal-dl-ultra[duplicates]'"
+        )
+    if motivo in ("fpcalc", "ambos"):
+        ui.warn(
+            "fpcalc não encontrado: o fingerprint de áudio depende deste "
+            "executável do Chromaprint, que NÃO vem via pip. Instale com "
+            "`apt install libchromaprint-tools` ou `brew install chromaprint`."
+        )
+    ui.info(
+        "Seguindo pelo híbrido (MD5 do áudio FLAC, ID/ISRC e metadados), "
+        "como o comando duplicates -- no a-Shell é o caminho normal."
+    )
+
+
+async def cmd_find_duplicates(directory: str) -> int:
+    """``--find-duplicates [PASTA]`` da raiz, espelho do qobuz-dl-ultra.
+
+    Mesma saída (textos) e mesmo código de saída do qobuz: 0 em qualquer
+    resultado da varredura -- inclusive pasta vazia/inexistente e com
+    duplicatas encontradas (é um relatório, não um erro; quem quer código
+    1 para pasta errada usa o subcomando ``duplicates``). Divergências de
+    plataforma: varre também M4A (AAC do Tidal) e pula ``_duplicatas``,
+    como o resto da biblioteca do tidal.
+    """
+    acustico, motivo = _acustico_disponivel()
+    if not acustico:
+        _avisar_degradacao(motivo)
+    ui.info(
+        f"Escaneando '{directory}' por faixas duplicadas "
+        "(híbrido: AcoustID / Metadados)..."
+    )
+    arquivos = await asyncio.to_thread(identidade.listar_audio, directory)
+    if not arquivos:
+        ui.warn(f"Nenhum arquivo de áudio encontrado em {directory}.")
+        return 0
+    ui.info(f"Processando as assinaturas de {len(arquivos)} arquivo(s)...")
+
+    assinaturas: dict[str, list[str]] = {}
+    ignorados = 0
+    for idx, caminho in enumerate(arquivos, start=1):
+        fp = await asyncio.to_thread(_assinatura, caminho, acustico)
+        if fp is None:
+            ignorados += 1
+        else:
+            assinaturas.setdefault(fp, []).append(caminho)
+        if idx % 25 == 0 or idx == len(arquivos):
+            ui.emit_always(f"    [{idx}/{len(arquivos)}] processados...")
+
+    grupos = {fp: paths for fp, paths in assinaturas.items() if len(paths) > 1}
+    if ignorados:
+        ui.warn(f"{ignorados} arquivo(s) ignorado(s) (falha total de leitura).")
+    if not grupos:
+        ui.ok("Nenhuma faixa duplicada encontrada.")
+        return 0
+    redundantes = sum(len(paths) - 1 for paths in grupos.values())
+    ui.error(
+        f"{len(grupos)} grupo(s) de duplicatas encontrados "
+        f"({redundantes} arquivo(s) redundante(s)):"
+    )
+    for paths in grupos.values():
+        ui.warn("Grupo idêntico detectado (mesma assinatura de áudio/metadado):")
+        for caminho in paths:
+            ui.emit_always(f"    - {caminho}")
+    return 0
 
 
 # ---------------------------------------------------------------- escolha

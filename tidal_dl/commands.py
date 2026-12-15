@@ -1123,6 +1123,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="mostra a configuração atual")
     parser.add_argument("--sync-db", metavar="PASTA", nargs="?", const="DEFAULT", default=None,
                         help="escaneia um diretório local para restaurar IDs ausentes do Tidal no banco de dados")
+    parser.add_argument("--find-duplicates", metavar="PASTA", nargs="?", const="DEFAULT", default=None,
+                        help="escaneia o diretório local em busca de faixas duplicadas por impressão digital de áudio "
+                             "(Chromaprint/AcoustID), não apenas tags")
     parser.add_argument("--watch", metavar="PASTA", nargs="?", const="DEFAULT", default=None,
                         help="observa o diretório local e executa a retro-marcação (injeção de letras) "
                              "automaticamente sempre que novos arquivos de áudio aparecerem")

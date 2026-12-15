@@ -104,6 +104,7 @@ FLAG_DESCRIPTIONS_PT = {
     "purge": "apaga o banco de downloads-já-feitos",
     "show_config": "mostra a configuração atual",
     "sync_db": "escaneia uma pasta local pra recuperar IDs do Tidal perdidos no banco",
+    "find_duplicates": "acha faixas duplicadas por fingerprint de áudio (Chromaprint), não só tag",
     "watch": "observa uma pasta e roda retro-tagging sozinho quando chegam arquivos novos",
     "ui": "densidade visual: auto|compact|comfortable",
     "interactive_layout": "layout do seletor: auto|cartao|compacto|tabela",
