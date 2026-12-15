@@ -295,7 +295,7 @@ def test_duplicates_lista_move_e_desfaz(tmp_path, capsys):
     raiz = _biblioteca_duplicada(tmp_path)
     assert run(cmd_duplicates(_args(), directory=str(raiz))) == 0
     out = capsys.readouterr().out
-    assert "Grupos" in out and "fica:" in out and "sobra:" in out
+    assert "Grupos" in out and "Fica" in out and "Sobra" in out
     assert not (raiz / "_duplicatas").exists()  # só listou
 
     assert run(cmd_duplicates(_args(mover=True), directory=str(raiz))) == 0

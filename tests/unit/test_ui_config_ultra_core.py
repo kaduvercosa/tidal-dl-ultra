@@ -51,15 +51,15 @@ def test_snapshot_sequencial_ramos_ao_vivo(tmp_path, tela):
     res = asyncio.run(sc.downloader().download_album(10))
     assert res.ok
     arvore = _linhas_arvore(tela.getvalue())
-    assert arvore[0].startswith("[01/02] Baixando: Song1")
+    assert arvore[0].startswith("[01] Baixando: Song1")
     assert "capa Tidal (org)" in arvore[0]
-    assert any(l.startswith("[01/02] ├─ Áudio transferido") for l in arvore)
-    assert any(l.startswith("[01/02] ├─ Procurando letras: Song1") for l in arvore)
-    assert any(l.startswith("[01/02] ├─ Letras: Song1") for l in arvore)
+    assert any(l.startswith("[01] ├─ Áudio transferido") for l in arvore)
+    assert any(l.startswith("[01] ├─ Procurando letras: Song1") for l in arvore)
+    assert any(l.startswith("[01] ├─ Letras: Song1") for l in arvore)
     # Um único fechamento └─ por faixa, sem emoji na árvore.
     assert [l for l in arvore if "└─" in l] == [
-        "[01/02] └─ Concluído: Song1",
-        "[02/02] └─ Concluído: Song2",
+        "[01] └─ Concluído: Song1",
+        "[02] └─ Concluído: Song2",
     ]
     assert not any(emoji in tela.getvalue() for emoji in ("🔎", "📝", "⚠️", "🎵"))
     # Header e resumo em caixa accent (sem cor aqui, borda Unicode).
@@ -73,7 +73,7 @@ def test_snapshot_paralelo_bloco_atomico(tmp_path, tela):
     assert res.ok
     texto = _normalizar(tela.getvalue())
     # Bloco atômico: largada, um único └─ e os ramos Arquivo/Origem/Letras.
-    assert texto.count("└─ Concluído:") == 2
+    assert texto.count("└─ Concluído: Song") == 2  # + o Digital Booklet
     assert texto.count("├─ Arquivo") == 2
     assert re.search(r"├─ Origem\s+via Tidal", texto)
     assert "└─ Letras" in texto
@@ -91,7 +91,7 @@ def test_snapshot_erro_e_ja_existe(tmp_path, tela):
     texto = tela.getvalue()
     # Falha antes da largada (playback negado): linha de erro com índice,
     # sem árvore pra fechar; o resumo conta a falha.
-    assert "[02/02] Song2: sem permissão" in texto
+    assert "[02] Song2: sem permissão" in texto
     assert "RESUMO DO ÁLBUM" in texto and "Falhas" in texto
 
     tela.truncate(0)
@@ -102,7 +102,7 @@ def test_snapshot_erro_e_ja_existe(tmp_path, tela):
     tela.seek(0)
     asyncio.run(sc2.downloader().download_album(10))
     texto = tela.getvalue()
-    assert "[01/01] Pulando: Song1 (já existe)" in texto
+    assert "[01] Pulando: Song1 (já existe)" in texto
     assert "└─" not in texto.split("Pulando")[1].splitlines()[0]
 
 

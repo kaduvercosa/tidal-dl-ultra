@@ -258,8 +258,8 @@ async def sync_playlist(
         return False
     uuid = parsed[1]
 
-    ui.banner("TIDAL-DL-ULTRA  ·  SINCRONIZAÇÃO DE PLAYLIST")
-    ui.kv("URL", url)
+    ap = ui.apresentacao()
+    ap.emitir(ap.painel("SINCRONIZAÇÃO DE PLAYLIST", pares=[("URL", url)]))
     ui.step("[1/4] Buscando playlist no Tidal...")
     try:
         playlist = await tidal.api.get_playlist(uuid)
@@ -288,7 +288,7 @@ async def sync_playlist(
             creator=playlist.creator,
         )
         target = os.path.join(tidal.settings.directory, rel)
-    ui.kv("Pasta", target)
+    ap.emitir(ap.pares([("Pasta", target)]))
     os.makedirs(target, exist_ok=True)
 
     ui.step("[2/4] Escaneando pasta local...")
@@ -328,9 +328,12 @@ async def sync_playlist(
     already = (local_ids & remote_ids) | set(reconhecidos)
 
     ui.step("[3/4] Resumo da sincronização:")
-    ui.kv("A baixar", f"{len(to_download_ids)} faixas")
-    ui.kv("A remover", f"{len(orphan_files)} arquivo(s) (vão para {PASTA_REMOVIDAS}/)")
-    ui.kv("Já sincronizadas", f"{len(already)} faixas")
+    ap.emitir(ap.pares([
+        ("↓ A baixar", f"{len(to_download_ids)} faixas"),
+        ("✕ A excluir", f"{len(orphan_files)} arquivos "
+                        f"(vão para {PASTA_REMOVIDAS}/)"),
+        ("Já sincronizadas", f"{len(already)} faixas"),
+    ]))
 
     # Caminhos já presentes, para o .m3u8 sair completo na ordem remota.
     existentes: dict[int, str] = {}
@@ -354,15 +357,25 @@ async def sync_playlist(
         ui.ok("A pasta já está sincronizada com a playlist!")
         return True
 
+    blocos_listas: list = []
     if orphan_files:
-        ui.warn("Arquivos a REMOVER da pasta (movidos, não apagados):")
-        for path in orphan_files:
-            ui.detail(f"✕ {os.path.basename(path)}")
+        blocos_listas.append(ap.titulo_secao(
+            "Arquivos a REMOVER da pasta (movidos, não apagados)"))
+        blocos_listas.append(ap.lista(
+            (os.path.basename(path) for path in orphan_files),
+            marcador="✕", tom="amarelo",
+        ))
     if to_download_ids:
-        ui.info("Faixas a BAIXAR:")
-        for item in ordem:
-            if str(item.id) in to_download_ids:
-                ui.detail(f"↓ {item.artist_names} - {item.full_title}")
+        blocos_listas.append(ap.titulo_secao("Faixas a BAIXAR"))
+        blocos_listas.append(ap.lista(
+            (
+                f"{item.artist_names} - {item.full_title}"
+                for item in ordem if str(item.id) in to_download_ids
+            ),
+            marcador="↓",
+        ))
+    if blocos_listas:
+        ap.emitir(*blocos_listas)
 
     if not auto_confirm:
         try:
@@ -423,8 +436,9 @@ async def sync_playlist(
             _remove_link(target, tid)
         await asyncio.to_thread(_clean_empty_dirs, target)
 
-    ui.banner("TIDAL-DL-ULTRA  ·  SINCRONIZAÇÃO CONCLUÍDA")
-    ui.kv("Baixadas", f"{downloaded} faixas")
-    ui.kv("Removidas", f"{removed} arquivo(s) para {PASTA_REMOVIDAS}/")
-    ui.kv("Total agora", f"{len(remote)} faixas")
+    ap.emitir(ap.painel("SINCRONIZAÇÃO CONCLUÍDA", pares=[
+        ("Baixadas", f"{downloaded} faixas"),
+        ("Removidas", f"{removed} arquivo(s) para {PASTA_REMOVIDAS}/"),
+        ("Total agora", f"{len(remote)} faixas"),
+    ]))
     return downloads_ok and removals_ok

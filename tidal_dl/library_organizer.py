@@ -560,28 +560,45 @@ def _relative_label(root: str, path: str) -> str:
 def _print_moves(root: str, moves: list[dict[str, str]], show_files: bool) -> None:
     tracks = [m for m in moves if m["source"].lower().endswith(AUDIO_EXTENSIONS)]
     sidecars = [m for m in moves if m not in tracks]
-    ui.step(
-        f"Prévia: {len(tracks)} faixa(s) e {len(sidecars)} arquivo(s) "
-        "acompanhante(s) envolvidos"
-    )
+    ap = ui.apresentacao()
+    blocos: list = [ap.resumo(
+        "Prévia",
+        [
+            ui.LinhaResumo("Faixas envolvidas", len(tracks)),
+            ui.LinhaResumo("Arquivos acompanhantes", len(sidecars)),
+        ],
+    )]
     groups: dict[tuple[str, str], int] = Counter()
     for item in tracks:
         groups[(
             _relative_label(root, os.path.dirname(item["source"])),
             _relative_label(root, os.path.dirname(item["destination"])),
         )] += 1
+    itens = []
     for (source_dir, destination_dir), n in sorted(groups.items()):
         if source_dir == destination_dir:
-            ui.emit_always(f"  • Pasta mantida: {source_dir} ({n} faixa(s))")
+            itens.append(ui.BlocoItem(
+                source_dir, status="inalterado",
+                detalhes=[("Resultado", f"pasta mantida ({n} faixa(s))")],
+            ))
         else:
-            ui.emit_always(f"  → {source_dir} → {destination_dir} ({n} faixa(s))")
+            itens.append(ui.BlocoItem(
+                source_dir, status="alterado",
+                detalhes=[
+                    ("Destino", destination_dir),
+                    ("Faixas", n),
+                ],
+            ))
+    if itens:
+        blocos.append(ap.blocos_itens(itens))
     if show_files:
-        ui.step("Detalhes por arquivo:")
-        for item in moves:
-            ui.emit_always(
-                f"  {os.path.relpath(item['source'], root)}  →  "
-                f"{os.path.relpath(item['destination'], root)}"
-            )
+        blocos.append(ap.titulo_secao("Detalhes por arquivo"))
+        blocos.append(ap.lista(
+            f"{os.path.relpath(item['source'], root)}  →  "
+            f"{os.path.relpath(item['destination'], root)}"
+            for item in moves
+        ))
+    ap.emitir(*blocos)
 
 
 def organize_directory(
@@ -685,24 +702,45 @@ def organize_directory(
 
 def _emit_summary(root: str, result: dict[str, Any], *, dry_run: bool) -> None:
     if dry_run:
-        ui.ok("Simulação concluída; nenhum arquivo foi alterado.")
+        conclusao = "Simulação concluída; nenhum arquivo foi alterado."
         verb, companion_verb = "seriam movidas", "seriam movidos"
     else:
-        ui.ok("Organização concluída.")
+        conclusao = "Organização concluída."
         verb, companion_verb = "movidas", "movidos"
-    ui.section("RESUMO DA ORGANIZAÇÃO")
-    ui.kv("Faixas analisadas", result["total_tracks"])
-    ui.kv(f"Faixas {verb}", result["tracks"])
-    ui.kv(f"Arquivos acompanhantes {companion_verb}", result["sidecars"])
-    ui.kv("Faixas sem alterações", result["unchanged_tracks"])
-    ui.kv("Faixas puladas", result["skipped_tracks"])
-    ui.kv("Ocorrências de erro/conflito", result["errors"])
+    ap = ui.apresentacao()
+    blocos: list = [ap.resumo(
+        "Resumo da organização",
+        [
+            ui.LinhaResumo("Faixas analisadas", result["total_tracks"]),
+            ui.LinhaResumo(f"Faixas {verb}", result["tracks"],
+                           tom="verde" if result["tracks"] else "cinza"),
+            ui.LinhaResumo(f"Arquivos acompanhantes {companion_verb}",
+                           result["sidecars"]),
+            ui.LinhaResumo("Faixas sem alterações", result["unchanged_tracks"],
+                           tom="cinza"),
+            ui.LinhaResumo("Faixas puladas", result["skipped_tracks"],
+                           tom="amarelo" if result["skipped_tracks"] else "cinza"),
+            ui.LinhaResumo("Ocorrências de erro/conflito", result["errors"],
+                           tom="vermelho" if result["errors"] else "cinza"),
+        ],
+        conclusao=conclusao,
+        status_conclusao="erro" if result["errors"] else "alterado",
+    )]
     if result["error_details"]:
-        ui.section("PULADOS / CONFLITOS")
-        for error in result["error_details"][:8]:
-            ui.warn(f"{os.path.basename(error['source'])}: {error['reason']}")
+        blocos.append(ap.titulo_secao("Pulados / conflitos"))
+        blocos.append(ap.blocos_itens(
+            ui.BlocoItem(
+                os.path.basename(error["source"]), status="atencao",
+                detalhes=[("Motivo", error["reason"])],
+            )
+            for error in result["error_details"][:8]
+        ))
         if len(result["error_details"]) > 8:
-            ui.info(f"… e mais {len(result['error_details']) - 8} ocorrência(s)")
+            blocos.append(ap.texto(
+                f"… e mais {len(result['error_details']) - 8} ocorrência(s)",
+                recuo=3,
+            ))
+    ap.emitir(*blocos)
 
 
 async def cmd_organize(
@@ -715,14 +753,26 @@ async def cmd_organize(
 ) -> int:
     if getattr(arguments, "undo_list", False):
         runs = list_runs(journal_base)
+        ap = ui.apresentacao()
         if not runs:
-            ui.warn("Nenhuma execução do organize guardada para desfazer.")
+            ap.emitir(ap.conclusao(
+                "Nenhuma execução do organize guardada para desfazer.",
+                status="atencao",
+            ))
             return 0
-        ui.step("Execuções do organize guardadas (da mais recente):")
-        for run in runs:
-            ui.emit_always(
-                f"  {run['id']}  {run['moves']} movimentação(ões)  status={run['status']}"
-            )
+        ap.emitir(
+            ap.painel(
+                "ORGANIZE --UNDO-LIST",
+                pares=[("Execuções guardadas", len(runs))],
+                linhas=[
+                    f"{run['id']}  {run['moves']} movimentação(ões)  "
+                    f"status={run['status']}"
+                    for run in runs
+                ],
+            ),
+            ap.comando_sugerido(
+                "tidal-dl organize --undo <id>", rotulo="Para desfazer uma"),
+        )
         return 0
 
     if getattr(arguments, "undo", None):
@@ -734,19 +784,45 @@ async def cmd_organize(
                 "Use --undo-list para consultar."
             )
             return 1
-        ui.emit_always(
-            f"Execução {result['run']}: restaurados={result.get('restored', 0)}, "
-            f"seriam restaurados={result.get('would_restore', 0)}, "
-            f"conflito={result.get('conflict', 0)}, ausentes={result.get('missing', 0)}, "
-            f"falhas={result.get('errors', 0)}"
-        )
+        ap = ui.apresentacao()
+        ap.emitir(ap.resumo(
+            "Resumo",
+            [
+                ui.LinhaResumo("Execução", result["run"]),
+                ui.LinhaResumo("Restaurados", result.get("restored", 0),
+                               tom="verde"),
+                ui.LinhaResumo("Seriam restaurados",
+                               result.get("would_restore", 0)),
+                ui.LinhaResumo("Conflitos", result.get("conflict", 0),
+                               tom="amarelo" if result.get("conflict") else "cinza"),
+                ui.LinhaResumo("Ausentes", result.get("missing", 0),
+                               tom="amarelo" if result.get("missing") else "cinza"),
+                ui.LinhaResumo("Erros", result.get("errors", 0),
+                               tom="vermelho" if result.get("errors") else "cinza"),
+            ],
+            conclusao="Desfazer concluído.",
+            status_conclusao=(
+                "erro" if result.get("conflict") or result.get("errors")
+                else "alterado"
+            ),
+        ))
         return 1 if result.get("conflict", 0) or result.get("errors", 0) else 0
 
     target = getattr(arguments, "DIR", None) or directory
-    ui.banner("TIDAL-DL-ULTRA  ·  ORGANIZE")
-    ui.kv("Pasta", os.path.abspath(os.path.expanduser(target)))
-    ui.kv("Formato de pasta", folder_format)
-    ui.kv("Formato de faixa", track_format)
+    ap = ui.apresentacao()
+    pares_cabecalho: list = [
+        ("Pasta", os.path.abspath(os.path.expanduser(target))),
+    ]
+    if getattr(arguments, "dry_run", False):
+        pares_cabecalho.append(ui.Par(
+            "SIMULAÇÃO", "nenhum arquivo será alterado (--dry-run)",
+            tom_rotulo="amarelo",
+        ))
+    pares_cabecalho += [
+        ("Formato de pasta", folder_format),
+        ("Formato de faixa", track_format),
+    ]
+    ap.emitir(ap.painel("ORGANIZE", pares=pares_cabecalho))
     try:
         result = organize_directory(
             target,
@@ -770,5 +846,8 @@ async def cmd_organize(
     dry_run = bool(getattr(arguments, "dry_run", False))
     _emit_summary(os.path.abspath(os.path.expanduser(target)), result, dry_run=dry_run)
     if not dry_run and result.get("run_id"):
-        ui.info(f"Para desfazer: tidal-dl organize --undo {result['run_id']}")
+        ap.emitir(ap.comando_sugerido(
+            f"tidal-dl organize --undo {result['run_id']}",
+            rotulo="Para desfazer",
+        ))
     return 1 if result["errors"] else 0

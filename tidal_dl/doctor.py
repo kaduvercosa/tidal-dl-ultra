@@ -34,7 +34,7 @@ REQUIRED_MODULES = ["ultra_core", "httpx", "mutagen", "colorama",
 OPTIONAL_MODULES = {
     "keyring": "guardar o token no cofre do sistema (não existe no a-Shell)",
     "platformdirs": "pasta de config padrão do sistema",
-    "rapidfuzz": "match fuzzy mais rápido no scan",
+    "rapidfuzz": "match fuzzy mais rápido",
     "brotli": "respostas HTTP comprimidas",
     "cryptography": "baixar vídeos com segmentos HLS criptografados (AES-128)",
     "numpy": "análise espectral no inspect (extra analyze)",
@@ -410,7 +410,7 @@ def render(results: list[Check]) -> int:
         if fails else f"Nenhuma falha. {warns} aviso(s) informativo(s)."
     )
     texto = render_doctor(
-        "Doctor",
+        "Doctor · saúde do ambiente",
         [(r.level, r.name, r.detail) for r in results],
         acoes=acoes,
         resumo=resumo,
@@ -428,7 +428,7 @@ def render_fixes(fixes: list[Fix]) -> None:
     """Painel com o que o ``--fix`` fez (mesmo desenho do qobuz)."""
     from tidal_dl import ui
 
-    painel = ui.painel("🔧 CORREÇÕES")
+    painel = ui.painel("CORREÇÕES")
     if not fixes:
         painel.ok("Nada a corrigir automaticamente.")
     for fix in fixes:

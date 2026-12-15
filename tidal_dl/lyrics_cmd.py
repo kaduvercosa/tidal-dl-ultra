@@ -26,7 +26,7 @@ conhecido; aqui a letra sincronizada do Tidal é LRC (sem fim de verso),
 então o marcador explícito é a linha vazia/``♪`` do LRC e a pausa é
 medida dele até o próximo verso (símbolo só com 3 s ou mais). Só
 letras de fonte Tidal (ou sem fonte registrada) são refeitas, pelo
-``TIDALTRACKID`` gravado; letra bilíngue não é tocada (a consulta ao
+``TIDALTRACKID`` gravado; Letra bilíngue não é tocada (a consulta ao
 Tidal não entrega tradução -- quem decide é o ``lyrics`` normal).
 """
 
@@ -259,7 +259,7 @@ def _tempo_ms(minutos: str, segundos: str, fracao: Any) -> int:
 
 
 def refazer_pausas_lrc(synced: str) -> str:
-    """LRC do Tidal com as pausas ♪ ♪ ♪ refeitas pela regra atual.
+    """LRC do Tidal com as Pausas ♪ ♪ ♪ refeitas pela regra atual.
 
     Marcador explícito = linha LRC vazia ou só com o símbolo. O símbolo
     fica (no tempo do marcador) só quando o próximo verso começa 3 s ou
@@ -332,7 +332,7 @@ async def cmd_lyrics(
     if desfazer is not None:
         return desfazer
     if not os.path.isdir(root):
-        ui.error(f"Pasta não encontrada: {root}")
+        ui.error(f"A pasta não existe no dispositivo: '{root}'")
         return 1
     settings = _settings_efetivo(args, settings)
     own_http = http is None
@@ -401,20 +401,67 @@ async def cmd_lyrics(
             files, pulados = progresso.filter_pending(files)
         if limit > 0:
             files = files[:limit]
-        ui.banner("TIDAL-DL-ULTRA  ·  LETRAS RETROATIVAS")
-        ui.kv("Pasta", root)
-        ui.kv("Arquivos", f"{len(files)}" + (f" (+{pulados} pulados)" if pulados else ""))
+        ap = ui.apresentacao()
+        pares_cabecalho: list = [
+            ("Pasta raiz", root),
+            ("Arquivos", f"{len(files)}"
+             + (f" (+{pulados} pulados)" if pulados else "")),
+        ]
+        if dry:
+            pares_cabecalho.append(ui.Par(
+                "SIMULAÇÃO", "nenhum arquivo será alterado (--dry-run)",
+                tom_rotulo="amarelo",
+            ))
         if refazer:
-            ui.kv("Modo", "refazer pausas ♪ ♪ ♪ (só letras do Tidal que já "
-                          "têm o símbolo; nada mais é inserido nem trocado)"
-                  + (" -- simulação (--dry-run)" if dry else ""))
+            pares_cabecalho.append((
+                "Modo",
+                "refazer pausas ♪ ♪ ♪ (só letras do Tidal que já "
+                "têm o símbolo; nada mais é inserido nem trocado)",
+            ))
         else:
-            ui.kv("Modo", "simulação" if dry else ("substituir existentes" if force else "preencher ausentes"))
-        if workers > 1:
-            ui.kv("Workers", workers)
+            pares_cabecalho.append((
+                "Modo",
+                "substituir existentes" if force else "preencher ausentes",
+            ))
+            pares_cabecalho.append((
+                "Gravação",
+                "letra embutida" + (" + .lrc" if save_lrc else "")
+                if embed else "só o .lrc",
+            ))
+        pares_cabecalho.append(("Paralelismo", f"{workers} arquivo(s) por vez"))
+        ap.emitir(
+            ap.painel("LETRAS RETROATIVAS", pares=pares_cabecalho),
+            ap.legenda_cores([
+                ("verde", "letra seria inserida ou alterada" if dry
+                 else "letra inserida ou alterada"),
+                ("amarelo", "atenção: algo ficou pendente"),
+                ("cinza", "nada a alterar"),
+                ("vermelho", "erro ao ler ou gravar"),
+            ]),
+        )
+        if not files:
+            ap.emitir(ap.conclusao(
+                "Nenhum arquivo de áudio encontrado nesta pasta.",
+                status="atencao",
+            ))
+            if diario is not None:
+                diario.fechar()
+            if progresso is not None:
+                progresso.finish()
+            return 0
+
+        def bloco(titulo: str, indice: int, status: str,
+                  resultado: str, extras: list | None = None) -> None:
+            detalhes = [("Resultado", resultado)] + list(extras or [])
+            ui.blank()
+            ap.emitir(ap.bloco_item(ui.BlocoItem(
+                titulo, status=status, indice=(indice, len(files)),
+                detalhes=detalhes,
+            )))
+
         semaforo = asyncio.Semaphore(workers)
 
-        async def processar_refazer(label: str, path: str, info: Any) -> str:
+        async def processar_refazer(titulo: str, indice: int, path: str, info: Any) -> str:
             """``--refazer-pausas`` de um arquivo; devolve o status."""
             from ultra_core.letras.engine import pause_marks  # noqa: PLC0415
 
@@ -423,47 +470,50 @@ async def cmd_lyrics(
             # (ou sem fonte registrada) que já traz o símbolo.
             if not info.has_lyrics or not info.lyrics_text:
                 stats["unchanged_pausas"] += 1
-                ui.skip(f"{label}: Arquivo sem letra: nada a refazer")
+                bloco(titulo, indice, "inalterado", "Arquivo sem letra: nada a refazer")
                 return "sem_letra"
             if not pausas_atuais:
                 stats["unchanged_pausas"] += 1
-                ui.skip(f"{label}: A letra não tem ♪ ♪ ♪: nada a refazer")
+                bloco(titulo, indice, "inalterado", "A letra não tem ♪ ♪ ♪: nada a refazer")
                 return "sem_pausas"
             fonte = (info.lyrics_source or "").strip()
             if fonte and fonte.casefold() != "tidal":
                 stats["unchanged_pausas"] += 1
-                ui.skip(f"{label}: Letra de {fonte}: só letras do Tidal "
-                        "são refeitas")
+                bloco(titulo, indice, "inalterado",
+                      f"Letra de {fonte}: só letras do Tidal são refeitas")
                 return "outro_provedor"
             if info.lyrics_bilingual:
                 stats["unchanged_pausas"] += 1
-                ui.skip(f"{label}: Letra bilíngue: o Tidal hoje entrega "
-                        "outro tipo de letra (tradução nova ou removida); "
-                        "rode o lyrics sem --refazer-pausas")
+                bloco(titulo, indice, "inalterado",
+                      "Letra bilíngue: o Tidal hoje entrega outro tipo de "
+                      "letra (tradução nova ou removida); rode o lyrics "
+                      "sem --refazer-pausas")
                 return "bilingue"
             if api is None or not info.track_id:
                 stats["unchanged_pausas"] += 1
-                ui.warn(f"{label}: sem TIDALTRACKID gravado ou sem login: "
-                        "nada alterado")
+                bloco(titulo, indice, "atencao",
+                      "sem TIDALTRACKID gravado ou sem login: nada alterado")
                 return "sem_id"
             resposta = await api.get_lyrics(info.track_id)
             synced = lyrics.synced_lyrics(resposta)
             if not synced:
                 stats["unchanged_pausas"] += 1
-                ui.skip(f"{label}: O Tidal não tem letra sincronizada para "
-                        "esta faixa hoje; nada alterado")
+                bloco(titulo, indice, "inalterado",
+                      "O Tidal não tem letra sincronizada para esta faixa "
+                      "hoje; nada alterado")
                 return "sem_sincronizada"
             refeita = refazer_pausas_lrc(synced)
             novas = pause_marks(refeita)
             if novas == pausas_atuais:
                 stats["unchanged_pausas"] += 1
-                ui.skip(f"{label}: Pausas já corretas ({len(pausas_atuais)})")
+                bloco(titulo, indice, "inalterado", f"Pausas já corretas ({len(pausas_atuais)})")
                 return "pausas_corretas"
             stats["updated_pausas"] += 1
             stats["updated"] += 1
             if dry:
-                ui.info(f"{label}: Pausas ♪ ♪ ♪ refeitas: "
-                        f"{len(pausas_atuais)} → {len(novas)} (simulação)")
+                bloco(titulo, indice, "alterado",
+                      f"Pausas ♪ ♪ ♪ seriam refeitas: "
+                      f"{len(pausas_atuais)} → {len(novas)}")
                 return "pausas_refeitas"
             snap = (
                 await asyncio.to_thread(diario.snapshot, path)
@@ -482,8 +532,8 @@ async def cmd_lyrics(
                 )
             if diario is not None:
                 await asyncio.to_thread(diario.record, snap)
-            ui.ok(f"{label}: Pausas ♪ ♪ ♪ refeitas: "
-                  f"{len(pausas_atuais)} → {len(novas)}")
+            bloco(titulo, indice, "alterado",
+                  f"Pausas ♪ ♪ ♪ refeitas: {len(pausas_atuais)} → {len(novas)}")
             return "pausas_refeitas"
 
         async def processar(index: int, path: str) -> None:
@@ -491,18 +541,20 @@ async def cmd_lyrics(
                 status = "ok"
                 try:
                     info = await asyncio.to_thread(read_audio_info, path)
-                    label = f"[{index}/{len(files)}] {info.artist} - {info.title}".strip(" -")
+                    titulo = f"{info.artist} - {info.title}".strip(" -") or os.path.basename(path)
                     if refazer:
-                        status = await processar_refazer(label, path, info)
+                        status = await processar_refazer(titulo, index, path, info)
                     elif not info.artist or not info.title:
                         stats["missing"] += 1
                         status = "sem_tags"
-                        ui.warn(f"{label}: tags ARTIST/TITLE ausentes")
+                        bloco(titulo, index, "atencao", "tags ARTIST/TITLE ausentes")
                     elif info.has_lyrics and not force and embed:
                         # Com embed_lyrics=false o alvo é o .lrc: letra
                         # embutida existente não pula a geração dele.
                         stats["skipped"] += 1
                         status = "ja_tinha"
+                        bloco(titulo, index, "inalterado",
+                              "já tem letra embutida (use --force para substituir)")
                     else:
                         resposta = None
                         if api is not None and info.track_id:
@@ -520,24 +572,26 @@ async def cmd_lyrics(
                             stats["missing"] += 1
                             status = "sem_letra"
                             if only_synced and resultado.plain:
-                                ui.warn(
-                                    f"{label}: só letra plana encontrada e "
+                                bloco(
+                                    titulo, index, "atencao",
+                                    "só letra plana encontrada e "
                                     "only_synced_lyrics (só sincronizada) "
-                                    "está ligado; nada gravado"
+                                    "está ligado; nada gravado",
                                 )
                             else:
-                                ui.warn(f"{label}: nenhum provedor encontrou letra")
+                                bloco(titulo, index, "atencao", "nenhum provedor encontrou letra")
                         elif not embed and not (synced and save_lrc):
                             # embed_lyrics=false e sem .lrc para gravar:
                             # achou, mas o config manda não gravar nada.
                             stats["found"] += 1
                             stats["skipped"] += 1
                             status = "sem_gravar"
-                            ui.warn(
-                                f"{label}: letra encontrada "
-                                f"({resultado.source}), mas embed_lyrics "
-                                "está desligado e não há .lrc para gravar; "
-                                "nada gravado"
+                            bloco(
+                                titulo, index, "atencao",
+                                "letra encontrada, mas embed_lyrics está "
+                                "desligado e não há .lrc para gravar; "
+                                "nada gravado",
+                                [("Fonte", resultado.source)],
                             )
                         else:
                             stats["found"] += 1
@@ -545,9 +599,10 @@ async def cmd_lyrics(
                                 destino = (
                                     "letra embutida" if embed else "só o .lrc"
                                 )
-                                ui.info(
-                                    f"{label}: encontraria letra "
-                                    f"({resultado.source}; gravaria {destino})"
+                                bloco(
+                                    titulo, index, "alterado",
+                                    f"encontraria letra (gravaria {destino})",
+                                    [("Fonte", resultado.source)],
                                 )
                             else:
                                 snap = (
@@ -569,11 +624,13 @@ async def cmd_lyrics(
                                 if diario is not None:
                                     await asyncio.to_thread(diario.record, snap)
                                 stats["updated"] += 1
-                                ui.ok(f"{label}: letra atualizada ({resultado.source})")
+                                bloco(titulo, index, "alterado", "letra atualizada",
+                                  [("Fonte", resultado.source)])
                 except Exception as exc:
                     stats["failed"] += 1
                     status = "falha"
-                    ui.error(f"{path}: {exc}")
+                    bloco(os.path.basename(path), index, "erro", str(exc),
+                          [("Arquivo", path)])
                 if progresso is not None:
                     progresso.record(path, status)
 
@@ -588,23 +645,65 @@ async def cmd_lyrics(
             diario.fechar()
         if progresso is not None:
             progresso.finish()
-        ui.section("RESULTADO")
         if refazer:
-            for key, label in (
-                ("updated_pausas", "Pausas refeitas"),
-                ("unchanged_pausas", "Sem alteração"),
-                ("failed", "Falhas"),
-            ):
-                ui.kv(label, stats[key])
+            linhas_resumo = [
+                ui.LinhaResumo("Arquivos analisados", len(files),
+                               "faixas encontradas na pasta"),
+                ui.LinhaResumo(
+                    "Pausas que seriam refeitas" if dry else "Pausas refeitas",
+                    stats["updated_pausas"], "símbolos ♪ ♪ ♪ recalculados",
+                    tom="verde" if stats["updated_pausas"] else "cinza",
+                ),
+                ui.LinhaResumo("Sem alteração", stats["unchanged_pausas"],
+                               "nada a refazer", tom="cinza"),
+                ui.LinhaResumo("Erros", stats["failed"],
+                               "falhas ao ler ou gravar",
+                               tom="vermelho" if stats["failed"] else "cinza"),
+            ]
         else:
-            for key, label in (
-                ("found", "Com letra encontrada"), ("updated", "Atualizados"),
-                ("skipped", "Já tinham letra"), ("missing", "Sem letra"),
-                ("failed", "Falhas"),
-            ):
-                ui.kv(label, stats[key])
+            linhas_resumo = [
+                ui.LinhaResumo("Arquivos analisados", len(files),
+                               "faixas encontradas na pasta"),
+                ui.LinhaResumo("Com letra encontrada", stats["found"],
+                               "algum provedor devolveu letra"),
+                ui.LinhaResumo(
+                    "Seriam atualizados" if dry else "Atualizados",
+                    stats["updated"] if not dry else stats["found"],
+                    "letra embutida e/ou .lrc",
+                    tom="verde" if (stats["updated"] or dry and stats["found"])
+                    else "cinza",
+                ),
+                ui.LinhaResumo("Já tinham letra", stats["skipped"],
+                               "preservadas sem --force", tom="cinza"),
+                ui.LinhaResumo("Sem letra", stats["missing"],
+                               "nenhum provedor encontrou",
+                               tom="amarelo" if stats["missing"] else "cinza"),
+                ui.LinhaResumo("Erros", stats["failed"],
+                               "falhas ao ler ou gravar",
+                               tom="vermelho" if stats["failed"] else "cinza"),
+            ]
+        blocos_resumo: list = [ap.resumo(
+            "Resumo da simulação" if dry else "Resumo",
+            linhas_resumo,
+            conclusao=(
+                "Simulação concluída -- nenhum arquivo foi alterado."
+                if dry else "Letras retroativas concluídas."
+            ),
+            status_conclusao="erro" if stats["failed"] else "alterado",
+            comando=(
+                "tidal-dl lyrics" + (" --refazer-pausas" if refazer else "")
+                + f" {root}"
+            ) if dry else "",
+            rotulo_comando="Para aplicar de verdade",
+        )]
         if diario is not None and diario.recorded:
-            ui.kv("Undo", f"{diario.recorded} arquivo(s) -- `tidal-dl lyrics --undo` desfaz")
+            blocos_resumo.append(ap.comando_sugerido(
+                "tidal-dl lyrics --undo",
+                rotulo="Para desfazer",
+                sufixo=f"({diario.recorded} arquivo(s) guardados)",
+            ))
+        ui.blank()
+        ap.emitir(*blocos_resumo)
         return 1 if stats["failed"] else 0
     finally:
         buscador.fechar()

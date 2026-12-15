@@ -104,16 +104,23 @@ async def cmd_scan(
     lib = lib or LibraryDB(library_db_path())
     dry = bool(getattr(args, "dry_run", False))
 
-    ui.banner("TIDAL-DL-ULTRA  ·  SCAN DA BIBLIOTECA")
-    ui.kv("Pasta", root)
-    ui.kv("Modo", "SIMULAÇÃO (nada será gravado)" if dry else "aplicar")
-    if not lib.get_albums(SOURCE):
-        ui.warn(
-            "O catálogo está vazio. Rode `tidal-dl sync-favorites` antes para o scan "
-            "poder casar pastas com seus favoritos (pastas com tag TIDALALBUMID "
+    ap = ui.apresentacao()
+    pares_cabecalho: list = [("Pasta", root)]
+    if dry:
+        pares_cabecalho.append(ui.Par(
+            "SIMULAÇÃO", "nada será gravado (--dry-run)", tom_rotulo="amarelo"))
+    else:
+        pares_cabecalho.append(("Modo", "aplicar"))
+    catalogo_vazio = not lib.get_albums(SOURCE)
+    if catalogo_vazio:
+        pares_cabecalho.append((
+            "Catálogo",
+            "vazio: rode `tidal-dl sync-favorites` antes para o scan poder "
+            "casar pastas com seus favoritos (pastas com tag TIDALALBUMID "
             "ainda serão adotadas; sentinelas do qobuz entram pelo "
-            "`tidal-dl library reconcile`)."
-        )
+            "`tidal-dl library reconcile`)",
+        ))
+    ap.emitir(ap.painel("SCAN DA BIBLIOTECA", pares=pares_cabecalho))
 
     def progress(i, total, folder):
         if i % 25 == 0 or i == total:
@@ -137,20 +144,43 @@ async def cmd_scan(
         ui.error(f"Pasta não encontrada: {root}")
         return 1
 
-    ui.blank()
-    ui.section("RESULTADO")
-    ui.kv("Pastas analisadas", report["scanned"])
-    ui.kv("Já tinham sentinela", report["sentinel_skipped"])
-    ui.kv("Marcadas (match certo)", len(report["auto_matched"]))
-    ui.kv("Adotadas (tag de ID)", len(report["adopted"]))
-    ui.kv("Incompletas", len(report["incomplete"]))
-    ui.kv("Para revisar", len(report["review"]))
-    ui.kv("Sem match", len(report["unmatched"]))
-    ui.kv("Falhas", len(report["failed"]))
+    blocos: list = [ap.resumo(
+        "Resumo da simulação" if dry else "Resumo",
+        [
+            ui.LinhaResumo("Pastas analisadas", report["scanned"]),
+            ui.LinhaResumo("Já tinham sentinela", report["sentinel_skipped"],
+                           tom="cinza"),
+            ui.LinhaResumo("Marcadas (match certo)", len(report["auto_matched"]),
+                           tom="verde" if report["auto_matched"] else "cinza"),
+            ui.LinhaResumo("Adotadas (tag de ID)", len(report["adopted"]),
+                           tom="verde" if report["adopted"] else "cinza"),
+            ui.LinhaResumo("Incompletas", len(report["incomplete"]),
+                           tom="amarelo" if report["incomplete"] else "cinza"),
+            ui.LinhaResumo("Para revisar", len(report["review"]),
+                           tom="amarelo" if report["review"] else "cinza"),
+            ui.LinhaResumo("Sem match", len(report["unmatched"]),
+                           tom="amarelo" if report["unmatched"] else "cinza"),
+            ui.LinhaResumo("Erros", len(report["failed"]),
+                           tom="vermelho" if report["failed"] else "cinza"),
+        ],
+        conclusao=(
+            "Simulação concluída -- nada foi gravado." if dry
+            else "Scan concluído."
+        ),
+        status_conclusao="erro" if report["failed"] else "alterado",
+        comando="tidal-dl scan" if dry else "",
+        rotulo_comando="Para aplicar de verdade",
+    )]
     for item in report["incomplete"]:
-        ui.warn(f"Incompleto: {item['artist']} - {item['title']}  ({item['folder']})")
+        blocos.append(ap.bloco_item(ui.BlocoItem(
+            f"{item['artist']} - {item['title']}", status="atencao",
+            detalhes=[("Resultado", "incompleto"), ("Pasta", item["folder"])],
+        )))
     for f in report["failed"]:
-        ui.error(f"{f['folder']}: {f['error']}")
+        blocos.append(ap.bloco_item(ui.BlocoItem(
+            f["folder"], status="erro", detalhes=[("Erro", f["error"])],
+        )))
+    ap.emitir(*blocos)
 
     if report["review"] and not dry and _interactive() and not getattr(args, "no_review", False):
         await _review_loop(lib, report, sentinel=not getattr(args, "no_sentinel", False))
@@ -168,18 +198,27 @@ async def cmd_scan(
 
 
 async def _review_loop(lib: LibraryDB, report: dict, *, sentinel: bool) -> None:
-    ui.blank()
-    ui.section(f"REVISÃO MANUAL ({len(report['review'])} pastas)")
-    ui.info("  número = confirmar candidato · s = pular · q = sair da revisão")
+    ap = ui.apresentacao()
+    ap.emitir(ap.painel("REVISÃO MANUAL", pares=[
+        ("Pastas para revisar", len(report["review"])),
+        ("Como responder",
+         "número = confirmar candidato · s = pular · q = sair da revisão"),
+    ]))
     for n, item in enumerate(report["review"], start=1):
-        ui.blank()
-        ui.info(f"[{n}/{len(report['review'])}] {item['folder']}")
-        ui.detail(
-            f"local: {item['local_artist'] or '?'} - {item['local_album']} "
-            f"({item['local_track_count']} faixas)"
-        )
-        for i, c in enumerate(item["candidates"], start=1):
-            ui.detail(f"{i}) {c['artist']} - {c['title']}  [{c['reason']}]")
+        ap.emitir(ap.bloco_item(ui.BlocoItem(
+            item["folder"], status="atencao",
+            indice=(n, len(report["review"])),
+            detalhes=[
+                ("Local", f"{item['local_artist'] or '?'} - "
+                          f"{item['local_album']} "
+                          f"({item['local_track_count']} faixas)"),
+                *(
+                    (f"Candidato {i}",
+                     f"{c['artist']} - {c['title']}  [{c['reason']}]")
+                    for i, c in enumerate(item["candidates"], start=1)
+                ),
+            ],
+        )))
         while True:
             ans = await _ask("  > ")
             if ans in ("q", "quit", "sair"):
@@ -224,22 +263,40 @@ async def cmd_library(
                 "completos_sem_pasta": len(lib.complete_without_folder()),
             })
             return 0
-        ui.banner("TIDAL-DL-ULTRA  ·  BIBLIOTECA")
+        ap = ui.apresentacao()
         rows = lib.status_counts()
         if not rows:
-            ui.warn("Catálogo vazio. Rode `tidal-dl sync-favorites`.")
-            return 0
-        for r in rows:
-            ui.kv(f"{r['source']} / {r['download_status']}", r["cnt"])
-        stuck = lib.stuck_albums()
-        if stuck:
-            ui.warn(
-                f"{len(stuck)} álbum(ns) presos em queued/downloading (resto de uma "
-                "execução interrompida). Use `tidal-dl library reset-stuck`."
+            ap.emitir(
+                ap.painel("BIBLIOTECA", pares=[("Catálogo", "vazio")]),
+                ap.comando_sugerido(
+                    "tidal-dl sync-favorites",
+                    rotulo="Para povoar o catálogo",
+                ),
             )
+            return 0
+        stuck = lib.stuck_albums()
         nofolder = lib.complete_without_folder()
+        pares_status: list = [
+            (f"{r['source']} / {r['download_status']}", r["cnt"]) for r in rows
+        ]
+        if stuck:
+            pares_status.append((
+                "Presos",
+                f"{len(stuck)} álbum(ns) em queued/downloading (resto de uma "
+                "execução interrompida)",
+            ))
         if nofolder:
-            ui.info(f"{len(nofolder)} álbum(ns) 'complete' sem pasta registrada.")
+            pares_status.append((
+                "Sem pasta",
+                f"{len(nofolder)} álbum(ns) 'complete' sem pasta registrada",
+            ))
+        blocos_status: list = [ap.painel("BIBLIOTECA", pares=pares_status)]
+        if stuck:
+            blocos_status.append(ap.comando_sugerido(
+                "tidal-dl library reset-stuck",
+                rotulo="Para devolver os presos a not_downloaded",
+            ))
+        ap.emitir(*blocos_status)
         return 0
 
     if action in ("missing", "list"):
@@ -323,19 +380,30 @@ async def cmd_library(
                 "sem_pasta": rep["missing_on_disk"],
             })
             return 1 if rep["invalid"] else 0
-        ui.banner("TIDAL-DL-ULTRA  ·  RECONCILIAÇÃO")
-        ui.kv("Sentinelas vistas", rep["scanned"])
-        ui.kv("Reconciliadas", len(rep["reconciled"]))
-        ui.kv("Inválidas", len(rep["invalid"]))
-        ui.kv("No catálogo, mas sem pasta", len(rep["missing_on_disk"]))
+        ap = ui.apresentacao()
+        blocos: list = [ap.painel("RECONCILIAÇÃO", pares=[
+            ("Sentinelas vistas", rep["scanned"]),
+            ("Reconciliadas", len(rep["reconciled"])),
+            ("Inválidas", len(rep["invalid"])),
+            ("No catálogo, mas sem pasta", len(rep["missing_on_disk"])),
+        ])]
         for i in rep["invalid"]:
-            ui.warn(f"{i['folder']}: {i['error']}")
+            blocos.append(ap.bloco_item(ui.BlocoItem(
+                i["folder"], status="erro", detalhes=[("Erro", i["error"])],
+            )))
         for m in rep["missing_on_disk"]:
-            ui.warn(f"Sumiu do disco: {m['artist']} - {m['title']} ({m['folder'] or 'sem pasta'})")
+            blocos.append(ap.bloco_item(ui.BlocoItem(
+                f"{m['artist']} - {m['title']}", status="atencao",
+                detalhes=[("Resultado", "sumiu do disco"),
+                          ("Pasta", m["folder"] or "sem pasta")],
+            )))
         if rep["missing_on_disk"] and not getattr(args, "fix", False):
-            ui.info("Use --fix para devolvê-los a not_downloaded.")
+            blocos.append(ap.comando_sugerido(
+                "tidal-dl library reconcile --fix",
+                rotulo="Para devolvê-los a not_downloaded",
+            ))
+        ap.emitir(*blocos)
         return 1 if rep["invalid"] else 0
-
     if action == "unmark":
         ident = getattr(args, "TARGET", None)
         album = lib.get_album_by_source_id(SOURCE, ident) if ident else None
@@ -414,19 +482,32 @@ async def cmd_sync_favorites(
             ui.error(str(exc))
             return 1
         r = res["refresh"]
-        ui.banner("TIDAL-DL-ULTRA  ·  SYNC DE FAVORITOS")
-        ui.kv("Favoritos na conta", r["total"])
-        ui.kv("Novos", r["new"])
-        ui.kv("Removidos da conta", r["removed"] if r["complete"] else "n/d (paginação incompleta)")
+        ap = ui.apresentacao()
+        blocos: list = [ap.painel("SINCRONIZAÇÃO DE FAVORITOS", pares=[
+            ("Total de favoritos na conta", r["total"]),
+            ("Novos adicionados nesta sync", r["new"]),
+            ("Removidos da conta Tidal",
+             r["removed"] if r["complete"] else "n/d (paginação incompleta)"),
+        ])]
+        if r["new_albums"]:
+            blocos.append(ap.painel(
+                f"ÁLBUNS NOVOS ADICIONADOS ({len(r['new_albums'])})",
+                linhas=[f"✔ {_label(a)}" for a in r["new_albums"][:20]],
+            ))
+        if r["removed_albums"]:
+            blocos.append(ap.painel(
+                f"ÁLBUNS REMOVIDOS ({len(r['removed_albums'])})",
+                linhas=[f"✕ {_label(a)}" for a in r["removed_albums"][:20]],
+            ))
         if res["targets"]:
-            ui.kv("Baixados", res["download"]["downloaded"])
-            ui.kv("Falhas", res["download"]["failed"])
-        for a in r["new_albums"][:20]:
-            ui.detail(f"+ {_label(a)}")
-        for a in r["removed_albums"][:20]:
-            ui.detail(f"- {_label(a)}")
+            blocos.append(ap.painel("RESUMO DO DOWNLOAD", pares=[
+                ("Baixados com sucesso", res["download"]["downloaded"]),
+                ("Falhas", res["download"]["failed"]),
+            ]))
         if dry:
-            ui.info("Simulação: nada foi gravado.")
+            blocos.append(ap.conclusao(
+                "Simulação: nada foi gravado.", status="info"))
+        ap.emitir(*blocos)
         if res.get("cancelled"):
             # Cancelar na confirmação não é sucesso (mesma regra do
             # sync-playlist/import/busca): nada do pedido foi baixado.

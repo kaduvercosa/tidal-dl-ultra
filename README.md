@@ -56,7 +56,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 1. Instale o **a-Shell** na App Store.
 2. Instale as dependências (todas Python puro):
    ```sh
-   pip install "ultra-core>=0.5.0,<0.6" httpx mutagen colorama prompt_toolkit tqdm
+   pip install "ultra-core>=0.6.0,<0.7" httpx mutagen colorama prompt_toolkit tqdm
    ```
 3. Instale o programa (PyPI, quando publicado) **ou** copie a pasta do projeto para dentro do a-Shell:
    ```sh

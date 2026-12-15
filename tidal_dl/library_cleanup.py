@@ -129,23 +129,27 @@ async def cmd_cleanup(args: Any, *, directory: str) -> int:
         vazias = _remover_pastas(vazias)
 
     titulo = "LIMPEZA" if apagar else "LIMPEZA (simulação)"
-    ui.banner(f"TIDAL-DL-ULTRA  ·  {titulo}")
-    ui.kv("Pasta", raiz)
     verbo = "Removidos" if apagar else "A remover"
-    ui.kv(f"{verbo}: temporários", len(temporarios))
-    ui.kv(f"{verbo}: pastas vazias", len(vazias))
+    ap = ui.apresentacao()
+    blocos: list = [ap.painel(titulo, pares=[
+        ("Pasta", raiz),
+        (f"{verbo}: temporários", len(temporarios)),
+        (f"{verbo}: pastas vazias", len(vazias)),
+    ])]
     if not temporarios and not vazias:
-        ui.ok("Nada para limpar.")
-
+        blocos.append(ap.conclusao("Nada para limpar."))
     for rotulo, itens in (("Temporários", temporarios), ("Pastas vazias", vazias)):
         if not itens:
             continue
-        ui.section(rotulo)
-        for caminho in itens[:_LISTA_MAX]:
-            ui.detail(os.path.relpath(caminho, raiz), indent=2)
+        lista = [os.path.relpath(caminho, raiz) for caminho in itens[:_LISTA_MAX]]
         if len(itens) > _LISTA_MAX:
-            ui.detail(f"… e mais {len(itens) - _LISTA_MAX}", indent=2)
-
+            lista.append(f"… e mais {len(itens) - _LISTA_MAX}")
+        blocos.append(ap.painel(rotulo.upper(), linhas=lista))
     if (temporarios or vazias) and not apagar:
-        ui.info("Nada foi apagado. Para remover de verdade: tidal-dl cleanup --apagar")
+        blocos.append(ap.comando_sugerido(
+            "tidal-dl cleanup --apagar",
+            rotulo="Para remover de verdade",
+            sufixo="(nada foi apagado)",
+        ))
+    ap.emitir(*blocos)
     return 0

@@ -43,7 +43,7 @@ from collections import Counter
 from typing import Any, Optional, TypedDict
 
 from tidal_dl import inspect_data, sentinel, ui
-from tidal_dl.color import CINZA_, HIGHLIGHT, RESET
+from tidal_dl.color import CINZA_, RESET
 from tidal_dl.library_scan import is_disc_folder
 from tidal_dl.utils import encontrar_binario, human_size
 
@@ -905,7 +905,7 @@ def _gerar_grafico_html(caminho_audio: Any, genuinidade: Any) -> Any:
 # --------------------------------------------------------------------------
 def _mostrar_autenticidade(caminho: Any, genuinidade: Any) -> None:
     """Painel "AUTENTICIDADE": veredito da heurística espectral + gráfico HTML."""
-    painel = ui.painel("🔬 AUTENTICIDADE (heurística espectral)")
+    painel = ui.painel("AUTENTICIDADE (heurística espectral)")
     if genuinidade is None:
         painel.warn("Análise espectral ignorada (--sem-espectro).")
     elif not genuinidade["disponivel"]:
@@ -958,7 +958,7 @@ def _mostrar_capas(capas: Any) -> None:
 
 
 def _mostrar_letras(letras: Any) -> None:
-    painel = ui.painel("🎤 LETRAS")
+    painel = ui.painel("LETRAS")
     if letras["embutida"]:
         tipo = "sincronizada" if letras["sincronizada"] else "sem sincronia"
         extra = f" · {letras['linhas']} linhas" if letras["linhas"] else ""
@@ -980,7 +980,7 @@ def _mostrar_letras(letras: Any) -> None:
 
 
 def _mostrar_diagnostico(problemas: Any) -> None:
-    painel = ui.painel("🩺 DIAGNÓSTICO")
+    painel = ui.painel("DIAGNÓSTICO")
     if not problemas:
         painel.ok("Nada a corrigir: tags, IDs do serviço e capa estão completos.")
     else:
@@ -988,14 +988,14 @@ def _mostrar_diagnostico(problemas: Any) -> None:
             painel.warn(problema["rotulo"])
             painel.detail(problema["dica"], indent=2)
         painel.detail(
-            "Para normalizar em lote: tidal-dl tags --dry-run PASTA (simula) e "
-            "depois sem --dry-run (offline, sem buscar metadado novo)."
+            "Para normalizar em lote, simule com o comando abaixo e depois "
+            "rode sem --dry-run (offline, sem buscar metadado novo)."
         )
     painel.emit(lead=False)
 
 
 def _mostrar_ffmpeg(detalhes: Any) -> None:
-    painel = ui.painel("🧪 INTEGRIDADE E VOLUME (ffmpeg)")
+    painel = ui.painel("INTEGRIDADE E VOLUME (ffmpeg)")
     integ = detalhes.get("integridade") or {}
     if integ.get("ok") is True:
         painel.ok("Áudio íntegro: decodificado por inteiro, sem erros.")
@@ -1029,7 +1029,7 @@ def _mostrar_sentinela(caminho: str) -> None:
         payload = sentinel.read_sentinel(os.path.dirname(pasta))
     if not payload:
         return
-    painel = ui.painel("📦 SENTINELA DA PASTA")
+    painel = ui.painel("SENTINELA DA PASTA")
     painel.kv("Fonte", payload.get("source", "?"))
     painel.kv("Álbum (ID)", payload.get("album_id", "?"))
     painel.kv("Faixas", payload.get("tracks_count", "?"))
@@ -1051,7 +1051,8 @@ def _mostrar_links(links: list) -> None:
     if not links:
         return
     ui.emit("")
-    ui.emit(f"{ui.c(HIGHLIGHT)}🔗 LINKS{ui.c(RESET)}")
+    ap = ui.apresentacao()
+    ap.emitir(ap.titulo_secao("Links"))
     for rotulo, url in links:
         ui.emit(f"{ui.c(CINZA_)}{rotulo}{ui.c(RESET)}")
         ui.emit(str(url).strip())
@@ -1060,7 +1061,7 @@ def _mostrar_links(links: list) -> None:
 
 def _mostrar_detalhes(detalhes: Any) -> None:
     """Relatório completo organizado em painéis (tags por assunto, capas...)."""
-    arquivo = ui.painel("🔍 INSPETOR DE ÁUDIO")
+    arquivo = ui.painel("INSPETOR DE ÁUDIO")
     for chave, valor in detalhes["tecnico"].items():
         arquivo.kv(chave, valor)
     arquivo.kv("Campos de tag", len(detalhes["tags"]))
@@ -1072,7 +1073,10 @@ def _mostrar_detalhes(detalhes: Any) -> None:
             _mostrar_links(links)
             links = []
             continue
-        grupo = ui.painel(titulo)
+        titulo_limpo = titulo.split(" ", 1)[-1] if titulo[:1] not in (
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZÁÉÍÓÚÂÊÔÃÕÇ"
+        ) else titulo
+        grupo = ui.painel(titulo_limpo)
         for rotulo, valor in itens:
             if _eh_url(valor):
                 links.append((rotulo, valor))
@@ -1083,7 +1087,7 @@ def _mostrar_detalhes(detalhes: Any) -> None:
     if links:
         _mostrar_links(links)
     if not detalhes["tags"]:
-        ui.painel("🏷️  TAGS").detail("(nenhuma tag encontrada no arquivo)").emit(
+        ui.painel("TAGS").detail("(nenhuma tag encontrada no arquivo)").emit(
             lead=False
         )
     _mostrar_capas(detalhes["capas"])
@@ -1321,62 +1325,88 @@ def _inspecionar_pasta(
         )
         return 1 if erros else 0
 
-    resumo = ui.painel("📚 RESUMO DA PASTA")
-    resumo.kv("Pasta", os.path.abspath(pasta))
-    resumo.kv("Arquivos de áudio", len(arquivos))
+    ap = ui.apresentacao()
     if not arquivos:
-        resumo.warn("Nenhum arquivo de áudio encontrado nesta pasta.")
-        resumo.emit(lead=True)
+        ap.emitir(ap.painel("RESUMO DA PASTA", pares=[
+            ("Pasta", os.path.abspath(pasta)),
+            ("Arquivos de áudio", 0),
+        ], linhas=["Nenhum arquivo de áudio encontrado nesta pasta."]))
         return 0
-    resumo.emit(lead=True)
-
-    lista = ui.painel("🎵 FAIXAS")
-    for row in rows:
+    blocos: list = [ap.painel("RESUMO DA PASTA", pares=[
+        ("Pasta", os.path.abspath(pasta)),
+        ("Arquivos de áudio", len(arquivos)),
+    ])]
+    itens = []
+    for indice, row in enumerate(rows, start=1):
         name = (
             f"{row.get('artist') or '?'} - "
             f"{row.get('title') or os.path.basename(row['path'])}"
         )
         if row.get("error"):
-            lista.error(f"{name}: {row['error']}")
+            itens.append(ui.BlocoItem(
+                name, status="erro", indice=(indice, len(rows)),
+                detalhes=[("Erro", row["error"]), ("Arquivo", row["path"])],
+            ))
             continue
         lyric = "letra" if row.get("has_lyrics") else "sem letra"
         capa = "capa" if row.get("cover_bytes") else "sem capa"
-        lista.text(
-            f"{_qualidade(row):<18} {(row.get('codec') or row['format']):<10} "
-            f"{lyric:<10} {capa:<9} {name}"
-        )
+        detalhes: list = [
+            ("Formato", f"{row.get('codec') or row['format']} "
+                        f"{_qualidade(row)} · {lyric} · {capa}"),
+            ("Arquivo", os.path.basename(row["path"])),
+        ]
         integridade = row.get("integridade") or {}
+        status = "inalterado"
         if integridade.get("ok") is False:
-            lista.error(f"CORROMPIDO: {str(integridade.get('mensagem'))[:120]}")
-        for problema in row.get("problemas") or []:
-            lista.warn(f"  {os.path.basename(row['path'])}: {problema}")
-    lista.emit(lead=False)
-
-    painel_totais = ui.painel("📊 TOTAIS")
-    painel_totais.kv("Faixas lidas", f"{len(legiveis)} de {len(arquivos)}")
-    painel_totais.kv("Duração total", inspect_data.formatar_duracao(totais["duracao_s"]))
-    painel_totais.kv("Tamanho total", human_size(totais["tamanho_bytes"]))
-    for formato, qtd in formatos.most_common():
-        painel_totais.kv(formato, f"{qtd} faixa(s)")
+            status = "erro"
+            detalhes.append((
+                "Integridade",
+                f"CORROMPIDO: {str(integridade.get('mensagem'))[:120]}",
+            ))
+        problemas_faixa = row.get("problemas") or []
+        if problemas_faixa and status == "inalterado":
+            status = "atencao"
+        for problema in problemas_faixa:
+            detalhes.append(("Atenção", problema))
+        itens.append(ui.BlocoItem(
+            name, status=status, indice=(indice, len(rows)),
+            detalhes=detalhes,
+        ))
+    blocos.append(ap.blocos_itens(itens))
+    pares_totais: list = [
+        ("Faixas lidas", f"{len(legiveis)} de {len(arquivos)}"),
+        ("Duração total", inspect_data.formatar_duracao(totais["duracao_s"])),
+        ("Tamanho total", human_size(totais["tamanho_bytes"])),
+        *(
+            (formato, f"{qtd} faixa(s)")
+            for formato, qtd in formatos.most_common()
+        ),
+    ]
     if completo:
-        painel_totais.kv("Áudio corrompido", len(corrompidos))
-    if not problemas:
-        painel_totais.ok("Nenhum problema encontrado nas tags desta pasta.")
-    painel_totais.emit(lead=False)
+        pares_totais.append(("Áudio corrompido", len(corrompidos)))
+    linhas_totais = (
+        [] if problemas
+        else ["Nenhum problema encontrado nas tags desta pasta."]
+    )
+    blocos.append(ap.painel("TOTAIS", pares=pares_totais, linhas=linhas_totais))
     if problemas:
-        faltas = ui.painel("🩺 O QUE FALTA CORRIGIR")
-        for codigo, qtd in problemas.most_common():
-            faltas.kv(inspect_data.ISSUES[codigo][0], f"{qtd} faixa(s)")
-        faltas.emit(lead=False)
+        blocos.append(ap.painel("O QUE FALTA CORRIGIR", pares=[
+            (inspect_data.ISSUES[codigo][0], f"{qtd} faixa(s)")
+            for codigo, qtd in problemas.most_common()
+        ]))
     if auditoria is not None:
-        painel_aud = ui.painel("🔎 AUDITORIA DA PASTA")
-        for item in auditoria:
-            if item["problemas"]:
-                for problema in item["problemas"]:
-                    painel_aud.warn(f"{item['folder']}: {problema}")
-            else:
-                painel_aud.ok(f"{item['folder']}: consistente")
-        painel_aud.emit(lead=False)
+        blocos.append(ap.titulo_secao("AUDITORIA DA PASTA"))
+        blocos.append(ap.blocos_itens(
+            ui.BlocoItem(
+                item["folder"],
+                status="atencao" if item["problemas"] else "alterado",
+                detalhes=[
+                    ("Problema", problema) for problema in item["problemas"]
+                ] or [("Resultado", "consistente")],
+            )
+            for item in auditoria
+        ))
+    ap.emitir(*blocos)
     return 1 if erros else 0
 
 
@@ -1525,6 +1555,7 @@ async def comparar_com_tidal(
         await asyncio.to_thread(shutil.copy2, caminho, copia)
         resultado = await asyncio.to_thread(processar_arquivo, copia, dry_run=True)
     mudancas = list(resultado.mudancas)
+    diffs = list(resultado.diffs)
 
     if como_json:
         _imprimir_json(
@@ -1536,7 +1567,7 @@ async def comparar_com_tidal(
         )
         return 0
 
-    painel = ui.painel("🔁 COMPARAÇÃO COM O TIDAL")
+    painel = ui.painel("COMPARAÇÃO COM O TIDAL")
     if comparacao and comparacao.get("disponivel"):
         painel.kv("Faixa (ID)", comparacao["track_id"])
         painel.ok(f"{len(comparacao['iguais'])} campo(s) iguais ao Tidal.")
@@ -1551,14 +1582,17 @@ async def comparar_com_tidal(
         )
     painel.emit(lead=True)
 
-    simulacao = ui.painel("🧪 SIMULAÇÃO DO `tags` (nada será gravado)")
-    if mudancas:
-        simulacao.warn(f"O `tags` mudaria {len(mudancas)} campo(s):")
-        for mudanca in mudancas:
-            simulacao.detail(mudanca, indent=2)
+    ap = ui.apresentacao()
+    if diffs:
+        ap.emitir(ap.bloco_item(ui.BlocoItem(
+            "SIMULAÇÃO DO `tags` (nada será gravado)",
+            status="alterado",
+            detalhes=[("Resultado", f"o `tags` mudaria {len(diffs)} campo(s)")],
+            diffs=diffs,
+        )))
     else:
-        simulacao.ok("O `tags` não mudaria nada: já normalizado.")
-    simulacao.emit(lead=False)
+        ap.emitir(ap.conclusao(
+            "SIMULAÇÃO DO `tags`: não mudaria nada, já normalizado."))
     return 0
 
 

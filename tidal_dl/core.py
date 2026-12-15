@@ -452,16 +452,17 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
                     for estilo, texto in linhas_detalhe_compacto(
                         meta, item_category, columns
                     )[1:]:
-                        if texto.strip():
-                            card_line([(row_st, f"  {texto.strip()}")],
-                                      hovered, checked, border_st)
+                        # Uma linha por detalhe, como o cartão do qobuz:
+                        # a linha juntada com " · " se separa de volta.
+                        for parte in texto.strip().split(" · "):
+                            if parte.strip():
+                                card_line([(row_st, f"   {parte.strip()}")],
+                                          hovered, checked, border_st)
                 elif secundario or ano:
                     detalhe = " · ".join(p for p in (secundario, ano) if p)
                     card_line([(row_st, f"   {detalhe}")], hovered, checked, border_st)
                 res.append((border_st, f" {'┗' if checked else '╰'}{hz * (inner_w + 2)}{'┛' if checked else '╯'}\n"))
 
-        if modo == "cartao":
-            res.append(("", " \n" * 4))
         if res and res[-1][1].endswith("\n"):
             res[-1] = (res[-1][0], res[-1][1][:-1])
         return res
@@ -486,25 +487,18 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
         if modo == "tabela" and ordem:
             pref = " " * (5 if is_multi else 3)
             res.append(("class:meta", pref + borders["bot"] + "\n"))
-        res.append(("", "\n"))
         if ordem:
             res.append((
                 "class:meta",
-                f" Item {cursor_pos + 1} de {len(ordem)}"
-                f" · ordem: {criterio} · layout: {modo}\n",
+                f" Item {cursor_pos + 1} de {len(ordem)}\n",
             ))
         if is_multi:
             res.append(("class:checkbox", f" * Selecionados: {len(selected_indices)}\n"))
-            msg = (" [↑↓/jk] Mover  [Espaço] Selecionar  [t] Todos  [o/a/y/Y] Ordenar"
-                   "  [n] Nova pesquisa  [m] Menu  [b] Artista  [c] Compacto  [Enter] Confirmar")
-        elif item_category == "artist":
-            msg = (" [↑↓/jk] Mover  [o/a/y/Y] Ordenar  [n] Nova pesquisa"
-                   "  [m] Menu  [c] Compacto  [Enter] Abrir artista")
+            msg = " ↑↓ Esp t a y n b m ↵"
         elif item_category == "filter":
-            msg = " [↑↓/jk] Mover  [o] Ordenar  [c] Compacto  [Enter] Confirmar"
+            msg = " ↑↓ o c ↵"
         else:
-            msg = (" [↑↓/jk] Mover  [o/a/y/Y] Ordenar  [n] Nova pesquisa"
-                   "  [m] Menu  [c] Compacto  [Enter] Confirmar")
+            msg = " ↑↓ a y n b m ↵"
         from ultra_core.ui.texto import truncar
 
         res.append(("class:footer", truncar(msg, max(8, columns - 1)) + "\n"))
@@ -717,28 +711,34 @@ class TidalDL:
         pasta. Os filtros de seleção aparecem como "pularia".
         """
         api, dl = self._need()
+        ap = ui.apresentacao()
+
+        def linha(rotulo: str, valor: object) -> None:
+            ap.emitir(ap.pares([(f"[dry-run] {rotulo}", valor)]))
+
         try:
             if kind == "album":
                 album, tracks, videos = await api.get_album_with_items(item_id)
                 motivo = dl._motivo_pular_album(album)
-                ui.info(f"[dry-run] Álbum: {album.album_artist} - {album.full_title}")
+                linha("Álbum", f"{album.album_artist} - {album.full_title}")
                 if motivo:
-                    ui.info(f"[dry-run] pularia: {motivo}")
+                    linha("pularia", motivo)
                     return True
-                ui.info(f"[dry-run] pasta: {dl.album_folder(album)}")
+                linha("pasta", dl.album_folder(album))
                 for track in tracks:
-                    ui.info(f"[dry-run]   faixa: {track.full_title}")
+                    linha("faixa", track.full_title)
                 for video in videos:
-                    ui.info(f"[dry-run]   vídeo: {video.full_title}")
+                    linha("vídeo", video.full_title)
                 return True
             if kind == "track":
                 track = await api.get_track(item_id)
                 album = await dl._album_for(track)
-                ui.info(
-                    f"[dry-run] Faixa: {track.artist_names} - {track.full_title} "
-                    f"(álbum: {album.full_title})"
+                linha(
+                    "Faixa",
+                    f"{track.artist_names} - {track.full_title} "
+                    f"(álbum: {album.full_title})",
                 )
-                ui.info(f"[dry-run] pasta: {dl.album_folder(album)}")
+                linha("pasta", dl.album_folder(album))
                 return True
             if kind == "artist":
                 info = await api.get_artist(item_id)
@@ -748,29 +748,27 @@ class TidalDL:
                     seen = {a.id for a in albums}
                     albums += [a for a in extra if a.id not in seen]
                 albums = self._filtrar_albuns(albums, str(info.get("name") or ""))
-                ui.info(f"[dry-run] Artista: {info.get('name', item_id)}")
+                linha("Artista", info.get("name", item_id))
                 for album in albums:
-                    ui.info(
-                        f"[dry-run]   álbum: {album.full_title} "
-                        f"({album.release_date or 'sem data'})"
+                    linha(
+                        "álbum",
+                        f"{album.full_title} "
+                        f"({album.release_date or 'sem data'})",
                     )
                 return True
             if kind == "playlist":
                 playlist = await api.get_playlist(str(item_id))
                 tracks = await api.get_playlist_tracks(str(item_id))
-                ui.info(f"[dry-run] Playlist: {playlist.title} ({len(tracks)} faixas)")
+                linha("Playlist", f"{playlist.title} ({len(tracks)} faixas)")
                 for track in tracks:
-                    ui.info(f"[dry-run]   faixa: {track.artist_names} - {track.full_title}")
+                    linha("faixa", f"{track.artist_names} - {track.full_title}")
                 return True
             if kind == "video":
                 # Resolve o ID como os outros tipos: vídeo inexistente
                 # é falha, não sucesso silencioso.
                 video = await api.get_video(item_id)
-                ui.info(
-                    f"[dry-run] Vídeo: {video.artist_names} - "
-                    f"{video.full_title}"
-                )
-                ui.info(f"[dry-run] pasta: {dl._video_root()}")
+                linha("Vídeo", f"{video.artist_names} - {video.full_title}")
+                linha("pasta", dl._video_root())
                 if not video.available:
                     ui.warn(
                         "[dry-run] indisponível na sua região/conta; "
@@ -1053,9 +1051,14 @@ class TidalDL:
             ui.warn("Nenhuma faixa encontrada.")
             return False
 
-        ui.section("O QUE DESEJA FAZER?")
-        ui.info("  [1] Baixar faixas   (matching no Tidal → download p/ a pasta da playlist)")
-        ui.info("  [0] Cancelar")
+        ap = ui.apresentacao()
+        ap.emitir(
+            ap.titulo_secao("O que deseja fazer?"),
+            ap.lista([
+                "[1] Baixar faixas   (matching no Tidal → download p/ a pasta da playlist)",
+                "[0] Cancelar",
+            ]),
+        )
         ui.warn(
             "Copiar para a sua conta Tidal não está disponível: o cliente "
             "da API usado pelo programa só lê playlists e favoritos, sem "
@@ -1334,7 +1337,12 @@ class TidalDL:
         if not items:
             ui.warn(f"Nada encontrado para: {query}")
             return False
-        ok = await self._select_and_download(f"RESULTADOS: {query}", kind, items)
+        rotulo_tipo = {
+            "album": "ÁLBUNS", "track": "FAIXAS",
+            "artist": "ARTISTAS", "playlist": "PLAYLISTS",
+        }.get(kind, "RESULTADOS")
+        ok = await self._select_and_download(
+            f'{rotulo_tipo} · RESULTADOS PARA "{query}"', kind, items)
         return ok if ok in (NAV_HOME, NAV_NEW_SEARCH) else bool(ok)
 
     @staticmethod
@@ -1528,7 +1536,12 @@ class TidalDL:
             if not items:
                 ui.warn(f"Nada encontrado para: {query}")
                 continue
-            ok = await self._select_and_download(f"RESULTADOS: {query}", kind, items)
+            rotulo_tipo = {
+                "album": "ÁLBUNS", "track": "FAIXAS",
+                "artist": "ARTISTAS", "playlist": "PLAYLISTS",
+            }.get(kind, "RESULTADOS")
+            ok = await self._select_and_download(
+                f'{rotulo_tipo} · RESULTADOS PARA "{query}"', kind, items)
             if ok == NAV_NEW_SEARCH:
                 continue  # [n]: nova pesquisa do mesmo tipo
             if ok == NAV_HOME:

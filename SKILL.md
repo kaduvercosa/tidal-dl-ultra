@@ -11,12 +11,12 @@ Downloader de terminal para o Tidal (Lossless/Hi-Res, FLAC até 24-bit/192
 kHz), irmão do qobuz-dl-ultra: mesma organização de pastas/nomes, mesmo
 catálogo local (`library.db`), mesma sentinela `.streamrip.json`. Uma
 biblioteca que mistura os dois serviços funciona com os dois programas.
-Versão do pacote: `0.5.3` (`tidal_dl/__init__.py`).
+Versão do pacote: `0.5.4` (`tidal_dl/__init__.py`).
 
 ## 2. Regras que não se quebram
 
 - **Núcleo 100% Python puro**: instala no a-Shell (iOS/iPadOS) sem compilar
-  nada. Dependências obrigatórias: `ultra-core>=0.5.0,<0.6` (núcleo
+  nada. Dependências obrigatórias: `ultra-core>=0.6.0,<0.7` (núcleo
   compartilhado de letras, tags, biblioteca, UI e config, Python puro), `httpx`, `mutagen`, `colorama`,
   `prompt_toolkit`, `tqdm`. Recursos compilados (`rapidfuzz`, `brotli`,
   `cryptography`, `keyring`) são extras opcionais com degradação elegante.
@@ -347,8 +347,9 @@ Versão do pacote: `0.5.3` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest`: 898 testes (2026-12-14, após a fatia 3 dos restantes sobre
-  as fatias 1/2; 883 na fatia 2, 868 na fatia 1, 853 na release 0.5.1).
+- `pytest`: 961 testes (2026-12-14, release 0.5.4 com o visual
+  unificado sobre o ultra-core 0.6; 949 na release 0.5.3, 898 na fatia 3
+  dos restantes).
   Cobertura com piso de 80% no `pyproject.toml` (`[tool.coverage]`;
   `pytest --cov` exige, medido 81,76% em 2026-12-14). O CI só exige o
   piso quando o `tests.yml` ganhar `--cov=tidal_dl` (manual, ver
@@ -361,8 +362,9 @@ Versão do pacote: `0.5.3` (`tidal_dl/__init__.py`).
   seriam reformatados de uma vez (churn grande, decisão futura); a
   formatação continua no workflow manual `ruff-autofix.yml`.
 - mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
-  (corrigir um a um e tirar da lista); fora da baseline restam 3 erros
-  pré-existentes em `tidal_dl/lyrics.py`. Vulture
+  (corrigir um a um e tirar da lista); com o ultra-core 0.6 local,
+  `mypy tidal_dl` fecha sem erros (os 3 antigos de `tidal_dl/lyrics.py`
+  sumiram). Vulture
   `--min-confidence 80` limpo.
 - O workflow de CI com mypy/Vulture entrou com o nome errado,
   `.github/workflows/qualidade. yml` (com espaço, commit `c9bd7a8`), e o
@@ -384,14 +386,16 @@ pelo núcleo e comandos duplicates/cleanup/organize/inspect);
 caixas accent/home/help/doctor/TUI e config unificada com migração);
 5) reavaliar um terceiro serviço como adaptador. Auth, API, manifesto e
 orquestração (`cli`/`core`/`downloader`) ficam em cada programa.
-Estado em 2026-12-14: paridade completa sobre o ultra-core 0.5.0
-(0.5.0/0.5.1); resta a fase 5 (reavaliar um terceiro serviço como
-adaptador), sem prazo.
+Estado em 2026-12-14: paridade completa sobre o ultra-core 0.6.0
+(0.5.4, visual unificado); resta a fase 5 (reavaliar um terceiro serviço
+como adaptador), sem prazo.
 
 ## 6. Registro de alterações
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-14 | **Release 0.5.4:** visual unificado de todos os modos sobre o ultra-core 0.6.0 (publicado no PyPI); versão 0.5.3 → 0.5.4, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.4 datada; 961 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-14 | **Visual unificado (ultra-core 0.6):** todos os modos migram p/ as primitivas `ultra_core.ui.apresentacao` (painel 72 com conteúdo, legenda, bloco `[+]`/`[-]` com diff, resumo explicado, comando em accent; só rótulo/comando coloridos) — retroativos tags/lyrics, manutenção, stats igual ao qobuz, TUI/artists, home/config/doctor, argparse/`-h` em pt-BR, dry-run/fila com accent; JSON do `config show` na estrutura do qobuz; dependência `ultra-core>=0.6.0,<0.7` (CI verde só após publicar o núcleo); 961 testes | `tidal_dl/`, `tests/unit/test_visual_unificado.py`, `CHANGELOG.md`, `README.md`, `pyproject.toml` |
 | 2026-12-14 | **Release 0.5.3:** fecha os furos de paridade com o qobuz-dl-ultra 2.7.1 — retroativos (`tags --tags-only`/`--covers-only`/`--both` + `--force-covers`, `--suggest-names` + `artists_with_comma`, `--report`, `--continuous-track-numbers`; `lyrics --refazer-pausas`) e `--find-duplicates` na raiz por fingerprint Chromaprint/AcoustID com degradação p/ o híbrido sem o extra `duplicates`/`fpcalc` — mais o `--multi-tags` do retroativo já mergeado; versão 0.5.2 → 0.5.3, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.3 datada; integração dos PRs #49 (mergeado) e #50 (dirty sobre o master novo, integrado localmente via PR substituto, conflito só no `CHANGELOG.md`); 949 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Paridade retroativa com o qobuz 2.7.1:** `tags` ganha `--tags-only`/`--covers-only`/`--both` + `--force-covers` (pergunta em TTY sem flag, como lá; padrão passa a trocar a capa pela Apple validada maior — mudança de comportamento no CHANGELOG), `--suggest-names` + chave `artists_with_comma`, `--report` HTML/CSV só leitura e `--continuous-track-numbers` no retroativo; `lyrics` ganha `--refazer-pausas` adaptado ao LRC do Tidal (marcador explícito, pausa ≥3 s até o próximo verso; só fonte Tidal, sem progresso, bilíngue intocada). Desvios registrados nos docstrings: sem login/`--offline`/sem ID a capa não é pesquisada (degradação local do tidal mantida; qobuz exige login), suggest/report cobrem M4A e IDs numéricos, progresso por modo com arquivo histórico no padrão, flags de execução via `_settings_efetivo` (CLI offline não chamava `apply_args`, `--multi-tags` incluso). 22 testes novos em `test_paridade_retro_qobuz271.py` (20 falhavam antes), 927 no total, Ruff/Vulture limpos, mypy só os 3 erros pré-existentes de `lyrics.py` | `tidal_dl/commands.py`, `tidal_dl/tags_cmd.py`, `tidal_dl/name_suggest.py`, `tidal_dl/library_report.py`, `tidal_dl/lyrics_cmd.py`, `tidal_dl/metadata.py`, `tidal_dl/settings.py`, `tidal_dl/cli.py`, `tidal_dl/welcome.py`, `tidal_dl/inspect_data.py`, `tests/unit/test_paridade_retro_qobuz271.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Multi-tags do retroativo igual ao qobuz:** `tags` ganha `--multi-tags`/`--no-multi-tags` (mutuamente exclusivos, CLI > `multi_value_tags` do config via `apply_args` já existente) com modo no cabeçalho; `_opcoes` do `tags_cmd` passa `multi_value_fields=frozenset()` com a opção desligada, como o download — antes a normalização offline (e a remontagem pela API) dividia `"A, B"` sempre, mesmo desligado (mudança de comportamento destacada no CHANGELOG: quem esperava a divisão no `--offline` precisa da flag ou da chave); `build_tags` grava `ARTISTSORT`/`ALBUMARTISTSORT` em lista com a opção ligada (antes texto com vírgula), reusando `_nomes_faixa`/`_nomes_album`. Testes antigos que assumiam a divisão sempre passam a ligar a opção (`test_tags_ultra_core`, `test_retro_completo`, simulação do `inspect`); 7 testes novos em `test_multi_tags_retroativo.py` | `tidal_dl/commands.py`, `tidal_dl/tags_cmd.py`, `tidal_dl/metadata.py`, `tests/unit/test_multi_tags_retroativo.py`, `tests/unit/test_tags_ultra_core.py`, `tests/unit/test_retro_completo.py`, `tests/unit/test_bloco_download_lote3.py`, `tests/unit/test_inspect_completo.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

@@ -200,6 +200,7 @@ class ResultadoArquivo:
     path: str
     rotulo: str = ""
     mudancas: list[str] = field(default_factory=list)
+    diffs: list = field(default_factory=list)  # DiffCampo do desenho único
     fonte: str = "local"  # "api" | "local" (normalização sem rede)
     status: str = "ok"  # ok | sem_id | falha (p/ progresso/resume)
     # Desfecho da capa (modos both/covers): replaced | kept | kept_shape |
@@ -336,6 +337,29 @@ def _mudancas(
     ]
 
 
+def _diffs(
+    antes: dict[str, list[str]], dicionario: dict[str, Any], ext: str,
+    remover: frozenset = frozenset(), settings: Any = None,
+) -> list:
+    """As mesmas mudanças de ``_mudancas``, estruturadas p/ o diff visual."""
+    from ultra_core.ui import DiffCampo  # noqa: PLC0415
+
+    esperado = _esperado(antes, dicionario, ext, remover, settings)
+    chaves = sorted(
+        set(esperado) | set(remover) | _campos_desligados(settings)
+        | set(vocabulario_tidal().campos_link) | {"COVER_SOURCE"}
+    )
+    return [
+        DiffCampo(
+            chave,
+            antigos=[_resumo([v]) for v in antes.get(chave) or []],
+            novos=[_resumo([v]) for v in esperado.get(chave) or []],
+        )
+        for chave in chaves
+        if antes.get(chave) != esperado.get(chave)
+    ]
+
+
 def _rotulo(antes: dict[str, list[str]], path: str) -> str:
     artista = (antes.get("ARTIST") or [""])[0]
     titulo = (antes.get("TITLE") or [""])[0]
@@ -363,6 +387,7 @@ def processar_arquivo(path: str, *, dry_run: bool = False,
     resultado = ResultadoArquivo(
         path=path, rotulo=_rotulo(antes, path),
         mudancas=_mudancas(antes, dicionario, ext, settings=settings),
+        diffs=_diffs(antes, dicionario, ext, settings=settings),
         fonte="local",
     )
     if not dry_run:
@@ -826,6 +851,7 @@ async def _processar_com_api(
         path=path, rotulo=_rotulo(antes, path),
         mudancas=_mudancas(antes, dicionario, ext, remover,
                            settings=settings),
+        diffs=_diffs(antes, dicionario, ext, remover, settings=settings),
         fonte="api", capa_outcome=outcome, capa_detalhe=detalhe,
         capa_trocada=trocar, gravado=gravado,
     )
@@ -916,7 +942,11 @@ def _handle_suggest_names(root: str, settings: Any) -> int:
     if not os.path.isdir(root):
         ui.error(f"A pasta não existe no dispositivo: '{root}'")
         return 1
-    ui.step(f"Procurando artistas com vírgula no nome em {root} (só leitura)...")
+    ap = ui.apresentacao()
+    ap.emitir(ap.painel("TAGS --SUGGEST-NAMES", pares=[
+        ("Pasta raiz", root),
+        ("Modo", "só leitura (não consulta o Tidal nem grava)"),
+    ]))
 
     def progress(done: int, total: int) -> None:
         ui.emit(f"  {done}/{total} arquivos lidos")
@@ -930,14 +960,20 @@ def _handle_suggest_names(root: str, settings: Any) -> int:
     if not suggestions:
         ui.ok("Nenhum artista com vírgula faltando: nada para adicionar ao config.ini.")
         return 0
-    ui.step("Possíveis artistas com vírgula no nome (revise antes de usar):")
-    for item in suggestions:
-        ui.emit(f"  • {item['name']}  ({item['files']} faixas)")
-    ui.emit(
-        "  Eles aparecem sempre lado a lado, como se fossem um nome só. Se for o "
-        "caso, adicione na seção [tidal] do config.ini:"
+    ap.emitir(
+        ap.titulo_secao("Possíveis artistas com vírgula no nome (revise antes de usar)"),
+        ap.lista(
+            f"{item['name']}  ({item['files']} faixas)" for item in suggestions
+        ),
+        ap.texto(
+            "Eles aparecem sempre lado a lado, como se fossem um nome só. "
+            "Se for o caso, adicione na seção [tidal] do config.ini:"
+        ),
+        ap.comando_sugerido(
+            name_suggest.config_line(existentes, suggestions),
+            rotulo="Linha do config.ini",
+        ),
     )
-    ui.emit("  " + name_suggest.config_line(existentes, suggestions))
     return 0
 
 
@@ -948,7 +984,11 @@ def _handle_report(root: str, destination: str) -> int:
     if not os.path.isdir(root):
         ui.error(f"A pasta não existe no dispositivo: '{root}'")
         return 1
-    ui.step(f"Analisando a biblioteca em {root} (só leitura)...")
+    ap = ui.apresentacao()
+    ap.emitir(ap.painel("TAGS --REPORT", pares=[
+        ("Pasta raiz", root),
+        ("Modo", "só leitura (relatório HTML/CSV dos problemas)"),
+    ]))
 
     def progress(done: int, total: int) -> None:
         ui.emit(f"  {done}/{total} arquivos lidos")
@@ -966,12 +1006,21 @@ def _handle_report(root: str, destination: str) -> int:
         )
         return 1
     summary = library_report.summarize(records)
-    ui.ok(
-        f"{summary['total']} faixas analisadas, {summary['with_issues']} com problemas."
-    )
-    for code, count in summary["per_issue"].most_common(5):
-        ui.emit(f"  • {library_report.ISSUES[code][0]}: {count}")
-    ui.ok(f"Relatório salvo em: {written}")
+    ap.emitir(ap.resumo(
+        "Resumo",
+        [
+            ui.LinhaResumo("Faixas analisadas", summary["total"]),
+            ui.LinhaResumo(
+                "Com problemas", summary["with_issues"],
+                tom="amarelo" if summary["with_issues"] else "cinza",
+            ),
+            *(
+                ui.LinhaResumo(library_report.ISSUES[code][0], count)
+                for code, count in summary["per_issue"].most_common(5)
+            ),
+        ],
+        conclusao=f"Relatório salvo em: {written}",
+    ))
     return 0
 
 
@@ -998,7 +1047,7 @@ async def cmd_tags(
     if getattr(args, "report", None):
         return _handle_report(root, args.report)
     if not os.path.isdir(root):
-        ui.error(f"Pasta não encontrada: {root}")
+        ui.error(f"A pasta não existe no dispositivo: '{root}'")
         return 1
     _escolher_modo(args)
     modo = resolve_mode(
@@ -1056,9 +1105,7 @@ async def cmd_tags(
     stats = {"regravados": 0, "api": 0, "local": 0, "com_mudancas": 0,
              "sem_mudancas": 0, "sem_id": 0, "falhas": 0}
     capas: dict[str, int] = {}
-    ui.banner("TIDAL-DL-ULTRA  ·  TAGS RETROATIVAS")
-    ui.kv("Pasta", root)
-    ui.kv("Arquivos", f"{len(files)}" + (f" (+{pulados} pulados)" if pulados else ""))
+    campos_alterados: dict[str, int] = {}
     if dry:
         rotulo_modo = "simulação (--dry-run)"
     elif modo == "covers":
@@ -1071,20 +1118,53 @@ async def cmd_tags(
         rotulo_modo = "normalizar local (--offline, sem rede; capa não pesquisada)"
     else:
         rotulo_modo = "normalizar local (sem login; rode `tidal-dl login` p/ a API e as capas)"
-    ui.kv("Modo", rotulo_modo)
+    pares_cabecalho: list = [
+        ("Pasta raiz", root),
+        ("Arquivos", f"{len(files)}" + (f" (+{pulados} pulados)" if pulados else "")),
+    ]
+    if dry:
+        pares_cabecalho.append(ui.Par(
+            "SIMULAÇÃO", "nenhum arquivo será alterado (--dry-run)",
+            tom_rotulo="amarelo",
+        ))
+    pares_cabecalho.append(("Modo", rotulo_modo))
     if modo != "covers":
-        ui.kv("Multi-tags",
-              "ATIVADO" if getattr(settings, "multi_value_tags", False)
-              else "DESATIVADO")
+        pares_cabecalho.append((
+            "Multi-tags",
+            "ATIVADO" if getattr(settings, "multi_value_tags", False)
+            else "DESATIVADO",
+        ))
         if getattr(settings, "continuous_track_numbers", False):
-            ui.kv("Numeração", "contínua 1..N em multi-disco")
+            pares_cabecalho.append(("Numeração", "contínua 1..N em multi-disco"))
     if modo != "tags":
-        ui.kv("Capas Apple",
-              "procurando e substituindo quando validada"
-              if usar_api or buscador_capa is not None
-              else "não pesquisadas (sem login/API)")
-    if workers > 1:
-        ui.kv("Workers", workers)
+        pares_cabecalho.append((
+            "Capas Apple",
+            "procurando e substituindo quando validada"
+            if usar_api or buscador_capa is not None
+            else "não pesquisadas (sem login/API)",
+        ))
+    pares_cabecalho.append(("Paralelismo", f"{workers} arquivo(s) por vez"))
+    ap = ui.apresentacao()
+    ap.emitir(
+        ap.painel("TAGS RETROATIVAS", pares=pares_cabecalho),
+        ap.legenda_cores([
+            ("verde", "tags e/ou capa seriam atualizadas" if dry
+             else "tags e/ou capa atualizadas"),
+            ("amarelo", "atenção: algo ficou pendente"),
+            ("cinza", "já normalizado, nada a alterar"),
+            ("vermelho", "erro ao ler ou gravar"),
+        ]),
+    )
+    if not files:
+        ap.emitir(ap.conclusao(
+            "Nenhum arquivo de áudio encontrado nesta pasta.",
+            status="atencao",
+        ))
+        if diario is not None:
+            diario.fechar()
+        if progresso is not None:
+            progresso.finish()
+        return 0
 
     cache = _CacheAlbuns(api) if usar_api else None
     cache_capas = None
@@ -1140,32 +1220,60 @@ async def cmd_tags(
                             "sem login/API: capa não pesquisada")
             except Exception as exc:
                 stats["falhas"] += 1
-                ui.error(f"[{index}/{len(files)}] {path}: {exc}")
+                ui.blank()
+                ap.emitir(ap.bloco_item(ui.BlocoItem(
+                    os.path.basename(path), status="erro",
+                    indice=(index, len(files)),
+                    detalhes=[("Erro", str(exc)), ("Arquivo", path)],
+                )))
                 if progresso is not None:
                     progresso.record(path, "falha")
                 return
-        rotulo = f"[{index}/{len(files)}] {resultado.rotulo}"
         stats[resultado.fonte] += 1
         if resultado.status == "sem_id":
             stats["sem_id"] += 1
         if modo != "tags":
             capas[resultado.capa_outcome] = capas.get(resultado.capa_outcome, 0) + 1
-        if resultado.mudancas or resultado.capa_trocada:
+        for diff in resultado.diffs:
+            campos_alterados[diff.campo] = campos_alterados.get(diff.campo, 0) + 1
+        alterado = bool(resultado.mudancas or resultado.capa_trocada)
+        if alterado:
             stats["com_mudancas"] += 1
-            ui.info(f"{rotulo}: {'regravaria' if dry else 'regravado'} com "
-                    f"{len(resultado.mudancas)} mudança(s)"
-                    + (" (API)" if resultado.fonte == "api" else " (local)"))
-            for mudanca in resultado.mudancas:
-                ui.detail(mudanca, indent=6)
         else:
             stats["sem_mudancas"] += 1
-            ui.skip(f"{rotulo}: já normalizado"
-                    + ("" if dry or not resultado.gravado
-                       else " (regravado sem mudança de valor)"))
+        detalhes: list = []
+        if alterado:
+            detalhes.append((
+                "Resultado",
+                f"{'regravaria' if dry else 'regravado'} com "
+                f"{len(resultado.mudancas)} mudança(s)"
+                + (" (pela API)" if resultado.fonte == "api"
+                   else " (normalização local)"),
+            ))
+        elif resultado.status == "sem_id":
+            detalhes.append((
+                "Resultado",
+                "sem ID do Tidal gravado: só normalização local, já normalizado",
+            ))
+        else:
+            detalhes.append((
+                "Resultado",
+                "já normalizado"
+                + ("" if dry or not resultado.gravado
+                   else " (regravado sem mudança de valor)"),
+            ))
         if modo != "tags":
-            ui.detail(f"Capa: {_linha_capa(resultado)}", indent=6)
+            detalhes.append(("Capa", _linha_capa(resultado)))
             if resultado.capa_detalhe and resultado.capa_outcome != "replaced":
-                ui.detail(resultado.capa_detalhe, indent=6)
+                detalhes.append(("Detalhe da capa", resultado.capa_detalhe))
+        ui.blank()
+        ap.emitir(ap.bloco_item(ui.BlocoItem(
+            resultado.rotulo or os.path.basename(path),
+            status="alterado" if alterado else "inalterado",
+            indice=(index, len(files)),
+            detalhes=detalhes,
+            diffs=resultado.diffs,
+        )))
         if not dry and resultado.gravado:
             stats["regravados"] += 1
         if progresso is not None:
@@ -1182,21 +1290,64 @@ async def cmd_tags(
         diario.fechar()
     if progresso is not None:
         progresso.finish()
-    ui.section("RESULTADO")
-    for key, label in (
-        ("regravados", "Regravados"), ("api", "Pela API"),
-        ("local", "Só normalização local"), ("sem_id", "Sem ID do Tidal"),
-        ("com_mudancas", "Com mudanças"), ("sem_mudancas", "Já normalizados"),
-        ("falhas", "Falhas"),
-    ):
-        ui.kv(label, stats[key])
+    linhas_resumo: list = [
+        ui.LinhaResumo("Arquivos analisados", len(files),
+                       "faixas encontradas na pasta"),
+        ui.LinhaResumo(
+            "Seriam atualizados" if dry else "Atualizados",
+            stats["com_mudancas"], "tags e/ou capa",
+            tom="verde" if stats["com_mudancas"] else "cinza",
+        ),
+        ui.LinhaResumo("Já corretos", stats["sem_mudancas"],
+                       "nada a alterar", tom="cinza"),
+        ui.LinhaResumo("Pela API", stats["api"],
+                       "retagueados com os dados do Tidal"),
+        ui.LinhaResumo("Só normalização local", stats["local"],
+                       "sem login, --offline ou sem ID"),
+        ui.LinhaResumo("Sem ID do Tidal", stats["sem_id"],
+                       "sem TIDALTRACKID/link gravado",
+                       tom="amarelo" if stats["sem_id"] else "cinza"),
+        ui.LinhaResumo("Erros", stats["falhas"], "falhas ao ler ou gravar",
+                       tom="vermelho" if stats["falhas"] else "cinza"),
+    ]
+    if not dry:
+        linhas_resumo.insert(2, ui.LinhaResumo(
+            "Regravados", stats["regravados"], "arquivos gravados de fato"))
+    if campos_alterados:
+        mais = sorted(campos_alterados.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+        linhas_resumo.append(ui.LinhaResumo(
+            "Campos mais alterados",
+            ", ".join(f"{campo} ({n})" for campo, n in mais),
+        ))
+    blocos_resumo: list = [ap.resumo(
+        "Resumo da simulação" if dry else "Resumo",
+        linhas_resumo,
+        conclusao=(
+            "Simulação concluída -- nenhum arquivo foi alterado."
+            if dry else "Tags retroativas concluídas."
+        ),
+        status_conclusao="erro" if stats["falhas"] else "alterado",
+        comando=(
+            "tidal-dl tags" + (" --offline" if offline else "")
+            + (f" {root}" if root else "")
+        ) if dry else "",
+        rotulo_comando="Para aplicar de verdade",
+    )]
     if modo != "tags" and capas:
-        ui.section("CAPAS")
-        for outcome, label in _CAPA_RESUMO:
-            if capas.get(outcome):
-                ui.kv(label, capas[outcome])
+        linhas_capas = [
+            ui.LinhaResumo(label, capas[outcome])
+            for outcome, label in _CAPA_RESUMO if capas.get(outcome)
+        ]
         if capas.get("not_searched"):
-            ui.kv("não pesquisada", capas["not_searched"])
+            linhas_capas.append(
+                ui.LinhaResumo("não pesquisada", capas["not_searched"]))
+        blocos_resumo.append(ap.resumo("Capas", linhas_capas))
     if diario is not None and diario.recorded:
-        ui.kv("Undo", f"{diario.recorded} arquivo(s) -- `tidal-dl tags --undo` desfaz")
+        blocos_resumo.append(ap.comando_sugerido(
+            "tidal-dl tags --undo",
+            rotulo="Para desfazer",
+            sufixo=f"({diario.recorded} arquivo(s) guardados)",
+        ))
+    ui.blank()
+    ap.emitir(*blocos_resumo)
     return 1 if stats["falhas"] else 0

@@ -90,9 +90,9 @@ def test_config_show_json_redige_senha_do_proxy(tmp_path, monkeypatch, capsys):
     saida = capsys.readouterr().out
     assert "senha-secreta" not in saida
     dados = json.loads(saida)
-    assert "<redacted>" in dados["opcoes"]["proxy"]
-    assert "<redacted>" in dados["opcoes"]["proxy_cli"] or \
-        dados["opcoes"]["proxy_cli"] == ""
+    assert "<redacted>" in dados["opcoes"]["tidal"]["proxy"]
+    assert "<redacted>" in dados["opcoes"]["tidal"]["proxy_cli"] or \
+        dados["opcoes"]["tidal"]["proxy_cli"] == ""
 
 
 # -- 3) busca paginada, favoritos e lucky validado -------------------------

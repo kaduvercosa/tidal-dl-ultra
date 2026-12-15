@@ -195,13 +195,18 @@ async def cmd_find_duplicates(directory: str) -> int:
     acustico, motivo = _acustico_disponivel()
     if not acustico:
         _avisar_degradacao(motivo)
-    ui.info(
-        f"Escaneando '{directory}' por faixas duplicadas "
-        "(híbrido: AcoustID / Metadados)..."
-    )
+    ap = ui.apresentacao()
+    ap.emitir(ap.painel("FAIXAS DUPLICADAS", pares=[
+        ("Pasta", directory),
+        ("Método", "fingerprint de áudio (Chromaprint)" if acustico
+         else "híbrido: AcoustID / metadados"),
+    ]))
     arquivos = await asyncio.to_thread(identidade.listar_audio, directory)
     if not arquivos:
-        ui.warn(f"Nenhum arquivo de áudio encontrado em {directory}.")
+        ap.emitir(ap.conclusao(
+            f"Nenhum arquivo de áudio encontrado em {directory}.",
+            status="atencao",
+        ))
         return 0
     ui.info(f"Processando as assinaturas de {len(arquivos)} arquivo(s)...")
 
@@ -217,20 +222,47 @@ async def cmd_find_duplicates(directory: str) -> int:
             ui.emit_always(f"    [{idx}/{len(arquivos)}] processados...")
 
     grupos = {fp: paths for fp, paths in assinaturas.items() if len(paths) > 1}
-    if ignorados:
-        ui.warn(f"{ignorados} arquivo(s) ignorado(s) (falha total de leitura).")
     if not grupos:
-        ui.ok("Nenhuma faixa duplicada encontrada.")
+        ap.emitir(ap.resumo(
+            "Resumo",
+            [
+                ui.LinhaResumo("Arquivos analisados", len(arquivos)),
+                ui.LinhaResumo("Ignorados", ignorados,
+                               "falha total de leitura",
+                               tom="amarelo" if ignorados else "cinza"),
+                ui.LinhaResumo("Grupos de duplicatas", 0, tom="cinza"),
+            ],
+            conclusao="Nenhuma faixa duplicada encontrada.",
+        ))
         return 0
     redundantes = sum(len(paths) - 1 for paths in grupos.values())
-    ui.error(
-        f"{len(grupos)} grupo(s) de duplicatas encontrados "
-        f"({redundantes} arquivo(s) redundante(s)):"
-    )
-    for paths in grupos.values():
-        ui.warn("Grupo idêntico detectado (mesma assinatura de áudio/metadado):")
-        for caminho in paths:
-            ui.emit_always(f"    - {caminho}")
+    blocos = [
+        ap.bloco_item(ui.BlocoItem(
+            "Grupo idêntico detectado (mesma assinatura de áudio/metadado)",
+            status="atencao",
+            indice=(i, len(grupos)),
+            detalhes=[("Arquivo", caminho) for caminho in paths],
+        ))
+        for i, paths in enumerate(grupos.values(), start=1)
+    ]
+    blocos.append(ap.resumo(
+        "Resumo",
+        [
+            ui.LinhaResumo("Arquivos analisados", len(arquivos)),
+            ui.LinhaResumo("Ignorados", ignorados, "falha total de leitura",
+                           tom="amarelo" if ignorados else "cinza"),
+            ui.LinhaResumo("Grupos de duplicatas", len(grupos), tom="amarelo"),
+            ui.LinhaResumo("Arquivos redundantes", redundantes, tom="amarelo"),
+        ],
+        conclusao=(
+            f"{len(grupos)} grupo(s) de duplicatas encontrados "
+            f"({redundantes} arquivo(s) redundante(s))."
+        ),
+        status_conclusao="atencao",
+        comando="tidal-dl duplicates --mover",
+        rotulo_comando="Para tirar as sobras do caminho",
+    ))
+    ap.emitir(*blocos)
     return 0
 
 
@@ -360,17 +392,33 @@ def _emitir_json(dados: Any) -> None:
 
 def _painel_plano(plano: list[tuple[str, list[str]]], diretorio: str) -> None:
     sobras = sum(len(s) for _f, s in plano)
-    ui.banner("TIDAL-DL-ULTRA  ·  FAIXAS DUPLICADAS")
-    ui.kv("Pasta", diretorio)
-    ui.kv("Grupos", len(plano))
-    ui.kv("Cópias a mais", sobras)
-    for fica, outras in plano[:_LISTA_MAX]:
-        ui.section(os.path.basename(fica))
-        ui.ok(f"fica: {os.path.relpath(fica, diretorio)}")
-        for caminho in outras:
-            ui.warn(f"sobra: {os.path.relpath(caminho, diretorio)}")
+    ap = ui.apresentacao()
+    blocos: list = [
+        ap.painel("FAIXAS DUPLICADAS", pares=[
+            ("Pasta", diretorio),
+            ("Grupos", len(plano)),
+            ("Cópias a mais", sobras),
+        ]),
+        ap.legenda_cores([
+            ("verde", "cópia que fica"),
+            ("amarelo", "sobra (vai para _duplicatas com --mover)"),
+            ("cinza", "nada a alterar"),
+            ("vermelho", "erro"),
+        ]),
+    ]
+    for i, (fica, outras) in enumerate(plano[:_LISTA_MAX], start=1):
+        blocos.append(ap.bloco_item(ui.BlocoItem(
+            os.path.basename(fica), status="atencao",
+            indice=(i, len(plano)),
+            detalhes=[
+                ("Fica", os.path.relpath(fica, diretorio)),
+                *(("Sobra", os.path.relpath(c, diretorio)) for c in outras),
+            ],
+        )))
     if len(plano) > _LISTA_MAX:
-        ui.emit_always(f"   … e mais {len(plano) - _LISTA_MAX} grupo(s).")
+        blocos.append(ap.texto(
+            f"… e mais {len(plano) - _LISTA_MAX} grupo(s).", recuo=3))
+    ap.emitir(*blocos)
 
 
 def _duracao(segundos: float) -> str:
@@ -407,19 +455,27 @@ def _linha_versao(v: dict[str, Any]) -> str:
 
 
 def _painel_versoes(diretorio: str, grupos: list[dict[str, Any]]) -> None:
-    ui.banner("TIDAL-DL-ULTRA  ·  MESMA MÚSICA, VERSÕES DIFERENTES")
-    ui.kv("Pasta", diretorio)
-    ui.kv("Músicas com mais de uma versão", len(grupos))
+    ap = ui.apresentacao()
+    blocos: list = [ap.painel("MESMA MÚSICA, VERSÕES DIFERENTES", pares=[
+        ("Pasta", diretorio),
+        ("Músicas com mais de uma versão", len(grupos)),
+    ])]
     if not grupos:
-        ui.ok("Nenhuma música aparece em versões diferentes.")
-    for grupo in grupos[:_LISTA_MAX]:
-        ui.section(_cortar(grupo["obra"], 60))
-        for v in grupo["versoes"]:
-            ui.info(_linha_versao(v))
+        blocos.append(ap.conclusao(
+            "Nenhuma música aparece em versões diferentes."))
+    for i, grupo in enumerate(grupos[:_LISTA_MAX], start=1):
+        blocos.append(ap.bloco_item(ui.BlocoItem(
+            _cortar(grupo["obra"], 60), status="info",
+            indice=(i, len(grupos)),
+            detalhes=[("Versão", _linha_versao(v)) for v in grupo["versoes"]],
+        )))
     if len(grupos) > _LISTA_MAX:
-        ui.emit_always(f"   … e mais {len(grupos) - _LISTA_MAX} música(s).")
+        blocos.append(ap.texto(
+            f"… e mais {len(grupos) - _LISTA_MAX} música(s).", recuo=3))
     if grupos:
-        ui.info("Só informativo: versões diferentes nunca são movidas.")
+        blocos.append(ap.texto(
+            "Só informativo: versões diferentes nunca são movidas.", recuo=1))
+    ap.emitir(*blocos)
 
 
 async def _mostrar_versoes(
@@ -466,22 +522,34 @@ def _mostrar_historico(db_path: Optional[str], como_json: bool) -> int:
         )
         return 0
 
-    ui.banner("TIDAL-DL-ULTRA  ·  HISTÓRICO DE FAIXAS")
-    ui.kv("Baixadas mais de uma vez", total)
-    ui.kv("ISRC igual, ID diferente", mesmo_isrc)
-    if not historico.tem_historico(db_path):
-        ui.info("Ainda não há histórico: ele é gravado a cada download.")
-    elif not total:
-        ui.ok("Nenhuma faixa foi baixada mais de uma vez.")
+    ap = ui.apresentacao()
+    linhas: list = []
     if itens:
-        ui.emit_always(f"{'FAIXA':<24} {'VEZES':>5}  ÚLTIMA")
+        linhas.append(f"{'FAIXA':<24} {'VEZES':>5}  ÚLTIMA")
         for i in itens:
-            ui.emit_always(
+            linhas.append(
                 f"{_cortar(i.titulo or i.track_id, 24):<24} {i.vezes:>4}x"
                 f"  {historico.dia_e_mes(i.ultima)}"
             )
         if total > len(itens):
-            ui.emit_always(f"   … e mais {total - len(itens)} faixa(s).")
+            linhas.append(f"… e mais {total - len(itens)} faixa(s).")
+    blocos: list = [ap.painel(
+        "HISTÓRICO DE FAIXAS",
+        pares=[
+            ("Baixadas mais de uma vez", total),
+            ("ISRC igual, ID diferente", mesmo_isrc),
+        ],
+        linhas=linhas,
+    )]
+    if not historico.tem_historico(db_path):
+        blocos.append(ap.conclusao(
+            "Ainda não há histórico: ele é gravado a cada download.",
+            status="info",
+        ))
+    elif not total:
+        blocos.append(ap.conclusao(
+            "Nenhuma faixa foi baixada mais de uma vez."))
+    ap.emitir(*blocos)
     return 0
 
 
@@ -521,17 +589,23 @@ async def cmd_duplicates(
 
     if getattr(args, "desfazer", False):
         devolvidos, avisos = desfazer_movimentos(diretorio)
-        ui.banner("TIDAL-DL-ULTRA  ·  DUPLICATAS DEVOLVIDAS")
-        ui.kv("Arquivos devolvidos", devolvidos)
-        for aviso in avisos:
-            ui.warn(aviso)
+        ap = ui.apresentacao()
+        ap.emitir(
+            ap.painel("DUPLICATAS DEVOLVIDAS", pares=[
+                ("Pasta", diretorio),
+                ("Arquivos devolvidos", devolvidos),
+            ]),
+            *(ap.conclusao(aviso, status="atencao") for aviso in avisos),
+        )
         return 1 if avisos else 0
 
     grupos = await _buscar_grupos(args, diretorio, buscar or find_duplicate_tracks, leitor)
     if not grupos:
-        ui.banner("TIDAL-DL-ULTRA  ·  FAIXAS DUPLICADAS")
-        ui.kv("Pasta", diretorio)
-        ui.ok("Nenhuma duplicata encontrada.")
+        ap = ui.apresentacao()
+        ap.emitir(
+            ap.painel("FAIXAS DUPLICADAS", pares=[("Pasta", diretorio)]),
+            ap.conclusao("Nenhuma duplicata encontrada."),
+        )
         return 0
 
     plano = planejar(grupos)
@@ -541,16 +615,24 @@ async def cmd_duplicates(
     else:
         _painel_plano(plano, diretorio)
 
+    ap = ui.apresentacao()
     if not getattr(args, "mover", False):
         if not como_json:
-            ui.info("Nada foi alterado. Para tirar as sobras do caminho: --mover")
+            ap.emitir(ap.comando_sugerido(
+                "tidal-dl duplicates --mover",
+                rotulo="Para tirar as sobras do caminho",
+                sufixo="(nada foi alterado)",
+            ))
         return 0
 
     movidos, erros = mover_sobras(diretorio, plano)
-    ui.banner("TIDAL-DL-ULTRA  ·  SOBRAS MOVIDAS")
-    ui.kv("Movidas", movidos)
-    ui.kv("Para", os.path.join(diretorio, PASTA_SOBRAS))
-    ui.info("Para devolver tudo: tidal-dl duplicates --desfazer")
-    for erro in erros[:_LISTA_MAX]:
-        ui.error(erro)
+    ap.emitir(
+        ap.painel("SOBRAS MOVIDAS", pares=[
+            ("Movidas", movidos),
+            ("Para", os.path.join(diretorio, PASTA_SOBRAS)),
+        ]),
+        *(ap.conclusao(erro, status="erro") for erro in erros[:_LISTA_MAX]),
+        ap.comando_sugerido(
+            "tidal-dl duplicates --desfazer", rotulo="Para devolver tudo"),
+    )
     return 1 if erros else 0
