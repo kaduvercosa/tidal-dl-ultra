@@ -11,7 +11,7 @@ Downloader de terminal para o Tidal (Lossless/Hi-Res, FLAC 16-bit/44,1 kHz
 ou 24-bit com taxa por faixa), irmão do qobuz-dl-ultra: mesma organização de pastas/nomes, mesmo
 catálogo local (`library.db`), mesma sentinela `.streamrip.json`. Uma
 biblioteca que mistura os dois serviços funciona com os dois programas.
-Versão do pacote: `0.5.5` (`tidal_dl/__init__.py`).
+Versão do pacote: `0.5.6` (`tidal_dl/__init__.py`).
 
 ## 2. Regras que não se quebram
 
@@ -413,8 +413,8 @@ Versão do pacote: `0.5.5` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest`: 989 testes (2026-12-15, release 0.5.5 sobre o ultra-core
-  0.8.0 do PyPI; 976 na fatia tags/resumo, 961 na release 0.5.4).
+- `pytest`: 1004 testes (2026-12-15, release 0.5.6 sobre o ultra-core
+  0.8.0 do PyPI; 989 na release 0.5.5, 976 na fatia tags/resumo).
   Cobertura com piso de 80% no `pyproject.toml` (`[tool.coverage]`;
   `pytest --cov` exige, medido 81,76% em 2026-12-14). O CI só exige o
   piso quando o `tests.yml` ganhar `--cov=tidal_dl` (manual, ver
@@ -455,13 +455,15 @@ orquestração (`cli`/`core`/`downloader`) ficam em cada programa.
 Estado em 2026-12-15: paridade sobre o ultra-core 0.8.0 (publicado no
 PyPI antes dos programas, na ordem combinada); a 0.5.5 reúne a fatia
 tags/resumo (ultra-core 0.7, PR #53) e a qualidade real (ultra-core
-0.8, PR #54), dependência `ultra-core>=0.8.0,<0.9`. Resta a fase 5
+0.8, PR #54), dependência `ultra-core>=0.8.0,<0.9`; a 0.5.6 (PR #55)
+iguala a numeração de disco/faixa à do qobuz. Resta a fase 5
 (reavaliar um terceiro serviço como adaptador), sem prazo.
 
 ## 6. Registro de alterações
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-15 | **Release 0.5.6:** numeração de disco/faixa igual ao qobuz (PR #55); versão 0.5.5 → 0.5.6, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.6 datada; 1004 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Numeração de disco/faixa igual ao qobuz:** um índice só em árvore/barra paralela/resumo pelo `format_index` do ultra-core (`[01/03]` 1 disco — antes a árvore passava `total=None` com comentário desatualizado e mostrava `[01]`; `[01.01]` multi — antes o resumo recalculava posição/total `[01/06]`; `[03/12]`/`[03]` avulsa com/sem total — resumo era `[01/01]`; `[01/20]` playlist — árvore era `[01]`), resumo com índice pronto por item (`TrackResult.indice`/`disc`); `TRACKTOTAL` por disco consistente em álbum (já era, agora contado na lista completa pré-blacklist, contínua pela posição original), avulsa, playlist, `--playlist-as-albums`, `--tag-only` e retroativo (buscam a lista completa do álbum no multi com cache; sem ela omite/preserva, nunca o total do álbum disfarçado; `metadata.total_do_disco` é a regra única e o `build_tags` omite no multi sem total explícito; `inspect --comparar` idem); disco no `.report.json` (`numero` `01.01` no multi, fim do intercalado 01,01,02,02 — o report do núcleo não tem campo de disco) e na sentinela (`disc`/`disc_total`, retry mostra `01.01. Título`, leitura antiga mantida); nome/pastas `CD 01`/one-dir/tracklist intactos; cenário falso com número por disco realista (antes toda faixa multi era nº 1); 15 testes novos em `test_numeracao_disco_faixa.py` + snapshots `[01]`→`[01/02]` atualizados, 1004 no total | `tidal_dl/downloader.py`, `tidal_dl/metadata.py`, `tidal_dl/core.py`, `tidal_dl/tags_cmd.py`, `tidal_dl/inspect_cmd.py`, `tidal_dl/retry_missing.py`, `tests/unit/test_numeracao_disco_faixa.py`, `tests/unit/scenario.py`, `tests/unit/test_downloader.py`, `tests/unit/test_ui_config_ultra_core.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Release 0.5.5:** qualidade real em tudo (ultra-core 0.8.0, já no PyPI) + fatia tags/resumo (ultra-core 0.7, PR #53, mergeada sem publicar) reunidas; versão 0.5.4 → 0.5.5, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.5 datada cobrindo as duas fatias; 989 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Qualidade real em tudo (ultra-core 0.8):** fim do "192 kHz" fixo do tier 4 e dos defaults inventados do manifesto; qualidade por faixa = probe > STREAMINFO > playback real (desconhecida sem número; AAC por bitrate, Atmos só com sinal real); cabeçalho pedida/máx. do catálogo (faixa única sonda playback 1x e reaproveita), árvore e resumo agrupado com codec, diagnóstico só com divergência real e motivo certo; pasta corrigida no fim sempre com ≥1 conhecida (completo/parcial/avulsa/retry/`--playlist-as-albums`) com bits+taxa `[FLAC 24／96]`, misto explícito, destino nunca sobrescrito, playlist normal sem qualidade; templates reais (`{quality_tag}` agregado, `{quality}` tier real/`MIXED`, bits/taxa só uniforme, faixa renomeada após probe); COMMENT real + `Máx. no Tidal:` só nome do tier; sentinela/banco/índice/hooks/report/tracklist com qualidade por faixa + agregado (leitura antiga mantida); organize/sync-db pelo probe; dependência `ultra-core>=0.8.0,<0.9` (núcleo 0.8.0 publicado no PyPI antes, na ordem combinada); 13 testes novos em `test_qualidade_real.py` | `tidal_dl/qualidade.py`, `tidal_dl/downloader.py`, `tidal_dl/manifest.py`, `tidal_dl/metadata.py`, `tidal_dl/constants.py`, `tidal_dl/postprocess.py`, `tidal_dl/events.py`, `tidal_dl/hooks.py`, `tidal_dl/library_organizer.py`, `tidal_dl/sync_db.py`, `tests/unit/test_qualidade_real.py`, `pyproject.toml`, `requirements.txt`, `README.md`, `CHANGELOG.md`, `docs/EVENTOS_E_HOOKS.md`, `SKILL.md` |

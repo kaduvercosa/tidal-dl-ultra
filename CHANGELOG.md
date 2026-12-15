@@ -1,6 +1,6 @@
 # Changelog
 
-## [Não lançado]
+## [0.5.6] - 2026-12-15
 
 - **Numeração de disco/faixa igual ao qobuz:** um índice só em toda
   exibição (árvore, barra paralela e resumo, pelo `format_index` do
