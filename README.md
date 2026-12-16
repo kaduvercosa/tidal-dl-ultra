@@ -71,7 +71,8 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
    Se não definir, o a-Shell é detectado sozinho e `~/Documents` é usado.
 5. Use `python3 -m tidal_dl ...` (se o comando `tidal-dl` não existir no PATH do a-Shell — se aparecer `login: command not found`, é isso):
    ```sh
-   python3 -m tidal_dl            # tela inicial: sessão, comandos e primeiros passos
+   python3 -m tidal_dl            # modo interativo (sem argumentos, como no qobuz-dl-ultra)
+   python3 -m tidal_dl --help     # tela inicial: sessão, comandos e primeiros passos
    python3 -m tidal_dl login
    python3 -m tidal_dl dl https://tidal.com/browse/album/123456
    ```
@@ -148,7 +149,8 @@ tidal-dl import-playlist playlist.csv                      # arquivo exportado (
 tidal-dl import-playlist https://listenbrainz.org/playlist/UUID  # ou link público do Deezer/Tidal
 
 tidal-dl search daft punk                # busca de álbuns; seleção na TUI (tabela/cartões, espaço marca)
-tidal-dl interactive                     # idem (aliases: search/interactive/fun/i)
+tidal-dl interactive                     # fluxo completo (aliases: search/interactive/fun/i)
+tidal-dl                                  # abre o mesmo modo interativo completo
 tidal-dl search -t track get lucky       # tipos: album | track | artist | playlist
 tidal-dl lucky -t album -n 3 pink floyd  # baixa direto os 3 primeiros (-n: mínimo 1, teto de 100)
 
