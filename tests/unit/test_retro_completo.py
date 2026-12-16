@@ -87,7 +87,7 @@ class ApiFalsa:
 
 
 def _args(**kwargs):
-    base = dict(DIR=None, dry_run=False, limit=None, max_workers=1,
+    base = dict(DIR=None, dry_run=False, limit=None, max_workers=1, both=True,
                 resume=False, incremental=False, no_undo=False, undo=None,
                 undo_list=False, undo_force=False, offline=False, force=False,
                 lyrics_providers=None)

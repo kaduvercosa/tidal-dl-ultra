@@ -36,6 +36,12 @@ def _sem_quebras(texto: str) -> str:
     return re.sub(r"\s+", " ", texto)
 
 
+def _assert_sem_192_khz(texto: str) -> None:
+    # 192 KB/s pode aparecer na barra de progresso; o contrato deste teste é
+    # não inventar a taxa de amostragem de 192 kHz para o tier.
+    assert re.search(r"\b192\s*kHz\b", texto, re.IGNORECASE) is None
+
+
 def _comment(caminho: str) -> str:
     from ultra_core.tags import ler_tags
 
@@ -107,12 +113,12 @@ def test_faixa_unica_24_48_cabecalho_pasta_comment(tmp_path, capsys):
     assert "QUALIDADE PEDIDA" in out
     assert "Hi-Res Lossless (FLAC 24-bit, taxa por faixa)" in out
     assert "QUALIDADE DO PLAYBACK" in out and "FLAC 24-bit / 48 kHz" in out
-    assert "192" not in out
+    _assert_sem_192_khz(out)
     assert res.folder.endswith("[FLAC 24／48]")
     arquivo = os.path.join(res.folder, "01. Song1.flac")
     comment = _comment(arquivo)
     assert "Qualidade: FLAC 24-bit / 48 kHz / Estéreo" in comment
-    assert "192" not in comment
+    _assert_sem_192_khz(comment)
     assert "FLAC 24bit/48kHz · 1 faixa" in out  # resumo com codec
 
 
@@ -123,7 +129,7 @@ def test_album_uniforme_24_96(tmp_path, capsys):
     out = _sem_quebras(capsys.readouterr().out)
     assert res.ok and res.folder.endswith("[FLAC 24／96]")
     assert "QUALIDADE PEDIDA" in out and "taxa por faixa" in out
-    assert "192" not in out
+    _assert_sem_192_khz(out)
     assert "Concluído: Song1 FLAC 24bit/96kHz" in out  # árvore
     assert "FLAC 24bit/96kHz · 2 faixas" in out       # resumo
     payload = sentinel.read_sentinel(res.folder)
