@@ -222,7 +222,10 @@ def pytest_unconfigure(config):
 
 def pytest_runtest_logreport(report):
     # Diagnóstico de CI: falha vira anotação do GitHub Actions.
-    if report.failed:
+    if report.failed and os.environ.get("GITHUB_ACTIONS") == "true":
         detalhe = str(report.longrepr)[-1500:].replace("%", "%25")
         detalhe = detalhe.replace("\r", "%0D").replace("\n", "%0A")
-        os.write(2, f"\n::error title={report.nodeid}::{detalhe}\n".encode())
+        # Mensagens nativas podem conter surrogates isolados (a-Shell/iOS).
+        # A anotação do GitHub é auxiliar e não deve derrubar o próprio pytest.
+        anotacao = f"\n::error title={report.nodeid}::{detalhe}\n"
+        os.write(2, anotacao.encode("utf-8", errors="backslashreplace"))
