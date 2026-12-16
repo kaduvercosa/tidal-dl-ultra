@@ -1,6 +1,6 @@
 # Changelog
 
-## [Não lançado]
+## [0.5.8] - 2026-12-16
 
 - **Docker:** os downloads agora caem no volume `/downloads` (o diretório de
   trabalho da imagem passou a ser `/downloads`; antes iam para
@@ -17,8 +17,6 @@
   `pyproject.toml`); `pypi.yml` passa a versão manual por `env:` e a valida
   (sem interpolar o input no shell). `.gitignore` ampliado (caches, `build/`,
   `dist/`, `TidalDownloads/`, `TidalVideos/`).
-
-## [0.5.8] - 2026-12-16
 
 - **Coerência dos modos interativo/busca (alinhado ao qobuz-dl-ultra):**
   - Tela inicial sem argumentos (`tidal-dl`) e `--help` continuam exibindo a
