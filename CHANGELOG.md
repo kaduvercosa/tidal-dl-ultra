@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.5.8] - 2026-12-16
+
+- **Coerência dos modos interativo/busca (alinhado ao qobuz-dl-ultra):**
+  - Tela inicial sem argumentos (`tidal-dl`) e `--help` continuam exibindo a
+    Home informativa em painéis; na primeira execução em terminal interativo
+    sem `config.ini`, o assistente de 6 etapas volta a abrir automaticamente.
+  - `tidal-dl search` sem termo volta a abrir o menu interativo completo
+    (igual ao `qobuz-dl search`), mantendo `tidal-dl search <termo>` direto
+    na tabela de resultados; o alias `fun` voltou junto de `interactive`/`i`
+    (incluindo hooks e modo Atalho).
+  - Corrigidos os atalhos `n` (nova busca) e `m` (menu inicial) na tabela
+    de `tidal-dl search <termo>`: antes o comando encerrava em silêncio ao
+    receber a sentinela de navegação; agora encadeia o loop de busca ou o
+    menu interativo.
+  - `-l`/`--limit` em `search` e `interactive` agora valida inteiro `>= 1`
+    já no parser (código 2 para `0` ou negativos).
+  - Melhorias da TUI interativa (PRs #59–#62): qualidade real do catálogo
+    por item (incluindo tags `HIRES_LOSSLESS`), data de lançamento em faixas,
+    aviso de truncamento ao atingir o limite de busca, fechamento da borda
+    inferior da tabela e rodapé de atalhos mais claro.
+- **Suíte de testes e suporte ao a-Shell (iOS):**
+  - Novo `tests/conftest.py` na raiz de `tests/` (espelhando o
+    `qobuz-dl-ultra`): isola `CONFIG_DIR`/`HOME` antes do import, desliga
+    update-check/keyring/vigia do Atalho, protege `PromptSession`, ajusta
+    `RLIMIT_NOFILE`, neutraliza `os.system` (eliminando os erros
+    `OSError: [Errno 9] Bad file descriptor` causados pelo comando `progress`
+    no a-Shell) e restaura `ui.padrao` e logging entre testes (evitando
+    vazamento de estado sob `pytest-randomly`).
+  - `_resto_no_container` em `utils.py` e `test_ashell_eperm.py` agora
+    funcionam também quando a suíte roda dentro do container real do a-Shell.
+  - `pyproject.toml`: `dev` enxuto (`pytest`, `pytest-cov`, `pytest-randomly`)
+    e `dev-full` (`ruff`, `mypy`, `vulture`), `--strict-config`, `norecursedirs`,
+    `filterwarnings` e `exclude_also` no coverage.
+
 ## [0.5.7] - 2026-12-15
 
 - **EPERM do a-Shell com `directory ~/...`:** no iPhone o álbum

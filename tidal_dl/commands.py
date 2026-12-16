@@ -595,17 +595,18 @@ def dl_args(sub):
 def search_args(sub):
     p = sub.add_parser(
         "search",
-        usage="tidal-dl search [-t TIPO] TERMO...",
-        help="busca por termo e deixa escolher os resultados",
+        usage="tidal-dl search [-t TIPO] [TERMO...]",
+        help="busca por termo e deixa escolher os resultados (sem termo, abre o interativo)",
         description=(
             "Busca no índice do Tidal dentro do tipo escolhido (álbuns, faixas, artistas ou playlists) "
-            "e abre a tabela. A busca não equivale à discografia completa de um artista; pagina até "
-            "o limite configurado, com teto de 500 resultados."
+            "e abre a tabela. Sem TERMO, abre o modo interativo completo (escolhe tipo, busca ou "
+            "favoritos), igual ao qobuz-dl-ultra. A busca não equivale à discografia completa de um "
+            "artista; pagina até o limite configurado, com teto de 500 resultados."
         ),
     )
-    p.add_argument("QUERY", nargs="+", help="termo de busca")
+    p.add_argument("QUERY", nargs="*", help="termo de busca (omita para abrir o modo interativo completo)")
     p.add_argument("-t", "--type", choices=SEARCH_TYPES, default="album", help="tipo (padrão: album)")
-    p.add_argument("-l", "--limit", metavar="N", type=int, default=None,
+    p.add_argument("-l", "--limit", metavar="N", type=_inteiro_na_faixa("--limit", 1), default=None,
                    help="limite de resultados da pesquisa (padrão: default_limit do config.ini; pagina de 100 em 100 até o limite, teto de 500)")
     p.add_argument("-sd", "--sort-date", dest="sort_date", action="store_true", default=False,
                    help="ordena os resultados da busca por data de lançamento, do mais novo ao mais antigo")
@@ -619,12 +620,12 @@ def search_args(sub):
 def interactive_args(sub):
     p = sub.add_parser(
         "interactive",
-        aliases=["i"],
+        aliases=["i", "fun"],
         usage="tidal-dl interactive",
-        help="abre o modo interativo completo",
+        help="abre o modo interativo completo (atalhos: i, fun)",
         description="Escolhe o tipo de conteúdo, pesquisa ou explora favoritos e seleciona o que baixar.",
     )
-    p.add_argument("-l", "--limit", metavar="N", type=int, default=None,
+    p.add_argument("-l", "--limit", metavar="N", type=_inteiro_na_faixa("--limit", 1), default=None,
                    help="limite de resultados por pesquisa (padrão: default_limit do config.ini)")
     p.add_argument("-sd", "--sort-date", dest="sort_date", action="store_true", default=False,
                    help="ordena resultados por data de lançamento, do mais novo ao mais antigo")

@@ -1407,7 +1407,11 @@ class TidalDL:
         }.get(kind, "RESULTADOS")
         ok = await self._select_and_download(
             f'{rotulo_tipo} · RESULTADOS PARA "{query}"', kind, items)
-        return ok if ok in (NAV_HOME, NAV_NEW_SEARCH) else bool(ok)
+        if ok == NAV_NEW_SEARCH:
+            ok = await self._interactive_search_loop(kind)
+        if ok == NAV_HOME:
+            ok = await self.interactive_menu()
+        return bool(ok)
 
     @staticmethod
     def _search_option(kind: str, item: dict) -> dict:

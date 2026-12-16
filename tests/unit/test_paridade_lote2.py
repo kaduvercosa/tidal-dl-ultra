@@ -222,7 +222,9 @@ def test_home_tem_sessao_e_aviso_update(tmp_path, capsys, monkeypatch):
 
 def test_search_canonico_e_aliases():
     assert _parse("search", "termo").command == "search"
+    assert _parse("search").command == "search"
     assert _parse("interactive").command == "interactive"
     assert _parse("i").command == "i"
+    assert _parse("fun").command == "fun"
     assert _parse("cfg").command == "cfg"
     assert _parse("upgrade", "--check").command == "upgrade"
