@@ -137,6 +137,23 @@ class TrackResult:
     elapsed: float = 0.0
 
 
+_TIER_CURTO = {
+    "LOW": "AAC 96k",
+    "HIGH": "AAC 320k",
+    "LOSSLESS": "FLAC 16b",
+    "HI_RES": "Hi-Res",
+    "HI_RES_LOSSLESS": "FLAC 24b",
+    "DOLBY_ATMOS": "Dolby Atmos",
+}
+
+
+def _aviso_fallback(prefixo: str, frm: str, to: str) -> str:
+    """Aviso enxuto de 1 linha (cabe no celular) para troca de qualidade."""
+    de = _TIER_CURTO.get(frm.upper(), frm)
+    para = _TIER_CURTO.get(to.upper(), to)
+    return f"{prefixo}: {de} → {para}"
+
+
 @dataclass
 class AlbumResult:
     album_id: Any
@@ -2005,7 +2022,8 @@ class Downloader:
 
             def on_fallback(frm: str, to: str, why: Exception) -> None:
                 result.fallback_steps.append((frm, to, str(why)))
-                ui.warn(f"{label}: {frm} indisponível ({why}), tentando {to}")
+                logger.debug("%s: %s -> %s (%s)", label, frm, to, why)
+                ui.warn(_aviso_fallback(label, frm, to))
 
             atmos_catalogo = (
                 is_dolby_atmos(track.audio_quality, track.audio_modes, track.media_metadata_tags)
@@ -3434,7 +3452,8 @@ class Downloader:
         ]
         cabecalho_download("FAIXA", header_rows)
         for frm, to, why in fallback_pronto:
-            ui.warn(f"{track.full_title}: {frm} indisponível ({why}), tentando {to}")
+            logger.debug("%s: %s -> %s (%s)", track.full_title, frm, to, why)
+            ui.warn(_aviso_fallback(track.full_title, frm, to))
         events.lancamento_iniciado(
             folder, "track", track.full_title, track.artist_names, track.id, 1
         )
