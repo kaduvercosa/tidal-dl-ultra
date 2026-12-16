@@ -173,7 +173,6 @@ class Track:
     allow_streaming: bool = True
     bpm: Optional[int] = None
     url: str = ""
-    release_date: str = ""
 
     @classmethod
     def from_dict(cls, d: dict) -> "Track":
@@ -204,7 +203,6 @@ class Track:
             allow_streaming=d.get("allowStreaming", True) is not False,
             bpm=_int(d.get("bpm")) or None,
             url=str(d.get("url") or ""),
-            release_date=str(d.get("releaseDate") or album.get("releaseDate") or "")[:10],
         )
 
     @property
@@ -214,10 +212,6 @@ class Track:
     @property
     def artist_names(self) -> str:
         return join_artists(self.artists, self.artist.name)
-
-    @property
-    def year(self) -> str:
-        return self.release_date[:4] or "0000"
 
     @property
     def available(self) -> bool:

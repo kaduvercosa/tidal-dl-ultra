@@ -1409,10 +1409,12 @@ class TidalDL:
         if kind == "track":
             t = Track.from_dict(item)
             ql = _quality_label(t.audio_quality, t.media_metadata_tags)
+            album = item.get("album") if isinstance(item.get("album"), dict) else {}
+            release_date = str(item.get("releaseDate") or album.get("releaseDate") or "")[:10]
             return {"id": str(t.id), "meta": {
                 "title": t.full_title, "artist": t.artist_names, "album": t.album_title,
                 "type": "Faixa", "duration": human_duration(t.duration),
-                "year": t.year, "date": t.release_date, "quality": ql,
+                "year": release_date[:4] or "0000", "date": release_date, "quality": ql,
                 "artist_id": t.artist.id or (t.artists[0].id if t.artists else None),
             }}
         if kind == "playlist":
