@@ -106,8 +106,13 @@ def test_vazio_e_raiz_recusados_nomeando_o_caminho(tmp_path, monkeypatch):
 
 
 def test_fora_do_ios_nada_muda(tmp_path, monkeypatch):
+    from tidal_dl import utils
+
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
+    # Quando a suíte roda no próprio a-Shell, tmp_path já fica dentro de
+    # Containers/Data/Application; aqui simulamos explicitamente um SO não-iOS.
+    monkeypatch.setattr(utils, "is_ios", lambda: False)
     assert normalizar_pasta_download("~/Musica") == str(tmp_path / "Musica")
     assert normalizar_pasta_download("TidalDownloads") == "TidalDownloads"
     assert normalizar_pasta_download("/srv/musica/") == "/srv/musica"

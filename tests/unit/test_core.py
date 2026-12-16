@@ -129,6 +129,42 @@ def test_interactive_com_selecao(tmp_path, monkeypatch):
     assert run(t.interactive("art", "album")) is False
 
 
+def test_interactive_search_navega_para_nova_busca_e_menu(tmp_path, monkeypatch):
+    _sc, t = make(tmp_path)
+    chamadas = []
+
+    async def busca_falsa(kind, query, limit=15, **kwargs):
+        return [{"id": 10, "title": "Alb", "artist": {"id": 1, "name": "Art"}}]
+
+    async def loop_falso(kind):
+        chamadas.append(("loop", kind))
+        return True
+
+    async def menu_falso():
+        chamadas.append(("menu", None))
+        return True
+
+    monkeypatch.setattr(t, "search", busca_falsa)
+    monkeypatch.setattr(t, "_interactive_search_loop", loop_falso)
+    monkeypatch.setattr(t, "interactive_menu", menu_falso)
+
+    async def sel_n(*a, **k):
+        return core.NAV_NEW_SEARCH
+
+    monkeypatch.setattr(t, "_select_and_download", sel_n)
+    assert run(t.interactive("art", "album")) is True
+    assert chamadas == [("loop", "album")]
+
+    chamadas.clear()
+
+    async def sel_m(*a, **k):
+        return core.NAV_HOME
+
+    monkeypatch.setattr(t, "_select_and_download", sel_m)
+    assert run(t.interactive("art", "album")) is True
+    assert chamadas == [("menu", None)]
+
+
 def test_search_option_usa_qualidade_por_item_e_tags_do_catalogo():
     album = core.TidalDL._search_option("album", {
         "id": 1,

@@ -105,9 +105,11 @@ def _resto_no_container(caminho: str) -> Optional[str]:
     ``""`` quando o caminho É a raiz do container, ``None`` quando ele
     não está dentro de container nenhum. Vale p/ o container atual e p/
     o de uma instalação antiga (o UUID muda a cada reinstalação).
+    Percorre de trás para frente para lidar também com caminhos aninhados
+    (ex.: testes simulando um container dentro do tmp_path no iOS).
     """
     partes = [p for p in caminho.replace("\\", "/").split("/") if p]
-    for i in range(len(partes) - 3):
+    for i in range(len(partes) - 4, -1, -1):
         if partes[i:i + 3] == ["Containers", "Data", "Application"]:
             return "/".join(partes[i + 4:])
     return None

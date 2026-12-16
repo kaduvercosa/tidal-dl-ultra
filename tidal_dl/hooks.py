@@ -47,6 +47,7 @@ COMANDOS_DE_DOWNLOAD = frozenset(
         "search",
         "interactive",
         "i",
+        "fun",
         "sync-playlist",
         "sp",
         "import-playlist",

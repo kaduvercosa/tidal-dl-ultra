@@ -61,7 +61,7 @@ OFFLINE = {
 }
 SYNC = {"sync-favorites", "sf"}
 DOWNLOAD_CMDS = {
-    "dl", "search", "interactive", "i", "lucky", "retry", "fila",
+    "dl", "search", "interactive", "i", "fun", "lucky", "retry", "fila",
     "sync-playlist", "sp", "import-playlist", "ip",
 } | SYNC
 
@@ -672,12 +672,17 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
         if command == "search":
             if getattr(args, "sort_date", False):
                 settings.interactive_sort_date = True
-            ok = await tidal.interactive(
-                " ".join(args.QUERY), args.type,
-                limit=getattr(args, "limit", None),
-            )
+            if args.QUERY:
+                ok = await tidal.interactive(
+                    " ".join(args.QUERY), args.type,
+                    limit=getattr(args, "limit", None),
+                )
+            else:
+                if getattr(args, "limit", None) is not None:
+                    settings.default_limit = args.limit
+                ok = await tidal.interactive_menu()
             return 0 if ok else 1
-        if command in ("interactive", "i"):
+        if command in ("interactive", "i", "fun"):
             if getattr(args, "sort_date", False):
                 settings.interactive_sort_date = True
             if getattr(args, "limit", None) is not None:
@@ -946,7 +951,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         "check", "logout",
     )
     if getattr(args, "reset", False) or (
-        first_run and not sem_assistente and command
+        first_run and not sem_assistente
+        and (command or sys.stdin.isatty())
     ):
         import argparse as _argparse
 

@@ -32,8 +32,10 @@ def env(monkeypatch, tmp_path):
     (["dl", "https://tidal.com/browse/album/1", "-q", "2", "--no-db"], {"quality": 2, "no_db": True}),
     (["dl", "u1", "u2", "--eps"], {"SOURCE": ["u1", "u2"], "eps": True}),
     (["search", "-t", "track", "daft", "punk"], {"type": "track", "QUERY": ["daft", "punk"]}),
+    (["search"], {"command": "search", "QUERY": []}),
     (["interactive"], {"command": "interactive"}),
     (["i"], {"command": "i"}),
+    (["fun"], {"command": "fun"}),
     (["interactive", "-l", "50", "-sd", "-sq"],
      {"command": "interactive", "limit": 50, "sort_date": True, "skip_quality": True}),
     (["sf", "--download-new", "--every", "30", "-y"], {"download_new": True, "every": 30, "yes": True}),
@@ -61,7 +63,7 @@ def test_sem_comando_mostra_tela_inicial(capsys, monkeypatch):
         assert trecho in out
 
 
-def test_sem_comando_sem_config_nao_abre_assistente(monkeypatch, capsys):
+def test_sem_comando_sem_config_em_tty_abre_assistente(monkeypatch, capsys):
     import io
     import sys
 
@@ -71,25 +73,37 @@ def test_sem_comando_sem_config_nao_abre_assistente(monkeypatch, capsys):
         def isatty(self):
             return True
 
+    chamadas = []
+
+    async def cmd_config_falso(ns, paths):
+        chamadas.append(ns.acao)
+        return 0
+
     monkeypatch.setenv("TIDAL_DL_NO_UPDATE_CHECK", "1")
     os.remove(get_config_paths()["config_file"])
     monkeypatch.setattr(sys, "stdin", TTYInput())
+    monkeypatch.setattr(cli, "cmd_config", cmd_config_falso)
     assert run([]) == 0
-    out = capsys.readouterr().out
-    assert "Início rápido" in out and "PRIMEIRA CONFIGURAÇÃO" not in out
+    assert chamadas == ["reset"]
 
 
-@pytest.mark.parametrize("command", ["interactive", "i"])
-def test_comando_interativo_explicito_abre_menu(monkeypatch, command):
+@pytest.mark.parametrize("command", ["interactive", "i", "fun", "search"])
+def test_comando_interativo_e_search_sem_termo_abrem_menu(monkeypatch, command):
     chamadas = []
 
     async def run_online(command_arg, args, settings, paths):
-        chamadas.append(command_arg)
+        chamadas.append((command_arg, getattr(args, "QUERY", None)))
         return 0
 
     monkeypatch.setattr(cli, "run_online", run_online)
     assert run([command]) == 0
-    assert chamadas == [command]
+    assert chamadas == [(command, [] if command == "search" else None)]
+
+
+@pytest.mark.parametrize("argv", [["search", "-l", "0", "x"], ["interactive", "-l", "-5"]])
+def test_parser_rejeita_limit_invalido(argv):
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(argv)
 
 
 def test_tela_inicial_logado_nao_mostra_primeiros_passos(capsys):

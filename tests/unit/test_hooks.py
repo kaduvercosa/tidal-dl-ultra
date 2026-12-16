@@ -116,7 +116,7 @@ def test_nada_configurado_fica_desligado():
 def test_comando_que_nao_baixa_nao_liga():
     ns = _args(command="stats", webhook="http://x")
     assert hooks.preparar(ns, None, "tidal", ambiente={}) is None
-    for comando in ("dl", "lucky", "search", "interactive", "i",
+    for comando in ("dl", "lucky", "search", "interactive", "i", "fun",
                     "sync-favorites", "sf"):
         assert comando in hooks.COMANDOS_DE_DOWNLOAD
 
