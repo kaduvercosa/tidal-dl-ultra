@@ -77,9 +77,8 @@ from tidal_dl.fila import encerrar_andamento, link_curto, publicar_andamento
 logger = logging.getLogger(__name__)
 
 # Comandos que baixam (mesma lista dos hooks).
-# `search` é o nome canônico do interativo no tidal (aliases interactive/
-# fun/i); sem comando o tidal só mostra a home, então None fica fora (no
-# qobuz, sem comando abre o interativo). `fila` fica fora de propósito,
+# `search` pesquisa por termo; `interactive`/`i` abre o menu completo.
+# Sem comando, o Tidal mostra a home, então None fica fora. `fila` fica fora de propósito,
 # como no qobuz: o banner antecipado ligaria nas ações locais (listar,
 # adicionar) e ninguém o desligaria; o Long Command usa `dl --atalho @fila`.
 COMANDOS_DE_DOWNLOAD = frozenset(
@@ -89,7 +88,6 @@ COMANDOS_DE_DOWNLOAD = frozenset(
         "search",
         "interactive",
         "i",
-        "fun",
         "sync-playlist",
         "sp",
         "import-playlist",

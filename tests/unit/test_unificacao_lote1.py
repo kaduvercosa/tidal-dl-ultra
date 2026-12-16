@@ -175,9 +175,14 @@ def test_contrato_gravacao_link_tags_e_preservacao_qobuz(tmp_path, ext, criar):
 
 
 def test_parser_aliases_interactive_search_e_globais_apos_comando():
-    for comando in ("search", "interactive", "fun", "i"):
-        ns = build_parser().parse_args([comando, "termo"])
-        assert ns.QUERY == ["termo"]
+    ns = build_parser().parse_args(["search", "termo"])
+    assert ns.command == "search" and ns.QUERY == ["termo"]
+    for comando in ("interactive", "i"):
+        assert build_parser().parse_args([comando]).command == comando
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["search"])
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["fun"])
     # Globais antes e depois do subcomando; ausência depois não apaga o antes.
     ns = build_parser().parse_args(["--quiet", "dl", "u"])
     assert ns.quiet is True and ns.verbose is False
@@ -185,7 +190,7 @@ def test_parser_aliases_interactive_search_e_globais_apos_comando():
     assert ns.quiet is True and ns.verbose is True and ns.no_color is True
     ns = build_parser().parse_args(["config", "--quiet"])
     assert ns.quiet is True
-    assert "interactive" in cli.DOWNLOAD_CMDS
+    assert {"interactive", "i", "search"} <= cli.DOWNLOAD_CMDS
 
 
 def test_delay_float():

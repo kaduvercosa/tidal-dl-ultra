@@ -1,4 +1,4 @@
-"""Tela inicial informativa (``tidal-dl --help``).
+"""Tela inicial informativa (``tidal-dl`` sem argumentos e ``--help`` da raiz).
 
 Os painéis são os do ultra-core (``render_home``, o mesmo desenho do
 qobuz-dl-ultra -- logo/versão, início rápido, comandos em tabela ou
@@ -39,7 +39,8 @@ COMMAND_DESCRIPTIONS_PT = {
     "logout": "Apaga o login salvo neste aparelho (keyring e credentials.json), sem apagar preferências.",
     "user": "Mostra a conta e a assinatura (país, plano, qualidade máxima; --json traz o bruto). Também responde por auth, account, profile, me e info.",
     "dl": "Baixa por URL de álbum, faixa, playlist, artista ou vídeo do Tidal, ou um arquivo de texto com uma lista dessas URLs.",
-    "search": "Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.",
+    "search": "Busca um termo no catálogo e deixa escolher os resultados para baixar.",
+    "interactive": "Abre o menu completo de busca e favoritos (atalho: i).",
     "lucky": "Baixa os N primeiros resultados de uma busca, sem passar URL.",
     "sync-favorites": "Sincroniza seus álbuns favoritos com o catálogo local (novos/removidos) e baixa o que falta.",
     "retry": "Repete as faixas puladas ou que falharam em álbuns já baixados, na mesma pasta (usa a sentinela .streamrip.json de cada álbum).",
@@ -70,7 +71,8 @@ COMMAND_USAGE = {
     "logout": ("logout", ""),
     "user": ("user [--json]", ""),
     "dl": ("dl [opções] ITEM...", "dl https://tidal.com/browse/album/123456"),
-    "search": ("search [-t TIPO] [TERMO...]", "search daft punk"),
+    "search": ("search [-t TIPO] TERMO...", "search daft punk"),
+    "interactive": ("interactive", "interactive"),
     "lucky": ("lucky [-t TIPO] [-n N] TERMO...", "lucky -t album -n 3 pink floyd"),
     "sync-favorites": ("sync-favorites [opções]", "sync-favorites --download-missing"),
     "retry": ("retry [PASTA]", "retry ~/Music"),

@@ -92,8 +92,8 @@ class ColoredArgumentParser(argparse.ArgumentParser):
             destino.write(self._ajuda_comando() + "\n")
             return
         if self._eh_raiz:
-            # A tela informativa da raiz continua acessível por --help;
-            # sem argumentos, a CLI entra no modo interativo, como no qobuz.
+            # --help da raiz mostra a mesma tela inicial informativa da
+            # invocação sem argumentos.
             from tidal_dl import welcome
             from tidal_dl.settings import TidalDLSettings
             from tidal_dl.utils import get_config_paths
@@ -593,12 +593,13 @@ def dl_args(sub):
 
 
 def search_args(sub):
-    p = sub.add_parser("search", aliases=["interactive", "fun", "i"], usage="tidal-dl search [-t TIPO] [TERMO...]",
-                       help="busca e escolhe o que baixar",
-                       description="Busca no catálogo e deixa escolher numa tabela. Sem TERMO, abre "
-                                    "o modo interativo completo (escolhe o tipo, depois o termo, com "
-                                    "opção de favoritos) -- estilo qobuz-dl-ultra.")
-    p.add_argument("QUERY", nargs="*", help="termo de busca (omita pra abrir o modo interativo completo)")
+    p = sub.add_parser(
+        "search",
+        usage="tidal-dl search [-t TIPO] TERMO...",
+        help="busca por termo e deixa escolher os resultados",
+        description="Busca no catálogo do Tidal pelo termo informado e abre a tabela de resultados.",
+    )
+    p.add_argument("QUERY", nargs="+", help="termo de busca")
     p.add_argument("-t", "--type", choices=SEARCH_TYPES, default="album", help="tipo (padrão: album)")
     p.add_argument("-l", "--limit", metavar="N", type=int, default=None,
                    help="limite de resultados da pesquisa (padrão: default_limit do config.ini; pagina de 100 em 100 até o limite, teto de 500)")
@@ -607,6 +608,24 @@ def search_args(sub):
     p.add_argument("-sq", "--skip-quality", dest="skip_quality", action="store_true", default=False,
                    help="não pergunta a qualidade no fim da seleção: usa a de -q ou do "
                         "config.ini (também interactive_skip_quality no config.ini)")
+    add_common_arg(p)
+    return p
+
+
+def interactive_args(sub):
+    p = sub.add_parser(
+        "interactive",
+        aliases=["i"],
+        usage="tidal-dl interactive",
+        help="abre o modo interativo completo",
+        description="Escolhe o tipo de conteúdo, pesquisa ou explora favoritos e seleciona o que baixar.",
+    )
+    p.add_argument("-l", "--limit", metavar="N", type=int, default=None,
+                   help="limite de resultados por pesquisa (padrão: default_limit do config.ini)")
+    p.add_argument("-sd", "--sort-date", dest="sort_date", action="store_true", default=False,
+                   help="ordena resultados por data de lançamento, do mais novo ao mais antigo")
+    p.add_argument("-sq", "--skip-quality", dest="skip_quality", action="store_true", default=False,
+                   help="não pergunta a qualidade ao final da seleção")
     add_common_arg(p)
     return p
 
@@ -1291,7 +1310,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser._eh_raiz = True
     # Ordem da home igual à do qobuz-dl-ultra (busca/download primeiro,
     # conta, biblioteca, manutenção e utilidades no fim).
-    for fn in (search_args, dl_args, import_playlist_args, lucky_args,
+    for fn in (search_args, interactive_args, dl_args, import_playlist_args, lucky_args,
                lyrics_args, tags_args, sync_playlist_args, stats_args,
                inspect_args, user_args, login_args, logout_args, retry_args,
                sync_favorites_args, artists_args, scan_args, library_args,

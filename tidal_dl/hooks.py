@@ -38,9 +38,8 @@ from tidal_dl import events
 logger = logging.getLogger(__name__)
 
 # Comandos que baixam. Os outros (config, stats, tags...) não disparam hooks.
-# `search` entra aqui (o qobuz não tem comando search separado: é o
-# interactive); `fila` só chega no `fila baixar`. None = sem subcomando
-# (modo interativo direto), como no qobuz.
+# `search` e `interactive` baixam por seleção; `fila` só chega no `fila
+# baixar`. Sem subcomando, a CLI mostra a tela inicial e não dispara hooks.
 COMANDOS_DE_DOWNLOAD = frozenset(
     {
         "dl",
@@ -48,7 +47,6 @@ COMANDOS_DE_DOWNLOAD = frozenset(
         "search",
         "interactive",
         "i",
-        "fun",
         "sync-playlist",
         "sp",
         "import-playlist",
