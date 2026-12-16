@@ -142,10 +142,20 @@ def test_search_option_usa_qualidade_por_item_e_tags_do_catalogo():
         "artist": {"name": "Artista"},
         "album": {"title": "Álbum", "releaseDate": "2020-05-01"},
     })
-    assert album["meta"]["quality"] == "FLAC 24bit"
+    assert album["meta"]["quality"] == "FLAC 24b"
     assert track["meta"]["quality"] == "AAC 320k"
     assert track["meta"]["year"] == "2020"
     assert track["meta"]["date"] == "2020-05-01"
+    assert len(album["meta"]["quality"]) <= 9
+
+    without_date = core.TidalDL._search_option("track", {
+        "id": 3,
+        "title": "Sem data",
+        "audioQuality": "LOSSLESS",
+        "album": {"title": "Álbum sem data"},
+    })
+    assert without_date["meta"]["year"] == "?"
+    assert without_date["meta"]["date"] == ""
 
 
 def test_refresh_renovado_e_persistido(tmp_path):

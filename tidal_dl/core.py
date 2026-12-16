@@ -57,8 +57,8 @@ TETO_LUCKY = 100
 # Rótulo curto pra coluna QUALIDADE da TUI. A classe de cor (tons do
 # accent, sem dourado fixo) vem de interactive_ui.qualidade_classe.
 QUALITY_SHORT = {
-    "LOW": "AAC ~96k", "HIGH": "AAC 320k", "LOSSLESS": "FLAC 16bit", "HI_RES_LOSSLESS": "FLAC 24bit",
-    "HI_RES": "FLAC Hi-Res",
+    "LOW": "AAC ~96k", "HIGH": "AAC 320k", "LOSSLESS": "FLAC 16b", "HI_RES_LOSSLESS": "FLAC 24b",
+    "HI_RES": "Hi-Res",
 }
 
 
@@ -1414,7 +1414,7 @@ class TidalDL:
             return {"id": str(t.id), "meta": {
                 "title": t.full_title, "artist": t.artist_names, "album": t.album_title,
                 "type": "Faixa", "duration": human_duration(t.duration),
-                "year": release_date[:4] or "0000", "date": release_date, "quality": ql,
+                "year": release_date[:4] or "?", "date": release_date, "quality": ql,
                 "artist_id": t.artist.id or (t.artists[0].id if t.artists else None),
             }}
         if kind == "playlist":
