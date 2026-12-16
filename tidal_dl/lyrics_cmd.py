@@ -352,7 +352,8 @@ async def cmd_lyrics(
         ui.error(f"A pasta não existe no dispositivo: '{root}'")
         return 1
     settings = _settings_efetivo(args, settings)
-    own_http = http is None
+    refazer = bool(getattr(args, "refazer_pausas", False))
+    own_http = http is None and not refazer
     if own_http:
         from tidal_dl.net import create_client, proxy_efetivo  # noqa: PLC0415
 
@@ -360,7 +361,7 @@ async def cmd_lyrics(
             requests_per_minute=60, retries=2, base_delay=1.0, sleep=sleep,
             proxy=proxy_efetivo(settings) if settings is not None else "",
         )
-    buscador = lyrics.BuscadorLetras(settings=settings, http=http)
+    buscador = None if refazer else lyrics.BuscadorLetras(settings=settings, http=http)
     force = bool(getattr(args, "force", False))
     dry = bool(getattr(args, "dry_run", False))
     limit = int(getattr(args, "limit", None) or 0)
@@ -376,7 +377,6 @@ async def cmd_lyrics(
     fallback = bool(getattr(settings, "lyrics_fallback", True))
     only_synced = bool(getattr(settings, "only_synced_lyrics", False))
     embed = bool(getattr(settings, "embed_lyrics", True))
-    refazer = bool(getattr(args, "refazer_pausas", False))
     stats = {"found": 0, "updated": 0, "skipped": 0, "missing": 0, "failed": 0,
              "updated_pausas": 0, "unchanged_pausas": 0}
     if refazer:
@@ -723,7 +723,8 @@ async def cmd_lyrics(
         ap.emitir(*blocos_resumo)
         return 1 if stats["failed"] else 0
     finally:
-        buscador.fechar()
+        if buscador is not None:
+            buscador.fechar()
         if own_http and http is not None:
             await http.aclose()
 

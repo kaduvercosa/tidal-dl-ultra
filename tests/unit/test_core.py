@@ -210,7 +210,7 @@ def test_tabela_interativa_fecha_borda_e_explica_atalhos(monkeypatch):
             renderizado["rodape"] = "".join(text for _style, text in rodape)
             return None
 
-    tamanho = SimpleNamespace(columns=180)
+    tamanho = SimpleNamespace(columns=180, rows=24)
     monkeypatch.setattr(
         core, "get_app",
         lambda: SimpleNamespace(output=SimpleNamespace(get_size=lambda: tamanho)),
@@ -237,6 +237,76 @@ def test_tabela_interativa_fecha_borda_e_explica_atalhos(monkeypatch):
     assert "Enter selecionar" in renderizado["rodape"]
     assert "Esc voltar" in renderizado["rodape"]
     assert "ordenar" not in renderizado["rodape"]
+
+
+def test_tabela_interativa_fatia_itens_visiveis_e_fecha_borda_inferior(monkeypatch):
+    renderizado = {}
+
+    class CapturingApplication:
+        def __init__(self, layout, **kwargs):
+            self.layout = layout
+
+        async def run_async(self):
+            linhas = self.layout.container.children[1].content.text()
+            renderizado["tabela"] = "".join(text for _style, text in linhas)
+            return None
+
+    tamanho = SimpleNamespace(columns=140, rows=24)
+    monkeypatch.setattr(
+        core, "get_app",
+        lambda: SimpleNamespace(output=SimpleNamespace(get_size=lambda: tamanho)),
+    )
+    monkeypatch.setattr(core, "Application", CapturingApplication)
+    opcoes = [
+        {"id": str(i), "meta": {"title": f"Faixa {i}", "quality": "FLAC 24b"}}
+        for i in range(1, 100)
+    ]
+    run(core._tui_select("TESTE", opcoes, is_multi=True, item_category="track"))
+    texto = renderizado["tabela"]
+    assert "Faixa 1" in texto
+    assert "Faixa 99" not in texto  # fatiou só o que cabe na janela
+    assert texto.rstrip().endswith("┘")  # borda inferior sempre fechada
+
+
+def test_search_option_track_usa_stream_start_date_e_copyright():
+    t1 = core.TidalDL._search_option("track", {
+        "id": 10,
+        "title": "Faixa",
+        "audioQuality": "LOSSLESS",
+        "streamStartDate": "2018-11-23T00:00:00.000+0000",
+        "album": {"title": "Bluesman"},
+    })
+    assert t1["meta"]["year"] == "2018"
+    assert t1["meta"]["date"] == "2018-11-23"
+
+    t2 = core.TidalDL._search_option("track", {
+        "id": 11,
+        "title": "Faixa 2",
+        "audioQuality": "LOSSLESS",
+        "copyright": "(P) 2022 Selo",
+        "album": {"title": "QVVJFA?"},
+    })
+    assert t2["meta"]["year"] == "2022"
+
+
+def test_search_prompt_compacto_e_fallback():
+    from tidal_dl import search_prompt
+
+    assert search_prompt.box_width(140) == search_prompt.MAX_BOX_WIDTH
+    assert search_prompt.box_width(60) == 56
+    assert search_prompt.box_enabled({}) is True
+    assert search_prompt.box_enabled({"TIDAL_DL_SIMPLE_PROMPT": "1"}) is False
+    assert search_prompt.box_enabled({"PYTEST_CURRENT_TEST": "x"}) is False
+
+    class AppFalso:
+        async def run_async(self):
+            return "baco exu"
+
+    async def fallback():
+        return "fallback"
+
+    assert run(search_prompt.ask_query("faixas", fallback, build_app=lambda _: AppFalso())) == "baco exu"
+    assert run(search_prompt.ask_query("faixas", fallback)) == "fallback"
 
 
 def test_refresh_renovado_e_persistido(tmp_path):

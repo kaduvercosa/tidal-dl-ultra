@@ -6,6 +6,7 @@ instancia), mas bem menor: o Tidal não exige raspar segredos de bundle.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import shutil
@@ -354,6 +355,34 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
             res.append(("class:hovered" if fill_bg else "", " " * (columns - atual)))
         res.append(("", "\n"))
 
+    view = {"top": 0, "avail": 0, "rechecks": 0}
+    list_window = None
+
+    def _linhas_terminal() -> int:
+        try:
+            return get_app().output.get_size().rows
+        except Exception:
+            return ui.raw_height()
+
+    def _schedule_height_recheck() -> None:
+        def _recheck() -> None:
+            try:
+                info = list_window.render_info if list_window is not None else None
+                h = info.window_height if info is not None else 0
+                if h > 0 and h != view["avail"]:
+                    if view["rechecks"] < 3:
+                        view["rechecks"] += 1
+                        get_app().invalidate()
+                else:
+                    view["rechecks"] = 0
+            except Exception:
+                pass
+
+        try:
+            asyncio.get_running_loop().call_soon(_recheck)
+        except RuntimeError:
+            pass
+
     def get_list_text():
         columns = _colunas()
         modo, widths, _headers, borders = _layout(columns)
@@ -378,7 +407,38 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
             linha.append((border_st, f" {vt}"))
             _linha(res, linha, columns)
 
-        for pos, entrada in enumerate(ordem):
+        # MODO TABELA / COMPACTO: fatia os itens visíveis pela altura da
+        # janela (igual ao qobuz-dl-ultra). Sem isso, o Window rola no meio
+        # de uma divisória ├─┼─┤ (criando linha vazia sob o cabeçalho) e
+        # empurra a borda inferior └─┴─┘ para fora da tela.
+        if modo in ("tabela", "compacto") and ordem:
+            info = list_window.render_info if list_window is not None else None
+            fixed_rows = (6 + (4 if is_multi else 2)) if modo == "tabela" else 10
+            avail = (
+                info.window_height
+                if info is not None and info.window_height > 0
+                else max(4, _linhas_terminal() - fixed_rows)
+            )
+            view["avail"] = avail
+            _schedule_height_recheck()
+            k = max(1, avail // (1 if modo == "compacto" else 2))
+            margin = 1 if k >= 3 else 0
+            top = view["top"]
+            if cursor_pos < top + margin:
+                top = cursor_pos - margin
+            elif cursor_pos > top + k - 1 - margin:
+                top = cursor_pos - k + 1 + margin
+            top = max(0, min(top, max(0, len(ordem) - k)))
+            view["top"] = top
+            visible = range(top, min(len(ordem), top + k))
+            if list_window is not None:
+                list_window.vertical_scroll = 0
+        else:
+            visible = range(len(ordem))
+
+        ultima_visivel = visible[-1] if visible else -1
+        for pos in visible:
+            entrada = ordem[pos]
             opt = entrada["_opt"]
             hovered = pos == cursor_pos
             checked = entrada["_idx"] in selected_indices
@@ -442,7 +502,7 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
                     linha.append((estilo, texto))
                     linha.append((row_st, " │ " if idx < len(celulas) - 1 else " │"))
                 _linha(res, linha, columns, fill_bg=False)
-                if pos < len(ordem) - 1:
+                if pos < ultima_visivel:
                     _linha(
                         res,
                         [("class:meta", " " * len(prefix) + borders["mid"])],
@@ -541,11 +601,15 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
         res.append(("class:footer", truncar(msg, max(8, columns - 1)) + "\n"))
         return res
 
+    list_window = Window(
+        content=FormattedTextControl(text=get_list_text, focusable=True),
+        scroll_offsets=ScrollOffsets(top=2, bottom=8),
+        wrap_lines=False,
+    )
     layout = Layout(HSplit([
         Window(content=FormattedTextControl(text=get_header_text),
                dont_extend_height=True),
-        Window(content=FormattedTextControl(text=get_list_text, focusable=True),
-               scroll_offsets=ScrollOffsets(top=2, bottom=8), wrap_lines=False),
+        list_window,
         Window(content=FormattedTextControl(text=get_detail_text),
                dont_extend_height=True),
         Window(content=FormattedTextControl(text=get_footer_text),
@@ -1432,11 +1496,23 @@ class TidalDL:
             t = Track.from_dict(item)
             ql = _quality_label(t.audio_quality, t.media_metadata_tags)
             album = item.get("album") if isinstance(item.get("album"), dict) else {}
-            release_date = str(item.get("releaseDate") or album.get("releaseDate") or "")[:10]
+            release_date = str(
+                item.get("releaseDate")
+                or album.get("releaseDate")
+                or item.get("streamStartDate")
+                or album.get("streamStartDate")
+                or ""
+            )[:10]
+            year = release_date[:4] if len(release_date) >= 4 and release_date[:4].isdigit() else ""
+            if not year:
+                import re as _re
+
+                m = _re.search(r"\b(19|20)\d{2}\b", str(item.get("copyright") or ""))
+                year = m.group(0) if m else "?"
             return {"id": str(t.id), "meta": {
                 "title": t.full_title, "artist": t.artist_names, "album": t.album_title,
                 "type": "Faixa", "duration": human_duration(t.duration),
-                "year": release_date[:4] or "?", "date": release_date, "quality": ql,
+                "year": year, "date": release_date, "quality": ql,
                 "artist_id": t.artist.id or (t.artists[0].id if t.artists else None),
             }}
         if kind == "playlist":
@@ -1576,22 +1652,34 @@ class TidalDL:
                     except OSError:
                         pass  # histórico é conforto, nunca bloqueia a busca
 
-        session = PromptSession(history=_HistoricoPT())
+        from tidal_dl import search_prompt
+
+        hist_pt = _HistoricoPT()
+        session = None
         prompt = FormattedText([
             ("class:search_box_title", " 🔎 NOVA PESQUISA\n"),
             ("class:search_box_info", f"Buscando em: {rotulo}\n"),
             ("class:prompt_cursor", " ❯ "),
         ])
+
+        async def _prompt_simples() -> str:
+            nonlocal session
+            if session is None:
+                session = PromptSession(history=hist_pt)
+            return await session.prompt_async(
+                prompt,
+                style=tema_prompt_atual(),
+                placeholder=FormattedText([
+                    ("class:prompt_hint", "O que você está procurando?")
+                ]),
+                show_frame=True,
+            )
+
         any_ok = False
         while True:
             try:
-                query = await session.prompt_async(
-                    prompt,
-                    style=tema_prompt_atual(),
-                    placeholder=FormattedText([
-                        ("class:prompt_hint", "O que você está procurando?")
-                    ]),
-                    show_frame=True,
+                query = await search_prompt.ask_query(
+                    rotulo, _prompt_simples, history=hist_pt
                 )
             except (EOFError, KeyboardInterrupt):
                 return any_ok
