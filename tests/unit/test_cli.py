@@ -170,7 +170,7 @@ def test_reset_global_roda_o_assistente_uma_unica_vez(monkeypatch, capsys):
     assert run(["-r"]) == 0
     out = capsys.readouterr().out
     assert "PRIMEIRA CONFIGURAÇÃO" in out and out.count("PRIMEIRA CONFIGURAÇÃO") == 1
-    assert "Início rápido" not in out  # sem despejar a home depois do reset
+    assert "Início rápido" in out  # mostra a página inicial depois do reset completo
     from tidal_dl.utils import get_config_paths
     assert os.path.isfile(get_config_paths()["config_file"])
 

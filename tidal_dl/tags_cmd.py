@@ -1021,6 +1021,18 @@ def _handle_report(root: str, destination: str) -> int:
     return 0
 
 
+def _sem_marcador_no_indice(linhas: list[str]) -> list[str]:
+    """Remove `[+]`/`[-]`/`[!]` antes de `[1/N]` no modo tags, mantendo a cor do status."""
+    if not linhas:
+        return linhas
+    primeira = re.sub(
+        r"^(\s*)((?:\x1b\[[0-9;]*m)*)\[[+\-!]\](\x1b\[0m)?\s+(\[\d+/\d+\])",
+        lambda m: f"{m.group(1)}{m.group(2)}{m.group(4)}{m.group(3) or ''}",
+        linhas[0],
+    )
+    return [primeira, *linhas[1:]]
+
+
 async def cmd_tags(
     args: Any,
     *,
@@ -1218,11 +1230,11 @@ async def cmd_tags(
             except Exception as exc:
                 stats["falhas"] += 1
                 ui.blank()
-                ap.emitir(ap.bloco_item(ui.BlocoItem(
+                ap.emitir(_sem_marcador_no_indice(ap.bloco_item(ui.BlocoItem(
                     os.path.basename(path), status="erro",
                     indice=(index, len(files)),
                     detalhes=[("Erro", str(exc)), ("Arquivo", path)],
-                )))
+                ))))
                 if progresso is not None:
                     progresso.record(path, "falha")
                 return
@@ -1259,13 +1271,13 @@ async def cmd_tags(
             if resultado.capa_detalhe and resultado.capa_outcome != "replaced":
                 detalhes.append(("Detalhe da capa", resultado.capa_detalhe))
         ui.blank()
-        ap.emitir(ap.bloco_item(ui.BlocoItem(
+        ap.emitir(_sem_marcador_no_indice(ap.bloco_item(ui.BlocoItem(
             resultado.rotulo or os.path.basename(path),
             status="alterado" if alterado else "inalterado",
             indice=(index, len(files)),
             detalhes=detalhes,
             diffs=resultado.diffs,
-        )))
+        ))))
         if not dry and resultado.gravado:
             stats["regravados"] += 1
         if progresso is not None:

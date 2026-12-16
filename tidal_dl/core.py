@@ -134,7 +134,7 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
         resolver_layout,
         textos_linha_compacta,
     )
-    from ultra_core.ui.texto import alinhar, largura_celulas
+    from ultra_core.ui.texto import alinhar, centralizar, largura_celulas
 
     from tidal_dl.interactive_ui import qualidade_classe, tema_atual
 
@@ -307,7 +307,7 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
     # Campos da tabela por categoria (larguras/cabeçalhos vêm do núcleo).
     _CAMPOS = {
         "album": ["title", "artist", "type", "year", "tracks_count", "quality"],
-        "track": ["title", "artist", "album", "type", "year", "quality"],
+        "track": ["title", "artist", "album", "role", "year", "quality"],
         "playlist": ["name", "owner", "count", "duration"],
         "artist": ["name", "count"],
     }
@@ -327,7 +327,12 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
             res.append(("class:meta", pref + borders["top"] + "\n"))
             res.append(("class:meta", pref + "│ "))
             for idx, (h, w) in enumerate(zip(headers, widths)):
-                res.append(("class:table_header", alinhar(h, w)))
+                # Faixas: FUNÇÃO, ANO e QUALIDADE (3 últimas) centralizadas, igual ao qobuz.
+                centro = item_category == "track" and idx >= 3
+                res.append((
+                    "class:table_header",
+                    (centralizar if centro else alinhar)(h, w),
+                ))
                 res.append(("class:meta", " │ " if idx < len(headers) - 1 else " │\n"))
             res.append(("class:meta", pref + borders["mid"]))
         return res
@@ -489,11 +494,17 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
             elif modo == "tabela":
                 campos = _CAMPOS.get(item_category, [])
                 celulas = []
-                for campo, largura in zip(campos, widths):
+                for idx, (campo, largura) in enumerate(zip(campos, widths)):
                     valor = meta.get(campo, "")
+                    if campo == "role" and not valor:
+                        valor = meta.get("type", "—")
                     if campo == "count" and item_category == "artist" and valor != "":
                         valor = f"{valor} lançamentos"
-                    celulas.append((campo, alinhar(valor, largura)))
+                    centro = item_category == "track" and idx >= 3
+                    celulas.append((
+                        campo,
+                        (centralizar if centro else alinhar)(valor, largura),
+                    ))
                 linha = [(row_st, prefix), (row_st, "│ ")]
                 for idx, (campo, texto) in enumerate(celulas):
                     estilo = ql_st if campo == "quality" else (
@@ -1509,9 +1520,21 @@ class TidalDL:
 
                 m = _re.search(r"\b(19|20)\d{2}\b", str(item.get("copyright") or ""))
                 year = m.group(0) if m else "?"
+            artistas_raw = item.get("artists") if isinstance(item.get("artists"), list) else []
+            tipos_artista = {
+                str(a.get("type") or "").upper()
+                for a in artistas_raw
+                if isinstance(a, dict)
+            }
+            if "MAIN" in tipos_artista:
+                role = "Principal"
+            elif "FEATURED" in tipos_artista:
+                role = "Feat."
+            else:
+                role = "Principal" if t.artist_names else "—"
             return {"id": str(t.id), "meta": {
                 "title": t.full_title, "artist": t.artist_names, "album": t.album_title,
-                "type": "Faixa", "duration": human_duration(t.duration),
+                "type": "Faixa", "role": role, "duration": human_duration(t.duration),
                 "year": year, "date": release_date, "quality": ql,
                 "artist_id": t.artist.id or (t.artists[0].id if t.artists else None),
             }}

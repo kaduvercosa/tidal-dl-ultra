@@ -292,7 +292,7 @@ def test_search_option_track_usa_stream_start_date_e_copyright():
 def test_search_prompt_compacto_e_fallback():
     from tidal_dl import search_prompt
 
-    assert search_prompt.box_width(140) == search_prompt.MAX_BOX_WIDTH
+    assert search_prompt.box_width(140) == 136
     assert search_prompt.box_width(60) == 56
     assert search_prompt.box_enabled({}) is True
     assert search_prompt.box_enabled({"TIDAL_DL_SIMPLE_PROMPT": "1"}) is False
@@ -307,6 +307,31 @@ def test_search_prompt_compacto_e_fallback():
 
     assert run(search_prompt.ask_query("faixas", fallback, build_app=lambda _: AppFalso())) == "baco exu"
     assert run(search_prompt.ask_query("faixas", fallback)) == "fallback"
+
+
+def test_search_option_track_role_igual_qobuz():
+    t_main = core.TidalDL._search_option("track", {
+        "id": 1, "title": "En Tu Mira", "audioQuality": "LOSSLESS",
+        "artists": [{"id": 1, "name": "Baco", "type": "MAIN"}],
+    })
+    assert t_main["meta"]["role"] == "Principal"
+
+    t_feat = core.TidalDL._search_option("track", {
+        "id": 2, "title": "Feat", "audioQuality": "LOSSLESS",
+        "artists": [{"id": 2, "name": "Convidado", "type": "FEATURED"}],
+    })
+    assert t_feat["meta"]["role"] == "Feat."
+
+
+def test_tags_sem_marcador_no_indice():
+    from tidal_dl.tags_cmd import _sem_marcador_no_indice
+
+    assert _sem_marcador_no_indice(["[+] [1/12] Faixa.flac", "   detalhe"]) == [
+        "[1/12] Faixa.flac", "   detalhe",
+    ]
+    assert _sem_marcador_no_indice(["\x1b[32m[+]\x1b[0m [2/12] Faixa.flac"]) == [
+        "\x1b[32m[2/12]\x1b[0m Faixa.flac",
+    ]
 
 
 def test_refresh_renovado_e_persistido(tmp_path):
