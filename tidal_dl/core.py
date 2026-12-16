@@ -26,7 +26,7 @@ except ImportError:  # pragma: no cover - mensagem só aparece sem a dependênci
     sys.exit("Erro: por favor instale o prompt_toolkit executando: pip install prompt_toolkit")
 
 from tidal_dl import selecao, ui
-from tidal_dl.constants import QUALITY_LABELS
+from tidal_dl.constants import QUALITY_BY_NAME, QUALITY_LABELS, QUALITY_MAP
 from tidal_dl.api import TidalAPI
 from tidal_dl.auth import CredentialStore, Credentials
 from tidal_dl.downloader import Downloader
@@ -58,7 +58,26 @@ TETO_LUCKY = 100
 # accent, sem dourado fixo) vem de interactive_ui.qualidade_classe.
 QUALITY_SHORT = {
     "LOW": "AAC ~96k", "HIGH": "AAC 320k", "LOSSLESS": "FLAC 16bit", "HI_RES_LOSSLESS": "FLAC 24bit",
+    "HI_RES": "FLAC Hi-Res",
 }
+
+
+def _quality_label(audio_quality: str, media_metadata_tags: list[str]) -> str:
+    """Mostra o melhor formato que a API anuncia para este item."""
+    qualities = [audio_quality, *media_metadata_tags]
+    ranks = []
+    for quality in qualities:
+        normalized = str(quality or "").upper()
+        if normalized == "HIRES_LOSSLESS":
+            normalized = "HI_RES_LOSSLESS"
+        rank = QUALITY_BY_NAME.get(normalized)
+        if rank is not None:
+            ranks.append(rank)
+    if ranks:
+        quality = QUALITY_MAP[max(ranks)]
+        return QUALITY_SHORT.get(quality, quality)
+    return QUALITY_SHORT.get(str(audio_quality or "").upper(), str(audio_quality or "?"))
+
 
 # Sentinelas de navegação da TUI (mesmas teclas do qobuz: n/m/b). O
 # _tui_select devolve (sentinela, -1) e quem chamou decide o fluxo.
@@ -1218,12 +1237,15 @@ class TidalDL:
             )
         return max(1, min(pedido, TETO_BUSCA))
 
-    async def search(self, kind: str, query: str, limit: int = 15) -> list[dict]:
+    async def search(
+        self, kind: str, query: str, limit: int = 15, *, report_truncation: bool = False
+    ) -> list[dict]:
         api, _ = self._need()
         limite = max(1, int(limit or 15))
         items: list[dict] = []
         vistos: set = set()
         offset = 0
+        truncada = False
         while len(items) < limite:
             page = await api.search(
                 SEARCH_KINDS[kind], query,
@@ -1239,9 +1261,17 @@ class TidalDL:
                     vistos.add(chave)
                 items.append(item)
             offset += len(page.items)
+            if page.has_more and len(items) >= limite:
+                truncada = True
+                break
             if not page.has_more:
                 break
         items = items[:limite]
+        if report_truncation and truncada:
+            ui.warn(
+                f"A busca tem mais resultados; exibindo os primeiros {limite}. "
+                f"O limite máximo configurado é {TETO_BUSCA}."
+            )
         if self.settings.filter_label and kind in ("album", "track"):
             # --filter-label na busca: só descarta gravadora conhecida e
             # diferente; resultado sem label na listagem continua (o
@@ -1347,7 +1377,9 @@ class TidalDL:
         ignorado (a seleção agora é sempre pela TUI); testes devem mockar
         o ``_tui_select`` deste módulo.
         """
-        items = await self.search(kind, query, limit=self._limite_busca(limit))
+        items = await self.search(
+            kind, query, limit=self._limite_busca(limit), report_truncation=True
+        )
         if not items:
             ui.warn(f"Nada encontrado para: {query}")
             return False
@@ -1367,7 +1399,7 @@ class TidalDL:
         de desenho em ``_tui_select``)."""
         if kind == "album":
             a = Album.from_dict(item)
-            ql = QUALITY_SHORT.get(a.audio_quality, a.audio_quality or "?")
+            ql = _quality_label(a.audio_quality, a.media_metadata_tags)
             return {"id": str(a.id), "meta": {
                 "title": a.full_title, "artist": a.album_artist, "type": a.release_type,
                 "year": a.year, "date": a.release_date,
@@ -1376,7 +1408,7 @@ class TidalDL:
             }}
         if kind == "track":
             t = Track.from_dict(item)
-            ql = QUALITY_SHORT.get(t.audio_quality, t.audio_quality or "?")
+            ql = _quality_label(t.audio_quality, t.media_metadata_tags)
             return {"id": str(t.id), "meta": {
                 "title": t.full_title, "artist": t.artist_names, "album": t.album_title,
                 "type": "Faixa", "duration": human_duration(t.duration),
@@ -1546,7 +1578,9 @@ class TidalDL:
             query = query.strip()
             if not query:
                 continue
-            items = await self.search(kind, query, limit=self._limite_busca())
+            items = await self.search(
+                kind, query, limit=self._limite_busca(), report_truncation=True
+            )
             if not items:
                 ui.warn(f"Nada encontrado para: {query}")
                 continue

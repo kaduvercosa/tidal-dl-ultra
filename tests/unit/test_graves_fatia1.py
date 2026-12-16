@@ -151,6 +151,15 @@ def test_busca_pagina_com_offset_ate_o_limite():
     assert api2.chamadas == [(100, 0), (50, 100)]
 
 
+def test_busca_interativa_avisa_quando_api_tem_mais_que_o_limite(capsys):
+    api = _ApiBuscaFalsa(600)
+    t = _core_com_api(api)
+    itens = run(t.search("track", "termo", limit=500, report_truncation=True))
+    assert len(itens) == 500
+    assert api.chamadas == [(100, 0), (100, 100), (100, 200), (100, 300), (100, 400)]
+    assert "mais resultados" in capsys.readouterr().out
+
+
 def test_favoritos_do_menu_paginam_respeitando_has_more(monkeypatch):
     api = _ApiBuscaFalsa(250)
     t = _core_com_api(api)

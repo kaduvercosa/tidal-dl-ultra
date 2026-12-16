@@ -128,6 +128,26 @@ def test_interactive_com_selecao(tmp_path, monkeypatch):
     assert run(t.interactive("art", "album")) is False
 
 
+def test_search_option_usa_qualidade_por_item_e_tags_do_catalogo():
+    album = core.TidalDL._search_option("album", {
+        "id": 1,
+        "title": "Álbum",
+        "audioQuality": "LOSSLESS",
+        "mediaMetadata": {"tags": ["HIRES_LOSSLESS"]},
+    })
+    track = core.TidalDL._search_option("track", {
+        "id": 2,
+        "title": "Faixa",
+        "audioQuality": "HIGH",
+        "artist": {"name": "Artista"},
+        "album": {"title": "Álbum", "releaseDate": "2020-05-01"},
+    })
+    assert album["meta"]["quality"] == "FLAC 24bit"
+    assert track["meta"]["quality"] == "AAC 320k"
+    assert track["meta"]["year"] == "2020"
+    assert track["meta"]["date"] == "2020-05-01"
+
+
 def test_refresh_renovado_e_persistido(tmp_path):
     sc = Scenario(tmp_path)
     paths = paths_for(tmp_path)

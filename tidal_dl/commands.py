@@ -597,7 +597,11 @@ def search_args(sub):
         "search",
         usage="tidal-dl search [-t TIPO] TERMO...",
         help="busca por termo e deixa escolher os resultados",
-        description="Busca no catálogo do Tidal pelo termo informado e abre a tabela de resultados.",
+        description=(
+            "Busca no índice do Tidal dentro do tipo escolhido (álbuns, faixas, artistas ou playlists) "
+            "e abre a tabela. A busca não equivale à discografia completa de um artista; pagina até "
+            "o limite configurado, com teto de 500 resultados."
+        ),
     )
     p.add_argument("QUERY", nargs="+", help="termo de busca")
     p.add_argument("-t", "--type", choices=SEARCH_TYPES, default="album", help="tipo (padrão: album)")
