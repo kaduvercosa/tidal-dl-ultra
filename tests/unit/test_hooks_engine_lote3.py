@@ -8,6 +8,7 @@ storage/limit-rate/segment-workers/download-parts/pipeline/adaptive.
 import asyncio
 import json
 import os
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -112,6 +113,7 @@ def test_variaveis_de_ambiente_tidal():
     assert json.loads(variaveis["TIDAL_DL_JSON"])["id"] == 10
 
 
+@pytest.mark.skipif(sys.platform == "ios", reason="a-Shell não suporta subprocesso /bin/sh")
 def test_executar_comando_env_e_stdin(tmp_path):
     destino = tmp_path / "saida.txt"
     comando = (

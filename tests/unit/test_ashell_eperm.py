@@ -41,6 +41,7 @@ def _container(tmp_path, monkeypatch):
     (home / "Documents").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
+    monkeypatch.delenv("TIDAL_DL_NO_IOS_AUTODETECT", raising=False)
     return home
 
 

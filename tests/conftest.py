@@ -18,6 +18,7 @@ Isola o ambiente ANTES de importar `tidal_dl`:
 
 from __future__ import annotations
 
+import gc
 import logging
 import os
 import sys
@@ -32,6 +33,10 @@ os.environ["CONFIG_DIR"] = str(_TMP)
 os.environ["HOME"] = str(_TMP)
 os.environ.pop("TIDAL_DL_IOS_HOME", None)
 os.environ.pop("APPDIR", None)
+# No a-Shell (iOS), tempfile.mkdtemp() fica dentro de Containers/Data/Application:
+# desliga a auto-detecção de iOS para que os testes não-iOS não remapeiem tmp_path
+# para dentro de Documents. Testes de iOS apagam a variável ou definem TIDAL_DL_IOS_HOME.
+os.environ["TIDAL_DL_NO_IOS_AUTODETECT"] = "1"
 os.environ["NO_COLOR"] = "1"
 os.environ["TIDAL_DL_NO_UPDATE_CHECK"] = "1"
 os.environ["TIDAL_DL_DISABLE_KEYRING"] = "1"
@@ -205,6 +210,10 @@ def _restaura_estado_do_ui():
 def _terminal_sem_negrito_preso():
     yield
     _devolver_terminal_ao_normal()
+    # No a-Shell (iOS) o limite de descritores de arquivo é baixo (~256):
+    # liberar objetos fecháveis entre testes evita Errno 24 (Too many open files).
+    if sys.platform == "ios":
+        gc.collect()
 
 
 def pytest_unconfigure(config):

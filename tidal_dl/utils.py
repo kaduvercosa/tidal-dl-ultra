@@ -28,6 +28,8 @@ def is_ios() -> bool:
     """True em iOS/iPadOS (a-Shell): $HOME dentro de Containers/Data/Application."""
     if os.environ.get("TIDAL_DL_IOS_HOME"):
         return True
+    if os.environ.get("TIDAL_DL_NO_IOS_AUTODETECT") == "1":
+        return False
     return "Containers/Data/Application" in os.environ.get("HOME", "")
 
 
@@ -159,13 +161,15 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
                 "arquivos, não uma pasta de downloads."
             )
         if ios:
+            base = os.path.normpath(documentos_ios())
+            if normalizado == base or normalizado.startswith(base + os.sep):
+                return normalizado
             resto_container = _resto_no_container(normalizado)
             if (
                 resto_container is not None
                 and resto_container != "Documents"
                 and not resto_container.startswith("Documents/")
             ):
-                base = documentos_ios()
                 return (
                     os.path.join(base, resto_container)
                     if resto_container else base

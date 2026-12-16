@@ -105,7 +105,7 @@ def test_fmp4_detectado_por_ext_x_map_e_por_extensao():
 
 
 def test_decrypt_aes128_round_trip_com_cryptography():
-    pytest.importorskip("cryptography")
+    pytest.importorskip("cryptography.hazmat.primitives.padding")
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from cryptography.hazmat.primitives import padding as _padding
 
@@ -172,7 +172,7 @@ def test_download_hls_com_master_seleciona_variante(tmp_path):
 
 def test_download_hls_decripta_segmentos(tmp_path):
     from fakes import jresp
-    pytest.importorskip("cryptography")
+    pytest.importorskip("cryptography.hazmat.primitives.padding")
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from cryptography.hazmat.primitives import padding as _padding
 

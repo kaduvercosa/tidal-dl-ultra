@@ -74,6 +74,7 @@ def test_config_paths_por_env(monkeypatch, tmp_path):
 
 def test_config_paths_autodeteccao_ashell(monkeypatch):
     monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
+    monkeypatch.delenv("TIDAL_DL_NO_IOS_AUTODETECT", raising=False)
     monkeypatch.delenv("CONFIG_DIR", raising=False)
     monkeypatch.setenv("HOME", "/private/var/mobile/Containers/Data/Application/ABC/Documents/..")
     assert u.is_ios()
