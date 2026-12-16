@@ -672,9 +672,10 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
         if command in ("search", "interactive", "fun", "i"):
             if getattr(args, "sort_date", False):
                 settings.interactive_sort_date = True
-            if args.QUERY:
+            query = getattr(args, "QUERY", [])
+            if query:
                 ok = await tidal.interactive(
-                    " ".join(args.QUERY), args.type,
+                    " ".join(query), getattr(args, "type", "album"),
                     limit=getattr(args, "limit", None),
                 )
             else:
@@ -987,14 +988,10 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             break
 
     if not command:
-        from tidal_dl.welcome import print_welcome
-
-        try:
-            settings = TidalDLSettings.from_config(paths["config_file"])
-        except ConfigError:
-            settings = TidalDLSettings()
-        print_welcome(parser, paths, settings)
-        return 0
+        # Como no Qobuz, a invocação sem subcomando entra no modo interativo.
+        # A tela informativa continua acessível por `tidal-dl --help`.
+        command = "interactive"
+        args.command = command
 
     try:
         if command in OFFLINE or command == "login":

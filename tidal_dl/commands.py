@@ -92,8 +92,8 @@ class ColoredArgumentParser(argparse.ArgumentParser):
             destino.write(self._ajuda_comando() + "\n")
             return
         if self._eh_raiz:
-            # --help da raiz = home, igual a rodar sem argumentos (e igual
-            # ao qobuz): logo, sessão, comandos, flags e aviso de update.
+            # A tela informativa da raiz continua acessível por --help;
+            # sem argumentos, a CLI entra no modo interativo, como no qobuz.
             from tidal_dl import welcome
             from tidal_dl.settings import TidalDLSettings
             from tidal_dl.utils import get_config_paths

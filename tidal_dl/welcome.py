@@ -1,4 +1,4 @@
-"""Tela inicial (``tidal-dl`` sem argumentos e ``--help`` da raiz).
+"""Tela inicial informativa (``tidal-dl --help``).
 
 Os painéis são os do ultra-core (``render_home``, o mesmo desenho do
 qobuz-dl-ultra -- logo/versão, início rápido, comandos em tabela ou

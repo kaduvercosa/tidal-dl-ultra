@@ -49,20 +49,30 @@ def test_parser_rejeita_qualidade_invalida():
         build_parser().parse_args(["dl", "x", "-q", "9"])
 
 
-def test_sem_comando_mostra_tela_inicial(capsys):
+def test_sem_comando_abre_modo_interativo(monkeypatch):
+    chamadas = {}
+
+    async def run_online(command, args, settings, paths):
+        chamadas["command"] = command
+        chamadas["args"] = args
+        return 0
+
+    monkeypatch.setattr(cli, "run_online", run_online)
     assert run([]) == 0
-    out = capsys.readouterr().out
-    for trecho in ("█", "Sessão", "não logado", "Início rápido", "Comandos", "sync-favorites",
-                   "Flags globais", "--no-color", "login"):
-        assert trecho in out
+    assert chamadas["command"] == "interactive"
+    assert not hasattr(chamadas["args"], "QUERY")
 
 
 def test_tela_inicial_logado_nao_mostra_primeiros_passos(capsys):
     from tidal_dl.utils import get_config_paths
+    from tidal_dl.settings import TidalDLSettings
+    from tidal_dl.welcome import print_welcome
+
     import time
-    CredentialStore(get_config_paths()["credentials_file"]).save(
+    paths = get_config_paths()
+    CredentialStore(paths["credentials_file"]).save(
         Credentials("t", "r", time.time() + 7200, "1", "BR", "pkce"))
-    assert run([]) == 0
+    print_welcome(build_parser(), paths, TidalDLSettings(), nova_versao="")
     out = capsys.readouterr().out
     assert "PKCE · país BR" in out and "entra na conta" not in out
 
