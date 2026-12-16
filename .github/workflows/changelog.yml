@@ -1,0 +1,27 @@
+name: Changelog automático
+
+on:
+  push:
+    tags:
+      - "**"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag para gerar ou regerar o changelog"
+        required: true
+        type: string
+
+jobs:
+  gerar-changelog:
+    permissions:
+      contents: write
+      models: read
+    # Merge the reusable workflow in qobuz-dl-ultra before this PR.
+    uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@master
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      projeto: ${{ github.repository }}
+      provedores: ${{ vars.CHANGELOG_PROVEDORES }}
+      modelo: ${{ vars.CHANGELOG_MODELO }}
+      modelo_reserva: ${{ vars.CHANGELOG_MODELO_RESERVA }}
+    secrets: inherit
