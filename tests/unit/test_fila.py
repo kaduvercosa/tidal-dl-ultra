@@ -160,6 +160,7 @@ def _abrir_com(dados, pedidos):
 
 def test_buscar_nome_com_token_do_perfil(monkeypatch, tmp_path):
     monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
+    monkeypatch.setenv("TIDAL_DL_DISABLE_KEYRING", "1")
     caminhos = get_config_paths()
     os.makedirs(caminhos["config_path"], exist_ok=True)
     with open(caminhos["credentials_file"], "w", encoding="utf-8") as arquivo:
@@ -196,7 +197,39 @@ def test_buscar_nome_http_erro_registra_motivo(monkeypatch):
         )
 
     assert fila.buscar_nome(ALBUM, abrir=abrir) is None
-    assert fila.ultimo_erro() == "HTTP 401: token vencido"
+    assert fila.ultimo_erro() == "token expirado; rode tidal-dl login"
+
+
+def test_buscar_nome_renova_token_e_repete(monkeypatch, tmp_path):
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
+    monkeypatch.setenv("TIDAL_DL_DISABLE_KEYRING", "1")
+    caminhos = get_config_paths()
+    os.makedirs(caminhos["config_path"], exist_ok=True)
+    with open(caminhos["credentials_file"], "w", encoding="utf-8") as arquivo:
+        json.dump({"access_token": "old", "country_code": "BR"}, arquivo)
+    pedidos = []
+
+    def abrir(pedido, timeout=None):
+        pedidos.append(pedido)
+        if len(pedidos) == 1:
+            raise urllib.error.HTTPError(
+                pedido.full_url,
+                401,
+                "Unauthorized",
+                {},
+                io.BytesIO(b'{"userMessage":"token expirado"}'),
+            )
+        return _Resposta(json.dumps({"title": "Disco", "artist": {"name": "Artista"}}).encode())
+
+    nome = fila.buscar_nome(
+        ALBUM,
+        abrir=abrir,
+        renovar=lambda: ("fresh-token", "BR"),
+    )
+    assert nome == "Artista — Disco"
+    assert pedidos[0].headers["Authorization"] == "Bearer old"
+    assert pedidos[1].headers["Authorization"] == "Bearer fresh-token"
+    assert len(pedidos) == 2
 
 
 def test_nome_do_link_usa_cache(f):

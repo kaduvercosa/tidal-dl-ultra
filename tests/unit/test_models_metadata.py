@@ -3,6 +3,7 @@
 from tidal_dl import lyrics as ly
 from tidal_dl import metadata as md
 from tidal_dl.models import Album, Page, Stream, Track, join_artists, Artist, with_version
+from tidal_dl.tags_cmd import _dicionario_da_api, _dicionario_normalizacao
 
 
 def _album(**kw):
@@ -51,6 +52,39 @@ def test_modelos_toleram_campos_ausentes():
     t = Track.from_dict({"id": "5", "title": "S", "trackNumber": None, "streamReady": False})
     assert t.id == 5 and t.track_number == 0 and not t.available
     assert join_artists([Artist(1, "A"), Artist(2, "A")]) == "A" and join_artists([]) == "Unknown"
+
+
+def test_generos_toleram_formato_da_api_e_multitags():
+    track = Track.from_dict(
+        {"id": 5, "title": "S", "genres": ["Rock", None, "None"], "artist": {"name": "A"}}
+    )
+    album = _album(genres=[{"name": "Pop"}, {"name": "Dance"}, "null"])
+    assert track.genres == ["Rock"]
+    assert album.genres == ["Pop", "Dance"]
+    tags = md.build_tags(track, album)
+    assert tags["GENRE"] == "Rock, Pop, Dance"
+    tags_multi = md.build_tags(track, album, settings=type("S", (), {"multi_value_tags": True})())
+    assert tags_multi["GENRE"] == ["Rock", "Pop", "Dance"]
+    assert _dicionario_normalizacao({"GENRE": ["None", "null"]}) == {}
+
+
+def test_retro_tags_ignora_replaygain_zero_da_api():
+    track = Track.from_dict({"id": 5, "title": "S", "replayGain": 0, "peak": 0})
+    before = {
+        "REPLAYGAIN_TRACK_GAIN": ["-7.25 dB"],
+        "REPLAYGAIN_TRACK_PEAK": ["0.98"],
+    }
+    tags, remover = _dicionario_da_api(before, track, _album(), ".flac")
+    assert "REPLAYGAIN_TRACK_GAIN" not in tags
+    assert "REPLAYGAIN_TRACK_PEAK" not in tags
+    assert not ({"REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK"} & remover)
+
+    before_zero = {
+        "REPLAYGAIN_TRACK_GAIN": ["0.0 dB"],
+        "REPLAYGAIN_TRACK_PEAK": ["0.0"],
+    }
+    _tags, remover = _dicionario_da_api(before_zero, track, _album(), ".flac")
+    assert {"REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK"} <= remover
 
 
 def test_page():

@@ -17,19 +17,22 @@ Três modos, como no qobuz (``tags``, ``tags --tags-only``,
 regrava as tags e troca a capa embutida quando a Apple/iTunes valida
 uma de resolução maior (mesma busca/prova de identidade do download,
 via ultra-core; ``--force-covers`` troca sempre que houver candidata
-validada, sem comparar). ``--tags-only`` não consulta a Apple e a capa
-fica como está; ``--covers-only`` não regrava tag de metadado nenhuma
+validada, sem comparar). ``--tags-only`` pode consultar metadados Apple
+para o gênero, mas não baixa nem altera a capa; ``--covers-only`` não
+regrava tag de metadado nenhuma
 (só a imagem, o ``COVER_SOURCE`` e as linhas de capa/links Apple do
 COMMENT). Sem login, com ``--offline`` ou sem ID identificável, a capa
 não é pesquisada (sem o álbum da API não há prova de identidade; o
 qobuz exige login no ``tags`` inteiro -- aqui a degradação local de
 sempre continua valendo para as tags). Vocabulário alheio (Qobuz/
 desconhecidas) é preservado pelo núcleo; letras existentes ficam
-(quem mexe em letra é o ``lyrics``); ``GENRE`` existente fica (o modelo
-da API v1 não captura gênero -- campo não verificado não se inventa nem
-se apaga), salvo se ``no_genre_tag`` estiver ligado; ReplayGain de álbum
+(quem mexe em letra é o ``lyrics``); gênero vem da API quando disponível
+ou da Apple Music quando a correspondência validada é encontrada; se
+nenhuma fonte o confirma, o gênero válido existente fica e sentinelas
+como ``None`` são removidas, salvo ``no_genre_tag``; ReplayGain de álbum
 existente fica (só o manifesto de playback o traz, e retaguear não baixa
-áudio). Campo factual que a API devolve vazio/ausente (BPM, ISRC,
+áudio). ReplayGain/peak zero da API v1 contam como ausência no retag.
+Campo factual que a API devolve vazio/ausente (BPM, ISRC,
 BARCODE, COPYRIGHT, LABEL, DATE, totais, RELEASETYPE, MEDIATYPE, sorts,
 IDs, ReplayGain de faixa) NÃO apaga o valor existente: ausência
 preserva, só valor novo substitui -- igual ao qobuz. Remoção automática
@@ -43,9 +46,9 @@ config.ini valem aqui como no download: campo desligado não é regravado
 e o valor velho sai do arquivo (ver ``_campos_desligados``). O
 ``multi_value_tags`` também vale (flag ``--multi-tags``/
 ``--no-multi-tags`` por execução, por cima do config, igual ao qobuz):
-ligado, artista vira valores múltiplos no próprio campo; desligado,
-texto único ``"A, B"`` -- inclusive na normalização local, que antes
-dividia sempre. O COMMENT técnico
+ligado, artista e gêneros viram valores múltiplos no próprio campo;
+desligado, texto único ``"A, B"`` -- inclusive na normalização local,
+que antes dividia sempre. O COMMENT técnico
 existente é preservado (ele registra a qualidade ENTREGUE no download,
 que o retroativo não conhece), só ganhando as linhas de link que
 faltarem; sem COMMENT, um é montado sem alegar qualidade entregue.
@@ -78,6 +81,8 @@ não faixa de áudio para retaguear.
 from __future__ import annotations
 
 import asyncio
+import copy
+import logging
 import os
 import re
 from dataclasses import dataclass, field
@@ -89,6 +94,7 @@ from tidal_dl.metadata import CAMPOS_BOOLEANOS, campos_desligados, vocabulario_t
 # Nome histórico interno; o mapa de toggles mora em metadata (download e
 # retroativo removem os mesmos campos de arquivo existente).
 _campos_desligados = campos_desligados
+logger = logging.getLogger(__name__)
 
 EXTENSOES = {".flac", ".mp3", ".m4a"}
 
@@ -179,6 +185,7 @@ CAMPOS_DA_API = frozenset(
         "COMPILATION",
         "ARTISTSORT",
         "ALBUMARTISTSORT",
+        "GENRE",
         "TIDALTRACKID",
         "TIDALALBUMID",
         "REPLAYGAIN_TRACK_GAIN",
@@ -289,11 +296,38 @@ def _dicionario_normalizacao(antes: dict[str, list[str]]) -> dict[str, Any]:
     for chave, valores in antes.items():
         if chave not in CAMPOS_NORMALIZADOS:
             continue
+        if chave == "GENRE":
+            valores = [
+                valor
+                for valor in valores
+                if str(valor or "").strip().casefold()
+                not in {"", "none", "null", "undefined", "n/a"}
+            ]
+            if not valores:
+                continue
         if chave in CAMPOS_MULTI_VALOR_PADRAO and len(valores) == 1:
             dicionario[chave] = valores[0]
         else:
             dicionario[chave] = list(valores)
     return dicionario
+
+
+def _zero_tag(valor: Any) -> bool:
+    """Reconhece ReplayGain zero gravado por respostas vazias do Tidal."""
+    texto = str(valor or "").strip().lower().replace("db", "").strip()
+    try:
+        return bool(texto) and float(texto) == 0.0
+    except (TypeError, ValueError):
+        return False
+
+
+def _ganho_retroativo(valor: Any) -> Optional[float]:
+    """Zero da API v1 significa ausência no retag, não sobrescrever o arquivo."""
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError):
+        return None
+    return None if numero == 0.0 else numero
 
 
 def _esperado(
@@ -495,16 +529,21 @@ def _dicionario_da_api(
     # Sem manifesto de playback não há qualidade entregue p/ alegar: o
     # Stream sintético só carrega o formato do contêiner e o ReplayGain
     # da faixa que a API expõe no modelo.
+    track_tags = copy.copy(track)
+    replay_gain = _ganho_retroativo(getattr(track, "replay_gain", None))
+    peak = _ganho_retroativo(getattr(track, "peak", None))
+    track_tags.replay_gain = replay_gain
+    track_tags.peak = peak
     stream = Stream(
         track_id=track.id,
         quality="",
         codec="flac" if ext == ".flac" else "aac",
         urls=[],
-        replay_gain=track.replay_gain,
-        peak=track.peak,
+        replay_gain=replay_gain,
+        peak=peak,
     )
     tags = build_tags(
-        track,
+        track_tags,
         album,
         stream,
         settings=settings,
@@ -513,6 +552,17 @@ def _dicionario_da_api(
         cover=capa,
         cover_source=capa_fonte,
     )
+    generos_anteriores = [
+        str(valor).strip()
+        for valor in antes.get("GENRE", [])
+        if str(valor or "").strip().casefold()
+        not in {"", "none", "null", "undefined", "n/a"}
+    ]
+    limpar_genero_vazio = bool(antes.get("GENRE")) and not generos_anteriores
+    if "GENRE" not in tags and generos_anteriores:
+        # Sem match Apple, preserva gêneros válidos existentes e só remove
+        # sentinelas como "None" que já tenham sido gravadas por versões antigas.
+        tags["GENRE"] = ", ".join(dict.fromkeys(generos_anteriores))
     for chave in _campos_desligados(settings):
         tags.pop(chave, None)
     comentario_antigo = "\n".join(antes.get("COMMENT", [])).strip()
@@ -557,6 +607,16 @@ def _dicionario_da_api(
         frozenset({"YEAR"}) if tags.get("DATE") else frozenset()
     )
     remover |= _campos_desligados(settings)
+    if limpar_genero_vazio:
+        remover |= frozenset({"GENRE"})
+    if getattr(track, "replay_gain", None) == 0.0 and any(
+        _zero_tag(valor) for valor in antes.get("REPLAYGAIN_TRACK_GAIN", [])
+    ):
+        remover |= frozenset({"REPLAYGAIN_TRACK_GAIN"})
+    if getattr(track, "peak", None) == 0.0 and any(
+        _zero_tag(valor) for valor in antes.get("REPLAYGAIN_TRACK_PEAK", [])
+    ):
+        remover |= frozenset({"REPLAYGAIN_TRACK_PEAK"})
     return tags, remover
 
 
@@ -699,7 +759,11 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
     from tidal_dl.metadata import COVER_SOURCE_APPLE  # noqa: PLC0415
     from tidal_dl.utils import cover_url  # noqa: PLC0415
 
-    http = ClienteHttpTidal(getattr(api, "http", None))
+    generos_por_capa: dict[str, str] = {}
+    http = ClienteHttpTidal(
+        getattr(api, "http", None),
+        generos_por_capa=generos_por_capa,
+    )
     captura = apple_links.iniciar_captura()
     try:
         url, fonte, motivo = await get_apple_hq_cover(
@@ -724,6 +788,9 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
         apple_links.finalizar_captura(captura, album.id, track.id if track else None)
     if not url:
         return None, None, motivo or "nenhum candidato passou pelos filtros", "not_found"
+    genero = http.genero_da_capa(url)
+    if genero:
+        album.genres = [genero]
     for tamanho in _APPLE_COVER_SIZES:
         candidata = re.sub(r"/\d+x\d+bb\.(jpg|png)$", f"/{tamanho}.\\1", url)
         try:
@@ -733,6 +800,63 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
         if resp.status_code == 200 and 0 < len(resp.content) <= MAX_COVER_BYTES:
             return resp.content, fonte or COVER_SOURCE_APPLE, None, None
     return None, None, "a imagem encontrada na Apple não pôde ser baixada", "download_failed"
+
+
+async def _buscar_genero_apple(api: Any, album: Any, track: Any, faixas: list) -> str:
+    """Consulta gênero Apple sem baixar nem substituir a imagem do arquivo."""
+    from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover  # noqa: PLC0415
+
+    generos_por_capa: dict[str, str] = {}
+    http = ClienteHttpTidal(
+        getattr(api, "http", None),
+        generos_por_capa=generos_por_capa,
+    )
+    try:
+        url, _fonte, _motivo = await get_apple_hq_cover(
+            session=http,
+            upc=album.upc or None,
+            isrc=track.isrc if track else None,
+            artist=album.album_artist,
+            album=album.full_title,
+            track_title=track.full_title if track else None,
+            release_kind="single" if album.release_type == "Single" else "full",
+            strict_edition=True,
+            album_tracks=[f.full_title for f in (faixas or [])] or None,
+            deep_album_search=bool(faixas),
+            fallback_countries=bool(faixas),
+            duration=(track.duration or None) if track else None,
+            track_number=(track.track_number or None) if track else None,
+            disc_number=(track.volume_number or None) if track else None,
+            album_track_count=album.number_of_tracks or None,
+            # Sem imagem de referência, a validação usa IDs e/ou lista de
+            # faixas; a arte não é baixada nem alterada neste modo.
+            reference_cover_url=None,
+        )
+        genero = http.genero_da_capa(url) if url else ""
+        if genero:
+            album.genres = [genero]
+            return genero
+    except Exception:
+        logger.debug("Gênero Apple indisponível p/ %s", getattr(album, "id", "?"), exc_info=True)
+    return ""
+
+
+class _CacheGenerosApple:
+    """Um lookup de gênero por álbum durante o retag de uma pasta."""
+
+    def __init__(self, buscador: Any):
+        self._buscador = buscador
+        self._generos: dict[Any, str] = {}
+        self._locks: dict[Any, asyncio.Lock] = {}
+
+    async def obter(self, album: Any, track: Any, faixas: list) -> str:
+        async with self._locks.setdefault(album.id, asyncio.Lock()):
+            if album.id not in self._generos:
+                self._generos[album.id] = await self._buscador(album, track, faixas)
+            genero = self._generos[album.id]
+            if genero:
+                album.genres = [genero]
+            return genero
 
 
 class _CacheCapas:
@@ -802,6 +926,7 @@ async def _processar_com_api(
     modo: str = "both",
     force_covers: bool = False,
     cache_capas: Any = None,
+    cache_generos: Any = None,
 ) -> ResultadoArquivo:
     """Retagueia um arquivo pela API; sem ID identificável, normaliza local."""
     from ultra_core.tags import gravar_tags, ler_tags  # noqa: PLC0415
@@ -847,7 +972,11 @@ async def _processar_com_api(
     # de capa segue sem ela).
     faixas: list = []
     multi_disco = int(getattr(album, "number_of_volumes", 1) or 1) > 1
-    precisa_faixas = modo != "tags" or (modo != "covers" and multi_disco)
+    precisa_faixas = (
+        modo != "tags"
+        or (modo != "covers" and multi_disco)
+        or (modo == "tags" and cache_generos is not None)
+    )
     if precisa_faixas:
         try:
             faixas = await cache.faixas(album_id)
@@ -868,7 +997,18 @@ async def _processar_com_api(
     linhas_apple: list = []
     outcome, detalhe, trocar = "not_searched", "", False
     if modo == "tags":
-        detalhe = "não pesquisada (modo só tags)"
+        detalhe = "capa não pesquisada nem alterada"
+        if cache_generos is not None:
+            try:
+                genero = await cache_generos.obter(album, track, faixas)
+                detalhe = (
+                    "capa intacta; gênero Apple validado"
+                    if genero
+                    else "capa intacta; sem gênero Apple validado"
+                )
+            except Exception:
+                logger.debug("Gênero Apple indisponível no retag", exc_info=True)
+                detalhe = "capa intacta; consulta de gênero Apple falhou"
     elif cache_capas is None:
         detalhe = "não pesquisada (sem login/API)"
     else:
@@ -1011,7 +1151,7 @@ def _escolher_modo(args: Any) -> None:
     ui.emit_always("")
     ui.emit_always("O que atualizar?")
     ui.emit_always("  1) tags e capas   (padrão)")
-    ui.emit_always("  2) só tags        (a capa não é pesquisada nem alterada)")
+    ui.emit_always("  2) só tags        (capa intacta; gênero Apple pode ser consultado)")
     ui.emit_always("  3) só capas       (nenhuma tag é regravada)")
     try:
         resposta = input("Escolha [1-3, Enter = 1]: ").strip()
@@ -1174,7 +1314,7 @@ async def cmd_tags(
     force_covers = bool(getattr(args, "force_covers", False))
     if force_covers:
         if modo == "tags":
-            ui.warn("--force-covers não tem efeito com --tags-only (a Apple não é consultada).")
+            ui.warn("--force-covers não troca a capa em --tags-only; Apple pode ser consultada só para gênero.")
         else:
             ui.warn(
                 "Troca forçada de capas: a capa atual será substituída sempre que a "
@@ -1232,7 +1372,7 @@ async def cmd_tags(
     elif modo == "covers":
         rotulo_modo = "SOMENTE CAPAS (metadados preservados; links Apple no COMMENT podem ser atualizados)"
     elif modo == "tags":
-        rotulo_modo = "SOMENTE TAGS (a capa não é pesquisada nem alterada)"
+        rotulo_modo = "SOMENTE TAGS (capa intacta; gênero Apple pode ser consultado)"
     elif usar_api:
         rotulo_modo = "tags e capas pela API do Tidal (IDs gravados/link tags)"
     elif offline:
@@ -1298,6 +1438,7 @@ async def cmd_tags(
 
     cache = _CacheAlbuns(api) if usar_api else None
     cache_capas = None
+    cache_generos = None
     if modo != "tags" and (usar_api or buscador_capa is not None):
         if buscador_capa is not None:
 
@@ -1313,6 +1454,11 @@ async def cmd_tags(
                 return await _buscar_capa_apple(api, album, track, faixas)
 
         cache_capas = _CacheCapas(_buscador)
+    if modo == "tags" and usar_api:
+        async def _buscador_genero(album: Any, track: Any, faixas: list) -> str:
+            return await _buscar_genero_apple(api, album, track, faixas)
+
+        cache_generos = _CacheGenerosApple(_buscador_genero)
     semaforo = asyncio.Semaphore(workers)
 
     async def processar(index: int, path: str) -> None:
@@ -1329,6 +1475,7 @@ async def cmd_tags(
                         modo=modo,
                         force_covers=force_covers,
                         cache_capas=cache_capas,
+                        cache_generos=cache_generos,
                     )
                 elif modo == "covers":
                     # Só capas sem API: nenhuma tag é regravada e a capa

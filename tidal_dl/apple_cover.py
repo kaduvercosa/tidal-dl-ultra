@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sys as _sys
 import types as _types
+import re as _re
 from typing import Any
 
 from ultra_core.apple import capa as _nucleo
@@ -89,14 +90,49 @@ class ClienteHttpTidal:
     limit e retry das requisições ao Tidal -- e pelos fakes dos testes.
     """
 
-    def __init__(self, http: Any):
+    def __init__(self, http: Any, generos_por_capa: dict[str, str] | None = None):
         self._http = http
+        self._generos_por_capa = generos_por_capa
+
+    @staticmethod
+    def chave_capa(url: Any) -> str:
+        """Normaliza tamanhos da mesma arte para encontrar o gênero do resultado."""
+        texto = str(url or "").strip().split("?", 1)[0]
+        return _re.sub(r"/\d+x\d+bb\.(?:jpg|png)$", "", texto, flags=_re.IGNORECASE)
+
+    def _guardar_generos(self, resposta: _Resposta) -> None:
+        if self._generos_por_capa is None:
+            return
+        try:
+            dados = resposta.json()
+            resultados = dados.get("results", []) if isinstance(dados, dict) else []
+            for item in resultados:
+                if not isinstance(item, dict):
+                    continue
+                genero = str(item.get("primaryGenreName") or "").strip()
+                if genero.casefold() in {"none", "null", "undefined", "n/a"}:
+                    continue
+                arte = item.get("artworkUrl100") or item.get("artworkUrl60")
+                chave = self.chave_capa(arte)
+                if chave and genero:
+                    self._generos_por_capa.setdefault(chave, genero)
+        except Exception:
+            # Capturar gênero é um bônus: nunca interrompe a busca da capa.
+            return
+
+    def genero_da_capa(self, url: Any) -> str:
+        """Gênero do resultado Apple cuja arte foi escolhida pela validação."""
+        if self._generos_por_capa is None:
+            return ""
+        return self._generos_por_capa.get(self.chave_capa(url), "")
 
     async def get(
         self, url: str, params: Any = None, headers: Any = None, timeout: Any = None, **_kw: Any
     ) -> _Resposta:
         resp = await self._http.request("GET", url, params=params, headers=headers, timeout=timeout)
-        return _Resposta(resp)
+        resposta = _Resposta(resp)
+        self._guardar_generos(resposta)
+        return resposta
 
     async def head(self, url: str, headers: Any = None, timeout: Any = None, **_kw: Any) -> _Resposta:
         resp = await self._http.request("HEAD", url, headers=headers, timeout=timeout)

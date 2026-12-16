@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+- **Gênero e multi-tags:** downloads e `tags --tags-only` usam o gênero da
+  Apple Music apenas após validar a correspondência do álbum; o modo só-tags
+  consulta metadados, mas não baixa nem altera a capa. Valores `None`/`null`
+  deixam de ser gravados, e `--multi-tags` também grava gêneros separados.
+- **ReplayGain retroativo:** zeros devolvidos como ausência pela API não
+  sobrescrevem valores válidos do arquivo; zeros já gravados por essa resposta
+  podem ser removidos.
+- **Fila do Atalho:** ao receber HTTP 401, renova o token uma vez e repete a
+  consulta do nome; se não conseguir, mostra uma orientação curta e mantém o ID.
+- **Capas e qualidade:** regressões confirmam o cache de capa por álbum e o
+  aviso compacto de downgrade, adequado à tela do a-Shell.
+
 ## [0.5.8] - 2026-12-16
 
 - **Docker:** os downloads agora caem no volume `/downloads` (o diretório de

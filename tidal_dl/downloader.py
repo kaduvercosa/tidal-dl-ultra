@@ -649,7 +649,11 @@ class Downloader:
         # álbum; None = tentou e a Apple não serviu (cai p/ o Tidal).
         self._apple_cache: dict[Any, Optional[tuple]] = {}
         self._apple_locks: dict[Any, asyncio.Lock] = {}
-        self._http_apple = ClienteHttpTidal(getattr(api, "http", None))
+        self._apple_genres_by_cover: dict[str, str] = {}
+        self._http_apple = ClienteHttpTidal(
+            getattr(api, "http", None),
+            generos_por_capa=self._apple_genres_by_cover,
+        )
         self._warned_tags = False
         self._warned_remux = False
         self._parallel = False
@@ -1093,6 +1097,9 @@ class Downloader:
                 reference_cover_url=cover_url(album.cover, 1280) or None,
             )
             if url:
+                genero = self._http_apple.genero_da_capa(url)
+                if genero:
+                    album.genres = [genero]
                 dados = await self._baixar_capa_apple(url)
                 if dados:
                     resultado = (dados, COVER_SOURCE_APPLE)

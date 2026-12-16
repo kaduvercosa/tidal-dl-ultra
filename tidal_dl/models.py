@@ -29,6 +29,22 @@ def _float(v: Any) -> Optional[float]:
         return None
 
 
+def _text_values(value: Any) -> list[str]:
+    """Lê campos de texto/listas tolerando objetos e sentinelas vazios da API."""
+    if isinstance(value, dict):
+        value = value.get("name") or value.get("title") or value.get("value")
+    values = value if isinstance(value, (list, tuple, set)) else [value]
+    result: list[str] = []
+    for item in values:
+        if isinstance(item, dict):
+            item = item.get("name") or item.get("title") or item.get("value")
+        texto = str(item or "").strip()
+        if texto and texto.casefold() not in {"none", "null", "undefined", "n/a"}:
+            if texto not in result:
+                result.append(texto)
+    return result
+
+
 def with_version(title: str, version: Optional[str]) -> str:
     """``"Song"`` + ``"Remastered"`` -> ``"Song (Remastered)"`` (sem duplicar)."""
     title = (title or "").strip()
@@ -85,6 +101,7 @@ class Album:
     copyright: str = ""
     label: str = ""
     url: str = ""
+    genres: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Album":
@@ -110,6 +127,7 @@ class Album:
             copyright=str(d.get("copyright") or ""),
             label=str(d.get("label") or ""),
             url=str(d.get("url") or ""),
+            genres=_text_values(d.get("genres") or d.get("genre")),
         )
 
     @property
@@ -173,6 +191,7 @@ class Track:
     allow_streaming: bool = True
     bpm: Optional[int] = None
     url: str = ""
+    genres: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict) -> "Track":
@@ -203,6 +222,7 @@ class Track:
             allow_streaming=d.get("allowStreaming", True) is not False,
             bpm=_int(d.get("bpm")) or None,
             url=str(d.get("url") or ""),
+            genres=_text_values(d.get("genres") or d.get("genre")),
         )
 
     @property
