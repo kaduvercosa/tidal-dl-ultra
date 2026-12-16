@@ -214,20 +214,20 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
             (i for i, e in enumerate(ordem) if e["_idx"] == atual), 0
         )
 
-    @bindings.add("o")
-    def _(event):
-        _aplicar_criterio(proximo_criterio(criterio))
-
     def _tecla_ordenacao(crit):
         def _handler(event):
             _aplicar_criterio(crit)
 
         return _handler
 
-    for _tecla, _crit in TECLAS_ORDENACAO.items():
-        bindings.add(_tecla)(_tecla_ordenacao(_crit))
-
     if item_category != "filter":
+        @bindings.add("o")
+        def _(event):
+            _aplicar_criterio(proximo_criterio(criterio))
+
+        for _tecla, _crit in TECLAS_ORDENACAO.items():
+            bindings.add(_tecla)(_tecla_ordenacao(_crit))
+
         @bindings.add("n")
         def _(event):
             event.app.exit(result=(NAV_NEW_SEARCH, -1))
@@ -236,6 +236,11 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
         def _(event):
             event.app.exit(result=(NAV_HOME, -1))
 
+        @bindings.add("c")
+        def _(event):
+            nonlocal preferencia
+            preferencia = "cartao" if preferencia == "compacto" else "compacto"
+
     def _ir_para_artista(event):
         # b: volta ao artista do item sob o cursor (id vai junto).
         artista_id = ordem[cursor_pos].get("artist_id") if ordem else None
@@ -243,15 +248,6 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
 
     if item_category in {"album", "track"}:
         bindings.add("b")(_ir_para_artista)
-
-    @bindings.add("c")
-    def _(event):
-        nonlocal preferencia
-        preferencia = "cartao" if preferencia == "compacto" else "compacto"
-
-    @bindings.add("r")
-    def _(event):
-        event.app.invalidate()
 
     if is_multi:
         @bindings.add("space")
@@ -484,6 +480,9 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
 
         if res and res[-1][1].endswith("\n"):
             res[-1] = (res[-1][0], res[-1][1][:-1])
+        if modo == "tabela" and ordem:
+            pref = " " * (5 if is_multi else 3)
+            res.append(("class:meta", "\n" + pref + borders["bot"]))
         return res
 
     def get_detail_text():
@@ -501,11 +500,9 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
 
     def get_footer_text():
         columns = _colunas()
-        modo, _w, _h, borders = _layout(columns)
+        from ultra_core.ui.texto import truncar
+
         res = []
-        if modo == "tabela" and ordem:
-            pref = " " * (5 if is_multi else 3)
-            res.append(("class:meta", pref + borders["bot"] + "\n"))
         if ordem:
             res.append((
                 "class:meta",
@@ -513,12 +510,33 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
             ))
         if is_multi:
             res.append(("class:checkbox", f" * Selecionados: {len(selected_indices)}\n"))
-            msg = " ↑↓ Esp t a y n b m ↵"
+            res.append((
+                "class:footer",
+                truncar(
+                    " ↑↓/j/k mover | PgUp/PgDn saltar | Enter confirmar | Esc cancelar",
+                    max(8, columns - 1),
+                ) + "\n",
+            ))
+            atalhos = [
+                " Espaço marcar", " t todos", " 1-9 pular", " g/G início/fim",
+                " o ordenar", " a título", " y/Y data", " c layout",
+            ]
+            if item_category != "filter":
+                atalhos.extend([" n nova busca", " m menu"])
+            if item_category in {"album", "track"}:
+                atalhos.append(" b artista")
+            msg = " |".join(atalhos)
         elif item_category == "filter":
-            msg = " ↑↓ o c ↵"
+            res.append((
+                "class:footer",
+                truncar(
+                    " ↑↓/j/k mover | Enter selecionar | Esc voltar",
+                    max(8, columns - 1),
+                ) + "\n",
+            ))
+            msg = " 1-9 pular | g/G início/fim"
         else:
-            msg = " ↑↓ a y n b m ↵"
-        from ultra_core.ui.texto import truncar
+            msg = " ↑↓/j/k mover | Enter escolher | n nova busca | m menu | Esc cancelar"
 
         res.append(("class:footer", truncar(msg, max(8, columns - 1)) + "\n"))
         return res
@@ -1516,7 +1534,7 @@ class TidalDL:
         Ctrl+C/Esc cancela a tela atual; depois de uma seleção/download o
         controle volta ao chamador, em vez de reabrir o menu interativo.
         """
-        from ultra_core.ui import HistoricoBusca, render_caixa_busca
+        from ultra_core.ui import HistoricoBusca
 
         from tidal_dl.interactive_ui import tema_prompt_atual
 
@@ -1555,28 +1573,24 @@ class TidalDL:
                         pass  # histórico é conforto, nunca bloqueia a busca
 
         session = PromptSession(history=_HistoricoPT())
+        prompt = FormattedText([
+            ("class:search_box_title", " 🔎 NOVA PESQUISA\n"),
+            ("class:search_box_info", f"Buscando em: {rotulo}\n"),
+            ("class:prompt_cursor", " ❯ "),
+        ])
         any_ok = False
         while True:
-            # Contrato do núcleo: render_caixa_busca(tipo, pergunta=...)
-            # devolve a caixa como TEXTO. (Antes: placeholder=..., que o
-            # núcleo não tem -- TypeError em runtime ao abrir a busca --
-            # e a caixa era tratada como lista de linhas.)
-            caixa = render_caixa_busca(
-                rotulo,
-                pergunta="O que você está procurando?",
-                terminal=ui.padrao,
-            )
-            linhas_caixa = caixa.splitlines()
-            ui.emit_always("\n" + "\n".join(linhas_caixa[:-1]))
             try:
                 query = await session.prompt_async(
-                    FormattedText([("class:prompt_cursor", " ❯ ")]),
+                    prompt,
                     style=tema_prompt_atual(),
+                    placeholder=FormattedText([
+                        ("class:prompt_hint", "O que você está procurando?")
+                    ]),
+                    show_frame=True,
                 )
             except (EOFError, KeyboardInterrupt):
                 return any_ok
-            finally:
-                ui.emit_always(linhas_caixa[-1])
             query = query.strip()
             if not query:
                 continue
