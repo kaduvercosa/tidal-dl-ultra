@@ -119,7 +119,7 @@ def test_prompt_de_busca_abre_a_caixa_do_nucleo(tmp_path, monkeypatch, capsys):
         interactive_layout="auto", interactive_sort_date=False
     )
 
-    async def busca(kind, query, limit=20):
+    async def busca(kind, query, limit=20, **kwargs):
         assert (kind, query) == ("album", "beatles")
         return [{"id": 10}]
 

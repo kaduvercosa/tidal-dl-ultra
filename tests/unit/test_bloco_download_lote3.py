@@ -442,9 +442,9 @@ def test_busca_limite_e_skip_quality(tmp_path, monkeypatch):
     limites = []
     original = t.search
 
-    async def search_espiao(kind, query, limit=15):
+    async def search_espiao(kind, query, limit=15, **kwargs):
         limites.append(limit)
-        return await original(kind, query, limit=limit)
+        return await original(kind, query, limit=limit, **kwargs)
 
     monkeypatch.setattr(t, "search", search_espiao)
 
