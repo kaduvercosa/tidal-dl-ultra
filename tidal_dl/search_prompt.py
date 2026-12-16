@@ -1,13 +1,12 @@
-"""Tela de busca do modo interativo ("NOVA PESQUISA"), alinhada ao qobuz-dl-ultra.
+"""Tela de busca do modo interativo ("NOVA PESQUISA"), idêntica ao qobuz-dl-ultra.
 
-Full-screen limpo com caixa arredondada compacta (5 linhas de altura, sem
-esticar para ocupar a tela inteira):
+O campo de texto fica dentro de um retângulo arredondado:
 
   ╭─ 🔎 NOVA PESQUISA ───────────────────────────────╮
-  │ O que você está procurando? [Esc/Ctrl+C cancela] │
-  │ Buscando em: faixas                              │
-  │  ❯ _                                             │
-  ╰──────────────────────────────────────────────────╯
+  │ O que você deseja ouvir?  [Ctrl + C para cancelar]│
+  │ Buscando em: faixas                                │
+  │  ❯ _                                               │
+  ╰────────────────────────────────────────────────────╯
 
 Se qualquer erro impedir o desenho (terminal exótico, etc.), `ask_query()`
 volta sozinho ao `fallback()` (prompt simples).
@@ -17,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 from typing import Any
 
 from tidal_dl import ui
@@ -27,7 +27,6 @@ logger = logging.getLogger(__name__)
 SIMPLE_PROMPT_ENV = "TIDAL_DL_SIMPLE_PROMPT"
 
 MIN_BOX_WIDTH = 30
-MAX_BOX_WIDTH = 84
 HORIZONTAL_MARGIN = 2
 
 _warned = False
@@ -54,10 +53,10 @@ def box_enabled(environ=None) -> bool:
 
 
 def box_width(columns: int) -> int:
-    """Largura compacta da caixa (cabe no celular e não vira um muro no iPad/desktop)."""
+    """Largura da caixa usando todo o espaço útil do terminal (igual ao qobuz-dl-ultra)."""
     columns = max(1, int(columns))
     usable = columns - (HORIZONTAL_MARGIN * 2)
-    return max(MIN_BOX_WIDTH, min(MAX_BOX_WIDTH, usable))
+    return max(MIN_BOX_WIDTH, usable)
 
 
 def _hex_accent() -> str:
@@ -65,12 +64,12 @@ def _hex_accent() -> str:
 
 
 def _build_application(kind_label: str, history: Any = None):
-    """Monta a Application full-screen com a caixa compacta de 5 linhas."""
+    """Monta a Application com a caixa arredondada (igual ao qobuz-dl-ultra)."""
     from prompt_toolkit.application import Application
     from prompt_toolkit.formatted_text import FormattedText
     from prompt_toolkit.key_binding import KeyBindings
     from prompt_toolkit.layout import Layout
-    from prompt_toolkit.layout.containers import HSplit, VSplit, Window
+    from prompt_toolkit.layout.containers import HSplit, Window
     from prompt_toolkit.layout.controls import FormattedTextControl
     from prompt_toolkit.layout.dimension import Dimension
     from prompt_toolkit.styles import Style, merge_styles
@@ -101,8 +100,8 @@ def _build_application(kind_label: str, history: Any = None):
         FormattedTextControl(
             FormattedText(
                 [
-                    ("class:prompt_text", " O que você está procurando? "),
-                    ("class:prompt_hint", "[Esc / Ctrl+C cancelar]"),
+                    ("class:prompt_text", " O que você deseja ouvir? "),
+                    ("class:prompt_hint", "[Ctrl + C para cancelar]"),
                 ]
             )
         ),
@@ -136,26 +135,14 @@ def _build_application(kind_label: str, history: Any = None):
             if saved_char is not None:
                 setattr(Border, name, saved_char)
 
-    # Caixa compacta (5 linhas: borda + 3 linhas internas + borda) com margem
-    # lateral e espaço livre abaixo — full_screen limpa o terminal sem esticar
-    # a moldura pela tela inteira.
-    box_row = VSplit(
-        [
-            Window(width=Dimension.exact(HORIZONTAL_MARGIN)),
-            HSplit(
-                [frame],
-                width=Dimension(preferred=width, max=width),
-                height=Dimension.exact(5),
-            ),
-            Window(),
-        ],
-        height=Dimension.exact(5),
+    box = HSplit(
+        [frame],
+        width=Dimension(preferred=width, max=width),
     )
     root = HSplit(
         [
-            Window(height=Dimension.exact(1)),
-            box_row,
-            Window(),
+            Window(height=Dimension.exact(0)),
+            box,
         ]
     )
 
@@ -163,10 +150,6 @@ def _build_application(kind_label: str, history: Any = None):
 
     @bindings.add("c-c")
     def _cancel(event):
-        event.app.exit(exception=KeyboardInterrupt)
-
-    @bindings.add("escape")
-    def _cancel_esc(event):
         event.app.exit(exception=KeyboardInterrupt)
 
     @bindings.add("c-d")
@@ -189,15 +172,16 @@ def _build_application(kind_label: str, history: Any = None):
         layout=Layout(root, focused_element=field),
         key_bindings=bindings,
         style=merge_styles([tema_prompt_atual(), box_style]),
-        full_screen=True,
+        full_screen=False,
         mouse_support=False,
+        erase_when_done=False,
     )
     app_holder["app"] = app
     return app
 
 
 async def ask_query(kind_label: str, fallback, history: Any = None, build_app=None):
-    """Pergunta o termo de busca na caixa compacta full-screen."""
+    """Pergunta o termo de busca na caixa arredondada."""
     if build_app is None and not box_enabled():
         return await fallback()
     try:
@@ -206,6 +190,8 @@ async def ask_query(kind_label: str, fallback, history: Any = None, build_app=No
             if build_app is not None
             else _build_application(kind_label, history=history)
         )
+        sys.stdout.write("\n")
+        sys.stdout.flush()
         return await app.run_async()
     except (KeyboardInterrupt, EOFError):
         raise

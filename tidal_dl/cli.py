@@ -960,8 +960,15 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             _argparse.Namespace(show=False, acao="reset", yes=True), paths
         )
         if getattr(args, "reset", False):
-            # O assistente já termina com os próximos passos curtos;
-            # nada de despejar a home inteira depois do reset.
+            if rc == 0 and not assistente.etapa_pendente(paths["config_file"]):
+                from tidal_dl.welcome import print_welcome
+
+                try:
+                    settings = TidalDLSettings.from_config(paths["config_file"])
+                except ConfigError:
+                    settings = TidalDLSettings()
+                ui.blank()
+                print_welcome(parser, paths, settings)
             return rc
         if rc != 0 or assistente.etapa_pendente(paths["config_file"]):
             # Interrompido (ou resumo recusado): não segue para o comando
@@ -1039,7 +1046,21 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     como_json=bool(getattr(args, "json", False)),
                 )
             if kind == "config":
-                return await cmd_config(args, paths)
+                rc = await cmd_config(args, paths)
+                if (
+                    rc == 0
+                    and getattr(args, "acao", None) == "reset"
+                    and not assistente.etapa_pendente(paths["config_file"])
+                ):
+                    from tidal_dl.welcome import print_welcome
+
+                    try:
+                        st_pos = TidalDLSettings.from_config(paths["config_file"])
+                    except ConfigError:
+                        st_pos = TidalDLSettings()
+                    ui.blank()
+                    print_welcome(parser, paths, st_pos)
+                return rc
             if kind == "completion":
                 from tidal_dl.completion import gerar_completion
 
