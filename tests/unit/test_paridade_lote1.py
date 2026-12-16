@@ -96,21 +96,19 @@ def _flac_minimo(caminho):
 # ---------------------------------------------------------------------------
 
 
-def test_prompt_de_busca_abre_a_caixa_do_nucleo(tmp_path, monkeypatch, capsys):
-    """Regressão: render_caixa_busca(placeholder=...) levantava TypeError.
-
-    O contrato do ultra-core 0.4.1 é ``pergunta=`` e retorno em texto; a
-    caixa tem que abrir, pedir o termo e fechar sem exceção.
-    """
+def test_prompt_de_busca_fica_dentro_do_quadro_colorido(tmp_path, monkeypatch):
     monkeypatch.setattr(
         core_mod, "get_config_paths", lambda: {"config_path": str(tmp_path)}
     )
+    chamada = {}
 
     class SessaoFalsa:
         def __init__(self, history=None):
             self.history = history
 
-        async def prompt_async(self, *args, **kwargs):
+        async def prompt_async(self, message, **kwargs):
+            chamada["message"] = "".join(text for _style, text in message)
+            chamada["kwargs"] = kwargs
             return "beatles"
 
     monkeypatch.setattr(core_mod, "PromptSession", SessaoFalsa)
@@ -130,10 +128,11 @@ def test_prompt_de_busca_abre_a_caixa_do_nucleo(tmp_path, monkeypatch, capsys):
     tidal.search = busca
     tidal._select_and_download = selecionar
     assert run(tidal._interactive_search_loop("album")) is True
-    out = capsys.readouterr().out
-    assert "NOVA PESQUISA" in out
-    assert "Buscando em: álbuns" in out
-    assert "O que você está procurando?" in out
+    assert "NOVA PESQUISA" in chamada["message"]
+    assert "Buscando em: álbuns" in chamada["message"]
+    assert chamada["kwargs"]["show_frame"] is True
+    placeholder = "".join(text for _style, text in chamada["kwargs"]["placeholder"])
+    assert placeholder == "O que você está procurando?"
 
 
 # ---------------------------------------------------------------------------

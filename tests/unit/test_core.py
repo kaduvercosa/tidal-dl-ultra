@@ -1,6 +1,7 @@
 """Testes do orquestrador (TidalDL): URLs, busca, login e erros."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -156,6 +157,50 @@ def test_search_option_usa_qualidade_por_item_e_tags_do_catalogo():
     })
     assert without_date["meta"]["year"] == "?"
     assert without_date["meta"]["date"] == ""
+
+
+def test_tabela_interativa_fecha_borda_e_explica_atalhos(monkeypatch):
+    renderizado = {}
+
+    class CapturingApplication:
+        def __init__(self, layout, **kwargs):
+            self.layout = layout
+
+        async def run_async(self):
+            children = self.layout.container.children
+            linhas = children[1].content.text()
+            rodape = children[3].content.text()
+            renderizado["tabela"] = "".join(text for _style, text in linhas)
+            renderizado["rodape"] = "".join(text for _style, text in rodape)
+            return None
+
+    tamanho = SimpleNamespace(columns=180)
+    monkeypatch.setattr(
+        core, "get_app",
+        lambda: SimpleNamespace(output=SimpleNamespace(get_size=lambda: tamanho)),
+    )
+    monkeypatch.setattr(core, "Application", CapturingApplication)
+    run(core._tui_select(
+        "TESTE",
+        [{"id": "1", "meta": {"title": "Faixa", "quality": "FLAC 24b"}}],
+        is_multi=True,
+        item_category="track",
+    ))
+    assert renderizado["tabela"].rstrip().endswith("┘")
+    assert "Espaço marcar" in renderizado["rodape"]
+    assert "n nova busca" in renderizado["rodape"]
+    assert "b artista" in renderizado["rodape"]
+
+    renderizado.clear()
+    run(core._tui_select(
+        "TIPO",
+        ["Álbuns", "Faixas", "Artistas"],
+        is_multi=False,
+        item_category="filter",
+    ))
+    assert "Enter selecionar" in renderizado["rodape"]
+    assert "Esc voltar" in renderizado["rodape"]
+    assert "ordenar" not in renderizado["rodape"]
 
 
 def test_refresh_renovado_e_persistido(tmp_path):
