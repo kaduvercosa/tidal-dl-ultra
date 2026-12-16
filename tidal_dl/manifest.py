@@ -221,9 +221,18 @@ async def resolve_stream(
             is_dolby = _is_dolby_stream(stream)
             returned_rank = QUALITY_BY_NAME.get((stream.quality or "").upper())
             if not is_dolby and returned_rank is not None and returned_rank < rank:
-                raise QualityUnavailable(
+                motivo = QualityUnavailable(
                     f"tier {name} devolveu {stream.quality}, abaixo do solicitado"
                 )
+                if not allow_fallback:
+                    raise motivo
+                # A API já entregou um stream válido num tier inferior:
+                # reaproveita direto sem refazer chamadas nos degraus
+                # intermediários (ex.: HI_RES_LOSSLESS -> LOSSLESS pula HI_RES).
+                logger.debug("faixa %s: %s", track_id, motivo)
+                if on_fallback:
+                    on_fallback(name, QUALITY_MAP[returned_rank], motivo)
+                return stream
             if atmos_expected and not is_dolby:
                 logger.debug(
                     "faixa %s: catálogo indicava Atmos, mas playback PCM entregou %s",
