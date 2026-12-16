@@ -143,9 +143,7 @@ def configurar(destino: str | None) -> bool:
             _estado.fecha_arquivo = True
             return True
         except OSError as exc:
-            logger.warning(
-                "Eventos desligados: não consegui abrir %s (%s)", destino, exc
-            )
+            logger.warning("Eventos desligados: não consegui abrir %s (%s)", destino, exc)
             _estado.arquivo = None
             return False
 
@@ -191,9 +189,7 @@ def emitir(evento: str, **campos: Any) -> dict[str, Any]:
             arquivo = _estado.arquivo
             assinantes = list(_estado.assinantes)
             if arquivo is not None:
-                linha = json.dumps(
-                    carga, ensure_ascii=False, separators=(",", ":"), default=str
-                )
+                linha = json.dumps(carga, ensure_ascii=False, separators=(",", ":"), default=str)
                 try:
                     arquivo.write(linha + "\n")
                     arquivo.flush()
@@ -334,8 +330,12 @@ def lancamento_concluido(
             **{
                 chave: qualidade[chave]
                 for chave in (
-                    "quality_tag", "misto", "grupos", "texto",
-                    "desconhecidas", "tier",
+                    "quality_tag",
+                    "misto",
+                    "grupos",
+                    "texto",
+                    "desconhecidas",
+                    "tier",
                 )
                 if chave in qualidade
             },

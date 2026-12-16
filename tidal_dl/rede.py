@@ -41,9 +41,7 @@ _UNIDADES = {
     "gb": 1024**3,
     "gib": 1024**3,
 }
-_TAXA = re.compile(
-    r"^\s*(?P<n>\d+(?:[.,]\d+)?)\s*(?P<u>[a-z]*)\s*(?:/\s*s)?\s*$", re.IGNORECASE
-)
+_TAXA = re.compile(r"^\s*(?P<n>\d+(?:[.,]\d+)?)\s*(?P<u>[a-z]*)\s*(?:/\s*s)?\s*$", re.IGNORECASE)
 
 
 class RedeErro(ValueError):
@@ -74,9 +72,7 @@ def interpretar_taxa(texto: Any) -> Optional[int]:
     if taxa <= 0:
         return None
     if taxa < TAXA_MINIMA:
-        raise RedeErro(
-            f"limite de banda muito baixo: {bruto!r} (mínimo 1k, ou 1 KiB/s)."
-        )
+        raise RedeErro(f"limite de banda muito baixo: {bruto!r} (mínimo 1k, ou 1 KiB/s).")
     return taxa
 
 
@@ -133,9 +129,7 @@ async def consumir(n: int) -> None:
         await asyncio.sleep(espera)
 
 
-def configurar_limite(
-    valor: Any = None, ambiente: Optional[dict] = None
-) -> Optional[int]:
+def configurar_limite(valor: Any = None, ambiente: Optional[dict] = None) -> Optional[int]:
     """Aplica o limite: flag/config (``valor``) > TIDAL_DL_LIMIT_RATE.
 
     Quem chama já resolveu flag > config nas settings; aqui o ambiente

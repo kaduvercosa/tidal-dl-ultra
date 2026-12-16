@@ -81,9 +81,7 @@ def _baixar(tmp_path, dados: bytes, vistos: list[float]) -> None:
     class HttpFalso:
         @contextlib.asynccontextmanager
         async def stream(self, url, headers=None):
-            yield FakeStream(
-                200, dados, {"content-length": str(len(dados))}
-            )
+            yield FakeStream(200, dados, {"content-length": str(len(dados))})
             vistos.append(progresso_bytes.parcial())
 
     # FakeStream entrega em pedaços de CHUNK_SIZE; para ver a fração no meio,
@@ -93,8 +91,7 @@ def _baixar(tmp_path, dados: bytes, vistos: list[float]) -> None:
 
     api = SimpleNamespace(http=HttpFalso())
     dl = Downloader(api, TidalDLSettings(), sleep=nosleep)
-    stream = Stream(track_id=1, quality="LOSSLESS", codec="flac",
-                    urls=["http://exemplo/faixa"])
+    stream = Stream(track_id=1, quality="LOSSLESS", codec="flac", urls=["http://exemplo/faixa"])
     destino = str(tmp_path / "faixa.flac")
     with mock.patch.object(downloader, "CHUNK_SIZE", max(1, len(dados) // 2)):
         asyncio.run(dl._download_stream(stream, destino, "Faixa de teste"))
@@ -123,12 +120,8 @@ def test_downloader_limpa_tambem_quando_o_download_falha(tmp_path) -> None:
     async def nosleep(_):
         return None
 
-    dl = Downloader(SimpleNamespace(http=HttpFalso()), TidalDLSettings(),
-                    sleep=nosleep)
-    stream = Stream(track_id=1, quality="LOSSLESS", codec="flac",
-                    urls=["http://exemplo/faixa"])
+    dl = Downloader(SimpleNamespace(http=HttpFalso()), TidalDLSettings(), sleep=nosleep)
+    stream = Stream(track_id=1, quality="LOSSLESS", codec="flac", urls=["http://exemplo/faixa"])
     with pytest.raises(PermanentDownloadError):
-        asyncio.run(
-            dl._download_stream(stream, str(tmp_path / "f.flac"), "Faixa")
-        )
+        asyncio.run(dl._download_stream(stream, str(tmp_path / "f.flac"), "Faixa"))
     assert progresso_bytes.em_andamento() == 0

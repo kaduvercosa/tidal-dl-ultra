@@ -22,12 +22,16 @@ from tidal_dl.settings import TidalDLSettings
 def tela():
     """Terminal do núcleo capturado: sem cor, 80 colunas, Unicode."""
     saida = io.StringIO()
-    ui.configure(cor=False, unicode=True, largura=80, quiet=False,
-                 verbose=False,
-                 saida=lambda texto, fim="\n": saida.write(texto + fim))
+    ui.configure(
+        cor=False,
+        unicode=True,
+        largura=80,
+        quiet=False,
+        verbose=False,
+        saida=lambda texto, fim="\n": saida.write(texto + fim),
+    )
     yield saida
-    ui.configure(cor=None, unicode=None, largura=None,
-                 saida=lambda texto, fim="\n": print(texto, end=fim))
+    ui.configure(cor=None, unicode=None, largura=None, saida=lambda texto, fim="\n": print(texto, end=fim))
 
 
 def _normalizar(texto: str) -> str:
@@ -39,7 +43,8 @@ def _normalizar(texto: str) -> str:
 
 def _linhas_arvore(texto: str) -> list[str]:
     return [
-        linha.rstrip() for linha in _normalizar(texto).splitlines()
+        linha.rstrip()
+        for linha in _normalizar(texto).splitlines()
         # Só a árvore indexada; "[*] Gerando Digital Booklet..." (lote 4)
         # é linha de etapa, não da árvore.
         if re.match(r"\[\d", linha)
@@ -84,8 +89,7 @@ def test_snapshot_paralelo_bloco_atomico(tmp_path, tela):
 
 def test_snapshot_erro_e_ja_existe(tmp_path, tela):
     sc = Scenario(tmp_path, tracks=2, max_workers=1, retries=1)
-    sc.forbidden = {(2, q) for q in
-                    ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")}
+    sc.forbidden = {(2, q) for q in ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")}
     res = asyncio.run(sc.downloader().download_album(10))
     assert not res.ok and res.failed == 1
     texto = tela.getvalue()
@@ -156,8 +160,7 @@ def test_config_cli_get_set_completar_path(tmp_path, tela):
     paths = {"config_file": str(cfg)}
 
     def acao(**kw):
-        base = dict(acao=None, chave=None, valor=None, show=False,
-                    reset=False, nova=False)
+        base = dict(acao=None, chave=None, valor=None, show=False, reset=False, nova=False)
         base.update(kw)
         return cli._cmd_config_acao(argparse.Namespace(**base), paths)
 

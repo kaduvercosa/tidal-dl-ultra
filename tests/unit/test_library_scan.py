@@ -88,7 +88,10 @@ def test_contagem_divergente_vai_para_revisao(tmp_path, lib):
 
 def test_bit_depth_divergente_vai_para_revisao(tmp_path, lib, monkeypatch):
     lib.upsert_album("tidal", "1", "Discovery", "Daft Punk", bit_depth=24)
-    monkeypatch.setattr("ultra_core.biblioteca.scan._read_tags", lambda p, chaves=(): {"artist": "Daft Punk", "album": "Discovery", "bit_depth": 16})
+    monkeypatch.setattr(
+        "ultra_core.biblioteca.scan._read_tags",
+        lambda p, chaves=(): {"artist": "Daft Punk", "album": "Discovery", "bit_depth": 16},
+    )
     _mk(tmp_path / "m", "x/y", 1)
     rep = _run(lib, tmp_path / "m")
     assert len(rep["review"]) == 1 and not rep["auto_matched"]
@@ -118,7 +121,10 @@ def test_sem_match(tmp_path, lib):
 
 def test_match_por_tag_de_id(tmp_path, lib, monkeypatch):
     aid = lib.upsert_album("tidal", "abc", "Nome Diferente", "Outro", track_count=1)
-    monkeypatch.setattr("ultra_core.biblioteca.scan._read_tags", lambda p, chaves=(): {"artist": "X", "album": "Y", "service_album_id": "abc"})
+    monkeypatch.setattr(
+        "ultra_core.biblioteca.scan._read_tags",
+        lambda p, chaves=(): {"artist": "X", "album": "Y", "service_album_id": "abc"},
+    )
     _mk(tmp_path / "m", "q/w", 1)
     rep = _run(lib, tmp_path / "m")
     assert rep["auto_matched"][0]["reason"] == "tag_id"
@@ -126,7 +132,10 @@ def test_match_por_tag_de_id(tmp_path, lib, monkeypatch):
 
 
 def test_adocao_de_album_fora_dos_favoritos(tmp_path, lib, monkeypatch):
-    monkeypatch.setattr("ultra_core.biblioteca.scan._read_tags", lambda p, chaves=(): {"artist": "X", "album": "Y", "service_album_id": "zzz"})
+    monkeypatch.setattr(
+        "ultra_core.biblioteca.scan._read_tags",
+        lambda p, chaves=(): {"artist": "X", "album": "Y", "service_album_id": "zzz"},
+    )
     pasta = _mk(tmp_path / "m", "q/w", 2)
     rep = _run(lib, tmp_path / "m")
     assert len(rep["adopted"]) == 1
@@ -141,7 +150,10 @@ def test_adocao_de_album_fora_dos_favoritos(tmp_path, lib, monkeypatch):
 
 def test_pasta_incompleta_nao_vira_completa(tmp_path, lib, monkeypatch):
     aid = lib.upsert_album("tidal", "abc", "Y", "X", track_count=5)
-    monkeypatch.setattr("ultra_core.biblioteca.scan._read_tags", lambda p, chaves=(): {"artist": "X", "album": "Y", "service_album_id": "abc"})
+    monkeypatch.setattr(
+        "ultra_core.biblioteca.scan._read_tags",
+        lambda p, chaves=(): {"artist": "X", "album": "Y", "service_album_id": "abc"},
+    )
     pasta = _mk(tmp_path / "m", "[INCOMPLETE] X - Y", 2)
     rep = _run(lib, tmp_path / "m")
     assert len(rep["incomplete"]) == 1 and not rep["auto_matched"]

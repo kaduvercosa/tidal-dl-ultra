@@ -18,10 +18,16 @@ def test_response_json_invalido_vira_vazio():
     assert Response(200, {"Retry-After": "3"}, b"").header("retry-after") == "3"
 
 
-@pytest.mark.parametrize("status,exc", [
-    (401, ex.AuthenticationError), (403, ex.ForbiddenError), (404, ex.ResourceNotFoundError),
-    (429, ex.RateLimitError), (500, ex.ApiError),
-])
+@pytest.mark.parametrize(
+    "status,exc",
+    [
+        (401, ex.AuthenticationError),
+        (403, ex.ForbiddenError),
+        (404, ex.ResourceNotFoundError),
+        (429, ex.RateLimitError),
+        (500, ex.ApiError),
+    ],
+)
 def test_raise_for_status(status, exc):
     with pytest.raises(exc):
         raise_for_status(jresp({"userMessage": "x"}, status))

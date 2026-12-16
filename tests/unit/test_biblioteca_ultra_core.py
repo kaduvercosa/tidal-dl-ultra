@@ -184,18 +184,33 @@ def test_scan_biblioteca_mista_mesmo_catalogo(tmp_path):
     # Pasta do tidal (tag TIDALALBUMID) + pasta do qobuz (sentinela qobuz):
     # o scan adota a do tidal e o reconcile traz a do qobuz p/ o mesmo banco.
     pasta_tidal = tmp_path / "Album" / "Art - Alb (2020) [FLAC 24]"
-    flac_minimo(pasta_tidal / "01. Um.flac", {
-        "TITLE": "Um", "ARTIST": "Art", "ALBUMARTIST": "Art", "ALBUM": "Alb",
-        "TIDALALBUMID": "10", "TRACKNUMBER": "1", "TRACKTOTAL": "1",
-    })
+    flac_minimo(
+        pasta_tidal / "01. Um.flac",
+        {
+            "TITLE": "Um",
+            "ARTIST": "Art",
+            "ALBUMARTIST": "Art",
+            "ALBUM": "Alb",
+            "TIDALALBUMID": "10",
+            "TRACKNUMBER": "1",
+            "TRACKTOTAL": "1",
+        },
+    )
     pasta_qobuz = tmp_path / "Album" / "Outra - Disco (2021) [FLAC 16]"
     pasta_qobuz.mkdir(parents=True)
     (pasta_qobuz / "01. Faixa.flac").write_bytes(b"x")
-    sentinel.write_sentinel(pasta_qobuz, sentinel.build_payload(
-        "qobuz", "999", "Disco", "Outra", 1,
-        [{"id": "1", "title": "Faixa", "success": True, "path": "01. Faixa.flac"}],
-        quality={"format": "FLAC", "bit_depth": 16, "sampling_rate": 44.1},
-    ))
+    sentinel.write_sentinel(
+        pasta_qobuz,
+        sentinel.build_payload(
+            "qobuz",
+            "999",
+            "Disco",
+            "Outra",
+            1,
+            [{"id": "1", "title": "Faixa", "success": True, "path": "01. Faixa.flac"}],
+            quality={"format": "FLAC", "bit_depth": 16, "sampling_rate": 44.1},
+        ),
+    )
 
     lib = LibraryDB(tmp_path / "library.db")
     relatorio = run(run_scan(lib, tmp_path))
@@ -220,23 +235,37 @@ def test_templates_padrao_sao_os_unicos():
 def test_nome_faixa_titulo_base_e_explicito(tmp_path):
     dl = _downloader(tmp_path)
     album = Album(10, "Alb", artist=Artist(name="Art"), number_of_tracks=10)
-    track = Track(2, "Song2", version="Remastered", track_number=2, explicit=True,
-                  artists=[Artist(name="Art")])
+    track = Track(
+        2, "Song2", version="Remastered", track_number=2, explicit=True, artists=[Artist(name="Art")]
+    )
     assert dl.track_basename(track, album, multi_disc=False) == "02. Song2 🅴"
 
 
 def test_nome_pasta_fullwidth_e_sufixo(tmp_path):
     dl = _downloader(tmp_path)
-    album = Album(10, "Back: In Black", artist=Artist(name="AC/DC"),
-                  release_date="1980-07-25", number_of_tracks=10)
+    album = Album(
+        10, "Back: In Black", artist=Artist(name="AC/DC"), release_date="1980-07-25", number_of_tracks=10
+    )
     pasta = dl.album_folder(album)
     # Provisória (antes de baixar): só o formato, sem bits/taxa estimados.
     assert pasta.endswith(os.path.join("Album", "AC／DC - Back： In Black (1980) [FLAC]"))
-    atmos = Album(11, "Alb", artist=Artist(name="Art"), number_of_tracks=10,
-                  audio_quality="DOLBY_ATMOS", release_date="2020-01-01")
+    atmos = Album(
+        11,
+        "Alb",
+        artist=Artist(name="Art"),
+        number_of_tracks=10,
+        audio_quality="DOLBY_ATMOS",
+        release_date="2020-01-01",
+    )
     assert dl.album_folder(atmos).endswith("[ATMOS]")
-    aac = Album(12, "Alb", artist=Artist(name="Art"), number_of_tracks=10,
-                audio_quality="HIGH", release_date="2020-01-01")
+    aac = Album(
+        12,
+        "Alb",
+        artist=Artist(name="Art"),
+        number_of_tracks=10,
+        audio_quality="HIGH",
+        release_date="2020-01-01",
+    )
     assert dl.album_folder(aac).endswith("[AAC]")  # sem profundidade inventada
 
 
@@ -255,11 +284,16 @@ def test_config_antigo_mantem_formato(tmp_path):
     st.validate()
     assert st.playlist_folder == "Playlists/{playlist_title}"
     dl = Downloader(SimpleNamespace(http=None), st)
-    atmos = Album(10, "Alb", artist=Artist(name="Art"), number_of_tracks=10,
-                  audio_quality="DOLBY_ATMOS", release_date="2020-01-01")
+    atmos = Album(
+        10,
+        "Alb",
+        artist=Artist(name="Art"),
+        number_of_tracks=10,
+        audio_quality="DOLBY_ATMOS",
+        release_date="2020-01-01",
+    )
     assert dl.album_folder(atmos).endswith("[ATMOS]")  # nunca "[ATMOS ]"
-    track = Track(2, "Song2", version="Live", track_number=2, explicit=True,
-                  artists=[Artist(name="Art")])
+    track = Track(2, "Song2", version="Live", track_number=2, explicit=True, artists=[Artist(name="Art")])
     # {track_title} continua com versão; {explicit} agora é o marcador único.
     assert dl.track_basename(track, atmos, multi_disc=False) == "02. Song2 (Live) 🅴"
 
@@ -275,20 +309,28 @@ def test_release_type_heuristica(tmp_path):
 
 # --------------------------------------------------------------- duplicates
 def _args(**kw):
-    base = dict(DIR=None, mover=False, desfazer=False, historico=False,
-                versoes=False, por_isrc=False, json=False)
+    base = dict(
+        DIR=None, mover=False, desfazer=False, historico=False, versoes=False, por_isrc=False, json=False
+    )
     base.update(kw)
     return SimpleNamespace(**base)
 
 
 def _biblioteca_duplicada(tmp_path):
-    tags = {"TITLE": "Um", "ARTIST": "Art", "ALBUM": "Alb", "TIDALTRACKID": "1",
-            "ISRC": "USUM71703861", "TRACKNUMBER": "1"}
+    tags = {
+        "TITLE": "Um",
+        "ARTIST": "Art",
+        "ALBUM": "Alb",
+        "TIDALTRACKID": "1",
+        "ISRC": "USUM71703861",
+        "TRACKNUMBER": "1",
+    }
     flac_minimo(tmp_path / "Album" / "Art - Alb" / "01. Um.flac", tags)
     flac_minimo(tmp_path / "Single" / "Art - Um" / "01. Um.flac", tags)
-    flac_minimo(tmp_path / "Album" / "Art - Alb" / "02. Dois.flac",
-                {**tags, "TITLE": "Dois", "TIDALTRACKID": "2", "ISRC": "USUM71703862",
-                 "TRACKNUMBER": "2"})
+    flac_minimo(
+        tmp_path / "Album" / "Art - Alb" / "02. Dois.flac",
+        {**tags, "TITLE": "Dois", "TIDALTRACKID": "2", "ISRC": "USUM71703862", "TRACKNUMBER": "2"},
+    )
     return tmp_path
 
 
@@ -321,12 +363,16 @@ def test_duplicates_json_e_pasta_inexistente(tmp_path, capsys):
 def test_duplicates_por_isrc_e_versoes(tmp_path, capsys):
     # Mesma gravação (ISRC) com IDs diferentes + uma versão ao vivo.
     base = {"ARTIST": "Art", "ALBUM": "Alb", "TRACKNUMBER": "1"}
-    flac_minimo(tmp_path / "a" / "01. Um.flac",
-                {**base, "TITLE": "Um", "TIDALTRACKID": "1", "ISRC": "USUM71703861"})
-    flac_minimo(tmp_path / "b" / "01. Um.flac",
-                {**base, "TITLE": "Um", "TIDALTRACKID": "9", "ISRC": "USUM71703861"})
-    flac_minimo(tmp_path / "c" / "01. Um (Live).flac",
-                {**base, "TITLE": "Um (Live)", "TIDALTRACKID": "3", "ISRC": "USUM71703899"})
+    flac_minimo(
+        tmp_path / "a" / "01. Um.flac", {**base, "TITLE": "Um", "TIDALTRACKID": "1", "ISRC": "USUM71703861"}
+    )
+    flac_minimo(
+        tmp_path / "b" / "01. Um.flac", {**base, "TITLE": "Um", "TIDALTRACKID": "9", "ISRC": "USUM71703861"}
+    )
+    flac_minimo(
+        tmp_path / "c" / "01. Um (Live).flac",
+        {**base, "TITLE": "Um (Live)", "TIDALTRACKID": "3", "ISRC": "USUM71703899"},
+    )
 
     assert run(cmd_duplicates(_args(por_isrc=True, json=True), directory=str(tmp_path))) == 0
     plano = json.loads(capsys.readouterr().out)
@@ -339,14 +385,14 @@ def test_duplicates_por_isrc_e_versoes(tmp_path, capsys):
 
 def test_duplicates_historico(tmp_path, capsys):
     db_path = str(tmp_path / "tidal_dl.db")
-    assert run(cmd_duplicates(_args(historico=True), directory=str(tmp_path),
-                              db_path=db_path)) == 0
+    assert run(cmd_duplicates(_args(historico=True), directory=str(tmp_path), db_path=db_path)) == 0
     assert "Ainda não há histórico" in capsys.readouterr().out
     for _ in range(2):
         historico.registrar(db_path, 1, "USUM71703861", "Um", "Art", "FLAC", 24, "96", "/x")
     historico.registrar(db_path, 9, "USUM71703861", "Um", "Art", "FLAC", 16, "44.1", "/y")
-    assert run(cmd_duplicates(_args(historico=True, json=True), directory=str(tmp_path),
-                              db_path=db_path)) == 0
+    assert (
+        run(cmd_duplicates(_args(historico=True, json=True), directory=str(tmp_path), db_path=db_path)) == 0
+    )
     dados = json.loads(capsys.readouterr().out)
     assert dados["total_repetidas"] == 1
     assert dados["repetidas"][0]["vezes"] == 2
@@ -406,11 +452,26 @@ def test_cleanup_idade_e_pasta_inexistente(tmp_path):
 
 # --------------------------------------------------------------- organize
 def _biblioteca_desorganizada(tmp_path):
-    tags1 = {"TITLE": "Um", "ARTIST": "Art", "ALBUMARTIST": "Art", "ALBUM": "Alb",
-             "TRACKNUMBER": "1", "TRACKTOTAL": "10", "DATE": "2020-01-01",
-             "TIDALTRACKID": "1", "TIDALALBUMID": "10", "ISRC": "USUM71703861"}
-    tags2 = {**tags1, "TITLE": "Dois (Live)", "TRACKNUMBER": "2",
-             "TIDALTRACKID": "2", "ISRC": "USUM71703862", "ITUNESADVISORY": "1"}
+    tags1 = {
+        "TITLE": "Um",
+        "ARTIST": "Art",
+        "ALBUMARTIST": "Art",
+        "ALBUM": "Alb",
+        "TRACKNUMBER": "1",
+        "TRACKTOTAL": "10",
+        "DATE": "2020-01-01",
+        "TIDALTRACKID": "1",
+        "TIDALALBUMID": "10",
+        "ISRC": "USUM71703861",
+    }
+    tags2 = {
+        **tags1,
+        "TITLE": "Dois (Live)",
+        "TRACKNUMBER": "2",
+        "TIDALTRACKID": "2",
+        "ISRC": "USUM71703862",
+        "ITUNESADVISORY": "1",
+    }
     pasta = tmp_path / "musica" / "pasta-velha"
     flac_minimo(pasta / "faixa1.flac", tags1)
     flac_minimo(pasta / "faixa2.flac", tags2)
@@ -424,23 +485,29 @@ def test_organize_dry_run_move_e_undo(tmp_path, capsys):
     raiz = _biblioteca_desorganizada(tmp_path)
     journal = tmp_path / "config"
     resultado = organize_directory(
-        str(raiz), folder_format=DEFAULT_FOLDER, track_format=DEFAULT_TRACK,
-        journal_base=str(journal), dry_run=True, show_files=True,
+        str(raiz),
+        folder_format=DEFAULT_FOLDER,
+        track_format=DEFAULT_TRACK,
+        journal_base=str(journal),
+        dry_run=True,
+        show_files=True,
     )
     assert resultado["tracks"] == 2 and resultado["moved"] == 0
     assert (raiz / "pasta-velha" / "faixa1.flac").exists()  # dry-run não move
     assert not (journal / "organize_undo").exists()
 
     resultado = organize_directory(
-        str(raiz), folder_format=DEFAULT_FOLDER, track_format=DEFAULT_TRACK,
+        str(raiz),
+        folder_format=DEFAULT_FOLDER,
+        track_format=DEFAULT_TRACK,
         journal_base=str(journal),
     )
     destino = raiz / "Album" / "Art - Alb (2020) [FLAC 16／44.1]"
     assert resultado["moved"] >= 4 and resultado["errors"] == 0
     assert (destino / "01. Um.flac").is_file()
     assert (destino / "02. Dois (Live) 🅴.flac").is_file()
-    assert (destino / "01. Um.lrc").is_file()       # sidecar acompanha
-    assert (destino / "cover.jpg").is_file()        # acompanhantes da pasta
+    assert (destino / "01. Um.lrc").is_file()  # sidecar acompanha
+    assert (destino / "cover.jpg").is_file()  # acompanhantes da pasta
     assert (destino / ".streamrip.json").is_file()
     assert list_runs(str(journal))[0]["id"] == resultado["run_id"]
 
@@ -456,7 +523,9 @@ def test_organize_conflito_bloqueia_album(tmp_path):
     destino.mkdir(parents=True)
     (destino / "01. Um.flac").write_bytes(b"outro arquivo")
     resultado = organize_directory(
-        str(raiz), folder_format=DEFAULT_FOLDER, track_format=DEFAULT_TRACK,
+        str(raiz),
+        folder_format=DEFAULT_FOLDER,
+        track_format=DEFAULT_TRACK,
         journal_base=str(tmp_path / "config"),
     )
     assert resultado["errors"] >= 1 and resultado["moved"] == 0
@@ -466,55 +535,95 @@ def test_organize_conflito_bloqueia_album(tmp_path):
 
 def test_organize_preserva_playlist_e_cmd(tmp_path, capsys):
     raiz = _biblioteca_desorganizada(tmp_path)
-    tags = {"TITLE": "Um", "ARTIST": "Art", "ALBUMARTIST": "Art", "ALBUM": "Alb",
-            "TRACKNUMBER": "1", "TRACKTOTAL": "10", "DATE": "2020-01-01"}
+    tags = {
+        "TITLE": "Um",
+        "ARTIST": "Art",
+        "ALBUMARTIST": "Art",
+        "ALBUM": "Alb",
+        "TRACKNUMBER": "1",
+        "TRACKTOTAL": "10",
+        "DATE": "2020-01-01",
+    }
     flac_minimo(raiz / "Playlist" / "Lista" / "Art - Um.flac", tags)
-    args = SimpleNamespace(DIR=str(raiz), dry_run=True, show_files=False,
-                           include_playlists=False, no_undo=False,
-                           undo=None, undo_list=False)
-    rc = run(cmd_organize(
-        args, directory=str(raiz), journal_base=str(tmp_path / "config"),
-        folder_format=DEFAULT_FOLDER, track_format=DEFAULT_TRACK,
-    ))
+    args = SimpleNamespace(
+        DIR=str(raiz),
+        dry_run=True,
+        show_files=False,
+        include_playlists=False,
+        no_undo=False,
+        undo=None,
+        undo_list=False,
+    )
+    rc = run(
+        cmd_organize(
+            args,
+            directory=str(raiz),
+            journal_base=str(tmp_path / "config"),
+            folder_format=DEFAULT_FOLDER,
+            track_format=DEFAULT_TRACK,
+        )
+    )
     assert rc == 0
     assert "ORGANIZE" in capsys.readouterr().out
     assert (raiz / "Playlist" / "Lista" / "Art - Um.flac").exists()
 
     args.undo_list = True
-    assert run(cmd_organize(
-        args, directory=str(raiz), journal_base=str(tmp_path / "config"),
-        folder_format=DEFAULT_FOLDER, track_format=DEFAULT_TRACK,
-    )) == 0
+    assert (
+        run(
+            cmd_organize(
+                args,
+                directory=str(raiz),
+                journal_base=str(tmp_path / "config"),
+                folder_format=DEFAULT_FOLDER,
+                track_format=DEFAULT_TRACK,
+            )
+        )
+        == 0
+    )
 
 
 # --------------------------------------------------------------- inspect
 def test_inspect_arquivo_e_pasta(tmp_path, capsys):
     pasta = tmp_path / "Album" / "Art - Alb (2020) [FLAC 16]"
-    arquivo = flac_minimo(pasta / "01. Um.flac", {
-        "TITLE": "Um", "ARTIST": "Art", "ALBUMARTIST": "Art", "ALBUM": "Alb",
-        "TRACKNUMBER": "1", "DATE": "2020-01-01", "ISRC": "USUM71703861",
-        "TIDALTRACKID": "1", "TIDALALBUMID": "10",
-        "COMMENT": "Fonte: Tidal\nQualidade: FLAC 16-bit / 44.1 kHz",
-        "LYRICS": "[00:01.00]oi",
-    })
-    sentinel.write_sentinel(pasta, sentinel.build_payload(
-        "tidal", "10", "Alb", "Art", 1,
-        [{"id": "1", "title": "Um", "success": True, "path": "01. Um.flac"}],
-        quality={"tier": "LOSSLESS", "format": "FLAC", "bit_depth": 16},
-    ))
+    arquivo = flac_minimo(
+        pasta / "01. Um.flac",
+        {
+            "TITLE": "Um",
+            "ARTIST": "Art",
+            "ALBUMARTIST": "Art",
+            "ALBUM": "Alb",
+            "TRACKNUMBER": "1",
+            "DATE": "2020-01-01",
+            "ISRC": "USUM71703861",
+            "TIDALTRACKID": "1",
+            "TIDALALBUMID": "10",
+            "COMMENT": "Fonte: Tidal\nQualidade: FLAC 16-bit / 44.1 kHz",
+            "LYRICS": "[00:01.00]oi",
+        },
+    )
+    sentinel.write_sentinel(
+        pasta,
+        sentinel.build_payload(
+            "tidal",
+            "10",
+            "Alb",
+            "Art",
+            1,
+            [{"id": "1", "title": "Um", "success": True, "path": "01. Um.flac"}],
+            quality={"tier": "LOSSLESS", "format": "FLAC", "bit_depth": 16},
+        ),
+    )
     row = inspect_audio(arquivo)
     assert row["bit_depth"] == 16 and row["has_lyrics"]
     assert row["tags"]["TIDALTRACKID"] == ["1"]
     assert row["problemas"] == ["sem capa embutida"]
 
-    args = SimpleNamespace(caminho=arquivo, resumo=False, auditar=False,
-                           json=False, limit=None)
+    args = SimpleNamespace(caminho=arquivo, resumo=False, auditar=False, json=False, limit=None)
     assert run(cmd_inspect(args, directory=str(tmp_path))) == 0
     out = capsys.readouterr().out
     assert "INSPETOR DE ÁUDIO" in out and "SENTINELA DA PASTA" in out and "DIAGNÓSTICO" in out
 
-    args = SimpleNamespace(caminho=str(tmp_path), resumo=True, auditar=True,
-                           json=True, limit=None)
+    args = SimpleNamespace(caminho=str(tmp_path), resumo=True, auditar=True, json=True, limit=None)
     assert run(cmd_inspect(args, directory=str(tmp_path))) == 0
     dados = json.loads(capsys.readouterr().out)
     assert len(dados["arquivos"]) == 1
@@ -523,12 +632,17 @@ def test_inspect_arquivo_e_pasta(tmp_path, capsys):
 
 def test_inspect_auditar_detecta_divergencia(tmp_path, capsys):
     pasta = tmp_path / "Album" / "Art - Alb (2020) [FLAC 24]"  # pasta mente: é 16
-    flac_minimo(pasta / "01. Um.flac", {
-        "TITLE": "Um", "ARTIST": "Art", "ALBUM": "Alb", "TRACKNUMBER": "1",
-        "COMMENT": "Fonte: Tidal\nQualidade: FLAC 24-bit / 96 kHz",
-    })
-    args = SimpleNamespace(caminho=str(tmp_path), resumo=False, auditar=True,
-                           json=False, limit=None)
+    flac_minimo(
+        pasta / "01. Um.flac",
+        {
+            "TITLE": "Um",
+            "ARTIST": "Art",
+            "ALBUM": "Alb",
+            "TRACKNUMBER": "1",
+            "COMMENT": "Fonte: Tidal\nQualidade: FLAC 24-bit / 96 kHz",
+        },
+    )
+    args = SimpleNamespace(caminho=str(tmp_path), resumo=False, auditar=True, json=False, limit=None)
     assert run(cmd_inspect(args, directory=str(tmp_path))) == 1
     out = capsys.readouterr().out
     assert "AUDITORIA DA PASTA" in out and "sentinela" in out

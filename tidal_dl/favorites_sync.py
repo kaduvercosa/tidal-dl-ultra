@@ -41,7 +41,9 @@ class FavoritesFetchError(RuntimeError):
     """Falha ao listar favoritos (rede, token, permissão...)."""
 
 
-async def fetch_all_favorite_albums(api: Any, *, page_size: int = PAGE_SIZE) -> tuple[list[dict], Optional[int]]:
+async def fetch_all_favorite_albums(
+    api: Any, *, page_size: int = PAGE_SIZE
+) -> tuple[list[dict], Optional[int]]:
     """Pagina os álbuns favoritos. Devolve ``(itens_crus, total_da_api)``."""
     items: list[dict] = []
     total: Optional[int] = None
@@ -109,7 +111,8 @@ async def refresh_library(lib: LibraryDB, api: Any, *, source: str = SOURCE, dry
         if dry_run:
             present = set(ids)
             removed = [
-                a for a in await asyncio.to_thread(lib.get_albums, source, include_removed=False)
+                a
+                for a in await asyncio.to_thread(lib.get_albums, source, include_removed=False)
                 if a["source_album_id"] not in present
             ]
         else:
@@ -149,8 +152,11 @@ def pick_download_targets(
         wanted = set(only_ids)
         rows = [a for a in lib.get_albums(source, include_removed=False) if a["source_album_id"] in wanted]
     elif missing:
-        rows = [a for a in lib.get_albums(source, include_removed=False)
-                if a["download_status"] != STATUS_COMPLETE]
+        rows = [
+            a
+            for a in lib.get_albums(source, include_removed=False)
+            if a["download_status"] != STATUS_COMPLETE
+        ]
     else:
         rows = []
     if limit is None:
@@ -197,11 +203,13 @@ async def download_albums(
             folder = lookup_saved_path(downloads_db, a["source_album_id"])
             if folder and os.path.isdir(folder):
                 write_it = sentinel_enabled and not await asyncio.to_thread(has_sentinel, folder)
-                await asyncio.to_thread(mark_album_downloaded, lib, a["id"], folder=folder,
-                                        sentinel_enabled=write_it)
+                await asyncio.to_thread(
+                    mark_album_downloaded, lib, a["id"], folder=folder, sentinel_enabled=write_it
+                )
             else:
-                await asyncio.to_thread(lib.set_download_state, a["id"], downloaded=True,
-                                        status=STATUS_COMPLETE)
+                await asyncio.to_thread(
+                    lib.set_download_state, a["id"], downloaded=True, status=STATUS_COMPLETE
+                )
             done += 1
         else:
             await asyncio.to_thread(lib.update_status, a["id"], STATUS_FAILED)
@@ -244,18 +252,32 @@ async def run_sync(
                 targets = []
             else:
                 dl = await download_albums(
-                    lib, targets, download_fn,  # type: ignore[arg-type]
-                    downloads_db=downloads_db, sentinel_enabled=sentinel_enabled,
-                    progress=progress, stop_event=stop_event,
+                    lib,
+                    targets,
+                    download_fn,  # type: ignore[arg-type]
+                    downloads_db=downloads_db,
+                    sentinel_enabled=sentinel_enabled,
+                    progress=progress,
+                    stop_event=stop_event,
                 )
         if run_id is not None:
             await asyncio.to_thread(
-                lib.complete_sync_run, run_id, albums_found=refresh["total"], albums_new=refresh["new"],
-                albums_removed=refresh["removed"], albums_downloaded=dl["downloaded"],
+                lib.complete_sync_run,
+                run_id,
+                albums_found=refresh["total"],
+                albums_new=refresh["new"],
+                albums_removed=refresh["removed"],
+                albums_downloaded=dl["downloaded"],
             )
-        return {"status": "complete", "run_id": run_id, "dry_run": dry_run,
-                "refresh": refresh, "targets": len(targets), "download": dl,
-                "cancelled": cancelled}
+        return {
+            "status": "complete",
+            "run_id": run_id,
+            "dry_run": dry_run,
+            "refresh": refresh,
+            "targets": len(targets),
+            "download": dl,
+            "cancelled": cancelled,
+        }
     except asyncio.CancelledError:
         if run_id is not None:
             await asyncio.to_thread(lib.interrupt_sync_run, run_id)

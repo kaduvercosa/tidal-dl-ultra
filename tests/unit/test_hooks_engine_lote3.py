@@ -36,14 +36,32 @@ def _limpo():
 # ------------------------------------------------------------------- parse
 def test_parse_hooks_e_engine():
     parser = commands.build_parser()
-    args = parser.parse_args([
-        "dl", "x", "--events", "ev.json", "--on-complete", "echo ok",
-        "--on-error", "echo erro", "--on-finish", "echo fim",
-        "--rescan", "navidrome,plex", "--verify-download",
-        "--no-check-storage", "--limit-rate", "2M",
-        "--segment-workers", "4", "--download-parts", "2",
-        "--no-pipeline", "--adaptive-workers",
-    ])
+    args = parser.parse_args(
+        [
+            "dl",
+            "x",
+            "--events",
+            "ev.json",
+            "--on-complete",
+            "echo ok",
+            "--on-error",
+            "echo erro",
+            "--on-finish",
+            "echo fim",
+            "--rescan",
+            "navidrome,plex",
+            "--verify-download",
+            "--no-check-storage",
+            "--limit-rate",
+            "2M",
+            "--segment-workers",
+            "4",
+            "--download-parts",
+            "2",
+            "--no-pipeline",
+            "--adaptive-workers",
+        ]
+    )
     assert args.events_file == "ev.json"
     assert args.on_complete == "echo ok" and args.on_finish == "echo fim"
     assert args.rescan == "navidrome,plex"
@@ -56,19 +74,35 @@ def test_parse_hooks_e_engine():
 
 
 def test_comandos_de_download_disparam_hooks():
-    for comando in ("dl", "sync-playlist", "sp", "import-playlist", "ip",
-                    "retry", "fila", "search", "lucky", "sync-favorites"):
+    for comando in (
+        "dl",
+        "sync-playlist",
+        "sp",
+        "import-playlist",
+        "ip",
+        "retry",
+        "fila",
+        "search",
+        "lucky",
+        "sync-favorites",
+    ):
         assert comando in hooks.COMANDOS_DE_DOWNLOAD
     assert None in hooks.COMANDOS_DE_DOWNLOAD
 
 
 def test_settings_engine_e_limit_rate_invalido(tmp_path):
     st = TidalDLSettings(directory=str(tmp_path))
-    st.apply_args(SimpleNamespace(
-        verify_after_download=True, check_storage=False, limit_rate="2M",
-        segment_workers=99, download_parts=9, adaptive_workers=True,
-        no_pipeline=True,
-    ))
+    st.apply_args(
+        SimpleNamespace(
+            verify_after_download=True,
+            check_storage=False,
+            limit_rate="2M",
+            segment_workers=99,
+            download_parts=9,
+            adaptive_workers=True,
+            no_pipeline=True,
+        )
+    )
     assert st.verify_after_download and not st.check_storage
     assert st.limit_rate == "2M"
     assert st.segment_workers == 16 and st.download_parts == 4
@@ -101,9 +135,14 @@ def test_events_desligado_e_stderr(capsys):
 # ------------------------------------------------------------------- hooks
 def test_variaveis_de_ambiente_tidal():
     ev = {
-        "evento": "lancamento_concluido", "titulo": "Alb", "artista": "Art",
-        "pasta": "/musica/Alb", "id": 10, "tipo_lancamento": "Album",
-        "url": "https://tidal.com/album/10", "completo": True,
+        "evento": "lancamento_concluido",
+        "titulo": "Alb",
+        "artista": "Art",
+        "pasta": "/musica/Alb",
+        "id": 10,
+        "tipo_lancamento": "Album",
+        "url": "https://tidal.com/album/10",
+        "completo": True,
         "resumo": {"total": 10, "concluidas": 10, "falhas": 0, "puladas": 0},
     }
     variaveis = hooks.variaveis_de_ambiente(ev)
@@ -116,10 +155,7 @@ def test_variaveis_de_ambiente_tidal():
 @pytest.mark.skipif(sys.platform == "ios", reason="a-Shell não suporta subprocesso /bin/sh")
 def test_executar_comando_env_e_stdin(tmp_path):
     destino = tmp_path / "saida.txt"
-    comando = (
-        f"cat > {tmp_path}/stdin.json; "
-        f"printf %s \"$TIDAL_DL_TITULO\" > {destino}"
-    )
+    comando = f'cat > {tmp_path}/stdin.json; printf %s "$TIDAL_DL_TITULO" > {destino}'
     ev = {"evento": "lancamento_concluido", "titulo": "Alb", "pasta": str(tmp_path)}
     assert run(hooks.executar_comando(comando, ev, timeout=10))
     assert destino.read_text(encoding="utf-8") == "Alb"
@@ -139,8 +175,10 @@ def test_rescan_subsonic_token_md5():
             )
 
     cfg = hooks.ConfigHooks(
-        rescan=("subsonic",), subsonic_url="http://navi:4533/",
-        subsonic_user="edu", subsonic_password="segredo",
+        rescan=("subsonic",),
+        subsonic_url="http://navi:4533/",
+        subsonic_user="edu",
+        subsonic_password="segredo",
     )
     resultados = run(hooks.reescanear(Cliente(), cfg))
     assert resultados["subsonic"][0] is True
@@ -149,16 +187,20 @@ def test_rescan_subsonic_token_md5():
     assert params["u"] == "edu" and params["c"] == "tidal-dl-ultra"
     import hashlib
 
-    esperado = hashlib.md5(
-        ("segredo" + params["s"]).encode(), usedforsecurity=False
-    ).hexdigest()
+    esperado = hashlib.md5(("segredo" + params["s"]).encode(), usedforsecurity=False).hexdigest()
     assert params["t"] == esperado
 
 
 def test_carregar_hooks_completo():
     args = SimpleNamespace(
-        command="dl", events_file="ev.json", on_complete="a", on_error="b",
-        on_finish="c", rescan="navidrome,gonic,plex", webhook=None, ntfy=None,
+        command="dl",
+        events_file="ev.json",
+        on_complete="a",
+        on_error="b",
+        on_finish="c",
+        rescan="navidrome,gonic,plex",
+        webhook=None,
+        ntfy=None,
     )
     cfg = hooks.carregar(args, None, "tidal", {"TIDAL_DL_SUBSONIC_URL": "http://n"})
     assert cfg.eventos_arquivo == "ev.json"
@@ -279,9 +321,7 @@ def test_pipeline_paralelo_completa(tmp_path):
 
 def test_verify_download_sem_ffmpeg_mantem(tmp_path, monkeypatch):
     sc = Scenario(tmp_path, tracks=1, verify_after_download=True)
-    monkeypatch.setattr(
-        "tidal_dl.downloader.encontrar_binario", lambda nome: None
-    )
+    monkeypatch.setattr("tidal_dl.downloader.encontrar_binario", lambda nome: None)
     res = run(sc.downloader().download_album(10))
     assert res.ok and res.successful == 1
 

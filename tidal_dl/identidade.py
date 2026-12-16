@@ -50,9 +50,7 @@ _QUALIFICADORES = {
     "unplugged": r"unplugged",
     "edição": r"edition|edicao|version|versao|versione",
 }
-_QUALIFICADORES_RE = {
-    nome: re.compile(rf"\b(?:{padrao})\b") for nome, padrao in _QUALIFICADORES.items()
-}
+_QUALIFICADORES_RE = {nome: re.compile(rf"\b(?:{padrao})\b") for nome, padrao in _QUALIFICADORES.items()}
 _PARENTESES = re.compile(r"[(\[{]([^)\]}]*)[)\]}]")
 
 
@@ -152,23 +150,17 @@ def ler_faixa(caminho: str) -> LeituraFaixa:
         return LeituraFaixa(caminho)
 
 
-def listar_audio(
-    diretorio: str, ignorar: Iterable[str] = ("_duplicatas",)
-) -> list[str]:
+def listar_audio(diretorio: str, ignorar: Iterable[str] = ("_duplicatas",)) -> list[str]:
     """Caminhos de FLAC/MP3/M4A da pasta (recursivo), pulando `ignorar`."""
     pular = set(ignorar)
     achados: list[str] = []
     for raiz, pastas, arquivos in os.walk(diretorio):
         pastas[:] = [p for p in pastas if p not in pular]
-        achados += [
-            os.path.join(raiz, a) for a in arquivos if a.lower().endswith(EXTENSOES)
-        ]
+        achados += [os.path.join(raiz, a) for a in arquivos if a.lower().endswith(EXTENSOES)]
     return sorted(achados)
 
 
-async def ler_pasta(
-    diretorio: str, leitor: Callable[[str], LeituraFaixa] = ler_faixa
-) -> list[LeituraFaixa]:
+async def ler_pasta(diretorio: str, leitor: Callable[[str], LeituraFaixa] = ler_faixa) -> list[LeituraFaixa]:
     """Lê todos os arquivos de áudio da pasta sem travar o laço de eventos."""
     caminhos = await asyncio.to_thread(listar_audio, diretorio)
     return await asyncio.to_thread(lambda: [leitor(c) for c in caminhos])

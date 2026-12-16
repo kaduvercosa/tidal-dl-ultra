@@ -129,9 +129,7 @@ def _casar_sem_tag(arquivos: list[str], pendentes: dict[str, Track]) -> dict[str
     return casados
 
 
-def _arquivo_da_faixa(
-    item: Track, infos: dict[str, dict[str, str]], usados: set[str]
-) -> Optional[str]:
+def _arquivo_da_faixa(item: Track, infos: dict[str, dict[str, str]], usados: set[str]) -> Optional[str]:
     isrc = normalizar_isrc(item.isrc)
     if isrc:
         for caminho, info in infos.items():
@@ -141,9 +139,7 @@ def _arquivo_da_faixa(
     for caminho, info in infos.items():
         if caminho in usados:
             continue
-        if chave_texto(info["title"]) in titulos and _artista_confere(
-            info["artist"], artistas
-        ):
+        if chave_texto(info["title"]) in titulos and _artista_confere(info["artist"], artistas):
             return caminho
     return None
 
@@ -226,10 +222,7 @@ def _clean_empty_dirs(base: str) -> None:
             try:
                 if not os.listdir(dir_path):
                     os.rmdir(dir_path)
-                    ui.detail(
-                        f"[-] Diretório vazio removido: "
-                        f"{os.path.relpath(dir_path, base)}"
-                    )
+                    ui.detail(f"[-] Diretório vazio removido: {os.path.relpath(dir_path, base)}")
             except OSError:
                 logger.debug("Não limpou o diretório %s", dir_path, exc_info=True)
 
@@ -251,10 +244,7 @@ async def sync_playlist(
     """
     parsed = parse_url(url)
     if not parsed or parsed[0] != "playlist":
-        ui.error(
-            f"A URL não é uma playlist do Tidal: {url} "
-            "(use https://tidal.com/browse/playlist/<uuid>)"
-        )
+        ui.error(f"A URL não é uma playlist do Tidal: {url} (use https://tidal.com/browse/playlist/<uuid>)")
         return False
     uuid = parsed[1]
 
@@ -274,8 +264,7 @@ async def sync_playlist(
         remote.setdefault(str(item.id), item)
     ui.detail(f"Encontradas {len(remote)} faixas na playlist do Tidal.")
     if not remote:
-        ui.warn("A playlist do Tidal está vazia. Nada para sincronizar "
-                "(e nada local é removido).")
+        ui.warn("A playlist do Tidal está vazia. Nada para sincronizar (e nada local é removido).")
         return False
 
     if pasta_destino:
@@ -294,8 +283,7 @@ async def sync_playlist(
     ui.step("[2/4] Escaneando pasta local...")
     local_tracks, sem_tag = await asyncio.to_thread(_scan_local_tracks, target)
     ui.detail(
-        f"Encontradas {sum(len(v) for v in local_tracks.values())} "
-        "faixas com tag TIDALTRACKID localmente."
+        f"Encontradas {sum(len(v) for v in local_tracks.values())} faixas com tag TIDALTRACKID localmente."
     )
     if sem_tag:
         ui.warn(
@@ -303,11 +291,7 @@ async def sync_playlist(
             "reconhecidos por ISRC ou título+artista e nunca removidos."
         )
 
-    linked = {
-        tid: path
-        for tid, path in _valid_links(target).items()
-        if tid not in local_tracks
-    }
+    linked = {tid: path for tid, path in _valid_links(target).items() if tid not in local_tracks}
     remote_ids = set(remote)
     local_ids = set(local_tracks) | set(linked)
     orphan_links = set(linked) - remote_ids
@@ -328,12 +312,15 @@ async def sync_playlist(
     already = (local_ids & remote_ids) | set(reconhecidos)
 
     ui.step("[3/4] Resumo da sincronização:")
-    ap.emitir(ap.pares([
-        ("↓ A baixar", f"{len(to_download_ids)} faixas"),
-        ("✕ A excluir", f"{len(orphan_files)} arquivos "
-                        f"(vão para {PASTA_REMOVIDAS}/)"),
-        ("Já sincronizadas", f"{len(already)} faixas"),
-    ]))
+    ap.emitir(
+        ap.pares(
+            [
+                ("↓ A baixar", f"{len(to_download_ids)} faixas"),
+                ("✕ A excluir", f"{len(orphan_files)} arquivos (vão para {PASTA_REMOVIDAS}/)"),
+                ("Já sincronizadas", f"{len(already)} faixas"),
+            ]
+        )
+    )
 
     # Caminhos já presentes, para o .m3u8 sair completo na ordem remota.
     existentes: dict[int, str] = {}
@@ -351,7 +338,8 @@ async def sync_playlist(
             _remove_link(target, tid)
         if not tidal.settings.no_m3u:
             tidal.downloader.escrever_m3u8(
-                target, playlist.title,
+                target,
+                playlist.title,
                 [(item, existentes[item.id]) for item in ordem if item.id in existentes],
             )
         ui.ok("A pasta já está sincronizada com a playlist!")
@@ -359,21 +347,26 @@ async def sync_playlist(
 
     blocos_listas: list = []
     if orphan_files:
-        blocos_listas.append(ap.titulo_secao(
-            "Arquivos a REMOVER da pasta (movidos, não apagados)"))
-        blocos_listas.append(ap.lista(
-            (os.path.basename(path) for path in orphan_files),
-            marcador="✕", tom="amarelo",
-        ))
+        blocos_listas.append(ap.titulo_secao("Arquivos a REMOVER da pasta (movidos, não apagados)"))
+        blocos_listas.append(
+            ap.lista(
+                (os.path.basename(path) for path in orphan_files),
+                marcador="✕",
+                tom="amarelo",
+            )
+        )
     if to_download_ids:
         blocos_listas.append(ap.titulo_secao("Faixas a BAIXAR"))
-        blocos_listas.append(ap.lista(
-            (
-                f"{item.artist_names} - {item.full_title}"
-                for item in ordem if str(item.id) in to_download_ids
-            ),
-            marcador="↓",
-        ))
+        blocos_listas.append(
+            ap.lista(
+                (
+                    f"{item.artist_names} - {item.full_title}"
+                    for item in ordem
+                    if str(item.id) in to_download_ids
+                ),
+                marcador="↓",
+            )
+        )
     if blocos_listas:
         ap.emitir(*blocos_listas)
 
@@ -415,17 +408,15 @@ async def sync_playlist(
     else:
         if not tidal.settings.no_m3u:
             tidal.downloader.escrever_m3u8(
-                target, playlist.title,
+                target,
+                playlist.title,
                 [(item, existentes[item.id]) for item in ordem if item.id in existentes],
             )
 
     removed = 0
     removals_ok = True
     if not downloads_ok:
-        ui.warn(
-            "Remoções canceladas porque nem todas as faixas novas foram "
-            "baixadas com sucesso."
-        )
+        ui.warn("Remoções canceladas porque nem todas as faixas novas foram baixadas com sucesso.")
     else:
         for path in orphan_files:
             if _mover_para_removidas(target, path):
@@ -436,9 +427,14 @@ async def sync_playlist(
             _remove_link(target, tid)
         await asyncio.to_thread(_clean_empty_dirs, target)
 
-    ap.emitir(ap.painel("SINCRONIZAÇÃO CONCLUÍDA", pares=[
-        ("Baixadas", f"{downloaded} faixas"),
-        ("Removidas", f"{removed} arquivo(s) para {PASTA_REMOVIDAS}/"),
-        ("Total agora", f"{len(remote)} faixas"),
-    ]))
+    ap.emitir(
+        ap.painel(
+            "SINCRONIZAÇÃO CONCLUÍDA",
+            pares=[
+                ("Baixadas", f"{downloaded} faixas"),
+                ("Removidas", f"{removed} arquivo(s) para {PASTA_REMOVIDAS}/"),
+                ("Total agora", f"{len(remote)} faixas"),
+            ],
+        )
+    )
     return downloads_ok and removals_ok

@@ -6,7 +6,14 @@ from tidal_dl.models import Album, Page, Stream, Track, join_artists, Artist, wi
 
 
 def _album(**kw):
-    d = {"id": 1, "title": "X", "artist": {"name": "A"}, "releaseDate": "2020-05-01", "numberOfTracks": 10, "upc": "123"}
+    d = {
+        "id": 1,
+        "title": "X",
+        "artist": {"name": "A"},
+        "releaseDate": "2020-05-01",
+        "numberOfTracks": 10,
+        "upc": "123",
+    }
     d.update(kw)
     return Album.from_dict(d)
 
@@ -18,11 +25,21 @@ def test_with_version():
 
 
 def test_album_derivados():
-    a = _album(version="Deluxe", type="EP", artists=[{"name": "A", "type": "MAIN"}, {"name": "B", "type": "FEATURED"}],
-               audioQuality="HI_RES_LOSSLESS")
+    a = _album(
+        version="Deluxe",
+        type="EP",
+        artists=[{"name": "A", "type": "MAIN"}, {"name": "B", "type": "FEATURED"}],
+        audioQuality="HI_RES_LOSSLESS",
+    )
     # Release type pela heurística única (ultra-core): 10 faixas = Album,
     # mesmo com type=EP/SINGLE da API (igual ao qobuz).
-    assert (a.full_title, a.album_artist, a.year, a.release_type, a.max_quality_rank) == ("X (Deluxe)", "A", "2020", "Album", 4)
+    assert (a.full_title, a.album_artist, a.year, a.release_type, a.max_quality_rank) == (
+        "X (Deluxe)",
+        "A",
+        "2020",
+        "Album",
+        4,
+    )
     assert _album(type="SINGLE", numberOfTracks=2).release_type == "Single"
     assert _album(type="ALBUM", numberOfTracks=5).release_type == "EP"
     assert _album(type="EP", numberOfTracks=0).release_type == "EP"  # sem contagem, vale a API
@@ -47,12 +64,28 @@ def test_stream_extensoes():
 
 
 def test_build_tags_completo():
-    t = Track.from_dict({"id": 5, "title": "S", "version": "Live", "artist": {"name": "A"}, "trackNumber": 3,
-                         "explicit": True, "isrc": "I1", "replayGain": -6.5, "peak": 0.98, "bpm": 120})
+    t = Track.from_dict(
+        {
+            "id": 5,
+            "title": "S",
+            "version": "Live",
+            "artist": {"name": "A"},
+            "trackNumber": 3,
+            "explicit": True,
+            "isrc": "I1",
+            "replayGain": -6.5,
+            "peak": 0.98,
+            "bpm": 120,
+        }
+    )
     s = Stream(5, "LOSSLESS", "flac", ["u"], album_replay_gain=-7.0, album_peak=0.99)
     tags = md.build_tags(t, _album(), s, lyrics="la")
-    assert tags["TITLE"] == "S (Live) 🅴"  # TITLE com 🅴 (lote 2) and tags["TRACKNUMBER"] == "3" and tags["TRACKTOTAL"] == "10"
-    assert tags["REPLAYGAIN_TRACK_GAIN"] == "-6.5 dB" and tags["REPLAYGAIN_ALBUM_PEAK"] == "0.99"  # cru, igual ao qobuz
+    assert (
+        tags["TITLE"] == "S (Live) 🅴"
+    )  # TITLE com 🅴 (lote 2) and tags["TRACKNUMBER"] == "3" and tags["TRACKTOTAL"] == "10"
+    assert (
+        tags["REPLAYGAIN_TRACK_GAIN"] == "-6.5 dB" and tags["REPLAYGAIN_ALBUM_PEAK"] == "0.99"
+    )  # cru, igual ao qobuz
     assert tags["TIDALTRACKID"] == "5" and tags["TIDALALBUMID"] == "1" and tags["BARCODE"] == "123"
     assert tags["ITUNESADVISORY"] == "1" and tags["BPM"] == "120" and tags["LYRICS"] == "la"
     assert tags["DATE"] == "2020-05-01" and "YEAR" not in tags and "GENRE" not in tags
@@ -153,27 +186,28 @@ def test_lrclib_resposta_nao_e_objeto():
 def test_musixmatch_busca_token_e_letra_lrc():
     def handler(method, url, params, data, headers):
         if url == ly.MXM_TOKEN_URL:
-            return jresp({"message": {"header": {"status_code": 200},
-                                      "body": {"user_token": "temporary"}}})
+            return jresp({"message": {"header": {"status_code": 200}, "body": {"user_token": "temporary"}}})
         assert url == ly.MXM_SUBTITLES_URL
         assert params["q_artist"] == "Artista" and params["q_track"] == "Musica"
-        return jresp({
-            "message": {
-                "header": {"status_code": 200},
-                "body": {
-                    "macro_calls": {
-                        "track.subtitles.get": {
-                            "message": {
-                                "header": {"status_code": 200},
-                                "body": {"subtitle_list": [{
-                                    "subtitle": {"subtitle_body": "[00:01.00] la la"}
-                                }]},
+        return jresp(
+            {
+                "message": {
+                    "header": {"status_code": 200},
+                    "body": {
+                        "macro_calls": {
+                            "track.subtitles.get": {
+                                "message": {
+                                    "header": {"status_code": 200},
+                                    "body": {
+                                        "subtitle_list": [{"subtitle": {"subtitle_body": "[00:01.00] la la"}}]
+                                    },
+                                }
                             }
                         }
-                    }
-                },
+                    },
+                }
             }
-        })
+        )
 
     client, _ = make_client(handler)
     data = _run(ly.fetch_musixmatch_lyrics(client, "Artista", "Musica"))
@@ -183,10 +217,12 @@ def test_musixmatch_busca_token_e_letra_lrc():
 
 
 def test_musixmatch_normaliza_richsync_json():
-    raw = json.dumps([
-        {"text": "primeira", "time": {"total": 1.25}},
-        {"text": "segunda", "time": {"total": 3.5}},
-    ])
+    raw = json.dumps(
+        [
+            {"text": "primeira", "time": {"total": 1.25}},
+            {"text": "segunda", "time": {"total": 3.5}},
+        ]
+    )
     plain, lrc = ly._musixmatch_body_to_text(raw)
     assert plain == "primeira\nsegunda"
     assert lrc == "[00:01.250] primeira\n[00:03.500] segunda"

@@ -53,10 +53,16 @@ def _flac_minimo(caminho):
 
 def _album(**kwargs):
     base = dict(
-        id=999, title="Álbum Novo", artist=Artist(7, "Artista"),
-        artists=[Artist(7, "Artista")], release_date="2024-05-01",
-        number_of_tracks=10, number_of_volumes=1, upc="123456789012",
-        copyright="© 2024 Selo", label="Selo",
+        id=999,
+        title="Álbum Novo",
+        artist=Artist(7, "Artista"),
+        artists=[Artist(7, "Artista")],
+        release_date="2024-05-01",
+        number_of_tracks=10,
+        number_of_volumes=1,
+        upc="123456789012",
+        copyright="© 2024 Selo",
+        label="Selo",
         url="https://tidal.com/album/999",
     )
     base.update(kwargs)
@@ -65,9 +71,15 @@ def _album(**kwargs):
 
 def _track(**kwargs):
     base = dict(
-        id=123, title="Faixa Nova", artist=Artist(7, "Artista"),
-        artists=[Artist(7, "Artista")], album_id=999, track_number=3,
-        volume_number=1, duration=200, isrc="BRXXX2400001",
+        id=123,
+        title="Faixa Nova",
+        artist=Artist(7, "Artista"),
+        artists=[Artist(7, "Artista")],
+        album_id=999,
+        track_number=3,
+        volume_number=1,
+        duration=200,
+        isrc="BRXXX2400001",
         url="https://tidal.com/track/123",
     )
     base.update(kwargs)
@@ -91,10 +103,23 @@ class ApiFalsa:
 
 def _args(**kwargs):
     base = dict(
-        DIR=None, dry_run=False, offline=False, limit=None, max_workers=1,
-        resume=False, incremental=False, undo=None, undo_list=False,
-        undo_force=False, no_undo=True, suggest_names=False, report=None,
-        covers_only=False, tags_only=True, both=False, force_covers=False,
+        DIR=None,
+        dry_run=False,
+        offline=False,
+        limit=None,
+        max_workers=1,
+        resume=False,
+        incremental=False,
+        undo=None,
+        undo_list=False,
+        undo_force=False,
+        no_undo=True,
+        suggest_names=False,
+        report=None,
+        covers_only=False,
+        tags_only=True,
+        both=False,
+        force_covers=False,
     )
     base.update(kwargs)
     return SimpleNamespace(**base)
@@ -102,8 +127,11 @@ def _args(**kwargs):
 
 def _semear(path, **extra):
     tags = {
-        "TITLE": "Título Velho", "ARTIST": "Artista", "ALBUM": "Álbum Velho",
-        "TIDALTRACKID": "123", "COVER_SOURCE": "Apple/iTunes",
+        "TITLE": "Título Velho",
+        "ARTIST": "Artista",
+        "ALBUM": "Álbum Velho",
+        "TIDALTRACKID": "123",
+        "COVER_SOURCE": "Apple/iTunes",
         "COMMENT": "Fonte: Tidal\nFaixa Tidal: https://tidal.com/track/123",
     }
     tags.update(extra)
@@ -112,20 +140,27 @@ def _semear(path, **extra):
 
 
 def _rodar_tags(pasta, api, **kwargs):
-    return asyncio.run(cmd_tags(
-        _args(**kwargs), directory=str(pasta),
-        settings=TidalDLSettings(), api=api,
-    ))
+    return asyncio.run(
+        cmd_tags(
+            _args(**kwargs),
+            directory=str(pasta),
+            settings=TidalDLSettings(),
+            api=api,
+        )
+    )
 
 
 # ---------------------------------------------------------------------------
 # Diff fantasma / convergência
 # ---------------------------------------------------------------------------
 
+
 def test_diff_sem_fantasma_de_campo_preservado():
     antes = {
-        "TITLE": ["Faixa"], "COVER_SOURCE": ["Apple/iTunes"],
-        "BPM": ["120"], "GENRE": ["Rock"],
+        "TITLE": ["Faixa"],
+        "COVER_SOURCE": ["Apple/iTunes"],
+        "BPM": ["120"],
+        "GENRE": ["Rock"],
     }
     dicionario = {"TITLE": "Faixa"}
     assert _mudancas(antes, dicionario, ".flac") == []
@@ -154,8 +189,7 @@ def test_tags_converge_sem_regravar_cover_source(tmp_path, capsys):
 
 def test_normalizacao_local_sem_mudanca_nao_regrava(tmp_path):
     path = _flac_minimo(tmp_path / "a.flac")
-    gravar_tags(path, {"TITLE": "Faixa", "COVER_SOURCE": "Apple/iTunes"},
-                vocabulario=vocabulario_tidal())
+    gravar_tags(path, {"TITLE": "Faixa", "COVER_SOURCE": "Apple/iTunes"}, vocabulario=vocabulario_tidal())
     bytes_antes = open(path, "rb").read()
     resultado = processar_arquivo(path)
     assert resultado.mudancas == []
@@ -170,10 +204,15 @@ def test_covers_only_sem_troca_nao_regrava_nem_diz_regravado(tmp_path, capsys):
     async def buscador(album, track):
         return None, None, "nenhum candidato", "not_found"
 
-    codigo = asyncio.run(cmd_tags(
-        _args(tags_only=False, covers_only=True), directory=str(tmp_path),
-        settings=TidalDLSettings(), api=ApiFalsa(), buscador_capa=buscador,
-    ))
+    codigo = asyncio.run(
+        cmd_tags(
+            _args(tags_only=False, covers_only=True),
+            directory=str(tmp_path),
+            settings=TidalDLSettings(),
+            api=ApiFalsa(),
+            buscador_capa=buscador,
+        )
+    )
     assert codigo == 0
     saida = ANSI.sub("", capsys.readouterr().out)
     assert "regravado" not in saida
@@ -186,33 +225,53 @@ def test_covers_only_sem_troca_nao_regrava_nem_diz_regravado(tmp_path, capsys):
 # Campos factuais / booleanos / toggles
 # ---------------------------------------------------------------------------
 
+
 def test_campo_factual_vazio_na_api_preserva_existente(tmp_path):
     factuais = {
-        "BPM": "120", "ISRC": "BRXXX0000001", "BARCODE": "7890000000000",
-        "COPYRIGHT": "© 1999 Selo Antigo", "LABEL": "Selo Antigo",
-        "DATE": "1999-03-02", "TRACKTOTAL": "12", "DISCTOTAL": "2",
-        "RELEASETYPE": "album", "MEDIATYPE": "ALBUM",
-        "ARTISTSORT": "Artista", "ALBUMARTISTSORT": "Artista",
-        "REPLAYGAIN_TRACK_GAIN": "-7.5 dB", "REPLAYGAIN_TRACK_PEAK": "0.99",
-        "EXPLICIT": "1", "ITUNESADVISORY": "1", "RATING": "Explicit",
-        "COMPILATION": "1", "YEAR": "1999",
+        "BPM": "120",
+        "ISRC": "BRXXX0000001",
+        "BARCODE": "7890000000000",
+        "COPYRIGHT": "© 1999 Selo Antigo",
+        "LABEL": "Selo Antigo",
+        "DATE": "1999-03-02",
+        "TRACKTOTAL": "12",
+        "DISCTOTAL": "2",
+        "RELEASETYPE": "album",
+        "MEDIATYPE": "ALBUM",
+        "ARTISTSORT": "Artista",
+        "ALBUMARTISTSORT": "Artista",
+        "REPLAYGAIN_TRACK_GAIN": "-7.5 dB",
+        "REPLAYGAIN_TRACK_PEAK": "0.99",
+        "EXPLICIT": "1",
+        "ITUNESADVISORY": "1",
+        "RATING": "Explicit",
+        "COMPILATION": "1",
+        "YEAR": "1999",
     }
     path = _semear(_flac_minimo(tmp_path / "faixa.flac"), **factuais)
     # API devolve vazio/ausente em tudo que é factual; faixa não é
     # explícita e álbum não é coletânea (booleanos: ausência é o valor).
     api = ApiFalsa(
-        track=_track(isrc="", bpm=None, replay_gain=None, peak=None,
-                     explicit=False),
-        album=_album(release_date="", number_of_tracks=0,
-                     number_of_volumes=0, upc="", copyright="", label="",
-                     type=""),
+        track=_track(isrc="", bpm=None, replay_gain=None, peak=None, explicit=False),
+        album=_album(
+            release_date="", number_of_tracks=0, number_of_volumes=0, upc="", copyright="", label="", type=""
+        ),
     )
     assert _rodar_tags(tmp_path, api) == 0
     lidas = ler_tags(path, vocabulario_tidal())
     for chave in (
-        "BPM", "ISRC", "BARCODE", "COPYRIGHT", "LABEL", "DATE",
-        "TRACKTOTAL", "DISCTOTAL", "RELEASETYPE", "MEDIATYPE",
-        "REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK",
+        "BPM",
+        "ISRC",
+        "BARCODE",
+        "COPYRIGHT",
+        "LABEL",
+        "DATE",
+        "TRACKTOTAL",
+        "DISCTOTAL",
+        "RELEASETYPE",
+        "MEDIATYPE",
+        "REPLAYGAIN_TRACK_GAIN",
+        "REPLAYGAIN_TRACK_PEAK",
     ):
         assert lidas[chave] == [factuais[chave]], chave
     # Booleanos somem: a API disse que não é explícita/coletânea.
@@ -233,20 +292,26 @@ def test_year_sai_quando_api_traz_date(tmp_path):
 def test_toggle_remove_campo_existente_no_retroativo(tmp_path):
     path = _semear(
         _flac_minimo(tmp_path / "faixa.flac"),
-        GENRE="Rock", LABEL="Selo", ISRC="BRXXX0000001",
+        GENRE="Rock",
+        LABEL="Selo",
+        ISRC="BRXXX0000001",
     )
     settings = TidalDLSettings()
     settings.no_genre_tag = True
     settings.no_label_tag = True
     settings.no_isrc_tag = True
     settings.no_link_tags = True
-    codigo = asyncio.run(cmd_tags(
-        _args(), directory=str(tmp_path), settings=settings, api=ApiFalsa(),
-    ))
+    codigo = asyncio.run(
+        cmd_tags(
+            _args(),
+            directory=str(tmp_path),
+            settings=settings,
+            api=ApiFalsa(),
+        )
+    )
     assert codigo == 0
     lidas = ler_tags(path, vocabulario_tidal())
-    for chave in ("GENRE", "LABEL", "ISRC", "TIDAL_TRACK_URL",
-                  "TIDAL_ALBUM_URL", "TIDAL_ARTIST_URL"):
+    for chave in ("GENRE", "LABEL", "ISRC", "TIDAL_TRACK_URL", "TIDAL_ALBUM_URL", "TIDAL_ARTIST_URL"):
         assert chave not in lidas, chave
 
 
@@ -254,8 +319,12 @@ def test_toggle_remove_campo_existente_no_download(tmp_path):
     path = _flac_minimo(tmp_path / "faixa.flac")
     gravar_tags(
         path,
-        {"TITLE": "Velha", "GENRE": "Rock", "LABEL": "Selo Antigo",
-         "COMMENT": "Faixa Tidal: https://tidal.com/track/123"},
+        {
+            "TITLE": "Velha",
+            "GENRE": "Rock",
+            "LABEL": "Selo Antigo",
+            "COMMENT": "Faixa Tidal: https://tidal.com/track/123",
+        },
         vocabulario=vocabulario_tidal(),
     )
     settings = TidalDLSettings()
@@ -273,13 +342,13 @@ def test_toggle_remove_campo_existente_no_download(tmp_path):
 # Letra MP3
 # ---------------------------------------------------------------------------
 
+
 def _mp3_minimo(caminho):
     from mutagen.id3 import ID3, TIT2, TXXX, USLT
 
     tags = ID3()
     tags.add(TIT2(encoding=3, text="Faixa"))
-    tags.add(USLT(encoding=3, lang="por", desc="Tidal",
-                  text="[00:01.00] velha"))
+    tags.add(USLT(encoding=3, lang="por", desc="Tidal", text="[00:01.00] velha"))
     tags.add(TXXX(encoding=3, desc="UNSYNCEDLYRICS", text="plana velha"))
     tags.save(str(caminho))
     return str(caminho)
@@ -324,8 +393,10 @@ def test_lyrics_mp3_le_plana_guardada(tmp_path):
 # ---------------------------------------------------------------------------
 
 _TITULOS = [
-    "Abertura em Maré Alta", "Quando a Cidade Dorme Cedo Demais",
-    "Sinal Verde", "Cartas Que Eu Nunca Enviei Para Você",
+    "Abertura em Maré Alta",
+    "Quando a Cidade Dorme Cedo Demais",
+    "Sinal Verde",
+    "Cartas Que Eu Nunca Enviei Para Você",
     "Meio-Dia no Cais",
 ] + [f"Faixa {i}" for i in range(6, 16)]
 
@@ -341,15 +412,9 @@ def _resumo_estruturado():
             ("Velocidade média", "9,8 MB/s"),
             ("Tempo total", "42,0 s"),
         ],
-        itens=[
-            ui.ItemResumo(titulo, indice=(i, 15))
-            for i, titulo in enumerate(_TITULOS, start=1)
-        ],
+        itens=[ui.ItemResumo(titulo, indice=(i, 15)) for i, titulo in enumerate(_TITULOS, start=1)],
         qualidade="24bit/44,1kHz · 15 faixas",
-        diagnostico=(
-            "15 faixas no limite do catálogo, confirmado pelo playback "
-            "(é o máximo deste álbum)."
-        ),
+        diagnostico=("15 faixas no limite do catálogo, confirmado pelo playback (é o máximo deste álbum)."),
     )
 
 
@@ -436,19 +501,26 @@ def test_print_summary_estruturado(terminal_limpo, capsys):
     downloader.settings = SimpleNamespace(quality=3, progress_json=False)
     faixas = [
         TrackResult(
-            track_id=i, title=titulo, success=True, quality="HI_RES_LOSSLESS",
-            bit_depth=24, sample_rate=44100, requested_quality=3,
-            item_index=i, item_total=15, size_bytes=27 * 1024 * 1024,
-            quality_reason=(
-                "playback confirmou o limite do catálogo para este álbum"
-            ),
+            track_id=i,
+            title=titulo,
+            success=True,
+            quality="HI_RES_LOSSLESS",
+            bit_depth=24,
+            sample_rate=44100,
+            requested_quality=3,
+            item_index=i,
+            item_total=15,
+            size_bytes=27 * 1024 * 1024,
+            quality_reason=("playback confirmou o limite do catálogo para este álbum"),
         )
         for i, titulo in enumerate(_TITULOS, start=1)
     ]
     resultado = AlbumResult(album_id=999, title="Maré Alta", tracks=faixas)
     downloader._print_summary(
-        "ÁLBUM", "Maré Alta — Edição Comemorativa de Dez Anos",
-        resultado, elapsed=42.0,
+        "ÁLBUM",
+        "Maré Alta — Edição Comemorativa de Dez Anos",
+        resultado,
+        elapsed=42.0,
     )
     saida = capsys.readouterr().out
     assert "RESUMO DO ÁLBUM" in saida
@@ -470,24 +542,48 @@ def test_print_summary_falhas_e_puladas_todas(terminal_limpo, capsys):
     downloader.settings = SimpleNamespace(quality=3, progress_json=False)
     faixas = [
         TrackResult(
-            track_id=i, title=f"Faixa {i}", success=True,
-            quality="LOSSLESS", bit_depth=16, sample_rate=44100,
-            requested_quality=3, item_index=i, item_total=12,
+            track_id=i,
+            title=f"Faixa {i}",
+            success=True,
+            quality="LOSSLESS",
+            bit_depth=16,
+            sample_rate=44100,
+            requested_quality=3,
+            item_index=i,
+            item_total=12,
         )
         for i in range(1, 10)
     ]
-    faixas.append(TrackResult(
-        track_id=10, title="Quebrou", success=False, error="rede caiu",
-        item_index=10, item_total=12,
-    ))
-    faixas.append(TrackResult(
-        track_id=11, title="Já tinha", success=True, skipped=True,
-        item_index=11, item_total=12,
-    ))
-    faixas.append(TrackResult(
-        track_id=12, title="Quebrou também", success=False, error="404",
-        item_index=12, item_total=12,
-    ))
+    faixas.append(
+        TrackResult(
+            track_id=10,
+            title="Quebrou",
+            success=False,
+            error="rede caiu",
+            item_index=10,
+            item_total=12,
+        )
+    )
+    faixas.append(
+        TrackResult(
+            track_id=11,
+            title="Já tinha",
+            success=True,
+            skipped=True,
+            item_index=11,
+            item_total=12,
+        )
+    )
+    faixas.append(
+        TrackResult(
+            track_id=12,
+            title="Quebrou também",
+            success=False,
+            error="404",
+            item_index=12,
+            item_total=12,
+        )
+    )
     resultado = AlbumResult(album_id=999, title="Álbum", tracks=faixas)
     downloader._print_summary("ÁLBUM", "Álbum", resultado, elapsed=10.0)
     saida = capsys.readouterr().out

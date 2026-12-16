@@ -69,9 +69,17 @@ def test_arquivo_novo_processa_pasta_uma_vez_apos_debounce(tmp_path):
     async def processar(pasta):
         processadas.append(pasta)
 
-    run(watcher.watch_directory(
-        str(tmp_path), processar=processar, debounce_seconds=15,
-        poll_seconds=0, sleep=sleep, relogio=relogio, max_ciclos=6))
+    run(
+        watcher.watch_directory(
+            str(tmp_path),
+            processar=processar,
+            debounce_seconds=15,
+            poll_seconds=0,
+            sleep=sleep,
+            relogio=relogio,
+            max_ciclos=6,
+        )
+    )
     assert processadas == [str(tmp_path / "album")]
 
 
@@ -91,9 +99,17 @@ def test_arquivo_crescendo_segura_o_debounce(tmp_path):
     async def processar(pasta):
         processadas.append((pasta, ciclos["n"]))
 
-    run(watcher.watch_directory(
-        str(tmp_path), processar=processar, debounce_seconds=15,
-        poll_seconds=0, sleep=sleep, relogio=relogio, max_ciclos=8))
+    run(
+        watcher.watch_directory(
+            str(tmp_path),
+            processar=processar,
+            debounce_seconds=15,
+            poll_seconds=0,
+            sleep=sleep,
+            relogio=relogio,
+            max_ciclos=8,
+        )
+    )
     # Só processa depois de 15s sem mudança (ciclo 5), uma única vez.
     assert processadas == [(str(tmp_path), 5)]
 
@@ -117,9 +133,17 @@ def test_falha_numa_pasta_nao_impede_as_outras(tmp_path):
         if pasta.endswith("/a"):
             raise RuntimeError("letra falhou")
 
-    run(watcher.watch_directory(
-        str(tmp_path), processar=processar, debounce_seconds=15,
-        poll_seconds=0, sleep=sleep, relogio=relogio, max_ciclos=4))
+    run(
+        watcher.watch_directory(
+            str(tmp_path),
+            processar=processar,
+            debounce_seconds=15,
+            poll_seconds=0,
+            sleep=sleep,
+            relogio=relogio,
+            max_ciclos=4,
+        )
+    )
     assert processadas == [str(tmp_path / "a"), str(tmp_path / "b")]
 
 
@@ -139,15 +163,22 @@ def test_arquivo_que_chega_durante_processamento_entra_na_proxima(tmp_path):
         if len(processadas) == 1:
             (tmp_path / "02.flac").write_bytes(b"y")  # chegou no meio
 
-    run(watcher.watch_directory(
-        str(tmp_path), processar=processar, debounce_seconds=15,
-        poll_seconds=0, sleep=sleep, relogio=relogio, max_ciclos=6))
+    run(
+        watcher.watch_directory(
+            str(tmp_path),
+            processar=processar,
+            debounce_seconds=15,
+            poll_seconds=0,
+            sleep=sleep,
+            relogio=relogio,
+            max_ciclos=6,
+        )
+    )
     assert processadas == [str(tmp_path), str(tmp_path)]
 
 
 def test_cmd_watch_pasta_inexistente_e_ctrl_c(tmp_path, monkeypatch, capsys):
-    rc = run(watcher.cmd_watch(
-        SimpleNamespace(DIR=str(tmp_path / "sumiu")), directory=str(tmp_path)))
+    rc = run(watcher.cmd_watch(SimpleNamespace(DIR=str(tmp_path / "sumiu")), directory=str(tmp_path)))
     assert rc == 1
 
     async def interrompe(*_a, **_kw):

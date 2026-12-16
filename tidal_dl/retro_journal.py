@@ -92,9 +92,7 @@ class ProgressoRetro:
         progresso = cls(base_dir, comando, root)
         entry = progresso._load().get("roots", {}).get(progresso.root, {})
         if isinstance(entry, dict) and isinstance(entry.get("files"), dict):
-            progresso.files = {
-                k: v for k, v in entry["files"].items() if isinstance(v, dict)
-            }
+            progresso.files = {k: v for k, v in entry["files"].items() if isinstance(v, dict)}
             progresso.complete = bool(entry.get("complete", False))
             progresso.known = True
         return progresso
@@ -206,10 +204,7 @@ def abrir_progresso(
             ui.step("Retomando: pulando o que já foi feito e refazendo o pendente...")
             progresso.start(keep_done=True)
         else:
-            ui.warn(
-                "Não há execução interrompida nem arquivo pendente nesta pasta: "
-                "processando tudo."
-            )
+            ui.warn("Não há execução interrompida nem arquivo pendente nesta pasta: processando tudo.")
             progresso.start(keep_done=False)
     else:
         if progresso.interrupted:
@@ -263,7 +258,8 @@ def _estado(path: str, incluir_lrc: bool) -> dict[str, Any]:
 def _hash_estado(estado: dict[str, Any]) -> str:
     bruto = json.dumps(
         {k: estado.get(k) for k in ("tags", "capa", "lrc")},
-        ensure_ascii=False, sort_keys=True,
+        ensure_ascii=False,
+        sort_keys=True,
     )
     return hashlib.sha256(bruto.encode("utf-8")).hexdigest()
 
@@ -284,7 +280,12 @@ class DiarioRetro:
 
     @classmethod
     def create(
-        cls, base_dir: str, comando: str, root: str, *, incluir_lrc: bool = False,
+        cls,
+        base_dir: str,
+        comando: str,
+        root: str,
+        *,
+        incluir_lrc: bool = False,
         keep: int = KEEP_RUNS,
     ) -> "DiarioRetro":
         base = os.path.join(base_dir, f"{comando}_undo")
@@ -299,8 +300,12 @@ class DiarioRetro:
         _atomic_write(
             os.path.join(run_dir, "meta.json"),
             json.dumps(
-                {"comando": comando, "root": os.path.abspath(root),
-                 "started": time.time(), "incluir_lrc": incluir_lrc},
+                {
+                    "comando": comando,
+                    "root": os.path.abspath(root),
+                    "started": time.time(),
+                    "incluir_lrc": incluir_lrc,
+                },
                 ensure_ascii=False,
             ),
         )
@@ -333,8 +338,7 @@ class DiarioRetro:
             return False
         entrada = dict(snap, depois_hash=_hash_estado(depois))
         with self._lock:
-            with open(os.path.join(self.run_dir, "journal.jsonl"), "a",
-                      encoding="utf-8") as handle:
+            with open(os.path.join(self.run_dir, "journal.jsonl"), "a", encoding="utf-8") as handle:
                 handle.write(json.dumps(entrada, ensure_ascii=False) + "\n")
             self.recorded += 1
         return True
@@ -342,9 +346,7 @@ class DiarioRetro:
 
 def _prune(base: str, keep: int = KEEP_RUNS) -> None:
     try:
-        runs = sorted(
-            d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d))
-        )
+        runs = sorted(d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d)))
     except OSError:
         return
     for antiga in runs[:-keep] if keep > 0 else runs:
@@ -381,12 +383,14 @@ def list_runs(base_dir: str, comando: str) -> list[dict[str, Any]]:
                 meta = json.load(handle)
         except (OSError, ValueError):
             pass
-        runs.append({
-            "id": nome,
-            "root": meta.get("root", ""),
-            "started": meta.get("started"),
-            "arquivos": len(_ler_entradas(run_dir)),
-        })
+        runs.append(
+            {
+                "id": nome,
+                "root": meta.get("root", ""),
+                "started": meta.get("started"),
+                "arquivos": len(_ler_entradas(run_dir)),
+            }
+        )
     return runs
 
 
@@ -412,9 +416,7 @@ def _restaurar(entrada: dict[str, Any]) -> None:
         lrc_path = os.path.splitext(path)[0] + ".lrc"
         if lrc.get("existe"):
             conteudo = _unpack(lrc.get("conteudo")) or b""
-            fd, tmp = tempfile.mkstemp(
-                dir=os.path.dirname(lrc_path) or ".", prefix=".~undo_"
-            )
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(lrc_path) or ".", prefix=".~undo_")
             try:
                 with os.fdopen(fd, "wb") as handle:
                     handle.write(conteudo)
@@ -447,15 +449,19 @@ def undo(
     runs = list_runs(base_dir, comando)
     if not runs:
         return None
-    alvo = runs[0] if run_id in (None, "last") else next(
-        (r for r in runs if r["id"] == run_id), None
-    )
+    alvo = runs[0] if run_id in (None, "last") else next((r for r in runs if r["id"] == run_id), None)
     if alvo is None:
         return None
     run_dir = os.path.join(base_dir, f"{comando}_undo", alvo["id"])
     incluir_lrc = comando == "lyrics"
-    counts = {"run": alvo["id"], "restored": 0, "would_restore": 0,
-              "changed_since": 0, "missing": 0, "errors": 0}
+    counts = {
+        "run": alvo["id"],
+        "restored": 0,
+        "would_restore": 0,
+        "changed_since": 0,
+        "missing": 0,
+        "errors": 0,
+    }
 
     def report(status: str, path: str) -> None:
         if on_file:
@@ -487,9 +493,7 @@ def undo(
     return counts
 
 
-def cmd_undo(
-    base_dir: Optional[str], comando: str, args: Any, ui: Any
-) -> Optional[int]:
+def cmd_undo(base_dir: Optional[str], comando: str, args: Any, ui: Any) -> Optional[int]:
     """Trata --undo/--undo-list; None se nenhum dos dois foi pedido."""
     if not getattr(args, "undo", None) and not getattr(args, "undo_list", False):
         return None
@@ -500,20 +504,21 @@ def cmd_undo(
     if getattr(args, "undo_list", False):
         runs = list_runs(base_dir, comando)
         if not runs:
-            ap.emitir(ap.conclusao(
-                f"Nenhuma execução do {comando} guardada para desfazer.",
-                status="atencao",
-            ))
+            ap.emitir(
+                ap.conclusao(
+                    f"Nenhuma execução do {comando} guardada para desfazer.",
+                    status="atencao",
+                )
+            )
             return 0
         linhas = []
         for run in runs:
             quando = (
                 time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(run["started"]))
-                if run.get("started") else "?"
+                if run.get("started")
+                else "?"
             )
-            linhas.append(
-                f"{run['id']}  {quando}  {run['arquivos']} arquivo(s)  {run['root']}"
-            )
+            linhas.append(f"{run['id']}  {quando}  {run['arquivos']} arquivo(s)  {run['root']}")
         ap.emitir(
             ap.painel(
                 f"{comando.upper()} --UNDO-LIST",
@@ -521,7 +526,8 @@ def cmd_undo(
                 linhas=linhas,
             ),
             ap.comando_sugerido(
-                f"tidal-dl {comando} --undo <id>", rotulo="Para desfazer uma",
+                f"tidal-dl {comando} --undo <id>",
+                rotulo="Para desfazer uma",
             ),
         )
         return 0
@@ -531,46 +537,60 @@ def cmd_undo(
         rotulos = {
             "restored": ("alterado", "restaurado"),
             "would_restore": ("alterado", "restauraria"),
-            "changed_since": (
-                "atencao", "alterado depois da execução (use --undo-force)"),
+            "changed_since": ("atencao", "alterado depois da execução (use --undo-force)"),
             "missing": ("atencao", "não existe mais"),
             "error": ("erro", "falha ao restaurar"),
         }
         estado, texto = rotulos.get(status, ("atencao", status))
         ui.blank()
-        ap.emitir(ap.bloco_item(ui.BlocoItem(
-            path.rsplit("/", 1)[-1], status=estado,
-            detalhes=[("Resultado", texto), ("Arquivo", path)],
-        )))
+        ap.emitir(
+            ap.bloco_item(
+                ui.BlocoItem(
+                    path.rsplit("/", 1)[-1],
+                    status=estado,
+                    detalhes=[("Resultado", texto), ("Arquivo", path)],
+                )
+            )
+        )
 
     resultado = undo(
-        base_dir, comando, getattr(args, "undo", None),
-        force=bool(getattr(args, "undo_force", False)), dry_run=dry, on_file=on_file,
+        base_dir,
+        comando,
+        getattr(args, "undo", None),
+        force=bool(getattr(args, "undo_force", False)),
+        dry_run=dry,
+        on_file=on_file,
     )
     if resultado is None:
         ui.error(f"Nenhuma execução do {comando} para desfazer.")
         return 1
-    ap.emitir(ap.resumo(
-        "Resumo",
-        [
-            ui.LinhaResumo("Execução", resultado["run"]),
-            ui.LinhaResumo(
-                "Restauraria" if dry else "Restaurados",
-                resultado["would_restore"] if dry else resultado["restored"],
-                tom="verde",
+    ap.emitir(
+        ap.resumo(
+            "Resumo",
+            [
+                ui.LinhaResumo("Execução", resultado["run"]),
+                ui.LinhaResumo(
+                    "Restauraria" if dry else "Restaurados",
+                    resultado["would_restore"] if dry else resultado["restored"],
+                    tom="verde",
+                ),
+                ui.LinhaResumo(
+                    "Alterados depois",
+                    resultado["changed_since"],
+                    "não restaurados sem --undo-force",
+                    tom="amarelo" if resultado["changed_since"] else "cinza",
+                ),
+                ui.LinhaResumo(
+                    "Ausentes", resultado["missing"], tom="amarelo" if resultado["missing"] else "cinza"
+                ),
+                ui.LinhaResumo(
+                    "Erros", resultado["errors"], tom="vermelho" if resultado["errors"] else "cinza"
+                ),
+            ],
+            conclusao=(
+                "Simulação concluída -- nenhum arquivo foi alterado." if dry else "Desfazer concluído."
             ),
-            ui.LinhaResumo("Alterados depois", resultado["changed_since"],
-                           "não restaurados sem --undo-force",
-                           tom="amarelo" if resultado["changed_since"] else "cinza"),
-            ui.LinhaResumo("Ausentes", resultado["missing"],
-                           tom="amarelo" if resultado["missing"] else "cinza"),
-            ui.LinhaResumo("Erros", resultado["errors"],
-                           tom="vermelho" if resultado["errors"] else "cinza"),
-        ],
-        conclusao=(
-            "Simulação concluída -- nenhum arquivo foi alterado."
-            if dry else "Desfazer concluído."
-        ),
-        status_conclusao="erro" if resultado["errors"] else "alterado",
-    ))
+            status_conclusao="erro" if resultado["errors"] else "alterado",
+        )
+    )
     return 1 if resultado["errors"] else 0

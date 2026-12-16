@@ -89,9 +89,7 @@ def parse_notes_checklist(text: str, *, allow_empty: bool = False) -> list[dict]
             )
         parsed[artist_id] = item
     if not parsed and not allow_empty:
-        raise ValueError(
-            "nenhum item válido com [TIDAL_ID:...] foi encontrado na checklist"
-        )
+        raise ValueError("nenhum item válido com [TIDAL_ID:...] foi encontrado na checklist")
     return list(parsed.values())
 
 
@@ -107,9 +105,7 @@ def _normalize_name(name: Any) -> str:
     return " ".join(str(name or "").split()).casefold()
 
 
-def compute_new_followed_missing(
-    tidal_artists: list[dict], note_items: list[dict]
-) -> list[dict]:
+def compute_new_followed_missing(tidal_artists: list[dict], note_items: list[dict]) -> list[dict]:
     """Artistas que estão no Tidal mas não constam na Nota.
 
     Compara por ``TIDAL_ID`` e, como reforço, pelo nome normalizado. Cada
@@ -132,9 +128,7 @@ def compute_new_followed_missing(
                 "source_artist_id": artist_id,
                 "name": name,
                 "verified": False,
-                "line": _note_line(
-                    {"source_artist_id": artist_id, "name": name}, False
-                ),
+                "line": _note_line({"source_artist_id": artist_id, "name": name}, False),
             }
         )
     found.sort(key=lambda row: row["name"].casefold())
@@ -181,9 +175,7 @@ async def sync_notes_checklist(
         reviewed = bool(artist.get("last_reviewed_at"))
         if item["verified"]:
             if not reviewed:
-                ok = await asyncio.to_thread(
-                    lib.mark_artist_reviewed, source, artist_id
-                )
+                ok = await asyncio.to_thread(lib.mark_artist_reviewed, source, artist_id)
                 if not ok:
                     unknown.append(item)
                     continue
@@ -198,9 +190,7 @@ async def sync_notes_checklist(
                 verified.append(item)
         elif reviewed and not new_count:
             if mirror:
-                ok = await asyncio.to_thread(
-                    lib.unmark_artist_reviewed, source, artist_id
-                )
+                ok = await asyncio.to_thread(lib.unmark_artist_reviewed, source, artist_id)
                 if not ok:
                     unknown.append(item)
                     continue
@@ -218,9 +208,7 @@ async def sync_notes_checklist(
     for artist_id, row in by_id.items():
         if artist_id in in_note:
             continue
-        is_done = bool(row.get("last_reviewed_at")) and not int(
-            row.get("pending_count") or 0
-        )
+        is_done = bool(row.get("last_reviewed_at")) and not int(row.get("pending_count") or 0)
         missing.append(
             {
                 "source_artist_id": artist_id,
@@ -311,9 +299,7 @@ async def fetch_followed_artists(api: Any) -> list[dict]:
             break
         offset += len(page.items)
     if total is not None and len(items) < total:
-        raise RuntimeError(
-            f"lista de artistas incompleta: {len(items)} de {total} recebidos"
-        )
+        raise RuntimeError(f"lista de artistas incompleta: {len(items)} de {total} recebidos")
     artists: list[dict] = []
     invalid = 0
     seen: set[str] = set()
@@ -327,8 +313,7 @@ async def fetch_followed_artists(api: Any) -> list[dict]:
             artists.append(artist)
     if invalid:
         raise RuntimeError(
-            f"resposta de favoritos contém {invalid} artista(s) sem ID; "
-            "o catálogo não foi alterado"
+            f"resposta de favoritos contém {invalid} artista(s) sem ID; o catálogo não foi alterado"
         )
     return artists
 
@@ -345,16 +330,12 @@ async def refresh_artist_catalog(
     atualiza a data de sincronização daquele artista (vai em ``failures``).
     """
     if progress:
-        progress(
-            "Consultando artistas seguidos no Tidal; a primeira resposta pode demorar..."
-        )
+        progress("Consultando artistas seguidos no Tidal; a primeira resposta pode demorar...")
     artists = await fetch_followed_artists(api)
 
     await asyncio.to_thread(lib.sync_followed_artists, SOURCE, artists)
     if progress:
-        progress(
-            f"{len(artists)} artista(s) encontrado(s); sincronizando discografias..."
-        )
+        progress(f"{len(artists)} artista(s) encontrado(s); sincronizando discografias...")
     releases_new = 0
     failures: list[dict] = []
     for index, artist in enumerate(artists, start=1):
@@ -365,9 +346,7 @@ async def refresh_artist_catalog(
             )
         try:
             albums = await api.get_artist_albums(artist["source_artist_id"])
-            extras = await api.get_artist_albums(
-                artist["source_artist_id"], eps_and_singles=True
-            )
+            extras = await api.get_artist_albums(artist["source_artist_id"], eps_and_singles=True)
             releases: list[dict] = []
             seen: set[str] = set()
             for album in [*albums, *extras]:
@@ -452,8 +431,7 @@ def _tabela(cabecalhos: list, linhas: list, larguras: list) -> list:
             partes.append(f" {texto} ")
         return "│" + "│".join(partes) + "│"
 
-    saida = [borda("┌", "┬", "┐"), linha(cabecalhos, ["accent"] * len(cabecalhos)),
-             borda("├", "┼", "┤")]
+    saida = [borda("┌", "┬", "┐"), linha(cabecalhos, ["accent"] * len(cabecalhos)), borda("├", "┼", "┤")]
     for celulas, estilos in linhas:
         saida.append(linha(celulas, estilos))
     saida.append(borda("└", "┴", "┘"))
@@ -470,13 +448,10 @@ def _show_roster(artists: list[dict]) -> None:
     done = sum(
         1
         for artist in artists
-        if artist.get("last_reviewed_at")
-        and not int(artist.get("pending_count") or 0)
+        if artist.get("last_reviewed_at") and not int(artist.get("pending_count") or 0)
     )
     ap = ui.apresentacao()
-    largura_nome = min(
-        34, max(7, max(len(str(a["name"])) for a in artists))
-    )
+    largura_nome = min(34, max(7, max(len(str(a["name"])) for a in artists)))
     linhas = []
     for artist in artists:
         pendentes = int(artist.get("pending_count") or 0)
@@ -487,26 +462,27 @@ def _show_roster(artists: list[dict]) -> None:
             status, estilo = "CONFERIDO", "32"
         else:
             status, estilo = "NÃO VERIFICADO", "90"
-        linhas.append((
-            [
-                str(artist["name"]),
-                str(pendentes) if pendentes else "-",
-                status,
-                conferido or "-",
-            ],
-            ["", "33" if pendentes else "", estilo, ""],
-        ))
+        linhas.append(
+            (
+                [
+                    str(artist["name"]),
+                    str(pendentes) if pendentes else "-",
+                    status,
+                    conferido or "-",
+                ],
+                ["", "33" if pendentes else "", estilo, ""],
+            )
+        )
     tabela = _tabela(
         ["ARTISTA", "NOVOS", "STATUS", "CONFERIDO EM"],
         linhas,
         [largura_nome, 6, 14, 12],
     )
     numeradas = [
-        tabela[0], tabela[1], tabela[2],
-        *(
-            f"{i:>2} {linha}" if i < 100 else linha
-            for i, linha in enumerate(tabela[3:-1], start=1)
-        ),
+        tabela[0],
+        tabela[1],
+        tabela[2],
+        *(f"{i:>2} {linha}" if i < 100 else linha for i, linha in enumerate(tabela[3:-1], start=1)),
         "   " + tabela[-1],
     ]
     # Cabeçalho/bordas alinhados com a coluna do número.
@@ -514,8 +490,7 @@ def _show_roster(artists: list[dict]) -> None:
     numeradas[1] = "   " + numeradas[1]
     numeradas[2] = "   " + numeradas[2]
     ap.emitir(
-        ap.titulo_secao(
-            f"ARTISTAS SEGUIDOS · {done}/{len(artists)} conferidos"),
+        ap.titulo_secao(f"ARTISTAS SEGUIDOS · {done}/{len(artists)} conferidos"),
         numeradas,
         ap.texto("o N abre o perfil · m 1,3 confirma · q sai", recuo=0),
     )
@@ -525,24 +500,27 @@ def _show_artist(artist: dict, releases: list[dict]) -> None:
     ap = ui.apresentacao()
     blocos: list = [
         ap.titulo_secao("ARTISTA SORTEADO"),
-        ap.pares([
-            ("Artista", artist["name"]),
-            ("Status", _status(artist)),
-            ("Perfil", profile_url(artist["source_artist_id"])),
-        ]),
+        ap.pares(
+            [
+                ("Artista", artist["name"]),
+                ("Status", _status(artist)),
+                ("Perfil", profile_url(artist["source_artist_id"])),
+            ]
+        ),
     ]
     if releases:
-        largura_titulo = min(
-            49, max(10, max(len(str(r.get("title") or "")) for r in releases))
-        )
+        largura_titulo = min(49, max(10, max(len(str(r.get("title") or "")) for r in releases)))
         tabela = _tabela(
             ["LANÇAMENTO", "TIPO", "DATA"],
             [
-                ([
-                    str(r.get("title") or "Unknown"),
-                    str(r.get("release_type") or "-"),
-                    str(r.get("release_date") or "-")[:10],
-                ], ["", "", ""])
+                (
+                    [
+                        str(r.get("title") or "Unknown"),
+                        str(r.get("release_type") or "-"),
+                        str(r.get("release_date") or "-")[:10],
+                    ],
+                    ["", "", ""],
+                )
                 for r in releases
             ],
             [largura_titulo, 10, 10],
@@ -550,15 +528,12 @@ def _show_artist(artist: dict, releases: list[dict]) -> None:
         blocos.append(ap.titulo_secao("Lançamentos novos pendentes"))
         blocos.append(tabela)
     else:
-        blocos.append(ap.conclusao(
-            "Nenhum lançamento novo pendente.", status="info"))
+        blocos.append(ap.conclusao("Nenhum lançamento novo pendente.", status="info"))
     blocos.append(ap.texto("o abre o perfil · m confirma · v volta", recuo=0))
     ap.emitir(*blocos)
 
 
-async def confirm_artists(
-    artists: list[dict], lib: LibraryDB, *, source: str = SOURCE
-) -> dict:
+async def confirm_artists(artists: list[dict], lib: LibraryDB, *, source: str = SOURCE) -> dict:
     """Confirma artistas: grava a conferência no banco local.
 
     No qobuz isto também garante a playlist de controle na conta; aqui não
@@ -568,15 +543,11 @@ async def confirm_artists(
     confirmed: list[dict] = []
     failed: list[dict] = []
     for artist in artists:
-        ok = await asyncio.to_thread(
-            lib.mark_artist_reviewed, source, artist["source_artist_id"]
-        )
+        ok = await asyncio.to_thread(lib.mark_artist_reviewed, source, artist["source_artist_id"])
         if ok:
             confirmed.append(artist)
         else:
-            failed.append(
-                {"artist": artist, "error": "o artista não consta mais como seguido"}
-            )
+            failed.append({"artist": artist, "error": "o artista não consta mais como seguido"})
     return {"confirmed": confirmed, "failed": failed}
 
 
@@ -655,9 +626,7 @@ async def cmd_artist_review(
         nonlocal api
         if api is None:
             if obter_api is None:
-                raise RuntimeError(
-                    "este modo precisa de login no Tidal (rode `tidal-dl login`)"
-                )
+                raise RuntimeError("este modo precisa de login no Tidal (rode `tidal-dl login`)")
             api = await obter_api()
         return api
 
@@ -668,9 +637,7 @@ async def cmd_artist_review(
                 checklist_path = os.path.expanduser(os.fspath(checklist_option))
             else:
                 if not config_dir:
-                    raise RuntimeError(
-                        "não foi possível determinar a pasta do config.ini"
-                    )
+                    raise RuntimeError("não foi possível determinar a pasta do config.ini")
                 checklist_path = os.path.join(
                     os.path.abspath(os.path.expanduser(config_dir)),
                     "tracklist-artists.txt",
@@ -684,40 +651,30 @@ async def cmd_artist_review(
                     )
                 checklist_text = ""
             else:
-                checklist_text = await asyncio.to_thread(
-                    _read_checklist, checklist_path
-                )
+                checklist_text = await asyncio.to_thread(_read_checklist, checklist_path)
 
             followed_now: list[dict] = []
             if getattr(arguments, "atualizar_seguidos", False):
                 followed_now = await fetch_followed_artists(await _api())
                 await asyncio.to_thread(lib.sync_followed_artists, SOURCE, followed_now)
 
-            allow_empty_note = checklist_missing or bool(
-                getattr(arguments, "atualizar_seguidos", False)
-            )
+            allow_empty_note = checklist_missing or bool(getattr(arguments, "atualizar_seguidos", False))
             result = await sync_notes_checklist(
                 checklist_text,
                 lib,
                 mirror=bool(getattr(arguments, "espelhar", False)),
                 allow_empty=allow_empty_note,
             )
-            note_items = parse_notes_checklist(
-                checklist_text, allow_empty=allow_empty_note
-            )
+            note_items = parse_notes_checklist(checklist_text, allow_empty=allow_empty_note)
             tidal_artists = followed_now or [
                 {"source_artist_id": row["source_artist_id"], "name": row["name"]}
                 for row in result["missing"]
             ]
-            result["new_followed_missing"] = compute_new_followed_missing(
-                tidal_artists, note_items
-            )
+            result["new_followed_missing"] = compute_new_followed_missing(tidal_artists, note_items)
             ui.emit_always(json.dumps(result, ensure_ascii=False))
             return 0 if result["ok"] else 1
         except Exception as exc:
-            ui.emit_always(
-                json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
-            )
+            ui.emit_always(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
             return 1
 
     if getattr(arguments, "json", False):
@@ -756,9 +713,7 @@ async def cmd_artist_review(
     falhou = False
     if not getattr(arguments, "sem_sincronizar", False):
         try:
-            summary = await refresh_artist_catalog(
-                await _api(), lib, progress=ui.step_inline
-            )
+            summary = await refresh_artist_catalog(await _api(), lib, progress=ui.step_inline)
         except Exception as exc:
             ui.error(f"Falha ao sincronizar os artistas seguidos: {exc}")
             return 1
@@ -775,9 +730,7 @@ async def cmd_artist_review(
 
     artists = await asyncio.to_thread(lib.get_followed_artists, SOURCE)
     if not artists:
-        ui.info(
-            "Nenhum artista disponível. Sincronize os artistas seguidos no Tidal primeiro."
-        )
+        ui.info("Nenhum artista disponível. Sincronize os artistas seguidos no Tidal primeiro.")
         return 1 if falhou else 0
 
     mode = getattr(arguments, "modo", "alfabetica")
@@ -785,8 +738,7 @@ async def cmd_artist_review(
         pending = [a for a in artists if int(a.get("pending_count") or 0) > 0]
         candidates = pending or artists
         chosen = chooser(candidates)
-        revisao = await _review_one(
-            chosen, lib, session, url_opener=profile_opener)
+        revisao = await _review_one(chosen, lib, session, url_opener=profile_opener)
         return 1 if falhou or revisao is None else 0
 
     _show_roster(artists)

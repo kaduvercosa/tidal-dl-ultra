@@ -38,9 +38,13 @@ def run(coro):
 
 def _album(**extra):
     base = dict(
-        id=999, title="Alb", artist=Artist(7, "Art"),
-        artists=[Artist(7, "Art")], release_date="2024-05-01",
-        number_of_tracks=11, number_of_volumes=2,
+        id=999,
+        title="Alb",
+        artist=Artist(7, "Art"),
+        artists=[Artist(7, "Art")],
+        release_date="2024-05-01",
+        number_of_tracks=11,
+        number_of_volumes=2,
         url="https://tidal.com/album/999",
     )
     base.update(extra)
@@ -49,9 +53,14 @@ def _album(**extra):
 
 def _track(track_id=201, **extra):
     base = dict(
-        id=track_id, title="Song", artist=Artist(7, "Art"),
-        artists=[Artist(7, "Art")], album_id=999, track_number=1,
-        volume_number=2, duration=200,
+        id=track_id,
+        title="Song",
+        artist=Artist(7, "Art"),
+        artists=[Artist(7, "Art")],
+        album_id=999,
+        track_number=1,
+        volume_number=2,
+        duration=200,
         url=f"https://tidal.com/track/{track_id}",
     )
     base.update(extra)
@@ -59,10 +68,9 @@ def _track(track_id=201, **extra):
 
 
 def _faixas_dois_discos():
-    return (
-        [_track(100 + n, track_number=n, volume_number=1) for n in range(1, 6)]
-        + [_track(200 + n, track_number=n, volume_number=2) for n in range(1, 7)]
-    )
+    return [_track(100 + n, track_number=n, volume_number=1) for n in range(1, 6)] + [
+        _track(200 + n, track_number=n, volume_number=2) for n in range(1, 7)
+    ]
 
 
 # ---------------------------------------------------------------- unidade
@@ -72,19 +80,19 @@ def test_indice_da_faixa_um_disco_multi_e_sem_total():
     multi = _album()
     assert indice_da_faixa(_track(track_number=1, volume_number=2), multi) == "02.01"
     sem_total = _album(number_of_tracks=0, number_of_volumes=1)
-    assert indice_da_faixa(
-        _track(track_number=3, volume_number=1), sem_total) == "03"
+    assert indice_da_faixa(_track(track_number=3, volume_number=1), sem_total) == "03"
     # Zero à esquerda também acima de 9.
-    assert indice_da_faixa(
-        _track(track_number=3, volume_number=1),
-        _album(number_of_tracks=12, number_of_volumes=1)) == "03/12"
+    assert (
+        indice_da_faixa(
+            _track(track_number=3, volume_number=1), _album(number_of_tracks=12, number_of_volumes=1)
+        )
+        == "03/12"
+    )
 
 
 def test_numero_do_report_embute_o_disco_no_multi():
     assert numero_do_report(_track(), _album()) == "02.01"
-    assert numero_do_report(
-        _track(track_number=3, volume_number=1),
-        _album(number_of_volumes=1)) == "03"
+    assert numero_do_report(_track(track_number=3, volume_number=1), _album(number_of_volumes=1)) == "03"
 
 
 def test_total_do_disco_exige_lista_completa_no_multi():
@@ -97,9 +105,7 @@ def test_total_do_disco_exige_lista_completa_no_multi():
     # Disco único: total do álbum é o total do disco.
     um = _album(number_of_tracks=12, number_of_volumes=1)
     assert total_do_disco(_track(volume_number=1), um) == 12
-    assert total_do_disco(
-        _track(volume_number=1), _album(number_of_tracks=0,
-                                        number_of_volumes=1)) is None
+    assert total_do_disco(_track(volume_number=1), _album(number_of_tracks=0, number_of_volumes=1)) is None
 
 
 def test_build_tags_tracktotal_por_disco_sem_inventar():
@@ -107,18 +113,13 @@ def test_build_tags_tracktotal_por_disco_sem_inventar():
     track = _track()
     # Sem total explícito no multi: omite (antes gravava 11, o do álbum).
     assert "TRACKTOTAL" not in metadata.build_tags(track, album, None)
-    tags = metadata.build_tags(
-        track, album, None,
-        total_tracks=total_do_disco(track, album, faixas))
+    tags = metadata.build_tags(track, album, None, total_tracks=total_do_disco(track, album, faixas))
     assert tags["TRACKTOTAL"] == "6" and tags["DISCNUMBER"] == "2"
     # Contínua: total explícito do álbum continua valendo.
-    continua = metadata.build_tags(
-        track, album, None, total_tracks=11, track_number=6)
+    continua = metadata.build_tags(track, album, None, total_tracks=11, track_number=6)
     assert continua["TRACKNUMBER"] == "6" and continua["TRACKTOTAL"] == "11"
     # Disco único sem total explícito: total do álbum.
-    um = metadata.build_tags(
-        _track(volume_number=1),
-        _album(number_of_tracks=12, number_of_volumes=1), None)
+    um = metadata.build_tags(_track(volume_number=1), _album(number_of_tracks=12, number_of_volumes=1), None)
     assert um["TRACKTOTAL"] == "12"
 
 
@@ -150,9 +151,11 @@ def test_album_um_disco_arvore_e_resumo_01_de_03(tmp_path, capsys):
     assert [t.indice for t in res.tracks] == ["01/03", "02/03", "03/03"]
     assert _report_numeros(res.folder) == ["01", "02", "03"]
     payload = sentinel.read_sentinel(res.folder)
-    assert [(f["number"], f["disc"], f["disc_total"])
-            for f in payload["tracks"]] == [
-        ("01", 1, 1), ("02", 1, 1), ("03", 1, 1)]
+    assert [(f["number"], f["disc"], f["disc_total"]) for f in payload["tracks"]] == [
+        ("01", 1, 1),
+        ("02", 1, 1),
+        ("03", 1, 1),
+    ]
     assert {tuple(v) if v else None for v in _tracktotals(res.folder).values()} == {("3",)}
 
 
@@ -161,30 +164,33 @@ def test_album_multi_disco_indice_disco_faixa_em_tudo(tmp_path, capsys):
     res = run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
     assert res.ok
-    for indice, titulo in (("01.01", "Song1"), ("01.02", "Song2"),
-                           ("02.01", "Song3"), ("02.02", "Song4")):
+    for indice, titulo in (("01.01", "Song1"), ("01.02", "Song2"), ("02.01", "Song3"), ("02.02", "Song4")):
         assert f"[{indice}] Baixando: {titulo}" in out
         assert f"[{indice}] {titulo}" in out  # resumo, não [01/04]
     assert "[01/04]" not in out
-    assert [t.indice for t in res.tracks] == [
-        "01.01", "01.02", "02.01", "02.02"]
+    assert [t.indice for t in res.tracks] == ["01.01", "01.02", "02.01", "02.02"]
     # Report com disco embutido, já ordenado (não 01, 01, 02, 02).
     assert _report_numeros(res.folder) == ["01.01", "01.02", "02.01", "02.02"]
     payload = sentinel.read_sentinel(res.folder)
-    assert [(f["number"], f["disc"], f["disc_total"])
-            for f in payload["tracks"]] == [
-        ("01", 1, 2), ("02", 1, 2), ("01", 2, 2), ("02", 2, 2)]
+    assert [(f["number"], f["disc"], f["disc_total"]) for f in payload["tracks"]] == [
+        ("01", 1, 2),
+        ("02", 1, 2),
+        ("01", 2, 2),
+        ("02", 2, 2),
+    ]
     # TRACKTOTAL por disco (2), nome/pasta CD 01 inalterados.
     assert {tuple(v) if v else None for v in _tracktotals(res.folder).values()} == {("2",)}
     nomes = [
         os.path.relpath(os.path.join(raiz, nome), res.folder)
-        for raiz, _d, arquivos in os.walk(res.folder) for nome in arquivos
+        for raiz, _d, arquivos in os.walk(res.folder)
+        for nome in arquivos
     ]
-    assert any(n.endswith(os.path.join("CD 01", "01. Song1.flac"))
-               for n in nomes)
-    assert any(n.endswith(os.path.join("CD 02", "02. Song4 🅴.flac"))
-               or n.endswith(os.path.join("CD 02", "02. Song4.flac"))
-               for n in nomes)
+    assert any(n.endswith(os.path.join("CD 01", "01. Song1.flac")) for n in nomes)
+    assert any(
+        n.endswith(os.path.join("CD 02", "02. Song4 🅴.flac"))
+        or n.endswith(os.path.join("CD 02", "02. Song4.flac"))
+        for n in nomes
+    )
 
 
 def test_album_multi_paralelo_mesmo_indice(tmp_path, capsys):
@@ -210,8 +216,7 @@ def test_playlist_posicao_total_arvore_e_resumo(tmp_path, capsys):
 
 
 def test_playlist_as_albums_tracktotal_por_disco(tmp_path, capsys):
-    sc = Scenario(tmp_path, tracks=4, volumes=2, max_workers=1,
-                  playlist_as_albums=True)
+    sc = Scenario(tmp_path, tracks=4, volumes=2, max_workers=1, playlist_as_albums=True)
     res = run(sc.downloader().download_playlist("pl-1"))
     out = capsys.readouterr().out
     assert res.ok
@@ -272,8 +277,7 @@ def _make_core(tmp_path, **kw):
         "config_file": str(base / "config.ini"),
         "library_db": str(tmp_path / "library.db"),
     }
-    CredentialStore(paths["credentials_file"]).save(
-        Credentials("tok", "ref", 9e12, "7", "BR"))
+    CredentialStore(paths["credentials_file"]).save(Credentials("tok", "ref", 9e12, "7", "BR"))
     app = TidalDL(sc.settings, paths=paths, http=sc.client)
     run(app.initialize())
     return sc, app
@@ -305,13 +309,30 @@ def test_retry_rotulo_com_disco_da_sentinela(tmp_path):
     pasta = tmp_path / "Alb"
     pasta.mkdir()
     payload = sentinel.build_payload(
-        "tidal", 10, "Alb", "Art", 4,
+        "tidal",
+        10,
+        "Alb",
+        "Art",
+        4,
         [
-            {"id": "3", "title": "Song3", "success": False,
-             "kind": "track", "number": "01", "disc": 2, "disc_total": 2,
-             "error": "falhou"},
-            {"id": "1", "title": "Song1", "success": False,
-             "kind": "track", "number": "01", "error": "falhou"},
+            {
+                "id": "3",
+                "title": "Song3",
+                "success": False,
+                "kind": "track",
+                "number": "01",
+                "disc": 2,
+                "disc_total": 2,
+                "error": "falhou",
+            },
+            {
+                "id": "1",
+                "title": "Song1",
+                "success": False,
+                "kind": "track",
+                "number": "01",
+                "error": "falhou",
+            },
         ],
     )
     sentinel.write_sentinel(str(pasta), payload)
@@ -353,12 +374,29 @@ class _ApiFalsa:
 
 def _args_tags(**kwargs):
     base = dict(
-        DIR=None, dry_run=False, limit=None, max_workers=1, resume=False,
-        incremental=False, no_undo=True, undo=None, undo_list=False,
-        undo_force=False, offline=False, force=False, lyrics_providers=None,
-        tags_only=True, covers_only=False, both=False, force_covers=False,
-        suggest_names=False, report=None, continuous_track_numbers=False,
-        refazer_pausas=False, multi_value_tags=False, no_multi_tags=False,
+        DIR=None,
+        dry_run=False,
+        limit=None,
+        max_workers=1,
+        resume=False,
+        incremental=False,
+        no_undo=True,
+        undo=None,
+        undo_list=False,
+        undo_force=False,
+        offline=False,
+        force=False,
+        lyrics_providers=None,
+        tags_only=True,
+        covers_only=False,
+        both=False,
+        force_covers=False,
+        suggest_names=False,
+        report=None,
+        continuous_track_numbers=False,
+        refazer_pausas=False,
+        multi_value_tags=False,
+        no_multi_tags=False,
     )
     base.update(kwargs)
     return SimpleNamespace(**base)
@@ -367,13 +405,26 @@ def _args_tags(**kwargs):
 def test_retroativo_tracktotal_por_disco_sem_continua(tmp_path):
     album, faixas = _album(), _faixas_dois_discos()
     caminho = _flac_minimo(tmp_path / "a.flac")
-    gravar_tags(caminho, {
-        "TITLE": "Song", "TIDALTRACKID": "201", "TIDALALBUMID": "999",
-        "TRACKNUMBER": "1", "TRACKTOTAL": "11", "DISCNUMBER": "2",
-    }, vocabulario=vocabulario_tidal())
-    rc = run(cmd_tags(
-        _args_tags(DIR=str(tmp_path)), directory=str(tmp_path),
-        api=_ApiFalsa(album, faixas), settings=TidalDLSettings()))
+    gravar_tags(
+        caminho,
+        {
+            "TITLE": "Song",
+            "TIDALTRACKID": "201",
+            "TIDALALBUMID": "999",
+            "TRACKNUMBER": "1",
+            "TRACKTOTAL": "11",
+            "DISCNUMBER": "2",
+        },
+        vocabulario=vocabulario_tidal(),
+    )
+    rc = run(
+        cmd_tags(
+            _args_tags(DIR=str(tmp_path)),
+            directory=str(tmp_path),
+            api=_ApiFalsa(album, faixas),
+            settings=TidalDLSettings(),
+        )
+    )
     assert rc == 0
     lidas = ler_tags(caminho)
     # Disco 2 tem 6 faixas: TRACKTOTAL 6 (antes o retroativo gravava 11).
@@ -383,13 +434,26 @@ def test_retroativo_tracktotal_por_disco_sem_continua(tmp_path):
 def test_retroativo_lista_parcial_preserva_tracktotal(tmp_path):
     album, faixas = _album(), _faixas_dois_discos()
     caminho = _flac_minimo(tmp_path / "a.flac")
-    gravar_tags(caminho, {
-        "TITLE": "Song", "TIDALTRACKID": "201", "TIDALALBUMID": "999",
-        "TRACKNUMBER": "1", "TRACKTOTAL": "6", "DISCNUMBER": "2",
-    }, vocabulario=vocabulario_tidal())
-    rc = run(cmd_tags(
-        _args_tags(DIR=str(tmp_path)), directory=str(tmp_path),
-        api=_ApiFalsa(album, faixas[:-1]), settings=TidalDLSettings()))
+    gravar_tags(
+        caminho,
+        {
+            "TITLE": "Song",
+            "TIDALTRACKID": "201",
+            "TIDALALBUMID": "999",
+            "TRACKNUMBER": "1",
+            "TRACKTOTAL": "6",
+            "DISCNUMBER": "2",
+        },
+        vocabulario=vocabulario_tidal(),
+    )
+    rc = run(
+        cmd_tags(
+            _args_tags(DIR=str(tmp_path)),
+            directory=str(tmp_path),
+            api=_ApiFalsa(album, faixas[:-1]),
+            settings=TidalDLSettings(),
+        )
+    )
     assert rc == 0
     # Sem lista completa não inventa nem apaga: o 6 existente fica.
     assert ler_tags(caminho)["TRACKTOTAL"] == ["6"]

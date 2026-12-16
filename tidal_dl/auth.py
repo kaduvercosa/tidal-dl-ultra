@@ -133,9 +133,7 @@ class CredentialStore:
                 # utilizável (ex.: Linux headless): vale como ausente.
                 # A classe se chama só "Keyring"; o módulo é que diz
                 # (keyring.backends.fail / .null).
-                name = (
-                    f"{type(backend).__module__}.{type(backend).__name__}"
-                ).lower()
+                name = (f"{type(backend).__module__}.{type(backend).__name__}").lower()
                 if "fail" in name or "null" in name:
                     return None
             return keyring
@@ -201,8 +199,7 @@ class CredentialStore:
                 try:
                     kr.delete_password(self.servico_keyring, "credentials")
                     if kr.get_password(self.servico_keyring, "credentials"):
-                        falhas.append(
-                            "o token continua no keyring após apagar")
+                        falhas.append("o token continua no keyring após apagar")
                     else:
                         removed = True
                 except Exception as exc:
@@ -290,8 +287,14 @@ def extract_code_from_redirect(redirect_url: str) -> str:
     if not value:
         raise ValueError("Nada foi colado.")
     parts = urlsplit(value)
-    if "code_challenge=" in value or (parts.netloc.endswith("login.tidal.com") and parts.path.startswith("/authorize")):
-        hint = " (o '%25' mostra que a URL foi recodificada: abra a URL de novo, sem editar)" if "%25" in value else ""
+    if "code_challenge=" in value or (
+        parts.netloc.endswith("login.tidal.com") and parts.path.startswith("/authorize")
+    ):
+        hint = (
+            " (o '%25' mostra que a URL foi recodificada: abra a URL de novo, sem editar)"
+            if "%25" in value
+            else ""
+        )
         raise ValueError(
             "Você colou a URL de LOGIN (a que o programa mostrou), não a de RETORNO"
             f"{hint}. Abra-a no navegador, ENTRE na conta, autorize e só então copie a URL "

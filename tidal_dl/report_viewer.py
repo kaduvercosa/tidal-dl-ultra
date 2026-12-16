@@ -33,9 +33,7 @@ from ultra_core.auxiliares.report_viewer import (
     main as main,
 )
 
-globals().update(
-    {nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")}
-)
+globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})
 
 
 class _ModuloShim(_types.ModuleType):

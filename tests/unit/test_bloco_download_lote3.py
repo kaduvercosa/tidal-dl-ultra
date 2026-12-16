@@ -41,9 +41,7 @@ def make_core(tmp_path, **kw):
         "config_file": str(base / "config.ini"),
         "library_db": str(tmp_path / "library.db"),
     }
-    CredentialStore(paths["credentials_file"]).save(
-        Credentials("tok", "ref", 9e12, "7", "BR")
-    )
+    CredentialStore(paths["credentials_file"]).save(Credentials("tok", "ref", 9e12, "7", "BR"))
     t = TidalDL(sc.settings, paths=paths, http=sc.client)
     run(t.initialize())
     return sc, t
@@ -52,18 +50,44 @@ def make_core(tmp_path, **kw):
 # ------------------------------------------------------------------ parse
 def test_parse_dl_bloco_comum():
     parser = commands.build_parser()
-    args = parser.parse_args([
-        "dl", "https://tidal.com/album/10", "--albums-only", "--no-m3u",
-        "--smart-discography", "--playlist-as-albums", "--no-lrc-files",
-        "--no-embed-lyrics", "--provedor", "tidal,lrclib",
-        "--lyrics-word-sync", "-e", "--og-cover",
-        "--embedded-art-size", "640", "--saved-art-size", "org",
-        "--multiple-disc-prefix", "Disco", "--multiple-disc-one-dir",
-        "--continuous-track-numbers", "--multi-tags", "--musicbrainz",
-        "--filter-label", "Gravadora X", "-b", "lista.txt", "--dry-run",
-        "--since", "2020", "--before", "2021-06-30",
-        "--no-genre-tag", "--no-link-tags",
-    ])
+    args = parser.parse_args(
+        [
+            "dl",
+            "https://tidal.com/album/10",
+            "--albums-only",
+            "--no-m3u",
+            "--smart-discography",
+            "--playlist-as-albums",
+            "--no-lrc-files",
+            "--no-embed-lyrics",
+            "--provedor",
+            "tidal,lrclib",
+            "--lyrics-word-sync",
+            "-e",
+            "--og-cover",
+            "--embedded-art-size",
+            "640",
+            "--saved-art-size",
+            "org",
+            "--multiple-disc-prefix",
+            "Disco",
+            "--multiple-disc-one-dir",
+            "--continuous-track-numbers",
+            "--multi-tags",
+            "--musicbrainz",
+            "--filter-label",
+            "Gravadora X",
+            "-b",
+            "lista.txt",
+            "--dry-run",
+            "--since",
+            "2020",
+            "--before",
+            "2021-06-30",
+            "--no-genre-tag",
+            "--no-link-tags",
+        ]
+    )
     assert args.albums_only and args.no_m3u and args.smart_discography
     assert args.playlist_as_albums and args.no_lrc_files
     assert args.no_embed_lyrics and args.lyrics_word_sync
@@ -107,17 +131,33 @@ def test_todos_os_toggles_de_tag_existem():
 def test_apply_args_bloco_comum(tmp_path):
     st = TidalDLSettings(directory=str(tmp_path))
     args = SimpleNamespace(
-        no_lrc_files=True, no_embed_lyrics=True, embed_art=True,
-        og_cover=True, embedded_art_size="640", saved_art_size="320",
-        multiple_disc_prefix="Disco", multiple_disc_one_dir=True,
+        no_lrc_files=True,
+        no_embed_lyrics=True,
+        embed_art=True,
+        og_cover=True,
+        embedded_art_size="640",
+        saved_art_size="320",
+        multiple_disc_prefix="Disco",
+        multiple_disc_one_dir=True,
         continuous_track_numbers=True,
         multiple_disc_track_format="{disc_number}-{track_number}",
-        albums_only=True, no_m3u=True, smart_discography=True,
-        playlist_as_albums=True, fallback_folder_format="{album_title}",
-        multi_value_tags=True, musicbrainz=True, filter_label="Gravadora X",
-        blacklist="lista.txt", dry_run=True, since="2020", before="2021",
-        sort_date=True, skip_quality=True, no_genre_tag=True,
-        lyrics_providers=[["lrclib", "tidal"]], lyrics_word_sync=True,
+        albums_only=True,
+        no_m3u=True,
+        smart_discography=True,
+        playlist_as_albums=True,
+        fallback_folder_format="{album_title}",
+        multi_value_tags=True,
+        musicbrainz=True,
+        filter_label="Gravadora X",
+        blacklist="lista.txt",
+        dry_run=True,
+        since="2020",
+        before="2021",
+        sort_date=True,
+        skip_quality=True,
+        no_genre_tag=True,
+        lyrics_providers=[["lrclib", "tidal"]],
+        lyrics_word_sync=True,
     )
     st.apply_args(args)
     assert not st.save_lrc and not st.embed_lyrics and st.embed_art
@@ -136,8 +176,7 @@ def test_apply_args_bloco_comum(tmp_path):
 
 
 def test_validate_datas_e_tamanhos(tmp_path):
-    st = TidalDLSettings(directory=str(tmp_path), since_date="2022",
-                         before_date="2020")
+    st = TidalDLSettings(directory=str(tmp_path), since_date="2022", before_date="2020")
     with pytest.raises(ConfigError):
         st.validate()
     st = TidalDLSettings(directory=str(tmp_path), embedded_art_size="abc")
@@ -150,9 +189,9 @@ def test_validate_datas_e_tamanhos(tmp_path):
 
 def test_config_roundtrip_chaves_novas(tmp_path):
     cfg = tmp_path / "config.ini"
-    st = TidalDLSettings(directory=str(tmp_path), albums_only=True,
-                         og_cover=True, no_genre_tag=True,
-                         since_date="2020-01-01")
+    st = TidalDLSettings(
+        directory=str(tmp_path), albums_only=True, og_cover=True, no_genre_tag=True, since_date="2020-01-01"
+    )
     st.save(str(cfg))
     lido = TidalDLSettings.from_config(str(cfg))
     assert lido.albums_only and lido.og_cover and lido.no_genre_tag
@@ -185,18 +224,17 @@ def test_blacklist_palavra_inteira(tmp_path):
 def test_gravadora_e_albums_only():
     assert selecao.gravadora_casa("Gravadora X", "gravadora x")
     assert not selecao.gravadora_casa("", "Gravadora X")
-    single = Album(1, "S", artist=Artist(name="Art"), number_of_tracks=2,
-                   type="SINGLE")
-    album = Album(2, "A", artist=Artist(name="Art"), number_of_tracks=10,
-                  type="ALBUM")
+    single = Album(1, "S", artist=Artist(name="Art"), number_of_tracks=2, type="SINGLE")
+    album = Album(2, "A", artist=Artist(name="Art"), number_of_tracks=10, type="ALBUM")
     assert selecao.albums_only_descarta(single)
     assert not selecao.albums_only_descarta(album)
 
 
 def test_smart_discography_prefere_original():
     def alb(i, titulo, artista="Art", ano="2020-01-01"):
-        return Album(i, titulo, artist=Artist(name=artista),
-                     release_date=ano, number_of_tracks=10, type="ALBUM")
+        return Album(
+            i, titulo, artist=Artist(name=artista), release_date=ano, number_of_tracks=10, type="ALBUM"
+        )
 
     lista = [
         alb(1, "Disco"),
@@ -212,7 +250,8 @@ def test_smart_discography_prefere_original():
 def test_provedores_tidal_sem_qobuz():
     assert list(lyrics.normalizar_provedores_tidal(["qobuz"])) == ["tidal"]
     assert list(lyrics.normalizar_provedores_tidal(["lrclib", "tidal"])) == [
-        "tidal", "lrclib",
+        "tidal",
+        "lrclib",
     ]
     with pytest.raises(ValueError):
         lyrics.normalizar_provedores_tidal(["inexistente"])
@@ -223,16 +262,26 @@ def test_provedores_tidal_sem_qobuz():
 # -------------------------------------------------------------------- tags
 def _album_faixa():
     album = Album(
-        10, "Alb", artist=Artist(name="Art"),
-        artists=[Artist(name="Art", type="MAIN"),
-                 Artist(name="Outro", type="MAIN")],
-        release_date="2020-01-02", number_of_tracks=10, number_of_volumes=1,
-        upc="999", label="Gravadora X", type="ALBUM",
+        10,
+        "Alb",
+        artist=Artist(name="Art"),
+        artists=[Artist(name="Art", type="MAIN"), Artist(name="Outro", type="MAIN")],
+        release_date="2020-01-02",
+        number_of_tracks=10,
+        number_of_volumes=1,
+        upc="999",
+        label="Gravadora X",
+        type="ALBUM",
     )
     track = Track(
-        1, "Song", artist=Artist(name="Art"),
+        1,
+        "Song",
+        artist=Artist(name="Art"),
         artists=[Artist(name="Art"), Artist(name="Convidado")],
-        album_id=10, track_number=1, volume_number=1, isrc="I1",
+        album_id=10,
+        track_number=1,
+        volume_number=1,
+        isrc="I1",
         explicit=True,
     )
     return album, track
@@ -246,8 +295,7 @@ def test_build_tags_toggles_e_derivadas():
     assert tags["LABEL"] == "Gravadora X"
     assert "COMMENT" not in tags  # tag-only preserva o existente
 
-    st = TidalDLSettings(no_label_tag=True, no_isrc_tag=True,
-                         no_explicit_tag=True, no_release_type_tag=True)
+    st = TidalDLSettings(no_label_tag=True, no_isrc_tag=True, no_explicit_tag=True, no_release_type_tag=True)
     tags = metadata.build_tags(track, album, None, settings=st)
     assert "LABEL" not in tags and "ISRC" not in tags
     assert "ITUNESADVISORY" not in tags and "RELEASETYPE" not in tags
@@ -257,9 +305,11 @@ def test_build_tags_multi_e_musicbrainz():
     album, track = _album_faixa()
     st = TidalDLSettings(multi_value_tags=True)
     tags = metadata.build_tags(
-        track, album, None, settings=st,
-        musicbrainz_ids={"track": "t1", "album": "a1",
-                         "artists": ["x1", "x2"]},
+        track,
+        album,
+        None,
+        settings=st,
+        musicbrainz_ids={"track": "t1", "album": "a1", "artists": ["x1", "x2"]},
     )
     assert tags["ARTIST"] == ["Art", "Convidado"]
     assert tags["ALBUMARTIST"] == ["Art", "Outro"]
@@ -273,24 +323,43 @@ def test_musicbrainz_correspondencia_estrita():
     from tidal_dl import musicbrainz as mb
 
     gravacao = {
-        "id": "rec1", "title": "Song",
+        "id": "rec1",
+        "title": "Song",
         "artist-credit": [{"artist": {"id": "art1", "name": "Art"}}],
-        "releases": [{
-            "id": "rel1", "title": "Alb",
-            "barcode": "999",
-            "media": [{"track": [{"title": "Song"}]}],
-        }],
+        "releases": [
+            {
+                "id": "rel1",
+                "title": "Alb",
+                "barcode": "999",
+                "media": [{"track": [{"title": "Song"}]}],
+            }
+        ],
     }
     ids = mb.escolher_correspondencia(
-        [gravacao], title="Song", version="", album="Alb",
-        album_version="", artists=["Art"], artist_text="Art", upc="999",
+        [gravacao],
+        title="Song",
+        version="",
+        album="Alb",
+        album_version="",
+        artists=["Art"],
+        artist_text="Art",
+        upc="999",
     )
     assert ids == {"track": "rec1", "album": "rel1", "artists": ["art1"]}
     # Título diferente não casa: nenhum ID inventado.
-    assert mb.escolher_correspondencia(
-        [gravacao], title="Outra", version="", album="Alb",
-        album_version="", artists=["Art"], artist_text="Art", upc="999",
-    ) is None
+    assert (
+        mb.escolher_correspondencia(
+            [gravacao],
+            title="Outra",
+            version="",
+            album="Alb",
+            album_version="",
+            artists=["Art"],
+            artist_text="Art",
+            upc="999",
+        )
+        is None
+    )
 
 
 # --------------------------------------------------------------- downloader
@@ -339,9 +408,7 @@ def test_no_lrc_files(tmp_path):
 
 
 def test_multi_disco_prefixo_e_continuo(tmp_path):
-    sc = Scenario(tmp_path, tracks=4, volumes=2,
-                  multiple_disc_prefix="Disco",
-                  continuous_track_numbers=True)
+    sc = Scenario(tmp_path, tracks=4, volumes=2, multiple_disc_prefix="Disco", continuous_track_numbers=True)
     res = run(sc.downloader().download_album(10))
     assert res.ok
     nomes = arquivos(sc.dir)
@@ -350,15 +417,13 @@ def test_multi_disco_prefixo_e_continuo(tmp_path):
     from ultra_core.tags import ler_tags
 
     numeros = sorted(
-        int(ler_tags(os.path.join(sc.dir, n))["TRACKNUMBER"][0])
-        for n in nomes if n.endswith(".flac")
+        int(ler_tags(os.path.join(sc.dir, n))["TRACKNUMBER"][0]) for n in nomes if n.endswith(".flac")
     )
     assert numeros == [1, 2, 3, 4]
 
 
 def test_multi_disco_one_dir(tmp_path):
-    sc = Scenario(tmp_path, tracks=4, volumes=2,
-                  multiple_disc_one_dir=True)
+    sc = Scenario(tmp_path, tracks=4, volumes=2, multiple_disc_one_dir=True)
     res = run(sc.downloader().download_album(10))
     assert res.ok
     nomes = [n for n in arquivos(sc.dir) if n.endswith(".flac")]
@@ -368,16 +433,13 @@ def test_multi_disco_one_dir(tmp_path):
 
 
 def test_fallback_folder_format(tmp_path):
-    sc = Scenario(tmp_path, tracks=1,
-                  fallback_folder_format="Reserva/{album_title}")
+    sc = Scenario(tmp_path, tracks=1, fallback_folder_format="Reserva/{album_title}")
     # Placeholder desconhecido é barrado no validate; aqui simula um
     # config editado à mão que chegou ao download mesmo assim.
     sc.settings.folder_format = "{inexistente}"
     dl = sc.downloader()
-    album = Album(10, "Alb", artist=Artist(name="Art"),
-                  release_date="2020-01-02", number_of_tracks=1)
-    assert dl.album_folder(album).endswith(
-        os.path.join("Reserva", "Alb"))
+    album = Album(10, "Alb", artist=Artist(name="Art"), release_date="2020-01-02", number_of_tracks=1)
+    assert dl.album_folder(album).endswith(os.path.join("Reserva", "Alb"))
 
 
 def test_playlist_no_m3u_e_as_albums(tmp_path):
@@ -401,8 +463,7 @@ def test_playlist_no_m3u_e_as_albums(tmp_path):
 def test_og_cover_respeita_tamanho_no_tidal(tmp_path):
     # og_cover liga a Apple HQ; a capa do Tidal sai no tamanho pedido
     # (embedded/saved_art_size), sem forçar "org" (1280).
-    sc = Scenario(tmp_path, tracks=1, og_cover=True,
-                  embedded_art_size="640", saved_art_size="320")
+    sc = Scenario(tmp_path, tracks=1, og_cover=True, embedded_art_size="640", saved_art_size="320")
     dl = sc.downloader()
     album = Album(10, "Alb", artist=Artist(name="Art"), cover="aa-bb-cc")
     capa = run(dl._cover(album, "640"))
@@ -448,8 +509,7 @@ def test_busca_limite_e_skip_quality(tmp_path, monkeypatch):
 
     monkeypatch.setattr(t, "search", search_espiao)
 
-    async def escolhe_primeiro(title, options, is_multi=False,
-                               item_category="album", **kw):
+    async def escolhe_primeiro(title, options, is_multi=False, item_category="album", **kw):
         assert item_category == "album"  # sem pergunta de qualidade
         return [(options[0], 0)]
 
@@ -465,8 +525,7 @@ def test_busca_pergunta_qualidade(tmp_path, monkeypatch):
     sc, t = make_core(tmp_path)
     telas = []
 
-    async def seletor(title, options, is_multi=False,
-                      item_category="album", **kw):
+    async def seletor(title, options, is_multi=False, item_category="album", **kw):
         telas.append(item_category)
         if item_category == "filter":
             return ("2 - FLAC 16bit/44.1kHz (LOSSLESS)", 2)

@@ -42,8 +42,7 @@ def make_flac(sample_rate=44100, channels=2, bits=16) -> bytes:
         struct.pack(">HH", 4096, 4096)
         + (0).to_bytes(3, "big")
         + (0).to_bytes(3, "big")
-        + ((sample_rate << 44) | ((channels - 1) << 41)
-           | ((bits - 1) << 36)).to_bytes(8, "big")
+        + ((sample_rate << 44) | ((channels - 1) << 41) | ((bits - 1) << 36)).to_bytes(8, "big")
         + bytes(16)
     )
     padding = bytes([0x81]) + (160).to_bytes(3, "big") + bytes(160)
@@ -81,7 +80,7 @@ class FakeStream:
                 yield self._c[: self._cut]
             raise NetworkError("conexão caiu")
         for i in range(0, len(self._c), size):
-            yield self._c[i:i + size]
+            yield self._c[i : i + size]
 
 
 class FakeBackend:
@@ -134,3 +133,18 @@ def make_client(handler=None, **kw):
         return None
 
     return HttpClient(backend, requests_per_minute=0, sleep=nosleep, base_delay=0.0, **kw), backend
+
+
+def exigir_cryptography():
+    """Pula o teste se o `cryptography` não carrega neste ambiente.
+
+    `pytest.importorskip` só pula em ModuleNotFoundError (pytest>=8.2); no a-Shell
+    o pacote existe mas a extensão nativa falha no dlopen (ImportError puro).
+    """
+    import pytest
+
+    try:
+        import cryptography.hazmat.primitives.ciphers  # noqa: F401
+        import cryptography.hazmat.primitives.padding  # noqa: F401
+    except ImportError as exc:
+        pytest.skip(f"cryptography indisponível neste ambiente: {str(exc)[:80]}")

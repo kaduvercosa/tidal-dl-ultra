@@ -58,7 +58,10 @@ TETO_LUCKY = 100
 # Rótulo curto pra coluna QUALIDADE da TUI. A classe de cor (tons do
 # accent, sem dourado fixo) vem de interactive_ui.qualidade_classe.
 QUALITY_SHORT = {
-    "LOW": "AAC ~96k", "HIGH": "AAC 320k", "LOSSLESS": "FLAC 16b", "HI_RES_LOSSLESS": "FLAC 24b",
+    "LOW": "AAC ~96k",
+    "HIGH": "AAC 320k",
+    "LOSSLESS": "FLAC 16b",
+    "HI_RES_LOSSLESS": "FLAC 24b",
     "HI_RES": "Hi-Res",
 }
 
@@ -94,9 +97,7 @@ def proximo_criterio(atual: str) -> str:
     """Próximo critério do ciclo [o] (data_asc entra no ciclo como data_desc)."""
     if atual not in CRITERIOS_ORDENACAO:
         return CRITERIOS_ORDENACAO[0]
-    return CRITERIOS_ORDENACAO[
-        (CRITERIOS_ORDENACAO.index(atual) + 1) % len(CRITERIOS_ORDENACAO)
-    ]
+    return CRITERIOS_ORDENACAO[(CRITERIOS_ORDENACAO.index(atual) + 1) % len(CRITERIOS_ORDENACAO)]
 
 
 # ==============================================================================
@@ -104,8 +105,14 @@ def proximo_criterio(atual: str) -> str:
 # layout/compacto/ordenação/tema são os do núcleo (o mesmo seletor do
 # qobuz-dl-ultra); a tela em si é local, como o desenho da Fase 4 prevê.
 # ==============================================================================
-async def _tui_select(title, options_dicts, is_multi=False, item_category="album",
-                      layout_preferencia="auto", ordenar="relevancia"):
+async def _tui_select(
+    title,
+    options_dicts,
+    is_multi=False,
+    item_category="album",
+    layout_preferencia="auto",
+    ordenar="relevancia",
+):
     """Tela de seleção em tela cheia (prompt_toolkit) sobre a base do núcleo.
 
     Layout tabela/cartão/compacto (``resolver_layout`` +
@@ -157,6 +164,7 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
                 reverse=True,
             )
         if crit == "data_asc":
+
             def _ano(e):
                 try:
                     return int(str(e.get("year", "") or "")[:4])
@@ -201,6 +209,7 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
             nonlocal cursor_pos
             if ordem and n - 1 < len(ordem):
                 cursor_pos = n - 1
+
         return _jump
 
     for _digit in range(1, 10):
@@ -211,9 +220,7 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
         criterio = novo
         atual = ordem[cursor_pos]["_idx"] if ordem else None
         ordem = _ordenar(criterio)
-        cursor_pos = next(
-            (i for i, e in enumerate(ordem) if e["_idx"] == atual), 0
-        )
+        cursor_pos = next((i for i, e in enumerate(ordem) if e["_idx"] == atual), 0)
 
     def _tecla_ordenacao(crit):
         def _handler(event):
@@ -222,6 +229,7 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
         return _handler
 
     if item_category != "filter":
+
         @bindings.add("o")
         def _(event):
             _aplicar_criterio(proximo_criterio(criterio))
@@ -251,6 +259,7 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
         bindings.add("b")(_ir_para_artista)
 
     if is_multi:
+
         @bindings.add("space")
         def _(event):
             if not ordem:
@@ -276,9 +285,7 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
         if is_multi:
             if not selected_indices:
                 selected_indices.add(ordem[cursor_pos]["_idx"])
-            event.app.exit(result=[
-                (options_dicts[i], i) for i in sorted(selected_indices)
-            ])
+            event.app.exit(result=[(options_dicts[i], i) for i in sorted(selected_indices)])
         else:
             entrada = ordem[cursor_pos]
             event.app.exit(result=(entrada["_opt"], entrada["_idx"]))
@@ -298,9 +305,7 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
             return shutil.get_terminal_size((80, 24)).columns
 
     def _layout(columns):
-        is_table, widths, headers, borders = layout_tabela(
-            columns, is_multi, item_category
-        )
+        is_table, widths, headers, borders = layout_tabela(columns, is_multi, item_category)
         modo = resolver_layout(preferencia, is_table, item_category, columns)
         return modo, widths, headers, borders
 
@@ -329,10 +334,12 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
             for idx, (h, w) in enumerate(zip(headers, widths)):
                 # Faixas: FUNÇÃO, ANO e QUALIDADE (3 últimas) centralizadas, igual ao qobuz.
                 centro = item_category == "track" and idx >= 3
-                res.append((
-                    "class:table_header",
-                    (centralizar if centro else alinhar)(h, w),
-                ))
+                res.append(
+                    (
+                        "class:table_header",
+                        (centralizar if centro else alinhar)(h, w),
+                    )
+                )
                 res.append(("class:meta", " │ " if idx < len(headers) - 1 else " │\n"))
             res.append(("class:meta", pref + borders["mid"]))
         return res
@@ -398,16 +405,12 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
             vt = "┃" if checked else "│"
             linha = [(border_st, f" {vt} ")]
             for estilo, texto in fragments:
-                uso = "class:hovered" if hovered else (
-                    "class:highlight" if checked else estilo
-                )
+                uso = "class:hovered" if hovered else ("class:highlight" if checked else estilo)
                 linha.append((uso, texto))
             # Preenche até a borda direita do cartão.
             usado = sum(largura_celulas(t) for _e, t in linha)
             if usado < inner_w + 4:
-                pad_st = "class:hovered" if hovered else (
-                    "class:highlight" if checked else ""
-                )
+                pad_st = "class:hovered" if hovered else ("class:highlight" if checked else "")
                 linha.append((pad_st, " " * (inner_w + 4 - usado)))
             linha.append((border_st, f" {vt}"))
             _linha(res, linha, columns)
@@ -450,15 +453,9 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
             if hovered:
                 res.append(("[SetCursorPosition]", ""))
             prefix = _prefixo(hovered, checked)
-            row_st = "class:hovered" if hovered else (
-                "class:highlight" if checked else ""
-            )
-            tit_st = "class:hovered" if hovered else (
-                "class:highlight" if checked else "class:item_title"
-            )
-            border_st = "class:hovered" if hovered else (
-                "class:highlight" if checked else "class:meta"
-            )
+            row_st = "class:hovered" if hovered else ("class:highlight" if checked else "")
+            tit_st = "class:hovered" if hovered else ("class:highlight" if checked else "class:item_title")
+            border_st = "class:hovered" if hovered else ("class:highlight" if checked else "class:meta")
             if isinstance(opt, str) or item_category == "filter":
                 texto = opt if isinstance(opt, str) else str(entrada.get("title", ""))
                 if modo == "cartao":
@@ -466,28 +463,32 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
                     hz = "━" if checked else "─"
                     res.append((border_st, f" {top}{hz * (inner_w + 2)}{'┓' if checked else '╮'}\n"))
                     card_line([(tit_st, f"{prefix}{texto}")], hovered, checked, border_st)
-                    res.append((border_st, f" {'┗' if checked else '╰'}{hz * (inner_w + 2)}{'┛' if checked else '╯'}\n"))
+                    res.append(
+                        (
+                            border_st,
+                            f" {'┗' if checked else '╰'}{hz * (inner_w + 2)}{'┛' if checked else '╯'}\n",
+                        )
+                    )
                 else:
                     _linha(res, [(row_st, f"{prefix}{texto}")], columns, fill_bg=hovered)
                 continue
 
             meta = {k: v for k, v in entrada.items() if not k.startswith("_")}
             ql = str(meta.get("quality", ""))
-            ql_st = "class:hovered" if hovered else (
-                "class:highlight" if checked else qualidade_classe(ql)
-            )
+            ql_st = "class:hovered" if hovered else ("class:highlight" if checked else qualidade_classe(ql))
             if modo == "compacto":
-                principal, secundario, ano, qualidade = textos_linha_compacta(
-                    meta, item_category, columns
-                )
+                principal, secundario, ano, qualidade = textos_linha_compacta(meta, item_category, columns)
                 frags = []
                 for tipo, texto in fragmentos_compactos(
                     prefix, principal, secundario, ano, qualidade, columns
                 ):
                     estilo = {
-                        "prefix": row_st, "title": tit_st,
-                        "sub": "class:meta", "fill": "",
-                        "year": "class:meta", "quality": ql_st,
+                        "prefix": row_st,
+                        "title": tit_st,
+                        "sub": "class:meta",
+                        "fill": "",
+                        "year": "class:meta",
+                        "quality": ql_st,
                     }[tipo]
                     frags.append((estilo, texto))
                 _linha(res, frags, columns, fill_bg=hovered)
@@ -501,15 +502,15 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
                     if campo == "count" and item_category == "artist" and valor != "":
                         valor = f"{valor} lançamentos"
                     centro = item_category == "track" and idx >= 3
-                    celulas.append((
-                        campo,
-                        (centralizar if centro else alinhar)(valor, largura),
-                    ))
+                    celulas.append(
+                        (
+                            campo,
+                            (centralizar if centro else alinhar)(valor, largura),
+                        )
+                    )
                 linha = [(row_st, prefix), (row_st, "│ ")]
                 for idx, (campo, texto) in enumerate(celulas):
-                    estilo = ql_st if campo == "quality" else (
-                        tit_st if idx == 0 else row_st
-                    )
+                    estilo = ql_st if campo == "quality" else (tit_st if idx == 0 else row_st)
                     linha.append((estilo, texto))
                     linha.append((row_st, " │ " if idx < len(celulas) - 1 else " │"))
                 _linha(res, linha, columns, fill_bg=False)
@@ -523,9 +524,7 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
                 top = "┏" if checked else "╭"
                 hz = "━" if checked else "─"
                 res.append((border_st, f" {top}{hz * (inner_w + 2)}{'┓' if checked else '╮'}\n"))
-                principal, secundario, ano, _qual = textos_linha_compacta(
-                    meta, item_category, columns
-                )
+                principal, secundario, ano, _qual = textos_linha_compacta(meta, item_category, columns)
                 titulo_linha = [(tit_st, f"{prefix}{principal}")]
                 if ql:
                     ql_str = f"[{ql}]"
@@ -535,19 +534,18 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
                         titulo_linha.append((ql_st, ql_str))
                 card_line(titulo_linha, hovered, checked, border_st)
                 if hovered:
-                    for estilo, texto in linhas_detalhe_compacto(
-                        meta, item_category, columns
-                    )[1:]:
+                    for estilo, texto in linhas_detalhe_compacto(meta, item_category, columns)[1:]:
                         # Uma linha por detalhe, como o cartão do qobuz:
                         # a linha juntada com " · " se separa de volta.
                         for parte in texto.strip().split(" · "):
                             if parte.strip():
-                                card_line([(row_st, f"   {parte.strip()}")],
-                                          hovered, checked, border_st)
+                                card_line([(row_st, f"   {parte.strip()}")], hovered, checked, border_st)
                 elif secundario or ano:
                     detalhe = " · ".join(p for p in (secundario, ano) if p)
                     card_line([(row_st, f"   {detalhe}")], hovered, checked, border_st)
-                res.append((border_st, f" {'┗' if checked else '╰'}{hz * (inner_w + 2)}{'┛' if checked else '╯'}\n"))
+                res.append(
+                    (border_st, f" {'┗' if checked else '╰'}{hz * (inner_w + 2)}{'┛' if checked else '╯'}\n")
+                )
 
         if res and res[-1][1].endswith("\n"):
             res[-1] = (res[-1][0], res[-1][1][:-1])
@@ -575,22 +573,33 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
 
         res = []
         if ordem:
-            res.append((
-                "class:meta",
-                f" Item {cursor_pos + 1} de {len(ordem)}\n",
-            ))
+            res.append(
+                (
+                    "class:meta",
+                    f" Item {cursor_pos + 1} de {len(ordem)}\n",
+                )
+            )
         if is_multi:
             res.append(("class:checkbox", f" * Selecionados: {len(selected_indices)}\n"))
-            res.append((
-                "class:footer",
-                truncar(
-                    " ↑↓/j/k mover | PgUp/PgDn saltar | Enter confirmar | Esc cancelar",
-                    max(8, columns - 1),
-                ) + "\n",
-            ))
+            res.append(
+                (
+                    "class:footer",
+                    truncar(
+                        " ↑↓/j/k mover | PgUp/PgDn saltar | Enter confirmar | Esc cancelar",
+                        max(8, columns - 1),
+                    )
+                    + "\n",
+                )
+            )
             atalhos = [
-                " Espaço marcar", " t todos", " 1-9 pular", " g/G início/fim",
-                " o ordenar", " a título", " y/Y data", " c layout",
+                " Espaço marcar",
+                " t todos",
+                " 1-9 pular",
+                " g/G início/fim",
+                " o ordenar",
+                " a título",
+                " y/Y data",
+                " c layout",
             ]
             if item_category != "filter":
                 atalhos.extend([" n nova busca", " m menu"])
@@ -598,13 +607,16 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
                 atalhos.append(" b artista")
             msg = " |".join(atalhos)
         elif item_category == "filter":
-            res.append((
-                "class:footer",
-                truncar(
-                    " ↑↓/j/k mover | Enter selecionar | Esc voltar",
-                    max(8, columns - 1),
-                ) + "\n",
-            ))
+            res.append(
+                (
+                    "class:footer",
+                    truncar(
+                        " ↑↓/j/k mover | Enter selecionar | Esc voltar",
+                        max(8, columns - 1),
+                    )
+                    + "\n",
+                )
+            )
             msg = " 1-9 pular | g/G início/fim"
         else:
             msg = " ↑↓/j/k mover | Enter escolher | n nova busca | m menu | Esc cancelar"
@@ -617,18 +629,22 @@ async def _tui_select(title, options_dicts, is_multi=False, item_category="album
         scroll_offsets=ScrollOffsets(top=2, bottom=8),
         wrap_lines=False,
     )
-    layout = Layout(HSplit([
-        Window(content=FormattedTextControl(text=get_header_text),
-               dont_extend_height=True),
-        list_window,
-        Window(content=FormattedTextControl(text=get_detail_text),
-               dont_extend_height=True),
-        Window(content=FormattedTextControl(text=get_footer_text),
-               dont_extend_height=True),
-    ]))
+    layout = Layout(
+        HSplit(
+            [
+                Window(content=FormattedTextControl(text=get_header_text), dont_extend_height=True),
+                list_window,
+                Window(content=FormattedTextControl(text=get_detail_text), dont_extend_height=True),
+                Window(content=FormattedTextControl(text=get_footer_text), dont_extend_height=True),
+            ]
+        )
+    )
     app = Application(
-        layout=layout, key_bindings=bindings, full_screen=True,
-        style=tema_atual(), mouse_support=True,
+        layout=layout,
+        key_bindings=bindings,
+        full_screen=True,
+        style=tema_atual(),
+        mouse_support=True,
     )
     res = await app.run_async()
     if isinstance(res, Exception):
@@ -646,9 +662,7 @@ class TidalDL:
     ):
         self.settings = settings
         self.paths = paths or get_config_paths()
-        self.store = CredentialStore(
-            self.paths["credentials_file"], use_keyring=not settings.disable_keyring
-        )
+        self.store = CredentialStore(self.paths["credentials_file"], use_keyring=not settings.disable_keyring)
         self._http = http
         self.api: Optional[TidalAPI] = None
         self.downloader: Optional[Downloader] = None
@@ -696,8 +710,7 @@ class TidalDL:
         api, dl = self._need()
         kind = kind.lower()
         if self.settings.dry_run:
-            if self.settings.tag_only and not getattr(
-                    self, "_avisou_dry_tag_only", False):
+            if self.settings.tag_only and not getattr(self, "_avisou_dry_tag_only", False):
                 # Combinação ambígua: o --dry-run vence (nada é gravado,
                 # nem tags) e o aviso deixa isso explícito, uma vez só.
                 self._avisou_dry_tag_only = True
@@ -777,9 +790,7 @@ class TidalDL:
                 continue
             if not selecao.album_no_intervalo(album, st):
                 continue
-            if album.label and st.filter_label and not selecao.gravadora_casa(
-                album.label, st.filter_label
-            ):
+            if album.label and st.filter_label and not selecao.gravadora_casa(album.label, st.filter_label):
                 continue
             if selecao.na_blacklist(album.title, album.version, blacklist):
                 continue
@@ -814,7 +825,6 @@ class TidalDL:
                 ok = False
         return ok
 
-
     # -- --dry-run / --tag-only -------------------------------------------
     async def _dry_run(self, item_id: Any, kind: str, *, include_eps: bool = False) -> bool:
         """``--dry-run``: resolve e lista o que baixaria, sem gravar nada.
@@ -847,8 +857,7 @@ class TidalDL:
                 album = await dl._album_for(track)
                 linha(
                     "Faixa",
-                    f"{track.artist_names} - {track.full_title} "
-                    f"(álbum: {album.full_title})",
+                    f"{track.artist_names} - {track.full_title} (álbum: {album.full_title})",
                 )
                 linha("pasta", dl.album_folder(album))
                 return True
@@ -864,8 +873,7 @@ class TidalDL:
                 for album in albums:
                     linha(
                         "álbum",
-                        f"{album.full_title} "
-                        f"({album.release_date or 'sem data'})",
+                        f"{album.full_title} ({album.release_date or 'sem data'})",
                     )
                 return True
             if kind == "playlist":
@@ -882,10 +890,7 @@ class TidalDL:
                 linha("Vídeo", f"{video.artist_names} - {video.full_title}")
                 linha("pasta", dl._video_root())
                 if not video.available:
-                    ui.warn(
-                        "[dry-run] indisponível na sua região/conta; "
-                        "o download falharia"
-                    )
+                    ui.warn("[dry-run] indisponível na sua região/conta; o download falharia")
                     return False
                 return True
         except ResourceNotFoundError:
@@ -930,9 +935,7 @@ class TidalDL:
                     return caminho
         return None
 
-    async def _retag(
-        self, track: Track, album: Album, faixas: Any = None
-    ) -> bool:
+    async def _retag(self, track: Track, album: Album, faixas: Any = None) -> bool:
         """Reaplica as tags numa faixa existente (--tag-only).
 
         ``faixas`` é a lista do álbum quando quem chama já a tem
@@ -951,22 +954,29 @@ class TidalDL:
             from tidal_dl import musicbrainz as _mb
 
             mb_ids = await _mb.lookup_matching(
-                isrc=track.isrc, title=track.title, version=track.version,
-                album=album.title, album_version=album.version,
+                isrc=track.isrc,
+                title=track.title,
+                version=track.version,
+                album=album.title,
+                album_version=album.version,
                 artists=[a.name for a in track.artists if a.name],
-                artist_text=track.artist_names, upc=album.upc,
+                artist_text=track.artist_names,
+                upc=album.upc,
                 duration=track.duration or None,
                 proxy=proxy_efetivo(self.settings),
             )
         _api, dl = self._need()
-        numero_continuo, total_tag = await dl._numeracao_tag(
-            track, album, faixas
-        )
+        numero_continuo, total_tag = await dl._numeracao_tag(track, album, faixas)
         tags = metadata.build_tags(
-            track, album, None, total_tracks=total_tag,
-            total_discs=album.number_of_volumes, settings=self.settings,
+            track,
+            album,
+            None,
+            total_tracks=total_tag,
+            total_discs=album.number_of_volumes,
+            settings=self.settings,
             track_number=numero_continuo,
-            musicbrainz_ids=mb_ids, incluir_comentario=False,
+            musicbrainz_ids=mb_ids,
+            incluir_comentario=False,
         )
         # Sem capa/letra novas: a preservação do núcleo mantém a capa
         # embutida, a letra e o COMMENT que já estão no arquivo.
@@ -1063,11 +1073,14 @@ class TidalDL:
                 modo = f"Paralelo ({int(self.settings.max_workers)} workers)"
             else:
                 modo = "Sequencial"
-            cabecalho_download("LOTE", [
-                ("URLs", str(len(urls))),
-                ("Modo", modo),
-                ("Destino", rotulo_destino(self.settings.directory)),
-            ])
+            cabecalho_download(
+                "LOTE",
+                [
+                    ("URLs", str(len(urls))),
+                    ("Modo", modo),
+                    ("Destino", rotulo_destino(self.settings.directory)),
+                ],
+            )
         ok = failed = 0
         for u in urls:
             try:
@@ -1086,8 +1099,12 @@ class TidalDL:
             ok, failed = (ok + 1, failed) if good else (ok, failed + 1)
         if lote:
             ui.summary_downloads(
-                "DO LOTE", f"{len(urls)} URLs", ok, len(urls),
-                failed=failed, elapsed=time.monotonic() - comeco,
+                "DO LOTE",
+                f"{len(urls)} URLs",
+                ok,
+                len(urls),
+                failed=failed,
+                elapsed=time.monotonic() - comeco,
             )
         return {"ok": ok, "failed": failed}
 
@@ -1135,32 +1152,21 @@ class TidalDL:
                 return False
             platform_label = "Tidal"
             playlist_name = name or playlist.title
-            tracks_list = [
-                {"artist": t.artist_names, "title": t.full_title}
-                for t in preloaded_tracks
-            ]
-            ui.ok(
-                f"Playlist encontrada (Tidal): '{playlist_name}' -- "
-                f"{len(tracks_list)} faixas"
-            )
+            tracks_list = [{"artist": t.artist_names, "title": t.full_title} for t in preloaded_tracks]
+            ui.ok(f"Playlist encontrada (Tidal): '{playlist_name}' -- {len(tracks_list)} faixas")
         elif is_url:
             from tidal_dl.platform_fetcher import fetch_playlist_from_url
 
             ui.step(f"Buscando playlist de: {source}")
             try:
-                playlist_data = await fetch_playlist_from_url(
-                    source, proxy=proxy_efetivo(self.settings)
-                )
+                playlist_data = await fetch_playlist_from_url(source, proxy=proxy_efetivo(self.settings))
             except ValueError as exc:
                 ui.error(str(exc))
                 return False
             platform_label = playlist_data["platform"].replace("_", " ").title()
             tracks_list = playlist_data["tracks"]
             playlist_name = name or playlist_data["name"]
-            ui.ok(
-                f"Playlist encontrada ({platform_label}): "
-                f"'{playlist_name}' -- {len(tracks_list)} faixas"
-            )
+            ui.ok(f"Playlist encontrada ({platform_label}): '{playlist_name}' -- {len(tracks_list)} faixas")
         else:
             from tidal_dl.playlist_import import parse_playlist_file
 
@@ -1180,10 +1186,12 @@ class TidalDL:
         ap = ui.apresentacao()
         ap.emitir(
             ap.titulo_secao("O que deseja fazer?"),
-            ap.lista([
-                "[1] Baixar faixas   (matching no Tidal → download p/ a pasta da playlist)",
-                "[0] Cancelar",
-            ]),
+            ap.lista(
+                [
+                    "[1] Baixar faixas   (matching no Tidal → download p/ a pasta da playlist)",
+                    "[0] Cancelar",
+                ]
+            ),
         )
         ui.warn(
             "Copiar para a sua conta Tidal não está disponível: o cliente "
@@ -1208,9 +1216,7 @@ class TidalDL:
             track_ids = [t.id for t in preloaded_tracks]
         else:
             ui.step(f"Fazendo matching de {len(tracks_list)} faixas no Tidal...")
-            track_ids = await api.get_track_ids_from_list(
-                tracks_list, auto=auto, perguntar=perguntar
-            )
+            track_ids = await api.get_track_ids_from_list(tracks_list, auto=auto, perguntar=perguntar)
             if not track_ids:
                 ui.error("Nenhuma faixa encontrada no Tidal. Encerrando.")
                 return False
@@ -1262,14 +1268,9 @@ class TidalDL:
             if not tracks_list:
                 ui.warn("Nenhuma faixa encontrada no arquivo.")
                 return False
-            ui.step(
-                f"{len(tracks_list)} entradas encontradas. "
-                "Iniciando matching no Tidal..."
-            )
+            ui.step(f"{len(tracks_list)} entradas encontradas. Iniciando matching no Tidal...")
             playlist_name = name or os.path.splitext(os.path.basename(file_path))[0]
-            track_ids = await api.get_track_ids_from_list(
-                tracks_list, auto=auto, perguntar=perguntar
-            )
+            track_ids = await api.get_track_ids_from_list(tracks_list, auto=auto, perguntar=perguntar)
             source_count = len(tracks_list)
 
         if not track_ids:
@@ -1324,10 +1325,7 @@ class TidalDL:
         bruto = limit if limit is not None else getattr(self.settings, "default_limit", 500)
         pedido = int(bruto or 20)
         if pedido > TETO_BUSCA:
-            ui.warn(
-                f"Limite de busca {pedido} acima do teto de {TETO_BUSCA}; "
-                f"usando {TETO_BUSCA}."
-            )
+            ui.warn(f"Limite de busca {pedido} acima do teto de {TETO_BUSCA}; usando {TETO_BUSCA}.")
         return max(1, min(pedido, TETO_BUSCA))
 
     async def search(
@@ -1341,8 +1339,10 @@ class TidalDL:
         truncada = False
         while len(items) < limite:
             page = await api.search(
-                SEARCH_KINDS[kind], query,
-                limit=min(PAGINA_BUSCA, limite - len(items)), offset=offset,
+                SEARCH_KINDS[kind],
+                query,
+                limit=min(PAGINA_BUSCA, limite - len(items)),
+                offset=offset,
             )
             if not page.items:
                 break
@@ -1375,16 +1375,11 @@ class TidalDL:
                     label = Album.from_dict(item).label
                 else:
                     label = str((item.get("album") or {}).get("label") or "")
-                if label and not selecao.gravadora_casa(
-                    label, self.settings.filter_label
-                ):
+                if label and not selecao.gravadora_casa(label, self.settings.filter_label):
                     continue
                 mantidos.append(item)
             if len(mantidos) < len(items):
-                ui.info(
-                    f"--filter-label: {len(items) - len(mantidos)} resultado(s) "
-                    "de outra gravadora fora."
-                )
+                ui.info(f"--filter-label: {len(items) - len(mantidos)} resultado(s) de outra gravadora fora.")
             items = mantidos
         return items
 
@@ -1399,9 +1394,7 @@ class TidalDL:
             return True
         opcoes = [f"{k} - {v}" for k, v in QUALITY_LABELS.items()]
         try:
-            escolha = await _tui_select(
-                "QUALIDADE", opcoes, is_multi=False, item_category="filter"
-            )
+            escolha = await _tui_select("QUALIDADE", opcoes, is_multi=False, item_category="filter")
         except KeyboardInterrupt:
             ui.info("Cancelado.")
             return False
@@ -1426,7 +1419,9 @@ class TidalDL:
         if kind == "track":
             art = (item.get("artist") or {}).get("name", "?")
             alb = (item.get("album") or {}).get("title", "")
-            return str(item.get("id")), f"{art} - {item.get('title')} · {alb} ({human_duration(item.get('duration'))})"
+            return str(
+                item.get("id")
+            ), f"{art} - {item.get('title')} · {alb} ({human_duration(item.get('duration'))})"
         if kind == "artist":
             return str(item.get("id")), str(item.get("name", "?"))
         return str(item.get("uuid")), f"{item.get('title')} ({item.get('numberOfTracks', '?')} faixas)"
@@ -1439,10 +1434,7 @@ class TidalDL:
             ui.error(f"lucky: -n precisa ser pelo menos 1 (recebido: {number}).")
             return False
         if int(number) > TETO_LUCKY:
-            ui.warn(
-                f"lucky: -n {number} acima do teto de {TETO_LUCKY}; "
-                f"baixando os {TETO_LUCKY} primeiros."
-            )
+            ui.warn(f"lucky: -n {number} acima do teto de {TETO_LUCKY}; baixando os {TETO_LUCKY} primeiros.")
             number = TETO_LUCKY
         items = await self.search(kind, query, limit=number)
         if not items:
@@ -1455,9 +1447,7 @@ class TidalDL:
             ok = await self._baixar_sem_abortar(ident, kind) and ok
         return ok
 
-    async def interactive(
-        self, query: str, kind: str = "album", ask=None, limit: int | None = None
-    ) -> bool:
+    async def interactive(self, query: str, kind: str = "album", ask=None, limit: int | None = None) -> bool:
         """Busca e abre a TUI de seleção em tela cheia (prompt_toolkit) --
         tabela alinhada em telas largas, cartões em telas estreitas, seleção
         múltipla com [espaço]/[t], atalhos 1-9/g/G, Ctrl+C/Esc cancela
@@ -1470,18 +1460,17 @@ class TidalDL:
         ignorado (a seleção agora é sempre pela TUI); testes devem mockar
         o ``_tui_select`` deste módulo.
         """
-        items = await self.search(
-            kind, query, limit=self._limite_busca(limit), report_truncation=True
-        )
+        items = await self.search(kind, query, limit=self._limite_busca(limit), report_truncation=True)
         if not items:
             ui.warn(f"Nada encontrado para: {query}")
             return False
         rotulo_tipo = {
-            "album": "ÁLBUNS", "track": "FAIXAS",
-            "artist": "ARTISTAS", "playlist": "PLAYLISTS",
+            "album": "ÁLBUNS",
+            "track": "FAIXAS",
+            "artist": "ARTISTAS",
+            "playlist": "PLAYLISTS",
         }.get(kind, "RESULTADOS")
-        ok = await self._select_and_download(
-            f'{rotulo_tipo} · RESULTADOS PARA "{query}"', kind, items)
+        ok = await self._select_and_download(f'{rotulo_tipo} · RESULTADOS PARA "{query}"', kind, items)
         if ok == NAV_NEW_SEARCH:
             ok = await self._interactive_search_loop(kind)
         if ok == NAV_HOME:
@@ -1497,12 +1486,19 @@ class TidalDL:
         if kind == "album":
             a = Album.from_dict(item)
             ql = _quality_label(a.audio_quality, a.media_metadata_tags)
-            return {"id": str(a.id), "meta": {
-                "title": a.full_title, "artist": a.album_artist, "type": a.release_type,
-                "year": a.year, "date": a.release_date,
-                "tracks_count": a.number_of_tracks, "quality": ql,
-                "artist_id": a.artist.id or (a.artists[0].id if a.artists else None),
-            }}
+            return {
+                "id": str(a.id),
+                "meta": {
+                    "title": a.full_title,
+                    "artist": a.album_artist,
+                    "type": a.release_type,
+                    "year": a.year,
+                    "date": a.release_date,
+                    "tracks_count": a.number_of_tracks,
+                    "quality": ql,
+                    "artist_id": a.artist.id or (a.artists[0].id if a.artists else None),
+                },
+            }
         if kind == "track":
             t = Track.from_dict(item)
             ql = _quality_label(t.audio_quality, t.media_metadata_tags)
@@ -1521,29 +1517,39 @@ class TidalDL:
                 m = _re.search(r"\b(19|20)\d{2}\b", str(item.get("copyright") or ""))
                 year = m.group(0) if m else "?"
             artistas_raw = item.get("artists") if isinstance(item.get("artists"), list) else []
-            tipos_artista = {
-                str(a.get("type") or "").upper()
-                for a in artistas_raw
-                if isinstance(a, dict)
-            }
+            tipos_artista = {str(a.get("type") or "").upper() for a in artistas_raw if isinstance(a, dict)}
             if "MAIN" in tipos_artista:
                 role = "Principal"
             elif "FEATURED" in tipos_artista:
                 role = "Feat."
             else:
                 role = "Principal" if t.artist_names else "—"
-            return {"id": str(t.id), "meta": {
-                "title": t.full_title, "artist": t.artist_names, "album": t.album_title,
-                "type": "Faixa", "role": role, "duration": human_duration(t.duration),
-                "year": year, "date": release_date, "quality": ql,
-                "artist_id": t.artist.id or (t.artists[0].id if t.artists else None),
-            }}
+            return {
+                "id": str(t.id),
+                "meta": {
+                    "title": t.full_title,
+                    "artist": t.artist_names,
+                    "album": t.album_title,
+                    "type": "Faixa",
+                    "role": role,
+                    "duration": human_duration(t.duration),
+                    "year": year,
+                    "date": release_date,
+                    "quality": ql,
+                    "artist_id": t.artist.id or (t.artists[0].id if t.artists else None),
+                },
+            }
         if kind == "playlist":
             p = Playlist.from_dict(item)
-            return {"id": p.uuid, "meta": {
-                "name": p.title, "owner": p.creator or "Tidal", "count": p.number_of_tracks,
-                "duration": human_duration(p.duration),
-            }}
+            return {
+                "id": p.uuid,
+                "meta": {
+                    "name": p.title,
+                    "owner": p.creator or "Tidal",
+                    "count": p.number_of_tracks,
+                    "duration": human_duration(p.duration),
+                },
+            }
         ar = Artist.from_dict(item)
         return {"id": str(ar.id), "meta": {"name": ar.name, "count": ""}}
 
@@ -1556,8 +1562,10 @@ class TidalDL:
     # ==========================================================================
     _TYPE_MENU = {"Álbuns": "album", "Faixas": "track", "Artistas": "artist", "Playlists": "playlist"}
     _FAVORITE_PAGE_METHOD = {
-        "album": "favorite_albums_page", "track": "favorite_tracks_page",
-        "artist": "favorite_artists_page", "playlist": "favorite_playlists_page",
+        "album": "favorite_albums_page",
+        "track": "favorite_tracks_page",
+        "artist": "favorite_artists_page",
+        "playlist": "favorite_playlists_page",
     }
 
     async def interactive_menu(self) -> bool:
@@ -1571,7 +1579,8 @@ class TidalDL:
                 choice, _ = await _tui_select(
                     "MODO INTERATIVO -- O que você quer baixar?",
                     ["Álbuns", "Faixas", "Artistas", "Playlists", "Favoritos"],
-                    is_multi=False, item_category="filter",
+                    is_multi=False,
+                    item_category="filter",
                 )
             except KeyboardInterrupt:
                 return any_ok
@@ -1596,7 +1605,8 @@ class TidalDL:
             choice, _ = await _tui_select(
                 "FAVORITOS -- Quais você quer explorar?",
                 ["Álbuns", "Faixas", "Artistas", "Playlists"],
-                is_multi=False, item_category="filter",
+                is_multi=False,
+                item_category="filter",
             )
         except KeyboardInterrupt:
             return False
@@ -1616,10 +1626,7 @@ class TidalDL:
                 )
                 if not page.items:
                     break
-                raw_items.extend(
-                    e.get("item") if isinstance(e.get("item"), dict) else e
-                    for e in page.items
-                )
+                raw_items.extend(e.get("item") if isinstance(e.get("item"), dict) else e for e in page.items)
                 offset += len(page.items)
                 if not page.has_more:
                     break
@@ -1645,9 +1652,7 @@ class TidalDL:
         # Modelo ↑/↓ do núcleo (dedup/limite) + persistência local simples
         # ao lado do config.ini (o núcleo não grava arquivo).
         historico = HistoricoBusca()
-        arquivo_hist = os.path.join(
-            get_config_paths()["config_path"], "search-history.txt"
-        )
+        arquivo_hist = os.path.join(get_config_paths()["config_path"], "search-history.txt")
         termos: list[str] = []
         try:
             with open(arquivo_hist, encoding="utf-8") as arquivo:
@@ -1679,11 +1684,13 @@ class TidalDL:
 
         hist_pt = _HistoricoPT()
         session = None
-        prompt = FormattedText([
-            ("class:search_box_title", " 🔎 NOVA PESQUISA\n"),
-            ("class:search_box_info", f"Buscando em: {rotulo}\n"),
-            ("class:prompt_cursor", " ❯ "),
-        ])
+        prompt = FormattedText(
+            [
+                ("class:search_box_title", " 🔎 NOVA PESQUISA\n"),
+                ("class:search_box_info", f"Buscando em: {rotulo}\n"),
+                ("class:prompt_cursor", " ❯ "),
+            ]
+        )
 
         async def _prompt_simples() -> str:
             nonlocal session
@@ -1692,35 +1699,30 @@ class TidalDL:
             return await session.prompt_async(
                 prompt,
                 style=tema_prompt_atual(),
-                placeholder=FormattedText([
-                    ("class:prompt_hint", "O que você está procurando?")
-                ]),
+                placeholder=FormattedText([("class:prompt_hint", "O que você está procurando?")]),
                 show_frame=True,
             )
 
         any_ok = False
         while True:
             try:
-                query = await search_prompt.ask_query(
-                    rotulo, _prompt_simples, history=hist_pt
-                )
+                query = await search_prompt.ask_query(rotulo, _prompt_simples, history=hist_pt)
             except (EOFError, KeyboardInterrupt):
                 return any_ok
             query = query.strip()
             if not query:
                 continue
-            items = await self.search(
-                kind, query, limit=self._limite_busca(), report_truncation=True
-            )
+            items = await self.search(kind, query, limit=self._limite_busca(), report_truncation=True)
             if not items:
                 ui.warn(f"Nada encontrado para: {query}")
                 continue
             rotulo_tipo = {
-                "album": "ÁLBUNS", "track": "FAIXAS",
-                "artist": "ARTISTAS", "playlist": "PLAYLISTS",
+                "album": "ÁLBUNS",
+                "track": "FAIXAS",
+                "artist": "ARTISTAS",
+                "playlist": "PLAYLISTS",
             }.get(kind, "RESULTADOS")
-            ok = await self._select_and_download(
-                f'{rotulo_tipo} · RESULTADOS PARA "{query}"', kind, items)
+            ok = await self._select_and_download(f'{rotulo_tipo} · RESULTADOS PARA "{query}"', kind, items)
             if ok == NAV_NEW_SEARCH:
                 continue  # [n]: nova pesquisa do mesmo tipo
             if ok == NAV_HOME:
@@ -1738,12 +1740,18 @@ class TidalDL:
         """
         options = [self._search_option(kind, it) for it in raw_items]
         try:
-            picks = await _tui_select(title, options, is_multi=True, item_category=kind, **self._seletor_kwargs())
+            picks = await _tui_select(
+                title, options, is_multi=True, item_category=kind, **self._seletor_kwargs()
+            )
         except KeyboardInterrupt:
             ui.info("Cancelado.")
             return False
-        if isinstance(picks, tuple) and picks and isinstance(picks[0], str) \
-                and picks[0].startswith("__tidal_nav_"):
+        if (
+            isinstance(picks, tuple)
+            and picks
+            and isinstance(picks[0], str)
+            and picks[0].startswith("__tidal_nav_")
+        ):
             if picks[0] == NAV_ARTIST:
                 if picks[1]:
                     return await self.download_from_id(picks[1], "artist")

@@ -43,26 +43,52 @@ from tidal_dl.settings import TidalDLSettings
 from tidal_dl.utils import clean_leftovers, get_config_paths
 
 OFFLINE = {
-    "doctor": "doctor", "check": "doctor", "scan": "scan", "library-scan": "scan",
-    "library": "library", "lib": "library", "stats": "stats", "lyrics": "lyrics",
-    "inspect": "inspect", "tags": "tags", "config": "config", "cfg": "config",
-    "duplicates": "duplicates", "dups": "duplicates",
-    "cleanup": "cleanup", "clean": "cleanup",
-    "organize": "organize", "rename": "organize",
-    "logout": "logout", "completion": "completion", "update": "update",
+    "doctor": "doctor",
+    "check": "doctor",
+    "scan": "scan",
+    "library-scan": "scan",
+    "library": "library",
+    "lib": "library",
+    "stats": "stats",
+    "lyrics": "lyrics",
+    "inspect": "inspect",
+    "tags": "tags",
+    "config": "config",
+    "cfg": "config",
+    "duplicates": "duplicates",
+    "dups": "duplicates",
+    "cleanup": "cleanup",
+    "clean": "cleanup",
+    "organize": "organize",
+    "rename": "organize",
+    "logout": "logout",
+    "completion": "completion",
+    "update": "update",
     "upgrade": "update",
     # Bônus artists/sync-db/watch: rodam sem login quando nada precisa da
     # API (a API é pedida sob demanda); ver artist_review/sync_db/watcher.
-    "artists": "artists", "artist-review": "artists",
-    "sync-db": "sync-db", "watch": "watch",
+    "artists": "artists",
+    "artist-review": "artists",
+    "sync-db": "sync-db",
+    "watch": "watch",
     # Flag legada da raiz (sem subcomando, igual ao qobuz): só lista os
     # grupos por fingerprint; ver duplicates_cmd.cmd_find_duplicates.
     "find-duplicates": "find-duplicates",
 }
 SYNC = {"sync-favorites", "sf"}
 DOWNLOAD_CMDS = {
-    "dl", "search", "interactive", "i", "fun", "lucky", "retry", "fila",
-    "sync-playlist", "sp", "import-playlist", "ip",
+    "dl",
+    "search",
+    "interactive",
+    "i",
+    "fun",
+    "lucky",
+    "retry",
+    "fila",
+    "sync-playlist",
+    "sp",
+    "import-playlist",
+    "ip",
 } | SYNC
 
 
@@ -82,9 +108,7 @@ async def cmd_login(args, settings: TidalDLSettings, paths: dict, http=None) -> 
         ui.warn("Login por dispositivo: limitado a AAC 320 kbps. Prefira `tidal-dl login`.")
         ui.emit_always("")
     try:
-        creds, where = await assistente.fazer_login(
-            settings, paths, metodo, http=http
-        )
+        creds, where = await assistente.fazer_login(settings, paths, metodo, http=http)
     except assistente._Interrompido:
         ui.emit_always("")
         ui.warn("Login cancelado.")
@@ -95,20 +119,13 @@ async def cmd_login(args, settings: TidalDLSettings, paths: dict, http=None) -> 
     ui.emit_always("")
     ui.ok("Login feito.")
     metodo_txt = (
-        "pelo navegador (Hi-Res liberado)"
-        if creds.auth_method == METHOD_PKCE
-        else "por dispositivo (só AAC)"
+        "pelo navegador (Hi-Res liberado)" if creds.auth_method == METHOD_PKCE else "por dispositivo (só AAC)"
     )
     ui.emit_always(
         "    "
-        + assistente._rotulo(
-            f"Conta: usuário {creds.user_id} · país "
-            f"{creds.country_code} · {metodo_txt}"
-        )
+        + assistente._rotulo(f"Conta: usuário {creds.user_id} · país {creds.country_code} · {metodo_txt}")
     )
-    ui.emit_always(
-        "    " + assistente._rotulo(f"Token salvo em: {assistente._onde_token(where)}")
-    )
+    ui.emit_always("    " + assistente._rotulo(f"Token salvo em: {assistente._onde_token(where)}"))
     return 0
 
 
@@ -143,14 +160,12 @@ async def cmd_user(tidal: TidalDL, como_json: bool = False) -> int:
     pares_conta: list = [
         ("Usuário (ID)", creds.user_id),
         ("País", creds.country_code),
-        ("Login", creds.auth_method
-         + ("" if creds.auth_method == "pkce" else " (só AAC)")),
+        ("Login", creds.auth_method + ("" if creds.auth_method == "pkce" else " (só AAC)")),
     ]
     if erro:
         ap.emitir(
             ap.painel("CONTA", pares=pares_conta),
-            ap.conclusao(f"Não foi possível ler o plano: {erro}",
-                         status="atencao"),
+            ap.conclusao(f"Não foi possível ler o plano: {erro}", status="atencao"),
         )
         return 1
     if info.get("username") or info.get("email"):
@@ -201,21 +216,25 @@ def cmd_stats(paths: dict, artistas: bool = False, como_json: bool = False) -> i
         return 0
     ap = ui.apresentacao()
     if not st["total"]:
-        ap.emitir(ap.conclusao(
-            "Nenhum download registrado ainda.", status="atencao"))
+        ap.emitir(ap.conclusao("Nenhum download registrado ainda.", status="atencao"))
         return 0
     total = st["total"]
 
     def pct(n: int) -> str:
         return f"{n} ({round(100 * n / total)}%)" if total else str(n)
 
-    blocos: list = [ap.painel("BIBLIOTECA", pares=[
-        ("Downloads", total),
-        ("Álbuns", st.get("albums", 0)),
-        ("Avulsas", st.get("tracks", 0)),
-        ("Artistas", st.get("unique_artists", 0)),
-        ("Álbuns únicos", st.get("unique_albums", 0)),
-    ])]
+    blocos: list = [
+        ap.painel(
+            "BIBLIOTECA",
+            pares=[
+                ("Downloads", total),
+                ("Álbuns", st.get("albums", 0)),
+                ("Avulsas", st.get("tracks", 0)),
+                ("Artistas", st.get("unique_artists", 0)),
+                ("Álbuns únicos", st.get("unique_albums", 0)),
+            ],
+        )
+    ]
     qualidade: list = []
     if st.get("hires") is not None:
         qualidade.append(("Hi-Res ≥24bit", pct(st["hires"])))
@@ -224,11 +243,14 @@ def cmd_stats(paths: dict, artistas: bool = False, como_json: bool = False) -> i
     if st.get("quality_not_met"):
         qualidade.append(("Reduzida", st["quality_not_met"]))
     if st.get("bit_depths"):
-        qualidade.append((
-            "Bit depths",
-            " / ".join(f"{bd}bit→{n}" for bd, n in st["bit_depths"].items()),
-        ))
+        qualidade.append(
+            (
+                "Bit depths",
+                " / ".join(f"{bd}bit→{n}" for bd, n in st["bit_depths"].items()),
+            )
+        )
     if st.get("sample_rates"):
+
         def _khz(valor: object) -> str:
             try:
                 numero = float(str(valor))
@@ -236,17 +258,18 @@ def cmd_stats(paths: dict, artistas: bool = False, como_json: bool = False) -> i
                 return str(valor)
             return f"{numero / 1000:.1f}kHz" if numero >= 1000 else f"{numero:g}kHz"
 
-        qualidade.append((
-            "Sample rates",
-            " / ".join(f"{_khz(sr)}→{n}" for sr, n in st["sample_rates"].items()),
-        ))
+        qualidade.append(
+            (
+                "Sample rates",
+                " / ".join(f"{_khz(sr)}→{n}" for sr, n in st["sample_rates"].items()),
+            )
+        )
     if qualidade:
         blocos.append(ap.painel("QUALIDADE DE ÁUDIO", pares=qualidade))
     if st.get("formats"):
-        blocos.append(ap.painel("FORMATOS", pares=[
-            (str(fmt), pct(n)) for fmt, n in st["formats"].items()
-        ]))
+        blocos.append(ap.painel("FORMATOS", pares=[(str(fmt), pct(n)) for fmt, n in st["formats"].items()]))
     if st.get("oldest") or st.get("newest"):
+
         def _data(valor: object) -> str:
             texto = str(valor or "")[:10]
             partes = texto.split("-")
@@ -254,27 +277,41 @@ def cmd_stats(paths: dict, artistas: bool = False, como_json: bool = False) -> i
                 return f"{partes[2]}/{partes[1]}/{partes[0]}"
             return texto or "-"
 
-        blocos.append(ap.painel("PERÍODO", pares=[
-            ("Mais antigo", _data(st.get("oldest"))),
-            ("Mais recente", _data(st.get("newest"))),
-        ]))
+        blocos.append(
+            ap.painel(
+                "PERÍODO",
+                pares=[
+                    ("Mais antigo", _data(st.get("oldest"))),
+                    ("Mais recente", _data(st.get("newest"))),
+                ],
+            )
+        )
     if st.get("top_artists"):
         peak = max(n for _nome, n in st["top_artists"]) or 1
-        blocos.append(ap.painel("TOP ARTISTAS", linhas=[
-            f"{rank:>2}. {nome} {ui.bar_gauge(n, peak, 17)} {n}"
-            for rank, (nome, n) in enumerate(st["top_artists"], 1)
-        ]))
+        blocos.append(
+            ap.painel(
+                "TOP ARTISTAS",
+                linhas=[
+                    f"{rank:>2}. {nome} {ui.bar_gauge(n, peak, 17)} {n}"
+                    for rank, (nome, n) in enumerate(st["top_artists"], 1)
+                ],
+            )
+        )
     if artistas and st.get("artist_list"):
-        blocos.append(ap.painel(
-            f"TODOS OS ARTISTAS ({st['unique_artists']})",
-            linhas=[f"· {nome}" for nome in st["artist_list"]],
-        ))
+        blocos.append(
+            ap.painel(
+                f"TODOS OS ARTISTAS ({st['unique_artists']})",
+                linhas=[f"· {nome}" for nome in st["artist_list"]],
+            )
+        )
     elif st.get("artist_list"):
-        blocos.append(ap.comando_sugerido(
-            "tidal-dl stats --artistas",
-            rotulo="Dica",
-            sufixo="para ver a lista completa",
-        ))
+        blocos.append(
+            ap.comando_sugerido(
+                "tidal-dl stats --artistas",
+                rotulo="Dica",
+                sufixo="para ver a lista completa",
+            )
+        )
     ap.emitir(*blocos)
     return 0
 
@@ -317,10 +354,7 @@ def _opcoes_visiveis(st: TidalDLSettings) -> dict[str, str]:
     opcoes: dict[str, str] = {}
     for key, val in vars(st).items():
         # true/false minúsculos, como o config show do qobuz (e o INI).
-        texto = (
-            "true" if val is True else "false" if val is False
-            else "" if val is None else str(val)
-        )
+        texto = "true" if val is True else "false" if val is False else "" if val is None else str(val)
         if key in ("proxy", "proxy_cli") and "@" in texto:
             texto = texto.split("@", 1)[0].rsplit(":", 1)[0] + ":<redacted>@…"
         opcoes[key] = texto
@@ -346,22 +380,20 @@ def _config_show(cfg_file: str, st: TidalDLSettings) -> int:
         cfg.read(cfg_file, encoding="utf-8")
         secao = SECTION if cfg.has_section(SECTION) else "DEFAULT"
         for chave in valores_hooks:
-            valores_hooks[chave] = cfg.get(
-                secao, chave, fallback=valores_hooks[chave], raw=True
-            )
+            valores_hooks[chave] = cfg.get(secao, chave, fallback=valores_hooks[chave], raw=True)
     except Exception:
         pass  # config quebrado: mostra os padrões, como o resto do show
-    opcoes += [
-        (chave.upper(), valor if valor != "" else "(vazio)")
-        for chave, valor in valores_hooks.items()
-    ]
+    opcoes += [(chave.upper(), valor if valor != "" else "(vazio)") for chave, valor in valores_hooks.items()]
     ap.emitir(
-        ap.painel("CONFIGURAÇÃO", pares=[
-            ("Perfil", perfil.nome_ativo() or "padrão"),
-            ("Arquivo", cfg_file),
-            ("Banco de downloads", os.path.join(pasta, "tidal_dl.db")),
-            ("Catálogo", os.path.join(pasta, "library.db")),
-        ]),
+        ap.painel(
+            "CONFIGURAÇÃO",
+            pares=[
+                ("Perfil", perfil.nome_ativo() or "padrão"),
+                ("Arquivo", cfg_file),
+                ("Banco de downloads", os.path.join(pasta, "tidal_dl.db")),
+                ("Catálogo", os.path.join(pasta, "library.db")),
+            ],
+        ),
         ap.painel(f"[{SECTION}]", pares=opcoes),
     )
     return 0
@@ -376,9 +408,7 @@ def _listar_perfis(cfg_file: str, como_json: bool) -> int:
             {
                 "ativo": ativo or "padrao",
                 "perfis": ["padrao", *existentes],
-                "pasta_dos_perfis": os.path.join(
-                    perfil.raiz_do_programa(cfg_file), perfil.PASTA
-                ),
+                "pasta_dos_perfis": os.path.join(perfil.raiz_do_programa(cfg_file), perfil.PASTA),
             }
         )
         return 0
@@ -395,8 +425,7 @@ def _listar_perfis(cfg_file: str, como_json: bool) -> int:
                 "Um perfil novo nasce na primeira vez que você o usa.",
             ],
         ),
-        ap.comando_sugerido(
-            "tidal-dl --perfil NOME <comando>", rotulo="Use outro perfil com"),
+        ap.comando_sugerido("tidal-dl --perfil NOME <comando>", rotulo="Use outro perfil com"),
     )
     return 0
 
@@ -436,14 +465,16 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
             from tidal_dl.settings import SECTION
 
             pasta = os.path.dirname(cfg_file)
-            ui.emit_json({
-                "perfil": perfil.nome_ativo() or "padrao",
-                "arquivo": cfg_file,
-                "estado": "ok",
-                "banco_de_downloads": os.path.join(pasta, "tidal_dl.db"),
-                "catalogo": os.path.join(pasta, "library.db"),
-                "opcoes": {SECTION: _opcoes_visiveis(st)},
-            })
+            ui.emit_json(
+                {
+                    "perfil": perfil.nome_ativo() or "padrao",
+                    "arquivo": cfg_file,
+                    "estado": "ok",
+                    "banco_de_downloads": os.path.join(pasta, "tidal_dl.db"),
+                    "catalogo": os.path.join(pasta, "library.db"),
+                    "opcoes": {SECTION: _opcoes_visiveis(st)},
+                }
+            )
             return 0
         return _config_show(cfg_file, st)
     if acao in ("set", "completar") and not os.path.exists(cfg_file):
@@ -466,21 +497,20 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
             if not chave or valor is None:
                 ui.error("Uso: tidal-dl config set CHAVE VALOR")
                 return 2
-            if chave.lower() == "quality" and not (
-                valor.isdigit() and 0 <= int(valor) <= 4
-            ):
+            if chave.lower() == "quality" and not (valor.isdigit() and 0 <= int(valor) <= 4):
                 ui.error("quality inválido: use 0, 1, 2, 3 ou 4")
                 return 2
             antigo = definir(
-                cfg_file, SECTION, chave, valor,
-                criar=bool(getattr(args, "nova", False)), extras=CHAVES_EXTRAS,
+                cfg_file,
+                SECTION,
+                chave,
+                valor,
+                criar=bool(getattr(args, "nova", False)),
+                extras=CHAVES_EXTRAS,
             )
             if chave.lower() == "accent_color":
                 ui.configure(accent=valor)
-            ui.ok(
-                f"{chave.lower()} = {valor}"
-                + (f" (antes: {antigo})" if antigo is not None else " (nova)")
-            )
+            ui.ok(f"{chave.lower()} = {valor}" + (f" (antes: {antigo})" if antigo is not None else " (nova)"))
             return 0
         if acao == "completar":
             # Canônico (igual ao qobuz): painel/JSON com o que entrou,
@@ -489,38 +519,42 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
             from ultra_core.configuracao import tabela_completa
 
             _tabela = tabela_completa(CHAVES_EXTRAS)
-            novas = {
-                chave: (_tabela[chave].padrao or "")
-                for chave in acrescentadas if chave in _tabela
-            }
+            novas = {chave: (_tabela[chave].padrao or "") for chave in acrescentadas if chave in _tabela}
             if getattr(args, "json", False):
-                ui.emit_json({
-                    "arquivo": cfg_file, "secao": SECTION,
-                    "acrescentadas": novas,
-                })
+                ui.emit_json(
+                    {
+                        "arquivo": cfg_file,
+                        "secao": SECTION,
+                        "acrescentadas": novas,
+                    }
+                )
                 return 0
             ap = ui.apresentacao()
             if not acrescentadas:
-                ap.emitir(ap.painel("CONFIG COMPLETO", pares=[
-                    ("Arquivo", cfg_file),
-                ], linhas=[
-                    "Todas as opções já estão no config.ini. "
-                    "Nada foi alterado.",
-                ]))
+                ap.emitir(
+                    ap.painel(
+                        "CONFIG COMPLETO",
+                        pares=[
+                            ("Arquivo", cfg_file),
+                        ],
+                        linhas=[
+                            "Todas as opções já estão no config.ini. Nada foi alterado.",
+                        ],
+                    )
+                )
                 return 0
-            ap.emitir(ap.painel(
-                "CONFIG COMPLETADO",
-                pares=[
-                    ("Arquivo", cfg_file),
-                    ("Seção", f"[{SECTION}]"),
-                    ("Acrescentadas", len(acrescentadas)),
-                    *(
-                        (chave, valor if valor != "" else "(vazio)")
-                        for chave, valor in novas.items()
-                    ),
-                ],
-                linhas=["Nenhuma opção que já existia foi alterada."],
-            ))
+            ap.emitir(
+                ap.painel(
+                    "CONFIG COMPLETADO",
+                    pares=[
+                        ("Arquivo", cfg_file),
+                        ("Seção", f"[{SECTION}]"),
+                        ("Acrescentadas", len(acrescentadas)),
+                        *((chave, valor if valor != "" else "(vazio)") for chave, valor in novas.items()),
+                    ],
+                    linhas=["Nenhuma opção que já existia foi alterada."],
+                )
+            )
             return 0
     except (ErroConfig, OSError) as exc:
         ui.error(str(exc))
@@ -536,13 +570,8 @@ async def cmd_config(args, paths: dict, http=None) -> int:
     # Assistente (reset): confirma antes de sobrescrever um config
     # completo, como o qobuz; -y/--yes pula, arquivo inexistente ou
     # assistente incompleto (retomada) não pergunta nada.
-    confirmar = (
-        not getattr(args, "yes", False)
-        and getattr(args, "acao", None) == "reset"
-    )
-    return await assistente.executar(
-        paths, confirmar_reset=confirmar, http=http
-    )
+    confirmar = not getattr(args, "yes", False) and getattr(args, "acao", None) == "reset"
+    return await assistente.executar(paths, confirmar_reset=confirmar, http=http)
 
 
 # ---------------------------------------------------------------------------
@@ -560,8 +589,7 @@ def _expand_sources(sources: list[str]) -> list[str]:
     return urls
 
 
-async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict,
-                         *, include_eps: bool = False):
+async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, include_eps: bool = False):
     """Baixa as fontes; com ``@fila``, esvazia também a fila do Atalho.
 
     Devolve o ``fila.Resultado`` quando a fila foi consumida (None quando
@@ -638,16 +666,12 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
             else:
                 palavras = _selecao.carregar_blacklist(settings.blacklist)
                 if palavras:
-                    ui.info(
-                        f"Blacklist: {len(palavras)} palavra(s) de {settings.blacklist}"
-                    )
+                    ui.info(f"Blacklist: {len(palavras)} palavra(s) de {settings.blacklist}")
             fontes = _expand_sources(args.SOURCE)
             from tidal_dl import fila as _fila
 
             if _fila.TOKEN in fontes:
-                resultado = await _baixar_fontes(
-                    tidal, fontes, paths, include_eps=args.eps
-                )
+                resultado = await _baixar_fontes(tidal, fontes, paths, include_eps=args.eps)
                 return 1 if resultado is None or resultado.falharam else 0
             summary = await tidal.download_urls(fontes, include_eps=args.eps)
             return 1 if summary["failed"] else 0
@@ -655,9 +679,7 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
             from tidal_dl import fila as _fila
 
             # Links dados depois de `baixar` vão antes da fila (como `dl LINK @fila`).
-            resultado = await _baixar_fontes(
-                tidal, [*getattr(args, "items", []), _fila.TOKEN], paths
-            )
+            resultado = await _baixar_fontes(tidal, [*getattr(args, "items", []), _fila.TOKEN], paths)
             if resultado is None:
                 # Fila ocupada por outro download (o aviso já foi mostrado):
                 # nada foi baixado, e um script não pode tomar isso por sucesso.
@@ -674,7 +696,8 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
                 settings.interactive_sort_date = True
             if args.QUERY:
                 ok = await tidal.interactive(
-                    " ".join(args.QUERY), args.type,
+                    " ".join(args.QUERY),
+                    args.type,
                     limit=getattr(args, "limit", None),
                 )
             else:
@@ -735,9 +758,7 @@ async def _api_retro(args, settings: TidalDLSettings, paths: dict):
         return None, None
     if getattr(args, "offline", False):
         return None, None
-    store = CredentialStore(
-        paths["credentials_file"], use_keyring=not settings.disable_keyring
-    )
+    store = CredentialStore(paths["credentials_file"], use_keyring=not settings.disable_keyring)
     try:
         creds = store.load()
     except Exception:  # credencial ilegível = sem login p/ o retroativo
@@ -762,8 +783,7 @@ async def _api_retro(args, settings: TidalDLSettings, paths: dict):
 
 
 _FLAGS_COM_VALOR_GLOBAIS = frozenset(
-    {"--perfil", "--profile", "--proxy", "--ui", "--log-level",
-     "--sync-db", "--find-duplicates", "--watch"}
+    {"--perfil", "--profile", "--proxy", "--ui", "--log-level", "--sync-db", "--find-duplicates", "--watch"}
 )
 
 
@@ -854,9 +874,7 @@ def _startup_timing(stage: str, started: Optional[float] = None) -> None:
     if elapsed is None:
         logging.getLogger(__name__).warning("[startup-timing] %s", stage)
     else:
-        logging.getLogger(__name__).warning(
-            "[startup-timing] %s: %.3fs", stage, elapsed
-        )
+        logging.getLogger(__name__).warning("[startup-timing] %s: %.3fs", stage, elapsed)
 
 
 async def _async_main(argv: Optional[list[str]] = None) -> int:
@@ -887,22 +905,21 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         _partida.ligar()
         _partida.fase("preparando")
         _partida.iniciar_batimento()
-    ui.configure(quiet=args.quiet or modo_atalho, verbose=args.verbose,
-                 color=False if args.no_color or modo_atalho else None)
+    ui.configure(
+        quiet=args.quiet or modo_atalho,
+        verbose=args.verbose,
+        color=False if args.no_color or modo_atalho else None,
+    )
     from tidal_dl.commands import normalizar_ui
 
-    _densidade, _layout = normalizar_ui(
-        getattr(args, "ui", None), getattr(args, "interactive_layout", None)
-    )
+    _densidade, _layout = normalizar_ui(getattr(args, "ui", None), getattr(args, "interactive_layout", None))
     if _densidade:
         ui.configure(ui_mode=_densidade)
     if _layout:
         ui.configure(layout_interativo=_layout)
         args.interactive_layout = _layout
     nivel_log = getattr(args, "log_level", None)
-    ui.install_logging(
-        level=getattr(logging, nivel_log) if nivel_log else None
-    )
+    ui.install_logging(level=getattr(logging, nivel_log) if nivel_log else None)
 
     command = args.command
     paths = get_config_paths()
@@ -938,27 +955,30 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
 
     # Primeira vez = sem config.ini OU assistente interrompido no meio
     # (marca de retomada: cor/login já feitos não se repetem).
-    first_run = not os.path.isfile(
-        paths["config_file"]
-    ) or bool(assistente.etapa_pendente(paths["config_file"]))
+    first_run = not os.path.isfile(paths["config_file"]) or bool(
+        assistente.etapa_pendente(paths["config_file"])
+    )
     # Comandos de leitura/manutenção não disparam o assistente de primeira
     # vez: `config path/get`, `completion`, `update` e `doctor` têm que
     # funcionar (e ser scriptáveis) antes de existir config.ini.
     # `logout` também: apagar o login tem que funcionar sem config (e com
     # ele quebrado), como no qobuz-dl-ultra.
     sem_assistente = command in (
-        "config", "cfg", "completion", "update", "upgrade", "doctor",
-        "check", "logout",
+        "config",
+        "cfg",
+        "completion",
+        "update",
+        "upgrade",
+        "doctor",
+        "check",
+        "logout",
     )
     if getattr(args, "reset", False) or (
-        first_run and not sem_assistente
-        and (command or sys.stdin.isatty())
+        first_run and not sem_assistente and (command or sys.stdin.isatty())
     ):
         import argparse as _argparse
 
-        rc = await cmd_config(
-            _argparse.Namespace(show=False, acao="reset", yes=True), paths
-        )
+        rc = await cmd_config(_argparse.Namespace(show=False, acao="reset", yes=True), paths)
         if getattr(args, "reset", False):
             if rc == 0 and not assistente.etapa_pendente(paths["config_file"]):
                 from tidal_dl.welcome import print_welcome
@@ -988,9 +1008,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # Flags legadas `--sync-db [PASTA]`/`--find-duplicates [PASTA]`/
     # `--watch [PASTA]`: o mesmo que os subcomandos, quando há um (igual
     # ao qobuz, a flag manda sobre o subcomando).
-    for flag, comando in (("sync_db", "sync-db"),
-                          ("find_duplicates", "find-duplicates"),
-                          ("watch", "watch")):
+    for flag, comando in (("sync_db", "sync-db"), ("find_duplicates", "find-duplicates"), ("watch", "watch")):
         valor = getattr(args, flag, None)
         if valor:
             command = comando
@@ -1010,9 +1028,11 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
 
     try:
         if command in OFFLINE or command == "login":
-            settings = TidalDLSettings.from_config(paths["config_file"]) if os.path.exists(
-                paths["config_file"]
-            ) else TidalDLSettings()
+            settings = (
+                TidalDLSettings.from_config(paths["config_file"])
+                if os.path.exists(paths["config_file"])
+                else TidalDLSettings()
+            )
             # Sem validate(): comando offline (doctor!) roda mesmo com
             # config quebrado -- só o que afeta a tela é aplicado aqui.
             if getattr(args, "proxy", None):
@@ -1023,7 +1043,12 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 # doctor/config/logout/completion rodam mesmo com o proxy
                 # do config quebrado; quem usa rede recebe o erro claro.
                 if command not in (
-                    "doctor", "check", "config", "logout", "completion", "stats",
+                    "doctor",
+                    "check",
+                    "config",
+                    "logout",
+                    "completion",
+                    "stats",
                 ):
                     raise
             if getattr(args, "interactive_layout", None):
@@ -1034,7 +1059,9 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             kind = OFFLINE.get(command, "login")
             from tidal_dl import doctor
 
-            directory = os.path.expanduser(doctor.resolve_directory(paths["config_file"]) or settings.directory)
+            directory = os.path.expanduser(
+                doctor.resolve_directory(paths["config_file"]) or settings.directory
+            )
             if kind == "login":
                 return await cmd_login(args, settings, paths)
             if kind == "logout":
@@ -1080,7 +1107,10 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 api, http = await _api_retro(args, settings, paths)
                 try:
                     return await cmd_lyrics(
-                        args, directory=directory, settings=settings, api=api,
+                        args,
+                        directory=directory,
+                        settings=settings,
+                        api=api,
                         journal_base=paths["config_path"],
                     )
                 finally:
@@ -1100,9 +1130,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     except AuthenticationError:
                         return await cmd_inspect(args, directory=directory)
                     try:
-                        return await cmd_inspect(
-                            args, directory=directory, api=tidal.api
-                        )
+                        return await cmd_inspect(args, directory=directory, api=tidal.api)
                     finally:
                         await tidal.aclose()
                 return await cmd_inspect(args, directory=directory)
@@ -1112,7 +1140,10 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 api, http = await _api_retro(args, settings, paths)
                 try:
                     return await cmd_tags(
-                        args, directory=directory, settings=settings, api=api,
+                        args,
+                        directory=directory,
+                        settings=settings,
+                        api=api,
                         journal_base=paths["config_path"],
                     )
                 finally:
@@ -1129,15 +1160,11 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             if kind == "find-duplicates":
                 from tidal_dl.duplicates_cmd import cmd_find_duplicates
 
-                return await cmd_find_duplicates(
-                    getattr(args, "DIR", None) or directory
-                )
+                return await cmd_find_duplicates(getattr(args, "DIR", None) or directory)
             if kind == "cleanup":
                 from tidal_dl.library_cleanup import cmd_cleanup
 
-                return await cmd_cleanup(
-                    args, directory=getattr(args, "DIR", None) or directory
-                )
+                return await cmd_cleanup(args, directory=getattr(args, "DIR", None) or directory)
             if kind == "organize":
                 from tidal_dl.library_organizer import cmd_organize
 
@@ -1191,20 +1218,22 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 fixes = []
                 if getattr(args, "fix", False):
                     fixes = doctor.apply_fixes(
-                        config_file=paths["config_file"], directory=directory,
+                        config_file=paths["config_file"],
+                        directory=directory,
                         credentials_file=paths["credentials_file"],
                     )
                 results = doctor.run_checks(
-                    config_file=paths["config_file"], downloads_db=paths["tidal_db"],
-                    library_db=paths["library_db"], directory=directory,
+                    config_file=paths["config_file"],
+                    downloads_db=paths["tidal_db"],
+                    library_db=paths["library_db"],
+                    directory=directory,
                     credentials_file=paths["credentials_file"],
                     use_keyring=not settings.disable_keyring,
                 )
                 if getattr(args, "json", False):
                     saida = doctor.to_json(results)
                     if getattr(args, "fix", False):
-                        saida = {"verificacoes": saida,
-                                 "correcoes": [vars(f) for f in fixes]}
+                        saida = {"verificacoes": saida, "correcoes": [vars(f) for f in fixes]}
                     print(json.dumps(saida, ensure_ascii=False, indent=2))
                     return 1 if any(r.level == doctor.FAIL for r in results) else 0
                 codigo = doctor.render(results)
@@ -1215,7 +1244,9 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 args.no_sentinel = True
             if kind == "scan":
                 return await cmd_scan(
-                    args, directory=directory, quality=settings.quality,
+                    args,
+                    directory=directory,
+                    quality=settings.quality,
                     downloads_db=None if settings.no_database else paths["tidal_db"],
                 )
             return await cmd_library(args, directory=directory)
@@ -1239,17 +1270,13 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             cfg_hooks = configparser.ConfigParser(interpolation=None)
             cfg_hooks.read(paths["config_file"], encoding="utf-8")
             secao_hooks = SECTION if cfg_hooks.has_section(SECTION) else "DEFAULT"
-            automacao = _hooks.preparar(
-                args, cfg_hooks, secao_hooks, _versao_pacote
-            )
+            automacao = _hooks.preparar(args, cfg_hooks, secao_hooks, _versao_pacote)
             # Modo Atalho do iOS (--atalho): banner de progresso + resumo
             # em texto puro (None, e custo zero, quando desligado).
             from tidal_dl import _partida
             from tidal_dl import atalho as _atalho
 
-            modo = _atalho.preparar(
-                args, _versao_pacote, automacao_ativa=automacao is not None
-            )
+            modo = _atalho.preparar(args, _versao_pacote, automacao_ativa=automacao is not None)
             _partida.parar()  # o modo completo assume o banner (ou não há banner)
             sessao_ok = False
             interrompida = False
@@ -1312,9 +1339,7 @@ def main() -> None:
         # Última rede: exceção inesperada vira mensagem limpa + código 1,
         # nunca traceback cru no terminal (o detalhe vai p/ o log, que só
         # aparece com -v/--log-level DEBUG).
-        logging.getLogger(__name__).debug(
-            "Erro inesperado", exc_info=True
-        )
+        logging.getLogger(__name__).debug("Erro inesperado", exc_info=True)
         ui.error(f"Erro inesperado: {exc}")
         codigo = 1
     finally:

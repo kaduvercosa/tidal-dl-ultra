@@ -87,9 +87,7 @@ from ultra_core.biblioteca.nomes import (
 # Qualidade real também no nome da faixa (renomeada após o probe):
 # {format}/{quality_tag}/{quality} além de {bit_depth}/{sampling_rate}.
 FOLDER_PLACEHOLDERS = frozenset(_FOLDER_PLACEHOLDERS_NUCLEO)
-TRACK_PLACEHOLDERS = frozenset(
-    set(_TRACK_PLACEHOLDERS_NUCLEO) | {"format", "quality_tag", "quality"}
-)
+TRACK_PLACEHOLDERS = frozenset(set(_TRACK_PLACEHOLDERS_NUCLEO) | {"format", "quality_tag", "quality"})
 
 # Pasta de playlist padrão: "Playlist/<nome>", singular, igual ao qobuz
 # (antes era "Playlists/{playlist_title}"; a chave playlist_folder do
@@ -100,20 +98,37 @@ DEFAULT_PLAYLIST_FOLDER = TEMPLATE_PASTA_PLAYLIST
 # padrões do qobuz-dl-ultra (lá configuráveis em config.ini; aqui ainda não
 # há a chave -- a tabela comum do núcleo não a traz).
 DEFAULT_VARIOUS_ARTISTS_ALIASES = (
-    "Various Artists", "VA", "Artisti Vari", "Vários Artistas",
+    "Various Artists",
+    "VA",
+    "Artisti Vari",
+    "Vários Artistas",
     "Varios Artistas",
 )
 
 __all__ = [
-    "API_URL", "LISTEN_URL", "AUTH_URL", "IMAGE_URL",
-    "QUALITY_MAP", "QUALITY_BY_NAME", "QUALITY_LABELS", "QUALITY_NAMES",
+    "API_URL",
+    "LISTEN_URL",
+    "AUTH_URL",
+    "IMAGE_URL",
+    "QUALITY_MAP",
+    "QUALITY_BY_NAME",
+    "QUALITY_LABELS",
+    "QUALITY_NAMES",
     "DEFAULT_QUALITY",
-    "DOLBY_CODECS", "DOLBY_ATMOS_TIER",
-    "DEFAULT_FOLDER", "DEFAULT_TRACK", "DEFAULT_MULTIPLE_DISC_TRACK",
-    "DEFAULT_PLAYLIST_FOLDER", "FOLDER_PLACEHOLDERS", "TRACK_PLACEHOLDERS",
-    "OK_MAX_CHARACTER_LENGTH", "MARK_IN_PROGRESS", "MARK_INCOMPLETE",
+    "DOLBY_CODECS",
+    "DOLBY_ATMOS_TIER",
+    "DEFAULT_FOLDER",
+    "DEFAULT_TRACK",
+    "DEFAULT_MULTIPLE_DISC_TRACK",
+    "DEFAULT_PLAYLIST_FOLDER",
+    "FOLDER_PLACEHOLDERS",
+    "TRACK_PLACEHOLDERS",
+    "OK_MAX_CHARACTER_LENGTH",
+    "MARK_IN_PROGRESS",
+    "MARK_INCOMPLETE",
     "DEFAULT_VARIOUS_ARTISTS_ALIASES",
-    "TMP_PREFIX", "CHUNK_SIZE",
+    "TMP_PREFIX",
+    "CHUNK_SIZE",
 ]
 
 # Prefixo de arquivo temporário (sem ponto: o iOS/Arquivos esconde arquivos

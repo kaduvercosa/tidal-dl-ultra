@@ -18,8 +18,12 @@ def run(c):
 
 def paths_for(tmp_path):
     base = tmp_path / "cfg"
-    return {"credentials_file": str(base / "credentials.json"), "tidal_db": str(tmp_path / "t.db"),
-            "config_file": str(base / "config.ini"), "library_db": str(base / "library.db")}
+    return {
+        "credentials_file": str(base / "credentials.json"),
+        "tidal_db": str(tmp_path / "t.db"),
+        "config_file": str(base / "config.ini"),
+        "library_db": str(base / "library.db"),
+    }
 
 
 def make(tmp_path, **kw):
@@ -65,6 +69,7 @@ def test_album_inexistente_devolve_false(tmp_path):
     def h(method, url, params, data, headers):
         if url.endswith("/albums/404"):
             from fakes import jresp
+
             return jresp({"userMessage": "nao"}, 404)
         return orig(method, url, params, data, headers)
 
@@ -105,8 +110,16 @@ def test_faixa_e_playlist_e_artista(tmp_path):
 def test_lucky_e_busca_vazia(tmp_path):
     sc, t = make(tmp_path)
     assert run(t.lucky("art", "album")) is True
-    assert core.TidalDL.describe("album", {"id": 1, "title": "X", "artist": {"name": "A"},
-                                           "releaseDate": "2020-01-01", "audioQuality": "LOSSLESS"})[1].startswith("A - X")
+    assert core.TidalDL.describe(
+        "album",
+        {
+            "id": 1,
+            "title": "X",
+            "artist": {"name": "A"},
+            "releaseDate": "2020-01-01",
+            "audioQuality": "LOSSLESS",
+        },
+    )[1].startswith("A - X")
 
 
 def test_interactive_com_selecao(tmp_path, monkeypatch):
@@ -166,31 +179,40 @@ def test_interactive_search_navega_para_nova_busca_e_menu(tmp_path, monkeypatch)
 
 
 def test_search_option_usa_qualidade_por_item_e_tags_do_catalogo():
-    album = core.TidalDL._search_option("album", {
-        "id": 1,
-        "title": "Álbum",
-        "audioQuality": "LOSSLESS",
-        "mediaMetadata": {"tags": ["HIRES_LOSSLESS"]},
-    })
-    track = core.TidalDL._search_option("track", {
-        "id": 2,
-        "title": "Faixa",
-        "audioQuality": "HIGH",
-        "artist": {"name": "Artista"},
-        "album": {"title": "Álbum", "releaseDate": "2020-05-01"},
-    })
+    album = core.TidalDL._search_option(
+        "album",
+        {
+            "id": 1,
+            "title": "Álbum",
+            "audioQuality": "LOSSLESS",
+            "mediaMetadata": {"tags": ["HIRES_LOSSLESS"]},
+        },
+    )
+    track = core.TidalDL._search_option(
+        "track",
+        {
+            "id": 2,
+            "title": "Faixa",
+            "audioQuality": "HIGH",
+            "artist": {"name": "Artista"},
+            "album": {"title": "Álbum", "releaseDate": "2020-05-01"},
+        },
+    )
     assert album["meta"]["quality"] == "FLAC 24b"
     assert track["meta"]["quality"] == "AAC 320k"
     assert track["meta"]["year"] == "2020"
     assert track["meta"]["date"] == "2020-05-01"
     assert len(album["meta"]["quality"]) <= 9
 
-    without_date = core.TidalDL._search_option("track", {
-        "id": 3,
-        "title": "Sem data",
-        "audioQuality": "LOSSLESS",
-        "album": {"title": "Álbum sem data"},
-    })
+    without_date = core.TidalDL._search_option(
+        "track",
+        {
+            "id": 3,
+            "title": "Sem data",
+            "audioQuality": "LOSSLESS",
+            "album": {"title": "Álbum sem data"},
+        },
+    )
     assert without_date["meta"]["year"] == "?"
     assert without_date["meta"]["date"] == ""
 
@@ -212,28 +234,33 @@ def test_tabela_interativa_fecha_borda_e_explica_atalhos(monkeypatch):
 
     tamanho = SimpleNamespace(columns=180, rows=24)
     monkeypatch.setattr(
-        core, "get_app",
+        core,
+        "get_app",
         lambda: SimpleNamespace(output=SimpleNamespace(get_size=lambda: tamanho)),
     )
     monkeypatch.setattr(core, "Application", CapturingApplication)
-    run(core._tui_select(
-        "TESTE",
-        [{"id": "1", "meta": {"title": "Faixa", "quality": "FLAC 24b"}}],
-        is_multi=True,
-        item_category="track",
-    ))
+    run(
+        core._tui_select(
+            "TESTE",
+            [{"id": "1", "meta": {"title": "Faixa", "quality": "FLAC 24b"}}],
+            is_multi=True,
+            item_category="track",
+        )
+    )
     assert renderizado["tabela"].rstrip().endswith("┘")
     assert "Espaço marcar" in renderizado["rodape"]
     assert "n nova busca" in renderizado["rodape"]
     assert "b artista" in renderizado["rodape"]
 
     renderizado.clear()
-    run(core._tui_select(
-        "TIPO",
-        ["Álbuns", "Faixas", "Artistas"],
-        is_multi=False,
-        item_category="filter",
-    ))
+    run(
+        core._tui_select(
+            "TIPO",
+            ["Álbuns", "Faixas", "Artistas"],
+            is_multi=False,
+            item_category="filter",
+        )
+    )
     assert "Enter selecionar" in renderizado["rodape"]
     assert "Esc voltar" in renderizado["rodape"]
     assert "ordenar" not in renderizado["rodape"]
@@ -253,14 +280,12 @@ def test_tabela_interativa_fatia_itens_visiveis_e_fecha_borda_inferior(monkeypat
 
     tamanho = SimpleNamespace(columns=140, rows=24)
     monkeypatch.setattr(
-        core, "get_app",
+        core,
+        "get_app",
         lambda: SimpleNamespace(output=SimpleNamespace(get_size=lambda: tamanho)),
     )
     monkeypatch.setattr(core, "Application", CapturingApplication)
-    opcoes = [
-        {"id": str(i), "meta": {"title": f"Faixa {i}", "quality": "FLAC 24b"}}
-        for i in range(1, 100)
-    ]
+    opcoes = [{"id": str(i), "meta": {"title": f"Faixa {i}", "quality": "FLAC 24b"}} for i in range(1, 100)]
     run(core._tui_select("TESTE", opcoes, is_multi=True, item_category="track"))
     texto = renderizado["tabela"]
     assert "Faixa 1" in texto
@@ -269,23 +294,29 @@ def test_tabela_interativa_fatia_itens_visiveis_e_fecha_borda_inferior(monkeypat
 
 
 def test_search_option_track_usa_stream_start_date_e_copyright():
-    t1 = core.TidalDL._search_option("track", {
-        "id": 10,
-        "title": "Faixa",
-        "audioQuality": "LOSSLESS",
-        "streamStartDate": "2018-11-23T00:00:00.000+0000",
-        "album": {"title": "Bluesman"},
-    })
+    t1 = core.TidalDL._search_option(
+        "track",
+        {
+            "id": 10,
+            "title": "Faixa",
+            "audioQuality": "LOSSLESS",
+            "streamStartDate": "2018-11-23T00:00:00.000+0000",
+            "album": {"title": "Bluesman"},
+        },
+    )
     assert t1["meta"]["year"] == "2018"
     assert t1["meta"]["date"] == "2018-11-23"
 
-    t2 = core.TidalDL._search_option("track", {
-        "id": 11,
-        "title": "Faixa 2",
-        "audioQuality": "LOSSLESS",
-        "copyright": "(P) 2022 Selo",
-        "album": {"title": "QVVJFA?"},
-    })
+    t2 = core.TidalDL._search_option(
+        "track",
+        {
+            "id": 11,
+            "title": "Faixa 2",
+            "audioQuality": "LOSSLESS",
+            "copyright": "(P) 2022 Selo",
+            "album": {"title": "QVVJFA?"},
+        },
+    )
     assert t2["meta"]["year"] == "2022"
 
 
@@ -310,16 +341,26 @@ def test_search_prompt_compacto_e_fallback():
 
 
 def test_search_option_track_role_igual_qobuz():
-    t_main = core.TidalDL._search_option("track", {
-        "id": 1, "title": "En Tu Mira", "audioQuality": "LOSSLESS",
-        "artists": [{"id": 1, "name": "Baco", "type": "MAIN"}],
-    })
+    t_main = core.TidalDL._search_option(
+        "track",
+        {
+            "id": 1,
+            "title": "En Tu Mira",
+            "audioQuality": "LOSSLESS",
+            "artists": [{"id": 1, "name": "Baco", "type": "MAIN"}],
+        },
+    )
     assert t_main["meta"]["role"] == "Principal"
 
-    t_feat = core.TidalDL._search_option("track", {
-        "id": 2, "title": "Feat", "audioQuality": "LOSSLESS",
-        "artists": [{"id": 2, "name": "Convidado", "type": "FEATURED"}],
-    })
+    t_feat = core.TidalDL._search_option(
+        "track",
+        {
+            "id": 2,
+            "title": "Feat",
+            "audioQuality": "LOSSLESS",
+            "artists": [{"id": 2, "name": "Convidado", "type": "FEATURED"}],
+        },
+    )
     assert t_feat["meta"]["role"] == "Feat."
 
 
@@ -327,7 +368,8 @@ def test_tags_sem_marcador_no_indice():
     from tidal_dl.tags_cmd import _sem_marcador_no_indice
 
     assert _sem_marcador_no_indice(["[+] [1/12] Faixa.flac", "   detalhe"]) == [
-        "[1/12] Faixa.flac", "   detalhe",
+        "[1/12] Faixa.flac",
+        "   detalhe",
     ]
     assert _sem_marcador_no_indice(["\x1b[32m[+]\x1b[0m [2/12] Faixa.flac"]) == [
         "\x1b[32m[2/12]\x1b[0m Faixa.flac",
@@ -339,15 +381,16 @@ def test_refresh_renovado_e_persistido(tmp_path):
     paths = paths_for(tmp_path)
     store = CredentialStore(paths["credentials_file"])
     import time
+
     store.save(Credentials("velho", "ref", time.time() + 10, "7", "BR"))
     t = TidalDL(sc.settings, paths=paths, http=sc.client)
     run(t.initialize())  # token perto de expirar: renova e grava
     assert store.load().access_token == "novo"
 
 
-
-
 def test_read_url_file(tmp_path):
     f = tmp_path / "u.txt"
-    f.write_text("# comentário\nhttps://tidal.com/browse/album/1  # inline\n\n  https://tidal.com/browse/track/2 \n")
+    f.write_text(
+        "# comentário\nhttps://tidal.com/browse/album/1  # inline\n\n  https://tidal.com/browse/track/2 \n"
+    )
     assert read_url_file(str(f)) == ["https://tidal.com/browse/album/1", "https://tidal.com/browse/track/2"]

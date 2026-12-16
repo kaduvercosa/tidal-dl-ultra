@@ -122,8 +122,7 @@ def _titulo_etapa(numero: int, nome: str) -> None:
 
     ui.emit_always("")
     ui.emit_always(
-        f"{ui.padrao.accent.escape}{ui.c(NEGRITO)}"
-        f"[ ETAPA {numero} DE 6 · {nome} ]{ui.c(ui_reset())}"
+        f"{ui.padrao.accent.escape}{ui.c(NEGRITO)}[ ETAPA {numero} DE 6 · {nome} ]{ui.c(ui_reset())}"
     )
     ui.emit_always("")
 
@@ -186,9 +185,7 @@ def escolher_cor(atual: str = "") -> str:
     def ler(prompt: str) -> str:
         texto = prompt.strip().rstrip(":").strip()
         if atual_idx and "Escolha" in texto:
-            texto = texto.replace(
-                "[Enter = 1 padrão]", f"[Enter = {atual_idx} atual]"
-            )
+            texto = texto.replace("[Enter = 1 padrão]", f"[Enter = {atual_idx} atual]")
             resposta = _perguntar("", texto)
             return resposta or str(atual_idx)
         return _perguntar("", texto)
@@ -200,9 +197,7 @@ def escolher_cor(atual: str = "") -> str:
                 _titulo_etapa(1, "COR DE DESTAQUE")
             elif limpa.startswith("Aparece em nomes de faixas"):
                 ui.emit_always("    Aparece em comandos, títulos e rótulos.")
-                ui.emit_always(
-                    "    As explicações ficam na cor padrão do terminal."
-                )
+                ui.emit_always("    As explicações ficam na cor padrão do terminal.")
             else:
                 ui.emit_always(linha)
 
@@ -249,9 +244,7 @@ async def fazer_login(
     :class:`AuthenticationError`/:class:`ValueError` em falha e
     :class:`_Interrompido` em Ctrl+C/EOF.
     """
-    store = CredentialStore(
-        paths["credentials_file"], use_keyring=not settings.disable_keyring
-    )
+    store = CredentialStore(paths["credentials_file"], use_keyring=not settings.disable_keyring)
     http = http or create_client(proxy=proxy_efetivo(settings))
     try:
         if metodo == METHOD_DEVICE:
@@ -271,9 +264,7 @@ async def fazer_login(
                 ui.emit_always("")
                 ui.emit_always("Aguardando autorização...")
 
-            creds = await login_device(
-                http, show_code=show_code, sleep=asyncio.sleep
-            )
+            creds = await login_device(http, show_code=show_code, sleep=asyncio.sleep)
         else:
 
             def show_url(url: str) -> None:
@@ -291,9 +282,7 @@ async def fazer_login(
                 ui.emit_always("")
                 ui.emit_always(url)
                 ui.emit_always("")
-                ui.emit_always(
-                    "Se o app do Tidal abrir sozinho no fim, abra o link"
-                )
+                ui.emit_always("Se o app do Tidal abrir sozinho no fim, abra o link")
                 ui.emit_always("de novo em outro navegador ou em aba anônima.")
                 ui.emit_always("")
 
@@ -307,9 +296,7 @@ async def fazer_login(
             async def ask() -> str:
                 return _perguntar("Cole a URL completa aqui")
 
-            creds = await login_pkce(
-                http, show_url=show_url, ask_redirect=ask, on_error=on_error
-            )
+            creds = await login_pkce(http, show_url=show_url, ask_redirect=ask, on_error=on_error)
     except (EOFError, KeyboardInterrupt) as exc:
         raise _Interrompido from exc
     finally:
@@ -318,9 +305,7 @@ async def fazer_login(
     return creds, where
 
 
-def _login_existente(
-    settings: TidalDLSettings, paths: dict
-) -> Optional[Credentials]:
+def _login_existente(settings: TidalDLSettings, paths: dict) -> Optional[Credentials]:
     """Login já salvo (keyring ou arquivo), mesmo se o INI desliga o keyring."""
     store = CredentialStore(
         paths["credentials_file"],
@@ -348,9 +333,7 @@ def _armazenamento_definido(config_file: str) -> bool:
         return False
 
 
-def _perguntar_armazenamento(
-    st: TidalDLSettings, config_file: str, ja_definido: bool = False
-) -> None:
+def _perguntar_armazenamento(st: TidalDLSettings, config_file: str, ja_definido: bool = False) -> None:
     """Keyring × credentials.json, como no qobuz (nota no a-Shell)."""
     if is_ios():
         st.disable_keyring = True
@@ -396,8 +379,7 @@ async def _etapa_login(
             else "por dispositivo (só AAC)"
         )
         ui.emit_always(
-            f"Você já está logado (usuário {existente.user_id}, "
-            f"país {existente.country_code}, {metodo_txt})."
+            f"Você já está logado (usuário {existente.user_id}, país {existente.country_code}, {metodo_txt})."
         )
         ui.emit_always("")
         if _sim_nao("Manter este login? [Enter = sim, n = trocar]"):
@@ -413,8 +395,7 @@ async def _etapa_login(
                 "  2  Por código de dispositivo",
                 "     Mais simples, mas limita a AAC 320 kbps.",
                 "  3  Pular por enquanto",
-                "     Você configura o resto e entra depois com: "
-                + _accent("tidal-dl login"),
+                "     Você configura o resto e entra depois com: " + _accent("tidal-dl login"),
                 "",
                 "Escolha (1-3) [Enter = 1]",
             ],
@@ -423,15 +404,10 @@ async def _etapa_login(
         )
         ui.emit_always("")
         if escolha == "3":
-            ui.emit_always(
-                "Sem login por enquanto. Para entrar depois: "
-                + _accent("tidal-dl login")
-            )
+            ui.emit_always("Sem login por enquanto. Para entrar depois: " + _accent("tidal-dl login"))
             return None, ""
         metodo = METHOD_PKCE if escolha == "1" else METHOD_DEVICE
-        _perguntar_armazenamento(
-            st, paths["config_file"], ja_definido=armazenamento_definido
-        )
+        _perguntar_armazenamento(st, paths["config_file"], ja_definido=armazenamento_definido)
         try:
             creds, where = await fazer_login(st, paths, metodo, http=http)
         except (AuthenticationError, ValueError) as exc:
@@ -450,11 +426,7 @@ async def _etapa_login(
             else "por dispositivo (só AAC)"
         )
         ui.emit_always(
-            "    "
-            + _rotulo(
-                f"Conta: usuário {creds.user_id} · país "
-                f"{creds.country_code} · {metodo_txt}"
-            )
+            "    " + _rotulo(f"Conta: usuário {creds.user_id} · país {creds.country_code} · {metodo_txt}")
         )
         ui.emit_always("    " + _rotulo(f"Token salvo em: {_onde_token(where)}"))
         return creds, creds.auth_method
@@ -506,10 +478,7 @@ def _etapa_pastas(st: TidalDLSettings) -> None:
 def _etapa_qualidade(st: TidalDLSettings, metodo_login: str) -> None:
     _titulo_etapa(4, "QUALIDADE")
     if metodo_login == METHOD_DEVICE:
-        ui.emit_always(
-            "Seu login é por dispositivo: o áudio fica limitado a "
-            "AAC 320 kbps."
-        )
+        ui.emit_always("Seu login é por dispositivo: o áudio fica limitado a AAC 320 kbps.")
         ui.emit_always("")
     linhas = [f"  {k}  {v}" for k, v in QUALITY_LABELS.items()]
     escolha = _escolha(
@@ -521,12 +490,13 @@ def _etapa_qualidade(st: TidalDLSettings, metodo_login: str) -> None:
     ui.emit_always("")
     while True:
         vq = (
-            _perguntar(
-                "Qualidade de vídeo: low, medium ou high "
-                f"[Enter = {st.video_quality.lower()}]"
+            (
+                _perguntar(f"Qualidade de vídeo: low, medium ou high [Enter = {st.video_quality.lower()}]")
+                or st.video_quality.lower()
             )
-            or st.video_quality.lower()
-        ).strip().lower()
+            .strip()
+            .lower()
+        )
         if vq in ("low", "medium", "high"):
             st.video_quality = vq.upper()
             break
@@ -564,11 +534,14 @@ _EXEMPLO_FAIXA = {
 def _formato(pergunta: str, atual: str, permitidos, exemplo_valores: dict) -> str:
     while True:
         exemplo = render_template(atual, exemplo_valores).strip()
-        valor = _perguntar(
-            pergunta,
-            "  " + _rotulo(f"Atual: {atual}"),
-            "  " + _rotulo(f"Exemplo: {exemplo}"),
-        ) or atual
+        valor = (
+            _perguntar(
+                pergunta,
+                "  " + _rotulo(f"Atual: {atual}"),
+                "  " + _rotulo(f"Exemplo: {exemplo}"),
+            )
+            or atual
+        )
         ruins = validate_template(valor, permitidos)
         if valor.strip() and not ruins:
             ui.emit_always("")
@@ -592,16 +565,13 @@ def _etapa_nomes(st: TidalDLSettings) -> None:
         FOLDER_PLACEHOLDERS,
         _EXEMPLO_PASTA,
     )
-    st.track_format = _formato(
-        "Formato da faixa", st.track_format, TRACK_PLACEHOLDERS, _EXEMPLO_FAIXA
-    )
+    st.track_format = _formato("Formato da faixa", st.track_format, TRACK_PLACEHOLDERS, _EXEMPLO_FAIXA)
 
 
 def _etapa_preferencias(st: TidalDLSettings) -> None:
     _titulo_etapa(6, "PREFERÊNCIAS")
     st.lyrics = _sim_nao(
-        "Baixar letras junto com as faixas? (s/n) "
-        f"[Enter = {'s' if st.lyrics else 'n'}]",
+        f"Baixar letras junto com as faixas? (s/n) [Enter = {'s' if st.lyrics else 'n'}]",
         padrao_sim=st.lyrics,
     )
     ui.emit_always("")
@@ -609,8 +579,7 @@ def _etapa_preferencias(st: TidalDLSettings) -> None:
         bruto = _perguntar(
             "Downloads ao mesmo tempo (1 a 16)",
             "  1 baixa um por vez, com barra de progresso.",
-            "  Mais que 1 baixa em paralelo, com a árvore de faixas. "
-            f"[Enter = {st.max_workers}]",
+            f"  Mais que 1 baixa em paralelo, com a árvore de faixas. [Enter = {st.max_workers}]",
         ) or str(st.max_workers)
         if bruto.isdigit() and 1 <= int(bruto) <= 16:
             st.max_workers = int(bruto)
@@ -621,12 +590,16 @@ def _etapa_preferencias(st: TidalDLSettings) -> None:
     ui.emit_always("")
     while True:
         layout = (
-            _perguntar(
-                "Layout da busca interativa: auto, cartao, compacto ou "
-                f"tabela [Enter = {st.interactive_layout}]"
+            (
+                _perguntar(
+                    "Layout da busca interativa: auto, cartao, compacto ou "
+                    f"tabela [Enter = {st.interactive_layout}]"
+                )
+                or st.interactive_layout
             )
-            or st.interactive_layout
-        ).strip().lower()
+            .strip()
+            .lower()
+        )
         if layout in ("auto", "cartao", "compacto", "tabela"):
             st.interactive_layout = layout
             break
@@ -662,19 +635,14 @@ def _boas_vindas(retomando: int) -> None:
     linhas.append("Ctrl+C sai sem perder o que já foi feito.")
     if retomando:
         linhas.append("")
-        linhas.append(
-            f"Retomando da etapa {retomando}: cor e login já feitos "
-            "não se repetem."
-        )
+        linhas.append(f"Retomando da etapa {retomando}: cor e login já feitos não se repetem.")
     _caixa("TIDAL-DL-ULTRA · PRIMEIRA CONFIGURAÇÃO", linhas)
     ui.emit_always("")
     if not _sim_nao("Começar? [Enter = sim]"):
         raise _Interrompido
 
 
-def _resumo(
-    st: TidalDLSettings, creds: Optional[Credentials], metodo_login: str
-) -> bool:
+def _resumo(st: TidalDLSettings, creds: Optional[Credentials], metodo_login: str) -> bool:
     if creds is not None:
         login_txt = f"usuário {creds.user_id} · país {creds.country_code}"
     elif metodo_login:
@@ -695,9 +663,7 @@ def _resumo(
         ("Paralelos:", str(st.max_workers)),
         ("Layout:", st.interactive_layout),
     ]
-    linhas = [
-        f"{_accent(rotulo.ljust(12))}{valor}" for rotulo, valor in pares
-    ]
+    linhas = [f"{_accent(rotulo.ljust(12))}{valor}" for rotulo, valor in pares]
     ui.emit_always("")
     _caixa("RESUMO", linhas)
     ui.emit_always("")
@@ -726,11 +692,7 @@ async def executar(
     """Roda o assistente de 6 etapas. 0 = salvo, 130 = interrompido."""
     cfg_file = paths["config_file"]
     retomando = etapa_pendente(cfg_file)
-    if (
-        confirmar_reset
-        and not retomando
-        and os.path.isfile(cfg_file)
-    ):
+    if confirmar_reset and not retomando and os.path.isfile(cfg_file):
         ui.emit_always("Isto recria o config.ini e apaga as opções atuais.")
         ui.emit_always("")
         try:
@@ -777,8 +739,7 @@ async def executar(
         if not _resumo(st, creds, metodo_login):
             ui.emit_always("")
             ui.info(
-                "Nada mais foi salvo. Cor e login já feitos ficam "
-                "guardados; rode tidal-dl -r para continuar."
+                "Nada mais foi salvo. Cor e login já feitos ficam guardados; rode tidal-dl -r para continuar."
             )
             return 130
         try:
@@ -788,14 +749,10 @@ async def executar(
             return 1
         st.save(cfg_file)
         _limpar_marca(cfg_file)
-        ui.configure(
-            accent=st.accent_color, layout_interativo=st.interactive_layout
-        )
+        ui.configure(accent=st.accent_color, layout_interativo=st.interactive_layout)
         _proximos_passos(cfg_file)
         return 0
     except _Interrompido:
         ui.emit_always("")
-        ui.warn(
-            "Configuração interrompida. Rode tidal-dl -r para continuar."
-        )
+        ui.warn("Configuração interrompida. Rode tidal-dl -r para continuar.")
         return 130

@@ -55,7 +55,7 @@ def get_config_paths() -> dict:
     if not config_dir:
         if ios_home:
             config_dir = ios_home
-        elif "Containers/Data/Application" in os.environ.get("HOME", ""):
+        elif is_ios():
             config_dir = os.path.join(os.environ["HOME"], "Documents")
         else:
             config_dir = _user_config_dir()
@@ -80,7 +80,7 @@ def default_download_folder() -> str:
     ios_home = os.environ.get("TIDAL_DL_IOS_HOME")
     if ios_home:
         return os.path.join(ios_home, "TidalDownloads")
-    if "Containers/Data/Application" in os.environ.get("HOME", ""):
+    if is_ios():
         return os.path.join(os.environ["HOME"], "Documents", "TidalDownloads")
     return "TidalDownloads"
 
@@ -112,8 +112,8 @@ def _resto_no_container(caminho: str) -> Optional[str]:
     """
     partes = [p for p in caminho.replace("\\", "/").split("/") if p]
     for i in range(len(partes) - 4, -1, -1):
-        if partes[i:i + 3] == ["Containers", "Data", "Application"]:
-            return "/".join(partes[i + 4:])
+        if partes[i : i + 3] == ["Containers", "Data", "Application"]:
+            return "/".join(partes[i + 4 :])
     return None
 
 
@@ -133,8 +133,7 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
     texto = str(valor or "").strip()
     if not texto:
         raise ValueError(
-            f"{rotulo} vazio: informe a pasta de downloads "
-            "(ex.: ~/Documents/TidalDownloads no a-Shell)."
+            f"{rotulo} vazio: informe a pasta de downloads (ex.: ~/Documents/TidalDownloads no a-Shell)."
         )
     ios = is_ios()
     if texto == "~" or texto.startswith(("~/", "~\\")):
@@ -144,7 +143,7 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
             # "~/Documents/X" e "~/X" são a mesma pasta p/ quem digita
             # no a-Shell: sem duplicar o Documents.
             if resto == "Documents" or resto.startswith(("Documents/", "Documents\\")):
-                resto = resto[len("Documents"):].lstrip("/\\")
+                resto = resto[len("Documents") :].lstrip("/\\")
             return os.path.normpath(os.path.join(base, resto)) if resto else base
         return os.path.normpath(os.path.expanduser(texto))
     expandido = os.path.expanduser(texto)
@@ -157,8 +156,7 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
         normalizado = os.path.normpath(expandido)
         if os.path.dirname(normalizado) == normalizado:
             raise ValueError(
-                f"{rotulo} inválido: '{texto}' é a raiz do sistema de "
-                "arquivos, não uma pasta de downloads."
+                f"{rotulo} inválido: '{texto}' é a raiz do sistema de arquivos, não uma pasta de downloads."
             )
         if ios:
             base = os.path.normpath(documentos_ios())
@@ -170,10 +168,7 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
                 and resto_container != "Documents"
                 and not resto_container.startswith("Documents/")
             ):
-                return (
-                    os.path.join(base, resto_container)
-                    if resto_container else base
-                )
+                return os.path.join(base, resto_container) if resto_container else base
         return normalizado
     return expandido
 
@@ -190,7 +185,7 @@ def default_video_folder() -> str:
     ios_home = os.environ.get("TIDAL_DL_IOS_HOME")
     if ios_home:
         return os.path.join(ios_home, "TidalVideos")
-    if "Containers/Data/Application" in os.environ.get("HOME", ""):
+    if is_ios():
         return os.path.join(os.environ["HOME"], "Documents", "TidalVideos")
     return "TidalVideos"
 
@@ -263,9 +258,7 @@ def truncate_name(name: str, budget: int = OK_MAX_CHARACTER_LENGTH, ext: str = "
 # URLs do Tidal
 # ---------------------------------------------------------------------------
 
-_URL_RE = re.compile(
-    r"(?:^|/)(album|track|playlist|artist|mix|video|v)/([0-9A-Za-z-]+)", re.IGNORECASE
-)
+_URL_RE = re.compile(r"(?:^|/)(album|track|playlist|artist|mix|video|v)/([0-9A-Za-z-]+)", re.IGNORECASE)
 
 
 def parse_url(url: str) -> Optional[tuple[str, str]]:
@@ -278,7 +271,7 @@ def parse_url(url: str) -> Optional[tuple[str, str]]:
     if not url:
         return None
     if url.startswith("tidal://"):
-        path = url[len("tidal://"):]
+        path = url[len("tidal://") :]
     else:
         parts = urlsplit(url if "://" in url else f"https://{url}")
         host = (parts.netloc or "").lower()

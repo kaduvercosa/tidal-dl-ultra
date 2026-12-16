@@ -3,8 +3,12 @@
 import pytest
 
 from tidal_dl.library_db import (
-    STATUS_COMPLETE, STATUS_DOWNLOADING, STATUS_INCOMPLETE, STATUS_NOT_DOWNLOADED,
-    AlbumNotFoundError, LibraryDB,
+    STATUS_COMPLETE,
+    STATUS_DOWNLOADING,
+    STATUS_INCOMPLETE,
+    STATUS_NOT_DOWNLOADED,
+    AlbumNotFoundError,
+    LibraryDB,
 )
 
 

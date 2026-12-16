@@ -37,9 +37,7 @@ def _paths(tmp_path):
 
 def _responder(monkeypatch, respostas):
     fila = iter(respostas)
-    monkeypatch.setattr(
-        builtins, "input", lambda prompt="": next(fila)
-    )
+    monkeypatch.setattr(builtins, "input", lambda prompt="": next(fila))
 
 
 def _rodar(paths, http=None):
@@ -102,11 +100,21 @@ def test_login_pkce_embutido_com_armazenamento(tmp_path, monkeypatch, capsys):
     )
     respostas = [
         "",  # boas-vindas
-        "", "",  # cor: padrão + confirmar
+        "",
+        "",  # cor: padrão + confirmar
         "1",  # login pelo navegador
         "2",  # token em credentials.json
         "https://tidal.com/android/login/auth?code=abc",
-        "", "", "", "", "", "", "", "", "", "",  # etapas 3-6 + resumo
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",  # etapas 3-6 + resumo
     ]
     _responder(monkeypatch, respostas)
     assert _rodar(paths, http=client) == 0
@@ -207,13 +215,21 @@ def test_pasta_e_formato_invalidos_repetem(tmp_path, monkeypatch, capsys):
     arquivo = tmp_path / "arquivo.txt"
     arquivo.write_text("x", encoding="utf-8")
     respostas = [
-        "", "", "", "3",  # boas-vindas, cor, login pulado
-        str(arquivo), str(tmp_path / "musica"),  # pasta inválida, depois ok
+        "",
+        "",
+        "",
+        "3",  # boas-vindas, cor, login pulado
+        str(arquivo),
+        str(tmp_path / "musica"),  # pasta inválida, depois ok
         "",  # vídeo
-        "", "",  # qualidade
-        "{desconhecido}", "",  # formato inválido, depois padrão
+        "",
+        "",  # qualidade
+        "{desconhecido}",
+        "",  # formato inválido, depois padrão
         "",  # faixa
-        "", "", "",  # preferências
+        "",
+        "",
+        "",  # preferências
         "",  # resumo
     ]
     _responder(monkeypatch, respostas)

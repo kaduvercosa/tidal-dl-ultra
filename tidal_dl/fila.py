@@ -247,9 +247,7 @@ def _nome_da_resposta(tipo: str, dados: Any) -> str:
     return f"{artista} — {titulo}" if artista and titulo else titulo or artista
 
 
-def buscar_nome(
-    link: str, timeout: float = BUSCA_TIMEOUT_S, abrir: Any = None
-) -> str | None:
+def buscar_nome(link: str, timeout: float = BUSCA_TIMEOUT_S, abrir: Any = None) -> str | None:
     """Pergunta o nome à API do Tidal. None se não deu (rede, id, resposta).
 
     Usa o token do `credentials.json` do perfil em uso, sem renovar: token
@@ -411,9 +409,7 @@ class Fila:
     def gravar_andamento(self, titulo: str, nome: str = "") -> None:
         try:
             self._garantir()
-            temporario = os.path.join(
-                self.dir, f".tmp-andamento-{uuid.uuid4().hex[:6]}"
-            )
+            temporario = os.path.join(self.dir, f".tmp-andamento-{uuid.uuid4().hex[:6]}")
             with open(temporario, "w", encoding="utf-8") as arquivo:
                 json.dump(
                     {"titulo": titulo, "nome": nome, "ts": time.time()},
@@ -427,9 +423,7 @@ class Fila:
     def ler_andamento(self) -> dict[str, str] | None:
         """O andamento gravado há pouco, ou None (nada rodando ou parado)."""
         try:
-            with open(
-                os.path.join(self.dir, ARQUIVO_ANDAMENTO), encoding="utf-8"
-            ) as arquivo:
+            with open(os.path.join(self.dir, ARQUIVO_ANDAMENTO), encoding="utf-8") as arquivo:
                 dados = json.load(arquivo)
             if time.time() - float(dados.get("ts", 0)) > ANDAMENTO_VALIDADE_S:
                 return None
@@ -449,17 +443,11 @@ class Fila:
     # -- nomes em cache ----------------------------------------------------
     def nomes(self) -> dict[str, str]:
         try:
-            with open(
-                os.path.join(self.dir, ARQUIVO_NOMES), encoding="utf-8"
-            ) as arquivo:
+            with open(os.path.join(self.dir, ARQUIVO_NOMES), encoding="utf-8") as arquivo:
                 dados = json.load(arquivo)
         except (OSError, ValueError):
             return {}
-        return (
-            {str(k): str(v) for k, v in dados.items()}
-            if isinstance(dados, dict)
-            else {}
-        )
+        return {str(k): str(v) for k, v in dados.items()} if isinstance(dados, dict) else {}
 
     def guardar_nome(self, chave: str, nome: str) -> None:
         try:
@@ -757,9 +745,7 @@ def _rotulo_accent(texto: str) -> str:
     A saída da fila é consumida pelo Atalho do iOS (texto puro): sem TTY
     e sem FORCE_COLOR, ou com NO_COLOR, nada de ANSI -- igual ao qobuz.
     """
-    if os.environ.get("NO_COLOR") or not (
-        sys.stdout.isatty() or os.environ.get("FORCE_COLOR")
-    ):
+    if os.environ.get("NO_COLOR") or not (sys.stdout.isatty() or os.environ.get("FORCE_COLOR")):
         return texto
     try:
         from tidal_dl.color import ACCENT
@@ -872,9 +858,7 @@ def _uso(texto: str) -> int:
     return 2
 
 
-def executar(
-    acao: str, argumentos: Iterable[str] = (), fila: Fila | None = None
-) -> int:
+def executar(acao: str, argumentos: Iterable[str] = (), fila: Fila | None = None) -> int:
     """Roda uma ação da fila e devolve o código de saída.
 
     É o que `tidal-dl fila AÇÃO ...` usa (sem login nem rede, exceto a consulta
@@ -908,9 +892,7 @@ def main(argv: list[str] | None = None) -> int:
             "(direto no a-Shell)"
         ),
     )
-    parser.add_argument(
-        "--dir", metavar="PASTA", default=None, help="pasta da fila (avançado)"
-    )
+    parser.add_argument("--dir", metavar="PASTA", default=None, help="pasta da fila (avançado)")
     sub = parser.add_subparsers(dest="acao", required=True)
     add = sub.add_parser("adicionar", help="coloca um ou mais links na fila")
     add.add_argument("LINK", nargs="+")

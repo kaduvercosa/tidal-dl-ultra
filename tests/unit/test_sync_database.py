@@ -46,16 +46,20 @@ def arquivo_tagueado(caminho, tags, bits=16):
     elif caminho.suffix == ".mp3":
         id3.ID3().save(str(caminho))
     else:
-        caminho.write_bytes(
-            _box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b""))
+        caminho.write_bytes(_box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b""))
     gravar_tags(str(caminho), tags, vocabulario=vocabulario_tidal())
     return str(caminho)
 
 
 TAGS = {
-    "TITLE": "Faixa", "ARTIST": "Alfa", "ALBUMARTIST": "Alfa",
-    "ALBUM": "Disco", "DATE": "2020-05-01", "ISRC": "US1234567890",
-    "TIDALTRACKID": "999", "TIDALALBUMID": "888",
+    "TITLE": "Faixa",
+    "ARTIST": "Alfa",
+    "ALBUMARTIST": "Alfa",
+    "ALBUM": "Disco",
+    "DATE": "2020-05-01",
+    "ISRC": "US1234567890",
+    "TIDALTRACKID": "999",
+    "TIDALALBUMID": "888",
 }
 
 
@@ -66,8 +70,7 @@ class ApiFalsa:
 
     async def search(self, kind, query, *, limit=25, offset=0):
         self.buscas.append((kind, query))
-        return Page(items=self.itens, total=len(self.itens),
-                    limit=limit, offset=offset)
+        return Page(items=self.itens, total=len(self.itens), limit=limit, offset=offset)
 
 
 def test_parser_sync_db_e_flag_legada():
@@ -121,16 +124,27 @@ def test_sem_id_busca_isrc_e_confere(tmp_path):
     pasta.mkdir()
     tags = {k: v for k, v in TAGS.items() if not k.startswith("TIDAL")}
     arquivo_tagueado(pasta / "faixa.flac", tags)
-    api = ApiFalsa([
-        # Primeiro resultado é outra gravação: ISRC diferente, não grava.
-        {"id": 111, "title": "Outra", "isrc": "US0000000000",
-         "artist": {"id": 1, "name": "Alfa"}, "album": {"id": 222, "title": "X"}},
-        {"id": 999, "title": "Faixa", "isrc": "us1234567890",
-         "artist": {"id": 1, "name": "Alfa"}, "album": {"id": 888, "title": "Disco"}},
-    ])
+    api = ApiFalsa(
+        [
+            # Primeiro resultado é outra gravação: ISRC diferente, não grava.
+            {
+                "id": 111,
+                "title": "Outra",
+                "isrc": "US0000000000",
+                "artist": {"id": 1, "name": "Alfa"},
+                "album": {"id": 222, "title": "X"},
+            },
+            {
+                "id": 999,
+                "title": "Faixa",
+                "isrc": "us1234567890",
+                "artist": {"id": 1, "name": "Alfa"},
+                "album": {"id": 888, "title": "Disco"},
+            },
+        ]
+    )
     db = str(tmp_path / "d.db")
-    resumo = run(sync_db.sync_database(
-        str(pasta), db, api, sleep=lambda _s: asyncio.sleep(0)))
+    resumo = run(sync_db.sync_database(str(pasta), db, api, sleep=lambda _s: asyncio.sleep(0)))
     assert api.buscas == [("tracks", "US1234567890")]
     assert resumo["faixas"] == 1 and resumo["albuns"] == 1
     assert dbm.get_record(db, "999", "track") is not None
@@ -147,8 +161,7 @@ def test_isrc_sem_login_continua_pelas_tags(tmp_path, capsys):
     async def obter_api():
         raise RuntimeError("Você não está logado")
 
-    resumo = run(sync_db.sync_database(
-        str(pasta), str(tmp_path / "d.db"), obter_api=obter_api))
+    resumo = run(sync_db.sync_database(str(pasta), str(tmp_path / "d.db"), obter_api=obter_api))
     assert resumo["faixas"] == 1 and resumo["sem_id"] == 1
     assert "Sem login" in capsys.readouterr().out
 
@@ -163,7 +176,11 @@ def test_arquivo_ilegivel_nao_interrompe(tmp_path):
 
 
 def test_cmd_sync_db_pasta_inexistente(tmp_path):
-    rc = run(sync_db.cmd_sync_db(
-        SimpleNamespace(DIR=str(tmp_path / "sumiu")),
-        directory=str(tmp_path), db_path=str(tmp_path / "d.db")))
+    rc = run(
+        sync_db.cmd_sync_db(
+            SimpleNamespace(DIR=str(tmp_path / "sumiu")),
+            directory=str(tmp_path),
+            db_path=str(tmp_path / "d.db"),
+        )
+    )
     assert rc == 1

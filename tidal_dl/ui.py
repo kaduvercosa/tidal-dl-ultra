@@ -144,6 +144,8 @@ end_track_view = _term.end_track_view
 finish_track_view = _term.finish_track_view
 anotar_ramo = _term.anotar_ramo
 tagged_lines = _term.tagged_lines
+
+
 def _colorir_comandos(mensagem: Any) -> Any:
     """Comando entre crases em accent (`` `tidal-dl login` ``), resto padrão.
 
@@ -187,6 +189,8 @@ def skip(mensagem: Any) -> None:
 
 def detail(mensagem: Any, indent: int = 4) -> None:
     _term.detail(_colorir_comandos(mensagem), indent=indent)
+
+
 debug = _term.debug
 rule = _term.rule
 progress = _term.progress
@@ -237,10 +241,7 @@ def header(
         nome = rotulo.upper()
         if largura_celulas(nome) > teto:
             linhas.append(f"{padrao.accent.escape}{nome}{c(RESET)}")
-            linhas += [
-                "  " + parte
-                for parte in quebrar_linhas(valor, max(12, interno - 2))
-            ]
+            linhas += ["  " + parte for parte in quebrar_linhas(valor, max(12, interno - 2))]
             continue
         partes = quebrar_linhas(valor, max(12, interno - coluna - 2))
         tag = preencher(nome, coluna)

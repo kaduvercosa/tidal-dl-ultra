@@ -22,8 +22,12 @@ def test_config_valido_e_invalido(tmp_path):
 
 
 def _creds(tmp_path, **kw):
-    d = {"access_token": "SEGREDO123", "refresh_token": "REFRESH456", "token_expiry": time.time() + 7200,
-         "auth_method": "pkce"}
+    d = {
+        "access_token": "SEGREDO123",
+        "refresh_token": "REFRESH456",
+        "token_expiry": time.time() + 7200,
+        "auth_method": "pkce",
+    }
     d.update(kw)
     p = tmp_path / "credentials.json"
     p.write_text(json.dumps(d))
@@ -41,7 +45,9 @@ def test_credenciais_nao_vazam_token(tmp_path):
 
 def test_credenciais_estados(tmp_path):
     assert doctor.check_credentials(str(tmp_path / "nao.json"))[0].level == doctor.WARN
-    assert doctor.check_credentials(_creds(tmp_path, token_expiry=1, refresh_token=""))[-1].level == doctor.FAIL
+    assert (
+        doctor.check_credentials(_creds(tmp_path, token_expiry=1, refresh_token=""))[-1].level == doctor.FAIL
+    )
     assert doctor.check_credentials(_creds(tmp_path, token_expiry=1))[-1].level == doctor.PASS
     assert "AAC" in doctor.check_credentials(_creds(tmp_path, auth_method="device_code"))[-1].detail
     (tmp_path / "credentials.json").write_text("{quebrado")
@@ -89,4 +95,7 @@ def test_ffmpeg_e_opcional_e_render(tmp_path):
     assert doctor.render([doctor.Check(doctor.FAIL, "x")]) == 1
     cfg = tmp_path / "c.ini"
     cfg.write_text("[tidal]\ndirectory=/musica\n")
-    assert doctor.resolve_directory(str(cfg)) == "/musica" and doctor.resolve_directory(str(tmp_path / "n")) is None
+    assert (
+        doctor.resolve_directory(str(cfg)) == "/musica"
+        and doctor.resolve_directory(str(tmp_path / "n")) is None
+    )

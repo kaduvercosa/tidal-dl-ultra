@@ -207,13 +207,15 @@ def comandos_info(parser: argparse.ArgumentParser) -> list[ComandoInfo]:
     infos = []
     for name, aliases, help_text in extract_subcommands(parser):
         uso, exemplo = COMMAND_USAGE.get(name, (name, ""))
-        infos.append(ComandoInfo(
-            nome=name,
-            descricao=COMMAND_DESCRIPTIONS_PT.get(name, help_text),
-            aliases=aliases or "",
-            uso=uso,
-            exemplo=exemplo,
-        ))
+        infos.append(
+            ComandoInfo(
+                nome=name,
+                descricao=COMMAND_DESCRIPTIONS_PT.get(name, help_text),
+                aliases=aliases or "",
+                uso=uso,
+                exemplo=exemplo,
+            )
+        )
     return infos
 
 
@@ -255,8 +257,7 @@ def _start_update_probe(timeout: float = 1.2):
     return _esperar
 
 
-def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings,
-                  nova_versao=None) -> None:
+def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings, nova_versao=None) -> None:
     """Home nos painéis do núcleo + Sessão + aviso de update.
 
     ``nova_versao`` injetável p/ teste (texto da versão nova, ou ``""``
@@ -265,33 +266,23 @@ def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings,
     esperar_update = (lambda: nova_versao) if nova_versao is not None else _start_update_probe()
     prog = program_name()
     sessao = session_lines(paths, settings)
-    logged = not any(
-        label == "Login" and (not ok or "não logado" in value)
-        for label, value, ok in sessao
-    )
+    logged = not any(label == "Login" and (not ok or "não logado" in value) for label, value, ok in sessao)
     if logged:
         inicio_rapido = [
-            ("1", f'{prog} dl "<URL>"',
-             "baixa um álbum, faixa, playlist, artista ou vídeo"),
-            ("2", f"{prog} search",
-             "ou procure pelo menu, sem copiar URL"),
+            ("1", f'{prog} dl "<URL>"', "baixa um álbum, faixa, playlist, artista ou vídeo"),
+            ("2", f"{prog} search", "ou procure pelo menu, sem copiar URL"),
             ("3", f"{prog} doctor", "se algo der errado"),
         ]
     else:
         # Mesmo início rápido do qobuz: configurar, baixar, procurar.
         inicio_rapido = [
-            ("1", f"{prog} -r",
-             "configura conta, pasta e qualidade (só na primeira vez)"),
-            ("2", f'{prog} dl "<URL>"',
-             "baixa um álbum, faixa, playlist, artista ou vídeo"),
-            ("3", f"{prog} search",
-             "ou procure pelo menu, sem copiar URL"),
+            ("1", f"{prog} -r", "configura conta, pasta e qualidade (só na primeira vez)"),
+            ("2", f'{prog} dl "<URL>"', "baixa um álbum, faixa, playlist, artista ou vídeo"),
+            ("3", f"{prog} search", "ou procure pelo menu, sem copiar URL"),
         ]
     dicas = [
-        (f"{prog} <comando> -h",
-         "ajuda completa de um comando e de todas as suas opções"),
-        (f"{prog} doctor",
-         "se algo der errado, diagnostica config, banco e ambiente"),
+        (f"{prog} <comando> -h", "ajuda completa de um comando e de todas as suas opções"),
+        (f"{prog} doctor", "se algo der errado, diagnostica config, banco e ambiente"),
     ]
     total = ui.raw_width(fallback=(100, 24))
     texto = render_home(
@@ -312,9 +303,14 @@ def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings,
         from tidal_dl.atualizacao import COMANDO_ATUALIZAR
 
         ui.emit_always("")
-        ui.emit_always(render_aviso_update(
-            __version__, nova, comando=COMANDO_ATUALIZAR, terminal=ui.padrao,
-        ))
+        ui.emit_always(
+            render_aviso_update(
+                __version__,
+                nova,
+                comando=COMANDO_ATUALIZAR,
+                terminal=ui.padrao,
+            )
+        )
     # Sessão: painel do tidal no mesmo desenho da home (neutro: bordas e
     # título na cor padrão, como os demais painéis; mesma largura/margem;
     # só o rótulo antes do ":" leva accent).
@@ -323,8 +319,7 @@ def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings,
     # Rótulo antes do ":" em accent, valor na cor padrão (regra da home).
     accent, reset = ui.padrao.accent.escape, ui.c(ui.RESET)
     linhas = [
-        f"{accent}{label}:{reset} {value}" if accent else f"{label}: {value}"
-        for label, value, _ok in sessao
+        f"{accent}{label}:{reset} {value}" if accent else f"{label}: {value}" for label, value, _ok in sessao
     ]
     painel = ui.padrao.caixa("Sessão", linhas, largura_exata=caixa, neutro=True)
     ui.emit_always("")

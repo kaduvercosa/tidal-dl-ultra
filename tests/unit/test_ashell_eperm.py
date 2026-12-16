@@ -49,21 +49,13 @@ def _container(tmp_path, monkeypatch):
 def test_til_no_ios_resolve_dentro_de_documents(tmp_path, monkeypatch):
     home = _container(tmp_path, monkeypatch)
     docs = str(home / "Documents")
-    assert normalizar_pasta_download("~/TidalDownloads") == os.path.join(
-        docs, "TidalDownloads"
-    )
-    assert normalizar_pasta_download("~/Documents/TidalDownloads") == (
-        os.path.join(docs, "TidalDownloads")
-    )
+    assert normalizar_pasta_download("~/TidalDownloads") == os.path.join(docs, "TidalDownloads")
+    assert normalizar_pasta_download("~/Documents/TidalDownloads") == (os.path.join(docs, "TidalDownloads"))
     assert normalizar_pasta_download("~") == docs
     assert normalizar_pasta_download("~/Documents") == docs
     # Relativo nasce em Documents; "../X" não escapa p/ a raiz.
-    assert normalizar_pasta_download("TidalDownloads") == os.path.join(
-        docs, "TidalDownloads"
-    )
-    assert normalizar_pasta_download("../TidalDownloads") == os.path.join(
-        docs, "TidalDownloads"
-    )
+    assert normalizar_pasta_download("TidalDownloads") == os.path.join(docs, "TidalDownloads")
+    assert normalizar_pasta_download("../TidalDownloads") == os.path.join(docs, "TidalDownloads")
 
 
 def test_absoluto_de_container_sem_documents_remapeia(tmp_path, monkeypatch):
@@ -72,22 +64,14 @@ def test_absoluto_de_container_sem_documents_remapeia(tmp_path, monkeypatch):
     # Raiz do container atual e pasta de container ANTIGO (UUID muda a
     # cada reinstalação): o resto do caminho é preservado em Documents.
     assert normalizar_pasta_download(str(home)) == docs
-    assert normalizar_pasta_download(str(home / "TidalDownloads")) == (
-        os.path.join(docs, "TidalDownloads")
-    )
-    antigo = (
-        "/private/var/mobile/Containers/Data/Application/UUID-VELHO"
-        "/TidalDownloads/Albuns"
-    )
-    assert normalizar_pasta_download(antigo) == os.path.join(
-        docs, "TidalDownloads", "Albuns"
-    )
+    assert normalizar_pasta_download(str(home / "TidalDownloads")) == (os.path.join(docs, "TidalDownloads"))
+    antigo = "/private/var/mobile/Containers/Data/Application/UUID-VELHO/TidalDownloads/Albuns"
+    assert normalizar_pasta_download(antigo) == os.path.join(docs, "TidalDownloads", "Albuns")
     # Já dentro de Documents e pasta externa (iCloud) ficam onde estão.
     dentro = os.path.join(docs, "TidalDownloads")
     assert normalizar_pasta_download(dentro) == dentro
     icloud = (
-        "/private/var/mobile/Library/Mobile Documents/"
-        "iCloud~AsheKube~app~a-Shell/Documents/TidalDownloads"
+        "/private/var/mobile/Library/Mobile Documents/iCloud~AsheKube~app~a-Shell/Documents/TidalDownloads"
     )
     assert normalizar_pasta_download(icloud) == icloud
 
@@ -124,8 +108,7 @@ def test_config_e_flag_com_til_no_ios(tmp_path, monkeypatch):
     docs = home / "Documents"
     cfg = tmp_path / "config.ini"
     cfg.write_text(
-        "[tidal]\ndirectory = ~/TidalDownloads\n"
-        "video_directory = ~/TidalVideos\n",
+        "[tidal]\ndirectory = ~/TidalDownloads\nvideo_directory = ~/TidalVideos\n",
         encoding="utf-8",
     )
     st = TidalDLSettings.from_config(str(cfg))
@@ -153,26 +136,34 @@ def _album_com_videos(sc, *, videos=2, preview=()):
                 faixa["duration"] = 5  # estimativa cabe no disco do CI
                 itens.append({"type": "track", "item": faixa})
             for v in range(1, videos + 1):
-                itens.append({"type": "video", "item": {
-                    "id": 900 + v, "title": f"Clipe{v}",
-                    "artist": {"id": 1, "name": "Art"},
-                    "artists": [{"id": 1, "name": "Art", "type": "MAIN"}],
-                    "releaseDate": "2020-01-02", "duration": 180,
-                }})
-            return fakes.jresp({
-                "items": itens, "totalNumberOfItems": len(itens),
-            })
+                itens.append(
+                    {
+                        "type": "video",
+                        "item": {
+                            "id": 900 + v,
+                            "title": f"Clipe{v}",
+                            "artist": {"id": 1, "name": "Art"},
+                            "artists": [{"id": 1, "name": "Art", "type": "MAIN"}],
+                            "releaseDate": "2020-01-02",
+                            "duration": 180,
+                        },
+                    }
+                )
+            return fakes.jresp(
+                {
+                    "items": itens,
+                    "totalNumberOfItems": len(itens),
+                }
+            )
         if "/videos/" in url and "playbackinfopostpaywall" in url:
             vid = int(url.split("/videos/")[1].split("/")[0])
-            return fakes.jresp({
-                "assetPresentation": (
-                    "PREVIEW" if vid in preview else "FULL"
-                ),
-                "manifestMimeType": "application/vnd.tidal.emu",
-                "manifest": fakes.b64(
-                    '{"urls": ["https://cdn/media.m3u8"]}'
-                ),
-            })
+            return fakes.jresp(
+                {
+                    "assetPresentation": ("PREVIEW" if vid in preview else "FULL"),
+                    "manifestMimeType": "application/vnd.tidal.emu",
+                    "manifest": fakes.b64('{"urls": ["https://cdn/media.m3u8"]}'),
+                }
+            )
         return original(method, url, params, data, headers)
 
     sc.backend.handler = handler
@@ -181,9 +172,7 @@ def _album_com_videos(sc, *, videos=2, preview=()):
     return sc
 
 
-def test_caso_da_foto_directory_til_album_com_videos_sem_eperm(
-    tmp_path, monkeypatch, capsys
-):
+def test_caso_da_foto_directory_til_album_com_videos_sem_eperm(tmp_path, monkeypatch, capsys):
     home = _container(tmp_path, monkeypatch)
     sc = _album_com_videos(Scenario(tmp_path, tracks=3), videos=2)
     # Como na foto: directory ~/... no config, --multi-tags ligado.
@@ -209,11 +198,8 @@ def test_caso_da_foto_directory_til_album_com_videos_sem_eperm(
     assert os.listdir(home) == ["Documents"]
 
 
-def test_preview_only_de_video_e_falha_do_item_nao_do_album(
-    tmp_path, capsys
-):
-    sc = _album_com_videos(Scenario(tmp_path, tracks=2), videos=1,
-                            preview={901})
+def test_preview_only_de_video_e_falha_do_item_nao_do_album(tmp_path, capsys):
+    sc = _album_com_videos(Scenario(tmp_path, tracks=2), videos=1, preview={901})
     res = run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
     assert not res.ok and res.failed == 1 and res.successful == 2
@@ -224,9 +210,7 @@ def test_preview_only_de_video_e_falha_do_item_nao_do_album(
 
 
 # ------------------------------------------------------------- disk_usage
-def test_disk_usage_que_falha_vira_aviso_e_album_segue(
-    tmp_path, monkeypatch, capsys
-):
+def test_disk_usage_que_falha_vira_aviso_e_album_segue(tmp_path, monkeypatch, capsys):
     def eperm(path):
         raise PermissionError(1, "Operation not permitted", str(path))
 
@@ -250,22 +234,32 @@ def test_makedirs_da_faixa_e_do_video_falham_no_item(tmp_path):
     arquivo.write_text("x", encoding="utf-8")
     album = Album(10, "Alb", artist=Artist(name="Art"), number_of_tracks=1)
     track = Track(1, "Song", track_number=1, artists=[Artist(name="Art")])
-    res = run(dl._download_one_inner(
-        track, album, str(arquivo), "01. Song",
-        cover=None, total_tracks=1, label="Song",
-    ))
+    res = run(
+        dl._download_one_inner(
+            track,
+            album,
+            str(arquivo),
+            "01. Song",
+            cover=None,
+            total_tracks=1,
+            label="Song",
+        )
+    )
     assert not res.success and res.error  # sem levantar p/ o álbum
 
     video = Video(99, "Clipe", artist=Artist(name="Art"))
-    res = run(dl._download_video_inner(
-        video, str(arquivo), album=album, label="Clipe",
-    ))
+    res = run(
+        dl._download_video_inner(
+            video,
+            str(arquivo),
+            album=album,
+            label="Clipe",
+        )
+    )
     assert not res.success and res.error
 
 
-def test_pasta_de_trabalho_antes_do_cabecalho_erro_nomeia_caminho(
-    tmp_path, capsys
-):
+def test_pasta_de_trabalho_antes_do_cabecalho_erro_nomeia_caminho(tmp_path, capsys):
     sc = Scenario(tmp_path, tracks=2)
     arquivo = tmp_path / "arquivo"
     arquivo.write_text("x", encoding="utf-8")
@@ -274,7 +268,8 @@ def test_pasta_de_trabalho_antes_do_cabecalho_erro_nomeia_caminho(
     out = capsys.readouterr().out
     assert not res.ok
     assert "Não consegui criar a pasta do álbum em" in out
-    assert str(arquivo) in out
+    # A caixa de erro quebra linhas no meio de caminhos longos (a-Shell): compara sem espaços.
+    assert "".join(str(arquivo).split()) in "".join(out.split())
     assert "ÁLBUM" not in out  # sem cabeçalho órfão antes do erro
 
 
@@ -282,20 +277,15 @@ def test_pasta_de_trabalho_antes_do_cabecalho_erro_nomeia_caminho(
 def test_pasta_sem_tag_orfa_na_qualidade_desconhecida(tmp_path):
     sc = Scenario(tmp_path, tracks=1)
     dl = sc.downloader()
-    album = Album(10, "Alb", artist=Artist(name="Art"),
-                  release_date="2020-01-02", number_of_tracks=1)
+    album = Album(10, "Alb", artist=Artist(name="Art"), release_date="2020-01-02", number_of_tracks=1)
     # Agregado vazio (nada baixou) e só-desconhecidas: sem [FLAC].
-    assert dl.album_folder(
-        album, agregado=agregar_qualidades([])
-    ).endswith("Art - Alb (2020)")
+    assert dl.album_folder(album, agregado=agregar_qualidades([])).endswith("Art - Alb (2020)")
     pasta = dl.album_folder(album)  # provisória, com [FLAC]
     assert pasta.endswith("[FLAC]")
     os.makedirs(pasta)
     with open(os.path.join(pasta, "01. Song.flac"), "wb") as fh:
         fh.write(b"x")
-    final = dl._corrigir_pasta(
-        album, pasta, agregar_qualidades([QualidadeReal()]), []
-    )
+    final = dl._corrigir_pasta(album, pasta, agregar_qualidades([QualidadeReal()]), [])
     assert final.endswith("Art - Alb (2020)")
     assert os.path.isdir(final)
 
@@ -309,12 +299,15 @@ def test_album_so_de_videos_nao_ganha_tag_flac(tmp_path):
 
 def test_rotulo_playback_inteiro_em_40_colunas(capsys):
     with ui.estado_temporario(largura=40, cor=False):
-        ui.header("FAIXA", [
-            ("Título", "Song"),
-            ("Qualidade pedida", "Hi-Res Lossless (FLAC 24-bit)"),
-            ("Qualidade do playback", "FLAC 24-bit/96 kHz"),
-            ("Modo", "sequencial"),
-        ])
+        ui.header(
+            "FAIXA",
+            [
+                ("Título", "Song"),
+                ("Qualidade pedida", "Hi-Res Lossless (FLAC 24-bit)"),
+                ("Qualidade do playback", "FLAC 24-bit/96 kHz"),
+                ("Modo", "sequencial"),
+            ],
+        )
     out = capsys.readouterr().out
     assert "QUALIDADE DO PLAYBACK" in out
     assert "QUALIDADE DO P..." not in out
@@ -324,9 +317,7 @@ def test_rotulo_playback_inteiro_em_40_colunas(capsys):
 def test_diagnostico_com_virgula_decimal(tmp_path):
     sc = Scenario(tmp_path, tracks=1)
     # Pedido HI_RES, entregue 16/44,1: diagnóstico nomeia a real.
-    sc.backend.files["https://cdn/1/init.mp4"] = fakes.make_init(
-        44100, 2, 16
-    )
+    sc.backend.files["https://cdn/1/init.mp4"] = fakes.make_init(44100, 2, 16)
     res = run(sc.downloader().download_track(1))
     assert res.ok
     motivo = res.tracks[0].quality_reason
@@ -339,9 +330,7 @@ def test_config_json_nao_vaza_caminho_de_container(tmp_path, monkeypatch):
     # lido já remapeado (doctor/config show enxergam a pasta real).
     home = _container(tmp_path, monkeypatch)
     cfg = tmp_path / "config.ini"
-    cfg.write_text(
-        f"[tidal]\ndirectory = {home}/TidalDownloads\n", encoding="utf-8"
-    )
+    cfg.write_text(f"[tidal]\ndirectory = {home}/TidalDownloads\n", encoding="utf-8")
     st = TidalDLSettings.from_config(str(cfg))
     assert st.directory == str(home / "Documents" / "TidalDownloads")
     assert json.dumps({"directory": st.directory})

@@ -51,9 +51,7 @@ from ultra_core.apple.links import (
     mesclar as mesclar,
 )
 
-globals().update(
-    {nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")}
-)
+globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})
 
 
 def achar_faixa(faixas: Any, item: Any) -> Any:
@@ -70,7 +68,7 @@ def linhas_para(album_id: Any, item: Any, comentario_atual: Any = None) -> Any:
 
 # Wrappers deste shim: atribuição neles NÃO propaga p/ o núcleo
 # (senão o núcleo passaria a chamar o wrapper: recursão).
-_WRAPPERS = {'linhas_para', 'achar_faixa', 'obter'}
+_WRAPPERS = {"linhas_para", "achar_faixa", "obter"}
 
 
 class _ModuloShim(_types.ModuleType):

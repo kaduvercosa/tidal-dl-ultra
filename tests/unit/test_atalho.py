@@ -413,9 +413,7 @@ def _sessao_mista(com_json: bool = False):
     events.lancamento_iniciado("/m/A", "album", "Disco A", "Art A", "1", 2)
     events.faixa("/m/A", 1, "a1", "Um", "Art A", "concluido")
     events.faixa("/m/A", 2, "a2", "Dois", "Art A", "concluido")
-    events.lancamento_concluido(
-        "/m/A", True, **_relatorio(2, titulo="Disco A", artista="Art A")
-    )
+    events.lancamento_concluido("/m/A", True, **_relatorio(2, titulo="Disco A", artista="Art A"))
     pasta_pl = "/m/Playlist/P"
     events.lancamento_iniciado(pasta_pl, "playlist", "Minha Playlist", "", "9", 5)
     events.faixa(pasta_pl, 1, "p1", "Um", "", "concluido")
@@ -423,9 +421,7 @@ def _sessao_mista(com_json: bool = False):
     events.faixa(pasta_pl, 3, "p3", "Três", "", "falha", "erro")
     events.faixa(pasta_pl, 4, "p4", "Quatro", "", "falha", "erro")
     events.faixa(pasta_pl, 5, "p5", "Cinco", "", "concluido")
-    rel = _relatorio(
-        5, falhas=2, titulo="Minha Playlist", artista="", tipo="playlist", puladas=1
-    )
+    rel = _relatorio(5, falhas=2, titulo="Minha Playlist", artista="", tipo="playlist", puladas=1)
     events.lancamento_concluido(pasta_pl, False, **rel)
     for n in (1, 2, 3):
         pasta = f"/m/Single {n}"
@@ -441,11 +437,7 @@ def test_resumo_comeca_pelo_status_e_agrupa_por_tipo() -> None:
     linhas = texto.splitlines()
     assert linhas[0].startswith("Concluído com 2 falhas")
     assert linhas[1].endswith("novas · 1 pulada · 2 falhas")
-    assert (
-        linhas.index("[ ÁLBUM ]")
-        < linhas.index("[ PLAYLIST ]")
-        < linhas.index("[ FAIXAS AVULSAS ]")
-    )
+    assert linhas.index("[ ÁLBUM ]") < linhas.index("[ PLAYLIST ]") < linhas.index("[ FAIXAS AVULSAS ]")
     assert "✓ Art A — Disco A" in linhas
     assert any(linha.startswith("  2 faixas") for linha in linhas)
     assert "⚠ Minha Playlist" in linhas
@@ -588,11 +580,7 @@ def test_simulacao_completa_gera_banner_e_resumo() -> None:
 
 
 def test_simulacao_com_json_acrescenta_a_linha_de_dados() -> None:
-    a = asyncio.run(
-        atalho.simular(
-            pausa=0.01, executar=_Gravador(), emitir_resumo=False, com_json=True
-        )
-    )
+    a = asyncio.run(atalho.simular(pausa=0.01, executar=_Gravador(), emitir_resumo=False, com_json=True))
     texto, dados = a.resumo(ok=False)
     assert json.loads(texto.splitlines()[-1]) == dados
 
@@ -633,9 +621,7 @@ def test_com_hooks_ativos_o_atalho_nao_reinicia_os_eventos() -> None:
     args = SimpleNamespace(command="dl", atalho=True, SOURCE=[])
 
     async def roda() -> None:
-        sessao = atalho.preparar(
-            args, "9.9", {"TIDAL_DL_ATALHO_LIMITE_S": "0"}, automacao_ativa=True
-        )
+        sessao = atalho.preparar(args, "9.9", {"TIDAL_DL_ATALHO_LIMITE_S": "0"}, automacao_ativa=True)
         assert sessao is not None
         assert sessao.emite_sessao is False
         events.lancamento_iniciado("/m/A", "album", "A", "X", "1", 1)  # chega aos dois
@@ -750,9 +736,7 @@ def test_espelhar_conta_como_sinal_de_vida() -> None:
 def test_enviar_publica_o_andamento_com_o_nome_do_album_mesmo_sem_progress() -> None:
     publicados: list[tuple[str, str]] = []
     original = atalho.publicar_andamento
-    atalho.publicar_andamento = lambda titulo, nome="": publicados.append(
-        (titulo, nome)
-    )
+    atalho.publicar_andamento = lambda titulo, nome="": publicados.append((titulo, nome))
     try:
         a = _novo(executar=_Gravador())
         a._executar = None  # fora do iOS: sem banner, mas o andamento vale igual
@@ -801,7 +785,8 @@ def test_video_incompleto_avisa_no_banner() -> None:
     a = _novo(executar=_Gravador())
     events.lancamento_iniciado("/v/Clip.mp4", "video", "Clip", "Art", "9", 1)
     events.lancamento_concluido(
-        "/v/Clip.mp4", False,
+        "/v/Clip.mp4",
+        False,
         **_relatorio(1, falhas=1, titulo="Clip", artista="Art", tipo="video"),
     )
     assert a.titulo() == "⚠ Vídeo incompleto"
@@ -833,15 +818,11 @@ def test_flags_atalho_nos_comandos_que_baixam_e_nao_no_fila() -> None:
 def test_snapshot_do_resumo_igual_ao_do_qobuz() -> None:
     """O roteiro do `simular` gera o mesmo resumo do exemplo do
     docs/IOS_ATALHO.md do qobuz (só o tempo muda)."""
-    a = asyncio.run(
-        atalho.simular(pausa=0.001, executar=_Gravador(), emitir_resumo=False)
-    )
+    a = asyncio.run(atalho.simular(pausa=0.001, executar=_Gravador(), emitir_resumo=False))
     texto, _ = a.resumo(ok=False)
     import re
 
-    linhas = [
-        re.sub(r" · \d+ s$", "", linha) for linha in texto.splitlines()
-    ]
+    linhas = [re.sub(r" · \d+ s$", "", linha) for linha in texto.splitlines()]
     assert linhas == [
         "Concluído com 1 falha",
         "12 novas · 1 falha",
@@ -887,9 +868,7 @@ class _TidalFalsoAtalho:
                 )
             else:
                 events.faixa(pasta, 1, "t1", "Um", "Art", "concluido")
-                events.lancamento_concluido(
-                    pasta, True, **_relatorio(1, titulo="Disco", artista="Art")
-                )
+                events.lancamento_concluido(pasta, True, **_relatorio(1, titulo="Disco", artista="Art"))
         return {"ok": len(urls) - falhas, "failed": falhas}
 
     async def aclose(self):
@@ -913,9 +892,7 @@ def _ambiente_cli(monkeypatch, tmp_path) -> None:
     TidalDLSettings().save(paths["config_file"])
 
 
-def test_cli_dl_atalho_arroba_fila_resumo_e_codigo_zero_com_falha(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_cli_dl_atalho_arroba_fila_resumo_e_codigo_zero_com_falha(monkeypatch, tmp_path, capsys) -> None:
     from tidal_dl import cli, fila
     from tidal_dl.utils import get_config_paths
 
@@ -926,10 +903,7 @@ def test_cli_dl_atalho_arroba_fila_resumo_e_codigo_zero_com_falha(
     f = fila.Fila(get_config_paths()["fila_dir"])
     f.adicionar("https://tidal.com/browse/track/456")
     codigo = asyncio.run(
-        cli.async_main(
-            ["dl", "--atalho", "--atalho-json",
-             "https://tidal.com/browse/album/123", "@fila"]
-        )
+        cli.async_main(["dl", "--atalho", "--atalho-json", "https://tidal.com/browse/album/123", "@fila"])
     )
     saida = capsys.readouterr().out
     # Como no qobuz: rodou e terminou (com 1 falha) -> 0; o JSON diz o resto.
@@ -938,32 +912,29 @@ def test_cli_dl_atalho_arroba_fila_resumo_e_codigo_zero_com_falha(
     assert "Fila: 2 links · 1 não baixou" in saida
     assert "[ LINKS QUE FALHARAM ]" in saida
     assert json.loads(saida.strip().splitlines()[-1]) == {
-        "ok": False, "albuns": 2, "novas": 1, "falhas": 1,
+        "ok": False,
+        "albuns": 2,
+        "novas": 1,
+        "falhas": 1,
         "fila": {"links": 2, "falharam": 1},
     }
     assert [i.link for i in f.falhos()] == ["https://tidal.com/browse/album/123"]
     assert ui.padrao.espelho is None
 
 
-def test_cli_dl_sem_atalho_continua_saindo_1_com_falha(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_cli_dl_sem_atalho_continua_saindo_1_com_falha(monkeypatch, tmp_path, capsys) -> None:
     from tidal_dl import cli
 
     _ambiente_cli(monkeypatch, tmp_path)
     _TidalFalsoAtalho.baixados = []
     _TidalFalsoAtalho.falhar = {"https://tidal.com/browse/album/123"}
     monkeypatch.setattr(cli, "TidalDL", _TidalFalsoAtalho)
-    codigo = asyncio.run(
-        cli.async_main(["dl", "https://tidal.com/browse/album/123"])
-    )
+    codigo = asyncio.run(cli.async_main(["dl", "https://tidal.com/browse/album/123"]))
     assert codigo == 1
     assert "Concluído com" not in capsys.readouterr().out
 
 
-def test_cli_dl_atalho_com_perfil_usa_a_fila_do_perfil(
-    monkeypatch, tmp_path, capsys
-) -> None:
+def test_cli_dl_atalho_com_perfil_usa_a_fila_do_perfil(monkeypatch, tmp_path, capsys) -> None:
     import os
 
     from tidal_dl import cli, fila, perfil
@@ -981,9 +952,7 @@ def test_cli_dl_atalho_com_perfil_usa_a_fila_do_perfil(
     f = fila.Fila(paths["fila_dir"])
     f.adicionar("https://tidal.com/browse/album/123")
     monkeypatch.delenv(perfil.ENV)
-    codigo = asyncio.run(
-        cli.async_main(["--perfil", "casa", "dl", "--atalho", "@fila"])
-    )
+    codigo = asyncio.run(cli.async_main(["--perfil", "casa", "dl", "--atalho", "@fila"]))
     assert codigo == 0
     assert _TidalFalsoAtalho.baixados == ["https://tidal.com/browse/album/123"]
     assert "Fila: 1 link" in capsys.readouterr().out

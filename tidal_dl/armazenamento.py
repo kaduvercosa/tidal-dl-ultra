@@ -103,12 +103,12 @@ def check_free_space(path: str, required_bytes: int) -> StorageCheck:
         # No a-Shell o statvfs de um caminho fora de Documents devolve
         # EPERM: medir é best-effort, nunca motivo p/ derrubar o álbum.
         return StorageCheck(
-            path=path, free_bytes=0,
-            required_bytes=max(0, required_bytes), erro=str(exc),
+            path=path,
+            free_bytes=0,
+            required_bytes=max(0, required_bytes),
+            erro=str(exc),
         )
-    return StorageCheck(
-        path=path, free_bytes=free, required_bytes=max(0, required_bytes)
-    )
+    return StorageCheck(path=path, free_bytes=free, required_bytes=max(0, required_bytes))
 
 
 def ensure_free_space(path: str, required_bytes: int) -> StorageCheck:

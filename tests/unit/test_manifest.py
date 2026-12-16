@@ -22,21 +22,37 @@ def run(c):
 
 
 def bts(urls=("http://a/1.flac",), codecs="flac", enc="NONE"):
-    return {"manifestMimeType": "application/vnd.tidal.bts", "audioQuality": "LOSSLESS",
-            "assetPresentation": "FULL",
-            "manifest": b64(json.dumps({"urls": list(urls), "codecs": codecs, "encryptionType": enc}))}
+    return {
+        "manifestMimeType": "application/vnd.tidal.bts",
+        "audioQuality": "LOSSLESS",
+        "assetPresentation": "FULL",
+        "manifest": b64(json.dumps({"urls": list(urls), "codecs": codecs, "encryptionType": enc})),
+    }
 
 
 def dash(enc="NONE", segs=3, quality="HI_RES_LOSSLESS"):
-    return {"manifestMimeType": "application/dash+xml", "audioQuality": quality, "assetPresentation": "FULL",
-            "encryptionType": enc, "manifest": b64(dash_mpd("https://cdn/t", segs)),
-            "bitDepth": 24, "sampleRate": 96000, "trackReplayGain": -6.5, "albumReplayGain": -7.0}
+    return {
+        "manifestMimeType": "application/dash+xml",
+        "audioQuality": quality,
+        "assetPresentation": "FULL",
+        "encryptionType": enc,
+        "manifest": b64(dash_mpd("https://cdn/t", segs)),
+        "bitDepth": 24,
+        "sampleRate": 96000,
+        "trackReplayGain": -6.5,
+        "albumReplayGain": -7.0,
+    }
 
 
 def test_parse_dash_expande_template():
     codec, urls = m.parse_dash(dash_mpd("https://cdn/t", 3))
     assert codec == "flac"
-    assert urls == ["https://cdn/t/init.mp4", "https://cdn/t/seg1.m4s", "https://cdn/t/seg2.m4s", "https://cdn/t/seg3.m4s"]
+    assert urls == [
+        "https://cdn/t/init.mp4",
+        "https://cdn/t/seg1.m4s",
+        "https://cdn/t/seg2.m4s",
+        "https://cdn/t/seg3.m4s",
+    ]
 
 
 @pytest.mark.parametrize("xml", ["<nao xml", "<MPD xmlns='urn:mpeg:dash:schema:mpd:2011'/>"])
@@ -95,8 +111,9 @@ class FakeAPI:
 
 
 def test_resolve_desce_de_qualidade_em_403_e_protegido():
-    api = FakeAPI({"HI_RES_LOSSLESS": ForbiddenError("sem plano"), "HI_RES": dash(enc="AES"),
-                   "LOSSLESS": bts()})
+    api = FakeAPI(
+        {"HI_RES_LOSSLESS": ForbiddenError("sem plano"), "HI_RES": dash(enc="AES"), "LOSSLESS": bts()}
+    )
     fallbacks = []
     s = run(m.resolve_stream(api, 1, 4, on_fallback=lambda a, b, e: fallbacks.append((a, b))))
     assert api.asked == ["HI_RES_LOSSLESS", "HI_RES", "LOSSLESS"] and s.quality == "LOSSLESS"
@@ -166,12 +183,17 @@ def test_resolve_403_em_todas_vira_nonstreamable():
 
 def test_manifesto_ilegivel_nao_faz_fallback():
     """Falha do parser não pode ser confundida com tier indisponível."""
-    api = FakeAPI({
-        "HI_RES_LOSSLESS": {"manifestMimeType": "application/vnd.tidal.bts",
-                            "audioQuality": "HI_RES_LOSSLESS",
-                            "assetPresentation": "FULL", "manifest": "!!!"},
-        "HI_RES": bts(),
-    })
+    api = FakeAPI(
+        {
+            "HI_RES_LOSSLESS": {
+                "manifestMimeType": "application/vnd.tidal.bts",
+                "audioQuality": "HI_RES_LOSSLESS",
+                "assetPresentation": "FULL",
+                "manifest": "!!!",
+            },
+            "HI_RES": bts(),
+        }
+    )
     with pytest.raises(ManifestError):
         run(m.resolve_stream(api, 1, 4))
     assert api.asked == ["HI_RES_LOSSLESS"]

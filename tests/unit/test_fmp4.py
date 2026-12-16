@@ -67,6 +67,8 @@ def test_mdat_antes_do_init(tmp_path):
 def test_flag_ultimo_bloco_so_no_final():
     si = bytes(34)
     padding = bytes(10)
-    blocks = bytes([0x00]) + (34).to_bytes(3, "big") + si + bytes([0x80 | 1]) + (10).to_bytes(3, "big") + padding
+    blocks = (
+        bytes([0x00]) + (34).to_bytes(3, "big") + si + bytes([0x80 | 1]) + (10).to_bytes(3, "big") + padding
+    )
     hdr = fmp4.build_flac_header(blocks)
     assert hdr[4] == 0x00 and hdr[4 + 4 + 34] == 0x81

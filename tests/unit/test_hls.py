@@ -78,11 +78,7 @@ def test_media_playlist_com_chave_e_iv_explicito():
 
 
 def test_iv_sem_explicito_deriva_da_sequencia():
-    text = (
-        "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:2\n"
-        '#EXT-X-KEY:METHOD=AES-128,URI="k"\n'
-        "seg2.ts\n"
-    )
+    text = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:2\n#EXT-X-KEY:METHOD=AES-128,URI="k"\nseg2.ts\n'
     pl = hls.parse_media_playlist(text, "https://cdn/")
     seg = pl.segments[0]
     assert seg.key.iv is None
@@ -105,7 +101,9 @@ def test_fmp4_detectado_por_ext_x_map_e_por_extensao():
 
 
 def test_decrypt_aes128_round_trip_com_cryptography():
-    pytest.importorskip("cryptography.hazmat.primitives.padding")
+    from fakes import exigir_cryptography
+
+    exigir_cryptography()
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from cryptography.hazmat.primitives import padding as _padding
 
@@ -172,7 +170,10 @@ def test_download_hls_com_master_seleciona_variante(tmp_path):
 
 def test_download_hls_decripta_segmentos(tmp_path):
     from fakes import jresp
-    pytest.importorskip("cryptography.hazmat.primitives.padding")
+
+    from fakes import exigir_cryptography
+
+    exigir_cryptography()
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from cryptography.hazmat.primitives import padding as _padding
 
@@ -188,7 +189,7 @@ def test_download_hls_decripta_segmentos(tmp_path):
 
     client, backend = make_client(handler)
     media = (
-        '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n'
+        "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n"
         '#EXT-X-KEY:METHOD=AES-128,URI="https://cdn/key"\n'
         "seg0.ts\nseg1.ts\n"
     )
@@ -246,10 +247,15 @@ def test_download_hls_retry_em_falha_de_rede(tmp_path):
     backend.files["https://cdn/seg1.ts"] = b"BBBB"
     backend.cut["https://cdn/seg0.ts"] = 0  # cai uma vez, sem soltar nenhum byte
     avisos = []
-    stats = run(hls.download_hls(
-        client, "https://cdn/media.m3u8", str(tmp_path / "v.ts"),
-        retries=3, on_retry=lambda n, exc: avisos.append(n),
-    ))
+    stats = run(
+        hls.download_hls(
+            client,
+            "https://cdn/media.m3u8",
+            str(tmp_path / "v.ts"),
+            retries=3,
+            on_retry=lambda n, exc: avisos.append(n),
+        )
+    )
     assert stats["bytes"] == 8 and len(avisos) == 1
 
 

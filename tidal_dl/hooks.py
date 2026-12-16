@@ -163,9 +163,7 @@ def _ler(
     return ""
 
 
-def _numero(
-    texto: str, padrao: float, minimo: float = 1.0, maximo: float = 600.0
-) -> float:
+def _numero(texto: str, padrao: float, minimo: float = 1.0, maximo: float = 600.0) -> float:
     try:
         valor = float(texto)
     except (TypeError, ValueError):
@@ -205,10 +203,7 @@ def carregar(
             if nome not in servidores:
                 servidores.append(nome)
         else:
-            _avisar(
-                f"--rescan: servidor desconhecido '{nome}' "
-                f"(use: navidrome, subsonic, plex, jellyfin)."
-            )
+            _avisar(f"--rescan: servidor desconhecido '{nome}' (use: navidrome, subsonic, plex, jellyfin).")
     return ConfigHooks(
         eventos_arquivo=ler("events_file", "events_file"),
         on_complete=ler("on_complete", "on_complete"),
@@ -218,14 +213,10 @@ def carregar(
         timeout_http=_numero(ler("hook_http_timeout"), 10.0),
         webhook_url=ler("webhook_url", "webhook"),
         webhook_segredo=ler("webhook_secret"),
-        webhook_eventos=_eventos_validos(
-            ler("webhook_events"), _EVENTOS_WEBHOOK_PADRAO, "webhook_events"
-        ),
+        webhook_eventos=_eventos_validos(ler("webhook_events"), _EVENTOS_WEBHOOK_PADRAO, "webhook_events"),
         ntfy=ler("ntfy", "ntfy"),
         ntfy_token=ler("ntfy_token"),
-        ntfy_eventos=_eventos_validos(
-            ler("ntfy_events"), _EVENTOS_NTFY_PADRAO, "ntfy_events"
-        ),
+        ntfy_eventos=_eventos_validos(ler("ntfy_events"), _EVENTOS_NTFY_PADRAO, "ntfy_events"),
         rescan=tuple(servidores),
         subsonic_url=ler("subsonic_url"),
         subsonic_user=ler("subsonic_user"),
@@ -247,8 +238,7 @@ def adicionar_args(parser: Any) -> None:
         metavar="ARQUIVO",
         default=None,
         help=(
-            "grava um evento JSON por linha (progresso de faixas e álbuns) em "
-            "ARQUIVO; use - para o stderr"
+            "grava um evento JSON por linha (progresso de faixas e álbuns) em ARQUIVO; use - para o stderr"
         ),
     )
     grupo.add_argument(
@@ -385,9 +375,7 @@ def _matar(processo: Any) -> None:
         pass  # já terminou sozinho entre o prazo estourar e o kill
 
 
-async def executar_comando(
-    comando: str, ev: Mapping[str, Any], timeout: float = 60.0
-) -> bool:
+async def executar_comando(comando: str, ev: Mapping[str, Any], timeout: float = 60.0) -> bool:
     """Roda ``comando`` no shell com os dados do evento em TIDAL_DL_* e o
     JSON do evento no stdin. True se saiu com código 0. Nunca levanta."""
     global _AVISOU_SEM_SUBPROCESSO
@@ -397,9 +385,7 @@ async def executar_comando(
     ambiente.update(variaveis_de_ambiente(ev))
     pasta = str(ev.get("pasta") or "")
     cwd = pasta if pasta and os.path.isdir(pasta) else None
-    entrada = (
-        json.dumps(ev, ensure_ascii=False, separators=(",", ":"), default=str) + "\n"
-    ).encode("utf-8")
+    entrada = (json.dumps(ev, ensure_ascii=False, separators=(",", ":"), default=str) + "\n").encode("utf-8")
     if _sem_subprocesso():
         if not _AVISOU_SEM_SUBPROCESSO:
             _AVISOU_SEM_SUBPROCESSO = True
@@ -427,9 +413,7 @@ async def executar_comando(
         logger.debug("subprocess indisponível: %s", exc)
         return False
     try:
-        saida, erro = await asyncio.wait_for(
-            processo.communicate(entrada), timeout=timeout
-        )
+        saida, erro = await asyncio.wait_for(processo.communicate(entrada), timeout=timeout)
     except asyncio.TimeoutError:
         _matar(processo)
         await processo.wait()
@@ -458,9 +442,7 @@ def texto_evento(ev: Mapping[str, Any]) -> tuple[str, str, bool]:
         resumo = ev.get("resumo") or {}
         total, ok = resumo.get("total", 0), resumo.get("concluidas", 0)
         completo = bool(ev.get("completo"))
-        titulo = (
-            f"{'Concluído' if completo else 'Incompleto'}: {ev.get('titulo') or '?'}"
-        )
+        titulo = f"{'Concluído' if completo else 'Incompleto'}: {ev.get('titulo') or '?'}"
         partes = [str(ev.get("artista") or "").strip(), f"{ok}/{total} faixas"]
         qual = _qualidade_texto(ev.get("qualidade"))
         if qual:
@@ -505,14 +487,10 @@ def criar_cliente_http(timeout: float = 10.0) -> Any:
     """Cliente HTTP assíncrono (httpx é dependência do projeto; import tardio)."""
     import httpx
 
-    return httpx.AsyncClient(
-        timeout=timeout, follow_redirects=True, headers={"User-Agent": _AGENTE}
-    )
+    return httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers={"User-Agent": _AGENTE})
 
 
-async def _requisitar(
-    cliente: Any, metodo: str, url: str, **kwargs: Any
-) -> tuple[bool, str, Any]:
+async def _requisitar(cliente: Any, metodo: str, url: str, **kwargs: Any) -> tuple[bool, str, Any]:
     """(ok, detalhe, resposta). O detalhe nunca leva a URL (ela pode ter token)."""
     try:
         resposta = await getattr(cliente, metodo)(url, **kwargs)
@@ -523,26 +501,18 @@ async def _requisitar(
     return status < 400, f"HTTP {status}", resposta
 
 
-async def enviar_webhook(
-    cliente: Any, url: str, ev: Mapping[str, Any], segredo: str = ""
-) -> bool:
+async def enviar_webhook(cliente: Any, url: str, ev: Mapping[str, Any], segredo: str = "") -> bool:
     """POST do evento em JSON. Com ``segredo``, assina o corpo (HMAC-SHA256) no
     cabeçalho ``X-Tidal-DL-Signature: sha256=<hex>``."""
-    corpo = json.dumps(
-        ev, ensure_ascii=False, separators=(",", ":"), default=str
-    ).encode("utf-8")
+    corpo = json.dumps(ev, ensure_ascii=False, separators=(",", ":"), default=str).encode("utf-8")
     cabecalhos = {
         "Content-Type": "application/json",
         "X-Tidal-DL-Event": str(ev.get("evento")),
     }
     if segredo:
-        assinatura = hmac.new(
-            segredo.encode("utf-8"), corpo, hashlib.sha256
-        ).hexdigest()
+        assinatura = hmac.new(segredo.encode("utf-8"), corpo, hashlib.sha256).hexdigest()
         cabecalhos["X-Tidal-DL-Signature"] = f"sha256={assinatura}"
-    ok, detalhe, _ = await _requisitar(
-        cliente, "post", url, content=corpo, headers=cabecalhos
-    )
+    ok, detalhe, _ = await _requisitar(cliente, "post", url, content=corpo, headers=cabecalhos)
     if not ok:
         _avisar(f"Webhook falhou ({_host(url)}): {detalhe}")
     return ok
@@ -562,9 +532,7 @@ def separar_ntfy(destino: str) -> tuple[str, str]:
     return f"{partes.scheme}://{partes.netloc}{prefixo}", topico
 
 
-async def enviar_ntfy(
-    cliente: Any, destino: str, ev: Mapping[str, Any], token: str = ""
-) -> bool:
+async def enviar_ntfy(cliente: Any, destino: str, ev: Mapping[str, Any], token: str = "") -> bool:
     """Notificação pelo formato JSON do ntfy (aceita acentos no título)."""
     servidor, topico = separar_ntfy(destino)
     if not topico:
@@ -579,9 +547,7 @@ async def enviar_ntfy(
         "tags": ["warning"] if problema else ["white_check_mark"],
     }
     cabecalhos = {"Authorization": f"Bearer {token}"} if token else {}
-    ok, detalhe, _ = await _requisitar(
-        cliente, "post", servidor, json=carga, headers=cabecalhos
-    )
+    ok, detalhe, _ = await _requisitar(cliente, "post", servidor, json=carga, headers=cabecalhos)
     if not ok:
         _avisar(f"ntfy falhou ({_host(servidor)}): {detalhe}")
     return ok
@@ -600,9 +566,7 @@ async def _rescan_subsonic(cliente: Any, cfg: ConfigHooks) -> tuple[bool, str]:
         return False, "faltam subsonic_url, subsonic_user ou subsonic_password"
     sal = secrets.token_hex(4)
     # MD5 aqui é exigência do protocolo Subsonic (token = md5(senha + sal)).
-    token = hashlib.md5(
-        (cfg.subsonic_password + sal).encode("utf-8"), usedforsecurity=False
-    ).hexdigest()
+    token = hashlib.md5((cfg.subsonic_password + sal).encode("utf-8"), usedforsecurity=False).hexdigest()
     params = {
         "u": cfg.subsonic_user,
         "t": token,
@@ -744,9 +708,7 @@ class Automacao:
         para que uma tarefa cancelada antes de começar não deixe corrotina
         esquecida sem ``await``."""
         try:
-            tarefa = asyncio.get_running_loop().create_task(
-                self._proteger(funcao, *args)
-            )
+            tarefa = asyncio.get_running_loop().create_task(self._proteger(funcao, *args))
         except RuntimeError:
             # Sem event loop rodando (chamada de outra thread): não há como agendar.
             logger.debug("Hook ignorado: sem event loop ativo")
@@ -754,9 +716,7 @@ class Automacao:
         self._tarefas.add(tarefa)
         tarefa.add_done_callback(self._tarefas.discard)
 
-    async def _proteger(
-        self, funcao: Callable[..., Awaitable[Any]], *args: Any
-    ) -> None:
+    async def _proteger(self, funcao: Callable[..., Awaitable[Any]], *args: Any) -> None:
         try:
             await funcao(*args)
         except Exception as exc:
@@ -770,9 +730,7 @@ class Automacao:
     async def _rodar_webhook(self, ev: dict[str, Any]) -> None:
         async with self._fila:
             cliente = await self._obter_cliente()
-            await enviar_webhook(
-                cliente, self.cfg.webhook_url, ev, self.cfg.webhook_segredo
-            )
+            await enviar_webhook(cliente, self.cfg.webhook_url, ev, self.cfg.webhook_segredo)
 
     async def _rodar_ntfy(self, ev: dict[str, Any]) -> None:
         async with self._fila:
@@ -864,9 +822,7 @@ def preparar(
     return automacao
 
 
-async def encerrar(
-    automacao: Automacao | None, ok: bool, interrompida: bool = False
-) -> None:
+async def encerrar(automacao: Automacao | None, ok: bool, interrompida: bool = False) -> None:
     """Fecha a sessão (hooks "uma vez só"). Nunca levanta erro."""
     if automacao is None:
         return

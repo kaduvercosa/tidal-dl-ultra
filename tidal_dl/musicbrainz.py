@@ -46,14 +46,9 @@ from ultra_core.musicbrainz import (
     escolher_correspondencia as escolher_correspondencia,
 )
 
-globals().update(
-    {nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")}
-)
+globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})
 
-_USER_AGENT = (
-    f"tidal-dl-ultra/{__version__} "
-    "(https://github.com/kaduvercosa/tidal-dl-ultra)"
-)
+_USER_AGENT = f"tidal-dl-ultra/{__version__} (https://github.com/kaduvercosa/tidal-dl-ultra)"
 _MB_HEADERS = _nucleo._headers(_USER_AGENT)
 
 
@@ -69,7 +64,7 @@ async def lookup_matching(*args: Any, **kwargs: Any) -> Any:
 
 # Wrappers deste shim: atribuição neles NÃO propaga p/ o núcleo
 # (senão o núcleo passaria a chamar o wrapper: recursão).
-_WRAPPERS = {'lookup_matching', 'lookup_by_isrc'}
+_WRAPPERS = {"lookup_matching", "lookup_by_isrc"}
 
 
 class _ModuloShim(_types.ModuleType):

@@ -33,13 +33,19 @@ def _registro_apple_limpo():
 
 def _faixa_apple(numero):
     return {
-        "wrapperType": "track", "kind": "song", "artistName": "Art",
-        "collectionName": "Alb", "trackName": f"Song{numero}",
+        "wrapperType": "track",
+        "kind": "song",
+        "artistName": "Art",
+        "collectionName": "Alb",
+        "trackName": f"Song{numero}",
         "artworkUrl100": "https://is1.mzstatic.com/image/thumb/a/100x100bb.jpg",
-        "collectionId": 111, "trackId": 220 + numero,
+        "collectionId": 111,
+        "trackId": 220 + numero,
         "trackViewUrl": f"https://music.apple.com/br/album/alb/111?i={220 + numero}&uo=4",
         "collectionViewUrl": "https://music.apple.com/br/album/alb/111?uo=4",
-        "trackNumber": numero, "discNumber": 1, "trackCount": 2,
+        "trackNumber": numero,
+        "discNumber": 1,
+        "trackCount": 2,
     }
 
 
@@ -87,10 +93,7 @@ def test_album_capa_apple_links_e_auxiliares(tmp_path, monkeypatch):
     for numero in (1, 2):
         comentario = por_titulo[f"Song{numero}"]
         assert "Capa: Apple/iTunes" in comentario
-        assert (
-            f"Faixa Apple Music: https://music.apple.com/br/album/alb/111?i={220 + numero}"
-            in comentario
-        )
+        assert f"Faixa Apple Music: https://music.apple.com/br/album/alb/111?i={220 + numero}" in comentario
         assert "Álbum Apple Music: https://music.apple.com/br/album/alb/111" in comentario
     # Auxiliares iguais aos do qobuz.
     tracklist = open(os.path.join(pasta, "Alb - Tracklist.txt"), encoding="utf-8").read()
@@ -119,8 +122,7 @@ def test_og_cover_desligado_nao_consulta_apple(tmp_path, monkeypatch):
 def test_apple_recusada_cai_para_capa_do_tidal(tmp_path, monkeypatch):
     # Mesmo nome/artista, mas a lista de faixas da Apple é outra edição:
     # a prova de identidade (lista de faixas) recusa.
-    outra = [dict(_faixa_apple(1), trackName="Outra1"),
-             dict(_faixa_apple(2), trackName="Outra2")]
+    outra = [dict(_faixa_apple(1), trackName="Outra1"), dict(_faixa_apple(2), trackName="Outra2")]
     sc = _com_apple(Scenario(tmp_path, lyrics=False), faixas_apple=outra)
     tags = _capturar_tags(monkeypatch)
     res = run(sc.downloader().download_album(10))
@@ -158,12 +160,19 @@ def test_musicbrainz_opt_in_grava_ids(tmp_path, monkeypatch):
             chamadas.append((url, headers))
             isrc = (params.get("query") or "").removeprefix("isrc:")
             numero = isrc[-1]
-            return fakes.jresp({"count": 1, "recordings": [{
-                "id": f"rec-{numero}", "title": f"Song{numero}",
-                "artist-credit": [{"name": "Art",
-                                   "artist": {"id": "art-1", "name": "Art"}}],
-                "releases": [{"id": "rel-1", "title": "Alb", "barcode": "999"}],
-            }]})
+            return fakes.jresp(
+                {
+                    "count": 1,
+                    "recordings": [
+                        {
+                            "id": f"rec-{numero}",
+                            "title": f"Song{numero}",
+                            "artist-credit": [{"name": "Art", "artist": {"id": "art-1", "name": "Art"}}],
+                            "releases": [{"id": "rel-1", "title": "Alb", "barcode": "999"}],
+                        }
+                    ],
+                }
+            )
         return original(method, url, params, data, headers)
 
     sc.backend.handler = handler
@@ -199,8 +208,9 @@ def test_config_e_flags_das_chaves_novas(tmp_path):
     from tidal_dl import commands
 
     parser = commands.build_parser()
-    args = parser.parse_args(["dl", "https://tidal.com/album/10", "--og-cover",
-                              "--no-credits", "--musicbrainz"])
+    args = parser.parse_args(
+        ["dl", "https://tidal.com/album/10", "--og-cover", "--no-credits", "--musicbrainz"]
+    )
     aplicadas = TidalDLSettings(directory=str(tmp_path))
     aplicadas.apply_args(args)
     assert aplicadas.og_cover and aplicadas.no_credits and aplicadas.musicbrainz

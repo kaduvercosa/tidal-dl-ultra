@@ -28,21 +28,26 @@ def env(monkeypatch, tmp_path):
     TidalDLSettings().save(get_config_paths()["config_file"])
 
 
-@pytest.mark.parametrize("argv,attrs", [
-    (["dl", "https://tidal.com/browse/album/1", "-q", "2", "--no-db"], {"quality": 2, "no_db": True}),
-    (["dl", "u1", "u2", "--eps"], {"SOURCE": ["u1", "u2"], "eps": True}),
-    (["search", "-t", "track", "daft", "punk"], {"type": "track", "QUERY": ["daft", "punk"]}),
-    (["search"], {"command": "search", "QUERY": []}),
-    (["interactive"], {"command": "interactive"}),
-    (["i"], {"command": "i"}),
-    (["fun"], {"command": "fun"}),
-    (["interactive", "-l", "50", "-sd", "-sq"],
-     {"command": "interactive", "limit": 50, "sort_date": True, "skip_quality": True}),
-    (["sf", "--download-new", "--every", "30", "-y"], {"download_new": True, "every": 30, "yes": True}),
-    (["scan", "/x", "--dry-run"], {"DIR": "/x", "dry_run": True}),
-    (["lib", "reconcile", "/m", "--fix"], {"action": "reconcile", "TARGET": "/m", "fix": True}),
-    (["login", "--device"], {"device": True}),
-])
+@pytest.mark.parametrize(
+    "argv,attrs",
+    [
+        (["dl", "https://tidal.com/browse/album/1", "-q", "2", "--no-db"], {"quality": 2, "no_db": True}),
+        (["dl", "u1", "u2", "--eps"], {"SOURCE": ["u1", "u2"], "eps": True}),
+        (["search", "-t", "track", "daft", "punk"], {"type": "track", "QUERY": ["daft", "punk"]}),
+        (["search"], {"command": "search", "QUERY": []}),
+        (["interactive"], {"command": "interactive"}),
+        (["i"], {"command": "i"}),
+        (["fun"], {"command": "fun"}),
+        (
+            ["interactive", "-l", "50", "-sd", "-sq"],
+            {"command": "interactive", "limit": 50, "sort_date": True, "skip_quality": True},
+        ),
+        (["sf", "--download-new", "--every", "30", "-y"], {"download_new": True, "every": 30, "yes": True}),
+        (["scan", "/x", "--dry-run"], {"DIR": "/x", "dry_run": True}),
+        (["lib", "reconcile", "/m", "--fix"], {"action": "reconcile", "TARGET": "/m", "fix": True}),
+        (["login", "--device"], {"device": True}),
+    ],
+)
 def test_parser(argv, attrs):
     ns = build_parser().parse_args(argv)
     for k, v in attrs.items():
@@ -58,8 +63,18 @@ def test_sem_comando_mostra_tela_inicial(capsys, monkeypatch):
     monkeypatch.setenv("TIDAL_DL_NO_UPDATE_CHECK", "1")
     assert run([]) == 0
     out = capsys.readouterr().out
-    for trecho in ("█", "Sessão", "não logado", "Início rápido", "Comandos", "sync-favorites",
-                   "interactive", "Flags globais", "--no-color", "login"):
+    for trecho in (
+        "█",
+        "Sessão",
+        "não logado",
+        "Início rápido",
+        "Comandos",
+        "sync-favorites",
+        "interactive",
+        "Flags globais",
+        "--no-color",
+        "login",
+    ):
         assert trecho in out
 
 
@@ -110,8 +125,10 @@ def test_tela_inicial_logado_nao_mostra_primeiros_passos(capsys):
     from tidal_dl.utils import get_config_paths
 
     import time
+
     CredentialStore(get_config_paths()["credentials_file"]).save(
-        Credentials("t", "r", time.time() + 7200, "1", "BR", "pkce"))
+        Credentials("t", "r", time.time() + 7200, "1", "BR", "pkce")
+    )
     assert run([]) == 0
     out = capsys.readouterr().out
     assert "PKCE · país BR" in out and "entra na conta" not in out
@@ -119,7 +136,8 @@ def test_tela_inicial_logado_nao_mostra_primeiros_passos(capsys):
 
 def test_logo_adapta_a_tela_estreita(capsys):
     from tidal_dl import welcome
-    welcome.print_logo(30)   # iPhone em pé: cai para o logo curto
+
+    welcome.print_logo(30)  # iPhone em pé: cai para o logo curto
     curto = capsys.readouterr().out
     welcome.print_logo(120)
     longo = capsys.readouterr().out
@@ -128,6 +146,7 @@ def test_logo_adapta_a_tela_estreita(capsys):
 
 def test_ajuda_em_portugues(capsys):
     from tidal_dl.commands import build_parser
+
     build_parser().print_help()
     out = capsys.readouterr().out
     assert "Comandos" in out and "Flags globais" in out and "show this help" not in out
@@ -148,6 +167,7 @@ def test_stats_vazio_e_logout_sem_token(capsys):
 
 def test_logout_apaga_token(tmp_path):
     from tidal_dl.utils import get_config_paths
+
     store = CredentialStore(get_config_paths()["credentials_file"])
     store.save(Credentials("t", "r"))
     assert run(["logout"]) == 0 and store.load() is None
@@ -160,6 +180,7 @@ def test_config_show(tmp_path, capsys):
 
 def test_reset_global_roda_o_assistente_uma_unica_vez(monkeypatch, capsys):
     import builtins
+
     # -r/--reset é o ÚNICO "reset" do programa (o antigo `config --reset`, que
     # só apagava o arquivo sem perguntar nada, foi removido: colidia com esta
     # flag global e confundia -- "reset" agora sempre quer dizer "assistente").
@@ -172,6 +193,7 @@ def test_reset_global_roda_o_assistente_uma_unica_vez(monkeypatch, capsys):
     assert "PRIMEIRA CONFIGURAÇÃO" in out and out.count("PRIMEIRA CONFIGURAÇÃO") == 1
     assert "Início rápido" in out  # mostra a página inicial depois do reset completo
     from tidal_dl.utils import get_config_paths
+
     assert os.path.isfile(get_config_paths()["config_file"])
 
 
@@ -204,8 +226,10 @@ def test_primeira_execucao_roda_assistente_automaticamente(monkeypatch, tmp_path
 
 def test_config_invalido_retorna_2(tmp_path):
     from tidal_dl.utils import get_config_paths
+
     cfg = get_config_paths()["config_file"]
     import os
+
     os.makedirs(os.path.dirname(cfg), exist_ok=True)
     open(cfg, "w").write("[tidal]\nquality = 9\n")
     assert run(["dl", "https://tidal.com/browse/album/1"]) == 2
@@ -224,18 +248,24 @@ def test_expand_sources(tmp_path):
     f = tmp_path / "l.txt"
     f.write_text("https://tidal.com/browse/album/1\n")
     assert cli._expand_sources([str(f), "https://tidal.com/browse/track/2"]) == [
-        "https://tidal.com/browse/album/1", "https://tidal.com/browse/track/2"]
+        "https://tidal.com/browse/album/1",
+        "https://tidal.com/browse/track/2",
+    ]
 
 
 def _paths():
     from tidal_dl.utils import get_config_paths
+
     return get_config_paths()
 
 
 def test_stats_com_dados(capsys):
     from tidal_dl import db
+
     p = _paths()["tidal_db"]
-    db.mark_downloaded(p, 1, "album", quality=4, saved_path="", artist="A", album="B", release_date="2021-01-01")
+    db.mark_downloaded(
+        p, 1, "album", quality=4, saved_path="", artist="A", album="B", release_date="2021-01-01"
+    )
     db.mark_downloaded(p, 2, "track", quality=4, file_format="FLAC", artist="A", title="T")
     assert run(["stats"]) == 0
     out = capsys.readouterr().out
@@ -247,8 +277,16 @@ def test_login_pkce_grava_token(monkeypatch):
     from fakes import jresp, make_client
     from tidal_dl.settings import TidalDLSettings
 
-    client, _ = make_client(lambda *a: jresp({"access_token": "A", "refresh_token": "R", "expires_in": 100,
-                                              "user": {"userId": 3, "countryCode": "PT"}}))
+    client, _ = make_client(
+        lambda *a: jresp(
+            {
+                "access_token": "A",
+                "refresh_token": "R",
+                "expires_in": 100,
+                "user": {"userId": 3, "countryCode": "PT"},
+            }
+        )
+    )
     monkeypatch.setattr(builtins, "input", lambda prompt="": "https://tidal.com/android/login/auth?code=abc")
     ns = build_parser().parse_args(["login"])
     assert asyncio.run(cli.cmd_login(ns, TidalDLSettings(disable_keyring=True), _paths(), http=client)) == 0
@@ -273,8 +311,12 @@ def test_login_tolera_url_errada_e_aceita_a_certa(monkeypatch, capsys):
     from fakes import jresp, make_client
     from tidal_dl.settings import TidalDLSettings
 
-    respostas = iter(["https://login.tidal.com/authorize?code_challenge=x",
-                      "https://tidal.com/android/login/auth?code=abc"])
+    respostas = iter(
+        [
+            "https://login.tidal.com/authorize?code_challenge=x",
+            "https://tidal.com/android/login/auth?code=abc",
+        ]
+    )
     client, _ = make_client(lambda *a: jresp({"access_token": "A", "expires_in": 9, "user": {"userId": 1}}))
     monkeypatch.setattr(builtins, "input", lambda prompt="": next(respostas))
     ns = build_parser().parse_args(["login"])
@@ -301,6 +343,7 @@ def test_cmd_user(capsys, tmp_path):
     from fakes import jresp
     from scenario import Scenario
     from tidal_dl.core import TidalDL
+
     sc = Scenario(tmp_path)
     orig = sc.backend.handler
 
@@ -308,7 +351,13 @@ def test_cmd_user(capsys, tmp_path):
         if url.endswith("/users/7"):
             return jresp({"username": "fulano"})
         if url.endswith("/subscription"):
-            return jresp({"status": "ACTIVE", "subscription": {"type": "HIFI_PLUS"}, "highestSoundQuality": "HI_RES_LOSSLESS"})
+            return jresp(
+                {
+                    "status": "ACTIVE",
+                    "subscription": {"type": "HIFI_PLUS"},
+                    "highestSoundQuality": "HI_RES_LOSSLESS",
+                }
+            )
         return orig(method, url, params, data, headers)
 
     sc.backend.handler = h

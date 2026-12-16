@@ -64,9 +64,7 @@ def _cliente_http(proxy: str = ""):
     return httpx.AsyncClient(**kwargs)
 
 
-async def _obter_json(
-    url: str, params: Optional[dict] = None, *, proxy: str = ""
-) -> Any:
+async def _obter_json(url: str, params: Optional[dict] = None, *, proxy: str = "") -> Any:
     """GET que devolve o JSON (ou levanta ValueError com mensagem pronta)."""
     import httpx
 
@@ -99,16 +97,14 @@ def identificar(url: str) -> tuple[str, str]:
         if achou:
             return "listenbrainz", achou.group(1).lower()
         raise ValueError(
-            "Link do ListenBrainz sem playlist. Use o formato "
-            "https://listenbrainz.org/playlist/<id>."
+            "Link do ListenBrainz sem playlist. Use o formato https://listenbrainz.org/playlist/<id>."
         )
     if host.endswith("deezer.com") and host not in ("link.deezer.com",):
         achou = _RE_DEEZER.search(partes.path)
         if achou:
             return "deezer", achou.group(1)
         raise ValueError(
-            "Link do Deezer sem playlist. Use o formato "
-            "https://www.deezer.com/br/playlist/<número>."
+            "Link do Deezer sem playlist. Use o formato https://www.deezer.com/br/playlist/<número>."
         )
     if host in ("link.deezer.com", "deezer.page.link"):
         return "deezer_curto", url.strip()
@@ -131,9 +127,7 @@ def _limpo(valor: Any) -> str:
 
 
 async def _listenbrainz(playlist_id: str, *, proxy: str = "") -> dict[str, Any]:
-    dados = await _obter_json(
-        f"https://api.listenbrainz.org/1/playlist/{playlist_id}", proxy=proxy
-    )
+    dados = await _obter_json(f"https://api.listenbrainz.org/1/playlist/{playlist_id}", proxy=proxy)
     lista = dados.get("playlist") if isinstance(dados, dict) else None
     if not isinstance(lista, dict):
         raise ValueError("Resposta inesperada do ListenBrainz (sem playlist).")
@@ -176,9 +170,7 @@ async def _deezer(playlist_id: str, *, proxy: str = "") -> dict[str, Any]:
     # A resposta da playlist traz só as primeiras faixas: o resto vem paginado.
     indice = 0
     for _ in range(_DEEZER_PAGINAS_MAX):
-        pagina = await _obter_json(
-            f"{base}/tracks", {"limit": 100, "index": indice}, proxy=proxy
-        )
+        pagina = await _obter_json(f"{base}/tracks", {"limit": 100, "index": indice}, proxy=proxy)
         itens = pagina.get("data") if isinstance(pagina, dict) else None
         if not itens:
             break
@@ -215,9 +207,7 @@ async def fetch_playlist_from_url(url: str, *, proxy: str = "") -> dict[str, Any
     """
     plataforma, ident = identificar(url)
     if plataforma == "deezer_curto":
-        plataforma, ident = identificar(
-            await _resolver_deezer_curto(ident, proxy=proxy)
-        )
+        plataforma, ident = identificar(await _resolver_deezer_curto(ident, proxy=proxy))
         if plataforma == "deezer_curto":
             raise ValueError("O link curto do Deezer não leva a uma playlist.")
     if plataforma == "listenbrainz":

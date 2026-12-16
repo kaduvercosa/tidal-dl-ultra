@@ -53,14 +53,31 @@ SECTION = "tidal"
 
 # Toggles --no-*-tag (24) + --no-link-tags: mesmos nomes do qobuz.
 _TOGGLES_TAG = (
-    "no_album_artist_tag", "no_album_title_tag", "no_track_artist_tag",
-    "no_track_title_tag", "no_release_date_tag", "no_media_type_tag",
-    "no_release_type_tag", "no_genre_tag", "no_track_number_tag",
-    "no_track_total_tag", "no_disc_number_tag", "no_disc_total_tag",
-    "no_composer_tag", "no_conductor_tag", "no_ensemble_tag",
-    "no_work_tag", "no_credits_tag", "no_replaygain_tag",
-    "no_album_url_tag", "no_explicit_tag", "no_copyright_tag",
-    "no_label_tag", "no_upc_tag", "no_isrc_tag", "no_link_tags",
+    "no_album_artist_tag",
+    "no_album_title_tag",
+    "no_track_artist_tag",
+    "no_track_title_tag",
+    "no_release_date_tag",
+    "no_media_type_tag",
+    "no_release_type_tag",
+    "no_genre_tag",
+    "no_track_number_tag",
+    "no_track_total_tag",
+    "no_disc_number_tag",
+    "no_disc_total_tag",
+    "no_composer_tag",
+    "no_conductor_tag",
+    "no_ensemble_tag",
+    "no_work_tag",
+    "no_credits_tag",
+    "no_replaygain_tag",
+    "no_album_url_tag",
+    "no_explicit_tag",
+    "no_copyright_tag",
+    "no_label_tag",
+    "no_upc_tag",
+    "no_isrc_tag",
+    "no_link_tags",
 )
 
 # Defaults que são do serviço (a tabela comum deixa ``directory``/``quality``
@@ -88,20 +105,29 @@ _PADROES_PROGRAMA: dict[str, Any] = {
 CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
     ChaveConfig("video_directory", "texto", None, descricao="pasta de downloads de vídeo"),
     ChaveConfig(
-        "video_quality", "escolha", "high",
-        opcoes=("low", "medium", "high"), descricao="qualidade de vídeo",
+        "video_quality",
+        "escolha",
+        "high",
+        opcoes=("low", "medium", "high"),
+        descricao="qualidade de vídeo",
     ),
     ChaveConfig(
-        "remux", "escolha", "auto",
+        "remux",
+        "escolha",
+        "auto",
         opcoes=("auto", "python", "ffmpeg", "none"),
         descricao="como converter o DASH em FLAC",
     ),
     ChaveConfig(
-        "lyrics_fallback", "bool", "true",
+        "lyrics_fallback",
+        "bool",
+        "true",
         descricao="cascata do ultra-core quando o Tidal não tem letra sincronizada",
     ),
     ChaveConfig(
-        "proxy", "texto", "",
+        "proxy",
+        "texto",
+        "",
         descricao="proxy HTTP(S) (ex.: http://host:porta); vazio = direto/env",
     ),
     # Hooks pós-download (hooks.py), mesmas chaves do qobuz-dl-ultra. Só as
@@ -109,41 +135,49 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
     # (webhook_url, webhook_secret, ntfy, ntfy_token, plex_token,
     # jellyfin_api_key) ficam fora, como credenciais: `config get` os
     # devolve como <redacted> e `config set` os recusa (ultra-core).
-    ChaveConfig("events_file", "texto", "",
-                descricao="arquivo NDJSON de eventos (--events; - = stderr)"),
-    ChaveConfig("on_complete", "texto", "",
-                descricao="comando ao concluir cada lançamento (TIDAL_DL_*)"),
-    ChaveConfig("on_error", "texto", "",
-                descricao="comando quando um lançamento termina incompleto"),
-    ChaveConfig("on_finish", "texto", "",
-                descricao="comando uma vez, no fim da sessão de download"),
+    ChaveConfig("events_file", "texto", "", descricao="arquivo NDJSON de eventos (--events; - = stderr)"),
+    ChaveConfig("on_complete", "texto", "", descricao="comando ao concluir cada lançamento (TIDAL_DL_*)"),
+    ChaveConfig("on_error", "texto", "", descricao="comando quando um lançamento termina incompleto"),
+    ChaveConfig("on_finish", "texto", "", descricao="comando uma vez, no fim da sessão de download"),
     ChaveConfig(
-        "hook_timeout", "int", "60", minimo=0,
+        "hook_timeout",
+        "int",
+        "60",
+        minimo=0,
         descricao="prazo (s) dos comandos de hook",
     ),
     ChaveConfig(
-        "hook_http_timeout", "int", "10", minimo=0,
+        "hook_http_timeout",
+        "int",
+        "10",
+        minimo=0,
         descricao="prazo (s) das requisições dos hooks",
     ),
     ChaveConfig(
-        "webhook_events", "texto", "",
+        "webhook_events",
+        "texto",
+        "",
         descricao="eventos do webhook (vazio = lançamento e sessão concluídos)",
     ),
     ChaveConfig(
-        "ntfy_events", "texto", "",
+        "ntfy_events",
+        "texto",
+        "",
         descricao="eventos do ntfy (vazio = só sessão concluída)",
     ),
     ChaveConfig(
-        "rescan", "texto", "",
+        "rescan",
+        "texto",
+        "",
         descricao="servidores p/ reescanear no fim: navidrome, subsonic, plex, jellyfin",
     ),
-    ChaveConfig("subsonic_url", "texto", "",
-                descricao="URL do servidor Navidrome/Subsonic"),
-    ChaveConfig("subsonic_user", "texto", "",
-                descricao="usuário do Navidrome/Subsonic"),
+    ChaveConfig("subsonic_url", "texto", "", descricao="URL do servidor Navidrome/Subsonic"),
+    ChaveConfig("subsonic_user", "texto", "", descricao="usuário do Navidrome/Subsonic"),
     ChaveConfig("plex_url", "texto", "", descricao="URL do servidor Plex"),
     ChaveConfig(
-        "plex_section", "texto", "",
+        "plex_section",
+        "texto",
+        "",
         descricao="id(s) da biblioteca de música no Plex (vírgula p/ vários)",
     ),
     ChaveConfig("jellyfin_url", "texto", "", descricao="URL do servidor Jellyfin"),
@@ -153,110 +187,109 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
     # lotes 4/5, mesmo padrão do qobuz; a capa do Tidal respeita
     # embedded/saved_art_size) e ``blacklist`` segue o padrão de lá
     # (blacklist.txt no diretório atual, só vale se existir).
-    ChaveConfig("no_m3u", "bool", "false",
-                descricao="não criar .m3u8 ao baixar playlists"),
-    ChaveConfig("albums_only", "bool", "false",
-                descricao="não baixar singles, EPs nem coletâneas VA"),
-    ChaveConfig("smart_discography", "bool", "false",
-                descricao="filtrar spam/tributos na discografia do artista"),
-    ChaveConfig("playlist_as_albums", "bool", "false",
-                descricao="baixar itens de playlist na pasta do álbum de origem"),
-    ChaveConfig("fallback_folder_format", "texto", DEFAULT_FOLDER,
-                descricao="formato de pasta alternativo quando o principal falha"),
-    ChaveConfig("multiple_disc_prefix", "texto", "CD",
-                descricao="prefixo da subpasta de disco (CD 01, CD 02...)"),
-    ChaveConfig("multiple_disc_one_dir", "bool", "false",
-                descricao="multi-disco numa pasta só (nome pelo multiple_disc_track_format)"),
-    ChaveConfig("continuous_track_numbers", "bool", "false",
-                descricao="TRACKNUMBER seguido 1..N em multi-disco"),
-    ChaveConfig("only_synced_lyrics", "bool", "false",
-                descricao="só grava letra sincronizada (descarta a plana)"),
-    ChaveConfig("og_cover", "bool", "true",
-                descricao="capa Apple HQ; no Tidal, respeita embedded/saved_art_size"),
-    ChaveConfig("embed_lyrics", "bool", "true",
-                descricao="embutir a letra nas tags (false = só .lrc)"),
-    ChaveConfig("multi_value_tags", "bool", "false",
-                descricao="artistas como tags multivaloradas de verdade"),
-    ChaveConfig("artists_with_comma", "texto", "",
-                descricao="artistas com vírgula no nome, separados por ; "
-                          "(ex.: Tyler, The Creator; Earth, Wind & Fire)"),
-    ChaveConfig("musicbrainz", "bool", "false",
-                descricao="gravar IDs do MusicBrainz quando a correspondência confere"),
-    ChaveConfig("interactive_skip_quality", "bool", "false",
-                descricao="busca interativa não pergunta a qualidade"),
-    ChaveConfig("filter_label", "texto", "",
-                descricao="baixar só lançamentos desta gravadora (nome)"),
-    ChaveConfig("blacklist", "texto", "blacklist.txt",
-                descricao="arquivo com palavras-chave para ignorar"),
-    ChaveConfig("since_date", "texto", "",
-                descricao="baixar só lançamentos a partir desta data (YYYY ou YYYY-MM-DD)"),
-    ChaveConfig("before_date", "texto", "",
-                descricao="baixar só lançamentos até esta data (YYYY ou YYYY-MM-DD)"),
+    ChaveConfig("no_m3u", "bool", "false", descricao="não criar .m3u8 ao baixar playlists"),
+    ChaveConfig("albums_only", "bool", "false", descricao="não baixar singles, EPs nem coletâneas VA"),
+    ChaveConfig(
+        "smart_discography", "bool", "false", descricao="filtrar spam/tributos na discografia do artista"
+    ),
+    ChaveConfig(
+        "playlist_as_albums",
+        "bool",
+        "false",
+        descricao="baixar itens de playlist na pasta do álbum de origem",
+    ),
+    ChaveConfig(
+        "fallback_folder_format",
+        "texto",
+        DEFAULT_FOLDER,
+        descricao="formato de pasta alternativo quando o principal falha",
+    ),
+    ChaveConfig(
+        "multiple_disc_prefix", "texto", "CD", descricao="prefixo da subpasta de disco (CD 01, CD 02...)"
+    ),
+    ChaveConfig(
+        "multiple_disc_one_dir",
+        "bool",
+        "false",
+        descricao="multi-disco numa pasta só (nome pelo multiple_disc_track_format)",
+    ),
+    ChaveConfig(
+        "continuous_track_numbers", "bool", "false", descricao="TRACKNUMBER seguido 1..N em multi-disco"
+    ),
+    ChaveConfig(
+        "only_synced_lyrics", "bool", "false", descricao="só grava letra sincronizada (descarta a plana)"
+    ),
+    ChaveConfig(
+        "og_cover", "bool", "true", descricao="capa Apple HQ; no Tidal, respeita embedded/saved_art_size"
+    ),
+    ChaveConfig("embed_lyrics", "bool", "true", descricao="embutir a letra nas tags (false = só .lrc)"),
+    ChaveConfig(
+        "multi_value_tags", "bool", "false", descricao="artistas como tags multivaloradas de verdade"
+    ),
+    ChaveConfig(
+        "artists_with_comma",
+        "texto",
+        "",
+        descricao="artistas com vírgula no nome, separados por ; "
+        "(ex.: Tyler, The Creator; Earth, Wind & Fire)",
+    ),
+    ChaveConfig(
+        "musicbrainz", "bool", "false", descricao="gravar IDs do MusicBrainz quando a correspondência confere"
+    ),
+    ChaveConfig(
+        "interactive_skip_quality", "bool", "false", descricao="busca interativa não pergunta a qualidade"
+    ),
+    ChaveConfig("filter_label", "texto", "", descricao="baixar só lançamentos desta gravadora (nome)"),
+    ChaveConfig("blacklist", "texto", "blacklist.txt", descricao="arquivo com palavras-chave para ignorar"),
+    ChaveConfig(
+        "since_date", "texto", "", descricao="baixar só lançamentos a partir desta data (YYYY ou YYYY-MM-DD)"
+    ),
+    ChaveConfig(
+        "before_date", "texto", "", descricao="baixar só lançamentos até esta data (YYYY ou YYYY-MM-DD)"
+    ),
     # Engine/rede (lote 3, parte B): mesmos nomes/padrões do qobuz.
-    ChaveConfig("check_storage", "bool", "true",
-                descricao="verificar espaço livre antes de cada álbum"),
-    ChaveConfig("verify_after_download", "bool", "false",
-                descricao="decodificar cada faixa com ffmpeg após baixar"),
-    ChaveConfig("segment_workers", "int", "0", minimo=0,
-                descricao="segmentos DASH em paralelo por faixa (0 = automático)"),
-    ChaveConfig("download_parts", "int", "1", minimo=1,
-                descricao="conexões por arquivo BTS inteiro (1 a 4)"),
-    ChaveConfig("adaptive_workers", "bool", "false",
-                descricao="ajustar downloads simultâneos conforme falhas de rede"),
-    ChaveConfig("limit_rate", "texto", "",
-                descricao="limite total de banda (ex.: 500k, 2M; 0 desliga)"),
-    ChaveConfig("no_album_artist_tag", "bool", "false",
-                descricao="não gravar a tag (album artist)"),
-    ChaveConfig("no_album_title_tag", "bool", "false",
-                descricao="não gravar a tag (album title)"),
-    ChaveConfig("no_track_artist_tag", "bool", "false",
-                descricao="não gravar a tag (track artist)"),
-    ChaveConfig("no_track_title_tag", "bool", "false",
-                descricao="não gravar a tag (track title)"),
-    ChaveConfig("no_release_date_tag", "bool", "false",
-                descricao="não gravar a tag (release date)"),
-    ChaveConfig("no_media_type_tag", "bool", "false",
-                descricao="não gravar a tag (media type)"),
-    ChaveConfig("no_release_type_tag", "bool", "false",
-                descricao="não gravar a tag (release type)"),
-    ChaveConfig("no_genre_tag", "bool", "false",
-                descricao="não gravar a tag (genre)"),
-    ChaveConfig("no_track_number_tag", "bool", "false",
-                descricao="não gravar a tag (track number)"),
-    ChaveConfig("no_track_total_tag", "bool", "false",
-                descricao="não gravar a tag (track total)"),
-    ChaveConfig("no_disc_number_tag", "bool", "false",
-                descricao="não gravar a tag (disc number)"),
-    ChaveConfig("no_disc_total_tag", "bool", "false",
-                descricao="não gravar a tag (disc total)"),
-    ChaveConfig("no_composer_tag", "bool", "false",
-                descricao="não gravar a tag (composer)"),
-    ChaveConfig("no_conductor_tag", "bool", "false",
-                descricao="não gravar a tag (conductor)"),
-    ChaveConfig("no_ensemble_tag", "bool", "false",
-                descricao="não gravar a tag (ensemble)"),
-    ChaveConfig("no_work_tag", "bool", "false",
-                descricao="não gravar a tag (work)"),
-    ChaveConfig("no_credits_tag", "bool", "false",
-                descricao="não gravar a tag (credits)"),
-    ChaveConfig("no_replaygain_tag", "bool", "false",
-                descricao="não gravar a tag (replaygain)"),
-    ChaveConfig("no_album_url_tag", "bool", "false",
-                descricao="não gravar a tag (album url)"),
-    ChaveConfig("no_explicit_tag", "bool", "false",
-                descricao="não gravar a tag (explicit)"),
-    ChaveConfig("no_copyright_tag", "bool", "false",
-                descricao="não gravar a tag (copyright)"),
-    ChaveConfig("no_label_tag", "bool", "false",
-                descricao="não gravar a tag (label)"),
-    ChaveConfig("no_upc_tag", "bool", "false",
-                descricao="não gravar a tag (upc)"),
-    ChaveConfig("no_isrc_tag", "bool", "false",
-                descricao="não gravar a tag (isrc)"),
-    ChaveConfig("no_link_tags", "bool", "false",
-                descricao="não gravar tags de link TIDAL_*_URL"),
+    ChaveConfig("check_storage", "bool", "true", descricao="verificar espaço livre antes de cada álbum"),
+    ChaveConfig(
+        "verify_after_download", "bool", "false", descricao="decodificar cada faixa com ffmpeg após baixar"
+    ),
+    ChaveConfig(
+        "segment_workers",
+        "int",
+        "0",
+        minimo=0,
+        descricao="segmentos DASH em paralelo por faixa (0 = automático)",
+    ),
+    ChaveConfig("download_parts", "int", "1", minimo=1, descricao="conexões por arquivo BTS inteiro (1 a 4)"),
+    ChaveConfig(
+        "adaptive_workers", "bool", "false", descricao="ajustar downloads simultâneos conforme falhas de rede"
+    ),
+    ChaveConfig("limit_rate", "texto", "", descricao="limite total de banda (ex.: 500k, 2M; 0 desliga)"),
+    ChaveConfig("no_album_artist_tag", "bool", "false", descricao="não gravar a tag (album artist)"),
+    ChaveConfig("no_album_title_tag", "bool", "false", descricao="não gravar a tag (album title)"),
+    ChaveConfig("no_track_artist_tag", "bool", "false", descricao="não gravar a tag (track artist)"),
+    ChaveConfig("no_track_title_tag", "bool", "false", descricao="não gravar a tag (track title)"),
+    ChaveConfig("no_release_date_tag", "bool", "false", descricao="não gravar a tag (release date)"),
+    ChaveConfig("no_media_type_tag", "bool", "false", descricao="não gravar a tag (media type)"),
+    ChaveConfig("no_release_type_tag", "bool", "false", descricao="não gravar a tag (release type)"),
+    ChaveConfig("no_genre_tag", "bool", "false", descricao="não gravar a tag (genre)"),
+    ChaveConfig("no_track_number_tag", "bool", "false", descricao="não gravar a tag (track number)"),
+    ChaveConfig("no_track_total_tag", "bool", "false", descricao="não gravar a tag (track total)"),
+    ChaveConfig("no_disc_number_tag", "bool", "false", descricao="não gravar a tag (disc number)"),
+    ChaveConfig("no_disc_total_tag", "bool", "false", descricao="não gravar a tag (disc total)"),
+    ChaveConfig("no_composer_tag", "bool", "false", descricao="não gravar a tag (composer)"),
+    ChaveConfig("no_conductor_tag", "bool", "false", descricao="não gravar a tag (conductor)"),
+    ChaveConfig("no_ensemble_tag", "bool", "false", descricao="não gravar a tag (ensemble)"),
+    ChaveConfig("no_work_tag", "bool", "false", descricao="não gravar a tag (work)"),
+    ChaveConfig("no_credits_tag", "bool", "false", descricao="não gravar a tag (credits)"),
+    ChaveConfig("no_replaygain_tag", "bool", "false", descricao="não gravar a tag (replaygain)"),
+    ChaveConfig("no_album_url_tag", "bool", "false", descricao="não gravar a tag (album url)"),
+    ChaveConfig("no_explicit_tag", "bool", "false", descricao="não gravar a tag (explicit)"),
+    ChaveConfig("no_copyright_tag", "bool", "false", descricao="não gravar a tag (copyright)"),
+    ChaveConfig("no_label_tag", "bool", "false", descricao="não gravar a tag (label)"),
+    ChaveConfig("no_upc_tag", "bool", "false", descricao="não gravar a tag (upc)"),
+    ChaveConfig("no_isrc_tag", "bool", "false", descricao="não gravar a tag (isrc)"),
+    ChaveConfig("no_link_tags", "bool", "false", descricao="não gravar tags de link TIDAL_*_URL"),
 )
-
 
 
 def tamanho_capa(valor: Any) -> int:
@@ -424,7 +457,8 @@ class TidalDLSettings:
         for nome in ("directory", "video_directory"):
             try:
                 setattr(
-                    self, nome,
+                    self,
+                    nome,
                     normalizar_pasta_download(getattr(self, nome), nome),
                 )
             except ValueError as exc:
@@ -479,9 +513,7 @@ class TidalDLSettings:
         for nome in ("embedded_art_size", "saved_art_size"):
             valor = str(getattr(self, nome) or "org").strip().lower()
             if valor not in ("max", "org") and not (valor.isdigit() and int(valor) > 0):
-                raise ConfigError(
-                    f"{nome} inválido: {valor!r} (use um número de pixels, max ou org)"
-                )
+                raise ConfigError(f"{nome} inválido: {valor!r} (use um número de pixels, max ou org)")
             setattr(self, nome, valor)
         if not str(self.multiple_disc_prefix or "").strip():
             raise ConfigError("multiple_disc_prefix vazio (ex.: CD)")
@@ -522,9 +554,7 @@ class TidalDLSettings:
             # keyring); a tabela comum diz false, o programa injeta o dele.
             padroes["disable_keyring"] = base.disable_keyring
             padroes["video_directory"] = base.video_directory
-            valores = ler_valores(
-                cfg, secao, extras=CHAVES_EXTRAS, padroes_programa=padroes
-            )
+            valores = ler_valores(cfg, secao, extras=CHAVES_EXTRAS, padroes_programa=padroes)
         except ErroConfig as exc:
             raise ConfigError(str(exc)) from exc
         nomes = {f.name for f in fields(cls)}
@@ -554,17 +584,25 @@ class TidalDLSettings:
     def apply_args(self, args: Any) -> "TidalDLSettings":
         """Sobrepõe por argumentos (só os que o usuário realmente passou)."""
         mapping = {
-            "directory": "directory", "video_directory": "video_directory", "quality": "quality",
-            "video_quality": "video_quality", "folder_format": "folder_format",
-            "track_format": "track_format", "max_workers": "max_workers", "delay": "delay",
-            "remux": "remux", "proxy": "proxy_cli",
+            "directory": "directory",
+            "video_directory": "video_directory",
+            "quality": "quality",
+            "video_quality": "video_quality",
+            "folder_format": "folder_format",
+            "track_format": "track_format",
+            "max_workers": "max_workers",
+            "delay": "delay",
+            "remux": "remux",
+            "proxy": "proxy_cli",
             "fallback_folder_format": "fallback_folder_format",
             "multiple_disc_prefix": "multiple_disc_prefix",
             "multiple_disc_track_format": "multiple_disc_track_format",
             "embedded_art_size": "embedded_art_size",
             "saved_art_size": "saved_art_size",
-            "filter_label": "filter_label", "blacklist": "blacklist",
-            "since": "since_date", "before": "before_date",
+            "filter_label": "filter_label",
+            "blacklist": "blacklist",
+            "since": "since_date",
+            "before": "before_date",
             "segment_workers": "segment_workers",
             "download_parts": "download_parts",
             "limit_rate": "limit_rate",
@@ -609,7 +647,8 @@ class TidalDLSettings:
             self.only_synced_lyrics = True
         # Bloco comum de download (lote 3): flags liga/desliga.
         for arg, attr in (
-            ("no_lrc_files", "save_lrc"), ("no_embed_lyrics", "embed_lyrics"),
+            ("no_lrc_files", "save_lrc"),
+            ("no_embed_lyrics", "embed_lyrics"),
         ):
             if getattr(args, arg, False):
                 setattr(self, attr, False)
@@ -626,15 +665,20 @@ class TidalDLSettings:
             from tidal_dl.lyrics import normalizar_provedores_tidal
 
             try:
-                self.lyrics_providers = ",".join(
-                    normalizar_provedores_tidal(provedores)
-                )
+                self.lyrics_providers = ",".join(normalizar_provedores_tidal(provedores))
             except ValueError as exc:
                 raise ConfigError(str(exc)) from exc
         for nome in (
-            "albums_only", "no_m3u", "smart_discography", "playlist_as_albums",
-            "multiple_disc_one_dir", "continuous_track_numbers",
-            "multi_value_tags", "musicbrainz", "dry_run", "tag_only",
+            "albums_only",
+            "no_m3u",
+            "smart_discography",
+            "playlist_as_albums",
+            "multiple_disc_one_dir",
+            "continuous_track_numbers",
+            "multi_value_tags",
+            "musicbrainz",
+            "dry_run",
+            "tag_only",
         ):
             if getattr(args, nome, False):
                 setattr(self, nome, True)
@@ -690,9 +734,15 @@ class TidalDLSettings:
             cfg.read(config_file, encoding="utf-8")
         if not cfg.has_section(SECTION):
             cfg.add_section(SECTION)
-        for antiga in ("cover_size", "default_quality", "default_folder",
-                       "no_fallback", "no_lrc_files", "fetch_lyrics",
-                       "embed_lyrics"):
+        for antiga in (
+            "cover_size",
+            "default_quality",
+            "default_folder",
+            "no_fallback",
+            "no_lrc_files",
+            "fetch_lyrics",
+            "embed_lyrics",
+        ):
             cfg.remove_option(SECTION, antiga)
         for f in fields(self):
             if f.name in ("proxy_cli", "dry_run", "tag_only", "no_pipeline"):

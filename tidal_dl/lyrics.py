@@ -48,8 +48,17 @@ _LRC_LINE = re.compile(r"^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]")
 # o ultra-core 0.4.1 ainda não conhece o nome "tidal", por isso a
 # normalização é local -- ver opcoes_de_settings).
 PROVEDORES_TIDAL: tuple[str, ...] = (
-    "tidal", "lrcred", "betterlyrics", "binilyrics", "musixmatch",
-    "unison", "lyricsplus", "simpmusic", "lrclib", "kugou", "megalobiz",
+    "tidal",
+    "lrcred",
+    "betterlyrics",
+    "binilyrics",
+    "musixmatch",
+    "unison",
+    "lyricsplus",
+    "simpmusic",
+    "lrclib",
+    "kugou",
+    "megalobiz",
 )
 
 
@@ -78,8 +87,7 @@ def normalizar_provedores_tidal(valor: Any) -> tuple[str, ...]:
             nome = "tidal"
         if nome not in PROVEDORES_TIDAL:
             raise ValueError(
-                f"provedor de letra desconhecido: {nome!r} "
-                f"(valores: {', '.join(PROVEDORES_TIDAL)})"
+                f"provedor de letra desconhecido: {nome!r} (valores: {', '.join(PROVEDORES_TIDAL)})"
             )
         if nome not in escolhidos:
             escolhidos.append(nome)
@@ -194,8 +202,12 @@ class MusixmatchClient:
                 return self._token
             try:
                 response = await self.http.request(
-                    "GET", MXM_TOKEN_URL, params={"app_id": "mac-ios-v2.0"},
-                    headers=MXM_HEADERS, timeout=8, retry=False,
+                    "GET",
+                    MXM_TOKEN_URL,
+                    params={"app_id": "mac-ios-v2.0"},
+                    headers=MXM_HEADERS,
+                    timeout=8,
+                    retry=False,
                 )
                 data = response.json()
                 header = (data.get("message") or {}).get("header") or {}
@@ -222,8 +234,12 @@ class MusixmatchClient:
         }
         try:
             response = await self.http.request(
-                "GET", MXM_SUBTITLES_URL, params=params,
-                headers=MXM_HEADERS, timeout=8, retry=False,
+                "GET",
+                MXM_SUBTITLES_URL,
+                params=params,
+                headers=MXM_HEADERS,
+                timeout=8,
+                retry=False,
             )
             data = response.json()
             message = data.get("message") or {}
@@ -273,9 +289,7 @@ async def fetch_lrclib_lyrics(http: Any, artist: str, title: str, album: str = "
     try:
         resp = await http.request("GET", LRCLIB_URL, params=params)
         if resp.status != 200 and album:
-            resp = await http.request(
-                "GET", LRCLIB_URL, params={"artist_name": artist, "track_name": title}
-            )
+            resp = await http.request("GET", LRCLIB_URL, params={"artist_name": artist, "track_name": title})
         if resp.status != 200:
             return {}
         data = resp.json()
@@ -341,8 +355,7 @@ def normalizar_lrc(lrc_text: str) -> str:
     return "\n".join(normalizadas)
 
 
-def linha_comentario_letra(source: str, *, synced: bool,
-                           language: str = "", bilingual: bool = False) -> str:
+def linha_comentario_letra(source: str, *, synced: bool, language: str = "", bilingual: bool = False) -> str:
     """Linha "Letra: ..." do COMMENT, com idioma quando conhecido.
 
     Sincronizada usa a linha do núcleo (``build_line``, a do qobuz:
@@ -402,18 +415,14 @@ def opcoes_de_settings(settings: Any) -> Any:
     from ultra_core.letras.provedores import OpcoesLetra
 
     try:
-        provedores = normalizar_provedores_tidal(
-            getattr(settings, "lyrics_providers", "") or ""
-        )
+        provedores = normalizar_provedores_tidal(getattr(settings, "lyrics_providers", "") or "")
     except ValueError as exc:
         logger.warning("lyrics_providers inválido (%s); usando todos", exc)
         provedores = ()
     return OpcoesLetra(
         lyrics_providers=provedores,
         lyrics_word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
-        lyrics_translation_lang=str(
-            getattr(settings, "lyrics_translation_lang", "pt") or ""
-        ),
+        lyrics_translation_lang=str(getattr(settings, "lyrics_translation_lang", "pt") or ""),
     )
 
 
@@ -460,24 +469,17 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
         # enquanto as fontes que traduzem tentam a versão bilíngue (mesmo
         # papel do provedor Qobuz no qobuz-dl-ultra).
         TRANSLATION_SEEKERS: tuple[str, ...] = ("_provider_tidal",) + tuple(
-            nome
-            for nome in LyricsEngine.TRANSLATION_SEEKERS
-            if nome != "_provider_qobuz"
+            nome for nome in LyricsEngine.TRANSLATION_SEEKERS if nome != "_provider_qobuz"
         )
         TRANSLATING_PROVIDERS: tuple[str, ...] = tuple(
-            nome
-            for nome in LyricsEngine.TRANSLATING_PROVIDERS
-            if nome != "_provider_qobuz"
+            nome for nome in LyricsEngine.TRANSLATING_PROVIDERS if nome != "_provider_qobuz"
         )
 
         def __init__(self, opcoes: Any) -> None:
             super().__init__(
                 session=session,
                 settings=opcoes,
-                user_agent=(
-                    f"tidal-dl-ultra/{__version__} "
-                    "(https://github.com/kaduvercosa/tidal-dl-ultra)"
-                ),
+                user_agent=(f"tidal-dl-ultra/{__version__} (https://github.com/kaduvercosa/tidal-dl-ultra)"),
                 terminal=_TerminalTidal,
             )
             # Resposta do Tidal da busca corrente, por thread: downloads
@@ -503,8 +505,9 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
             result["source"] = candidate.source
             return True
 
-        def buscar(self, resposta_tidal: Any, artist: str, title: str,
-                   album: str, isrc: str = "", duration: int = 0) -> Any:
+        def buscar(
+            self, resposta_tidal: Any, artist: str, title: str, album: str, isrc: str = "", duration: int = 0
+        ) -> Any:
             """Roda a cascata e devolve a candidata (ou None), sem gravar."""
             self._local.resposta = resposta_tidal or {}
             self.candidata = None
@@ -558,7 +561,10 @@ class BuscadorLetras:
     """
 
     def __init__(
-        self, settings: Any = None, http: Any = None, engine: Any = None,
+        self,
+        settings: Any = None,
+        http: Any = None,
+        engine: Any = None,
         proxy: str = "",
     ):
         self.settings = settings
@@ -614,12 +620,10 @@ class BuscadorLetras:
         # --provedor restringe TODAS as fontes, inclusive a reserva
         # plana: quem pediu só "lrclib" não recebe letra do Tidal.
         try:
-            restricao = normalizar_provedores_tidal(
-                getattr(self.settings, "lyrics_providers", "") or ""
-            )
+            restricao = normalizar_provedores_tidal(getattr(self.settings, "lyrics_providers", "") or "")
         except ValueError:
             restricao = ()
-        permite = (lambda nome: not restricao or nome in restricao)
+        permite = lambda nome: not restricao or nome in restricao
         plain_tidal = plain_lyrics(data) if permite("tidal") else ""
         if not fallback:
             lrc = synced_lyrics(data) if permite("tidal") else None
@@ -629,15 +633,15 @@ class BuscadorLetras:
         candidata = None
         try:
             engine = self._engine_ou_cria()
-            candidata = await asyncio.to_thread(
-                engine.buscar, data, artist, title, album, isrc, duration
-            )
+            candidata = await asyncio.to_thread(engine.buscar, data, artist, title, album, isrc, duration)
         except Exception as exc:  # cascata opcional: cai para a reserva
             logger.debug("cascata de letras indisponível para %s - %s: %s", artist, title, exc)
         if candidata is not None and candidata.text:
             plain = plain_tidal or plain_lyrics({"subtitles": candidata.text})
             return ResultadoLetra(
-                plain, candidata.text, candidata.source,
+                plain,
+                candidata.text,
+                candidata.source,
                 language=str(getattr(candidata, "language", "") or "unknown"),
                 bilingual=bool(getattr(candidata, "bilingual", False)),
             )

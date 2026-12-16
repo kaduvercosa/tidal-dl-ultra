@@ -23,8 +23,17 @@ def lib(tmp_path):
 
 
 def _args(**kw):
-    base = dict(DIR=None, dry_run=False, no_sentinel=False, no_adopt=False, no_review=True,
-                rescan=False, max_depth=4, fuzzy_threshold=0.85, json=None)
+    base = dict(
+        DIR=None,
+        dry_run=False,
+        no_sentinel=False,
+        no_adopt=False,
+        no_review=True,
+        rescan=False,
+        max_depth=4,
+        fuzzy_threshold=0.85,
+        json=None,
+    )
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -49,10 +58,13 @@ def test_scan_marca_e_escreve_json(tmp_path, lib):
 
 def test_scan_registra_no_banco_de_dedup(tmp_path, lib):
     from tidal_dl import db
+
     lib.upsert_album("tidal", "1", "B", "A")
     pasta = _pasta(tmp_path / "m", "A - B")
     dbp = str(tmp_path / "t.db")
-    asyncio.run(lc.cmd_scan(_args(DIR=str(tmp_path / "m")), directory="x", quality=3, downloads_db=dbp, lib=lib))
+    asyncio.run(
+        lc.cmd_scan(_args(DIR=str(tmp_path / "m")), directory="x", quality=3, downloads_db=dbp, lib=lib)
+    )
     rec = db.get_record(dbp, 1, "album")
     assert rec["saved_path"] == str(pasta) and rec["quality"] == 3
 
@@ -78,7 +90,9 @@ def test_library_unmark_e_reconcile(tmp_path, lib):
     assert asyncio.run(lc.cmd_library(ns(action="unmark", TARGET="1"), directory="x", lib=lib)) == 0
     assert not sn.has_sentinel(pasta)
     assert asyncio.run(lc.cmd_library(ns(action="unmark", TARGET="999"), directory="x", lib=lib)) == 1
-    assert asyncio.run(lc.cmd_library(ns(action="reconcile", TARGET=str(tmp_path)), directory="x", lib=lib)) == 0
+    assert (
+        asyncio.run(lc.cmd_library(ns(action="reconcile", TARGET=str(tmp_path)), directory="x", lib=lib)) == 0
+    )
 
 
 class FakeTidal:
@@ -90,7 +104,7 @@ class FakeTidal:
 
         class API:
             async def favorite_albums_page(self, *, limit=100, offset=0):
-                return Page(entries[offset:offset + limit], len(entries), limit, offset)
+                return Page(entries[offset : offset + limit], len(entries), limit, offset)
 
         self.api = API()
 

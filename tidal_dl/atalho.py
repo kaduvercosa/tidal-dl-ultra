@@ -369,11 +369,7 @@ class Atalho:
         self._ultimo_titulo: str | None = None
         self._ultima_fracao: tuple[int, int] | None = None
         # Anel do iOS em unidades finas (ver `_anel_locked`).
-        self.escala = (
-            escala_do_ambiente()
-            if escala is None
-            else max(1, min(int(escala), ESCALA_MAX))
-        )
+        self.escala = escala_do_ambiente() if escala is None else max(1, min(int(escala), ESCALA_MAX))
         self.batida = batida_do_ambiente() if batida is None else max(0.0, batida)
         self._anel_n = 0  # maiores valores REAIS vistos: nunca voltam atrás
         self._anel_m = 0
@@ -447,9 +443,7 @@ class Atalho:
         if situacao == "falha":
             titulo = str(ev.get("titulo") or "").strip()
             lanc.falhas[faixa_id] = f"{numero.zfill(2)} {titulo}".strip()
-            self._avisar(
-                f"⚠ Faixa {numero} falhou · segue" if numero else "⚠ Faixa falhou"
-            )
+            self._avisar(f"⚠ Faixa {numero} falhou · segue" if numero else "⚠ Faixa falhou")
         else:
             lanc.falhas.pop(faixa_id, None)
             if situacao == "pulada":
@@ -469,9 +463,7 @@ class Atalho:
         if lanc.completo:
             self._etapa = "Concluído"
         else:
-            incompleto = (
-                "incompleta" if lanc.rotulo in ("Playlist", "Faixa") else "incompleto"
-            )
+            incompleto = "incompleta" if lanc.rotulo in ("Playlist", "Faixa") else "incompleto"
             self._avisar(f"⚠ {lanc.rotulo} {incompleto}")
 
     # -- fila de links -----------------------------------------------------
@@ -514,10 +506,7 @@ class Atalho:
 
     def _tela_fila(self) -> str:
         if self._fila_espera:
-            return (
-                f"Fila: {self._fila_espera} esperando · "
-                f"link {self._fila_indice}/{self._fila_total}"
-            )
+            return f"Fila: {self._fila_espera} esperando · link {self._fila_indice}/{self._fila_total}"
         return f"Fila · link {self._fila_indice}/{self._fila_total}"
 
     def espelhar(self, texto: Any) -> None:
@@ -752,11 +741,7 @@ class Atalho:
         else:
             novas = lanc.novas
         total = int(resumo.get("total") or 0) or max(lanc.faixas, len(lanc.terminais))
-        avulsa_ok = (
-            lanc.rotulo in ("Faixa", "Vídeo")
-            and lanc.completo is None
-            and bool(terminais)
-        )
+        avulsa_ok = lanc.rotulo in ("Faixa", "Vídeo") and lanc.completo is None and bool(terminais)
         bom = falhas == 0 and (lanc.completo is True or avulsa_ok)
         return {
             "total": total,
@@ -788,16 +773,12 @@ class Atalho:
     @staticmethod
     def _linhas_falhas(falhas: list[str]) -> list[str]:
         recuo = RECUO * 2
-        linhas = [
-            f"{recuo}falhou: {_curto(n, NOME_MAX)}" for n in falhas[:FALHAS_POR_ALBUM]
-        ]
+        linhas = [f"{recuo}falhou: {_curto(n, NOME_MAX)}" for n in falhas[:FALHAS_POR_ALBUM]]
         if len(falhas) > FALHAS_POR_ALBUM:
             linhas.append(f"{recuo}… e mais {len(falhas) - FALHAS_POR_ALBUM}")
         return linhas
 
-    def resumo(
-        self, ok: bool, interrompida: bool = False
-    ) -> tuple[str, dict[str, Any]]:
+    def resumo(self, ok: bool, interrompida: bool = False) -> tuple[str, dict[str, Any]]:
         """(texto puro, dados) do fim da sessão.
 
         Primeira linha: status e tempo (é o que a notificação mostra). Depois,
@@ -983,9 +964,7 @@ def _ligar_vigia(atalho: Atalho, ambiente: Mapping[str, str] | None = None) -> N
         return  # sem laço asyncio não há tarefa para cancelar
 
     def ao_travar(parado: float) -> None:
-        atalho.travamento = (
-            f"Travou: sem sinal de vida há {_duracao_texto(parado)}; cancelado"
-        )
+        atalho.travamento = f"Travou: sem sinal de vida há {_duracao_texto(parado)}; cancelado"
         progresso = sys.modules.get("tidal_dl.progress")
         aborto = getattr(progresso, "abort_event", None)
         if aborto is not None:
@@ -1058,9 +1037,7 @@ async def simular(
     try:
         for n, (tipo, titulo, artista, faixas, falha) in enumerate(_ROTEIRO, start=1):
             pasta = f"/teste/[IN PROGRESS] {titulo}"
-            events.lancamento_iniciado(
-                pasta, tipo, titulo, artista, f"teste{n}", faixas
-            )
+            events.lancamento_iniciado(pasta, tipo, titulo, artista, f"teste{n}", faixas)
             await asyncio.sleep(pausa)
             for numero in range(1, faixas + 1):
                 atalho.espelhar(f"  ├─ Baixando: {titulo} {numero}")

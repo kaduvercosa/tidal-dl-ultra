@@ -50,10 +50,17 @@ def png(largura, altura):
 
 def _album(**extra):
     base = dict(
-        id=999, title="Álbum Novo", artist=Artist(7, "Artista"),
-        artists=[Artist(7, "Artista")], release_date="2024-05-01",
-        number_of_tracks=10, number_of_volumes=1, upc="123456789012",
-        copyright="© 2024 Selo", label="Selo", url="https://tidal.com/album/999",
+        id=999,
+        title="Álbum Novo",
+        artist=Artist(7, "Artista"),
+        artists=[Artist(7, "Artista")],
+        release_date="2024-05-01",
+        number_of_tracks=10,
+        number_of_volumes=1,
+        upc="123456789012",
+        copyright="© 2024 Selo",
+        label="Selo",
+        url="https://tidal.com/album/999",
     )
     base.update(extra)
     return Album(**base)
@@ -61,9 +68,15 @@ def _album(**extra):
 
 def _track(track_id=123, **extra):
     base = dict(
-        id=track_id, title="Faixa Nova", artist=Artist(7, "Artista"),
-        artists=[Artist(7, "Artista")], album_id=999, track_number=3,
-        volume_number=1, duration=200, isrc="BRXXX2400001",
+        id=track_id,
+        title="Faixa Nova",
+        artist=Artist(7, "Artista"),
+        artists=[Artist(7, "Artista")],
+        album_id=999,
+        track_number=3,
+        volume_number=1,
+        duration=200,
+        isrc="BRXXX2400001",
         url=f"https://tidal.com/track/{track_id}",
     )
     base.update(extra)
@@ -99,12 +112,29 @@ class ApiFalsa:
 
 def _args(**kwargs):
     base = dict(
-        DIR=None, dry_run=False, limit=None, max_workers=1, resume=False,
-        incremental=False, no_undo=True, undo=None, undo_list=False,
-        undo_force=False, offline=False, force=False, lyrics_providers=None,
-        tags_only=False, covers_only=False, both=False, force_covers=False,
-        suggest_names=False, report=None, continuous_track_numbers=False,
-        refazer_pausas=False, multi_value_tags=False, no_multi_tags=False,
+        DIR=None,
+        dry_run=False,
+        limit=None,
+        max_workers=1,
+        resume=False,
+        incremental=False,
+        no_undo=True,
+        undo=None,
+        undo_list=False,
+        undo_force=False,
+        offline=False,
+        force=False,
+        lyrics_providers=None,
+        tags_only=False,
+        covers_only=False,
+        both=False,
+        force_covers=False,
+        suggest_names=False,
+        report=None,
+        continuous_track_numbers=False,
+        refazer_pausas=False,
+        multi_value_tags=False,
+        no_multi_tags=False,
     )
     base.update(kwargs)
     return SimpleNamespace(**base)
@@ -112,8 +142,11 @@ def _args(**kwargs):
 
 def _semear(path, capa=None, **extra):
     tags = {
-        "TITLE": "Título Velho", "ARTIST": "Artista", "ALBUM": "Álbum Velho",
-        "TIDALTRACKID": "123", "TIDALALBUMID": "999",
+        "TITLE": "Título Velho",
+        "ARTIST": "Artista",
+        "ALBUM": "Álbum Velho",
+        "TIDALTRACKID": "123",
+        "TIDALALBUMID": "999",
         "COMMENT": "Fonte: Tidal\nFaixa Tidal: https://tidal.com/track/123",
     }
     tags.update(extra)
@@ -124,8 +157,7 @@ def _semear(path, capa=None, **extra):
 def _buscador(capa_bytes, registro=None):
     async def buscar(album, track):
         if registro is not None:
-            registro.append((album.id if album else None,
-                             track.id if track else None))
+            registro.append((album.id if album else None, track.id if track else None))
         return capa_bytes, "Apple/iTunes", None
 
     return buscar
@@ -153,8 +185,7 @@ def test_parser_suggest_report_continuous_refazer():
     assert parser.parse_args(["tags", "--report"]).report == "relatorio_biblioteca.html"
     assert parser.parse_args(["tags", "--report", "x.csv"]).report == "x.csv"
     assert parser.parse_args(["tags"]).report is None
-    assert parser.parse_args(
-        ["tags", "--continuous-track-numbers"]).continuous_track_numbers is True
+    assert parser.parse_args(["tags", "--continuous-track-numbers"]).continuous_track_numbers is True
     assert parser.parse_args(["lyrics", "--refazer-pausas"]).refazer_pausas is True
     assert parser.parse_args(["lyrics"]).refazer_pausas is False
 
@@ -163,11 +194,15 @@ def test_parser_suggest_report_continuous_refazer():
 def test_tags_only_nao_consulta_apple_e_preserva_capa(tmp_path, capsys):
     path = _semear(flac_minimo(tmp_path / "a.flac"), capa=png(100, 100))
     registro = []
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), tags_only=True), directory=str(tmp_path),
-        api=ApiFalsa(), settings=TidalDLSettings(),
-        buscador_capa=_buscador(png(1500, 1500), registro),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), tags_only=True),
+            directory=str(tmp_path),
+            api=ApiFalsa(),
+            settings=TidalDLSettings(),
+            buscador_capa=_buscador(png(1500, 1500), registro),
+        )
+    )
     assert rc == 0
     assert registro == []  # Apple não é consultada
     assert ler_tags(path)["TITLE"] == ["Faixa Nova"]
@@ -176,11 +211,15 @@ def test_tags_only_nao_consulta_apple_e_preserva_capa(tmp_path, capsys):
 
 def test_force_covers_com_tags_only_avisa_sem_efeito(tmp_path, capsys):
     _semear(flac_minimo(tmp_path / "a.flac"))
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), tags_only=True, force_covers=True),
-        directory=str(tmp_path), api=ApiFalsa(), settings=TidalDLSettings(),
-        buscador_capa=_buscador(png(1500, 1500)),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), tags_only=True, force_covers=True),
+            directory=str(tmp_path),
+            api=ApiFalsa(),
+            settings=TidalDLSettings(),
+            buscador_capa=_buscador(png(1500, 1500)),
+        )
+    )
     assert rc == 0
     assert "--force-covers não tem efeito com --tags-only" in capsys.readouterr().out
 
@@ -188,11 +227,15 @@ def test_force_covers_com_tags_only_avisa_sem_efeito(tmp_path, capsys):
 # ----------------------------------------------------------------- só capas
 def test_covers_only_troca_capa_sem_regravar_tags(tmp_path, capsys):
     path = _semear(flac_minimo(tmp_path / "a.flac"), capa=png(100, 100))
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), covers_only=True), directory=str(tmp_path),
-        api=ApiFalsa(), settings=TidalDLSettings(),
-        buscador_capa=_buscador(png(1500, 1500)),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), covers_only=True),
+            directory=str(tmp_path),
+            api=ApiFalsa(),
+            settings=TidalDLSettings(),
+            buscador_capa=_buscador(png(1500, 1500)),
+        )
+    )
     assert rc == 0
     lidas = ler_tags(path)
     assert lidas["TITLE"] == ["Título Velho"]  # nenhuma tag regravada
@@ -205,40 +248,57 @@ def test_covers_only_troca_capa_sem_regravar_tags(tmp_path, capsys):
 def test_covers_only_mantem_capa_maior_e_force_troca(tmp_path, capsys):
     path = _semear(flac_minimo(tmp_path / "a.flac"), capa=png(2000, 2000))
     buscador = _buscador(png(1500, 1500))
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), covers_only=True), directory=str(tmp_path),
-        api=ApiFalsa(), settings=TidalDLSettings(), buscador_capa=buscador,
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), covers_only=True),
+            directory=str(tmp_path),
+            api=ApiFalsa(),
+            settings=TidalDLSettings(),
+            buscador_capa=buscador,
+        )
+    )
     assert rc == 0
     assert dimensoes_imagem(ler_capa(path)) == (2000, 2000)  # mantida
     assert "mantida" in capsys.readouterr().out
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), covers_only=True, force_covers=True),
-        directory=str(tmp_path), api=ApiFalsa(),
-        settings=TidalDLSettings(), buscador_capa=buscador,
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), covers_only=True, force_covers=True),
+            directory=str(tmp_path),
+            api=ApiFalsa(),
+            settings=TidalDLSettings(),
+            buscador_capa=buscador,
+        )
+    )
     assert rc == 0
     assert dimensoes_imagem(ler_capa(path)) == (1500, 1500)  # forçada
 
 
 def test_capa_nao_quadrada_nao_troca_quadrada(tmp_path):
     path = _semear(flac_minimo(tmp_path / "a.flac"), capa=png(1000, 1000))
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), covers_only=True), directory=str(tmp_path),
-        api=ApiFalsa(), settings=TidalDLSettings(),
-        buscador_capa=_buscador(png(2000, 1000)),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), covers_only=True),
+            directory=str(tmp_path),
+            api=ApiFalsa(),
+            settings=TidalDLSettings(),
+            buscador_capa=_buscador(png(2000, 1000)),
+        )
+    )
     assert rc == 0
     assert dimensoes_imagem(ler_capa(path)) == (1000, 1000)
 
 
 def test_both_padrao_regrava_tags_e_troca_capa(tmp_path, capsys):
     path = _semear(flac_minimo(tmp_path / "a.flac"), capa=png(100, 100))
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), both=True), directory=str(tmp_path),
-        api=ApiFalsa(), settings=TidalDLSettings(),
-        buscador_capa=_buscador(png(1500, 1500)),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), both=True),
+            directory=str(tmp_path),
+            api=ApiFalsa(),
+            settings=TidalDLSettings(),
+            buscador_capa=_buscador(png(1500, 1500)),
+        )
+    )
     assert rc == 0
     assert ler_tags(path)["TITLE"] == ["Faixa Nova"]
     assert dimensoes_imagem(ler_capa(path)) == (1500, 1500)
@@ -247,11 +307,15 @@ def test_both_padrao_regrava_tags_e_troca_capa(tmp_path, capsys):
 
 def test_covers_only_dry_run_nao_grava(tmp_path):
     path = _semear(flac_minimo(tmp_path / "a.flac"), capa=png(100, 100))
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), covers_only=True, dry_run=True),
-        directory=str(tmp_path), api=ApiFalsa(),
-        settings=TidalDLSettings(), buscador_capa=_buscador(png(1500, 1500)),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), covers_only=True, dry_run=True),
+            directory=str(tmp_path),
+            api=ApiFalsa(),
+            settings=TidalDLSettings(),
+            buscador_capa=_buscador(png(1500, 1500)),
+        )
+    )
     assert rc == 0
     assert dimensoes_imagem(ler_capa(path)) == (100, 100)
 
@@ -262,10 +326,15 @@ def test_capa_nao_encontrada_mantem_e_nao_falha(tmp_path, capsys):
     async def buscar(album, track):
         return None, None, "nenhum candidato passou pelos filtros"
 
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), covers_only=True), directory=str(tmp_path),
-        api=ApiFalsa(), settings=TidalDLSettings(), buscador_capa=buscar,
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), covers_only=True),
+            directory=str(tmp_path),
+            api=ApiFalsa(),
+            settings=TidalDLSettings(),
+            buscador_capa=buscar,
+        )
+    )
     assert rc == 0
     assert dimensoes_imagem(ler_capa(path)) == (100, 100)
     assert "não encontrada na Apple" in capsys.readouterr().out
@@ -275,13 +344,14 @@ def test_capa_nao_encontrada_mantem_e_nao_falha(tmp_path, capsys):
 def test_suggest_names_so_leitura_e_linha_de_config(tmp_path, capsys):
     for i in range(4):
         path = flac_minimo(tmp_path / f"f{i}.flac")
-        gravar_tags(path, {"TITLE": f"F{i}",
-                           "ARTIST": "Fulano, O Tal, Convidado"},
-                    opcoes=_sem_quebra())
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), suggest_names=True), directory=str(tmp_path),
-        settings=TidalDLSettings(),
-    ))
+        gravar_tags(path, {"TITLE": f"F{i}", "ARTIST": "Fulano, O Tal, Convidado"}, opcoes=_sem_quebra())
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), suggest_names=True),
+            directory=str(tmp_path),
+            settings=TidalDLSettings(),
+        )
+    )
     assert rc == 0
     out = capsys.readouterr().out
     assert "Fulano, O Tal" in out
@@ -296,23 +366,27 @@ def _sem_quebra():
 
 
 def test_suggest_names_pasta_inexistente_sai_1(tmp_path):
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path / "nao"), suggest_names=True),
-        directory=str(tmp_path), settings=TidalDLSettings(),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path / "nao"), suggest_names=True),
+            directory=str(tmp_path),
+            settings=TidalDLSettings(),
+        )
+    )
     assert rc == 1
 
 
 def test_artists_with_comma_do_config_protege_na_normalizacao(tmp_path):
     path = flac_minimo(tmp_path / "a.flac")
-    gravar_tags(path, {"TITLE": "F", "ARTIST": "Fulano, O Tal, Convidado"},
-                opcoes=_sem_quebra())
-    settings = TidalDLSettings(multi_value_tags=True,
-                               artists_with_comma="Fulano, O Tal")
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), offline=True, tags_only=True),
-        directory=str(tmp_path), settings=settings,
-    ))
+    gravar_tags(path, {"TITLE": "F", "ARTIST": "Fulano, O Tal, Convidado"}, opcoes=_sem_quebra())
+    settings = TidalDLSettings(multi_value_tags=True, artists_with_comma="Fulano, O Tal")
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), offline=True, tags_only=True),
+            directory=str(tmp_path),
+            settings=settings,
+        )
+    )
     assert rc == 0
     assert ler_tags(path)["ARTIST"] == ["Fulano, O Tal", "Convidado"]
 
@@ -323,20 +397,26 @@ def test_report_html_e_csv_so_leitura(tmp_path, capsys):
     gravar_tags(path, {"TITLE": "F", "ARTIST": "Artista", "ALBUM": "Álbum"})
     antes = (tmp_path / "a.flac").read_bytes()
     destino = tmp_path / "rel.html"
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), report=str(destino)),
-        directory=str(tmp_path), settings=TidalDLSettings(),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), report=str(destino)),
+            directory=str(tmp_path),
+            settings=TidalDLSettings(),
+        )
+    )
     assert rc == 0
     html = destino.read_text(encoding="utf-8")
     assert "Relatório da biblioteca" in html and "Sem capa" in html
     assert "Sem ID do Tidal da faixa" in html
     assert (tmp_path / "a.flac").read_bytes() == antes  # só leitura
     destino_csv = tmp_path / "rel.csv"
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), report=str(destino_csv)),
-        directory=str(tmp_path), settings=TidalDLSettings(),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), report=str(destino_csv)),
+            directory=str(tmp_path),
+            settings=TidalDLSettings(),
+        )
+    )
     assert rc == 0
     csv = destino_csv.read_text(encoding="utf-8-sig")
     assert csv.splitlines()[0].startswith("pasta,arquivo,artista")
@@ -344,35 +424,49 @@ def test_report_html_e_csv_so_leitura(tmp_path, capsys):
 
 
 def test_report_sem_musicas_e_pasta_inexistente_saem_1(tmp_path):
-    assert asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), report=str(tmp_path / "r.html")),
-        directory=str(tmp_path), settings=TidalDLSettings())) == 1
+    assert (
+        asyncio.run(
+            cmd_tags(
+                _args(DIR=str(tmp_path), report=str(tmp_path / "r.html")),
+                directory=str(tmp_path),
+                settings=TidalDLSettings(),
+            )
+        )
+        == 1
+    )
     assert not (tmp_path / "r.html").exists()
-    assert asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path / "nao"), report=str(tmp_path / "r.html")),
-        directory=str(tmp_path), settings=TidalDLSettings())) == 1
+    assert (
+        asyncio.run(
+            cmd_tags(
+                _args(DIR=str(tmp_path / "nao"), report=str(tmp_path / "r.html")),
+                directory=str(tmp_path),
+                settings=TidalDLSettings(),
+            )
+        )
+        == 1
+    )
 
 
 # ------------------------------------------------------- numeração contínua
 def _album_dois_discos():
-    faixas = (
-        [_track(100 + n, track_number=n, volume_number=1) for n in range(1, 6)]
-        + [_track(200 + n, track_number=n, volume_number=2) for n in range(1, 7)]
-    )
+    faixas = [_track(100 + n, track_number=n, volume_number=1) for n in range(1, 6)] + [
+        _track(200 + n, track_number=n, volume_number=2) for n in range(1, 7)
+    ]
     album = _album(number_of_tracks=11, number_of_volumes=2)
     return album, faixas
 
 
 def test_continuous_no_retroativo_numera_1_a_n(tmp_path):
     album, faixas = _album_dois_discos()
-    path = _semear(flac_minimo(tmp_path / "a.flac"),
-                   TIDALTRACKID="201", TRACKNUMBER="1", DISCNUMBER="2")
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), tags_only=True,
-              continuous_track_numbers=True),
-        directory=str(tmp_path), api=ApiFalsa(album, faixas),
-        settings=TidalDLSettings(),
-    ))
+    path = _semear(flac_minimo(tmp_path / "a.flac"), TIDALTRACKID="201", TRACKNUMBER="1", DISCNUMBER="2")
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), tags_only=True, continuous_track_numbers=True),
+            directory=str(tmp_path),
+            api=ApiFalsa(album, faixas),
+            settings=TidalDLSettings(),
+        )
+    )
     assert rc == 0
     lidas = ler_tags(path)
     assert lidas["TRACKNUMBER"] == ["6"] and lidas["TRACKTOTAL"] == ["11"]
@@ -381,14 +475,16 @@ def test_continuous_no_retroativo_numera_1_a_n(tmp_path):
 
 def test_continuous_por_config_e_lista_parcial_mantem_por_disco(tmp_path):
     album, faixas = _album_dois_discos()
-    path = _semear(flac_minimo(tmp_path / "a.flac"),
-                   TIDALTRACKID="201", TRACKNUMBER="1", DISCNUMBER="2")
+    path = _semear(flac_minimo(tmp_path / "a.flac"), TIDALTRACKID="201", TRACKNUMBER="1", DISCNUMBER="2")
     # Lista parcial (10 de 11): sem numeração contínua inventada.
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), tags_only=True), directory=str(tmp_path),
-        api=ApiFalsa(album, faixas[:-1]),
-        settings=TidalDLSettings(continuous_track_numbers=True),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), tags_only=True),
+            directory=str(tmp_path),
+            api=ApiFalsa(album, faixas[:-1]),
+            settings=TidalDLSettings(continuous_track_numbers=True),
+        )
+    )
     assert rc == 0
     assert ler_tags(path)["TRACKNUMBER"] == ["1"]
 
@@ -403,8 +499,12 @@ SUBTITLES_CURTA = "[00:01.00]Verso 1\n[00:04.00]\n[00:04.60]Verso 2"
 
 def _semear_letra(path, letra=LETRA_ERRADA, fonte="Tidal", **extra):
     tags = {
-        "TITLE": "Faixa", "ARTIST": "Artista", "ALBUM": "Álbum",
-        "TIDALTRACKID": "123", "LYRICS": letra, "LYRICS_SOURCE": fonte,
+        "TITLE": "Faixa",
+        "ARTIST": "Artista",
+        "ALBUM": "Álbum",
+        "TIDALTRACKID": "123",
+        "LYRICS": letra,
+        "LYRICS_SOURCE": fonte,
         "LYRICS_BILINGUAL": "0",
     }
     tags.update(extra)
@@ -413,17 +513,20 @@ def _semear_letra(path, letra=LETRA_ERRADA, fonte="Tidal", **extra):
 
 
 def _rodar_refazer(tmp_path, api, **kwargs):
-    return asyncio.run(cmd_lyrics(
-        _args(DIR=str(tmp_path), refazer_pausas=True, **kwargs),
-        directory=str(tmp_path), settings=TidalDLSettings(), api=api,
-        journal_base=str(tmp_path / "cfg"),
-    ))
+    return asyncio.run(
+        cmd_lyrics(
+            _args(DIR=str(tmp_path), refazer_pausas=True, **kwargs),
+            directory=str(tmp_path),
+            settings=TidalDLSettings(),
+            api=api,
+            journal_base=str(tmp_path / "cfg"),
+        )
+    )
 
 
 def test_refazer_pausas_move_simbolo_e_regrava(tmp_path, capsys):
     path = _semear_letra(flac_minimo(tmp_path / "a.flac"))
-    api = ApiFalsa(letra={"lyrics": "Verso 1\nVerso 2",
-                          "subtitles": SUBTITLES_PAUSA})
+    api = ApiFalsa(letra={"lyrics": "Verso 1\nVerso 2", "subtitles": SUBTITLES_PAUSA})
     assert _rodar_refazer(tmp_path, api) == 0
     letra = ler_tags(path)["LYRICS"][0]
     assert "[00:04.00] ♪ ♪ ♪" in letra and "[00:07.00]" not in letra
@@ -432,8 +535,7 @@ def test_refazer_pausas_move_simbolo_e_regrava(tmp_path, capsys):
 
 def test_refazer_pausas_curta_remove_simbolo(tmp_path, capsys):
     path = _semear_letra(flac_minimo(tmp_path / "a.flac"))
-    api = ApiFalsa(letra={"lyrics": "Verso 1\nVerso 2",
-                          "subtitles": SUBTITLES_CURTA})
+    api = ApiFalsa(letra={"lyrics": "Verso 1\nVerso 2", "subtitles": SUBTITLES_CURTA})
     assert _rodar_refazer(tmp_path, api) == 0
     assert "♪" not in ler_tags(path)["LYRICS"][0]
     assert "refeitas: 1 → 0" in capsys.readouterr().out
@@ -443,16 +545,14 @@ def test_refazer_pausas_ja_corretas_nao_regrava(tmp_path, capsys):
     letra_certa = "[00:01.00]Verso 1\n[00:04.00] ♪ ♪ ♪\n[00:10.00]Verso 2"
     _semear_letra(flac_minimo(tmp_path / "a.flac"), letra=letra_certa)
     antes = (tmp_path / "a.flac").read_bytes()
-    api = ApiFalsa(letra={"lyrics": "Verso 1\nVerso 2",
-                          "subtitles": SUBTITLES_PAUSA})
+    api = ApiFalsa(letra={"lyrics": "Verso 1\nVerso 2", "subtitles": SUBTITLES_PAUSA})
     assert _rodar_refazer(tmp_path, api) == 0
     assert (tmp_path / "a.flac").read_bytes() == antes
     assert "Pausas já corretas (1)" in capsys.readouterr().out
 
 
 def test_refazer_pausas_filtro_local_sem_rede(tmp_path, capsys):
-    _semear_letra(flac_minimo(tmp_path / "a.flac"),
-                  letra="[00:01.00]Verso 1\n[00:10.00]Verso 2")
+    _semear_letra(flac_minimo(tmp_path / "a.flac"), letra="[00:01.00]Verso 1\n[00:10.00]Verso 2")
     _semear_letra(flac_minimo(tmp_path / "b.flac"), fonte="BiniLyrics")
     api = ApiFalsa(letra={"subtitles": SUBTITLES_PAUSA})
     assert _rodar_refazer(tmp_path, api) == 0
@@ -465,9 +565,7 @@ def test_refazer_pausas_filtro_local_sem_rede(tmp_path, capsys):
 def test_refazer_pausas_dry_run_e_resume_ignorado(tmp_path, capsys):
     _semear_letra(flac_minimo(tmp_path / "a.flac"))
     antes = (tmp_path / "a.flac").read_bytes()
-    api = ApiFalsa(letra={"lyrics": "Verso 1\nVerso 2",
-                          "subtitles": SUBTITLES_PAUSA})
+    api = ApiFalsa(letra={"lyrics": "Verso 1\nVerso 2", "subtitles": SUBTITLES_PAUSA})
     assert _rodar_refazer(tmp_path, api, dry_run=True, resume=True) == 0
     assert (tmp_path / "a.flac").read_bytes() == antes
-    assert "--resume e --incremental não valem com --refazer-pausas" in \
-        capsys.readouterr().out
+    assert "--resume e --incremental não valem com --refazer-pausas" in capsys.readouterr().out

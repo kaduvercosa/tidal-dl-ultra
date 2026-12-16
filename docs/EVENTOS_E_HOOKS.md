@@ -77,9 +77,7 @@ conferir no receptor:
 ```python
 import hashlib, hmac
 
-esperado = (
-    "sha256=" + hmac.new(segredo.encode(), corpo_bruto, hashlib.sha256).hexdigest()
-)
+esperado = "sha256=" + hmac.new(segredo.encode(), corpo_bruto, hashlib.sha256).hexdigest()
 ok = hmac.compare_digest(esperado, cabecalho_recebido)
 ```
 

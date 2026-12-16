@@ -88,9 +88,7 @@ def pastas_vazias(raiz: str, ignorar: frozenset = frozenset()) -> list[str]:
             continue
         if os.path.islink(dirpath):
             continue
-        tem_arquivo = any(
-            os.path.join(dirpath, nome) not in ignorar for nome in filenames
-        )
+        tem_arquivo = any(os.path.join(dirpath, nome) not in ignorar for nome in filenames)
         subpastas_ok = all(os.path.join(dirpath, d) in vazias for d in dirnames)
         if not tem_arquivo and subpastas_ok:
             vazias.add(dirpath)
@@ -120,9 +118,7 @@ async def cmd_cleanup(args: Any, *, directory: str) -> int:
     horas = getattr(args, "idade", None)
     horas = IDADE_PADRAO_HORAS if horas is None else float(horas)
 
-    temporarios = temporarios_abandonados(
-        raiz, max_age_seconds=horas * 3600, dry_run=not apagar
-    )
+    temporarios = temporarios_abandonados(raiz, max_age_seconds=horas * 3600, dry_run=not apagar)
     # Em simulação os temporários ainda existem: conte-os como já removidos.
     vazias = pastas_vazias(raiz, ignorar=frozenset(temporarios))
     if apagar:
@@ -131,11 +127,16 @@ async def cmd_cleanup(args: Any, *, directory: str) -> int:
     titulo = "LIMPEZA" if apagar else "LIMPEZA (simulação)"
     verbo = "Removidos" if apagar else "A remover"
     ap = ui.apresentacao()
-    blocos: list = [ap.painel(titulo, pares=[
-        ("Pasta", raiz),
-        (f"{verbo}: temporários", len(temporarios)),
-        (f"{verbo}: pastas vazias", len(vazias)),
-    ])]
+    blocos: list = [
+        ap.painel(
+            titulo,
+            pares=[
+                ("Pasta", raiz),
+                (f"{verbo}: temporários", len(temporarios)),
+                (f"{verbo}: pastas vazias", len(vazias)),
+            ],
+        )
+    ]
     if not temporarios and not vazias:
         blocos.append(ap.conclusao("Nada para limpar."))
     for rotulo, itens in (("Temporários", temporarios), ("Pastas vazias", vazias)):
@@ -146,10 +147,12 @@ async def cmd_cleanup(args: Any, *, directory: str) -> int:
             lista.append(f"… e mais {len(itens) - _LISTA_MAX}")
         blocos.append(ap.painel(rotulo.upper(), linhas=lista))
     if (temporarios or vazias) and not apagar:
-        blocos.append(ap.comando_sugerido(
-            "tidal-dl cleanup --apagar",
-            rotulo="Para remover de verdade",
-            sufixo="(nada foi apagado)",
-        ))
+        blocos.append(
+            ap.comando_sugerido(
+                "tidal-dl cleanup --apagar",
+                rotulo="Para remover de verdade",
+                sufixo="(nada foi apagado)",
+            )
+        )
     ap.emitir(*blocos)
     return 0

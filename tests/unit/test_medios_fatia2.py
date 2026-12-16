@@ -44,10 +44,21 @@ def flac_minimo(caminho):
 
 
 def _args(**kwargs):
-    base = dict(DIR=None, dry_run=False, limit=None, max_workers=1,
-                resume=False, incremental=False, no_undo=False, undo=None,
-                undo_list=False, undo_force=False, offline=False, force=False,
-                lyrics_providers=None)
+    base = dict(
+        DIR=None,
+        dry_run=False,
+        limit=None,
+        max_workers=1,
+        resume=False,
+        incremental=False,
+        no_undo=False,
+        undo=None,
+        undo_list=False,
+        undo_force=False,
+        offline=False,
+        force=False,
+        lyrics_providers=None,
+    )
     base.update(kwargs)
     return SimpleNamespace(**base)
 
@@ -55,18 +66,30 @@ def _args(**kwargs):
 class ApiFalsa:
     async def get_track(self, track_id):
         return Track(
-            id=int(track_id), title="Faixa Nova", artist=Artist(7, "Artista"),
-            artists=[Artist(7, "Artista")], album_id=999, track_number=3,
-            volume_number=1, duration=200, isrc="BRXXX2400001",
+            id=int(track_id),
+            title="Faixa Nova",
+            artist=Artist(7, "Artista"),
+            artists=[Artist(7, "Artista")],
+            album_id=999,
+            track_number=3,
+            volume_number=1,
+            duration=200,
+            isrc="BRXXX2400001",
             url=f"https://tidal.com/track/{track_id}",
         )
 
     async def get_album(self, album_id):
         return Album(
-            id=999, title="Álbum Novo", artist=Artist(7, "Artista"),
-            artists=[Artist(7, "Artista")], release_date="2024-05-01",
-            number_of_tracks=10, number_of_volumes=1, upc="123456789012",
-            copyright="© 2024 Selo", label="Selo",
+            id=999,
+            title="Álbum Novo",
+            artist=Artist(7, "Artista"),
+            artists=[Artist(7, "Artista")],
+            release_date="2024-05-01",
+            number_of_tracks=10,
+            number_of_volumes=1,
+            upc="123456789012",
+            copyright="© 2024 Selo",
+            label="Selo",
             url="https://tidal.com/album/999",
         )
 
@@ -74,28 +97,41 @@ class ApiFalsa:
         return [await self.get_track(123)]
 
     async def get_lyrics(self, track_id):
-        return {"lyrics": "letra do tidal",
-                "subtitles": "[00:01.00] letra do tidal"}
+        return {"lyrics": "letra do tidal", "subtitles": "[00:01.00] letra do tidal"}
 
 
 # --------------------------------------------------------------------- 5a
 def test_tags_api_respeita_toggles_no_tag_e_no_link(tmp_path):
     path = flac_minimo(tmp_path / "a.flac")
-    gravar_tags(path, {
-        "TITLE": "Velho", "ARTIST": "Artista", "GENRE": "Rock",
-        "LABEL": "Selo Velho", "ISRC": "BRVELHO00001",
-        "TIDALTRACKID": "123",
-        "COMMENT": "Fonte: Tidal\nFaixa Tidal: https://tidal.com/track/123",
-    }, vocabulario=vocabulario_tidal())
-    settings = TidalDLSettings(
-        no_label_tag=True, no_isrc_tag=True, no_genre_tag=True,
-        no_link_tags=True, max_workers=1,
+    gravar_tags(
+        path,
+        {
+            "TITLE": "Velho",
+            "ARTIST": "Artista",
+            "GENRE": "Rock",
+            "LABEL": "Selo Velho",
+            "ISRC": "BRVELHO00001",
+            "TIDALTRACKID": "123",
+            "COMMENT": "Fonte: Tidal\nFaixa Tidal: https://tidal.com/track/123",
+        },
+        vocabulario=vocabulario_tidal(),
     )
-    rc = run(cmd_tags(
-        _args(DIR=str(tmp_path)), directory=str(tmp_path),
-        settings=settings, api=ApiFalsa(),
-        journal_base=str(tmp_path / "cfg"),
-    ))
+    settings = TidalDLSettings(
+        no_label_tag=True,
+        no_isrc_tag=True,
+        no_genre_tag=True,
+        no_link_tags=True,
+        max_workers=1,
+    )
+    rc = run(
+        cmd_tags(
+            _args(DIR=str(tmp_path)),
+            directory=str(tmp_path),
+            settings=settings,
+            api=ApiFalsa(),
+            journal_base=str(tmp_path / "cfg"),
+        )
+    )
     assert rc == 0
     lidas = ler_tags(path, vocabulario_tidal())
     assert lidas["TITLE"] == ["Faixa Nova"]  # retagueou pela API
@@ -107,19 +143,34 @@ def test_tags_api_respeita_toggles_no_tag_e_no_link(tmp_path):
 
 def test_tags_local_respeita_toggles(tmp_path):
     path = flac_minimo(tmp_path / "a.flac")
-    gravar_tags(path, {
-        "TITLE": "Faixa", "ARTIST": "Artista", "GENRE": "Rock",
-        "LABEL": "Selo", "BARCODE": "123456789012",
-        "COMMENT": "Faixa Tidal: https://tidal.com/track/123",
-    }, vocabulario=vocabulario_tidal())
-    settings = TidalDLSettings(
-        no_genre_tag=True, no_label_tag=True, no_upc_tag=True,
-        no_album_url_tag=True, max_workers=1,
+    gravar_tags(
+        path,
+        {
+            "TITLE": "Faixa",
+            "ARTIST": "Artista",
+            "GENRE": "Rock",
+            "LABEL": "Selo",
+            "BARCODE": "123456789012",
+            "COMMENT": "Faixa Tidal: https://tidal.com/track/123",
+        },
+        vocabulario=vocabulario_tidal(),
     )
-    rc = run(cmd_tags(
-        _args(DIR=str(tmp_path), offline=True), directory=str(tmp_path),
-        settings=settings, api=None, journal_base=str(tmp_path / "cfg"),
-    ))
+    settings = TidalDLSettings(
+        no_genre_tag=True,
+        no_label_tag=True,
+        no_upc_tag=True,
+        no_album_url_tag=True,
+        max_workers=1,
+    )
+    rc = run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), offline=True),
+            directory=str(tmp_path),
+            settings=settings,
+            api=None,
+            journal_base=str(tmp_path / "cfg"),
+        )
+    )
     assert rc == 0
     lidas = ler_tags(path, vocabulario_tidal())
     assert lidas["TITLE"] == ["Faixa"]
@@ -132,8 +183,7 @@ def test_tags_local_respeita_toggles(tmp_path):
 # --------------------------------------------------------------------- 5b
 class BuscadorFalso:
     instancias = []
-    resultado = ly.ResultadoLetra("letra plana", "[00:01.00] letra plana",
-                                 "LRCLIB")
+    resultado = ly.ResultadoLetra("letra plana", "[00:01.00] letra plana", "LRCLIB")
 
     def __init__(self, settings=None, http=None, **kwargs):
         self.settings = settings
@@ -150,34 +200,36 @@ class BuscadorFalso:
 
 def _cmd_lyrics(tmp_path, monkeypatch, settings):
     path = flac_minimo(tmp_path / "a.flac")
-    gravar_tags(path, {"TITLE": "Faixa", "ARTIST": "Artista",
-                       "ALBUM": "Álbum", "TIDALTRACKID": "123"},
-                vocabulario=vocabulario_tidal())
+    gravar_tags(
+        path,
+        {"TITLE": "Faixa", "ARTIST": "Artista", "ALBUM": "Álbum", "TIDALTRACKID": "123"},
+        vocabulario=vocabulario_tidal(),
+    )
     monkeypatch.setattr(lyrics_cmd.lyrics, "BuscadorLetras", BuscadorFalso)
     BuscadorFalso.instancias.clear()
-    rc = run(cmd_lyrics(
-        _args(DIR=str(tmp_path)), directory=str(tmp_path),
-        settings=settings, api=ApiFalsa(),
-        journal_base=str(tmp_path / "cfg"), http=object(),
-    ))
+    rc = run(
+        cmd_lyrics(
+            _args(DIR=str(tmp_path)),
+            directory=str(tmp_path),
+            settings=settings,
+            api=ApiFalsa(),
+            journal_base=str(tmp_path / "cfg"),
+            http=object(),
+        )
+    )
     return rc, path
 
 
 def test_lyrics_respeita_lyrics_fallback_false(tmp_path, monkeypatch):
-    BuscadorFalso.resultado = ly.ResultadoLetra(
-        "letra plana", "[00:01.00] letra plana", "Tidal")
-    rc, _path = _cmd_lyrics(
-        tmp_path, monkeypatch,
-        TidalDLSettings(lyrics_fallback=False, max_workers=1))
+    BuscadorFalso.resultado = ly.ResultadoLetra("letra plana", "[00:01.00] letra plana", "Tidal")
+    rc, _path = _cmd_lyrics(tmp_path, monkeypatch, TidalDLSettings(lyrics_fallback=False, max_workers=1))
     assert rc == 0
     assert BuscadorFalso.instancias[0].buscas[0]["fallback"] is False
 
 
 def test_lyrics_only_synced_descarta_plana(tmp_path, monkeypatch, capsys):
     BuscadorFalso.resultado = ly.ResultadoLetra("só plana", None, "LRCLIB")
-    rc, path = _cmd_lyrics(
-        tmp_path, monkeypatch,
-        TidalDLSettings(only_synced_lyrics=True, max_workers=1))
+    rc, path = _cmd_lyrics(tmp_path, monkeypatch, TidalDLSettings(only_synced_lyrics=True, max_workers=1))
     assert rc == 0
     assert not ler_tags(path).get("LYRICS")
     assert not ler_tags(path).get("UNSYNCEDLYRICS")
@@ -186,23 +238,19 @@ def test_lyrics_only_synced_descarta_plana(tmp_path, monkeypatch, capsys):
 
 
 def test_lyrics_embed_false_grava_so_o_lrc(tmp_path, monkeypatch):
-    BuscadorFalso.resultado = ly.ResultadoLetra(
-        "letra plana", "[00:01.00] letra plana", "LRCLIB")
+    BuscadorFalso.resultado = ly.ResultadoLetra("letra plana", "[00:01.00] letra plana", "LRCLIB")
     rc, path = _cmd_lyrics(
-        tmp_path, monkeypatch,
-        TidalDLSettings(embed_lyrics=False, save_lrc=True, max_workers=1))
+        tmp_path, monkeypatch, TidalDLSettings(embed_lyrics=False, save_lrc=True, max_workers=1)
+    )
     assert rc == 0
     assert not ler_tags(path).get("LYRICS")
     assert not ler_tags(path).get("UNSYNCEDLYRICS")
     assert (tmp_path / "a.lrc").exists()
 
 
-def test_lyrics_embed_false_sem_lrc_nao_grava_nada(tmp_path, monkeypatch,
-                                                   capsys):
+def test_lyrics_embed_false_sem_lrc_nao_grava_nada(tmp_path, monkeypatch, capsys):
     BuscadorFalso.resultado = ly.ResultadoLetra("só plana", None, "LRCLIB")
-    rc, path = _cmd_lyrics(
-        tmp_path, monkeypatch,
-        TidalDLSettings(embed_lyrics=False, max_workers=1))
+    rc, path = _cmd_lyrics(tmp_path, monkeypatch, TidalDLSettings(embed_lyrics=False, max_workers=1))
     assert rc == 0
     assert not ler_tags(path).get("LYRICS")
     assert not (tmp_path / "a.lrc").exists()
@@ -230,26 +278,31 @@ class KeyringFalso:
 
 
 def _blob():
-    return json.dumps({
-        "access_token": "SEGREDO", "refresh_token": "REF",
-        "token_expiry": time.time() + 7200, "auth_method": "pkce",
-    })
+    return json.dumps(
+        {
+            "access_token": "SEGREDO",
+            "refresh_token": "REF",
+            "token_expiry": time.time() + 7200,
+            "auth_method": "pkce",
+        }
+    )
 
 
 def test_doctor_enxerga_login_so_no_keyring(tmp_path, monkeypatch):
     kr = KeyringFalso({("tidal-dl-ultra", "credentials"): _blob()})
     monkeypatch.setitem(sys.modules, "keyring", kr)
     monkeypatch.delenv("TIDAL_DL_PROFILE", raising=False)
-    res = doctor.check_credentials(
-        str(tmp_path / "credentials.json"), use_keyring=True)
+    res = doctor.check_credentials(str(tmp_path / "credentials.json"), use_keyring=True)
     assert res[-1].level == doctor.PASS and "pkce" in res[-1].detail
     assert "SEGREDO" not in " ".join(f"{r.name} {r.detail}" for r in res)
     # run_checks repassa o use_keyring (o CLI passa o do config).
     cfg = tmp_path / "config.ini"
     cfg.write_text("[tidal]\ndirectory = /musica\n", encoding="utf-8")
     res = doctor.run_checks(
-        config_file=str(cfg), downloads_db=str(tmp_path / "t.db"),
-        library_db=str(tmp_path / "l.db"), directory=None,
+        config_file=str(cfg),
+        downloads_db=str(tmp_path / "t.db"),
+        library_db=str(tmp_path / "l.db"),
+        directory=None,
         credentials_file=str(tmp_path / "credentials.json"),
         use_keyring=True,
     )
@@ -261,14 +314,12 @@ def test_doctor_keyring_do_perfil(tmp_path, monkeypatch):
     kr = KeyringFalso({("tidal-dl-ultra:casa", "credentials"): _blob()})
     monkeypatch.setitem(sys.modules, "keyring", kr)
     monkeypatch.setenv("TIDAL_DL_PROFILE", "casa")
-    res = doctor.check_credentials(
-        str(tmp_path / "credentials.json"), use_keyring=True)
+    res = doctor.check_credentials(str(tmp_path / "credentials.json"), use_keyring=True)
     assert res[-1].level == doctor.PASS
 
 
 def test_logout_nao_mente_quando_keyring_falha(tmp_path, monkeypatch, capsys):
-    kr = KeyringFalso({("tidal-dl-ultra", "credentials"): _blob()},
-                      falhar_delete=True)
+    kr = KeyringFalso({("tidal-dl-ultra", "credentials"): _blob()}, falhar_delete=True)
     monkeypatch.setitem(sys.modules, "keyring", kr)
     monkeypatch.delenv("TIDAL_DL_PROFILE", raising=False)
     caminho = tmp_path / "credentials.json"
@@ -284,8 +335,7 @@ def test_logout_nao_mente_quando_keyring_falha(tmp_path, monkeypatch, capsys):
 
 
 def test_delete_devolve_false_quando_keyring_falha(tmp_path, monkeypatch):
-    kr = KeyringFalso({("tidal-dl-ultra", "credentials"): _blob()},
-                      falhar_delete=True)
+    kr = KeyringFalso({("tidal-dl-ultra", "credentials"): _blob()}, falhar_delete=True)
     monkeypatch.setitem(sys.modules, "keyring", kr)
     monkeypatch.delenv("TIDAL_DL_PROFILE", raising=False)
     store = auth.CredentialStore(str(tmp_path / "credentials.json"))
@@ -296,8 +346,7 @@ def test_delete_devolve_false_quando_keyring_falha(tmp_path, monkeypatch):
 def _arquivos(raiz):
     achados = []
     for root, _dirs, files in os.walk(raiz):
-        achados += [os.path.relpath(os.path.join(root, f), raiz)
-                    for f in files]
+        achados += [os.path.relpath(os.path.join(root, f), raiz) for f in files]
     return sorted(achados)
 
 
@@ -357,8 +406,7 @@ def _make_core(tmp_path, **kw):
         "library_db": str(tmp_path / "library.db"),
         "config_path": str(base),
     }
-    CredentialStore(paths["credentials_file"]).save(
-        Credentials("tok", "ref", 9e12, "7", "BR"))
+    CredentialStore(paths["credentials_file"]).save(Credentials("tok", "ref", 9e12, "7", "BR"))
     t = TidalDL(sc.settings, paths=paths, http=sc.client)
     run(t.initialize())
     return sc, t
@@ -373,8 +421,7 @@ def test_dry_run_video_resolve_e_id_invalido_falha(tmp_path, capsys):
     async def get_video(video_id):
         from tidal_dl.models import Video
 
-        return Video(id=int(video_id), title="Clipe",
-                     artist=Artist(name="Art"), release_date="2023-05-01")
+        return Video(id=int(video_id), title="Clipe", artist=Artist(name="Art"), release_date="2023-05-01")
 
     t.api.get_video = get_video
     assert run(t.download_from_id(99, "video")) is True

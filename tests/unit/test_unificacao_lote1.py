@@ -22,11 +22,18 @@ from tidal_dl.settings import TidalDLSettings
 
 def _album(**kw):
     d = {
-        "id": 888, "title": "Álbum Fictício", "artist": {"id": 77, "name": "Artista"},
+        "id": 888,
+        "title": "Álbum Fictício",
+        "artist": {"id": 77, "name": "Artista"},
         "artists": [{"id": 77, "name": "Artista", "type": "MAIN"}],
-        "releaseDate": "2020-05-01", "numberOfTracks": 10, "numberOfVolumes": 2,
-        "upc": "1234567890123", "label": "Selo X", "copyright": "(P) 2020 Selo X",
-        "audioQuality": "HI_RES_LOSSLESS", "type": "ALBUM",
+        "releaseDate": "2020-05-01",
+        "numberOfTracks": 10,
+        "numberOfVolumes": 2,
+        "upc": "1234567890123",
+        "label": "Selo X",
+        "copyright": "(P) 2020 Selo X",
+        "audioQuality": "HI_RES_LOSSLESS",
+        "type": "ALBUM",
         # Campo que a API/modelo não captura: não pode virar GENRE inventado.
         "genre": "Rock",
     }
@@ -36,44 +43,91 @@ def _album(**kw):
 
 def _track(**kw):
     d = {
-        "id": 999, "title": "Faixa", "artist": {"id": 77, "name": "Artista"},
+        "id": 999,
+        "title": "Faixa",
+        "artist": {"id": 77, "name": "Artista"},
         "artists": [{"id": 77, "name": "Artista", "type": "MAIN"}],
-        "trackNumber": 3, "volumeNumber": 2, "duration": 225, "explicit": True,
-        "isrc": "US1234567890", "replayGain": -6.123456, "peak": 0.987654,
-        "bpm": 120, "audioQuality": "HI_RES_LOSSLESS",
+        "trackNumber": 3,
+        "volumeNumber": 2,
+        "duration": 225,
+        "explicit": True,
+        "isrc": "US1234567890",
+        "replayGain": -6.123456,
+        "peak": 0.987654,
+        "bpm": 120,
+        "audioQuality": "HI_RES_LOSSLESS",
     }
     d.update(kw)
     return Track.from_dict(d)
 
 
 def _stream(**kw):
-    base = dict(track_id=999, quality="HI_RES_LOSSLESS", codec="flac", urls=["u"],
-                bit_depth=24, sample_rate=96000,
-                album_replay_gain=-7.0, album_peak=0.99)
+    base = dict(
+        track_id=999,
+        quality="HI_RES_LOSSLESS",
+        codec="flac",
+        urls=["u"],
+        bit_depth=24,
+        sample_rate=96000,
+        album_replay_gain=-7.0,
+        album_peak=0.99,
+    )
     base.update(kw)
     return Stream(**base)
 
 
 def _tags(**kw):
     return md.build_tags(
-        _track(), _album(), _stream(), total_tracks=10, total_discs=2,
-        lyrics="la", lyrics_synced="[00:01.00] la", lyrics_source="Tidal",
-        cover=b"\xff\xd8\xff" + b"x" * 200_000, cover_size=1280, **kw,
+        _track(),
+        _album(),
+        _stream(),
+        total_tracks=10,
+        total_discs=2,
+        lyrics="la",
+        lyrics_synced="[00:01.00] la",
+        lyrics_source="Tidal",
+        cover=b"\xff\xd8\xff" + b"x" * 200_000,
+        cover_size=1280,
+        **kw,
     )
 
 
 def test_contrato_chaves_e_formato_do_album_ficticio():
     tags = _tags()
     assert set(tags) == {
-        "TITLE", "ARTIST", "ARTISTSORT", "ALBUMARTIST", "ALBUMARTISTSORT",
-        "ALBUM", "TRACKNUMBER", "TRACKTOTAL",
-        "DISCNUMBER", "DISCTOTAL", "DATE", "ISRC", "BARCODE", "COPYRIGHT",
-        "LABEL", "BPM", "LYRICS", "UNSYNCEDLYRICS",
-        "LYRICS_SOURCE", "LYRICS_LANG", "LYRICS_BILINGUAL",
+        "TITLE",
+        "ARTIST",
+        "ARTISTSORT",
+        "ALBUMARTIST",
+        "ALBUMARTISTSORT",
+        "ALBUM",
+        "TRACKNUMBER",
+        "TRACKTOTAL",
+        "DISCNUMBER",
+        "DISCTOTAL",
+        "DATE",
+        "ISRC",
+        "BARCODE",
+        "COPYRIGHT",
+        "LABEL",
+        "BPM",
+        "LYRICS",
+        "UNSYNCEDLYRICS",
+        "LYRICS_SOURCE",
+        "LYRICS_LANG",
+        "LYRICS_BILINGUAL",
         "REPLAYGAIN_TRACK_GAIN",
-        "REPLAYGAIN_TRACK_PEAK", "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_ALBUM_PEAK",
-        "TIDALTRACKID", "TIDALALBUMID", "ITUNESADVISORY", "EXPLICIT",
-        "RATING", "RELEASETYPE", "MEDIATYPE", "COMMENT",
+        "REPLAYGAIN_TRACK_PEAK",
+        "REPLAYGAIN_ALBUM_GAIN",
+        "REPLAYGAIN_ALBUM_PEAK",
+        "TIDALTRACKID",
+        "TIDALALBUMID",
+        "ITUNESADVISORY",
+        "EXPLICIT",
+        "RATING",
+        "RELEASETYPE",
+        "MEDIATYPE",
+        "COMMENT",
         "COVER_SOURCE",  # origem da capa (lotes 1/5, igual ao qobuz)
     }
     # Tags deriváveis do lote 1 de paridade (valores do qobuz-dl-ultra).
@@ -108,7 +162,9 @@ def test_contrato_chaves_e_formato_do_album_ficticio():
 
 def test_comment_maximo_so_quando_catalogo_oferece_acima():
     entregue_menor = md.build_tags(
-        _track(), _album(), _stream(quality="LOSSLESS", bit_depth=16, sample_rate=44100),
+        _track(),
+        _album(),
+        _stream(quality="LOSSLESS", bit_depth=16, sample_rate=44100),
     )
     linhas = entregue_menor["COMMENT"].splitlines()
     assert "Qualidade: FLAC 16-bit / 44,1 kHz / Estéreo" in linhas
@@ -121,15 +177,18 @@ def test_comment_maximo_so_quando_catalogo_oferece_acima():
 
 def test_comment_atmos_e_aac_e_url_do_modelo():
     atmos = md.comentario_tecnico(
-        _track(url="https://tidal.com/browse/track/999"), _album(),
-        _stream(quality="DOLBY_ATMOS", codec="ec-3", bit_depth=None,
-                sample_rate=None, audio_mode="DOLBY_ATMOS"),
+        _track(url="https://tidal.com/browse/track/999"),
+        _album(),
+        _stream(
+            quality="DOLBY_ATMOS", codec="ec-3", bit_depth=None, sample_rate=None, audio_mode="DOLBY_ATMOS"
+        ),
     )
     assert "Qualidade: Dolby Atmos" in atmos.splitlines()
     assert "Faixa Tidal: https://tidal.com/browse/track/999" in atmos.splitlines()
     aac = md.comentario_tecnico(
-        _track(), _album(), _stream(quality="HIGH", codec="mp4a.40.2",
-                                     bit_depth=None, sample_rate=None),
+        _track(),
+        _album(),
+        _stream(quality="HIGH", codec="mp4a.40.2", bit_depth=None, sample_rate=None),
     )
     # AAC sai por bitrate do tier, nunca bits/taxa do contêiner.
     assert "Qualidade: AAC 320 kbps / Estéreo" in aac.splitlines()
@@ -142,8 +201,11 @@ def test_copyright_na_omitido():
 
 def _flac_minimo(caminho):
     info = (
-        struct.pack(">HH", 4096, 4096) + (0).to_bytes(3, "big") + (0).to_bytes(3, "big")
-        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big") + bytes(16)
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + bytes(16)
     )
     caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
     return str(caminho)
@@ -223,22 +285,24 @@ def test_seletor_accent_color_presets_e_personalizada(monkeypatch):
 
 def test_wizard_grava_accent_color(tmp_path, monkeypatch):
     cfg = tmp_path / "config.ini"
-    respostas = iter([
-        "",                        # boas-vindas
-        "3",                       # accent: Verde Menta (etapa 1, primeiro)
-        "",                        # confirmar cor
-        "3",                       # login: pular por enquanto
-        str(tmp_path / "musica"),  # pasta
-        str(tmp_path / "videos"),  # pasta de vídeo
-        "4",                       # qualidade de áudio
-        "high",                    # qualidade de vídeo
-        "",                        # formato da pasta
-        "",                        # formato da faixa
-        "s",                       # letras
-        "1",                       # workers
-        "",                        # layout do seletor (auto)
-        "",                        # resumo: salvar
-    ])
+    respostas = iter(
+        [
+            "",  # boas-vindas
+            "3",  # accent: Verde Menta (etapa 1, primeiro)
+            "",  # confirmar cor
+            "3",  # login: pular por enquanto
+            str(tmp_path / "musica"),  # pasta
+            str(tmp_path / "videos"),  # pasta de vídeo
+            "4",  # qualidade de áudio
+            "high",  # qualidade de vídeo
+            "",  # formato da pasta
+            "",  # formato da faixa
+            "s",  # letras
+            "1",  # workers
+            "",  # layout do seletor (auto)
+            "",  # resumo: salvar
+        ]
+    )
     monkeypatch.setattr("builtins.input", lambda prompt="": next(respostas))
     args = SimpleNamespace(show=False, acao="reset", yes=True)  # assistente explícito (lote 2)
     paths = {

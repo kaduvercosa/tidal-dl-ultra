@@ -213,9 +213,7 @@ def inspect_file(path: str) -> dict:
     return record
 
 
-def scan_directory(
-    directory: str, progress: Optional[Callable[[int, int], None]] = None
-) -> list:
+def scan_directory(directory: str, progress: Optional[Callable[[int, int], None]] = None) -> list:
     """``inspect_file`` em todos os FLAC/MP3/M4A da pasta."""
     from tidal_dl.tags_cmd import iter_tag_files  # noqa: PLC0415
 
@@ -341,8 +339,7 @@ def to_html(records: list, root: str = "") -> str:
         "<title>Relatório da biblioteca</title>",
         f"<style>{_CSS}</style></head><body>",
         "<h1>Relatório da biblioteca</h1>",
-        f"<p class='muted'>{_esc(root)} · gerado em "
-        f"{_esc(time.strftime('%d/%m/%Y %H:%M'))}</p>",
+        f"<p class='muted'>{_esc(root)} · gerado em {_esc(time.strftime('%d/%m/%Y %H:%M'))}</p>",
         "<div class='cards'>",
         f"<div class='card'><b>{total}</b>faixas analisadas</div>",
         f"<div class='card'><b class='{'bad' if bad else 'ok'}'>{bad}</b>faixas com problemas</div>",
@@ -353,9 +350,7 @@ def to_html(records: list, root: str = "") -> str:
 
     parts.append("<h2>Problemas encontrados</h2>")
     if summary["per_issue"]:
-        parts.append(
-            "<table><tr><th>Problema</th><th>Faixas</th><th>O que fazer</th></tr>"
-        )
+        parts.append("<table><tr><th>Problema</th><th>Faixas</th><th>O que fazer</th></tr>")
         for code, count in summary["per_issue"].most_common():
             label, hint = ISSUES[code]
             parts.append(
@@ -367,14 +362,9 @@ def to_html(records: list, root: str = "") -> str:
         parts.append("<p class='ok'>Nenhum problema encontrado.</p>")
 
     parts.append("<h2>Por álbum</h2>")
-    parts.append(
-        "<input id='q' type='search' placeholder='Filtrar por artista, álbum ou pasta…'>"
-    )
+    parts.append("<input id='q' type='search' placeholder='Filtrar por artista, álbum ou pasta…'>")
     for row in summary["albums"]:
-        name = (
-            " — ".join(part for part in (row["artist"], row["album"]) if part)
-            or "(sem tags)"
-        )
+        name = " — ".join(part for part in (row["artist"], row["album"]) if part) or "(sem tags)"
         folder = os.path.relpath(row["folder"], root) if root else row["folder"]
         key = f"{name} {folder}".lower()
         state = "ok" if not row["with_issues"] else "bad"
@@ -409,8 +399,6 @@ def write_report(records: list, destination: str, root: str = "") -> str:
     as_csv = destination.lower().endswith(".csv")
     content = to_csv(records, root) if as_csv else to_html(records, root)
     # utf-8-sig no CSV: o Excel reconhece os acentos.
-    with open(
-        destination, "w", encoding="utf-8-sig" if as_csv else "utf-8", newline=""
-    ) as handle:
+    with open(destination, "w", encoding="utf-8-sig" if as_csv else "utf-8", newline="") as handle:
         handle.write(content)
     return destination

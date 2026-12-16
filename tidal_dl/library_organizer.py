@@ -112,18 +112,13 @@ def metadata_for_file(path: str) -> dict[str, Any]:
             qualidade = QualidadeReal(
                 formato="FLAC",
                 bits=int(bits_tag) if bits_tag.isdigit() else None,
-                taxa_hz=(
-                    int(round(float(taxa_tag.replace(",", ".")) * 1000))
-                    if taxa_tag else None
-                ),
+                taxa_hz=(int(round(float(taxa_tag.replace(",", ".")) * 1000)) if taxa_tag else None),
             )
         except ValueError:
             qualidade = QualidadeReal(formato="FLAC")
     file_format = qualidade.formato or ""
     bit_depth_text = str(qualidade.bits) if qualidade.bits else ""
-    sampling_rate = (
-        f"{qualidade.taxa_hz / 1000:g}" if qualidade.taxa_hz else ""
-    )
+    sampling_rate = f"{qualidade.taxa_hz / 1000:g}" if qualidade.taxa_hz else ""
 
     version = _first(tags, "VERSION", "ALBUM_VERSION")
     media_type = _first(tags, "MEDIATYPE", "RELEASETYPE")
@@ -139,7 +134,10 @@ def metadata_for_file(path: str) -> dict[str, Any]:
         duration_seconds=int(duration),
     )
     is_explicit = _first(tags, "EXPLICIT", "ITUNESADVISORY").lower() in {
-        "1", "true", "yes", "explicit",
+        "1",
+        "true",
+        "yes",
+        "explicit",
     }
     album_id = _first(tags, "TIDALALBUMID", "QOBUZALBUMID", "ALBUM_ID")
     track_id = _first(tags, "TIDALTRACKID", "QOBUZTRACKID", "TRACK_ID")
@@ -192,8 +190,7 @@ def _audio_files(root: str, include_playlists: bool) -> list[str]:
     found = []
     for current, dirs, files in os.walk(root):
         dirs[:] = sorted(
-            d for d in dirs
-            if not d.startswith(".") and d not in (JOURNAL_DIRNAME, "_duplicatas")
+            d for d in dirs if not d.startswith(".") and d not in (JOURNAL_DIRNAME, "_duplicatas")
         )
         relative = os.path.relpath(current, root)
         first = relative.split(os.sep, 1)[0] if relative != "." else ""
@@ -215,8 +212,11 @@ def _album_root(source: str) -> str:
 
 
 def _destination(
-    root: str, source: str, attrs: dict[str, Any],
-    folder_format: str, track_format: str,
+    root: str,
+    source: str,
+    attrs: dict[str, Any],
+    folder_format: str,
+    track_format: str,
     attrs_pasta: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """(destino da faixa, pasta do álbum) pelos templates únicos do núcleo.
@@ -231,7 +231,8 @@ def _destination(
         nome_pasta_album(pasta, template_sem_vazios(folder_format, pasta)),
     )
     stem = nome_faixa(
-        attrs, template_sem_vazios(track_format, attrs),
+        attrs,
+        template_sem_vazios(track_format, attrs),
         extensao=Path(source).suffix,
     )
     if not stem or stem == "_":
@@ -277,13 +278,8 @@ def _plan_moves(
             metadados[source] = {}
     for source in audio:
         root_key = key(_album_root(source))
-        agregados.setdefault(root_key, []).append(
-            metadados[source].get("_qualidade") or QualidadeReal()
-        )
-    agregados = {
-        root_key: agregar_qualidades(qualidades)
-        for root_key, qualidades in agregados.items()
-    }
+        agregados.setdefault(root_key, []).append(metadados[source].get("_qualidade") or QualidadeReal())
+    agregados = {root_key: agregar_qualidades(qualidades) for root_key, qualidades in agregados.items()}
 
     for source in audio:
         root_key = key(_album_root(source))
@@ -298,7 +294,8 @@ def _plan_moves(
                 "format": agregado.formato or ("ATMOS" if agregado.atmos else ""),
                 "bit_depth": agregado.bit_depth or "",
                 "sampling_rate": (
-                    int(taxa) if taxa is not None and float(taxa).is_integer()
+                    int(taxa)
+                    if taxa is not None and float(taxa).is_integer()
                     else (taxa if taxa is not None else "")
                 ),
                 "quality_tag": agregado.quality_tag,
@@ -309,37 +306,52 @@ def _plan_moves(
                 ),
             }
             destination, album_dir = _destination(
-                root, source, attrs, folder_format, track_format,
+                root,
+                source,
+                attrs,
+                folder_format,
+                track_format,
                 attrs_pasta=attrs_pasta,
             )
             album_dirs.setdefault(root_key, set()).add(key(album_dir))
             changed = key(source) != key(destination)
             audit[key(source)] = {
-                "source": source, "destination": destination,
+                "source": source,
+                "destination": destination,
                 "source_dir": os.path.dirname(source),
                 "status": "changed" if changed else "unchanged",
             }
             if changed:
-                planned.append({
-                    "source": source, "destination": destination,
-                    "_root": root_key, "_album_dir": album_dir,
-                })
+                planned.append(
+                    {
+                        "source": source,
+                        "destination": destination,
+                        "_root": root_key,
+                        "_album_dir": album_dir,
+                    }
+                )
                 source_stem = os.path.splitext(source)[0]
                 dest_stem = os.path.splitext(destination)[0]
                 for suffix in SIDECAR_SUFFIXES:
                     sidecar = source_stem + suffix
                     if os.path.isfile(sidecar) and key(sidecar) != key(dest_stem + suffix):
-                        planned.append({
-                            "source": sidecar, "destination": dest_stem + suffix,
-                            "_root": root_key, "_album_dir": album_dir,
-                        })
+                        planned.append(
+                            {
+                                "source": sidecar,
+                                "destination": dest_stem + suffix,
+                                "_root": root_key,
+                                "_album_dir": album_dir,
+                            }
+                        )
         except Exception as exc:
             logger.debug("Não foi possível planejar %s: %s", source, exc, exc_info=True)
             blocked_roots.add(root_key)
             audit[key(source)] = {
-                "source": source, "destination": None,
+                "source": source,
+                "destination": None,
                 "source_dir": os.path.dirname(source),
-                "status": "skipped", "reason": str(exc),
+                "status": "skipped",
+                "reason": str(exc),
             }
             errors.append({"source": source, "reason": str(exc)})
 
@@ -352,11 +364,13 @@ def _plan_moves(
         if root_key in blocked_roots:
             continue
         if len(album_dirs.get(root_key, set())) != 1:
-            errors.append({
-                "source": root_key,
-                "reason": "a pasta contém faixas de álbuns com destinos diferentes; "
-                          "arquivos acompanhantes não foram movidos",
-            })
+            errors.append(
+                {
+                    "source": root_key,
+                    "reason": "a pasta contém faixas de álbuns com destinos diferentes; "
+                    "arquivos acompanhantes não foram movidos",
+                }
+            )
             blocked_roots.add(root_key)
             continue
         # Recupera a raiz real a partir de uma faixa planejada dela.
@@ -366,16 +380,19 @@ def _plan_moves(
             continue
         if key(album_root) == key(root):
             extras = [
-                e.path for e in os.scandir(album_root)
-                if e.is_file() and key(e.path) not in planned_sources
+                e.path
+                for e in os.scandir(album_root)
+                if e.is_file()
+                and key(e.path) not in planned_sources
                 and not e.name.lower().endswith(AUDIO_EXTENSIONS)
             ]
             if extras:
-                errors.append({
-                    "source": album_root,
-                    "reason": "arquivos extras na raiz da biblioteca não foram "
-                              "movidos por segurança",
-                })
+                errors.append(
+                    {
+                        "source": album_root,
+                        "reason": "arquivos extras na raiz da biblioteca não foram movidos por segurança",
+                    }
+                )
                 blocked_roots.add(root_key)
                 continue
         for current, dirs, files in os.walk(album_root):
@@ -389,10 +406,14 @@ def _plan_moves(
                 destination = os.path.abspath(os.path.join(album_dir, relative))
                 if key(asset) == key(destination):
                     continue
-                planned.append({
-                    "source": asset, "destination": destination,
-                    "_root": root_key, "_album_dir": album_dir,
-                })
+                planned.append(
+                    {
+                        "source": asset,
+                        "destination": destination,
+                        "_root": root_key,
+                        "_album_dir": album_dir,
+                    }
+                )
                 planned_sources.add(key(asset))
 
     # Conflitos: dois arquivos para o mesmo destino, ou destino ocupado por
@@ -402,9 +423,7 @@ def _plan_moves(
     for item in planned:
         by_destination.setdefault(key(item["destination"]), []).append(item)
     for dest_key, items in by_destination.items():
-        conflict = len(items) > 1 or (
-            os.path.exists(items[0]["destination"]) and dest_key not in source_keys
-        )
+        conflict = len(items) > 1 or (os.path.exists(items[0]["destination"]) and dest_key not in source_keys)
         if not conflict:
             continue
         for item in items:
@@ -418,21 +437,22 @@ def _plan_moves(
 
     safe = [
         {k: v for k, v in item.items() if not k.startswith("_")}
-        for item in planned if item["_root"] not in blocked_roots
+        for item in planned
+        if item["_root"] not in blocked_roots
     ]
     for record in audit.values():
         if key(_album_root(record["source"])) in blocked_roots and record["status"] != "skipped":
             record["status"] = "skipped"
-            record.setdefault(
-                "reason", "a pasta do álbum foi bloqueada para evitar movimentação parcial"
-            )
+            record.setdefault("reason", "a pasta do álbum foi bloqueada para evitar movimentação parcial")
     known = {key(e["source"]) for e in errors}
     for record in audit.values():
         if record["status"] == "skipped" and key(record["source"]) not in known:
-            errors.append({
-                "source": record["source"],
-                "reason": record.get("reason", "a faixa não pôde ser movida com segurança"),
-            })
+            errors.append(
+                {
+                    "source": record["source"],
+                    "reason": record.get("reason", "a faixa não pôde ser movida com segurança"),
+                }
+            )
     return safe, errors, list(audit.values())
 
 
@@ -488,12 +508,14 @@ def list_runs(base_dir: str) -> list[dict[str, Any]]:
         try:
             with open(_journal_file(run_dir), encoding="utf-8") as handle:
                 data = json.load(handle)
-            result.append({
-                "id": run_id,
-                "root": data.get("root", "?"),
-                "moves": len(data.get("moves", [])),
-                "status": data.get("status", "?"),
-            })
+            result.append(
+                {
+                    "id": run_id,
+                    "root": data.get("root", "?"),
+                    "moves": len(data.get("moves", [])),
+                    "status": data.get("status", "?"),
+                }
+            )
         except (OSError, ValueError):
             logger.debug("Journal ilegível em %s", run_dir)
     return result
@@ -524,9 +546,7 @@ def _current_location(entry: dict[str, Any]) -> str | None:
     return None
 
 
-def _rollback_moves(
-    run_dir: str | None, journal: dict[str, Any], *, dry_run: bool = False
-) -> dict[str, int]:
+def _rollback_moves(run_dir: str | None, journal: dict[str, Any], *, dry_run: bool = False) -> dict[str, int]:
     moves = journal.get("moves", [])
     counts: Counter[str] = Counter()
     active: list[tuple[dict[str, Any], str]] = []
@@ -545,9 +565,7 @@ def _rollback_moves(
         else:
             active.append((entry, current))
 
-    current_paths = {
-        os.path.normcase(os.path.abspath(current)) for _, current in active
-    }
+    current_paths = {os.path.normcase(os.path.abspath(current)) for _, current in active}
     safe: list[tuple[dict[str, Any], str]] = []
     for entry, current in active:
         source_key = os.path.normcase(os.path.abspath(entry["source"]))
@@ -586,18 +604,12 @@ def _rollback_moves(
         except OSError as exc:
             logger.warning("Não foi possível restaurar %s: %s", source, exc)
             counts["errors"] += 1
-    journal["status"] = (
-        "desfeita"
-        if all(m.get("undo_state") == "undone" for m in moves)
-        else "undo_parcial"
-    )
+    journal["status"] = "desfeita" if all(m.get("undo_state") == "undone" for m in moves) else "undo_parcial"
     _save_journal(run_dir, journal)
     return dict(counts)
 
 
-def undo_run(
-    base_dir: str, run_id: str | None = None, *, dry_run: bool = False
-) -> dict[str, Any] | None:
+def undo_run(base_dir: str, run_id: str | None = None, *, dry_run: bool = False) -> dict[str, Any] | None:
     runs = list_runs(base_dir)
     if not runs:
         return None
@@ -626,43 +638,54 @@ def _print_moves(root: str, moves: list[dict[str, str]], show_files: bool) -> No
     tracks = [m for m in moves if m["source"].lower().endswith(AUDIO_EXTENSIONS)]
     sidecars = [m for m in moves if m not in tracks]
     ap = ui.apresentacao()
-    blocos: list = [ap.resumo(
-        "Prévia",
-        [
-            ui.LinhaResumo("Faixas envolvidas", len(tracks)),
-            ui.LinhaResumo("Arquivos acompanhantes", len(sidecars)),
-        ],
-    )]
+    blocos: list = [
+        ap.resumo(
+            "Prévia",
+            [
+                ui.LinhaResumo("Faixas envolvidas", len(tracks)),
+                ui.LinhaResumo("Arquivos acompanhantes", len(sidecars)),
+            ],
+        )
+    ]
     groups: dict[tuple[str, str], int] = Counter()
     for item in tracks:
-        groups[(
-            _relative_label(root, os.path.dirname(item["source"])),
-            _relative_label(root, os.path.dirname(item["destination"])),
-        )] += 1
+        groups[
+            (
+                _relative_label(root, os.path.dirname(item["source"])),
+                _relative_label(root, os.path.dirname(item["destination"])),
+            )
+        ] += 1
     itens = []
     for (source_dir, destination_dir), n in sorted(groups.items()):
         if source_dir == destination_dir:
-            itens.append(ui.BlocoItem(
-                source_dir, status="inalterado",
-                detalhes=[("Resultado", f"pasta mantida ({n} faixa(s))")],
-            ))
+            itens.append(
+                ui.BlocoItem(
+                    source_dir,
+                    status="inalterado",
+                    detalhes=[("Resultado", f"pasta mantida ({n} faixa(s))")],
+                )
+            )
         else:
-            itens.append(ui.BlocoItem(
-                source_dir, status="alterado",
-                detalhes=[
-                    ("Destino", destination_dir),
-                    ("Faixas", n),
-                ],
-            ))
+            itens.append(
+                ui.BlocoItem(
+                    source_dir,
+                    status="alterado",
+                    detalhes=[
+                        ("Destino", destination_dir),
+                        ("Faixas", n),
+                    ],
+                )
+            )
     if itens:
         blocos.append(ap.blocos_itens(itens))
     if show_files:
         blocos.append(ap.titulo_secao("Detalhes por arquivo"))
-        blocos.append(ap.lista(
-            f"{os.path.relpath(item['source'], root)}  →  "
-            f"{os.path.relpath(item['destination'], root)}"
-            for item in moves
-        ))
+        blocos.append(
+            ap.lista(
+                f"{os.path.relpath(item['source'], root)}  →  {os.path.relpath(item['destination'], root)}"
+                for item in moves
+            )
+        )
     ap.emitir(*blocos)
 
 
@@ -680,9 +703,7 @@ def organize_directory(
     root = os.path.abspath(os.path.expanduser(root))
     if not os.path.isdir(root):
         raise NotADirectoryError(root)
-    moves, errors, audit = _plan_moves(
-        root, folder_format, track_format, include_playlists=include_playlists
-    )
+    moves, errors, audit = _plan_moves(root, folder_format, track_format, include_playlists=include_playlists)
     track_count = sum(m["source"].lower().endswith(AUDIO_EXTENSIONS) for m in moves)
     unchanged = [a for a in audit if a["status"] == "unchanged"]
     skipped = [a for a in audit if a["status"] == "skipped"]
@@ -707,10 +728,7 @@ def organize_directory(
     if not moves:
         return report
 
-    ui.step(
-        f"Aplicando {track_count} faixa(s) e {report['sidecars']} arquivo(s) "
-        "acompanhante(s)..."
-    )
+    ui.step(f"Aplicando {track_count} faixa(s) e {report['sidecars']} arquivo(s) acompanhante(s)...")
     run_id: str | None = None
     run_dir: str | None = None
     if not no_undo:
@@ -754,10 +772,7 @@ def organize_directory(
 
     if run_dir:
         base = os.path.join(journal_base, JOURNAL_DIRNAME)
-        old_runs = sorted(
-            name for name in os.listdir(base)
-            if os.path.isdir(os.path.join(base, name))
-        )
+        old_runs = sorted(name for name in os.listdir(base) if os.path.isdir(os.path.join(base, name)))
         for old in old_runs[: max(0, len(old_runs) - _KEEP_RUNS)]:
             shutil.rmtree(os.path.join(base, old), ignore_errors=True)
     report["moved"] = moved
@@ -773,38 +788,50 @@ def _emit_summary(root: str, result: dict[str, Any], *, dry_run: bool) -> None:
         conclusao = "Organização concluída."
         verb, companion_verb = "movidas", "movidos"
     ap = ui.apresentacao()
-    blocos: list = [ap.resumo(
-        "Resumo da organização",
-        [
-            ui.LinhaResumo("Faixas analisadas", result["total_tracks"]),
-            ui.LinhaResumo(f"Faixas {verb}", result["tracks"],
-                           tom="verde" if result["tracks"] else "cinza"),
-            ui.LinhaResumo(f"Arquivos acompanhantes {companion_verb}",
-                           result["sidecars"]),
-            ui.LinhaResumo("Faixas sem alterações", result["unchanged_tracks"],
-                           tom="cinza"),
-            ui.LinhaResumo("Faixas puladas", result["skipped_tracks"],
-                           tom="amarelo" if result["skipped_tracks"] else "cinza"),
-            ui.LinhaResumo("Ocorrências de erro/conflito", result["errors"],
-                           tom="vermelho" if result["errors"] else "cinza"),
-        ],
-        conclusao=conclusao,
-        status_conclusao="erro" if result["errors"] else "alterado",
-    )]
+    blocos: list = [
+        ap.resumo(
+            "Resumo da organização",
+            [
+                ui.LinhaResumo("Faixas analisadas", result["total_tracks"]),
+                ui.LinhaResumo(
+                    f"Faixas {verb}", result["tracks"], tom="verde" if result["tracks"] else "cinza"
+                ),
+                ui.LinhaResumo(f"Arquivos acompanhantes {companion_verb}", result["sidecars"]),
+                ui.LinhaResumo("Faixas sem alterações", result["unchanged_tracks"], tom="cinza"),
+                ui.LinhaResumo(
+                    "Faixas puladas",
+                    result["skipped_tracks"],
+                    tom="amarelo" if result["skipped_tracks"] else "cinza",
+                ),
+                ui.LinhaResumo(
+                    "Ocorrências de erro/conflito",
+                    result["errors"],
+                    tom="vermelho" if result["errors"] else "cinza",
+                ),
+            ],
+            conclusao=conclusao,
+            status_conclusao="erro" if result["errors"] else "alterado",
+        )
+    ]
     if result["error_details"]:
         blocos.append(ap.titulo_secao("Pulados / conflitos"))
-        blocos.append(ap.blocos_itens(
-            ui.BlocoItem(
-                os.path.basename(error["source"]), status="atencao",
-                detalhes=[("Motivo", error["reason"])],
+        blocos.append(
+            ap.blocos_itens(
+                ui.BlocoItem(
+                    os.path.basename(error["source"]),
+                    status="atencao",
+                    detalhes=[("Motivo", error["reason"])],
+                )
+                for error in result["error_details"][:8]
             )
-            for error in result["error_details"][:8]
-        ))
+        )
         if len(result["error_details"]) > 8:
-            blocos.append(ap.texto(
-                f"… e mais {len(result['error_details']) - 8} ocorrência(s)",
-                recuo=3,
-            ))
+            blocos.append(
+                ap.texto(
+                    f"… e mais {len(result['error_details']) - 8} ocorrência(s)",
+                    recuo=3,
+                )
+            )
     ap.emitir(*blocos)
 
 
@@ -820,23 +847,22 @@ async def cmd_organize(
         runs = list_runs(journal_base)
         ap = ui.apresentacao()
         if not runs:
-            ap.emitir(ap.conclusao(
-                "Nenhuma execução do organize guardada para desfazer.",
-                status="atencao",
-            ))
+            ap.emitir(
+                ap.conclusao(
+                    "Nenhuma execução do organize guardada para desfazer.",
+                    status="atencao",
+                )
+            )
             return 0
         ap.emitir(
             ap.painel(
                 "ORGANIZE --UNDO-LIST",
                 pares=[("Execuções guardadas", len(runs))],
                 linhas=[
-                    f"{run['id']}  {run['moves']} movimentação(ões)  "
-                    f"status={run['status']}"
-                    for run in runs
+                    f"{run['id']}  {run['moves']} movimentação(ões)  status={run['status']}" for run in runs
                 ],
             ),
-            ap.comando_sugerido(
-                "tidal-dl organize --undo <id>", rotulo="Para desfazer uma"),
+            ap.comando_sugerido("tidal-dl organize --undo <id>", rotulo="Para desfazer uma"),
         )
         return 0
 
@@ -844,33 +870,34 @@ async def cmd_organize(
         dry_run = bool(getattr(arguments, "dry_run", False))
         result = undo_run(journal_base, arguments.undo, dry_run=dry_run)
         if result is None:
-            ui.error(
-                "Nenhuma execução do organize encontrada para desfazer. "
-                "Use --undo-list para consultar."
-            )
+            ui.error("Nenhuma execução do organize encontrada para desfazer. Use --undo-list para consultar.")
             return 1
         ap = ui.apresentacao()
-        ap.emitir(ap.resumo(
-            "Resumo",
-            [
-                ui.LinhaResumo("Execução", result["run"]),
-                ui.LinhaResumo("Restaurados", result.get("restored", 0),
-                               tom="verde"),
-                ui.LinhaResumo("Seriam restaurados",
-                               result.get("would_restore", 0)),
-                ui.LinhaResumo("Conflitos", result.get("conflict", 0),
-                               tom="amarelo" if result.get("conflict") else "cinza"),
-                ui.LinhaResumo("Ausentes", result.get("missing", 0),
-                               tom="amarelo" if result.get("missing") else "cinza"),
-                ui.LinhaResumo("Erros", result.get("errors", 0),
-                               tom="vermelho" if result.get("errors") else "cinza"),
-            ],
-            conclusao="Desfazer concluído.",
-            status_conclusao=(
-                "erro" if result.get("conflict") or result.get("errors")
-                else "alterado"
-            ),
-        ))
+        ap.emitir(
+            ap.resumo(
+                "Resumo",
+                [
+                    ui.LinhaResumo("Execução", result["run"]),
+                    ui.LinhaResumo("Restaurados", result.get("restored", 0), tom="verde"),
+                    ui.LinhaResumo("Seriam restaurados", result.get("would_restore", 0)),
+                    ui.LinhaResumo(
+                        "Conflitos",
+                        result.get("conflict", 0),
+                        tom="amarelo" if result.get("conflict") else "cinza",
+                    ),
+                    ui.LinhaResumo(
+                        "Ausentes",
+                        result.get("missing", 0),
+                        tom="amarelo" if result.get("missing") else "cinza",
+                    ),
+                    ui.LinhaResumo(
+                        "Erros", result.get("errors", 0), tom="vermelho" if result.get("errors") else "cinza"
+                    ),
+                ],
+                conclusao="Desfazer concluído.",
+                status_conclusao=("erro" if result.get("conflict") or result.get("errors") else "alterado"),
+            )
+        )
         return 1 if result.get("conflict", 0) or result.get("errors", 0) else 0
 
     target = getattr(arguments, "DIR", None) or directory
@@ -879,10 +906,13 @@ async def cmd_organize(
         ("Pasta", os.path.abspath(os.path.expanduser(target))),
     ]
     if getattr(arguments, "dry_run", False):
-        pares_cabecalho.append(ui.Par(
-            "SIMULAÇÃO", "nenhum arquivo será alterado (--dry-run)",
-            tom_rotulo="amarelo",
-        ))
+        pares_cabecalho.append(
+            ui.Par(
+                "SIMULAÇÃO",
+                "nenhum arquivo será alterado (--dry-run)",
+                tom_rotulo="amarelo",
+            )
+        )
     pares_cabecalho += [
         ("Formato de pasta", folder_format),
         ("Formato de faixa", track_format),
@@ -911,8 +941,10 @@ async def cmd_organize(
     dry_run = bool(getattr(arguments, "dry_run", False))
     _emit_summary(os.path.abspath(os.path.expanduser(target)), result, dry_run=dry_run)
     if not dry_run and result.get("run_id"):
-        ap.emitir(ap.comando_sugerido(
-            f"tidal-dl organize --undo {result['run_id']}",
-            rotulo="Para desfazer",
-        ))
+        ap.emitir(
+            ap.comando_sugerido(
+                f"tidal-dl organize --undo {result['run_id']}",
+                rotulo="Para desfazer",
+            )
+        )
     return 1 if result["errors"] else 0

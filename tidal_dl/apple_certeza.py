@@ -63,9 +63,7 @@ from ultra_core.apple.certeza import (
     comparar_imagens as comparar_imagens,
 )
 
-globals().update(
-    {nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")}
-)
+globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})
 
 ENV_MODO = VOCABULARIO_TIDAL.env_modo
 
@@ -84,7 +82,7 @@ def veto_artista(pedido: str, candidato: str) -> Optional[str]:
 
 # Wrappers deste shim: atribuição neles NÃO propaga p/ o núcleo
 # (senão o núcleo passaria a chamar o wrapper: recursão).
-_WRAPPERS = {'veto_artista', 'modo', 'estrito_ativo'}
+_WRAPPERS = {"veto_artista", "modo", "estrito_ativo"}
 
 
 class _ModuloShim(_types.ModuleType):

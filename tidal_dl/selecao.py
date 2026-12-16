@@ -44,9 +44,7 @@ def normalizar_data(texto: Any, *, fim: bool = False) -> Optional[str]:
     if not bruto:
         return None
     if not _DATA_RE.match(bruto):
-        raise ValueError(
-            f"data inválida: {bruto!r} (use YYYY ou YYYY-MM-DD)"
-        )
+        raise ValueError(f"data inválida: {bruto!r} (use YYYY ou YYYY-MM-DD)")
     if len(bruto) == 4:
         bruto = f"{bruto}-12-31" if fim else f"{bruto}-01-01"
     try:
@@ -56,9 +54,7 @@ def normalizar_data(texto: Any, *, fim: bool = False) -> Optional[str]:
     return bruto
 
 
-def data_no_intervalo(
-    release_date: Any, since: Optional[str], before: Optional[str]
-) -> bool:
+def data_no_intervalo(release_date: Any, since: Optional[str], before: Optional[str]) -> bool:
     """True se o lançamento entra no intervalo (sem data = entra)."""
     texto = str(release_date or "").strip()[:10]
     if not texto:
@@ -134,11 +130,7 @@ def carregar_blacklist(caminho: Any) -> list[str]:
     if not caminho or not os.path.isfile(os.path.expanduser(str(caminho))):
         return []
     with open(os.path.expanduser(str(caminho)), encoding="utf-8") as fh:
-        return [
-            linha.strip().lower()
-            for linha in fh
-            if linha.strip() and not linha.lstrip().startswith("#")
-        ]
+        return [linha.strip().lower() for linha in fh if linha.strip() and not linha.lstrip().startswith("#")]
 
 
 def na_blacklist(titulo: Any, versao: Any, padroes: Iterable[str]) -> bool:
@@ -152,11 +144,7 @@ def na_blacklist(titulo: Any, versao: Any, padroes: Iterable[str]) -> bool:
     versao = str(versao or "")
     nome = f"{base} ({versao})" if versao else base
     nome = nome.lower()
-    return any(
-        re.search(rf"(?<!\w){re.escape(padrao)}(?!\w)", nome)
-        for padrao in padroes
-        if padrao
-    )
+    return any(re.search(rf"(?<!\w){re.escape(padrao)}(?!\w)", nome) for padrao in padroes if padrao)
 
 
 # ----------------------------------------------------------------------------
@@ -193,9 +181,7 @@ def _qualidade_rank(album: Album) -> int:
     return album.max_quality_rank if album.max_quality_rank is not None else -1
 
 
-def smart_discography(
-    albums: list[Album], artista_pedido: str = ""
-) -> list[Album]:
+def smart_discography(albums: list[Album], artista_pedido: str = "") -> list[Album]:
     """Filtra spam/tributos da discografia de um artista.
 
     Adaptação do ``smart_discography_filter`` do qobuz ao modelo do
@@ -217,20 +203,14 @@ def smart_discography(
     for grupo in grupos.values():
         candidatos = grupo
         if pedido:
-            do_artista = [
-                a for a in candidatos if a.album_artist.strip().lower() == pedido
-            ]
+            do_artista = [a for a in candidatos if a.album_artist.strip().lower() == pedido]
             if do_artista:
                 candidatos = do_artista
         if any(_REMASTER.search(f"{a.title} {a.version}") for a in candidatos):
-            remasters = [
-                a for a in candidatos if _REMASTER.search(f"{a.title} {a.version}")
-            ]
+            remasters = [a for a in candidatos if _REMASTER.search(f"{a.title} {a.version}")]
             if remasters:
                 candidatos = remasters
-        sem_extra = [
-            a for a in candidatos if not _EXTRA.search(f"{a.title} {a.version}")
-        ]
+        sem_extra = [a for a in candidatos if not _EXTRA.search(f"{a.title} {a.version}")]
         if sem_extra:
             candidatos = sem_extra
         melhor = max(candidatos, key=_qualidade_rank)

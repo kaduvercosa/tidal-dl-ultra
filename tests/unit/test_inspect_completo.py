@@ -72,8 +72,15 @@ def arquivo(tmp_path):
 
 def args_inspect(caminho, **kw):
     base = dict(
-        caminho=caminho, resumo=False, auditar=False, json=False, limit=None,
-        completo=False, sem_espectro=True, comparar=False, abrir=None,
+        caminho=caminho,
+        resumo=False,
+        auditar=False,
+        json=False,
+        limit=None,
+        completo=False,
+        sem_espectro=True,
+        comparar=False,
+        abrir=None,
     )
     base.update(kw)
     return SimpleNamespace(**base)
@@ -82,8 +89,18 @@ def args_inspect(caminho, **kw):
 # --------------------------------------------------------------------- parser
 def test_parser_inspect_flags_do_qobuz():
     ns = build_parser().parse_args(
-        ["inspect", "/musica/faixa.flac", "--resumo", "--auditar", "--json",
-         "--completo", "--sem-espectro", "--comparar", "--limit", "3"]
+        [
+            "inspect",
+            "/musica/faixa.flac",
+            "--resumo",
+            "--auditar",
+            "--json",
+            "--completo",
+            "--sem-espectro",
+            "--comparar",
+            "--limit",
+            "3",
+        ]
     )
     assert ns.resumo and ns.auditar and ns.json and ns.completo
     assert ns.sem_espectro and ns.comparar and ns.limit == 3
@@ -97,9 +114,15 @@ def test_parser_inspect_flags_do_qobuz():
 def test_inspect_arquivo_paineis_e_json(arquivo, capsys):
     assert run(cmd_inspect(args_inspect(arquivo), directory="/tmp")) == 0
     out = capsys.readouterr().out
-    for trecho in ("INSPETOR DE ÁUDIO", "IDENTIFICAÇÃO", "IDS DO TIDAL",
-                   "CAPAS EMBUTIDAS", "LETRAS", "DIAGNÓSTICO",
-                   "ignorada (--sem-espectro)"):
+    for trecho in (
+        "INSPETOR DE ÁUDIO",
+        "IDENTIFICAÇÃO",
+        "IDS DO TIDAL",
+        "CAPAS EMBUTIDAS",
+        "LETRAS",
+        "DIAGNÓSTICO",
+        "ignorada (--sem-espectro)",
+    ):
         assert trecho in out
 
     assert run(cmd_inspect(args_inspect(arquivo, json=True), directory="/tmp")) == 0
@@ -121,23 +144,25 @@ def test_inspect_arquivo_ilegivel_e_inexistente(tmp_path, capsys):
 # ------------------------------------------------------------------ completo
 def test_completo_acrescenta_integridade_e_volume(arquivo, monkeypatch, capsys):
     monkeypatch.setattr(
-        inspect_data, "verificar_integridade",
+        inspect_data,
+        "verificar_integridade",
         lambda caminho, timeout=180: {"ok": True, "mensagem": ""},
     )
     monkeypatch.setattr(
-        inspect_data, "medir_volume",
+        inspect_data,
+        "medir_volume",
         lambda caminho, timeout=300: {
-            "integrado_lufs": -14.0, "faixa_dinamica_lu": 8.0, "pico_dbfs": -0.1,
+            "integrado_lufs": -14.0,
+            "faixa_dinamica_lu": 8.0,
+            "pico_dbfs": -0.1,
         },
     )
-    assert run(cmd_inspect(
-        args_inspect(arquivo, completo=True), directory="/tmp")) == 0
+    assert run(cmd_inspect(args_inspect(arquivo, completo=True), directory="/tmp")) == 0
     out = capsys.readouterr().out
     assert "INTEGRIDADE E VOLUME" in out and "Áudio íntegro" in out
     assert "-14.0 LUFS" in out and "-0.1 dBFS" in out
 
-    assert run(cmd_inspect(
-        args_inspect(arquivo, completo=True, json=True), directory="/tmp")) == 0
+    assert run(cmd_inspect(args_inspect(arquivo, completo=True, json=True), directory="/tmp")) == 0
     dados = json.loads(capsys.readouterr().out)
     assert dados["integridade"]["ok"] is True
     assert dados["volume"]["integrado_lufs"] == -14.0
@@ -157,8 +182,7 @@ def test_completo_sem_ffmpeg_degrada_com_aviso(arquivo, monkeypatch, capsys):
     monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda nome: None)
     assert inspect_data.verificar_integridade(arquivo)["ok"] is None
     assert inspect_data.medir_volume(arquivo) is None
-    assert run(cmd_inspect(
-        args_inspect(arquivo, completo=True), directory="/tmp")) == 0
+    assert run(cmd_inspect(args_inspect(arquivo, completo=True), directory="/tmp")) == 0
     out = capsys.readouterr().out
     assert "Integridade não verificada: ffmpeg não encontrado" in out
 
@@ -166,7 +190,8 @@ def test_completo_sem_ffmpeg_degrada_com_aviso(arquivo, monkeypatch, capsys):
 def test_resumo_completo_marca_corrompido(tmp_path, monkeypatch, capsys):
     flac_minimo(tmp_path / "01. Um.flac", dict(TAGS_COMPLETAS))
     monkeypatch.setattr(
-        inspect_data, "verificar_integridade",
+        inspect_data,
+        "verificar_integridade",
         lambda caminho, timeout=180: {"ok": False, "mensagem": "frame inválido"},
     )
     args = args_inspect(str(tmp_path), resumo=True, completo=True)
@@ -182,8 +207,7 @@ def test_espectral_sem_extra_avisa_e_nao_quebra(arquivo, monkeypatch, capsys):
     assert resultado["disponivel"] is False
     assert "tidal-dl-ultra[analyze]" in resultado["motivo"]
 
-    assert run(cmd_inspect(
-        args_inspect(arquivo, sem_espectro=False), directory="/tmp")) == 0
+    assert run(cmd_inspect(args_inspect(arquivo, sem_espectro=False), directory="/tmp")) == 0
     out = capsys.readouterr().out
     assert "AUTENTICIDADE" in out and "numpy" in out
 
@@ -222,34 +246,27 @@ def _numpy_falso(corte_frac):
     def rfft(amostras):
         total = len(amostras) // 2 + 1
         corte = int(total * corte_frac)
-        return _FakeArray(
-            [1000.0] * corte + [0.001] * (total - corte)
-        )
+        return _FakeArray([1000.0] * corte + [0.001] * (total - corte))
 
     modulo.fft = SimpleNamespace(rfft=rfft)
     modulo.abs = lambda a: _FakeArray(abs(x) for x in a)
-    modulo.mean = lambda arrays, axis=0: _FakeArray(
-        sum(coluna) / len(coluna) for coluna in zip(*arrays)
-    )
+    modulo.mean = lambda arrays, axis=0: _FakeArray(sum(coluna) / len(coluna) for coluna in zip(*arrays))
     modulo.log10 = lambda a: _FakeArray(math.log10(x) for x in a)
-    modulo.linspace = lambda ini, fim, n: _FakeArray(
-        ini + (fim - ini) * i / (n - 1) for i in range(n)
-    )
+    modulo.linspace = lambda ini, fim, n: _FakeArray(ini + (fim - ini) * i / (n - 1) for i in range(n))
     modulo.max = lambda a: max(a)
     modulo.min = lambda a: min(a)
     modulo.median = lambda a: sorted(a)[len(a) // 2]
     modulo.isnan = math.isnan
     modulo.isinf = math.isinf
-    modulo.where = lambda cond: (
-        _FakeArray(i for i, ok in enumerate(cond) if ok),
-    )
+    modulo.where = lambda cond: (_FakeArray(i for i, ok in enumerate(cond) if ok),)
     return modulo
 
 
 def _ffmpeg_falso(monkeypatch):
     monkeypatch.setattr(inspect_cmd, "encontrar_binario", lambda nome: "/bin/ffmpeg")
     monkeypatch.setattr(
-        inspect_cmd.subprocess, "run",
+        inspect_cmd.subprocess,
+        "run",
         lambda *a, **kw: SimpleNamespace(returncode=0, stdout=b"\x00" * 32768),
     )
 
@@ -267,8 +284,7 @@ def test_espectral_com_extra_genuino_e_grafico(arquivo, monkeypatch, capsys):
     html = open(destino, encoding="utf-8").read()
     assert "TIDAL-DL INSPECTOR" in html and "genuinamente" in html
 
-    assert run(cmd_inspect(
-        args_inspect(arquivo, sem_espectro=False), directory="/tmp")) == 0
+    assert run(cmd_inspect(args_inspect(arquivo, sem_espectro=False), directory="/tmp")) == 0
     out = capsys.readouterr().out
     assert "Gráfico salvo em" in out and "BANDA UTILIZADA" in out
 
@@ -302,17 +318,27 @@ class ApiFalsa:
     async def get_track(self, track_id):
         self.chamadas.append(("track", track_id))
         return Track(
-            id=1, title=self.titulo, artist=Artist(7, "Art"),
-            artists=[Artist(7, "Art")], album_id=10, track_number=1,
-            volume_number=1, duration=180, isrc=self.isrc,
+            id=1,
+            title=self.titulo,
+            artist=Artist(7, "Art"),
+            artists=[Artist(7, "Art")],
+            album_id=10,
+            track_number=1,
+            volume_number=1,
+            duration=180,
+            isrc=self.isrc,
         )
 
     async def get_album(self, album_id):
         self.chamadas.append(("album", album_id))
         return Album(
-            id=10, title="Alb", artist=Artist(7, "Art"),
-            artists=[Artist(7, "Art")], release_date="2020-01-01",
-            number_of_tracks=1, number_of_volumes=1,
+            id=10,
+            title="Alb",
+            artist=Artist(7, "Art"),
+            artists=[Artist(7, "Art")],
+            release_date="2020-01-01",
+            number_of_tracks=1,
+            number_of_volumes=1,
         )
 
 
@@ -416,9 +442,7 @@ def test_navegacao_cancelada_sai_sem_erro(tmp_path, monkeypatch, capsys):
 # --------------------------------------------------------------------- abrir
 def test_abrir_link_do_arquivo(arquivo, capsys):
     abertos = []
-    assert abrir_link_do_arquivo(
-        arquivo, "tidal", abridor=lambda url: abertos.append(url) or True
-    ) == 0
+    assert abrir_link_do_arquivo(arquivo, "tidal", abridor=lambda url: abertos.append(url) or True) == 0
     assert abertos == ["https://tidal.com/track/1"]
     assert abrir_link_do_arquivo(arquivo, "apple", abridor=lambda url: True) == 1
     assert "não tem o link 'apple'" in capsys.readouterr().out

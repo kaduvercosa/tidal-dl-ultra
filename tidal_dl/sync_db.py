@@ -99,11 +99,7 @@ def _qualidade_inferida(file_path: str, bit_depth: Optional[int]) -> int:
     from tidal_dl.qualidade import sondar_qualidade
 
     qualidade = sondar_qualidade(file_path)
-    if (
-        qualidade is not None
-        and qualidade.bitrate_kbps is not None
-        and qualidade.bitrate_kbps <= 96
-    ):
+    if qualidade is not None and qualidade.bitrate_kbps is not None and qualidade.bitrate_kbps <= 96:
         return 0
     return 1  # AAC/MP3 acima de 96 kbps: tier HIGH do dedup
 
@@ -143,8 +139,7 @@ async def sync_database(
     ui.step(f"Escaneando diretório: {directory}")
 
     all_files = await asyncio.to_thread(_list_audio_files, directory)
-    resumo = {"arquivos": len(all_files), "faixas": 0, "albuns": 0,
-              "sem_id": 0, "falhas": 0}
+    resumo = {"arquivos": len(all_files), "faixas": 0, "albuns": 0, "sem_id": 0, "falhas": 0}
     if not all_files:
         ui.warn(f"Nenhum arquivo de áudio encontrado em {directory}.")
         return resumo
@@ -168,13 +163,10 @@ async def sync_database(
                         except Exception as exc:
                             api_indisponivel = True
                             ui.warn(
-                                "Sem login no Tidal para buscar por ISRC "
-                                f"({exc}); restaurando só pelas tags."
+                                f"Sem login no Tidal para buscar por ISRC ({exc}); restaurando só pelas tags."
                             )
                     if api is not None:
-                        ui.info(
-                            f"ID local ausente. Buscando via API (ISRC: {dados['isrc']})..."
-                        )
+                        ui.info(f"ID local ausente. Buscando via API (ISRC: {dados['isrc']})...")
                         achado = await _buscar_por_isrc(api, dados["isrc"])
                         if achado:
                             track_id = achado["track_id"]
@@ -240,8 +232,7 @@ async def sync_database(
     )
     if resumo["sem_id"]:
         ui.warn(
-            f"{resumo['sem_id']} arquivo(s) sem tag de ID nem ISRC localizado; "
-            "nada foi gravado para eles."
+            f"{resumo['sem_id']} arquivo(s) sem tag de ID nem ISRC localizado; nada foi gravado para eles."
         )
     return resumo
 

@@ -161,18 +161,12 @@ def qualidade_do_playback(
             formato = "AAC"
         elif tier in QUALITY_BY_NAME:
             formato = "FLAC"
-    bits = _inteiro_positivo(
-        bit_depth if bit_depth is not None else getattr(stream, "bit_depth", None)
-    )
-    taxa = _inteiro_positivo(
-        sample_rate if sample_rate is not None else getattr(stream, "sample_rate", None)
-    )
+    bits = _inteiro_positivo(bit_depth if bit_depth is not None else getattr(stream, "bit_depth", None))
+    taxa = _inteiro_positivo(sample_rate if sample_rate is not None else getattr(stream, "sample_rate", None))
     bitrate = _inteiro_positivo(getattr(stream, "bitrate_kbps", None))
     if formato == "AAC" and bitrate is None:
         bitrate = _BITRATE_AAC_TIER.get(tier)
-    return QualidadeReal(
-        formato=formato, bits=bits, taxa_hz=taxa, bitrate_kbps=bitrate
-    )
+    return QualidadeReal(formato=formato, bits=bits, taxa_hz=taxa, bitrate_kbps=bitrate)
 
 
 def combinar_qualidades(
@@ -195,11 +189,7 @@ def combinar_qualidades(
         formato=probe.formato or playback.formato,
         bits=probe.bits if probe.bits is not None else playback.bits,
         taxa_hz=probe.taxa_hz if probe.taxa_hz is not None else playback.taxa_hz,
-        bitrate_kbps=(
-            probe.bitrate_kbps
-            if probe.bitrate_kbps is not None
-            else playback.bitrate_kbps
-        ),
+        bitrate_kbps=(probe.bitrate_kbps if probe.bitrate_kbps is not None else playback.bitrate_kbps),
     )
 
 
@@ -223,9 +213,7 @@ def tier_da_qualidade(qualidade: Optional[QualidadeReal]) -> str:
     return ""
 
 
-def dict_qualidade(
-    qualidade: Optional[QualidadeReal], *, tier: str = ""
-) -> dict[str, Any]:
+def dict_qualidade(qualidade: Optional[QualidadeReal], *, tier: str = "") -> dict[str, Any]:
     """Qualidade real de uma faixa p/ sentinela/report/índice/hooks.
 
     Campos ausentes somem (nada de ``None`` disfarçado de dado);
@@ -241,9 +229,7 @@ def dict_qualidade(
         dados["bit_depth"] = q.bits
     if q.taxa_hz is not None:
         taxa_khz = q.taxa_hz / 1000
-        dados["sampling_rate"] = (
-            int(taxa_khz) if float(taxa_khz).is_integer() else taxa_khz
-        )
+        dados["sampling_rate"] = int(taxa_khz) if float(taxa_khz).is_integer() else taxa_khz
     if q.bitrate_kbps is not None:
         dados["bitrate_kbps"] = q.bitrate_kbps
     if tier:
@@ -261,10 +247,7 @@ def dict_agregado(agregado: AgregadoQualidade) -> dict[str, Any]:
     dados: dict[str, Any] = {
         "quality_tag": agregado.quality_tag,
         "misto": agregado.misto,
-        "grupos": [
-            {**dict_qualidade(q), "faixas": contagem}
-            for q, contagem in agregado.grupos
-        ],
+        "grupos": [{**dict_qualidade(q), "faixas": contagem} for q, contagem in agregado.grupos],
         "desconhecidas": agregado.desconhecidas,
         "texto": agregado.texto_resumo(),
     }
@@ -312,7 +295,6 @@ def qualidade_de_dict(dados: Any) -> Optional[QualidadeReal]:
     return qualidade if qualidade.conhecida else None
 
 
-
 def codec_dolby(codec: Any) -> bool:
     texto = str(codec or "").lower()
     return any(token in texto for token in DOLBY_CODECS)
@@ -330,10 +312,15 @@ def template_sem_vazios(template: str, values: dict) -> str:
             continue
         marcador = "{" + chave + "}"
         for padrao in (
-            f" [{marcador}]", f"[{marcador}]",
-            f"{marcador}bit", f"{marcador} kHz", f"{marcador}kHz",
-            f"/{marcador}", f"{marcador}/",
-            f" {marcador}", f"{marcador} ",
+            f" [{marcador}]",
+            f"[{marcador}]",
+            f"{marcador}bit",
+            f"{marcador} kHz",
+            f"{marcador}kHz",
+            f"/{marcador}",
+            f"{marcador}/",
+            f" {marcador}",
+            f"{marcador} ",
         ):
             template = template.replace(padrao, "")
     return template

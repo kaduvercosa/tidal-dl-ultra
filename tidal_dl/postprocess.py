@@ -77,9 +77,7 @@ from ultra_core.auxiliares.relatorio import (
     update_collection_report as update_collection_report,
 )
 
-globals().update(
-    {nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")}
-)
+globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})
 
 _EXTS_AUDIO = (".flac", ".m4a", ".mp4", ".mp3")
 
@@ -114,8 +112,7 @@ async def resumable_track_ids(directory: str) -> Any:
 
 # Wrappers deste shim: atribuição neles NÃO propaga p/ o núcleo
 # (senão o núcleo passaria a chamar o wrapper: recursão).
-_WRAPPERS = {'_scan_track_ids', 'resumable_track_ids',
-             'atualizar_qualidade_report', 'generate_index_entry'}
+_WRAPPERS = {"_scan_track_ids", "resumable_track_ids", "atualizar_qualidade_report", "generate_index_entry"}
 
 
 class _ModuloShim(_types.ModuleType):
@@ -160,7 +157,12 @@ def atualizar_qualidade_report(
         qualidade["bit_depth"] = agregado.get("bit_depth")
         qualidade["sampling_rate"] = agregado.get("sampling_rate")
         for chave in (
-            "quality_tag", "misto", "grupos", "desconhecidas", "texto", "tier",
+            "quality_tag",
+            "misto",
+            "grupos",
+            "desconhecidas",
+            "texto",
+            "tier",
         ):
             if chave in agregado:
                 qualidade[chave] = agregado[chave]
@@ -198,8 +200,16 @@ def generate_index_entry(  # noqa: F811 -- sobrescreve o reexport do núcleo
     """
     if qualidade_agregada is None:
         _nucleo.generate_index_entry(
-            db_path, album_id, album_title, artist_name, dirn,
-            file_format, bit_depth, sampling_rate, release_date, url,
+            db_path,
+            album_id,
+            album_title,
+            artist_name,
+            dirn,
+            file_format,
+            bit_depth,
+            sampling_rate,
+            release_date,
+            url,
         )
         return
     import json as _json

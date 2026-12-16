@@ -16,7 +16,9 @@ def run(c):
 
 def make_api(handler, **kw):
     client, backend = make_client(handler)
-    creds = auth.Credentials(kw.get("access", "tok"), kw.get("refresh", "ref"), kw.get("expiry", 9e12), "7", "BR")
+    creds = auth.Credentials(
+        kw.get("access", "tok"), kw.get("refresh", "ref"), kw.get("expiry", 9e12), "7", "BR"
+    )
     return TidalAPI(client, creds, on_refresh=kw.get("on_refresh")), backend
 
 
@@ -110,8 +112,14 @@ def test_paginacao_de_itens_desembrulha_e_ignora_video():
 
 def test_artist_albums_pagina():
     def h(method, url, params, data, headers):
-        return jresp({"items": [{"id": params["offset"] + 1, "title": "x"}], "totalNumberOfItems": 2,
-                      "limit": 1, "offset": params["offset"]})
+        return jresp(
+            {
+                "items": [{"id": params["offset"] + 1, "title": "x"}],
+                "totalNumberOfItems": 2,
+                "limit": 1,
+                "offset": params["offset"],
+            }
+        )
 
     api, _ = make_api(h)
     assert [a.id for a in run(api.get_artist_albums(1))] == [1, 2]
@@ -146,7 +154,15 @@ def test_404_vira_resource_not_found():
 
 
 def test_favoritos_pagina():
-    api, _ = make_api(lambda m, u, p, d, h: jresp({"items": [{"created": "x", "item": {"id": 1}}],
-                                                   "totalNumberOfItems": 5, "limit": 1, "offset": p["offset"]}))
+    api, _ = make_api(
+        lambda m, u, p, d, h: jresp(
+            {
+                "items": [{"created": "x", "item": {"id": 1}}],
+                "totalNumberOfItems": 5,
+                "limit": 1,
+                "offset": p["offset"],
+            }
+        )
+    )
     page = run(api.favorite_albums_page(limit=1, offset=0))
     assert page.has_more and page.total == 5

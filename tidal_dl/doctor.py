@@ -29,8 +29,7 @@ from typing import Optional
 
 PASS, WARN, FAIL = "PASS", "WARN", "FAIL"
 
-REQUIRED_MODULES = ["ultra_core", "httpx", "mutagen", "colorama",
-                    "prompt_toolkit", "tqdm"]
+REQUIRED_MODULES = ["ultra_core", "httpx", "mutagen", "colorama", "prompt_toolkit", "tqdm"]
 OPTIONAL_MODULES = {
     "keyring": "guardar o token no cofre do sistema (não existe no a-Shell)",
     "platformdirs": "pasta de config padrão do sistema",
@@ -39,7 +38,7 @@ OPTIONAL_MODULES = {
     "cryptography": "baixar vídeos com segmentos HLS criptografados (AES-128)",
     "numpy": "análise espectral no inspect (extra analyze)",
     "acoustid": "fingerprint de áudio no --find-duplicates (extra duplicates; "
-                "precisa também do programa fpcalc)",
+    "precisa também do programa fpcalc)",
 }
 
 
@@ -76,8 +75,11 @@ def check_modules() -> list[Check]:
         except Exception:
             missing.append(mod)
     if missing:
-        out.append(Check(FAIL, "Dependências", "faltando: " + ", ".join(missing)
-                         + " (pip install -U tidal-dl-ultra)"))
+        out.append(
+            Check(
+                FAIL, "Dependências", "faltando: " + ", ".join(missing) + " (pip install -U tidal-dl-ultra)"
+            )
+        )
     else:
         out.append(Check(PASS, "Dependências", "todas as obrigatórias importam"))
     for mod, why in OPTIONAL_MODULES.items():
@@ -95,21 +97,32 @@ def check_binaries() -> list[Check]:
     checks = []
     path = encontrar_binario("ffmpeg")
     if path:
-        checks.append(Check(PASS, "ffmpeg", path + " (opcional: plano B do remux e "
-                            "inspect --completo/espectral)"))
+        checks.append(
+            Check(PASS, "ffmpeg", path + " (opcional: plano B do remux e inspect --completo/espectral)")
+        )
     else:
-        checks.append(Check(PASS, "ffmpeg", "ausente (ok: remux FLAC em Python puro; "
-                            "inspect --completo/espectral degradam com aviso)"))
+        checks.append(
+            Check(
+                PASS,
+                "ffmpeg",
+                "ausente (ok: remux FLAC em Python puro; inspect --completo/espectral degradam com aviso)",
+            )
+        )
     # fpcalc (Chromaprint): só o --find-duplicates usa, e degrada sem ele
     # -- WARN como no doctor do qobuz, nunca FAIL.
     fpcalc = encontrar_binario("fpcalc")
     if fpcalc:
-        checks.append(Check(PASS, "fpcalc", fpcalc + " (fingerprint de áudio "
-                            "do --find-duplicates)"))
+        checks.append(Check(PASS, "fpcalc", fpcalc + " (fingerprint de áudio do --find-duplicates)"))
     else:
-        checks.append(Check(WARN, "fpcalc", "ausente (instale o Chromaprint só se "
-                            "for usar --find-duplicates; sem ele a flag degrada "
-                            "para MD5/ID/metadados)"))
+        checks.append(
+            Check(
+                WARN,
+                "fpcalc",
+                "ausente (instale o Chromaprint só se "
+                "for usar --find-duplicates; sem ele a flag degrada "
+                "para MD5/ID/metadados)",
+            )
+        )
     return checks
 
 
@@ -124,7 +137,13 @@ def check_platform() -> list[Check]:
 def check_config(config_file: str) -> list[Check]:
     out: list[Check] = []
     if not os.path.isfile(config_file):
-        return [Check(WARN, "config.ini", f"não encontrado: {config_file} (usará os padrões; `tidal-dl config reset` cria)")]
+        return [
+            Check(
+                WARN,
+                "config.ini",
+                f"não encontrado: {config_file} (usará os padrões; `tidal-dl config reset` cria)",
+            )
+        ]
     out.append(Check(PASS, "config.ini", config_file))
     if os.name == "posix":
         mode = stat.S_IMODE(os.stat(config_file).st_mode)
@@ -165,37 +184,33 @@ def check_credentials(credentials_file: str, *, use_keyring: bool = False) -> li
             try:
                 blob = kr.get_password(store.servico_keyring, "credentials")
             except Exception as exc:
-                avisos.append(Check(
-                    WARN, "Login",
-                    f"keyring indisponível ({exc}); conferindo só o arquivo"))
+                avisos.append(Check(WARN, "Login", f"keyring indisponível ({exc}); conferindo só o arquivo"))
         if blob:
             try:
                 lidas = json.loads(blob)
             except ValueError as exc:
-                return avisos + [Check(
-                    FAIL, "Login",
-                    f"credenciais no keyring ilegíveis: {exc} "
-                    "(rode `tidal-dl login`)")]
+                return avisos + [
+                    Check(FAIL, "Login", f"credenciais no keyring ilegíveis: {exc} (rode `tidal-dl login`)")
+                ]
             if isinstance(lidas, dict):
                 creds, where = lidas, "keyring"
     if creds is None:
         if not os.path.isfile(credentials_file):
-            return avisos + [Check(WARN, "Login",
-                                   "não logado (rode `tidal-dl login`)")]
+            return avisos + [Check(WARN, "Login", "não logado (rode `tidal-dl login`)")]
         try:
             with open(credentials_file, encoding="utf-8") as fh:
                 creds = json.load(fh)
         except (OSError, ValueError) as exc:
-            return avisos + [Check(FAIL, "Login",
-                                   f"credentials.json ilegível: {exc}")]
+            return avisos + [Check(FAIL, "Login", f"credentials.json ilegível: {exc}")]
     if not isinstance(creds, dict):
-        return avisos + [Check(FAIL, "Login",
-                               "credenciais ilegíveis (rode `tidal-dl login`)")]
+        return avisos + [Check(FAIL, "Login", "credenciais ilegíveis (rode `tidal-dl login`)")]
     out = list(avisos)
     if where != "keyring" and os.name == "posix":
         mode = stat.S_IMODE(os.stat(credentials_file).st_mode)
         if mode & 0o077:
-            out.append(Check(WARN, "Permissão do token", f"{oct(mode)}: outros usuários podem ler (chmod 600)"))
+            out.append(
+                Check(WARN, "Permissão do token", f"{oct(mode)}: outros usuários podem ler (chmod 600)")
+            )
     if not creds.get("access_token"):
         return out + [Check(FAIL, "Login", "sem access_token (rode `tidal-dl login`)")]
     left = float(creds.get("token_expiry") or 0) - time.time()
@@ -206,7 +221,11 @@ def check_credentials(credentials_file: str, *, use_keyring: bool = False) -> li
     if left <= 0 and not creds.get("refresh_token"):
         out.append(Check(FAIL, "Login", "token expirado e sem refresh_token"))
     elif left <= 0:
-        out.append(Check(PASS, "Login", f"token expirado, mas há refresh_token (renova sozinho); método={method}{note}"))
+        out.append(
+            Check(
+                PASS, "Login", f"token expirado, mas há refresh_token (renova sozinho); método={method}{note}"
+            )
+        )
     else:
         out.append(Check(PASS, "Login", f"token válido por {int(left // 3600)}h; método={method}{note}"))
     return out
@@ -243,7 +262,9 @@ def check_directory(directory: Optional[str]) -> list[Check]:
     if leftovers:
         out.append(Check(WARN, "Temporários", f"{leftovers} arquivo(s) ~tmp_ de downloads interrompidos"))
     if stuck:
-        out.append(Check(WARN, "Pastas [IN PROGRESS]", f"{stuck} (execução interrompida; rode o download de novo)"))
+        out.append(
+            Check(WARN, "Pastas [IN PROGRESS]", f"{stuck} (execução interrompida; rode o download de novo)")
+        )
     return out
 
 
@@ -271,8 +292,14 @@ def check_downloads_db(db_path: str) -> list[Check]:
     out = [Check(PASS, "tidal_dl.db", f"{n} registro(s), integridade ok")]
     stale = sum(1 for (p,) in paths if not os.path.exists(p))
     if stale:
-        out.append(Check(WARN, "Registros obsoletos", f"{stale} álbum(ns) apontam para pasta inexistente "
-                         "(o downloader os descarta sozinho ao tentar baixar)"))
+        out.append(
+            Check(
+                WARN,
+                "Registros obsoletos",
+                f"{stale} álbum(ns) apontam para pasta inexistente "
+                "(o downloader os descarta sozinho ao tentar baixar)",
+            )
+        )
     return out
 
 
@@ -291,22 +318,37 @@ def check_library_db(lib_path: str) -> list[Check]:
                 "SELECT COUNT(*) FROM albums WHERE download_status='complete' "
                 "AND (local_folder_path IS NULL OR local_folder_path='')"
             ).fetchone()[0]
-            gone = [r["local_folder_path"] for r in conn.execute(
-                "SELECT local_folder_path FROM albums WHERE download_status='complete' "
-                "AND local_folder_path IS NOT NULL AND local_folder_path != ''"
-            )]
+            gone = [
+                r["local_folder_path"]
+                for r in conn.execute(
+                    "SELECT local_folder_path FROM albums WHERE download_status='complete' "
+                    "AND local_folder_path IS NOT NULL AND local_folder_path != ''"
+                )
+            ]
         finally:
             conn.close()
     except sqlite3.Error as exc:
         return [Check(FAIL, "library.db", str(exc))]
     out = [Check(PASS, "library.db", f"{total} álbum(ns)")]
     if stuck:
-        out.append(Check(WARN, "Álbuns presos", f"{stuck} em queued/downloading (`tidal-dl library reset-stuck`)"))
+        out.append(
+            Check(WARN, "Álbuns presos", f"{stuck} em queued/downloading (`tidal-dl library reset-stuck`)")
+        )
     if nofolder:
-        out.append(Check(WARN, "Sem pasta registrada", f"{nofolder} 'complete' sem local_folder_path (`tidal-dl scan`)"))
+        out.append(
+            Check(
+                WARN, "Sem pasta registrada", f"{nofolder} 'complete' sem local_folder_path (`tidal-dl scan`)"
+            )
+        )
     missing = sum(1 for p in gone if not os.path.isdir(p))
     if missing:
-        out.append(Check(WARN, "Pasta sumiu", f"{missing} álbum(ns) 'complete' sem pasta (`tidal-dl library reconcile --fix`)"))
+        out.append(
+            Check(
+                WARN,
+                "Pasta sumiu",
+                f"{missing} álbum(ns) 'complete' sem pasta (`tidal-dl library reconcile --fix`)",
+            )
+        )
     return out
 
 
@@ -325,12 +367,20 @@ def check_sentinels(directory: Optional[str]) -> list[Check]:
         except ValueError:
             bad += 1
     if bad:
-        return [Check(WARN, "Sentinelas", f"{len(records)} válida(s) lidas, {bad} com problema (`tidal-dl library reconcile`)")]
+        return [
+            Check(
+                WARN,
+                "Sentinelas",
+                f"{len(records)} válida(s) lidas, {bad} com problema (`tidal-dl library reconcile`)",
+            )
+        ]
     return [Check(PASS, "Sentinelas", f"{len(records)} álbum(ns) com sentinela consistente")]
 
 
 def apply_fixes(
-    *, config_file: str, directory: Optional[str],
+    *,
+    config_file: str,
+    directory: Optional[str],
     credentials_file: Optional[str] = None,
 ) -> list[Fix]:
     """Corrige só o que é seguro e não perde nada (``doctor --fix``).
@@ -340,8 +390,7 @@ def apply_fixes(
     Nada é apagado nem reescrito.
     """
     fixes: list[Fix] = []
-    for nome, caminho in (("Permissão do config", config_file),
-                          ("Permissão do token", credentials_file)):
+    for nome, caminho in (("Permissão do config", config_file), ("Permissão do token", credentials_file)):
         if not caminho or not os.path.isfile(caminho) or os.name != "posix":
             continue
         mode = stat.S_IMODE(os.stat(caminho).st_mode)
@@ -363,8 +412,13 @@ def apply_fixes(
 
 
 def run_checks(
-    *, config_file: str, downloads_db: str, library_db: str, directory: Optional[str],
-    credentials_file: Optional[str] = None, use_keyring: bool = False,
+    *,
+    config_file: str,
+    downloads_db: str,
+    library_db: str,
+    directory: Optional[str],
+    credentials_file: Optional[str] = None,
+    use_keyring: bool = False,
 ) -> list[Check]:
     results: list[Check] = [check_python()]
     results += check_platform()
@@ -422,7 +476,8 @@ def render(results: list[Check]) -> int:
                 break
     resumo = (
         f"{fails} verificação(ões) FALHARAM, {warns} aviso(s)."
-        if fails else f"Nenhuma falha. {warns} aviso(s) informativo(s)."
+        if fails
+        else f"Nenhuma falha. {warns} aviso(s) informativo(s)."
     )
     texto = render_doctor(
         "Doctor · saúde do ambiente",

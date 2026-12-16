@@ -165,10 +165,7 @@ def repetidas(db_path: Any, limite: int = 20) -> list[Repetida]:
     except sqlite3.Error as exc:
         logger.debug("Não foi possível listar as repetidas: %s", exc)
         return []
-    return [
-        Repetida(str(i), _texto(t), _texto(a), int(v), _texto(u))
-        for i, t, a, v, u in linhas
-    ]
+    return [Repetida(str(i), _texto(t), _texto(a), int(v), _texto(u)) for i, t, a, v, u in linhas]
 
 
 def tem_historico(db_path: Any) -> bool:

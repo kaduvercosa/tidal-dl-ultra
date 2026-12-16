@@ -51,9 +51,7 @@ os.environ["TIDAL_DL_ATALHO_BATIDA_S"] = "0"
 _CONFIG = _TMP / "tidal-dl" / "config.ini"
 _CONFIG.parent.mkdir(parents=True, exist_ok=True)
 _CONFIG.write_text(
-    "[tidal]\n"
-    f"directory = {_TMP / 'downloads'}\n"
-    f"video_directory = {_TMP / 'videos'}\n",
+    f"[tidal]\ndirectory = {_TMP / 'downloads'}\nvideo_directory = {_TMP / 'videos'}\n",
     encoding="utf-8",
 )
 
@@ -77,6 +75,28 @@ try:
 except ImportError:
     pass
 
+# Mesma guarda para o `Application` (TUIs em tela cheia: navegador do `inspect`,
+# seletor da busca). No a-Shell stdin/stdout são TTY de verdade e
+# `Application.run_async` com o input real segfaulta (ctypes/sigint do prompt_toolkit).
+try:
+    from prompt_toolkit.application import Application as _AppPT
+    from prompt_toolkit.input.vt100 import Vt100Input as _Vt100Input
+
+    _run_async_real = _AppPT.run_async
+
+    async def _run_async_guardado(self, *args, **kwargs):
+        if type(self.input) is _Vt100Input:  # pipe/dummy de teste são outras classes
+            raise AssertionError(
+                "Application.run_async() abriria o terminal real dentro de um teste "
+                "(segfault no a-Shell). Use um falso com monkeypatch ou passe "
+                "input=/output= de pipe."
+            )
+        return await _run_async_real(self, *args, **kwargs)
+
+    _AppPT.run_async = _run_async_guardado  # type: ignore[method-assign]
+except ImportError:
+    pass
+
 # Garante que o pacote do repositório vence qualquer cópia instalada.
 RAIZ = Path(__file__).resolve().parent.parent
 if str(RAIZ) not in sys.path:
@@ -93,6 +113,8 @@ try:
         resource.setrlimit(resource.RLIMIT_NOFILE, (4096, _hard))
 except (ImportError, ValueError, OSError):
     pass
+
+import io  # noqa: E402
 
 import pytest  # noqa: E402
 
@@ -143,8 +165,10 @@ def _sem_saida_forcada():
 
     def armar_saida_segura(codigo=0, graca=vigia.GRACA_SAIDA_S, forcar=None):
         if forcar is None:
+
             def forcar(_codigo):
                 return None
+
         return original(codigo, graca, forcar)
 
     with pytest.MonkeyPatch.context() as mp:
@@ -181,9 +205,7 @@ def _restaura_estado_do_ui():
     """
     ui = sys.modules.get("tidal_dl.ui")
     antes = (
-        {k: getattr(ui.padrao, k) for k in _CAMPOS_UI if hasattr(ui.padrao, k)}
-        if ui is not None
-        else None
+        {k: getattr(ui.padrao, k) for k in _CAMPOS_UI if hasattr(ui.padrao, k)} if ui is not None else None
     )
     yield
     ui = sys.modules.get("tidal_dl.ui")
@@ -207,6 +229,63 @@ def _restaura_estado_do_ui():
 
 
 @pytest.fixture(autouse=True)
+def _stdin_sem_tty(monkeypatch):
+    """`sys.stdin` de todo teste é um fluxo vazio e sem TTY.
+
+    Com `pytest -s` (ou no a-Shell) o stdin real é o terminal do usuário: todo
+    código que decide "sou interativo?" por `isatty()` abria prompts de verdade
+    (ex.: "O que atualizar?" do `tags`) e o teste ficava esperando digitação.
+    Testes que precisam de entrada fazem `monkeypatch.setattr(sys, "stdin", ...)`
+    por cima desta fixture; `input()` sem resposta cai em EOFError (padrão).
+    """
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _tamanho_de_terminal_estavel(monkeypatch):
+    """Largura/altura dos testes não dependem do terminal real de quem roda.
+
+    Num TTY ao vivo (a-Shell, `pytest -s`) o núcleo usa o tamanho real da tela
+    e ignora COLUMNS; o resultado muda a quebra de linha e a barra de progresso
+    (`test_simplebar_*`). Aqui vale COLUMNS/LINES ou o padrão 80x24 do CI.
+    """
+    try:
+        from ultra_core.ui import terminal as _term
+    except ImportError:
+        yield
+        return
+
+    def _dimensao(nome, indice):
+        def _medida(fallback=_term.FALLBACK):
+            try:
+                valor = int(os.environ.get(nome, ""))
+            except ValueError:
+                valor = 0
+            return valor if valor > 0 else fallback[indice]
+
+        return _medida
+
+    monkeypatch.setattr(_term, "largura_bruta", _dimensao("COLUMNS", 0))
+    monkeypatch.setattr(_term, "altura_bruta", _dimensao("LINES", 1))
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _sem_terminal_interativo(monkeypatch):
+    """Por padrão os testes não têm terminal interativo.
+
+    No a-Shell (iOS) stdin/stdout são TTY de verdade, então `inspect <pasta>`
+    abria o navegador em tela cheia dentro do teste (segfault). Os testes que
+    precisam do caminho interativo fazem monkeypatch por cima desta fixture.
+    """
+    from tidal_dl import inspect_cmd
+
+    monkeypatch.setattr(inspect_cmd, "_terminal_interativo", lambda: False)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _terminal_sem_negrito_preso():
     yield
     _devolver_terminal_ao_normal()
@@ -225,4 +304,6 @@ def pytest_runtest_logreport(report):
     if report.failed:
         detalhe = str(report.longrepr)[-1500:].replace("%", "%25")
         detalhe = detalhe.replace("\r", "%0D").replace("\n", "%0A")
-        os.write(2, f"\n::error title={report.nodeid}::{detalhe}\n".encode())
+        # "replace": a saída de uma falha pode conter surrogates (ex.: nomes de
+        # arquivo no a-Shell); sem isso o hook vira INTERNALERROR e esconde a falha real.
+        os.write(2, f"\n::error title={report.nodeid}::{detalhe}\n".encode("utf-8", "replace"))

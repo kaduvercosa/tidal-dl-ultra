@@ -49,15 +49,9 @@ def _snapshot(directory: str) -> dict[str, tuple[int, int]]:
     return foto
 
 
-def _pastas_alteradas(
-    antes: dict[str, tuple[int, int]], depois: dict[str, tuple[int, int]]
-) -> set[str]:
+def _pastas_alteradas(antes: dict[str, tuple[int, int]], depois: dict[str, tuple[int, int]]) -> set[str]:
     """Pastas com arquivo novo ou alterado entre duas fotos."""
-    return {
-        os.path.dirname(path)
-        for path, assinatura in depois.items()
-        if antes.get(path) != assinatura
-    }
+    return {os.path.dirname(path) for path, assinatura in depois.items() if antes.get(path) != assinatura}
 
 
 async def _processar_letras(target_dir: str) -> None:
@@ -92,10 +86,7 @@ async def watch_directory(
     processar = processar or _processar_letras
 
     foto = await asyncio.to_thread(_snapshot, directory)
-    ui.ok(
-        f"Observando '{directory}' -- retro-tagging automático "
-        "ativado. Ctrl+C para parar."
-    )
+    ui.ok(f"Observando '{directory}' -- retro-tagging automático ativado. Ctrl+C para parar.")
     pendentes: set[str] = set()
     ultima_mudanca = relogio()
     ciclos = 0
@@ -110,27 +101,19 @@ async def watch_directory(
             ultima_mudanca = relogio()
             continue
         if pendentes and relogio() - ultima_mudanca >= debounce_seconds:
-            ui.info(
-                f"Atividade detectada em {len(pendentes)} "
-                "pasta(s) -- rodando retro-tagging..."
-            )
+            ui.info(f"Atividade detectada em {len(pendentes)} pasta(s) -- rodando retro-tagging...")
             for target_dir in sorted(pendentes):
                 try:
                     await processar(target_dir)
                 except Exception as exc:
-                    ui.warn(
-                        f"Falha no retro-tagging automático de "
-                        f"'{target_dir}': {exc}"
-                    )
+                    ui.warn(f"Falha no retro-tagging automático de '{target_dir}': {exc}")
             pendentes.clear()
             # A escrita das letras muda o mtime dos arquivos processados:
             # isso não é arquivo novo. Mas um arquivo que CHEGOU durante o
             # processamento (caminho que não estava na foto) entra na
             # próxima rodada, como o evento enfileirado do watchdog.
             foto_pos = await asyncio.to_thread(_snapshot, directory)
-            pendentes = {
-                os.path.dirname(path) for path in foto_pos if path not in foto
-            }
+            pendentes = {os.path.dirname(path) for path in foto_pos if path not in foto}
             if pendentes:
                 ultima_mudanca = relogio()
             foto = foto_pos

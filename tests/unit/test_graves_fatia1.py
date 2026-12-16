@@ -66,8 +66,7 @@ def test_faixa_e_playlist_respeitam_a_qualidade_pedida(tmp_path):
     assert run(sc.downloader().download_track(1)).ok
     assert {tier for _tid, tier in sc.asked} == {"LOSSLESS"}
 
-    sc2 = Scenario(tmp_path / "outro", quality="LOSSLESS",
-                   allow_quality_fallback=False)
+    sc2 = Scenario(tmp_path / "outro", quality="LOSSLESS", allow_quality_fallback=False)
     sc2.settings.quality = 1
     assert run(sc2.downloader().download_playlist("pl-1")).ok
     assert {tier for _tid, tier in sc2.asked} == {"HIGH"}
@@ -91,8 +90,9 @@ def test_config_show_json_redige_senha_do_proxy(tmp_path, monkeypatch, capsys):
     assert "senha-secreta" not in saida
     dados = json.loads(saida)
     assert "<redacted>" in dados["opcoes"]["tidal"]["proxy"]
-    assert "<redacted>" in dados["opcoes"]["tidal"]["proxy_cli"] or \
-        dados["opcoes"]["tidal"]["proxy_cli"] == ""
+    assert (
+        "<redacted>" in dados["opcoes"]["tidal"]["proxy_cli"] or dados["opcoes"]["tidal"]["proxy_cli"] == ""
+    )
 
 
 # -- 3) busca paginada, favoritos e lucky validado -------------------------
@@ -107,8 +107,7 @@ class _ApiBuscaFalsa:
 
     def _pagina(self, limit, offset):
         self.chamadas.append((limit, offset))
-        itens = [{"id": i, "title": f"Item {i}"}
-                 for i in range(offset, min(offset + limit, self.total))]
+        itens = [{"id": i, "title": f"Item {i}"} for i in range(offset, min(offset + limit, self.total))]
         return Page(items=itens, total=self.total, limit=limit, offset=offset)
 
     async def search(self, kind, query, *, limit=25, offset=0):
@@ -187,9 +186,16 @@ def test_lucky_valida_numero():
 
     async def busca(kind, query, limit=15):
         buscou.append(limit)
-        return [{"id": i, "title": f"Item {i}", "artist": {"name": "A"},
-                 "releaseDate": "2020-01-01", "audioQuality": "LOSSLESS"}
-                for i in range(limit)]
+        return [
+            {
+                "id": i,
+                "title": f"Item {i}",
+                "artist": {"name": "A"},
+                "releaseDate": "2020-01-01",
+                "audioQuality": "LOSSLESS",
+            }
+            for i in range(limit)
+        ]
 
     baixou = []
 

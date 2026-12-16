@@ -91,11 +91,7 @@ def _detectar_pasta_padrao() -> str:
     if "Containers/Data/Application" in home_dir:
         candidatos.append(os.path.join(home_dir, "Documents"))
 
-    if (
-        "com.termux" in home_dir
-        or os.environ.get("ANDROID_ROOT")
-        or os.environ.get("ANDROID_DATA")
-    ):
+    if "com.termux" in home_dir or os.environ.get("ANDROID_ROOT") or os.environ.get("ANDROID_DATA"):
         candidatos.append("/storage/emulated/0/Music")
         candidatos.append("/sdcard/Music")
         candidatos.append(os.path.join(home_dir, "storage", "music"))
@@ -127,11 +123,7 @@ def _listar_diretorio(caminho: Any) -> list:
         return entradas
 
     pastas = sorted(
-        (
-            e
-            for e in brutos
-            if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")
-        ),
+        (e for e in brutos if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")),
         key=lambda e: e.name.lower(),
     )
     arquivos = sorted(
@@ -201,9 +193,7 @@ async def _navegar_arquivos(diretorio_inicial: Any) -> Any:
     def _mover(delta: Any) -> Any:
         def _fn(event: Any) -> None:
             if estado["entradas"]:
-                estado["cursor"] = max(
-                    0, min(len(estado["entradas"]) - 1, estado["cursor"] + delta)
-                )
+                estado["cursor"] = max(0, min(len(estado["entradas"]) - 1, estado["cursor"] + delta))
 
         return _fn
 
@@ -297,20 +287,13 @@ async def _navegar_arquivos(diretorio_inicial: Any) -> Any:
             return res
         for i, item in enumerate(estado["entradas"]):
             hovered = i == estado["cursor"]
-            estilo = (
-                "class:hovered"
-                if hovered
-                else ("class:item_title" if item["is_dir"] else "")
-            )
+            estilo = "class:hovered" if hovered else ("class:item_title" if item["is_dir"] else "")
             prefixo = "▶ " if hovered else "  "
             res.append((estilo, f" {prefixo}{item['nome']}\n"))
         return res
 
     def get_footer_text() -> list:
-        msg = (
-            " [↑↓/jk] Mover   [→/l/Enter] Entrar/Escolher   [←/h] Voltar   "
-            "[1-9] Ir para   [Esc] Cancelar"
-        )
+        msg = " [↑↓/jk] Mover   [→/l/Enter] Entrar/Escolher   [←/h] Voltar   [1-9] Ir para   [Esc] Cancelar"
         return [("class:footer", msg + "\n")]
 
     header_window = Window(
@@ -708,8 +691,7 @@ def _gerar_grafico_html(caminho_audio: Any, genuinidade: Any) -> Any:
             f'stroke="var(--cor-grade)" stroke-width="1" stroke-dasharray="1,5"/>'
         )
         partes_svg.append(
-            f'<text x="{px - 16:.1f}" y="{y1 + 22}" class="rotulo-pequeno">'
-            f"{hz_atual / 1000:.0f}kHz</text>"
+            f'<text x="{px - 16:.1f}" y="{y1 + 22}" class="rotulo-pequeno">{hz_atual / 1000:.0f}kHz</text>'
         )
         hz_atual += passo_khz
 
@@ -717,12 +699,8 @@ def _gerar_grafico_html(caminho_audio: Any, genuinidade: Any) -> Any:
         f'<rect x="{x0}" y="{y0}" width="{x1 - x0}" height="{y1 - y0}" '
         f'fill="none" stroke="var(--cor-secundario)" stroke-width="1"/>'
     )
-    partes_svg.append(
-        f'<text x="8" y="{y0 - 4}" class="rotulo-pequeno">MAIS SOM</text>'
-    )
-    partes_svg.append(
-        f'<text x="8" y="{y1 + 16}" class="rotulo-pequeno">MENOS SOM</text>'
-    )
+    partes_svg.append(f'<text x="8" y="{y0 - 4}" class="rotulo-pequeno">MAIS SOM</text>')
+    partes_svg.append(f'<text x="8" y="{y1 + 16}" class="rotulo-pequeno">MENOS SOM</text>')
 
     if 0 < 20000 < nyquist_hz * 1.02:
         px_20k = _x_px(20000)
@@ -735,11 +713,7 @@ def _gerar_grafico_html(caminho_audio: Any, genuinidade: Any) -> Any:
             f"LIMITE DA AUDIÇÃO HUMANA</text>"
         )
 
-    pontos = " ".join(
-        f"{_x_px(f):.1f},{_y_px(db):.1f}"
-        for f, db in zip(freqs, media_db)
-        if f <= nyquist_hz
-    )
+    pontos = " ".join(f"{_x_px(f):.1f},{_y_px(db):.1f}" for f, db in zip(freqs, media_db) if f <= nyquist_hz)
     partes_svg.append(
         f'<polyline points="{pontos}" fill="none" stroke="var(--cor-destaque)" '
         f'stroke-width="2.5" stroke-linejoin="round"/>'
@@ -884,8 +858,7 @@ def _gerar_grafico_html(caminho_audio: Any, genuinidade: Any) -> Any:
   </div>
   <div class="rodape">
     <span class="badge badge-{veredito}">{veredito_txt}</span>
-    <span class="proporcao">{
-        genuinidade["proporcao"] * 100:.0f}% da banda com som de verdade</span>
+    <span class="proporcao">{genuinidade["proporcao"] * 100:.0f}% da banda com som de verdade</span>
   </div>
   <p class="marca">TIDAL-DL INSPECTOR</p>
 </div>
@@ -897,7 +870,6 @@ def _gerar_grafico_html(caminho_audio: Any, genuinidade: Any) -> Any:
     with open(destino, "w", encoding="utf-8") as f:
         f.write(html_doc)
     return destino
-
 
 
 # --------------------------------------------------------------------------
@@ -934,13 +906,9 @@ def _mostrar_capas(capas: Any) -> None:
     if not capas:
         painel.warn("Nenhuma capa embutida no arquivo.")
     for capa in capas:
-        medidas = (
-            f"{capa['largura']}x{capa['altura']}" if capa["largura"] else "dimensões ?"
-        )
+        medidas = f"{capa['largura']}x{capa['altura']}" if capa["largura"] else "dimensões ?"
         avisos = []
-        if capa["largura"] and min(capa["largura"], capa["altura"]) < (
-            inspect_data.MIN_COVER_SIDE
-        ):
+        if capa["largura"] and min(capa["largura"], capa["altura"]) < (inspect_data.MIN_COVER_SIDE):
             avisos.append(f"pequena (< {inspect_data.MIN_COVER_SIDE}px)")
         if capa["quadrada"] is False:
             avisos.append("não quadrada")
@@ -1041,9 +1009,7 @@ def _mostrar_sentinela(caminho: str) -> None:
 
 def _eh_url(valor: Any) -> bool:
     texto = str(valor).strip()
-    return texto.startswith(("http://", "https://")) and not any(
-        c.isspace() for c in texto
-    )
+    return texto.startswith(("http://", "https://")) and not any(c.isspace() for c in texto)
 
 
 def _mostrar_links(links: list) -> None:
@@ -1073,9 +1039,11 @@ def _mostrar_detalhes(detalhes: Any) -> None:
             _mostrar_links(links)
             links = []
             continue
-        titulo_limpo = titulo.split(" ", 1)[-1] if titulo[:1] not in (
-            "ABCDEFGHIJKLMNOPQRSTUVWXYZÁÉÍÓÚÂÊÔÃÕÇ"
-        ) else titulo
+        titulo_limpo = (
+            titulo.split(" ", 1)[-1]
+            if titulo[:1] not in ("ABCDEFGHIJKLMNOPQRSTUVWXYZÁÉÍÓÚÂÊÔÃÕÇ")
+            else titulo
+        )
         grupo = ui.painel(titulo_limpo)
         for rotulo, valor in itens:
             if _eh_url(valor):
@@ -1087,9 +1055,7 @@ def _mostrar_detalhes(detalhes: Any) -> None:
     if links:
         _mostrar_links(links)
     if not detalhes["tags"]:
-        ui.painel("TAGS").detail("(nenhuma tag encontrada no arquivo)").emit(
-            lead=False
-        )
+        ui.painel("TAGS").detail("(nenhuma tag encontrada no arquivo)").emit(lead=False)
     _mostrar_capas(detalhes["capas"])
     _mostrar_letras(detalhes["letras"])
     _mostrar_diagnostico(detalhes["problemas"])
@@ -1129,9 +1095,7 @@ def _analisar_arquivo(caminho: Any, completo: Any, espectro: Any, falar: bool = 
     if espectro:
         if falar:
             ui.step("Analisando o espectro de áudio (pode levar alguns segundos)...")
-        genuinidade = _checar_genuinidade(
-            caminho, detalhes.get("_sample_rate"), detalhes.get("_duracao_s")
-        )
+        genuinidade = _checar_genuinidade(caminho, detalhes.get("_sample_rate"), detalhes.get("_duracao_s"))
     return detalhes, genuinidade
 
 
@@ -1147,10 +1111,7 @@ _PROBLEMAS_TEXTO = {
 
 def _problemas_texto(detalhes: dict) -> list:
     """Diagnóstico como lista de textos (formato histórico de `inspect_audio`)."""
-    textos = [
-        _PROBLEMAS_TEXTO.get(p["codigo"], p["rotulo"].lower())
-        for p in detalhes["problemas"]
-    ]
+    textos = [_PROBLEMAS_TEXTO.get(p["codigo"], p["rotulo"].lower()) for p in detalhes["problemas"]]
     caminho = detalhes["caminho"]
     if caminho.lower().endswith(".flac") and not detalhes.get("_bits"):
         textos.append("FLAC sem profundidade de bits legível")
@@ -1196,9 +1157,7 @@ def inspect_audio(path: str) -> dict:
         tags = ler_tags(path)
         result["tags"] = {k: list(v) for k, v in sorted(tags.items())}
     except Exception:  # noqa: BLE001 -- cai para as tags brutas do relatório
-        result["tags"] = {
-            k: v.split(" / ") for k, v in sorted(detalhes["tags"].items())
-        }
+        result["tags"] = {k: v.split(" / ") for k, v in sorted(detalhes["tags"].items())}
     result["has_lyrics"] = bool(detalhes["letras"]["embutida"])
     result["cover_bytes"] = sum(c["bytes"] for c in detalhes["capas"])
     result["problemas"] = _problemas_texto(detalhes)
@@ -1238,17 +1197,13 @@ def _auditar_pasta(_root: str, rows: list) -> list:
             profundidade = qualidade.get("bit_depth")
             reais = {int(r["bit_depth"]) for r in faixas if r.get("bit_depth")}
             if profundidade and reais and int(profundidade) not in reais:
-                problemas.append(
-                    f"sentinela diz {profundidade}bit, áudio tem {sorted(reais)}bit"
-                )
+                problemas.append(f"sentinela diz {profundidade}bit, áudio tem {sorted(reais)}bit")
         nome = os.path.basename(pasta)
         m = re.search(r"\[(FLAC|MP3|AAC|ATMOS)(?: (\d+))?\]$", nome)
         if m and m.group(2):
             reais = {int(r["bit_depth"]) for r in faixas if r.get("bit_depth")}
             if reais and int(m.group(2)) not in reais:
-                problemas.append(
-                    f"pasta diz [{m.group(1)} {m.group(2)}], áudio tem {sorted(reais)}bit"
-                )
+                problemas.append(f"pasta diz [{m.group(1)} {m.group(2)}], áudio tem {sorted(reais)}bit")
         for row in faixas:
             comentario = _primeiro(row.get("tags") or {}, "COMMENT")
             m = re.search(r"Qualidade: .*?(\d+)-bit", comentario)
@@ -1291,13 +1246,8 @@ def _inspecionar_pasta(
     auditoria = _auditar_pasta(pasta, rows) if auditar else None
     legiveis = [r for r in rows if not r.get("error")]
     problemas = Counter(c for r in legiveis for c in r.get("problemas_codigos", []))
-    formatos = Counter(
-        f"{r.get('codec') or r.get('format', '')} {_qualidade(r)}".strip()
-        for r in legiveis
-    )
-    corrompidos = [
-        r for r in rows if (r.get("integridade") or {}).get("ok") is False
-    ]
+    formatos = Counter(f"{r.get('codec') or r.get('format', '')} {_qualidade(r)}".strip() for r in legiveis)
+    corrompidos = [r for r in rows if (r.get("integridade") or {}).get("ok") is False]
     totais: dict = {
         "arquivos": len(arquivos),
         "legiveis": len(legiveis),
@@ -1327,85 +1277,102 @@ def _inspecionar_pasta(
 
     ap = ui.apresentacao()
     if not arquivos:
-        ap.emitir(ap.painel("RESUMO DA PASTA", pares=[
-            ("Pasta", os.path.abspath(pasta)),
-            ("Arquivos de áudio", 0),
-        ], linhas=["Nenhum arquivo de áudio encontrado nesta pasta."]))
+        ap.emitir(
+            ap.painel(
+                "RESUMO DA PASTA",
+                pares=[
+                    ("Pasta", os.path.abspath(pasta)),
+                    ("Arquivos de áudio", 0),
+                ],
+                linhas=["Nenhum arquivo de áudio encontrado nesta pasta."],
+            )
+        )
         return 0
-    blocos: list = [ap.painel("RESUMO DA PASTA", pares=[
-        ("Pasta", os.path.abspath(pasta)),
-        ("Arquivos de áudio", len(arquivos)),
-    ])]
+    blocos: list = [
+        ap.painel(
+            "RESUMO DA PASTA",
+            pares=[
+                ("Pasta", os.path.abspath(pasta)),
+                ("Arquivos de áudio", len(arquivos)),
+            ],
+        )
+    ]
     itens = []
     for indice, row in enumerate(rows, start=1):
-        name = (
-            f"{row.get('artist') or '?'} - "
-            f"{row.get('title') or os.path.basename(row['path'])}"
-        )
+        name = f"{row.get('artist') or '?'} - {row.get('title') or os.path.basename(row['path'])}"
         if row.get("error"):
-            itens.append(ui.BlocoItem(
-                name, status="erro", indice=(indice, len(rows)),
-                detalhes=[("Erro", row["error"]), ("Arquivo", row["path"])],
-            ))
+            itens.append(
+                ui.BlocoItem(
+                    name,
+                    status="erro",
+                    indice=(indice, len(rows)),
+                    detalhes=[("Erro", row["error"]), ("Arquivo", row["path"])],
+                )
+            )
             continue
         lyric = "letra" if row.get("has_lyrics") else "sem letra"
         capa = "capa" if row.get("cover_bytes") else "sem capa"
         detalhes: list = [
-            ("Formato", f"{row.get('codec') or row['format']} "
-                        f"{_qualidade(row)} · {lyric} · {capa}"),
+            ("Formato", f"{row.get('codec') or row['format']} {_qualidade(row)} · {lyric} · {capa}"),
             ("Arquivo", os.path.basename(row["path"])),
         ]
         integridade = row.get("integridade") or {}
         status = "inalterado"
         if integridade.get("ok") is False:
             status = "erro"
-            detalhes.append((
-                "Integridade",
-                f"CORROMPIDO: {str(integridade.get('mensagem'))[:120]}",
-            ))
+            detalhes.append(
+                (
+                    "Integridade",
+                    f"CORROMPIDO: {str(integridade.get('mensagem'))[:120]}",
+                )
+            )
         problemas_faixa = row.get("problemas") or []
         if problemas_faixa and status == "inalterado":
             status = "atencao"
         for problema in problemas_faixa:
             detalhes.append(("Atenção", problema))
-        itens.append(ui.BlocoItem(
-            name, status=status, indice=(indice, len(rows)),
-            detalhes=detalhes,
-        ))
+        itens.append(
+            ui.BlocoItem(
+                name,
+                status=status,
+                indice=(indice, len(rows)),
+                detalhes=detalhes,
+            )
+        )
     blocos.append(ap.blocos_itens(itens))
     pares_totais: list = [
         ("Faixas lidas", f"{len(legiveis)} de {len(arquivos)}"),
         ("Duração total", inspect_data.formatar_duracao(totais["duracao_s"])),
         ("Tamanho total", human_size(totais["tamanho_bytes"])),
-        *(
-            (formato, f"{qtd} faixa(s)")
-            for formato, qtd in formatos.most_common()
-        ),
+        *((formato, f"{qtd} faixa(s)") for formato, qtd in formatos.most_common()),
     ]
     if completo:
         pares_totais.append(("Áudio corrompido", len(corrompidos)))
-    linhas_totais = (
-        [] if problemas
-        else ["Nenhum problema encontrado nas tags desta pasta."]
-    )
+    linhas_totais = [] if problemas else ["Nenhum problema encontrado nas tags desta pasta."]
     blocos.append(ap.painel("TOTAIS", pares=pares_totais, linhas=linhas_totais))
     if problemas:
-        blocos.append(ap.painel("O QUE FALTA CORRIGIR", pares=[
-            (inspect_data.ISSUES[codigo][0], f"{qtd} faixa(s)")
-            for codigo, qtd in problemas.most_common()
-        ]))
+        blocos.append(
+            ap.painel(
+                "O QUE FALTA CORRIGIR",
+                pares=[
+                    (inspect_data.ISSUES[codigo][0], f"{qtd} faixa(s)")
+                    for codigo, qtd in problemas.most_common()
+                ],
+            )
+        )
     if auditoria is not None:
         blocos.append(ap.titulo_secao("AUDITORIA DA PASTA"))
-        blocos.append(ap.blocos_itens(
-            ui.BlocoItem(
-                item["folder"],
-                status="atencao" if item["problemas"] else "alterado",
-                detalhes=[
-                    ("Problema", problema) for problema in item["problemas"]
-                ] or [("Resultado", "consistente")],
+        blocos.append(
+            ap.blocos_itens(
+                ui.BlocoItem(
+                    item["folder"],
+                    status="atencao" if item["problemas"] else "alterado",
+                    detalhes=[("Problema", problema) for problema in item["problemas"]]
+                    or [("Resultado", "consistente")],
+                )
+                for item in auditoria
             )
-            for item in auditoria
-        ))
+        )
     ap.emitir(*blocos)
     return 1 if erros else 0
 
@@ -1457,9 +1424,22 @@ def abrir_link_do_arquivo(caminho: str, destino: str, abridor: Any = None) -> in
 # Campos que o download grava a partir da API e que dá para conferir sem
 # stream (COMMENT/letra/ReplayGain dependem da entrega; ficam fora).
 _CAMPOS_COMPARAVEIS = (
-    "TITLE", "ARTIST", "ALBUMARTIST", "ALBUM", "TRACKNUMBER", "TRACKTOTAL",
-    "DISCNUMBER", "DISCTOTAL", "DATE", "ISRC", "BARCODE", "COPYRIGHT",
-    "LABEL", "BPM", "TIDALTRACKID", "TIDALALBUMID",
+    "TITLE",
+    "ARTIST",
+    "ALBUMARTIST",
+    "ALBUM",
+    "TRACKNUMBER",
+    "TRACKTOTAL",
+    "DISCNUMBER",
+    "DISCTOTAL",
+    "DATE",
+    "ISRC",
+    "BARCODE",
+    "COPYRIGHT",
+    "LABEL",
+    "BPM",
+    "TIDALTRACKID",
+    "TIDALALBUMID",
 )
 
 
@@ -1482,9 +1462,7 @@ async def _comparar_com_api(api: Any, caminho: str) -> dict:
     if not track_id:
         return {"disponivel": False, "motivo": "arquivo sem TIDALTRACKID"}
     track = await api.get_track(track_id)
-    album_id = _primeiro(locais, "TIDALALBUMID") or getattr(
-        getattr(track, "album", None), "id", None
-    )
+    album_id = _primeiro(locais, "TIDALALBUMID") or getattr(getattr(track, "album", None), "id", None)
     album = await api.get_album(album_id)
     # TRACKTOTAL esperado é por disco, como o download grava hoje:
     # multi-disco precisa da lista completa do álbum; sem ela o campo
@@ -1510,9 +1488,7 @@ async def _comparar_com_api(api: Any, caminho: str) -> dict:
         if _normalizar_comparacao(local) == _normalizar_comparacao(esperado[campo]):
             iguais.append(campo)
         else:
-            diferentes.append(
-                {"campo": campo, "local": local or "(ausente)", "tidal": esperado[campo]}
-            )
+            diferentes.append({"campo": campo, "local": local or "(ausente)", "tidal": esperado[campo]})
     return {
         "disponivel": True,
         "track_id": str(track_id),
@@ -1521,9 +1497,7 @@ async def _comparar_com_api(api: Any, caminho: str) -> dict:
     }
 
 
-async def comparar_com_tidal(
-    caminho: Any, api: Any = None, como_json: bool = False
-) -> int:
+async def comparar_com_tidal(caminho: Any, api: Any = None, como_json: bool = False) -> int:
     """`inspect ARQUIVO --comparar`: o que mudaria neste arquivo (só simula).
 
     Duas camadas, como o qobuz (que simula o `tags` dele, o qual consulta a
@@ -1542,10 +1516,7 @@ async def comparar_com_tidal(
         ui.error("--comparar precisa de um ARQUIVO de áudio (não de uma pasta).")
         return 1
     if os.path.splitext(caminho)[1].lower() not in EXTENSOES:
-        ui.error(
-            "--comparar só funciona com arquivos FLAC, MP3 e M4A "
-            "(os que o `tags` corrige)."
-        )
+        ui.error("--comparar só funciona com arquivos FLAC, MP3 e M4A (os que o `tags` corrige).")
         return 1
 
     comparacao: Optional[dict] = None
@@ -1586,23 +1557,23 @@ async def comparar_com_tidal(
         if not comparacao["diferentes"]:
             painel.ok("Nenhuma diferença de tags contra o Tidal.")
     else:
-        painel.warn(
-            "Comparação com o Tidal indisponível: "
-            f"{(comparacao or {}).get('motivo', 'sem login')}."
-        )
+        painel.warn(f"Comparação com o Tidal indisponível: {(comparacao or {}).get('motivo', 'sem login')}.")
     painel.emit(lead=True)
 
     ap = ui.apresentacao()
     if diffs:
-        ap.emitir(ap.bloco_item(ui.BlocoItem(
-            "SIMULAÇÃO DO `tags` (nada será gravado)",
-            status="alterado",
-            detalhes=[("Resultado", f"o `tags` mudaria {len(diffs)} campo(s)")],
-            diffs=diffs,
-        )))
+        ap.emitir(
+            ap.bloco_item(
+                ui.BlocoItem(
+                    "SIMULAÇÃO DO `tags` (nada será gravado)",
+                    status="alterado",
+                    detalhes=[("Resultado", f"o `tags` mudaria {len(diffs)} campo(s)")],
+                    diffs=diffs,
+                )
+            )
+        )
     else:
-        ap.emitir(ap.conclusao(
-            "SIMULAÇÃO DO `tags`: não mudaria nada, já normalizado."))
+        ap.emitir(ap.conclusao("SIMULAÇÃO DO `tags`: não mudaria nada, já normalizado."))
     return 0
 
 
@@ -1650,9 +1621,7 @@ async def cmd_inspect(args: Any, *, directory: str, api: Any = None) -> int:
     if not como_json:
         ui.step(f"Lendo tags de {os.path.basename(caminho)}...")
     try:
-        detalhes, genuinidade = _analisar_arquivo(
-            caminho, completo, espectro, falar=not como_json
-        )
+        detalhes, genuinidade = _analisar_arquivo(caminho, completo, espectro, falar=not como_json)
     except Exception as e:  # noqa: BLE001 -- arquivo ilegível: avisa e sai
         ui.error(f"Não foi possível ler esse arquivo: {e}")
         return 1

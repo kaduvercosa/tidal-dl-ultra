@@ -58,8 +58,25 @@ COVER_SOURCE_UNKNOWN = "Desconhecida"
 # Artigos iniciais movidos para o fim no nome de ordenação, a mesma lista
 # do _make_sort_name do qobuz-dl-ultra.
 _ARTIGOS_SORT = (
-    "The ", "A ", "An ", "Os ", "As ", "O ", "Los ", "Las ", "El ", "La ",
-    "Les ", "Le ", "L'", "Die ", "Das ", "Der ", "Gli ", "I ", "Il ",
+    "The ",
+    "A ",
+    "An ",
+    "Os ",
+    "As ",
+    "O ",
+    "Los ",
+    "Las ",
+    "El ",
+    "La ",
+    "Les ",
+    "Le ",
+    "L'",
+    "Die ",
+    "Das ",
+    "Der ",
+    "Gli ",
+    "I ",
+    "Il ",
 )
 
 # Toggle ``no_<nome>_tag`` do config.ini -> campos que ele desliga.
@@ -86,10 +103,13 @@ CAMPOS_POR_TOGGLE = {
     "conductor": ("CONDUCTOR",),
     "ensemble": ("ENSEMBLE",),
     "work": ("WORK",),
-    "credits": ("PERFORMER", "LYRICIST", "PRODUCER", "ENGINEER",
-                "MIXER", "ARRANGER"),
-    "replaygain": ("REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK",
-                   "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_ALBUM_PEAK"),
+    "credits": ("PERFORMER", "LYRICIST", "PRODUCER", "ENGINEER", "MIXER", "ARRANGER"),
+    "replaygain": (
+        "REPLAYGAIN_TRACK_GAIN",
+        "REPLAYGAIN_TRACK_PEAK",
+        "REPLAYGAIN_ALBUM_GAIN",
+        "REPLAYGAIN_ALBUM_PEAK",
+    ),
     "explicit": ("ITUNESADVISORY", "EXPLICIT", "RATING"),
     "copyright": ("COPYRIGHT",),
     "label": ("LABEL",),
@@ -100,9 +120,7 @@ CAMPOS_POR_TOGGLE = {
 # Booleanos cuja AUSÊNCIA é o valor: a API diz que não é explícita/não é
 # coletânea, então a tag velha sai. Todo o resto é factual: API vazia
 # preserva o valor existente (só valor novo substitui).
-CAMPOS_BOOLEANOS = frozenset(
-    {"ITUNESADVISORY", "EXPLICIT", "RATING", "COMPILATION"}
-)
+CAMPOS_BOOLEANOS = frozenset({"ITUNESADVISORY", "EXPLICIT", "RATING", "COMPILATION"})
 
 
 def campos_desligados(settings: Any) -> frozenset:
@@ -123,7 +141,7 @@ def make_sort_name(name: str) -> str:
     texto = str(name or "")
     for artigo in _ARTIGOS_SORT:
         if texto.startswith(artigo):
-            return texto[len(artigo):].strip() + ", " + artigo.strip()
+            return texto[len(artigo) :].strip() + ", " + artigo.strip()
     return texto
 
 
@@ -158,6 +176,7 @@ def _idioma_letra(language: str) -> str:
     """Idioma da letra p/ tag/COMMENT; "unknown" do núcleo vira ausência."""
     texto = str(language or "").strip()
     return "" if texto.lower() == "unknown" else texto
+
 
 def image_mime(data: bytes) -> str:
     if data[:3] == b"\xff\xd8\xff":
@@ -228,9 +247,7 @@ def comentario_tecnico(
     do tier do catálogo, sem taxa prometida.
     """
     qualidade = (stream.quality or "").upper()
-    real = qualidade_real or qualidade_do_playback(
-        stream, bit_depth=bit_depth, sample_rate=sample_rate
-    )
+    real = qualidade_real or qualidade_do_playback(stream, bit_depth=bit_depth, sample_rate=sample_rate)
     atmos = real.atmos
     if atmos:
         linha_qualidade = "Dolby Atmos"
@@ -240,8 +257,7 @@ def comentario_tecnico(
         # (vírgula decimal do rotulo_longo: "44,1 kHz").
         linha_qualidade = f"{real.rotulo_longo} / Estéreo"
         hires = bool(
-            (real.bits is not None and real.bits > 16)
-            or (real.taxa_hz is not None and real.taxa_hz > 44100)
+            (real.bits is not None and real.bits > 16) or (real.taxa_hz is not None and real.taxa_hz > 44100)
         )
     else:
         linha_qualidade = real.rotulo_longo  # "qualidade desconhecida"
@@ -250,7 +266,8 @@ def comentario_tecnico(
     linhas = ["Fonte: Tidal", f"Qualidade: {linha_qualidade}"]
     rank_entregue = QUALITY_BY_NAME.get(qualidade)
     ranks_max = [
-        r for r in (album.max_quality_rank, QUALITY_BY_NAME.get((track.audio_quality or "").upper()))
+        r
+        for r in (album.max_quality_rank, QUALITY_BY_NAME.get((track.audio_quality or "").upper()))
         if r is not None
     ]
     if not atmos and rank_entregue is not None and ranks_max and max(ranks_max) > rank_entregue:
@@ -259,13 +276,15 @@ def comentario_tecnico(
     rel = album.release_date or ""
     if len(rel) >= 10 and rel[4] == "-" and rel[7] == "-":
         rel = f"{rel[8:10]}/{rel[5:7]}/{rel[:4]}"
-    linhas.extend([
-        f"Hi-res: {'Sim' if hires else 'Não'}",
-        f"Duração: {dur // 60}:{dur % 60:02d}" if dur else "Duração: ?",
-        f"Tipo: {album.release_type}",
-        f"Lançamento: {rel or '?'}",
-        f"Trk ID: {track.id or '?'}",
-    ])
+    linhas.extend(
+        [
+            f"Hi-res: {'Sim' if hires else 'Não'}",
+            f"Duração: {dur // 60}:{dur % 60:02d}" if dur else "Duração: ?",
+            f"Tipo: {album.release_type}",
+            f"Lançamento: {rel or '?'}",
+            f"Trk ID: {track.id or '?'}",
+        ]
+    )
     artista_id = album.artist.id or track.artist.id
     for rotulo, url in (
         ("Faixa Tidal", _url_tidal(track.url, "track", track.id)),
@@ -281,20 +300,21 @@ def comentario_tecnico(
         capa = f"Capa embutida: {_tamanho_legivel(len(cover))}"
         if cover_size:
             # "org" (default unificado) sai como no qobuz; número vira NxN.
-            solicitada = (
-                f"{cover_size}x{cover_size}"
-                if str(cover_size).isdigit() else str(cover_size)
-            )
+            solicitada = f"{cover_size}x{cover_size}" if str(cover_size).isdigit() else str(cover_size)
             capa += f" | Solicitada: {solicitada}"
         linhas.append(capa)
         linhas.append(f"Capa: {cover_source or COVER_SOURCE_TIDAL}")
     if lyrics_source and (lyrics_synced or lyrics):
         from tidal_dl.lyrics import linha_comentario_letra  # noqa: PLC0415
 
-        linhas.append(linha_comentario_letra(
-            lyrics_source, synced=bool(lyrics_synced),
-            language=lyrics_language, bilingual=lyrics_bilingual,
-        ))
+        linhas.append(
+            linha_comentario_letra(
+                lyrics_source,
+                synced=bool(lyrics_synced),
+                language=lyrics_language,
+                bilingual=lyrics_bilingual,
+            )
+        )
     return "\n".join(linhas)
 
 
@@ -326,9 +346,7 @@ def _linhas_links_apple(track: Track, album: Album) -> list:
         return []
 
 
-def total_do_disco(
-    track: Track, album: Album, faixas: Any = None
-) -> Optional[int]:
+def total_do_disco(track: Track, album: Album, faixas: Any = None) -> Optional[int]:
     """``TRACKTOTAL`` por disco: faixas do disco da faixa, não do álbum.
 
     Igual ao ``_tracktotal_do_disco`` do qobuz: disco único usa o total
@@ -349,10 +367,7 @@ def total_do_disco(
     if not total_album or not faixas or len(faixas) != total_album:
         return None
     disco = int(getattr(track, "volume_number", 0) or 1)
-    no_disco = sum(
-        1 for faixa in faixas
-        if int(getattr(faixa, "volume_number", 0) or 1) == disco
-    )
+    no_disco = sum(1 for faixa in faixas if int(getattr(faixa, "volume_number", 0) or 1) == disco)
     return no_disco or None
 
 
@@ -409,7 +424,8 @@ def build_tags(
     # de faixas e palavras-chave valem mais que o type da API). Sem tipo
     # reconhecido, não grava nada.
     release_type = classificar_release_type(
-        title=album.title, version=album.version,
+        title=album.title,
+        version=album.version,
         track_count=album.number_of_tracks,
         duration_seconds=album.duration,
         api_release_type=album.type,
@@ -432,26 +448,26 @@ def build_tags(
         "TITLE": titulo if ligado("track_title") else None,
         "ARTIST": track.artist_names if ligado("track_artist") else None,
         "ARTISTSORT": ", ".join(make_sort_name(n) for n in _nomes_faixa(track))
-        if ligado("track_artist") else None,
+        if ligado("track_artist")
+        else None,
         "ALBUMARTIST": album.album_artist if ligado("album_artist") else None,
         "ALBUMARTISTSORT": ", ".join(make_sort_name(n) for n in _nomes_album(album))
-        if ligado("album_artist") else None,
+        if ligado("album_artist")
+        else None,
         "ALBUM": album.full_title if ligado("album_title") else None,
-        "TRACKNUMBER": (
-            (track_number if track_number is not None else track.track_number) or None
-        ) if ligado("track_number") else None,
+        "TRACKNUMBER": ((track_number if track_number is not None else track.track_number) or None)
+        if ligado("track_number")
+        else None,
         # total_tracks explícito é o total por disco (ou o do álbum na
         # numeração contínua), calculado por quem chama
         # (total_do_disco). Sem ele: disco único cai no total do álbum;
         # multi-disco omite -- o total do álbum não é o do disco e
         # gravá-lo como TRACKTOTAL era o erro que esta fatia corrige.
-        "TRACKTOTAL": (
-            total_tracks if total_tracks is not None
-            else total_do_disco(track, album)
-        ) or None if ligado("track_total") else None,
+        "TRACKTOTAL": (total_tracks if total_tracks is not None else total_do_disco(track, album)) or None
+        if ligado("track_total")
+        else None,
         "DISCNUMBER": (track.volume_number or None) if ligado("disc_number") else None,
-        "DISCTOTAL": (total_discs or album.number_of_volumes or None)
-        if ligado("disc_total") else None,
+        "DISCTOTAL": (total_discs or album.number_of_volumes or None) if ligado("disc_total") else None,
         # Só DATE, igual ao qobuz (YEAR junto duplicava o ano).
         "DATE": (album.release_date or None) if ligado("release_date") else None,
         "ISRC": (track.isrc or None) if ligado("isrc") else None,
@@ -459,11 +475,9 @@ def build_tags(
         "COPYRIGHT": (copyright_ or None) if ligado("copyright") else None,
         "LABEL": (album.label or None) if ligado("label") else None,
         "MEDIATYPE": ((album.type or "").strip().upper() or None) if ligado("media_type") else None,
-        "RELEASETYPE": (
-            release_type.lower()
-            if release_type and release_type != "Desconhecido"
-            else None
-        ) if ligado("release_type") else None,
+        "RELEASETYPE": (release_type.lower() if release_type and release_type != "Desconhecido" else None)
+        if ligado("release_type")
+        else None,
         "BPM": track.bpm,
         "LYRICS": lyrics_synced or lyrics or None,
         "UNSYNCEDLYRICS": lyrics or None,
@@ -474,17 +488,17 @@ def build_tags(
         # Sincronizada sem idioma conhecido grava "unknown", como o
         # núcleo faz com Musixmatch/LRCLIB no qobuz; plana só com idioma.
         "LYRICS_LANG": (
-            (idioma or "unknown") if lyrics_synced and lyrics_source
-            else (idioma if tem_letra else None)
+            (idioma or "unknown") if lyrics_synced and lyrics_source else (idioma if tem_letra else None)
         ),
-        "LYRICS_BILINGUAL": (
-            ("1" if lyrics_bilingual else "0")
-            if tem_letra and lyrics_source else None
-        ),
+        "LYRICS_BILINGUAL": (("1" if lyrics_bilingual else "0") if tem_letra and lyrics_source else None),
         "REPLAYGAIN_TRACK_GAIN": _db(tg) if ligado("replaygain") else None,
         "REPLAYGAIN_TRACK_PEAK": _peak(tp) if ligado("replaygain") else None,
-        "REPLAYGAIN_ALBUM_GAIN": _db(stream.album_replay_gain if stream else None) if ligado("replaygain") else None,
-        "REPLAYGAIN_ALBUM_PEAK": _peak(stream.album_peak if stream else None) if ligado("replaygain") else None,
+        "REPLAYGAIN_ALBUM_GAIN": _db(stream.album_replay_gain if stream else None)
+        if ligado("replaygain")
+        else None,
+        "REPLAYGAIN_ALBUM_PEAK": _peak(stream.album_peak if stream else None)
+        if ligado("replaygain")
+        else None,
         "TIDALTRACKID": track.id or None,
         "TIDALALBUMID": album.id or None,
         "ITUNESADVISORY": ("1" if track.explicit else None) if ligado("explicit") else None,
@@ -496,14 +510,23 @@ def build_tags(
         # capa existente (preservada) não é alegada nem apagada.
         COVER_SOURCE_TAG: (cover_source or COVER_SOURCE_TIDAL) if cover else None,
         "COMMENT": comentario_tecnico(
-            track, album, stream, bit_depth=bit_depth, sample_rate=sample_rate,
-            cover=cover, cover_size=cover_size, cover_source=cover_source,
+            track,
+            album,
+            stream,
+            bit_depth=bit_depth,
+            sample_rate=sample_rate,
+            cover=cover,
+            cover_size=cover_size,
+            cover_source=cover_source,
             lyrics=lyrics,
-            lyrics_synced=lyrics_synced, lyrics_source=lyrics_source,
+            lyrics_synced=lyrics_synced,
+            lyrics_source=lyrics_source,
             lyrics_language=lyrics_language,
             lyrics_bilingual=lyrics_bilingual,
             qualidade_real=qualidade_real,
-        ) if incluir_comentario and stream is not None else None,
+        )
+        if incluir_comentario and stream is not None
+        else None,
     }
     if cover:
         # Origem da capa em tag própria, igual ao qobuz (COVER_SOURCE).
@@ -520,9 +543,7 @@ def build_tags(
     for chave, valor in tags.items():
         if valor in (None, "", 0):
             continue
-        resultado[chave] = (
-            [str(v) for v in valor] if isinstance(valor, (list, tuple)) else str(valor)
-        )
+        resultado[chave] = [str(v) for v in valor] if isinstance(valor, (list, tuple)) else str(valor)
     # --multi-tags: artistas estruturados viram valores múltiplos no
     # próprio campo (lista exata do modelo, sem quebrar nome com
     # vírgula), inclusive os *SORT, igual ao qobuz; campo com um artista
@@ -537,9 +558,7 @@ def build_tags(
         if len(nomes_album) > 1 and "ALBUMARTIST" in resultado:
             resultado["ALBUMARTIST"] = nomes_album
             if "ALBUMARTISTSORT" in resultado:
-                resultado["ALBUMARTISTSORT"] = [
-                    make_sort_name(n) for n in nomes_album
-                ]
+                resultado["ALBUMARTISTSORT"] = [make_sort_name(n) for n in nomes_album]
     return resultado
 
 
@@ -598,8 +617,7 @@ def _opcoes_download(tags: dict[str, Any], settings: Any = None):
         multi_value_fields=frozenset(),
         # Lista embutida do núcleo + artists_with_comma do config.ini,
         # como o _nomes_protegidos do qobuz.
-        nomes_com_virgula=frozenset(NOMES_COM_VIRGULA_PADRAO)
-        | frozenset(nomes_com_virgula(settings)),
+        nomes_com_virgula=frozenset(NOMES_COM_VIRGULA_PADRAO) | frozenset(nomes_com_virgula(settings)),
         remover_chaves=frozenset(remover),
         aplicar_link_tags=not getattr(settings, "no_link_tags", False),
     )
@@ -626,8 +644,7 @@ def capas_embutidas(path: str) -> list[bytes]:
                 tags = id3.ID3(path)
             except id3.ID3NoHeaderError:
                 return []
-            return [bytes(frame.data) for frame in tags.getall("APIC")
-                    if getattr(frame, "data", None)]
+            return [bytes(frame.data) for frame in tags.getall("APIC") if getattr(frame, "data", None)]
         if ext in (".m4a", ".mp4"):
             from mutagen.mp4 import MP4  # noqa: PLC0415
 
@@ -638,29 +655,28 @@ def capas_embutidas(path: str) -> list[bytes]:
     return []
 
 
-def tag_flac(path: str, tags: dict[str, Any], cover: Optional[bytes] = None,
-             settings: Any = None) -> None:
+def tag_flac(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None) -> None:
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
     # Preservação (igual ao qobuz): sem capa nova, a embutida existente fica.
-    gravar_tags(path, tags, capa=cover, opcoes=_opcoes_download(tags, settings),
-                vocabulario=vocabulario_tidal())
+    gravar_tags(
+        path, tags, capa=cover, opcoes=_opcoes_download(tags, settings), vocabulario=vocabulario_tidal()
+    )
 
 
-def tag_m4a(path: str, tags: dict[str, Any], cover: Optional[bytes] = None,
-            settings: Any = None) -> None:
+def tag_m4a(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None) -> None:
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
     # Disco ausente NÃO é inventado (padrão único com o qobuz): sem
     # DISCNUMBER/DISCTOTAL no dicionário, o M4A fica sem o átomo de disco,
     # em vez de ganhar um (1, 1) que a API não informou. Com a preservação
     # igual ao qobuz, tag/capa existentes fora do dicionário sobrevivem.
-    gravar_tags(path, tags, capa=cover, opcoes=_opcoes_download(tags, settings),
-                vocabulario=vocabulario_tidal())
+    gravar_tags(
+        path, tags, capa=cover, opcoes=_opcoes_download(tags, settings), vocabulario=vocabulario_tidal()
+    )
 
 
-def tag_file(path: str, tags: dict[str, Any], cover: Optional[bytes] = None,
-             settings: Any = None) -> None:
+def tag_file(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None) -> None:
     """Grava tags conforme a extensão. Levanta em erro (quem chama decide).
 
     Só FLAC/M4A (e ``.mp4`` de áudio), como sempre: MP3 não é formato de
@@ -676,8 +692,9 @@ def tag_file(path: str, tags: dict[str, Any], cover: Optional[bytes] = None,
         raise ValueError(f"extensão sem suporte a tags: {ext}")
 
 
-def tag_video_file(path: str, video: Video, *, album: Optional[Album] = None,
-                   cover: Optional[bytes] = None) -> None:
+def tag_video_file(
+    path: str, video: Video, *, album: Optional[Album] = None, cover: Optional[bytes] = None
+) -> None:
     """Preenche metadados básicos do vídeo no contêiner MP4.
 
     MPEG-TS não possui um padrão de tags equivalente; nesse caso o downloader
@@ -705,7 +722,7 @@ def tag_video_file(path: str, video: Video, *, album: Optional[Album] = None,
             audio["\xa9day"] = [album.release_date]
         if album.copyright and album.copyright.strip().lower() != "n/a":
             audio["cprt"] = [album.copyright]
-        
+
         # Sem ©gen: o modelo não captura gênero (ver build_tags).
     audio["----:com.apple.iTunes:TIDALVIDEOID"] = [MP4FreeForm(str(video.id).encode("utf-8"))]
     if video.explicit:

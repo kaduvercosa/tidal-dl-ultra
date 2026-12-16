@@ -173,8 +173,7 @@ def test_parar_para_os_avisos() -> None:
 
 @pytest.mark.skipif(
     sys.platform == "ios",
-    reason="abre um processo python; no iOS/a-Shell o filho roda dentro do "
-    "pytest e encerra o app",
+    reason="abre um processo python; no iOS/a-Shell o filho roda dentro do pytest e encerra o app",
 )
 def test_pacote_nao_avisa_sem_a_flag_atalho() -> None:
     """Importar o pacote sem `--atalho` não toca no `progress`."""
@@ -212,9 +211,7 @@ def test_falha_passageira_depois_de_funcionar_nao_desliga_o_banner() -> None:
     _partida.fase("entrando na conta")  # chamada 3: falha
     assert _partida.ligado()  # continua ligado
     _partida.fase("lendo o link")  # volta a funcionar
-    assert any(
-        c.startswith("progress --title 'Tidal · lendo o link") for c in g.comandos[-2:]
-    )
+    assert any(c.startswith("progress --title 'Tidal · lendo o link") for c in g.comandos[-2:])
     _limpo()
 
 

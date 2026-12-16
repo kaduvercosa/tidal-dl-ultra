@@ -97,20 +97,55 @@ EXTENSOES = {".flac", ".mp3", ".m4a"}
 # mencionado = preservado intacto pelo núcleo.
 CAMPOS_NORMALIZADOS = frozenset(
     {
-        "TITLE", "ARTIST", "ALBUMARTIST", "ALBUM", "GENRE",
-        "TRACKNUMBER", "TRACKTOTAL", "DISCNUMBER", "DISCTOTAL",
-        "DATE", "YEAR", "ISRC", "BARCODE", "COPYRIGHT", "BPM",
-        "LYRICS", "UNSYNCEDLYRICS", "COMMENT",
-        "COMPOSER", "LABEL", "CONDUCTOR", "LYRICIST", "PERFORMER",
-        "WORK", "MEDIATYPE", "ENCODER", "LANGUAGE",
-        "ARTISTSORT", "ALBUMARTISTSORT", "ALBUMSORT", "TITLESORT",
-        "COMPILATION", "ITUNESADVISORY", "EXPLICIT", "RATING",
-        "RELEASETYPE", "COVER_SOURCE",
-        "LYRICS_SOURCE", "LYRICS_LANG", "LYRICS_BILINGUAL",
-        "REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK",
-        "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_ALBUM_PEAK",
-        "TIDALTRACKID", "TIDALALBUMID",
-        "MUSICBRAINZ_TRACKID", "MUSICBRAINZ_ALBUMID", "MUSICBRAINZ_ARTISTID",
+        "TITLE",
+        "ARTIST",
+        "ALBUMARTIST",
+        "ALBUM",
+        "GENRE",
+        "TRACKNUMBER",
+        "TRACKTOTAL",
+        "DISCNUMBER",
+        "DISCTOTAL",
+        "DATE",
+        "YEAR",
+        "ISRC",
+        "BARCODE",
+        "COPYRIGHT",
+        "BPM",
+        "LYRICS",
+        "UNSYNCEDLYRICS",
+        "COMMENT",
+        "COMPOSER",
+        "LABEL",
+        "CONDUCTOR",
+        "LYRICIST",
+        "PERFORMER",
+        "WORK",
+        "MEDIATYPE",
+        "ENCODER",
+        "LANGUAGE",
+        "ARTISTSORT",
+        "ALBUMARTISTSORT",
+        "ALBUMSORT",
+        "TITLESORT",
+        "COMPILATION",
+        "ITUNESADVISORY",
+        "EXPLICIT",
+        "RATING",
+        "RELEASETYPE",
+        "COVER_SOURCE",
+        "LYRICS_SOURCE",
+        "LYRICS_LANG",
+        "LYRICS_BILINGUAL",
+        "REPLAYGAIN_TRACK_GAIN",
+        "REPLAYGAIN_TRACK_PEAK",
+        "REPLAYGAIN_ALBUM_GAIN",
+        "REPLAYGAIN_ALBUM_PEAK",
+        "TIDALTRACKID",
+        "TIDALALBUMID",
+        "MUSICBRAINZ_TRACKID",
+        "MUSICBRAINZ_ALBUMID",
+        "MUSICBRAINZ_ARTISTID",
     }
 )
 
@@ -122,18 +157,38 @@ CAMPOS_NORMALIZADOS = frozenset(
 # (letra, gênero, ReplayGain de álbum, vocabulário alheio).
 CAMPOS_DA_API = frozenset(
     {
-        "TITLE", "ARTIST", "ALBUMARTIST", "ALBUM",
-        "TRACKNUMBER", "TRACKTOTAL", "DISCNUMBER", "DISCTOTAL",
-        "DATE", "ISRC", "BARCODE", "COPYRIGHT", "LABEL", "BPM",
-        "ITUNESADVISORY", "EXPLICIT", "RATING", "RELEASETYPE", "MEDIATYPE",
-        "COMPILATION", "ARTISTSORT", "ALBUMARTISTSORT",
-        "TIDALTRACKID", "TIDALALBUMID",
-        "REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK",
+        "TITLE",
+        "ARTIST",
+        "ALBUMARTIST",
+        "ALBUM",
+        "TRACKNUMBER",
+        "TRACKTOTAL",
+        "DISCNUMBER",
+        "DISCTOTAL",
+        "DATE",
+        "ISRC",
+        "BARCODE",
+        "COPYRIGHT",
+        "LABEL",
+        "BPM",
+        "ITUNESADVISORY",
+        "EXPLICIT",
+        "RATING",
+        "RELEASETYPE",
+        "MEDIATYPE",
+        "COMPILATION",
+        "ARTISTSORT",
+        "ALBUMARTISTSORT",
+        "TIDALTRACKID",
+        "TIDALALBUMID",
+        "REPLAYGAIN_TRACK_GAIN",
+        "REPLAYGAIN_TRACK_PEAK",
     }
 )
 
 _RE_TRACK_URL = re.compile(r"tidal\.com/(?:browse/)?track/(\d+)")
 _RE_ALBUM_URL = re.compile(r"tidal\.com/(?:browse/)?album/(\d+)")
+
 
 def _opcoes(settings: Any, remover: frozenset = frozenset()):
     """``OpcoesTags`` do retroativo: remoção + link tags + multi-tags.
@@ -155,8 +210,7 @@ def _opcoes(settings: Any, remover: frozenset = frozenset()):
     multi = bool(getattr(settings, "multi_value_tags", False))
     return OpcoesTags(
         multi_value_fields=CAMPOS_MULTI_VALOR_PADRAO if multi else frozenset(),
-        nomes_com_virgula=frozenset(NOMES_COM_VIRGULA_PADRAO)
-        | frozenset(nomes_com_virgula(settings)),
+        nomes_com_virgula=frozenset(NOMES_COM_VIRGULA_PADRAO) | frozenset(nomes_com_virgula(settings)),
         remover_chaves=frozenset(remover) | _campos_desligados(settings),
         aplicar_link_tags=not getattr(settings, "no_link_tags", False),
     )
@@ -243,8 +297,11 @@ def _dicionario_normalizacao(antes: dict[str, list[str]]) -> dict[str, Any]:
 
 
 def _esperado(
-    antes: dict[str, list[str]], dicionario: dict[str, Any], ext: str,
-    remover: frozenset = frozenset(), settings: Any = None,
+    antes: dict[str, list[str]],
+    dicionario: dict[str, Any],
+    ext: str,
+    remover: frozenset = frozenset(),
+    settings: Any = None,
 ) -> dict[str, list[str]]:
     """Como os campos ficam depois da regravação (prévia exata do diff).
 
@@ -279,9 +336,11 @@ def _esperado(
         for chave in ("BPM", "ITUNESADVISORY"):
             if chave in dicionario and novas.get(chave):
                 try:
-                    novas[chave] = [str(int(float(novas[chave][0])) or 1)
-                                    if chave == "ITUNESADVISORY"
-                                    else str(int(float(novas[chave][0])))]
+                    novas[chave] = [
+                        str(int(float(novas[chave][0])) or 1)
+                        if chave == "ITUNESADVISORY"
+                        else str(int(float(novas[chave][0])))
+                    ]
                 except ValueError:
                     pass
     comentario = dicionario.get("COMMENT")
@@ -303,8 +362,11 @@ def _esperado(
 
 
 def _mudancas(
-    antes: dict[str, list[str]], dicionario: dict[str, Any], ext: str,
-    remover: frozenset = frozenset(), settings: Any = None,
+    antes: dict[str, list[str]],
+    dicionario: dict[str, Any],
+    ext: str,
+    remover: frozenset = frozenset(),
+    settings: Any = None,
 ) -> list[str]:
     esperado = _esperado(antes, dicionario, ext, remover, settings)
     # Antes x esperado, sem conjunto forçado: campo preservado tem o
@@ -318,8 +380,11 @@ def _mudancas(
 
 
 def _diffs(
-    antes: dict[str, list[str]], dicionario: dict[str, Any], ext: str,
-    remover: frozenset = frozenset(), settings: Any = None,
+    antes: dict[str, list[str]],
+    dicionario: dict[str, Any],
+    ext: str,
+    remover: frozenset = frozenset(),
+    settings: Any = None,
 ) -> list:
     """As mesmas mudanças de ``_mudancas``, estruturadas p/ o diff visual."""
     from ultra_core.ui import DiffCampo  # noqa: PLC0415
@@ -345,8 +410,7 @@ def _rotulo(antes: dict[str, list[str]], path: str) -> str:
     return f"{artista} - {titulo}".strip(" -") or os.path.basename(path)
 
 
-def processar_arquivo(path: str, *, dry_run: bool = False,
-                      settings: Any = None) -> ResultadoArquivo:
+def processar_arquivo(path: str, *, dry_run: bool = False, settings: Any = None) -> ResultadoArquivo:
     """Normalização local (sem rede) de um arquivo: lê, diffa e regrava.
 
     Sem mudança real de valor não regrava (``gravado=False``): arquivo
@@ -365,19 +429,22 @@ def processar_arquivo(path: str, *, dry_run: bool = False,
         dicionario.pop(chave, None)
     mudancas = _mudancas(antes, dicionario, ext, settings=settings)
     resultado = ResultadoArquivo(
-        path=path, rotulo=_rotulo(antes, path),
+        path=path,
+        rotulo=_rotulo(antes, path),
         mudancas=mudancas,
         diffs=_diffs(antes, dicionario, ext, settings=settings),
-        fonte="local", gravado=bool(mudancas),
+        fonte="local",
+        gravado=bool(mudancas),
     )
     if not dry_run and mudancas:
-        gravar_tags(path, dicionario, capa=None,
-                    opcoes=_opcoes(settings), vocabulario=vocabulario)
+        gravar_tags(path, dicionario, capa=None, opcoes=_opcoes(settings), vocabulario=vocabulario)
     return resultado
 
 
 def _comentario_com_capa(
-    comentario: str, capa_fonte: str, capa_bytes: bytes,
+    comentario: str,
+    capa_fonte: str,
+    capa_bytes: bytes,
     linhas_apple: Any = (),
 ) -> str:
     """COMMENT com as linhas de capa/links Apple atualizadas (resto intacto).
@@ -391,7 +458,8 @@ def _comentario_com_capa(
     from tidal_dl.metadata import _tamanho_legivel  # noqa: PLC0415
 
     linhas = [
-        linha for linha in comentario.splitlines()
+        linha
+        for linha in comentario.splitlines()
         if not linha.strip().startswith(("Capa:", "Capa embutida:"))
         and not (linhas_apple and linha.strip().startswith(apple_links.PREFIXOS))
     ]
@@ -402,9 +470,15 @@ def _comentario_com_capa(
 
 
 def _dicionario_da_api(
-    antes: dict[str, list[str]], track: Any, album: Any, ext: str,
-    settings: Any = None, numeracao: Any = None,
-    capa: Any = None, capa_fonte: Any = None, linhas_apple: Any = (),
+    antes: dict[str, list[str]],
+    track: Any,
+    album: Any,
+    ext: str,
+    settings: Any = None,
+    numeracao: Any = None,
+    capa: Any = None,
+    capa_fonte: Any = None,
+    linhas_apple: Any = (),
 ) -> tuple[dict[str, Any], frozenset]:
     """Dicionário remontado da API + chaves velhas a remover.
 
@@ -422,14 +496,22 @@ def _dicionario_da_api(
     # Stream sintético só carrega o formato do contêiner e o ReplayGain
     # da faixa que a API expõe no modelo.
     stream = Stream(
-        track_id=track.id, quality="", codec="flac" if ext == ".flac" else "aac",
-        urls=[], replay_gain=track.replay_gain, peak=track.peak,
+        track_id=track.id,
+        quality="",
+        codec="flac" if ext == ".flac" else "aac",
+        urls=[],
+        replay_gain=track.replay_gain,
+        peak=track.peak,
     )
     tags = build_tags(
-        track, album, stream, settings=settings,
+        track,
+        album,
+        stream,
+        settings=settings,
         track_number=numeracao[0] if numeracao else None,
         total_tracks=numeracao[1] if numeracao else None,
-        cover=capa, cover_source=capa_fonte,
+        cover=capa,
+        cover_source=capa_fonte,
     )
     for chave in _campos_desligados(settings):
         tags.pop(chave, None)
@@ -440,8 +522,7 @@ def _dicionario_da_api(
             rotulo = linha.split(":", 1)[0] + ":"
             if getattr(settings, "no_link_tags", False):
                 continue  # não acrescenta linha de link nova
-            if (rotulo == "Álbum Tidal:"
-                    and getattr(settings, "no_album_url_tag", False)):
+            if rotulo == "Álbum Tidal:" and getattr(settings, "no_album_url_tag", False):
                 continue
             if rotulo in ("Faixa Tidal:", "Álbum Tidal:", "Artista Tidal:") and not any(
                 existente.startswith(rotulo) for existente in linhas
@@ -449,13 +530,13 @@ def _dicionario_da_api(
                 linhas.append(linha)
         comentario = "\n".join(linhas)
         if capa:
-            comentario = _comentario_com_capa(
-                comentario, capa_fonte or "Apple/iTunes", capa, linhas_apple)
+            comentario = _comentario_com_capa(comentario, capa_fonte or "Apple/iTunes", capa, linhas_apple)
         elif linhas_apple:
             from tidal_dl import apple_links  # noqa: PLC0415
 
             base = [
-                linha for linha in comentario.splitlines()
+                linha
+                for linha in comentario.splitlines()
                 if not linha.strip().startswith(apple_links.PREFIXOS)
             ]
             comentario = "\n".join(base + list(linhas_apple))
@@ -472,9 +553,9 @@ def _dicionario_da_api(
     # (BPM, ISRC, LABEL, DATE, totais, sorts, IDs...): só valor novo
     # substitui. Remoção automática só nos booleanos explícito/coletânea
     # (ausência é o valor), no YEAR quando há DATE e nos toggles.
-    remover = frozenset(
-        chave for chave in CAMPOS_BOOLEANOS if chave not in tags
-    ) | (frozenset({"YEAR"}) if tags.get("DATE") else frozenset())
+    remover = frozenset(chave for chave in CAMPOS_BOOLEANOS if chave not in tags) | (
+        frozenset({"YEAR"}) if tags.get("DATE") else frozenset()
+    )
     remover |= _campos_desligados(settings)
     return tags, remover
 
@@ -572,9 +653,13 @@ def _decidir_capa(path: str, candidata: bytes, force: bool) -> tuple:
 
     dimensoes = dimensoes_imagem(candidata)
     if not dimensoes:
-        return False, "no_compare", (
-            "Não foi possível ler as dimensões da capa da Apple -- por "
-            "segurança a capa atual foi preservada"
+        return (
+            False,
+            "no_compare",
+            (
+                "Não foi possível ler as dimensões da capa da Apple -- por "
+                "segurança a capa atual foi preservada"
+            ),
         )
     if force:
         return True, "replaced", "troca forçada (sem comparar com a atual)"
@@ -586,16 +671,15 @@ def _decidir_capa(path: str, candidata: bytes, force: bool) -> tuple:
     for dados in existentes:
         dims = dimensoes_imagem(dados)
         if not dims:
-            return False, "no_compare", (
-                "Não foi possível ler as dimensões da capa atual -- por "
-                "segurança ela foi preservada"
+            return (
+                False,
+                "no_compare",
+                ("Não foi possível ler as dimensões da capa atual -- por segurança ela foi preservada"),
             )
         areas.append(dims[0] * dims[1])
         existente_quadrada = existente_quadrada or imagem_quadrada(dims, 0.03)
     if existente_quadrada and not imagem_quadrada(dimensoes, 0.03):
-        return False, "kept_shape", (
-            "A capa da Apple não é quadrada e a atual é -- a atual foi preservada"
-        )
+        return False, "kept_shape", ("A capa da Apple não é quadrada e a atual é -- a atual foi preservada")
     if dimensoes[0] * dimensoes[1] > max(areas):
         return True, "replaced", ""
     return False, "kept", "Capa existente preservada (candidata não é superior)"
@@ -637,8 +721,7 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
             reference_cover_url=cover_url(album.cover, 1280) or None,
         )
     finally:
-        apple_links.finalizar_captura(
-            captura, album.id, track.id if track else None)
+        apple_links.finalizar_captura(captura, album.id, track.id if track else None)
     if not url:
         return None, None, motivo or "nenhum candidato passou pelos filtros", "not_found"
     for tamanho in _APPLE_COVER_SIZES:
@@ -695,22 +778,30 @@ def _numeracao_continua(album: Any, track: Any, faixas: list) -> Any:
         return None
     if len(faixas) != total:
         return None
-    ordenadas = sorted(
-        faixas, key=lambda f: (f.volume_number or 1, f.track_number or 0))
+    ordenadas = sorted(faixas, key=lambda f: (f.volume_number or 1, f.track_number or 0))
     for indice, faixa in enumerate(ordenadas, start=1):
         if faixa.id == track.id:
             return indice, total
     for indice, faixa in enumerate(ordenadas, start=1):
         if (faixa.volume_number or 1, faixa.track_number or 0) == (
-                track.volume_number or 1, track.track_number or 0):
+            track.volume_number or 1,
+            track.track_number or 0,
+        ):
             return indice, total
     return None
 
 
 async def _processar_com_api(
-    path: str, api: Any, cache: _CacheAlbuns, *, dry_run: bool,
-    diario: Any = None, settings: Any = None, modo: str = "both",
-    force_covers: bool = False, cache_capas: Any = None,
+    path: str,
+    api: Any,
+    cache: _CacheAlbuns,
+    *,
+    dry_run: bool,
+    diario: Any = None,
+    settings: Any = None,
+    modo: str = "both",
+    force_covers: bool = False,
+    cache_capas: Any = None,
 ) -> ResultadoArquivo:
     """Retagueia um arquivo pela API; sem ID identificável, normaliza local."""
     from ultra_core.tags import gravar_tags, ler_tags  # noqa: PLC0415
@@ -729,24 +820,21 @@ async def _processar_com_api(
             # Só capas sem ID: nada a validar na Apple e nenhuma tag é
             # regravada (o qobuz pula o arquivo sem ID inteiro).
             return ResultadoArquivo(
-                path=path, rotulo=_rotulo(antes, path), fonte="local",
-                status="sem_id", capa_outcome="not_searched",
+                path=path,
+                rotulo=_rotulo(antes, path),
+                fonte="local",
+                status="sem_id",
+                capa_outcome="not_searched",
                 capa_detalhe="sem ID do Tidal nas tags: capa não pesquisada",
                 gravado=False,
             )
-        snap = (
-            await asyncio.to_thread(diario.snapshot, path)
-            if diario is not None and not dry_run else None
-        )
-        resultado = await asyncio.to_thread(
-            processar_arquivo, path, dry_run=dry_run, settings=settings
-        )
+        snap = await asyncio.to_thread(diario.snapshot, path) if diario is not None and not dry_run else None
+        resultado = await asyncio.to_thread(processar_arquivo, path, dry_run=dry_run, settings=settings)
         if diario is not None and not dry_run:
             await asyncio.to_thread(diario.record, snap)
         resultado.status = "sem_id"
         if modo == "both":
-            resultado.capa_detalhe = (
-                "sem ID do Tidal nas tags: capa não pesquisada")
+            resultado.capa_detalhe = "sem ID do Tidal nas tags: capa não pesquisada"
         return resultado
     album = await cache.album(album_id)
     ext = os.path.splitext(path)[1].lower()
@@ -766,8 +854,7 @@ async def _processar_com_api(
         except Exception:
             faixas = []
     numeracao = None
-    if modo != "covers" and getattr(
-            settings, "continuous_track_numbers", False):
+    if modo != "covers" and getattr(settings, "continuous_track_numbers", False):
         numeracao = _numeracao_continua(album, track, faixas)
     if numeracao is None and modo != "covers" and multi_disco:
         from tidal_dl.metadata import total_do_disco  # noqa: PLC0415
@@ -786,13 +873,11 @@ async def _processar_com_api(
         detalhe = "não pesquisada (sem login/API)"
     else:
         try:
-            dados, fonte, motivo, falha = await cache_capas.obter(
-                album, track, faixas)
+            dados, fonte, motivo, falha = await cache_capas.obter(album, track, faixas)
         except Exception as exc:  # noqa: BLE001 -- capa é bônus, não derruba
             dados, fonte, motivo, falha = None, None, f"{type(exc).__name__}: {exc}", "error"
         if dados:
-            trocar, outcome, detalhe = await asyncio.to_thread(
-                _decidir_capa, path, dados, force_covers)
+            trocar, outcome, detalhe = await asyncio.to_thread(_decidir_capa, path, dados, force_covers)
             if trocar:
                 capa_bytes, capa_fonte = dados, fonte or "Apple/iTunes"
         else:
@@ -802,8 +887,8 @@ async def _processar_com_api(
             from tidal_dl.metadata import _item_apple  # noqa: PLC0415
 
             linhas_apple = apple_links.linhas_para(
-                album.id, _item_apple(track),
-                "\n".join(antes.get("COMMENT", [])))
+                album.id, _item_apple(track), "\n".join(antes.get("COMMENT", []))
+            )
         except Exception:
             linhas_apple = []
 
@@ -814,13 +899,13 @@ async def _processar_com_api(
         comentario = "\n".join(antes.get("COMMENT", [])).strip()
         if trocar:
             dicionario["COVER_SOURCE"] = capa_fonte
-            dicionario["COMMENT"] = _comentario_com_capa(
-                comentario, capa_fonte, capa_bytes, linhas_apple)
+            dicionario["COMMENT"] = _comentario_com_capa(comentario, capa_fonte, capa_bytes, linhas_apple)
         elif linhas_apple:
             from tidal_dl import apple_links  # noqa: PLC0415
 
             base = [
-                linha for linha in comentario.splitlines()
+                linha
+                for linha in comentario.splitlines()
                 if not linha.strip().startswith(apple_links.PREFIXOS)
             ]
             novo = "\n".join(base + linhas_apple)
@@ -830,8 +915,14 @@ async def _processar_com_api(
         gravado = bool(dicionario or trocar)
     else:
         dicionario, remover = _dicionario_da_api(
-            antes, track, album, ext, settings=settings,
-            numeracao=numeracao, capa=capa_bytes, capa_fonte=capa_fonte,
+            antes,
+            track,
+            album,
+            ext,
+            settings=settings,
+            numeracao=numeracao,
+            capa=capa_bytes,
+            capa_fonte=capa_fonte,
             linhas_apple=linhas_apple if modo == "both" else (),
         )
         gravado = None  # decide pelo diff abaixo
@@ -847,19 +938,25 @@ async def _processar_com_api(
         # sincronização do COMMENT removeria se houvesse gravação).
         mudancas, diffs = [], []
     resultado = ResultadoArquivo(
-        path=path, rotulo=_rotulo(antes, path),
-        mudancas=mudancas, diffs=diffs,
-        fonte="api", capa_outcome=outcome, capa_detalhe=detalhe,
-        capa_trocada=trocar, gravado=gravado,
+        path=path,
+        rotulo=_rotulo(antes, path),
+        mudancas=mudancas,
+        diffs=diffs,
+        fonte="api",
+        capa_outcome=outcome,
+        capa_detalhe=detalhe,
+        capa_trocada=trocar,
+        gravado=gravado,
     )
     if not dry_run and gravado:
-        snap = (
-            await asyncio.to_thread(diario.snapshot, path)
-            if diario is not None else None
-        )
+        snap = await asyncio.to_thread(diario.snapshot, path) if diario is not None else None
         await asyncio.to_thread(
-            gravar_tags, path, dicionario, capa=capa_bytes,
-            opcoes=_opcoes(settings, remover), vocabulario=vocabulario,
+            gravar_tags,
+            path,
+            dicionario,
+            capa=capa_bytes,
+            opcoes=_opcoes(settings, remover),
+            vocabulario=vocabulario,
         )
         if diario is not None:
             await asyncio.to_thread(diario.record, snap)
@@ -940,10 +1037,15 @@ def _handle_suggest_names(root: str, settings: Any) -> int:
         ui.error(f"A pasta não existe no dispositivo: '{root}'")
         return 1
     ap = ui.apresentacao()
-    ap.emitir(ap.painel("TAGS --SUGGEST-NAMES", pares=[
-        ("Pasta raiz", root),
-        ("Modo", "só leitura (não consulta o Tidal nem grava)"),
-    ]))
+    ap.emitir(
+        ap.painel(
+            "TAGS --SUGGEST-NAMES",
+            pares=[
+                ("Pasta raiz", root),
+                ("Modo", "só leitura (não consulta o Tidal nem grava)"),
+            ],
+        )
+    )
 
     def progress(done: int, total: int) -> None:
         ui.emit(f"  {done}/{total} arquivos lidos")
@@ -959,9 +1061,7 @@ def _handle_suggest_names(root: str, settings: Any) -> int:
         return 0
     ap.emitir(
         ap.titulo_secao("Possíveis artistas com vírgula no nome (revise antes de usar)"),
-        ap.lista(
-            f"{item['name']}  ({item['files']} faixas)" for item in suggestions
-        ),
+        ap.lista(f"{item['name']}  ({item['files']} faixas)" for item in suggestions),
         ap.texto(
             "Eles aparecem sempre lado a lado, como se fossem um nome só. "
             "Se for o caso, adicione na seção [tidal] do config.ini:"
@@ -982,10 +1082,15 @@ def _handle_report(root: str, destination: str) -> int:
         ui.error(f"A pasta não existe no dispositivo: '{root}'")
         return 1
     ap = ui.apresentacao()
-    ap.emitir(ap.painel("TAGS --REPORT", pares=[
-        ("Pasta raiz", root),
-        ("Modo", "só leitura (relatório HTML/CSV dos problemas)"),
-    ]))
+    ap.emitir(
+        ap.painel(
+            "TAGS --REPORT",
+            pares=[
+                ("Pasta raiz", root),
+                ("Modo", "só leitura (relatório HTML/CSV dos problemas)"),
+            ],
+        )
+    )
 
     def progress(done: int, total: int) -> None:
         ui.emit(f"  {done}/{total} arquivos lidos")
@@ -1003,21 +1108,24 @@ def _handle_report(root: str, destination: str) -> int:
         )
         return 1
     summary = library_report.summarize(records)
-    ap.emitir(ap.resumo(
-        "Resumo",
-        [
-            ui.LinhaResumo("Faixas analisadas", summary["total"]),
-            ui.LinhaResumo(
-                "Com problemas", summary["with_issues"],
-                tom="amarelo" if summary["with_issues"] else "cinza",
-            ),
-            *(
-                ui.LinhaResumo(library_report.ISSUES[code][0], count)
-                for code, count in summary["per_issue"].most_common(5)
-            ),
-        ],
-        conclusao=f"Relatório salvo em: {written}",
-    ))
+    ap.emitir(
+        ap.resumo(
+            "Resumo",
+            [
+                ui.LinhaResumo("Faixas analisadas", summary["total"]),
+                ui.LinhaResumo(
+                    "Com problemas",
+                    summary["with_issues"],
+                    tom="amarelo" if summary["with_issues"] else "cinza",
+                ),
+                *(
+                    ui.LinhaResumo(library_report.ISSUES[code][0], count)
+                    for code, count in summary["per_issue"].most_common(5)
+                ),
+            ],
+            conclusao=f"Relatório salvo em: {written}",
+        )
+    )
     return 0
 
 
@@ -1066,9 +1174,7 @@ async def cmd_tags(
     force_covers = bool(getattr(args, "force_covers", False))
     if force_covers:
         if modo == "tags":
-            ui.warn(
-                "--force-covers não tem efeito com --tags-only (a Apple não é consultada)."
-            )
+            ui.warn("--force-covers não tem efeito com --tags-only (a Apple não é consultada).")
         else:
             ui.warn(
                 "Troca forçada de capas: a capa atual será substituída sempre que a "
@@ -1077,21 +1183,20 @@ async def cmd_tags(
     dry = bool(getattr(args, "dry_run", False))
     offline = bool(getattr(args, "offline", False))
     limit = int(getattr(args, "limit", None) or 0)
-    workers = int(
-        getattr(args, "max_workers", None)
-        or getattr(settings, "max_workers", None)
-        or 1
-    )
+    workers = int(getattr(args, "max_workers", None) or getattr(settings, "max_workers", None) or 1)
     workers = max(1, min(workers, 3))  # máximo efetivo, igual ao qobuz
     usar_api = api is not None and not offline
 
     # Progresso por modo (como o qobuz): o padrão mantém o arquivo
     # histórico; só-tags/só-capas não marcam o outro modo como feito.
     progresso = abrir_progresso(
-        journal_base, "tags" if modo == "both" else f"tags_{modo}", root,
+        journal_base,
+        "tags" if modo == "both" else f"tags_{modo}",
+        root,
         resume=bool(getattr(args, "resume", False)),
         incremental=bool(getattr(args, "incremental", False)),
-        dry_run=dry, ui=ui,
+        dry_run=dry,
+        ui=ui,
     )
     files = list(iter_tag_files(root))
     pulados = 0
@@ -1111,8 +1216,15 @@ async def cmd_tags(
             )
             return 1
 
-    stats = {"regravados": 0, "api": 0, "local": 0, "com_mudancas": 0,
-             "sem_mudancas": 0, "sem_id": 0, "falhas": 0}
+    stats = {
+        "regravados": 0,
+        "api": 0,
+        "local": 0,
+        "com_mudancas": 0,
+        "sem_mudancas": 0,
+        "sem_id": 0,
+        "falhas": 0,
+    }
     capas: dict[str, int] = {}
     campos_alterados: dict[str, int] = {}
     if dry:
@@ -1132,43 +1244,52 @@ async def cmd_tags(
         ("Arquivos", f"{len(files)}" + (f" (+{pulados} pulados)" if pulados else "")),
     ]
     if dry:
-        pares_cabecalho.append(ui.Par(
-            "SIMULAÇÃO", "nenhum arquivo será alterado (--dry-run)",
-            tom_rotulo="amarelo",
-        ))
+        pares_cabecalho.append(
+            ui.Par(
+                "SIMULAÇÃO",
+                "nenhum arquivo será alterado (--dry-run)",
+                tom_rotulo="amarelo",
+            )
+        )
     pares_cabecalho.append(("Modo", rotulo_modo))
     if modo != "covers":
-        pares_cabecalho.append((
-            "Multi-tags",
-            "ATIVADO" if getattr(settings, "multi_value_tags", False)
-            else "DESATIVADO",
-        ))
+        pares_cabecalho.append(
+            (
+                "Multi-tags",
+                "ATIVADO" if getattr(settings, "multi_value_tags", False) else "DESATIVADO",
+            )
+        )
         if getattr(settings, "continuous_track_numbers", False):
             pares_cabecalho.append(("Numeração", "contínua 1..N em multi-disco"))
     if modo != "tags":
-        pares_cabecalho.append((
-            "Capas Apple",
-            "procurando e substituindo quando validada"
-            if usar_api or buscador_capa is not None
-            else "não pesquisadas (sem login/API)",
-        ))
+        pares_cabecalho.append(
+            (
+                "Capas Apple",
+                "procurando e substituindo quando validada"
+                if usar_api or buscador_capa is not None
+                else "não pesquisadas (sem login/API)",
+            )
+        )
     pares_cabecalho.append(("Paralelismo", f"{workers} arquivo(s) por vez"))
     ap = ui.apresentacao()
     ap.emitir(
         ap.painel("TAGS RETROATIVAS", pares=pares_cabecalho),
-        ap.legenda_cores([
-            ("verde", "tags e/ou capa seriam atualizadas" if dry
-             else "tags e/ou capa atualizadas"),
-            ("amarelo", "atenção: algo ficou pendente"),
-            ("cinza", "já normalizado, nada a alterar"),
-            ("vermelho", "erro ao ler ou gravar"),
-        ]),
+        ap.legenda_cores(
+            [
+                ("verde", "tags e/ou capa seriam atualizadas" if dry else "tags e/ou capa atualizadas"),
+                ("amarelo", "atenção: algo ficou pendente"),
+                ("cinza", "já normalizado, nada a alterar"),
+                ("vermelho", "erro ao ler ou gravar"),
+            ]
+        ),
     )
     if not files:
-        ap.emitir(ap.conclusao(
-            "Nenhum arquivo de áudio encontrado nesta pasta.",
-            status="atencao",
-        ))
+        ap.emitir(
+            ap.conclusao(
+                "Nenhum arquivo de áudio encontrado nesta pasta.",
+                status="atencao",
+            )
+        )
         if diario is not None:
             diario.fechar()
         if progresso is not None:
@@ -1179,6 +1300,7 @@ async def cmd_tags(
     cache_capas = None
     if modo != "tags" and (usar_api or buscador_capa is not None):
         if buscador_capa is not None:
+
             async def _buscador(album: Any, track: Any, faixas: list) -> tuple:
                 resultado = await buscador_capa(album, track)
                 if len(resultado) == 3:
@@ -1186,8 +1308,10 @@ async def cmd_tags(
                     return dados, fonte, motivo, None if dados else "not_found"
                 return resultado
         else:
+
             async def _buscador(album: Any, track: Any, faixas: list) -> tuple:
                 return await _buscar_capa_apple(api, album, track, faixas)
+
         cache_capas = _CacheCapas(_buscador)
     semaforo = asyncio.Semaphore(workers)
 
@@ -1196,19 +1320,26 @@ async def cmd_tags(
             try:
                 if usar_api and cache is not None:
                     resultado = await _processar_com_api(
-                        path, api, cache, dry_run=dry, diario=diario,
-                        settings=settings, modo=modo,
-                        force_covers=force_covers, cache_capas=cache_capas,
+                        path,
+                        api,
+                        cache,
+                        dry_run=dry,
+                        diario=diario,
+                        settings=settings,
+                        modo=modo,
+                        force_covers=force_covers,
+                        cache_capas=cache_capas,
                     )
                 elif modo == "covers":
                     # Só capas sem API: nenhuma tag é regravada e a capa
                     # não é pesquisada (sem prova de identidade).
                     from ultra_core.tags import ler_tags  # noqa: PLC0415
 
-                    antes = await asyncio.to_thread(
-                        ler_tags, path, vocabulario_tidal())
+                    antes = await asyncio.to_thread(ler_tags, path, vocabulario_tidal())
                     resultado = ResultadoArquivo(
-                        path=path, rotulo=_rotulo(antes, path), fonte="local",
+                        path=path,
+                        rotulo=_rotulo(antes, path),
+                        fonte="local",
                         capa_outcome="not_searched",
                         capa_detalhe="sem login/API: capa não pesquisada",
                         gravado=False,
@@ -1216,25 +1347,34 @@ async def cmd_tags(
                 else:
                     snap = (
                         await asyncio.to_thread(diario.snapshot, path)
-                        if diario is not None and not dry else None
+                        if diario is not None and not dry
+                        else None
                     )
                     resultado = await asyncio.to_thread(
-                        processar_arquivo, path, dry_run=dry,
+                        processar_arquivo,
+                        path,
+                        dry_run=dry,
                         settings=settings,
                     )
                     if diario is not None and not dry:
                         await asyncio.to_thread(diario.record, snap)
                     if modo == "both":
-                        resultado.capa_detalhe = (
-                            "sem login/API: capa não pesquisada")
+                        resultado.capa_detalhe = "sem login/API: capa não pesquisada"
             except Exception as exc:
                 stats["falhas"] += 1
                 ui.blank()
-                ap.emitir(_sem_marcador_no_indice(ap.bloco_item(ui.BlocoItem(
-                    os.path.basename(path), status="erro",
-                    indice=(index, len(files)),
-                    detalhes=[("Erro", str(exc)), ("Arquivo", path)],
-                ))))
+                ap.emitir(
+                    _sem_marcador_no_indice(
+                        ap.bloco_item(
+                            ui.BlocoItem(
+                                os.path.basename(path),
+                                status="erro",
+                                indice=(index, len(files)),
+                                detalhes=[("Erro", str(exc)), ("Arquivo", path)],
+                            )
+                        )
+                    )
+                )
                 if progresso is not None:
                     progresso.record(path, "falha")
                 return
@@ -1252,18 +1392,21 @@ async def cmd_tags(
             stats["sem_mudancas"] += 1
         detalhes: list = []
         if alterado:
-            detalhes.append((
-                "Resultado",
-                f"{'regravaria' if dry else 'regravado'} com "
-                f"{len(resultado.mudancas)} mudança(s)"
-                + (" (pela API)" if resultado.fonte == "api"
-                   else " (normalização local)"),
-            ))
+            detalhes.append(
+                (
+                    "Resultado",
+                    f"{'regravaria' if dry else 'regravado'} com "
+                    f"{len(resultado.mudancas)} mudança(s)"
+                    + (" (pela API)" if resultado.fonte == "api" else " (normalização local)"),
+                )
+            )
         elif resultado.status == "sem_id":
-            detalhes.append((
-                "Resultado",
-                "sem ID do Tidal gravado: só normalização local, já normalizado",
-            ))
+            detalhes.append(
+                (
+                    "Resultado",
+                    "sem ID do Tidal gravado: só normalização local, já normalizado",
+                )
+            )
         else:
             detalhes.append(("Resultado", "já normalizado"))
         if modo != "tags":
@@ -1271,22 +1414,26 @@ async def cmd_tags(
             if resultado.capa_detalhe and resultado.capa_outcome != "replaced":
                 detalhes.append(("Detalhe da capa", resultado.capa_detalhe))
         ui.blank()
-        ap.emitir(_sem_marcador_no_indice(ap.bloco_item(ui.BlocoItem(
-            resultado.rotulo or os.path.basename(path),
-            status="alterado" if alterado else "inalterado",
-            indice=(index, len(files)),
-            detalhes=detalhes,
-            diffs=resultado.diffs,
-        ))))
+        ap.emitir(
+            _sem_marcador_no_indice(
+                ap.bloco_item(
+                    ui.BlocoItem(
+                        resultado.rotulo or os.path.basename(path),
+                        status="alterado" if alterado else "inalterado",
+                        indice=(index, len(files)),
+                        detalhes=detalhes,
+                        diffs=resultado.diffs,
+                    )
+                )
+            )
+        )
         if not dry and resultado.gravado:
             stats["regravados"] += 1
         if progresso is not None:
             progresso.record(path, resultado.status)
 
     try:
-        await asyncio.gather(
-            *(processar(i, p) for i, p in enumerate(files, start=1))
-        )
+        await asyncio.gather(*(processar(i, p) for i, p in enumerate(files, start=1)))
     except KeyboardInterrupt:
         ui.warn("Interrompido. Rode de novo com --resume para continuar.")
         return 130
@@ -1295,63 +1442,72 @@ async def cmd_tags(
     if progresso is not None:
         progresso.finish()
     linhas_resumo: list = [
-        ui.LinhaResumo("Arquivos analisados", len(files),
-                       "faixas encontradas na pasta"),
+        ui.LinhaResumo("Arquivos analisados", len(files), "faixas encontradas na pasta"),
         ui.LinhaResumo(
             "Seriam atualizados" if dry else "Atualizados",
-            stats["com_mudancas"], "tags e/ou capa",
+            stats["com_mudancas"],
+            "tags e/ou capa",
             tom="verde" if stats["com_mudancas"] else "cinza",
         ),
-        ui.LinhaResumo("Já corretos", stats["sem_mudancas"],
-                       "nada a alterar", tom="cinza"),
-        ui.LinhaResumo("Pela API", stats["api"],
-                       "retagueados com os dados do Tidal"),
-        ui.LinhaResumo("Só normalização local", stats["local"],
-                       "sem login, --offline ou sem ID"),
-        ui.LinhaResumo("Sem ID do Tidal", stats["sem_id"],
-                       "sem TIDALTRACKID/link gravado",
-                       tom="amarelo" if stats["sem_id"] else "cinza"),
-        ui.LinhaResumo("Erros", stats["falhas"], "falhas ao ler ou gravar",
-                       tom="vermelho" if stats["falhas"] else "cinza"),
+        ui.LinhaResumo("Já corretos", stats["sem_mudancas"], "nada a alterar", tom="cinza"),
+        ui.LinhaResumo("Pela API", stats["api"], "retagueados com os dados do Tidal"),
+        ui.LinhaResumo("Só normalização local", stats["local"], "sem login, --offline ou sem ID"),
+        ui.LinhaResumo(
+            "Sem ID do Tidal",
+            stats["sem_id"],
+            "sem TIDALTRACKID/link gravado",
+            tom="amarelo" if stats["sem_id"] else "cinza",
+        ),
+        ui.LinhaResumo(
+            "Erros",
+            stats["falhas"],
+            "falhas ao ler ou gravar",
+            tom="vermelho" if stats["falhas"] else "cinza",
+        ),
     ]
     if not dry:
-        linhas_resumo.insert(2, ui.LinhaResumo(
-            "Regravados", stats["regravados"], "arquivos gravados de fato"))
+        linhas_resumo.insert(
+            2, ui.LinhaResumo("Regravados", stats["regravados"], "arquivos gravados de fato")
+        )
     if campos_alterados:
         mais = sorted(campos_alterados.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
-        linhas_resumo.append(ui.LinhaResumo(
-            "Campos mais alterados",
-            ", ".join(f"{campo} ({n})" for campo, n in mais),
-        ))
-    blocos_resumo: list = [ap.resumo(
-        "Resumo da simulação" if dry else "Resumo",
-        linhas_resumo,
-        conclusao=(
-            "Simulação concluída -- nenhum arquivo foi alterado."
-            if dry else "Tags retroativas concluídas."
-        ),
-        status_conclusao="erro" if stats["falhas"] else "alterado",
-        comando=(
-            "tidal-dl tags" + (" --offline" if offline else "")
-            + (f" {root}" if root else "")
-        ) if dry else "",
-        rotulo_comando="Para aplicar de verdade",
-    )]
+        linhas_resumo.append(
+            ui.LinhaResumo(
+                "Campos mais alterados",
+                ", ".join(f"{campo} ({n})" for campo, n in mais),
+            )
+        )
+    blocos_resumo: list = [
+        ap.resumo(
+            "Resumo da simulação" if dry else "Resumo",
+            linhas_resumo,
+            conclusao=(
+                "Simulação concluída -- nenhum arquivo foi alterado."
+                if dry
+                else "Tags retroativas concluídas."
+            ),
+            status_conclusao="erro" if stats["falhas"] else "alterado",
+            comando=("tidal-dl tags" + (" --offline" if offline else "") + (f" {root}" if root else ""))
+            if dry
+            else "",
+            rotulo_comando="Para aplicar de verdade",
+        )
+    ]
     if modo != "tags" and capas:
         linhas_capas = [
-            ui.LinhaResumo(label, capas[outcome])
-            for outcome, label in _CAPA_RESUMO if capas.get(outcome)
+            ui.LinhaResumo(label, capas[outcome]) for outcome, label in _CAPA_RESUMO if capas.get(outcome)
         ]
         if capas.get("not_searched"):
-            linhas_capas.append(
-                ui.LinhaResumo("não pesquisada", capas["not_searched"]))
+            linhas_capas.append(ui.LinhaResumo("não pesquisada", capas["not_searched"]))
         blocos_resumo.append(ap.resumo("Capas", linhas_capas))
     if diario is not None and diario.recorded:
-        blocos_resumo.append(ap.comando_sugerido(
-            "tidal-dl tags --undo",
-            rotulo="Para desfazer",
-            sufixo=f"({diario.recorded} arquivo(s) guardados)",
-        ))
+        blocos_resumo.append(
+            ap.comando_sugerido(
+                "tidal-dl tags --undo",
+                rotulo="Para desfazer",
+                sufixo=f"({diario.recorded} arquivo(s) guardados)",
+            )
+        )
     ui.blank()
     ap.emitir(*blocos_resumo)
     return 1 if stats["falhas"] else 0

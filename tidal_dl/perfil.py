@@ -50,11 +50,7 @@ def validar(nome: object) -> Optional[str]:
     texto = str(nome).strip() if nome is not None else ""
     if texto.lower() in NOMES_DO_PADRAO:
         return None
-    if (
-        not _VALIDO.match(texto)
-        or texto.endswith(".")
-        or texto.split(".")[0].lower() in _RESERVADOS
-    ):
+    if not _VALIDO.match(texto) or texto.endswith(".") or texto.split(".")[0].lower() in _RESERVADOS:
         raise PerfilErro(
             f"nome de perfil inválido: {texto!r}. Use de 1 a 32 letras, números, "
             "'.', '_' ou '-', começando por letra ou número (ex.: casa, trabalho-2)."
@@ -142,8 +138,6 @@ def listar_de(config_file: str) -> list[str]:
     """Nomes dos perfis que já têm pasta (ordenados), sem o padrão."""
     base = os.path.join(raiz_do_programa(config_file), PASTA)
     try:
-        return sorted(
-            n for n in os.listdir(base) if os.path.isdir(os.path.join(base, n))
-        )
+        return sorted(n for n in os.listdir(base) if os.path.isdir(os.path.join(base, n)))
     except OSError:
         return []

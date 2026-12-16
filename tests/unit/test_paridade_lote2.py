@@ -34,10 +34,7 @@ def test_log_level_critical_e_max_workers_padrao_3(capsys):
     import io
 
     parser = build_parser()
-    sub = next(
-        a for a in parser._actions
-        if isinstance(a, argparse._SubParsersAction)
-    )
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     saida = io.StringIO()
     sub.choices["dl"].print_help(saida)
     ajuda = saida.getvalue()
@@ -84,7 +81,9 @@ def test_update_check_json_e_instala_com_yes(capsys):
     rodados = []
     args = argparse.Namespace(check=False, json=False, yes=True)
     rc = cmd_update(
-        args, buscar=lambda: "999.0.0", modo="pipx",
+        args,
+        buscar=lambda: "999.0.0",
+        modo="pipx",
         rodar=lambda c: rodados.append(c) or 0,
     )
     assert rc == 0
@@ -93,7 +92,8 @@ def test_update_check_json_e_instala_com_yes(capsys):
     rodados.clear()
     rc = cmd_update(
         argparse.Namespace(check=False, json=False, yes=False),
-        buscar=lambda: "999.0.0", modo="pipx",
+        buscar=lambda: "999.0.0",
+        modo="pipx",
         rodar=lambda c: rodados.append(c) or 0,
         perguntar=lambda _t: False,
     )
@@ -158,9 +158,7 @@ def test_m3u8_formato_unico(tmp_path):
     track.artists = []
     arquivo = tmp_path / "a.flac"
     arquivo.write_bytes(b"x")
-    caminho = Downloader.escrever_m3u8(
-        str(tmp_path), "Mix", [(track, str(arquivo))]
-    )
+    caminho = Downloader.escrever_m3u8(str(tmp_path), "Mix", [(track, str(arquivo))])
     texto = open(caminho, encoding="utf-8").read()
     assert "#EXTINF:61, " in texto and "Song 🅴" in texto
     assert texto.endswith("\n")
@@ -212,9 +210,7 @@ def test_home_tem_sessao_e_aviso_update(tmp_path, capsys, monkeypatch):
         "tidal_db": str(tmp_path / "tidal.db"),
         "config_file": str(tmp_path / "config.ini"),
     }
-    welcome.print_welcome(
-        build_parser(), paths, TidalDLSettings(), nova_versao="999.0.0"
-    )
+    welcome.print_welcome(build_parser(), paths, TidalDLSettings(), nova_versao="999.0.0")
     saida = capsys.readouterr().out
     assert "Sessão" in saida and "Login:" in saida
     assert "999.0.0" in saida

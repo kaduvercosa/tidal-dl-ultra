@@ -104,8 +104,7 @@ class Backend(Protocol):
 class HttpxBackend:
     """Backend baseado em ``httpx`` (import tardio: o módulo carrega sem ele)."""
 
-    def __init__(self, *, timeout: float = 30.0, verify: bool = True,
-                 proxy: str = ""):
+    def __init__(self, *, timeout: float = 30.0, verify: bool = True, proxy: str = ""):
         import httpx  # noqa: PLC0415 - import tardio de propósito
 
         self._httpx = httpx
@@ -116,7 +115,8 @@ class HttpxBackend:
                 self._client = httpx.AsyncClient(
                     follow_redirects=True,
                     timeout=httpx.Timeout(timeout, connect=15.0),
-                    verify=verify, proxy=proxy,
+                    verify=verify,
+                    proxy=proxy,
                     headers={"User-Agent": USER_AGENT},
                     limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
                 )
@@ -135,7 +135,11 @@ class HttpxBackend:
     async def request(self, method, url, *, params=None, data=None, headers=None, timeout=None):
         try:
             r = await self._client.request(
-                method, url, params=params, data=data, headers=headers,
+                method,
+                url,
+                params=params,
+                data=data,
+                headers=headers,
                 timeout=timeout if timeout is not None else httpx_default(self._httpx),
             )
         except self._httpx.HTTPError as exc:
@@ -146,7 +150,9 @@ class HttpxBackend:
     async def stream(self, url, *, headers=None, timeout=None):
         try:
             async with self._client.stream(
-                "GET", url, headers=headers,
+                "GET",
+                url,
+                headers=headers,
                 timeout=timeout if timeout is not None else httpx_default(self._httpx),
             ) as r:
                 yield _HttpxStream(r, self._httpx)
@@ -309,9 +315,7 @@ def create_client(**kwargs: Any) -> HttpClient:
             proxy=kwargs.pop("proxy", "") or "",
         )
     except ImportError as exc:  # pragma: no cover
-        raise TidalDLException(
-            "O pacote 'httpx' não está instalado. Rode: pip install httpx"
-        ) from exc
+        raise TidalDLException("O pacote 'httpx' não está instalado. Rode: pip install httpx") from exc
     return HttpClient(backend, **kwargs)
 
 
@@ -346,9 +350,7 @@ def validar_proxy(texto: Any) -> str:
         partes = urlsplit(bruto)
         _ = partes.port  # levanta ValueError se a porta for inválida
     except ValueError:
-        raise NetworkError(
-            "proxy inválido (porta?). Exemplo: --proxy http://127.0.0.1:8080"
-        ) from None
+        raise NetworkError("proxy inválido (porta?). Exemplo: --proxy http://127.0.0.1:8080") from None
     if partes.scheme.lower() not in ESQUEMAS_PROXY or not partes.hostname:
         raise NetworkError(
             f"proxy inválido: {_ocultar_credenciais(bruto)!r}. Use "

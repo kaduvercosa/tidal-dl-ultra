@@ -43,8 +43,7 @@ def test_album_usa_o_maximo_publicado_sem_fallback_artificial(tmp_path):
     assert res.ok
     assert effective_quality(Album(10, "Alb", artist=Artist(), audio_quality="LOSSLESS"), 4) == 4
     assert all(
-        [tier for _tid, tier in sc.asked][index:index + 3]
-        == ["HI_RES_LOSSLESS", "HI_RES", "LOSSLESS"]
+        [tier for _tid, tier in sc.asked][index : index + 3] == ["HI_RES_LOSSLESS", "HI_RES", "LOSSLESS"]
         for index in range(0, len(sc.asked), 3)
     )
     assert res.folder.endswith("[FLAC 16／44.1]")  # real, com taxa
@@ -55,8 +54,7 @@ def test_album_atmos_nao_usa_nome_de_qualidade_pcm(tmp_path):
     dl = sc.downloader()
     res = run(sc.downloader().download_album(10))
     assert res.ok
-    pasta = dl.album_folder(Album(10, "Alb", artist=Artist(name="Art"),
-                                  audio_quality="DOLBY_ATMOS"))
+    pasta = dl.album_folder(Album(10, "Alb", artist=Artist(name="Art"), audio_quality="DOLBY_ATMOS"))
     assert pasta.endswith("[ATMOS]") and "[ATMOS ]" not in pasta  # sem espaço
     assert (1, "DOLBY_ATMOS") in sc.asked
 
@@ -99,7 +97,11 @@ def test_album_completo(tmp_path):
     sc = Scenario(tmp_path)
     res = run(sc.downloader().download_album(10))
     # 2 faixas = Single (heurística única de release type, igual ao qobuz)
-    assert res.ok and res.successful == 2 and res.folder.endswith("Single/Art - Alb (2020) [FLAC 24／96]".replace("/", os.sep))
+    assert (
+        res.ok
+        and res.successful == 2
+        and res.folder.endswith("Single/Art - Alb (2020) [FLAC 24／96]".replace("/", os.sep))
+    )
     fs = files(sc.dir)
     base = "Single/Art - Alb (2020) [FLAC 24／96]/"
     for name in ("01. Song1.flac", "02. Song2 🅴.flac", "01. Song1.lrc", "cover.jpg", ".streamrip.json"):
@@ -318,7 +320,9 @@ def test_sequencial_dash_mostra_modo_barra_e_montagem(tmp_path, monkeypatch, cap
     assert "Sequencial" in out and "Paralelo" not in out
     assert "[01/02] Baixando: Song1" in out and "[01/02] └─ Concluído: Song1" in out
     assert "Montando o arquivo FLAC final" in out
-    assert len(Spy.instances) == 2 and all(b.kw["unit"] == " seg" and b.kw["total"] == 3 for b in Spy.instances)
+    assert len(Spy.instances) == 2 and all(
+        b.kw["unit"] == " seg" and b.kw["total"] == 3 for b in Spy.instances
+    )
     assert "RESUMO DO ÁLBUM" in out and "2/2" in out
 
 
@@ -382,7 +386,11 @@ def test_retomada_bts_com_range_apos_queda(tmp_path, capsys):
     sc.backend.cut["https://cdn/1/plain.flac"] = 100
     res = run(sc.downloader().download_album(10))
     assert res.ok and open(res.tracks[0].path, "rb").read(4) == b"fLaC"  # sem bytes duplicados
-    ranges = [(c[4] or {}).get("Range") for c in sc.backend.calls if c[0] == "STREAM" and c[1].endswith("plain.flac")]
+    ranges = [
+        (c[4] or {}).get("Range")
+        for c in sc.backend.calls
+        if c[0] == "STREAM" and c[1].endswith("plain.flac")
+    ]
     assert ranges == [None, "bytes=100-"]
     assert "Falha de rede. Tentativa 2/3" in capsys.readouterr().out
 
@@ -417,15 +425,17 @@ def test_erro_permanente_nao_repete(tmp_path, capsys):
 
 def test_resumo_mostra_puladas_falhas_e_fallback(tmp_path, capsys):
     sc = Scenario(tmp_path, retries=1)
-    run(sc.downloader().download_album(10))          # 1ª vez: tudo baixado
+    run(sc.downloader().download_album(10))  # 1ª vez: tudo baixado
     capsys.readouterr()
     sc.protected = set()
     (tmp_path / "x").mkdir()
     import shutil
-    shutil.rmtree(os.path.join(sc.dir, "Single"))     # apaga tudo e refaz com fallback + falha
+
+    shutil.rmtree(os.path.join(sc.dir, "Single"))  # apaga tudo e refaz com fallback + falha
     sc.protected = {(1, "HI_RES_LOSSLESS")}
     sc.forbidden = {(2, q) for q in ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")}
     import tidal_dl.db as dbm
+
     dbm.purge(sc.db)
     run(sc.downloader().download_album(10))
     out = capsys.readouterr().out

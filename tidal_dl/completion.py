@@ -33,8 +33,7 @@ def gerar_completion(parser: argparse.ArgumentParser, shell: str) -> str:
     todas_flags = sorted(set(globais) | {f for flags in por_comando.values() for f in flags})
     if shell == "bash":
         casos = "\n".join(
-            f'        {nome}) opts="{" ".join(flags)}" ;;'
-            for nome, flags in sorted(por_comando.items())
+            f'        {nome}) opts="{" ".join(flags)}" ;;' for nome, flags in sorted(por_comando.items())
         )
         return (
             "# tidal-dl completion (bash) -- gerado por `tidal-dl completion bash`\n"
@@ -57,9 +56,7 @@ def gerar_completion(parser: argparse.ArgumentParser, shell: str) -> str:
             "complete -F _tidal_dl tidal-dl tdl\n"
         )
     if shell == "zsh":
-        linhas_cmd = "\n".join(
-            f"    '{nome}:comando tidal-dl'" for nome in comandos
-        )
+        linhas_cmd = "\n".join(f"    '{nome}:comando tidal-dl'" for nome in comandos)
         return (
             "#compdef tidal-dl tdl\n"
             "# tidal-dl completion (zsh) -- gerado por `tidal-dl completion zsh`\n"
@@ -70,12 +67,12 @@ def gerar_completion(parser: argparse.ArgumentParser, shell: str) -> str:
             "  )\n"
             "  if (( CURRENT == 2 )); then\n"
             "    _describe 'comando' comandos\n"
-            f"    _arguments '*: :({ ' '.join(globais) })'\n"
+            f"    _arguments '*: :({' '.join(globais)})'\n"
             "  else\n"
-            f"    _arguments '*: :({ ' '.join(todas_flags) })'\n"
+            f"    _arguments '*: :({' '.join(todas_flags)})'\n"
             "  fi\n"
             "}\n"
-            "_tidal_dl \"$@\"\n"
+            '_tidal_dl "$@"\n'
         )
     if shell == "fish":
         linhas = [
@@ -83,20 +80,16 @@ def gerar_completion(parser: argparse.ArgumentParser, shell: str) -> str:
             "complete -c tidal-dl -f",
         ]
         for nome in comandos:
-            linhas.append(
-                f"complete -c tidal-dl -n '__fish_use_subcommand' -a {nome}"
-            )
+            linhas.append(f"complete -c tidal-dl -n '__fish_use_subcommand' -a {nome}")
         for nome, flags in sorted(por_comando.items()):
             for flag in flags:
                 if flag.startswith("--"):
                     linhas.append(
-                        f"complete -c tidal-dl -n '__fish_seen_subcommand_from {nome}' "
-                        f"-l {flag[2:]}"
+                        f"complete -c tidal-dl -n '__fish_seen_subcommand_from {nome}' -l {flag[2:]}"
                     )
                 elif flag.startswith("-") and len(flag) == 2:
                     linhas.append(
-                        f"complete -c tidal-dl -n '__fish_seen_subcommand_from {nome}' "
-                        f"-s {flag[1]}"
+                        f"complete -c tidal-dl -n '__fish_seen_subcommand_from {nome}' -s {flag[1]}"
                     )
         return "\n".join(linhas) + "\n"
     raise ValueError(f"shell desconhecido: {shell} (use bash, zsh ou fish)")

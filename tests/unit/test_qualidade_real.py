@@ -68,25 +68,27 @@ def test_playback_sem_campos_nao_inventa_bits_nem_taxa():
 def test_templates_misto_sem_orfao(tmp_path):
     sc = Scenario(
         tmp_path,
-        folder_format="{album_title} [{quality_tag}] {quality} "
-        "[{bit_depth}/{sampling_rate}]",
+        folder_format="{album_title} [{quality_tag}] {quality} [{bit_depth}/{sampling_rate}]",
         track_format="{track_title_base} [{quality_tag}]",
     )
     dl = sc.downloader()
-    album = Album(10, "Alb", artist=Artist(name="Art"), number_of_tracks=15,
-                  release_date="2020-01-02")
+    album = Album(10, "Alb", artist=Artist(name="Art"), number_of_tracks=15, release_date="2020-01-02")
     misto = agregar_qualidades(
-        [QualidadeReal("FLAC", 24, 96000)] * 10
-        + [QualidadeReal("FLAC", 16, 44100)] * 5
+        [QualidadeReal("FLAC", 24, 96000)] * 10 + [QualidadeReal("FLAC", 16, 44100)] * 5
     )
     pasta = dl.album_folder(album, agregado=misto)
     assert pasta.endswith("Alb [FLAC 24／96 · 16／44.1] MIXED")
     assert "  " not in os.path.basename(pasta)
     track = Track(1, "Song", track_number=1, artists=[Artist(name="Art")])
-    assert dl.track_basename(
-        track, album, multi_disc=False,
-        qualidade=QualidadeReal("FLAC", 24, 48000),
-    ) == "Song [FLAC 24／48]"
+    assert (
+        dl.track_basename(
+            track,
+            album,
+            multi_disc=False,
+            qualidade=QualidadeReal("FLAC", 24, 48000),
+        )
+        == "Song [FLAC 24／48]"
+    )
     # Desconhecida: sem tag falsa.
     desconhecido = agregar_qualidades([QualidadeReal()])
     assert dl.album_folder(album, agregado=desconhecido).endswith("Alb")
@@ -131,20 +133,20 @@ def test_album_uniforme_24_96(tmp_path, capsys):
     assert "QUALIDADE PEDIDA" in out and "taxa por faixa" in out
     _assert_sem_192_khz(out)
     assert "Concluído: Song1 FLAC 24bit/96kHz" in out  # árvore
-    assert "FLAC 24bit/96kHz · 2 faixas" in out       # resumo
+    assert "FLAC 24bit/96kHz · 2 faixas" in out  # resumo
     payload = sentinel.read_sentinel(res.folder)
     assert payload["quality"]["quality_tag"] == "FLAC 24/96"
     assert payload["quality"]["misto"] is False
     assert [t["quality"]["bit_depth"] for t in payload["tracks"]] == [24, 24]
-    report = json.load(open(os.path.join(res.folder, ".report.json"),
-                            encoding="utf-8"))
+    report = json.load(open(os.path.join(res.folder, ".report.json"), encoding="utf-8"))
     assert report["qualidade"]["quality_tag"] == "FLAC 24/96"
     assert report["faixas"][0]["qualidade"]["sampling_rate"] == 96
-    indice = [json.loads(l) for l in open(
-        os.path.join(os.path.dirname(sc.db), "collection_index.jsonl"), encoding="utf-8")]
+    indice = [
+        json.loads(l)
+        for l in open(os.path.join(os.path.dirname(sc.db), "collection_index.jsonl"), encoding="utf-8")
+    ]
     assert indice[-1]["qualidade_agregada"]["quality_tag"] == "FLAC 24/96"
-    tracklist = open(os.path.join(res.folder, "Alb - Tracklist.txt"),
-                     encoding="utf-8").read()
+    tracklist = open(os.path.join(res.folder, "Alb - Tracklist.txt"), encoding="utf-8").read()
     assert "QUALIDADE : FLAC 24bit/96kHz · 2 faixas" in tracklist
 
 
@@ -152,9 +154,7 @@ def test_album_uniforme_24_96(tmp_path, capsys):
 def test_album_misto_10x24_96_5x16_44(tmp_path, capsys):
     sc = Scenario(tmp_path, tracks=15, max_workers=1)
     for t in range(11, 16):
-        sc.backend.files[f"https://cdn/{t}/init.mp4"] = fakes.make_init(
-            44100, 2, 16
-        )
+        sc.backend.files[f"https://cdn/{t}/init.mp4"] = fakes.make_init(44100, 2, 16)
     res = run(sc.downloader().download_album(10))
     out = _sem_quebras(capsys.readouterr().out)
     assert res.ok
@@ -165,9 +165,7 @@ def test_album_misto_10x24_96_5x16_44(tmp_path, capsys):
     qualidade = payload["quality"]
     assert qualidade["misto"] is True and qualidade["tier"] == "MIXED"
     assert qualidade.get("bit_depth") is None  # nada da 1ª faixa
-    assert [(g["bit_depth"], g["faixas"]) for g in qualidade["grupos"]] == [
-        (24, 10), (16, 5)
-    ]
+    assert [(g["bit_depth"], g["faixas"]) for g in qualidade["grupos"]] == [(24, 10), (16, 5)]
     assert qualidade["quality_tag"] == "FLAC 24/96 · 16/44.1"
 
 
@@ -181,9 +179,9 @@ def test_playlist_mista_com_aac_pasta_sem_qualidade(tmp_path, capsys):
     assert res.ok
     assert "FLAC" not in os.path.basename(res.folder)
     assert "AAC" not in os.path.basename(res.folder)
-    assert "AAC 320 kbps · 1 faixa" in out          # resumo com codec
+    assert "AAC 320 kbps · 1 faixa" in out  # resumo com codec
     assert "FLAC 24bit/96kHz · 1 faixa" in out
-    assert "Concluído: Art - Song2 AAC 320 kbps" in out   # árvore
+    assert "Concluído: Art - Song2 AAC 320 kbps" in out  # árvore
     # AAC não vira FLAC em lugar nenhum.
     assert not any(n.endswith("Song2.flac") for n in os.listdir(res.folder))
     assert any(n.endswith("Song2.m4a") for n in os.listdir(res.folder))
@@ -217,14 +215,11 @@ def test_parcial_e_retry_corrigem_pasta(tmp_path):
     incompleta = os.path.join(single, pastas[0])
 
     sc.status401_tracks = set()
-    res = run(sc.downloader().download_album(
-        10, force_album_dir=incompleta, only_track_ids={"3"}
-    ))
+    res = run(sc.downloader().download_album(10, force_album_dir=incompleta, only_track_ids={"3"}))
     assert res.ok
     assert res.folder.endswith("Art - Alb (2020) [FLAC 24／96]")
     assert "[INCOMPLETE]" not in res.folder
-    assert len([n for n in os.listdir(res.folder)
-                if n.endswith(".flac")]) == 3
+    assert len([n for n in os.listdir(res.folder) if n.endswith(".flac")]) == 3
 
 
 def test_faixa_avulsa_corrige_pasta_existente(tmp_path):
@@ -234,23 +229,19 @@ def test_faixa_avulsa_corrige_pasta_existente(tmp_path):
     # Segunda faixa do mesmo álbum cai na mesma pasta corrigida.
     res2 = run(sc.downloader().download_track(2))
     assert res2.ok and res2.folder == res.folder
-    assert len([n for n in os.listdir(res2.folder)
-                if n.endswith(".flac")]) == 2
+    assert len([n for n in os.listdir(res2.folder) if n.endswith(".flac")]) == 2
 
 
 def test_destino_existente_nao_sobrescreve(tmp_path, capsys):
     sc = Scenario(tmp_path, tracks=2)
-    destino = os.path.join(
-        sc.dir, "Single", "Art - Alb (2020) [FLAC 24／96]"
-    )
+    destino = os.path.join(sc.dir, "Single", "Art - Alb (2020) [FLAC 24／96]")
     os.makedirs(destino)
     with open(os.path.join(destino, "outro.txt"), "w", encoding="utf-8") as fh:
         fh.write("não apaga")
     res = run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
     assert res.ok
-    assert open(os.path.join(destino, "outro.txt"), encoding="utf-8").read() \
-        == "não apaga"
+    assert open(os.path.join(destino, "outro.txt"), encoding="utf-8").read() == "não apaga"
     assert res.folder != destino  # manteve a pasta, sem sobrescrever
     assert "já existe" in out
 
@@ -263,7 +254,10 @@ def test_desconhecida_sem_numero_inventado(tmp_path, capsys):
     sc.settings.quality = 1
     sc.backend.files["https://cdn/1/plain.m4a"] = b"lixo" * 64
     resultado = TrackResult(
-        track_id=1, title="Song1", success=True, file_format="AAC",
+        track_id=1,
+        title="Song1",
+        success=True,
+        file_format="AAC",
     )
     from tidal_dl.downloader import garantir_qualidade
 
@@ -293,14 +287,11 @@ def test_sentinela_antiga_sem_qualidade_por_faixa(tmp_path):
     payload = sentinel.read_sentinel(res.folder)
     for faixa in payload["tracks"]:
         faixa.pop("quality", None)
-    payload["quality"] = {"format": "FLAC", "bit_depth": 16,
-                          "sampling_rate": 44.1, "tier": "LOSSLESS"}
+    payload["quality"] = {"format": "FLAC", "bit_depth": 16, "sampling_rate": 44.1, "tier": "LOSSLESS"}
     sentinel.write_sentinel(res.folder, payload)
     os.remove(os.path.join(res.folder, "02. Song2 🅴.flac"))
     os.remove(sc.db)
-    res2 = run(sc.downloader().download_album(
-        10, force_album_dir=res.folder, only_track_ids={"2"}
-    ))
+    res2 = run(sc.downloader().download_album(10, force_album_dir=res.folder, only_track_ids={"2"}))
     assert res2.ok and res2.folder.endswith("[FLAC 24／96]")
     novo = sentinel.read_sentinel(res2.folder)
     assert novo["quality"]["quality_tag"] == "FLAC 24/96"

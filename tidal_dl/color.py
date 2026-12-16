@@ -88,9 +88,7 @@ def _find_config_file() -> str:
                 config_dir = os.path.join(home_dir, ".config")
     from tidal_dl import perfil  # só biblioteca padrão: sem ciclo de importação
 
-    return os.path.join(
-        perfil.subpasta(os.path.join(config_dir, "tidal-dl")), "config.ini"
-    )
+    return os.path.join(perfil.subpasta(os.path.join(config_dir, "tidal-dl")), "config.ini")
 
 
 def _load_accent_texto() -> str:

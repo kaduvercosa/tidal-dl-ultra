@@ -97,9 +97,7 @@ def _flac_minimo(caminho):
 
 
 def test_prompt_de_busca_fica_dentro_do_quadro_colorido(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        core_mod, "get_config_paths", lambda: {"config_path": str(tmp_path)}
-    )
+    monkeypatch.setattr(core_mod, "get_config_paths", lambda: {"config_path": str(tmp_path)})
     chamada = {}
 
     class SessaoFalsa:
@@ -113,9 +111,7 @@ def test_prompt_de_busca_fica_dentro_do_quadro_colorido(tmp_path, monkeypatch):
 
     monkeypatch.setattr(core_mod, "PromptSession", SessaoFalsa)
     tidal = TidalDL.__new__(TidalDL)
-    tidal.settings = SimpleNamespace(
-        interactive_layout="auto", interactive_sort_date=False
-    )
+    tidal.settings = SimpleNamespace(interactive_layout="auto", interactive_sort_date=False)
 
     async def busca(kind, query, limit=20, **kwargs):
         assert (kind, query) == ("album", "beatles")
@@ -156,9 +152,7 @@ def test_releasetype_mediatype_e_compilation():
     assert tags["RELEASETYPE"] == "album" and tags["MEDIATYPE"] == "ALBUM"
     assert "COMPILATION" not in tags
 
-    single = md.build_tags(
-        _track(), _album(type="SINGLE", numberOfTracks=2), _stream()
-    )
+    single = md.build_tags(_track(), _album(type="SINGLE", numberOfTracks=2), _stream())
     assert single["RELEASETYPE"] == "single" and single["MEDIATYPE"] == "SINGLE"
 
     # Palavra-chave vence o type cru, como na classificação da pasta.
@@ -173,17 +167,13 @@ def test_releasetype_mediatype_e_compilation():
     assert md.build_tags(_track(), varios, _stream())["COMPILATION"] == "1"
 
     # Sem tipo reconhecido: RELEASETYPE some, nada é inventado.
-    desconhecido = md.build_tags(
-        _track(), _album(type="UNKNOWN", numberOfTracks=0, duration=0), _stream()
-    )
+    desconhecido = md.build_tags(_track(), _album(type="UNKNOWN", numberOfTracks=0, duration=0), _stream())
     assert "RELEASETYPE" not in desconhecido
     assert desconhecido["MEDIATYPE"] == "UNKNOWN"
 
 
 def test_explicit_rating_e_cover_source():
-    explicita = md.build_tags(
-        _track(explicit=True), _album(), _stream(), cover=b"\xff\xd8\xffx"
-    )
+    explicita = md.build_tags(_track(explicit=True), _album(), _stream(), cover=b"\xff\xd8\xffx")
     assert explicita["ITUNESADVISORY"] == "1"
     assert explicita["EXPLICIT"] == "1" and explicita["RATING"] == "Explicit"
     assert explicita["COVER_SOURCE"] == "Tidal"
@@ -195,7 +185,10 @@ def test_explicit_rating_e_cover_source():
 
     # Origem informada por quem buscou a capa (futura capa Apple, lote 4/5).
     outra = md.build_tags(
-        _track(), _album(), _stream(), cover=b"\xff\xd8\xffx",
+        _track(),
+        _album(),
+        _stream(),
+        cover=b"\xff\xd8\xffx",
         cover_source="Apple/iTunes",
     )
     assert outra["COVER_SOURCE"] == "Apple/iTunes"
@@ -204,8 +197,13 @@ def test_explicit_rating_e_cover_source():
 
 def test_tags_cmd_conhece_os_campos_novos():
     da_api = {
-        "ARTISTSORT", "ALBUMARTISTSORT", "RELEASETYPE", "COMPILATION",
-        "EXPLICIT", "RATING", "MEDIATYPE",
+        "ARTISTSORT",
+        "ALBUMARTISTSORT",
+        "RELEASETYPE",
+        "COMPILATION",
+        "EXPLICIT",
+        "RATING",
+        "MEDIATYPE",
     }
     assert da_api <= CAMPOS_DA_API
     # Capa/letra são preservadas no retroativo de tags: fora de CAMPOS_DA_API,
@@ -222,9 +220,13 @@ def test_tags_cmd_conhece_os_campos_novos():
 
 def test_tags_de_letra_sincronizada_bilingue_e_comment():
     tags = md.build_tags(
-        _track(), _album(), _stream(),
-        lyrics="la la", lyrics_synced="[00:01.00] la la",
-        lyrics_source="Musixmatch", lyrics_language="en+pt",
+        _track(),
+        _album(),
+        _stream(),
+        lyrics="la la",
+        lyrics_synced="[00:01.00] la la",
+        lyrics_source="Musixmatch",
+        lyrics_language="en+pt",
         lyrics_bilingual=True,
     )
     assert tags["LYRICS_SOURCE"] == "Musixmatch"
@@ -235,8 +237,12 @@ def test_tags_de_letra_sincronizada_bilingue_e_comment():
 
 def test_tags_de_letra_sem_idioma_conhecido_e_plana():
     sincronizada = md.build_tags(
-        _track(), _album(), _stream(),
-        lyrics="la", lyrics_synced="[00:01.00] la", lyrics_source="Tidal",
+        _track(),
+        _album(),
+        _stream(),
+        lyrics="la",
+        lyrics_synced="[00:01.00] la",
+        lyrics_source="Tidal",
     )
     # Como Musixmatch/LRCLIB no qobuz: unknown na tag, fora do COMMENT.
     assert sincronizada["LYRICS_LANG"] == "unknown"
@@ -244,8 +250,12 @@ def test_tags_de_letra_sem_idioma_conhecido_e_plana():
     assert "Letra: Tidal (sincronizada)" in sincronizada["COMMENT"]
 
     plana = md.build_tags(
-        _track(), _album(), _stream(),
-        lyrics="la", lyrics_source="LRCLIB", lyrics_language="pt",
+        _track(),
+        _album(),
+        _stream(),
+        lyrics="la",
+        lyrics_source="LRCLIB",
+        lyrics_language="pt",
     )
     assert plana["LYRICS_LANG"] == "pt" and plana["LYRICS_BILINGUAL"] == "0"
     assert "Letra: LRCLIB (sem sincronia, PT)" in plana["COMMENT"]
@@ -258,19 +268,14 @@ def test_tags_de_letra_sem_idioma_conhecido_e_plana():
 
 def test_normalizar_lrc_e_cabecalho_do_arquivo():
     bruto = "[00:01.5]  oi\n[01:02.05][01:03.250] tchau  \nlinha solta "
-    assert ly.normalizar_lrc(bruto) == (
-        "[00:01.500]oi\n[01:02.050][01:03.250]tchau\nlinha solta"
-    )
+    assert ly.normalizar_lrc(bruto) == ("[00:01.500]oi\n[01:02.050][01:03.250]tchau\nlinha solta")
     assert ly.conteudo_arquivo_lrc(bruto, "Tidal", "unknown") == (
-        "[by:Tidal]\n[la:unknown]\n"
-        "[00:01.500]oi\n[01:02.050][01:03.250]tchau\nlinha solta"
+        "[by:Tidal]\n[la:unknown]\n[00:01.500]oi\n[01:02.050][01:03.250]tchau\nlinha solta"
     )
     assert ly.conteudo_arquivo_lrc("[00:01.00] oi", "Musixmatch", "en+pt").startswith(
         "[by:Musixmatch]\n[la:en+pt]\n[00:01.000]oi"
     )
-    assert ly.linha_comentario_letra("X", synced=False, language="pt") == (
-        "Letra: X (sem sincronia, PT)"
-    )
+    assert ly.linha_comentario_letra("X", synced=False, language="pt") == ("Letra: X (sem sincronia, PT)")
 
 
 def test_lyrics_retroativo_grava_fonte_idioma_bilingue_e_lrc(tmp_path):
@@ -280,9 +285,7 @@ def test_lyrics_retroativo_grava_fonte_idioma_bilingue_e_lrc(tmp_path):
     audio = FLAC(caminho)
     audio["COMMENT"] = ["Fonte: Tidal\nLetra: Velha (sincronizada)"]
     audio.save()
-    write_lyrics(
-        caminho, "la la", "[00:01.5] la la", "Musixmatch", "en+pt", True
-    )
+    write_lyrics(caminho, "la la", "[00:01.5] la la", "Musixmatch", "en+pt", True)
     lidas = FLAC(caminho)
     assert lidas["LYRICS_SOURCE"] == ["Musixmatch"]
     assert lidas["LYRICS_LANG"] == ["en+pt"]
@@ -294,9 +297,7 @@ def test_lyrics_retroativo_grava_fonte_idioma_bilingue_e_lrc(tmp_path):
 
     lrc = tmp_path / "a.lrc"
     _gravar_lrc(str(lrc), "[00:01.5] la la", "Musixmatch", "en+pt")
-    assert lrc.read_text(encoding="utf-8") == (
-        "[by:Musixmatch]\n[la:en+pt]\n[00:01.500]la la\n"
-    )
+    assert lrc.read_text(encoding="utf-8") == ("[by:Musixmatch]\n[la:en+pt]\n[00:01.500]la la\n")
 
 
 def test_lyrics_retroativo_mp3_uslt_e_txxx(tmp_path):
@@ -322,15 +323,9 @@ def test_download_grava_lrc_com_cabecalho_e_sentinela_com_sampling_rate(tmp_path
     sc = Scenario(tmp_path, tracks=2)
     res = run(sc.downloader().download_album(10))
     assert res.ok
-    lrcs = [
-        os.path.join(res.folder, nome)
-        for nome in os.listdir(res.folder)
-        if nome.endswith(".lrc")
-    ]
+    lrcs = [os.path.join(res.folder, nome) for nome in os.listdir(res.folder) if nome.endswith(".lrc")]
     assert lrcs
-    assert open(lrcs[0], encoding="utf-8").read() == (
-        "[by:Tidal]\n[la:unknown]\n[00:01.000]la la"
-    )
+    assert open(lrcs[0], encoding="utf-8").read() == ("[by:Tidal]\n[la:unknown]\n[00:01.000]la la")
     payload = sentinel.read_sentinel(res.folder)
     assert payload["quality"]["sampling_rate"] == 96
     assert not [n for n in os.listdir(res.folder) if n.endswith(".missing.txt")]
@@ -357,9 +352,7 @@ def test_placeholders_album_url_bit_depth_e_sampling_rate(tmp_path, monkeypatch)
     real = QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)
     pasta_real = dl.album_folder(album, agregado=agregar_qualidades([real]))
     assert pasta_real.endswith("Alb [16/44.1]")
-    assert dl.track_basename(
-        _track(), album, multi_disc=False, qualidade=real
-    ) == "16bit 44.1kHz Song"
+    assert dl.track_basename(_track(), album, multi_disc=False, qualidade=real) == "16bit 44.1kHz Song"
 
     # {album_url}: valor entregue ao template é a URL do álbum (a do
     # modelo; sem ela, a canônica pelo ID).
@@ -392,16 +385,12 @@ def test_cover_jpg_em_faixa_avulsa(tmp_path):
 
 def test_missing_txt_no_album_e_remocao_no_retry(tmp_path):
     sc = Scenario(tmp_path, retries=1)
-    sc.forbidden = {
-        (2, q) for q in ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")
-    }
+    sc.forbidden = {(2, q) for q in ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")}
     res = run(sc.downloader().download_album(10))
     assert not res.ok
     marcadores = [n for n in os.listdir(res.folder) if n.endswith(".missing.txt")]
     assert marcadores == ["02. Song2 [INDISPONÍVEL].missing.txt"]
-    conteudo = open(
-        os.path.join(res.folder, marcadores[0]), encoding="utf-8"
-    ).read()
+    conteudo = open(os.path.join(res.folder, marcadores[0]), encoding="utf-8").read()
     assert "Faixa: 02. Song2" in conteudo
     assert "Artista: Art" in conteudo
     assert "Motivo:" in conteudo
@@ -424,14 +413,12 @@ def test_missing_txt_multi_disco_e_faixa_avulsa(tmp_path):
 
     sc = Scenario(tmp_path / "solo", retries=1)
     (tmp_path / "solo").mkdir(exist_ok=True)
-    sc.forbidden = {
-        (1, q) for q in ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")
-    }
+    sc.forbidden = {(1, q) for q in ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")}
     res = run(sc.downloader().download_track(1))
     assert not res.ok
-    assert [
-        n for n in os.listdir(res.folder) if n.endswith(".missing.txt")
-    ] == ["01. Song1 [INDISPONÍVEL].missing.txt"]
+    assert [n for n in os.listdir(res.folder) if n.endswith(".missing.txt")] == [
+        "01. Song1 [INDISPONÍVEL].missing.txt"
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -518,19 +505,13 @@ def test_cabecalho_de_playlist_e_lote(tmp_path, capsys):
     assert "DESTINO" in out and os.path.join("Playlist", "Minha Lista") in out
 
     tidal = TidalDL.__new__(TidalDL)
-    tidal.settings = SimpleNamespace(
-        delay=0, max_workers=1, directory="/musica"
-    )
+    tidal.settings = SimpleNamespace(delay=0, max_workers=1, directory="/musica")
 
     async def handle(url, include_eps=False):
         return True
 
     tidal.handle_url = handle
-    resultado = run(
-        tidal.download_urls(
-            ["https://tidal.com/album/1", "https://tidal.com/album/2"]
-        )
-    )
+    resultado = run(tidal.download_urls(["https://tidal.com/album/1", "https://tidal.com/album/2"]))
     assert resultado == {"ok": 2, "failed": 0}
     out = capsys.readouterr().out
     assert "LOTE" in out and "URLS" in out and "2" in out
@@ -560,11 +541,22 @@ def test_parser_aliases_e_flags_novas():
 def test_stats_artistas_e_json(tmp_path, capsys):
     caminho = str(tmp_path / "t.db")
     db.mark_downloaded(
-        caminho, 1, "album", quality=4, artist="The Beatles", album="Alb",
-        release_date="2021-01-01", file_format="FLAC",
+        caminho,
+        1,
+        "album",
+        quality=4,
+        artist="The Beatles",
+        album="Alb",
+        release_date="2021-01-01",
+        file_format="FLAC",
     )
     db.mark_downloaded(
-        caminho, 2, "track", quality=4, artist="ABBA", title="Song",
+        caminho,
+        2,
+        "track",
+        quality=4,
+        artist="ABBA",
+        title="Song",
         file_format="FLAC",
     )
     paths = {"tidal_db": caminho}
@@ -588,8 +580,7 @@ def test_stats_artistas_e_json(tmp_path, capsys):
 
 
 def _library_args(**kw):
-    base = dict(action="status", TARGET=None, limit=None, fix=False,
-                dry_run=False, json=True)
+    base = dict(action="status", TARGET=None, limit=None, fix=False, dry_run=False, json=True)
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -603,55 +594,72 @@ def test_library_json(tmp_path, capsys):
     run_id = lib.create_sync_run("tidal")
     lib.complete_sync_run(run_id, albums_found=2, albums_new=1)
 
-    assert run(library_cmd.cmd_library(
-        _library_args(action="status"), directory=str(tmp_path), lib=lib
-    )) == 0
+    assert run(library_cmd.cmd_library(_library_args(action="status"), directory=str(tmp_path), lib=lib)) == 0
     status = json.loads(capsys.readouterr().out)
     assert status["presos"] == 1
     assert status["completos_sem_pasta"] == 1
     assert {c["estado"] for c in status["contagens"]} == {"downloading", "complete"}
 
-    assert run(library_cmd.cmd_library(
-        _library_args(action="missing"), directory=str(tmp_path), lib=lib
-    )) == 0
+    assert (
+        run(library_cmd.cmd_library(_library_args(action="missing"), directory=str(tmp_path), lib=lib)) == 0
+    )
     faltando = json.loads(capsys.readouterr().out)
-    assert faltando == [{
-        "id": "1", "artista": "Art", "titulo": "Alb", "estado": "downloading",
-        "bit_depth": 24, "sample_rate": 96.0, "removido_da_conta": False,
-    }]
+    assert faltando == [
+        {
+            "id": "1",
+            "artista": "Art",
+            "titulo": "Alb",
+            "estado": "downloading",
+            "bit_depth": 24,
+            "sample_rate": 96.0,
+            "removido_da_conta": False,
+        }
+    ]
 
-    assert run(library_cmd.cmd_library(
-        _library_args(action="list"), directory=str(tmp_path), lib=lib
-    )) == 0
+    assert run(library_cmd.cmd_library(_library_args(action="list"), directory=str(tmp_path), lib=lib)) == 0
     assert len(json.loads(capsys.readouterr().out)) == 2
 
-    assert run(library_cmd.cmd_library(
-        _library_args(action="history"), directory=str(tmp_path), lib=lib
-    )) == 0
+    assert (
+        run(library_cmd.cmd_library(_library_args(action="history"), directory=str(tmp_path), lib=lib)) == 0
+    )
     historico = json.loads(capsys.readouterr().out)
     assert historico[0]["achados"] == 2 and historico[0]["novos"] == 1
     assert historico[0]["estado"] == "complete"
 
-    assert run(library_cmd.cmd_library(
-        _library_args(action="reconcile", TARGET=str(tmp_path)),
-        directory=str(tmp_path), lib=lib,
-    )) == 0
+    assert (
+        run(
+            library_cmd.cmd_library(
+                _library_args(action="reconcile", TARGET=str(tmp_path)),
+                directory=str(tmp_path),
+                lib=lib,
+            )
+        )
+        == 0
+    )
     reconciliacao = json.loads(capsys.readouterr().out)
     assert reconciliacao["sentinelas_vistas"] == 0
     assert reconciliacao["invalidas"] == []
 
     for action in ("reset-stuck", "unmark"):
-        assert run(library_cmd.cmd_library(
-            _library_args(action=action, TARGET="1"),
-            directory=str(tmp_path), lib=lib,
-        )) == 2
+        assert (
+            run(
+                library_cmd.cmd_library(
+                    _library_args(action=action, TARGET="1"),
+                    directory=str(tmp_path),
+                    lib=lib,
+                )
+            )
+            == 2
+        )
         capsys.readouterr()
 
 
 def test_user_json_sem_segredo(capsys):
     class ApiFalsa:
         creds = SimpleNamespace(
-            user_id="7", country_code="BR", auth_method="pkce",
+            user_id="7",
+            country_code="BR",
+            auth_method="pkce",
             access_token="segredo-que-nao-sai",
         )
 

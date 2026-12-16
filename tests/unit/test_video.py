@@ -22,13 +22,22 @@ def run(c):
 def make(tmp_path, *, video_id=99, handler=None, **kw):
     def default_handler(method, url, params, data, headers):
         if f"videos/{video_id}/playbackinfopostpaywall" in url:
-            return jresp({
-                "assetPresentation": "FULL", "manifestMimeType": "application/vnd.tidal.emu",
-                "manifest": b64('{"urls": ["https://cdn/media.m3u8"]}'),
-            })
+            return jresp(
+                {
+                    "assetPresentation": "FULL",
+                    "manifestMimeType": "application/vnd.tidal.emu",
+                    "manifest": b64('{"urls": ["https://cdn/media.m3u8"]}'),
+                }
+            )
         if f"videos/{video_id}" in url:
-            return jresp({"id": video_id, "title": "Music Video", "artist": {"name": "Artist"},
-                          "releaseDate": "2023-05-01"})
+            return jresp(
+                {
+                    "id": video_id,
+                    "title": "Music Video",
+                    "artist": {"name": "Artist"},
+                    "releaseDate": "2023-05-01",
+                }
+            )
         return jresp({}, 404)
 
     client, backend = make_client(handler or default_handler)
@@ -111,14 +120,21 @@ def test_download_video_falha_de_stream_registra_erro(tmp_path):
 
 
 def test_download_video_com_master_playlist_e_qualidade(tmp_path):
-    master = ("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000\nlow.m3u8\n"
-              "#EXT-X-STREAM-INF:BANDWIDTH=5000000\nhigh.m3u8\n")
+    master = (
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000\nlow.m3u8\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=5000000\nhigh.m3u8\n"
+    )
 
     def handler(method, url, params, data, headers):
         if "playbackinfopostpaywall" in url:
             assert params["videoquality"] == "LOW"
-            return jresp({"assetPresentation": "FULL", "manifestMimeType": "application/vnd.tidal.emu",
-                          "manifest": b64('{"urls": ["https://cdn/master.m3u8"]}')})
+            return jresp(
+                {
+                    "assetPresentation": "FULL",
+                    "manifestMimeType": "application/vnd.tidal.emu",
+                    "manifest": b64('{"urls": ["https://cdn/master.m3u8"]}'),
+                }
+            )
         if "videos/99" in url:
             return jresp({"id": 99, "title": "X", "artist": {"name": "A"}})
         return jresp({}, 404)
@@ -132,7 +148,10 @@ def test_download_video_com_master_playlist_e_qualidade(tmp_path):
 
 def test_download_video_segmentos_criptografados(tmp_path):
     import os as _os
-    pytest.importorskip("cryptography.hazmat.primitives.padding")
+
+    from fakes import exigir_cryptography
+
+    exigir_cryptography()
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from cryptography.hazmat.primitives import padding as _padding
 
@@ -146,15 +165,19 @@ def test_download_video_segmentos_criptografados(tmp_path):
 
     def handler(method, url, params, data, headers):
         if "playbackinfopostpaywall" in url:
-            return jresp({"assetPresentation": "FULL", "manifestMimeType": "application/vnd.tidal.emu",
-                          "manifest": b64('{"urls": ["https://cdn/media.m3u8"]}')})
+            return jresp(
+                {
+                    "assetPresentation": "FULL",
+                    "manifestMimeType": "application/vnd.tidal.emu",
+                    "manifest": b64('{"urls": ["https://cdn/media.m3u8"]}'),
+                }
+            )
         if "videos/99" in url:
             return jresp({"id": 99, "title": "X", "artist": {"name": "A"}})
         return jresp({}, 404)
 
     dl, backend = make(tmp_path, handler=handler)
-    media = ('#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n'
-             '#EXT-X-KEY:METHOD=AES-128,URI="https://cdn/key"\nseg0.ts\n')
+    media = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-KEY:METHOD=AES-128,URI="https://cdn/key"\nseg0.ts\n'
     backend.files["https://cdn/media.m3u8"] = media.encode()
     backend.files["https://cdn/key"] = key
     backend.files["https://cdn/seg0.ts"] = enc(b"conteudo secreto do segmento", 0)

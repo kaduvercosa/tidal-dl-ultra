@@ -22,6 +22,7 @@ def run(c):
 def test_pkce_pair_e_url():
     v, c, k = auth.generate_pkce_pair()
     import hashlib
+
     expect = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
     assert c == expect and len(k) == 16
     url = auth.build_pkce_authorize_url(c, k)
@@ -33,10 +34,13 @@ def test_pkce_pair_e_url():
     assert q["code_challenge_method"] == ["S256"] and q["client_id"] == [auth.CLIENT_ID_PKCE]
 
 
-@pytest.mark.parametrize("value,code", [
-    ("https://tidal.com/android/login/auth?code=abc123&state=x", "abc123"),
-    ("abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz"),
-])
+@pytest.mark.parametrize(
+    "value,code",
+    [
+        ("https://tidal.com/android/login/auth?code=abc123&state=x", "abc123"),
+        ("abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz"),
+    ],
+)
 def test_extract_code(value, code):
     assert auth.extract_code_from_redirect(value) == code
 
@@ -50,12 +54,24 @@ def test_extract_code_invalido(bad):
 def test_exchange_pkce_ok_e_erro():
     def ok(method, url, params, data, headers):
         assert data["grant_type"] == "authorization_code" and data["code_verifier"] == "ver"
-        return jresp({"access_token": "A", "refresh_token": "R", "expires_in": 3600,
-                      "user": {"userId": 9, "countryCode": "BR"}})
+        return jresp(
+            {
+                "access_token": "A",
+                "refresh_token": "R",
+                "expires_in": 3600,
+                "user": {"userId": 9, "countryCode": "BR"},
+            }
+        )
 
     client, _ = make_client(ok)
     c = run(auth.exchange_pkce_code(client, "code", "ver", "key"))
-    assert (c.access_token, c.refresh_token, c.user_id, c.country_code, c.auth_method) == ("A", "R", "9", "BR", "pkce")
+    assert (c.access_token, c.refresh_token, c.user_id, c.country_code, c.auth_method) == (
+        "A",
+        "R",
+        "9",
+        "BR",
+        "pkce",
+    )
     assert 3500 < c.expires_in() <= 3600
 
     client, _ = make_client(lambda *a: jresp({"error_description": "invalid code"}, 400))
@@ -121,14 +137,23 @@ def test_is_stale():
 
 
 def test_login_device_polling_ate_autorizar():
-    polls = [Response(400, {}, json.dumps({"status": 400, "sub_status": 1002}).encode()),
-             Response(400, {}, json.dumps({"error": "authorization_pending"}).encode()),
-             jresp({"access_token": "A", "refresh_token": "R", "expires_in": 5, "user": {"userId": 2}})]
+    polls = [
+        Response(400, {}, json.dumps({"status": 400, "sub_status": 1002}).encode()),
+        Response(400, {}, json.dumps({"error": "authorization_pending"}).encode()),
+        jresp({"access_token": "A", "refresh_token": "R", "expires_in": 5, "user": {"userId": 2}}),
+    ]
 
     def handler(method, url, params, data, headers):
         if url.endswith("device_authorization"):
-            return jresp({"deviceCode": "dc", "userCode": "ABCD", "verificationUriComplete": "link.tidal.com/ABCD",
-                          "interval": 1, "expiresIn": 300})
+            return jresp(
+                {
+                    "deviceCode": "dc",
+                    "userCode": "ABCD",
+                    "verificationUriComplete": "link.tidal.com/ABCD",
+                    "interval": 1,
+                    "expiresIn": 300,
+                }
+            )
         return polls.pop(0)
 
     client, _ = make_client(handler)
@@ -138,7 +163,11 @@ def test_login_device_polling_ate_autorizar():
         sleeps.append(s)
 
     c = run(auth.login_device(client, show_code=lambda u, code: shown.append((u, code)), sleep=sleep))
-    assert c.auth_method == "device_code" and shown == [("https://link.tidal.com/ABCD", "ABCD")] and len(sleeps) == 2
+    assert (
+        c.auth_method == "device_code"
+        and shown == [("https://link.tidal.com/ABCD", "ABCD")]
+        and len(sleeps) == 2
+    )
 
 
 def test_login_device_recusado_e_expirado():
@@ -156,6 +185,7 @@ def test_login_device_recusado_e_expirado():
         run(auth.login_device(client, show_code=lambda *a: None, sleep=sleep))
 
     ticks = iter([0, 1000])  # relógio pula o prazo
+
     def handler2(method, url, params, data, headers):
         if url.endswith("device_authorization"):
             return jresp({"deviceCode": "dc", "userCode": "X", "interval": 1, "expiresIn": 5})
@@ -193,7 +223,9 @@ def test_url_de_login_colada_por_engano_tem_mensagem_propria():
             auth.extract_code_from_redirect(bad)
         assert "URL de LOGIN" in str(e.value)
     with pytest.raises(ValueError) as e:
-        auth.extract_code_from_redirect("https://login.tidal.com/authorize?redirect_uri=https%253A%252F%252Fx&a=1")
+        auth.extract_code_from_redirect(
+            "https://login.tidal.com/authorize?redirect_uri=https%253A%252F%252Fx&a=1"
+        )
     assert "%25" in str(e.value)
 
 
@@ -202,11 +234,17 @@ def test_deep_link_do_app_tambem_serve():
 
 
 def test_login_pkce_repete_pergunta_sem_trocar_o_par_pkce():
-    shown, warned, answers = [], [], iter([
-        "https://login.tidal.com/authorize?code_challenge=x",
-        "",
-        "https://tidal.com/android/login/auth?code=ok123",
-    ])
+    shown, warned, answers = (
+        [],
+        [],
+        iter(
+            [
+                "https://login.tidal.com/authorize?code_challenge=x",
+                "",
+                "https://tidal.com/android/login/auth?code=ok123",
+            ]
+        ),
+    )
     seen = {}
 
     def handler(method, url, params, data, headers):

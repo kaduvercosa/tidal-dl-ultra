@@ -91,13 +91,7 @@ def _fingerprint(caminho: str) -> Optional[str]:
             duracao = 0
 
         def norm(s: str) -> str:
-            return (
-                unicodedata.normalize("NFKD", s)
-                .encode("ASCII", "ignore")
-                .decode("utf-8")
-                .lower()
-                .strip()
-            )
+            return unicodedata.normalize("NFKD", s).encode("ASCII", "ignore").decode("utf-8").lower().strip()
 
         return f"meta_hash:{norm(artista)}|{norm(album)}|{norm(titulo)}|{duracao}"
     except Exception as exc:
@@ -196,17 +190,26 @@ async def cmd_find_duplicates(directory: str) -> int:
     if not acustico:
         _avisar_degradacao(motivo)
     ap = ui.apresentacao()
-    ap.emitir(ap.painel("FAIXAS DUPLICADAS", pares=[
-        ("Pasta", directory),
-        ("Método", "fingerprint de áudio (Chromaprint)" if acustico
-         else "híbrido: AcoustID / metadados"),
-    ]))
+    ap.emitir(
+        ap.painel(
+            "FAIXAS DUPLICADAS",
+            pares=[
+                ("Pasta", directory),
+                (
+                    "Método",
+                    "fingerprint de áudio (Chromaprint)" if acustico else "híbrido: AcoustID / metadados",
+                ),
+            ],
+        )
+    )
     arquivos = await asyncio.to_thread(identidade.listar_audio, directory)
     if not arquivos:
-        ap.emitir(ap.conclusao(
-            f"Nenhum arquivo de áudio encontrado em {directory}.",
-            status="atencao",
-        ))
+        ap.emitir(
+            ap.conclusao(
+                f"Nenhum arquivo de áudio encontrado em {directory}.",
+                status="atencao",
+            )
+        )
         return 0
     ui.info(f"Processando as assinaturas de {len(arquivos)} arquivo(s)...")
 
@@ -223,45 +226,54 @@ async def cmd_find_duplicates(directory: str) -> int:
 
     grupos = {fp: paths for fp, paths in assinaturas.items() if len(paths) > 1}
     if not grupos:
-        ap.emitir(ap.resumo(
-            "Resumo",
-            [
-                ui.LinhaResumo("Arquivos analisados", len(arquivos)),
-                ui.LinhaResumo("Ignorados", ignorados,
-                               "falha total de leitura",
-                               tom="amarelo" if ignorados else "cinza"),
-                ui.LinhaResumo("Grupos de duplicatas", 0, tom="cinza"),
-            ],
-            conclusao="Nenhuma faixa duplicada encontrada.",
-        ))
+        ap.emitir(
+            ap.resumo(
+                "Resumo",
+                [
+                    ui.LinhaResumo("Arquivos analisados", len(arquivos)),
+                    ui.LinhaResumo(
+                        "Ignorados",
+                        ignorados,
+                        "falha total de leitura",
+                        tom="amarelo" if ignorados else "cinza",
+                    ),
+                    ui.LinhaResumo("Grupos de duplicatas", 0, tom="cinza"),
+                ],
+                conclusao="Nenhuma faixa duplicada encontrada.",
+            )
+        )
         return 0
     redundantes = sum(len(paths) - 1 for paths in grupos.values())
     blocos = [
-        ap.bloco_item(ui.BlocoItem(
-            "Grupo idêntico detectado (mesma assinatura de áudio/metadado)",
-            status="atencao",
-            indice=(i, len(grupos)),
-            detalhes=[("Arquivo", caminho) for caminho in paths],
-        ))
+        ap.bloco_item(
+            ui.BlocoItem(
+                "Grupo idêntico detectado (mesma assinatura de áudio/metadado)",
+                status="atencao",
+                indice=(i, len(grupos)),
+                detalhes=[("Arquivo", caminho) for caminho in paths],
+            )
+        )
         for i, paths in enumerate(grupos.values(), start=1)
     ]
-    blocos.append(ap.resumo(
-        "Resumo",
-        [
-            ui.LinhaResumo("Arquivos analisados", len(arquivos)),
-            ui.LinhaResumo("Ignorados", ignorados, "falha total de leitura",
-                           tom="amarelo" if ignorados else "cinza"),
-            ui.LinhaResumo("Grupos de duplicatas", len(grupos), tom="amarelo"),
-            ui.LinhaResumo("Arquivos redundantes", redundantes, tom="amarelo"),
-        ],
-        conclusao=(
-            f"{len(grupos)} grupo(s) de duplicatas encontrados "
-            f"({redundantes} arquivo(s) redundante(s))."
-        ),
-        status_conclusao="atencao",
-        comando="tidal-dl duplicates --mover",
-        rotulo_comando="Para tirar as sobras do caminho",
-    ))
+    blocos.append(
+        ap.resumo(
+            "Resumo",
+            [
+                ui.LinhaResumo("Arquivos analisados", len(arquivos)),
+                ui.LinhaResumo(
+                    "Ignorados", ignorados, "falha total de leitura", tom="amarelo" if ignorados else "cinza"
+                ),
+                ui.LinhaResumo("Grupos de duplicatas", len(grupos), tom="amarelo"),
+                ui.LinhaResumo("Arquivos redundantes", redundantes, tom="amarelo"),
+            ],
+            conclusao=(
+                f"{len(grupos)} grupo(s) de duplicatas encontrados ({redundantes} arquivo(s) redundante(s))."
+            ),
+            status_conclusao="atencao",
+            comando="tidal-dl duplicates --mover",
+            rotulo_comando="Para tirar as sobras do caminho",
+        )
+    )
     ap.emitir(*blocos)
     return 0
 
@@ -327,9 +339,7 @@ def _gravar_diario(diretorio: str, itens: list[dict[str, str]]) -> None:
     os.replace(temporario, caminho)
 
 
-def mover_sobras(
-    diretorio: str, plano: list[tuple[str, list[str]]]
-) -> tuple[int, list[str]]:
+def mover_sobras(diretorio: str, plano: list[tuple[str, list[str]]]) -> tuple[int, list[str]]:
     """Move as sobras para ``diretorio/_duplicatas``; devolve ``(movidos, erros)``."""
     pasta = os.path.join(diretorio, PASTA_SOBRAS)
     os.makedirs(pasta, exist_ok=True)
@@ -394,30 +404,39 @@ def _painel_plano(plano: list[tuple[str, list[str]]], diretorio: str) -> None:
     sobras = sum(len(s) for _f, s in plano)
     ap = ui.apresentacao()
     blocos: list = [
-        ap.painel("FAIXAS DUPLICADAS", pares=[
-            ("Pasta", diretorio),
-            ("Grupos", len(plano)),
-            ("Cópias a mais", sobras),
-        ]),
-        ap.legenda_cores([
-            ("verde", "cópia que fica"),
-            ("amarelo", "sobra (vai para _duplicatas com --mover)"),
-            ("cinza", "nada a alterar"),
-            ("vermelho", "erro"),
-        ]),
+        ap.painel(
+            "FAIXAS DUPLICADAS",
+            pares=[
+                ("Pasta", diretorio),
+                ("Grupos", len(plano)),
+                ("Cópias a mais", sobras),
+            ],
+        ),
+        ap.legenda_cores(
+            [
+                ("verde", "cópia que fica"),
+                ("amarelo", "sobra (vai para _duplicatas com --mover)"),
+                ("cinza", "nada a alterar"),
+                ("vermelho", "erro"),
+            ]
+        ),
     ]
     for i, (fica, outras) in enumerate(plano[:_LISTA_MAX], start=1):
-        blocos.append(ap.bloco_item(ui.BlocoItem(
-            os.path.basename(fica), status="atencao",
-            indice=(i, len(plano)),
-            detalhes=[
-                ("Fica", os.path.relpath(fica, diretorio)),
-                *(("Sobra", os.path.relpath(c, diretorio)) for c in outras),
-            ],
-        )))
+        blocos.append(
+            ap.bloco_item(
+                ui.BlocoItem(
+                    os.path.basename(fica),
+                    status="atencao",
+                    indice=(i, len(plano)),
+                    detalhes=[
+                        ("Fica", os.path.relpath(fica, diretorio)),
+                        *(("Sobra", os.path.relpath(c, diretorio)) for c in outras),
+                    ],
+                )
+            )
+        )
     if len(plano) > _LISTA_MAX:
-        blocos.append(ap.texto(
-            f"… e mais {len(plano) - _LISTA_MAX} grupo(s).", recuo=3))
+        blocos.append(ap.texto(f"… e mais {len(plano) - _LISTA_MAX} grupo(s).", recuo=3))
     ap.emitir(*blocos)
 
 
@@ -456,31 +475,36 @@ def _linha_versao(v: dict[str, Any]) -> str:
 
 def _painel_versoes(diretorio: str, grupos: list[dict[str, Any]]) -> None:
     ap = ui.apresentacao()
-    blocos: list = [ap.painel("MESMA MÚSICA, VERSÕES DIFERENTES", pares=[
-        ("Pasta", diretorio),
-        ("Músicas com mais de uma versão", len(grupos)),
-    ])]
+    blocos: list = [
+        ap.painel(
+            "MESMA MÚSICA, VERSÕES DIFERENTES",
+            pares=[
+                ("Pasta", diretorio),
+                ("Músicas com mais de uma versão", len(grupos)),
+            ],
+        )
+    ]
     if not grupos:
-        blocos.append(ap.conclusao(
-            "Nenhuma música aparece em versões diferentes."))
+        blocos.append(ap.conclusao("Nenhuma música aparece em versões diferentes."))
     for i, grupo in enumerate(grupos[:_LISTA_MAX], start=1):
-        blocos.append(ap.bloco_item(ui.BlocoItem(
-            _cortar(grupo["obra"], 60), status="info",
-            indice=(i, len(grupos)),
-            detalhes=[("Versão", _linha_versao(v)) for v in grupo["versoes"]],
-        )))
+        blocos.append(
+            ap.bloco_item(
+                ui.BlocoItem(
+                    _cortar(grupo["obra"], 60),
+                    status="info",
+                    indice=(i, len(grupos)),
+                    detalhes=[("Versão", _linha_versao(v)) for v in grupo["versoes"]],
+                )
+            )
+        )
     if len(grupos) > _LISTA_MAX:
-        blocos.append(ap.texto(
-            f"… e mais {len(grupos) - _LISTA_MAX} música(s).", recuo=3))
+        blocos.append(ap.texto(f"… e mais {len(grupos) - _LISTA_MAX} música(s).", recuo=3))
     if grupos:
-        blocos.append(ap.texto(
-            "Só informativo: versões diferentes nunca são movidas.", recuo=1))
+        blocos.append(ap.texto("Só informativo: versões diferentes nunca são movidas.", recuo=1))
     ap.emitir(*blocos)
 
 
-async def _mostrar_versoes(
-    diretorio: str, como_json: bool, leitor: Optional[Callable[[str], Any]]
-) -> int:
+async def _mostrar_versoes(diretorio: str, como_json: bool, leitor: Optional[Callable[[str], Any]]) -> int:
     """`--versoes`: a mesma música em gravações diferentes. Só informa."""
     if not os.path.isdir(diretorio):
         ui.error(f"Pasta não encontrada: {diretorio}")
@@ -528,27 +552,29 @@ def _mostrar_historico(db_path: Optional[str], como_json: bool) -> int:
         linhas.append(f"{'FAIXA':<24} {'VEZES':>5}  ÚLTIMA")
         for i in itens:
             linhas.append(
-                f"{_cortar(i.titulo or i.track_id, 24):<24} {i.vezes:>4}x"
-                f"  {historico.dia_e_mes(i.ultima)}"
+                f"{_cortar(i.titulo or i.track_id, 24):<24} {i.vezes:>4}x  {historico.dia_e_mes(i.ultima)}"
             )
         if total > len(itens):
             linhas.append(f"… e mais {total - len(itens)} faixa(s).")
-    blocos: list = [ap.painel(
-        "HISTÓRICO DE FAIXAS",
-        pares=[
-            ("Baixadas mais de uma vez", total),
-            ("ISRC igual, ID diferente", mesmo_isrc),
-        ],
-        linhas=linhas,
-    )]
+    blocos: list = [
+        ap.painel(
+            "HISTÓRICO DE FAIXAS",
+            pares=[
+                ("Baixadas mais de uma vez", total),
+                ("ISRC igual, ID diferente", mesmo_isrc),
+            ],
+            linhas=linhas,
+        )
+    ]
     if not historico.tem_historico(db_path):
-        blocos.append(ap.conclusao(
-            "Ainda não há histórico: ele é gravado a cada download.",
-            status="info",
-        ))
+        blocos.append(
+            ap.conclusao(
+                "Ainda não há histórico: ele é gravado a cada download.",
+                status="info",
+            )
+        )
     elif not total:
-        blocos.append(ap.conclusao(
-            "Nenhuma faixa foi baixada mais de uma vez."))
+        blocos.append(ap.conclusao("Nenhuma faixa foi baixada mais de uma vez."))
     ap.emitir(*blocos)
     return 0
 
@@ -591,10 +617,13 @@ async def cmd_duplicates(
         devolvidos, avisos = desfazer_movimentos(diretorio)
         ap = ui.apresentacao()
         ap.emitir(
-            ap.painel("DUPLICATAS DEVOLVIDAS", pares=[
-                ("Pasta", diretorio),
-                ("Arquivos devolvidos", devolvidos),
-            ]),
+            ap.painel(
+                "DUPLICATAS DEVOLVIDAS",
+                pares=[
+                    ("Pasta", diretorio),
+                    ("Arquivos devolvidos", devolvidos),
+                ],
+            ),
             *(ap.conclusao(aviso, status="atencao") for aviso in avisos),
         )
         return 1 if avisos else 0
@@ -618,21 +647,25 @@ async def cmd_duplicates(
     ap = ui.apresentacao()
     if not getattr(args, "mover", False):
         if not como_json:
-            ap.emitir(ap.comando_sugerido(
-                "tidal-dl duplicates --mover",
-                rotulo="Para tirar as sobras do caminho",
-                sufixo="(nada foi alterado)",
-            ))
+            ap.emitir(
+                ap.comando_sugerido(
+                    "tidal-dl duplicates --mover",
+                    rotulo="Para tirar as sobras do caminho",
+                    sufixo="(nada foi alterado)",
+                )
+            )
         return 0
 
     movidos, erros = mover_sobras(diretorio, plano)
     ap.emitir(
-        ap.painel("SOBRAS MOVIDAS", pares=[
-            ("Movidas", movidos),
-            ("Para", os.path.join(diretorio, PASTA_SOBRAS)),
-        ]),
+        ap.painel(
+            "SOBRAS MOVIDAS",
+            pares=[
+                ("Movidas", movidos),
+                ("Para", os.path.join(diretorio, PASTA_SOBRAS)),
+            ],
+        ),
         *(ap.conclusao(erro, status="erro") for erro in erros[:_LISTA_MAX]),
-        ap.comando_sugerido(
-            "tidal-dl duplicates --desfazer", rotulo="Para devolver tudo"),
+        ap.comando_sugerido("tidal-dl duplicates --desfazer", rotulo="Para devolver tudo"),
     )
     return 1 if erros else 0

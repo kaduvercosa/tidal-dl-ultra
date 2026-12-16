@@ -107,14 +107,16 @@ class NullBar:
 def _load_tqdm():
     try:
         from tqdm import tqdm
+
         return tqdm
     except Exception:
         return None
 
 
 @contextmanager
-def track_bar(total: int, desc: str, *, unit: str = "B", enabled: bool = True,
-              initial: int = 0, tqdm_cls=None) -> Iterator[object]:
+def track_bar(
+    total: int, desc: str, *, unit: str = "B", enabled: bool = True, initial: int = 0, tqdm_cls=None
+) -> Iterator[object]:
     if not enabled or ui.is_quiet():
         bar = NullBar()
         try:

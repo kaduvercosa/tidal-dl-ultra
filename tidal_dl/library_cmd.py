@@ -107,19 +107,20 @@ async def cmd_scan(
     ap = ui.apresentacao()
     pares_cabecalho: list = [("Pasta", root)]
     if dry:
-        pares_cabecalho.append(ui.Par(
-            "SIMULAÇÃO", "nada será gravado (--dry-run)", tom_rotulo="amarelo"))
+        pares_cabecalho.append(ui.Par("SIMULAÇÃO", "nada será gravado (--dry-run)", tom_rotulo="amarelo"))
     else:
         pares_cabecalho.append(("Modo", "aplicar"))
     catalogo_vazio = not lib.get_albums(SOURCE)
     if catalogo_vazio:
-        pares_cabecalho.append((
-            "Catálogo",
-            "vazio: rode `tidal-dl sync-favorites` antes para o scan poder "
-            "casar pastas com seus favoritos (pastas com tag TIDALALBUMID "
-            "ainda serão adotadas; sentinelas do qobuz entram pelo "
-            "`tidal-dl library reconcile`)",
-        ))
+        pares_cabecalho.append(
+            (
+                "Catálogo",
+                "vazio: rode `tidal-dl sync-favorites` antes para o scan poder "
+                "casar pastas com seus favoritos (pastas com tag TIDALALBUMID "
+                "ainda serão adotadas; sentinelas do qobuz entram pelo "
+                "`tidal-dl library reconcile`)",
+            )
+        )
     ap.emitir(ap.painel("SCAN DA BIBLIOTECA", pares=pares_cabecalho))
 
     def progress(i, total, folder):
@@ -144,42 +145,63 @@ async def cmd_scan(
         ui.error(f"Pasta não encontrada: {root}")
         return 1
 
-    blocos: list = [ap.resumo(
-        "Resumo da simulação" if dry else "Resumo",
-        [
-            ui.LinhaResumo("Pastas analisadas", report["scanned"]),
-            ui.LinhaResumo("Já tinham sentinela", report["sentinel_skipped"],
-                           tom="cinza"),
-            ui.LinhaResumo("Marcadas (match certo)", len(report["auto_matched"]),
-                           tom="verde" if report["auto_matched"] else "cinza"),
-            ui.LinhaResumo("Adotadas (tag de ID)", len(report["adopted"]),
-                           tom="verde" if report["adopted"] else "cinza"),
-            ui.LinhaResumo("Incompletas", len(report["incomplete"]),
-                           tom="amarelo" if report["incomplete"] else "cinza"),
-            ui.LinhaResumo("Para revisar", len(report["review"]),
-                           tom="amarelo" if report["review"] else "cinza"),
-            ui.LinhaResumo("Sem match", len(report["unmatched"]),
-                           tom="amarelo" if report["unmatched"] else "cinza"),
-            ui.LinhaResumo("Erros", len(report["failed"]),
-                           tom="vermelho" if report["failed"] else "cinza"),
-        ],
-        conclusao=(
-            "Simulação concluída -- nada foi gravado." if dry
-            else "Scan concluído."
-        ),
-        status_conclusao="erro" if report["failed"] else "alterado",
-        comando="tidal-dl scan" if dry else "",
-        rotulo_comando="Para aplicar de verdade",
-    )]
+    blocos: list = [
+        ap.resumo(
+            "Resumo da simulação" if dry else "Resumo",
+            [
+                ui.LinhaResumo("Pastas analisadas", report["scanned"]),
+                ui.LinhaResumo("Já tinham sentinela", report["sentinel_skipped"], tom="cinza"),
+                ui.LinhaResumo(
+                    "Marcadas (match certo)",
+                    len(report["auto_matched"]),
+                    tom="verde" if report["auto_matched"] else "cinza",
+                ),
+                ui.LinhaResumo(
+                    "Adotadas (tag de ID)",
+                    len(report["adopted"]),
+                    tom="verde" if report["adopted"] else "cinza",
+                ),
+                ui.LinhaResumo(
+                    "Incompletas",
+                    len(report["incomplete"]),
+                    tom="amarelo" if report["incomplete"] else "cinza",
+                ),
+                ui.LinhaResumo(
+                    "Para revisar", len(report["review"]), tom="amarelo" if report["review"] else "cinza"
+                ),
+                ui.LinhaResumo(
+                    "Sem match", len(report["unmatched"]), tom="amarelo" if report["unmatched"] else "cinza"
+                ),
+                ui.LinhaResumo(
+                    "Erros", len(report["failed"]), tom="vermelho" if report["failed"] else "cinza"
+                ),
+            ],
+            conclusao=("Simulação concluída -- nada foi gravado." if dry else "Scan concluído."),
+            status_conclusao="erro" if report["failed"] else "alterado",
+            comando="tidal-dl scan" if dry else "",
+            rotulo_comando="Para aplicar de verdade",
+        )
+    ]
     for item in report["incomplete"]:
-        blocos.append(ap.bloco_item(ui.BlocoItem(
-            f"{item['artist']} - {item['title']}", status="atencao",
-            detalhes=[("Resultado", "incompleto"), ("Pasta", item["folder"])],
-        )))
+        blocos.append(
+            ap.bloco_item(
+                ui.BlocoItem(
+                    f"{item['artist']} - {item['title']}",
+                    status="atencao",
+                    detalhes=[("Resultado", "incompleto"), ("Pasta", item["folder"])],
+                )
+            )
+        )
     for f in report["failed"]:
-        blocos.append(ap.bloco_item(ui.BlocoItem(
-            f["folder"], status="erro", detalhes=[("Erro", f["error"])],
-        )))
+        blocos.append(
+            ap.bloco_item(
+                ui.BlocoItem(
+                    f["folder"],
+                    status="erro",
+                    detalhes=[("Erro", f["error"])],
+                )
+            )
+        )
     ap.emitir(*blocos)
 
     if report["review"] and not dry and _interactive() and not getattr(args, "no_review", False):
@@ -199,26 +221,37 @@ async def cmd_scan(
 
 async def _review_loop(lib: LibraryDB, report: dict, *, sentinel: bool) -> None:
     ap = ui.apresentacao()
-    ap.emitir(ap.painel("REVISÃO MANUAL", pares=[
-        ("Pastas para revisar", len(report["review"])),
-        ("Como responder",
-         "número = confirmar candidato · s = pular · q = sair da revisão"),
-    ]))
-    for n, item in enumerate(report["review"], start=1):
-        ap.emitir(ap.bloco_item(ui.BlocoItem(
-            item["folder"], status="atencao",
-            indice=(n, len(report["review"])),
-            detalhes=[
-                ("Local", f"{item['local_artist'] or '?'} - "
-                          f"{item['local_album']} "
-                          f"({item['local_track_count']} faixas)"),
-                *(
-                    (f"Candidato {i}",
-                     f"{c['artist']} - {c['title']}  [{c['reason']}]")
-                    for i, c in enumerate(item["candidates"], start=1)
-                ),
+    ap.emitir(
+        ap.painel(
+            "REVISÃO MANUAL",
+            pares=[
+                ("Pastas para revisar", len(report["review"])),
+                ("Como responder", "número = confirmar candidato · s = pular · q = sair da revisão"),
             ],
-        )))
+        )
+    )
+    for n, item in enumerate(report["review"], start=1):
+        ap.emitir(
+            ap.bloco_item(
+                ui.BlocoItem(
+                    item["folder"],
+                    status="atencao",
+                    indice=(n, len(report["review"])),
+                    detalhes=[
+                        (
+                            "Local",
+                            f"{item['local_artist'] or '?'} - "
+                            f"{item['local_album']} "
+                            f"({item['local_track_count']} faixas)",
+                        ),
+                        *(
+                            (f"Candidato {i}", f"{c['artist']} - {c['title']}  [{c['reason']}]")
+                            for i, c in enumerate(item["candidates"], start=1)
+                        ),
+                    ],
+                )
+            )
+        )
         while True:
             ans = await _ask("  > ")
             if ans in ("q", "quit", "sair"):
@@ -240,9 +273,7 @@ async def _review_loop(lib: LibraryDB, report: dict, *, sentinel: bool) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def cmd_library(
-    args: Any, *, directory: str, lib: Optional[LibraryDB] = None
-) -> int:
+async def cmd_library(args: Any, *, directory: str, lib: Optional[LibraryDB] = None) -> int:
     lib = lib or LibraryDB(library_db_path())
     action = getattr(args, "action", "status") or "status"
     como_json = bool(getattr(args, "json", False))
@@ -253,15 +284,16 @@ async def cmd_library(
 
     if action == "status":
         if como_json:
-            ui.emit_json({
-                "contagens": [
-                    {"origem": r["source"], "estado": r["download_status"],
-                     "total": r["cnt"]}
-                    for r in lib.status_counts()
-                ],
-                "presos": len(lib.stuck_albums()),
-                "completos_sem_pasta": len(lib.complete_without_folder()),
-            })
+            ui.emit_json(
+                {
+                    "contagens": [
+                        {"origem": r["source"], "estado": r["download_status"], "total": r["cnt"]}
+                        for r in lib.status_counts()
+                    ],
+                    "presos": len(lib.stuck_albums()),
+                    "completos_sem_pasta": len(lib.complete_without_folder()),
+                }
+            )
             return 0
         ap = ui.apresentacao()
         rows = lib.status_counts()
@@ -276,26 +308,29 @@ async def cmd_library(
             return 0
         stuck = lib.stuck_albums()
         nofolder = lib.complete_without_folder()
-        pares_status: list = [
-            (f"{r['source']} / {r['download_status']}", r["cnt"]) for r in rows
-        ]
+        pares_status: list = [(f"{r['source']} / {r['download_status']}", r["cnt"]) for r in rows]
         if stuck:
-            pares_status.append((
-                "Presos",
-                f"{len(stuck)} álbum(ns) em queued/downloading (resto de uma "
-                "execução interrompida)",
-            ))
+            pares_status.append(
+                (
+                    "Presos",
+                    f"{len(stuck)} álbum(ns) em queued/downloading (resto de uma execução interrompida)",
+                )
+            )
         if nofolder:
-            pares_status.append((
-                "Sem pasta",
-                f"{len(nofolder)} álbum(ns) 'complete' sem pasta registrada",
-            ))
+            pares_status.append(
+                (
+                    "Sem pasta",
+                    f"{len(nofolder)} álbum(ns) 'complete' sem pasta registrada",
+                )
+            )
         blocos_status: list = [ap.painel("BIBLIOTECA", pares=pares_status)]
         if stuck:
-            blocos_status.append(ap.comando_sugerido(
-                "tidal-dl library reset-stuck",
-                rotulo="Para devolver os presos a not_downloaded",
-            ))
+            blocos_status.append(
+                ap.comando_sugerido(
+                    "tidal-dl library reset-stuck",
+                    rotulo="Para devolver os presos a not_downloaded",
+                )
+            )
         ap.emitir(*blocos_status)
         return 0
 
@@ -307,18 +342,20 @@ async def cmd_library(
         if limit:
             albums = albums[: int(limit)]
         if como_json:
-            ui.emit_json([
-                {
-                    "id": a["source_album_id"],
-                    "artista": a["artist"],
-                    "titulo": a["title"],
-                    "estado": a["download_status"],
-                    "bit_depth": a.get("bit_depth"),
-                    "sample_rate": a.get("sample_rate"),
-                    "removido_da_conta": bool(a["removed_from_service"]),
-                }
-                for a in albums
-            ])
+            ui.emit_json(
+                [
+                    {
+                        "id": a["source_album_id"],
+                        "artista": a["artist"],
+                        "titulo": a["title"],
+                        "estado": a["download_status"],
+                        "bit_depth": a.get("bit_depth"),
+                        "sample_rate": a.get("sample_rate"),
+                        "removido_da_conta": bool(a["removed_from_service"]),
+                    }
+                    for a in albums
+                ]
+            )
             return 0
         if not albums:
             ui.ok("Nada para listar.")
@@ -326,8 +363,7 @@ async def cmd_library(
         for a in albums:
             extra = " (removido da conta)" if a["removed_from_service"] else ""
             ui.emit_always(
-                f"{a['download_status']:<14} {a['source_album_id']:<16} "
-                f"{_label(a)} {_fmt_quality(a)}{extra}"
+                f"{a['download_status']:<14} {a['source_album_id']:<16} {_label(a)} {_fmt_quality(a)}{extra}"
             )
         ui.info(f"\n{len(albums)} álbum(ns).")
         return 0
@@ -335,18 +371,20 @@ async def cmd_library(
     if action == "history":
         hist = lib.get_sync_history(SOURCE, limit=int(getattr(args, "limit", None) or 10))
         if como_json:
-            ui.emit_json([
-                {
-                    "id": h["id"],
-                    "inicio": h["started_at"],
-                    "estado": h["status"],
-                    "achados": h["albums_found"],
-                    "novos": h["albums_new"],
-                    "removidos": h["albums_removed"],
-                    "baixados": h["albums_downloaded"],
-                }
-                for h in hist
-            ])
+            ui.emit_json(
+                [
+                    {
+                        "id": h["id"],
+                        "inicio": h["started_at"],
+                        "estado": h["status"],
+                        "achados": h["albums_found"],
+                        "novos": h["albums_new"],
+                        "removidos": h["albums_removed"],
+                        "baixados": h["albums_downloaded"],
+                    }
+                    for h in hist
+                ]
+            )
             return 0
         if not hist:
             ui.info("Nenhuma sincronização registrada.")
@@ -373,35 +411,54 @@ async def cmd_library(
             fix_missing=bool(getattr(args, "fix", False)),
         )
         if como_json:
-            ui.emit_json({
-                "sentinelas_vistas": rep["scanned"],
-                "reconciliadas": len(rep["reconciled"]),
-                "invalidas": rep["invalid"],
-                "sem_pasta": rep["missing_on_disk"],
-            })
+            ui.emit_json(
+                {
+                    "sentinelas_vistas": rep["scanned"],
+                    "reconciliadas": len(rep["reconciled"]),
+                    "invalidas": rep["invalid"],
+                    "sem_pasta": rep["missing_on_disk"],
+                }
+            )
             return 1 if rep["invalid"] else 0
         ap = ui.apresentacao()
-        blocos: list = [ap.painel("RECONCILIAÇÃO", pares=[
-            ("Sentinelas vistas", rep["scanned"]),
-            ("Reconciliadas", len(rep["reconciled"])),
-            ("Inválidas", len(rep["invalid"])),
-            ("No catálogo, mas sem pasta", len(rep["missing_on_disk"])),
-        ])]
+        blocos: list = [
+            ap.painel(
+                "RECONCILIAÇÃO",
+                pares=[
+                    ("Sentinelas vistas", rep["scanned"]),
+                    ("Reconciliadas", len(rep["reconciled"])),
+                    ("Inválidas", len(rep["invalid"])),
+                    ("No catálogo, mas sem pasta", len(rep["missing_on_disk"])),
+                ],
+            )
+        ]
         for i in rep["invalid"]:
-            blocos.append(ap.bloco_item(ui.BlocoItem(
-                i["folder"], status="erro", detalhes=[("Erro", i["error"])],
-            )))
+            blocos.append(
+                ap.bloco_item(
+                    ui.BlocoItem(
+                        i["folder"],
+                        status="erro",
+                        detalhes=[("Erro", i["error"])],
+                    )
+                )
+            )
         for m in rep["missing_on_disk"]:
-            blocos.append(ap.bloco_item(ui.BlocoItem(
-                f"{m['artist']} - {m['title']}", status="atencao",
-                detalhes=[("Resultado", "sumiu do disco"),
-                          ("Pasta", m["folder"] or "sem pasta")],
-            )))
+            blocos.append(
+                ap.bloco_item(
+                    ui.BlocoItem(
+                        f"{m['artist']} - {m['title']}",
+                        status="atencao",
+                        detalhes=[("Resultado", "sumiu do disco"), ("Pasta", m["folder"] or "sem pasta")],
+                    )
+                )
+            )
         if rep["missing_on_disk"] and not getattr(args, "fix", False):
-            blocos.append(ap.comando_sugerido(
-                "tidal-dl library reconcile --fix",
-                rotulo="Para devolvê-los a not_downloaded",
-            ))
+            blocos.append(
+                ap.comando_sugerido(
+                    "tidal-dl library reconcile --fix",
+                    rotulo="Para devolvê-los a not_downloaded",
+                )
+            )
         ap.emitir(*blocos)
         return 1 if rep["invalid"] else 0
     if action == "unmark":
@@ -483,30 +540,45 @@ async def cmd_sync_favorites(
             return 1
         r = res["refresh"]
         ap = ui.apresentacao()
-        blocos: list = [ap.painel("SINCRONIZAÇÃO DE FAVORITOS", pares=[
-            ("Total de favoritos na conta", r["total"]),
-            ("Novos adicionados nesta sync", r["new"]),
-            ("Removidos da conta Tidal",
-             r["removed"] if r["complete"] else "n/d (paginação incompleta)"),
-        ])]
+        blocos: list = [
+            ap.painel(
+                "SINCRONIZAÇÃO DE FAVORITOS",
+                pares=[
+                    ("Total de favoritos na conta", r["total"]),
+                    ("Novos adicionados nesta sync", r["new"]),
+                    (
+                        "Removidos da conta Tidal",
+                        r["removed"] if r["complete"] else "n/d (paginação incompleta)",
+                    ),
+                ],
+            )
+        ]
         if r["new_albums"]:
-            blocos.append(ap.painel(
-                f"ÁLBUNS NOVOS ADICIONADOS ({len(r['new_albums'])})",
-                linhas=[f"✔ {_label(a)}" for a in r["new_albums"][:20]],
-            ))
+            blocos.append(
+                ap.painel(
+                    f"ÁLBUNS NOVOS ADICIONADOS ({len(r['new_albums'])})",
+                    linhas=[f"✔ {_label(a)}" for a in r["new_albums"][:20]],
+                )
+            )
         if r["removed_albums"]:
-            blocos.append(ap.painel(
-                f"ÁLBUNS REMOVIDOS ({len(r['removed_albums'])})",
-                linhas=[f"✕ {_label(a)}" for a in r["removed_albums"][:20]],
-            ))
+            blocos.append(
+                ap.painel(
+                    f"ÁLBUNS REMOVIDOS ({len(r['removed_albums'])})",
+                    linhas=[f"✕ {_label(a)}" for a in r["removed_albums"][:20]],
+                )
+            )
         if res["targets"]:
-            blocos.append(ap.painel("RESUMO DO DOWNLOAD", pares=[
-                ("Baixados com sucesso", res["download"]["downloaded"]),
-                ("Falhas", res["download"]["failed"]),
-            ]))
+            blocos.append(
+                ap.painel(
+                    "RESUMO DO DOWNLOAD",
+                    pares=[
+                        ("Baixados com sucesso", res["download"]["downloaded"]),
+                        ("Falhas", res["download"]["failed"]),
+                    ],
+                )
+            )
         if dry:
-            blocos.append(ap.conclusao(
-                "Simulação: nada foi gravado.", status="info"))
+            blocos.append(ap.conclusao("Simulação: nada foi gravado.", status="info"))
         ap.emitir(*blocos)
         if res.get("cancelled"):
             # Cancelar na confirmação não é sucesso (mesma regra do

@@ -58,9 +58,7 @@ def _assinaturas(monkeypatch, por_nome):
 
 
 def _sem_acustico(monkeypatch, motivo="ambos"):
-    monkeypatch.setattr(
-        duplicates_cmd, "_acustico_disponivel", lambda: (False, motivo)
-    )
+    monkeypatch.setattr(duplicates_cmd, "_acustico_disponivel", lambda: (False, motivo))
 
 
 # ---------------------------------------------------------------- parser
@@ -191,9 +189,7 @@ def test_disponibilidade_sem_acoustid_nem_fpcalc(monkeypatch):
 
 def test_disponibilidade_com_tudo(monkeypatch):
     monkeypatch.setitem(sys.modules, "acoustid", SimpleNamespace())
-    monkeypatch.setattr(
-        duplicates_cmd, "encontrar_binario", lambda nome: "/usr/bin/fpcalc"
-    )
+    monkeypatch.setattr(duplicates_cmd, "encontrar_binario", lambda nome: "/usr/bin/fpcalc")
     assert duplicates_cmd._acustico_disponivel() == (True, "")
 
 
@@ -208,12 +204,8 @@ def _acoustid_falso(monkeypatch, por_nome):
             raise RuntimeError("fpcalc falhou")
         return 180.0, valor
 
-    monkeypatch.setitem(
-        sys.modules, "acoustid", SimpleNamespace(fingerprint_file=fingerprint_file)
-    )
-    monkeypatch.setattr(
-        duplicates_cmd, "encontrar_binario", lambda nome: "/usr/bin/fpcalc"
-    )
+    monkeypatch.setitem(sys.modules, "acoustid", SimpleNamespace(fingerprint_file=fingerprint_file))
+    monkeypatch.setattr(duplicates_cmd, "encontrar_binario", lambda nome: "/usr/bin/fpcalc")
 
 
 def test_chromaprint_agrupa_mesmo_com_tags_diferentes(tmp_path, monkeypatch, capsys):

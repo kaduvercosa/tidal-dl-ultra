@@ -42,12 +42,14 @@ def tema_atual() -> Style:
 def tema_prompt_atual() -> Style:
     tema = tema_prompt(ui.padrao.accent)
     cor = "#" + "".join(f"{canal:02x}" for canal in ui.padrao.accent.rgb)
-    tema.update({
-        "frame.border": f"fg:{cor}",
-        "frame.label": f"fg:{cor} bold",
-        "search_box_title": f"fg:{cor} bold",
-        "search_box_info": f"fg:{cor}",
-    })
+    tema.update(
+        {
+            "frame.border": f"fg:{cor}",
+            "frame.label": f"fg:{cor} bold",
+            "search_box_title": f"fg:{cor} bold",
+            "search_box_info": f"fg:{cor}",
+        }
+    )
     return Style.from_dict(tema)
 
 

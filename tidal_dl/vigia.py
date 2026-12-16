@@ -122,9 +122,7 @@ class Vigia:
     def iniciar(self) -> None:
         if self.limite <= 0 or self._thread is not None:
             return
-        self._thread = threading.Thread(
-            target=self._rodar, name="tidal-vigia", daemon=True
-        )
+        self._thread = threading.Thread(target=self._rodar, name="tidal-vigia", daemon=True)
         self._thread.start()
 
     def parar(self) -> None:

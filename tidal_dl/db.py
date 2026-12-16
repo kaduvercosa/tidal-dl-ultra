@@ -47,20 +47,21 @@ def _garantir_schema(path: str) -> None:
         init_db(path)
 
 
-def get_record(path: str, item_id: Any, media_type: Optional[str] = None,
-               quality: Optional[int] = None) -> Optional[dict]:
+def get_record(
+    path: str, item_id: Any, media_type: Optional[str] = None, quality: Optional[int] = None
+) -> Optional[dict]:
     _garantir_schema(path)
     return _dedup.get_record(path, item_id, media_type, quality)
 
 
-def is_downloaded(path: str, item_id: Any, media_type: str = "album",
-                  quality: int = 0) -> Optional[str]:
+def is_downloaded(path: str, item_id: Any, media_type: str = "album", quality: int = 0) -> Optional[str]:
     _garantir_schema(path)
     return _dedup.is_downloaded(path, item_id, media_type, quality)
 
 
-def remove_record(path: str, item_id: Any, media_type: Optional[str] = None,
-                  quality: Optional[int] = None) -> int:
+def remove_record(
+    path: str, item_id: Any, media_type: Optional[str] = None, quality: Optional[int] = None
+) -> int:
     _garantir_schema(path)
     return _dedup.remove_record(path, item_id, media_type, quality)
 
@@ -70,8 +71,9 @@ def purge(path: str) -> int:
     return _dedup.purge(path)
 
 
-async def a_is_downloaded(path: str, item_id: Any, media_type: str = "album",
-                          quality: int = 0) -> Optional[str]:
+async def a_is_downloaded(
+    path: str, item_id: Any, media_type: str = "album", quality: int = 0
+) -> Optional[str]:
     import asyncio
 
     return await asyncio.to_thread(is_downloaded, path, item_id, media_type, quality)

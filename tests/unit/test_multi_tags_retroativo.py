@@ -38,17 +38,27 @@ def flac_minimo(caminho):
 def _semear(path):
     gravar_tags(
         path,
-        {"TITLE": "Faixa", "ARTIST": "A, B", "ALBUMARTIST": "A, B",
-         "ARTISTSORT": "B, A"},
+        {"TITLE": "Faixa", "ARTIST": "A, B", "ALBUMARTIST": "A, B", "ARTISTSORT": "B, A"},
         opcoes=SEM_QUEBRA,
     )
     return path
 
 
 def _args(**kwargs):
-    base = dict(DIR=None, dry_run=False, limit=None, max_workers=1,
-                resume=False, incremental=False, no_undo=True, undo=None,
-                undo_list=False, undo_force=False, offline=True, force=False)
+    base = dict(
+        DIR=None,
+        dry_run=False,
+        limit=None,
+        max_workers=1,
+        resume=False,
+        incremental=False,
+        no_undo=True,
+        undo=None,
+        undo_list=False,
+        undo_force=False,
+        offline=True,
+        force=False,
+    )
     base.update(kwargs)
     return SimpleNamespace(**base)
 
@@ -78,8 +88,7 @@ def test_flag_vence_config_nos_dois_sentidos():
     assert desligado_no_config.apply_args(args).multi_value_tags is True
     # Sem flag, o config manda.
     args = parser.parse_args(["tags"])
-    assert TidalDLSettings(multi_value_tags=True).apply_args(
-        args).multi_value_tags is True
+    assert TidalDLSettings(multi_value_tags=True).apply_args(args).multi_value_tags is True
 
 
 # -------------------------------------------------------------------- offline
@@ -87,8 +96,7 @@ def test_flag_vence_config_nos_dois_sentidos():
 
 def test_offline_desligado_nao_divide(tmp_path):
     path = _semear(flac_minimo(tmp_path / "a.flac"))
-    resultado = processar_arquivo(
-        path, settings=TidalDLSettings(multi_value_tags=False))
+    resultado = processar_arquivo(path, settings=TidalDLSettings(multi_value_tags=False))
     lidas = ler_tags(path)
     assert lidas["ARTIST"] == ["A, B"]  # texto único, como no download
     assert lidas["ALBUMARTIST"] == ["A, B"]
@@ -112,19 +120,25 @@ def test_offline_ligado_divide(tmp_path):
 
 def test_cmd_tags_offline_cabecalho_e_modo(tmp_path, capsys):
     path = _semear(flac_minimo(tmp_path / "a.flac"))
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path)), directory=str(tmp_path),
-        settings=TidalDLSettings(multi_value_tags=False),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path)),
+            directory=str(tmp_path),
+            settings=TidalDLSettings(multi_value_tags=False),
+        )
+    )
     assert rc == 0
     out = capsys.readouterr().out
     assert "Multi-tags" in out and "DESATIVADO" in out
     assert ler_tags(path)["ARTIST"] == ["A, B"]
 
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path)), directory=str(tmp_path),
-        settings=TidalDLSettings(multi_value_tags=True),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path)),
+            directory=str(tmp_path),
+            settings=TidalDLSettings(multi_value_tags=True),
+        )
+    )
     assert rc == 0
     out = capsys.readouterr().out
     assert "Multi-tags" in out and "ATIVADO" in out
@@ -136,26 +150,29 @@ def test_cmd_tags_offline_cabecalho_e_modo(tmp_path, capsys):
 
 def test_build_tags_sort_em_lista_quando_ligado():
     album = Album(
-        id=999, title="Álbum", artist=Artist(7, "The Art"),
-        artists=[Artist(7, "The Art", type="MAIN"),
-                 Artist(8, "Outro", type="MAIN")],
-        release_date="2024-05-01", number_of_tracks=10,
+        id=999,
+        title="Álbum",
+        artist=Artist(7, "The Art"),
+        artists=[Artist(7, "The Art", type="MAIN"), Artist(8, "Outro", type="MAIN")],
+        release_date="2024-05-01",
+        number_of_tracks=10,
     )
     track = Track(
-        id=123, title="Faixa", artist=Artist(7, "The Art"),
+        id=123,
+        title="Faixa",
+        artist=Artist(7, "The Art"),
         artists=[Artist(7, "The Art"), Artist(9, "Convidado")],
-        album_id=999, track_number=3,
+        album_id=999,
+        track_number=3,
     )
-    tags = metadata.build_tags(
-        track, album, None, settings=TidalDLSettings(multi_value_tags=True))
+    tags = metadata.build_tags(track, album, None, settings=TidalDLSettings(multi_value_tags=True))
     assert tags["ARTIST"] == ["The Art", "Convidado"]
     assert tags["ARTISTSORT"] == ["Art, The", "Convidado"]
     assert tags["ALBUMARTIST"] == ["The Art", "Outro"]
     assert tags["ALBUMARTISTSORT"] == ["Art, The", "Outro"]
 
     # Desligado: tudo texto único, como sempre foi.
-    tags = metadata.build_tags(
-        track, album, None, settings=TidalDLSettings(multi_value_tags=False))
+    tags = metadata.build_tags(track, album, None, settings=TidalDLSettings(multi_value_tags=False))
     assert tags["ARTIST"] == "The Art, Convidado"
     assert tags["ARTISTSORT"] == "Art, The, Convidado"
     assert tags["ALBUMARTISTSORT"] == "Art, The, Outro"

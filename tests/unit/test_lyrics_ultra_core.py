@@ -33,28 +33,39 @@ class _EngineFalsa:
 
 
 def _candidata(texto="[00:01.00] la", fonte="LRCLIB"):
-    return SimpleNamespace(text=texto, source=fonte, synchronized=True,
-                           bilingual=False, language="unknown")
+    return SimpleNamespace(text=texto, source=fonte, synchronized=True, bilingual=False, language="unknown")
 
 
 def test_sem_fallback_so_tidal():
     buscador = ly.BuscadorLetras(engine=_EngineFalsa(_candidata()))
-    resultado = _run(buscador.buscar(
-        resposta_tidal={"lyrics": "plana", "subtitles": "[00:01.00] la"},
-        artist="A", title="T", fallback=False,
-    ))
+    resultado = _run(
+        buscador.buscar(
+            resposta_tidal={"lyrics": "plana", "subtitles": "[00:01.00] la"},
+            artist="A",
+            title="T",
+            fallback=False,
+        )
+    )
     assert (resultado.plain, resultado.lrc, resultado.source) == (
-        "plana", "[00:01.00] la", "Tidal",
+        "plana",
+        "[00:01.00] la",
+        "Tidal",
     )
 
 
 def test_cascata_entrega_sincronizada_e_plana_derivada():
     engine = _EngineFalsa(_candidata("[00:01.00] oi\n[00:02.00] tchau", "BiniLyrics"))
     buscador = ly.BuscadorLetras(engine=engine)
-    resultado = _run(buscador.buscar(
-        resposta_tidal={}, artist="A", title="T", album="Alb",
-        isrc="BR123", duration=200,
-    ))
+    resultado = _run(
+        buscador.buscar(
+            resposta_tidal={},
+            artist="A",
+            title="T",
+            album="Alb",
+            isrc="BR123",
+            duration=200,
+        )
+    )
     assert resultado.source == "BiniLyrics"
     assert resultado.lrc.startswith("[00:01.00]")
     assert resultado.plain == "oi\ntchau"
@@ -63,11 +74,17 @@ def test_cascata_entrega_sincronizada_e_plana_derivada():
 
 def test_plana_do_tidal_e_reserva_quando_cascata_nao_acha():
     buscador = ly.BuscadorLetras(engine=_EngineFalsa(None))
-    resultado = _run(buscador.buscar(
-        resposta_tidal={"lyrics": "só plana"}, artist="A", title="T",
-    ))
+    resultado = _run(
+        buscador.buscar(
+            resposta_tidal={"lyrics": "só plana"},
+            artist="A",
+            title="T",
+        )
+    )
     assert (resultado.plain, resultado.lrc, resultado.source) == (
-        "só plana", None, "Tidal",
+        "só plana",
+        None,
+        "Tidal",
     )
 
 
@@ -86,15 +103,20 @@ def test_reserva_plana_lrclib_quando_nada_mais_acha():
 
 def test_cascata_quebrada_nao_derruba_e_cai_para_reserva():
     buscador = ly.BuscadorLetras(engine=_EngineFalsa(erro=RuntimeError("boom")))
-    resultado = _run(buscador.buscar(
-        resposta_tidal={"lyrics": "plana"}, artist="A", title="T",
-    ))
+    resultado = _run(
+        buscador.buscar(
+            resposta_tidal={"lyrics": "plana"},
+            artist="A",
+            title="T",
+        )
+    )
     assert resultado.plain == "plana" and resultado.source == "Tidal"
 
 
 def test_opcoes_de_settings():
-    st = TidalDLSettings(lyrics_providers="musixmatch, lrclib",
-                         lyrics_word_sync=True, lyrics_translation_lang="")
+    st = TidalDLSettings(
+        lyrics_providers="musixmatch, lrclib", lyrics_word_sync=True, lyrics_translation_lang=""
+    )
     opcoes = ly.opcoes_de_settings(st)
     assert opcoes.lyrics_providers == ("musixmatch", "lrclib")
     assert opcoes.lyrics_word_sync is True
@@ -111,7 +133,8 @@ def _engine_real(monkeypatch, **settings):
         if nome == "_provider_tidal":
             continue
         monkeypatch.setattr(
-            engine, nome,
+            engine,
+            nome,
             lambda query, nome=nome: chamadas.append(nome) or None,
         )
     return engine, chamadas
@@ -122,7 +145,10 @@ def test_engine_tidal_e_primeiro_provedor(monkeypatch):
     assert engine.PROVIDERS[0] == "_provider_tidal"
     assert "_provider_qobuz" not in engine.PROVIDERS
     candidata = engine.buscar(
-        {"lyrics": "la", "subtitles": "[00:01.00] la"}, "A", "T", "Alb",
+        {"lyrics": "la", "subtitles": "[00:01.00] la"},
+        "A",
+        "T",
+        "Alb",
     )
     assert candidata.source == "Tidal"
     assert chamadas == []  # achou no Tidal: cascata nem foi consultada
@@ -142,7 +168,10 @@ def test_engine_traducao_bilingue_vence_reserva_do_tidal(monkeypatch):
     bilingue.bilingual = True
     monkeypatch.setattr(engine, "_provider_musixmatch", lambda query: bilingue)
     candidata = engine.buscar(
-        {"subtitles": "[00:01.00] la"}, "A", "T", "Alb",
+        {"subtitles": "[00:01.00] la"},
+        "A",
+        "T",
+        "Alb",
     )
     assert candidata.source == "Musixmatch" and candidata.bilingual
     engine.close()
@@ -151,7 +180,10 @@ def test_engine_traducao_bilingue_vence_reserva_do_tidal(monkeypatch):
 def test_engine_sem_bilingue_entrega_reserva_do_tidal(monkeypatch):
     engine, _ = _engine_real(monkeypatch)
     candidata = engine.buscar(
-        {"subtitles": "[00:01.00] la"}, "A", "T", "Alb",
+        {"subtitles": "[00:01.00] la"},
+        "A",
+        "T",
+        "Alb",
     )
     assert candidata.source == "Tidal"
     engine.close()

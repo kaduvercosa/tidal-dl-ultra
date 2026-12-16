@@ -53,6 +53,7 @@ def _is_dolby_stream(stream: Stream) -> bool:
     codec = (stream.codec or "").lower()
     return stream.audio_mode.upper() == DOLBY_ATMOS_TIER or any(token in codec for token in DOLBY_CODECS)
 
+
 def _inteiro_positivo(valor: Any) -> Optional[int]:
     """``int`` positivo de verdade, ou ``None`` (lixo não vira qualidade)."""
     if isinstance(valor, bool):
@@ -221,9 +222,7 @@ async def resolve_stream(
             is_dolby = _is_dolby_stream(stream)
             returned_rank = QUALITY_BY_NAME.get((stream.quality or "").upper())
             if not is_dolby and returned_rank is not None and returned_rank < rank:
-                motivo = QualityUnavailable(
-                    f"tier {name} devolveu {stream.quality}, abaixo do solicitado"
-                )
+                motivo = QualityUnavailable(f"tier {name} devolveu {stream.quality}, abaixo do solicitado")
                 if not allow_fallback:
                     raise motivo
                 # A API já entregou um stream válido num tier inferior:
@@ -236,7 +235,8 @@ async def resolve_stream(
             if atmos_expected and not is_dolby:
                 logger.debug(
                     "faixa %s: catálogo indicava Atmos, mas playback PCM entregou %s",
-                    track_id, name,
+                    track_id,
+                    name,
                 )
             return stream
         except PreviewOnly:

@@ -8,24 +8,29 @@ import pytest
 from tidal_dl import utils as u
 
 
-@pytest.mark.parametrize("url,expected", [
-    ("https://tidal.com/browse/album/123", ("album", "123")),
-    ("https://listen.tidal.com/album/1/track/2", ("track", "2")),
-    ("tidal.com/track/9", ("track", "9")),
-    ("https://tidal.com/browse/playlist/abcd-1234", ("playlist", "abcd-1234")),
-    ("tidal://album/55", ("album", "55")),
-    ("https://tidal.com/browse/artist/77?x=1", ("artist", "77")),
-    ("https://open.spotify.com/album/1", None),
-    ("https://tidal.com/browse/mix/abc", None),
-    ("https://tidal.com/browse/album/abc", None),
-    ("", None),
-])
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        ("https://tidal.com/browse/album/123", ("album", "123")),
+        ("https://listen.tidal.com/album/1/track/2", ("track", "2")),
+        ("tidal.com/track/9", ("track", "9")),
+        ("https://tidal.com/browse/playlist/abcd-1234", ("playlist", "abcd-1234")),
+        ("tidal://album/55", ("album", "55")),
+        ("https://tidal.com/browse/artist/77?x=1", ("artist", "77")),
+        ("https://open.spotify.com/album/1", None),
+        ("https://tidal.com/browse/mix/abc", None),
+        ("https://tidal.com/browse/album/abc", None),
+        ("", None),
+    ],
+)
 def test_parse_url(url, expected):
     assert u.parse_url(url) == expected
 
 
 def test_sanitize_component():
-    assert u.sanitize_component("AC/DC: Back In Black?.") == "AC／DC： Back In Black？"  # fullwidth, igual ao qobuz
+    assert (
+        u.sanitize_component("AC/DC: Back In Black?.") == "AC／DC： Back In Black？"
+    )  # fullwidth, igual ao qobuz
     assert u.sanitize_component("CON") == "_CON"
     assert u.sanitize_component("   ") == "_"
     assert len(u.sanitize_component("x" * 500)) == 200

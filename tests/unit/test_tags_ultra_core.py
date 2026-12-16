@@ -96,8 +96,8 @@ TAGS_DOWNLOAD = {
     "DATE": "2020-05-01",
     "LABEL": "Selo X",
     "COMMENT": "Fonte: Tidal\nFaixa Tidal: https://tidal.com/track/999\n"
-               "Álbum Tidal: https://tidal.com/album/888\n"
-               "Artista Tidal: https://tidal.com/artist/77",
+    "Álbum Tidal: https://tidal.com/album/888\n"
+    "Artista Tidal: https://tidal.com/artist/77",
     "ISRC": "US1234567890",
     "BARCODE": "1234567890123",
     "BPM": "120",
@@ -119,17 +119,24 @@ def test_vocabulario_tidal():
     vocab = md.vocabulario_tidal()
     assert vocab.chaves_id == ("TIDALTRACKID", "TIDALALBUMID")
     assert vocab.campos_link == (
-        "TIDAL_TRACK_URL", "TIDAL_ALBUM_URL", "TIDAL_ARTIST_URL",
+        "TIDAL_TRACK_URL",
+        "TIDAL_ALBUM_URL",
+        "TIDAL_ARTIST_URL",
         # Links Apple Music do lote 5, mesmas tags do qobuz.
-        "APPLE_MUSIC_TRACK_URL", "APPLE_MUSIC_ALBUM_URL",
+        "APPLE_MUSIC_TRACK_URL",
+        "APPLE_MUSIC_ALBUM_URL",
     )
 
 
 def test_tag_flac_preserva_desconhecidas_e_texto_unico(tmp_path):
     # Igual ao qobuz: retaguear não apaga vocabulário alheio/desconhecido.
     path = flac_minimo(tmp_path / "a.flac")
-    gravar_tags(path, {"QOBUZTRACKID": "555", "CHAVE_DESCONHECIDA": "fica", "YEAR": "1999"},
-                capa=png_minimo(100, 100), vocabulario=VOCAB_QOBUZ)
+    gravar_tags(
+        path,
+        {"QOBUZTRACKID": "555", "CHAVE_DESCONHECIDA": "fica", "YEAR": "1999"},
+        capa=png_minimo(100, 100),
+        vocabulario=VOCAB_QOBUZ,
+    )
     md.tag_file(path, TAGS_DOWNLOAD, cover=png_minimo())
     lidas = ler_tags(path, md.vocabulario_tidal())
     assert lidas["QOBUZTRACKID"] == ["555"] and lidas["CHAVE_DESCONHECIDA"] == ["fica"]
@@ -154,8 +161,12 @@ def test_tag_flac_sem_capa_nova_preserva_capa_existente(tmp_path):
 
 def test_tag_m4a_preserva_desconhecidas_sem_inventar_disco_e_freeform(tmp_path):
     path = m4a_minimo(tmp_path / "a.m4a")
-    gravar_tags(path, {"QOBUZTRACKID": "555", "TITLE": "Antes", "YEAR": "1999"},
-                capa=png_minimo(), vocabulario=VOCAB_QOBUZ)
+    gravar_tags(
+        path,
+        {"QOBUZTRACKID": "555", "TITLE": "Antes", "YEAR": "1999"},
+        capa=png_minimo(),
+        vocabulario=VOCAB_QOBUZ,
+    )
     md.tag_m4a(path, TAGS_DOWNLOAD)
     lidas = ler_tags(path, md.vocabulario_tidal())
     assert lidas["QOBUZTRACKID"] == ["555"]  # preservação igual ao qobuz
@@ -242,8 +253,7 @@ def test_link_tags_tidal_derivadas_do_comment(arquivo):
         arquivo,
         {
             "TITLE": "Faixa",
-            "COMMENT": "Faixa Tidal: https://tidal.com/track/999\n"
-                       "Álbum Tidal: https://tidal.com/album/888",
+            "COMMENT": "Faixa Tidal: https://tidal.com/track/999\nÁlbum Tidal: https://tidal.com/album/888",
             "TIDALTRACKID": "999",
         },
         opcoes=SEM_QUEBRA,
@@ -257,8 +267,7 @@ def test_link_tags_tidal_derivadas_do_comment(arquivo):
 
 def test_link_tag_tidal_orfa_sai_na_normalizacao(tmp_path):
     path = flac_minimo(tmp_path / "a.flac")
-    gravar_tags(path, {"TITLE": "Faixa", "TIDAL_TRACK_URL": "https://tidal.com/track/1"},
-                opcoes=SEM_QUEBRA)
+    gravar_tags(path, {"TITLE": "Faixa", "TIDAL_TRACK_URL": "https://tidal.com/track/1"}, opcoes=SEM_QUEBRA)
     processar_arquivo(path)
     assert "TIDAL_TRACK_URL" not in ler_tags(path, md.vocabulario_tidal())
 
@@ -274,8 +283,7 @@ def test_dry_run_mostra_e_nao_altera(arquivo):
 
 def test_ja_normalizado_sem_mudancas(tmp_path):
     path = flac_minimo(tmp_path / "a.flac")
-    gravar_tags(path, {"TITLE": "Faixa", "ARTIST": ["A", "B"],
-                       "DATE": "2020-05-01", "YEAR": "2020"})
+    gravar_tags(path, {"TITLE": "Faixa", "ARTIST": ["A", "B"], "DATE": "2020-05-01", "YEAR": "2020"})
     assert processar_arquivo(path).mudancas == []
     lidas = ler_tags(path)
     assert lidas["DATE"] == ["2020-05-01"] and lidas["YEAR"] == ["2020"]
@@ -288,8 +296,7 @@ def test_cmd_tags_varre_pasta_e_ignora_mp4(tmp_path, capsys):
     (tmp_path / "notas.txt").write_text("nada")
     bytes_video = open(video, "rb").read()
     args = SimpleNamespace(DIR=str(tmp_path), dry_run=False, limit=None)
-    assert asyncio.run(cmd_tags(args, directory=str(tmp_path),
-                                settings=MULTI)) == 0
+    assert asyncio.run(cmd_tags(args, directory=str(tmp_path), settings=MULTI)) == 0
     out = capsys.readouterr().out
     assert "TAGS RETROATIVAS" in out and "Regravados" in out
     for ext in CRIADORES:
@@ -302,8 +309,7 @@ def test_cmd_tags_varre_pasta_e_ignora_mp4(tmp_path, capsys):
 def test_cmd_tags_dry_run_e_pasta_inexistente(tmp_path, capsys):
     _semear_qobuz(flac_minimo(tmp_path / "a.flac"))
     args = SimpleNamespace(DIR=str(tmp_path), dry_run=True, limit=1)
-    assert asyncio.run(cmd_tags(args, directory=str(tmp_path),
-                                settings=MULTI)) == 0
+    assert asyncio.run(cmd_tags(args, directory=str(tmp_path), settings=MULTI)) == 0
     out = capsys.readouterr().out
     assert "simulação" in out and "ARTIST:" in out
     assert ler_tags(str(tmp_path / "a.flac"), VOCAB_QOBUZ)["ARTIST"] == ["A, B"]
@@ -313,8 +319,7 @@ def test_cmd_tags_dry_run_e_pasta_inexistente(tmp_path, capsys):
 
 def test_nome_com_virgula_nao_e_quebrado(tmp_path):
     path = flac_minimo(tmp_path / "a.flac")
-    gravar_tags(path, {"TITLE": "Faixa", "ARTIST": "Tyler, The Creator, Outro"},
-                opcoes=SEM_QUEBRA)
+    gravar_tags(path, {"TITLE": "Faixa", "ARTIST": "Tyler, The Creator, Outro"}, opcoes=SEM_QUEBRA)
     processar_arquivo(path, settings=MULTI)
     assert ler_tags(path)["ARTIST"] == ["Tyler, The Creator", "Outro"]
 

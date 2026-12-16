@@ -71,9 +71,7 @@ def _mais_nova(remota: str, instalada: str) -> bool:
     return _tupla_versao(remota) > _tupla_versao(instalada)
 
 
-def nova_versao_disponivel(
-    atual: Optional[str] = None, timeout: float = 2.0
-) -> Optional[str]:
+def nova_versao_disponivel(atual: Optional[str] = None, timeout: float = 2.0) -> Optional[str]:
     """A versão do PyPI (texto) se for MAIS NOVA que a instalada; senão None."""
     instalada = __version__ if atual is None else atual
     remota = ultima_versao_pypi(timeout=timeout)
@@ -109,9 +107,7 @@ def como_instalado(
         return "docker"
     if direct_url == "__ler__":
         try:
-            direct_url = metadata.distribution(PACOTE).read_text(
-                "direct_url.json"
-            )
+            direct_url = metadata.distribution(PACOTE).read_text("direct_url.json")
         except (metadata.PackageNotFoundError, OSError):
             direct_url = None
     if direct_url:
@@ -203,8 +199,7 @@ def cmd_update(
             ui.emit_json({"instalada": instalada, "erro": type(erro).__name__})
         else:
             ui.error(
-                "Não consegui consultar o PyPI "
-                f"({type(erro).__name__}). Confira a internet ou use --proxy."
+                f"Não consegui consultar o PyPI ({type(erro).__name__}). Confira a internet ou use --proxy."
             )
         return 1
 

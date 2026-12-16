@@ -116,16 +116,13 @@ def test_nada_configurado_fica_desligado():
 def test_comando_que_nao_baixa_nao_liga():
     ns = _args(command="stats", webhook="http://x")
     assert hooks.preparar(ns, None, "tidal", ambiente={}) is None
-    for comando in ("dl", "lucky", "search", "interactive", "i", "fun",
-                    "sync-favorites", "sf"):
+    for comando in ("dl", "lucky", "search", "interactive", "i", "fun", "sync-favorites", "sf"):
         assert comando in hooks.COMANDOS_DE_DOWNLOAD
 
 
 def test_rescan_desconhecido_avisa_e_dedup(_limpo):
     # navidrome é apelido de subsonic (lote 3); desconhecido avisa.
-    c = hooks.carregar(
-        _args(rescan="Plex, jellyfin,plex,navidrome,desconhecido"), None, "tidal", {}
-    )
+    c = hooks.carregar(_args(rescan="Plex, jellyfin,plex,navidrome,desconhecido"), None, "tidal", {})
     assert c.rescan == ("plex", "jellyfin", "subsonic")
     assert any("desconhecido" in a for a in _limpo)
 
@@ -134,9 +131,7 @@ def test_eventos_desconhecidos_avisam_e_caem_no_padrao(_limpo):
     c = hooks.carregar(_args(), _config(ntfy_events="inventado"), "tidal", {})
     assert c.ntfy_eventos == ("sessao_concluida",)
     assert any("inventado" in a for a in _limpo)
-    c = hooks.carregar(
-        _args(), _config(webhook_events="faixa,sessao_concluida"), "tidal", {}
-    )
+    c = hooks.carregar(_args(), _config(webhook_events="faixa,sessao_concluida"), "tidal", {})
     assert c.webhook_eventos == ("faixa", "sessao_concluida")
 
 
@@ -181,12 +176,21 @@ def test_ajuda_do_dl_mostra_grupo_de_hooks(capsys):
 # Segredos fora da tabela de padrões
 # ----------------------------------------------------------------------------
 SEGREDOS = (
-    "webhook_url", "webhook_secret", "ntfy", "ntfy_token",
-    "plex_token", "jellyfin_api_key",
+    "webhook_url",
+    "webhook_secret",
+    "ntfy",
+    "ntfy_token",
+    "plex_token",
+    "jellyfin_api_key",
 )
 VISIVEIS = (
-    "hook_http_timeout", "webhook_events", "ntfy_events", "rescan",
-    "plex_url", "plex_section", "jellyfin_url",
+    "hook_http_timeout",
+    "webhook_events",
+    "ntfy_events",
+    "rescan",
+    "plex_url",
+    "plex_section",
+    "jellyfin_url",
 )
 
 
@@ -215,8 +219,7 @@ def test_config_get_set_completar_e_show_sem_segredos(tmp_path, capsys, monkeypa
     paths = {"config_file": cfg_file}
 
     def acao(**kw):
-        base = dict(acao=None, chave=None, valor=None, show=False,
-                    reset=False, nova=False)
+        base = dict(acao=None, chave=None, valor=None, show=False, reset=False, nova=False)
         base.update(kw)
         return cli._cmd_config_acao(argparse.Namespace(**base), paths)
 
@@ -245,16 +248,27 @@ def test_config_get_set_completar_e_show_sem_segredos(tmp_path, capsys, monkeypa
 # ----------------------------------------------------------------------------
 def test_texto_de_notificacao():
     t, m, problema = hooks.texto_evento(
-        {"evento": "sessao_concluida", "ok": True, "lancamentos": 2,
-         "faixas_novas": 9, "faixas_falhas": 1, "lancamentos_incompletos": 1,
-         "duracao_s": 125}
+        {
+            "evento": "sessao_concluida",
+            "ok": True,
+            "lancamentos": 2,
+            "faixas_novas": 9,
+            "faixas_falhas": 1,
+            "lancamentos_incompletos": 1,
+            "duracao_s": 125,
+        }
     )
     assert problema and t == "Tidal-DL: sessão concluída com falhas"
     assert "9 faixa(s) nova(s)" in m and "2 min 05 s" in m
     t, m, problema = hooks.texto_evento(
-        {"evento": "lancamento_concluido", "titulo": "X", "artista": "Y",
-         "completo": True, "resumo": {"total": 3, "concluidas": 3},
-         "qualidade": {"formato": "FLAC", "bit_depth": 24, "sampling_rate": 96}}
+        {
+            "evento": "lancamento_concluido",
+            "titulo": "X",
+            "artista": "Y",
+            "completo": True,
+            "resumo": {"total": 3, "concluidas": 3},
+            "qualidade": {"formato": "FLAC", "bit_depth": 24, "sampling_rate": 96},
+        }
     )
     assert not problema and t == "Concluído: X"
     assert m == "Y · 3/3 faixas · FLAC 24/96"
@@ -283,29 +297,24 @@ def test_webhook_sem_segredo_nao_assina():
 
 def test_webhook_falha_avisa_sem_vazar_a_url(_limpo):
     cliente = ClienteFalso(status=500)
-    assert run(hooks.enviar_webhook(
-        cliente, "http://h/token-secreto", {"evento": "x"})) is False
+    assert run(hooks.enviar_webhook(cliente, "http://h/token-secreto", {"evento": "x"})) is False
     assert any("HTTP 500" in a for a in _limpo)
     assert not any("token-secreto" in a for a in _limpo)
     cliente = ClienteFalso(erro=ConnectionError("boom http://h/token-secreto"))
-    assert run(hooks.enviar_webhook(
-        cliente, "http://h/token-secreto", {"evento": "x"})) is False
+    assert run(hooks.enviar_webhook(cliente, "http://h/token-secreto", {"evento": "x"})) is False
     assert not any("token-secreto" in a for a in _limpo)
 
 
 def test_separar_ntfy():
     assert hooks.separar_ntfy("meu-topico") == ("https://ntfy.sh", "meu-topico")
-    assert hooks.separar_ntfy("https://n.exemplo.com/meu") == (
-        "https://n.exemplo.com", "meu")
-    assert hooks.separar_ntfy("https://x.com/ntfy/meu/") == (
-        "https://x.com/ntfy", "meu")
+    assert hooks.separar_ntfy("https://n.exemplo.com/meu") == ("https://n.exemplo.com", "meu")
+    assert hooks.separar_ntfy("https://x.com/ntfy/meu/") == ("https://x.com/ntfy", "meu")
     assert hooks.separar_ntfy("https://n.exemplo.com") == ("https://n.exemplo.com", "")
 
 
 def test_ntfy_payload_e_token():
     cliente = ClienteFalso()
-    ev = {"evento": "sessao_concluida", "ok": True, "lancamentos": 1,
-          "faixas_novas": 2}
+    ev = {"evento": "sessao_concluida", "ok": True, "lancamentos": 1, "faixas_novas": 2}
     assert run(hooks.enviar_ntfy(cliente, "topico", ev, token="tk")) is True
     _m, url, kw = cliente.chamadas[0]
     assert url == "https://ntfy.sh"
@@ -319,8 +328,7 @@ def test_ntfy_payload_e_token():
 
 
 def test_ntfy_sem_topico_avisa(_limpo):
-    assert run(hooks.enviar_ntfy(
-        ClienteFalso(), "https://n.com", {"evento": "x"})) is False
+    assert run(hooks.enviar_ntfy(ClienteFalso(), "https://n.com", {"evento": "x"})) is False
     assert any("tópico" in a for a in _limpo)
 
 
@@ -329,8 +337,10 @@ def test_ntfy_sem_topico_avisa(_limpo):
 # ----------------------------------------------------------------------------
 def test_rescan_plex_varias_secoes():
     cfg = hooks.ConfigHooks(
-        rescan=("plex",), plex_url="http://plex:32400/",
-        plex_token="tk", plex_section="3, 5",
+        rescan=("plex",),
+        plex_url="http://plex:32400/",
+        plex_token="tk",
+        plex_section="3, 5",
     )
     cliente = ClienteFalso()
     ok, detalhe = run(hooks.reescanear(cliente, cfg))["plex"]
@@ -345,7 +355,8 @@ def test_rescan_plex_varias_secoes():
 
 def test_rescan_jellyfin():
     cfg = hooks.ConfigHooks(
-        rescan=("jellyfin",), jellyfin_url="http://jf:8096",
+        rescan=("jellyfin",),
+        jellyfin_url="http://jf:8096",
         jellyfin_api_key="chave",
     )
     cliente = ClienteFalso(status=204)
@@ -366,8 +377,12 @@ def test_rescan_com_config_faltando_explica():
 
 def test_rescan_um_servidor_caindo_nao_derruba_os_outros():
     cfg = hooks.ConfigHooks(
-        rescan=("plex", "jellyfin"), plex_url="http://p", plex_token="tk",
-        plex_section="1", jellyfin_url="http://j", jellyfin_api_key="k",
+        rescan=("plex", "jellyfin"),
+        plex_url="http://p",
+        plex_token="tk",
+        plex_section="1",
+        jellyfin_url="http://j",
+        jellyfin_api_key="k",
     )
 
     class Metade(ClienteFalso):
@@ -389,27 +404,36 @@ def test_eventos_payload_e_totais_da_sessao(tmp_path):
     events.lancamento_iniciado(pasta, "album", "Album", "Art", 10, 2)
     events.lancamento_iniciado(pasta, "album", "Album", "Art", 10, 2)  # dedup
     events.faixa(pasta, "01/02", 1, "f1", "Art", "concluido")
-    events.faixa(pasta, "02/02", 2, "f2", "Art", "concluido",
-                 events.MOTIVO_EXISTENTE)
+    events.faixa(pasta, "02/02", 2, "f2", "Art", "concluido", events.MOTIVO_EXISTENTE)
     events.lancamento_concluido(
-        pasta, True, tipo="album", tipo_lancamento="Single", titulo="Album",
-        artista="Art", item_id=10, url="https://tidal.com/album/10",
-        resumo={"total": 2, "concluidas": 2, "puladas": 1, "falhas": 0,
-                "pendentes": 0},
+        pasta,
+        True,
+        tipo="album",
+        tipo_lancamento="Single",
+        titulo="Album",
+        artista="Art",
+        item_id=10,
+        url="https://tidal.com/album/10",
+        resumo={"total": 2, "concluidas": 2, "puladas": 1, "falhas": 0, "pendentes": 0},
         faixas_novas=1,
         qualidade={"formato": "FLAC", "bit_depth": 24, "sampling_rate": 96},
     )
     resumo = events.sessao_concluida(True)
     nomes = [e["evento"] for e in vistos]
-    assert nomes == ["sessao_iniciada", "lancamento_iniciado", "faixa", "faixa",
-                     "lancamento_concluido", "sessao_concluida"]
+    assert nomes == [
+        "sessao_iniciada",
+        "lancamento_iniciado",
+        "faixa",
+        "faixa",
+        "lancamento_concluido",
+        "sessao_concluida",
+    ]
     assert all(e["v"] == 1 and e["ts"] for e in vistos)
     assert vistos[2]["nova"] is True and vistos[3]["nova"] is False
     fim = vistos[4]
     assert fim["tipo_lancamento"] == "Single" and fim["completo"] is True
     assert fim["resumo"]["total"] == 2 and fim["faixas_novas"] == 1
-    assert fim["qualidade"] == {"formato": "FLAC", "bit_depth": 24,
-                                "sampling_rate": 96}
+    assert fim["qualidade"] == {"formato": "FLAC", "bit_depth": 24, "sampling_rate": 96}
     assert resumo["lancamentos"] == 1 and resumo["faixas_novas"] == 1
     assert vistos[-1]["ok"] is True and vistos[-1]["interrompida"] is False
 
@@ -428,9 +452,15 @@ def test_assinante_quebrado_nao_derruba():
 def _montar(**flags):
     cliente = ClienteFalso(status=204)
     cfg = hooks.ConfigHooks(
-        webhook_url="http://h/x", ntfy="topico", rescan=("plex", "jellyfin"),
-        plex_url="http://p", plex_token="tk", plex_section="1",
-        jellyfin_url="http://j", jellyfin_api_key="k", **flags,
+        webhook_url="http://h/x",
+        ntfy="topico",
+        rescan=("plex", "jellyfin"),
+        plex_url="http://p",
+        plex_token="tk",
+        plex_section="1",
+        jellyfin_url="http://j",
+        jellyfin_api_key="k",
+        **flags,
     )
     auto = hooks.Automacao(cfg, cliente_factory=lambda _t: cliente)
     auto.iniciar()
@@ -442,13 +472,21 @@ def _baixar(tmp_path, nome="Album", novas=1, completo=True):
     for i in range(novas):
         events.faixa(trabalho, f"{i:02d}", i, f"f{i}", "Art", "concluido")
     if novas == 0:
-        events.faixa(trabalho, "01", 1, "f", "Art", "concluido",
-                     events.MOTIVO_EXISTENTE)
+        events.faixa(trabalho, "01", 1, "f", "Art", "concluido", events.MOTIVO_EXISTENTE)
     events.lancamento_concluido(
-        str(tmp_path / nome), completo, tipo="album", titulo=nome,
-        artista="Art", item_id=10,
-        resumo={"total": max(novas, 1), "concluidas": max(novas, 1),
-                "puladas": 0 if novas else 1, "falhas": 0, "pendentes": 0},
+        str(tmp_path / nome),
+        completo,
+        tipo="album",
+        titulo=nome,
+        artista="Art",
+        item_id=10,
+        resumo={
+            "total": max(novas, 1),
+            "concluidas": max(novas, 1),
+            "puladas": 0 if novas else 1,
+            "falhas": 0,
+            "pendentes": 0,
+        },
         faixas_novas=novas,
     )
 
@@ -500,8 +538,7 @@ def test_ctrl_c_nao_usa_rede(tmp_path):
         return cliente, vistos
 
     cliente, vistos = run(cenario())
-    assert [c for c in cliente.chamadas
-            if "refresh" in c[1].lower() or c[1] == "https://ntfy.sh"] == []
+    assert [c for c in cliente.chamadas if "refresh" in c[1].lower() or c[1] == "https://ntfy.sh"] == []
     assert vistos[-1]["evento"] == "sessao_concluida"
     assert vistos[-1]["interrompida"] is True
 
@@ -535,7 +572,9 @@ def test_preparar_e_encerrar_sessao_completa(tmp_path, monkeypatch):
         auto = hooks.preparar(
             _args(webhook="http://h/x", ntfy="topico", rescan="plex"),
             _config(plex_url="http://p", plex_token="tk", plex_section="2"),
-            "tidal", "0.3.1", {},
+            "tidal",
+            "0.3.1",
+            {},
         )
         assert auto is not None
         _baixar(tmp_path)
@@ -569,8 +608,7 @@ def test_downloader_emite_eventos_do_album(tmp_path):
     assert fim["titulo"] == "Alb" and fim["artista"] == "Art"
     assert fim["id"] == 10 and fim["url"] == "https://tidal.com/album/10"
     assert fim["completo"] is True and fim["faixas_novas"] == 2
-    assert fim["resumo"] == {"total": 2, "concluidas": 2, "puladas": 0,
-                             "falhas": 0, "pendentes": 0}
+    assert fim["resumo"] == {"total": 2, "concluidas": 2, "puladas": 0, "falhas": 0, "pendentes": 0}
     # Agregado explícito + campos legados (uniforme).
     assert fim["qualidade"]["formato"] == "FLAC"
     assert fim["qualidade"]["bit_depth"] == 24
@@ -578,8 +616,7 @@ def test_downloader_emite_eventos_do_album(tmp_path):
     assert fim["qualidade"]["quality_tag"] == "FLAC 24/96"
     assert fim["qualidade"]["misto"] is False
     assert fim["qualidade"]["grupos"] == [
-        {"rotulo": "24bit/96kHz", "formato": "FLAC", "bit_depth": 24,
-         "sampling_rate": 96, "faixas": 2}
+        {"rotulo": "24bit/96kHz", "formato": "FLAC", "bit_depth": 24, "sampling_rate": 96, "faixas": 2}
     ]
     assert fim["pasta"] == res.folder
 

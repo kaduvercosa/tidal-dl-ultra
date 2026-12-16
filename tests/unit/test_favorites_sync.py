@@ -18,12 +18,19 @@ class FakeAPI:
         if self.fail_on_call == self.calls:
             raise RuntimeError("rede caiu")
         total = len(self.albums) if self.total is None else self.total
-        return Page(self.albums[offset:offset + limit], total, limit, offset)
+        return Page(self.albums[offset : offset + limit], total, limit, offset)
 
 
 def _entry(i, **kw):
-    item = {"id": i, "title": f"T{i}", "artist": {"name": "A"}, "numberOfTracks": 10, "releaseDate": "2020-01-02",
-            "cover": "aa-bb", "upc": f"u{i}"}
+    item = {
+        "id": i,
+        "title": f"T{i}",
+        "artist": {"name": "A"},
+        "numberOfTracks": 10,
+        "releaseDate": "2020-01-02",
+        "cover": "aa-bb",
+        "upc": f"u{i}",
+    }
     item.update(kw)
     return {"created": "2024-01-01T00:00:00", "item": item}
 
@@ -55,7 +62,9 @@ def test_lista_vazia_e_completa():
 
 def test_erro_de_rede_propaga():
     with pytest.raises(fs.FavoritesFetchError):
-        asyncio.run(fs.fetch_all_favorite_albums(FakeAPI([_entry(i) for i in range(4)], fail_on_call=2), page_size=2))
+        asyncio.run(
+            fs.fetch_all_favorite_albums(FakeAPI([_entry(i) for i in range(4)], fail_on_call=2), page_size=2)
+        )
 
 
 def test_diff_novos_e_removidos(lib):
@@ -88,7 +97,11 @@ def test_run_sync_baixa_novos_e_historico(tmp_path, lib):
         return album_id == "1"
 
     res = asyncio.run(fs.run_sync(lib, FakeAPI([_entry(1), _entry(2)]), download_new=True, download_fn=dl))
-    assert sorted(baixados) == ["1", "2"] and res["download"]["downloaded"] == 1 and res["download"]["failed"] == 1
+    assert (
+        sorted(baixados) == ["1", "2"]
+        and res["download"]["downloaded"] == 1
+        and res["download"]["failed"] == 1
+    )
     assert lib.get_album_by_source_id("tidal", "1")["download_status"] == "complete"
     assert lib.get_album_by_source_id("tidal", "2")["download_status"] == "failed"
     assert lib.get_sync_history("tidal")[0]["albums_new"] == 2
@@ -96,6 +109,7 @@ def test_run_sync_baixa_novos_e_historico(tmp_path, lib):
 
 def test_usa_caminho_do_banco_de_dedup(tmp_path, lib):
     from tidal_dl import db, sentinel
+
     pasta = tmp_path / "Disco"
     pasta.mkdir()
     dbp = str(tmp_path / "t.db")
@@ -122,7 +136,12 @@ def test_confirmacao_negada_e_limit(lib):
     async def no(_):
         return False
 
-    assert asyncio.run(fs.run_sync(lib, FakeAPI([_entry(1)]), download_new=True, download_fn=dl, confirm=no))["targets"] == 0
+    assert (
+        asyncio.run(fs.run_sync(lib, FakeAPI([_entry(1)]), download_new=True, download_fn=dl, confirm=no))[
+            "targets"
+        ]
+        == 0
+    )
     for i in range(3):
         lib.upsert_album("tidal", f"x{i}", f"T{i}", "A")
     assert len(fs.pick_download_targets(lib, missing=True, limit=2)) == 2

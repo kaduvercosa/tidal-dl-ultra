@@ -52,7 +52,9 @@ class ColoredArgumentParser(argparse.ArgumentParser):
         self._eh_raiz = False
         self._nome_comando = ""
         self.add_argument(
-            "-h", "--help", action="help",
+            "-h",
+            "--help",
+            action="help",
             help="mostra a ajuda geral (ou de um comando)",
         )
 
@@ -63,7 +65,7 @@ class ColoredArgumentParser(argparse.ArgumentParser):
         uso = self.format_usage().strip()
         for prefixo in ("usage: ", "Uso: "):
             if uso.startswith(prefixo):
-                uso = uso[len(prefixo):]
+                uso = uso[len(prefixo) :]
                 break
         # Usage curto da raiz, igual ao qobuz; subcomando mantém o seu.
         if self._eh_raiz:
@@ -78,10 +80,12 @@ class ColoredArgumentParser(argparse.ArgumentParser):
             if comandos:
                 blocos.append(ap.titulo_secao("Comandos"))
                 blocos.append(ap.texto(", ".join(comandos), recuo=1))
-                blocos.append(ap.comando_sugerido(
-                    "tidal-dl <comando> -h",
-                    rotulo="Ajuda de um comando",
-                ))
+                blocos.append(
+                    ap.comando_sugerido(
+                        "tidal-dl <comando> -h",
+                        rotulo="Ajuda de um comando",
+                    )
+                )
         sys.stderr.write(ap.juntar(*blocos) + "\n")
         raise SystemExit(2)
 
@@ -115,7 +119,7 @@ class ColoredArgumentParser(argparse.ArgumentParser):
         uso = self.format_usage().strip()
         for prefixo in ("usage: ", "Uso: "):
             if uso.startswith(prefixo):
-                uso = uso[len(prefixo):]
+                uso = uso[len(prefixo) :]
                 break
         grupos = []
         for grupo in self._action_groups:
@@ -167,7 +171,8 @@ def _traduzir_erro(message: str) -> str:
     texto = str(message)
     m = re.match(
         r"argument \S+: invalid choice: ('[^']*') \(choose from .*\)$",
-        texto, re.DOTALL,
+        texto,
+        re.DOTALL,
     )
     if m:
         return f"comando inválido: {m.group(1)}"
@@ -180,19 +185,16 @@ def _traduzir_erro(message: str) -> str:
     m = re.match(r"argument (\S+): expected one argument$", texto)
     if m:
         return f"a opção {m.group(1)} precisa de um valor"
-    m = re.match(
-        r"argument (\S+): invalid (\w+) value: ('[^']*')$", texto)
+    m = re.match(r"argument (\S+): invalid (\w+) value: ('[^']*')$", texto)
     if m:
         return f"valor inválido para {m.group(1)}: {m.group(3)}"
     m = re.match(
         r"argument (\S+): invalid choice: ('[^']*') \(choose from ([^)]*)\)$",
-        texto, re.DOTALL,
+        texto,
+        re.DOTALL,
     )
     if m:
-        return (
-            f"valor inválido para {m.group(1)}: {m.group(2)} "
-            f"(escolha entre {m.group(3)})"
-        )
+        return f"valor inválido para {m.group(1)}: {m.group(2)} (escolha entre {m.group(3)})"
     return texto
 
 
@@ -244,23 +246,26 @@ def _add_ui_args(parser, suppress=False):
     """``--ui`` (densidade) + ``--layout`` (seletor), globais e por comando."""
     padrao = argparse.SUPPRESS if suppress else None
     parser.add_argument(
-        "--ui", dest="ui", default=padrao,
+        "--ui",
+        dest="ui",
+        default=padrao,
         choices=[*UI_DENSIDADES, *UI_LAYOUTS_ANTIGOS],
         help="densidade visual: auto detecta a largura; compact usa "
-             "cartões para celular/iPad; comfortable privilegia detalhes "
-             "(cartao|compacto|tabela, valores antigos, viram --layout)",
+        "cartões para celular/iPad; comfortable privilegia detalhes "
+        "(cartao|compacto|tabela, valores antigos, viram --layout)",
     )
     parser.add_argument(
-        "--layout", "--interactive-layout", dest="interactive_layout",
-        default=padrao, choices=list(LAYOUTS_SELETOR),
+        "--layout",
+        "--interactive-layout",
+        dest="interactive_layout",
+        default=padrao,
+        choices=list(LAYOUTS_SELETOR),
         help="layout do seletor interativo (interactive_layout no config.ini)",
     )
 
 
 def _quality_help() -> str:
     return "qualidade: " + "; ".join(f"{k}={v}" for k, v in QUALITY_LABELS.items())
-
-
 
 
 # Os 24 toggles --no-*-tag + --no-link-tags, com os textos do qobuz.
@@ -317,13 +322,9 @@ def _numero_lucky(texto: str) -> int:
     try:
         numero = int(texto)
     except ValueError:
-        raise argparse.ArgumentTypeError(
-            f"-n precisa ser um número inteiro (recebido: {texto!r})"
-        ) from None
+        raise argparse.ArgumentTypeError(f"-n precisa ser um número inteiro (recebido: {texto!r})") from None
     if numero < 1:
-        raise argparse.ArgumentTypeError(
-            f"-n precisa ser pelo menos 1 (recebido: {numero})"
-        )
+        raise argparse.ArgumentTypeError(f"-n precisa ser pelo menos 1 (recebido: {numero})")
     return numero
 
 
@@ -343,9 +344,7 @@ def _inteiro_na_faixa(nome: str, minimo: int):
                 f"{nome} precisa ser um número inteiro (recebido: {texto!r})"
             ) from None
         if numero < minimo:
-            raise argparse.ArgumentTypeError(
-                f"{nome} precisa ser pelo menos {minimo} (recebido: {numero})"
-            )
+            raise argparse.ArgumentTypeError(f"{nome} precisa ser pelo menos {minimo} (recebido: {numero})")
         return numero
 
     return converter
@@ -360,9 +359,7 @@ def _limiar_fuzzy(texto: str) -> float:
             f"--fuzzy-threshold precisa ser um número (recebido: {texto!r})"
         ) from None
     if not 0.0 <= numero <= 1.0:
-        raise argparse.ArgumentTypeError(
-            f"--fuzzy-threshold precisa ficar entre 0 e 1 (recebido: {numero})"
-        )
+        raise argparse.ArgumentTypeError(f"--fuzzy-threshold precisa ficar entre 0 e 1 (recebido: {numero})")
     return numero
 
 
@@ -379,153 +376,335 @@ def _provedor_de_letra(texto: str) -> tuple[str, ...]:
 def _add_provedor_arg(p) -> None:  # parser ou grupo de argumentos
     """--provedor NOME[,NOME]: restringe a busca de letras (lyrics e downloads)."""
     p.add_argument(
-        "--provedor", "--lyrics-provider", dest="lyrics_providers",
-        action="extend", type=_provedor_de_letra, metavar="NOME",
+        "--provedor",
+        "--lyrics-provider",
+        dest="lyrics_providers",
+        action="extend",
+        type=_provedor_de_letra,
+        metavar="NOME",
         default=argparse.SUPPRESS,
         help="busca letras só nesta fonte: tidal, lrcred, betterlyrics, "
-             "binilyrics, musixmatch, unison, lyricsplus, simpmusic, lrclib, "
-             "kugou ou megalobiz (vários: separe por vírgula ou repita a opção; "
-             "a ordem da cascata não muda). Sem a opção, usa todas. Também lê "
-             "lyrics_providers do config.ini",
+        "binilyrics, musixmatch, unison, lyricsplus, simpmusic, lrclib, "
+        "kugou ou megalobiz (vários: separe por vírgula ou repita a opção; "
+        "a ordem da cascata não muda). Sem a opção, usa todas. Também lê "
+        "lyrics_providers do config.ini",
     )
+
 
 def add_common_arg(p: argparse.ArgumentParser) -> None:
     """Opções compartilhadas por todo comando que baixa, agrupadas por
     assunto na ajuda (mesmos grupos do qobuz-dl-ultra)."""
     p.paineis_extras = [PAINEL_CHAVES]  # type: ignore[attr-defined]
     qualidade = p.add_argument_group("qualidade e execução")
-    qualidade.add_argument("-q", "--quality", metavar="N", type=int, choices=range(5), default=None,
-                   help=_quality_help())
-    qualidade.add_argument("--video-quality", choices=["low", "medium", "high", "LOW", "MEDIUM", "HIGH"],
-                   default=None, help="qualidade de vídeo (padrão: high)")
-    qualidade.add_argument("--no-fallback", action="store_true", default=False,
-                   help="falha em vez de baixar em qualidade menor quando a pedida não existir")
-    qualidade.add_argument("--remux", choices=["auto", "python", "ffmpeg", "none"], default=None,
-                   help="como converter o DASH em FLAC (auto = Python puro, ffmpeg como plano B)")
+    qualidade.add_argument(
+        "-q", "--quality", metavar="N", type=int, choices=range(5), default=None, help=_quality_help()
+    )
+    qualidade.add_argument(
+        "--video-quality",
+        choices=["low", "medium", "high", "LOW", "MEDIUM", "HIGH"],
+        default=None,
+        help="qualidade de vídeo (padrão: high)",
+    )
+    qualidade.add_argument(
+        "--no-fallback",
+        action="store_true",
+        default=False,
+        help="falha em vez de baixar em qualidade menor quando a pedida não existir",
+    )
+    qualidade.add_argument(
+        "--remux",
+        choices=["auto", "python", "ffmpeg", "none"],
+        default=None,
+        help="como converter o DASH em FLAC (auto = Python puro, ffmpeg como plano B)",
+    )
     qualidade.add_argument("--no-db", action="store_true", default=False, help="ignora o banco de dedup")
-    qualidade.add_argument("--no-progress", action="store_true", default=False,
-                   help="sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false)")
-    qualidade.add_argument("--progress-json", action="store_true", default=False,
-                   help="progresso em JSON (uma linha por evento, com ts, p/ scripts)")
+    qualidade.add_argument(
+        "--no-progress",
+        action="store_true",
+        default=False,
+        help="sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false)",
+    )
+    qualidade.add_argument(
+        "--progress-json",
+        action="store_true",
+        default=False,
+        help="progresso em JSON (uma linha por evento, com ts, p/ scripts)",
+    )
     pastas = p.add_argument_group("pastas e nomes")
     pastas.add_argument("-d", "--directory", metavar="PASTA", default=None, help="pasta de downloads")
-    pastas.add_argument("--video-directory", metavar="PASTA", default=None,
-                   help="pasta de downloads de vídeo (padrão: TidalVideos)")
-    pastas.add_argument("-ff", "--folder-format", metavar="FORMATO", default=None,
-                   help="formato do nome da pasta (chaves no fim desta ajuda)")
-    pastas.add_argument("-tf", "--track-format", metavar="FORMATO", default=None,
-                   help="formato do nome da faixa (chaves no fim desta ajuda)")
-    pastas.add_argument("--no-sentinel", action="store_true", default=False,
-                   help="não grava .streamrip.json nas pastas")
-    pastas.add_argument("-fbff", "--fallback-folder-format", metavar="PADRÃO", default=None,
-                   help="padrão alternativo (fallback) para pastas quando o formato principal falhar")
+    pastas.add_argument(
+        "--video-directory",
+        metavar="PASTA",
+        default=None,
+        help="pasta de downloads de vídeo (padrão: TidalVideos)",
+    )
+    pastas.add_argument(
+        "-ff",
+        "--folder-format",
+        metavar="FORMATO",
+        default=None,
+        help="formato do nome da pasta (chaves no fim desta ajuda)",
+    )
+    pastas.add_argument(
+        "-tf",
+        "--track-format",
+        metavar="FORMATO",
+        default=None,
+        help="formato do nome da faixa (chaves no fim desta ajuda)",
+    )
+    pastas.add_argument(
+        "--no-sentinel", action="store_true", default=False, help="não grava .streamrip.json nas pastas"
+    )
+    pastas.add_argument(
+        "-fbff",
+        "--fallback-folder-format",
+        metavar="PADRÃO",
+        default=None,
+        help="padrão alternativo (fallback) para pastas quando o formato principal falhar",
+    )
     selecao = p.add_argument_group("opções de seleção")
-    selecao.add_argument("--albums-only", action="store_true", default=False,
-                   help="não baixa singles, EPs ou lançamentos de vários artistas (VA)")
-    selecao.add_argument("--no-m3u", action="store_true", default=False,
-                   help="não cria arquivos .m3u8 ao baixar playlists")
-    selecao.add_argument("-s", "--smart-discography", action="store_true", default=False,
-                   help="tenta filtrar álbuns de spam/tributos ao buscar a discografia de um artista")
-    selecao.add_argument("--playlist-as-albums", action="store_true", default=False,
-                   help="baixa itens de playlist usando a estrutura de pastas do álbum de origem")
-    selecao.add_argument("--filter-label", metavar="GRAVADORA", default=None,
-                   help="baixa só lançamentos desta gravadora (nome; o Tidal não expõe ID de gravadora)")
+    selecao.add_argument(
+        "--albums-only",
+        action="store_true",
+        default=False,
+        help="não baixa singles, EPs ou lançamentos de vários artistas (VA)",
+    )
+    selecao.add_argument(
+        "--no-m3u", action="store_true", default=False, help="não cria arquivos .m3u8 ao baixar playlists"
+    )
+    selecao.add_argument(
+        "-s",
+        "--smart-discography",
+        action="store_true",
+        default=False,
+        help="tenta filtrar álbuns de spam/tributos ao buscar a discografia de um artista",
+    )
+    selecao.add_argument(
+        "--playlist-as-albums",
+        action="store_true",
+        default=False,
+        help="baixa itens de playlist usando a estrutura de pastas do álbum de origem",
+    )
+    selecao.add_argument(
+        "--filter-label",
+        metavar="GRAVADORA",
+        default=None,
+        help="baixa só lançamentos desta gravadora (nome; o Tidal não expõe ID de gravadora)",
+    )
     discos = p.add_argument_group("opções para múltiplos discos")
-    discos.add_argument("--multiple-disc-prefix", default=None, metavar="PREFIXO",
-                   help="prefixo da subpasta de disco (padrão: CD, ou multiple_disc_prefix do config.ini)")
-    discos.add_argument("--multiple-disc-one-dir", action="store_true", default=False,
-                   help="armazena todos os discos no mesmo diretório base")
-    discos.add_argument("--multiple-disc-track-format", default=None, metavar="FORMATO",
-                   help="formato da faixa para lançamentos com múltiplos discos (vale com --multiple-disc-one-dir)")
-    discos.add_argument("--continuous-track-numbers", dest="continuous_track_numbers",
-                   action="store_true", default=False,
-                   help="grava o número da faixa seguido em álbuns com vários discos "
-                        "(1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL "
-                        "continuam gravados (ou continuous_track_numbers = true no config.ini)")
+    discos.add_argument(
+        "--multiple-disc-prefix",
+        default=None,
+        metavar="PREFIXO",
+        help="prefixo da subpasta de disco (padrão: CD, ou multiple_disc_prefix do config.ini)",
+    )
+    discos.add_argument(
+        "--multiple-disc-one-dir",
+        action="store_true",
+        default=False,
+        help="armazena todos os discos no mesmo diretório base",
+    )
+    discos.add_argument(
+        "--multiple-disc-track-format",
+        default=None,
+        metavar="FORMATO",
+        help="formato da faixa para lançamentos com múltiplos discos (vale com --multiple-disc-one-dir)",
+    )
+    discos.add_argument(
+        "--continuous-track-numbers",
+        dest="continuous_track_numbers",
+        action="store_true",
+        default=False,
+        help="grava o número da faixa seguido em álbuns com vários discos "
+        "(1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL "
+        "continuam gravados (ou continuous_track_numbers = true no config.ini)",
+    )
     letras = p.add_argument_group("letras e capa")
     letras.add_argument("--no-lyrics", action="store_true", default=False, help="não busca letras")
-    letras.add_argument("--no-lyrics-fallback", action="store_true", default=False,
-                   help="não completa letras faltantes no Tidal usando Musixmatch/LRCLIB")
-    letras.add_argument("--only-synced-lyrics", dest="only_synced_lyrics",
-                   action="store_true", default=False,
-                   help="só grava letra sincronizada (descarta a plana; "
-                        "ou only_synced_lyrics = true no config.ini)")
-    letras.add_argument("--no-lrc-files", action="store_true", default=False,
-                   help="não salva letras sincronizadas em arquivos .lrc externos")
-    letras.add_argument("--no-embed-lyrics", action="store_true", default=False,
-                   help="não embute letras nas tags do arquivo de áudio (salva apenas como .lrc)")
+    letras.add_argument(
+        "--no-lyrics-fallback",
+        action="store_true",
+        default=False,
+        help="não completa letras faltantes no Tidal usando Musixmatch/LRCLIB",
+    )
+    letras.add_argument(
+        "--only-synced-lyrics",
+        dest="only_synced_lyrics",
+        action="store_true",
+        default=False,
+        help="só grava letra sincronizada (descarta a plana; ou only_synced_lyrics = true no config.ini)",
+    )
+    letras.add_argument(
+        "--no-lrc-files",
+        action="store_true",
+        default=False,
+        help="não salva letras sincronizadas em arquivos .lrc externos",
+    )
+    letras.add_argument(
+        "--no-embed-lyrics",
+        action="store_true",
+        default=False,
+        help="não embute letras nas tags do arquivo de áudio (salva apenas como .lrc)",
+    )
     _add_provedor_arg(letras)
-    letras.add_argument("--lyrics-word-sync", action="store_true", default=False,
-                   help="grava letras sincronizadas por palavra (LRC estendido) quando a "
-                        "fonte oferece; a maioria dos players só lê por linha")
-    letras.add_argument("-e", "--embed-art", action="store_true", default=False,
-                   help="embute a capa no arquivo de áudio")
-    letras.add_argument("--embedded-art-size", metavar="TAMANHO", default=None,
-                   help="tamanho da arte embutida: pixels (ex.: 640, 1280), max ou org "
-                        "(padrão: org, ou embedded_art_size do config.ini)")
-    letras.add_argument("--saved-art-size", metavar="TAMANHO", default=None,
-                   help="tamanho da capa salva no diretório: pixels, max ou org "
-                        "(padrão: org, ou saved_art_size do config.ini)")
-    letras.add_argument("--no-cover", action="store_true", default=False, help="não salva o cover.jpg na pasta (embutir é o embed_art/-e)")
+    letras.add_argument(
+        "--lyrics-word-sync",
+        action="store_true",
+        default=False,
+        help="grava letras sincronizadas por palavra (LRC estendido) quando a "
+        "fonte oferece; a maioria dos players só lê por linha",
+    )
+    letras.add_argument(
+        "-e", "--embed-art", action="store_true", default=False, help="embute a capa no arquivo de áudio"
+    )
+    letras.add_argument(
+        "--embedded-art-size",
+        metavar="TAMANHO",
+        default=None,
+        help="tamanho da arte embutida: pixels (ex.: 640, 1280), max ou org "
+        "(padrão: org, ou embedded_art_size do config.ini)",
+    )
+    letras.add_argument(
+        "--saved-art-size",
+        metavar="TAMANHO",
+        default=None,
+        help="tamanho da capa salva no diretório: pixels, max ou org "
+        "(padrão: org, ou saved_art_size do config.ini)",
+    )
+    letras.add_argument(
+        "--no-cover",
+        action="store_true",
+        default=False,
+        help="não salva o cover.jpg na pasta (embutir é o embed_art/-e)",
+    )
     # Capa Apple + arquivos auxiliares + MusicBrainz: mesmas flags do
     # qobuz-dl-ultra (lotes 4/5 da paridade).
-    letras.add_argument("--og-cover", action="store_true", default=False,
-                   help="busca a capa Apple HQ com prova de identidade; sem correspondência, a do Tidal no tamanho configurado (embedded/saved_art_size)")
-    letras.add_argument("--no-credits", action="store_true", default=False,
-                   help="desativa a geração do arquivo Tracklist.txt (Créditos e Notas do Álbum)")
-    letras.add_argument("--with-credits", action="store_true", default=False,
-                   help="força a geração do arquivo Tracklist.txt (sobrescreve o config.ini)")
-    letras.add_argument("--musicbrainz", action="store_true", default=False,
-                   help="grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, "
-                        "versão, álbum e artista conferem; adiciona cerca de 1 s por faixa")
+    letras.add_argument(
+        "--og-cover",
+        action="store_true",
+        default=False,
+        help="busca a capa Apple HQ com prova de identidade; sem correspondência, a do Tidal no tamanho configurado (embedded/saved_art_size)",
+    )
+    letras.add_argument(
+        "--no-credits",
+        action="store_true",
+        default=False,
+        help="desativa a geração do arquivo Tracklist.txt (Créditos e Notas do Álbum)",
+    )
+    letras.add_argument(
+        "--with-credits",
+        action="store_true",
+        default=False,
+        help="força a geração do arquivo Tracklist.txt (sobrescreve o config.ini)",
+    )
+    letras.add_argument(
+        "--musicbrainz",
+        action="store_true",
+        default=False,
+        help="grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, "
+        "versão, álbum e artista conferem; adiciona cerca de 1 s por faixa",
+    )
     rede = p.add_argument_group("opções de download paralelo")
-    rede.add_argument("--max-workers", "--concurrency", dest="max_workers", type=int, metavar="N", default=None,
-                   help="downloads paralelos (padrão: 3; 1 = sequencial; "
-                        "também lê max_workers do config.ini)")
-    rede.add_argument("--delay", type=float, metavar="SEGUNDOS", default=None,
-                   help="pausa entre faixas (força modo sequencial: Safety Delay)")
+    rede.add_argument(
+        "--max-workers",
+        "--concurrency",
+        dest="max_workers",
+        type=int,
+        metavar="N",
+        default=None,
+        help="downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini)",
+    )
+    rede.add_argument(
+        "--delay",
+        type=float,
+        metavar="SEGUNDOS",
+        default=None,
+        help="pausa entre faixas (força modo sequencial: Safety Delay)",
+    )
     tags = p.add_argument_group("opções de tags")
     for flag, ajuda in _TOGGLES_TAG_AJUDA:
         tags.add_argument(flag, action="store_true", default=False, help=ajuda)
-    tags.add_argument("--multi-tags", dest="multi_value_tags", action="store_true", default=False,
-                   help="grava artistas como tags múltiplas de verdade: ARTIST/ALBUMARTIST "
-                        "(e os *SORT) com um valor por artista, em vez de um "
-                        "texto único com vírgula (sobrescreve config.ini)")
-    tags.add_argument("--no-multi-tags", action="store_true", default=False,
-                   help="desativa temporariamente as tags múltiplas (sobrescreve config.ini)")
+    tags.add_argument(
+        "--multi-tags",
+        dest="multi_value_tags",
+        action="store_true",
+        default=False,
+        help="grava artistas como tags múltiplas de verdade: ARTIST/ALBUMARTIST "
+        "(e os *SORT) com um valor por artista, em vez de um "
+        "texto único com vírgula (sobrescreve config.ini)",
+    )
+    tags.add_argument(
+        "--no-multi-tags",
+        action="store_true",
+        default=False,
+        help="desativa temporariamente as tags múltiplas (sobrescreve config.ini)",
+    )
     # Engine/rede (mesmas flags do qobuz, adaptadas ao DASH/BTS).
-    qualidade.add_argument("--verify-download", dest="verify_after_download",
-                   action="store_true", default=False,
-                   help="decodifica cada faixa com ffmpeg logo após o download "
-                        "para detectar corrupção real no áudio")
-    qualidade.add_argument("--check-storage", dest="check_storage",
-                   action="store_true", default=None,
-                   help="verifica o espaço livre antes de iniciar cada álbum (padrão)")
-    qualidade.add_argument("--no-check-storage", dest="check_storage",
-                   action="store_false", default=None,
-                   help="desativa a verificação automática de espaço livre antes do álbum")
-    qualidade.add_argument("--limit-rate", dest="limit_rate", metavar="TAXA", default=None,
-                   help="limita a velocidade total de download (ex.: 500k, 2M, "
-                        "1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). "
-                        "Também limit_rate no config.ini ou TIDAL_DL_LIMIT_RATE")
-    rede.add_argument("--segment-workers", type=int, metavar="N", default=None,
-                   help="segmentos DASH baixados em paralelo por faixa "
-                        "(0 = automático pelo orçamento de conexões)")
-    rede.add_argument("--download-parts", type=int, metavar="N", default=None,
-                   help="conexões por arquivo de áudio inteiro BTS (1 a 4; "
-                        "padrão: 1). No DASH quem manda é --segment-workers. "
-                        "Se o servidor não aceitar Range, volta para uma conexão")
-    rede.add_argument("--no-pipeline", dest="no_pipeline",
-                   action="store_true", default=False,
-                   help="desliga o pipeline de download (por padrão, com "
-                        "--max-workers > 1, a vaga de rede é liberada assim "
-                        "que o arquivo baixa e tags/letras/verificação rodam "
-                        "em paralelo com os próximos downloads)")
-    rede.add_argument("--adaptive-workers", dest="adaptive_workers",
-                   action="store_true", default=False,
-                   help="ajusta o número de downloads simultâneos: corta pela "
-                        "metade quando há falha de rede e sobe 1 a cada 4 "
-                        "downloads bons (nunca passa de --max-workers)")
+    qualidade.add_argument(
+        "--verify-download",
+        dest="verify_after_download",
+        action="store_true",
+        default=False,
+        help="decodifica cada faixa com ffmpeg logo após o download para detectar corrupção real no áudio",
+    )
+    qualidade.add_argument(
+        "--check-storage",
+        dest="check_storage",
+        action="store_true",
+        default=None,
+        help="verifica o espaço livre antes de iniciar cada álbum (padrão)",
+    )
+    qualidade.add_argument(
+        "--no-check-storage",
+        dest="check_storage",
+        action="store_false",
+        default=None,
+        help="desativa a verificação automática de espaço livre antes do álbum",
+    )
+    qualidade.add_argument(
+        "--limit-rate",
+        dest="limit_rate",
+        metavar="TAXA",
+        default=None,
+        help="limita a velocidade total de download (ex.: 500k, 2M, "
+        "1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). "
+        "Também limit_rate no config.ini ou TIDAL_DL_LIMIT_RATE",
+    )
+    rede.add_argument(
+        "--segment-workers",
+        type=int,
+        metavar="N",
+        default=None,
+        help="segmentos DASH baixados em paralelo por faixa (0 = automático pelo orçamento de conexões)",
+    )
+    rede.add_argument(
+        "--download-parts",
+        type=int,
+        metavar="N",
+        default=None,
+        help="conexões por arquivo de áudio inteiro BTS (1 a 4; "
+        "padrão: 1). No DASH quem manda é --segment-workers. "
+        "Se o servidor não aceitar Range, volta para uma conexão",
+    )
+    rede.add_argument(
+        "--no-pipeline",
+        dest="no_pipeline",
+        action="store_true",
+        default=False,
+        help="desliga o pipeline de download (por padrão, com "
+        "--max-workers > 1, a vaga de rede é liberada assim "
+        "que o arquivo baixa e tags/letras/verificação rodam "
+        "em paralelo com os próximos downloads)",
+    )
+    rede.add_argument(
+        "--adaptive-workers",
+        dest="adaptive_workers",
+        action="store_true",
+        default=False,
+        help="ajusta o número de downloads simultâneos: corta pela "
+        "metade quando há falha de rede e sobe 1 a cada 4 "
+        "downloads bons (nunca passa de --max-workers)",
+    )
     # Hooks pós-download (--events, --on-complete, --webhook...), iguais ao qobuz.
     from tidal_dl.hooks import adicionar_args as _adicionar_args_hooks
 
@@ -538,11 +717,16 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
 
 
 def login_args(sub):
-    p = sub.add_parser("login", usage="tidal-dl login [--device]", help="entra na sua conta Tidal",
-                       description="Login PKCE (Lossless/Hi-Res). Use --device só se não puder "
-                                   "colar uma URL (limitado a AAC).")
-    p.add_argument("--device", action="store_true", default=False,
-                   help="login por código de dispositivo (AAC apenas)")
+    p = sub.add_parser(
+        "login",
+        usage="tidal-dl login [--device]",
+        help="entra na sua conta Tidal",
+        description="Login PKCE (Lossless/Hi-Res). Use --device só se não puder "
+        "colar uma URL (limitado a AAC).",
+    )
+    p.add_argument(
+        "--device", action="store_true", default=False, help="login por código de dispositivo (AAC apenas)"
+    )
     return p
 
 
@@ -559,35 +743,69 @@ def user_args(sub):
         usage="tidal-dl user [--json]",
         help="mostra conta, país e assinatura",
     )
-    p.add_argument("--json", action="store_true", default=False,
-                   help="saída em JSON (conta e assinatura como a API devolve)")
+    p.add_argument(
+        "--json",
+        action="store_true",
+        default=False,
+        help="saída em JSON (conta e assinatura como a API devolve)",
+    )
     return p
 
 
 def dl_args(sub):
     p = sub.add_parser(
-        "dl", usage="tidal-dl dl [opções] ITEM [ITEM...]", help="baixa por URL ou arquivo .txt",
+        "dl",
+        usage="tidal-dl dl [opções] ITEM [ITEM...]",
+        help="baixa por URL ou arquivo .txt",
         description="Baixa álbuns, faixas, playlists, artistas e vídeos musicais a partir de URLs "
-                    "do Tidal (ou de um .txt com uma URL por linha).",
+        "do Tidal (ou de um .txt com uma URL por linha).",
     )
-    p.add_argument("SOURCE", metavar="URL_OU_ARQUIVO", nargs="+",
-                   help="URL(s) do Tidal ou caminho de um .txt; @fila baixa também a fila "
-                        "de links do modo Atalho (python3 -m tidal_dl.fila adicionar LINK)")
-    p.add_argument("--eps", action="store_true", default=False,
-                   help="em URL de artista, inclui EPs e singles")
-    p.add_argument("-b", "--blacklist", metavar="ARQUIVO", default=None,
-                   help="arquivo de texto com palavras-chave para ignorar (blacklist)")
-    p.add_argument("--dry-run", action="store_true", default=False,
-                   help="simula o que seria baixado sem baixar nem gravar nada "
-                        "(sem hooks/webhook/ntfy; com --tag-only, o --dry-run "
-                        "vence e nem as tags são gravadas)")
-    p.add_argument("--since", metavar="DATA", type=_data_de_lancamento, default=None,
-                   help="baixa apenas lançamentos a partir desta data (YYYY-MM-DD ou YYYY)")
-    p.add_argument("--before", metavar="DATA", type=_data_de_lancamento, default=None,
-                   help="baixa apenas lançamentos até esta data, inclusive (YYYY-MM-DD ou YYYY)")
-    p.add_argument("--tag-only", action="store_true", default=False,
-                   help="reaplica as tags nos arquivos já baixados sem baixar novamente; "
-                        "pula ausentes (com --dry-run, nada é gravado)")
+    p.add_argument(
+        "SOURCE",
+        metavar="URL_OU_ARQUIVO",
+        nargs="+",
+        help="URL(s) do Tidal ou caminho de um .txt; @fila baixa também a fila "
+        "de links do modo Atalho (python3 -m tidal_dl.fila adicionar LINK)",
+    )
+    p.add_argument(
+        "--eps", action="store_true", default=False, help="em URL de artista, inclui EPs e singles"
+    )
+    p.add_argument(
+        "-b",
+        "--blacklist",
+        metavar="ARQUIVO",
+        default=None,
+        help="arquivo de texto com palavras-chave para ignorar (blacklist)",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        default=False,
+        help="simula o que seria baixado sem baixar nem gravar nada "
+        "(sem hooks/webhook/ntfy; com --tag-only, o --dry-run "
+        "vence e nem as tags são gravadas)",
+    )
+    p.add_argument(
+        "--since",
+        metavar="DATA",
+        type=_data_de_lancamento,
+        default=None,
+        help="baixa apenas lançamentos a partir desta data (YYYY-MM-DD ou YYYY)",
+    )
+    p.add_argument(
+        "--before",
+        metavar="DATA",
+        type=_data_de_lancamento,
+        default=None,
+        help="baixa apenas lançamentos até esta data, inclusive (YYYY-MM-DD ou YYYY)",
+    )
+    p.add_argument(
+        "--tag-only",
+        action="store_true",
+        default=False,
+        help="reaplica as tags nos arquivos já baixados sem baixar novamente; "
+        "pula ausentes (com --dry-run, nada é gravado)",
+    )
     add_common_arg(p)
     return p
 
@@ -606,13 +824,31 @@ def search_args(sub):
     )
     p.add_argument("QUERY", nargs="*", help="termo de busca (omita para abrir o modo interativo completo)")
     p.add_argument("-t", "--type", choices=SEARCH_TYPES, default="album", help="tipo (padrão: album)")
-    p.add_argument("-l", "--limit", metavar="N", type=_inteiro_na_faixa("--limit", 1), default=None,
-                   help="limite de resultados da pesquisa (padrão: default_limit do config.ini; pagina de 100 em 100 até o limite, teto de 500)")
-    p.add_argument("-sd", "--sort-date", dest="sort_date", action="store_true", default=False,
-                   help="ordena os resultados da busca por data de lançamento, do mais novo ao mais antigo")
-    p.add_argument("-sq", "--skip-quality", dest="skip_quality", action="store_true", default=False,
-                   help="não pergunta a qualidade no fim da seleção: usa a de -q ou do "
-                        "config.ini (também interactive_skip_quality no config.ini)")
+    p.add_argument(
+        "-l",
+        "--limit",
+        metavar="N",
+        type=_inteiro_na_faixa("--limit", 1),
+        default=None,
+        help="limite de resultados da pesquisa (padrão: default_limit do config.ini; pagina de 100 em 100 até o limite, teto de 500)",
+    )
+    p.add_argument(
+        "-sd",
+        "--sort-date",
+        dest="sort_date",
+        action="store_true",
+        default=False,
+        help="ordena os resultados da busca por data de lançamento, do mais novo ao mais antigo",
+    )
+    p.add_argument(
+        "-sq",
+        "--skip-quality",
+        dest="skip_quality",
+        action="store_true",
+        default=False,
+        help="não pergunta a qualidade no fim da seleção: usa a de -q ou do "
+        "config.ini (também interactive_skip_quality no config.ini)",
+    )
     add_common_arg(p)
     return p
 
@@ -625,42 +861,89 @@ def interactive_args(sub):
         help="abre o modo interativo completo (atalhos: i, fun)",
         description="Escolhe o tipo de conteúdo, pesquisa ou explora favoritos e seleciona o que baixar.",
     )
-    p.add_argument("-l", "--limit", metavar="N", type=_inteiro_na_faixa("--limit", 1), default=None,
-                   help="limite de resultados por pesquisa (padrão: default_limit do config.ini)")
-    p.add_argument("-sd", "--sort-date", dest="sort_date", action="store_true", default=False,
-                   help="ordena resultados por data de lançamento, do mais novo ao mais antigo")
-    p.add_argument("-sq", "--skip-quality", dest="skip_quality", action="store_true", default=False,
-                   help="não pergunta a qualidade ao final da seleção")
+    p.add_argument(
+        "-l",
+        "--limit",
+        metavar="N",
+        type=_inteiro_na_faixa("--limit", 1),
+        default=None,
+        help="limite de resultados por pesquisa (padrão: default_limit do config.ini)",
+    )
+    p.add_argument(
+        "-sd",
+        "--sort-date",
+        dest="sort_date",
+        action="store_true",
+        default=False,
+        help="ordena resultados por data de lançamento, do mais novo ao mais antigo",
+    )
+    p.add_argument(
+        "-sq",
+        "--skip-quality",
+        dest="skip_quality",
+        action="store_true",
+        default=False,
+        help="não pergunta a qualidade ao final da seleção",
+    )
     add_common_arg(p)
     return p
 
 
 def lucky_args(sub):
-    p = sub.add_parser("lucky", usage="tidal-dl lucky [-t TIPO] [-n N] TERMO...",
-                       help="baixa direto o(s) primeiro(s) resultado(s)")
+    p = sub.add_parser(
+        "lucky",
+        usage="tidal-dl lucky [-t TIPO] [-n N] TERMO...",
+        help="baixa direto o(s) primeiro(s) resultado(s)",
+    )
     p.add_argument("QUERY", nargs="+")
     p.add_argument("-t", "--type", choices=["album", "track", "artist", "playlist"], default="album")
-    p.add_argument("-n", "--number", type=_numero_lucky, default=1,
-                   help="quantos resultados baixar (padrão 1; mínimo 1, teto de 100)")
+    p.add_argument(
+        "-n",
+        "--number",
+        type=_numero_lucky,
+        default=1,
+        help="quantos resultados baixar (padrão 1; mínimo 1, teto de 100)",
+    )
     add_common_arg(p)
     return p
 
 
 def sync_favorites_args(sub):
     p = sub.add_parser(
-        "sync-favorites", aliases=["sf"], usage="tidal-dl sync-favorites [opções]",
+        "sync-favorites",
+        aliases=["sf"],
+        usage="tidal-dl sync-favorites [opções]",
         help="sincroniza favoritos da conta com o catálogo local",
         description="Compara seus álbuns favoritos com o catálogo local (library.db): mostra "
-                    "novos/removidos e, opcionalmente, baixa o que falta. Na primeira vez rode "
-                    "`tidal-dl scan` antes, para marcar o que você já tem.",
+        "novos/removidos e, opcionalmente, baixa o que falta. Na primeira vez rode "
+        "`tidal-dl scan` antes, para marcar o que você já tem.",
     )
-    p.add_argument("--download-new", action="store_true", default=False,
-                   help="baixa os favoritados desde a última sincronização")
-    p.add_argument("--download-missing", action="store_true", default=False,
-                   help="baixa TODOS os favoritos ainda não completos no disco")
-    p.add_argument("--limit", type=_inteiro_na_faixa("--limit", 1), metavar="N", default=None, help="máximo de álbuns por execução")
-    p.add_argument("--every", type=_inteiro_na_faixa("--every", 1), metavar="MIN", default=None,
-                   help="repete a cada MIN minutos (modo contínuo)")
+    p.add_argument(
+        "--download-new",
+        action="store_true",
+        default=False,
+        help="baixa os favoritados desde a última sincronização",
+    )
+    p.add_argument(
+        "--download-missing",
+        action="store_true",
+        default=False,
+        help="baixa TODOS os favoritos ainda não completos no disco",
+    )
+    p.add_argument(
+        "--limit",
+        type=_inteiro_na_faixa("--limit", 1),
+        metavar="N",
+        default=None,
+        help="máximo de álbuns por execução",
+    )
+    p.add_argument(
+        "--every",
+        type=_inteiro_na_faixa("--every", 1),
+        metavar="MIN",
+        default=None,
+        help="repete a cada MIN minutos (modo contínuo)",
+    )
     p.add_argument("--dry-run", action="store_true", default=False, help="só mostra o diff")
     p.add_argument("--yes", "-y", action="store_true", default=False, help="não pede confirmação")
     add_common_arg(p)
@@ -692,26 +975,33 @@ def retry_args(sub):
         default=None,
         metavar="PASTA",
         help=(
-            "pasta com os álbuns (procura em todas as subpastas); padrão: a "
-            "pasta de downloads do config.ini"
+            "pasta com os álbuns (procura em todas as subpastas); padrão: a pasta de downloads do config.ini"
         ),
     )
+
+
 def sync_playlist_args(sub):
     # Mesmas flags do qobuz-dl-ultra: URL + --yes, mais as comuns de
     # download (add_common_arg, como lá o sync-playlist também recebe).
     p = sub.add_parser(
-        "sync-playlist", aliases=["sp"],
+        "sync-playlist",
+        aliases=["sp"],
         usage="tidal-dl sync-playlist [opções] <URL>",
         help="sincroniza uma pasta local com uma playlist do Tidal",
         description="Sincroniza uma pasta local com uma playlist do Tidal. "
-                    "Baixa faixas ausentes e remove faixas que não estão mais "
-                    "na playlist (movidas para _removidas/, nada é apagado; "
-                    "arquivo sem tag TIDALTRACKID nunca é removido). A pasta "
-                    "é a mesma do `dl` de playlist (playlist_folder).",
+        "Baixa faixas ausentes e remove faixas que não estão mais "
+        "na playlist (movidas para _removidas/, nada é apagado; "
+        "arquivo sem tag TIDALTRACKID nunca é removido). A pasta "
+        "é a mesma do `dl` de playlist (playlist_folder).",
     )
     p.add_argument("URL", help="URL da playlist do Tidal (ex. https://tidal.com/browse/playlist/UUID)")
-    p.add_argument("--yes", "-y", action="store_true", default=False,
-                   help="pula o aviso de confirmação antes de remover/baixar")
+    p.add_argument(
+        "--yes",
+        "-y",
+        action="store_true",
+        default=False,
+        help="pula o aviso de confirmação antes de remover/baixar",
+    )
     add_common_arg(p)
     return p
 
@@ -723,7 +1013,8 @@ def import_playlist_args(sub):
     # do Tidal só lê playlists/favoritos, então aqui o destino é a
     # pasta local (ver core.import_playlist_from_url_or_file).
     p = sub.add_parser(
-        "import-playlist", aliases=["ip"],
+        "import-playlist",
+        aliases=["ip"],
         usage="tidal-dl import-playlist [opções] <URL_OU_ARQUIVO>",
         help="importa playlist por link (ListenBrainz, Deezer, Tidal) ou arquivo (TXT, CSV, JSON)",
         description=(
@@ -745,383 +1036,654 @@ def import_playlist_args(sub):
         ),
     )
     p.add_argument(
-        "SOURCE", metavar="URL_OU_ARQUIVO",
+        "SOURCE",
+        metavar="URL_OU_ARQUIVO",
         help="link de playlist pública (ListenBrainz, Deezer, Tidal) "
-             "ou caminho para arquivo exportado (.txt, .csv, .json).",
+        "ou caminho para arquivo exportado (.txt, .csv, .json).",
     )
-    p.add_argument("--name", "-n", metavar="NOME", type=str, default=None,
-                   help="nome da pasta local onde as faixas serão salvas (padrão: nome da playlist/arquivo)")
-    p.add_argument("--auto", action="store_true", default=False,
-                   help="aceita automaticamente correspondências duvidosas (>=60% de similaridade)")
+    p.add_argument(
+        "--name",
+        "-n",
+        metavar="NOME",
+        type=str,
+        default=None,
+        help="nome da pasta local onde as faixas serão salvas (padrão: nome da playlist/arquivo)",
+    )
+    p.add_argument(
+        "--auto",
+        action="store_true",
+        default=False,
+        help="aceita automaticamente correspondências duvidosas (>=60% de similaridade)",
+    )
     return p
 
 
 def scan_args(sub):
     p = sub.add_parser(
-        "scan", aliases=["library-scan"], usage="tidal-dl scan [opções] [DIR]",
+        "scan",
+        aliases=["library-scan"],
+        usage="tidal-dl scan [opções] [DIR]",
         help="reconcilia sua pasta de música com o catálogo",
         description="Casa cada álbum do disco com o catálogo (tag TIDALALBUMID, UPC, nome, fuzzy). "
-                    "Funciona offline.",
+        "Funciona offline.",
     )
-    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
+    p.add_argument(
+        "DIR",
+        metavar="PASTA",
+        nargs="?",
+        default=None,
+        help="pasta a varrer (padrão: diretório de downloads)",
+    )
     p.add_argument("--dry-run", action="store_true", default=False, help="classifica sem gravar")
     p.add_argument("--no-sentinel", action="store_true", default=False, help="não grava .streamrip.json")
-    p.add_argument("--no-adopt", action="store_true", default=False,
-                   help="não adota pastas com tag de ID que não estão nos favoritos")
+    p.add_argument(
+        "--no-adopt",
+        action="store_true",
+        default=False,
+        help="não adota pastas com tag de ID que não estão nos favoritos",
+    )
     p.add_argument("--no-review", action="store_true", default=False, help="não pergunta sobre dúvidas")
     p.add_argument("--rescan", action="store_true", default=False, help="reexamina pastas com sentinela")
-    p.add_argument("--max-depth", type=_inteiro_na_faixa("--max-depth", 0), default=4, metavar="N",
-                   help="profundidade da varredura (0 = só a pasta dada; padrão: 4)")
+    p.add_argument(
+        "--max-depth",
+        type=_inteiro_na_faixa("--max-depth", 0),
+        default=4,
+        metavar="N",
+        help="profundidade da varredura (0 = só a pasta dada; padrão: 4)",
+    )
     p.add_argument("--fuzzy-threshold", type=_limiar_fuzzy, default=0.85, metavar="0-1")
     p.add_argument("--json", metavar="ARQUIVO", default=None, help="salva o relatório em JSON")
     return p
 
 
 def library_args(sub):
-    p = sub.add_parser("library", aliases=["lib"], usage="tidal-dl library [ação]",
-                       help="status e manutenção do catálogo local",
-                       description="Ações: " + ", ".join(LIBRARY_ACTIONS))
+    p = sub.add_parser(
+        "library",
+        aliases=["lib"],
+        usage="tidal-dl library [ação]",
+        help="status e manutenção do catálogo local",
+        description="Ações: " + ", ".join(LIBRARY_ACTIONS),
+    )
     p.add_argument("action", nargs="?", default="status", choices=LIBRARY_ACTIONS, metavar="ação")
     p.add_argument("TARGET", nargs="?", default=None, help="pasta (reconcile) ou ID do álbum (unmark)")
     p.add_argument("--limit", type=int, default=None, metavar="N")
     p.add_argument("--fix", action="store_true", default=False)
     p.add_argument("--dry-run", action="store_true", default=False)
-    p.add_argument("--json", action="store_true", default=False,
-                   help="saída em JSON (status, missing, list, history e reconcile)")
+    p.add_argument(
+        "--json",
+        action="store_true",
+        default=False,
+        help="saída em JSON (status, missing, list, history e reconcile)",
+    )
     return p
 
 
 def doctor_args(sub):
     p = sub.add_parser(
-        "doctor", aliases=["check"], usage="tidal-dl doctor [--fix] [--json]",
+        "doctor",
+        aliases=["check"],
+        usage="tidal-dl doctor [--fix] [--json]",
         help="verifica a saúde da instalação e da biblioteca",
         description="Diagnostica ambiente, config, login, bancos e sentinelas, sem "
-                    "rede e sem nunca mostrar segredos. Somente leitura, a não ser com "
-                    "--fix, que corrige só o seguro: chmod 600 no config.ini e no token "
-                    "e criar a pasta de downloads que falta.",
+        "rede e sem nunca mostrar segredos. Somente leitura, a não ser com "
+        "--fix, que corrige só o seguro: chmod 600 no config.ini e no token "
+        "e criar a pasta de downloads que falta.",
     )
-    p.add_argument("--fix", action="store_true", default=False,
-                   help="corrige o que é seguro (permissão do config/token, pasta de downloads)")
+    p.add_argument(
+        "--fix",
+        action="store_true",
+        default=False,
+        help="corrige o que é seguro (permissão do config/token, pasta de downloads)",
+    )
     p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
     return p
 
 
 def stats_args(sub):
-    p = sub.add_parser("stats", usage="tidal-dl stats [--artistas] [--json]",
-                       help="estatísticas dos seus downloads",
-                       description="Mostra estatísticas detalhadas sobre sua biblioteca.")
-    p.add_argument("--artistas", action="store_true", default=False,
-                   help="mostra a lista completa de todos os artistas únicos baixados")
+    p = sub.add_parser(
+        "stats",
+        usage="tidal-dl stats [--artistas] [--json]",
+        help="estatísticas dos seus downloads",
+        description="Mostra estatísticas detalhadas sobre sua biblioteca.",
+    )
+    p.add_argument(
+        "--artistas",
+        action="store_true",
+        default=False,
+        help="mostra a lista completa de todos os artistas únicos baixados",
+    )
     p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
     return p
 
 
 def _add_retro_args(p) -> None:
     """Salvaguardas dos retroativos, iguais às do qobuz: workers/resume/undo."""
-    p.add_argument("--max-workers", "--concurrency", dest="max_workers",
-                   type=int, metavar="N", default=None,
-                   help="arquivos processados ao mesmo tempo (padrão: 3, ou "
-                        "max_workers do config.ini; máximo efetivo: 3)")
+    p.add_argument(
+        "--max-workers",
+        "--concurrency",
+        dest="max_workers",
+        type=int,
+        metavar="N",
+        default=None,
+        help="arquivos processados ao mesmo tempo (padrão: 3, ou "
+        "max_workers do config.ini; máximo efetivo: 3)",
+    )
     skip = p.add_mutually_exclusive_group()
-    skip.add_argument("--resume", action="store_true", default=False,
-                      help="continua uma execução interrompida (CTRL+C, queda de "
-                           "rede) e refaz os arquivos com falha: pula os já feitos")
-    skip.add_argument("--incremental", action="store_true", default=False,
-                      help="só processa arquivos novos ou alterados desde a última "
-                           "execução nesta pasta (mais os com falha)")
-    p.add_argument("--no-undo", dest="no_undo", action="store_true", default=False,
-                   help="não guarda o estado anterior; sem isso cada execução cria "
-                        "um registro para desfazer (são mantidas as 5 últimas)")
+    skip.add_argument(
+        "--resume",
+        action="store_true",
+        default=False,
+        help="continua uma execução interrompida (CTRL+C, queda de "
+        "rede) e refaz os arquivos com falha: pula os já feitos",
+    )
+    skip.add_argument(
+        "--incremental",
+        action="store_true",
+        default=False,
+        help="só processa arquivos novos ou alterados desde a última "
+        "execução nesta pasta (mais os com falha)",
+    )
+    p.add_argument(
+        "--no-undo",
+        dest="no_undo",
+        action="store_true",
+        default=False,
+        help="não guarda o estado anterior; sem isso cada execução cria "
+        "um registro para desfazer (são mantidas as 5 últimas)",
+    )
     undo = p.add_mutually_exclusive_group()
-    undo.add_argument("--undo", nargs="?", const="last", metavar="ID", default=None,
-                      help="desfaz uma execução (a mais recente, ou a do ID dado; "
-                           "veja --undo-list) e não consulta o Tidal")
-    undo.add_argument("--undo-list", dest="undo_list", action="store_true",
-                      default=False,
-                      help="lista as execuções que podem ser desfeitas")
-    p.add_argument("--undo-force", dest="undo_force", action="store_true",
-                   default=False,
-                   help="com --undo: restaura mesmo arquivos alterados depois")
+    undo.add_argument(
+        "--undo",
+        nargs="?",
+        const="last",
+        metavar="ID",
+        default=None,
+        help="desfaz uma execução (a mais recente, ou a do ID dado; veja --undo-list) e não consulta o Tidal",
+    )
+    undo.add_argument(
+        "--undo-list",
+        dest="undo_list",
+        action="store_true",
+        default=False,
+        help="lista as execuções que podem ser desfeitas",
+    )
+    p.add_argument(
+        "--undo-force",
+        dest="undo_force",
+        action="store_true",
+        default=False,
+        help="com --undo: restaura mesmo arquivos alterados depois",
+    )
 
 
 def lyrics_args(sub):
     p = sub.add_parser(
-        "lyrics", usage="tidal-dl lyrics [opções] [DIR]",
+        "lyrics",
+        usage="tidal-dl lyrics [opções] [DIR]",
         help="preenche letras ausentes na biblioteca local",
         description="Varre FLAC/M4A/MP3 e busca a letra na mesma cascata do "
-                    "download: a do próprio Tidal primeiro (pelo TIDALTRACKID "
-                    "gravado, com login), depois as fontes do ultra-core, "
-                    "respeitando lyrics_providers e a tradução do config.ini "
-                    "e o --proxy. Sem login, roda a cascata sem o Tidal.",
+        "download: a do próprio Tidal primeiro (pelo TIDALTRACKID "
+        "gravado, com login), depois as fontes do ultra-core, "
+        "respeitando lyrics_providers e a tradução do config.ini "
+        "e o --proxy. Sem login, roda a cascata sem o Tidal.",
     )
-    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
+    p.add_argument(
+        "DIR",
+        metavar="PASTA",
+        nargs="?",
+        default=None,
+        help="pasta a varrer (padrão: diretório de downloads)",
+    )
     _add_provedor_arg(p)
     p.add_argument("--force", action="store_true", default=False, help="substitui letras já existentes")
-    p.add_argument("--dry-run", action="store_true", default=False,
-                   help="SIMULA: consulta as fontes e mostra o que faria, sem "
-                        "gravar letra, .lrc nem progresso (também vale p/ --undo)")
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        default=False,
+        help="SIMULA: consulta as fontes e mostra o que faria, sem "
+        "gravar letra, .lrc nem progresso (também vale p/ --undo)",
+    )
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
     _add_retro_args(p)
-    p.add_argument("--refazer-pausas", dest="refazer_pausas", action="store_true",
-                   default=False,
-                   help="refaz as pausas ♪ ♪ ♪ das letras do Tidal já gravadas, "
-                        "pela regra atual (só marcadores explícitos com pausa de "
-                        "3 s ou mais). Só olha arquivos cuja letra já tem o "
-                        "símbolo e só regrava os que mudam; não insere nem troca "
-                        "nenhuma outra letra. Combine com --dry-run para ver antes")
-    p.add_argument("--watch", dest="lyrics_watch", action="store_true", default=False,
-                   help="fica observando a PASTA e injeta letras nos arquivos de áudio novos "
-                        "que aparecerem; é o mesmo que a flag global --watch")
+    p.add_argument(
+        "--refazer-pausas",
+        dest="refazer_pausas",
+        action="store_true",
+        default=False,
+        help="refaz as pausas ♪ ♪ ♪ das letras do Tidal já gravadas, "
+        "pela regra atual (só marcadores explícitos com pausa de "
+        "3 s ou mais). Só olha arquivos cuja letra já tem o "
+        "símbolo e só regrava os que mudam; não insere nem troca "
+        "nenhuma outra letra. Combine com --dry-run para ver antes",
+    )
+    p.add_argument(
+        "--watch",
+        dest="lyrics_watch",
+        action="store_true",
+        default=False,
+        help="fica observando a PASTA e injeta letras nos arquivos de áudio novos "
+        "que aparecerem; é o mesmo que a flag global --watch",
+    )
     return p
 
 
 def inspect_args(sub):
     p = sub.add_parser(
-        "inspect", usage="tidal-dl inspect [opções] [ARQUIVO_OU_PASTA]",
+        "inspect",
+        usage="tidal-dl inspect [opções] [ARQUIVO_OU_PASTA]",
         help="inspeciona tags, capa, letras e autenticidade de um arquivo de áudio local",
         description="Mostra TUDO sobre uma faixa de áudio local: dados técnicos, tags "
-                    "organizadas por assunto, capas, letras, sentinela da pasta, um "
-                    "diagnóstico do que falta corrigir e uma checagem heurística de "
-                    "autenticidade (é genuinamente lossless/hi-res ou um upsample de "
-                    "fonte lossy?). Sem argumento abre um navegador de arquivos; com um "
-                    "ARQUIVO inspeciona direto; com uma PASTA e --resumo, resume todas "
-                    "as faixas dela.",
+        "organizadas por assunto, capas, letras, sentinela da pasta, um "
+        "diagnóstico do que falta corrigir e uma checagem heurística de "
+        "autenticidade (é genuinamente lossless/hi-res ou um upsample de "
+        "fonte lossy?). Sem argumento abre um navegador de arquivos; com um "
+        "ARQUIVO inspeciona direto; com uma PASTA e --resumo, resume todas "
+        "as faixas dela.",
     )
-    p.add_argument("caminho", nargs="?", default=None, metavar="ARQUIVO_OU_PASTA",
-                   help="arquivo de áudio (inspeciona direto) ou pasta (onde começar a "
-                        "navegação; padrão: a pasta do config.ini; sem ela, detecta "
-                        "pelo dispositivo)")
-    p.add_argument("--resumo", action="store_true", default=False,
-                   help="resume todas as faixas da pasta (formato, qualidade, capa, "
-                        "problemas) sem abrir o navegador")
-    p.add_argument("--auditar", action="store_true", default=False,
-                   help="com PASTA: confere se o nome da pasta, a sentinela e o comentário "
-                        "de cada arquivo batem com a qualidade real do áudio (só leitura; "
-                        "implica --resumo)")
-    p.add_argument("--json", action="store_true", default=False,
-                   help="imprime só o JSON do relatório (para scripts); com PASTA, o resumo dela")
-    p.add_argument("--completo", action="store_true", default=False,
-                   help="também decodifica o áudio inteiro (integridade) e mede volume "
-                        "e pico com o ffmpeg")
-    p.add_argument("--sem-espectro", dest="sem_espectro", action="store_true", default=False,
-                   help="pula a análise espectral de autenticidade (bem mais rápido, "
-                        "ideal no celular)")
-    p.add_argument("--comparar", action="store_true", default=False,
-                   help="compara o ARQUIVO com o Tidal (com login) e mostra o que o "
-                        "`tags` mudaria (simulação; nada é gravado)")
-    p.add_argument("--abrir", choices=["tidal", "album", "artista", "qobuz", "apple",
-                                        "apple-album"],
-                   metavar="DESTINO", default=None,
-                   help="abre no app o link gravado no ARQUIVO: tidal (faixa), album, "
-                        "artista, qobuz, apple (faixa) ou apple-album; no a-Shell usa "
-                        "o comando `open`")
-    p.add_argument("--limit", type=int, default=None, metavar="N",
-                   help="com PASTA --resumo: limita a N arquivos")
+    p.add_argument(
+        "caminho",
+        nargs="?",
+        default=None,
+        metavar="ARQUIVO_OU_PASTA",
+        help="arquivo de áudio (inspeciona direto) ou pasta (onde começar a "
+        "navegação; padrão: a pasta do config.ini; sem ela, detecta "
+        "pelo dispositivo)",
+    )
+    p.add_argument(
+        "--resumo",
+        action="store_true",
+        default=False,
+        help="resume todas as faixas da pasta (formato, qualidade, capa, problemas) sem abrir o navegador",
+    )
+    p.add_argument(
+        "--auditar",
+        action="store_true",
+        default=False,
+        help="com PASTA: confere se o nome da pasta, a sentinela e o comentário "
+        "de cada arquivo batem com a qualidade real do áudio (só leitura; "
+        "implica --resumo)",
+    )
+    p.add_argument(
+        "--json",
+        action="store_true",
+        default=False,
+        help="imprime só o JSON do relatório (para scripts); com PASTA, o resumo dela",
+    )
+    p.add_argument(
+        "--completo",
+        action="store_true",
+        default=False,
+        help="também decodifica o áudio inteiro (integridade) e mede volume e pico com o ffmpeg",
+    )
+    p.add_argument(
+        "--sem-espectro",
+        dest="sem_espectro",
+        action="store_true",
+        default=False,
+        help="pula a análise espectral de autenticidade (bem mais rápido, ideal no celular)",
+    )
+    p.add_argument(
+        "--comparar",
+        action="store_true",
+        default=False,
+        help="compara o ARQUIVO com o Tidal (com login) e mostra o que o "
+        "`tags` mudaria (simulação; nada é gravado)",
+    )
+    p.add_argument(
+        "--abrir",
+        choices=["tidal", "album", "artista", "qobuz", "apple", "apple-album"],
+        metavar="DESTINO",
+        default=None,
+        help="abre no app o link gravado no ARQUIVO: tidal (faixa), album, "
+        "artista, qobuz, apple (faixa) ou apple-album; no a-Shell usa "
+        "o comando `open`",
+    )
+    p.add_argument(
+        "--limit", type=int, default=None, metavar="N", help="com PASTA --resumo: limita a N arquivos"
+    )
     return p
 
 
 def duplicates_args(sub):
     p = sub.add_parser(
-        "duplicates", aliases=["dups"],
+        "duplicates",
+        aliases=["dups"],
         usage="tidal-dl duplicates [PASTA] [--por-isrc] "
-              "[--mover | --desfazer | --historico | --versoes] [--json]",
+        "[--mover | --desfazer | --historico | --versoes] [--json]",
         help="acha faixas repetidas e tira as sobras do caminho (sem apagar)",
         description="Acha faixas repetidas (MD5 do áudio FLAC, ID/ISRC ou metadados) e "
-                    "diz qual cópia ficaria: FLAC antes de outros formatos, depois o "
-                    "maior arquivo. Por padrão só lista. Com --mover, as sobras vão para "
-                    "PASTA/_duplicatas (nada é apagado); --desfazer devolve tudo. "
-                    "--por-isrc também junta a mesma gravação em lançamentos diferentes; "
-                    "--versoes só informa a mesma música em versões diferentes; "
-                    "--historico lista faixas baixadas mais de uma vez.",
+        "diz qual cópia ficaria: FLAC antes de outros formatos, depois o "
+        "maior arquivo. Por padrão só lista. Com --mover, as sobras vão para "
+        "PASTA/_duplicatas (nada é apagado); --desfazer devolve tudo. "
+        "--por-isrc também junta a mesma gravação em lançamentos diferentes; "
+        "--versoes só informa a mesma música em versões diferentes; "
+        "--historico lista faixas baixadas mais de uma vez.",
     )
-    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None,
-                   help="biblioteca a verificar (padrão: directory do config.ini)")
+    p.add_argument(
+        "DIR",
+        metavar="PASTA",
+        nargs="?",
+        default=None,
+        help="biblioteca a verificar (padrão: directory do config.ini)",
+    )
     grupo = p.add_mutually_exclusive_group()
-    grupo.add_argument("--mover", action="store_true", default=False,
-                       help="move as cópias a mais para PASTA/_duplicatas")
-    grupo.add_argument("--desfazer", action="store_true", default=False,
-                       help="devolve ao lugar o que o último --mover tirou")
-    grupo.add_argument("--historico", action="store_true", default=False,
-                       help="lista as faixas baixadas mais de uma vez (do histórico de downloads)")
-    grupo.add_argument("--versoes", action="store_true", default=False,
-                       help="só informa a mesma música em versões diferentes (remaster, ao vivo, "
-                            "deluxe...), mesmo artista e título-base com ISRC diferente; nunca move")
-    p.add_argument("--por-isrc", dest="por_isrc", action="store_true", default=False,
-                   help="também agrupa arquivos com o mesmo ISRC (a mesma gravação em "
-                        "lançamentos diferentes, que o MD5 do áudio não pega)")
+    grupo.add_argument(
+        "--mover", action="store_true", default=False, help="move as cópias a mais para PASTA/_duplicatas"
+    )
+    grupo.add_argument(
+        "--desfazer", action="store_true", default=False, help="devolve ao lugar o que o último --mover tirou"
+    )
+    grupo.add_argument(
+        "--historico",
+        action="store_true",
+        default=False,
+        help="lista as faixas baixadas mais de uma vez (do histórico de downloads)",
+    )
+    grupo.add_argument(
+        "--versoes",
+        action="store_true",
+        default=False,
+        help="só informa a mesma música em versões diferentes (remaster, ao vivo, "
+        "deluxe...), mesmo artista e título-base com ISRC diferente; nunca move",
+    )
+    p.add_argument(
+        "--por-isrc",
+        dest="por_isrc",
+        action="store_true",
+        default=False,
+        help="também agrupa arquivos com o mesmo ISRC (a mesma gravação em "
+        "lançamentos diferentes, que o MD5 do áudio não pega)",
+    )
     p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
     return p
 
 
 def cleanup_args(sub):
     p = sub.add_parser(
-        "cleanup", aliases=["clean"],
+        "cleanup",
+        aliases=["clean"],
         usage="tidal-dl cleanup [PASTA] [--apagar] [--idade HORAS]",
         help="limpa temporários abandonados e pastas vazias (simula por padrão)",
         description="Remove temporários de download abandonados (.part, ~tmp_* e similares, "
-                    "parados há mais de 24 h) e pastas que ficaram vazias. Por padrão só "
-                    "mostra o que seria removido; --apagar remove de verdade. Nunca toca "
-                    "em áudio, capas, letras ou relatórios.",
+        "parados há mais de 24 h) e pastas que ficaram vazias. Por padrão só "
+        "mostra o que seria removido; --apagar remove de verdade. Nunca toca "
+        "em áudio, capas, letras ou relatórios.",
     )
-    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None,
-                   help="biblioteca a limpar (padrão: directory do config.ini)")
-    p.add_argument("--apagar", action="store_true", default=False,
-                   help="remove de verdade (sem isto, só simula)")
-    p.add_argument("--idade", type=float, default=None, metavar="HORAS",
-                   help="idade mínima dos temporários, em horas (padrão: 24)")
+    p.add_argument(
+        "DIR",
+        metavar="PASTA",
+        nargs="?",
+        default=None,
+        help="biblioteca a limpar (padrão: directory do config.ini)",
+    )
+    p.add_argument(
+        "--apagar", action="store_true", default=False, help="remove de verdade (sem isto, só simula)"
+    )
+    p.add_argument(
+        "--idade",
+        type=float,
+        default=None,
+        metavar="HORAS",
+        help="idade mínima dos temporários, em horas (padrão: 24)",
+    )
     return p
 
 
 def organize_args(sub):
     p = sub.add_parser(
-        "organize", aliases=["rename"],
+        "organize",
+        aliases=["rename"],
         usage="tidal-dl organize [opções] [PASTA]",
         help="reaplica os formatos na biblioteca local (com prévia e undo)",
         description="Reaplica os formatos de pasta e faixa aos arquivos locais, sem "
-                    "consultar o Tidal nem alterar áudio ou tags. Use --dry-run para uma "
-                    "prévia somente leitura e --show-files para ver cada caminho. Destinos "
-                    "já existentes não são sobrescritos. A pasta Playlist é preservada por "
-                    "padrão; --include-playlists a inclui. Ao mudar a pasta de um álbum, os "
-                    "demais arquivos dela, inclusive ocultos, acompanham as faixas. O "
-                    "journal permite --undo, mas não é backup dos arquivos: faça uma cópia "
-                    "independente antes da execução real.",
+        "consultar o Tidal nem alterar áudio ou tags. Use --dry-run para uma "
+        "prévia somente leitura e --show-files para ver cada caminho. Destinos "
+        "já existentes não são sobrescritos. A pasta Playlist é preservada por "
+        "padrão; --include-playlists a inclui. Ao mudar a pasta de um álbum, os "
+        "demais arquivos dela, inclusive ocultos, acompanham as faixas. O "
+        "journal permite --undo, mas não é backup dos arquivos: faça uma cópia "
+        "independente antes da execução real.",
     )
-    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None,
-                   help="biblioteca a reorganizar (padrão: directory do config.ini)")
-    p.add_argument("-ff", "--folder-format", dest="folder_format", default=None,
-                   metavar="FORMATO",
-                   help="formato de pasta a aplicar (padrão: folder_format do config.ini)")
-    p.add_argument("-tf", "--track-format", dest="track_format", default=None,
-                   metavar="FORMATO",
-                   help="formato de faixa a aplicar (padrão: track_format do config.ini)")
-    p.add_argument("--dry-run", action="store_true", default=False,
-                   help="prévia somente leitura; não move arquivos nem cria journal")
-    p.add_argument("--show-files", action="store_true", default=False,
-                   help="com --dry-run, lista cada arquivo e os caminhos relativos")
-    p.add_argument("--include-playlists", action="store_true", default=False,
-                   help="inclui a pasta Playlist (por padrão, ela é preservada)")
-    p.add_argument("--no-undo", action="store_true", default=False,
-                   help="não registra movimentos para --undo (não recomendado)")
+    p.add_argument(
+        "DIR",
+        metavar="PASTA",
+        nargs="?",
+        default=None,
+        help="biblioteca a reorganizar (padrão: directory do config.ini)",
+    )
+    p.add_argument(
+        "-ff",
+        "--folder-format",
+        dest="folder_format",
+        default=None,
+        metavar="FORMATO",
+        help="formato de pasta a aplicar (padrão: folder_format do config.ini)",
+    )
+    p.add_argument(
+        "-tf",
+        "--track-format",
+        dest="track_format",
+        default=None,
+        metavar="FORMATO",
+        help="formato de faixa a aplicar (padrão: track_format do config.ini)",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        default=False,
+        help="prévia somente leitura; não move arquivos nem cria journal",
+    )
+    p.add_argument(
+        "--show-files",
+        action="store_true",
+        default=False,
+        help="com --dry-run, lista cada arquivo e os caminhos relativos",
+    )
+    p.add_argument(
+        "--include-playlists",
+        action="store_true",
+        default=False,
+        help="inclui a pasta Playlist (por padrão, ela é preservada)",
+    )
+    p.add_argument(
+        "--no-undo",
+        action="store_true",
+        default=False,
+        help="não registra movimentos para --undo (não recomendado)",
+    )
     undo = p.add_mutually_exclusive_group()
-    undo.add_argument("--undo", nargs="?", const="last", metavar="ID", default=None,
-                      help="restaura a última execução ou a execução informada no journal")
-    undo.add_argument("--undo-list", dest="undo_list", action="store_true", default=False,
-                      help="lista as execuções registradas disponíveis para desfazer")
+    undo.add_argument(
+        "--undo",
+        nargs="?",
+        const="last",
+        metavar="ID",
+        default=None,
+        help="restaura a última execução ou a execução informada no journal",
+    )
+    undo.add_argument(
+        "--undo-list",
+        dest="undo_list",
+        action="store_true",
+        default=False,
+        help="lista as execuções registradas disponíveis para desfazer",
+    )
     return p
 
 
 def tags_args(sub):
     p = sub.add_parser(
-        "tags", usage="tidal-dl tags [opções] [DIR]",
+        "tags",
+        usage="tidal-dl tags [opções] [DIR]",
         help="corrige retroativamente as tags da biblioteca local (API do Tidal)",
         description="Varre FLAC/MP3/M4A, identifica cada faixa pelo TIDALTRACKID "
-                    "ou pela link tag/COMMENT gravados e remonta as tags a partir "
-                    "dos metadados atuais do Tidal, pelo ultra-core. Também tenta "
-                    "trocar a capa embutida por uma capa em alta resolução da "
-                    "Apple/iTunes, mas só quando a correspondência é validada "
-                    "(sem certeza, a capa atual é mantida). Preserva as letras e "
-                    "as tags de outro serviço (ex.: Qobuz). Escolha o que "
-                    "alterar: --tags-only (só tags), --covers-only (só capas) ou "
-                    "nenhuma das duas / --both (tags e capas, o padrão). Sem "
-                    "login, com --offline ou sem ID identificável, só normaliza "
-                    "local (número/total, link tags; multivalorado só com "
-                    "--multi-tags/multi_value_tags), sem rede e sem pesquisar "
-                    "capa. Use --dry-run para simular e --undo para desfazer.",
+        "ou pela link tag/COMMENT gravados e remonta as tags a partir "
+        "dos metadados atuais do Tidal, pelo ultra-core. Também tenta "
+        "trocar a capa embutida por uma capa em alta resolução da "
+        "Apple/iTunes, mas só quando a correspondência é validada "
+        "(sem certeza, a capa atual é mantida). Preserva as letras e "
+        "as tags de outro serviço (ex.: Qobuz). Escolha o que "
+        "alterar: --tags-only (só tags), --covers-only (só capas) ou "
+        "nenhuma das duas / --both (tags e capas, o padrão). Sem "
+        "login, com --offline ou sem ID identificável, só normaliza "
+        "local (número/total, link tags; multivalorado só com "
+        "--multi-tags/multi_value_tags), sem rede e sem pesquisar "
+        "capa. Use --dry-run para simular e --undo para desfazer.",
     )
-    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None, help="pasta a varrer (padrão: diretório de downloads)")
-    p.add_argument("--offline", action="store_true", default=False,
-                   help="não consulta a API: só normaliza as tags locais (sem rede)")
-    p.add_argument("--dry-run", action="store_true", default=False,
-                   help="SIMULA: mostra o diff real de cada arquivo sem gravar "
-                        "nada (também vale p/ --undo)")
+    p.add_argument(
+        "DIR",
+        metavar="PASTA",
+        nargs="?",
+        default=None,
+        help="pasta a varrer (padrão: diretório de downloads)",
+    )
+    p.add_argument(
+        "--offline",
+        action="store_true",
+        default=False,
+        help="não consulta a API: só normaliza as tags locais (sem rede)",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        default=False,
+        help="SIMULA: mostra o diff real de cada arquivo sem gravar nada (também vale p/ --undo)",
+    )
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
     # Igual ao qobuz: liga/desliga por execução, por cima do
     # multi_value_tags do config.ini (apply_args: CLI > config).
     multi = p.add_mutually_exclusive_group()
-    multi.add_argument("--multi-tags", dest="multi_value_tags",
-                       action="store_true", default=False,
-                       help="grava artistas como tags múltiplas de verdade: "
-                            "ARTIST/ALBUMARTIST (e os *SORT) com um valor por "
-                            "artista, em vez de um texto único com vírgula "
-                            "(sobrescreve config.ini)")
-    multi.add_argument("--no-multi-tags", action="store_true", default=False,
-                       help='grava artistas como texto único "A, B" '
-                            "(sobrescreve config.ini)")
-    p.add_argument("--continuous-track-numbers", dest="continuous_track_numbers",
-                   action="store_true", default=False,
-                   help="grava o número da faixa seguido em álbuns com vários "
-                        "discos (1 a 11, em vez de reiniciar em cada disco); "
-                        "DISCNUMBER/DISCTOTAL continuam gravados e o nome do "
-                        "arquivo continua por disco (ou "
-                        "continuous_track_numbers = true no config.ini)")
+    multi.add_argument(
+        "--multi-tags",
+        dest="multi_value_tags",
+        action="store_true",
+        default=False,
+        help="grava artistas como tags múltiplas de verdade: "
+        "ARTIST/ALBUMARTIST (e os *SORT) com um valor por "
+        "artista, em vez de um texto único com vírgula "
+        "(sobrescreve config.ini)",
+    )
+    multi.add_argument(
+        "--no-multi-tags",
+        action="store_true",
+        default=False,
+        help='grava artistas como texto único "A, B" (sobrescreve config.ini)',
+    )
+    p.add_argument(
+        "--continuous-track-numbers",
+        dest="continuous_track_numbers",
+        action="store_true",
+        default=False,
+        help="grava o número da faixa seguido em álbuns com vários "
+        "discos (1 a 11, em vez de reiniciar em cada disco); "
+        "DISCNUMBER/DISCTOTAL continuam gravados e o nome do "
+        "arquivo continua por disco (ou "
+        "continuous_track_numbers = true no config.ini)",
+    )
     # O que alterar: só tags, só capas ou os dois (padrão), igual ao qobuz.
     what = p.add_mutually_exclusive_group()
-    what.add_argument("--tags-only", dest="tags_only", action="store_true",
-                      default=False,
-                      help="só regrava as tags de metadados; NÃO consulta a "
-                           "Apple/iTunes e a capa embutida fica como está")
-    what.add_argument("--covers-only", dest="covers_only", action="store_true",
-                      default=False,
-                      help="só troca a capa embutida (quando a Apple/iTunes tem "
-                           "uma validada e de resolução maior); NÃO regrava "
-                           "nenhuma tag de metadados")
-    p.add_argument("--force-covers", dest="force_covers", action="store_true",
-                   default=False,
-                   help="troca a capa embutida SEMPRE que a Apple/iTunes "
-                        "devolver uma capa validada, mesmo que a atual tenha "
-                        "resolução igual ou maior (ou seja quadrada e a nova "
-                        "não). POR SUA CONTA E RISCO: se a Apple devolver uma "
-                        "capa de outra edição, ela será gravada. Não vale com "
-                        "--tags-only")
-    what.add_argument("--both", dest="both", action="store_true", default=False,
-                      help="regrava as tags E troca a capa quando validada "
-                           "(é o padrão)")
-    p.add_argument("--suggest-names", dest="suggest_names", action="store_true",
-                   default=False,
-                   help="só lê as tags da pasta e sugere artistas com vírgula "
-                        "no nome (como \"Tyler, The Creator\") para o "
-                        "artists_with_comma do config.ini; não consulta o "
-                        "Tidal nem grava nada")
-    p.add_argument("--report", dest="report", nargs="?",
-                   const="relatorio_biblioteca.html", default=None,
-                   metavar="ARQUIVO",
-                   help="só lê a pasta e gera um relatório do que está "
-                        "faltando (sem capa, sem ISRC, ID do Tidal "
-                        "inválido...): HTML, ou CSV se o nome terminar em "
-                        ".csv (padrão: relatorio_biblioteca.html); não "
-                        "consulta o Tidal nem grava nos arquivos de música")
+    what.add_argument(
+        "--tags-only",
+        dest="tags_only",
+        action="store_true",
+        default=False,
+        help="só regrava as tags de metadados; NÃO consulta a Apple/iTunes e a capa embutida fica como está",
+    )
+    what.add_argument(
+        "--covers-only",
+        dest="covers_only",
+        action="store_true",
+        default=False,
+        help="só troca a capa embutida (quando a Apple/iTunes tem "
+        "uma validada e de resolução maior); NÃO regrava "
+        "nenhuma tag de metadados",
+    )
+    p.add_argument(
+        "--force-covers",
+        dest="force_covers",
+        action="store_true",
+        default=False,
+        help="troca a capa embutida SEMPRE que a Apple/iTunes "
+        "devolver uma capa validada, mesmo que a atual tenha "
+        "resolução igual ou maior (ou seja quadrada e a nova "
+        "não). POR SUA CONTA E RISCO: se a Apple devolver uma "
+        "capa de outra edição, ela será gravada. Não vale com "
+        "--tags-only",
+    )
+    what.add_argument(
+        "--both",
+        dest="both",
+        action="store_true",
+        default=False,
+        help="regrava as tags E troca a capa quando validada (é o padrão)",
+    )
+    p.add_argument(
+        "--suggest-names",
+        dest="suggest_names",
+        action="store_true",
+        default=False,
+        help="só lê as tags da pasta e sugere artistas com vírgula "
+        'no nome (como "Tyler, The Creator") para o '
+        "artists_with_comma do config.ini; não consulta o "
+        "Tidal nem grava nada",
+    )
+    p.add_argument(
+        "--report",
+        dest="report",
+        nargs="?",
+        const="relatorio_biblioteca.html",
+        default=None,
+        metavar="ARQUIVO",
+        help="só lê a pasta e gera um relatório do que está "
+        "faltando (sem capa, sem ISRC, ID do Tidal "
+        "inválido...): HTML, ou CSV se o nome terminar em "
+        ".csv (padrão: relatorio_biblioteca.html); não "
+        "consulta o Tidal nem grava nos arquivos de música",
+    )
     _add_retro_args(p)
     return p
 
 
 def config_args(sub):
     p = sub.add_parser(
-        "config", aliases=["cfg"],
+        "config",
+        aliases=["cfg"],
         usage="tidal-dl config [show|path|get|set|completar|reset|perfis] [CHAVE] [VALOR]",
         help="mostra e altera o config.ini (show, path, get, set, completar, reset, perfis)",
         description="Sem ação, mostra a configuração (show). O assistente é o "
-                    "reset (ou -r/--reset). Ações: show (mostra tudo), "
-                    "path (caminho do config.ini), get CHAVE, set CHAVE VALOR "
-                    "(validado pela tabela unificada; --nova cria chave fora "
-                    "da tabela), completar (acrescenta as chaves que faltam "
-                    "com o padrão, sem mudar comportamento), reset "
-                    "(assistente de novo) e perfis (lista os perfis de "
-                    "conta; veja --perfil). Chaves antigas (cover_size, "
-                    "default_quality, no_fallback...) continuam lidas.",
+        "reset (ou -r/--reset). Ações: show (mostra tudo), "
+        "path (caminho do config.ini), get CHAVE, set CHAVE VALOR "
+        "(validado pela tabela unificada; --nova cria chave fora "
+        "da tabela), completar (acrescenta as chaves que faltam "
+        "com o padrão, sem mudar comportamento), reset "
+        "(assistente de novo) e perfis (lista os perfis de "
+        "conta; veja --perfil). Chaves antigas (cover_size, "
+        "default_quality, no_fallback...) continuam lidas.",
     )
-    p.add_argument("acao", nargs="?", default=None,
-                   choices=["show", "path", "get", "set", "completar", "reset", "perfis"],
-                   metavar="ação", help="show|path|get|set|completar|reset|perfis")
+    p.add_argument(
+        "acao",
+        nargs="?",
+        default=None,
+        choices=["show", "path", "get", "set", "completar", "reset", "perfis"],
+        metavar="ação",
+        help="show|path|get|set|completar|reset|perfis",
+    )
     p.add_argument("chave", nargs="?", default=None, metavar="CHAVE")
     p.add_argument("valor", nargs="?", default=None, metavar="VALOR")
-    p.add_argument("--show", action="store_true", default=False,
-                   help="só mostra a configuração atual (atalho de `config show`)")
-    p.add_argument("--nova", action="store_true", default=False,
-                   help="com set: cria a chave mesmo fora da tabela")
-    p.add_argument("--reset", action="store_true", default=False,
-                   help="atalho de `config reset` (assistente)")
-    p.add_argument("-y", "--yes", dest="yes", action="store_true", default=False,
-                   help="com reset: não pede confirmação")
+    p.add_argument(
+        "--show",
+        action="store_true",
+        default=False,
+        help="só mostra a configuração atual (atalho de `config show`)",
+    )
+    p.add_argument(
+        "--nova", action="store_true", default=False, help="com set: cria a chave mesmo fora da tabela"
+    )
+    p.add_argument(
+        "--reset", action="store_true", default=False, help="atalho de `config reset` (assistente)"
+    )
+    p.add_argument(
+        "-y", "--yes", dest="yes", action="store_true", default=False, help="com reset: não pede confirmação"
+    )
     p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
     return p
 
@@ -1169,25 +1731,47 @@ def fila_args(sub):
         help="links do Tidal (adicionar, nome, baixar) ou o que limpar (tudo, pendentes ou falhos)",
     )
     rede = p.add_argument_group("opções de rede (valem só para 'baixar')")
-    rede.add_argument("--max-workers", "--concurrency", dest="max_workers", type=int,
-                      metavar="N", default=None,
-                      help="downloads paralelos (padrão: 3, ou max_workers do config.ini)")
-    rede.add_argument("--segment-workers", type=int, metavar="N", default=None,
-                      help="segmentos DASH em paralelo por faixa (0 = automático)")
-    rede.add_argument("--download-parts", type=int, metavar="N", default=None,
-                      help="conexões por arquivo BTS inteiro (1 a 4)")
-    rede.add_argument("--limit-rate", dest="limit_rate", metavar="TAXA", default=None,
-                      help="limita a velocidade total de download (ex.: 500k, 2M)")
+    rede.add_argument(
+        "--max-workers",
+        "--concurrency",
+        dest="max_workers",
+        type=int,
+        metavar="N",
+        default=None,
+        help="downloads paralelos (padrão: 3, ou max_workers do config.ini)",
+    )
+    rede.add_argument(
+        "--segment-workers",
+        type=int,
+        metavar="N",
+        default=None,
+        help="segmentos DASH em paralelo por faixa (0 = automático)",
+    )
+    rede.add_argument(
+        "--download-parts",
+        type=int,
+        metavar="N",
+        default=None,
+        help="conexões por arquivo BTS inteiro (1 a 4)",
+    )
+    rede.add_argument(
+        "--limit-rate",
+        dest="limit_rate",
+        metavar="TAXA",
+        default=None,
+        help="limita a velocidade total de download (ex.: 500k, 2M)",
+    )
     return p
 
 
 def completion_args(sub):
     p = sub.add_parser(
-        "completion", usage="tidal-dl completion bash|zsh|fish",
+        "completion",
+        usage="tidal-dl completion bash|zsh|fish",
         help="gera o script de autocompletar do shell",
         description="Imprime o script de autocompletar gerado do parser real "
-                    "(comandos, aliases e flags). Ex.: "
-                    "`tidal-dl completion zsh > ~/.zsh/completions/_tidal-dl`.",
+        "(comandos, aliases e flags). Ex.: "
+        "`tidal-dl completion zsh > ~/.zsh/completions/_tidal-dl`.",
     )
     p.add_argument("shell", choices=["bash", "zsh", "fish"], metavar="SHELL")
     return p
@@ -1198,74 +1782,116 @@ def artists_args(sub):
     # --abrir-perfil: o cliente do Tidal não tem endpoint de criar
     # playlist e endpoint não se inventa (ver artist_review.py).
     p = sub.add_parser(
-        "artists", aliases=["artist-review"], allow_abbrev=False,
+        "artists",
+        aliases=["artist-review"],
+        allow_abbrev=False,
         usage="tidal-dl artists [--modo alfabetica|sorteio] [--sem-sincronizar] "
-              "[--json] [--sincronizar-checklist [ARQUIVO] [--espelhar] "
-              "[--atualizar-seguidos]]",
+        "[--json] [--sincronizar-checklist [ARQUIVO] [--espelhar] "
+        "[--atualizar-seguidos]]",
         help="revisa artistas seguidos em ordem alfabética ou por sorteio",
         description="Sincroniza artistas seguidos e lançamentos e mostra a lista "
-                    "para conferir no Tidal e marcar como revisado. Também pode "
-                    "espelhar a checklist exportada do Apple Notas no banco local.",
+        "para conferir no Tidal e marcar como revisado. Também pode "
+        "espelhar a checklist exportada do Apple Notas no banco local.",
     )
-    p.add_argument("--modo", choices=("alfabetica", "sorteio"), default="alfabetica",
-                   help="lista todos em ordem alfabética ou sorteia um artista (padrão: alfabetica)")
-    p.add_argument("--sem-sincronizar", action="store_true", default=False,
-                   help="usa o catálogo local sem consultar favoritos e discografias no Tidal")
-    p.add_argument("--json", action="store_true", default=False,
-                   help="emite os artistas como JSON (id, nome e URL), sem abrir a interface "
-                        "interativa nem consultar as discografias")
-    p.add_argument("--sincronizar-checklist", nargs="?", const=True, default=False,
-                   metavar="ARQUIVO",
-                   help="traz para o banco o que está marcado na checklist do Apple Notas; sem "
-                        "ARQUIVO usa tracklist-artists.txt junto ao config.ini. Só marca por "
-                        "padrão e não exige login")
-    p.add_argument("--espelhar", action="store_true", default=False,
-                   help="com --sincronizar-checklist: a Nota manda; reabre quem está conferido "
-                        "no banco mas desmarcado na Nota")
-    p.add_argument("--atualizar-seguidos", action="store_true", default=False,
-                   help="com --sincronizar-checklist: antes, atualiza a lista de seguidos pela "
-                        "API (exige login)")
+    p.add_argument(
+        "--modo",
+        choices=("alfabetica", "sorteio"),
+        default="alfabetica",
+        help="lista todos em ordem alfabética ou sorteia um artista (padrão: alfabetica)",
+    )
+    p.add_argument(
+        "--sem-sincronizar",
+        action="store_true",
+        default=False,
+        help="usa o catálogo local sem consultar favoritos e discografias no Tidal",
+    )
+    p.add_argument(
+        "--json",
+        action="store_true",
+        default=False,
+        help="emite os artistas como JSON (id, nome e URL), sem abrir a interface "
+        "interativa nem consultar as discografias",
+    )
+    p.add_argument(
+        "--sincronizar-checklist",
+        nargs="?",
+        const=True,
+        default=False,
+        metavar="ARQUIVO",
+        help="traz para o banco o que está marcado na checklist do Apple Notas; sem "
+        "ARQUIVO usa tracklist-artists.txt junto ao config.ini. Só marca por "
+        "padrão e não exige login",
+    )
+    p.add_argument(
+        "--espelhar",
+        action="store_true",
+        default=False,
+        help="com --sincronizar-checklist: a Nota manda; reabre quem está conferido "
+        "no banco mas desmarcado na Nota",
+    )
+    p.add_argument(
+        "--atualizar-seguidos",
+        action="store_true",
+        default=False,
+        help="com --sincronizar-checklist: antes, atualiza a lista de seguidos pela API (exige login)",
+    )
     return p
 
 
 def sync_db_args(sub):
     p = sub.add_parser(
-        "sync-db", usage="tidal-dl sync-db [PASTA]",
+        "sync-db",
+        usage="tidal-dl sync-db [PASTA]",
         help="restaura no banco os IDs das faixas que já estão na pasta",
         description="Varre uma pasta local e restaura no banco de downloads os IDs do "
-                    "Tidal que estiverem faltando. Equivale a --sync-db [PASTA].",
+        "Tidal que estiverem faltando. Equivale a --sync-db [PASTA].",
     )
-    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None,
-                   help="pasta a varrer (padrão: a do config.ini)")
+    p.add_argument(
+        "DIR", metavar="PASTA", nargs="?", default=None, help="pasta a varrer (padrão: a do config.ini)"
+    )
     return p
 
 
 def watch_args(sub):
     p = sub.add_parser(
-        "watch", usage="tidal-dl watch [PASTA]",
+        "watch",
+        usage="tidal-dl watch [PASTA]",
         help="observa a pasta e injeta letras em arquivos novos",
         description="Observa a pasta e injeta letras automaticamente quando aparecem "
-                    "arquivos novos. Equivale a --watch [PASTA]. Polling com a "
-                    "biblioteca padrão: nenhuma dependência nova (a-Shell).",
+        "arquivos novos. Equivale a --watch [PASTA]. Polling com a "
+        "biblioteca padrão: nenhuma dependência nova (a-Shell).",
     )
-    p.add_argument("DIR", metavar="PASTA", nargs="?", default=None,
-                   help="pasta a observar (padrão: a do config.ini)")
+    p.add_argument(
+        "DIR", metavar="PASTA", nargs="?", default=None, help="pasta a observar (padrão: a do config.ini)"
+    )
     return p
 
 
 def update_args(sub):
     p = sub.add_parser(
-        "update", aliases=["upgrade"], usage="tidal-dl update [--check] [-y] [--json]",
+        "update",
+        aliases=["upgrade"],
+        usage="tidal-dl update [--check] [-y] [--json]",
         help="confere o PyPI e atualiza o programa (pip, pipx, Docker, a-Shell)",
         description="Confere no PyPI se há uma versão mais nova do tidal-dl-ultra e, "
-                    "havendo, mostra (ou roda, depois de perguntar) o comando certo para "
-                    "o seu jeito de instalação: pip, pipx, código-fonte, Docker ou a-Shell. "
-                    "Com --check só confere (código de saída 10 se há versão nova).",
+        "havendo, mostra (ou roda, depois de perguntar) o comando certo para "
+        "o seu jeito de instalação: pip, pipx, código-fonte, Docker ou a-Shell. "
+        "Com --check só confere (código de saída 10 se há versão nova).",
     )
-    p.add_argument("--check", action="store_true", default=False,
-                   help="só confere: código de saída 0 se está em dia, 10 se há versão nova")
-    p.add_argument("-y", "--yes", dest="yes", action="store_true", default=False,
-                   help="não pergunta antes de rodar a atualização")
+    p.add_argument(
+        "--check",
+        action="store_true",
+        default=False,
+        help="só confere: código de saída 0 se está em dia, 10 se há versão nova",
+    )
+    p.add_argument(
+        "-y",
+        "--yes",
+        dest="yes",
+        action="store_true",
+        default=False,
+        help="não pergunta antes de rodar a atualização",
+    )
     p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
     return p
 
@@ -1275,53 +1901,117 @@ def build_parser() -> argparse.ArgumentParser:
         prog="tidal-dl",
         description="tidal-dl-ultra: downloader de terminal para o Tidal (Lossless/Hi-Res).",
     )
-    parser.add_argument("--version", action="version", version=f"tidal-dl-ultra {__version__}",
-                        help="mostra a versão e sai")
-    parser.add_argument("-r", "--reset", action="store_true", default=False,
-                        help="cria/reseta o arquivo de configuração (assistente interativo)")
-    parser.add_argument("-p", "--purge", action="store_true", default=False,
-                        help="apaga o banco de dados de downloads-já-feitos (tidal_dl.db)")
-    parser.add_argument("-sc", "--show-config", action="store_true", default=False,
-                        help="mostra a configuração atual")
-    parser.add_argument("--sync-db", metavar="PASTA", nargs="?", const="DEFAULT", default=None,
-                        help="escaneia um diretório local para restaurar IDs ausentes do Tidal no banco de dados")
-    parser.add_argument("--find-duplicates", metavar="PASTA", nargs="?", const="DEFAULT", default=None,
-                        help="escaneia o diretório local em busca de faixas duplicadas por impressão digital de áudio "
-                             "(Chromaprint/AcoustID), não apenas tags")
-    parser.add_argument("--watch", metavar="PASTA", nargs="?", const="DEFAULT", default=None,
-                        help="observa o diretório local e executa a retro-marcação (injeção de letras) "
-                             "automaticamente sempre que novos arquivos de áudio aparecerem")
-    parser.add_argument("--quiet", action="store_true", default=False,
-                        help="mostra só avisos e erros")
-    parser.add_argument("-v", "--verbose", action="store_true", default=False,
-                        help="mensagens de depuração")
+    parser.add_argument(
+        "--version", action="version", version=f"tidal-dl-ultra {__version__}", help="mostra a versão e sai"
+    )
+    parser.add_argument(
+        "-r",
+        "--reset",
+        action="store_true",
+        default=False,
+        help="cria/reseta o arquivo de configuração (assistente interativo)",
+    )
+    parser.add_argument(
+        "-p",
+        "--purge",
+        action="store_true",
+        default=False,
+        help="apaga o banco de dados de downloads-já-feitos (tidal_dl.db)",
+    )
+    parser.add_argument(
+        "-sc", "--show-config", action="store_true", default=False, help="mostra a configuração atual"
+    )
+    parser.add_argument(
+        "--sync-db",
+        metavar="PASTA",
+        nargs="?",
+        const="DEFAULT",
+        default=None,
+        help="escaneia um diretório local para restaurar IDs ausentes do Tidal no banco de dados",
+    )
+    parser.add_argument(
+        "--find-duplicates",
+        metavar="PASTA",
+        nargs="?",
+        const="DEFAULT",
+        default=None,
+        help="escaneia o diretório local em busca de faixas duplicadas por impressão digital de áudio "
+        "(Chromaprint/AcoustID), não apenas tags",
+    )
+    parser.add_argument(
+        "--watch",
+        metavar="PASTA",
+        nargs="?",
+        const="DEFAULT",
+        default=None,
+        help="observa o diretório local e executa a retro-marcação (injeção de letras) "
+        "automaticamente sempre que novos arquivos de áudio aparecerem",
+    )
+    parser.add_argument("--quiet", action="store_true", default=False, help="mostra só avisos e erros")
+    parser.add_argument("-v", "--verbose", action="store_true", default=False, help="mensagens de depuração")
     parser.add_argument("--no-color", action="store_true", default=False, help="sem cores")
     _add_ui_args(parser)
-    parser.add_argument("--log-level", dest="log_level", default=None,
-                        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
-                        help="nível de log")
-    parser.add_argument("--proxy", default=None, metavar="URL",
-                        help="proxy HTTP(S) p/ as requisições (ex.: http://host:porta)")
+    parser.add_argument(
+        "--log-level",
+        dest="log_level",
+        default=None,
+        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+        help="nível de log",
+    )
+    parser.add_argument(
+        "--proxy",
+        default=None,
+        metavar="URL",
+        help="proxy HTTP(S) p/ as requisições (ex.: http://host:porta)",
+    )
     # O --perfil é lido ANTES do argparse (perfil.preparar, chamado em
     # tidal_dl/__init__.py), porque decide onde ficam o config.ini, as
     # credenciais e os bancos; aqui ele só existe para aparecer na ajuda e
     # não ser recusado como opção desconhecida.
-    parser.add_argument("--perfil", "--profile", dest="perfil", default=None,
-                        metavar="NOME",
-                        help="usa outra conta: config.ini, token e bancos separados em "
-                             "perfis/NOME (também TIDAL_DL_PROFILE). Sem a opção, vale "
-                             "o perfil padrão")
+    parser.add_argument(
+        "--perfil",
+        "--profile",
+        dest="perfil",
+        default=None,
+        metavar="NOME",
+        help="usa outra conta: config.ini, token e bancos separados em "
+        "perfis/NOME (também TIDAL_DL_PROFILE). Sem a opção, vale "
+        "o perfil padrão",
+    )
     sub = parser.add_subparsers(dest="command", metavar="comando", title="comandos")
     parser._eh_raiz = True
     # Ordem da home igual à do qobuz-dl-ultra (busca/download primeiro,
     # conta, biblioteca, manutenção e utilidades no fim).
-    for fn in (search_args, interactive_args, dl_args, import_playlist_args, lucky_args,
-               lyrics_args, tags_args, sync_playlist_args, stats_args,
-               inspect_args, user_args, login_args, logout_args, retry_args,
-               sync_favorites_args, artists_args, scan_args, library_args,
-               organize_args, doctor_args, config_args, duplicates_args,
-               cleanup_args, fila_args, sync_db_args, watch_args, update_args,
-               completion_args):
+    for fn in (
+        search_args,
+        interactive_args,
+        dl_args,
+        import_playlist_args,
+        lucky_args,
+        lyrics_args,
+        tags_args,
+        sync_playlist_args,
+        stats_args,
+        inspect_args,
+        user_args,
+        login_args,
+        logout_args,
+        retry_args,
+        sync_favorites_args,
+        artists_args,
+        scan_args,
+        library_args,
+        organize_args,
+        doctor_args,
+        config_args,
+        duplicates_args,
+        cleanup_args,
+        fila_args,
+        sync_db_args,
+        watch_args,
+        update_args,
+        completion_args,
+    ):
         fn(sub)
     # Nome do comando em cada subparser p/ a ajuda em painel.
     for nome, subparser in sub.choices.items():
@@ -1335,21 +2025,30 @@ def build_parser() -> argparse.ArgumentParser:
         if id(subparser) in vistos:
             continue  # aliases apontam para o mesmo parser
         vistos.add(id(subparser))
-        subparser.add_argument("--quiet", action="store_true", default=argparse.SUPPRESS,
-                               help="mostra só avisos e erros")
-        subparser.add_argument("-v", "--verbose", action="store_true",
-                               default=argparse.SUPPRESS, help="mensagens de depuração")
-        subparser.add_argument("--no-color", action="store_true", default=argparse.SUPPRESS,
-                               help="sem cores")
+        subparser.add_argument(
+            "--quiet", action="store_true", default=argparse.SUPPRESS, help="mostra só avisos e erros"
+        )
+        subparser.add_argument(
+            "-v", "--verbose", action="store_true", default=argparse.SUPPRESS, help="mensagens de depuração"
+        )
+        subparser.add_argument("--no-color", action="store_true", default=argparse.SUPPRESS, help="sem cores")
         _add_ui_args(subparser, suppress=True)
-        subparser.add_argument("--log-level", dest="log_level",
-                               default=argparse.SUPPRESS,
-                               choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
-                               help="nível de log")
-        subparser.add_argument("--proxy", default=argparse.SUPPRESS, metavar="URL",
-                               help="proxy HTTP(S) p/ as requisições")
-        subparser.add_argument("--perfil", "--profile", dest="perfil",
-                               default=argparse.SUPPRESS, metavar="NOME",
-                               help="usa outra conta (config.ini, token e bancos em "
-                                    "perfis/NOME; também TIDAL_DL_PROFILE)")
+        subparser.add_argument(
+            "--log-level",
+            dest="log_level",
+            default=argparse.SUPPRESS,
+            choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+            help="nível de log",
+        )
+        subparser.add_argument(
+            "--proxy", default=argparse.SUPPRESS, metavar="URL", help="proxy HTTP(S) p/ as requisições"
+        )
+        subparser.add_argument(
+            "--perfil",
+            "--profile",
+            dest="perfil",
+            default=argparse.SUPPRESS,
+            metavar="NOME",
+            help="usa outra conta (config.ini, token e bancos em perfis/NOME; também TIDAL_DL_PROFILE)",
+        )
     return parser

@@ -105,18 +105,24 @@ def _parse_csv(path: str) -> list[dict[str, str]]:
         headers_lower = {h.lower().strip(): h for h in reader.fieldnames if h}
         artist_col = _find_col(
             headers_lower,
-            ["artist", "artists", "artist name", "artist name(s)",
-             "artist_name", "performer", "track artist", "trackartist"],
+            [
+                "artist",
+                "artists",
+                "artist name",
+                "artist name(s)",
+                "artist_name",
+                "performer",
+                "track artist",
+                "trackartist",
+            ],
         )
         title_col = _find_col(
             headers_lower,
-            ["title", "track", "track name", "track_name", "song",
-             "song name", "song_name", "name"],
+            ["title", "track", "track name", "track_name", "song", "song name", "song_name", "name"],
         )
         if not title_col:
             raise ValueError(
-                "CSV sem coluna de título reconhecida. "
-                f"Colunas encontradas: {list(headers_lower.keys())}"
+                f"CSV sem coluna de título reconhecida. Colunas encontradas: {list(headers_lower.keys())}"
             )
         for row in reader:
             title = (row.get(title_col) or "").strip()
@@ -133,14 +139,14 @@ def _parse_csv(path: str) -> list[dict[str, str]]:
 def _parse_json(path: str) -> list[dict[str, str]]:
     """JSON: reconhece os formatos de export mais comuns.
 
-      1. Exportify: [{"Track Name": "...", "Artist Name(s)": "..."}]
-      2. Spotify API: {"items": [{"track": {"name": ..., "artists": [...]}}]}
-      3. Genérico: [{"title": "...", "artist": "..."}] (e variantes)
-      4. Last.fm: {"track": [{"name": "...", "artist": {"name": "..."}}]}
-      5. ListenBrainz JSPF: {"playlist": {"track": [{"title", "creator"}]}}
-      6. ListenBrainz listens: [{"track_metadata": {...}}] ou
-         {"payload": {"listens": [...]}} -- repetições somem, a ordem da
-         primeira escuta fica.
+    1. Exportify: [{"Track Name": "...", "Artist Name(s)": "..."}]
+    2. Spotify API: {"items": [{"track": {"name": ..., "artists": [...]}}]}
+    3. Genérico: [{"title": "...", "artist": "..."}] (e variantes)
+    4. Last.fm: {"track": [{"name": "...", "artist": {"name": "..."}}]}
+    5. ListenBrainz JSPF: {"playlist": {"track": [{"title", "creator"}]}}
+    6. ListenBrainz listens: [{"track_metadata": {...}}] ou
+       {"payload": {"listens": [...]}} -- repetições somem, a ordem da
+       primeira escuta fica.
     """
     with open(path, encoding="utf-8", errors="ignore") as f:
         try:

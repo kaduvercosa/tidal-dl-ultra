@@ -62,9 +62,7 @@ def test_sem_perfil_o_caminho_e_o_de_sempre(config_dir):
     assert caminhos["config_file"] == str(config_dir / "tidal-dl" / "config.ini")
     assert caminhos["tidal_db"] == str(config_dir / "tidal-dl" / "tidal_dl.db")
     assert caminhos["library_db"] == str(config_dir / "tidal-dl" / "library.db")
-    assert caminhos["credentials_file"] == str(
-        config_dir / "tidal-dl" / "credentials.json"
-    )
+    assert caminhos["credentials_file"] == str(config_dir / "tidal-dl" / "credentials.json")
     assert caminhos["fila_dir"] == str(config_dir / "tidal-dl" / "fila")
 
 
@@ -160,9 +158,7 @@ def test_config_e_credenciais_nao_vazam_entre_perfis(config_dir, monkeypatch):
     st = TidalDLSettings()
     st.quality = 2
     st.save(padrao["config_file"])
-    CredentialStore(padrao["credentials_file"]).save(
-        Credentials("tok-padrao", "ref", 9e12, "1", "BR")
-    )
+    CredentialStore(padrao["credentials_file"]).save(Credentials("tok-padrao", "ref", 9e12, "1", "BR"))
     # Perfil casa: nasce vazio, sem herdar config nem token do padrão.
     monkeypatch.setenv(perfil.ENV, "casa")
     casa = get_config_paths()
@@ -171,9 +167,7 @@ def test_config_e_credenciais_nao_vazam_entre_perfis(config_dir, monkeypatch):
     st_casa = TidalDLSettings()
     st_casa.quality = 4
     st_casa.save(casa["config_file"])
-    CredentialStore(casa["credentials_file"]).save(
-        Credentials("tok-casa", "ref", 9e12, "2", "US")
-    )
+    CredentialStore(casa["credentials_file"]).save(Credentials("tok-casa", "ref", 9e12, "2", "US"))
     for caminho in (casa["config_file"], casa["credentials_file"]):
         assert stat.S_IMODE(os.stat(caminho).st_mode) == 0o600
     # Logout num perfil não apaga o token do outro.
@@ -234,9 +228,7 @@ def test_cli_config_perfis_e_path_por_perfil(config_dir, capsys):
     assert dados["pasta_dos_perfis"].endswith(os.path.join("tidal-dl", "perfis"))
     # config path aponta para dentro do perfil, mesmo sem config.ini lá.
     assert asyncio.run(cli.async_main(["config", "path", "--perfil", "casa"])) == 0
-    assert capsys.readouterr().out.strip().endswith(
-        os.path.join("perfis", "casa", "config.ini")
-    )
+    assert capsys.readouterr().out.strip().endswith(os.path.join("perfis", "casa", "config.ini"))
 
 
 def test_cli_perfil_invalido_e_erro_2_sem_cair_no_padrao(config_dir, capsys):

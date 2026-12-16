@@ -42,9 +42,7 @@ from ultra_core.apple.memoria import (
     _aparar as _aparar,
 )
 
-globals().update(
-    {nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")}
-)
+globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})
 
 ENV_ARQUIVO = VOCABULARIO_TIDAL.env_erros
 
@@ -67,7 +65,7 @@ def listar() -> list:
 
 # Wrappers deste shim: atribuição neles NÃO propaga p/ o núcleo
 # (senão o núcleo passaria a chamar o wrapper: recursão).
-_WRAPPERS = {'caminho', 'erros_do_pedido', 'anotar', 'listar'}
+_WRAPPERS = {"caminho", "erros_do_pedido", "anotar", "listar"}
 
 
 class _ModuloShim(_types.ModuleType):

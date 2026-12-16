@@ -106,10 +106,10 @@ def read_pending(folder: str) -> PendingAlbum | None:
                 titulo=str(faixa.get("title") or "Faixa"),
                 situacao=_situacao(faixa),
                 motivo=str(faixa.get("error") or ""),
-                disco=int(faixa.get("disc") or 0)
-                if str(faixa.get("disc") or "").isdigit() else 0,
+                disco=int(faixa.get("disc") or 0) if str(faixa.get("disc") or "").isdigit() else 0,
                 disco_total=int(faixa.get("disc_total") or 0)
-                if str(faixa.get("disc_total") or "").isdigit() else 0,
+                if str(faixa.get("disc_total") or "").isdigit()
+                else 0,
             )
         )
     if not pendentes:
@@ -143,7 +143,7 @@ def album_folder_for_retry(folder: str) -> str:
     """
     base_path, name = os.path.split(folder.rstrip("/\\"))
     if name.startswith(_INCOMPLETE_PREFIX):
-        name = name[len(_INCOMPLETE_PREFIX):]
+        name = name[len(_INCOMPLETE_PREFIX) :]
     return os.path.join(base_path, name)
 
 

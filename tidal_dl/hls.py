@@ -70,11 +70,13 @@ def parse_master_playlist(text: str, base_url: str) -> list[Variant]:
         if index + 1 >= len(lines) or lines[index + 1].startswith("#"):
             continue
         url = lines[index + 1]
-        variants.append(Variant(
-            int(attrs.get("BANDWIDTH", "0") or 0),
-            url if url.startswith("http") else urljoin(base_url, url),
-            attrs.get("RESOLUTION", ""),
-        ))
+        variants.append(
+            Variant(
+                int(attrs.get("BANDWIDTH", "0") or 0),
+                url if url.startswith("http") else urljoin(base_url, url),
+                attrs.get("RESOLUTION", ""),
+            )
+        )
     if not variants:
         raise DownloadError("master playlist HLS sem variantes (#EXT-X-STREAM-INF)")
     return variants
@@ -242,11 +244,18 @@ async def download_hls(
                     on_retry(number, exc)
 
             data = await retry_async(
-                lambda: one_segment(segment), attempts=retries, base_delay=1.5,
+                lambda: one_segment(segment),
+                attempts=retries,
+                base_delay=1.5,
                 retry_on=(NetworkError, DownloadError, OSError),
-                give_up_on=(asyncio.CancelledError, KeyboardInterrupt,
-                            PermanentDownloadError, MissingDependencyError),
-                sleep=sleep, on_retry=retry_callback,
+                give_up_on=(
+                    asyncio.CancelledError,
+                    KeyboardInterrupt,
+                    PermanentDownloadError,
+                    MissingDependencyError,
+                ),
+                sleep=sleep,
+                on_retry=retry_callback,
             )
             output.write(data)
             total_bytes += len(data)

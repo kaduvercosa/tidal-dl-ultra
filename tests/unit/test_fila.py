@@ -134,9 +134,7 @@ def test_andamento_ao_vivo(f):
 def test_diretorio_padrao_acompanha_o_perfil(monkeypatch, tmp_path):
     assert fila.diretorio_padrao() == str(tmp_path / "tidal-dl" / "fila")
     monkeypatch.setenv(perfil.ENV, "casa")
-    assert fila.diretorio_padrao() == str(
-        tmp_path / "tidal-dl" / "perfis" / "casa" / "fila"
-    )
+    assert fila.diretorio_padrao() == str(tmp_path / "tidal-dl" / "perfis" / "casa" / "fila")
     monkeypatch.setenv("TIDAL_DL_FILA_DIR", str(tmp_path / "outra"))
     assert fila.diretorio_padrao() == str(tmp_path / "outra")
 
@@ -175,9 +173,7 @@ def test_buscar_nome_com_token_do_perfil(monkeypatch, tmp_path):
         ),
     )
     assert nome == "Artista — Disco (Deluxe)"
-    assert pedidos[0].full_url == (
-        "https://api.tidalhifi.com/v1/albums/123?countryCode=BR"
-    )
+    assert pedidos[0].full_url == ("https://api.tidalhifi.com/v1/albums/123?countryCode=BR")
     assert pedidos[0].headers["Authorization"] == "Bearer tok"
 
 
@@ -192,7 +188,10 @@ def test_buscar_nome_http_erro_registra_motivo(monkeypatch):
 
     def abrir(pedido, timeout=None):
         raise urllib.error.HTTPError(
-            pedido.full_url, 401, "Unauthorized", {},
+            pedido.full_url,
+            401,
+            "Unauthorized",
+            {},
             io.BytesIO(json.dumps({"userMessage": "token vencido"}).encode()),
         )
 
@@ -263,9 +262,7 @@ def test_consumir_problemas_conta_como_falha(f):
     async def baixar(links):
         contador[0] += 1  # faixa falhou dentro do download
 
-    resultado = asyncio.run(
-        fila.consumir(baixar, fila=f, problemas=lambda: contador[0], batimento=60)
-    )
+    resultado = asyncio.run(fila.consumir(baixar, fila=f, problemas=lambda: contador[0], batimento=60))
     assert resultado.falharam == [ALBUM]
     assert f.falhos()[0].motivo == "faixas com falha ou álbum incompleto"
 
@@ -406,7 +403,10 @@ def test_parser_fila_e_perfil():
 
     ns = build_parser().parse_args(["--perfil", "casa", "fila", "baixar", ALBUM])
     assert (ns.perfil, ns.command, ns.action, ns.items) == (
-        "casa", "fila", "baixar", [ALBUM],
+        "casa",
+        "fila",
+        "baixar",
+        [ALBUM],
     )
     ns = build_parser().parse_args(["fila"])
     assert ns.action == "listar" and ns.items == []

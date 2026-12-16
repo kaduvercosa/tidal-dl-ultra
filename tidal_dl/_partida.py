@@ -83,9 +83,7 @@ def ligado() -> bool:
     return bool(_estado["ligado"])
 
 
-def ligar(
-    executar: Callable[[str], int] | None = None, plataforma: str | None = None
-) -> bool:
+def ligar(executar: Callable[[str], int] | None = None, plataforma: str | None = None) -> bool:
     """Começa a avisar o iOS. Só age no iOS (ou com `executar` injetado)."""
     if _estado["ligado"]:
         return True

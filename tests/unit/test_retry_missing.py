@@ -70,8 +70,7 @@ class TestReadPending:
             pasta,
             [
                 _faixa("1", "1", "Give Life Back", True),
-                _faixa("3", "3", "Giorgio by Moroder", False,
-                       "faixa indisponível na sua região/conta"),
+                _faixa("3", "3", "Giorgio by Moroder", False, "faixa indisponível na sua região/conta"),
                 _faixa("7", "7", "Fragments of Time", False, "sem permissão"),
                 _faixa("8", "8", "Doin' It Right", False),
             ],
@@ -125,9 +124,9 @@ class TestFindPending:
         assert retry_missing.album_folder_for_retry(
             os.path.join("musica", "[INCOMPLETE] Album X [FLAC 24]")
         ) == os.path.join("musica", "Album X [FLAC 24]")
-        assert retry_missing.album_folder_for_retry(
-            os.path.join("musica", "Album X")
-        ) == os.path.join("musica", "Album X")
+        assert retry_missing.album_folder_for_retry(os.path.join("musica", "Album X")) == os.path.join(
+            "musica", "Album X"
+        )
 
 
 class FakeApp:
@@ -214,9 +213,7 @@ def _app(tmp_path, sc):
         "config_file": str(base / "config.ini"),
         "library_db": str(base / "library.db"),
     }
-    CredentialStore(paths["credentials_file"]).save(
-        Credentials("tok", "ref", 9e12, "7", "BR")
-    )
+    CredentialStore(paths["credentials_file"]).save(Credentials("tok", "ref", 9e12, "7", "BR"))
     app = TidalDL(sc.settings, paths=paths, http=sc.client)
     run(app.initialize())
     return app

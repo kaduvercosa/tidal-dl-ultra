@@ -59,9 +59,7 @@ from ultra_core.apple.capa import (
     faixas_mesma_lista as faixas_mesma_lista,
 )
 
-globals().update(
-    {nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")}
-)
+globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})
 
 
 class _Resposta:
@@ -94,18 +92,14 @@ class ClienteHttpTidal:
     def __init__(self, http: Any):
         self._http = http
 
-    async def get(self, url: str, params: Any = None, headers: Any = None,
-                  timeout: Any = None, **_kw: Any) -> _Resposta:
-        resp = await self._http.request(
-            "GET", url, params=params, headers=headers, timeout=timeout
-        )
+    async def get(
+        self, url: str, params: Any = None, headers: Any = None, timeout: Any = None, **_kw: Any
+    ) -> _Resposta:
+        resp = await self._http.request("GET", url, params=params, headers=headers, timeout=timeout)
         return _Resposta(resp)
 
-    async def head(self, url: str, headers: Any = None, timeout: Any = None,
-                   **_kw: Any) -> _Resposta:
-        resp = await self._http.request(
-            "HEAD", url, headers=headers, timeout=timeout
-        )
+    async def head(self, url: str, headers: Any = None, timeout: Any = None, **_kw: Any) -> _Resposta:
+        resp = await self._http.request("HEAD", url, headers=headers, timeout=timeout)
         return _Resposta(resp)
 
     async def aclose(self) -> None:
@@ -121,7 +115,7 @@ async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
 
 # Wrappers deste shim: atribuição neles NÃO propaga p/ o núcleo
 # (senão o núcleo passaria a chamar o wrapper: recursão).
-_WRAPPERS = {'get_apple_hq_cover'}
+_WRAPPERS = {"get_apple_hq_cover"}
 
 
 class _ModuloShim(_types.ModuleType):

@@ -53,11 +53,27 @@ def _flac(caminho, tags: dict) -> str:
 
 def _args(**kwargs):
     base = dict(
-        DIR=None, dry_run=False, offline=False, limit=None, max_workers=None,
-        resume=False, incremental=False, undo=None, undo_list=False,
-        undo_force=False, no_undo=False, suggest_names=False, report=None,
-        covers_only=False, tags_only=False, both=False, force_covers=False,
-        multi_tags=None, force=False, refazer_pausas=False, provedor=None,
+        DIR=None,
+        dry_run=False,
+        offline=False,
+        limit=None,
+        max_workers=None,
+        resume=False,
+        incremental=False,
+        undo=None,
+        undo_list=False,
+        undo_force=False,
+        no_undo=False,
+        suggest_names=False,
+        report=None,
+        covers_only=False,
+        tags_only=False,
+        both=False,
+        force_covers=False,
+        multi_tags=None,
+        force=False,
+        refazer_pausas=False,
+        provedor=None,
         lyrics_providers=None,
     )
     base.update(kwargs)
@@ -73,19 +89,34 @@ def _terminal_80(monkeypatch):
 
 
 def test_tags_dry_run_desenho_unico(tmp_path, capsys):
-    _flac(tmp_path / "01.flac", {
-        "TITLE": "Um", "ARTIST": "A, B", "ALBUM": "Álbum",
-        "TRACKNUMBER": "1", "TRACKTOTAL": "2",
-    })
-    _flac(tmp_path / "02.flac", {
-        "TITLE": "Dois", "ARTIST": "A", "ALBUM": "Álbum",
-        "TRACKNUMBER": "2", "TRACKTOTAL": "2",
-    })
+    _flac(
+        tmp_path / "01.flac",
+        {
+            "TITLE": "Um",
+            "ARTIST": "A, B",
+            "ALBUM": "Álbum",
+            "TRACKNUMBER": "1",
+            "TRACKTOTAL": "2",
+        },
+    )
+    _flac(
+        tmp_path / "02.flac",
+        {
+            "TITLE": "Dois",
+            "ARTIST": "A",
+            "ALBUM": "Álbum",
+            "TRACKNUMBER": "2",
+            "TRACKTOTAL": "2",
+        },
+    )
     settings = TidalDLSettings(multi_value_tags=True, max_workers=1)
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), dry_run=True, offline=True),
-        directory=str(tmp_path), settings=settings,
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), dry_run=True, offline=True),
+            directory=str(tmp_path),
+            settings=settings,
+        )
+    )
     assert rc == 0
     bruto = capsys.readouterr().out
     out = _sem_ansi(bruto)
@@ -112,19 +143,25 @@ def test_tags_dry_run_desenho_unico(tmp_path, capsys):
 
 
 def test_tags_pasta_inexistente_rc_e_texto(tmp_path, capsys):
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path / "nada"), offline=True),
-        directory=str(tmp_path), settings=TidalDLSettings(),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path / "nada"), offline=True),
+            directory=str(tmp_path),
+            settings=TidalDLSettings(),
+        )
+    )
     assert rc == 1
     assert "A pasta não existe no dispositivo:" in capsys.readouterr().out
 
 
 def test_tags_pasta_vazia_para_com_aviso(tmp_path, capsys):
-    rc = asyncio.run(cmd_tags(
-        _args(DIR=str(tmp_path), dry_run=True, offline=True),
-        directory=str(tmp_path), settings=TidalDLSettings(),
-    ))
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), dry_run=True, offline=True),
+            directory=str(tmp_path),
+            settings=TidalDLSettings(),
+        )
+    )
     assert rc == 0
     out = _sem_ansi(capsys.readouterr().out)
     assert "Nenhum arquivo de áudio encontrado" in out
@@ -134,15 +171,22 @@ def test_tags_pasta_vazia_para_com_aviso(tmp_path, capsys):
 def test_lyrics_refazer_pausas_desenho_unico(tmp_path, capsys):
     from tidal_dl.lyrics_cmd import cmd_lyrics
 
-    _flac(tmp_path / "01.flac", {
-        "TITLE": "Um", "ARTIST": "A",
-        "LYRICS": "[00:01.00] verso\n[00:05.00] ♪ ♪ ♪\n[00:09.00] outro",
-    })
-    rc = asyncio.run(cmd_lyrics(
-        _args(DIR=str(tmp_path), dry_run=True, refazer_pausas=True),
-        directory=str(tmp_path), settings=TidalDLSettings(max_workers=1),
-        http=object(),
-    ))
+    _flac(
+        tmp_path / "01.flac",
+        {
+            "TITLE": "Um",
+            "ARTIST": "A",
+            "LYRICS": "[00:01.00] verso\n[00:05.00] ♪ ♪ ♪\n[00:09.00] outro",
+        },
+    )
+    rc = asyncio.run(
+        cmd_lyrics(
+            _args(DIR=str(tmp_path), dry_run=True, refazer_pausas=True),
+            directory=str(tmp_path),
+            settings=TidalDLSettings(max_workers=1),
+            http=object(),
+        )
+    )
     assert rc == 0
     out = _sem_ansi(capsys.readouterr().out)
     assert "╭─ LETRAS RETROATIVAS " in out
@@ -158,9 +202,12 @@ def test_duplicates_e_stats_paineis_com_conteudo(tmp_path, capsys):
 
     _flac(tmp_path / "a.flac", {"TITLE": "Um", "ARTIST": "A", "ISRC": "BRXXX1"})
     _flac(tmp_path / "b.flac", {"TITLE": "Um", "ARTIST": "A", "ISRC": "BRXXX1"})
-    rc = asyncio.run(cmd_duplicates(
-        _args(), directory=str(tmp_path),
-    ))
+    rc = asyncio.run(
+        cmd_duplicates(
+            _args(),
+            directory=str(tmp_path),
+        )
+    )
     out = _sem_ansi(capsys.readouterr().out)
     assert rc == 0
     assert "╭─ FAIXAS DUPLICADAS " in out and "│ Pasta" in out
@@ -170,14 +217,21 @@ def test_duplicates_e_stats_paineis_com_conteudo(tmp_path, capsys):
 
     banco = str(tmp_path / "tidal_dl.db")
     db.mark_downloaded(
-        banco, 1, "album", quality=4, saved_path="", artist="A", album="B",
-        release_date="2021-01-01", file_format="FLAC", bit_depth=24,
+        banco,
+        1,
+        "album",
+        quality=4,
+        saved_path="",
+        artist="A",
+        album="B",
+        release_date="2021-01-01",
+        file_format="FLAC",
+        bit_depth=24,
         sampling_rate=96000,
     )
     assert cli.cmd_stats({"tidal_db": banco}) == 0
     out = _sem_ansi(capsys.readouterr().out)
-    for painel in ("BIBLIOTECA", "QUALIDADE DE ÁUDIO", "FORMATOS",
-                   "PERÍODO", "TOP ARTISTAS"):
+    for painel in ("BIBLIOTECA", "QUALIDADE DE ÁUDIO", "FORMATOS", "PERÍODO", "TOP ARTISTAS"):
         assert f"╭─ {painel} " in out
     assert "FLAC" in out and "(100%)" in out
 
@@ -191,7 +245,10 @@ def test_home_ordem_inicio_rapido_e_dicas(tmp_path, capsys):
         "tidal_db": str(tmp_path / "tidal_dl.db"),
     }
     welcome.print_welcome(
-        build_parser(), paths, TidalDLSettings(), nova_versao="",
+        build_parser(),
+        paths,
+        TidalDLSettings(),
+        nova_versao="",
     )
     out = _sem_ansi(capsys.readouterr().out)
     assert "Início rápido" in out
@@ -199,9 +256,20 @@ def test_home_ordem_inicio_rapido_e_dicas(tmp_path, capsys):
     assert "configura conta, pasta e qualidade" in out
     # Ordem dos comandos igual à do qobuz.
     posicoes = [
-        out.index(f"\n│ {nome}") for nome in
-        ("search", "dl", "lyrics", "tags", "stats", "inspect", "doctor",
-         "config", "duplicates", "cleanup", "completion")
+        out.index(f"\n│ {nome}")
+        for nome in (
+            "search",
+            "dl",
+            "lyrics",
+            "tags",
+            "stats",
+            "inspect",
+            "doctor",
+            "config",
+            "duplicates",
+            "cleanup",
+            "completion",
+        )
     ]
     assert posicoes == sorted(posicoes)
     assert "<comando> -h" in out
@@ -264,11 +332,13 @@ def test_sem_cor_sem_ansi(tmp_path, capsys, monkeypatch):
     ui.configure(color=False)
     try:
         _flac(tmp_path / "01.flac", {"TITLE": "Um", "ARTIST": "A, B"})
-        rc = asyncio.run(cmd_tags(
-            _args(DIR=str(tmp_path), dry_run=True, offline=True),
-            directory=str(tmp_path),
-            settings=TidalDLSettings(multi_value_tags=True),
-        ))
+        rc = asyncio.run(
+            cmd_tags(
+                _args(DIR=str(tmp_path), dry_run=True, offline=True),
+                directory=str(tmp_path),
+                settings=TidalDLSettings(multi_value_tags=True),
+            )
+        )
     finally:
         ui.configure(color=True)
     assert rc == 0
@@ -276,7 +346,6 @@ def test_sem_cor_sem_ansi(tmp_path, capsys, monkeypatch):
 
 
 def test_dependencia_ultra_core_08():
-    raiz = os.path.dirname(os.path.dirname(os.path.dirname(
-        os.path.abspath(__file__))))
+    raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     with open(os.path.join(raiz, "pyproject.toml"), encoding="utf-8") as fh:
         assert "ultra-core>=0.8.0,<0.9" in fh.read()

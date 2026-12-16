@@ -108,9 +108,7 @@ def _build_application(kind_label: str, history: Any = None):
         height=1,
     )
     kind_line = Window(
-        FormattedTextControl(
-            FormattedText([("class:prompt_hint", f" Buscando em: {kind_label}")])
-        ),
+        FormattedTextControl(FormattedText([("class:prompt_hint", f" Buscando em: {kind_label}")])),
         height=1,
     )
 
@@ -196,8 +194,5 @@ async def ask_query(kind_label: str, fallback, history: Any = None, build_app=No
     except (KeyboardInterrupt, EOFError):
         raise
     except Exception as exc:
-        _warn_once(
-            "Caixa de busca indisponível "
-            f"({type(exc).__name__}: {exc}); usando o prompt simples."
-        )
+        _warn_once(f"Caixa de busca indisponível ({type(exc).__name__}: {exc}); usando o prompt simples.")
         return await fallback()

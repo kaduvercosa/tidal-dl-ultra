@@ -49,7 +49,10 @@ def test_tqdm_em_segmentos_e_tamanho_desconhecido():
     assert kw["unit"] == " seg" and "unit_scale" not in kw and FakeTqdm.instances[0].postfix == "1.2MB"
     with progress.track_bar(0, "x", tqdm_cls=FakeTqdm):
         pass
-    assert FakeTqdm.instances[1].kw["total"] is None and "percentage" not in FakeTqdm.instances[1].kw["bar_format"]
+    assert (
+        FakeTqdm.instances[1].kw["total"] is None
+        and "percentage" not in FakeTqdm.instances[1].kw["bar_format"]
+    )
 
 
 def test_desligada_por_flag_e_por_quiet():
@@ -101,7 +104,11 @@ def test_simplebar_limita_taxa_de_redesenho():
 
 def test_formatadores():
     assert progress._fmt_bytes(512) == "512B" and progress._fmt_bytes(1536) == "1.5KiB"
-    assert progress._fmt_time(65) == "01:05" and progress._fmt_time(3725) == "1:02:05" and progress._fmt_time(-3) == "00:00"
+    assert (
+        progress._fmt_time(65) == "01:05"
+        and progress._fmt_time(3725) == "1:02:05"
+        and progress._fmt_time(-3) == "00:00"
+    )
 
 
 def test_sigint_guard_sinaliza_e_restaura():

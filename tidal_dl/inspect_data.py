@@ -66,8 +66,7 @@ ISSUES = {
     "bad_shape_cover": ("Capa não quadrada", "A capa embutida não é quadrada."),
     "no_track_id": (
         "Sem ID do serviço (TIDALTRACKID/QOBUZTRACKID)",
-        "Sem ID, scan/dedup casam só por nome/ISRC e o --comparar não "
-        "consegue conferir a faixa no Tidal.",
+        "Sem ID, scan/dedup casam só por nome/ISRC e o --comparar não consegue conferir a faixa no Tidal.",
     ),
     "bad_track_id": (
         "ID da faixa inválido",
@@ -258,11 +257,7 @@ def _texto(valor: Any) -> str:
         return valor.decode("utf-8", "replace")
     if isinstance(valor, bool):
         return "sim" if valor else "não"
-    if (
-        isinstance(valor, tuple)
-        and len(valor) == 2
-        and all(isinstance(v, int) for v in valor)
-    ):
+    if isinstance(valor, tuple) and len(valor) == 2 and all(isinstance(v, int) for v in valor):
         return f"{valor[0]}/{valor[1]}" if valor[1] else str(valor[0])
     if isinstance(valor, (list, tuple)):
         return " / ".join(_texto(v) for v in valor)
@@ -393,12 +388,21 @@ def dimensoes_imagem(dados: bytes) -> Optional[tuple]:
                     continue
                 tamanho = struct.unpack(">H", dados[pos + 2 : pos + 4])[0]
                 if marcador in (
-                    0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
-                    0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF,
+                    0xC0,
+                    0xC1,
+                    0xC2,
+                    0xC3,
+                    0xC5,
+                    0xC6,
+                    0xC7,
+                    0xC9,
+                    0xCA,
+                    0xCB,
+                    0xCD,
+                    0xCE,
+                    0xCF,
                 ):
-                    altura, largura = struct.unpack(
-                        ">HH", dados[pos + 5 : pos + 9]
-                    )
+                    altura, largura = struct.unpack(">HH", dados[pos + 5 : pos + 9])
                     return int(largura), int(altura)
                 if tamanho < 2:
                     return None
@@ -442,9 +446,7 @@ def _capas(audio: Any) -> list:
             capas.append(_capa("APIC", tipo, frame.mime, bytes(frame.data)))
     elif "covr" in tags:  # MP4
         for i, cover in enumerate(tags["covr"], 1):
-            mime = (
-                "image/png" if getattr(cover, "imageformat", 13) == 14 else "image/jpeg"
-            )
+            mime = "image/png" if getattr(cover, "imageformat", 13) == 14 else "image/jpeg"
             capas.append(_capa(f"[{i}]", "frente", mime, bytes(cover)))
     else:  # Ogg/Opus: imagem FLAC em base64 numa tag
         from mutagen.flac import Picture
@@ -598,9 +600,7 @@ def _diagnostico(campos: dict, capas: list, letras: dict) -> list:
                 codigos.append("bad_shape_cover")
     if not letras.get("embutida"):
         codigos.append("no_lyrics")
-    return [
-        {"codigo": c, "rotulo": ISSUES[c][0], "dica": ISSUES[c][1]} for c in codigos
-    ]
+    return [{"codigo": c, "rotulo": ISSUES[c][0], "dica": ISSUES[c][1]} for c in codigos]
 
 
 # --------------------------------------------------------------------------

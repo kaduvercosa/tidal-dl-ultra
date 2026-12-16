@@ -260,9 +260,7 @@ class TidalAPI:
                 if not isinstance(raw, dict):
                     continue
                 candidate = Track.from_dict(raw)
-                ratio = fuzzy.ratio(
-                    target, f"{candidate.artist_names} {candidate.full_title}".lower()
-                )
+                ratio = fuzzy.ratio(target, f"{candidate.artist_names} {candidate.full_title}".lower())
                 if ratio > highest:
                     highest, best = ratio, candidate
             if best is not None and highest >= auto_accept:
@@ -275,9 +273,7 @@ class TidalAPI:
                         f"{artist} - {title} → {best.artist_names} - {best.full_title}"
                     )
                     continue
-                ui.warn(
-                    f"Correspondência limítrofe ({highest * 100:.0f}% de semelhança)"
-                )
+                ui.warn(f"Correspondência limítrofe ({highest * 100:.0f}% de semelhança)")
                 ui.detail(f"Procurado: {artist} - {title}")
                 ui.detail(f"Achado no Tidal: {best.artist_names} - {best.full_title}")
                 try:
@@ -290,14 +286,8 @@ class TidalAPI:
                 else:
                     ui.warn("Faixa ignorada manualmente.")
             else:
-                ui.warn(
-                    f"Pulando: '{query}' (melhor correspondência: "
-                    f"{highest * 100:.0f}% de semelhança)"
-                )
-        ui.ok(
-            f"Correspondência: {len(valid_track_ids)} de "
-            f"{len(tracks_list)} faixas encontradas no Tidal."
-        )
+                ui.warn(f"Pulando: '{query}' (melhor correspondência: {highest * 100:.0f}% de semelhança)")
+        ui.ok(f"Correspondência: {len(valid_track_ids)} de {len(tracks_list)} faixas encontradas no Tidal.")
         return valid_track_ids
 
     # -- favoritos ---------------------------------------------------------

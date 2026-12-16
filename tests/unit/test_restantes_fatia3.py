@@ -48,16 +48,33 @@ def test_user_com_falha_sai_1_nos_dois_formatos(capsys):
 
 
 def _args_scan(**kw):
-    base = dict(DIR=None, dry_run=True, no_sentinel=False, no_adopt=False,
-                no_review=True, rescan=False, max_depth=4,
-                fuzzy_threshold=0.85, json=None)
+    base = dict(
+        DIR=None,
+        dry_run=True,
+        no_sentinel=False,
+        no_adopt=False,
+        no_review=True,
+        rescan=False,
+        max_depth=4,
+        fuzzy_threshold=0.85,
+        json=None,
+    )
     base.update(kw)
     return SimpleNamespace(**base)
 
 
 def _relatorio_scan(**kw):
-    base = dict(status="ok", scanned=1, sentinel_skipped=0, auto_matched=[],
-                adopted=[], incomplete=[], review=[], unmatched=[], failed=[])
+    base = dict(
+        status="ok",
+        scanned=1,
+        sentinel_skipped=0,
+        auto_matched=[],
+        adopted=[],
+        incomplete=[],
+        review=[],
+        unmatched=[],
+        failed=[],
+    )
     base.update(kw)
     return base
 
@@ -67,14 +84,13 @@ def test_scan_com_falhas_sai_1_e_respeita_max_depth_zero(tmp_path, monkeypatch):
 
     async def run_scan_falso(lib, root, **kw):
         recebido.update(kw)
-        return _relatorio_scan(
-            failed=[{"folder": str(tmp_path), "error": "ilegível"}])
+        return _relatorio_scan(failed=[{"folder": str(tmp_path), "error": "ilegível"}])
 
     monkeypatch.setattr(lc, "run_scan", run_scan_falso)
     lib = LibraryDB(tmp_path / "l.db")
-    rc = run(lc.cmd_scan(
-        _args_scan(DIR=str(tmp_path), max_depth=0, fuzzy_threshold=0.0),
-        directory="x", lib=lib))
+    rc = run(
+        lc.cmd_scan(_args_scan(DIR=str(tmp_path), max_depth=0, fuzzy_threshold=0.0), directory="x", lib=lib)
+    )
     assert rc == 1
     # 0 é valor válido (só a raiz / limiar zero), não "usa o padrão".
     assert recebido["max_depth"] == 0
@@ -87,8 +103,7 @@ class _ApiArtistas:
 
     async def favorite_artists_page(self, *, limit=100, offset=0):
         itens = [{"item": {"id": 1, "name": "Art"}, "created": "2026-01-01"}]
-        return Page(items=itens[offset:offset + limit], total=1,
-                    limit=limit, offset=offset)
+        return Page(items=itens[offset : offset + limit], total=1, limit=limit, offset=offset)
 
     async def get_artist_albums(self, artist_id, *, eps_and_singles=False):
         if str(artist_id) in self.falhar:
@@ -107,34 +122,37 @@ class _Sessao:
 
 
 def _args_artists(**kw):
-    base = dict(modo="alfabetica", sem_sincronizar=False, json=False,
-                sincronizar_checklist=False, espelhar=False,
-                atualizar_seguidos=False)
+    base = dict(
+        modo="alfabetica",
+        sem_sincronizar=False,
+        json=False,
+        sincronizar_checklist=False,
+        espelhar=False,
+        atualizar_seguidos=False,
+    )
     base.update(kw)
     return SimpleNamespace(**base)
 
 
 def test_artists_com_discografia_que_falha_sai_1(tmp_path):
     lib = LibraryDB(tmp_path / "library.db")
-    rc = run(ar.cmd_artist_review(
-        _args_artists(), _ApiArtistas(falhar={"1"}), lib=lib,
-        session=_Sessao(["q"])))
+    rc = run(
+        ar.cmd_artist_review(_args_artists(), _ApiArtistas(falhar={"1"}), lib=lib, session=_Sessao(["q"]))
+    )
     assert rc == 1
 
 
 def test_artists_com_confirmacao_que_falha_sai_1(tmp_path, monkeypatch):
     lib = LibraryDB(tmp_path / "library.db")
-    lib.sync_followed_artists(
-        "tidal", [{"source_artist_id": "1", "name": "Art"}])
+    lib.sync_followed_artists("tidal", [{"source_artist_id": "1", "name": "Art"}])
 
     async def confirm_falso(artists, lib_, source="tidal"):
-        return {"confirmed": [],
-                "failed": [{"artist": artists[0], "error": "sumiu"}]}
+        return {"confirmed": [], "failed": [{"artist": artists[0], "error": "sumiu"}]}
 
     monkeypatch.setattr(ar, "confirm_artists", confirm_falso)
-    rc = run(ar.cmd_artist_review(
-        _args_artists(sem_sincronizar=True), lib=lib,
-        session=_Sessao(["m 1", "q"])))
+    rc = run(
+        ar.cmd_artist_review(_args_artists(sem_sincronizar=True), lib=lib, session=_Sessao(["m 1", "q"]))
+    )
     assert rc == 1
 
 
@@ -144,49 +162,65 @@ def test_artists_com_confirmacao_que_falha_sai_1(tmp_path, monkeypatch):
 def _tidal_playlist(tmp_path, faixas):
     class Api:
         async def get_playlist(self, uuid):
-            return Playlist(uuid=uuid, title="Lista", creator="Eu",
-                            number_of_tracks=len(faixas))
+            return Playlist(uuid=uuid, title="Lista", creator="Eu", number_of_tracks=len(faixas))
 
         async def get_playlist_tracks(self, uuid):
             return list(faixas)
 
     return SimpleNamespace(
-        api=Api(), downloader=SimpleNamespace(),
-        settings=TidalDLSettings(directory=str(tmp_path)))
+        api=Api(), downloader=SimpleNamespace(), settings=TidalDLSettings(directory=str(tmp_path))
+    )
 
 
 def test_sync_playlist_vazia_e_cancelamento_saem_como_falha(tmp_path, monkeypatch):
     # Mesma regra do dl/import de playlist vazia e dos cancelamentos da
     # busca/import: nada foi sincronizado/baixado, então não é sucesso.
     vazia = _tidal_playlist(tmp_path, [])
-    assert run(sp.sync_playlist(
-        vazia, "https://tidal.com/browse/playlist/abc",
-        pasta_destino=str(tmp_path / "pl"), auto_confirm=True)) is False
+    assert (
+        run(
+            sp.sync_playlist(
+                vazia,
+                "https://tidal.com/browse/playlist/abc",
+                pasta_destino=str(tmp_path / "pl"),
+                auto_confirm=True,
+            )
+        )
+        is False
+    )
 
-    faixa = Track(id=1, title="Song1", artist=Artist(1, "Art"),
-                  artists=[Artist(1, "Art", "MAIN")], album_id=10,
-                  album_title="Alb", duration=180)
+    faixa = Track(
+        id=1,
+        title="Song1",
+        artist=Artist(1, "Art"),
+        artists=[Artist(1, "Art", "MAIN")],
+        album_id=10,
+        album_title="Alb",
+        duration=180,
+    )
     monkeypatch.setattr(sp, "_scan_local_tracks", lambda target: ({}, []))
     com_faixa = _tidal_playlist(tmp_path, [faixa])
-    assert run(sp.sync_playlist(
-        com_faixa, "https://tidal.com/browse/playlist/abc",
-        pasta_destino=str(tmp_path / "pl2"),
-        perguntar=lambda _p: "n")) is False
+    assert (
+        run(
+            sp.sync_playlist(
+                com_faixa,
+                "https://tidal.com/browse/playlist/abc",
+                pasta_destino=str(tmp_path / "pl2"),
+                perguntar=lambda _p: "n",
+            )
+        )
+        is False
+    )
 
 
 def test_sync_favorites_cancelado_na_confirmacao_sai_1(tmp_path, monkeypatch):
     lib = LibraryDB(tmp_path / "l.db")
-    entries = [{"created": "x",
-                "item": {"id": 1, "title": "T", "artist": {"name": "A"}}}]
+    entries = [{"created": "x", "item": {"id": 1, "title": "T", "artist": {"name": "A"}}}]
 
     class Api:
         async def favorite_albums_page(self, *, limit=100, offset=0):
-            return Page(entries[offset:offset + limit], len(entries),
-                        limit, offset)
+            return Page(entries[offset : offset + limit], len(entries), limit, offset)
 
-    tidal = SimpleNamespace(
-        api=Api(), downloads_db=None,
-        settings=SimpleNamespace(write_sentinel=True))
+    tidal = SimpleNamespace(api=Api(), downloads_db=None, settings=SimpleNamespace(write_sentinel=True))
 
     async def nao_baixa(album_id, kind="album", **kw):  # pragma: no cover
         raise AssertionError("cancelado não baixa")
@@ -198,23 +232,27 @@ def test_sync_favorites_cancelado_na_confirmacao_sai_1(tmp_path, monkeypatch):
         return "n"
 
     monkeypatch.setattr(lc, "_ask", responde_nao)
-    args = SimpleNamespace(download_new=True, download_missing=False,
-                           dry_run=False, yes=False, every=None, limit=None)
+    args = SimpleNamespace(
+        download_new=True, download_missing=False, dry_run=False, yes=False, every=None, limit=None
+    )
     assert run(lc.cmd_sync_favorites(args, tidal, lib=lib)) == 1
 
 
 # -- limites validados -------------------------------------------------------
 
 
-@pytest.mark.parametrize("argv", [
-    ["sync-favorites", "--limit", "0"],
-    ["sync-favorites", "--limit", "-2"],
-    ["sync-favorites", "--every", "0"],
-    ["sync-favorites", "--every", "-5"],
-    ["scan", "--max-depth", "-1"],
-    ["scan", "--fuzzy-threshold", "1.5"],
-    ["scan", "--fuzzy-threshold", "-0.1"],
-])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["sync-favorites", "--limit", "0"],
+        ["sync-favorites", "--limit", "-2"],
+        ["sync-favorites", "--every", "0"],
+        ["sync-favorites", "--every", "-5"],
+        ["scan", "--max-depth", "-1"],
+        ["scan", "--fuzzy-threshold", "1.5"],
+        ["scan", "--fuzzy-threshold", "-0.1"],
+    ],
+)
 def test_limites_invalidos_sao_erro_do_parser(argv):
     with pytest.raises(SystemExit) as exc:
         build_parser().parse_args(argv)
@@ -230,12 +268,11 @@ def test_limites_validos_continuam_aceitos():
 
 def test_sync_favorites_limit_invalido_fora_do_parser(tmp_path):
     lib = LibraryDB(tmp_path / "l.db")
-    tidal = SimpleNamespace(api=None, downloads_db=None,
-                            settings=SimpleNamespace(write_sentinel=True))
+    tidal = SimpleNamespace(api=None, downloads_db=None, settings=SimpleNamespace(write_sentinel=True))
     for limite in (0, -3):
-        args = SimpleNamespace(download_new=True, download_missing=False,
-                               dry_run=False, yes=True, every=None,
-                               limit=limite)
+        args = SimpleNamespace(
+            download_new=True, download_missing=False, dry_run=False, yes=True, every=None, limit=limite
+        )
         assert run(lc.cmd_sync_favorites(args, tidal, lib=lib)) == 2
     with pytest.raises(ValueError):
         pick_download_targets(lib, missing=True, limit=0)
@@ -271,9 +308,11 @@ def test_download_urls_um_item_quebra_o_lote_continua(tmp_path):
         return True
 
     tidal.handle_url = handle_falso
-    resumo = run(tidal.download_urls(
-        ["https://tidal.com/browse/album/1", "quebra",
-         "https://tidal.com/browse/album/2"]))
+    resumo = run(
+        tidal.download_urls(
+            ["https://tidal.com/browse/album/1", "quebra", "https://tidal.com/browse/album/2"]
+        )
+    )
     assert resumo == {"ok": 2, "failed": 1}
     assert len(feitos) == 3
 
@@ -284,10 +323,22 @@ def test_lucky_um_item_quebra_os_outros_continuam(tmp_path):
     feitos = []
 
     async def busca_falsa(kind, query, limit=15):
-        return [{"id": 1, "title": "A", "artist": {"name": "Art"},
-                 "releaseDate": "2020-01-01", "audioQuality": "LOSSLESS"},
-                {"id": 2, "title": "B", "artist": {"name": "Art"},
-                 "releaseDate": "2020-01-01", "audioQuality": "LOSSLESS"}]
+        return [
+            {
+                "id": 1,
+                "title": "A",
+                "artist": {"name": "Art"},
+                "releaseDate": "2020-01-01",
+                "audioQuality": "LOSSLESS",
+            },
+            {
+                "id": 2,
+                "title": "B",
+                "artist": {"name": "Art"},
+                "releaseDate": "2020-01-01",
+                "audioQuality": "LOSSLESS",
+            },
+        ]
 
     async def baixa_falso(ident, kind):
         feitos.append(ident)
@@ -305,8 +356,7 @@ def test_lucky_um_item_quebra_os_outros_continuam(tmp_path):
 
 
 def test_og_cover_respeita_tamanhos_no_tidal(tmp_path):
-    sc = Scenario(tmp_path, tracks=1, og_cover=True,
-                  embedded_art_size="640", saved_art_size="320")
+    sc = Scenario(tmp_path, tracks=1, og_cover=True, embedded_art_size="640", saved_art_size="320")
     dl = sc.downloader()
     album = Album(10, "Alb", artist=Artist(name="Art"), cover="aa-bb-cc")
     assert run(dl._cover(album, "640"))
@@ -315,8 +365,7 @@ def test_og_cover_respeita_tamanhos_no_tidal(tmp_path):
 
 
 def test_og_cover_sem_apple_usa_tamanho_pedido(tmp_path, monkeypatch):
-    sc = Scenario(tmp_path, tracks=1, og_cover=True,
-                  embedded_art_size="640", saved_art_size="320")
+    sc = Scenario(tmp_path, tracks=1, og_cover=True, embedded_art_size="640", saved_art_size="320")
     dl = sc.downloader()
     album = Album(10, "Alb", artist=Artist(name="Art"), cover="aa-bb-cc")
 
@@ -333,8 +382,7 @@ def test_og_cover_sem_apple_usa_tamanho_pedido(tmp_path, monkeypatch):
 
 
 def test_all_proxy_eh_lido_com_precedencia_do_https(monkeypatch):
-    for nome in ("TIDAL_DL_PROXY", "HTTPS_PROXY", "https_proxy",
-                 "ALL_PROXY", "all_proxy"):
+    for nome in ("TIDAL_DL_PROXY", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
         monkeypatch.delenv(nome, raising=False)
     monkeypatch.setenv("ALL_PROXY", "http://all:3128")
     assert proxy_efetivo(TidalDLSettings()) == "http://all:3128"
