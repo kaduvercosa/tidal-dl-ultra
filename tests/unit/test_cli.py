@@ -32,7 +32,10 @@ def env(monkeypatch, tmp_path):
     (["dl", "https://tidal.com/browse/album/1", "-q", "2", "--no-db"], {"quality": 2, "no_db": True}),
     (["dl", "u1", "u2", "--eps"], {"SOURCE": ["u1", "u2"], "eps": True}),
     (["search", "-t", "track", "daft", "punk"], {"type": "track", "QUERY": ["daft", "punk"]}),
-    (["fun", "x"], {"type": "album"}),
+    (["interactive"], {"command": "interactive"}),
+    (["i"], {"command": "i"}),
+    (["interactive", "-l", "50", "-sd", "-sq"],
+     {"command": "interactive", "limit": 50, "sort_date": True, "skip_quality": True}),
     (["sf", "--download-new", "--every", "30", "-y"], {"download_new": True, "every": 30, "yes": True}),
     (["scan", "/x", "--dry-run"], {"DIR": "/x", "dry_run": True}),
     (["lib", "reconcile", "/m", "--fix"], {"action": "reconcile", "TARGET": "/m", "fix": True}),
@@ -49,30 +52,53 @@ def test_parser_rejeita_qualidade_invalida():
         build_parser().parse_args(["dl", "x", "-q", "9"])
 
 
-def test_sem_comando_abre_modo_interativo(monkeypatch):
-    chamadas = {}
+def test_sem_comando_mostra_tela_inicial(capsys, monkeypatch):
+    monkeypatch.setenv("TIDAL_DL_NO_UPDATE_CHECK", "1")
+    assert run([]) == 0
+    out = capsys.readouterr().out
+    for trecho in ("█", "Sessão", "não logado", "Início rápido", "Comandos", "sync-favorites",
+                   "interactive", "Flags globais", "--no-color", "login"):
+        assert trecho in out
 
-    async def run_online(command, args, settings, paths):
-        chamadas["command"] = command
-        chamadas["args"] = args
+
+def test_sem_comando_sem_config_nao_abre_assistente(monkeypatch, capsys):
+    import io
+    import sys
+
+    from tidal_dl.utils import get_config_paths
+
+    class TTYInput(io.StringIO):
+        def isatty(self):
+            return True
+
+    monkeypatch.setenv("TIDAL_DL_NO_UPDATE_CHECK", "1")
+    os.remove(get_config_paths()["config_file"])
+    monkeypatch.setattr(sys, "stdin", TTYInput())
+    assert run([]) == 0
+    out = capsys.readouterr().out
+    assert "Início rápido" in out and "PRIMEIRA CONFIGURAÇÃO" not in out
+
+
+@pytest.mark.parametrize("command", ["interactive", "i"])
+def test_comando_interativo_explicito_abre_menu(monkeypatch, command):
+    chamadas = []
+
+    async def run_online(command_arg, args, settings, paths):
+        chamadas.append(command_arg)
         return 0
 
     monkeypatch.setattr(cli, "run_online", run_online)
-    assert run([]) == 0
-    assert chamadas["command"] == "interactive"
-    assert not hasattr(chamadas["args"], "QUERY")
+    assert run([command]) == 0
+    assert chamadas == [command]
 
 
 def test_tela_inicial_logado_nao_mostra_primeiros_passos(capsys):
     from tidal_dl.utils import get_config_paths
-    from tidal_dl.settings import TidalDLSettings
-    from tidal_dl.welcome import print_welcome
 
     import time
-    paths = get_config_paths()
-    CredentialStore(paths["credentials_file"]).save(
+    CredentialStore(get_config_paths()["credentials_file"]).save(
         Credentials("t", "r", time.time() + 7200, "1", "BR", "pkce"))
-    print_welcome(build_parser(), paths, TidalDLSettings(), nova_versao="")
+    assert run([]) == 0
     out = capsys.readouterr().out
     assert "PKCE · país BR" in out and "entra na conta" not in out
 

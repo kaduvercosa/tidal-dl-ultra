@@ -1397,7 +1397,7 @@ class TidalDL:
     # TERMO (ou Favoritos) -> tabela de RESULTADOS, cada etapa separada, com
     # fluxo de uma busca por invocação. `interactive()` acima
     # continua existindo pra uso direto/scriptável (`search -t album termo`);
-    # isso aqui é só pro `search`/`i`/`fun` chamado SEM argumentos.
+    # isso aqui é só pro comando explícito `interactive`/`i`.
     # ==========================================================================
     _TYPE_MENU = {"Álbuns": "album", "Faixas": "track", "Artistas": "artist", "Playlists": "playlist"}
     _FAVORITE_PAGE_METHOD = {

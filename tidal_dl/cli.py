@@ -61,7 +61,7 @@ OFFLINE = {
 }
 SYNC = {"sync-favorites", "sf"}
 DOWNLOAD_CMDS = {
-    "dl", "search", "interactive", "fun", "i", "lucky", "retry", "fila",
+    "dl", "search", "interactive", "i", "lucky", "retry", "fila",
     "sync-playlist", "sp", "import-playlist", "ip",
 } | SYNC
 
@@ -669,21 +669,20 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
                 )
                 return 1
             return 0
-        if command in ("search", "interactive", "fun", "i"):
+        if command == "search":
             if getattr(args, "sort_date", False):
                 settings.interactive_sort_date = True
-            query = getattr(args, "QUERY", [])
-            if query:
-                ok = await tidal.interactive(
-                    " ".join(query), getattr(args, "type", "album"),
-                    limit=getattr(args, "limit", None),
-                )
-            else:
-                # Sem TERMO: abre o fluxo completo -- primeiro escolhe o tipo
-                # (ou "Favoritos"), depois pergunta o termo, só então mostra
-                # a tabela. Com TERMO já dado na linha de comando, continua
-                # indo direto pra busca (uso não-interativo/scripts).
-                ok = await tidal.interactive_menu()
+            ok = await tidal.interactive(
+                " ".join(args.QUERY), args.type,
+                limit=getattr(args, "limit", None),
+            )
+            return 0 if ok else 1
+        if command in ("interactive", "i"):
+            if getattr(args, "sort_date", False):
+                settings.interactive_sort_date = True
+            if getattr(args, "limit", None) is not None:
+                settings.default_limit = args.limit
+            ok = await tidal.interactive_menu()
             return 0 if ok else 1
         if command == "lucky":
             return 0 if await tidal.lucky(" ".join(args.QUERY), args.type, args.number) else 1
@@ -947,8 +946,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         "check", "logout",
     )
     if getattr(args, "reset", False) or (
-        first_run and not sem_assistente
-        and (command or sys.stdin.isatty())
+        first_run and not sem_assistente and command
     ):
         import argparse as _argparse
 
@@ -988,10 +986,14 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             break
 
     if not command:
-        # Como no Qobuz, a invocação sem subcomando entra no modo interativo.
-        # A tela informativa continua acessível por `tidal-dl --help`.
-        command = "interactive"
-        args.command = command
+        from tidal_dl.welcome import print_welcome
+
+        try:
+            settings = TidalDLSettings.from_config(paths["config_file"])
+        except ConfigError:
+            settings = TidalDLSettings()
+        print_welcome(parser, paths, settings)
+        return 0
 
     try:
         if command in OFFLINE or command == "login":
