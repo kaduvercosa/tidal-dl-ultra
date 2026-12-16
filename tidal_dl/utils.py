@@ -10,6 +10,7 @@ import asyncio
 import logging
 import os
 import re
+import secrets
 import shutil
 from typing import Any, Awaitable, Callable, Optional, TypeVar
 from urllib.parse import urlsplit
@@ -365,12 +366,18 @@ async def retry_async(
 
 
 def atomic_write_text(path: str, text: str, *, mode: Optional[int] = None) -> None:
-    """Grava texto de forma atômica (tmp + replace); ``mode`` ex.: 0o600."""
-    tmp = f"{path}.tmp"
+    """Grava texto de forma atômica (tmp + replace); ``mode`` ex.: 0o600.
+
+    O temporário tem nome único (pid + aleatório) e é criado com ``O_EXCL``:
+    dois escritores simultâneos não se pisam e um ``.tmp`` antigo, com
+    permissões mais abertas, nunca é reaproveitado. O sufixo ``.atomic.tmp``
+    é o que o ``cleanup`` já reconhece como temporário abandonado.
+    """
+    tmp = f"{path}.{os.getpid()}.{secrets.token_hex(4)}.atomic.tmp"
     parent = os.path.dirname(path)
     if parent:
         os.makedirs(parent, exist_ok=True)
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode if mode is not None else 0o666)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode if mode is not None else 0o666)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)

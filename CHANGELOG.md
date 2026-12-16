@@ -1,5 +1,23 @@
 # Changelog
 
+## [Não lançado]
+
+- **Docker:** os downloads agora caem no volume `/downloads` (o diretório de
+  trabalho da imagem passou a ser `/downloads`; antes iam para
+  `/app/TidalDownloads`, dentro do contêiner, e se perdiam ao removê-lo).
+  A imagem instala o `fpcalc` (`libchromaprint-tools`) para o
+  `--find-duplicates` por fingerprint, instala o pacote a partir de uma
+  pasta temporária apagada em seguida e ganhou `.dockerignore` (sem `.git`,
+  testes nem caches no contexto de build).
+- **Gravação atômica de arquivos (`config.ini`, `credentials.json`):** o
+  temporário agora tem nome único (`*.atomic.tmp`, criado com `O_EXCL`), sem
+  colisão entre escritores simultâneos e sem reaproveitar um `.tmp` antigo
+  com permissões abertas; o `cleanup` já reconhece o sufixo.
+- **CI:** `qualidade.yml` instala o projeto (ultra-core na faixa do
+  `pyproject.toml`); `pypi.yml` passa a versão manual por `env:` e a valida
+  (sem interpolar o input no shell). `.gitignore` ampliado (caches, `build/`,
+  `dist/`, `TidalDownloads/`, `TidalVideos/`).
+
 ## [0.5.8] - 2026-12-16
 
 - **Coerência dos modos interativo/busca (alinhado ao qobuz-dl-ultra):**

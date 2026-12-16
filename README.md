@@ -95,7 +95,7 @@ pip install tidal-dl-ultra          # ou: pip install ".[all]" na pasta do proje
 tidal-dl login
 ```
 
-Docker (NAS): `docker build -t tidal-dl-ultra . && docker run -it -v ./config:/config -v ./downloads:/downloads tidal-dl-ultra login`.
+Docker (NAS): `docker build -t tidal-dl-ultra . && docker run -it -v ./config:/config -v ./downloads:/downloads tidal-dl-ultra login`. A config fica em `./config/tidal-dl` e os downloads em `./downloads/TidalDownloads` (o diretório de trabalho da imagem é `/downloads`; para outra pasta, use `directory` no `config.ini` ou `-d`). A imagem inclui `ffmpeg` e o `fpcalc` do Chromaprint (`--find-duplicates` por fingerprint).
 
 ## ↺ Resetar e limpar
 

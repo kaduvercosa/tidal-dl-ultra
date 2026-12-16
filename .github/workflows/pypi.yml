@@ -42,20 +42,30 @@ jobs:
 
       - name: Extrai a versão
         id: extract_version
+        # O input manual entra por `env:` (nunca interpolado no script): um
+        # valor com aspas/`$(...)` não vira comando de shell. A validação
+        # abaixo também barra caracteres que quebrariam o `sed` do próximo passo.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_VERSION: ${{ github.event.inputs.manual_version }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ github.event.inputs.manual_version }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            VERSION="$MANUAL_VERSION"
           else
-            VERSION=${GITHUB_REF_NAME#v}
+            VERSION="${GITHUB_REF_NAME#v}"
           fi
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9][0-9A-Za-z.+!-]*$'; then
+            echo "Versão inválida: '$VERSION' (esperado algo como 2.5.6 ou 0.6.0rc1)" >&2
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "Versão que será injetada: $VERSION"
 
       - name: Sobrescreve __version__ no dispatch manual
         # ANTES: esse valor era calculado e guardado em $VERSION, mas nunca
         # era usado em lugar nenhum -- `python -m build` sempre lia a versão
-        # de qobuz_dl/__init__.py (via pyproject.toml, version = {attr =
-        # "qobuz_dl.__version__"}), ignorando por completo o input manual.
+        # de tidal_dl/__init__.py (via pyproject.toml, version = {attr =
+        # "tidal_dl.__version__"}), ignorando por completo o input manual.
         # O botão "forçar versão" não forçava nada. Este passo escreve
         # $VERSION de volta no __init__.py ANTES do build, só quando o
         # gatilho é o dispatch manual -- numa release publicada normal, o

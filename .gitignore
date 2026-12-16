@@ -1,3 +1,19 @@
 __pycache__/
 *.pyc
 *.egg-info/
+
+# Caches e artefatos de ferramentas
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+build/
+dist/
+.venv/
+venv/
+
+# Resultados de execução local (downloads feitos nos testes/uso)
+TidalDownloads/
+TidalVideos/
+.env

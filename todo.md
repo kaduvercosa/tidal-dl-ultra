@@ -2,10 +2,11 @@
 
 ## Prioridades
 
-- [ ] **Atualizar `.github/workflows/qualidade.yml`** (manual, fora de PR: o
-  token de PR não tem permissão de Workflows): a linha 31 ainda instala
-  `ultra-core>=0.5.0,<0.6` em vez de `ultra-core>=0.8.0,<0.9` (ou
-  `pip install -e ".[dev-full,video]"`).
+- [ ] **Aplicar à mão os workflows `qualidade.yml` e `pypi.yml`** (fora de PR:
+  o token de PR não tem permissão de Workflows): `qualidade.yml` agora instala
+  o projeto com `pip install -e ".[dev-full,video,keyring]"` (antes fixava
+  `ultra-core>=0.5.0,<0.6`); `pypi.yml` passa a versão manual por `env:` e a
+  valida antes do `sed`.
 - [ ] **Validar contra a conta real**: conferir login PKCE, Hi-Res, Dolby
   Atmos e vídeo contra o CDN real, e o assistente de primeira
   configuração da 0.5.1 (nunca testado contra conta real nem no

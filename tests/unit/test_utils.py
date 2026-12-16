@@ -135,3 +135,36 @@ def test_atomic_write_e_leftovers(tmp_path):
     assert open(p).read() == "oi"
     (tmp_path / "~tmp_1.part").write_bytes(b"x")
     assert u.clean_leftovers(str(tmp_path), "~tmp_") == 1
+
+
+def test_atomic_write_nao_reaproveita_tmp_antigo_e_nao_deixa_sobra(tmp_path):
+    # Um ``.tmp`` antigo com permissões abertas não pode vazar para o arquivo
+    # final (credentials.json/config.ini são gravados com 0600).
+    alvo = tmp_path / "credentials.json"
+    antigo = tmp_path / "credentials.json.tmp"
+    antigo.write_text("lixo")
+    antigo.chmod(0o666)
+
+    u.atomic_write_text(str(alvo), "segredo", mode=0o600)
+
+    assert alvo.read_text() == "segredo"
+    if os.name != "nt":
+        assert (alvo.stat().st_mode & 0o777) == 0o600
+    assert antigo.read_text() == "lixo"  # intocado
+    sobras = [p.name for p in tmp_path.iterdir() if p.name.endswith(".atomic.tmp")]
+    assert sobras == []
+
+
+def test_atomic_write_usa_nomes_temporarios_distintos(tmp_path, monkeypatch):
+    nomes = []
+    real_replace = os.replace
+
+    def espiao(origem, destino):
+        nomes.append(os.path.basename(origem))
+        return real_replace(origem, destino)
+
+    monkeypatch.setattr(os, "replace", espiao)
+    u.atomic_write_text(str(tmp_path / "a.ini"), "1")
+    u.atomic_write_text(str(tmp_path / "a.ini"), "2")
+    assert len(set(nomes)) == 2
+    assert all(n.endswith(".atomic.tmp") for n in nomes)
