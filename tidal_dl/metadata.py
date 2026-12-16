@@ -410,12 +410,14 @@ def build_tags(
     # (incluir_comentario=False), sem inventar qualidade entregue.
     tg = stream.replay_gain if stream and stream.replay_gain is not None else track.replay_gain
     tp = stream.peak if stream and stream.peak is not None else track.peak
-    # Sem GENRE/COMPOSER/CONDUCTOR/ENSEMBLE/WORK/créditos: o modelo/API
-    # v1 usado aqui não captura gênero nem créditos do álbum/faixa
-    # (Album/Track não têm os campos); o código antigo lia um atributo
-    # inexistente e nunca gravava nada. Não inventar campo de API não
-    # verificado -- os toggles --no-genre-tag etc. existem por paridade
-    # e passam a valer se o dado um dia for capturado.
+    generos: list[str] = []
+    for origem in (getattr(track, "genres", []), getattr(album, "genres", [])):
+        valores = [origem] if isinstance(origem, str) else list(origem or [])
+        for valor in valores:
+            texto = str(valor or "").strip()
+            if texto and texto.casefold() not in {"none", "null", "undefined", "n/a"}:
+                if texto not in generos:
+                    generos.append(texto)
     copyright_ = (track.copyright or album.copyright or "").strip()
     if copyright_.lower() == "n/a":
         copyright_ = ""  # sem copyright é ausência, nunca o literal "n/a"
@@ -472,6 +474,7 @@ def build_tags(
         "DATE": (album.release_date or None) if ligado("release_date") else None,
         "ISRC": (track.isrc or None) if ligado("isrc") else None,
         "BARCODE": (album.upc or None) if ligado("upc") else None,
+        "GENRE": (", ".join(generos) or None) if ligado("genre") else None,
         "COPYRIGHT": (copyright_ or None) if ligado("copyright") else None,
         "LABEL": (album.label or None) if ligado("label") else None,
         "MEDIATYPE": ((album.type or "").strip().upper() or None) if ligado("media_type") else None,
@@ -559,6 +562,8 @@ def build_tags(
             resultado["ALBUMARTIST"] = nomes_album
             if "ALBUMARTISTSORT" in resultado:
                 resultado["ALBUMARTISTSORT"] = [make_sort_name(n) for n in nomes_album]
+        if len(generos) > 1 and "GENRE" in resultado:
+            resultado["GENRE"] = generos
     return resultado
 
 

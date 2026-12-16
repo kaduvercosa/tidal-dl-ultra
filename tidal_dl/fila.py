@@ -126,8 +126,8 @@ def rotulo_do_link(link: str) -> str:
 # ficam guardados em `nomes.json`, na pasta da fila, para o `listar` não
 # repetir a consulta. Sem login neste perfil, o nome não vem (o Tidal não
 # tem consulta pública como a do Qobuz): aparece `[ ÁLBUM ] <id>` e o motivo
-# na última linha. Token só no keyring também não dá para ler daqui, sem
-# importar o programa inteiro (no a-Shell o token fica no credentials.json).
+# na última linha. O token é lido pelo mesmo CredentialStore do programa;
+# em HTTP 401 a fila tenta renovar uma vez e repetir a consulta.
 API_BASE = "https://api.tidalhifi.com/v1"  # o mesmo de `constants.API_URL`
 ARQUIVO_NOMES = "nomes.json"
 BUSCA_TIMEOUT_S = 4.0  # por consulta
@@ -193,17 +193,21 @@ def _aplicar_proxy_do_ini() -> None:
 
 
 def _ler_credenciais() -> tuple[str, str]:
-    """(token, país) do `credentials.json` do perfil em uso; ("", "US") sem login."""
+    """(token, país) do perfil em uso, pelo keyring ou credentials.json."""
     try:
+        from tidal_dl.auth import CredentialStore
+        from tidal_dl.settings import TidalDLSettings
         from tidal_dl.utils import get_config_paths
 
-        with open(get_config_paths()["credentials_file"], encoding="utf-8") as arquivo:
-            dados = json.load(arquivo)
-        if isinstance(dados, dict):
-            return (
-                str(dados.get("access_token") or ""),
-                str(dados.get("country_code") or "US"),
-            )
+        caminhos = get_config_paths()
+        settings = TidalDLSettings.from_config(caminhos["config_file"])
+        store = CredentialStore(
+            caminhos["credentials_file"],
+            use_keyring=not settings.disable_keyring,
+        )
+        creds = store.load()
+        if creds:
+            return creds.access_token, creds.country_code or "US"
     except Exception:  # sem login, arquivo ilegível ou programa sem dependências
         pass
     return "", "US"
@@ -219,6 +223,41 @@ def ultimo_erro() -> str:
 
 def _registrar_erro(texto: str) -> None:
     _ultimo_erro.append(texto[:140])
+
+
+def _renovar_token() -> tuple[str, str]:
+    """Renova uma vez pelo mesmo CredentialStore/TidalAPI do downloader."""
+    from tidal_dl.api import TidalAPI
+    from tidal_dl.auth import CredentialStore
+    from tidal_dl.net import create_client, proxy_efetivo
+    from tidal_dl.settings import TidalDLSettings
+    from tidal_dl.utils import get_config_paths
+
+    caminhos = get_config_paths()
+    settings = TidalDLSettings.from_config(caminhos["config_file"])
+    store = CredentialStore(
+        caminhos["credentials_file"],
+        use_keyring=not settings.disable_keyring,
+    )
+    creds = store.load()
+    if creds is None or not creds.refresh_token:
+        return "", creds.country_code if creds else "US"
+    http = create_client(
+        requests_per_minute=settings.requests_per_minute,
+        retries=settings.retries,
+        proxy=proxy_efetivo(settings),
+    )
+    api = TidalAPI(http, creds, on_refresh=lambda renovadas: store.save(renovadas))
+
+    async def renovar() -> Any:
+        try:
+            await api.refresh()
+            return api.creds
+        finally:
+            await http.aclose()
+
+    renovadas = asyncio.run(renovar())
+    return renovadas.access_token, renovadas.country_code or "US"
 
 
 def _nome_da_resposta(tipo: str, dados: Any) -> str:
@@ -247,12 +286,16 @@ def _nome_da_resposta(tipo: str, dados: Any) -> str:
     return f"{artista} — {titulo}" if artista and titulo else titulo or artista
 
 
-def buscar_nome(link: str, timeout: float = BUSCA_TIMEOUT_S, abrir: Any = None) -> str | None:
+def buscar_nome(
+    link: str,
+    timeout: float = BUSCA_TIMEOUT_S,
+    abrir: Any = None,
+    renovar: Any = None,
+) -> str | None:
     """Pergunta o nome à API do Tidal. None se não deu (rede, id, resposta).
 
-    Usa o token do `credentials.json` do perfil em uso, sem renovar: token
-    vencido vira "Sem o nome: HTTP 401..." e o próximo `tidal-dl dl` renova.
-    O motivo da falha fica em `ultimo_erro()`.
+    Em HTTP 401 tenta renovar uma vez e repetir; se não der, mostra uma
+    mensagem curta e usa o ID do link. O motivo fica em `ultimo_erro()`.
     """
     chave = chave_do_link(link)
     if chave is None or not _rede_ligada() or timeout <= 0:
@@ -263,24 +306,49 @@ def buscar_nome(link: str, timeout: float = BUSCA_TIMEOUT_S, abrir: Any = None) 
     if not token and abrir is None:
         _registrar_erro("sem login neste perfil (rode: tidal-dl login)")
         return None
-    consulta = urllib.parse.urlencode({"countryCode": pais})
-    url = f"{API_BASE}/{_ENDPOINT[tipo]}/{ident}?{consulta}"
-    cabecalhos = {"User-Agent": "Mozilla/5.0"}
-    if token:
-        cabecalhos["Authorization"] = f"Bearer {token}"
-    pedido = urllib.request.Request(url, headers=cabecalhos)
+    abrir_req = abrir or urllib.request.urlopen
+
+    def consultar(access_token: str, country: str) -> Any:
+        consulta = urllib.parse.urlencode({"countryCode": country})
+        url = f"{API_BASE}/{_ENDPOINT[tipo]}/{ident}?{consulta}"
+        cabecalhos = {"User-Agent": "Mozilla/5.0"}
+        if access_token:
+            cabecalhos["Authorization"] = f"Bearer {access_token}"
+        pedido = urllib.request.Request(url, headers=cabecalhos)
+        with abrir_req(pedido, timeout=timeout) as resposta:
+            return json.loads(resposta.read().decode("utf-8"))
+
     try:
-        with (abrir or urllib.request.urlopen)(pedido, timeout=timeout) as resposta:
-            dados = json.loads(resposta.read().decode("utf-8"))
+        dados = consultar(token, pais)
     except urllib.error.HTTPError as exc:
-        mensagem = ""
+        if exc.code != 401:
+            mensagem = ""
+            try:
+                corpo = json.loads(exc.read().decode("utf-8"))
+                mensagem = str(corpo.get("userMessage") or corpo.get("message") or "")
+            except Exception:
+                pass
+            _registrar_erro(f"HTTP {exc.code}" + (f": {mensagem}" if mensagem else ""))
+            return None
         try:
-            corpo = json.loads(exc.read().decode("utf-8"))
-            mensagem = str(corpo.get("userMessage") or corpo.get("message") or "")
+            renovar_fn = renovar or (_renovar_token if abrir is None else None)
+            token_novo, pais_novo = renovar_fn() if renovar_fn else ("", pais)
         except Exception:
-            pass  # corpo do erro ilegível: fica só o código HTTP
-        _registrar_erro(f"HTTP {exc.code}" + (f": {mensagem}" if mensagem else ""))
-        return None
+            token_novo, pais_novo = "", pais
+        if not token_novo:
+            _registrar_erro("token expirado; rode tidal-dl login")
+            return None
+        try:
+            dados = consultar(token_novo, pais_novo or pais)
+        except urllib.error.HTTPError as retry_exc:
+            if retry_exc.code == 401:
+                _registrar_erro("token expirado; rode tidal-dl login")
+            else:
+                _registrar_erro(f"HTTP {retry_exc.code}")
+            return None
+        except Exception as retry_exc:
+            _registrar_erro(f"{type(retry_exc).__name__}: {retry_exc}")
+            return None
     except Exception as exc:  # sem rede, tempo esgotado, JSON ruim
         _registrar_erro(f"{type(exc).__name__}: {exc}")
         return None

@@ -15,7 +15,7 @@ import pytest
 from scenario import Scenario
 
 from tidal_dl import sentinel
-from tidal_dl.downloader import TrackResult
+from tidal_dl.downloader import TrackResult, _aviso_fallback
 from tidal_dl.exceptions import AuthenticationError
 from tidal_dl.models import Album, Artist, Stream, Track
 from tidal_dl.qualidade import (
@@ -40,6 +40,12 @@ def _assert_sem_192_khz(texto: str) -> None:
     # 192 KB/s pode aparecer na barra de progresso; o contrato deste teste é
     # não inventar a taxa de amostragem de 192 kHz para o tier.
     assert re.search(r"\b192\s*kHz\b", texto, re.IGNORECASE) is None
+
+
+def test_aviso_de_downgrade_e_curto_para_tela_mobile():
+    aviso = _aviso_fallback("Faixa", "HI_RES_LOSSLESS", "LOSSLESS")
+    assert aviso == "Faixa: FLAC 24b → FLAC 16b"
+    assert "\n" not in aviso and len(aviso) < 45
 
 
 def _comment(caminho: str) -> str:

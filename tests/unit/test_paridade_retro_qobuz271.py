@@ -191,9 +191,16 @@ def test_parser_suggest_report_continuous_refazer():
 
 
 # ------------------------------------------------------------------ só tags
-def test_tags_only_nao_consulta_apple_e_preserva_capa(tmp_path, capsys):
+def test_tags_only_consulta_genero_sem_mexer_na_capa(tmp_path, monkeypatch):
     path = _semear(flac_minimo(tmp_path / "a.flac"), capa=png(100, 100))
     registro = []
+    chamadas_genero = []
+
+    async def genero_apple(api, album, track, faixas):
+        chamadas_genero.append(album.id)
+        return "Rock"
+
+    monkeypatch.setattr("tidal_dl.tags_cmd._buscar_genero_apple", genero_apple)
     rc = asyncio.run(
         cmd_tags(
             _args(DIR=str(tmp_path), tags_only=True),
@@ -204,9 +211,37 @@ def test_tags_only_nao_consulta_apple_e_preserva_capa(tmp_path, capsys):
         )
     )
     assert rc == 0
-    assert registro == []  # Apple não é consultada
+    assert registro == []  # nenhuma capa é buscada
+    assert chamadas_genero == [999]
     assert ler_tags(path)["TITLE"] == ["Faixa Nova"]
+    assert ler_tags(path)["GENRE"] == ["Rock"]
     assert dimensoes_imagem(ler_capa(path)) == (100, 100)
+
+
+def test_tags_only_reusa_genero_apple_uma_vez_por_album(tmp_path, monkeypatch):
+    primeiro = _semear(flac_minimo(tmp_path / "a.flac"))
+    segundo = _semear(flac_minimo(tmp_path / "b.flac"), TIDALTRACKID="124")
+    faixas = [_track(123), _track(124)]
+    api = ApiFalsa(faixas=faixas)
+    chamadas = []
+
+    async def genero_apple(_api, album, track, album_tracks):
+        chamadas.append(album.id)
+        return "Rock"
+
+    monkeypatch.setattr("tidal_dl.tags_cmd._buscar_genero_apple", genero_apple)
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), tags_only=True, max_workers=1),
+            directory=str(tmp_path),
+            api=api,
+            settings=TidalDLSettings(),
+        )
+    )
+    assert rc == 0
+    assert chamadas == [999]
+    assert ler_tags(primeiro)["GENRE"] == ["Rock"]
+    assert ler_tags(segundo)["GENRE"] == ["Rock"]
 
 
 def test_force_covers_com_tags_only_avisa_sem_efeito(tmp_path, capsys):
@@ -221,7 +256,7 @@ def test_force_covers_com_tags_only_avisa_sem_efeito(tmp_path, capsys):
         )
     )
     assert rc == 0
-    assert "--force-covers não tem efeito com --tags-only" in capsys.readouterr().out
+    assert "--force-covers não troca a capa em --tags-only" in capsys.readouterr().out
 
 
 # ----------------------------------------------------------------- só capas

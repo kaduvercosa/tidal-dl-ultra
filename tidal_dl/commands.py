@@ -1586,7 +1586,7 @@ def tags_args(sub):
         dest="tags_only",
         action="store_true",
         default=False,
-        help="só regrava as tags de metadados; NÃO consulta a Apple/iTunes e a capa embutida fica como está",
+        help="só regrava as tags; a imagem fica intacta, mas a Apple pode ser consultada apenas para preencher o gênero",
     )
     what.add_argument(
         "--covers-only",

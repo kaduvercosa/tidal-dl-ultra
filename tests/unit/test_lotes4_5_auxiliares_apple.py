@@ -14,6 +14,7 @@ import fakes
 from scenario import Scenario
 from tidal_dl import apple_links
 from tidal_dl.settings import TidalDLSettings
+from tidal_dl.tags_cmd import _buscar_genero_apple
 
 CAPA_APPLE = b"\xff\xd8\xff" + b"A" * 60
 
@@ -46,6 +47,7 @@ def _faixa_apple(numero):
         "trackNumber": numero,
         "discNumber": 1,
         "trackCount": 2,
+        "primaryGenreName": "Rock",
     }
 
 
@@ -79,12 +81,15 @@ def test_album_capa_apple_links_e_auxiliares(tmp_path, monkeypatch):
     apple_links.limpar_registro()
     sc = _com_apple(Scenario(tmp_path, lyrics=False))
     tags = _capturar_tags(monkeypatch)
-    res = run(sc.downloader().download_album(10))
+    downloader = sc.downloader()
+    res = run(downloader.download_album(10))
     assert res.ok
+    assert len(downloader._apple_cache) == 1  # a busca é compartilhada pelo álbum
     pasta = res.folder
     # Capa solta é a da Apple; tags dizem a origem e trazem os links.
     assert open(os.path.join(pasta, "cover.jpg"), "rb").read() == CAPA_APPLE
     assert tags and all(t[1]["COVER_SOURCE"] == "Apple/iTunes" for t in tags)
+    assert all(t[1]["GENRE"] == "Rock" for t in tags)
     assert all(t[2] == CAPA_APPLE for t in tags)
     # Ordem de conclusão varia no paralelo/pipeline: cada faixa traz o
     # link dela (221 p/ Song1, 222 p/ Song2), não o da vizinha.
@@ -106,6 +111,20 @@ def test_album_capa_apple_links_e_auxiliares(tmp_path, monkeypatch):
     assert indice[-1]["album_id"] == "10"
     assert indice[-1]["url"] == "https://tidal.com/album/10"
     assert indice[-1]["caminho"] == os.path.abspath(pasta)
+
+
+def test_genero_apple_sem_baixar_imagem_no_modo_tags(tmp_path):
+    sc = _com_apple(Scenario(tmp_path, lyrics=False))
+    downloader = sc.downloader()
+    album = run(downloader.api.get_album(10))
+    faixas = run(downloader.api.get_album_tracks(10))
+    genero = run(_buscar_genero_apple(downloader.api, album, faixas[0], faixas))
+    assert genero == "Rock"
+    assert album.genres == ["Rock"]
+    assert not any(
+        chamada[0] == "GET" and "mzstatic.com" in chamada[1]
+        for chamada in sc.backend.calls
+    )
 
 
 def test_og_cover_desligado_nao_consulta_apple(tmp_path, monkeypatch):

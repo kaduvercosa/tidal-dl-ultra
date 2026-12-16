@@ -34,7 +34,7 @@ def _album(**kw):
         "copyright": "(P) 2020 Selo X",
         "audioQuality": "HI_RES_LOSSLESS",
         "type": "ALBUM",
-        # Campo que a API/modelo não captura: não pode virar GENRE inventado.
+        # Campo de teste: agora é capturado quando a API ou Apple devolve.
         "genre": "Rock",
     }
     d.update(kw)
@@ -108,6 +108,7 @@ def test_contrato_chaves_e_formato_do_album_ficticio():
         "DATE",
         "ISRC",
         "BARCODE",
+        "GENRE",
         "COPYRIGHT",
         "LABEL",
         "BPM",
@@ -137,7 +138,7 @@ def test_contrato_chaves_e_formato_do_album_ficticio():
     assert tags["LYRICS_SOURCE"] == "Tidal"
     assert tags["LYRICS_LANG"] == "unknown" and tags["LYRICS_BILINGUAL"] == "0"
     assert "COMPILATION" not in tags
-    assert "YEAR" not in tags and "GENRE" not in tags  # só DATE; gênero não existe no modelo
+    assert "YEAR" not in tags and tags["GENRE"] == "Rock"  # só DATE; gênero vem do modelo
     assert tags["LABEL"] == "Selo X" and tags["DATE"] == "2020-05-01"
     # ReplayGain cru, igual ao qobuz (sem arredondar).
     assert tags["REPLAYGAIN_TRACK_GAIN"] == "-6.123456 dB"
@@ -228,7 +229,7 @@ def test_contrato_gravacao_link_tags_e_preservacao_qobuz(tmp_path, ext, criar):
     md.tag_file(path, _tags(), cover=b"\xff\xd8\xff" + b"x" * 100)
     lidas = ler_tags(path, md.vocabulario_tidal())
     assert lidas["QOBUZTRACKID"] == ["555"] and lidas["QOBUZALBUMID"] == ["444"]
-    assert "YEAR" not in lidas and "GENRE" not in lidas
+    assert "YEAR" not in lidas and lidas["GENRE"] == ["Rock"]
     assert lidas["LABEL"] == ["Selo X"] and lidas["DATE"] == ["2020-05-01"]
     assert lidas["TIDAL_TRACK_URL"] == ["https://tidal.com/track/999"]
     assert lidas["TIDAL_ALBUM_URL"] == ["https://tidal.com/album/888"]

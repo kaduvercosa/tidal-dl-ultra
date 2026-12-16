@@ -50,7 +50,7 @@ COMMAND_DESCRIPTIONS_PT = {
     "library": "Status e manutenção do catálogo local (missing, history, reconcile, reset-stuck).",
     "doctor": "Diagnostica ambiente, config, bancos e sentinelas (--fix corrige o seguro).",
     "inspect": "Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras, diagnóstico e autenticidade (ou resume uma pasta).",
-    "tags": "Varre uma pasta já baixada, regrava/corrige as tags de metadados (com ou sem multi-tags) e troca a capa pela da Apple/iTunes quando validada. Escolha: --tags-only (só tags), --covers-only (só capas) ou o padrão (os dois). Use --dry-run para simular, --undo para desfazer, --resume/--incremental em bibliotecas grandes e --report para um relatório da pasta.",
+    "tags": "Varre uma pasta já baixada, corrige as tags e preenche gênero com Apple Music quando a correspondência é validada; --tags-only mantém a capa intacta, --covers-only só troca capas. Use --multi-tags, --dry-run, --undo, --resume/--incremental e --report conforme necessário.",
     "lyrics": "Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.",
     "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez; --por-isrc também junta a mesma gravação em lançamentos diferentes; --versoes só informa a mesma música em versões diferentes.",
     "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
