@@ -1,22 +1,27 @@
 # Cliente experimental da API TIDAL v2
 
-O cliente `tidal_dl.api_v2.TidalAPIV2` é somente de leitura e não é usado pelo
-downloader. Ele compartilha a sessão autenticada e o refresh de token do cliente
-v1, mas envia as requisições à base `https://openapi.tidal.com/v2` e preserva
-os documentos `application/vnd.api+json` sem convertê-los ainda para os modelos
-v1 `Album` e `Track`.
+O cliente `tidal_dl.api_v2.TidalAPIV2` compartilha a sessão autenticada e o
+refresh de token do cliente v1, usa a base `https://openapi.tidal.com/v2` e
+preserva documentos `application/vnd.api+json` sem convertê-los ainda para os
+modelos v1 `Album` e `Track`. Catálogo e downloads normais continuam em v1;
+somente `dl --api-v2-download` testa o manifesto v2 de uma faixa.
 
 ## Endpoints desta etapa
 
 - `GET /searchResults` com `filter[query]` e `includeLinkage=albums,tracks`;
 - `GET /albums/{id}`;
-- `GET /tracks/{id}`.
+- `GET /tracks/{id}`;
+- `GET /trackManifests/{id}` com `usage=DOWNLOAD`, apenas no opt-in de faixa única.
 
 O OpenAPI atual limita a busca a 1–256 caracteres. Para a busca com OAuth PKCE,
 a especificação lista os escopos `r_usr` e `search.read`; o acesso efetivo
 também depende do app e do nível concedido pela TIDAL. Os endpoints de álbum e
 faixa retornam recursos JSON:API com `id`, `type`, `attributes`,
 `relationships`, `links` e, quando presente, `included`.
+O manifesto v2 exige o nível de acesso `THIRD_PARTY`; para OAuth PKCE, a
+especificação lista os escopos `playback` e `r_usr`. Se o serviço responder
+403, o app precisa receber esse acesso; marcar `playback` no painel não garante,
+por si só, o tier. A permissão efetiva só é confirmada ao chamar o endpoint.
 
 ## Testes locais sem conta ou rede
 
@@ -27,8 +32,9 @@ pytest -q tests/unit/test_api_v2.py
 ```
 
 Eles verificam endpoint, método GET, país, bearer token, tipo de conteúdo,
-normalização do envelope JSON:API, validação de query/ID e repetição após 401
-com refresh. Nenhum teste unitário acessa a TIDAL.
+normalização JSON:API, validação de query/ID, refresh após 401, adaptação do
+manifesto DASH ao pipeline atual, bloqueio de DRM e erro de acesso insuficiente.
+Nenhum teste unitário acessa a TIDAL nem baixa mídia.
 
 ## Smoke test com uma conta real
 
@@ -54,11 +60,25 @@ painel; não trate isso como falha de parsing. Se a busca retornar sem IDs,
 escolha outro termo. O smoke test confirma o contrato de leitura para a conta
 usada, não a migração de playback.
 
-## Fora do escopo
+## Testar um download v2 de uma faixa
 
-Downloads e chamadas `playbackinfopostpaywall` continuam em v1. Esta etapa não
-usa `/trackManifests/{id}` ou `/videoManifests/{id}`, não migra escrita de
-playlists/favoritos e não altera o fluxo normal do programa. Esses caminhos
-precisam de testes próprios antes de qualquer troca.
+Após registrar o callback, configurar o app próprio e autenticar novamente,
+use uma URL de faixa que sua conta possa reproduzir:
+
+```sh
+python3 -m tidal_dl dl --api-v2-download "https://tidal.com/browse/track/ID"
+```
+
+O opt-in aceita uma única URL de faixa; rejeita álbuns, playlists e filas. Ele
+pede um manifesto DASH com `usage=DOWNLOAD` e reaproveita o parser/remuxer
+existente. O fluxo normal continua em v1. Manifestos com DRM não são baixados;
+se a TIDAL responder 403, confirme o tier `THIRD_PARTY` do app. A execução real
+depende da conta e não foi testada nos testes unitários.
+
+## Ainda fora do escopo
+
+Vídeos, playback de catálogo, playlists/favoritos e downloads sem o opt-in
+continuam em v1. `/videoManifests/{id}` não está integrado; o flag v2 não muda
+o fluxo normal do programa.
 
 Especificação: [TIDAL API OpenAPI](https://tidal-music.github.io/tidal-api-reference/tidal-api-oas.json).

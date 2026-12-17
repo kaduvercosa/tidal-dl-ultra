@@ -2,17 +2,26 @@
 
 Este cliente compartilha autenticação, país, refresh e transporte com
 ``TidalAPI``, mas usa uma base URL explícita e preserva a resposta JSON:API.
-Não altera o fluxo de downloads nem substitui os endpoints v1.
+O download via v2 é opt-in e limitado a uma única faixa; o fluxo normal segue v1.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote_to_bytes
 
 from tidal_dl.api import TidalAPI
 from tidal_dl.constants import API_V2_URL
+from tidal_dl.exceptions import (
+    ForbiddenError,
+    ManifestError,
+    PreviewOnly,
+    TidalDLException,
+    UnsupportedProtection,
+)
 
 JSON_API_MEDIA_TYPE = "application/vnd.api+json"
 
@@ -100,7 +109,7 @@ class JsonApiDocument:
 
 
 class TidalAPIV2:
-    """Endpoints de leitura de busca, álbum e faixa; sem métodos de escrita."""
+    """Leituras do catálogo e manifesto de download experimental; sem escrita."""
 
     def __init__(self, transport: TidalAPI):
         self._transport = transport
@@ -131,3 +140,113 @@ class TidalAPIV2:
     async def get_track(self, track_id: str | int) -> JsonApiDocument:
         """Lê uma faixa por ID, preservando o documento JSON:API original."""
         return await self._get_document(f"tracks/{_path_id(track_id)}")
+
+    async def playback_info(self, track_id: str | int, audio_quality: str) -> dict[str, Any]:
+        """Adapta um manifesto v2 de faixa ao formato consumido pelo downloader.
+
+        Só é usado quando o usuário ativa ``--api-v2-download`` para uma faixa
+        isolada. A API v2 pode exigir acesso THIRD_PARTY. Streams com ``drmData``
+        continuam explicitamente não suportados.
+        """
+        formats = {
+            "LOW": "HEAACV1",
+            "HIGH": "AACLC",
+            "LOSSLESS": "FLAC",
+            "HI_RES": "FLAC_HIRES",
+            "HI_RES_LOSSLESS": "FLAC_HIRES",
+            "DOLBY_ATMOS": "EAC3_JOC",
+        }
+        requested_format = formats.get(str(audio_quality).upper())
+        if requested_format is None:
+            raise ValueError(f"Qualidade incompatível com TIDAL v2: {audio_quality}")
+
+        try:
+            document = await self._get_document(
+                f"trackManifests/{_path_id(track_id)}",
+                {
+                    "adaptive": True,
+                    "formats": [requested_format],
+                    "manifestType": "MPEG_DASH",
+                    "uriScheme": "DATA",
+                    "usage": "DOWNLOAD",
+                },
+            )
+        except ForbiddenError as exc:
+            raise TidalDLException(
+                "TIDAL v2 recusou o manifesto de download; verifique o acesso THIRD_PARTY, "
+                "o escopo playback e a permissão da faixa."
+            ) from exc
+
+        resource = document.data
+        if not isinstance(resource, JsonApiResource) or resource.type != "trackManifests":
+            raise ManifestError("Resposta TIDAL v2 sem recurso trackManifests.")
+        attributes = resource.attributes
+        if attributes.get("drmData") is not None:
+            raise UnsupportedProtection("O manifesto TIDAL v2 veio protegido por DRM.")
+
+        presentation = str(attributes.get("trackPresentation") or "FULL").upper()
+        if presentation != "FULL":
+            reason = str(attributes.get("previewReason") or "")
+            if reason == "FULL_REQUIRES_HIGHER_ACCESS_TIER":
+                raise TidalDLException(
+                    "TIDAL v2 informa que o manifesto completo exige um nível de acesso maior "
+                    "(THIRD_PARTY)."
+                )
+            raise PreviewOnly("A TIDAL v2 disponibilizou apenas uma prévia da faixa.")
+
+        uri = attributes.get("uri")
+        if not isinstance(uri, str) or not uri:
+            raise ManifestError("O manifesto TIDAL v2 não trouxe uma URI.")
+        mime, raw_manifest = self._decode_data_uri(uri)
+        if not raw_manifest:
+            raise ManifestError("O manifesto TIDAL v2 está vazio.")
+        if "dash" not in mime.lower() and "bts" not in mime.lower():
+            raise ManifestError(f"Tipo de manifesto TIDAL v2 não suportado: {mime or 'desconhecido'}.")
+
+        available = attributes.get("formats")
+        actual_format = requested_format
+        if isinstance(available, list) and requested_format not in available:
+            actual_format = next((value for value in available if isinstance(value, str)), requested_format)
+        qualities = {
+            "HEAACV1": "LOW",
+            "AACLC": "HIGH",
+            "FLAC": "LOSSLESS",
+            "FLAC_HIRES": "HI_RES_LOSSLESS",
+            "EAC3_JOC": "DOLBY_ATMOS",
+        }
+        quality = qualities.get(actual_format, str(audio_quality).upper())
+        track_normalization = attributes.get("trackAudioNormalizationData")
+        album_normalization = attributes.get("albumAudioNormalizationData")
+        if not isinstance(track_normalization, dict):
+            track_normalization = {}
+        if not isinstance(album_normalization, dict):
+            album_normalization = {}
+        atmos = actual_format == "EAC3_JOC"
+
+        return {
+            "assetPresentation": presentation,
+            "manifestMimeType": mime,
+            "manifest": base64.b64encode(raw_manifest).decode("ascii"),
+            "audioQuality": quality,
+            "audioMode": "DOLBY_ATMOS" if atmos else "STEREO",
+            "trackReplayGain": track_normalization.get("replayGain"),
+            "trackPeakAmplitude": track_normalization.get("peakAmplitude"),
+            "albumReplayGain": album_normalization.get("replayGain"),
+            "albumPeakAmplitude": album_normalization.get("peakAmplitude"),
+        }
+
+    @staticmethod
+    def _decode_data_uri(uri: str) -> tuple[str, bytes]:
+        if not uri.startswith("data:") or "," not in uri:
+            raise ManifestError("TIDAL v2 não retornou uma URI de manifesto DATA.")
+        header, payload = uri[5:].split(",", 1)
+        parts = header.split(";")
+        mime = parts[0].strip()
+        try:
+            if any(part.lower() == "base64" for part in parts[1:]):
+                content = base64.b64decode(payload, validate=True)
+            else:
+                content = unquote_to_bytes(payload)
+        except (binascii.Error, ValueError) as exc:
+            raise ManifestError(f"URI DATA do manifesto TIDAL v2 inválida: {exc}") from exc
+        return mime, content

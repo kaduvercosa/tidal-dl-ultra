@@ -1,7 +1,8 @@
-"""Cliente da API v1 do Tidal (catálogo, favoritos, playlists, letras, playback).
+"""Cliente TIDAL (API v1 por padrão; manifesto v2 opcional para uma faixa).
 
-Usa a API v1 legada (api.tidalhifi.com/v1) porque é a única que expõe
-``playbackinfopostpaywall``. Toda chamada:
+O catálogo, favoritos, playlists e playback continuam na API v1. Somente quando
+``--api-v2-download`` é selecionado para uma faixa, o manifesto de áudio vem de
+``/trackManifests/{id}`` na API v2. Toda chamada:
   * leva ``countryCode`` e ``Authorization: Bearer``;
   * renova o token sozinha uma vez no 401 e repete;
   * converte erro HTTP em exceção do projeto (net.raise_for_status).
@@ -36,6 +37,7 @@ class TidalAPI:
         self.creds = creds
         self._on_refresh = on_refresh
         self._refresh_lock: Optional[asyncio.Lock] = None
+        self.use_api_v2_track_downloads = False
 
     # -- token -------------------------------------------------------------
 
@@ -355,6 +357,10 @@ class TidalAPI:
             return {}
 
     async def playback_info(self, track_id: Any, audio_quality: str) -> dict:
+        if self.use_api_v2_track_downloads:
+            from tidal_dl.api_v2 import TidalAPIV2
+
+            return await TidalAPIV2(self).playback_info(track_id, audio_quality)
         body = await self.get(
             f"tracks/{track_id}/playbackinfopostpaywall",
             {"audioquality": audio_quality, "playbackmode": "STREAM", "assetpresentation": "FULL"},
