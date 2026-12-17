@@ -62,6 +62,33 @@ from ultra_core.apple.capa import (
 
 globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})
 
+_SUFIXO_ALBUM_DE_VIDEO = _re.compile(
+    r"\s*(?:\(\s*video\s+album\s*\)|\[\s*video\s+album\s*\])\s*$",
+    _re.IGNORECASE,
+)
+
+
+def preparar_album_apple(
+    titulo: Any, faixas: Any, total_catalogo: Any
+) -> tuple[str, list[str] | None, int | None]:
+    """Prepara nome e lista só de faixas para busca/prova na Apple Music.
+
+    Alguns álbuns do Tidal acrescentam "(Video Album)" ao título. Isso é
+    uma descrição de formato, não parte do nome da edição musical. Os itens
+    também podem trazer vídeos; apenas objetos Track entram na comparação e
+    na contagem usada para validar o álbum Apple.
+    """
+    from tidal_dl.models import Track
+
+    nome = _SUFIXO_ALBUM_DE_VIDEO.sub("", str(titulo or "")).strip()
+    faixas_audio = [item for item in (faixas or []) if isinstance(item, Track)]
+    titulos = [item.full_title for item in faixas_audio]
+    if faixas is not None:
+        total = len(titulos) or None
+    else:
+        total = int(total_catalogo or 0) or None
+    return nome, titulos or None, total
+
 
 class _Resposta:
     """Resposta no formato que a busca/MusicBrainz esperam (estilo httpx)."""

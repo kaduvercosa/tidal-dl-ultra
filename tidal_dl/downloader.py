@@ -68,7 +68,7 @@ from tidal_dl.exceptions import (
 from tidal_dl import hls
 from tidal_dl.manifest import resolve_stream, resolve_video_playback
 from tidal_dl.models import Album, Stream, Track, Video
-from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover
+from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple
 from tidal_dl.metadata import COVER_SOURCE_APPLE, COVER_SOURCE_TIDAL
 from tidal_dl.net import NetworkError
 from tidal_dl import rede, selecao
@@ -1138,23 +1138,26 @@ class Downloader:
         resultado: Optional[tuple] = None
         captura = apple_links.iniciar_captura()
         try:
+            titulo_apple, faixas_apple, total_faixas_apple = preparar_album_apple(
+                album.full_title, faixas, album.number_of_tracks
+            )
             url, _fonte, _motivo = await get_apple_hq_cover(
                 session=self._http_apple,
                 upc=album.upc or None,
                 isrc=track.isrc if track else None,
                 artist=album.album_artist,
                 # Título + versão: "Rare (Deluxe)" não busca a edição padrão.
-                album=album.full_title,
+                album=titulo_apple,
                 track_title=track.full_title if track else None,
                 release_kind=("single" if album.release_type == "Single" else "full"),
                 strict_edition=True,
-                album_tracks=[f.full_title for f in (faixas or [])] or None,
-                deep_album_search=bool(faixas),
-                fallback_countries=bool(faixas),
+                album_tracks=faixas_apple,
+                deep_album_search=bool(faixas_apple),
+                fallback_countries=bool(faixas_apple),
                 duration=(track.duration or None) if track else None,
                 track_number=(track.track_number or None) if track else None,
                 disc_number=(track.volume_number or None) if track else None,
-                album_track_count=album.number_of_tracks or None,
+                album_track_count=total_faixas_apple,
                 reference_cover_url=cover_url(album.cover, 1280) or None,
             )
             if url:
