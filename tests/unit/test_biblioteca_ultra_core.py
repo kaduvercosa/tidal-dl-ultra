@@ -241,6 +241,40 @@ def test_nome_faixa_titulo_base_e_explicito(tmp_path):
     assert dl.track_basename(track, album, multi_disc=False) == "02. Song2 🅴"
 
 
+def test_nome_do_arquivo_usa_artista_principal_sem_alterar_creditos(tmp_path):
+    dl = _downloader(tmp_path, track_format="{track_artist} - {artist} - {track_title_base}")
+    album = Album(10, "Alb", artist=Artist(name="Lead"), number_of_tracks=10)
+    track = Track(
+        3,
+        "Song",
+        artist=Artist(name="Lead", type="MAIN"),
+        artists=[
+            Artist(name="Lead", type="MAIN"),
+            Artist(name="Guest", type="FEATURED"),
+        ],
+    )
+
+    assert dl.track_basename(track, album, multi_disc=False) == "Lead - Lead - Song"
+    assert track.artist_names == "Lead, Guest"
+
+
+def test_nome_do_arquivo_sem_tipo_usa_artista_singular_da_faixa(tmp_path):
+    dl = _downloader(tmp_path, track_format="{track_artist} - {track_title_base}")
+    album = Album(10, "Alb", artist=Artist(name="Lead"), number_of_tracks=10)
+    track = Track(
+        4,
+        "Song",
+        artist=Artist(name="Lead"),
+        artists=[
+            Artist(name="Lead"),
+            Artist(name="Guest", type="FEATURED"),
+        ],
+    )
+
+    assert dl.track_basename(track, album, multi_disc=False) == "Lead - Song"
+    assert track.artist_names == "Lead, Guest"
+
+
 def test_nome_pasta_fullwidth_e_sufixo(tmp_path):
     dl = _downloader(tmp_path)
     album = Album(
