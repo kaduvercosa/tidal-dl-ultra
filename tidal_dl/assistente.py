@@ -25,10 +25,12 @@ from tidal_dl import perfil, ui
 from tidal_dl.auth import (
     METHOD_DEVICE,
     METHOD_PKCE,
+    PKCE_REDIRECT_URI,
     Credentials,
     CredentialStore,
     login_device,
     login_pkce,
+    uses_local_pkce_callback,
 )
 from tidal_dl.constants import (
     FOLDER_PLACEHOLDERS,
@@ -268,23 +270,35 @@ async def fazer_login(
         else:
 
             def show_url(url: str) -> None:
-                _caixa(
-                    "LOGIN PELO NAVEGADOR",
-                    [
+                if uses_local_pkce_callback():
+                    instrucoes = [
+                        "1  O navegador abrirá para você entrar e autorizar.",
+                        "2  O retorno será capturado automaticamente.",
+                        "   Se o callback local não funcionar, haverá",
+                        "   opção de colar a URL manualmente.",
+                        "Redirect registrado no app:",
+                        f"   {PKCE_REDIRECT_URI}",
+                    ]
+                else:
+                    instrucoes = [
                         "1  Abra a URL abaixo no navegador.",
                         "2  Entre na sua conta Tidal e autorize.",
                         "3  A página final dá erro ou fica em branco: é",
                         "   normal. Copie a URL da barra de endereço;",
                         "   ela começa com",
                         "   tidal.com/android/login/auth?code=",
-                    ],
+                    ]
+                _caixa(
+                    "LOGIN PELO NAVEGADOR",
+                    instrucoes,
                 )
                 ui.emit_always("")
                 ui.emit_always(url)
                 ui.emit_always("")
-                ui.emit_always("Se o app do Tidal abrir sozinho no fim, abra o link")
-                ui.emit_always("de novo em outro navegador ou em aba anônima.")
-                ui.emit_always("")
+                if not uses_local_pkce_callback():
+                    ui.emit_always("Se o app do Tidal abrir sozinho no fim, abra o link")
+                    ui.emit_always("de novo em outro navegador ou em aba anônima.")
+                    ui.emit_always("")
 
             def on_error(mensagem: str) -> None:
                 # Erro de colagem em bloco próprio, sem colar no prompt;
@@ -294,7 +308,7 @@ async def fazer_login(
                 ui.emit_always("")
 
             async def ask() -> str:
-                return _perguntar("Cole a URL completa aqui")
+                return _perguntar("Se necessário, cole a URL completa do retorno")
 
             creds = await login_pkce(http, show_url=show_url, ask_redirect=ask, on_error=on_error)
     except (EOFError, KeyboardInterrupt) as exc:

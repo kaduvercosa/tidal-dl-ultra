@@ -2,17 +2,19 @@
 
 FLUXOS
 ------
-* **PKCE** (padrão): abre uma URL no navegador, você entra na conta e cola de
-  volta a URL para a qual o Tidal redirecionou. Funciona em terminal sem
-  navegador (a-Shell/SSH): a página final dá 404, o que vale é o ``code=`` na
-  barra de endereço. Libera LOSSLESS / HI_RES / HI_RES_LOSSLESS conforme o plano.
+* **PKCE** (padrão): abre uma URL no navegador e, no fluxo legado, você cola
+  a URL final de retorno. Com um app próprio e ``TIDAL_DL_PKCE_REDIRECT_URI``
+  configurado para loopback, abre o navegador e captura o retorno
+  automaticamente; a colagem manual continua como fallback. Libera LOSSLESS /
+  HI_RES / HI_RES_LOSSLESS conforme o plano.
 * **Device-code** (``--device``): mostra um código para digitar em
   link.tidal.com. Mais simples, mas o cliente é limitado a AAC ~320 kbps.
 
 As credenciais de cliente abaixo são públicas na comunidade de ferramentas
 Tidal (vêm dos apps oficiais). Podem ser trocadas por variáveis de ambiente
 (``TIDAL_DL_CLIENT_ID``, ``TIDAL_DL_CLIENT_SECRET``, ``TIDAL_DL_CLIENT_ID_PKCE``,
-``TIDAL_DL_CLIENT_SECRET_PKCE``) se o Tidal as revogar.
+``TIDAL_DL_CLIENT_SECRET_PKCE``, ``TIDAL_DL_PKCE_REDIRECT_URI``,
+``TIDAL_DL_PKCE_SCOPE``) se o Tidal as revogar ou se usar um app próprio.
 
 ARMAZENAMENTO
 -------------
@@ -27,14 +29,20 @@ o ``logout`` apaga de todos os lugares.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
 import logging
 import os
 import secrets
+import shlex
+import sys
+import threading
 import time
+import webbrowser
 from dataclasses import asdict, dataclass, field
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Awaitable, Callable, Optional
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -46,8 +54,12 @@ from tidal_dl.utils import atomic_write_text
 logger = logging.getLogger(__name__)
 
 PKCE_AUTHORIZE_URL = "https://login.tidal.com/authorize"
-PKCE_REDIRECT_URI = "https://tidal.com/android/login/auth"
+_REDIRECT_ANDROID = "https://tidal.com/android/login/auth"
+_CONFIGURED_PKCE_REDIRECT_URI = (os.environ.get("TIDAL_DL_PKCE_REDIRECT_URI") or "").strip()
+PKCE_REDIRECT_URI = _CONFIGURED_PKCE_REDIRECT_URI or _REDIRECT_ANDROID
+_CUSTOM_PKCE_FLOW = bool(_CONFIGURED_PKCE_REDIRECT_URI)
 SCOPE = "r_usr+w_usr+w_sub"
+PKCE_SCOPE = (os.environ.get("TIDAL_DL_PKCE_SCOPE") or "").strip() or None
 KEYRING_SERVICE = "tidal-dl-ultra"  # base; com --perfil NOME vira "tidal-dl-ultra:NOME"
 
 
@@ -59,8 +71,12 @@ CLIENT_ID = os.environ.get("TIDAL_DL_CLIENT_ID") or _b64("ZlgySnhkbW50WldLMGl4VA
 CLIENT_SECRET = os.environ.get("TIDAL_DL_CLIENT_SECRET") or _b64(
     "MU5tNUFmREFqeHJnSkZKYktOV0xlQXlLR1ZHbUlOdVhQUExIVlhBdnhBZz0="
 )
-CLIENT_ID_PKCE = os.environ.get("TIDAL_DL_CLIENT_ID_PKCE") or _b64("NkJEU1JkcEs5aHFFQlRnVQ==")
-CLIENT_SECRET_PKCE = os.environ.get("TIDAL_DL_CLIENT_SECRET_PKCE") or _b64(
+_CLIENT_ID_PKCE_CONFIGURED = (os.environ.get("TIDAL_DL_CLIENT_ID_PKCE") or "").strip() or None
+CLIENT_ID_PKCE = _CLIENT_ID_PKCE_CONFIGURED or _b64("NkJEU1JkcEs5aHFFQlRnVQ==")
+_CLIENT_SECRET_PKCE_CONFIGURED = (
+    (os.environ.get("TIDAL_DL_CLIENT_SECRET_PKCE") or "").strip() or None
+)
+CLIENT_SECRET_PKCE = _CLIENT_SECRET_PKCE_CONFIGURED or _b64(
     "eGV1UG1ZN25icFo5SUliTEFjUTkzc2hrYTFWTmhlVUFxTjZJY3N6alRHOD0="
 )
 
@@ -262,18 +278,28 @@ def generate_pkce_pair() -> tuple[str, str, str]:
     return verifier, challenge, secrets.token_hex(8)
 
 
-def build_pkce_authorize_url(challenge: str, unique_key: str) -> str:
+def build_pkce_authorize_url(challenge: str, unique_key: str, *, state: Optional[str] = None) -> str:
     params = {
         "response_type": "code",
         "redirect_uri": PKCE_REDIRECT_URI,
         "client_id": CLIENT_ID_PKCE,
-        "lang": "EN",
-        "appMode": "android",
-        "client_unique_key": unique_key,
         "code_challenge": challenge,
         "code_challenge_method": "S256",
-        "restrict_signup": "true",
     }
+    if _CUSTOM_PKCE_FLOW:
+        if PKCE_SCOPE:
+            params["scope"] = PKCE_SCOPE
+        if state:
+            params["state"] = state
+    else:
+        params.update(
+            {
+                "lang": "EN",
+                "appMode": "android",
+                "client_unique_key": unique_key,
+                "restrict_signup": "true",
+            }
+        )
     # safe=":/": o redirect_uri fica LEGÍVEL (sem %3A/%2F). Assim a URL não tem
     # nenhum "%" e não pode ser recodificada por terminal/navegador (o a-Shell e
     # o Safari transformavam %3A em %253A, o Tidal recusava o redirect_uri e o
@@ -281,7 +307,36 @@ def build_pkce_authorize_url(challenge: str, unique_key: str) -> str:
     return f"{PKCE_AUTHORIZE_URL}?{urlencode(params, safe=':/')}"
 
 
-def extract_code_from_redirect(redirect_url: str) -> str:
+def uses_local_pkce_callback() -> bool:
+    """True quando o redirect configurado pode ser recebido neste dispositivo."""
+    try:
+        parsed = urlsplit(PKCE_REDIRECT_URI)
+        return (
+            parsed.scheme == "http"
+            and parsed.hostname in {"localhost", "127.0.0.1"}
+            and parsed.port is not None
+            and parsed.port > 0
+            and bool(parsed.path)
+            and not parsed.query
+            and not parsed.fragment
+            and not parsed.username
+            and not parsed.password
+        )
+    except ValueError:
+        return False
+
+
+def _open_authorization_url(url: str) -> bool:
+    """Abre a autorização no navegador padrão, inclusive pelo comando nativo do a-Shell."""
+    try:
+        if sys.platform == "ios":
+            return os.system(f"open {shlex.quote(url)}") == 0
+        return bool(webbrowser.open(url))
+    except Exception:
+        return False
+
+
+def extract_code_from_redirect(redirect_url: str, *, expected_state: Optional[str] = None) -> str:
     """Tira o ``code`` da URL colada (aceita também só o código puro)."""
     value = (redirect_url or "").strip()
     if not value:
@@ -300,32 +355,138 @@ def extract_code_from_redirect(redirect_url: str) -> str:
             f"{hint}. Abra-a no navegador, ENTRE na conta, autorize e só então copie a URL "
             "final da barra de endereço (começa com https://tidal.com/android/login/auth?code=...)."
         )
+    query = parse_qs(parts.query)
+    if expected_state is not None:
+        states = query.get("state") or []
+        if not states or not secrets.compare_digest(states[0], expected_state):
+            raise ValueError("O estado de segurança do retorno não confere; inicie o login novamente.")
+    errors = query.get("error") or []
+    if errors:
+        raise ValueError("O login TIDAL foi cancelado ou recusado.")
     if "code=" not in value:
+        if expected_state is not None:
+            raise ValueError("O retorno OAuth não contém o código de autorização.")
         if "/" not in value and "?" not in value and len(value) >= 16:
             return value  # o usuário colou só o código
         raise ValueError(
             "A URL colada não tem 'code='. Copie a URL COMPLETA da barra de "
             "endereço depois que o Tidal redirecionar (a página pode dar 404)."
         )
-    codes = parse_qs(urlsplit(value).query).get("code")
+    codes = query.get("code")
     if not codes:
         raise ValueError("A URL colada não tem o parâmetro 'code'.")
     return codes[0]
 
 
+class _LocalOAuthCallback:
+    """Recebe um callback OAuth loopback sem registrar query strings ou códigos."""
+
+    def __init__(self, redirect_uri: str, expected_state: str):
+        parsed = urlsplit(redirect_uri)
+        if (
+            parsed.scheme != "http"
+            or parsed.hostname not in {"localhost", "127.0.0.1"}
+            or parsed.port is None
+            or parsed.port <= 0
+            or not parsed.path
+            or parsed.query
+            or parsed.fragment
+            or parsed.username
+            or parsed.password
+        ):
+            raise ValueError("O redirect automático precisa usar http://localhost:<porta>/<caminho>.")
+        self.host = "127.0.0.1" if parsed.hostname == "localhost" else parsed.hostname
+        self.port = parsed.port
+        self.path = parsed.path
+        self.expected_state = expected_state
+        self.code: Optional[str] = None
+        self.error: Optional[str] = None
+        self.received = threading.Event()
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 - API da stdlib
+                request = urlsplit(self.path)
+                if request.path != owner.path:
+                    self._reply(404, "Caminho de retorno inválido.")
+                    return
+                query = parse_qs(request.query)
+                states = query.get("state") or []
+                if not states or not secrets.compare_digest(states[0], owner.expected_state):
+                    self._reply(400, "Retorno de login inválido. Volte ao terminal.")
+                    return
+                errors = query.get("error") or []
+                codes = query.get("code") or []
+                if errors:
+                    owner.error = "cancelled"
+                elif codes:
+                    owner.code = codes[0]
+                else:
+                    owner.error = "missing_code"
+                owner.received.set()
+                self._reply(
+                    200,
+                    "Login concluído. Você pode voltar ao TIDAL-DL-ULTRA e fechar esta página.",
+                )
+
+            def _reply(self, status: int, message: str) -> None:
+                body = (
+                    "<!doctype html><html lang='pt-BR'><meta charset='utf-8'>"
+                    "<title>TIDAL-DL-ULTRA</title><body><p>"
+                    + message
+                    + "</p></body></html>"
+                ).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:
+                # O caminho de retorno contém o código OAuth; nunca o registrar.
+                return
+
+        self.server = HTTPServer((self.host, self.port), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.started = False
+
+    def start(self) -> None:
+        self.thread.start()
+        self.started = True
+
+    def wait(self, timeout: float) -> bool:
+        return self.received.wait(timeout)
+
+    def close(self) -> None:
+        if self.started:
+            self.server.shutdown()
+        self.server.server_close()
+        if self.thread.is_alive():
+            self.thread.join(timeout=1)
+
+
 async def exchange_pkce_code(http: HttpClient, code: str, verifier: str, unique_key: str) -> Credentials:
+    data = {
+        "code": code,
+        "client_id": CLIENT_ID_PKCE,
+        "grant_type": "authorization_code",
+        "redirect_uri": PKCE_REDIRECT_URI,
+        "code_verifier": verifier,
+    }
+    if _CUSTOM_PKCE_FLOW:
+        if PKCE_SCOPE:
+            data["scope"] = PKCE_SCOPE
+        if _CLIENT_SECRET_PKCE_CONFIGURED:
+            data["client_secret"] = _CLIENT_SECRET_PKCE_CONFIGURED
+    else:
+        data["scope"] = SCOPE
+        data["client_unique_key"] = unique_key
     resp = await _post_form(
         http,
         "token",
-        {
-            "code": code,
-            "client_id": CLIENT_ID_PKCE,
-            "grant_type": "authorization_code",
-            "redirect_uri": PKCE_REDIRECT_URI,
-            "scope": SCOPE,
-            "code_verifier": verifier,
-            "client_unique_key": unique_key,
-        },
+        data,
     )
     if resp.status >= 400:
         raise AuthenticationError(f"Troca do código PKCE falhou: {error_message(resp)}")
@@ -339,19 +500,63 @@ async def login_pkce(
     ask_redirect: Callable[[], Awaitable[str]],
     on_error: Optional[Callable[[str], None]] = None,
     attempts: int = 3,
+    open_browser: Optional[Callable[[str], bool]] = None,
+    callback_timeout_s: float = 300.0,
 ) -> Credentials:
-    """Fluxo PKCE guiado: ``show_url(url)`` e ``ask_redirect()`` vêm da CLI.
+    """PKCE compatível com callback local e, como fallback, colagem manual.
 
     Se a URL colada estiver errada, avisa (``on_error``) e pergunta de novo até
     ``attempts`` vezes SEM gerar outro par PKCE: o link já aberto no navegador
     continua válido, então o usuário não precisa refazer o login do zero.
     """
+    if _CUSTOM_PKCE_FLOW and not _CLIENT_ID_PKCE_CONFIGURED:
+        raise AuthenticationError(
+            "Configure TIDAL_DL_CLIENT_ID_PKCE junto com TIDAL_DL_PKCE_REDIRECT_URI."
+        )
     verifier, challenge, unique_key = generate_pkce_pair()
-    show_url(build_pkce_authorize_url(challenge, unique_key))
+    state = secrets.token_urlsafe(24) if _CUSTOM_PKCE_FLOW else None
+    url = build_pkce_authorize_url(challenge, unique_key, state=state)
+    show_url(url)
+
+    if _CUSTOM_PKCE_FLOW:
+        opener = open_browser or _open_authorization_url
+        if uses_local_pkce_callback():
+            callback: Optional[_LocalOAuthCallback] = None
+            candidate: Optional[_LocalOAuthCallback] = None
+            try:
+                candidate = _LocalOAuthCallback(PKCE_REDIRECT_URI, state or "")
+                candidate.start()
+                callback = candidate
+            except (OSError, RuntimeError) as exc:
+                if candidate is not None:
+                    candidate.close()
+                if on_error:
+                    on_error(f"Não consegui abrir o callback local ({exc}); use o retorno manual.")
+            if callback is not None:
+                try:
+                    try:
+                        opened = await asyncio.to_thread(opener, url)
+                    except Exception:
+                        opened = False
+                    if opened and await asyncio.to_thread(callback.wait, callback_timeout_s):
+                        if callback.error:
+                            raise AuthenticationError("O login TIDAL foi cancelado ou retornou sem código.")
+                        if callback.code:
+                            return await exchange_pkce_code(http, callback.code, verifier, unique_key)
+                    if on_error:
+                        on_error("Não recebi o retorno automático; você ainda pode colar a URL final do navegador.")
+                finally:
+                    await asyncio.to_thread(callback.close)
+        else:
+            try:
+                await asyncio.to_thread(opener, url)
+            except Exception:
+                pass
+
     last: Optional[ValueError] = None
     for attempt in range(max(1, attempts)):
         try:
-            code = extract_code_from_redirect(await ask_redirect())
+            code = extract_code_from_redirect(await ask_redirect(), expected_state=state)
         except ValueError as exc:
             last = exc
             if on_error and attempt < attempts - 1:
@@ -434,11 +639,17 @@ async def refresh_credentials(http: HttpClient, creds: Credentials) -> Credentia
     if creds.auth_method == METHOD_PKCE:
         data = {
             "client_id": CLIENT_ID_PKCE,
-            "client_secret": CLIENT_SECRET_PKCE,
             "refresh_token": creds.refresh_token,
             "grant_type": "refresh_token",
-            "scope": SCOPE,
         }
+        if _CUSTOM_PKCE_FLOW:
+            if PKCE_SCOPE:
+                data["scope"] = PKCE_SCOPE
+            if _CLIENT_SECRET_PKCE_CONFIGURED:
+                data["client_secret"] = _CLIENT_SECRET_PKCE_CONFIGURED
+        else:
+            data["scope"] = SCOPE
+            data["client_secret"] = CLIENT_SECRET_PKCE
         headers = None
     else:
         data = {

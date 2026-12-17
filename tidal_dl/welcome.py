@@ -36,7 +36,10 @@ _LOGO_FONT = {
 _BLOCK = "\u2588"
 
 COMMAND_DESCRIPTIONS_PT = {
-    "login": "Entra na sua conta Tidal (PKCE: Lossless/Hi-Res). Use --device só se não puder colar uma URL (AAC).",
+    "login": (
+        "Entra na sua conta Tidal (PKCE: Lossless/Hi-Res; app próprio pode capturar "
+        "o retorno). Use --device sem navegador (AAC)."
+    ),
     "logout": "Apaga o login salvo neste aparelho (keyring e credentials.json), sem apagar preferências.",
     "user": "Mostra a conta e a assinatura (país, plano, qualidade máxima; --json traz o bruto). Também responde por auth, account, profile, me e info.",
     "dl": "Baixa por URL de álbum, faixa, playlist, artista ou vídeo do Tidal, ou um arquivo de texto com uma lista dessas URLs.",
