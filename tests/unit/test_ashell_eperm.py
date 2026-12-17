@@ -253,6 +253,10 @@ def test_album_mostra_videos_fora_da_numeracao_musical(tmp_path, monkeypatch, ca
     assert "[video] clipe1" in out and "[video] clipe2" in out
     videos = [track for track in res.tracks if track.item_kind == "vídeo"]
     assert len(videos) == 2
+    assert len({video.path for video in videos}) == 2
+    assert "[TIDAL ID 901]" in videos[0].path
+    assert "[TIDAL ID 902]" in videos[1].path
+    assert all(os.path.isfile(video.path) for video in videos)
     assert all(video.path.startswith(str(docs / "TIDAL Vídeos" / "Albums")) for video in videos)
 
 

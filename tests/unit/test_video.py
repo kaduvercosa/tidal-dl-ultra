@@ -10,6 +10,7 @@ from tidal_dl import auth, db, sentinel
 from tidal_dl.api import TidalAPI
 from tidal_dl.downloader import Downloader
 from tidal_dl.exceptions import ResourceNotFoundError
+from tidal_dl.models import Artist, Video
 from tidal_dl.settings import TidalDLSettings
 
 MEDIA = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\nseg0.ts\nseg1.ts\n#EXT-X-ENDLIST\n"
@@ -78,7 +79,21 @@ def test_download_video_pula_se_ja_baixado(tmp_path):
 def test_download_video_nome_de_arquivo_usa_artista_titulo_ano(tmp_path):
     dl, _ = make(tmp_path)
     res = run(dl.download_video(99))
-    assert os.path.basename(res.tracks[0].path) == "Artist - Music Video (2023).ts"
+    assert os.path.basename(res.tracks[0].path) == "Artist - Music Video (2023) [TIDAL ID 99].ts"
+
+
+def test_video_filename_diferencia_ids_com_titulo_igual(tmp_path):
+    dl, _ = make(tmp_path)
+    artist = Artist(name="Artist")
+    video_a = Video(1001, "Dead Man", artist=artist, release_date="2025-02-14")
+    video_b = Video(1002, "Dead Man", artist=video_a.artist, release_date="2025-02-14")
+
+    nome_a = dl.video_filename(video_a)
+    nome_b = dl.video_filename(video_b)
+
+    assert nome_a != nome_b
+    assert nome_a.endswith("[TIDAL ID 1001]")
+    assert nome_b.endswith("[TIDAL ID 1002]")
 
 
 def test_download_video_inexistente(tmp_path):
