@@ -354,6 +354,67 @@ def _rotulo_faixa_missing(track: Track, volumes: int) -> str:
     return numero
 
 
+def _faixas_em_intervalos(numeros: list[int]) -> str:
+    """Compacta números ordenados em intervalos, por exemplo ``01–10, 12``."""
+    valores = sorted(set(numero for numero in numeros if numero > 0))
+    if not valores:
+        return ""
+    trechos: list[str] = []
+    inicio = anterior = valores[0]
+    for numero in valores[1:]:
+        if numero == anterior + 1:
+            anterior = numero
+            continue
+        trechos.append(f"{inicio:02d}–{anterior:02d}" if inicio != anterior else f"{inicio:02d}")
+        inicio = anterior = numero
+    trechos.append(f"{inicio:02d}–{anterior:02d}" if inicio != anterior else f"{inicio:02d}")
+    return ", ".join(trechos)
+
+
+def _resumo_conteudo_por_disco(faixas: list[Track], videos: list[Video], discos: int) -> str:
+    """Mostra as faixas/vídeos por disco sem inventar posição ausente da API."""
+    if discos <= 1:
+        return ""
+    grupos: dict[int, dict[str, list[int]]] = {
+        numero: {"faixas": [], "vídeos": []} for numero in range(1, discos + 1)
+    }
+    videos_sem_numero = {numero: 0 for numero in range(1, discos + 1)}
+    videos_sem_disco = 0
+    for track in faixas:
+        disco = int(track.volume_number or 1)
+        if disco in grupos and track.track_number:
+            grupos[disco]["faixas"].append(int(track.track_number))
+    for video in videos:
+        disco = video.volume_number
+        numero = video.track_number
+        if disco in grupos:
+            if numero:
+                grupos[disco]["vídeos"].append(int(numero))
+            else:
+                videos_sem_numero[disco] += 1
+        else:
+            videos_sem_disco += 1
+
+    partes: list[str] = []
+    for disco, conteudo in grupos.items():
+        faixa_txt = _faixas_em_intervalos(conteudo["faixas"])
+        video_txt = _faixas_em_intervalos(conteudo["vídeos"])
+        if faixa_txt or video_txt or videos_sem_numero[disco]:
+            itens = []
+            if faixa_txt:
+                itens.append(f"faixas {faixa_txt}")
+            if video_txt:
+                itens.append(f"vídeos {video_txt}")
+            if videos_sem_numero[disco]:
+                itens.append(f"{videos_sem_numero[disco]} vídeo(s) sem numeração")
+            partes.append(f"CD {disco:02d}: " + ", ".join(itens))
+    if videos_sem_disco:
+        partes.append(f"{videos_sem_disco} vídeo(s) sem posição de disco informada")
+    if not partes:
+        return "numeração por disco indisponível"
+    return " · ".join(partes)
+
+
 def indice_da_faixa(track: Track, album: Album, total_album: Any = None, *, fallback: Any = None) -> str:
     """Índice de exibição da faixa do álbum, pelo ``format_index`` do núcleo.
 
@@ -2917,6 +2978,7 @@ class Downloader:
         # Álbum não sonda o playback de todas as faixas; Atmos do
         # catálogo é disponibilidade por faixa, não rótulo do álbum
         # inteiro (1 faixa Atmos não rotula as outras).
+        video_dir = self.album_video_folder(album)
         catalogo_rank = album.max_quality_rank
         if not suppress_header:
             # Cabeçalho completo do qobuz: tipo/gravadora/duração/destino
@@ -2934,8 +2996,14 @@ class Downloader:
                 ("Gravadora", album.label),
                 ("Faixas", faixas_label),
             ]
+            divisao = _resumo_conteudo_por_disco(tracks, videos, album.number_of_volumes)
+            if divisao:
+                header_rows.append(("Conteúdo por CD", divisao))
             if videos:
-                header_rows.append(("Vídeos", str(len(videos))))
+                base_videos = os.path.dirname(os.path.abspath(os.path.expanduser(self.settings.directory)))
+                destino_videos = rotulo_destino(video_dir, base_videos)
+                header_rows.append(("Vídeos", f"{len(videos)} · fora da numeração das faixas"))
+                header_rows.append(("Pasta dos vídeos", destino_videos))
             header_rows.append(("Duração", ui.format_clock(duracao_album)))
             header_rows.append(("Qualidade pedida", rotulo_pedido(album_quality)))
             if catalogo_rank is not None and catalogo_rank < album_quality:
@@ -3025,7 +3093,6 @@ class Downloader:
                 with open(os.path.join(work, "cover.jpg"), "wb") as fh:
                     fh.write(cover_sol)
                 ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
-        video_dir = self.album_video_folder(album)
         jobs = []
         job_keys: list[tuple[str, str]] = []
         # TRACKTOTAL é por disco (igual ao qobuz), contado na lista

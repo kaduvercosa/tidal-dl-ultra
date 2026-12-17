@@ -76,7 +76,7 @@ def test_fluxo_completo_pulando_login(tmp_path, monkeypatch, capsys):
     assert "Login:      pulado" in out
     # Pastas criadas na hora e config completo, sem marca de retomada.
     assert (tmp_path / "TidalDownloads").is_dir()
-    assert (tmp_path / "TidalVideos").is_dir()
+    assert (tmp_path / "TIDAL Vídeos").is_dir()
     cfg = open(paths["config_file"], encoding="utf-8").read()
     assert "accent_color = 95;168;211" in cfg
     assert assistente.CHAVE_INCOMPLETO not in cfg

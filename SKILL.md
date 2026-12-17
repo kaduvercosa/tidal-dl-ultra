@@ -11,7 +11,7 @@ Downloader de terminal para o Tidal (Lossless/Hi-Res, FLAC 16-bit/44,1 kHz
 ou 24-bit com taxa por faixa), irmão do qobuz-dl-ultra: mesma organização de pastas/nomes, mesmo
 catálogo local (`library.db`), mesma sentinela `.streamrip.json`. Uma
 biblioteca que mistura os dois serviços funciona com os dois programas.
-Versão do pacote: `0.5.7` (`tidal_dl/__init__.py`).
+Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
 
 ## 2. Regras que não se quebram
 
@@ -76,6 +76,13 @@ Versão do pacote: `0.5.7` (`tidal_dl/__init__.py`).
 - `tidal_dl/downloader.py` + `manifest.py` + `fmp4.py` + `hls.py`:
   download DASH (FLAC em MP4 fragmentado, remux em Python puro), HLS de
   vídeo, retomada por Range/segmento, pastas `[IN PROGRESS]`/`[INCOMPLETE]`.
+  Vídeos avulsos usam `video_directory`; por padrão, `TIDAL Vídeos` é
+  irmã de `directory` (música), e vídeos de álbuns ficam em
+  `TIDAL Vídeos/Albums/<álbum>`. No cabeçalho de álbum multi-disco,
+  `Conteúdo por CD` mostra faixas e posições de vídeos somente quando a API
+  as fornece; vídeos continuam fora da numeração musical. Configs com o
+  antigo valor padrão `TidalVideos` migram, sem substituir destinos
+  personalizados.
   Falha ao gravar tags/`.lrc` (ou tags/sidecar de vídeo) é falha da
   faixa/vídeo, nunca sucesso: fora do banco de completos/sentinela como
   completo, áudio/vídeo guardado como `<arquivo>.incompleto` p/ a
@@ -136,8 +143,10 @@ Versão do pacote: `0.5.7` (`tidal_dl/__init__.py`).
   completo `tags`, equivalente ao qobuz: identifica FLAC/MP3/M4A pelo
   `TIDALTRACKID`/link tag/COMMENT (só `TIDALALBUMID`: casa número/disco
   ou título no álbum), consulta `TidalAPI.get_track`/`get_album` (cache
-  de álbum entre workers) e remonta o dicionário com `build_tags`
-  (`CAMPOS_DA_API` ausente/vazio na API preserva o valor existente,
+  de álbum entre workers) e remonta o dicionário com `build_tags`.
+  Sem diferenças efetivas, não chama `gravar_tags`; a segunda execução
+  de `tags --tags-only` mantém o arquivo intacto. (`CAMPOS_DA_API`
+  ausente/vazio na API preserva o valor existente,
   só valor novo substitui; `TRACKTOTAL` por disco também sem a
   contínua — multi-disco busca a lista completa do álbum, lista
   parcial preserva o total gravado); capa, letras,
@@ -464,6 +473,7 @@ corrige o EPERM do a-Shell com `directory ~/...`. Resta a fase 5
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-16 | **Vídeos por álbum, pasta e home:** resumo `Conteúdo por CD` separa faixas de clipes (usa volume/número quando a API envia), destino padrão `TIDAL Vídeos` ao lado de `directory` com migração do valor legado, versão `v0.5.8.1` centralizada em cinza sob a logo; regressão prova que `tags --tags-only` não grava de novo arquivo já atualizado | `tidal_dl/models.py`, `tidal_dl/utils.py`, `tidal_dl/settings.py`, `tidal_dl/downloader.py`, `tidal_dl/welcome.py`, `tests/unit/test_models_metadata.py`, `tests/unit/test_downloader.py`, `tests/unit/test_ashell_eperm.py`, `tests/unit/test_visual_unificado.py`, `tests/unit/test_tags_resumo.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Release 0.5.7:** EPERM do a-Shell com `directory ~/...` (PR #56); versão 0.5.6 → 0.5.7, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.7 datada; 1019 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **EPERM do a-Shell (`directory ~/...`):** foto do iPhone (álbum 22 faixas + 5 vídeos, `--multi-tags`) morria após o cabeçalho com `[Errno 1]` na raiz do container — `~/...` expandia pelo `$HOME` do Python, um nível acima do `Documents` (`~` do shell), e a correção iOS só tratava caminho relativo. `directory`/`video_directory` normalizadas/validadas na partida (`utils.normalizar_pasta_download`, via `settings._normalizar_pastas`: estrito no `validate`, best-effort na leitura p/ doctor/offline; assistente e doctor na mesma regra): iOS `~/...`/relativo/absoluto de container sem `/Documents` (inclusive UUID antigo) → dentro de `~/Documents` preservando o resto, externo (iCloud) intacto, vazio/raiz recusado nomeando chave+caminho; pasta de trabalho de álbum/playlist/vídeo criada antes do cabeçalho com erro nomeando o caminho; `disk_usage` best-effort (`StorageCheck.erro`, aviso e segue); isolamento por item igual ao qobuz (makedirs/dedup de faixa/vídeo e preparação da playlist dentro do try; `PreviewOnly` de vídeo = falha do item com aviso + `[INCOMPLETE]`, não FATAL); três furos: tag `[FLAC]` provisória sai na qualidade desconhecida/vazia (álbum, parcial por exceção, avulsa, playlist-as-albums, álbum só de vídeos), rótulo longo do cabeçalho empilha inteiro em 40 colunas (`QUALIDADE DO PLAYBACK`, wrapper em `ui.header` só quando o núcleo truncaria) e diagnóstico `44,1 kHz` com vírgula (pasta/tags mantêm ponto); 15 testes novos em `test_ashell_eperm.py` (caso da foto em iOS simulado: álbum+vídeos, nada na raiz do container), 1019 no total, Ruff/Vulture limpos, mypy só os 3 pré-existentes de `lyrics.py`; sem merge/publicação nesta fatia | `tidal_dl/utils.py`, `tidal_dl/settings.py`, `tidal_dl/downloader.py`, `tidal_dl/armazenamento.py`, `tidal_dl/ui.py`, `tidal_dl/assistente.py`, `tidal_dl/doctor.py`, `tests/unit/test_ashell_eperm.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Release 0.5.6:** numeração de disco/faixa igual ao qobuz (PR #55); versão 0.5.5 → 0.5.6, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.6 datada; 1004 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |

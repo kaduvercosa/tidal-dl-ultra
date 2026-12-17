@@ -45,6 +45,7 @@ from tidal_dl.utils import (
     default_download_folder,
     default_video_folder,
     is_ios,
+    legacy_default_video_folder,
     normalizar_pasta_download,
     validate_template,
 )
@@ -555,6 +556,20 @@ class TidalDLSettings:
             padroes["disable_keyring"] = base.disable_keyring
             padroes["video_directory"] = base.video_directory
             valores = ler_valores(cfg, secao, extras=CHAVES_EXTRAS, padroes_programa=padroes)
+            video_configurado = valores.get("video_directory")
+            if video_configurado:
+                # Configs antigos normalmente gravaram o default relativo
+                # "TidalVideos"; migra só esse destino, sem tocar em pastas
+                # de vídeo personalizadas.
+                try:
+                    legado = normalizar_pasta_download(legacy_default_video_folder(), "video_directory")
+                    atual = normalizar_pasta_download(video_configurado, "video_directory")
+                    if os.path.normcase(os.path.abspath(atual)) == os.path.normcase(os.path.abspath(legado)):
+                        valores["video_directory"] = base.video_directory
+                except ValueError:
+                    # A leitura do config é best-effort para doctor/offline;
+                    # a validação estrita informa a pasta inválida depois.
+                    pass
         except ErroConfig as exc:
             raise ConfigError(str(exc)) from exc
         nomes = {f.name for f in fields(cls)}

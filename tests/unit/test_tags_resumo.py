@@ -167,7 +167,7 @@ def test_diff_sem_fantasma_de_campo_preservado():
     assert _diffs(antes, dicionario, ".flac") == []
 
 
-def test_tags_converge_sem_regravar_cover_source(tmp_path, capsys):
+def test_tags_converge_sem_regravar_cover_source(tmp_path, capsys, monkeypatch):
     path = _semear(_flac_minimo(tmp_path / "faixa.flac"))
     api = ApiFalsa()
     assert _rodar_tags(tmp_path, api) == 0
@@ -178,12 +178,21 @@ def test_tags_converge_sem_regravar_cover_source(tmp_path, capsys):
     bytes_antes = open(path, "rb").read()
 
     # Segunda execução: nada muda, nada regrava, sem diff fantasma.
+    gravacoes = []
+    gravar_original = gravar_tags
+
+    def gravar_contando(*args, **kwargs):
+        gravacoes.append(args[0])
+        return gravar_original(*args, **kwargs)
+
+    monkeypatch.setattr("ultra_core.tags.gravar_tags", gravar_contando)
     assert _rodar_tags(tmp_path, api) == 0
     saida = ANSI.sub("", capsys.readouterr().out)
     assert "COVER_SOURCE" not in saida
     assert "já normalizado" in saida
     assert re.search(r"Regravados\s*:\s*0\b", saida)
     assert re.search(r"Atualizados\s*:\s*0\b", saida)
+    assert gravacoes == []
     assert open(path, "rb").read() == bytes_antes
 
 
