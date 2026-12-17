@@ -58,8 +58,8 @@ def test_download_video_completo(tmp_path, capsys):
     path = res.tracks[0].path
     assert path.endswith(".ts") and open(path, "rb").read() == b"AAAABBBB"
     out = capsys.readouterr().out
-    assert "VÍDEO" in out and "Baixando: Music Video" in out
-    assert "└─ Concluído: Music Video" in out and "RESUMO DO VÍDEO" in out
+    assert "VÍDEO" in out and "Baixando: [VIDEO] Music Video" in out
+    assert "└─ Concluído: [VIDEO] Music Video" in out and "RESUMO DO VÍDEO" in out
     assert "[01/01] Music Video" in out
     assert os.path.isfile(path + ".json")  # TS não suporta tags nativas
     assert db.is_downloaded(str(tmp_path / "t.db"), 99, "video") == path

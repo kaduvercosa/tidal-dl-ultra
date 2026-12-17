@@ -4177,6 +4177,8 @@ class Downloader:
         indice: str = "",
     ) -> TrackResult:
         label = label or video.full_title
+        if not label.startswith("[VIDEO] "):
+            label = f"[VIDEO] {label}"
         token_vista = ui.begin_track_view(parallel=self._parallel)
         token_indice = ui.set_track_index(indice)
         try:

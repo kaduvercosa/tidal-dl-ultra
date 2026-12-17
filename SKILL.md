@@ -81,7 +81,8 @@ Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
   `TIDAL Vídeos/Albums/<álbum>`. No cabeçalho de álbum multi-disco,
   `Conteúdo por CD` mostra faixas e posições de vídeos somente quando a API
   as fornece; vídeos continuam fora da numeração musical. O ID do Tidal
-  entra no nome do arquivo de vídeo para evitar colisões de títulos. Configs com o
+  entra no nome do arquivo de vídeo para evitar colisões de títulos, e
+  `[VIDEO]` identifica o clipe nas linhas da árvore do terminal. Configs com o
   antigo valor padrão `TidalVideos` migram, sem substituir destinos
   personalizados.
   Falha ao gravar tags/`.lrc` (ou tags/sidecar de vídeo) é falha da
