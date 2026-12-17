@@ -67,7 +67,7 @@ from tidal_dl.exceptions import (
 )
 from tidal_dl import hls
 from tidal_dl.manifest import resolve_stream, resolve_video_playback
-from tidal_dl.models import Album, Stream, Track, Video
+from tidal_dl.models import Album, Stream, Track, Video, join_artists
 from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple
 from tidal_dl.metadata import COVER_SOURCE_APPLE, COVER_SOURCE_TIDAL
 from tidal_dl.net import NetworkError
@@ -1544,6 +1544,7 @@ class Downloader:
         (``_renomear_faixa_qualidade``). Antes era a estimativa do
         álbum p/ todas as faixas.
         """
+        artista_arquivo = self._artista_principal_para_arquivo(track)
         taxa = qualidade.taxa_hz / 1000 if qualidade and qualidade.taxa_hz else None
         values = {
             "track_number": track.track_number,
@@ -1551,8 +1552,8 @@ class Downloader:
             "track_title": track.full_title,
             "track_title_base": track.title,
             "version": track.version,
-            "track_artist": track.artist_names,
-            "artist": track.artist_names,
+            "track_artist": artista_arquivo,
+            "artist": artista_arquivo,
             "album_artist": album.album_artist,
             "albumartist": album.album_artist,
             "album_title": album.full_title,
@@ -1580,6 +1581,27 @@ class Downloader:
             else self.settings.track_format
         )
         return nome_faixa(values, _template_sem_vazios(template, values))
+
+    @staticmethod
+    def _artista_principal_para_arquivo(track: Track) -> str:
+        """Artista principal para nomes de arquivo, sem remover créditos das tags."""
+        principais = [
+            artist
+            for artist in track.artists
+            if (artist.type or "").strip().upper() == "MAIN"
+            and artist.name
+            and artist.name.casefold() not in {"unknown", "none", "null"}
+        ]
+        if principais:
+            return join_artists(principais, track.artist.name)
+        artista = str(track.artist.name or "").strip()
+        if artista and artista.casefold() not in {"unknown", "none", "null"}:
+            return artista
+        for artist in track.artists:
+            nome = str(artist.name or "").strip()
+            if nome and nome.casefold() not in {"unknown", "none", "null"}:
+                return nome
+        return track.artist_names
 
     def _pasta_album_existente(
         self, album: Album, pasta_provisoria: str, base_faixa: str = ""
@@ -3975,10 +3997,11 @@ class Downloader:
             else:
                 # Igual ao qobuz: "artista - título", SEM índice numérico.
                 destino = folder
+                artista_arquivo = self._artista_principal_para_arquivo(item)
                 base = nome_faixa_playlist(
                     {
-                        "artist": item.artist_names,
-                        "track_artist": item.artist_names,
+                        "artist": artista_arquivo,
+                        "track_artist": artista_arquivo,
                         "track_title": item.full_title,
                         "track_title_base": item.title,
                         "album_title": album.full_title,

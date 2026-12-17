@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **Nomes de faixas:** placeholders `{artist}` e `{track_artist}` usam
+  artistas principais (MAIN); quando a API não classifica os créditos,
+  recorrem ao campo singular `artist`. Tags e créditos preservam todos.
 - **Vídeos com nomes únicos:** o ID Tidal entra no nome de cada arquivo de
   vídeo, evitando que dois clipes com o mesmo artista/título sobrescrevam
   um ao outro.
