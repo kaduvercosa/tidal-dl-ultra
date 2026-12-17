@@ -2507,11 +2507,18 @@ class Downloader:
         ]
         quality_diagnostics: dict[str, tuple[int, str]] = {}
         for track in result.tracks:
-            if track.success and not track.skipped and track.quality_reason:
+            if (
+                track.item_kind == "faixa"
+                and track.success
+                and not track.skipped
+                and track.quality_reason
+            ):
                 group = self._quality_reason_group(track.quality_reason)
                 count, example = quality_diagnostics.get(group, (0, track.quality_reason))
                 quality_diagnostics[group] = (count + 1, example)
         compact_audio_items = agregado.uniforme and not failed and not skipped and agregado.total > 0
+        videos_album = [track for track in result.tracks if track.item_kind == "vídeo"]
+        separar_videos_album = kind == "ÁLBUM" and bool(videos_album)
 
         itens: list[ui.ItemResumo] = []
         for track in result.tracks:
@@ -2530,7 +2537,11 @@ class Downloader:
                     detalhe += f" · {rotulo_qualidade_faixa(track)}"
                 itens.append(
                     ui.ItemResumo(
-                        track.title,
+                        (
+                            f"[VIDEO] {track.title}"
+                            if separar_videos_album and track.item_kind == "vídeo"
+                            else track.title
+                        ),
                         status="pulada",
                         indice=indice,
                         detalhe=detalhe,
@@ -2541,7 +2552,7 @@ class Downloader:
                     delivered = f"{track.quality or '?'} / {track.file_format or '?'}"
                     itens.append(
                         ui.ItemResumo(
-                            track.title,
+                            f"[VIDEO] {track.title}" if separar_videos_album else track.title,
                             indice=indice,
                             detalhe=delivered,
                         )
@@ -2579,7 +2590,11 @@ class Downloader:
             else:
                 itens.append(
                     ui.ItemResumo(
-                        track.title,
+                        (
+                            f"[VIDEO] {track.title}"
+                            if separar_videos_album and track.item_kind == "vídeo"
+                            else track.title
+                        ),
                         status="falha",
                         indice=indice,
                         detalhe=track.error or "falhou",
@@ -2609,20 +2624,61 @@ class Downloader:
         }.get(kind, f"DO {kind}")
         total_bytes = sum(track.size_bytes for track in result.tracks) or None
         so_videos = bool(result.tracks) and all(track.item_kind == "vídeo" for track in result.tracks)
-        ui.summary_downloads(
-            rotulo,
-            title,
-            downloaded,
-            total,
-            existing=skipped,
-            failed=failed,
-            elapsed=elapsed,
-            total_bytes=total_bytes,
-            itens=itens,
-            unidade_itens="vídeos" if so_videos else "faixas",
-            qualidade=qualidade,
-            diagnostico=diagnostico,
-        )
+        if separar_videos_album:
+            faixas_album = [track for track in result.tracks if track.item_kind == "faixa"]
+            itens_faixas = [
+                item for track, item in zip(result.tracks, itens) if track.item_kind == "faixa"
+            ]
+            itens_videos = [
+                item for track, item in zip(result.tracks, itens) if track.item_kind == "vídeo"
+            ]
+            if faixas_album:
+                baixadas_faixas = sum(track.success and not track.skipped for track in faixas_album)
+                puladas_faixas = sum(track.skipped for track in faixas_album)
+                falhas_faixas = sum(not track.success for track in faixas_album)
+                ui.summary_downloads(
+                    rotulo,
+                    title,
+                    baixadas_faixas,
+                    len(faixas_album),
+                    existing=puladas_faixas,
+                    failed=falhas_faixas,
+                    elapsed=elapsed,
+                    total_bytes=sum(track.size_bytes for track in faixas_album) or None,
+                    itens=itens_faixas,
+                    unidade_itens="faixas",
+                    qualidade=qualidade,
+                    diagnostico=diagnostico,
+                )
+            baixados_videos = sum(track.success and not track.skipped for track in videos_album)
+            pulados_videos = sum(track.skipped for track in videos_album)
+            falhas_videos = sum(not track.success for track in videos_album)
+            ui.summary_downloads(
+                "DOS VÍDEOS DO ÁLBUM",
+                title,
+                baixados_videos,
+                len(videos_album),
+                existing=pulados_videos,
+                failed=falhas_videos,
+                total_bytes=sum(track.size_bytes for track in videos_album) or None,
+                itens=itens_videos,
+                unidade_itens="vídeos",
+            )
+        else:
+            ui.summary_downloads(
+                rotulo,
+                title,
+                downloaded,
+                total,
+                existing=skipped,
+                failed=failed,
+                elapsed=elapsed,
+                total_bytes=total_bytes,
+                itens=itens,
+                unidade_itens="vídeos" if so_videos else "faixas",
+                qualidade=qualidade,
+                diagnostico=diagnostico,
+            )
         if self.settings.progress_json:
             emitir_progresso(
                 "resumo",
