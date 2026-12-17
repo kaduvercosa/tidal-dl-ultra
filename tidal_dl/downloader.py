@@ -4163,7 +4163,8 @@ class Downloader:
 
     def video_filename(self, video: Video) -> str:
         year = f" ({video.year})" if video.release_date else ""
-        return sanitize_component(f"{video.artist_names} - {video.full_title}{year}")
+        nome = f"{video.artist_names} - {video.full_title}{year} [TIDAL ID {video.id}]"
+        return sanitize_component(nome)
 
     async def _download_video_one(
         self,
