@@ -5,6 +5,8 @@
 - **Vídeos com nomes únicos:** o ID Tidal entra no nome de cada arquivo de
   vídeo, evitando que dois clipes com o mesmo artista/título sobrescrevam
   um ao outro.
+- **Árvore de vídeos:** as linhas de progresso e conclusão identificam o
+  clipe com `[VIDEO]` ao lado do título.
 - **Vídeos em álbuns multi-disco:** a home de download mostra as faixas por
   CD e, quando a API informa a posição, também mostra os vídeos na faixa
   correta; os clipes ficam fora da numeração musical em `TIDAL Vídeos`.
