@@ -7,6 +7,8 @@
   um ao outro.
 - **Árvore de vídeos:** as linhas de progresso e conclusão identificam o
   clipe com `[VIDEO]` ao lado do título.
+- **Remux de vídeo:** quando o FFmpeg não puder gerar MP4, ou `remux=none`
+  estiver configurado, o terminal avisa que o vídeo ficou em TS.
 - **Vídeos em álbuns multi-disco:** a home de download mostra as faixas por
   CD e, quando a API informa a posição, também mostra os vídeos na faixa
   correta; os clipes ficam fora da numeração musical em `TIDAL Vídeos`.

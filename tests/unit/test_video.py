@@ -105,19 +105,23 @@ def test_download_video_inexistente(tmp_path):
         run(dl.download_video(99))
 
 
-def test_download_video_com_ffmpeg_ausente_mantem_ts(tmp_path, monkeypatch):
-    from tidal_dl import utils
-
-    monkeypatch.setattr(utils, "encontrar_binario", lambda name: None)
+def test_download_video_com_ffmpeg_ausente_mantem_ts_e_avisa(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("tidal_dl.downloader.encontrar_binario", lambda name: None)
     dl, _ = make(tmp_path)
     res = run(dl.download_video(99))
     assert res.tracks[0].path.endswith(".ts") and res.tracks[0].file_format == "TS"
+    out = capsys.readouterr().out
+    assert "FFmpeg indisponível ou falhou" in out
+    assert "vídeo mantido em TS" in out
 
 
-def test_download_video_remux_none_mantem_ts(tmp_path):
+def test_download_video_remux_none_mantem_ts_e_avisa(tmp_path, capsys):
     dl, _ = make(tmp_path, remux="none")
     res = run(dl.download_video(99))
     assert res.tracks[0].path.endswith(".ts")
+    out = capsys.readouterr().out
+    assert "remux desativado" in out
+    assert "vídeo salvo em TS" in out
 
 
 def test_download_video_falha_de_stream_registra_erro(tmp_path):

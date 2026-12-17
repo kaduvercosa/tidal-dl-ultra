@@ -4270,8 +4270,17 @@ class Downloader:
                     os.replace(remuxed, final)
                     remove_quiet(tmp)
                 else:
+                    ui.warn(
+                        f"{label}: FFmpeg indisponível ou falhou; "
+                        "vídeo mantido em TS, sem conversão para MP4."
+                    )
                     os.replace(tmp, final)
             else:
+                if not stats["fragmented"]:
+                    ui.warn(
+                        f"{label}: remux desativado; "
+                        "vídeo salvo em TS, sem conversão para MP4."
+                    )
                 os.replace(tmp, final)
 
             # Mesma regra do áudio: falha ao gravar tags/sidecar não
