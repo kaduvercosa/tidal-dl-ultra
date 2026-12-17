@@ -40,7 +40,7 @@ from tidal_dl.net import (
     proxy_efetivo,
 )
 from tidal_dl.settings import TidalDLSettings
-from tidal_dl.utils import clean_leftovers, get_config_paths
+from tidal_dl.utils import clean_leftovers, get_config_paths, parse_url
 
 OFFLINE = {
     "doctor": "doctor",
@@ -589,6 +589,19 @@ def _expand_sources(sources: list[str]) -> list[str]:
     return urls
 
 
+def _api_v2_download_source_error(
+    fontes: list[str], *, queue_token: str, tag_only: bool = False
+) -> Optional[str]:
+    if tag_only:
+        return "--api-v2-download não se aplica com --tag-only."
+    if len(fontes) != 1 or queue_token in fontes:
+        return "--api-v2-download aceita somente uma faixa; informe uma única URL direta de faixa."
+    parsed = parse_url(fontes[0])
+    if parsed is None or parsed[0] != "track":
+        return "--api-v2-download aceita somente URL de faixa; use v1 para álbuns e filas."
+    return None
+
+
 async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, include_eps: bool = False):
     """Baixa as fontes; com ``@fila``, esvazia também a fila do Atalho.
 
@@ -669,6 +682,19 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
                     ui.info(f"Blacklist: {len(palavras)} palavra(s) de {settings.blacklist}")
             fontes = _expand_sources(args.SOURCE)
             from tidal_dl import fila as _fila
+
+            if getattr(args, "api_v2_download", False):
+                erro_v2 = _api_v2_download_source_error(
+                    fontes, queue_token=_fila.TOKEN, tag_only=getattr(args, "tag_only", False)
+                )
+                if erro_v2:
+                    ui.error(erro_v2)
+                    return 2
+                if tidal.api is None:
+                    ui.error("Cliente TIDAL não inicializado.")
+                    return 1
+                tidal.api.use_api_v2_track_downloads = True
+                ui.warn("Download v2 experimental: somente esta faixa; o padrão v1 permanece inalterado.")
 
             if _fila.TOKEN in fontes:
                 resultado = await _baixar_fontes(tidal, fontes, paths, include_eps=args.eps)

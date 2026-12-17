@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- **Download experimental pela API v2:** `dl --api-v2-download` testa o
+  manifesto de uma faixa; o padrão continua v1 e manifestos com DRM são
+  recusados.
 - **Cliente experimental da API v2:** busca, álbum e faixa são consultados em
   paralelo por uma camada somente de leitura; o downloader continua em v1.
 - **Nomes de faixas:** placeholders `{artist}` e `{track_artist}` usam

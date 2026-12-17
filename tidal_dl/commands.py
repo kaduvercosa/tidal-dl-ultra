@@ -768,6 +768,13 @@ def dl_args(sub):
         "de links do modo Atalho (python3 -m tidal_dl.fila adicionar LINK)",
     )
     p.add_argument(
+        "--api-v2-download",
+        action="store_true",
+        default=False,
+        help="experimental: usa o manifesto v2 para uma única faixa (exige acesso THIRD_PARTY); "
+        "o padrão continua usando v1",
+    )
+    p.add_argument(
         "--eps", action="store_true", default=False, help="em URL de artista, inclui EPs e singles"
     )
     p.add_argument(
