@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- **Login OAuth TIDAL com callback local:** apps PKCE próprios podem abrir o
+  navegador e capturar automaticamente o retorno em uma URI loopback
+  configurável; a colagem manual continua disponível como fallback, sem
+  registrar códigos OAuth nos logs.
 - **Nomes de faixas:** placeholders `{artist}` e `{track_artist}` usam
   artistas principais (MAIN); quando a API não classifica os créditos,
   recorrem ao campo singular `artist`. Tags e créditos preservam todos.

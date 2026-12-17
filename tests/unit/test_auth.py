@@ -4,7 +4,9 @@ import asyncio
 import base64
 import json
 import os
+import shlex
 import time
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -107,6 +109,25 @@ def test_refresh_pkce_usa_client_secret_e_preserva_refresh():
     new = run(auth.refresh_credentials(client, old))
     assert new.access_token == "N" and new.refresh_token == "R1" and new.user_id == "5"
     assert seen["client_id"] == auth.CLIENT_ID_PKCE and "client_secret" in seen and seen["auth"] is None
+
+
+def test_refresh_pkce_custom_nao_envia_secret_padrao_nem_scope_legacy(monkeypatch):
+    monkeypatch.setattr(auth, "_CUSTOM_PKCE_FLOW", True)
+    monkeypatch.setattr(auth, "_CLIENT_SECRET_PKCE_CONFIGURED", None)
+    monkeypatch.setattr(auth, "PKCE_SCOPE", None)
+    seen = {}
+
+    def handler(method, url, params, data, headers):
+        seen.update(data)
+        return jresp({"access_token": "N", "expires_in": 100})
+
+    client, _ = make_client(handler)
+    old = auth.Credentials("O", "R1", 1, "5", "BR", auth.METHOD_PKCE)
+
+    run(auth.refresh_credentials(client, old))
+
+    assert "client_secret" not in seen
+    assert "scope" not in seen
 
 
 def test_refresh_device_usa_basic_auth():
@@ -231,6 +252,133 @@ def test_url_de_login_colada_por_engano_tem_mensagem_propria():
 
 def test_deep_link_do_app_tambem_serve():
     assert auth.extract_code_from_redirect("tidal://login/auth?code=abc123") == "abc123"
+
+
+def test_fluxo_pkce_custom_usa_redirect_e_state_registrados(monkeypatch):
+    monkeypatch.setattr(auth, "_CUSTOM_PKCE_FLOW", True)
+    monkeypatch.setattr(auth, "_CLIENT_ID_PKCE_CONFIGURED", "configured-client-id")
+    monkeypatch.setattr(auth, "PKCE_REDIRECT_URI", "http://localhost:11112/callback")
+    monkeypatch.setattr(auth, "PKCE_SCOPE", "playback search.read")
+
+    url = auth.build_pkce_authorize_url("challenge", "unused", state="state-123")
+    params = parse_qs(urlsplit(url).query)
+
+    assert params["redirect_uri"] == ["http://localhost:11112/callback"]
+    assert params["state"] == ["state-123"]
+    assert params["scope"] == ["playback search.read"]
+    assert "client_unique_key" not in params
+
+
+def test_abertura_do_login_usa_comando_nativo_no_ios(monkeypatch):
+    comandos = []
+    monkeypatch.setattr(auth, "sys", SimpleNamespace(platform="ios"))
+    monkeypatch.setattr(auth.os, "system", lambda command: comandos.append(command) or 0)
+    url = "https://login.tidal.com/authorize?redirect_uri=http://localhost:11112/callback"
+
+    assert auth._open_authorization_url(url)
+    assert comandos == [f"open {shlex.quote(url)}"]
+
+
+def test_retorno_pkce_custom_exige_state_correspondente():
+    assert (
+        auth.extract_code_from_redirect(
+            "http://localhost/callback?code=abc&state=expected", expected_state="expected"
+        )
+        == "abc"
+    )
+    with pytest.raises(ValueError, match="estado de segurança"):
+        auth.extract_code_from_redirect(
+            "http://localhost/callback?code=abc&state=wrong", expected_state="expected"
+        )
+    with pytest.raises(ValueError, match="estado de segurança"):
+        auth.extract_code_from_redirect("http://localhost/callback?code=abc", expected_state="expected")
+
+
+def test_login_pkce_custom_abre_navegador_e_captura_callback_local(monkeypatch):
+    monkeypatch.setattr(auth, "_CUSTOM_PKCE_FLOW", True)
+    monkeypatch.setattr(auth, "_CLIENT_ID_PKCE_CONFIGURED", "configured-client-id")
+    monkeypatch.setattr(auth, "PKCE_SCOPE", "playback")
+    monkeypatch.setattr(auth, "_CLIENT_SECRET_PKCE_CONFIGURED", None)
+    monkeypatch.setattr(auth, "PKCE_REDIRECT_URI", "http://127.0.0.1:11112/callback")
+    callbacks = []
+
+    class FakeCallback:
+        def __init__(self, redirect_uri, expected_state):
+            self.redirect_uri = redirect_uri
+            self.expected_state = expected_state
+            self.code = None
+            self.error = None
+            callbacks.append(self)
+
+        def start(self):
+            return None
+
+        def wait(self, timeout):
+            return bool(self.code)
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(auth, "_LocalOAuthCallback", FakeCallback)
+
+    seen = {}
+
+    def handler(method, url, params, data, headers):
+        seen.update(data)
+        return jresp(
+            {
+                "access_token": "A",
+                "refresh_token": "R",
+                "expires_in": 3600,
+                "user": {"userId": 9, "countryCode": "BR"},
+            }
+        )
+
+    client, _ = make_client(handler)
+
+    def open_browser(url):
+        auth_query = parse_qs(urlsplit(url).query)
+        assert auth_query["redirect_uri"] == [auth.PKCE_REDIRECT_URI]
+        callbacks[0].code = "local-code" if auth_query["state"][0] == callbacks[0].expected_state else None
+        return True
+
+    async def should_not_ask_redirect():
+        raise AssertionError("o callback local deveria evitar a colagem manual")
+
+    creds = run(
+        auth.login_pkce(
+            client,
+            show_url=lambda _: None,
+            ask_redirect=should_not_ask_redirect,
+            open_browser=open_browser,
+            callback_timeout_s=2,
+        )
+    )
+
+    assert creds.access_token == "A"
+    assert seen["code"] == "local-code"
+    assert seen["code_verifier"]
+    assert seen["scope"] == "playback"
+    assert "client_secret" not in seen
+    assert "client_unique_key" not in seen
+
+
+def test_redirect_custom_exige_client_id_do_app(monkeypatch):
+    monkeypatch.setattr(auth, "_CUSTOM_PKCE_FLOW", True)
+    monkeypatch.setattr(auth, "_CLIENT_ID_PKCE_CONFIGURED", None)
+    client, _ = make_client(lambda *args, **kwargs: pytest.fail("não deveria fazer requisições"))
+
+    async def ask_redirect():
+        return ""
+
+    with pytest.raises(auth.AuthenticationError, match="TIDAL_DL_CLIENT_ID_PKCE"):
+        run(
+            auth.login_pkce(
+                client,
+                show_url=lambda _: None,
+                ask_redirect=ask_redirect,
+            )
+        )
 
 
 def test_login_pkce_repete_pergunta_sem_trocar_o_par_pkce():

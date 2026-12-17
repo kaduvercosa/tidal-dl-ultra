@@ -117,7 +117,7 @@ tidal-dl user             # conta, país, plano e qualidade máxima (auth/me ide
 tidal-dl logout           # apaga o token salvo neste aparelho
 ```
 
-No login PKCE o programa mostra uma URL **de login**. Abra no navegador (pode ser o Safari do próprio iPhone), **entre na conta e autorize**. No fim o Tidal redireciona para uma página que dá erro ou fica em branco (é normal): **copie a URL da barra de endereço nesse momento** e cole no terminal. Ela começa com `https://tidal.com/android/login/auth?code=...`. O token renova sozinho.
+Por padrão, o login PKCE mantém o fluxo legado e pede que você cole a URL final. Para usar um app registrado no painel de desenvolvedor TIDAL, configure `TIDAL_DL_CLIENT_ID_PKCE`, `TIDAL_DL_PKCE_REDIRECT_URI` e, se o app exigir, `TIDAL_DL_CLIENT_SECRET_PKCE` no ambiente local. Registre no painel exatamente a mesma URI de retorno — por exemplo, `http://localhost:11112/callback` — e, se necessário, configure `TIDAL_DL_PKCE_SCOPE` com os escopos habilitados para esse app. Com uma URI loopback, o programa abre o navegador, recebe o retorno localmente e valida o estado OAuth sem pedir para colar a URL. O secret fica somente no ambiente local; não o coloque no repositório nem o compartilhe. Se o callback local não funcionar no a-Shell, o fluxo ainda oferece a colagem manual.
 
 Erros comuns: colar de volta a URL de login que o programa mostrou (o programa avisa e pergunta de novo, até 3 vezes, sem precisar recomeçar); ou, se o app do Tidal estiver instalado, ele abrir sozinho no fim do login e "engolir" o redirecionamento — nesse caso abra o link de novo em outro navegador ou em aba anônima.
 
@@ -368,7 +368,7 @@ Os testes usam um Tidal falso (`tests/unit/fakes.py`, `scenario.py`): nunca toca
 
 ## ⚠️ Aviso legal
 
-Este projeto é independente e **não é afiliado ao Tidal**. Use apenas com a sua própria assinatura, para uso pessoal, e respeite os Termos de Serviço e as leis de direitos autorais do seu país. Você é responsável pelo uso que fizer. As credenciais de cliente OAuth embutidas são as usadas pela comunidade de ferramentas Tidal e podem ser substituídas por variáveis de ambiente (`TIDAL_DL_CLIENT_ID`, `TIDAL_DL_CLIENT_SECRET`, `TIDAL_DL_CLIENT_ID_PKCE`, `TIDAL_DL_CLIENT_SECRET_PKCE`).
+Este projeto é independente e **não é afiliado ao Tidal**. Use apenas com a sua própria assinatura, para uso pessoal, e respeite os Termos de Serviço e as leis de direitos autorais do seu país. Você é responsável pelo uso que fizer. As credenciais de cliente OAuth embutidas são as usadas pela comunidade de ferramentas Tidal e podem ser substituídas por variáveis de ambiente (`TIDAL_DL_CLIENT_ID`, `TIDAL_DL_CLIENT_SECRET`, `TIDAL_DL_CLIENT_ID_PKCE`, `TIDAL_DL_CLIENT_SECRET_PKCE`, `TIDAL_DL_PKCE_REDIRECT_URI`, `TIDAL_DL_PKCE_SCOPE`).
 
 O download de vídeo foi implementado e testado com manifestos HLS sintéticos (inclusive com segmentos criptografados), mas nunca contra o CDN real do Tidal -- avise se algo não bater. A criptografia AES-128 que ele eventualmente decripta é o mecanismo padrão do próprio formato HLS (a chave vem no manifesto entregue pela sua sessão autenticada), não um DRM como Widevine/FairPlay. O reforço de letras usa a cascata do ultra-core (núcleo compartilhado com o qobuz-dl-ultra); desative com `--no-lyrics-fallback` se preferir usar só as letras do próprio Tidal.
 
