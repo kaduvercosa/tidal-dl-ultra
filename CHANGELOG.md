@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+- **Vídeos em álbuns multi-disco:** a home de download mostra as faixas por
+  CD e, quando a API informa a posição, também mostra os vídeos na faixa
+  correta; os clipes ficam fora da numeração musical em `TIDAL Vídeos`.
+  O destino padrão agora é irmão de `directory`, e configs com o antigo
+  padrão `TidalVideos` migram sem alterar pastas personalizadas.
+- **Tela inicial:** exibe somente `v{versão}` em cinza, centralizado logo
+  abaixo da logo; a versão continua dinâmica a partir do pacote.
+- **Modo tags:** arquivo sem diferenças reais continua intacto; um teste
+  confirma que a segunda execução nem chama a gravação de tags.
+- **Capa Apple em álbuns de vídeo:** remove o sufixo `(Video Album)` somente
+  do título usado na busca e compara a lista/contagem apenas com objetos
+  `Track`, sem deixar vídeos do álbum invalidarem a edição musical.
 - **Gênero e multi-tags:** downloads e `tags --tags-only` usam o gênero da
   Apple Music apenas após validar a correspondência do álbum; o modo só-tags
   consulta metadados, mas não baixa nem altera a capa. Valores `None`/`null`

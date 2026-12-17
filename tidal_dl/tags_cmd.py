@@ -754,7 +754,7 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
     ``falha`` é o outcome quando não há bytes (not_found/download_failed).
     """
     from tidal_dl import apple_links  # noqa: PLC0415
-    from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover  # noqa: PLC0415
+    from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple  # noqa: PLC0415
     from tidal_dl.downloader import _APPLE_COVER_SIZES, MAX_COVER_BYTES  # noqa: PLC0415
     from tidal_dl.metadata import COVER_SOURCE_APPLE  # noqa: PLC0415
     from tidal_dl.utils import cover_url  # noqa: PLC0415
@@ -766,22 +766,25 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
     )
     captura = apple_links.iniciar_captura()
     try:
+        titulo_apple, faixas_apple, total_faixas_apple = preparar_album_apple(
+            album.full_title, faixas, album.number_of_tracks
+        )
         url, fonte, motivo = await get_apple_hq_cover(
             session=http,
             upc=album.upc or None,
             isrc=track.isrc if track else None,
             artist=album.album_artist,
-            album=album.full_title,
+            album=titulo_apple,
             track_title=track.full_title if track else None,
             release_kind="single" if album.release_type == "Single" else "full",
             strict_edition=True,
-            album_tracks=[f.full_title for f in (faixas or [])] or None,
-            deep_album_search=bool(faixas),
-            fallback_countries=bool(faixas),
+            album_tracks=faixas_apple,
+            deep_album_search=bool(faixas_apple),
+            fallback_countries=bool(faixas_apple),
             duration=(track.duration or None) if track else None,
             track_number=(track.track_number or None) if track else None,
             disc_number=(track.volume_number or None) if track else None,
-            album_track_count=album.number_of_tracks or None,
+            album_track_count=total_faixas_apple,
             reference_cover_url=cover_url(album.cover, 1280) or None,
         )
     finally:
@@ -804,7 +807,7 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
 
 async def _buscar_genero_apple(api: Any, album: Any, track: Any, faixas: list) -> str:
     """Consulta gênero Apple sem baixar nem substituir a imagem do arquivo."""
-    from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover  # noqa: PLC0415
+    from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple  # noqa: PLC0415
 
     generos_por_capa: dict[str, str] = {}
     http = ClienteHttpTidal(
@@ -812,22 +815,25 @@ async def _buscar_genero_apple(api: Any, album: Any, track: Any, faixas: list) -
         generos_por_capa=generos_por_capa,
     )
     try:
+        titulo_apple, faixas_apple, total_faixas_apple = preparar_album_apple(
+            album.full_title, faixas, album.number_of_tracks
+        )
         url, _fonte, _motivo = await get_apple_hq_cover(
             session=http,
             upc=album.upc or None,
             isrc=track.isrc if track else None,
             artist=album.album_artist,
-            album=album.full_title,
+            album=titulo_apple,
             track_title=track.full_title if track else None,
             release_kind="single" if album.release_type == "Single" else "full",
             strict_edition=True,
-            album_tracks=[f.full_title for f in (faixas or [])] or None,
-            deep_album_search=bool(faixas),
-            fallback_countries=bool(faixas),
+            album_tracks=faixas_apple,
+            deep_album_search=bool(faixas_apple),
+            fallback_countries=bool(faixas_apple),
             duration=(track.duration or None) if track else None,
             track_number=(track.track_number or None) if track else None,
             disc_number=(track.volume_number or None) if track else None,
-            album_track_count=album.number_of_tracks or None,
+            album_track_count=total_faixas_apple,
             # Sem imagem de referência, a validação usa IDs e/ou lista de
             # faixas; a arte não é baixada nem alterada neste modo.
             reference_cover_url=None,

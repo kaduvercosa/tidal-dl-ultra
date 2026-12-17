@@ -13,8 +13,9 @@ import pytest
 import fakes
 from scenario import Scenario
 from tidal_dl import apple_links
+from tidal_dl.models import Video
 from tidal_dl.settings import TidalDLSettings
-from tidal_dl.tags_cmd import _buscar_genero_apple
+from tidal_dl.tags_cmd import _buscar_capa_apple, _buscar_genero_apple
 
 CAPA_APPLE = b"\xff\xd8\xff" + b"A" * 60
 
@@ -148,6 +149,48 @@ def test_apple_recusada_cai_para_capa_do_tidal(tmp_path, monkeypatch):
     assert res.ok
     assert tags and all(t[1]["COVER_SOURCE"] == "Tidal" for t in tags)
     assert open(os.path.join(res.folder, "cover.jpg"), "rb").read() != CAPA_APPLE
+
+
+def test_busca_apple_remove_video_album_e_ignora_videos(tmp_path, monkeypatch):
+    sc = Scenario(tmp_path, lyrics=False)
+    album = run(sc.api.get_album(10))
+    album.title = "Hurry Up Tomorrow (Video Album)"
+    album.number_of_tracks = 4
+    faixas = run(sc.api.get_album_tracks(10))
+    video = Video.from_dict({"id": 901, "title": "Clipe", "volumeNumber": 2, "trackNumber": 3})
+    capturado = {}
+
+    async def capturar(**kwargs):
+        capturado.update(kwargs)
+        return None, None, "não encontrada"
+
+    monkeypatch.setattr("tidal_dl.downloader.get_apple_hq_cover", capturar)
+    downloader = sc.downloader()
+    assert run(downloader._capa_apple_buscar(album, None, [*faixas, video])) is None
+    esperadas = [faixa.full_title for faixa in faixas]
+    assert capturado["album"] == "Hurry Up Tomorrow"
+    assert capturado["album_tracks"] == esperadas
+    assert capturado["album_track_count"] == len(faixas)
+    assert album.title == "Hurry Up Tomorrow (Video Album)"
+
+    capturado.clear()
+    assert run(downloader._capa_apple_buscar(album, None, [video])) is None
+    assert capturado["album_tracks"] is None
+    assert capturado["album_track_count"] is None
+    assert not capturado["deep_album_search"]
+
+    capturado.clear()
+    monkeypatch.setattr("tidal_dl.apple_cover.get_apple_hq_cover", capturar)
+    assert run(_buscar_capa_apple(sc.api, album, None, [*faixas, video]))[0] is None
+    assert capturado["album"] == "Hurry Up Tomorrow"
+    assert capturado["album_tracks"] == esperadas
+    assert capturado["album_track_count"] == len(faixas)
+
+    capturado.clear()
+    assert run(_buscar_genero_apple(sc.api, album, None, [*faixas, video])) == ""
+    assert capturado["album"] == "Hurry Up Tomorrow"
+    assert capturado["album_tracks"] == esperadas
+    assert capturado["album_track_count"] == len(faixas)
 
 
 def test_no_credits_desliga_tracklist_mas_report_fica(tmp_path):

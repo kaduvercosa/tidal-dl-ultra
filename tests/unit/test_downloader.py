@@ -7,9 +7,15 @@ import pytest
 
 from scenario import Scenario
 from tidal_dl import db, sentinel
-from tidal_dl.downloader import dolby_file_format, effective_quality, quality_fields, run_limited
+from tidal_dl.downloader import (
+    _resumo_conteudo_por_disco,
+    dolby_file_format,
+    effective_quality,
+    quality_fields,
+    run_limited,
+)
 from tidal_dl.exceptions import AuthenticationError
-from tidal_dl.models import Album, Artist
+from tidal_dl.models import Album, Artist, Track, Video
 
 
 def run(c):
@@ -35,6 +41,27 @@ def test_quality_fields():
     assert quality_fields("", 3)[0] == "FLAC"
     assert dolby_file_format("ec-3") == "EAC3"
     assert dolby_file_format("ac-4") == "AC4"
+
+
+def test_resumo_album_separa_faixas_de_videos_por_cd():
+    faixas = [
+        Track(100 + n, f"CD1-{n}", track_number=n, volume_number=1)
+        for n in range(1, 12)
+    ] + [
+        Track(200 + n, f"CD2-{n}", track_number=n, volume_number=2)
+        for n in range(1, 11)
+    ]
+    videos = [
+        Video(900 + n, f"Clipe {n}", volume_number=2, track_number=n)
+        for n in range(11, 15)
+    ]
+    assert _resumo_conteudo_por_disco(faixas, videos, 2) == (
+        "CD 01: faixas 01–11 · CD 02: faixas 01–10, vídeos 11–14"
+    )
+    sem_numero = [Video(999, "Clipe sem número", volume_number=2)]
+    assert _resumo_conteudo_por_disco(faixas, sem_numero, 2) == (
+        "CD 01: faixas 01–11 · CD 02: faixas 01–10, 1 vídeo(s) sem numeração"
+    )
 
 
 def test_album_usa_o_maximo_publicado_sem_fallback_artificial(tmp_path):

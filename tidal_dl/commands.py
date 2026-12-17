@@ -436,7 +436,7 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
         "--video-directory",
         metavar="PASTA",
         default=None,
-        help="pasta de downloads de vídeo (padrão: TidalVideos)",
+        help="pasta de downloads de vídeo (padrão: TIDAL Vídeos, ao lado de --directory)",
     )
     pastas.add_argument(
         "-ff",

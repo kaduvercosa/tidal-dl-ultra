@@ -22,6 +22,14 @@ def _int(v: Any, default: int = 0) -> int:
         return default
 
 
+def _optional_positive_int(v: Any) -> Optional[int]:
+    try:
+        numero = int(v)
+        return numero if numero > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _float(v: Any) -> Optional[float]:
     try:
         return float(v)
@@ -251,6 +259,8 @@ class Video:
     explicit: bool = False
     release_date: str = ""
     quality: str = ""  # "HIGH" | "MEDIUM" | "LOW" (o que a API devolveu como audioQuality/max)
+    volume_number: Optional[int] = None
+    track_number: Optional[int] = None
     stream_ready: bool = True
     allow_streaming: bool = True
 
@@ -267,6 +277,8 @@ class Video:
             explicit=bool(d.get("explicit")),
             release_date=str(d.get("releaseDate") or d.get("streamStartDate") or "")[:10],
             quality=str(d.get("quality") or "").upper(),
+            volume_number=_optional_positive_int(d.get("volumeNumber")),
+            track_number=_optional_positive_int(d.get("trackNumber")),
             stream_ready=d.get("streamReady", True) is not False,
             allow_streaming=d.get("allowStreaming", True) is not False,
         )

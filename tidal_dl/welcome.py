@@ -145,6 +145,16 @@ def logo_texto(cols: int, *, centrar: bool = True) -> str:
     return "\n".join(pad + row for row in short)
 
 
+def _logo_com_versao(cols: int) -> str:
+    """Logo seguido apenas pelo número da versão, centralizado e em cinza."""
+    logo = logo_texto(cols)
+    versao = f"v{__version__}"
+    recuo = " " * max((cols - len(versao)) // 2, 0)
+    cinza = ui.padrao.c("\x1b[38;5;245m")
+    reset = ui.padrao.c("\x1b[0m")
+    return f"{logo}\n{recuo}{cinza}{versao}{reset}"
+
+
 def print_logo(cols: int) -> None:
     ui.emit(logo_texto(cols))
 
@@ -288,8 +298,8 @@ def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings, nova_v
     texto = render_home(
         prog,
         comandos_info(parser),
-        versao=f"v{__version__}",
-        logo=logo_texto(min(total, 110)),
+        versao="",
+        logo=_logo_com_versao(min(total, 110)),
         flags=flags_info(parser),
         inicio_rapido=inicio_rapido,
         dicas=dicas,

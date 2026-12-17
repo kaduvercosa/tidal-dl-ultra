@@ -16,6 +16,7 @@ no diagnóstico.
 import asyncio
 import json
 import os
+import re
 
 import fakes
 import pytest
@@ -103,6 +104,29 @@ def test_fora_do_ios_nada_muda(tmp_path, monkeypatch):
     assert normalizar_pasta_download("/srv/musica/") == "/srv/musica"
 
 
+def test_default_video_fica_ao_lado_da_pasta_de_musicas(tmp_path, monkeypatch):
+    from tidal_dl import utils
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(utils, "is_ios", lambda: False)
+    assert utils.default_video_folder() == "TIDAL Vídeos"
+
+
+def test_config_legacy_video_folder_migra_no_desktop(tmp_path, monkeypatch):
+    from tidal_dl import utils
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(utils, "is_ios", lambda: False)
+    cfg = tmp_path / "config.ini"
+    cfg.write_text(
+        "[tidal]\ndirectory = TidalDownloads\nvideo_directory = TidalVideos\n",
+        encoding="utf-8",
+    )
+    settings = TidalDLSettings.from_config(str(cfg))
+    assert settings.video_directory == "TIDAL Vídeos"
+
+
 def test_config_e_flag_com_til_no_ios(tmp_path, monkeypatch):
     home = _container(tmp_path, monkeypatch)
     docs = home / "Documents"
@@ -113,7 +137,7 @@ def test_config_e_flag_com_til_no_ios(tmp_path, monkeypatch):
     )
     st = TidalDLSettings.from_config(str(cfg))
     assert st.directory == str(docs / "TidalDownloads")
-    assert st.video_directory == str(docs / "TidalVideos")
+    assert st.video_directory == str(docs / "TIDAL Vídeos")
 
     class Args:
         directory = "~/OutraPasta"
@@ -121,6 +145,14 @@ def test_config_e_flag_com_til_no_ios(tmp_path, monkeypatch):
 
     st.apply_args(Args())
     assert st.directory == str(docs / "OutraPasta")
+
+
+def test_config_ruim_de_video_continua_legivel_para_doctor(tmp_path, monkeypatch):
+    _container(tmp_path, monkeypatch)
+    cfg = tmp_path / "config.ini"
+    cfg.write_text("[tidal]\nvideo_directory = /\n", encoding="utf-8")
+    st = TidalDLSettings.from_config(str(cfg))
+    assert st.video_directory == "/"
 
 
 # ------------------------------------------------------- caso da foto (iOS)
@@ -136,6 +168,7 @@ def _album_com_videos(sc, *, videos=2, preview=()):
                 faixa["duration"] = 5  # estimativa cabe no disco do CI
                 itens.append({"type": "track", "item": faixa})
             for v in range(1, videos + 1):
+                ultima = sc.track_json(sc.n)
                 itens.append(
                     {
                         "type": "video",
@@ -146,6 +179,8 @@ def _album_com_videos(sc, *, videos=2, preview=()):
                             "artists": [{"id": 1, "name": "Art", "type": "MAIN"}],
                             "releaseDate": "2020-01-02",
                             "duration": 180,
+                            "volumeNumber": ultima["volumeNumber"],
+                            "trackNumber": ultima["trackNumber"] + v,
                         },
                     }
                 )
@@ -177,12 +212,12 @@ def test_caso_da_foto_directory_til_album_com_videos_sem_eperm(tmp_path, monkeyp
     sc = _album_com_videos(Scenario(tmp_path, tracks=3), videos=2)
     # Como na foto: directory ~/... no config, --multi-tags ligado.
     sc.settings.directory = "~/TidalDownloads"
-    sc.settings.video_directory = "~/TidalVideos"
+    sc.settings.video_directory = "~/TIDAL Vídeos"
     sc.settings.multi_value_tags = True
     sc.settings.validate()
     docs = home / "Documents"
     assert sc.settings.directory == str(docs / "TidalDownloads")
-    assert sc.settings.video_directory == str(docs / "TidalVideos")
+    assert sc.settings.video_directory == str(docs / "TIDAL Vídeos")
 
     res = run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
@@ -192,10 +227,30 @@ def test_caso_da_foto_directory_til_album_com_videos_sem_eperm(tmp_path, monkeyp
     videos = [t for t in res.tracks if t.item_kind == "vídeo"]
     assert len(videos) == 2 and all(t.success for t in videos)
     for video in videos:
-        assert video.path.startswith(str(docs / "TidalVideos"))
+        assert video.path.startswith(str(docs / "TIDAL Vídeos"))
         assert os.path.isfile(video.path)
     # Nada nasceu na raiz do container: só Documents mora lá.
     assert os.listdir(home) == ["Documents"]
+
+
+def test_album_mostra_videos_fora_da_numeracao_musical(tmp_path, monkeypatch, capsys):
+    home = _container(tmp_path, monkeypatch)
+    sc = _album_com_videos(Scenario(tmp_path, tracks=4, volumes=2), videos=2)
+    sc.settings.directory = "~/TidalDownloads"
+    sc.settings.video_directory = "~/TIDAL Vídeos"
+    sc.settings.validate()
+
+    res = run(sc.downloader().download_album(10))
+    out = re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().out)
+    out = " ".join(out.replace("│", " ").split()).casefold()
+    docs = home / "Documents"
+    assert res.ok and res.successful == 6
+    assert "cd 01: faixas 01–02 · cd 02: faixas 01–02, vídeos 03–04" in out
+    assert "vídeos 2 · fora da numeração das faixas" in out
+    assert "pasta dos vídeos tidal vídeos/albums/" in out
+    videos = [track for track in res.tracks if track.item_kind == "vídeo"]
+    assert len(videos) == 2
+    assert all(video.path.startswith(str(docs / "TIDAL Vídeos" / "Albums")) for video in videos)
 
 
 def test_preview_only_de_video_e_falha_do_item_nao_do_album(tmp_path, capsys):

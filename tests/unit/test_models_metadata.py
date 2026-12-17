@@ -2,7 +2,7 @@
 
 from tidal_dl import lyrics as ly
 from tidal_dl import metadata as md
-from tidal_dl.models import Album, Page, Stream, Track, join_artists, Artist, with_version
+from tidal_dl.models import Album, Page, Stream, Track, Video, join_artists, Artist, with_version
 from tidal_dl.tags_cmd import _dicionario_da_api, _dicionario_normalizacao
 
 
@@ -52,6 +52,13 @@ def test_modelos_toleram_campos_ausentes():
     t = Track.from_dict({"id": "5", "title": "S", "trackNumber": None, "streamReady": False})
     assert t.id == 5 and t.track_number == 0 and not t.available
     assert join_artists([Artist(1, "A"), Artist(2, "A")]) == "A" and join_artists([]) == "Unknown"
+
+
+def test_video_preserva_volume_e_numero_da_lista_do_album():
+    video = Video.from_dict({"id": 10, "title": "Clipe", "volumeNumber": 2, "trackNumber": 14})
+    sem_posicao = Video.from_dict({"id": 11, "title": "Clipe sem posição"})
+    assert (video.volume_number, video.track_number) == (2, 14)
+    assert (sem_posicao.volume_number, sem_posicao.track_number) == (None, None)
 
 
 def test_generos_toleram_formato_da_api_e_multitags():
