@@ -366,6 +366,8 @@ pytest --cov          # com o piso de cobertura do pyproject.toml (80%)
 
 Os testes usam um Tidal falso (`tests/unit/fakes.py`, `scenario.py`): nunca tocam a rede. A camada HTTP (`net.py`) é injetável, por isso a lógica é testável sem `httpx`.
 
+A camada experimental e somente de leitura da API v2, seus testes e o smoke test com uma conta estão descritos em [`docs/TIDAL_API_V2.md`](docs/TIDAL_API_V2.md).
+
 ## ⚠️ Aviso legal
 
 Este projeto é independente e **não é afiliado ao Tidal**. Use apenas com a sua própria assinatura, para uso pessoal, e respeite os Termos de Serviço e as leis de direitos autorais do seu país. Você é responsável pelo uso que fizer. As credenciais de cliente OAuth embutidas são as usadas pela comunidade de ferramentas Tidal e podem ser substituídas por variáveis de ambiente (`TIDAL_DL_CLIENT_ID`, `TIDAL_DL_CLIENT_SECRET`, `TIDAL_DL_CLIENT_ID_PKCE`, `TIDAL_DL_CLIENT_SECRET_PKCE`, `TIDAL_DL_PKCE_REDIRECT_URI`, `TIDAL_DL_PKCE_SCOPE`).

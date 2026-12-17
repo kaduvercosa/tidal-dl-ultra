@@ -76,11 +76,22 @@ class TidalAPI:
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self.creds.access_token}"}
 
-    async def _send(self, method: str, url: str, params: Optional[dict], data: Optional[dict]):
+    async def _send(
+        self,
+        method: str,
+        url: str,
+        params: Optional[dict],
+        data: Optional[dict],
+        *,
+        accept: Optional[str] = None,
+    ):
         merged = {"countryCode": self.country}
         if params:
             merged.update(params)
-        return await self.http.request(method, url, params=merged, data=data, headers=self._headers())
+        headers = self._headers()
+        if accept:
+            headers["Accept"] = accept
+        return await self.http.request(method, url, params=merged, data=data, headers=headers)
 
     async def _call(
         self,
@@ -91,22 +102,30 @@ class TidalAPI:
         data: Optional[dict] = None,
         base: str = API_URL,
         allow: tuple[int, ...] = (),
+        accept: Optional[str] = None,
     ) -> dict:
         url = f"{base}/{endpoint.lstrip('/')}"
-        resp = await self._send(method, url, params, data)
+        resp = await self._send(method, url, params, data, accept=accept)
         if resp.status == 401 and self.creds.refresh_token:
             try:
                 await self.refresh()
             except AuthenticationError:
                 raise_for_status(resp)
-            resp = await self._send(method, url, params, data)
+            resp = await self._send(method, url, params, data, accept=accept)
         if resp.status not in allow:
             raise_for_status(resp)
         body = resp.json()
         return body if isinstance(body, dict) else {}
 
-    async def get(self, endpoint: str, params: Optional[dict] = None, *, base: str = API_URL) -> dict:
-        return await self._call("GET", endpoint, params, base=base)
+    async def get(
+        self,
+        endpoint: str,
+        params: Optional[dict] = None,
+        *,
+        base: str = API_URL,
+        accept: Optional[str] = None,
+    ) -> dict:
+        return await self._call("GET", endpoint, params, base=base, accept=accept)
 
     # -- conta -------------------------------------------------------------
 
