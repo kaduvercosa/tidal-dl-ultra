@@ -6,6 +6,7 @@
 
 API_URL = "https://api.tidalhifi.com/v1"
 LISTEN_URL = "https://listen.tidal.com/v1"
+API_V2_URL = "https://openapi.tidal.com/v2"
 AUTH_URL = "https://auth.tidal.com/v1/oauth2"
 IMAGE_URL = "https://resources.tidal.com/images"
 
@@ -108,6 +109,7 @@ DEFAULT_VARIOUS_ARTISTS_ALIASES = (
 __all__ = [
     "API_URL",
     "LISTEN_URL",
+    "API_V2_URL",
     "AUTH_URL",
     "IMAGE_URL",
     "QUALITY_MAP",
