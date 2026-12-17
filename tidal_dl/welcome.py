@@ -19,7 +19,8 @@ from typing import Optional
 
 from ultra_core.ui import ComandoInfo, render_home
 
-from tidal_dl import __version__, db as dbm, ui
+from tidal_dl import __version__, ui
+from tidal_dl import db as dbm
 from tidal_dl.constants import QUALITY_LABELS
 
 _LOGO_FONT = {

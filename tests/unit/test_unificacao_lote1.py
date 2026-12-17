@@ -13,7 +13,8 @@ from types import SimpleNamespace
 import pytest
 from ultra_core.tags import gravar_tags, ler_tags
 
-from tidal_dl import cli, metadata as md
+from tidal_dl import cli
+from tidal_dl import metadata as md
 from tidal_dl.commands import build_parser
 from tidal_dl.downloader import Downloader
 from tidal_dl.models import Album, Artist, Stream, Track

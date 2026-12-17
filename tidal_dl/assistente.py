@@ -25,8 +25,8 @@ from tidal_dl import perfil, ui
 from tidal_dl.auth import (
     METHOD_DEVICE,
     METHOD_PKCE,
-    CredentialStore,
     Credentials,
+    CredentialStore,
     login_device,
     login_pkce,
 )

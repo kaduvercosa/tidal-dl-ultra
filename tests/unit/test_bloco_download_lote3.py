@@ -10,10 +10,10 @@ import os
 from types import SimpleNamespace
 
 import pytest
-
 from scenario import Scenario
+
 from tidal_dl import commands, core, lyrics, metadata, selecao
-from tidal_dl.auth import CredentialStore, Credentials
+from tidal_dl.auth import Credentials, CredentialStore
 from tidal_dl.core import TidalDL
 from tidal_dl.exceptions import ConfigError
 from tidal_dl.models import Album, Artist, Track

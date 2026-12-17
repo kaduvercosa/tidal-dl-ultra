@@ -237,8 +237,7 @@ def test_duplicates_e_stats_paineis_com_conteudo(tmp_path, capsys):
 
 
 def test_home_ordem_inicio_rapido_e_dicas(tmp_path, capsys):
-    from tidal_dl import welcome
-    from tidal_dl import __version__
+    from tidal_dl import __version__, welcome
 
     paths = {
         "config_file": str(tmp_path / "config.ini"),
@@ -280,8 +279,7 @@ def test_home_ordem_inicio_rapido_e_dicas(tmp_path, capsys):
 
 
 def test_versao_da_home_centralizada_em_cinza(monkeypatch):
-    from tidal_dl import welcome
-    from tidal_dl import __version__
+    from tidal_dl import __version__, welcome
 
     monkeypatch.setattr(welcome.ui.padrao, "c", lambda codigo: codigo)
     linhas = welcome._logo_com_versao(40).splitlines()

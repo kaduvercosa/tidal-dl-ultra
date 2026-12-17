@@ -5,8 +5,8 @@ import json
 import os
 
 import pytest
-
 from scenario import Scenario
+
 from tidal_dl import cli, core, db
 from tidal_dl.commands import build_parser
 from tidal_dl.core import TidalDL

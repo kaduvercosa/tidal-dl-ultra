@@ -16,11 +16,11 @@ import struct
 from types import SimpleNamespace
 
 import pytest
+from scenario import Scenario
 from ultra_core.tags import gravar_tags, ler_tags
 
-from scenario import Scenario
 from tidal_dl import metadata, sentinel
-from tidal_dl.auth import CredentialStore, Credentials
+from tidal_dl.auth import Credentials, CredentialStore
 from tidal_dl.core import TidalDL
 from tidal_dl.downloader import indice_da_faixa, numero_do_report
 from tidal_dl.metadata import total_do_disco, vocabulario_tidal

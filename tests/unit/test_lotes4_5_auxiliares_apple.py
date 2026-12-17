@@ -8,10 +8,10 @@ import asyncio
 import json
 import os
 
-import pytest
-
 import fakes
+import pytest
 from scenario import Scenario
+
 from tidal_dl import apple_links
 from tidal_dl.models import Video
 from tidal_dl.settings import TidalDLSettings
@@ -122,10 +122,7 @@ def test_genero_apple_sem_baixar_imagem_no_modo_tags(tmp_path):
     genero = run(_buscar_genero_apple(downloader.api, album, faixas[0], faixas))
     assert genero == "Rock"
     assert album.genres == ["Rock"]
-    assert not any(
-        chamada[0] == "GET" and "mzstatic.com" in chamada[1]
-        for chamada in sc.backend.calls
-    )
+    assert not any(chamada[0] == "GET" and "mzstatic.com" in chamada[1] for chamada in sc.backend.calls)
 
 
 def test_og_cover_desligado_nao_consulta_apple(tmp_path, monkeypatch):

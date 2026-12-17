@@ -44,8 +44,8 @@ from tidal_dl.constants import (
     QUALITY_BY_NAME,
     QUALITY_NAMES,
 )
-from tidal_dl.qualidade import QualidadeReal, qualidade_do_playback
 from tidal_dl.models import Album, Stream, Track, Video
+from tidal_dl.qualidade import QualidadeReal, qualidade_do_playback
 
 logger = logging.getLogger(__name__)
 

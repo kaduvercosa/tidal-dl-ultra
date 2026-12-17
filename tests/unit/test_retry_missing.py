@@ -12,10 +12,10 @@ import json
 import os
 
 import pytest
-
 from scenario import Scenario
+
 from tidal_dl import db, retry_missing, sentinel
-from tidal_dl.auth import CredentialStore, Credentials
+from tidal_dl.auth import Credentials, CredentialStore
 from tidal_dl.commands import build_parser
 from tidal_dl.core import TidalDL
 

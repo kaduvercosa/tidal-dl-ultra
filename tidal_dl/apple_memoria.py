@@ -11,36 +11,82 @@ import types as _types
 from typing import Any, Optional
 
 from ultra_core.apple import memoria as _nucleo
-
-from tidal_dl.apple_vocabulario import VOCABULARIO_TIDAL
+from ultra_core.apple.memoria import (
+    ARQUIVO as ARQUIVO,
+)
+from ultra_core.apple.memoria import (
+    FORMATO as FORMATO,
+)
+from ultra_core.apple.memoria import (
+    MAX_ENTRADAS as MAX_ENTRADAS,
+)
+from ultra_core.apple.memoria import (
+    VALIDADE_DIAS as VALIDADE_DIAS,
+)
+from ultra_core.apple.memoria import (
+    VocabularioApple as VocabularioApple,
+)
+from ultra_core.apple.memoria import (
+    _ac as _ac,
+)
+from ultra_core.apple.memoria import (
+    _agora as _agora,
+)
+from ultra_core.apple.memoria import (
+    _aparar as _aparar,
+)
+from ultra_core.apple.memoria import (
+    _ler as _ler,
+)
+from ultra_core.apple.memoria import (
+    _trava as _trava,
+)
+from ultra_core.apple.memoria import (
+    _vale as _vale,
+)
+from ultra_core.apple.memoria import (
+    atomic_write_json as atomic_write_json,
+)
+from ultra_core.apple.memoria import (
+    chave as chave,
+)
+from ultra_core.apple.memoria import (
+    datetime as datetime,
+)
 
 # Reexports explícitos (mypy enxerga; o globals() abaixo cobre o resto).
 from ultra_core.apple.memoria import (
     hashlib as hashlib,
-    json as json,
-    logging as logging,
-    os as os,
-    threading as threading,
-    datetime as datetime,
-    timedelta as timedelta,
-    timezone as timezone,
-    _ac as _ac,
-    VocabularioApple as VocabularioApple,
-    vocabulario_de as vocabulario_de,
-    atomic_write_json as atomic_write_json,
-    logger as logger,
-    ARQUIVO as ARQUIVO,
-    VALIDADE_DIAS as VALIDADE_DIAS,
-    MAX_ENTRADAS as MAX_ENTRADAS,
-    FORMATO as FORMATO,
-    _trava as _trava,
-    chave as chave,
-    id_candidato as id_candidato,
-    _agora as _agora,
-    _ler as _ler,
-    _vale as _vale,
-    _aparar as _aparar,
 )
+from ultra_core.apple.memoria import (
+    id_candidato as id_candidato,
+)
+from ultra_core.apple.memoria import (
+    json as json,
+)
+from ultra_core.apple.memoria import (
+    logger as logger,
+)
+from ultra_core.apple.memoria import (
+    logging as logging,
+)
+from ultra_core.apple.memoria import (
+    os as os,
+)
+from ultra_core.apple.memoria import (
+    threading as threading,
+)
+from ultra_core.apple.memoria import (
+    timedelta as timedelta,
+)
+from ultra_core.apple.memoria import (
+    timezone as timezone,
+)
+from ultra_core.apple.memoria import (
+    vocabulario_de as vocabulario_de,
+)
+
+from tidal_dl.apple_vocabulario import VOCABULARIO_TIDAL
 
 globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})
 

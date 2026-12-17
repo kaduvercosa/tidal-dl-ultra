@@ -247,7 +247,13 @@ def _renovar_token() -> tuple[str, str]:
         retries=settings.retries,
         proxy=proxy_efetivo(settings),
     )
-    api = TidalAPI(http, creds, on_refresh=lambda renovadas: store.save(renovadas))
+
+    def _salvar_credenciais(renovadas: Any) -> None:
+        # CredentialStore.save retorna uma string de status; o callback da API
+        # serve apenas para persistir as credenciais e deve retornar None.
+        store.save(renovadas)
+
+    api = TidalAPI(http, creds, on_refresh=_salvar_credenciais)
 
     async def renovar() -> Any:
         try:

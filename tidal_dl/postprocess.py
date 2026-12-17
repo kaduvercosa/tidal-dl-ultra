@@ -16,65 +16,175 @@ import types as _types
 from typing import Any
 
 from ultra_core.auxiliares import relatorio as _nucleo
+from ultra_core.auxiliares.relatorio import (
+    _DOWNLOAD_FAIXA_ORDER as _DOWNLOAD_FAIXA_ORDER,
+)
+from ultra_core.auxiliares.relatorio import (
+    _ESTADO_ITEM_ORDER as _ESTADO_ITEM_ORDER,
+)
+from ultra_core.auxiliares.relatorio import (
+    _FAIXA_FIELD_ORDER as _FAIXA_FIELD_ORDER,
+)
+from ultra_core.auxiliares.relatorio import (
+    _IDENTIFICACAO_FAIXA_ORDER as _IDENTIFICACAO_FAIXA_ORDER,
+)
+from ultra_core.auxiliares.relatorio import (
+    _IDENTIFICACAO_ITEM_ORDER as _IDENTIFICACAO_ITEM_ORDER,
+)
+from ultra_core.auxiliares.relatorio import (
+    _LETRAS_FAIXA_ORDER as _LETRAS_FAIXA_ORDER,
+)
+from ultra_core.auxiliares.relatorio import (
+    _NO_PROCESS_LOCK as _NO_PROCESS_LOCK,
+)
+from ultra_core.auxiliares.relatorio import (
+    _PROGRESSO_ITEM_ORDER as _PROGRESSO_ITEM_ORDER,
+)
+from ultra_core.auxiliares.relatorio import (
+    _QUALIDADE_ITEM_ORDER as _QUALIDADE_ITEM_ORDER,
+)
+from ultra_core.auxiliares.relatorio import (
+    _REPORT_FIELD_ORDER as _REPORT_FIELD_ORDER,
+)
+from ultra_core.auxiliares.relatorio import (
+    _RESUMO_ORDER as _RESUMO_ORDER,
+)
+from ultra_core.auxiliares.relatorio import (
+    _TIPO_PRIORIDADE as _TIPO_PRIORIDADE,
+)
+from ultra_core.auxiliares.relatorio import (
+    REPORT_FILENAME as REPORT_FILENAME,
+)
+from ultra_core.auxiliares.relatorio import (
+    Callable as Callable,
+)
+from ultra_core.auxiliares.relatorio import (
+    ContextVar as ContextVar,
+)
+from ultra_core.auxiliares.relatorio import (
+    _acquire_process_lock as _acquire_process_lock,
+)
+from ultra_core.auxiliares.relatorio import (
+    _aplicar_compatibilidade_legada as _aplicar_compatibilidade_legada,
+)
+from ultra_core.auxiliares.relatorio import (
+    _atomic_write_json as _atomic_write_json,
+)
+from ultra_core.auxiliares.relatorio import (
+    _atualizar_progresso_item as _atualizar_progresso_item,
+)
+from ultra_core.auxiliares.relatorio import (
+    _criar_faixa_pendente as _criar_faixa_pendente,
+)
+from ultra_core.auxiliares.relatorio import (
+    _formatar_artistas as _formatar_artistas,
+)
+from ultra_core.auxiliares.relatorio import (
+    _garantir_estrutura_faixa as _garantir_estrutura_faixa,
+)
+from ultra_core.auxiliares.relatorio import (
+    _garantir_estrutura_item as _garantir_estrutura_item,
+)
+from ultra_core.auxiliares.relatorio import (
+    _get_lock as _get_lock,
+)
+from ultra_core.auxiliares.relatorio import (
+    _lista_artistas as _lista_artistas,
+)
+from ultra_core.auxiliares.relatorio import (
+    _load_report as _load_report,
+)
+from ultra_core.auxiliares.relatorio import (
+    _locks as _locks,
+)
+from ultra_core.auxiliares.relatorio import (
+    _locks_guard as _locks_guard,
+)
+from ultra_core.auxiliares.relatorio import (
+    _norm_id as _norm_id,
+)
+from ultra_core.auxiliares.relatorio import (
+    _normalizar_status as _normalizar_status,
+)
+from ultra_core.auxiliares.relatorio import (
+    _now_iso as _now_iso,
+)
+from ultra_core.auxiliares.relatorio import (
+    _ordenar as _ordenar,
+)
+from ultra_core.auxiliares.relatorio import (
+    _organizar_report as _organizar_report,
+)
+from ultra_core.auxiliares.relatorio import (
+    _recalc_cabecalho_dinamico as _recalc_cabecalho_dinamico,
+)
+from ultra_core.auxiliares.relatorio import (
+    _recalc_resumo as _recalc_resumo,
+)
+from ultra_core.auxiliares.relatorio import (
+    _release_process_lock as _release_process_lock,
+)
+from ultra_core.auxiliares.relatorio import (
+    _release_process_lock_async as _release_process_lock_async,
+)
+from ultra_core.auxiliares.relatorio import (
+    _render_html_context as _render_html_context,
+)
+from ultra_core.auxiliares.relatorio import (
+    _renderizar_report_html as _renderizar_report_html,
+)
+from ultra_core.auxiliares.relatorio import (
+    _ReportLock as _ReportLock,
+)
+from ultra_core.auxiliares.relatorio import (
+    _resumable_track_ids_sync as _resumable_track_ids_sync,
+)
+from ultra_core.auxiliares.relatorio import (
+    _save_report as _save_report,
+)
+from ultra_core.auxiliares.relatorio import (
+    _skeleton as _skeleton,
+)
+from ultra_core.auxiliares.relatorio import (
+    _track_sort_key as _track_sort_key,
+)
+from ultra_core.auxiliares.relatorio import (
+    _try_acquire_process_lock as _try_acquire_process_lock,
+)
 
 # Reexports explícitos (mypy enxerga; o globals() abaixo cobre o resto).
 from ultra_core.auxiliares.relatorio import (
     asyncio as asyncio,
-    errno as errno,
-    json as json,
-    logging as logging,
-    ContextVar as ContextVar,
-    datetime as datetime,
-    Callable as Callable,
+)
+from ultra_core.auxiliares.relatorio import (
     atomic_write_json as atomic_write_json,
-    logger as logger,
-    _render_html_context as _render_html_context,
-    _renderizar_report_html as _renderizar_report_html,
-    REPORT_FILENAME as REPORT_FILENAME,
-    _NO_PROCESS_LOCK as _NO_PROCESS_LOCK,
-    _ReportLock as _ReportLock,
-    _locks as _locks,
-    _locks_guard as _locks_guard,
-    _get_lock as _get_lock,
-    _try_acquire_process_lock as _try_acquire_process_lock,
-    _release_process_lock as _release_process_lock,
-    _acquire_process_lock as _acquire_process_lock,
-    _release_process_lock_async as _release_process_lock_async,
-    _now_iso as _now_iso,
-    _load_report as _load_report,
-    _atomic_write_json as _atomic_write_json,
-    _norm_id as _norm_id,
-    _formatar_artistas as _formatar_artistas,
-    _lista_artistas as _lista_artistas,
-    _normalizar_status as _normalizar_status,
-    _track_sort_key as _track_sort_key,
-    _REPORT_FIELD_ORDER as _REPORT_FIELD_ORDER,
-    _IDENTIFICACAO_ITEM_ORDER as _IDENTIFICACAO_ITEM_ORDER,
-    _QUALIDADE_ITEM_ORDER as _QUALIDADE_ITEM_ORDER,
-    _PROGRESSO_ITEM_ORDER as _PROGRESSO_ITEM_ORDER,
-    _ESTADO_ITEM_ORDER as _ESTADO_ITEM_ORDER,
-    _RESUMO_ORDER as _RESUMO_ORDER,
-    _FAIXA_FIELD_ORDER as _FAIXA_FIELD_ORDER,
-    _IDENTIFICACAO_FAIXA_ORDER as _IDENTIFICACAO_FAIXA_ORDER,
-    _DOWNLOAD_FAIXA_ORDER as _DOWNLOAD_FAIXA_ORDER,
-    _LETRAS_FAIXA_ORDER as _LETRAS_FAIXA_ORDER,
-    _TIPO_PRIORIDADE as _TIPO_PRIORIDADE,
-    _ordenar as _ordenar,
-    _skeleton as _skeleton,
-    _criar_faixa_pendente as _criar_faixa_pendente,
-    _garantir_estrutura_item as _garantir_estrutura_item,
-    _garantir_estrutura_faixa as _garantir_estrutura_faixa,
-    init_report as init_report,
-    update_track_status as update_track_status,
-    _resumable_track_ids_sync as _resumable_track_ids_sync,
+)
+from ultra_core.auxiliares.relatorio import (
+    datetime as datetime,
+)
+from ultra_core.auxiliares.relatorio import (
+    errno as errno,
+)
+from ultra_core.auxiliares.relatorio import (
     finalize_report as finalize_report,
-    _atualizar_progresso_item as _atualizar_progresso_item,
-    _recalc_resumo as _recalc_resumo,
-    _recalc_cabecalho_dinamico as _recalc_cabecalho_dinamico,
-    _aplicar_compatibilidade_legada as _aplicar_compatibilidade_legada,
-    _organizar_report as _organizar_report,
-    _save_report as _save_report,
+)
+from ultra_core.auxiliares.relatorio import (
+    init_report as init_report,
+)
+from ultra_core.auxiliares.relatorio import (
+    json as json,
+)
+from ultra_core.auxiliares.relatorio import (
+    logger as logger,
+)
+from ultra_core.auxiliares.relatorio import (
+    logging as logging,
+)
+from ultra_core.auxiliares.relatorio import (
     update_collection_report as update_collection_report,
+)
+from ultra_core.auxiliares.relatorio import (
+    update_track_status as update_track_status,
 )
 
 globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})

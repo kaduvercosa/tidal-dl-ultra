@@ -148,8 +148,8 @@ def derive_iv(key: Key, sequence: int) -> bytes:
 
 def decrypt_segment(data: bytes, key_bytes: bytes, iv: bytes) -> bytes:
     try:
-        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
         from cryptography.hazmat.primitives import padding as pkcs7
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     except ImportError as exc:
         raise MissingDependencyError(
             "este vídeo tem segmentos criptografados (AES-128); instale "

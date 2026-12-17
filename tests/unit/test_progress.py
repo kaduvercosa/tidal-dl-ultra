@@ -9,7 +9,7 @@ from tidal_dl import progress, ui
 
 
 class FakeTqdm:
-    instances = []
+    instances: list["FakeTqdm"] = []
 
     def __init__(self, **kw):
         self.kw, self.n, self.closed, self.postfix = kw, kw.get("initial", 0), False, ""

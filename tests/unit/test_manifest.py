@@ -4,8 +4,8 @@ import asyncio
 import json
 
 import pytest
-
 from fakes import b64, dash_mpd
+
 from tidal_dl import manifest as m
 from tidal_dl.exceptions import (
     ForbiddenError,

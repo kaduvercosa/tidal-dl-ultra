@@ -4,8 +4,8 @@ import asyncio
 import os
 
 import pytest
-
 from fakes import make_client
+
 from tidal_dl import hls
 from tidal_dl.exceptions import DownloadError, PermanentDownloadError
 
@@ -104,8 +104,8 @@ def test_decrypt_aes128_round_trip_com_cryptography():
     from fakes import exigir_cryptography
 
     exigir_cryptography()
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from cryptography.hazmat.primitives import padding as _padding
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
     key, iv, plaintext = os.urandom(16), os.urandom(16), b"conteudo de video de teste " * 10
     padder = _padding.PKCS7(128).padder()
@@ -169,13 +169,11 @@ def test_download_hls_com_master_seleciona_variante(tmp_path):
 
 
 def test_download_hls_decripta_segmentos(tmp_path):
-    from fakes import jresp
-
-    from fakes import exigir_cryptography
+    from fakes import exigir_cryptography, jresp
 
     exigir_cryptography()
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from cryptography.hazmat.primitives import padding as _padding
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
     key_bytes, plaintexts = os.urandom(16), [b"seg-A-conteudo", b"seg-B-conteudo-2"]
 
@@ -261,6 +259,7 @@ def test_download_hls_retry_em_falha_de_rede(tmp_path):
 
 def test_download_hls_falta_cryptography_da_mensagem_clara(tmp_path, monkeypatch):
     import builtins
+
     from fakes import jresp
 
     real_import = builtins.__import__

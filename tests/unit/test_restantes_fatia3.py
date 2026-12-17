@@ -5,8 +5,8 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-
 from scenario import Scenario
+
 from tidal_dl import artist_review as ar
 from tidal_dl import cli
 from tidal_dl import library_cmd as lc

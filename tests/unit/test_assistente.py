@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from tidal_dl import assistente, cli, ui
-from tidal_dl.auth import CredentialStore, Credentials
+from tidal_dl.auth import Credentials, CredentialStore
 from tidal_dl.settings import TidalDLSettings
 
 

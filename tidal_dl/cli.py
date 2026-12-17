@@ -22,8 +22,8 @@ import os
 import sys
 from typing import Optional
 
-from tidal_dl import db as dbm, perfil, ui
-from tidal_dl import assistente
+from tidal_dl import assistente, perfil, ui
+from tidal_dl import db as dbm
 from tidal_dl.auth import METHOD_DEVICE, METHOD_PKCE, CredentialStore
 from tidal_dl.commands import build_parser
 from tidal_dl.constants import TMP_PREFIX

@@ -26,12 +26,14 @@ from ultra_core.ui.cor import (
     ESMAECIDO,
     NEGRITO,
     PRESETS_ACCENT,
-    RESET as _RESET,
+    VERDE,
     VERMELHO,
     VERMELHO_CLARO,
-    VERDE,
     Accent,
     detectar_cor,
+)
+from ultra_core.ui.cor import (
+    RESET as _RESET,
 )
 
 try:  # colorama é dependência declarada; sem ela, só o Windows legado perde.

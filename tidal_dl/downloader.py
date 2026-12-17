@@ -29,19 +29,55 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
+from ultra_core.biblioteca.nomes import (
+    caminho_playlist,
+    nome_faixa,
+    nome_faixa_playlist,
+    nome_pasta_album,
+    pasta_disco,
+)
+
+from tidal_dl import (
+    apple_links,
+    events,
+    fmp4,
+    historico,
+    hls,
+    metadata,
+    musicbrainz,
+    postprocess,
+    progress,
+    progresso_bytes,
+    rede,
+    selecao,
+    sentinel,
+    ui,
+    vigia,
+)
 from tidal_dl import db as dbm
-from tidal_dl import apple_links, events, historico, musicbrainz, postprocess
-from tidal_dl import fmp4, lyrics as lyr, metadata, progress, progresso_bytes, sentinel, ui, vigia
+from tidal_dl import lyrics as lyr
+from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple
 from tidal_dl.constants import (
     CHUNK_SIZE,
     DOLBY_ATMOS_TIER,
-    MARK_INCOMPLETE,
     MARK_IN_PROGRESS,
+    MARK_INCOMPLETE,
     OK_MAX_CHARACTER_LENGTH,
     QUALITY_BY_NAME,
     QUALITY_MAP,
     TMP_PREFIX,
 )
+from tidal_dl.exceptions import (
+    AuthenticationError,
+    DownloadError,
+    NonStreamable,
+    PermanentDownloadError,
+    PreviewOnly,
+)
+from tidal_dl.manifest import resolve_stream, resolve_video_playback
+from tidal_dl.metadata import COVER_SOURCE_APPLE, COVER_SOURCE_TIDAL
+from tidal_dl.models import Album, Stream, Track, Video, join_artists
+from tidal_dl.net import NetworkError
 from tidal_dl.qualidade import (
     AgregadoQualidade,
     QualidadeReal,
@@ -55,32 +91,12 @@ from tidal_dl.qualidade import (
     rotulo_catalogo,
     rotulo_pedido,
     sondar_qualidade,
-    template_sem_vazios as _template_sem_vazios,
     tier_da_qualidade,
 )
-from tidal_dl.exceptions import (
-    AuthenticationError,
-    DownloadError,
-    NonStreamable,
-    PermanentDownloadError,
-    PreviewOnly,
+from tidal_dl.qualidade import (
+    template_sem_vazios as _template_sem_vazios,
 )
-from tidal_dl import hls
-from tidal_dl.manifest import resolve_stream, resolve_video_playback
-from tidal_dl.models import Album, Stream, Track, Video, join_artists
-from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple
-from tidal_dl.metadata import COVER_SOURCE_APPLE, COVER_SOURCE_TIDAL
-from tidal_dl.net import NetworkError
-from tidal_dl import rede, selecao
 from tidal_dl.settings import TidalDLSettings, tamanho_capa
-from ultra_core.biblioteca.nomes import (
-    caminho_playlist,
-    nome_faixa,
-    nome_faixa_playlist,
-    nome_pasta_album,
-    pasta_disco,
-)
-
 from tidal_dl.utils import (
     cover_url,
     encontrar_binario,
@@ -2529,12 +2545,7 @@ class Downloader:
         ]
         quality_diagnostics: dict[str, tuple[int, str]] = {}
         for track in result.tracks:
-            if (
-                track.item_kind == "faixa"
-                and track.success
-                and not track.skipped
-                and track.quality_reason
-            ):
+            if track.item_kind == "faixa" and track.success and not track.skipped and track.quality_reason:
                 group = self._quality_reason_group(track.quality_reason)
                 count, example = quality_diagnostics.get(group, (0, track.quality_reason))
                 quality_diagnostics[group] = (count + 1, example)
@@ -2648,12 +2659,8 @@ class Downloader:
         so_videos = bool(result.tracks) and all(track.item_kind == "vídeo" for track in result.tracks)
         if separar_videos_album:
             faixas_album = [track for track in result.tracks if track.item_kind == "faixa"]
-            itens_faixas = [
-                item for track, item in zip(result.tracks, itens) if track.item_kind == "faixa"
-            ]
-            itens_videos = [
-                item for track, item in zip(result.tracks, itens) if track.item_kind == "vídeo"
-            ]
+            itens_faixas = [item for track, item in zip(result.tracks, itens) if track.item_kind == "faixa"]
+            itens_videos = [item for track, item in zip(result.tracks, itens) if track.item_kind == "vídeo"]
             if faixas_album:
                 baixadas_faixas = sum(track.success and not track.skipped for track in faixas_album)
                 puladas_faixas = sum(track.skipped for track in faixas_album)
@@ -4300,10 +4307,7 @@ class Downloader:
                     os.replace(tmp, final)
             else:
                 if not stats["fragmented"]:
-                    ui.warn(
-                        f"{label}: remux desativado; "
-                        "vídeo salvo em TS, sem conversão para MP4."
-                    )
+                    ui.warn(f"{label}: remux desativado; vídeo salvo em TS, sem conversão para MP4.")
                 os.replace(tmp, final)
 
             # Mesma regra do áudio: falha ao gravar tags/sidecar não

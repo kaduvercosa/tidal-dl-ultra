@@ -3,8 +3,8 @@
 import os
 
 import pytest
-
 from fakes import box, make_init, make_segment
+
 from tidal_dl import fmp4
 from tidal_dl.exceptions import DownloadError
 

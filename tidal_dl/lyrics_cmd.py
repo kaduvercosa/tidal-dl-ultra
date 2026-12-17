@@ -213,7 +213,7 @@ def write_lyrics(
         audio.save()
         return
     if suffix == ".mp3":
-        from mutagen.id3 import COMM, ID3, ID3NoHeaderError, TXXX, USLT  # noqa: PLC0415
+        from mutagen.id3 import COMM, ID3, TXXX, USLT, ID3NoHeaderError  # noqa: PLC0415
         from ultra_core.letras.idiomas import uslt_lang  # noqa: PLC0415
 
         try:

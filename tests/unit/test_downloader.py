@@ -4,8 +4,8 @@ import asyncio
 import os
 
 import pytest
-
 from scenario import Scenario
+
 from tidal_dl import db, sentinel
 from tidal_dl.downloader import (
     _resumo_conteudo_por_disco,
@@ -44,17 +44,10 @@ def test_quality_fields():
 
 
 def test_resumo_album_separa_faixas_de_videos_por_cd():
-    faixas = [
-        Track(100 + n, f"CD1-{n}", track_number=n, volume_number=1)
-        for n in range(1, 12)
-    ] + [
-        Track(200 + n, f"CD2-{n}", track_number=n, volume_number=2)
-        for n in range(1, 11)
+    faixas = [Track(100 + n, f"CD1-{n}", track_number=n, volume_number=1) for n in range(1, 12)] + [
+        Track(200 + n, f"CD2-{n}", track_number=n, volume_number=2) for n in range(1, 11)
     ]
-    videos = [
-        Video(900 + n, f"Clipe {n}", volume_number=2, track_number=n)
-        for n in range(11, 15)
-    ]
+    videos = [Video(900 + n, f"Clipe {n}", volume_number=2, track_number=n) for n in range(11, 15)]
     assert _resumo_conteudo_por_disco(faixas, videos, 2) == (
         "CD 01: faixas 01–11 · CD 02: faixas 01–10, vídeos 11–14"
     )
@@ -306,9 +299,9 @@ def test_run_limited_cancela_restantes_no_erro():
 # Modos (sequencial/paralelo), barras de progresso, retomada e resumo
 # ---------------------------------------------------------------------------
 
-from tidal_dl import progress  # noqa: E402
-
 from fakes import make_flac  # noqa: E402
+
+from tidal_dl import progress  # noqa: E402
 
 # FLAC mínimo válido do cenário (aceita tags, como o áudio real).
 PLAIN = make_flac()
@@ -317,7 +310,7 @@ PLAIN = make_flac()
 class Spy:
     """tqdm falso: registra como cada barra foi criada."""
 
-    instances = []
+    instances: list["Spy"] = []
 
     def __init__(self, **kw):
         self.kw, self.n = kw, kw.get("initial", 0)

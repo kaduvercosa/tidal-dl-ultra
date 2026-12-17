@@ -8,6 +8,7 @@ import asyncio
 from types import SimpleNamespace
 
 from fakes import jresp, make_client
+
 from tidal_dl import lyrics as ly
 from tidal_dl.settings import TidalDLSettings
 

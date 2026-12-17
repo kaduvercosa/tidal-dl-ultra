@@ -3,8 +3,8 @@
 import asyncio
 
 import pytest
-
 from fakes import jresp, make_client
+
 from tidal_dl import auth
 from tidal_dl.api import TidalAPI
 from tidal_dl.exceptions import AuthenticationError, NonStreamable, ResourceNotFoundError

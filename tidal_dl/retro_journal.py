@@ -449,7 +449,12 @@ def undo(
     runs = list_runs(base_dir, comando)
     if not runs:
         return None
-    alvo = runs[0] if run_id in (None, "last") else next((r for r in runs if r["id"] == run_id), None)
+    alvo: dict[str, Any] | None = runs[0] if run_id in (None, "last") else None
+    if alvo is None:
+        for execucao in runs:
+            if execucao["id"] == run_id:
+                alvo = execucao
+                break
     if alvo is None:
         return None
     run_dir = os.path.join(base_dir, f"{comando}_undo", alvo["id"])

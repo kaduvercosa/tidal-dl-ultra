@@ -14,11 +14,12 @@ import sys
 import time
 from types import SimpleNamespace
 
+from scenario import Scenario
 from ultra_core.tags import gravar_tags, ler_tags
 
-from scenario import Scenario
-from tidal_dl import auth, cli, db, doctor, hooks, lyrics as ly, lyrics_cmd, sentinel
-from tidal_dl.auth import CredentialStore, Credentials
+from tidal_dl import auth, cli, db, doctor, hooks, lyrics_cmd, sentinel
+from tidal_dl import lyrics as ly
+from tidal_dl.auth import Credentials, CredentialStore
 from tidal_dl.core import TidalDL
 from tidal_dl.lyrics_cmd import cmd_lyrics
 from tidal_dl.metadata import vocabulario_tidal
@@ -182,7 +183,7 @@ def test_tags_local_respeita_toggles(tmp_path):
 
 # --------------------------------------------------------------------- 5b
 class BuscadorFalso:
-    instancias = []
+    instancias: list["BuscadorFalso"] = []
     resultado = ly.ResultadoLetra("letra plana", "[00:01.00] letra plana", "LRCLIB")
 
     def __init__(self, settings=None, http=None, **kwargs):

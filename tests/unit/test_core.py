@@ -4,10 +4,10 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-
 from scenario import Scenario
+
 from tidal_dl import core
-from tidal_dl.auth import CredentialStore, Credentials
+from tidal_dl.auth import Credentials, CredentialStore
 from tidal_dl.core import TidalDL, read_url_file
 from tidal_dl.exceptions import AuthenticationError, TidalDLException
 

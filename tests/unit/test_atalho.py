@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -715,7 +716,7 @@ def test_ligar_vigia_cancela_a_tarefa_e_pede_aborto_ao_travar() -> None:
             sys.modules["tidal_dl.progress"] = anterior
     assert estado == "cancelado"
     assert aviso == "Travou: sem sinal de vida há 3 min 20 s; cancelado"
-    assert falso.abort_event.is_set()  # type: ignore[attr-defined]
+    assert falso.abort_event.is_set()
 
 
 def test_ligar_vigia_desligado_com_limite_zero() -> None:
@@ -733,35 +734,39 @@ def test_espelhar_conta_como_sinal_de_vida() -> None:
     assert vigia.segundos_parado() < 5.0
 
 
-def test_enviar_publica_o_andamento_com_o_nome_do_album_mesmo_sem_progress() -> None:
+def test_enviar_publica_o_andamento_com_o_nome_do_album_mesmo_sem_progress(monkeypatch) -> None:
     publicados: list[tuple[str, str]] = []
-    original = atalho.publicar_andamento
-    atalho.publicar_andamento = lambda titulo, nome="": publicados.append((titulo, nome))
+
+    def publicar_falso(titulo: str, nome: str = "", fila: Any = None, agora: Any = None) -> None:
+        publicados.append((titulo, nome))
+
+    monkeypatch.setattr(atalho, "publicar_andamento", publicar_falso)
+    a = _novo(executar=_Gravador())
+    a._executar = None  # fora do iOS: sem banner, mas o andamento vale igual
     try:
-        a = _novo(executar=_Gravador())
-        a._executar = None  # fora do iOS: sem banner, mas o andamento vale igual
         events.lancamento_iniciado("/m/A", "album", "Chromatica", "Lady Gaga", "1", 12)
         a._enviar(forcar=True)
-        events.desassinar(a.ao_evento)
     finally:
-        atalho.publicar_andamento = original
+        events.desassinar(a.ao_evento)
     titulo, nome = publicados[-1]
     assert nome == "Lady Gaga — Chromatica"
     assert titulo.startswith("[ ÁLBUM ] 1")
 
 
-def test_finalizar_apaga_o_andamento() -> None:
+def test_finalizar_apaga_o_andamento(monkeypatch) -> None:
     chamadas: list[str] = []
-    original = atalho.encerrar_andamento
-    atalho.encerrar_andamento = lambda: chamadas.append("limpou")
+
+    def encerrar_falso(fila: Any = None) -> None:
+        chamadas.append("limpou")
+
+    monkeypatch.setattr(atalho, "encerrar_andamento", encerrar_falso)
+    a = _novo(executar=_Gravador())
     try:
-        a = _novo(executar=_Gravador())
         events.lancamento_iniciado("/m/A", "album", "D", "A", "1", 1)
         events.faixa("/m/A", 1, "a1", "F", "A", "concluido")
         a.finalizar(True)
-        events.desassinar(a.ao_evento)
     finally:
-        atalho.encerrar_andamento = original
+        events.desassinar(a.ao_evento)
     assert chamadas == ["limpou"]
 
 

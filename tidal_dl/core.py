@@ -16,9 +16,9 @@ from typing import Any, Optional
 try:
     from prompt_toolkit import PromptSession
     from prompt_toolkit.application import Application
-    from prompt_toolkit.history import History
     from prompt_toolkit.application.current import get_app
     from prompt_toolkit.formatted_text import FormattedText
+    from prompt_toolkit.history import History
     from prompt_toolkit.key_binding import KeyBindings
     from prompt_toolkit.layout.containers import HSplit, ScrollOffsets, Window
     from prompt_toolkit.layout.controls import FormattedTextControl
@@ -27,9 +27,9 @@ except ImportError:  # pragma: no cover - mensagem só aparece sem a dependênci
     sys.exit("Erro: por favor instale o prompt_toolkit executando: pip install prompt_toolkit")
 
 from tidal_dl import selecao, ui
-from tidal_dl.constants import QUALITY_BY_NAME, QUALITY_LABELS, QUALITY_MAP
 from tidal_dl.api import TidalAPI
-from tidal_dl.auth import CredentialStore, Credentials
+from tidal_dl.auth import Credentials, CredentialStore
+from tidal_dl.constants import QUALITY_BY_NAME, QUALITY_LABELS, QUALITY_MAP
 from tidal_dl.downloader import Downloader
 from tidal_dl.exceptions import (
     AuthenticationError,

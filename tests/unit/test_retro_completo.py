@@ -303,7 +303,7 @@ def test_tags_workers_paralelos_com_teto_3(tmp_path):
 
 
 class _BuscadorFalso:
-    instancias = []
+    instancias: list["_BuscadorFalso"] = []
 
     def __init__(self, settings=None, http=None, **kwargs):
         self.settings = settings

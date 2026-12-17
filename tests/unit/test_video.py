@@ -4,8 +4,8 @@ import asyncio
 import os
 
 import pytest
-
 from fakes import b64, jresp, make_client
+
 from tidal_dl import auth, db, sentinel
 from tidal_dl.api import TidalAPI
 from tidal_dl.downloader import Downloader
@@ -171,8 +171,8 @@ def test_download_video_segmentos_criptografados(tmp_path):
     from fakes import exigir_cryptography
 
     exigir_cryptography()
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from cryptography.hazmat.primitives import padding as _padding
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
     key = _os.urandom(16)
 

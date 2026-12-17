@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import fakes
+
 from tidal_dl import auth
 from tidal_dl.api import TidalAPI
 from tidal_dl.constants import QUALITY_BY_NAME

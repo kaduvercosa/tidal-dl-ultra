@@ -300,8 +300,7 @@ def _dicionario_normalizacao(antes: dict[str, list[str]]) -> dict[str, Any]:
             valores = [
                 valor
                 for valor in valores
-                if str(valor or "").strip().casefold()
-                not in {"", "none", "null", "undefined", "n/a"}
+                if str(valor or "").strip().casefold() not in {"", "none", "null", "undefined", "n/a"}
             ]
             if not valores:
                 continue
@@ -555,8 +554,7 @@ def _dicionario_da_api(
     generos_anteriores = [
         str(valor).strip()
         for valor in antes.get("GENRE", [])
-        if str(valor or "").strip().casefold()
-        not in {"", "none", "null", "undefined", "n/a"}
+        if str(valor or "").strip().casefold() not in {"", "none", "null", "undefined", "n/a"}
     ]
     limpar_genero_vazio = bool(antes.get("GENRE")) and not generos_anteriores
     if "GENRE" not in tags and generos_anteriores:
@@ -979,9 +977,7 @@ async def _processar_com_api(
     faixas: list = []
     multi_disco = int(getattr(album, "number_of_volumes", 1) or 1) > 1
     precisa_faixas = (
-        modo != "tags"
-        or (modo != "covers" and multi_disco)
-        or (modo == "tags" and cache_generos is not None)
+        modo != "tags" or (modo != "covers" and multi_disco) or (modo == "tags" and cache_generos is not None)
     )
     if precisa_faixas:
         try:
@@ -1320,7 +1316,9 @@ async def cmd_tags(
     force_covers = bool(getattr(args, "force_covers", False))
     if force_covers:
         if modo == "tags":
-            ui.warn("--force-covers não troca a capa em --tags-only; Apple pode ser consultada só para gênero.")
+            ui.warn(
+                "--force-covers não troca a capa em --tags-only; Apple pode ser consultada só para gênero."
+            )
         else:
             ui.warn(
                 "Troca forçada de capas: a capa atual será substituída sempre que a "
@@ -1461,6 +1459,7 @@ async def cmd_tags(
 
         cache_capas = _CacheCapas(_buscador)
     if modo == "tags" and usar_api:
+
         async def _buscador_genero(album: Any, track: Any, faixas: list) -> str:
             return await _buscar_genero_apple(api, album, track, faixas)
 

@@ -14,37 +14,85 @@ import types as _types
 from typing import Any
 
 from ultra_core import musicbrainz as _nucleo
-
-from tidal_dl import __version__
+from ultra_core.musicbrainz import (
+    _MB_BASE as _MB_BASE,
+)
+from ultra_core.musicbrainz import (
+    _MB_CACHE as _MB_CACHE,
+)
+from ultra_core.musicbrainz import (
+    _MB_MATCH_CACHE as _MB_MATCH_CACHE,
+)
+from ultra_core.musicbrainz import (
+    _MB_SEM as _MB_SEM,
+)
+from ultra_core.musicbrainz import (
+    _SEPARADOR_ARTISTAS as _SEPARADOR_ARTISTAS,
+)
+from ultra_core.musicbrainz import (
+    _artista_confere as _artista_confere,
+)
+from ultra_core.musicbrainz import (
+    _barcode as _barcode,
+)
+from ultra_core.musicbrainz import (
+    _com_versao as _com_versao,
+)
+from ultra_core.musicbrainz import (
+    _conjunto_artistas as _conjunto_artistas,
+)
+from ultra_core.musicbrainz import (
+    _creditos_mb as _creditos_mb,
+)
+from ultra_core.musicbrainz import (
+    _duracao_confere as _duracao_confere,
+)
+from ultra_core.musicbrainz import (
+    _get_sem as _get_sem,
+)
+from ultra_core.musicbrainz import (
+    _headers as _headers,
+)
+from ultra_core.musicbrainz import (
+    _norm as _norm,
+)
+from ultra_core.musicbrainz import (
+    _titulo_confere as _titulo_confere,
+)
+from ultra_core.musicbrainz import (
+    _versao_nucleo as _versao_nucleo,
+)
 
 # Reexports explícitos (mypy enxerga; o globals() abaixo cobre o resto).
 from ultra_core.musicbrainz import (
     asyncio as asyncio,
-    logging as logging,
-    re as re,
-    unicodedata as unicodedata,
-    httpx as httpx,
-    _versao_nucleo as _versao_nucleo,
-    make_client as make_client,
-    request_async as request_async,
-    logger as logger,
-    _MB_BASE as _MB_BASE,
-    _headers as _headers,
-    _MB_CACHE as _MB_CACHE,
-    _MB_SEM as _MB_SEM,
-    _get_sem as _get_sem,
-    _MB_MATCH_CACHE as _MB_MATCH_CACHE,
-    _SEPARADOR_ARTISTAS as _SEPARADOR_ARTISTAS,
-    _norm as _norm,
-    _com_versao as _com_versao,
-    _titulo_confere as _titulo_confere,
-    _creditos_mb as _creditos_mb,
-    _conjunto_artistas as _conjunto_artistas,
-    _artista_confere as _artista_confere,
-    _barcode as _barcode,
-    _duracao_confere as _duracao_confere,
+)
+from ultra_core.musicbrainz import (
     escolher_correspondencia as escolher_correspondencia,
 )
+from ultra_core.musicbrainz import (
+    httpx as httpx,
+)
+from ultra_core.musicbrainz import (
+    logger as logger,
+)
+from ultra_core.musicbrainz import (
+    logging as logging,
+)
+from ultra_core.musicbrainz import (
+    make_client as make_client,
+)
+from ultra_core.musicbrainz import (
+    re as re,
+)
+from ultra_core.musicbrainz import (
+    request_async as request_async,
+)
+from ultra_core.musicbrainz import (
+    unicodedata as unicodedata,
+)
+
+from tidal_dl import __version__
 
 globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})
 

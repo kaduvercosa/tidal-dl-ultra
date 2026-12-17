@@ -7,8 +7,8 @@ import os
 import pytest
 
 from tidal_dl import cli
+from tidal_dl.auth import Credentials, CredentialStore
 from tidal_dl.commands import build_parser
-from tidal_dl.auth import CredentialStore, Credentials
 
 
 def run(argv):
@@ -122,9 +122,9 @@ def test_parser_rejeita_limit_invalido(argv):
 
 
 def test_tela_inicial_logado_nao_mostra_primeiros_passos(capsys):
-    from tidal_dl.utils import get_config_paths
-
     import time
+
+    from tidal_dl.utils import get_config_paths
 
     CredentialStore(get_config_paths()["credentials_file"]).save(
         Credentials("t", "r", time.time() + 7200, "1", "BR", "pkce")
@@ -213,6 +213,7 @@ def test_purge_apaga_o_banco_de_downloads(tmp_path, capsys):
 
 def test_primeira_execucao_roda_assistente_automaticamente(monkeypatch, tmp_path, capsys):
     import builtins
+
     from tidal_dl.utils import get_config_paths
 
     os.remove(get_config_paths()["config_file"])  # simula instalação nova (sem env fixture)
@@ -274,7 +275,9 @@ def test_stats_com_dados(capsys):
 
 def test_login_pkce_grava_token(monkeypatch):
     import builtins
+
     from fakes import jresp, make_client
+
     from tidal_dl.settings import TidalDLSettings
 
     client, _ = make_client(
@@ -296,7 +299,9 @@ def test_login_pkce_grava_token(monkeypatch):
 
 def test_login_pkce_url_invalida_falha(monkeypatch):
     import builtins
+
     from fakes import jresp, make_client
+
     from tidal_dl.settings import TidalDLSettings
 
     client, _ = make_client(lambda *a: jresp({}, 400))
@@ -308,7 +313,9 @@ def test_login_pkce_url_invalida_falha(monkeypatch):
 
 def test_login_tolera_url_errada_e_aceita_a_certa(monkeypatch, capsys):
     import builtins
+
     from fakes import jresp, make_client
+
     from tidal_dl.settings import TidalDLSettings
 
     respostas = iter(
@@ -326,6 +333,7 @@ def test_login_tolera_url_errada_e_aceita_a_certa(monkeypatch, capsys):
 
 def test_login_device(monkeypatch):
     from fakes import jresp, make_client
+
     from tidal_dl.settings import TidalDLSettings
 
     def h(method, url, params, data, headers):
@@ -342,6 +350,7 @@ def test_login_device(monkeypatch):
 def test_cmd_user(capsys, tmp_path):
     from fakes import jresp
     from scenario import Scenario
+
     from tidal_dl.core import TidalDL
 
     sc = Scenario(tmp_path)

@@ -10,8 +10,8 @@ import os
 import struct
 from types import SimpleNamespace
 
-
 from scenario import Scenario
+
 from tidal_dl import cli, db, library_cmd, sentinel
 from tidal_dl import core as core_mod
 from tidal_dl import lyrics as ly
