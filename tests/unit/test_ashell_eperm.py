@@ -248,6 +248,9 @@ def test_album_mostra_videos_fora_da_numeracao_musical(tmp_path, monkeypatch, ca
     assert "cd 01: faixas 01–02 · cd 02: faixas 01–02, vídeos 03–04" in out
     assert "vídeos 2 · fora da numeração das faixas" in out
     assert "pasta dos vídeos tidal vídeos/albums/" in out
+    assert "resumo do álbum" in out and "itens: 4 faixas" in out
+    assert "resumo dos vídeos do álbum" in out and "itens: 2 vídeos" in out
+    assert "[video] clipe1" in out and "[video] clipe2" in out
     videos = [track for track in res.tracks if track.item_kind == "vídeo"]
     assert len(videos) == 2
     assert all(video.path.startswith(str(docs / "TIDAL Vídeos" / "Albums")) for video in videos)
