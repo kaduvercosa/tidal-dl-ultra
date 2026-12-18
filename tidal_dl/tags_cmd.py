@@ -360,6 +360,7 @@ def _completar_replaygain_local(
     settings: Any = None,
     *,
     habilitado: bool = False,
+    recuperar_erros: bool = False,
 ) -> tuple[frozenset, str]:
     """Preenche apenas ReplayGain de faixa ausente/zero, sem trocar valores válidos."""
     if not habilitado:
@@ -383,14 +384,20 @@ def _completar_replaygain_local(
     if ffmpeg:
         motivos: list[str] = []
         try:
-            aceita_diagnostico = "on_error" in inspect.signature(analisar_replaygain).parameters
+            parametros = inspect.signature(analisar_replaygain).parameters
         except (TypeError, ValueError):
-            aceita_diagnostico = False
-        if aceita_diagnostico:
-            analise = analisar_replaygain(path, ffmpeg=ffmpeg, on_error=motivos.append)
-        else:
+            parametros = {}
+        opcoes: dict[str, Any] = {"ffmpeg": ffmpeg}
+        if "on_error" in parametros:
+            opcoes["on_error"] = motivos.append
+        if recuperar_erros and "recuperar_erros" in parametros:
+            opcoes["recuperar_erros"] = True
+        analise = analisar_replaygain(path, **opcoes)
+        if recuperar_erros and "recuperar_erros" not in parametros:
+            motivos.append("atualize o ultra-core para habilitar a recuperação tolerante")
+        elif "on_error" not in parametros:
             # Compatibilidade com ultra-core 0.8.2, que ainda não expõe motivos.
-            analise = analisar_replaygain(path, ffmpeg=ffmpeg)
+            motivos.append("ultra-core 0.8.2 não fornece diagnóstico detalhado")
         motivo_indisponivel = motivos[-1] if motivos else (
             "FFmpeg encontrado, mas a medição falhou ou não trouxe medidas"
         )
@@ -412,6 +419,11 @@ def _completar_replaygain_local(
         dicionario[chave] = novos[chave]
     remover = frozenset(chave for chave in remover if chave not in pendentes)
     nomes = " e ".join(chave.removeprefix("REPLAYGAIN_TRACK_") for chave in pendentes)
+    if getattr(analise, "medicao_tolerante", False):
+        return remover, (
+            f"{nomes} recuperado(s) em modo tolerante "
+            "(medição aproximada; FFmpeg pode ter ignorado frames danificados)"
+        )
     return remover, f"{nomes} calculado(s) localmente (EBU R128, -18 LUFS)"
 
 
@@ -535,6 +547,7 @@ def processar_arquivo(
     dry_run: bool = False,
     settings: Any = None,
     calcular_replaygain: bool = False,
+    replaygain_tolerante: bool = False,
 ) -> ResultadoArquivo:
     """Normalização local (sem rede) de um arquivo: lê, diffa e regrava.
 
@@ -558,6 +571,7 @@ def processar_arquivo(
         dicionario,
         settings=settings,
         habilitado=calcular_replaygain,
+        recuperar_erros=replaygain_tolerante,
     )
     mudancas = _mudancas(antes, dicionario, ext, settings=settings)
     resultado = ResultadoArquivo(
@@ -972,6 +986,7 @@ async def _processar_com_api(
     cache_capas: Any = None,
     cache_generos: Any = None,
     calcular_replaygain: bool = False,
+    replaygain_tolerante: bool = False,
 ) -> ResultadoArquivo:
     """Retagueia um arquivo pela API; sem ID identificável, normaliza local."""
     from ultra_core.tags import gravar_tags, ler_tags  # noqa: PLC0415
@@ -1005,6 +1020,7 @@ async def _processar_com_api(
             dry_run=dry_run,
             settings=settings,
             calcular_replaygain=calcular_replaygain,
+            replaygain_tolerante=replaygain_tolerante,
         )
         if diario is not None and not dry_run:
             await asyncio.to_thread(diario.record, snap)
@@ -1152,6 +1168,7 @@ async def _processar_com_api(
             remover,
             settings,
             habilitado=calcular_replaygain,
+            recuperar_erros=replaygain_tolerante,
         )
         gravado = None  # decide pelo diff abaixo
     mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings)
@@ -1402,9 +1419,14 @@ async def cmd_tags(
     )
     force_covers = bool(getattr(args, "force_covers", False))
     calcular_replaygain = bool(getattr(args, "calcular_replaygain", False))
+    replaygain_tolerante = bool(getattr(args, "replaygain_tolerante", False))
+    if replaygain_tolerante and not calcular_replaygain:
+        ui.warn("--replaygain-tolerante exige --calcular-replaygain; opção ignorada.")
+        replaygain_tolerante = False
     if modo == "covers" and calcular_replaygain:
         ui.warn("--calcular-replaygain não se aplica a --covers-only; as tags ficarão intactas.")
         calcular_replaygain = False
+        replaygain_tolerante = False
     if force_covers:
         if modo == "tags":
             ui.warn(
@@ -1507,7 +1529,10 @@ async def cmd_tags(
         )
     pares_cabecalho.append(("Paralelismo", f"{workers} arquivo(s) por vez"))
     if calcular_replaygain:
-        pares_cabecalho.append(("ReplayGain local", "preenche GAIN/PEAK ausentes com FFmpeg (-18 LUFS)"))
+        descricao_replaygain = "preenche GAIN/PEAK ausentes com FFmpeg (-18 LUFS)"
+        if replaygain_tolerante:
+            descricao_replaygain += "; recuperação tolerante ativada (pode medir áudio parcial)"
+        pares_cabecalho.append(("ReplayGain local", descricao_replaygain))
     ap = ui.apresentacao()
     ap.emitir(
         ap.painel("TAGS RETROATIVAS", pares=pares_cabecalho),
@@ -1571,6 +1596,7 @@ async def cmd_tags(
                         cache_capas=cache_capas,
                         cache_generos=cache_generos,
                         calcular_replaygain=calcular_replaygain,
+                        replaygain_tolerante=replaygain_tolerante,
                     )
                 elif modo == "covers":
                     # Só capas sem API: nenhuma tag é regravada e a capa
@@ -1598,6 +1624,7 @@ async def cmd_tags(
                         dry_run=dry,
                         settings=settings,
                         calcular_replaygain=calcular_replaygain,
+                        replaygain_tolerante=replaygain_tolerante,
                     )
                     if diario is not None and not dry:
                         await asyncio.to_thread(diario.record, snap)

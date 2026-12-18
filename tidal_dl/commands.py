@@ -1565,6 +1565,13 @@ def tags_args(sub):
         "REPLAYGAIN_TRACK_GAIN/PEAK ausentes ou zerados; preserva valores "
         "válidos e não altera o padrão",
     )
+    p.add_argument(
+        "--replaygain-tolerante",
+        action="store_true",
+        default=False,
+        help="com --calcular-replaygain, repete uma vez após erro de decodificação; "
+        "pode ignorar frames danificados e gerar medição aproximada",
+    )
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
     # Igual ao qobuz: liga/desliga por execução, por cima do
     # multi_value_tags do config.ini (apply_args: CLI > config).

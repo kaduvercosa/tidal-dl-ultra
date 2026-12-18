@@ -48,6 +48,9 @@
 - **Diagnóstico ReplayGain:** quando o FFmpeg não mede uma faixa, o aviso
   informa a causa retornada pelo `ultra-core` (timeout, código de saída ou
   medidas ausentes), em vez de ocultá-la numa mensagem genérica.
+- **ReplayGain tolerante opcional:** `tags --calcular-replaygain
+  --replaygain-tolerante` faz uma segunda tentativa após erro de decodificação;
+  a medição fica identificada como aproximada, e o padrão estrito não muda.
 - **Fila do Atalho:** ao receber HTTP 401, renova o token uma vez e repete a
   consulta do nome; se não conseguir, mostra uma orientação curta e mantém o ID.
 - **Capas e qualidade:** regressões confirmam o cache de capa por álbum e o
