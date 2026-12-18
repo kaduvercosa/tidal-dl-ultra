@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.8.3] - 2026-12-18
+
 - **Download experimental pela API v2:** `dl --api-v2-download` testa o
   manifesto de uma faixa; o padrão continua v1 e manifestos com DRM são
   recusados.
