@@ -137,7 +137,14 @@ def test_api_preenche_apenas_zeros_com_analise_local(tmp_path, monkeypatch):
 
     path = _flac_minimo(tmp_path / "faixa.flac")
     _tags(path)
-    monkeypatch.setattr(replaygain, "analisar_replaygain", _medicao_falsa)
+    monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda nome: "/appdir/bin/ffmpeg")
+
+    def analisar_com_ffmpeg_resolvido(caminho, *, ffmpeg):
+        assert caminho == path
+        assert ffmpeg == "/appdir/bin/ffmpeg"
+        return _medicao_falsa()
+
+    monkeypatch.setattr(replaygain, "analisar_replaygain", analisar_com_ffmpeg_resolvido)
     settings = TidalDLSettings()
     settings.no_genre_tag = True
 
@@ -161,6 +168,7 @@ def test_dry_run_mostra_mas_nao_grava_replaygain(tmp_path, monkeypatch):
 
     path = _flac_minimo(tmp_path / "faixa.flac")
     _tags(path)
+    monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda _nome: "/appdir/bin/ffmpeg")
     monkeypatch.setattr(replaygain, "analisar_replaygain", _medicao_falsa)
     settings = TidalDLSettings()
     settings.no_genre_tag = True
@@ -185,6 +193,7 @@ def test_api_preserva_zeros_se_analise_local_falhar(tmp_path, monkeypatch):
 
     path = _flac_minimo(tmp_path / "faixa.flac")
     _tags(path)
+    monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda _nome: "/appdir/bin/ffmpeg")
     monkeypatch.setattr(replaygain, "analisar_replaygain", lambda *_a, **_k: None)
     settings = TidalDLSettings()
     settings.no_genre_tag = True
@@ -199,9 +208,9 @@ def test_api_preserva_zeros_se_analise_local_falhar(tmp_path, monkeypatch):
     )
 
     assert codigo == 0
-    lidas = ler_tags(path, vocabulario_tidal())
-    assert lidas["REPLAYGAIN_TRACK_GAIN"] == ["0.0 dB"]
-    assert lidas["REPLAYGAIN_TRACK_PEAK"] == ["0.0"]
+    resultado = ler_tags(path, vocabulario_tidal())
+    assert resultado["REPLAYGAIN_TRACK_GAIN"] == ["0.0 dB"]
+    assert resultado["REPLAYGAIN_TRACK_PEAK"] == ["0.0"]
 
 
 def test_api_preserva_ganho_real_sem_analisar_novamente(tmp_path, monkeypatch):
@@ -254,10 +263,15 @@ def test_ffmpeg_indisponivel_deixa_tags_intactas(tmp_path, monkeypatch):
 
     path = _flac_minimo(tmp_path / "faixa.flac")
     _tags(path)
-    monkeypatch.setattr(replaygain, "analisar_replaygain", lambda *_a, **_k: None)
+
+    def nao_deveria_analisar(*_args, **_kwargs):
+        raise AssertionError("não deve analisar quando o doctor não encontra FFmpeg")
+
+    monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda _nome: None)
+    monkeypatch.setattr(replaygain, "analisar_replaygain", nao_deveria_analisar)
     resultado = processar_arquivo(path, calcular_replaygain=True, settings=TidalDLSettings())
 
-    assert "não calculado" in resultado.replaygain_detalhe
+    assert "FFmpeg não encontrado" in resultado.replaygain_detalhe
     assert not resultado.mudancas
     lidas = ler_tags(path, vocabulario_tidal())
     assert lidas["REPLAYGAIN_TRACK_GAIN"] == ["0.0 dB"]
