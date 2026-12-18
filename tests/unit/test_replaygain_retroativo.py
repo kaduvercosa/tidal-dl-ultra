@@ -213,6 +213,35 @@ def test_api_preserva_zeros_se_analise_local_falhar(tmp_path, monkeypatch):
     assert resultado["REPLAYGAIN_TRACK_PEAK"] == ["0.0"]
 
 
+def test_falha_replaygain_exibe_diagnostico_do_ultra_core(tmp_path, monkeypatch):
+    from ultra_core import replaygain
+
+    from tidal_dl.tags_cmd import _completar_replaygain_local
+
+    path = _flac_minimo(tmp_path / "faixa.flac")
+    monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda _nome: "/appdir/bin/ffmpeg")
+    chamadas = []
+
+    def analisar(_caminho, *, ffmpeg, on_error):
+        chamadas.append(ffmpeg)
+        on_error("FFmpeg excedeu o limite de 300 s")
+        return None
+
+    monkeypatch.setattr(replaygain, "analisar_replaygain", analisar)
+    settings = TidalDLSettings()
+    settings.no_genre_tag = True
+    _remover, detalhe = _completar_replaygain_local(
+        path,
+        antes={},
+        dicionario={},
+        settings=settings,
+        habilitado=True,
+    )
+
+    assert chamadas == ["/appdir/bin/ffmpeg"]
+    assert detalhe == "não calculado: FFmpeg excedeu o limite de 300 s; tags preservadas"
+
+
 def test_api_preserva_ganho_real_sem_analisar_novamente(tmp_path, monkeypatch):
     from ultra_core import replaygain
 
