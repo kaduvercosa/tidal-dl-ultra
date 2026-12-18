@@ -255,7 +255,7 @@ def test_recuperacao_tolerante_e_opt_in_e_identificada(tmp_path, monkeypatch):
     def analisar(_caminho, *, ffmpeg, on_error, recuperar_erros=False):
         chamadas.append((ffmpeg, recuperar_erros))
         assert on_error
-        return AnaliseReplayGain(
+        return SimpleNamespace(
             ganho_db=-7.25,
             pico=1.03,
             loudness_lufs=-10.75,
