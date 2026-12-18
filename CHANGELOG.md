@@ -37,6 +37,11 @@
 - **ReplayGain retroativo:** zeros devolvidos como ausência pela API não
   sobrescrevem valores válidos do arquivo; zeros já gravados por essa resposta
   podem ser removidos.
+- **ReplayGain local opcional:** `tags --calcular-replaygain` mede as faixas
+  com FFmpeg/EBU R128 (-18 LUFS) e preenche `REPLAYGAIN_TRACK_GAIN`/`PEAK`
+  ausentes ou zerados; valores válidos existentes são preservados. A opção
+  respeita `--dry-run`/`--undo` e requer o `ultra-core` 0.8.2; sem FFmpeg,
+  informa que a medição não pôde ser feita e deixa os campos como estão.
 - **Fila do Atalho:** ao receber HTTP 401, renova o token uma vez e repete a
   consulta do nome; se não conseguir, mostra uma orientação curta e mantém o ID.
 - **Capas e qualidade:** regressões confirmam o cache de capa por álbum e o

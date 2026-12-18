@@ -83,6 +83,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import math
 import os
 import re
 from dataclasses import dataclass, field
@@ -245,6 +246,7 @@ class ResultadoArquivo:
     capa_outcome: str = "not_searched"
     capa_detalhe: str = ""
     capa_trocada: bool = False
+    replaygain_detalhe: str = ""
     gravado: bool = True  # False = sem mudança real: arquivo intacto
 
 
@@ -328,6 +330,70 @@ def _ganho_retroativo(valor: Any) -> Optional[float]:
     except (TypeError, ValueError):
         return None
     return None if numero == 0.0 else numero
+
+
+def _replaygain_valido(chave: str, valores: Any) -> bool:
+    """Distingue uma medição útil dos zeros-placeholder da API v1."""
+    if isinstance(valores, (str, bytes)):
+        valores = [valores]
+    for valor in valores or []:
+        texto = str(valor or "").strip().lower().replace("db", "").strip()
+        try:
+            numero = float(texto)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(numero):
+            continue
+        if chave == "REPLAYGAIN_TRACK_GAIN" and numero != 0.0:
+            return True
+        if chave == "REPLAYGAIN_TRACK_PEAK" and numero > 0.0:
+            return True
+    return False
+
+
+def _completar_replaygain_local(
+    path: str,
+    antes: dict[str, list[str]],
+    dicionario: dict[str, Any],
+    remover: frozenset = frozenset(),
+    settings: Any = None,
+    *,
+    habilitado: bool = False,
+) -> tuple[frozenset, str]:
+    """Preenche apenas ReplayGain de faixa ausente/zero, sem trocar valores válidos."""
+    if not habilitado:
+        return frozenset(remover), ""
+    chaves = ("REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_TRACK_PEAK")
+    desligados = _campos_desligados(settings)
+    pendentes = [
+        chave
+        for chave in chaves
+        if chave not in desligados
+        and not _replaygain_valido(chave, antes.get(chave))
+        and not _replaygain_valido(chave, dicionario.get(chave))
+    ]
+    if not pendentes:
+        return frozenset(remover), ""
+
+    from ultra_core.replaygain import analisar_replaygain  # noqa: PLC0415
+
+    analise = analisar_replaygain(path)
+    if analise is None:
+        # A opção é aditiva: se a análise falha, nem zeros-placeholder
+        # recebidos da API são apagados nesta execução.
+        for chave in pendentes:
+            dicionario.pop(chave, None)
+        remover = frozenset(chave for chave in remover if chave not in pendentes)
+        return remover, "não calculado: FFmpeg ausente ou áudio sem medidas válidas; tags preservadas"
+    novos = {
+        "REPLAYGAIN_TRACK_GAIN": f"{analise.ganho_db:.2f} dB",
+        "REPLAYGAIN_TRACK_PEAK": f"{analise.pico:.8f}",
+    }
+    for chave in pendentes:
+        dicionario[chave] = novos[chave]
+    remover = frozenset(chave for chave in remover if chave not in pendentes)
+    nomes = " e ".join(chave.removeprefix("REPLAYGAIN_TRACK_") for chave in pendentes)
+    return remover, f"{nomes} calculado(s) localmente (EBU R128, -18 LUFS)"
 
 
 def _esperado(
@@ -444,7 +510,13 @@ def _rotulo(antes: dict[str, list[str]], path: str) -> str:
     return f"{artista} - {titulo}".strip(" -") or os.path.basename(path)
 
 
-def processar_arquivo(path: str, *, dry_run: bool = False, settings: Any = None) -> ResultadoArquivo:
+def processar_arquivo(
+    path: str,
+    *,
+    dry_run: bool = False,
+    settings: Any = None,
+    calcular_replaygain: bool = False,
+) -> ResultadoArquivo:
     """Normalização local (sem rede) de um arquivo: lê, diffa e regrava.
 
     Sem mudança real de valor não regrava (``gravado=False``): arquivo
@@ -461,6 +533,13 @@ def processar_arquivo(path: str, *, dry_run: bool = False, settings: Any = None)
     dicionario = _dicionario_normalizacao(antes)
     for chave in _campos_desligados(settings):
         dicionario.pop(chave, None)
+    _, replaygain_detalhe = _completar_replaygain_local(
+        path,
+        antes,
+        dicionario,
+        settings=settings,
+        habilitado=calcular_replaygain,
+    )
     mudancas = _mudancas(antes, dicionario, ext, settings=settings)
     resultado = ResultadoArquivo(
         path=path,
@@ -468,6 +547,7 @@ def processar_arquivo(path: str, *, dry_run: bool = False, settings: Any = None)
         mudancas=mudancas,
         diffs=_diffs(antes, dicionario, ext, settings=settings),
         fonte="local",
+        replaygain_detalhe=replaygain_detalhe,
         gravado=bool(mudancas),
     )
     if not dry_run and mudancas:
@@ -872,6 +952,7 @@ async def _processar_com_api(
     force_covers: bool = False,
     cache_capas: Any = None,
     cache_generos: Any = None,
+    calcular_replaygain: bool = False,
 ) -> ResultadoArquivo:
     """Retagueia um arquivo pela API; sem ID identificável, normaliza local."""
     from ultra_core.tags import gravar_tags, ler_tags  # noqa: PLC0415
@@ -899,7 +980,13 @@ async def _processar_com_api(
                 gravado=False,
             )
         snap = await asyncio.to_thread(diario.snapshot, path) if diario is not None and not dry_run else None
-        resultado = await asyncio.to_thread(processar_arquivo, path, dry_run=dry_run, settings=settings)
+        resultado = await asyncio.to_thread(
+            processar_arquivo,
+            path,
+            dry_run=dry_run,
+            settings=settings,
+            calcular_replaygain=calcular_replaygain,
+        )
         if diario is not None and not dry_run:
             await asyncio.to_thread(diario.record, snap)
         resultado.status = "sem_id"
@@ -1026,6 +1113,7 @@ async def _processar_com_api(
                 dicionario["COMMENT"] = novo
         remover: frozenset = frozenset()
         gravado = bool(dicionario or trocar)
+        replaygain_detalhe = ""
     else:
         dicionario, remover = _dicionario_da_api(
             antes,
@@ -1037,6 +1125,14 @@ async def _processar_com_api(
             capa=capa_bytes,
             capa_fonte=capa_fonte,
             linhas_apple=linhas_apple if modo == "both" else (),
+        )
+        remover, replaygain_detalhe = _completar_replaygain_local(
+            path,
+            antes,
+            dicionario,
+            remover,
+            settings,
+            habilitado=calcular_replaygain,
         )
         gravado = None  # decide pelo diff abaixo
     mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings)
@@ -1059,6 +1155,7 @@ async def _processar_com_api(
         capa_outcome=outcome,
         capa_detalhe=detalhe,
         capa_trocada=trocar,
+        replaygain_detalhe=replaygain_detalhe,
         gravado=gravado,
     )
     if not dry_run and gravado:
@@ -1285,6 +1382,10 @@ async def cmd_tags(
         bool(getattr(args, "tags_only", False)),
     )
     force_covers = bool(getattr(args, "force_covers", False))
+    calcular_replaygain = bool(getattr(args, "calcular_replaygain", False))
+    if modo == "covers" and calcular_replaygain:
+        ui.warn("--calcular-replaygain não se aplica a --covers-only; as tags ficarão intactas.")
+        calcular_replaygain = False
     if force_covers:
         if modo == "tags":
             ui.warn(
@@ -1386,6 +1487,8 @@ async def cmd_tags(
             )
         )
     pares_cabecalho.append(("Paralelismo", f"{workers} arquivo(s) por vez"))
+    if calcular_replaygain:
+        pares_cabecalho.append(("ReplayGain local", "preenche GAIN/PEAK ausentes com FFmpeg (-18 LUFS)"))
     ap = ui.apresentacao()
     ap.emitir(
         ap.painel("TAGS RETROATIVAS", pares=pares_cabecalho),
@@ -1448,6 +1551,7 @@ async def cmd_tags(
                         force_covers=force_covers,
                         cache_capas=cache_capas,
                         cache_generos=cache_generos,
+                        calcular_replaygain=calcular_replaygain,
                     )
                 elif modo == "covers":
                     # Só capas sem API: nenhuma tag é regravada e a capa
@@ -1474,6 +1578,7 @@ async def cmd_tags(
                         path,
                         dry_run=dry,
                         settings=settings,
+                        calcular_replaygain=calcular_replaygain,
                     )
                     if diario is not None and not dry:
                         await asyncio.to_thread(diario.record, snap)
@@ -1532,6 +1637,8 @@ async def cmd_tags(
             detalhes.append(("Capa", _linha_capa(resultado)))
             if resultado.capa_detalhe and resultado.capa_outcome != "replaced":
                 detalhes.append(("Detalhe da capa", resultado.capa_detalhe))
+        if resultado.replaygain_detalhe:
+            detalhes.append(("ReplayGain", resultado.replaygain_detalhe))
         ui.blank()
         ap.emitir(
             _sem_marcador_no_indice(

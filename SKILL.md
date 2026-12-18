@@ -16,7 +16,7 @@ Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
 ## 2. Regras que não se quebram
 
 - **Núcleo 100% Python puro**: instala no a-Shell (iOS/iPadOS) sem compilar
-  nada. Dependências obrigatórias: `ultra-core>=0.8.0,<0.9` (núcleo
+  nada. Dependências obrigatórias: `ultra-core>=0.8.2,<0.9` (núcleo
   compartilhado de letras, tags, biblioteca, UI e config, Python puro), `httpx`, `mutagen`, `colorama`,
   `prompt_toolkit`, `tqdm`. Recursos compilados (`rapidfuzz`, `brotli`,
   `cryptography`, `keyring`) são extras opcionais com degradação elegante.
@@ -157,6 +157,10 @@ Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
   parcial preserva o total gravado); capa, letras,
   `GENRE`, ReplayGain de álbum, COMMENT existente (qualidade entregue;
   só ganha links que faltam) e vocabulário alheio são preservados.
+  `--calcular-replaygain` (opt-in) usa `ultra_core.replaygain` para
+  preencher GAIN/PEAK de faixa ausentes ou zerados por análise local
+  FFmpeg/EBU R128 a -18 LUFS; valores válidos são preservados, o modo
+  respeita dry-run/undo e falha de análise não grava números.
   Toggles `no_*_tag`/`no_link_tags`/`no_album_url_tag` do config valem
   como no download (`metadata.campos_desligados`, alias
   `_campos_desligados`: campo desligado não regrava e o valor velho
@@ -472,12 +476,15 @@ tags/resumo (ultra-core 0.7, PR #53) e a qualidade real (ultra-core
 0.8, PR #54), dependência `ultra-core>=0.8.0,<0.9`; a 0.5.6 (PR #55)
 iguala a numeração de disco/faixa à do qobuz e a 0.5.7 (PR #56)
 corrige o EPERM do a-Shell com `directory ~/...`. Resta a fase 5
-(reavaliar um terceiro serviço como adaptador), sem prazo.
+(reavaliar um terceiro serviço como adaptador), sem prazo. O
+`ultra-core` 0.8.2 foi publicado no PyPI antes da integração do
+ReplayGain local no consumidor TIDAL desta fatia.
 
 ## 6. Registro de alterações
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-17 | **ReplayGain local opcional:** `tags --calcular-replaygain` usa o analisador FFmpeg/EBU R128 do ultra-core para preencher GAIN/PEAK ausentes/zerados; valores válidos, dry-run e undo são preservados; dependência mínima `ultra-core>=0.8.2,<0.9`, publicada no PyPI antes desta integração | `tidal_dl/tags_cmd.py`, `tidal_dl/commands.py`, `tests/unit/test_replaygain_retroativo.py`, `README.md`, `CHANGELOG.md`, `pyproject.toml`, `requirements.txt`, `SKILL.md` |
 | 2026-12-16 | **Apple reconhece álbuns do Tidal com vídeos:** retira `(Video Album)` apenas do título de busca e prova lista/contagem com faixas de áudio, não vídeos; cobre download, `tags` e gênero Apple com teste offline | `tidal_dl/apple_cover.py`, `tidal_dl/downloader.py`, `tidal_dl/tags_cmd.py`, `tests/unit/test_lotes4_5_auxiliares_apple.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-16 | **Vídeos por álbum, pasta e home:** resumo `Conteúdo por CD` separa faixas de clipes (usa volume/número quando a API envia), destino padrão `TIDAL Vídeos` ao lado de `directory` com migração do valor legado, versão `v0.5.8.1` centralizada em cinza sob a logo; regressão prova que `tags --tags-only` não grava de novo arquivo já atualizado | `tidal_dl/models.py`, `tidal_dl/utils.py`, `tidal_dl/settings.py`, `tidal_dl/downloader.py`, `tidal_dl/welcome.py`, `tests/unit/test_models_metadata.py`, `tests/unit/test_downloader.py`, `tests/unit/test_ashell_eperm.py`, `tests/unit/test_visual_unificado.py`, `tests/unit/test_tags_resumo.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Release 0.5.7:** EPERM do a-Shell com `directory ~/...` (PR #56); versão 0.5.6 → 0.5.7, seção *Não lançado* do `CHANGELOG.md` virou a seção 0.5.7 datada; 1019 testes | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
