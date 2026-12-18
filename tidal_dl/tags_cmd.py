@@ -376,15 +376,22 @@ def _completar_replaygain_local(
         return frozenset(remover), ""
 
     from ultra_core.replaygain import analisar_replaygain  # noqa: PLC0415
+    from tidal_dl.utils import encontrar_binario  # noqa: PLC0415
 
-    analise = analisar_replaygain(path)
+    ffmpeg = encontrar_binario("ffmpeg")
+    if ffmpeg:
+        analise = analisar_replaygain(path, ffmpeg=ffmpeg)
+        motivo_indisponivel = "FFmpeg encontrado, mas a medição falhou ou não trouxe medidas"
+    else:
+        analise = None
+        motivo_indisponivel = "FFmpeg não encontrado"
     if analise is None:
         # A opção é aditiva: se a análise falha, nem zeros-placeholder
         # recebidos da API são apagados nesta execução.
         for chave in pendentes:
             dicionario.pop(chave, None)
         remover = frozenset(chave for chave in remover if chave not in pendentes)
-        return remover, "não calculado: FFmpeg ausente ou áudio sem medidas válidas; tags preservadas"
+        return remover, f"não calculado: {motivo_indisponivel}; tags preservadas"
     novos = {
         "REPLAYGAIN_TRACK_GAIN": f"{analise.ganho_db:.2f} dB",
         "REPLAYGAIN_TRACK_PEAK": f"{analise.pico:.8f}",

@@ -42,6 +42,9 @@
   ausentes ou zerados; valores válidos existentes são preservados. A opção
   respeita `--dry-run`/`--undo` e requer o `ultra-core` 0.8.2; sem FFmpeg,
   informa que a medição não pôde ser feita e deixa os campos como estão.
+- **FFmpeg no a-Shell:** o cálculo ReplayGain reutiliza o resolvedor de
+  binários do `doctor` (`PATH` e `$APPDIR/bin`), evitando declarar o FFmpeg
+  ausente quando o `doctor` consegue localizá-lo.
 - **Fila do Atalho:** ao receber HTTP 401, renova o token uma vez e repete a
   consulta do nome; se não conseguir, mostra uma orientação curta e mantém o ID.
 - **Capas e qualidade:** regressões confirmam o cache de capa por álbum e o
