@@ -99,6 +99,7 @@ def _args(**kwargs):
         both=False,
         force_covers=False,
         calcular_replaygain=True,
+        replaygain_tolerante=False,
     )
     valores.update(kwargs)
     return SimpleNamespace(**valores)
@@ -242,6 +243,47 @@ def test_falha_replaygain_exibe_diagnostico_do_ultra_core(tmp_path, monkeypatch)
     assert detalhe == "não calculado: FFmpeg excedeu o limite de 300 s; tags preservadas"
 
 
+def test_recuperacao_tolerante_e_opt_in_e_identificada(tmp_path, monkeypatch):
+    from ultra_core import replaygain
+
+    from tidal_dl.tags_cmd import _completar_replaygain_local
+
+    path = _flac_minimo(tmp_path / "faixa.flac")
+    monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda _nome: "/appdir/bin/ffmpeg")
+    chamadas = []
+
+    def analisar(_caminho, *, ffmpeg, on_error, recuperar_erros=False):
+        chamadas.append((ffmpeg, recuperar_erros))
+        assert on_error
+        return SimpleNamespace(
+            ganho_db=-7.25,
+            pico=1.03,
+            loudness_lufs=-10.75,
+            pico_dbfs=0.26,
+            referencia_lufs=-18,
+            medicao_tolerante=True,
+        )
+
+    monkeypatch.setattr(replaygain, "analisar_replaygain", analisar)
+    dicionario = {}
+    _remover, detalhe = _completar_replaygain_local(
+        path,
+        antes={},
+        dicionario=dicionario,
+        settings=TidalDLSettings(),
+        habilitado=True,
+        recuperar_erros=True,
+    )
+
+    assert chamadas == [("/appdir/bin/ffmpeg", True)]
+    assert "modo tolerante" in detalhe
+    assert "medição aproximada" in detalhe
+    assert dicionario == {
+        "REPLAYGAIN_TRACK_GAIN": "-7.25 dB",
+        "REPLAYGAIN_TRACK_PEAK": "1.03000000",
+    }
+
+
 def test_api_preserva_ganho_real_sem_analisar_novamente(tmp_path, monkeypatch):
     from ultra_core import replaygain
 
@@ -315,3 +357,6 @@ def test_flag_cli_e_disponivel():
     args = parser.parse_args(["tags", "--calcular-replaygain"])
 
     assert args.calcular_replaygain is True
+    assert args.replaygain_tolerante is False
+    args = parser.parse_args(["tags", "--calcular-replaygain", "--replaygain-tolerante"])
+    assert args.replaygain_tolerante is True
