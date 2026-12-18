@@ -1534,7 +1534,9 @@ def tags_args(sub):
         "login, com --offline ou sem ID identificável, só normaliza "
         "local (número/total, link tags; multivalorado só com "
         "--multi-tags/multi_value_tags), sem rede e sem pesquisar "
-        "capa. Use --dry-run para simular e --undo para desfazer.",
+        "capa. --calcular-replaygain mede o áudio com FFmpeg e preenche "
+        "GAIN/PEAK de faixa ausentes/zerados, preservando valores válidos. "
+        "Use --dry-run para simular e --undo para desfazer.",
     )
     p.add_argument(
         "DIR",
@@ -1554,6 +1556,14 @@ def tags_args(sub):
         action="store_true",
         default=False,
         help="SIMULA: mostra o diff real de cada arquivo sem gravar nada (também vale p/ --undo)",
+    )
+    p.add_argument(
+        "--calcular-replaygain",
+        action="store_true",
+        default=False,
+        help="analisa o áudio com FFmpeg/EBU R128 (-18 LUFS) e preenche "
+        "REPLAYGAIN_TRACK_GAIN/PEAK ausentes ou zerados; preserva valores "
+        "válidos e não altera o padrão",
     )
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
     # Igual ao qobuz: liga/desliga por execução, por cima do
