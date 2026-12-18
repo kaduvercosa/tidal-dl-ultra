@@ -29,10 +29,11 @@
 - **Capa Apple em álbuns de vídeo:** remove o sufixo `(Video Album)` somente
   do título usado na busca e compara a lista/contagem apenas com objetos
   `Track`, sem deixar vídeos do álbum invalidarem a edição musical.
-- **Gênero e multi-tags:** downloads e `tags --tags-only` usam o gênero da
-  Apple Music apenas após validar a correspondência do álbum; o modo só-tags
-  consulta metadados, mas não baixa nem altera a capa. Valores `None`/`null`
-  deixam de ser gravados, e `--multi-tags` também grava gêneros separados.
+- **Gênero e multi-tags:** downloads e retag consultam gêneros da TIDAL v2
+  quando v1 não informa o campo, com Apple Music como fallback; gêneros válidos
+  já gravados são preservados. O modo só-tags consulta metadados, mas não baixa
+  nem altera a capa. Valores `None`/`null` deixam de ser gravados, e
+  `--multi-tags` também grava gêneros separados.
 - **ReplayGain retroativo:** zeros devolvidos como ausência pela API não
   sobrescrevem valores válidos do arquivo; zeros já gravados por essa resposta
   podem ser removidos.

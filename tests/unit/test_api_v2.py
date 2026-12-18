@@ -103,6 +103,56 @@ def test_leituras_de_album_e_faixa_preservam_documento_jsonapi(
     assert document.data.relationships["artists"]["data"][0]["id"] == "9"
 
 
+def test_generos_v2_usa_relacionamentos_e_filtra_nomes_invalidos():
+    payload = {
+        "data": [
+            {"id": "4", "type": "genres", "attributes": {"genreName": "Pop"}},
+            {"id": "8", "type": "genres", "attributes": {"genreName": "Rock"}},
+            {"id": "9", "type": "genres", "attributes": {"genreName": "None"}},
+        ],
+    }
+    api, _transport, backend = make_api(lambda *args: jresp(payload))
+
+    assert run(api.get_track_genres("17")) == ["Pop", "Rock"]
+    assert run(api.get_track_genres("17")) == ["Pop", "Rock"]
+    assert len(backend.calls) == 1
+    method, url, params, data, headers = backend.calls[0]
+    assert method == "GET" and data is None
+    assert url == f"{API_V2_URL}/tracks/17/relationships/genres"
+    assert params == {"countryCode": "BR", "include": "genres"}
+    assert headers["Accept"] == JSON_API_MEDIA_TYPE
+
+
+def test_generos_v2_busca_recursos_quando_include_nao_os_traz():
+    def handler(method, url, params, data, headers):
+        if url == f"{API_V2_URL}/albums/42/relationships/genres":
+            return jresp(
+                {
+                    "data": [{"id": "4", "type": "genres"}],
+                    "included": [],
+                }
+            )
+        if url == f"{API_V2_URL}/genres":
+            return jresp(
+                {
+                    "data": [
+                        {"id": "4", "type": "genres", "attributes": {"genreName": "Jazz"}}
+                    ]
+                }
+            )
+        pytest.fail(f"endpoint inesperado: {url}")
+
+    api, _transport, backend = make_api(handler)
+
+    assert run(api.get_album_genres("42")) == ["Jazz"]
+    assert [call[1] for call in backend.calls] == [
+        f"{API_V2_URL}/albums/42/relationships/genres",
+        f"{API_V2_URL}/genres",
+    ]
+    assert backend.calls[0][2] == {"countryCode": "BR", "include": "genres"}
+    assert backend.calls[1][2] == {"countryCode": "BR", "filter[id]": ["4"]}
+
+
 def test_cliente_v2_escapa_id_e_rejeita_id_vazio():
     api, _transport, backend = make_api(lambda *args: jresp({"data": {"id": "a%2Fb", "type": "albums"}}))
 

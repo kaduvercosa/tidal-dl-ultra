@@ -41,6 +41,18 @@ def _path_id(value: str | int) -> str:
     return quote(identifier, safe="")
 
 
+def _genre_names(resources: list["JsonApiResource"]) -> list[str]:
+    names: list[str] = []
+    seen: set[str] = set()
+    for resource in resources:
+        name = str(resource.attributes.get("genreName") or "").strip()
+        key = name.casefold()
+        if name and key not in {"none", "null", "undefined", "n/a"} and key not in seen:
+            names.append(name)
+            seen.add(key)
+    return names
+
+
 @dataclass(frozen=True)
 class JsonApiResource:
     """Recurso JSON:API sem descartar atributos, relacionamentos, links ou meta."""
@@ -113,6 +125,7 @@ class TidalAPIV2:
 
     def __init__(self, transport: TidalAPI):
         self._transport = transport
+        self._genre_cache: dict[tuple[str, str], list[str]] = {}
 
     async def _get_document(self, endpoint: str, params: dict[str, Any] | None = None) -> JsonApiDocument:
         body = await self._transport.get(
@@ -140,6 +153,74 @@ class TidalAPIV2:
     async def get_track(self, track_id: str | int) -> JsonApiDocument:
         """Lê uma faixa por ID, preservando o documento JSON:API original."""
         return await self._get_document(f"tracks/{_path_id(track_id)}")
+
+    async def get_genres(self, resource_type: str, resource_id: str | int) -> list[str]:
+        """Retorna os nomes de gênero relacionados a uma faixa ou álbum.
+
+        A API v2 expõe ``relationships.genres`` e inclui os recursos
+        ``genres`` quando a consulta usa ``include=genres``. O endpoint de
+        relacionamento continua sendo lido mesmo que o manifesto de áudio
+        da faixa seja protegido por DRM.
+        """
+        kinds = {
+            "album": "albums",
+            "albums": "albums",
+            "track": "tracks",
+            "tracks": "tracks",
+        }
+        kind = kinds.get(str(resource_type).strip().lower())
+        if kind is None:
+            raise ValueError("O tipo de recurso para gênero deve ser album ou track.")
+        identifier = str(resource_id).strip()
+        if not identifier:
+            raise ValueError("O ID TIDAL não pode estar vazio.")
+        cache_key = (kind, identifier)
+        if cache_key in self._genre_cache:
+            return list(self._genre_cache[cache_key])
+
+        document = await self._get_document(
+            f"{kind}/{_path_id(identifier)}/relationships/genres",
+            {"include": "genres"},
+        )
+        linkage: list[dict[str, Any]] = []
+        if isinstance(document.data, list):
+            direct_names = _genre_names([resource for resource in document.data if resource.type == "genres"])
+            if direct_names:
+                self._genre_cache[cache_key] = direct_names
+                return list(direct_names)
+            linkage = [{"id": resource.id, "type": resource.type} for resource in document.data]
+        elif isinstance(document.data, JsonApiResource):
+            relationship = document.data.relationships.get("genres")
+            raw_linkage = relationship.get("data") if isinstance(relationship, dict) else None
+            if isinstance(raw_linkage, list):
+                linkage = [item for item in raw_linkage if isinstance(item, dict)]
+
+        linked_ids = {
+            str(item.get("id"))
+            for item in linkage
+            if item.get("id") is not None and item.get("type", "genres") == "genres"
+        }
+        included = [
+            resource
+            for resource in document.included
+            if resource.type == "genres" and (not linked_ids or resource.id in linked_ids)
+        ]
+        names = _genre_names(included)
+        if not names and linked_ids:
+            genres_document = await self._get_document(
+                "genres",
+                {"filter[id]": sorted(linked_ids)},
+            )
+            if isinstance(genres_document.data, list):
+                names = _genre_names(genres_document.data)
+        self._genre_cache[cache_key] = names
+        return list(names)
+
+    async def get_album_genres(self, album_id: str | int) -> list[str]:
+        return await self.get_genres("album", album_id)
+
+    async def get_track_genres(self, track_id: str | int) -> list[str]:
+        return await self.get_genres("track", track_id)
 
     async def playback_info(self, track_id: str | int, audio_quality: str) -> dict[str, Any]:
         """Adapta um manifesto v2 de faixa ao formato consumido pelo downloader.

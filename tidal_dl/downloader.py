@@ -74,6 +74,7 @@ from tidal_dl.exceptions import (
     PermanentDownloadError,
     PreviewOnly,
 )
+from tidal_dl.genre_lookup import GenreLookup
 from tidal_dl.manifest import resolve_stream, resolve_video_playback
 from tidal_dl.metadata import COVER_SOURCE_APPLE, COVER_SOURCE_TIDAL
 from tidal_dl.models import Album, Stream, Track, Video, join_artists
@@ -726,11 +727,8 @@ class Downloader:
         # álbum; None = tentou e a Apple não serviu (cai p/ o Tidal).
         self._apple_cache: dict[Any, Optional[tuple]] = {}
         self._apple_locks: dict[Any, asyncio.Lock] = {}
-        self._apple_genres_by_cover: dict[str, str] = {}
-        self._http_apple = ClienteHttpTidal(
-            getattr(api, "http", None),
-            generos_por_capa=self._apple_genres_by_cover,
-        )
+        self._http_apple = ClienteHttpTidal(getattr(api, "http", None))
+        self._genre_lookup = GenreLookup(api)
         self._warned_tags = False
         self._warned_remux = False
         self._parallel = False
@@ -1177,9 +1175,6 @@ class Downloader:
                 reference_cover_url=cover_url(album.cover, 1280) or None,
             )
             if url:
-                genero = self._http_apple.genero_da_capa(url)
-                if genero:
-                    album.genres = [genero]
                 dados = await self._baixar_capa_apple(url)
                 if dados:
                     resultado = (dados, COVER_SOURCE_APPLE)
@@ -2279,6 +2274,8 @@ class Downloader:
                     musicbrainz_ids = await mb_task
             tags = None
             if ext in ("flac", "m4a"):
+                if not getattr(self.settings, "no_genre_tag", False):
+                    await self._genre_lookup.enrich(track, album)
                 # --no-embed-lyrics: a letra não entra nas tags (o .lrc
                 # continua, se save_lrc); a linha "Letra:" do COMMENT só
                 # existe quando a letra foi embutida.
@@ -3166,6 +3163,9 @@ class Downloader:
             )
         except Exception:
             logger.debug("Falha ao iniciar o relatório", exc_info=True)
+        if tracks and not getattr(self.settings, "no_genre_tag", False):
+            # V1 do modelo tem prioridade; a relação v2 completa o que falta.
+            await self._genre_lookup.fill_tidal(None, album, faixas=tracks)
         cover, cover_source = await self._capa_com_origem(
             album, self.settings.embedded_art_size, faixas=tracks
         )
@@ -3695,6 +3695,8 @@ class Downloader:
             ui.warn(_aviso_fallback(track.full_title, frm, to))
         events.lancamento_iniciado(folder, "track", track.full_title, track.artist_names, track.id, 1)
 
+        if not getattr(self.settings, "no_genre_tag", False):
+            await self._genre_lookup.fill_tidal(track, album)
         cover, cover_source = await self._capa_com_origem(album, self.settings.embedded_art_size, track=track)
         # cover.jpg solta também na faixa avulsa (save_cover_file), como
         # no álbum: na raiz da pasta do álbum; Apple serve a maior que
