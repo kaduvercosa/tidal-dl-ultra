@@ -20,7 +20,7 @@ from tidal_dl.lyrics_cmd import cmd_lyrics
 from tidal_dl.metadata import vocabulario_tidal
 from tidal_dl.models import Album, Artist, Track
 from tidal_dl.settings import TidalDLSettings
-from tidal_dl.tags_cmd import cmd_tags
+from tidal_dl.tags_cmd import _dicionario_da_api, cmd_tags
 
 pytestmark = pytest.mark.unit
 
@@ -179,6 +179,24 @@ def test_parser_tags_modos_mutuamente_exclusivos():
             parser.parse_args(["tags", *combo])
 
 
+def test_retag_preserva_genero_valido_e_remove_sentinela():
+    settings = TidalDLSettings(multi_value_tags=False)
+    album = _album(genres=["New genre"])
+    track = _track(genres=["New genre"])
+
+    tags, remover = _dicionario_da_api(
+        {"GENRE": ["Existing genre"]}, track, album, ".flac", settings=settings
+    )
+    assert tags["GENRE"] == "Existing genre"
+    assert "GENRE" not in remover
+
+    tags, remover = _dicionario_da_api(
+        {"GENRE": ["None"]}, _track(), _album(), ".flac", settings=settings
+    )
+    assert "GENRE" not in tags
+    assert "GENRE" in remover
+
+
 def test_parser_suggest_report_continuous_refazer():
     parser = build_parser()
     assert parser.parse_args(["tags", "--suggest-names"]).suggest_names is True
@@ -198,9 +216,9 @@ def test_tags_only_consulta_genero_sem_mexer_na_capa(tmp_path, monkeypatch):
 
     async def genero_apple(api, album, track, faixas):
         chamadas_genero.append(album.id)
-        return "Rock"
+        return ["Rock"]
 
-    monkeypatch.setattr("tidal_dl.tags_cmd._buscar_genero_apple", genero_apple)
+    monkeypatch.setattr("tidal_dl.genre_lookup._genero_apple", genero_apple)
     rc = asyncio.run(
         cmd_tags(
             _args(DIR=str(tmp_path), tags_only=True),
@@ -227,9 +245,9 @@ def test_tags_only_reusa_genero_apple_uma_vez_por_album(tmp_path, monkeypatch):
 
     async def genero_apple(_api, album, track, album_tracks):
         chamadas.append(album.id)
-        return "Rock"
+        return ["Rock"]
 
-    monkeypatch.setattr("tidal_dl.tags_cmd._buscar_genero_apple", genero_apple)
+    monkeypatch.setattr("tidal_dl.genre_lookup._genero_apple", genero_apple)
     rc = asyncio.run(
         cmd_tags(
             _args(DIR=str(tmp_path), tags_only=True, max_workers=1),

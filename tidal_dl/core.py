@@ -948,7 +948,17 @@ class TidalDL:
             ui.warn(f"Não encontrado no disco: {track.full_title} (pulando)")
             return False
         from tidal_dl import metadata
+        from tidal_dl.genre_lookup import generos_validos
+        from ultra_core.tags import ler_tags
 
+        try:
+            tags_anteriores = await asyncio.to_thread(ler_tags, caminho, metadata.vocabulario_tidal())
+        except Exception:
+            tags_anteriores = {}
+        genero_existente = generos_validos(tags_anteriores.get("GENRE"))
+        if not genero_existente and not getattr(self.settings, "no_genre_tag", False):
+            _api, dl = self._need()
+            await dl._genre_lookup.enrich(track, album, faixas)
         mb_ids = None
         if self.settings.musicbrainz and track.isrc:
             from tidal_dl import musicbrainz as _mb
@@ -978,6 +988,17 @@ class TidalDL:
             musicbrainz_ids=mb_ids,
             incluir_comentario=False,
         )
+        if not getattr(self.settings, "no_genre_tag", False):
+            if genero_existente:
+                tags["GENRE"] = (
+                    genero_existente
+                    if getattr(self.settings, "multi_value_tags", False)
+                    else ", ".join(genero_existente)
+                )
+            elif tags_anteriores.get("GENRE") and not generos_validos(tags_anteriores.get("GENRE")):
+                # Lista vazia é remoção explícita no núcleo de tags; impede
+                # que sentinelas antigas como "None" sobrevivam ao retag.
+                tags["GENRE"] = []
         # Sem capa/letra novas: a preservação do núcleo mantém a capa
         # embutida, a letra e o COMMENT que já estão no arquivo.
         metadata.tag_file(caminho, tags, None, settings=self.settings)

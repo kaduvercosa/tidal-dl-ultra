@@ -3,14 +3,17 @@
 O cliente `tidal_dl.api_v2.TidalAPIV2` compartilha a sessão autenticada e o
 refresh de token do cliente v1, usa a base `https://openapi.tidal.com/v2` e
 preserva documentos `application/vnd.api+json` sem convertê-los ainda para os
-modelos v1 `Album` e `Track`. Catálogo e downloads normais continuam em v1;
-somente `dl --api-v2-download` testa o manifesto v2 de uma faixa.
+modelos v1 `Album` e `Track`. O fluxo normal continua usando v1 para catálogo
+e playback; quando falta gênero, leituras GET v2 completam essa metadata.
+Somente `dl --api-v2-download` testa o manifesto v2 de uma faixa.
 
 ## Endpoints desta etapa
 
 - `GET /searchResults` com `filter[query]` e `includeLinkage=albums,tracks`;
-- `GET /albums/{id}`;
-- `GET /tracks/{id}`;
+- `GET /albums/{id}` e `GET /tracks/{id}`;
+- `GET /albums/{id}/relationships/genres` e
+  `GET /tracks/{id}/relationships/genres`, incluindo `?include=genres`;
+- `GET /genres?filter[id]=...` quando o relacionamento não inclui os recursos;
 - `GET /trackManifests/{id}` com `usage=DOWNLOAD`, apenas no opt-in de faixa única.
 
 O OpenAPI atual limita a busca a 1–256 caracteres. Para a busca com OAuth PKCE,
@@ -18,6 +21,12 @@ a especificação lista os escopos `r_usr` e `search.read`; o acesso efetivo
 também depende do app e do nível concedido pela TIDAL. Os endpoints de álbum e
 faixa retornam recursos JSON:API com `id`, `type`, `attributes`,
 `relationships`, `links` e, quando presente, `included`.
+Para gênero, o cliente lê `relationships.genres` e os recursos `genres` em
+`included`, usando `attributes.genreName`; se os recursos não vierem incluídos,
+consulta `/genres` pelos IDs relacionados. O gênero já informado pela v1 ou
+um valor válido no arquivo tem prioridade. Apple Music é fallback apenas quando
+v1/v2 não fornecem gênero. Essa consulta de catálogo é independente do manifesto
+de áudio e continua funcionando quando a faixa não pode ser baixada por DRM.
 O manifesto v2 exige o nível de acesso `THIRD_PARTY`; para OAuth PKCE, a
 especificação lista os escopos `playback` e `r_usr`. Se o serviço responder
 403, o app precisa receber esse acesso; marcar `playback` no painel não garante,
@@ -32,8 +41,9 @@ pytest -q tests/unit/test_api_v2.py
 ```
 
 Eles verificam endpoint, método GET, país, bearer token, tipo de conteúdo,
-normalização JSON:API, validação de query/ID, refresh após 401, adaptação do
-manifesto DASH ao pipeline atual, bloqueio de DRM e erro de acesso insuficiente.
+normalização JSON:API, relação e cache de gêneros, validação de query/ID,
+refresh após 401, adaptação do manifesto DASH ao pipeline atual, bloqueio de
+DRM e erro de acesso insuficiente.
 Nenhum teste unitário acessa a TIDAL nem baixa mídia.
 
 ## Smoke test com uma conta real

@@ -121,17 +121,21 @@ def test_genero_apple_sem_baixar_imagem_no_modo_tags(tmp_path):
     faixas = run(downloader.api.get_album_tracks(10))
     genero = run(_buscar_genero_apple(downloader.api, album, faixas[0], faixas))
     assert genero == "Rock"
-    assert album.genres == ["Rock"]
+    assert faixas[0].genres == ["Rock"]
+    assert album.genres == []
     assert not any(chamada[0] == "GET" and "mzstatic.com" in chamada[1] for chamada in sc.backend.calls)
 
 
-def test_og_cover_desligado_nao_consulta_apple(tmp_path, monkeypatch):
+def test_og_cover_desligado_mantem_capa_tidal_e_permite_genero_apple(tmp_path, monkeypatch):
     sc = _com_apple(Scenario(tmp_path, lyrics=False, og_cover=False))
     tags = _capturar_tags(monkeypatch)
     res = run(sc.downloader().download_album(10))
     assert res.ok
-    assert not any("itunes.apple.com" in c[1] for c in sc.backend.calls)
+    # O catálogo Apple pode fornecer gênero, mas o fluxo não baixa sua arte.
+    assert any("itunes.apple.com" in c[1] for c in sc.backend.calls)
+    assert not any(c[0] == "GET" and "mzstatic.com" in c[1] for c in sc.backend.calls)
     assert tags and all(t[1]["COVER_SOURCE"] == "Tidal" for t in tags)
+    assert all(t[1]["GENRE"] == "Rock" for t in tags)
     assert "Apple Music" not in tags[0][1]["COMMENT"]
     assert open(os.path.join(res.folder, "cover.jpg"), "rb").read() != CAPA_APPLE
 

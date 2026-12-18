@@ -26,8 +26,8 @@ não é pesquisada (sem o álbum da API não há prova de identidade; o
 qobuz exige login no ``tags`` inteiro -- aqui a degradação local de
 sempre continua valendo para as tags). Vocabulário alheio (Qobuz/
 desconhecidas) é preservado pelo núcleo; letras existentes ficam
-(quem mexe em letra é o ``lyrics``); gênero vem da API quando disponível
-ou da Apple Music quando a correspondência validada é encontrada; se
+(quem mexe em letra é o ``lyrics``); gênero vem da API v1/v2 quando
+disponível, ou da Apple Music como fallback validado; se
 nenhuma fonte o confirma, o gênero válido existente fica e sentinelas
 como ``None`` são removidas, salvo ``no_genre_tag``; ReplayGain de álbum
 existente fica (só o manifesto de playback o traz, e retaguear não baixa
@@ -89,6 +89,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from tidal_dl import ui
+from tidal_dl.genre_lookup import GenreLookup, generos_validos
 from tidal_dl.metadata import CAMPOS_BOOLEANOS, campos_desligados, vocabulario_tidal
 
 # Nome histórico interno; o mapa de toggles mora em metadata (download e
@@ -557,10 +558,11 @@ def _dicionario_da_api(
         if str(valor or "").strip().casefold() not in {"", "none", "null", "undefined", "n/a"}
     ]
     limpar_genero_vazio = bool(antes.get("GENRE")) and not generos_anteriores
-    if "GENRE" not in tags and generos_anteriores:
-        # Sem match Apple, preserva gêneros válidos existentes e só remove
-        # sentinelas como "None" que já tenham sido gravadas por versões antigas.
-        tags["GENRE"] = ", ".join(dict.fromkeys(generos_anteriores))
+    if generos_anteriores:
+        # Um gênero já preenchido no arquivo não é substituído por outra
+        # fonte no retag; a consulta v2/Apple só completa campos vazios.
+        unicos = list(dict.fromkeys(generos_anteriores))
+        tags["GENRE"] = unicos if getattr(settings, "multi_value_tags", False) else ", ".join(unicos)
     for chave in _campos_desligados(settings):
         tags.pop(chave, None)
     comentario_antigo = "\n".join(antes.get("COMMENT", [])).strip()
@@ -757,11 +759,7 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
     from tidal_dl.metadata import COVER_SOURCE_APPLE  # noqa: PLC0415
     from tidal_dl.utils import cover_url  # noqa: PLC0415
 
-    generos_por_capa: dict[str, str] = {}
-    http = ClienteHttpTidal(
-        getattr(api, "http", None),
-        generos_por_capa=generos_por_capa,
-    )
+    http = ClienteHttpTidal(getattr(api, "http", None))
     captura = apple_links.iniciar_captura()
     try:
         titulo_apple, faixas_apple, total_faixas_apple = preparar_album_apple(
@@ -789,9 +787,6 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
         apple_links.finalizar_captura(captura, album.id, track.id if track else None)
     if not url:
         return None, None, motivo or "nenhum candidato passou pelos filtros", "not_found"
-    genero = http.genero_da_capa(url)
-    if genero:
-        album.genres = [genero]
     for tamanho in _APPLE_COVER_SIZES:
         candidata = re.sub(r"/\d+x\d+bb\.(jpg|png)$", f"/{tamanho}.\\1", url)
         try:
@@ -804,63 +799,9 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
 
 
 async def _buscar_genero_apple(api: Any, album: Any, track: Any, faixas: list) -> str:
-    """Consulta gênero Apple sem baixar nem substituir a imagem do arquivo."""
-    from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple  # noqa: PLC0415
-
-    generos_por_capa: dict[str, str] = {}
-    http = ClienteHttpTidal(
-        getattr(api, "http", None),
-        generos_por_capa=generos_por_capa,
-    )
-    try:
-        titulo_apple, faixas_apple, total_faixas_apple = preparar_album_apple(
-            album.full_title, faixas, album.number_of_tracks
-        )
-        url, _fonte, _motivo = await get_apple_hq_cover(
-            session=http,
-            upc=album.upc or None,
-            isrc=track.isrc if track else None,
-            artist=album.album_artist,
-            album=titulo_apple,
-            track_title=track.full_title if track else None,
-            release_kind="single" if album.release_type == "Single" else "full",
-            strict_edition=True,
-            album_tracks=faixas_apple,
-            deep_album_search=bool(faixas_apple),
-            fallback_countries=bool(faixas_apple),
-            duration=(track.duration or None) if track else None,
-            track_number=(track.track_number or None) if track else None,
-            disc_number=(track.volume_number or None) if track else None,
-            album_track_count=total_faixas_apple,
-            # Sem imagem de referência, a validação usa IDs e/ou lista de
-            # faixas; a arte não é baixada nem alterada neste modo.
-            reference_cover_url=None,
-        )
-        genero = http.genero_da_capa(url) if url else ""
-        if genero:
-            album.genres = [genero]
-            return genero
-    except Exception:
-        logger.debug("Gênero Apple indisponível p/ %s", getattr(album, "id", "?"), exc_info=True)
-    return ""
-
-
-class _CacheGenerosApple:
-    """Um lookup de gênero por álbum durante o retag de uma pasta."""
-
-    def __init__(self, buscador: Any):
-        self._buscador = buscador
-        self._generos: dict[Any, str] = {}
-        self._locks: dict[Any, asyncio.Lock] = {}
-
-    async def obter(self, album: Any, track: Any, faixas: list) -> str:
-        async with self._locks.setdefault(album.id, asyncio.Lock()):
-            if album.id not in self._generos:
-                self._generos[album.id] = await self._buscador(album, track, faixas)
-            genero = self._generos[album.id]
-            if genero:
-                album.genres = [genero]
-            return genero
+    """Consulta primeiro TIDAL v2 e usa Apple se nenhum gênero existir."""
+    nomes = await GenreLookup(api).enrich(track, album, faixas)
+    return ", ".join(nomes)
 
 
 class _CacheCapas:
@@ -998,19 +939,34 @@ async def _processar_com_api(
     capa_fonte: Any = None
     linhas_apple: list = []
     outcome, detalhe, trocar = "not_searched", "", False
+    generos_anteriores = generos_validos(antes.get("GENRE"))
+    if (
+        modo == "both"
+        and cache_generos is not None
+        and not generos_anteriores
+        and not getattr(settings, "no_genre_tag", False)
+    ):
+        try:
+            # A relação TIDAL v2 tem prioridade; a busca de capa Apple abaixo
+            # continua sendo o fallback sem alterar uma tag já preenchida.
+            await cache_generos.fill_tidal(track, album, faixas)
+        except Exception:
+            logger.debug("Gênero TIDAL v2 indisponível no retag", exc_info=True)
     if modo == "tags":
         detalhe = "capa não pesquisada nem alterada"
-        if cache_generos is not None:
+        if generos_anteriores:
+            detalhe = "capa intacta; gênero válido existente preservado"
+        elif cache_generos is not None and not getattr(settings, "no_genre_tag", False):
             try:
-                genero = await cache_generos.obter(album, track, faixas)
+                genero = await cache_generos.enrich(track, album, faixas)
                 detalhe = (
-                    "capa intacta; gênero Apple validado"
+                    "capa intacta; gênero TIDAL v2/Apple validado"
                     if genero
-                    else "capa intacta; sem gênero Apple validado"
+                    else "capa intacta; nenhuma fonte validou o gênero"
                 )
             except Exception:
                 logger.debug("Gênero Apple indisponível no retag", exc_info=True)
-                detalhe = "capa intacta; consulta de gênero Apple falhou"
+                detalhe = "capa intacta; consulta de gênero falhou"
     elif cache_capas is None:
         detalhe = "não pesquisada (sem login/API)"
     else:
@@ -1033,6 +989,21 @@ async def _processar_com_api(
             )
         except Exception:
             linhas_apple = []
+
+    if (
+        modo == "both"
+        and cache_generos is not None
+        and not generos_anteriores
+        and not generos_validos(getattr(album, "genres", []))
+        and not generos_validos(getattr(track, "genres", []))
+        and not getattr(settings, "no_genre_tag", False)
+    ):
+        try:
+            # Se nenhuma fonte TIDAL trouxe gênero, usa Apple sem baixar
+            # outra imagem; o fallback fica associado à faixa consultada.
+            await cache_generos.enrich(track, album, faixas)
+        except Exception:
+            logger.debug("Fallback Apple de gênero indisponível no retag", exc_info=True)
 
     if modo == "covers":
         # Nenhuma tag de metadado é regravada: só a imagem, o
@@ -1458,12 +1429,8 @@ async def cmd_tags(
                 return await _buscar_capa_apple(api, album, track, faixas)
 
         cache_capas = _CacheCapas(_buscador)
-    if modo == "tags" and usar_api:
-
-        async def _buscador_genero(album: Any, track: Any, faixas: list) -> str:
-            return await _buscar_genero_apple(api, album, track, faixas)
-
-        cache_generos = _CacheGenerosApple(_buscador_genero)
+    if modo in ("tags", "both") and usar_api:
+        cache_generos = GenreLookup(api)
     semaforo = asyncio.Semaphore(workers)
 
     async def processar(index: int, path: str) -> None:
