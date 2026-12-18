@@ -45,6 +45,9 @@
 - **FFmpeg no a-Shell:** o cálculo ReplayGain reutiliza o resolvedor de
   binários do `doctor` (`PATH` e `$APPDIR/bin`), evitando declarar o FFmpeg
   ausente quando o `doctor` consegue localizá-lo.
+- **Diagnóstico ReplayGain:** quando o FFmpeg não mede uma faixa, o aviso
+  informa a causa retornada pelo `ultra-core` (timeout, código de saída ou
+  medidas ausentes), em vez de ocultá-la numa mensagem genérica.
 - **Fila do Atalho:** ao receber HTTP 401, renova o token uma vez e repete a
   consulta do nome; se não conseguir, mostra uma orientação curta e mantém o ID.
 - **Capas e qualidade:** regressões confirmam o cache de capa por álbum e o

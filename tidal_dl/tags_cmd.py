@@ -82,6 +82,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import inspect
 import logging
 import math
 import os
@@ -380,8 +381,19 @@ def _completar_replaygain_local(
 
     ffmpeg = encontrar_binario("ffmpeg")
     if ffmpeg:
-        analise = analisar_replaygain(path, ffmpeg=ffmpeg)
-        motivo_indisponivel = "FFmpeg encontrado, mas a medição falhou ou não trouxe medidas"
+        motivos: list[str] = []
+        try:
+            aceita_diagnostico = "on_error" in inspect.signature(analisar_replaygain).parameters
+        except (TypeError, ValueError):
+            aceita_diagnostico = False
+        if aceita_diagnostico:
+            analise = analisar_replaygain(path, ffmpeg=ffmpeg, on_error=motivos.append)
+        else:
+            # Compatibilidade com ultra-core 0.8.2, que ainda não expõe motivos.
+            analise = analisar_replaygain(path, ffmpeg=ffmpeg)
+        motivo_indisponivel = motivos[-1] if motivos else (
+            "FFmpeg encontrado, mas a medição falhou ou não trouxe medidas"
+        )
     else:
         analise = None
         motivo_indisponivel = "FFmpeg não encontrado"
