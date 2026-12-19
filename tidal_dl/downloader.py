@@ -73,6 +73,7 @@ from tidal_dl.exceptions import (
     NonStreamable,
     PermanentDownloadError,
     PreviewOnly,
+    RateLimitError,
 )
 from tidal_dl.genre_lookup import GenreLookup
 from tidal_dl.manifest import resolve_stream, resolve_video_playback
@@ -625,7 +626,39 @@ def _falha_de_rede(resultado: Any) -> bool:
     erro = str(getattr(resultado, "error", "") or "").lower()
     if getattr(resultado, "success", True) or not erro:
         return False
-    return any(marca in erro for marca in ("rede", "http", "timeout", "conex", "download", "segmento"))
+    if re.search(r"\b(?:408|425|429|5\d{2})\b", erro):
+        return True
+    return any(
+        marca in erro
+        for marca in (
+            "rede",
+            "network",
+            "http",
+            "timeout",
+            "timed out",
+            "conex",
+            "connection",
+            "rate limit",
+            "limite de requisi",
+            "too many requests",
+            "download",
+            "segmento",
+        )
+    )
+
+
+def _download_error_text(exc: BaseException) -> str:
+    """Preserva o status HTTP transitório no resultado da faixa.
+
+    A mensagem do corpo de um 429/5xx varia por resposta e não serve como
+    sinal confiável para o limitador adaptativo. O prefixo estável mantém o
+    status visível no resumo e permite que o limitador recue corretamente.
+    """
+    status = 429 if isinstance(exc, RateLimitError) else getattr(exc, "status", None)
+    message = getattr(exc, "message", None) or str(exc) or type(exc).__name__
+    if isinstance(status, int) and (status in {408, 425, 429} or status >= 500):
+        return f"HTTP {status}: {message}"
+    return message
 
 
 async def run_limited(coros: list, limit: int, *, adaptive: bool = False) -> list:
@@ -652,7 +685,7 @@ async def run_limited(coros: list, limit: int, *, adaptive: bool = False) -> lis
             await asyncio.gather(*tasks, return_exceptions=True)
             raise
 
-    estado = {"atual": teto, "rodando": 0, "bons": 0}
+    estado = {"atual": min(2, teto), "rodando": 0, "bons": 0}
     cond = asyncio.Condition()
 
     async def guarded_adaptive(c):
@@ -2127,7 +2160,7 @@ class Downloader:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            result.error = str(exc) or type(exc).__name__
+            result.error = _download_error_text(exc)
             ui.error(f"{label}: {result.error}")
             logger.debug("falha ao preparar faixa %s", track.id, exc_info=True)
             return result
@@ -2448,7 +2481,7 @@ class Downloader:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            result.error = str(exc) or type(exc).__name__
+            result.error = _download_error_text(exc)
             ui.error(f"{label}: {result.error}")
             logger.debug("falha em %s", track.id, exc_info=True)
         finally:

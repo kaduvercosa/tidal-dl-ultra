@@ -8,13 +8,16 @@ from scenario import Scenario
 
 from tidal_dl import db, sentinel
 from tidal_dl.downloader import (
+    TrackResult,
+    _download_error_text,
+    _falha_de_rede,
     _resumo_conteudo_por_disco,
     dolby_file_format,
     effective_quality,
     quality_fields,
     run_limited,
 )
-from tidal_dl.exceptions import AuthenticationError
+from tidal_dl.exceptions import ApiError, AuthenticationError, RateLimitError
 from tidal_dl.models import Album, Artist, Track, Video
 
 
@@ -278,6 +281,51 @@ def test_run_limited_respeita_limite_e_ordem():
 
     out = run(run_limited([job(i) for i in range(6)], 2))
     assert out == list(range(6)) and peak[0] <= 2
+
+
+def test_run_limited_adaptativo_comeca_com_no_maximo_dois_workers():
+    active, peak = [0], [0]
+    first_wave = asyncio.Event()
+    release = asyncio.Event()
+
+    async def job(i):
+        active[0] += 1
+        peak[0] = max(peak[0], active[0])
+        if active[0] == 2:
+            first_wave.set()
+        await release.wait()
+        await asyncio.sleep(0.01)
+        active[0] -= 1
+        return TrackResult(i, str(i), success=True)
+
+    async def scenario():
+        task = asyncio.create_task(run_limited([job(i) for i in range(8)], 6, adaptive=True))
+        await asyncio.wait_for(first_wave.wait(), timeout=1)
+        await asyncio.sleep(0)
+        assert active[0] == 2
+        release.set()
+        return await task
+
+    out = run(scenario())
+    assert [result.track_id for result in out] == list(range(8))
+    assert 2 < peak[0] <= 6
+
+
+@pytest.mark.parametrize(
+    ("exc", "esperado"),
+    [
+        (RateLimitError("limite informado pelo servidor", retry_after=12), True),
+        (ApiError(503, "temporariamente indisponível"), True),
+        (ApiError(404, "faixa não encontrada"), False),
+    ],
+)
+def test_adaptativo_reconhece_status_http_sem_depender_do_texto(exc, esperado):
+    resultado = TrackResult(
+        track_id=1,
+        title="Faixa",
+        error=_download_error_text(exc),
+    )
+    assert _falha_de_rede(resultado) is esperado
 
 
 def test_run_limited_cancela_restantes_no_erro():
