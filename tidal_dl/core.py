@@ -1148,13 +1148,15 @@ class TidalDL:
         source: str,
         name: Optional[str] = None,
         auto: bool = False,
+        dry_run: bool = False,
         *,
         perguntar=input,
     ) -> bool:
         """Comando ``import-playlist``/``ip``: importa playlist de outra
         plataforma (link público ListenBrainz/Deezer ou arquivo
         TXT/CSV/JSON exportado) ou link de playlist do Tidal, casa as
-        faixas no catálogo e baixa para a pasta da playlist."""
+        faixas no catálogo e baixa para a pasta da playlist. Com
+        ``dry_run=True``, só mostra o resultado do matching."""
         api, _dl = self._need()
         is_url = source.startswith(("http://", "https://"))
         platform_label = "arquivo"
@@ -1203,6 +1205,36 @@ class TidalDL:
         if not tracks_list:
             ui.warn("Nenhuma faixa encontrada.")
             return False
+
+        if dry_run:
+            ui.step(f"Fazendo matching de {len(tracks_list)} faixas no Tidal...")
+            if preloaded_tracks is not None:
+                track_ids = [track.id for track in preloaded_tracks]
+            else:
+                track_ids = await api.get_track_ids_from_list(
+                    tracks_list,
+                    auto=auto,
+                    perguntar=perguntar,
+                )
+            sem_correspondencia = max(0, len(tracks_list) - len(track_ids))
+            ap = ui.apresentacao()
+            ap.emitir(
+                ap.painel(
+                    "PRÉVIA DA IMPORTAÇÃO",
+                    pares=[
+                        ui.Par("Playlist", playlist_name),
+                        ui.Par("Origem", platform_label),
+                        ui.Par("Faixas de origem", len(tracks_list)),
+                        ui.Par("Encontradas no Tidal", len(track_ids)),
+                        ui.Par("Sem correspondência", sem_correspondencia),
+                    ],
+                    linhas=[
+                        "Prévia somente leitura: nenhum áudio foi baixado.",
+                        "Nenhum arquivo de áudio ou .m3u8 foi criado.",
+                    ],
+                )
+            )
+            return True
 
         ap = ui.apresentacao()
         ap.emitir(

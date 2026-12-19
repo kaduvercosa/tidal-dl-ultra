@@ -1062,6 +1062,15 @@ def import_playlist_args(sub):
         default=False,
         help="aceita automaticamente correspondências duvidosas (>=60% de similaridade)",
     )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        default=False,
+        help=(
+            "consulta a origem e mostra quantas faixas têm correspondência, "
+            "sem baixar áudio nem criar arquivos."
+        ),
+    )
     return p
 
 

@@ -1033,6 +1033,7 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
                 source=args.SOURCE,
                 name=args.name or None,
                 auto=args.auto,
+                dry_run=getattr(args, "dry_run", False),
             )
             return 0 if ok else 1
         raise TidalDLException(f"comando desconhecido: {command}")
