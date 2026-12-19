@@ -1671,25 +1671,26 @@ def config_args(sub):
     p = sub.add_parser(
         "config",
         aliases=["cfg"],
-        usage="tidal-dl config [show|path|get|set|completar|reset|perfis] [CHAVE] [VALOR]",
-        help="mostra e altera o config.ini (show, path, get, set, completar, reset, perfis)",
+        usage="tidal-dl config [show|path|get|set|completar|reset|perfis|preferencias] [CHAVE] [VALOR]",
+        help="mostra e altera o config.ini (show, path, get, set, completar, reset, perfis, preferencias)",
         description="Sem ação, mostra a configuração (show). O assistente é o "
         "reset (ou -r/--reset). Ações: show (mostra tudo), "
         "path (caminho do config.ini), get CHAVE, set CHAVE VALOR "
         "(validado pela tabela unificada; --nova cria chave fora "
         "da tabela), completar (acrescenta as chaves que faltam "
         "com o padrão, sem mudar comportamento), reset "
-        "(assistente de novo) e perfis (lista os perfis de "
-        "conta; veja --perfil). Chaves antigas (cover_size, "
+        "(assistente de novo), perfis (lista os perfis de "
+        "conta; veja --perfil) e preferencias (menu guiado com "
+        "confirmação antes de gravar). Chaves antigas (cover_size, "
         "default_quality, no_fallback...) continuam lidas.",
     )
     p.add_argument(
         "acao",
         nargs="?",
         default=None,
-        choices=["show", "path", "get", "set", "completar", "reset", "perfis"],
+        choices=["show", "path", "get", "set", "completar", "reset", "perfis", "preferencias"],
         metavar="ação",
-        help="show|path|get|set|completar|reset|perfis",
+        help="show|path|get|set|completar|reset|perfis|preferencias",
     )
     p.add_argument("chave", nargs="?", default=None, metavar="CHAVE")
     p.add_argument("valor", nargs="?", default=None, metavar="VALOR")

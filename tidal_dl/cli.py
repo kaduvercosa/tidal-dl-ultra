@@ -20,13 +20,13 @@ import json
 import logging
 import os
 import sys
-from typing import Optional
+from typing import Any, Optional
 
 from tidal_dl import assistente, perfil, ui
 from tidal_dl import db as dbm
 from tidal_dl.auth import METHOD_DEVICE, METHOD_PKCE, CredentialStore
 from tidal_dl.commands import build_parser
-from tidal_dl.constants import TMP_PREFIX
+from tidal_dl.constants import DEFAULT_FOLDER, DEFAULT_TRACK, QUALITY_LABELS, TMP_PREFIX
 from tidal_dl.core import TidalDL, read_url_file
 from tidal_dl.exceptions import (
     AuthenticationError,
@@ -430,6 +430,278 @@ def _listar_perfis(cfg_file: str, como_json: bool) -> int:
     return 0
 
 
+_PREFERENCIAS: tuple[dict[str, Any], ...] = (
+    {
+        "grupo": "Downloads",
+        "rotulo": "Qualidade padrão",
+        "chave": "quality",
+        "opcoes": tuple((str(valor), QUALITY_LABELS[valor]) for valor in range(5)),
+    },
+    {
+        "grupo": "Downloads",
+        "rotulo": "Permitir qualidade inferior quando necessário",
+        "chave": "allow_quality_fallback",
+        "opcoes": (("true", "Sim"), ("false", "Não")),
+    },
+    {
+        "grupo": "Downloads",
+        "rotulo": "Downloads simultâneos",
+        "chave": "max_workers",
+        "opcoes": tuple(
+            (str(valor), f"{valor} por vez" if valor == 1 else f"{valor} em paralelo")
+            for valor in (1, 2, 3)
+        ),
+    },
+    {
+        "grupo": "Biblioteca e nomes",
+        "rotulo": "Estrutura de pastas",
+        "chave": "folder_format",
+        "opcoes": (
+            (DEFAULT_FOLDER, "Padrão"),
+            ("{album_artist}/{year} - {album_title}", "Artista / ano - álbum"),
+            ("{album_artist}/{album_title}", "Artista / álbum"),
+            (".", "Tudo na pasta principal"),
+        ),
+    },
+    {
+        "grupo": "Biblioteca e nomes",
+        "rotulo": "Nome dos arquivos de faixa",
+        "chave": "track_format",
+        "opcoes": (
+            (DEFAULT_TRACK, "Padrão: número - título"),
+            ("{track_number} - {track_title_base}", "Número - título"),
+            ("{track_title_base}", "Somente título"),
+        ),
+    },
+    {
+        "grupo": "Biblioteca e nomes",
+        "rotulo": "Separar discos em subpastas",
+        "chave": "multiple_disc_one_dir",
+        "opcoes": (("false", "Sim, uma pasta por disco"), ("true", "Não, juntar discos")),
+    },
+    {
+        "grupo": "Playlists",
+        "rotulo": "Manter a estrutura do álbum nas faixas de playlist",
+        "chave": "playlist_as_albums",
+        "opcoes": (("true", "Sim"), ("false", "Não")),
+    },
+    {
+        "grupo": "Playlists",
+        "rotulo": "Criar arquivo M3U para playlists",
+        "chave": "no_m3u",
+        "opcoes": (("false", "Sim"), ("true", "Não")),
+    },
+    {
+        "grupo": "Tags, letras e capas",
+        "rotulo": "Baixar letras",
+        "chave": "lyrics",
+        "opcoes": (("true", "Sim"), ("false", "Não")),
+    },
+    {
+        "grupo": "Tags, letras e capas",
+        "rotulo": "Salvar arquivo .lrc separado",
+        "chave": "save_lrc",
+        "opcoes": (("true", "Sim"), ("false", "Não")),
+    },
+    {
+        "grupo": "Tags, letras e capas",
+        "rotulo": "Incluir sincronização palavra por palavra",
+        "chave": "lyrics_word_sync",
+        "opcoes": (("true", "Sim"), ("false", "Não")),
+    },
+    {
+        "grupo": "Tags, letras e capas",
+        "rotulo": "Embutir capa no arquivo de áudio",
+        "chave": "embed_art",
+        "opcoes": (("true", "Sim"), ("false", "Não")),
+    },
+    {
+        "grupo": "Tags, letras e capas",
+        "rotulo": "Salvar capa como arquivo separado",
+        "chave": "save_cover_file",
+        "opcoes": (("true", "Sim"), ("false", "Não")),
+    },
+    {
+        "grupo": "Tags, letras e capas",
+        "rotulo": "Gravar tag de gênero",
+        "chave": "no_genre_tag",
+        "opcoes": (("false", "Sim"), ("true", "Não")),
+    },
+    {
+        "grupo": "Tags, letras e capas",
+        "rotulo": "Gravar tags ReplayGain",
+        "chave": "no_replaygain_tag",
+        "opcoes": (("false", "Sim"), ("true", "Não")),
+    },
+    {
+        "grupo": "Interface",
+        "rotulo": "Layout das buscas interativas",
+        "chave": "interactive_layout",
+        "opcoes": (
+            ("auto", "Automático"),
+            ("cartao", "Cartões"),
+            ("compacto", "Compacto"),
+            ("tabela", "Tabela"),
+        ),
+    },
+    {
+        "grupo": "Interface",
+        "rotulo": "Mostrar barra de progresso",
+        "chave": "progress_bar",
+        "opcoes": (("true", "Sim"), ("false", "Não")),
+    },
+)
+
+
+def _rotulo_preferencia(item: dict[str, Any], valor: str) -> str:
+    for opcao, rotulo in item["opcoes"]:
+        if opcao == valor:
+            return rotulo
+    if item["chave"] in {"folder_format", "track_format"}:
+        return "Formato personalizado"
+    return valor or "(vazio)"
+
+
+def _preferencias(cfg_file: str, como_json: bool) -> int:
+    """Menu guiado; mantém a edição pendente até a confirmação explícita."""
+    if como_json:
+        ui.error("A ação preferencias é interativa e não aceita --json.")
+        return 1
+
+    import configparser
+
+    from ultra_core.configuracao import (
+        ErroConfig,
+        definir_no_texto,
+        gravar_texto,
+        validar_valor,
+    )
+
+    from tidal_dl.settings import CHAVES_EXTRAS, SECTION
+
+    try:
+        settings = TidalDLSettings.from_config(cfg_file)
+        valores = _opcoes_visiveis(settings)
+    except ConfigError as exc:
+        ui.error(f"Configuração inválida; nada foi alterado: {exc}")
+        return 1
+
+    pendentes: dict[str, str] = {}
+    ui.emit_always("PREFERÊNCIAS DO TIDAL-DL-ULTRA")
+    ui.emit_always(
+        "Escolha uma opção pelo número. As alterações só serão gravadas após confirmação."
+    )
+    ui.emit_always("Para formatos personalizados ou opções avançadas, use `config set`.")
+
+    while True:
+        ui.emit_always("")
+        grupo_atual = None
+        for numero, item in enumerate(_PREFERENCIAS, 1):
+            if item["grupo"] != grupo_atual:
+                grupo_atual = item["grupo"]
+                ui.emit_always(f"{grupo_atual}:")
+            valor = pendentes.get(item["chave"], valores.get(item["chave"], ""))
+            ui.emit_always(
+                f"  {numero:>2}. {item['rotulo']} [{_rotulo_preferencia(item, valor)}]"
+            )
+        ui.emit_always("   0. Revisar e salvar")
+        ui.emit_always("   q. Sair sem salvar")
+
+        try:
+            escolha = input("Opção: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            ui.emit_always("Preferências canceladas; nada foi alterado.")
+            return 0
+        if escolha in {"q", "sair"}:
+            ui.emit_always("Preferências canceladas; nada foi alterado.")
+            return 0
+        if escolha == "0":
+            break
+        if not escolha.isdigit() or not 1 <= int(escolha) <= len(_PREFERENCIAS):
+            ui.warn("Escolha um número da lista, 0 para salvar ou q para sair.")
+            continue
+
+        item = _PREFERENCIAS[int(escolha) - 1]
+        valor_atual = pendentes.get(item["chave"], valores.get(item["chave"], ""))
+        ui.emit_always("")
+        ui.emit_always(f"{item['rotulo']}:")
+        for indice, (valor, rotulo) in enumerate(item["opcoes"], 1):
+            marcador = " (atual)" if valor == valor_atual else ""
+            ui.emit_always(f"  {indice}. {rotulo}{marcador}")
+        ui.emit_always("  0. Voltar")
+        try:
+            resposta = input("Escolha: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            ui.emit_always("Preferências canceladas; nada foi alterado.")
+            return 0
+        if resposta in {"q", "sair"}:
+            ui.emit_always("Preferências canceladas; nada foi alterado.")
+            return 0
+        if resposta == "0" or not resposta:
+            continue
+        if not resposta.isdigit() or not 1 <= int(resposta) <= len(item["opcoes"]):
+            ui.warn("Escolha uma opção da lista ou 0 para voltar.")
+            continue
+        valor, rotulo = item["opcoes"][int(resposta) - 1]
+        pendentes[item["chave"]] = valor
+        ui.emit_always(f"Selecionado: {rotulo}.")
+
+    if not pendentes:
+        ui.emit_always("Nenhuma preferência foi alterada.")
+        return 0
+
+    ui.emit_always("")
+    ui.emit_always("Alterações selecionadas:")
+    itens_pendentes = [item for item in _PREFERENCIAS if item["chave"] in pendentes]
+    for item in itens_pendentes:
+        ui.emit_always(
+            f"  {item['rotulo']}: {_rotulo_preferencia(item, pendentes[item['chave']])}"
+        )
+    try:
+        confirmar = input("Gravar no config.ini? [s/N]: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        confirmar = ""
+    if confirmar not in {"s", "sim", "y", "yes"}:
+        ui.emit_always("Preferências não gravadas.")
+        return 0
+
+    try:
+        import configparser
+        from ultra_core.configuracao import (
+            ErroConfig,
+            definir_no_texto,
+            gravar_texto,
+            validar_valor,
+        )
+
+        if os.path.isfile(cfg_file):
+            with open(cfg_file, encoding="utf-8") as arquivo:
+                texto = arquivo.read()
+        else:
+            texto = f"[{SECTION}]\n"
+        if not texto.strip():
+            texto = f"[{SECTION}]\n"
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg.read_string(texto)
+        secao = SECTION if cfg.has_section(SECTION) else "DEFAULT"
+        for item in itens_pendentes:
+            chave = item["chave"]
+            valor = pendentes[chave]
+            validar_valor(chave, valor, extras=CHAVES_EXTRAS)
+            texto, _ = definir_no_texto(texto, secao, chave, valor, criar=True)
+        gravar_texto(cfg_file, texto)
+    except (ErroConfig, OSError, configparser.Error) as exc:
+        ui.error(f"Não alterei nada: {exc}")
+        return 1
+
+    ui.emit_always(f"Preferências salvas em {cfg_file}.")
+    for item in itens_pendentes:
+        ui.emit_always(
+            f"  {item['rotulo']}: {_rotulo_preferencia(item, pendentes[item['chave']])}"
+        )
+    return 0
+
+
 def _cmd_config_acao(args, paths: dict) -> int | None:
     """Ações não-interativas do ``config``; None = assistente (reset).
 
@@ -452,6 +724,8 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
         return None
     if acao == "perfis":
         return _listar_perfis(cfg_file, bool(getattr(args, "json", False)))
+    if acao == "preferencias":
+        return _preferencias(cfg_file, bool(getattr(args, "json", False)))
     if acao == "path":
         ui.emit_always(cfg_file)
         return 0

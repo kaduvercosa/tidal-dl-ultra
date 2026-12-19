@@ -272,7 +272,7 @@ Formato dos eventos, assinatura do webhook, segurança e limites: [`docs/EVENTOS
 
 ## ⚙️ Configuração
 
-`tidal-dl config` sem ação mostra a configuração (igual ao qobuz; alias `cfg`; `-sc`/`--show-config` é o atalho global do `config show`); o assistente é `config reset` (ou `-r`). As ações scriptáveis são as mesmas do qobuz:
+`tidal-dl config` sem ação mostra a configuração (igual ao qobuz; alias `cfg`; `-sc`/`--show-config` é o atalho global do `config show`); o assistente é `config reset` (ou `-r`). `config preferencias` abre um menu guiado para as opções mais comuns; reúne as alterações e só grava depois de confirmação. Opções avançadas e formatos personalizados continuam disponíveis em `config set`. Comandos de configuração:
 
 ```sh
 tidal-dl config                   # mostra tudo, em painel (= config show; alias: cfg)
@@ -280,6 +280,7 @@ tidal-dl config path              # caminho do config.ini
 tidal-dl config get quality       # lê uma chave (só o valor)
 tidal-dl config set quality 2     # grava validando (cria o arquivo se preciso)
 tidal-dl config completar         # acrescenta as chaves que faltam com o padrão
+tidal-dl config preferencias      # edita escolhas comuns em um menu guiado
 tidal-dl config reset             # assistente de novo (atalho global: -r)
 tidal-dl config perfis            # perfis de conta e o que está em uso (--json)
 ```
