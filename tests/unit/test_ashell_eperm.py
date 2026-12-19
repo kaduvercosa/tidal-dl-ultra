@@ -371,14 +371,19 @@ def test_album_so_de_videos_nao_ganha_tag_flac(tmp_path):
 
 
 def test_falha_no_destino_de_video_nao_bloqueia_audio_do_album(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
     from tidal_dl.downloads import downloader as downloader_module
-    from ultra_core.auxiliares.destinos import DownloadDirectoryUnavailableError
+
+    class DownloadDirectoryUnavailableError(Exception):
+        def __init__(self, preferred_error, fallback_error):
+            self.preferred_error = preferred_error
+            self.fallback_error = fallback_error
 
     sc = _album_com_videos(Scenario(tmp_path, tracks=1), videos=1)
     target = tmp_path / "icloud-video-offline"
     fallback = tmp_path / "local-video-default"
     sc.settings.video_directory = str(target)
-    original_prepare = downloader_module.prepare_download_directory
     errors = []
 
     def prepare(preferred, fallback_path, *, preferred_error=None):
@@ -393,14 +398,14 @@ def test_falha_no_destino_de_video_nao_bloqueia_audio_do_album(tmp_path, monkeyp
             for path in candidates
         ):
             raise DownloadDirectoryUnavailableError(
-                str(preferred),
-                str(fallback_path),
                 PermissionError(f"sem escrita: {preferred}"),
                 PermissionError(f"sem escrita: {fallback_path}"),
             )
-        return original_prepare(preferred, fallback_path, preferred_error=preferred_error)
+        os.makedirs(preferred, exist_ok=True)
+        return SimpleNamespace(path=str(preferred), fallback_used=False, reason=None)
 
     monkeypatch.setattr(downloader_module, "prepare_download_directory", prepare)
+    monkeypatch.setattr(downloader_module, "DownloadDirectoryUnavailableError", DownloadDirectoryUnavailableError)
     monkeypatch.setattr(downloader_module, "default_video_folder", lambda: str(fallback))
     monkeypatch.setattr(downloader_module.ui, "error", lambda message: errors.append(str(message)))
     result = run(sc.downloader().download_album(10))

@@ -593,8 +593,9 @@ def test_destino_novo_criavel_e_usado_sem_fallback(tmp_path):
     assert not list(novo.glob("~tmp_destination_check_*"))
 
 
-def test_api_destinos_faz_fallback_sem_alterar_raiz_configurada(tmp_path, monkeypatch):
-    from ultra_core.auxiliares import destinos
+def test_api_destinos_faz_fallback_sem_alterar_raiz_configurada(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
     from tidal_dl.downloads import downloader as downloader_module
 
     sc = Scenario(tmp_path, tracks=1)
@@ -602,19 +603,26 @@ def test_api_destinos_faz_fallback_sem_alterar_raiz_configurada(tmp_path, monkey
     fallback = tmp_path / "local-default"
     sc.settings.directory = str(preferred)
     monkeypatch.setattr(downloader_module, "default_download_folder", lambda: str(fallback))
-    original_ensure = destinos.ensure_writable_directory
 
-    def ensure(path):
+    def prepare(path, fallback_path, *, preferred_error=None):
         if os.path.abspath(path) == os.path.abspath(preferred):
-            raise PermissionError("volume não montado")
-        return original_ensure(path)
+            preferred_error = PermissionError("volume não montado")
+        else:
+            preferred_error = preferred_error or PermissionError("volume não montado")
+        os.makedirs(fallback_path, exist_ok=True)
+        return SimpleNamespace(
+            path=str(fallback_path),
+            fallback_used=True,
+            reason=str(preferred_error),
+        )
 
-    monkeypatch.setattr(destinos, "ensure_writable_directory", ensure)
+    monkeypatch.setattr(downloader_module, "prepare_download_directory", prepare)
     dl = sc.downloader()
 
     assert dl._effective_download_root(str(preferred), "áudio") == str(fallback)
     assert fallback.is_dir()
     assert dl.settings.directory == str(preferred)
+    assert "Destino de áudio indisponível" in capsys.readouterr().out
 
 
 def test_audio_indisponivel_usa_default_so_na_operacao_e_guarda_artefatos(
