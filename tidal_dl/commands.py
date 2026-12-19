@@ -1035,7 +1035,7 @@ def import_playlist_args(sub):
             "  TXT : um 'Artista - Título' por linha\n"
             "  CSV : colunas 'artist,title' (Exportify/Soundiiz/TuneMyMusic)\n"
             "  JSON: Spotify (Exportify), ListenBrainz (playlist JSPF ou histórico "
-            "de escutas) e Last.fm\n\n"
+            "de escutas), Last.fm e manifestos Ultra Playlist com ISRC\n\n"
             "Spotify, Apple Music, YouTube e Qobuz não abrem por link sem login: "
             "exporte a playlist para CSV/JSON (Exportify, Soundiiz, TuneMyMusic) "
             "e importe o arquivo. Criar a playlist na conta Tidal não está "
