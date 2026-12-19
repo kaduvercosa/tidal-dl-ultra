@@ -1074,6 +1074,37 @@ def import_playlist_args(sub):
     return p
 
 
+def export_playlist_args(sub):
+    p = sub.add_parser(
+        "export-playlist",
+        usage="tidal-dl export-playlist [opções] <URL_DA_PLAYLIST>",
+        help="exporta playlist TIDAL para um manifesto portátil Ultra Playlist",
+        description=(
+            "Salva os metadados de uma playlist TIDAL em JSON compatível com "
+            "qobuz-dl-ultra e tidal-dl-ultra. O arquivo pode ser importado "
+            "em outro serviço sem carregar áudio ou credenciais."
+        ),
+    )
+    p.add_argument(
+        "URL",
+        help="link da playlist TIDAL (ex.: https://tidal.com/browse/playlist/UUID)",
+    )
+    p.add_argument(
+        "--output",
+        "-o",
+        required=True,
+        metavar="ARQUIVO",
+        help="caminho do manifesto JSON de saída",
+    )
+    p.add_argument(
+        "--force",
+        action="store_true",
+        default=False,
+        help="substitui o arquivo de saída se já existir",
+    )
+    return p
+
+
 def scan_args(sub):
     p = sub.add_parser(
         "scan",
@@ -2021,6 +2052,7 @@ def build_parser() -> argparse.ArgumentParser:
         interactive_args,
         dl_args,
         import_playlist_args,
+        export_playlist_args,
         lucky_args,
         lyrics_args,
         tags_args,

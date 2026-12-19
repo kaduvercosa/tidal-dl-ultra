@@ -735,9 +735,9 @@ def test_home_e_completion_listam_os_comandos():
     from tidal_dl.welcome import comandos_info
 
     nomes = {info.nome for info in comandos_info(build_parser())}
-    assert {"sync-playlist", "import-playlist"} <= nomes
+    assert {"sync-playlist", "import-playlist", "export-playlist"} <= nomes
     script = gerar_completion(build_parser(), "bash")
-    assert "sync-playlist" in script and "import-playlist" in script
+    assert "sync-playlist" in script and "import-playlist" in script and "export-playlist" in script
     assert "--auto" in script and "--yes" in script
 
 
