@@ -1,6 +1,8 @@
 """Testes da camada de terminal (scan / library / sync-favorites)."""
 
 import asyncio
+import json
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -93,6 +95,142 @@ def test_library_unmark_e_reconcile(tmp_path, lib):
     assert (
         asyncio.run(lc.cmd_library(ns(action="reconcile", TARGET=str(tmp_path)), directory="x", lib=lib)) == 0
     )
+
+
+def test_library_review_json_e_somente_leitura(tmp_path, monkeypatch, capsys):
+    from tidal_dl import library_cleanup, library_report
+
+    music = tmp_path / "01.flac"
+    original = b"audio must stay untouched"
+    music.write_bytes(original)
+    monkeypatch.setattr(
+        library_report,
+        "scan_directory",
+        lambda root: [
+            {
+                "path": str(music),
+                "folder": str(tmp_path),
+                "file": music.name,
+                "artist": "Artista",
+                "album": "Álbum",
+                "title": "Faixa",
+                "cover": None,
+                "track_id": "",
+                "album_id": "",
+                "issues": ["no_lyrics"],
+            }
+        ],
+    )
+    monkeypatch.setattr(library_cleanup, "temporarios_abandonados", lambda *a, **k: [])
+    monkeypatch.setattr(library_cleanup, "pastas_vazias", lambda *a, **k: [])
+    monkeypatch.setattr(lc, "library_db_path", lambda: str(tmp_path / "library.db"))
+    report = tmp_path / "review.html"
+    args = SimpleNamespace(
+        action="review",
+        TARGET=str(tmp_path),
+        json=True,
+        report=str(report),
+        duplicates=False,
+        catalog=True,
+    )
+
+    assert asyncio.run(lc.cmd_library(args, directory=str(tmp_path))) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["problemas"] == {"no_lyrics": 1}
+    assert result["pastas_vazias"] == []
+    assert result["relatorio"] == str(report)
+    assert result["catalogo"] == {"status": "catalogo_local_ausente"}
+    assert "Temporários antigos" in report.read_text(encoding="utf-8")
+    assert music.read_bytes() == original
+    assert not (tmp_path / "library.db").exists()
+
+
+def test_catalogo_de_review_abre_sqlite_em_modo_so_leitura(tmp_path):
+    database = tmp_path / "biblioteca local.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE albums (source TEXT, artist TEXT, title TEXT)")
+        connection.execute("INSERT INTO albums VALUES ('tidal', 'Artista', 'Álbum')")
+    original = database.read_bytes()
+
+    rows = lc._ReadOnlyLibraryIndex(str(database)).get_all_albums_for_index()
+
+    assert rows == [{"source": "tidal", "artist": "Artista", "title": "Álbum"}]
+    assert database.read_bytes() == original
+    assert not (tmp_path / "biblioteca local.db-wal").exists()
+    assert not (tmp_path / "biblioteca local.db-shm").exists()
+
+
+def test_library_review_compara_catalogo_sem_aplicar(tmp_path, monkeypatch, capsys):
+    from tidal_dl import library_cleanup, library_report
+
+    audio = tmp_path / "01.flac"
+    audio.write_bytes(b"fixture")
+    database = tmp_path / "library.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE albums (source TEXT, artist TEXT, title TEXT)")
+    original = database.read_bytes()
+    monkeypatch.setattr(
+        library_report,
+        "scan_directory",
+        lambda _: [
+            {
+                "path": str(audio),
+                "folder": str(tmp_path),
+                "file": audio.name,
+                "artist": "Artista",
+                "album": "Álbum",
+                "title": "Faixa",
+                "cover": None,
+                "track_id": "",
+                "album_id": "",
+                "issues": [],
+            }
+        ],
+    )
+    monkeypatch.setattr(library_cleanup, "temporarios_abandonados", lambda *a, **k: [])
+    monkeypatch.setattr(library_cleanup, "pastas_vazias", lambda *a, **k: [])
+    monkeypatch.setattr(lc, "library_db_path", lambda: str(database))
+    captured = {}
+
+    async def fake_scan(catalog, root, **kwargs):
+        captured["catalog"] = catalog
+        captured["kwargs"] = kwargs
+        return {
+            "scanned": 1,
+            "auto_matched": [],
+            "adopted": [],
+            "review": [],
+            "unmatched": [],
+            "incomplete": [],
+        }
+
+    monkeypatch.setattr(lc, "run_scan", fake_scan)
+    args = SimpleNamespace(
+        action="review",
+        TARGET=str(tmp_path),
+        json=True,
+        report=None,
+        duplicates=False,
+        catalog=True,
+    )
+
+    assert asyncio.run(lc.cmd_library(args, directory=str(tmp_path))) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["catalogo"]["pastas_analisadas"] == 1
+    assert isinstance(captured["catalog"], lc._ReadOnlyLibraryIndex)
+    assert captured["kwargs"]["apply"] is False
+    assert captured["kwargs"]["sentinel_enabled"] is False
+    assert captured["kwargs"]["adopt_unknown"] is False
+    assert database.read_bytes() == original
+
+
+def test_parser_library_review():
+    from tidal_dl.commands import build_parser
+
+    args = build_parser().parse_args(["library", "review", "Musicas", "--json", "--duplicates", "--catalog"])
+    assert args.action == "review"
+    assert args.TARGET == "Musicas"
+    assert args.json and args.duplicates and args.catalog
 
 
 class FakeTidal:

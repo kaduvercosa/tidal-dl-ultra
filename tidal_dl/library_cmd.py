@@ -11,8 +11,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sqlite3
 import sys
-from typing import Any, Optional
+from pathlib import Path
+from typing import Any, Optional, cast
 
 from tidal_dl import ui
 from tidal_dl.favorites_sync import SOURCE, FavoritesFetchError, run_sync
@@ -273,11 +275,161 @@ async def _review_loop(lib: LibraryDB, report: dict, *, sentinel: bool) -> None:
 # ---------------------------------------------------------------------------
 
 
+class _ReadOnlyLibraryIndex:
+    """Adapter de catálogo SQLite que nunca inicializa nem migra o banco."""
+
+    def __init__(self, path: str) -> None:
+        self.path = os.path.abspath(path)
+
+    def get_all_albums_for_index(self, source: Optional[str] = None) -> list[dict[str, Any]]:
+        uri = Path(self.path).as_uri() + "?mode=ro"
+        connection = sqlite3.connect(uri, uri=True)
+        connection.row_factory = sqlite3.Row
+        try:
+            query = "SELECT * FROM albums"
+            params: tuple[str, ...] = ()
+            if source:
+                query += " WHERE source=?"
+                params = (source,)
+            query += " ORDER BY artist COLLATE NOCASE, title COLLATE NOCASE"
+            return [dict(row) for row in connection.execute(query, params).fetchall()]
+        finally:
+            connection.close()
+
+
+async def _library_review(
+    args: Any,
+    *,
+    directory: str,
+    lib: Optional[LibraryDB] = None,
+) -> int:
+    """Auditoria local somente leitura; a única saída escrita é o relatório pedido."""
+    root = os.path.abspath(os.path.expanduser(getattr(args, "TARGET", None) or directory))
+    if not os.path.isdir(root):
+        ui.error(f"Pasta não encontrada: {root}")
+        return 1
+
+    from tidal_dl import library_cleanup, library_report
+
+    records = await asyncio.to_thread(library_report.scan_directory, root)
+    if not records:
+        ui.warn("Nenhum arquivo .flac/.mp3/.m4a encontrado na pasta.")
+        return 1
+
+    stale = await asyncio.to_thread(library_cleanup.temporarios_abandonados, root, dry_run=True)
+    empty = await asyncio.to_thread(library_cleanup.pastas_vazias, root, frozenset(stale))
+    extras: dict[str, Any] = {
+        "temporarios_abandonados": [os.path.relpath(p, root) for p in stale],
+        "pastas_vazias": [os.path.relpath(p, root) for p in empty],
+    }
+
+    if getattr(args, "duplicates", False):
+        from tidal_dl.duplicates_cmd import find_duplicate_tracks
+
+        groups = await find_duplicate_tracks(root)
+        extras["duplicatas"] = [[os.path.relpath(path, root) for path in paths] for paths in groups.values()]
+
+    if getattr(args, "catalog", False):
+        path = lib.path if lib is not None else library_db_path()
+        catalog = _ReadOnlyLibraryIndex(path) if os.path.isfile(path) else None
+        if catalog is None:
+            extras["catalogo"] = {"status": "catalogo_local_ausente"}
+        else:
+            try:
+                result = await run_scan(
+                    cast(LibraryDB, catalog),
+                    root,
+                    apply=False,
+                    sentinel_enabled=False,
+                    adopt_unknown=False,
+                    rescan=True,
+                    max_depth=4,
+                    fuzzy_threshold=0.85,
+                )
+            except sqlite3.Error as exc:
+                extras["catalogo"] = {"status": f"erro_de_leitura: {exc}"}
+            else:
+                extras["catalogo"] = {
+                    "pastas_analisadas": result.get("scanned", 0),
+                    "correspondencias": len(result.get("auto_matched", [])),
+                    "adotadas": len(result.get("adopted", [])),
+                    "para_revisar": len(result.get("review", [])),
+                    "sem_correspondencia": len(result.get("unmatched", [])),
+                    "incompletas": len(result.get("incomplete", [])),
+                }
+
+    summary = library_report.summarize(records)
+    destination = getattr(args, "report", None)
+    if destination:
+        try:
+            written = await asyncio.to_thread(
+                library_report.write_report,
+                records,
+                destination,
+                root,
+                extras,
+                overwrite=False,
+            )
+        except FileExistsError:
+            ui.error(f"Relatório já existe; nada foi sobrescrito: {destination}")
+            return 1
+        except OSError as exc:
+            ui.error(f"Não foi possível gravar o relatório: {exc}")
+            return 1
+        extras["relatorio"] = written
+
+    payload = {
+        "pasta": root,
+        "arquivos_analisados": summary["total"],
+        "arquivos_com_problemas": summary["with_issues"],
+        "problemas": dict(summary["per_issue"]),
+        "faixas": [
+            {
+                "arquivo": os.path.relpath(record["path"], root),
+                "artista": record["artist"],
+                "album": record["album"],
+                "titulo": record["title"],
+                "problemas": record["issues"],
+            }
+            for record in records
+            if record["issues"]
+        ],
+        **extras,
+    }
+    if getattr(args, "json", False):
+        ui.emit_json(payload)
+        return 0
+
+    painel = ui.Painel("REVISÃO DA BIBLIOTECA (SÓ LEITURA)")
+    painel.kv("Pasta", root)
+    painel.kv("Arquivos analisados", summary["total"])
+    painel.kv("Com problemas", summary["with_issues"])
+    for code, count in summary["per_issue"].most_common():
+        painel.kv(library_report.ISSUES[code][0], count)
+    painel.kv("Temporários antigos (mantidos)", len(stale))
+    painel.kv("Pastas vazias (mantidas)", len(empty))
+    if "duplicatas" in extras:
+        painel.kv("Grupos de duplicatas", len(extras["duplicatas"]))
+    if "catalogo" in extras:
+        painel.kv(
+            "Catálogo local",
+            extras["catalogo"].get("status", "comparado sem gravar"),
+        )
+    if destination:
+        painel.kv("Relatório", extras["relatorio"])
+    painel.info("Nenhum áudio, tag, capa ou pasta foi alterado.")
+    painel.emit()
+    return 0
+
+
 async def cmd_library(args: Any, *, directory: str, lib: Optional[LibraryDB] = None) -> int:
-    lib = lib or LibraryDB(library_db_path())
     action = getattr(args, "action", "status") or "status"
     como_json = bool(getattr(args, "json", False))
 
+    if action == "review":
+        return await _library_review(args, directory=directory, lib=lib)
+
+    lib = lib or LibraryDB(library_db_path())
     if como_json and action in ("reset-stuck", "unmark"):
         ui.error(f"--json não se aplica a '{action}' (ele altera o catálogo).")
         return 2

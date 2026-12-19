@@ -21,7 +21,16 @@ import sys
 from tidal_dl import __version__
 from tidal_dl.constants import QUALITY_LABELS
 
-LIBRARY_ACTIONS = ["status", "missing", "list", "history", "reconcile", "reset-stuck", "unmark"]
+LIBRARY_ACTIONS = [
+    "status",
+    "missing",
+    "list",
+    "history",
+    "review",
+    "reconcile",
+    "reset-stuck",
+    "unmark",
+]
 SEARCH_TYPES = ["album", "track", "artist", "playlist"]
 
 
@@ -90,7 +99,6 @@ class ColoredArgumentParser(argparse.ArgumentParser):
         raise SystemExit(2)
 
     def print_help(self, file=None):
-
         destino = file or sys.stdout
         if self._nome_comando:
             destino.write(self._ajuda_comando() + "\n")
@@ -1160,7 +1168,28 @@ def library_args(sub):
         "--json",
         action="store_true",
         default=False,
-        help="saída em JSON (status, missing, list, history e reconcile)",
+        help="saída em JSON (inclui o relatório completo em review)",
+    )
+    p.add_argument(
+        "--report",
+        dest="report",
+        nargs="?",
+        const="relatorio_biblioteca.html",
+        default=None,
+        metavar="ARQUIVO",
+        help="com review, grava HTML/CSV sem sobrescrever um arquivo existente",
+    )
+    p.add_argument(
+        "--duplicates",
+        action="store_true",
+        default=False,
+        help="com review, calcula duplicatas locais (pode demorar em bibliotecas grandes)",
+    )
+    p.add_argument(
+        "--catalog",
+        action="store_true",
+        default=False,
+        help="com review, compara sentinelas com o catálogo local sem gravar alterações",
     )
     return p
 

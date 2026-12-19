@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Adicionado
+- `library review [PASTA]`: auditoria local somente leitura de tags, capas, letras, temporários antigos e pastas vazias. `--duplicates` e `--catalog` são opcionais; JSON inclui todos os achados e HTML os achados locais. O relatório nunca sobrescreve um arquivo existente.
+- `tags --report` também identifica faixas sem letra embutida ou arquivo `.lrc`; um `.lrc` existente conta como letra.
+
 ## [0.5.8.3] - 2026-12-18
 
 - **Download experimental pela API v2:** `dl --api-v2-download` testa o
