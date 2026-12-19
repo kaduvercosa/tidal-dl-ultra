@@ -52,7 +52,7 @@ Depois de configurar e registrar o app de desenvolvedor, salvar um login local
 emitido por esse app e habilitar os escopos exigidos pela TIDAL, rode:
 
 ```sh
-python -m tidal_dl.api_v2_smoke --query "nome de um artista"
+python -m tidal_dl.api.api_v2_smoke --query "nome de um artista"
 ```
 
 O comando faz uma busca e, se receber IDs, lê o primeiro álbum e a primeira

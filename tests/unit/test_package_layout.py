@@ -1,6 +1,7 @@
 """Compatibilidade dos módulos agrupados por domínio."""
 
 from importlib import import_module
+from pathlib import Path
 
 
 def test_apple_legacy_imports_alias_domain_modules():
@@ -95,3 +96,36 @@ def test_configuration_legacy_import_aliases_domain_module():
     domain_path = import_module("tidal_dl.configuracao.settings")
 
     assert old_path is domain_path
+
+
+def test_legacy_aliases_cover_application_api_and_core_modules():
+    assert import_module("tidal_dl.commands") is import_module(
+        "tidal_dl.cli.commands"
+    )
+    assert import_module("tidal_dl.core") is import_module("tidal_dl.nucleo.core")
+    assert import_module("tidal_dl.constants") is import_module(
+        "tidal_dl.configuracao.constants"
+    )
+    assert import_module("tidal_dl.exceptions") is import_module(
+        "tidal_dl.nucleo.exceptions"
+    )
+    assert import_module("tidal_dl.models") is import_module("tidal_dl.api.models")
+    assert import_module("tidal_dl.search_prompt") is import_module(
+        "tidal_dl.ui.search_prompt"
+    )
+    assert import_module("tidal_dl.progresso_bytes") is import_module(
+        "tidal_dl.ui.progresso_bytes"
+    )
+    assert import_module("tidal_dl.api_v2_smoke") is import_module(
+        "tidal_dl.api.api_v2_smoke"
+    )
+
+
+def test_only_bootstrap_files_remain_at_package_root():
+    package = import_module("tidal_dl")
+    root = Path(package.__file__).parent
+
+    assert {path.name for path in root.glob("*.py")} == {
+        "__init__.py",
+        "__main__.py",
+    }
