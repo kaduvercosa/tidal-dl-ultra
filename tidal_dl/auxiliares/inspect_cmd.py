@@ -44,10 +44,10 @@ from typing import Any, Optional, TypedDict
 
 from tidal_dl import ui
 from tidal_dl.auxiliares import inspect_data
-from tidal_dl.biblioteca import sentinel
-from tidal_dl.ui.color import CINZA_, RESET
-from tidal_dl.biblioteca.library_scan import is_disc_folder
 from tidal_dl.auxiliares.utils import encontrar_binario, human_size
+from tidal_dl.biblioteca import sentinel
+from tidal_dl.biblioteca.library_scan import is_disc_folder
+from tidal_dl.ui.color import CINZA_, RESET
 
 logger = logging.getLogger(__name__)
 
@@ -1456,8 +1456,8 @@ async def _comparar_com_api(api: Any, caminho: str) -> dict:
     """Tags locais x o que o download gravaria hoje (build_tags da API)."""
     from ultra_core.tags import ler_tags
 
-    from tidal_dl.tags.metadata import build_tags, total_do_disco, vocabulario_tidal
     from tidal_dl.api.models import Stream
+    from tidal_dl.tags.metadata import build_tags, total_do_disco, vocabulario_tidal
 
     locais = ler_tags(caminho, vocabulario_tidal())
     track_id = _primeiro(locais, "TIDALTRACKID")

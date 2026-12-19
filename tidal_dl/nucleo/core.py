@@ -27,10 +27,12 @@ except ImportError:  # pragma: no cover - mensagem só aparece sem a dependênci
     sys.exit("Erro: por favor instale o prompt_toolkit executando: pip install prompt_toolkit")
 
 from tidal_dl import ui
-from tidal_dl.ui import selecao
 from tidal_dl.api import TidalAPI
 from tidal_dl.api.auth import Credentials, CredentialStore
+from tidal_dl.api.models import Album, Artist, Playlist, Track
+from tidal_dl.auxiliares.utils import get_config_paths, human_duration, parse_url
 from tidal_dl.configuracao.constants import QUALITY_BY_NAME, QUALITY_LABELS, QUALITY_MAP
+from tidal_dl.configuracao.settings import TidalDLSettings
 from tidal_dl.downloads.downloader import Downloader
 from tidal_dl.nucleo.exceptions import (
     AuthenticationError,
@@ -38,10 +40,8 @@ from tidal_dl.nucleo.exceptions import (
     ResourceNotFoundError,
     TidalDLException,
 )
-from tidal_dl.api.models import Album, Artist, Playlist, Track
 from tidal_dl.rede.net import HttpClient, create_client, proxy_efetivo
-from tidal_dl.configuracao.settings import TidalDLSettings
-from tidal_dl.auxiliares.utils import get_config_paths, human_duration, parse_url
+from tidal_dl.ui import selecao
 
 logger = logging.getLogger(__name__)
 
@@ -948,9 +948,10 @@ class TidalDL:
         if not caminho:
             ui.warn(f"Não encontrado no disco: {track.full_title} (pulando)")
             return False
-        from tidal_dl.tags import metadata
-        from tidal_dl.api.genre_lookup import generos_validos
         from ultra_core.tags import ler_tags
+
+        from tidal_dl.api.genre_lookup import generos_validos
+        from tidal_dl.tags import metadata
 
         try:
             tags_anteriores = await asyncio.to_thread(ler_tags, caminho, metadata.vocabulario_tidal())

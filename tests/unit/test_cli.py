@@ -5,10 +5,10 @@ import json
 import os
 
 import pytest
-
-from tidal_dl import cli
 from tidal_dl.auth import Credentials, CredentialStore
 from tidal_dl.commands import build_parser
+
+from tidal_dl import cli
 
 
 def run(argv):
@@ -198,8 +198,9 @@ def test_reset_global_roda_o_assistente_uma_unica_vez(monkeypatch, capsys):
 
 
 def test_purge_apaga_o_banco_de_downloads(tmp_path, capsys):
-    from tidal_dl import db
     from tidal_dl.utils import get_config_paths
+
+    from tidal_dl import db
 
     db_path = get_config_paths()["tidal_db"]
     db.init_db(db_path)
@@ -277,7 +278,6 @@ def test_login_pkce_grava_token(monkeypatch):
     import builtins
 
     from fakes import jresp, make_client
-
     from tidal_dl.settings import TidalDLSettings
 
     client, _ = make_client(
@@ -301,7 +301,6 @@ def test_login_pkce_url_invalida_falha(monkeypatch):
     import builtins
 
     from fakes import jresp, make_client
-
     from tidal_dl.settings import TidalDLSettings
 
     client, _ = make_client(lambda *a: jresp({}, 400))
@@ -315,7 +314,6 @@ def test_login_tolera_url_errada_e_aceita_a_certa(monkeypatch, capsys):
     import builtins
 
     from fakes import jresp, make_client
-
     from tidal_dl.settings import TidalDLSettings
 
     respostas = iter(
@@ -333,7 +331,6 @@ def test_login_tolera_url_errada_e_aceita_a_certa(monkeypatch, capsys):
 
 def test_login_device(monkeypatch):
     from fakes import jresp, make_client
-
     from tidal_dl.settings import TidalDLSettings
 
     def h(method, url, params, data, headers):
@@ -350,7 +347,6 @@ def test_login_device(monkeypatch):
 def test_cmd_user(capsys, tmp_path):
     from fakes import jresp
     from scenario import Scenario
-
     from tidal_dl.core import TidalDL
 
     sc = Scenario(tmp_path)

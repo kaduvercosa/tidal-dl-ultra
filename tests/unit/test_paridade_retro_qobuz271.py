@@ -13,14 +13,13 @@ import zlib
 from types import SimpleNamespace
 
 import pytest
-from ultra_core.tags import dimensoes_imagem, gravar_tags, ler_capa, ler_tags
-
 from tidal_dl.commands import build_parser
 from tidal_dl.lyrics_cmd import cmd_lyrics
 from tidal_dl.metadata import vocabulario_tidal
 from tidal_dl.models import Album, Artist, Track
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.tags_cmd import _dicionario_da_api, cmd_tags
+from ultra_core.tags import dimensoes_imagem, gravar_tags, ler_capa, ler_tags
 
 pytestmark = pytest.mark.unit
 

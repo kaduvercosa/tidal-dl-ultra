@@ -5,14 +5,14 @@ import base64
 
 import pytest
 from fakes import dash_mpd, jresp, make_client
-
-from tidal_dl import auth
-from tidal_dl.api import TidalAPI
-from tidal_dl.cli import _api_v2_download_source_error
 from tidal_dl.commands import build_parser
 from tidal_dl.constants import API_V2_URL
 from tidal_dl.exceptions import TidalDLException, UnsupportedProtection
 from tidal_dl.manifest import stream_from_playback
+
+from tidal_dl import auth
+from tidal_dl.api import TidalAPI
+from tidal_dl.cli import _api_v2_download_source_error
 
 
 def run(coro):

@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 
 import fakes
+from tidal_dl.constants import QUALITY_BY_NAME
+from tidal_dl.settings import TidalDLSettings
 
 from tidal_dl import auth
 from tidal_dl.api import TidalAPI
-from tidal_dl.constants import QUALITY_BY_NAME
-from tidal_dl.settings import TidalDLSettings
 
 COVER = "https://resources.tidal.com/images/aa/bb/cc/1280x1280.jpg"
 

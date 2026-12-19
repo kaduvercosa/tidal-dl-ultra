@@ -196,8 +196,8 @@ def _ler_credenciais() -> tuple[str, str]:
     """(token, país) do perfil em uso, pelo keyring ou credentials.json."""
     try:
         from tidal_dl.api.auth import CredentialStore
-        from tidal_dl.configuracao.settings import TidalDLSettings
         from tidal_dl.auxiliares.utils import get_config_paths
+        from tidal_dl.configuracao.settings import TidalDLSettings
 
         caminhos = get_config_paths()
         settings = TidalDLSettings.from_config(caminhos["config_file"])
@@ -229,9 +229,9 @@ def _renovar_token() -> tuple[str, str]:
     """Renova uma vez pelo mesmo CredentialStore/TidalAPI do downloader."""
     from tidal_dl.api import TidalAPI
     from tidal_dl.api.auth import CredentialStore
-    from tidal_dl.rede.net import create_client, proxy_efetivo
-    from tidal_dl.configuracao.settings import TidalDLSettings
     from tidal_dl.auxiliares.utils import get_config_paths
+    from tidal_dl.configuracao.settings import TidalDLSettings
+    from tidal_dl.rede.net import create_client, proxy_efetivo
 
     caminhos = get_config_paths()
     settings = TidalDLSettings.from_config(caminhos["config_file"])

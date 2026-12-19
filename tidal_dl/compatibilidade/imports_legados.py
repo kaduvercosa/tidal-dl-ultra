@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import sys
 from importlib import import_module
 from importlib.abc import Loader, MetaPathFinder
+from importlib.machinery import ModuleSpec
 from importlib.util import spec_from_loader
 from pathlib import Path
-import sys
-from types import ModuleType
+from types import CodeType, ModuleType
 
 
 class _AliasLoader(Loader):
@@ -22,6 +23,47 @@ class _AliasLoader(Loader):
     def exec_module(self, module: ModuleType) -> None:
         # create_module já devolveu o módulo canônico e executado.
         return None
+
+    # `python -m <nome legado>` passa pelo runpy, que não importa o módulo: ele
+    # pede ao loader o código (`get_code`) e o arquivo de origem. Sem estes
+    # métodos o erro é "'_AliasLoader' object has no attribute 'get_code'".
+    # Todos delegam ao loader do módulo canônico, então valem igual na
+    # instalação do PyPI e na editável (`pip install -e`).
+    def _spec_canonico(self) -> ModuleSpec:
+        # Não usa `find_spec(destino)`: depois que o alias é importado o
+        # importlib grava o spec do alias em `sys.modules[destino].__spec__`, e
+        # `find_spec` devolveria este mesmo loader (recursão infinita). Pergunta
+        # direto aos finders reais, pulando o dos aliases; assim também vale o
+        # finder da instalação editável.
+        pai = self.destino.rpartition(".")[0]
+        caminho = getattr(import_module(pai), "__path__", None) if pai else None
+        for finder in sys.meta_path:
+            procurar = getattr(finder, "find_spec", None)
+            if procurar is None or isinstance(finder, _AliasFinder):
+                continue
+            spec = procurar(self.destino, caminho)
+            if spec is not None and spec.loader is not None:
+                return spec
+        raise ImportError(f"módulo canônico {self.destino!r} não encontrado", name=self.destino)
+
+    def get_filename(self, fullname: str) -> str:
+        origem = self._spec_canonico().origin
+        if origem is None:
+            raise ImportError(f"{self.destino!r} não tem arquivo", name=fullname)
+        return origem
+
+    def get_code(self, fullname: str) -> CodeType | None:
+        loader = self._spec_canonico().loader
+        obter = getattr(loader, "get_code", None)
+        return obter(self.destino) if obter is not None else None
+
+    def get_source(self, fullname: str) -> str | None:
+        loader = self._spec_canonico().loader
+        obter = getattr(loader, "get_source", None)
+        return obter(self.destino) if obter is not None else None
+
+    def is_package(self, fullname: str) -> bool:
+        return self._spec_canonico().submodule_search_locations is not None
 
 
 class _AliasFinder(MetaPathFinder):

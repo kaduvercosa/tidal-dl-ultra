@@ -5,8 +5,6 @@ import json
 
 import pytest
 from fakes import b64, dash_mpd
-
-from tidal_dl import manifest as m
 from tidal_dl.exceptions import (
     ForbiddenError,
     InvalidQuality,
@@ -15,6 +13,8 @@ from tidal_dl.exceptions import (
     PreviewOnly,
     UnsupportedProtection,
 )
+
+from tidal_dl import manifest as m
 
 
 def run(c):

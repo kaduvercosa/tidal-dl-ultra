@@ -23,12 +23,13 @@ import sys
 from typing import Any, Optional
 
 from tidal_dl import ui
-from tidal_dl.auxiliares import assistente
-from tidal_dl.configuracao import perfil
-from tidal_dl.biblioteca import db as dbm
 from tidal_dl.api.auth import METHOD_DEVICE, METHOD_PKCE, CredentialStore
-from .commands import build_parser
+from tidal_dl.auxiliares import assistente
+from tidal_dl.auxiliares.utils import clean_leftovers, get_config_paths, parse_url
+from tidal_dl.biblioteca import db as dbm
+from tidal_dl.configuracao import perfil
 from tidal_dl.configuracao.constants import DEFAULT_FOLDER, DEFAULT_TRACK, QUALITY_LABELS, TMP_PREFIX
+from tidal_dl.configuracao.settings import TidalDLSettings
 from tidal_dl.nucleo.core import TidalDL, read_url_file
 from tidal_dl.nucleo.exceptions import (
     AuthenticationError,
@@ -41,8 +42,8 @@ from tidal_dl.rede.net import (
     create_client,
     proxy_efetivo,
 )
-from tidal_dl.configuracao.settings import TidalDLSettings
-from tidal_dl.auxiliares.utils import clean_leftovers, get_config_paths, parse_url
+
+from .commands import build_parser
 
 OFFLINE = {
     "doctor": "doctor",
@@ -663,6 +664,7 @@ def _preferencias(cfg_file: str, como_json: bool) -> int:
 
     try:
         import configparser
+
         from ultra_core.configuracao import (
             ErroConfig,
             definir_no_texto,

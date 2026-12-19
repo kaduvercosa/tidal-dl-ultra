@@ -39,12 +39,12 @@ from typing import Any, Optional
 
 from ultra_core.biblioteca.nomes import classificar_release_type
 
+from tidal_dl.api.models import Album, Stream, Track, Video
 from tidal_dl.configuracao.constants import (
     DEFAULT_VARIOUS_ARTISTS_ALIASES,
     QUALITY_BY_NAME,
     QUALITY_NAMES,
 )
-from tidal_dl.api.models import Album, Stream, Track, Video
 from tidal_dl.tags.qualidade import QualidadeReal, qualidade_do_playback
 
 logger = logging.getLogger(__name__)

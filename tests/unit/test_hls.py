@@ -5,9 +5,9 @@ import os
 
 import pytest
 from fakes import make_client
+from tidal_dl.exceptions import DownloadError, PermanentDownloadError
 
 from tidal_dl import hls
-from tidal_dl.exceptions import DownloadError, PermanentDownloadError
 
 
 def run(c):

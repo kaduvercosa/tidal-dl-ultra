@@ -9,9 +9,9 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 from urllib.parse import urljoin
 
+from tidal_dl.auxiliares.utils import human_size, retry_async
 from tidal_dl.nucleo.exceptions import DownloadError, PermanentDownloadError
 from tidal_dl.rede.net import NetworkError
-from tidal_dl.auxiliares.utils import human_size, retry_async
 
 logger = logging.getLogger(__name__)
 _ATTR_RE = re.compile(r'([A-Z0-9-]+)=("(?:[^"]*)"|[^,]*)')

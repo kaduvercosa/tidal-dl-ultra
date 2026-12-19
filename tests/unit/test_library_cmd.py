@@ -6,12 +6,12 @@ import sqlite3
 from types import SimpleNamespace
 
 import pytest
+from tidal_dl.library_db import LibraryDB
+from tidal_dl.models import Page
 
 from tidal_dl import library_cmd as lc
 from tidal_dl import library_scan as ls
 from tidal_dl import sentinel as sn
-from tidal_dl.library_db import LibraryDB
-from tidal_dl.models import Page
 
 
 @pytest.fixture(autouse=True)

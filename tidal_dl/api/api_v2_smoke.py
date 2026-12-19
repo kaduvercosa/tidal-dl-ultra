@@ -12,12 +12,11 @@ import asyncio
 import sys
 from typing import Any
 
-from tidal_dl.api import auth
-from tidal_dl.api import TidalAPI
+from tidal_dl.api import TidalAPI, auth
 from tidal_dl.api.api_v2 import JsonApiDocument, JsonApiResource, TidalAPIV2
-from tidal_dl.rede.net import create_client, proxy_efetivo
-from tidal_dl.configuracao.settings import TidalDLSettings
 from tidal_dl.auxiliares.utils import get_config_paths
+from tidal_dl.configuracao.settings import TidalDLSettings
+from tidal_dl.rede.net import create_client, proxy_efetivo
 
 
 def _search_resources(document: JsonApiDocument) -> list[JsonApiResource]:

@@ -11,10 +11,10 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fakes import jresp, make_client
-
-from tidal_dl import auth
 from tidal_dl.exceptions import AuthenticationError
 from tidal_dl.net import Response
+
+from tidal_dl import auth
 
 
 def run(c):

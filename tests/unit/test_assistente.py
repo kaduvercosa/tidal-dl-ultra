@@ -12,10 +12,10 @@ import time
 from types import SimpleNamespace
 
 import pytest
-
-from tidal_dl import assistente, cli, ui
 from tidal_dl.auth import Credentials, CredentialStore
 from tidal_dl.settings import TidalDLSettings
+
+from tidal_dl import assistente, cli, ui
 
 
 @pytest.fixture(autouse=True)

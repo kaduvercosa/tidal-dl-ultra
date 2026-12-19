@@ -6,11 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 from scenario import Scenario
-
-from tidal_dl import artist_review as ar
-from tidal_dl import cli
-from tidal_dl import library_cmd as lc
-from tidal_dl import sync_playlist as sp
 from tidal_dl.commands import build_parser
 from tidal_dl.core import TidalDL
 from tidal_dl.exceptions import TidalDLException
@@ -19,6 +14,11 @@ from tidal_dl.library_db import LibraryDB
 from tidal_dl.models import Album, Artist, Page, Playlist, Track
 from tidal_dl.net import proxy_efetivo
 from tidal_dl.settings import TidalDLSettings
+
+from tidal_dl import artist_review as ar
+from tidal_dl import cli
+from tidal_dl import library_cmd as lc
+from tidal_dl import sync_playlist as sp
 
 
 def run(coro):
@@ -394,8 +394,9 @@ def test_all_proxy_eh_lido_com_precedencia_do_https(monkeypatch):
 
 
 def test_codigo_morto_removido():
-    from tidal_dl import color, core, fuzzy, rede
     from tidal_dl.downloader import Downloader
+
+    from tidal_dl import color, core, fuzzy, rede
 
     assert not hasattr(ar, "undo_artists")
     assert not hasattr(color, "accent_preview")

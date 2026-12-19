@@ -3,8 +3,9 @@
 import asyncio
 from types import SimpleNamespace
 
-from tidal_dl import genre_lookup
 from tidal_dl.genre_lookup import GenreLookup
+
+from tidal_dl import genre_lookup
 
 
 def run(coro):

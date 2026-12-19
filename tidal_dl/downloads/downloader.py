@@ -39,15 +39,23 @@ from ultra_core.biblioteca.nomes import (
 
 from tidal_dl import rede, ui
 from tidal_dl.api import musicbrainz
+from tidal_dl.api.genre_lookup import GenreLookup
+from tidal_dl.api.models import Album, Stream, Track, Video, join_artists
 from tidal_dl.apple import links as apple_links
-from tidal_dl.auxiliares import events, postprocess, vigia
-from tidal_dl.biblioteca import historico, sentinel
-from tidal_dl.downloads import fmp4, hls
-from tidal_dl.tags import metadata
-from tidal_dl.ui import progress_tracker as progress, progresso_bytes, selecao
-from tidal_dl.biblioteca import db as dbm
-from tidal_dl.letras import lyrics as lyr
 from tidal_dl.apple.cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple
+from tidal_dl.auxiliares import events, postprocess, vigia
+from tidal_dl.auxiliares.utils import (
+    cover_url,
+    encontrar_binario,
+    human_size,
+    normalizar_pasta_download,
+    remove_quiet,
+    retry_async,
+    sanitize_component,
+    truncate_name,
+)
+from tidal_dl.biblioteca import db as dbm
+from tidal_dl.biblioteca import historico, sentinel
 from tidal_dl.configuracao.constants import (
     CHUNK_SIZE,
     DOLBY_ATMOS_TIER,
@@ -58,6 +66,10 @@ from tidal_dl.configuracao.constants import (
     QUALITY_MAP,
     TMP_PREFIX,
 )
+from tidal_dl.configuracao.settings import TidalDLSettings, tamanho_capa
+from tidal_dl.downloads import fmp4, hls
+from tidal_dl.downloads.manifest import resolve_stream, resolve_video_playback
+from tidal_dl.letras import lyrics as lyr
 from tidal_dl.nucleo.exceptions import (
     AuthenticationError,
     DownloadError,
@@ -66,11 +78,9 @@ from tidal_dl.nucleo.exceptions import (
     PreviewOnly,
     RateLimitError,
 )
-from tidal_dl.api.genre_lookup import GenreLookup
-from tidal_dl.downloads.manifest import resolve_stream, resolve_video_playback
-from tidal_dl.tags.metadata import COVER_SOURCE_APPLE, COVER_SOURCE_TIDAL
-from tidal_dl.api.models import Album, Stream, Track, Video, join_artists
 from tidal_dl.rede.net import NetworkError
+from tidal_dl.tags import metadata
+from tidal_dl.tags.metadata import COVER_SOURCE_APPLE, COVER_SOURCE_TIDAL
 from tidal_dl.tags.qualidade import (
     AgregadoQualidade,
     QualidadeReal,
@@ -89,17 +99,8 @@ from tidal_dl.tags.qualidade import (
 from tidal_dl.tags.qualidade import (
     template_sem_vazios as _template_sem_vazios,
 )
-from tidal_dl.configuracao.settings import TidalDLSettings, tamanho_capa
-from tidal_dl.auxiliares.utils import (
-    cover_url,
-    encontrar_binario,
-    human_size,
-    normalizar_pasta_download,
-    remove_quiet,
-    retry_async,
-    sanitize_component,
-    truncate_name,
-)
+from tidal_dl.ui import progress_tracker as progress
+from tidal_dl.ui import progresso_bytes, selecao
 
 logger = logging.getLogger(__name__)
 

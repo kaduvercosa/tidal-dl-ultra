@@ -15,10 +15,6 @@ import time
 from types import SimpleNamespace
 
 from scenario import Scenario
-from ultra_core.tags import gravar_tags, ler_tags
-
-from tidal_dl import auth, cli, db, doctor, hooks, lyrics_cmd, sentinel
-from tidal_dl import lyrics as ly
 from tidal_dl.auth import Credentials, CredentialStore
 from tidal_dl.core import TidalDL
 from tidal_dl.lyrics_cmd import cmd_lyrics
@@ -26,6 +22,10 @@ from tidal_dl.metadata import vocabulario_tidal
 from tidal_dl.models import Album, Artist, Track
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.tags_cmd import cmd_tags
+from ultra_core.tags import gravar_tags, ler_tags
+
+from tidal_dl import auth, cli, db, doctor, hooks, lyrics_cmd, sentinel
+from tidal_dl import lyrics as ly
 
 
 def run(coro):

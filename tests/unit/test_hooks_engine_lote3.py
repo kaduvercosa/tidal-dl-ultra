@@ -13,11 +13,11 @@ from types import SimpleNamespace
 
 import pytest
 from scenario import Scenario
-
-from tidal_dl import armazenamento, commands, events, hooks, rede
 from tidal_dl.downloader import TrackResult, run_limited
 from tidal_dl.exceptions import ConfigError
 from tidal_dl.settings import TidalDLSettings
+
+from tidal_dl import armazenamento, commands, events, hooks, rede
 
 
 def run(c):

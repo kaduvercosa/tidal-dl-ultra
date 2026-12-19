@@ -11,11 +11,11 @@ import os
 import stat
 
 import pytest
-
-from tidal_dl import cli, perfil
 from tidal_dl.auth import Credentials, CredentialStore
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.utils import get_config_paths
+
+from tidal_dl import cli, perfil
 
 pytestmark = pytest.mark.unit
 

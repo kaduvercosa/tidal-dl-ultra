@@ -17,9 +17,6 @@ from types import SimpleNamespace
 
 import pytest
 from scenario import Scenario
-from ultra_core.tags import gravar_tags, ler_tags
-
-from tidal_dl import metadata, sentinel
 from tidal_dl.auth import Credentials, CredentialStore
 from tidal_dl.core import TidalDL
 from tidal_dl.downloader import indice_da_faixa, numero_do_report
@@ -28,6 +25,9 @@ from tidal_dl.models import Album, Artist, Track
 from tidal_dl.retry_missing import read_pending
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.tags_cmd import cmd_tags
+from ultra_core.tags import gravar_tags, ler_tags
+
+from tidal_dl import metadata, sentinel
 
 pytestmark = pytest.mark.unit
 

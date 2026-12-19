@@ -4,12 +4,12 @@ import asyncio
 
 import pytest
 from fakes import jresp, make_client
-
-from tidal_dl import auth
-from tidal_dl.api import TidalAPI
 from tidal_dl.api_v2 import JSON_API_MEDIA_TYPE, JsonApiDocument, JsonApiResource, TidalAPIV2
 from tidal_dl.api_v2_smoke import _relationship_ids, _search_resources, _single_resource
 from tidal_dl.constants import API_V2_URL, AUTH_URL
+
+from tidal_dl import auth
+from tidal_dl.api import TidalAPI
 
 
 def run(coro):

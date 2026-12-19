@@ -7,13 +7,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
-from tidal_dl import cli
 from tidal_dl.commands import build_parser
 from tidal_dl.models import Artist, Playlist, Track
 from tidal_dl.playlist_import import parse_playlist_file
 from tidal_dl.playlist_manifest import export_tidal_playlist
 from tidal_dl.settings import TidalDLSettings
+
+from tidal_dl import cli
 
 
 def run(coro):

@@ -107,9 +107,9 @@ class ColoredArgumentParser(argparse.ArgumentParser):
         if self._eh_raiz:
             # --help da raiz mostra a mesma tela inicial informativa da
             # invocação sem argumentos.
-            from tidal_dl.ui import welcome
-            from tidal_dl.configuracao.settings import TidalDLSettings
             from tidal_dl.auxiliares.utils import get_config_paths
+            from tidal_dl.configuracao.settings import TidalDLSettings
+            from tidal_dl.ui import welcome
 
             paths = get_config_paths()
             try:

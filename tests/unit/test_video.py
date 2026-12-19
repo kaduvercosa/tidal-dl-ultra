@@ -5,13 +5,13 @@ import os
 
 import pytest
 from fakes import b64, jresp, make_client
-
-from tidal_dl import auth, db, sentinel
-from tidal_dl.api import TidalAPI
 from tidal_dl.downloader import Downloader
 from tidal_dl.exceptions import ResourceNotFoundError
 from tidal_dl.models import Artist, Video
 from tidal_dl.settings import TidalDLSettings
+
+from tidal_dl import auth, db, sentinel
+from tidal_dl.api import TidalAPI
 
 MEDIA = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\nseg0.ts\nseg1.ts\n#EXT-X-ENDLIST\n"
 

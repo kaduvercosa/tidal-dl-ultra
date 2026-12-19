@@ -1,8 +1,9 @@
 import argparse
 import os
 
-from tidal_dl import cli
 from tidal_dl.commands import build_parser
+
+from tidal_dl import cli
 
 
 def _args(**kwargs):

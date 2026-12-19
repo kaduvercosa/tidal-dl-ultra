@@ -16,11 +16,11 @@ import re
 import struct
 
 import pytest
-
-from tidal_dl import cli, ui
 from tidal_dl.commands import build_parser
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.tags_cmd import cmd_tags
+
+from tidal_dl import cli, ui
 
 pytestmark = pytest.mark.unit
 
@@ -197,8 +197,9 @@ def test_lyrics_refazer_pausas_desenho_unico(tmp_path, capsys):
 
 
 def test_duplicates_e_stats_paineis_com_conteudo(tmp_path, capsys):
-    from tidal_dl import db
     from tidal_dl.duplicates_cmd import cmd_duplicates
+
+    from tidal_dl import db
 
     _flac(tmp_path / "a.flac", {"TITLE": "Um", "ARTIST": "A", "ISRC": "BRXXX1"})
     _flac(tmp_path / "b.flac", {"TITLE": "Um", "ARTIST": "A", "ISRC": "BRXXX1"})

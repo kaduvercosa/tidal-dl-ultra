@@ -378,6 +378,7 @@ def _completar_replaygain_local(
         return frozenset(remover), ""
 
     from ultra_core.replaygain import analisar_replaygain  # noqa: PLC0415
+
     from tidal_dl.auxiliares.utils import encontrar_binario  # noqa: PLC0415
 
     ffmpeg = encontrar_binario("ffmpeg")
@@ -637,8 +638,8 @@ def _dicionario_da_api(
     como no download: toggle desligado omite o campo e a remoção tira
     o valor velho.
     """
-    from tidal_dl.tags.metadata import build_tags  # noqa: PLC0415
     from tidal_dl.api.models import Stream  # noqa: PLC0415
+    from tidal_dl.tags.metadata import build_tags  # noqa: PLC0415
 
     # Sem manifesto de playback não há qualidade entregue p/ alegar: o
     # Stream sintético só carrega o formato do contêiner e o ReplayGain
@@ -869,9 +870,9 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
     """
     from tidal_dl.apple import links as apple_links  # noqa: PLC0415
     from tidal_dl.apple.cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple  # noqa: PLC0415
+    from tidal_dl.auxiliares.utils import cover_url  # noqa: PLC0415
     from tidal_dl.downloads.downloader import _APPLE_COVER_SIZES, MAX_COVER_BYTES  # noqa: PLC0415
     from tidal_dl.tags.metadata import COVER_SOURCE_APPLE  # noqa: PLC0415
-    from tidal_dl.auxiliares.utils import cover_url  # noqa: PLC0415
 
     http = ClienteHttpTidal(getattr(api, "http", None))
     captura = apple_links.iniciar_captura()

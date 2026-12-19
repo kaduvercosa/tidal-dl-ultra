@@ -11,11 +11,6 @@ import struct
 from types import SimpleNamespace
 
 from scenario import Scenario
-
-from tidal_dl import cli, db, library_cmd, sentinel
-from tidal_dl import core as core_mod
-from tidal_dl import lyrics as ly
-from tidal_dl import metadata as md
 from tidal_dl.commands import build_parser
 from tidal_dl.core import TidalDL
 from tidal_dl.downloader import (
@@ -29,6 +24,11 @@ from tidal_dl.lyrics_cmd import _gravar_lrc, write_lyrics
 from tidal_dl.models import Album, Stream, Track
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.tags_cmd import CAMPOS_DA_API, CAMPOS_NORMALIZADOS
+
+from tidal_dl import cli, db, library_cmd, sentinel
+from tidal_dl import core as core_mod
+from tidal_dl import lyrics as ly
+from tidal_dl import metadata as md
 
 
 def run(coro):

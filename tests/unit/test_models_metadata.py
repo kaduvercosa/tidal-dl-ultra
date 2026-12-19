@@ -1,9 +1,10 @@
 """Testes de modelos, tags e letras."""
 
-from tidal_dl import lyrics as ly
-from tidal_dl import metadata as md
 from tidal_dl.models import Album, Artist, Page, Stream, Track, Video, join_artists, with_version
 from tidal_dl.tags_cmd import _dicionario_da_api, _dicionario_normalizacao
+
+from tidal_dl import lyrics as ly
+from tidal_dl import metadata as md
 
 
 def _album(**kw):

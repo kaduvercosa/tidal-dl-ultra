@@ -27,8 +27,8 @@ import logging
 import os
 from typing import Any, Callable, Optional
 
-from tidal_dl.biblioteca import db as dbm
 from tidal_dl import ui
+from tidal_dl.biblioteca import db as dbm
 
 logger = logging.getLogger(__name__)
 

@@ -28,6 +28,7 @@ import logging
 import xml.etree.ElementTree as ET
 from typing import Any, Optional
 
+from tidal_dl.api.models import Stream
 from tidal_dl.configuracao.constants import DOLBY_ATMOS_TIER, DOLBY_CODECS, QUALITY_BY_NAME, QUALITY_MAP
 from tidal_dl.nucleo.exceptions import (
     ForbiddenError,
@@ -39,7 +40,6 @@ from tidal_dl.nucleo.exceptions import (
     ResourceNotFoundError,
     UnsupportedProtection,
 )
-from tidal_dl.api.models import Stream
 
 logger = logging.getLogger(__name__)
 

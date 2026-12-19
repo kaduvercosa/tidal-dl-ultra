@@ -37,10 +37,10 @@ from typing import Any, Callable, Optional
 from ultra_core.biblioteca.nomes import caminho_playlist
 
 from tidal_dl import ui
-from tidal_dl.nucleo.exceptions import TidalDLException
-from tidal_dl.biblioteca.identidade import chave_texto, normalizar_isrc
 from tidal_dl.api.models import Track
 from tidal_dl.auxiliares.utils import parse_url
+from tidal_dl.biblioteca.identidade import chave_texto, normalizar_isrc
+from tidal_dl.nucleo.exceptions import TidalDLException
 
 logger = logging.getLogger(__name__)
 

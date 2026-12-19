@@ -11,11 +11,11 @@ import os
 import fakes
 import pytest
 from scenario import Scenario
-
-from tidal_dl import apple_links
 from tidal_dl.models import Video
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.tags_cmd import _buscar_capa_apple, _buscar_genero_apple
+
+from tidal_dl import apple_links
 
 CAPA_APPLE = b"\xff\xd8\xff" + b"A" * 60
 

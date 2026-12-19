@@ -46,10 +46,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Awaitable, Callable, Optional
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from tidal_dl.auxiliares.utils import atomic_write_text
 from tidal_dl.configuracao.constants import AUTH_URL
 from tidal_dl.nucleo.exceptions import AuthenticationError
 from tidal_dl.rede.net import HttpClient, error_message
-from tidal_dl.auxiliares.utils import atomic_write_text
 
 logger = logging.getLogger(__name__)
 

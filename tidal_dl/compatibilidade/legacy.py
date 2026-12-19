@@ -1,8 +1,8 @@
 """Compatibilidade de import para módulos reorganizados em subpacotes."""
 
+import sys
 from importlib import import_module
 from types import ModuleType
-import sys
 
 
 def alias_legacy(name: str, target: str) -> ModuleType:

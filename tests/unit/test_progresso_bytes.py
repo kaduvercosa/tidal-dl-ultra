@@ -74,7 +74,6 @@ def _baixar(tmp_path, dados: bytes, vistos: list[float]) -> None:
     import contextlib
 
     from fakes import FakeStream
-
     from tidal_dl.downloader import Downloader
     from tidal_dl.models import Stream
     from tidal_dl.settings import TidalDLSettings
@@ -108,7 +107,6 @@ def test_downloader_limpa_tambem_quando_o_download_falha(tmp_path) -> None:
     import contextlib
 
     from fakes import FakeStream
-
     from tidal_dl.downloader import Downloader
     from tidal_dl.exceptions import PermanentDownloadError
     from tidal_dl.models import Stream

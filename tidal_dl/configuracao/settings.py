@@ -30,6 +30,15 @@ from ultra_core.configuracao import (
     secao_padrao,
 )
 
+from tidal_dl.auxiliares.utils import (
+    atomic_write_text,
+    default_download_folder,
+    default_video_folder,
+    is_ios,
+    legacy_default_video_folder,
+    normalizar_pasta_download,
+    validate_template,
+)
 from tidal_dl.configuracao.constants import (
     DEFAULT_FOLDER,
     DEFAULT_PLAYLIST_FOLDER,
@@ -40,15 +49,6 @@ from tidal_dl.configuracao.constants import (
     TRACK_PLACEHOLDERS,
 )
 from tidal_dl.nucleo.exceptions import ConfigError
-from tidal_dl.auxiliares.utils import (
-    atomic_write_text,
-    default_download_folder,
-    default_video_folder,
-    is_ios,
-    legacy_default_video_folder,
-    normalizar_pasta_download,
-    validate_template,
-)
 
 SECTION = "tidal"
 

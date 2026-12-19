@@ -8,14 +8,13 @@ import struct
 from types import SimpleNamespace
 
 import pytest
-from ultra_core.replaygain import AnaliseReplayGain
-from ultra_core.tags import gravar_tags, ler_tags
-
 from tidal_dl.commands import tags_args
 from tidal_dl.metadata import vocabulario_tidal
 from tidal_dl.models import Album, Artist, Track
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.tags_cmd import cmd_tags, processar_arquivo
+from ultra_core.replaygain import AnaliseReplayGain
+from ultra_core.tags import gravar_tags, ler_tags
 
 pytestmark = pytest.mark.unit
 
@@ -215,9 +214,8 @@ def test_api_preserva_zeros_se_analise_local_falhar(tmp_path, monkeypatch):
 
 
 def test_falha_replaygain_exibe_diagnostico_do_ultra_core(tmp_path, monkeypatch):
-    from ultra_core import replaygain
-
     from tidal_dl.tags_cmd import _completar_replaygain_local
+    from ultra_core import replaygain
 
     path = _flac_minimo(tmp_path / "faixa.flac")
     monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda _nome: "/appdir/bin/ffmpeg")
@@ -244,9 +242,8 @@ def test_falha_replaygain_exibe_diagnostico_do_ultra_core(tmp_path, monkeypatch)
 
 
 def test_recuperacao_tolerante_e_opt_in_e_identificada(tmp_path, monkeypatch):
-    from ultra_core import replaygain
-
     from tidal_dl.tags_cmd import _completar_replaygain_local
+    from ultra_core import replaygain
 
     path = _flac_minimo(tmp_path / "faixa.flac")
     monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda _nome: "/appdir/bin/ffmpeg")

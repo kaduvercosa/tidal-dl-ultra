@@ -22,7 +22,6 @@ import os
 from typing import Optional
 
 from tidal_dl import ui
-from tidal_dl.configuracao import perfil
 from tidal_dl.api.auth import (
     METHOD_DEVICE,
     METHOD_PKCE,
@@ -33,20 +32,21 @@ from tidal_dl.api.auth import (
     login_pkce,
     uses_local_pkce_callback,
 )
-from tidal_dl.configuracao.constants import (
-    FOLDER_PLACEHOLDERS,
-    QUALITY_LABELS,
-    TRACK_PLACEHOLDERS,
-)
-from tidal_dl.nucleo.exceptions import AuthenticationError, ConfigError
-from tidal_dl.rede.net import create_client, proxy_efetivo
-from tidal_dl.configuracao.settings import SECTION, TidalDLSettings
 from tidal_dl.auxiliares.utils import (
     is_ios,
     normalizar_pasta_download,
     render_template,
     validate_template,
 )
+from tidal_dl.configuracao import perfil
+from tidal_dl.configuracao.constants import (
+    FOLDER_PLACEHOLDERS,
+    QUALITY_LABELS,
+    TRACK_PLACEHOLDERS,
+)
+from tidal_dl.configuracao.settings import SECTION, TidalDLSettings
+from tidal_dl.nucleo.exceptions import AuthenticationError, ConfigError
+from tidal_dl.rede.net import create_client, proxy_efetivo
 
 CHAVE_INCOMPLETO = "assistente_incompleto"
 

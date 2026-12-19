@@ -14,15 +14,15 @@ import os
 from types import SimpleNamespace
 
 import pytest
-
-from tidal_dl import platform_fetcher as pf
-from tidal_dl import sync_playlist as sp
 from tidal_dl.commands import build_parser
 from tidal_dl.core import TidalDL
 from tidal_dl.downloader import AlbumResult, Downloader, TrackResult
 from tidal_dl.models import Artist, Page, Playlist, Track
 from tidal_dl.playlist_import import parse_playlist_file
 from tidal_dl.settings import TidalDLSettings
+
+from tidal_dl import platform_fetcher as pf
+from tidal_dl import sync_playlist as sp
 
 
 def run(coro):

@@ -73,8 +73,8 @@ from typing import Any, Callable, Iterable, Mapping
 
 from tidal_dl import ui
 from tidal_dl.auxiliares import _partida, events, vigia
-from tidal_dl.ui import progresso_bytes
 from tidal_dl.auxiliares.fila import encerrar_andamento, link_curto, publicar_andamento
+from tidal_dl.ui import progresso_bytes
 
 logger = logging.getLogger(__name__)
 

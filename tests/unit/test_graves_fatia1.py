@@ -6,13 +6,13 @@ import os
 
 import pytest
 from scenario import Scenario
-
-from tidal_dl import cli, core, db
 from tidal_dl.commands import build_parser
 from tidal_dl.core import TidalDL
 from tidal_dl.downloader import effective_quality
 from tidal_dl.models import Album, Artist, Page
 from tidal_dl.settings import TidalDLSettings
+
+from tidal_dl import cli, core, db
 
 
 def run(c):

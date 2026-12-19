@@ -5,8 +5,6 @@ import os
 
 import pytest
 from scenario import Scenario
-
-from tidal_dl import db, sentinel
 from tidal_dl.downloader import (
     TrackResult,
     _download_error_text,
@@ -19,6 +17,8 @@ from tidal_dl.downloader import (
 )
 from tidal_dl.exceptions import ApiError, AuthenticationError, RateLimitError
 from tidal_dl.models import Album, Artist, Track, Video
+
+from tidal_dl import db, sentinel
 
 
 def run(c):
