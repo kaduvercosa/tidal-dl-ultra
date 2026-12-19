@@ -172,8 +172,7 @@ def test_parser_registra_export_playlist():
     assert args.force is True
 
 
-@pytest.mark.asyncio
-async def test_cli_export_playlist_encaminha_api_e_opcoes(monkeypatch, tmp_path):
+def test_cli_export_playlist_encaminha_api_e_opcoes(monkeypatch, tmp_path):
     output = str(tmp_path / "mix.json")
     payload = {"name": "Mix", "tracks": [{"title": "Creep"}]}
     exportar = AsyncMock(return_value=payload)
@@ -194,15 +193,17 @@ async def test_cli_export_playlist_encaminha_api_e_opcoes(monkeypatch, tmp_path)
     monkeypatch.setattr("tidal_dl._partida.fase", lambda *_args: None)
     monkeypatch.setattr("tidal_dl.playlist_manifest.export_tidal_playlist", exportar)
 
-    code = await cli.run_online(
-        "export-playlist",
-        SimpleNamespace(
-            URL="https://tidal.com/browse/playlist/abc-123",
-            output=output,
-            force=True,
-        ),
-        TidalDLSettings(),
-        {},
+    code = run(
+        cli.run_online(
+            "export-playlist",
+            SimpleNamespace(
+                URL="https://tidal.com/browse/playlist/abc-123",
+                output=output,
+                force=True,
+            ),
+            TidalDLSettings(),
+            {},
+        )
     )
 
     assert code == 0
