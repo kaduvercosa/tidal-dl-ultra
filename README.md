@@ -211,9 +211,13 @@ tidal-dl sync-favorites --download-new --every 60    # modo contínuo (NAS)
 tidal-dl scan "/musica"                    # casa pastas do disco com o catálogo (offline)
 tidal-dl scan --dry-run --json rel.json
 
-tidal-dl library                           # status (--json em status/missing/list/history/reconcile)
+tidal-dl library                           # status (--json em status/missing/list/history/reconcile/review)
 tidal-dl library missing                   # favoritos ainda não baixados
 tidal-dl library history                   # últimas sincronizações
+tidal-dl library review [DIR]              # revisão local de tags, capas, letras e limpeza
+tidal-dl library review [DIR] --json       # relatório completo em JSON
+tidal-dl library review [DIR] --report     # HTML/CSV; não sobrescreve arquivo existente
+tidal-dl library review [DIR] --duplicates --catalog # análises opcionais, sem API nem alterações
 tidal-dl library reconcile [DIR] [--fix]   # sentinelas do disco ⇄ catálogo
 tidal-dl library reset-stuck               # destrava álbuns presos após CTRL+C
 tidal-dl library unmark <ID>
