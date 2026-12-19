@@ -130,7 +130,7 @@ min_confidence = 80
 # Piso de cobertura: vale sempre que a suíte roda com --cov (local:
 # `pytest --cov`; o fail_under abaixo é lido pelo coverage/pytest-cov).
 # Para o CI exigir o piso, o tests.yml precisa ganhar `--cov=tidal_dl`
-# (workflow é manual do dono; ver todo.md). Medido em 2026-12-14:
+# (workflow é manual do dono; ver docs/maintenance/todo.md). Medido em 2026-12-14:
 # ~81% na suíte completa -- suba o piso junto com a cobertura.
 [tool.coverage.run]
 source = ["tidal_dl"]
