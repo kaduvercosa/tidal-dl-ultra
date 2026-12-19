@@ -404,6 +404,65 @@ def test_import_link_do_tidal_sem_matching(tmp_path):
     assert [t.id for t in tidal.downloader.chamadas[0][1]] == [1, 2]
 
 
+def test_import_dry_run_mostra_matching_sem_menu_ou_download(tmp_path, capsys):
+    tidal = tidal_falso(tmp_path, [faixa(1, "Creep", "Radiohead")])
+    arq = tmp_path / "mix.txt"
+    arq.write_text(
+        "Radiohead - Creep\nArtista desconhecido - Faixa ausente\n",
+        encoding="utf-8",
+    )
+    resultado = run(
+        tidal.import_playlist_from_url_or_file(
+            str(arq),
+            dry_run=True,
+            perguntar=lambda _p: pytest.fail("dry-run não deve abrir menu"),
+        )
+    )
+
+    assert resultado is True
+    assert tidal.downloader.chamadas == []
+    assert not (tmp_path / "music" / "Playlist" / "mix").exists()
+    texto = capsys.readouterr().out
+    assert "PRÉVIA DA IMPORTAÇÃO" in texto
+    assert "Encontradas no Tidal" in texto
+    assert "Sem correspondência" in texto
+    assert "Nenhum arquivo de áudio ou .m3u8 foi criado" in texto
+
+
+def test_import_dry_run_zero_matches_ainda_e_previa_valida(tmp_path):
+    tidal = tidal_falso(tmp_path, [])
+    arq = tmp_path / "mix.txt"
+    arq.write_text("Artista desconhecido - Faixa ausente\n", encoding="utf-8")
+
+    resultado = run(
+        tidal.import_playlist_from_url_or_file(
+            str(arq),
+            dry_run=True,
+            perguntar=lambda _p: pytest.fail("dry-run não deve abrir menu"),
+        )
+    )
+
+    assert resultado is True
+    assert tidal.api.buscas
+    assert tidal.downloader.chamadas == []
+
+
+def test_import_dry_run_playlist_tidal_usa_ids_sem_matching(tmp_path):
+    tidal = tidal_falso(tmp_path, [faixa(1), faixa(2)])
+
+    resultado = run(
+        tidal.import_playlist_from_url_or_file(
+            "https://tidal.com/browse/playlist/abc-123",
+            dry_run=True,
+            perguntar=lambda _p: pytest.fail("dry-run não deve abrir menu"),
+        )
+    )
+
+    assert resultado is True
+    assert tidal.api.buscas == []
+    assert tidal.downloader.chamadas == []
+
+
 def test_import_link_listenbrainz(tmp_path, monkeypatch):
     tidal = tidal_falso(tmp_path, [faixa(1, "Creep", "Radiohead")])
 
@@ -664,6 +723,8 @@ def test_flags_iguais_as_do_qobuz():
     assert (args.directory, args.quality, args.max_workers) == ("/tmp/x", 2, 1)
     args = parser.parse_args(["ip", "mix.csv", "-n", "Nome", "--auto"])
     assert args.command == "ip" and args.name == "Nome" and args.auto is True
+    args = parser.parse_args(["import-playlist", "mix.csv", "--dry-run"])
+    assert args.dry_run is True
     # import-playlist NÃO recebe as comuns (como no qobuz).
     with pytest.raises(SystemExit):
         parser.parse_args(["import-playlist", "mix.csv", "-d", "/tmp/x"])
@@ -695,8 +756,10 @@ def test_cli_despacha_sync_e_import(monkeypatch):
         async def aclose(self):
             pass
 
-        async def import_playlist_from_url_or_file(self, source, name=None, auto=False):
-            chamadas.append(("import", source, name, auto))
+        async def import_playlist_from_url_or_file(
+            self, source, name=None, auto=False, dry_run=False
+        ):
+            chamadas.append(("import", source, name, auto, dry_run))
             return True
 
     async def sync_fake(tidal, url, auto_confirm=False):
@@ -708,9 +771,9 @@ def test_cli_despacha_sync_e_import(monkeypatch):
     settings = TidalDLSettings()
     args = SimpleNamespace(URL="https://tidal.com/browse/playlist/abc", yes=True)
     assert run(cli.run_online("sp", args, settings, {})) == 0
-    args = SimpleNamespace(SOURCE="mix.csv", name=None, auto=True)
+    args = SimpleNamespace(SOURCE="mix.csv", name=None, auto=True, dry_run=True)
     assert run(cli.run_online("ip", args, settings, {})) == 0
     assert chamadas == [
         ("sync", "https://tidal.com/browse/playlist/abc", True),
-        ("import", "mix.csv", None, True),
+        ("import", "mix.csv", None, True, True),
     ]
