@@ -358,14 +358,17 @@ def test_falha_de_tags_nao_conta_sucesso_e_retoma(tmp_path, monkeypatch):
         raise OSError("disco cheio")
 
     monkeypatch.setattr("tidal_dl.metadata.tag_file", tag_quebrada)
+    from tidal_dl.downloads import downloader as downloader_module
+
+    monkeypatch.setattr(downloader_module, "prepare_download_directory", None)
     res = run(sc.downloader().download_album(10))
     assert not res.ok and res.failed == 1
     assert "tags" in (res.tracks[0].error or "")
     nomes = _arquivos(sc.dir)
-    # Áudio preservado fora do nome final: a retomada não pula pelo
-    # "já existe" e o álbum não entra no banco de completos.
+    # Staging descartado: a retomada não pula pelo nome final e nenhuma
+    # mídia incompleta fica sob o nome definitivo.
     assert not any(n.endswith(".flac") for n in nomes)
-    assert any(n.endswith(".flac.incompleto") for n in nomes)
+    assert not any("tidal-stage" in n or n.endswith(".flac.incompleto") for n in nomes)
     assert "[INCOMPLETE]" in res.folder
     assert db.is_downloaded(sc.db, 10, "album", 4) is None
     payload = sentinel.read_sentinel(res.folder)
@@ -387,13 +390,37 @@ def test_falha_do_lrc_nao_conta_sucesso(tmp_path, monkeypatch):
         return original_open(path, *args, **kwargs)
 
     monkeypatch.setattr("builtins.open", open_quebrado)
+    from tidal_dl.downloads import downloader as downloader_module
+
+    monkeypatch.setattr(downloader_module, "prepare_download_directory", None)
     res = run(sc.downloader().download_album(10))
     assert not res.ok and res.failed == 1
     assert ".lrc" in (res.tracks[0].error or "")
     nomes = _arquivos(sc.dir)
     assert not any(n.endswith(".flac") for n in nomes)
-    assert any(n.endswith(".flac.incompleto") for n in nomes)
+    assert not any("tidal-stage" in n or n.endswith(".flac.incompleto") for n in nomes)
     assert db.is_downloaded(sc.db, 10, "album", 4) is None
+
+
+def test_falha_de_escrita_apos_bytes_descarta_audio_e_nao_conta_sucesso(tmp_path, monkeypatch):
+    from tidal_dl.downloads.downloader import Downloader
+
+    sc = Scenario(tmp_path, tracks=1, lyrics=False)
+
+    async def escrita_parcial(_self, _stream, tmp, _name, capa=""):
+        with open(tmp, "wb") as handle:
+            handle.write(b"bytes parciais antes do disco cheio")
+            handle.flush()
+        raise OSError("disco cheio depois de gravar bytes")
+
+    monkeypatch.setattr(Downloader, "_download_stream", escrita_parcial)
+    result = run(sc.downloader().download_album(10))
+
+    assert not result.ok and result.failed == 1 and not result.tracks[0].success
+    assert "disco cheio" in result.tracks[0].error
+    nomes = _arquivos(sc.dir)
+    assert not any(n.endswith((".flac", ".m4a", ".mp4")) for n in nomes)
+    assert not any("tidal-stage" in n or "~tmp_" in n for n in nomes)
 
 
 # ---------------------------------------------------------------------- 8

@@ -372,21 +372,35 @@ def test_album_so_de_videos_nao_ganha_tag_flac(tmp_path):
 
 def test_falha_no_destino_de_video_nao_bloqueia_audio_do_album(tmp_path, monkeypatch):
     from tidal_dl.downloads import downloader as downloader_module
-    from tidal_dl.downloads.downloader import Downloader
+    from ultra_core.auxiliares.destinos import DownloadDirectoryUnavailableError
 
     sc = _album_com_videos(Scenario(tmp_path, tracks=1), videos=1)
     target = tmp_path / "icloud-video-offline"
     fallback = tmp_path / "local-video-default"
     sc.settings.video_directory = str(target)
-    original_preflight = Downloader._preflight_download_root
+    original_prepare = downloader_module.prepare_download_directory
     errors = []
 
-    def preflight(path):
-        if os.path.abspath(path) in {os.path.abspath(target), os.path.abspath(fallback)}:
-            raise PermissionError(f"sem escrita: {path}")
-        return original_preflight(path)
+    def prepare(preferred, fallback_path, *, preferred_error=None):
+        candidates = (preferred, fallback_path)
+        if any(
+            path is not None
+            and any(
+                os.path.commonpath((os.path.abspath(path), os.path.abspath(root)))
+                == os.path.abspath(root)
+                for root in (target, fallback)
+            )
+            for path in candidates
+        ):
+            raise DownloadDirectoryUnavailableError(
+                str(preferred),
+                str(fallback_path),
+                PermissionError(f"sem escrita: {preferred}"),
+                PermissionError(f"sem escrita: {fallback_path}"),
+            )
+        return original_prepare(preferred, fallback_path, preferred_error=preferred_error)
 
-    monkeypatch.setattr(Downloader, "_preflight_download_root", staticmethod(preflight))
+    monkeypatch.setattr(downloader_module, "prepare_download_directory", prepare)
     monkeypatch.setattr(downloader_module, "default_video_folder", lambda: str(fallback))
     monkeypatch.setattr(downloader_module.ui, "error", lambda message: errors.append(str(message)))
     result = run(sc.downloader().download_album(10))

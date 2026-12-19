@@ -6,6 +6,8 @@
 - API, Apple/iTunes, auxiliares, biblioteca, configuração, downloads, letras, playlists, rede, tags e UI foram agrupados em subpacotes; imports antigos continuam funcionando. Pendências internas foram movidas para `docs/maintenance/todo.md`.
 - `library review [PASTA]`: auditoria local somente leitura de tags, capas, letras, temporários antigos e pastas vazias. `--duplicates` e `--catalog` são opcionais; JSON inclui todos os achados e HTML os achados locais. O relatório nunca sobrescreve um arquivo existente.
 - `tags --report` também identifica faixas sem letra embutida ou arquivo `.lrc`; um `.lrc` existente conta como letra.
+- Destinos de áudio e vídeo são testados antes da transferência; indisponibilidade usa o default do dispositivo/runtime nesta operação, com aviso, sem alterar a configuração.
+- Áudio, tags e LRC passam por staging; falhas de armazenamento não marcam sucesso nem provocam troca de destino, downgrade de qualidade ou retry de rede, e o arquivo final existente não é sobrescrito.
 
 ## [0.5.8.3] - 2026-12-18
 

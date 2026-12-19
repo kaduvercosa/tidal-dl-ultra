@@ -295,9 +295,51 @@ def test_sentinela_antiga_sem_qualidade_por_faixa(tmp_path):
         faixa.pop("quality", None)
     payload["quality"] = {"format": "FLAC", "bit_depth": 16, "sampling_rate": 44.1, "tier": "LOSSLESS"}
     sentinel.write_sentinel(res.folder, payload)
-    os.remove(os.path.join(res.folder, "02. Song2 🅴.flac"))
+    audio = os.path.join(res.folder, "02. Song2 🅴.flac")
+    lrc = os.path.splitext(audio)[0] + ".lrc"
+    os.remove(audio)
+    with open(lrc, "w", encoding="utf-8") as handle:
+        handle.write("[00:00.00]letra anterior\n")
     os.remove(sc.db)
     res2 = run(sc.downloader().download_album(10, force_album_dir=res.folder, only_track_ids={"2"}))
     assert res2.ok and res2.folder.endswith("[FLAC 24／96]")
+    letra_atualizada = open(lrc, encoding="utf-8").read()
+    assert "letra anterior" not in letra_atualizada
+    assert "la la" in letra_atualizada
     novo = sentinel.read_sentinel(res2.folder)
     assert novo["quality"]["quality_tag"] == "FLAC 24/96"
+
+
+def test_falha_publicar_audio_preserva_lrc_preexistente(tmp_path, monkeypatch):
+    from tidal_dl.downloads import downloader as downloader_module
+
+    sc = Scenario(tmp_path, tracks=1, max_workers=1)
+    inicial = run(sc.downloader().download_album(10))
+    audio = inicial.tracks[0].path
+    lrc = os.path.splitext(audio)[0] + ".lrc"
+    os.remove(audio)
+    letra_anterior = "[00:00.00]letra anterior\n"
+    with open(lrc, "w", encoding="utf-8") as handle:
+        handle.write(letra_anterior)
+
+    def falha_publicacao(_staged, _destination):
+        raise OSError("falha simulada ao publicar áudio")
+
+    monkeypatch.setattr(downloader_module, "_publish_no_replace", falha_publicacao)
+    resultado = run(
+        sc.downloader().download_album(10, force_album_dir=inicial.folder, only_track_ids={"1"})
+    )
+
+    assert not resultado.ok
+    lrcs = []
+    achados = []
+    for raiz, _dirs, nomes in os.walk(sc.dir):
+        for nome in nomes:
+            caminho = os.path.join(raiz, nome)
+            achados.append(nome)
+            if nome.endswith(".lrc"):
+                lrcs.append(caminho)
+    assert not any(nome.endswith(".flac") for nome in achados)
+    assert len(lrcs) == 1
+    assert open(lrcs[0], encoding="utf-8").read() == letra_anterior
+    assert not any(".tidal-stage-" in nome for nome in achados)

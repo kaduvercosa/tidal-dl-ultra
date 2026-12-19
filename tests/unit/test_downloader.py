@@ -593,6 +593,30 @@ def test_destino_novo_criavel_e_usado_sem_fallback(tmp_path):
     assert not list(novo.glob("~tmp_destination_check_*"))
 
 
+def test_api_destinos_faz_fallback_sem_alterar_raiz_configurada(tmp_path, monkeypatch):
+    from ultra_core.auxiliares import destinos
+    from tidal_dl.downloads import downloader as downloader_module
+
+    sc = Scenario(tmp_path, tracks=1)
+    preferred = tmp_path / "icloud-offline"
+    fallback = tmp_path / "local-default"
+    sc.settings.directory = str(preferred)
+    monkeypatch.setattr(downloader_module, "default_download_folder", lambda: str(fallback))
+    original_ensure = destinos.ensure_writable_directory
+
+    def ensure(path):
+        if os.path.abspath(path) == os.path.abspath(preferred):
+            raise PermissionError("volume não montado")
+        return original_ensure(path)
+
+    monkeypatch.setattr(destinos, "ensure_writable_directory", ensure)
+    dl = sc.downloader()
+
+    assert dl._effective_download_root(str(preferred), "áudio") == str(fallback)
+    assert fallback.is_dir()
+    assert dl.settings.directory == str(preferred)
+
+
 def test_audio_indisponivel_usa_default_so_na_operacao_e_guarda_artefatos(
     tmp_path, monkeypatch, capsys
 ):
@@ -605,6 +629,7 @@ def test_audio_indisponivel_usa_default_so_na_operacao_e_guarda_artefatos(
     sc.settings.video_directory = str(tmp_path / "video-configurado")
     config_original = sc.settings.directory
     original_preflight = Downloader._preflight_download_root
+    monkeypatch.setattr(downloader_module, "prepare_download_directory", None)
 
     def preflight(path):
         if os.path.abspath(path) == os.path.abspath(destino):
@@ -655,6 +680,7 @@ def test_video_indisponivel_usa_default_video_e_salva_sidecar_no_fallback(
     settings = TidalDLSettings(video_directory=str(target))
     settings.validate()
     original_preflight = Downloader._preflight_download_root
+    monkeypatch.setattr(downloader_module, "prepare_download_directory", None)
 
     def preflight(path):
         if os.path.abspath(path) == os.path.abspath(target):
@@ -682,6 +708,7 @@ def test_default_tambem_indisponivel_gera_erro_explicito(tmp_path, monkeypatch):
     fallback = tmp_path / "default"
     sc.settings.directory = str(target)
     dl = sc.downloader()
+    monkeypatch.setattr(downloader_module, "prepare_download_directory", None)
 
     def no_write(path):
         raise PermissionError(f"sem escrita: {path}")
@@ -736,4 +763,36 @@ def test_wrappers_de_download_isolam_settings_em_chamadas_concorrentes(tmp_path,
         "track_depois": track_root,
         "playlist_depois": playlist_root,
     }
+    assert dl.settings.directory == original_root
+
+
+def test_duas_chamadas_concorrentes_do_mesmo_downloader_isolam_raizes(tmp_path, monkeypatch):
+    sc = Scenario(tmp_path, tracks=1)
+    dl = sc.downloader()
+    original_root = sc.settings.directory
+    roots = iter((str(tmp_path / "raiz-a"), str(tmp_path / "raiz-b")))
+    monkeypatch.setattr(dl, "_effective_download_root", lambda *_a, **_kw: next(roots))
+    chegou = 0
+    ambas = asyncio.Event()
+    vistos = []
+
+    async def fake_download_track(_track_id):
+        nonlocal chegou
+        vistos.append(dl.settings.directory)
+        chegou += 1
+        if chegou == 2:
+            ambas.set()
+        await ambas.wait()
+        vistos.append(dl.settings.directory)
+        return dl.settings.directory
+
+    monkeypatch.setattr(dl, "_download_track", fake_download_track)
+
+    async def concurrent():
+        return await asyncio.gather(dl.download_track(1), dl.download_track(1))
+
+    assert run(concurrent()) == [str(tmp_path / "raiz-a"), str(tmp_path / "raiz-b")]
+    assert sorted(vistos) == sorted(
+        [str(tmp_path / "raiz-a"), str(tmp_path / "raiz-a"), str(tmp_path / "raiz-b"), str(tmp_path / "raiz-b")]
+    )
     assert dl.settings.directory == original_root

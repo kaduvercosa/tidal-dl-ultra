@@ -338,5 +338,7 @@ def test_verify_download_corrompido_vira_corrupt(tmp_path, monkeypatch):
     assert not res.ok
     achados = []
     for root, _dirs, files in os.walk(sc.dir):
-        achados += files
-    assert any(nome.endswith(".corrupt") for nome in achados)
+        achados.extend(os.path.relpath(os.path.join(root, nome), sc.dir) for nome in files)
+    assert not any(nome.endswith(".corrupt") for nome in achados)
+    assert not any(nome.endswith(".flac") for nome in achados)
+    assert not any(".tidal-stage-" in nome for nome in achados)

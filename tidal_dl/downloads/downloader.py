@@ -39,6 +39,14 @@ from ultra_core.biblioteca.nomes import (
     nome_pasta_album,
     pasta_disco,
 )
+try:
+    from ultra_core.auxiliares.destinos import (
+        DownloadDirectoryUnavailableError,
+        prepare_download_directory,
+    )
+except ImportError:  # ultra-core publicado antes da API de destinos (0.8.3)
+    DownloadDirectoryUnavailableError = None
+    prepare_download_directory = None
 
 from tidal_dl import rede, ui
 from tidal_dl.api import musicbrainz
@@ -725,6 +733,28 @@ def _sem_marcador_pasta(nome: str) -> str:
     return nome
 
 
+def _staging_path(destination: str) -> str:
+    """Reserva um staging exclusivo no mesmo diretório do destino final."""
+    directory = os.path.dirname(destination) or "."
+    extension = os.path.splitext(destination)[1]
+    fd, path = tempfile.mkstemp(prefix=".tidal-stage-", suffix=extension, dir=directory)
+    os.close(fd)
+    return path
+
+
+def _publish_no_replace(staged: str, destination: str) -> None:
+    """Publica por hard-link atômico, sem substituir arquivo de outra tarefa."""
+    os.link(staged, destination)
+    try:
+        os.unlink(staged)
+    except OSError:
+        # Não retorne erro deixando mídia publicada que o chamador contará
+        # como falha; reverta o link que acabamos de criar e propague.
+        with contextlib.suppress(OSError):
+            os.unlink(destination)
+        raise
+
+
 def _qualidade_sentinela(agregado: AgregadoQualidade) -> dict:
     """Agregado nas chaves da sentinela (``format`` + extras explícitos)."""
     dados = dict_agregado(agregado)
@@ -807,25 +837,77 @@ class Downloader:
             remove_quiet(probe)
 
     def _effective_download_root(self, root: str, kind: str, *, write_path: Optional[str] = None) -> str:
-        """Tenta destino selecionado e usa o default oficial só se falhar."""
+        """Prepara o destino resolvido pelo Tidal, com API comum ou preflight legado."""
         label = "directory" if kind == "áudio" else "video_directory"
         fallback_value = default_download_folder() if kind == "áudio" else default_video_folder()
+        target_error: Optional[Exception] = None
         try:
             target = normalizar_pasta_download(root, label)
-            actual_target = target
-            if kind == "vídeo":
-                music = os.path.abspath(os.path.expanduser(self.settings.directory))
-                if os.path.abspath(target) == music:
-                    actual_target = os.path.join(target, "Videos")
-            self._preflight_download_root(write_path or actual_target)
-            return target
-        except (OSError, ValueError) as target_error:
-            target = str(root)
+        except (OSError, ValueError) as exc:
+            target, target_error = str(root), exc
+        try:
+            fallback = normalizar_pasta_download(fallback_value, label)
+        except (OSError, ValueError) as fallback_error:
+            raise DownloadError(
+                f"Não foi possível gravar no destino de {kind} configurado {target!r} "
+                f"({target_error or 'destino não preparado'}); o default do dispositivo/runtime "
+                f"{fallback_value!r} também falhou ({fallback_error}). Nenhum arquivo foi salvo "
+                "fora desses destinos."
+            ) from fallback_error
+
+        def destino_video(path: str) -> str:
+            if kind != "vídeo":
+                return path
+            music = os.path.abspath(os.path.expanduser(self.settings.directory))
+            return os.path.join(path, "Videos") if os.path.abspath(path) == music else path
+
+        preferred_dir = destino_video(target) if target_error is None else None
+        fallback_dir = destino_video(fallback)
+        preferred_check = (write_path or preferred_dir) if target_error is None else None
+        fallback_check = (
+            self._rebase_destination(write_path, preferred_dir, fallback_dir)
+            if write_path and preferred_dir
+            else fallback_dir
+        )
+
+        if prepare_download_directory is not None:
             try:
-                fallback = normalizar_pasta_download(fallback_value, label)
-                if os.path.normcase(os.path.abspath(fallback)) == os.path.normcase(os.path.abspath(target)):
+                prepared = prepare_download_directory(
+                    preferred_check,
+                    fallback_check,
+                    preferred_error=target_error,
+                )
+            except DownloadDirectoryUnavailableError as exc:
+                raise DownloadError(
+                    f"Não foi possível gravar no destino de {kind} configurado {target!r} "
+                    f"({exc.preferred_error}); o default do dispositivo/runtime {fallback_value!r} "
+                    f"também falhou ({exc.fallback_error}). Nenhum arquivo foi salvo fora desses destinos."
+                ) from exc
+            effective = fallback if prepared.fallback_used else target
+            if prepared.fallback_used:
+                ui.warn(f"Destino de {kind} indisponível; usando fallback apenas nesta operação:")
+                ui.emit_always(
+                    f"  Configurado: {target}\n"
+                    f"  Efetivo: {effective}\n"
+                    f"  Motivo: {prepared.reason or target_error}\n"
+                    "  config.ini preservado."
+                )
+            return effective
+
+        # Compatibilidade com ultra-core 0.8.3 e instalações sem a API nova.
+        try:
+            if target_error is not None:
+                raise target_error
+            self._preflight_download_root(preferred_check or target)
+            return target
+        except (OSError, ValueError) as exc:
+            target_error = exc
+            try:
+                if os.path.normcase(os.path.abspath(fallback_check)) == os.path.normcase(
+                    os.path.abspath(preferred_check or target)
+                ):
                     raise OSError("o destino configurado coincide com o default e também não está disponível")
-                self._preflight_download_root(fallback)
+                self._preflight_download_root(fallback_check)
             except (OSError, ValueError) as fallback_error:
                 raise DownloadError(
                     f"Não foi possível gravar no destino de {kind} configurado {target!r} "
@@ -834,9 +916,7 @@ class Downloader:
                 ) from fallback_error
             ui.warn(f"Destino de {kind} indisponível; usando fallback apenas nesta operação:")
             ui.emit_always(
-                f"  Configurado: {target}\n"
-                f"  Efetivo: {fallback}\n"
-                f"  Motivo: {target_error}\n"
+                f"  Configurado: {target}\n  Efetivo: {fallback}\n  Motivo: {target_error}\n"
                 "  config.ini preservado."
             )
             return fallback
@@ -2357,6 +2437,8 @@ class Downloader:
             mb_task = asyncio.ensure_future(self._musicbrainz_ids(track, album))
         tmp = os.path.join(folder, f"{TMP_PREFIX}{track.id}.part")
         remux_tmp = os.path.join(folder, f"{TMP_PREFIX}{track.id}.flac")
+        staged_audio: Optional[str] = None
+        staged_lrc: Optional[str] = None
         sem_rede, sem_pos = self._sem_rede, self._sem_pos
         rede_presa = pos_presa = False
         try:
@@ -2486,6 +2568,8 @@ class Downloader:
             qualidade_real = combinar_qualidades(sondada, qualidade_playback)
 
             final = os.path.join(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
+            staged_audio = _staging_path(final)
+            os.replace(audio_path, staged_audio)
             musicbrainz_ids = None
             if mb_task is not None:
                 with contextlib.suppress(Exception):
@@ -2524,18 +2608,14 @@ class Downloader:
                     track_number=numero_tag if numero_tag is not None else numero_continuo,
                 )
 
-            os.replace(audio_path, final)
-            # Falha de pós-processamento (tags/.lrc) NÃO conta sucesso:
-            # sem isso a faixa entrava no banco/sentinela como completa
-            # e nunca era retomada. O desfecho é falha (abaixo), com o
-            # áudio guardado fora do nome final p/ a retomada não pular
-            # pelo "já existe".
+            # Todo pós-processamento ocorre no staging. O nome final não
+            # aparece até tags, sidecar e verificação terem terminado.
             falhas_pos: list[str] = []
             if tags is not None:
                 try:
                     await asyncio.to_thread(
                         metadata.tag_file,
-                        final,
+                        staged_audio,
                         tags,
                         cover if self.settings.embed_art else None,
                         settings=self.settings,
@@ -2550,9 +2630,10 @@ class Downloader:
             if lrc and self.settings.save_lrc:
                 caminho_lrc = os.path.splitext(final)[0] + ".lrc"
                 try:
+                    staged_lrc = _staging_path(caminho_lrc)
                     # .lrc do qobuz/núcleo: cabeçalho [by:]/[la:] e marcas
                     # normalizadas (a tag guarda o texto da fonte).
-                    with open(caminho_lrc, "w", encoding="utf-8") as fh:
+                    with open(staged_lrc, "w", encoding="utf-8") as fh:
                         fh.write(
                             lyr.conteudo_arquivo_lrc(
                                 lrc,
@@ -2561,29 +2642,37 @@ class Downloader:
                             )
                         )
                 except OSError as exc:
-                    remove_quiet(caminho_lrc)  # .lrc parcial não fica
+                    if staged_lrc:
+                        remove_quiet(staged_lrc)
+                        staged_lrc = None
                     falhas_pos.append(f"falha ao gravar .lrc ({exc})")
             # Probe final (mutagen, sem ffprobe): confirma a real no
-            # arquivo já nomeado/tagueado.
-            sondada_final = await asyncio.to_thread(sondar_qualidade, final)
+            # staging já tagueado, ainda fora do nome final.
+            sondada_final = await asyncio.to_thread(sondar_qualidade, staged_audio)
             qualidade_real = combinar_qualidades(sondada_final, qualidade_real)
             bit_depth, rate = qualidade_real.bits, qualidade_real.taxa_hz
 
-            if self.settings.verify_after_download and not await self._verificar_audio(final, label):
-                with contextlib.suppress(OSError):
-                    os.replace(final, final + ".corrupt")
-                raise DownloadError("verificação de áudio falhou (arquivo guardado como .corrupt)")
+            if self.settings.verify_after_download and not await self._verificar_audio(staged_audio, label):
+                raise DownloadError("verificação de áudio falhou")
             if falhas_pos:
-                # Fora do nome final: sentinela/banco registram a falha
-                # e a retomada (mesmo comando ou `retry`) baixa de novo
-                # em vez de pular pelo arquivo existente sem tags/.lrc.
-                guardado = final + ".incompleto"
-                try:
-                    os.replace(final, guardado)
-                    detalhe = f"áudio guardado como {os.path.basename(guardado)}"
-                except OSError as exc:
-                    detalhe = f"não foi possível renomear o áudio ({exc})"
-                raise DownloadError("; ".join(falhas_pos) + f" ({detalhe}; rode de novo para retomar)")
+                raise DownloadError("; ".join(falhas_pos) + " (staging descartado; rode de novo para retomar)")
+
+            audio_publicado = False
+            try:
+                _publish_no_replace(staged_audio, final)
+                staged_audio = None
+                audio_publicado = True
+                if staged_lrc:
+                    caminho_lrc_publicado = os.path.splitext(final)[0] + ".lrc"
+                    # O sidecar pode existir de uma tentativa anterior. Troca
+                    # atômica preserva o arquivo antigo se falhar e só ocorre
+                    # depois que a mídia sem sobrescrita já foi publicada.
+                    os.replace(staged_lrc, caminho_lrc_publicado)
+                    staged_lrc = None
+            except OSError:
+                if audio_publicado:
+                    remove_quiet(final)
+                raise
             result.success = True
             result.path = final
             result.quality = stream.quality
@@ -2678,6 +2767,10 @@ class Downloader:
                 sem_pos.release()
             remove_quiet(tmp)
             remove_quiet(remux_tmp)
+            if staged_audio:
+                remove_quiet(staged_audio)
+            if staged_lrc:
+                remove_quiet(staged_lrc)
             if self.settings.delay:
                 await self._sleep(self.settings.delay)
         return result
@@ -4411,6 +4504,7 @@ class Downloader:
             return False
         except (OSError, NotImplementedError) as exc:
             logger.debug("ffmpeg indisponível para remux de vídeo: %s", exc)
+            remove_quiet(dst)
             return False
         if proc.returncode != 0 or not os.path.exists(dst) or os.path.getsize(dst) == 0:
             logger.debug("ffmpeg (vídeo) falhou no remux (código %s)", proc.returncode)
