@@ -25,7 +25,7 @@ from typing import Any, Optional
 from tidal_dl import assistente, perfil, ui
 from tidal_dl import db as dbm
 from tidal_dl.auth import METHOD_DEVICE, METHOD_PKCE, CredentialStore
-from tidal_dl.commands import build_parser
+from .commands import build_parser
 from tidal_dl.constants import DEFAULT_FOLDER, DEFAULT_TRACK, QUALITY_LABELS, TMP_PREFIX
 from tidal_dl.core import TidalDL, read_url_file
 from tidal_dl.exceptions import (

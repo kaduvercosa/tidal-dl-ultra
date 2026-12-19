@@ -110,15 +110,15 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = [
     "tidal_dl.cli",
-    "tidal_dl.color",
-    "tidal_dl.core",
-    "tidal_dl.downloader",
-    "tidal_dl.favorites_sync",
-    "tidal_dl.fuzzy",
-    "tidal_dl.lyrics_cmd",
-    "tidal_dl.manifest",
-    "tidal_dl.models",
-    "tidal_dl.progress",
+    "tidal_dl.ui.color",
+    "tidal_dl.nucleo.core",
+    "tidal_dl.downloads.downloader",
+    "tidal_dl.biblioteca.favorites_sync",
+    "tidal_dl.auxiliares.fuzzy",
+    "tidal_dl.letras.lyrics_cmd",
+    "tidal_dl.downloads.manifest",
+    "tidal_dl.api.models",
+    "tidal_dl.ui.progress_tracker",
     "tidal_dl.ui",
 ]
 ignore_errors = true
