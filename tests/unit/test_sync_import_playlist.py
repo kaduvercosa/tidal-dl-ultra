@@ -51,6 +51,15 @@ class DownloaderFalso:
         self.chamadas = []
         self.falhar_ids = set(falhar_ids)
 
+    @staticmethod
+    def _effective_download_root(root, _kind, *, write_path=None):
+        os.makedirs(write_path or root, exist_ok=True)
+        return root
+
+    @staticmethod
+    def _preflight_download_root(path):
+        os.makedirs(path, exist_ok=True)
+
     async def download_playlist_tracks(self, title, tracks, folder, **kw):
         self.chamadas.append((title, list(tracks), folder, kw))
         os.makedirs(folder, exist_ok=True)
@@ -659,6 +668,59 @@ def test_sync_pasta_padrao_e_a_do_dl(tmp_path, monkeypatch):
     assert ok is True
     pasta = tidal.downloader.chamadas[0][2]
     assert pasta.endswith(os.path.join("Playlist", "Minha Lista"))
+
+
+def test_sync_fallback_preflighta_antes_do_scan_e_rebaseia_so_paths_internos(tmp_path, monkeypatch):
+    old_root = str(tmp_path / "offline")
+    fallback = str(tmp_path / "local" / "TidalDownloads")
+    target_original = os.path.join(old_root, "Playlist", "Minha Lista")
+    external = str(tmp_path / "externo" / "Art - Song2.flac")
+    tidal = tidal_falso(tmp_path, [faixa(1), faixa(2), faixa(3)])
+    tidal.settings.directory = old_root
+    tidal.downloader._effective_download_root = lambda root, kind, *, write_path=None: fallback
+    scans = []
+
+    def scan(path):
+        scans.append(path)
+        return (
+            {"1": [os.path.join(target_original, "Art - Song1.flac")], "2": [external]},
+            [],
+        )
+
+    monkeypatch.setattr(sp, "_scan_local_tracks", scan)
+    ok = run(sp.sync_playlist(tidal, "https://tidal.com/browse/playlist/abc", auto_confirm=True))
+
+    assert ok is True
+    expected_target = os.path.join(fallback, "Playlist", "Minha Lista")
+    assert scans == [expected_target]
+    _title, _tracks, folder, kw = tidal.downloader.chamadas[0]
+    assert folder == expected_target
+    assert kw["effective_root"] == fallback
+    assert kw["header_rows"][-1] == ("Destino", expected_target)
+    assert kw["caminhos_existentes"] == {
+        1: os.path.join(fallback, "Playlist", "Minha Lista", "Art - Song1.flac"),
+        2: external,
+    }
+    assert sp._rebase_if_under_root(external, old_root, fallback) == external
+    assert sp._rebase_target(external, old_root, fallback) == os.path.join(fallback, "Art - Song2.flac")
+
+
+def test_sync_default_indisponivel_nao_escaneia_nem_remove(tmp_path, monkeypatch):
+    from tidal_dl.exceptions import DownloadError
+
+    path = str(tmp_path / "music" / "Playlist" / "Minha Lista")
+    orphan = _arquivo(path, "Art - Song9.flac")
+    _tags_por_nome(monkeypatch, {"Art - Song9.flac": {"id": "9"}})
+    tidal = tidal_falso(tmp_path, [faixa(1)])
+
+    def no_root(_root, _kind, *, write_path=None):
+        raise DownloadError("destino e default indisponíveis")
+
+    tidal.downloader._effective_download_root = no_root
+    monkeypatch.setattr(sp, "_scan_local_tracks", lambda _path: pytest.fail("não deve escanear"))
+    assert run(sp.sync_playlist(tidal, "https://tidal.com/browse/playlist/abc", pasta_destino=path, auto_confirm=True)) is False
+    assert os.path.isfile(orphan)
+    assert tidal.downloader.chamadas == []
 
 
 def test_integracao_import_e_sync_com_tidal_falso(tmp_path):

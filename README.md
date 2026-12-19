@@ -84,6 +84,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 
 Dicas para o a-Shell:
 * `directory`/`video_directory` com `~/...` (ex.: `~/TidalDownloads`) são entendidos como dentro de `~/Documents` — o `~` do shell —, não na raiz do container do app (o `$HOME` do Python, onde gravar dá `[Errno 1] Operation not permitted`). Caminho absoluto de container antigo, sem `/Documents`, também é remapeado para `~/Documents`; pasta externa (iCloud/Arquivos) fica onde está. Configs que ainda apontem para o padrão legado `TidalVideos` migram para `TIDAL Vídeos` ao lado de `directory`; pastas personalizadas continuam intactas.
+* O destino configurado/fornecido é tentado primeiro: pastas ausentes criáveis são criadas e usadas. Antes de baixar, o programa testa a escrita; se o destino estiver indisponível (por exemplo, iCloud Drive não montado/autorizado), usa nesta operação o default do projeto (áudio em `$TIDAL_DL_IOS_HOME/TidalDownloads` ou `~/Documents/TidalDownloads`; vídeo em `$TIDAL_DL_IOS_HOME/TIDAL Vídeos` ou `~/Documents/TIDAL Vídeos` no a-Shell; nos demais SOs, `TidalDownloads` e `TIDAL Vídeos` relativos ao diretório de trabalho/runtime), com aviso do motivo e caminho efetivo. A mídia e os artefatos do download acompanham esse destino; `config.ini` não é alterado. Se também não for possível gravar no default, o download informa erro explícito.
 * Deixe a tela ligada durante downloads longos (o iOS suspende apps em segundo plano).
 * Em rede móvel ruim use `--concurrency 1`.
 * `python -m tidal_dl doctor` mostra o que falta, sem mexer em nada.
@@ -240,7 +241,7 @@ tidal-dl inspect [ARQUIVO_OU_PASTA] [--resumo] [--auditar] [--json] [--completo]
 
 **Exportar playlist TIDAL: `export-playlist`.** Salva título, artista, álbum e ISRC em um manifesto JSON `ultra-playlist` (sem áudio ou credenciais), preservando a ordem das faixas. O mesmo arquivo pode ser importado pelo qobuz-dl-ultra ou pelo tidal-dl-ultra. O comando não substitui arquivos existentes, a menos que você passe `--force`.
 
-**Sincronizar playlist: `sync-playlist URL`.** Compara a playlist do Tidal com a pasta local (a mesma do `dl` de playlist): baixa o que falta, move o que saiu para `_removidas/` dentro da pasta (nada é apagado; `-y` pula a confirmação) e reescreve o `.m3u8` na ordem da playlist. Arquivo sem tag `TIDALTRACKID` é reconhecido por ISRC ou título+artista e nunca é removido; remoção só acontece depois que todos os downloads novos dão certo.
+**Sincronizar playlist: `sync-playlist URL`.** Compara a playlist do Tidal com a pasta local (a mesma do `dl` de playlist): valida o destino efetivo antes de escanear, baixa o que falta, move o que saiu para `_removidas/` dentro da pasta (nada é apagado; `-y` pula a confirmação) e reescreve o `.m3u8` na ordem da playlist. Se o destino configurado estiver indisponível, o scan e as ações usam o fallback local anunciado; se nem ele for gravável, a sincronização termina sem escanear nem remover arquivos. Arquivo sem tag `TIDALTRACKID` é reconhecido por ISRC ou título+artista e nunca é removido; remoção só acontece depois que todos os downloads novos dão certo.
 
 `duplicates` nunca apaga: `--mover` leva as sobras para `PASTA/_duplicatas` (com diário para `--desfazer`). `organize` reaplica os formatos às tags locais sem rede, sem sobrescrever destinos e com journal de undo ao lado do `config.ini`.
 

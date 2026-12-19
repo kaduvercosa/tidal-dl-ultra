@@ -2,6 +2,7 @@
 capa com og_cover, ALL_PROXY e código morto removido."""
 
 import asyncio
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -167,8 +168,20 @@ def _tidal_playlist(tmp_path, faixas):
         async def get_playlist_tracks(self, uuid):
             return list(faixas)
 
+    def effective_root(root, _kind, *, write_path=None):
+        os.makedirs(write_path or root, exist_ok=True)
+        return root
+
+    def preflight(path):
+        os.makedirs(path, exist_ok=True)
+
     return SimpleNamespace(
-        api=Api(), downloader=SimpleNamespace(), settings=TidalDLSettings(directory=str(tmp_path))
+        api=Api(),
+        downloader=SimpleNamespace(
+            _effective_download_root=effective_root,
+            _preflight_download_root=preflight,
+        ),
+        settings=TidalDLSettings(directory=str(tmp_path)),
     )
 
 

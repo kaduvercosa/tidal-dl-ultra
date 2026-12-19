@@ -4,6 +4,8 @@
 
 Com `--atalho`, o download roda dentro da ação **Execute Long Command** do a-Shell e avisa cada etapa no banner do iOS (barra de progresso e Dynamic Island).
 
+O caminho de download escolhido é tentado normalmente, inclusive se for uma pasta externa/iCloud. Pastas que ainda não existem são criadas se possível. Se iCloud ou outro destino não puder ser acessado ou escrito, a mídia segue para o default local (`$TIDAL_DL_IOS_HOME/TidalDownloads` e `$TIDAL_DL_IOS_HOME/TIDAL Vídeos`, ou `~/Documents/TidalDownloads` e `~/Documents/TIDAL Vídeos` quando o a-Shell é detectado sem essa variável), com aviso do motivo e do caminho usado. Essa escolha é temporária para a operação e não altera o `config.ini`; se nem o default puder ser escrito, o download informa erro.
+
 ```bash
 # No Atalho, em "Execute Long Command" (todos os links num comando só):
 tidal-dl dl --atalho "LINK1" "LINK2" "LINK3"

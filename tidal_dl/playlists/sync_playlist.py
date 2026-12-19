@@ -40,7 +40,7 @@ from tidal_dl import ui
 from tidal_dl.api.models import Track
 from tidal_dl.auxiliares.utils import parse_url
 from tidal_dl.biblioteca.identidade import chave_texto, normalizar_isrc
-from tidal_dl.nucleo.exceptions import TidalDLException
+from tidal_dl.nucleo.exceptions import DownloadError, TidalDLException
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +183,31 @@ def _remove_link(folder: str, track_id: str) -> None:
     os.replace(tmp, path)
 
 
+def _rebase_if_under_root(path: str, old_root: str, new_root: str) -> str:
+    """Rebaseia somente caminhos pertencentes ao root original."""
+    path_abs = os.path.abspath(path)
+    old_abs = os.path.abspath(old_root)
+    try:
+        if os.path.commonpath((path_abs, old_abs)) != old_abs:
+            return path
+    except ValueError:
+        return path
+    return os.path.join(new_root, os.path.relpath(path_abs, old_abs))
+
+
+def _rebase_target(path: str, old_root: str, new_root: str) -> str:
+    """Rebaseia destino interno; um destino externo cai no root efetivo por basename."""
+    rebased = _rebase_if_under_root(path, old_root, new_root)
+    if rebased != path:
+        return rebased
+    try:
+        if os.path.commonpath((os.path.abspath(path), os.path.abspath(new_root))) == os.path.abspath(new_root):
+            return path
+    except ValueError:
+        pass
+    return os.path.join(new_root, os.path.basename(path.rstrip(os.sep)))
+
+
 # ------------------------------------------------------------------ remoção
 def _destino_livre(pasta: str, nome: str) -> str:
     base, ext = os.path.splitext(nome)
@@ -267,6 +292,7 @@ async def sync_playlist(
         ui.warn("A playlist do Tidal está vazia. Nada para sincronizar (e nada local é removido).")
         return False
 
+    old_root = tidal.settings.directory
     if pasta_destino:
         target = pasta_destino
     else:
@@ -276,9 +302,31 @@ async def sync_playlist(
             playlist_id=uuid,
             creator=playlist.creator,
         )
-        target = os.path.join(tidal.settings.directory, rel)
+        target = os.path.join(old_root, rel)
+    try:
+        # Sem escrita no destino não se pode inferir que arquivos locais
+        # devam ser removidos; o preflight vem antes do scan e do resumo.
+        effective_root = tidal.downloader._effective_download_root(
+            old_root, "áudio", write_path=target
+        )
+    except DownloadError as exc:
+        ui.error(str(exc))
+        return False
+    if effective_root != old_root:
+        target = _rebase_target(target, old_root, effective_root)
+        try:
+            # O fallback-root foi testado pelo resolver; valide também a
+            # subpasta final antes de escanear ou tomar decisões destrutivas.
+            tidal.downloader._preflight_download_root(target)
+        except OSError as exc:
+            ui.error(f"O destino efetivo de sync-playlist não está gravável ({target}): {exc}. Nada foi removido.")
+            return False
     ap.emitir(ap.pares([("Pasta", target)]))
-    os.makedirs(target, exist_ok=True)
+    try:
+        os.makedirs(target, exist_ok=True)
+    except OSError as exc:
+        ui.error(f"Não consegui criar a pasta efetiva da playlist em {target}: {exc}. Nada foi removido.")
+        return False
 
     ui.step("[2/4] Escaneando pasta local...")
     local_tracks, sem_tag = await asyncio.to_thread(_scan_local_tracks, target)
@@ -331,6 +379,11 @@ async def sync_playlist(
             existentes[int(tid)] = linked[tid]
         elif tid in reconhecidos:
             existentes[int(tid)] = reconhecidos[tid]
+    if effective_root != old_root:
+        existentes = {
+            tid: _rebase_if_under_root(path, old_root, effective_root)
+            for tid, path in existentes.items()
+        }
     ordem = list(remote.values())
 
     if not to_download_ids and not orphan_files:
@@ -399,6 +452,7 @@ async def sync_playlist(
             total_indice=len(ordem),
             ordem_m3u=ordem,
             caminhos_existentes=existentes,
+            effective_root=effective_root,
             # Sync quer a playlist na pasta dela: --playlist-as-albums
             # e os filtros de seleção são do dl, não da sincronização.
             como_albuns=False,

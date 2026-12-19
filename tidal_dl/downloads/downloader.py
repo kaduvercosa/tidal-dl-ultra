@@ -21,10 +21,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
+import copy
 import json
 import logging
 import os
 import re
+import tempfile
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
@@ -46,6 +49,8 @@ from tidal_dl.apple.cover import ClienteHttpTidal, get_apple_hq_cover, preparar_
 from tidal_dl.auxiliares import events, postprocess, vigia
 from tidal_dl.auxiliares.utils import (
     cover_url,
+    default_download_folder,
+    default_video_folder,
     encontrar_binario,
     human_size,
     normalizar_pasta_download,
@@ -743,6 +748,9 @@ class Downloader:
         # trabalho devolve o erro nomeando o caminho.
         settings._normalizar_pastas(estrito=False)
         self.settings = settings
+        self._settings_context: contextvars.ContextVar[Optional[TidalDLSettings]] = contextvars.ContextVar(
+            f"tidal_settings_{id(self)}", default=None
+        )
         self.db_path = None if settings.no_database else db_path
         self._sleep = sleep
         self._album_cache: dict[int, Album] = {}
@@ -768,6 +776,191 @@ class Downloader:
         # Pipeline: semáforos de rede/pós-processamento da rodada atual.
         self._sem_rede: Optional[asyncio.Semaphore] = None
         self._sem_pos: Optional[asyncio.Semaphore] = None
+
+    @property
+    def settings(self) -> TidalDLSettings:
+        """Settings desta operação, isoladas por contexto asyncio quando há fallback."""
+        context = getattr(self, "_settings_context", None)
+        local = context.get() if context is not None else None
+        return local or self._base_settings
+
+    @settings.setter
+    def settings(self, value: TidalDLSettings) -> None:
+        self._base_settings = value
+
+    def _settings_operation(self) -> tuple[TidalDLSettings, contextvars.Token]:
+        """Cria override local sem alterar settings compartilhadas pelo Downloader."""
+        local = copy.copy(self.settings)
+        return local, self._settings_context.set(local)
+
+    @staticmethod
+    def _preflight_download_root(path: str) -> None:
+        """Cria o root ausente e prova uma escrita real antes do download."""
+        os.makedirs(path, exist_ok=True)
+        fd, probe = tempfile.mkstemp(prefix="~tmp_destination_check_", dir=path)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(b"ok")
+                handle.flush()
+                os.fsync(handle.fileno())
+        finally:
+            remove_quiet(probe)
+
+    def _effective_download_root(self, root: str, kind: str, *, write_path: Optional[str] = None) -> str:
+        """Tenta destino selecionado e usa o default oficial só se falhar."""
+        label = "directory" if kind == "áudio" else "video_directory"
+        fallback_value = default_download_folder() if kind == "áudio" else default_video_folder()
+        try:
+            target = normalizar_pasta_download(root, label)
+            actual_target = target
+            if kind == "vídeo":
+                music = os.path.abspath(os.path.expanduser(self.settings.directory))
+                if os.path.abspath(target) == music:
+                    actual_target = os.path.join(target, "Videos")
+            self._preflight_download_root(write_path or actual_target)
+            return target
+        except (OSError, ValueError) as target_error:
+            target = str(root)
+            try:
+                fallback = normalizar_pasta_download(fallback_value, label)
+                if os.path.normcase(os.path.abspath(fallback)) == os.path.normcase(os.path.abspath(target)):
+                    raise OSError("o destino configurado coincide com o default e também não está disponível")
+                self._preflight_download_root(fallback)
+            except (OSError, ValueError) as fallback_error:
+                raise DownloadError(
+                    f"Não foi possível gravar no destino de {kind} configurado {target!r} "
+                    f"({target_error}); o default do dispositivo/runtime {fallback_value!r} "
+                    f"também falhou ({fallback_error}). Nenhum arquivo foi salvo fora desses destinos."
+                ) from fallback_error
+            ui.warn(f"Destino de {kind} indisponível; usando fallback apenas nesta operação:")
+            ui.emit_always(
+                f"  Configurado: {target}\n"
+                f"  Efetivo: {fallback}\n"
+                f"  Motivo: {target_error}\n"
+                "  config.ini preservado."
+            )
+            return fallback
+
+    @staticmethod
+    def _rebase_destination(path: str, old_root: str, new_root: str) -> str:
+        """Mantém a posição relativa do artefato ao trocar o root por fallback."""
+        old_abs = os.path.abspath(old_root)
+        path_abs = os.path.abspath(path)
+        try:
+            relative = os.path.relpath(path_abs, old_abs)
+            if relative == os.pardir or relative.startswith(os.pardir + os.sep):
+                relative = os.path.basename(path.rstrip(os.sep))
+        except ValueError:
+            relative = os.path.basename(path.rstrip(os.sep))
+        return os.path.join(new_root, relative)
+
+    async def download_album(
+        self,
+        album_id: Any,
+        *,
+        only_track_ids: Optional[set[str]] = None,
+        force_album_dir: Optional[str] = None,
+        suppress_header: bool = False,
+        suppress_summary: bool = False,
+    ) -> AlbumResult:
+        """Executa um download com roots efetivos temporários, sem salvar config."""
+        local_settings, token = self._settings_operation()
+        try:
+            old_audio, old_video = local_settings.directory, local_settings.video_directory
+            audio_root = self._effective_download_root(old_audio, "áudio")
+            local_settings.directory = audio_root
+            video_preflight_error = ""
+            prefetched = await self.api.get_album_with_items(album_id)
+            _album, _tracks, videos = prefetched
+            video_root = old_video
+            if videos:
+                video_target = old_video
+                if os.path.abspath(old_video) == os.path.abspath(old_audio):
+                    video_target = os.path.join(old_video, "Videos")
+                try:
+                    video_root = self._effective_download_root(video_target, "vídeo")
+                except DownloadError as exc:
+                    # Vídeo é opcional por item: a indisponibilidade do destino não
+                    # pode impedir o álbum de áudio, nem tentar outro caminho.
+                    video_root = video_target
+                    video_preflight_error = str(exc)
+            local_settings.video_directory = video_root
+            if force_album_dir and audio_root != old_audio:
+                force_album_dir = self._rebase_destination(force_album_dir, old_audio, audio_root)
+            return await self._download_album(
+                album_id,
+                only_track_ids=only_track_ids,
+                force_album_dir=force_album_dir,
+                suppress_header=suppress_header,
+                suppress_summary=suppress_summary,
+                prefetched_items=prefetched,
+                video_preflight_error=video_preflight_error,
+            )
+        finally:
+            self._settings_context.reset(token)
+
+    async def download_track(self, track_id: Any) -> AlbumResult:
+        local_settings, token = self._settings_operation()
+        try:
+            old_root = local_settings.directory
+            effective = self._effective_download_root(old_root, "áudio")
+            local_settings.directory = effective
+            return await self._download_track(track_id)
+        finally:
+            self._settings_context.reset(token)
+
+    async def download_playlist_tracks(
+        self,
+        title: str,
+        tracks: list[Track],
+        folder: str,
+        *,
+        creator: str = "",
+        header_kind: str = "PLAYLIST",
+        header_rows: Optional[list[tuple[str, str]]] = None,
+        indices: Optional[list[int]] = None,
+        total_indice: Optional[int] = None,
+        ordem_m3u: Optional[list[Track]] = None,
+        caminhos_existentes: Optional[dict[int, str]] = None,
+        write_m3u: bool = True,
+        aplicar_filtros: bool = False,
+        como_albuns: Optional[bool] = None,
+        effective_root: Optional[str] = None,
+    ) -> AlbumResult:
+        local_settings, token = self._settings_operation()
+        try:
+            old_root = local_settings.directory
+            effective = effective_root or self._effective_download_root(old_root, "áudio", write_path=folder)
+            if effective_root is None and effective != old_root:
+                folder = self._rebase_destination(folder, old_root, effective)
+            local_settings.directory = effective
+            return await self._download_playlist_tracks(
+                title,
+                tracks,
+                folder,
+                creator=creator,
+                header_kind=header_kind,
+                header_rows=header_rows,
+                indices=indices,
+                total_indice=total_indice,
+                ordem_m3u=ordem_m3u,
+                caminhos_existentes=caminhos_existentes,
+                write_m3u=write_m3u,
+                aplicar_filtros=aplicar_filtros,
+                como_albuns=como_albuns,
+            )
+        finally:
+            self._settings_context.reset(token)
+
+    async def download_video(self, video_id: Any) -> AlbumResult:
+        local_settings, token = self._settings_operation()
+        try:
+            old_root = local_settings.video_directory
+            effective = self._effective_download_root(old_root, "vídeo")
+            local_settings.video_directory = effective
+            return await self._download_video(video_id)
+        finally:
+            self._settings_context.reset(token)
 
     def _video_root(self) -> str:
         # Settings já normalizadas na partida (~/... do a-Shell em
@@ -2838,7 +3031,7 @@ class Downloader:
             faixas = await self._faixas_do_album(album)
         return None, metadata.total_do_disco(track, album, faixas)
 
-    async def download_album(
+    async def _download_album(
         self,
         album_id: Any,
         *,
@@ -2846,6 +3039,8 @@ class Downloader:
         force_album_dir: Optional[str] = None,
         suppress_header: bool = False,
         suppress_summary: bool = False,
+        prefetched_items: Optional[tuple] = None,
+        video_preflight_error: str = "",
     ) -> AlbumResult:
         """Baixa um álbum inteiro -- ou, no `retry`, só as faixas pedidas.
 
@@ -2865,7 +3060,7 @@ class Downloader:
         descobre pelo `.report.json`. O banco de dedup continua só para
         álbum completo: parcial não entra, senão o `dl` pularia o resto.
         """
-        album, tracks, videos = await self.api.get_album_with_items(album_id)
+        album, tracks, videos = prefetched_items or await self.api.get_album_with_items(album_id)
         self._album_cache[album.id] = album
         result = AlbumResult(album.id, album.full_title, album.album_artist)
         album_quality = effective_quality(album, self.settings.quality)
@@ -3254,16 +3449,21 @@ class Downloader:
         for index, video in enumerate(videos, start=1):
             if not selecionado("vídeo", video):
                 continue
-            jobs.append(
-                self._download_video_one(
-                    video,
-                    video_dir,
-                    album=album,
-                    cover=cover,
-                    label=video.full_title,
-                    indice=ui.format_index(index, len(videos)),
+            if video_preflight_error:
+                erro = f"Destino de vídeo indisponível para {video.full_title}: {video_preflight_error}"
+                ui.error(f"{erro} O vídeo não foi gravado; o áudio do álbum continua normalmente.")
+                jobs.append(asyncio.sleep(0, result=TrackResult(video.id, video.full_title, error=erro)))
+            else:
+                jobs.append(
+                    self._download_video_one(
+                        video,
+                        video_dir,
+                        album=album,
+                        cover=cover,
+                        label=video.full_title,
+                        indice=ui.format_index(index, len(videos)),
+                    )
                 )
-            )
             job_keys.append(("vídeo", str(video.id)))
         inicio_album = time.monotonic()
         try:
@@ -3283,7 +3483,7 @@ class Downloader:
                 for filename in files:
                     if filename.startswith(TMP_PREFIX):
                         remove_quiet(os.path.join(root, filename))
-            if os.path.isdir(self._video_root()):
+            if not video_preflight_error and os.path.isdir(self._video_root()):
                 for root, _dirs, files in os.walk(self._video_root()):
                     for filename in files:
                         if filename.startswith(TMP_PREFIX):
@@ -3574,7 +3774,7 @@ class Downloader:
                 release_date=album.release_date,
             )
 
-    async def download_track(self, track_id: Any) -> AlbumResult:
+    async def _download_track(self, track_id: Any) -> AlbumResult:
         track = await self.api.get_track(track_id)
         album = await self._album_for(track)
         result = AlbumResult(track.album_id, album.full_title, album.album_artist)
@@ -3862,7 +4062,7 @@ class Downloader:
             fh.write("\n".join(linhas) + "\n")
         return caminho
 
-    async def download_playlist_tracks(
+    async def _download_playlist_tracks(
         self,
         title: str,
         tracks: list[Track],
@@ -4417,7 +4617,7 @@ class Downloader:
             remove_quiet(tmp)
         return result
 
-    async def download_video(self, video_id: Any) -> AlbumResult:
+    async def _download_video(self, video_id: Any) -> AlbumResult:
         video = await self.api.get_video(video_id)
         result = AlbumResult(video.id, video.full_title, video.artist_names)
         video_dir = self._video_root()

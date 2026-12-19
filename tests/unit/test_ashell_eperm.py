@@ -323,18 +323,27 @@ def test_makedirs_da_faixa_e_do_video_falham_no_item(tmp_path):
     assert not res.success and res.error
 
 
-def test_pasta_de_trabalho_antes_do_cabecalho_erro_nomeia_caminho(tmp_path, capsys):
+def test_destino_inacessivel_antes_do_cabecalho_usa_default_local(tmp_path, capsys, monkeypatch):
     sc = Scenario(tmp_path, tracks=2)
     arquivo = tmp_path / "arquivo"
     arquivo.write_text("x", encoding="utf-8")
     sc.settings.directory = str(arquivo)  # pasta-mãe é um arquivo: EPERM-like
+    from tidal_dl.downloads import downloader as downloader_module
+
+    fallback = tmp_path / "runtime-default" / "TidalDownloads"
+    monkeypatch.setattr(downloader_module, "default_download_folder", lambda: str(fallback))
+    monkeypatch.setattr(
+        downloader_module,
+        "default_video_folder",
+        lambda: str(tmp_path / "runtime-default" / "TIDAL Vídeos"),
+    )
+    sc.settings.video_directory = str(tmp_path / "video")
     res = run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
-    assert not res.ok
-    assert "Não consegui criar a pasta do álbum em" in out
-    # A caixa de erro quebra linhas no meio de caminhos longos (a-Shell): compara sem espaços.
-    assert "".join(str(arquivo).split()) in "".join(out.split())
-    assert "ÁLBUM" not in out  # sem cabeçalho órfão antes do erro
+    assert res.ok
+    assert os.path.commonpath((res.folder, str(fallback))) == str(fallback)
+    assert str(fallback) in out
+    assert "Não consegui criar a pasta do álbum em" not in out
 
 
 # ---------------------------------------------------------------- três furos
@@ -359,6 +368,37 @@ def test_album_so_de_videos_nao_ganha_tag_flac(tmp_path):
     res = run(sc.downloader().download_album(10))
     assert res.ok
     assert "[FLAC]" not in os.path.basename(res.folder)
+
+
+def test_falha_no_destino_de_video_nao_bloqueia_audio_do_album(tmp_path, monkeypatch):
+    from tidal_dl.downloads import downloader as downloader_module
+    from tidal_dl.downloads.downloader import Downloader
+
+    sc = _album_com_videos(Scenario(tmp_path, tracks=1), videos=1)
+    target = tmp_path / "icloud-video-offline"
+    fallback = tmp_path / "local-video-default"
+    sc.settings.video_directory = str(target)
+    original_preflight = Downloader._preflight_download_root
+    errors = []
+
+    def preflight(path):
+        if os.path.abspath(path) in {os.path.abspath(target), os.path.abspath(fallback)}:
+            raise PermissionError(f"sem escrita: {path}")
+        return original_preflight(path)
+
+    monkeypatch.setattr(Downloader, "_preflight_download_root", staticmethod(preflight))
+    monkeypatch.setattr(downloader_module, "default_video_folder", lambda: str(fallback))
+    monkeypatch.setattr(downloader_module.ui, "error", lambda message: errors.append(str(message)))
+    result = run(sc.downloader().download_album(10))
+    audio = [item for item in result.tracks if item.item_kind == "faixa"]
+    videos = [item for item in result.tracks if item.item_kind == "vídeo"]
+
+    assert len(audio) == 1 and audio[0].success and os.path.isfile(audio[0].path)
+    assert len(videos) == 1 and not videos[0].success and "default do dispositivo/runtime" in videos[0].error
+    assert "Destino de vídeo indisponível" in videos[0].error
+    assert any("O vídeo não foi gravado" in message for message in errors)
+    assert not target.exists() and not fallback.exists()
+    assert sc.settings.video_directory == str(target)
 
 
 def test_rotulo_playback_inteiro_em_40_colunas(capsys):

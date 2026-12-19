@@ -19,6 +19,7 @@ from tidal_dl.exceptions import ApiError, AuthenticationError, RateLimitError
 from tidal_dl.models import Album, Artist, Track, Video
 
 from tidal_dl import db, sentinel
+from tidal_dl.downloads.downloader import Downloader
 
 
 def run(c):
@@ -577,3 +578,162 @@ def test_sem_fallback_lrclib_quando_desligado(tmp_path):
     res = run(sc.downloader().download_album(10))
     assert res.ok
     assert not any(c[1] == "https://lrclib.net/api/get" for c in sc.backend.calls)
+
+
+# Fallback de armazenamento por operação: monkeypatch apenas simula um
+# volume externo/iCloud sem acesso; o resto do download usa os fakes existentes.
+def test_destino_novo_criavel_e_usado_sem_fallback(tmp_path):
+    sc = Scenario(tmp_path, tracks=1)
+    novo = tmp_path / "pasta-ainda-ausente" / "musica"
+    sc.settings.directory = str(novo)
+    dl = sc.downloader()
+    root = dl._effective_download_root(str(novo), "áudio")
+    assert root == str(novo)
+    assert novo.is_dir()
+    assert not list(novo.glob("~tmp_destination_check_*"))
+
+
+def test_audio_indisponivel_usa_default_so_na_operacao_e_guarda_artefatos(
+    tmp_path, monkeypatch, capsys
+):
+    from tidal_dl.downloads import downloader as downloader_module
+
+    sc = Scenario(tmp_path, tracks=1)
+    destino = tmp_path / "icloud-offline"
+    fallback = tmp_path / "default-local" / "TidalDownloads"
+    sc.settings.directory = str(destino)
+    sc.settings.video_directory = str(tmp_path / "video-configurado")
+    config_original = sc.settings.directory
+    original_preflight = Downloader._preflight_download_root
+
+    def preflight(path):
+        if os.path.abspath(path) == os.path.abspath(destino):
+            raise PermissionError("volume externo indisponível")
+        return original_preflight(path)
+
+    monkeypatch.setattr(Downloader, "_preflight_download_root", staticmethod(preflight))
+    monkeypatch.setattr(downloader_module, "default_download_folder", lambda: str(fallback))
+    monkeypatch.setattr(downloader_module, "default_video_folder", lambda: str(tmp_path / "video-default"))
+    dl = sc.downloader()
+    result = run(dl.download_album(10))
+    output = capsys.readouterr().out
+
+    assert result.ok
+    assert os.path.commonpath((result.folder, str(fallback))) == str(fallback)
+    assert os.path.isfile(os.path.join(result.folder, "cover.jpg"))
+    assert os.path.isfile(os.path.join(result.folder, ".streamrip.json"))
+    assert os.path.isfile(os.path.join(result.folder, ".report.json"))
+    assert dl.settings.directory == config_original
+    assert "volume externo indisponível" in output
+    assert str(fallback) in output
+
+
+def test_video_indisponivel_usa_default_video_e_salva_sidecar_no_fallback(
+    tmp_path, monkeypatch, capsys
+):
+    from tidal_dl.downloads import downloader as downloader_module
+    from tidal_dl.downloader import Downloader as CompatDownloader
+    from tidal_dl.api import TidalAPI
+    from tidal_dl.configuracao.settings import TidalDLSettings
+    from fakes import b64, jresp, make_client
+
+    def handler(method, url, params, data, headers):
+        if "playbackinfopostpaywall" in url:
+            return jresp({"assetPresentation": "FULL", "manifestMimeType": "application/vnd.tidal.emu",
+                          "manifest": b64('{"urls": ["https://cdn/media.m3u8"]}')})
+        if "/videos/99" in url:
+            return jresp({"id": 99, "title": "Music Video", "artist": {"name": "Artist"}})
+        return jresp({}, 404)
+
+    client, backend = make_client(handler)
+    from tidal_dl.api.auth import Credentials
+    api = TidalAPI(client, Credentials("t", "r", 9e12, "7", "BR"))
+    backend.files["https://cdn/media.m3u8"] = b"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\nseg0.ts\n#EXT-X-ENDLIST\n"
+    backend.files["https://cdn/seg0.ts"] = b"video-bytes"
+    target = tmp_path / "icloud-video"
+    fallback = tmp_path / "local-video" / "TIDAL Videos"
+    settings = TidalDLSettings(video_directory=str(target))
+    settings.validate()
+    original_preflight = Downloader._preflight_download_root
+
+    def preflight(path):
+        if os.path.abspath(path) == os.path.abspath(target):
+            raise PermissionError("iCloud indisponível")
+        return original_preflight(path)
+
+    monkeypatch.setattr(Downloader, "_preflight_download_root", staticmethod(preflight))
+    monkeypatch.setattr(downloader_module, "default_video_folder", lambda: str(fallback))
+    dl = CompatDownloader(api, settings, db_path=str(tmp_path / "videos.db"))
+    result = run(dl.download_video(99))
+    output = capsys.readouterr().out
+    assert result.ok
+    assert os.path.commonpath((result.tracks[0].path, str(fallback))) == str(fallback)
+    assert os.path.isfile(result.tracks[0].path + ".json")
+    assert settings.video_directory == str(target)
+    assert "iCloud indisponível" in output and str(fallback) in output
+
+
+def test_default_tambem_indisponivel_gera_erro_explicito(tmp_path, monkeypatch):
+    from tidal_dl.downloads import downloader as downloader_module
+    from tidal_dl.exceptions import DownloadError
+
+    sc = Scenario(tmp_path)
+    target = tmp_path / "externo"
+    fallback = tmp_path / "default"
+    sc.settings.directory = str(target)
+    dl = sc.downloader()
+
+    def no_write(path):
+        raise PermissionError(f"sem escrita: {path}")
+
+    monkeypatch.setattr(Downloader, "_preflight_download_root", staticmethod(no_write))
+    monkeypatch.setattr(downloader_module, "default_download_folder", lambda: str(fallback))
+    with pytest.raises(DownloadError, match="default do dispositivo/runtime"):
+        run(dl.download_track(1))
+    assert dl.settings.directory == str(target)
+
+
+def test_wrappers_de_download_isolam_settings_em_chamadas_concorrentes(tmp_path, monkeypatch):
+    sc = Scenario(tmp_path, tracks=1)
+    dl = sc.downloader()
+    original_root = sc.settings.directory
+    track_root = str(tmp_path / "fallback-track")
+    playlist_root = str(tmp_path / "fallback-playlist")
+    monkeypatch.setattr(dl, "_effective_download_root", lambda _root, _kind, **_kw: track_root)
+    chegou = 0
+    ambos = asyncio.Event()
+    vistos = {}
+
+    async def aguarda(nome):
+        nonlocal chegou
+        vistos[nome] = dl.settings.directory
+        chegou += 1
+        if chegou == 2:
+            ambos.set()
+        await ambos.wait()
+        vistos[f"{nome}_depois"] = dl.settings.directory
+        return nome
+
+    async def fake_track(_track_id):
+        return await aguarda("track")
+
+    async def fake_playlist(*_args, **_kwargs):
+        return await aguarda("playlist")
+
+    monkeypatch.setattr(dl, "_download_track", fake_track)
+    monkeypatch.setattr(dl, "_download_playlist_tracks", fake_playlist)
+
+    async def concurrent():
+        return await asyncio.gather(
+            dl.download_track(1),
+            dl.download_playlist_tracks("List", [], str(tmp_path / "target"), effective_root=playlist_root),
+        )
+
+    assert run(concurrent()) == ["track", "playlist"]
+    assert vistos == {
+        "track": track_root,
+        "playlist": playlist_root,
+        "track_depois": track_root,
+        "playlist_depois": playlist_root,
+    }
+    assert dl.settings.directory == original_root
