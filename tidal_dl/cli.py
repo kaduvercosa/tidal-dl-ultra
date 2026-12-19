@@ -89,6 +89,7 @@ DOWNLOAD_CMDS = {
     "sp",
     "import-playlist",
     "ip",
+    "export-playlist",
 } | SYNC
 
 
@@ -1028,6 +1029,24 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
 
             ok = await sync_playlist(tidal, args.URL, auto_confirm=args.yes)
             return 0 if ok else 1
+        if command == "export-playlist":
+            from tidal_dl.playlist_manifest import export_tidal_playlist
+
+            try:
+                payload = await export_tidal_playlist(
+                    tidal.api,
+                    args.URL,
+                    args.output,
+                    force=args.force,
+                )
+            except (OSError, TidalDLException, ValueError) as exc:
+                ui.error(str(exc))
+                return 1
+            ui.ok(
+                f"Manifesto salvo: {len(payload['tracks'])} faixas "
+                f"de '{payload['name']}'."
+            )
+            return 0
         if command in ("import-playlist", "ip"):
             ok = await tidal.import_playlist_from_url_or_file(
                 source=args.SOURCE,

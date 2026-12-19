@@ -149,6 +149,7 @@ tidal-dl retry ~/Music                                     # idem, procurando em
 tidal-dl sync-playlist https://tidal.com/browse/playlist/UUID   # pasta ⇄ playlist (alias: sp; -y não pergunta)
 tidal-dl import-playlist playlist.csv                      # arquivo exportado (alias: ip; -n NOME, --auto, --dry-run)
 tidal-dl import-playlist https://listenbrainz.org/playlist/UUID  # ou link público do Deezer/Tidal
+tidal-dl export-playlist https://tidal.com/browse/playlist/UUID --output mix.ultra.json
 
 tidal-dl search daft punk                # busca de álbuns; seleção na TUI (tabela/cartões, espaço marca)
 tidal-dl interactive                     # abre o fluxo completo (aliases: i, fun; ou `tidal-dl search` sem termo)
@@ -232,6 +233,8 @@ tidal-dl inspect [ARQUIVO_OU_PASTA] [--resumo] [--auditar] [--json] [--completo]
 ```
 
 **Importar playlist por link: `import-playlist`.** Além de arquivos (TXT, CSV, JSON), aceita o link de uma playlist **pública** do ListenBrainz (`listenbrainz.org/playlist/...`) ou do Deezer, e link de playlist do próprio Tidal (lido pela API, sem matching). Arquivos JSON do ListenBrainz (playlist JSPF ou histórico de escutas) também funcionam. Spotify, Apple Music, YouTube e Qobuz não abrem por link sem login: exporte para CSV/JSON (Exportify, Soundiiz, TuneMyMusic) e importe o arquivo. O matching aceita sozinho a partir de 75% de similaridade e pergunta nas duvidosas (60–75%); `--auto` aceita as duvidosas sem perguntar. Use `--dry-run` para ver quantas faixas encontraram correspondência antes de gravar arquivos; a prévia não baixa áudio nem cria `.m3u8`. Diferente do qobuz-dl-ultra, não há opção de criar a playlist na conta: o cliente da API do Tidal usado pelo programa só lê playlists e favoritos, sem endpoint verificado de escrita — o destino é a pasta local `Playlist/<nome>` com `.m3u8`.
+
+**Exportar playlist TIDAL: `export-playlist`.** Salva título, artista, álbum e ISRC em um manifesto JSON `ultra-playlist` (sem áudio ou credenciais), preservando a ordem das faixas. O mesmo arquivo pode ser importado pelo qobuz-dl-ultra ou pelo tidal-dl-ultra. O comando não substitui arquivos existentes, a menos que você passe `--force`.
 
 **Sincronizar playlist: `sync-playlist URL`.** Compara a playlist do Tidal com a pasta local (a mesma do `dl` de playlist): baixa o que falta, move o que saiu para `_removidas/` dentro da pasta (nada é apagado; `-y` pula a confirmação) e reescreve o `.m3u8` na ordem da playlist. Arquivo sem tag `TIDALTRACKID` é reconhecido por ISRC ou título+artista e nunca é removido; remoção só acontece depois que todos os downloads novos dão certo.
 
