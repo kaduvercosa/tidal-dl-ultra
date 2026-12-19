@@ -65,7 +65,7 @@ def limite_do_ambiente(ambiente: Mapping[str, str] | None = None) -> float:
 def _liberar_fila() -> None:
     """Solta a marca "download em andamento" para o próximo Atalho não esperar."""
     try:
-        from tidal_dl import fila
+        from tidal_dl.auxiliares import fila
 
         leitor = fila.Fila()
         leitor.limpar_ativo()

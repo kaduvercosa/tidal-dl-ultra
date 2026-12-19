@@ -27,7 +27,7 @@ import logging
 import os
 from typing import Any, Callable, Optional
 
-from tidal_dl import db as dbm
+from tidal_dl.biblioteca import db as dbm
 from tidal_dl import ui
 
 logger = logging.getLogger(__name__)
@@ -60,7 +60,7 @@ def _info_audio(file_path: str) -> tuple[Optional[int], Optional[float]]:
     Probe do núcleo: AAC/MP3 não ganham bits/taxa do contêiner
     (``None``/``None``); FLAC devolve os do STREAMINFO.
     """
-    from tidal_dl.qualidade import sondar_qualidade
+    from tidal_dl.tags.qualidade import sondar_qualidade
 
     qualidade = sondar_qualidade(file_path)
     if qualidade is None:
@@ -75,7 +75,7 @@ def _read_local_tags(file_path: str) -> dict:
     """IDs e metadados do arquivo usados na reconstrução (roda em thread)."""
     from ultra_core.tags import ler_tags
 
-    from tidal_dl.metadata import vocabulario_tidal
+    from tidal_dl.tags.metadata import vocabulario_tidal
 
     tags = ler_tags(file_path, vocabulario_tidal())
     bit_depth, sampling_rate = _info_audio(file_path)
@@ -96,7 +96,7 @@ def _qualidade_inferida(file_path: str, bit_depth: Optional[int]) -> int:
     """Tier do dedup (0-4) a partir do arquivo: o que ele é, não o teto."""
     if file_path.lower().endswith(".flac"):
         return 4 if (bit_depth or 0) > 16 else 2
-    from tidal_dl.qualidade import sondar_qualidade
+    from tidal_dl.tags.qualidade import sondar_qualidade
 
     qualidade = sondar_qualidade(file_path)
     if qualidade is not None and qualidade.bitrate_kbps is not None and qualidade.bitrate_kbps <= 96:
@@ -107,7 +107,7 @@ def _qualidade_inferida(file_path: str, bit_depth: Optional[int]) -> int:
 async def _buscar_por_isrc(api: Any, isrc: str) -> Optional[dict]:
     """Faixa do Tidal com esse ISRC exato, ou None (busca é fuzzy)."""
     page = await api.search("tracks", isrc, limit=5)
-    from tidal_dl.models import Track
+    from tidal_dl.api.models import Track
 
     for item in page.items:
         dados = item.get("item") if isinstance(item, dict) else None

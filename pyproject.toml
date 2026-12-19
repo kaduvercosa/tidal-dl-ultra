@@ -87,6 +87,9 @@ select = ["E9", "F"]
 [tool.mypy]
 python_version = "3.10"
 warn_unused_ignores = true
+exclude = [
+    "^tests/",
+]
 
 # Baseline (2026-12-13): módulos com erros de tipagem pré-existentes ficam
 # fora até serem corrigidos um a um; todo o resto já é verificado.

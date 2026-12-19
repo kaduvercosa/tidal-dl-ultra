@@ -42,9 +42,7 @@ def test_busca_v2_envia_get_query_pais_bearer_e_accept_jsonapi():
                 },
             }
         ],
-        "included": [
-            {"id": "album-42", "type": "albums", "attributes": {"title": "Lemonade"}}
-        ],
+        "included": [{"id": "album-42", "type": "albums", "attributes": {"title": "Lemonade"}}],
         "links": {"self": "/searchResults?filter%5Bquery%5D=Beyonc%C3%A9"},
     }
     api, _transport, backend = make_api(lambda *args: jresp(payload))
@@ -133,13 +131,7 @@ def test_generos_v2_busca_recursos_quando_include_nao_os_traz():
                 }
             )
         if url == f"{API_V2_URL}/genres":
-            return jresp(
-                {
-                    "data": [
-                        {"id": "4", "type": "genres", "attributes": {"genreName": "Jazz"}}
-                    ]
-                }
-            )
+            return jresp({"data": [{"id": "4", "type": "genres", "attributes": {"genreName": "Jazz"}}]})
         pytest.fail(f"endpoint inesperado: {url}")
 
     api, _transport, backend = make_api(handler)

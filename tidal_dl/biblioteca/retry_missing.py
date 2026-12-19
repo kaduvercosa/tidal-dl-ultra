@@ -25,10 +25,11 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from tidal_dl import sentinel, ui
+from tidal_dl import ui
+from tidal_dl.biblioteca import sentinel
 
 if TYPE_CHECKING:
-    from tidal_dl.core import TidalDL
+    from tidal_dl.nucleo.core import TidalDL
 
 # Pastas que estão sendo baixadas agora: não mexer.
 _IN_PROGRESS_PREFIX = "[IN PROGRESS]"

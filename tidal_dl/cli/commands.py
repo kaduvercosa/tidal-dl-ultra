@@ -17,9 +17,10 @@ from __future__ import annotations
 import argparse
 import shutil
 import sys
+from typing import NoReturn
 
 from tidal_dl import __version__
-from tidal_dl.constants import QUALITY_LABELS
+from tidal_dl.configuracao.constants import QUALITY_LABELS
 
 LIBRARY_ACTIONS = [
     "status",
@@ -67,7 +68,7 @@ class ColoredArgumentParser(argparse.ArgumentParser):
             help="mostra a ajuda geral (ou de um comando)",
         )
 
-    def error(self, message):  # noqa: D102 -- argparse chama e sai 2
+    def error(self, message: str) -> NoReturn:  # noqa: D102 -- argparse chama e sai 2
         from tidal_dl import ui
 
         ap = ui.apresentacao()
@@ -106,9 +107,9 @@ class ColoredArgumentParser(argparse.ArgumentParser):
         if self._eh_raiz:
             # --help da raiz mostra a mesma tela inicial informativa da
             # invocação sem argumentos.
-            from tidal_dl import welcome
-            from tidal_dl.settings import TidalDLSettings
-            from tidal_dl.utils import get_config_paths
+            from tidal_dl.ui import welcome
+            from tidal_dl.configuracao.settings import TidalDLSettings
+            from tidal_dl.auxiliares.utils import get_config_paths
 
             paths = get_config_paths()
             try:
@@ -122,7 +123,8 @@ class ColoredArgumentParser(argparse.ArgumentParser):
     def _ajuda_comando(self) -> str:
         from ultra_core.ui import render_ajuda_comando
 
-        from tidal_dl import ui, welcome
+        from tidal_dl import ui
+        from tidal_dl.ui import welcome
 
         uso = self.format_usage().strip()
         for prefixo in ("usage: ", "Uso: "):
@@ -312,7 +314,7 @@ _TOGGLES_TAG_AJUDA = (
 
 def _data_de_lancamento(texto: str) -> str:
     """``type=`` de --since/--before: valida na hora (YYYY ou YYYY-MM-DD)."""
-    from tidal_dl.selecao import normalizar_data
+    from tidal_dl.ui.selecao import normalizar_data
 
     try:
         normalizar_data(texto)
@@ -373,7 +375,7 @@ def _limiar_fuzzy(texto: str) -> float:
 
 def _provedor_de_letra(texto: str) -> tuple[str, ...]:
     """``type=`` do --provedor: valida os nomes na hora, com os válidos."""
-    from tidal_dl.lyrics import normalizar_provedores_tidal
+    from tidal_dl.letras.lyrics import normalizar_provedores_tidal
 
     try:
         return normalizar_provedores_tidal(texto)
@@ -714,12 +716,12 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
         "downloads bons (nunca passa de --max-workers)",
     )
     # Hooks pós-download (--events, --on-complete, --webhook...), iguais ao qobuz.
-    from tidal_dl.hooks import adicionar_args as _adicionar_args_hooks
+    from tidal_dl.auxiliares.hooks import adicionar_args as _adicionar_args_hooks
 
     _adicionar_args_hooks(p)
 
     # Modo Atalho do iOS (a-Shell "Execute Long Command"): --atalho.
-    from tidal_dl.atalho import adicionar_args as _adicionar_args_atalho
+    from tidal_dl.auxiliares.atalho import adicionar_args as _adicionar_args_atalho
 
     _adicionar_args_atalho(p)
 

@@ -708,7 +708,7 @@ def listar_audios(pasta: str) -> list:
 # --------------------------------------------------------------------------
 def verificar_integridade(caminho: str, timeout: int = 180) -> dict:
     """Decodifica o arquivo inteiro. ok=None quando o ffmpeg não está disponível."""
-    from tidal_dl.utils import encontrar_binario
+    from tidal_dl.auxiliares.utils import encontrar_binario
 
     ffmpeg = encontrar_binario("ffmpeg")
     if not ffmpeg:
@@ -755,7 +755,7 @@ def medir_volume(caminho: str, timeout: int = 300) -> Optional[dict]:
 
     None se o ffmpeg não existe, deu erro ou não devolveu o resumo.
     """
-    from tidal_dl.utils import encontrar_binario
+    from tidal_dl.auxiliares.utils import encontrar_binario
 
     ffmpeg = encontrar_binario("ffmpeg")
     if not ffmpeg:

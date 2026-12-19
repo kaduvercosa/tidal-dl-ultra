@@ -31,7 +31,7 @@ from ultra_core.ui.seletor import (
 from ultra_core.ui.texto import alinhar
 
 from tidal_dl import ui
-from tidal_dl.color import ACCENT
+from tidal_dl.ui.color import ACCENT
 
 
 def tema_atual() -> Style:

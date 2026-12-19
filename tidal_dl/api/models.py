@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 from ultra_core.biblioteca.nomes import rotulo_release_type
 
-from tidal_dl.constants import QUALITY_BY_NAME
+from tidal_dl.configuracao.constants import QUALITY_BY_NAME
 
 
 def _int(v: Any, default: int = 0) -> int:

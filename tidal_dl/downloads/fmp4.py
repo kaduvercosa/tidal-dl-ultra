@@ -22,7 +22,7 @@ from __future__ import annotations
 import os
 from typing import BinaryIO, Optional
 
-from tidal_dl.exceptions import DownloadError
+from tidal_dl.nucleo.exceptions import DownloadError
 
 _CHUNK = 1 << 17
 

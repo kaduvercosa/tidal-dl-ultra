@@ -14,11 +14,11 @@ import asyncio
 import logging
 from typing import Any, Callable, Optional
 
-from tidal_dl import auth as auth_mod
-from tidal_dl.constants import API_URL, LISTEN_URL
-from tidal_dl.exceptions import AuthenticationError, NonStreamable, ResourceNotFoundError
-from tidal_dl.models import Album, Page, Playlist, Track, Video
-from tidal_dl.net import HttpClient, raise_for_status
+from tidal_dl.api import auth as auth_mod
+from tidal_dl.configuracao.constants import API_URL, LISTEN_URL
+from tidal_dl.nucleo.exceptions import AuthenticationError, NonStreamable, ResourceNotFoundError
+from tidal_dl.api.models import Album, Page, Playlist, Track, Video
+from tidal_dl.rede.net import HttpClient, raise_for_status
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,8 @@ class TidalAPI:
         http: HttpClient,
         creds: auth_mod.Credentials,
         *,
-        on_refresh: Optional[Callable[[auth_mod.Credentials], None]] = None,
+        # O retorno do callback é ignorado (store.save devolve o caminho).
+        on_refresh: Optional[Callable[[auth_mod.Credentials], object]] = None,
     ):
         self.http = http
         self.creds = creds
@@ -256,7 +257,8 @@ class TidalAPI:
         flag existe mas não chegava ao matching), abaixo pula avisando.
         Erro de busca numa faixa não derruba as outras.
         """
-        from tidal_dl import fuzzy, ui
+        from tidal_dl import ui
+        from tidal_dl.auxiliares import fuzzy
 
         ui.step(
             "Correspondência de faixas com o catálogo do Tidal "
@@ -279,8 +281,7 @@ class TidalAPI:
                         (
                             Track.from_dict(raw)
                             for raw in isrc_page.items
-                            if isinstance(raw, dict)
-                            and str(raw.get("isrc") or "").strip().upper() == isrc
+                            if isinstance(raw, dict) and str(raw.get("isrc") or "").strip().upper() == isrc
                         ),
                         None,
                     )
@@ -383,7 +384,7 @@ class TidalAPI:
 
     async def playback_info(self, track_id: Any, audio_quality: str) -> dict:
         if self.use_api_v2_track_downloads:
-            from tidal_dl.api_v2 import TidalAPIV2
+            from tidal_dl.api.api_v2 import TidalAPIV2
 
             return await TidalAPIV2(self).playback_info(track_id, audio_quality)
         body = await self.get(

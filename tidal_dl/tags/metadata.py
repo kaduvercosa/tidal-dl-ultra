@@ -39,13 +39,13 @@ from typing import Any, Optional
 
 from ultra_core.biblioteca.nomes import classificar_release_type
 
-from tidal_dl.constants import (
+from tidal_dl.configuracao.constants import (
     DEFAULT_VARIOUS_ARTISTS_ALIASES,
     QUALITY_BY_NAME,
     QUALITY_NAMES,
 )
-from tidal_dl.models import Album, Stream, Track, Video
-from tidal_dl.qualidade import QualidadeReal, qualidade_do_playback
+from tidal_dl.api.models import Album, Stream, Track, Video
+from tidal_dl.tags.qualidade import QualidadeReal, qualidade_do_playback
 
 logger = logging.getLogger(__name__)
 
@@ -305,7 +305,7 @@ def comentario_tecnico(
         linhas.append(capa)
         linhas.append(f"Capa: {cover_source or COVER_SOURCE_TIDAL}")
     if lyrics_source and (lyrics_synced or lyrics):
-        from tidal_dl.lyrics import linha_comentario_letra  # noqa: PLC0415
+        from tidal_dl.letras.lyrics import linha_comentario_letra  # noqa: PLC0415
 
         linhas.append(
             linha_comentario_letra(
@@ -338,7 +338,7 @@ def _linhas_links_apple(track: Track, album: Album) -> list:
     tinha são preservadas pela gravação do núcleo.
     """
     try:
-        from tidal_dl import apple_links
+        from tidal_dl.apple import links as apple_links
 
         return apple_links.linhas_para(album.id, _item_apple(track))
     except Exception:  # os links são um bônus: nunca derrubam as tags
@@ -608,7 +608,7 @@ def _opcoes_download(tags: dict[str, Any], settings: Any = None):
     """
     from ultra_core.tags import NOMES_COM_VIRGULA_PADRAO, OpcoesTags  # noqa: PLC0415
 
-    from tidal_dl.settings import nomes_com_virgula  # noqa: PLC0415
+    from tidal_dl.configuracao.settings import nomes_com_virgula  # noqa: PLC0415
 
     remover = {"YEAR"} if tags.get("DATE") else set()
     # Explícito/coletânea que a API diz que NÃO é: a tag velha sai (o qobuz

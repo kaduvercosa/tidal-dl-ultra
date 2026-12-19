@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Optional, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
-from tidal_dl.exceptions import (
+from tidal_dl.nucleo.exceptions import (
     ApiError,
     AuthenticationError,
     ForbiddenError,

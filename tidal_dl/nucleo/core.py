@@ -26,21 +26,22 @@ try:
 except ImportError:  # pragma: no cover - mensagem só aparece sem a dependência instalada
     sys.exit("Erro: por favor instale o prompt_toolkit executando: pip install prompt_toolkit")
 
-from tidal_dl import selecao, ui
+from tidal_dl import ui
+from tidal_dl.ui import selecao
 from tidal_dl.api import TidalAPI
-from tidal_dl.auth import Credentials, CredentialStore
-from tidal_dl.constants import QUALITY_BY_NAME, QUALITY_LABELS, QUALITY_MAP
-from tidal_dl.downloader import Downloader
-from tidal_dl.exceptions import (
+from tidal_dl.api.auth import Credentials, CredentialStore
+from tidal_dl.configuracao.constants import QUALITY_BY_NAME, QUALITY_LABELS, QUALITY_MAP
+from tidal_dl.downloads.downloader import Downloader
+from tidal_dl.nucleo.exceptions import (
     AuthenticationError,
     NonStreamable,
     ResourceNotFoundError,
     TidalDLException,
 )
-from tidal_dl.models import Album, Artist, Playlist, Track
-from tidal_dl.net import HttpClient, create_client, proxy_efetivo
-from tidal_dl.settings import TidalDLSettings
-from tidal_dl.utils import get_config_paths, human_duration, parse_url
+from tidal_dl.api.models import Album, Artist, Playlist, Track
+from tidal_dl.rede.net import HttpClient, create_client, proxy_efetivo
+from tidal_dl.configuracao.settings import TidalDLSettings
+from tidal_dl.auxiliares.utils import get_config_paths, human_duration, parse_url
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +144,7 @@ async def _tui_select(
     )
     from ultra_core.ui.texto import alinhar, centralizar, largura_celulas
 
-    from tidal_dl.interactive_ui import qualidade_classe, tema_atual
+    from tidal_dl.ui.interactive_ui import qualidade_classe, tema_atual
 
     # Itens ordenáveis sem perder o índice original (o retorno é por ele).
     entradas = []
@@ -156,7 +157,7 @@ async def _tui_select(
         if crit == "qualidade":
             # O degrau do núcleo lê o rótulo do qobuz (24/96); o do Tidal
             # (FLAC 24bit/AAC 320k) ordena pelo mesmo degrau traduzido.
-            from tidal_dl.interactive_ui import qualidade_classe
+            from tidal_dl.ui.interactive_ui import qualidade_classe
 
             return sorted(
                 entradas,
@@ -907,7 +908,7 @@ class TidalDL:
         quem baixou fora do layout atual recebe "não encontrado".
         """
         if self.downloads_db:
-            from tidal_dl import db as dbm
+            from tidal_dl.biblioteca import db as dbm
 
             caminho = dbm.is_downloaded(self.downloads_db, track.id, "track")
             if caminho and os.path.isfile(caminho):
@@ -947,8 +948,8 @@ class TidalDL:
         if not caminho:
             ui.warn(f"Não encontrado no disco: {track.full_title} (pulando)")
             return False
-        from tidal_dl import metadata
-        from tidal_dl.genre_lookup import generos_validos
+        from tidal_dl.tags import metadata
+        from tidal_dl.api.genre_lookup import generos_validos
         from ultra_core.tags import ler_tags
 
         try:
@@ -961,7 +962,7 @@ class TidalDL:
             await dl._genre_lookup.enrich(track, album, faixas)
         mb_ids = None
         if self.settings.musicbrainz and track.isrc:
-            from tidal_dl import musicbrainz as _mb
+            from tidal_dl.api import musicbrainz as _mb
 
             mb_ids = await _mb.lookup_matching(
                 isrc=track.isrc,
@@ -1086,7 +1087,7 @@ class TidalDL:
             # Cabeçalho do lote como o do qobuz (total/modo/destino); a
             # duração total não existe aqui -- as URLs ainda não foram
             # resolvidas, e duração não se inventa.
-            from tidal_dl.downloader import cabecalho_download, rotulo_destino
+            from tidal_dl.downloads.downloader import cabecalho_download, rotulo_destino
 
             if self.settings.delay > 0:
                 modo = "Sequencial (Safety Delay ativo)"
@@ -1178,7 +1179,7 @@ class TidalDL:
             tracks_list = [{"artist": t.artist_names, "title": t.full_title} for t in preloaded_tracks]
             ui.ok(f"Playlist encontrada (Tidal): '{playlist_name}' -- {len(tracks_list)} faixas")
         elif is_url:
-            from tidal_dl.platform_fetcher import fetch_playlist_from_url
+            from tidal_dl.playlists.platform_fetcher import fetch_playlist_from_url
 
             ui.step(f"Buscando playlist de: {source}")
             try:
@@ -1191,7 +1192,7 @@ class TidalDL:
             playlist_name = name or playlist_data["name"]
             ui.ok(f"Playlist encontrada ({platform_label}): '{playlist_name}' -- {len(tracks_list)} faixas")
         else:
-            from tidal_dl.playlist_import import parse_playlist_file
+            from tidal_dl.playlists.playlist_import import parse_playlist_file
 
             ui.step(f"Lendo arquivo: {source}")
             try:
@@ -1310,7 +1311,7 @@ class TidalDL:
             if file_path is None:
                 ui.error("Caminho do arquivo da playlist não informado.")
                 return False
-            from tidal_dl.playlist_import import parse_playlist_file
+            from tidal_dl.playlists.playlist_import import parse_playlist_file
 
             ui.step(f"Importando playlist: {file_path}")
             try:
@@ -1699,7 +1700,7 @@ class TidalDL:
         """
         from ultra_core.ui import HistoricoBusca
 
-        from tidal_dl.interactive_ui import tema_prompt_atual
+        from tidal_dl.ui.interactive_ui import tema_prompt_atual
 
         rotulo = {"album": "álbuns", "track": "faixas", "artist": "artistas", "playlist": "playlists"}[kind]
         # Modelo ↑/↓ do núcleo (dedup/limite) + persistência local simples
@@ -1733,7 +1734,7 @@ class TidalDL:
                     except OSError:
                         pass  # histórico é conforto, nunca bloqueia a busca
 
-        from tidal_dl import search_prompt
+        from tidal_dl.ui import search_prompt
 
         hist_pt = _HistoricoPT()
         session = None

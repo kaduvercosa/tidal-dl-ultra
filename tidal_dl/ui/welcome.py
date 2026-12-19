@@ -20,8 +20,8 @@ from typing import Optional
 from ultra_core.ui import ComandoInfo, render_home
 
 from tidal_dl import __version__, ui
-from tidal_dl import db as dbm
-from tidal_dl.constants import QUALITY_LABELS
+from tidal_dl.biblioteca import db as dbm
+from tidal_dl.configuracao.constants import QUALITY_LABELS
 
 _LOGO_FONT = {
     "A": ["01110", "10001", "11111", "10001", "10001"],
@@ -198,7 +198,7 @@ def program_name() -> str:
 
 def session_lines(paths: dict, settings) -> list[tuple[str, str, bool]]:
     """``(rótulo, valor, ok)`` da sessão -- só arquivos locais."""
-    from tidal_dl.auth import CredentialStore
+    from tidal_dl.api.auth import CredentialStore
 
     rows: list[tuple[str, str, bool]] = []
     creds = CredentialStore(paths["credentials_file"], use_keyring=not settings.disable_keyring).load()
@@ -253,7 +253,7 @@ def _start_update_probe(timeout: float = 1.2):
     """
     import threading
 
-    from tidal_dl import atualizacao
+    from tidal_dl.auxiliares import atualizacao
 
     forcado = os.environ.get("TIDAL_DL_UPDATE_CHECK", "").strip() == "1"
     if atualizacao.desativada() or not (forcado or sys.stdout.isatty()):
@@ -319,7 +319,7 @@ def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings, nova_v
     if nova:
         from ultra_core.ui import render_aviso_update
 
-        from tidal_dl.atualizacao import COMANDO_ATUALIZAR
+        from tidal_dl.auxiliares.atualizacao import COMANDO_ATUALIZAR
 
         ui.emit_always("")
         ui.emit_always(

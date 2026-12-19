@@ -6,7 +6,7 @@ import asyncio
 import logging
 from typing import Any
 
-from tidal_dl.api_v2 import TidalAPIV2
+from tidal_dl.api.api_v2 import TidalAPIV2
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ def _generos_modelos(track: Any, album: Any) -> list[str]:
 
 async def _genero_apple(api: Any, album: Any, track: Any, faixas: Any) -> list[str]:
     """Consulta somente metadados Apple; não baixa nem altera a capa."""
-    from tidal_dl.apple_cover import (  # noqa: PLC0415
+    from tidal_dl.apple.cover import (  # noqa: PLC0415
         ClienteHttpTidal,
         get_apple_hq_cover,
         preparar_album_apple,
@@ -147,7 +147,7 @@ class GenreLookup:
         existing = _generos_modelos(track, album)
         if existing:
             return existing
-        album_id = getattr(album, "id", None)
+        album_id: Any = getattr(album, "id", None)
         lock_key = self._album_key(album)
         async with self._album_locks.setdefault(lock_key, asyncio.Lock()):
             existing = _generos_modelos(track, album)
@@ -180,7 +180,9 @@ class GenreLookup:
                 try:
                     names = await _genero_apple(self.api, album, track, faixas)
                 except Exception:
-                    logger.debug("Gênero Apple indisponível para o álbum %s", getattr(album, "id", "?"), exc_info=True)
+                    logger.debug(
+                        "Gênero Apple indisponível para o álbum %s", getattr(album, "id", "?"), exc_info=True
+                    )
                     names = []
                 self._album_apple_genres[lock_key] = names
                 self._album_apple_checked.add(lock_key)

@@ -99,26 +99,14 @@ def test_configuration_legacy_import_aliases_domain_module():
 
 
 def test_legacy_aliases_cover_application_api_and_core_modules():
-    assert import_module("tidal_dl.commands") is import_module(
-        "tidal_dl.cli.commands"
-    )
+    assert import_module("tidal_dl.commands") is import_module("tidal_dl.cli.commands")
     assert import_module("tidal_dl.core") is import_module("tidal_dl.nucleo.core")
-    assert import_module("tidal_dl.constants") is import_module(
-        "tidal_dl.configuracao.constants"
-    )
-    assert import_module("tidal_dl.exceptions") is import_module(
-        "tidal_dl.nucleo.exceptions"
-    )
+    assert import_module("tidal_dl.constants") is import_module("tidal_dl.configuracao.constants")
+    assert import_module("tidal_dl.exceptions") is import_module("tidal_dl.nucleo.exceptions")
     assert import_module("tidal_dl.models") is import_module("tidal_dl.api.models")
-    assert import_module("tidal_dl.search_prompt") is import_module(
-        "tidal_dl.ui.search_prompt"
-    )
-    assert import_module("tidal_dl.progresso_bytes") is import_module(
-        "tidal_dl.ui.progresso_bytes"
-    )
-    assert import_module("tidal_dl.api_v2_smoke") is import_module(
-        "tidal_dl.api.api_v2_smoke"
-    )
+    assert import_module("tidal_dl.search_prompt") is import_module("tidal_dl.ui.search_prompt")
+    assert import_module("tidal_dl.progresso_bytes") is import_module("tidal_dl.ui.progresso_bytes")
+    assert import_module("tidal_dl.api_v2_smoke") is import_module("tidal_dl.api.api_v2_smoke")
 
 
 def test_only_bootstrap_files_remain_at_package_root():

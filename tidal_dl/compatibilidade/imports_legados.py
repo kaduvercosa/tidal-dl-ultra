@@ -60,9 +60,7 @@ class _AliasFinder(MetaPathFinder):
                 if caminho_antigo.exists() or pacote_antigo.is_file():
                     continue
 
-                aliases[nome_antigo] = (
-                    f"{prefixo}.{pacote.name}.{arquivo.stem}"
-                )
+                aliases[nome_antigo] = f"{prefixo}.{pacote.name}.{arquivo.stem}"
 
         aliases[f"{prefixo}._compat"] = f"{prefixo}.compatibilidade.legacy"
         return aliases

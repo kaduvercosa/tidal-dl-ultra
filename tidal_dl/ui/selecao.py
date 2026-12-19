@@ -23,7 +23,7 @@ import re
 from datetime import date
 from typing import Any, Iterable, Optional
 
-from tidal_dl.models import Album
+from tidal_dl.api.models import Album
 
 # ----------------------------------------------------------------------------
 # Datas de lançamento (--since/--before)

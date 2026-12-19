@@ -15,7 +15,7 @@ from ultra_core.apple import VocabularioApple
 
 
 def _pasta_config() -> Optional[str]:
-    from tidal_dl.utils import get_config_paths
+    from tidal_dl.auxiliares.utils import get_config_paths
 
     return get_config_paths()["config_path"]
 

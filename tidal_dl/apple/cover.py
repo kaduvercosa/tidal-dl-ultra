@@ -130,7 +130,7 @@ from ultra_core.apple.capa import (
     vocabulario_de as vocabulario_de,
 )
 
-from tidal_dl.apple_vocabulario import VOCABULARIO_TIDAL
+from tidal_dl.apple.vocabulario import VOCABULARIO_TIDAL
 
 globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})
 
@@ -150,7 +150,7 @@ def preparar_album_apple(
     também podem trazer vídeos; apenas objetos Track entram na comparação e
     na contagem usada para validar o álbum Apple.
     """
-    from tidal_dl.models import Track
+    from tidal_dl.api.models import Track
 
     nome = _SUFIXO_ALBUM_DE_VIDEO.sub("", str(titulo or "")).strip()
     faixas_audio = [item for item in (faixas or []) if isinstance(item, Track)]

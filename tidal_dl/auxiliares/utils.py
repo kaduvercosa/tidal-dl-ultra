@@ -15,7 +15,7 @@ import shutil
 from typing import Any, Awaitable, Callable, Optional, TypeVar
 from urllib.parse import urlsplit
 
-from tidal_dl.constants import IMAGE_URL, OK_MAX_CHARACTER_LENGTH
+from tidal_dl.configuracao.constants import IMAGE_URL, OK_MAX_CHARACTER_LENGTH
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -63,7 +63,7 @@ def get_config_paths() -> dict:
     # Perfil de conta (--perfil NOME): outra subpasta, com config.ini,
     # credenciais, bancos e fila próprios. Sem perfil, o caminho é o de
     # sempre (ver perfil.py).
-    from tidal_dl import perfil
+    from tidal_dl.configuracao import perfil
 
     config_path = perfil.subpasta(os.path.join(config_dir, "tidal-dl"))
     return {

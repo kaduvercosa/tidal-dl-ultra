@@ -12,12 +12,12 @@ import asyncio
 import sys
 from typing import Any
 
-from tidal_dl import auth
+from tidal_dl.api import auth
 from tidal_dl.api import TidalAPI
-from tidal_dl.api_v2 import JsonApiDocument, JsonApiResource, TidalAPIV2
-from tidal_dl.net import create_client, proxy_efetivo
-from tidal_dl.settings import TidalDLSettings
-from tidal_dl.utils import get_config_paths
+from tidal_dl.api.api_v2 import JsonApiDocument, JsonApiResource, TidalAPIV2
+from tidal_dl.rede.net import create_client, proxy_efetivo
+from tidal_dl.configuracao.settings import TidalDLSettings
+from tidal_dl.auxiliares.utils import get_config_paths
 
 
 def _search_resources(document: JsonApiDocument) -> list[JsonApiResource]:
@@ -34,11 +34,7 @@ def _relationship_ids(resource: JsonApiResource, name: str) -> list[str]:
         return []
     data = relationship.get("data")
     entries = data if isinstance(data, list) else [data]
-    return [
-        str(entry["id"])
-        for entry in entries
-        if isinstance(entry, dict) and entry.get("id") is not None
-    ]
+    return [str(entry["id"]) for entry in entries if isinstance(entry, dict) and entry.get("id") is not None]
 
 
 def _single_resource(document: JsonApiDocument) -> JsonApiResource | None:
@@ -56,7 +52,9 @@ async def run_smoke(query: str) -> int:
     try:
         creds = store.load()
     except Exception as exc:
-        print(f"Não consegui ler o login local: {type(exc).__name__}. Rode `tidal-dl login`.", file=sys.stderr)
+        print(
+            f"Não consegui ler o login local: {type(exc).__name__}. Rode `tidal-dl login`.", file=sys.stderr
+        )
         return 1
     if creds is None:
         print("Nenhum login salvo. Rode `tidal-dl login` primeiro.", file=sys.stderr)
@@ -91,8 +89,7 @@ async def run_smoke(query: str) -> int:
             title: Any = resource.attributes.get("title") or "(sem título)"
             print(f"{name}: {resource.id} — {title}")
         print(
-            "Smoke test concluído. Os endpoints de catálogo usaram somente GET; "
-            "nenhum download foi iniciado."
+            "Smoke test concluído. Os endpoints de catálogo usaram somente GET; nenhum download foi iniciado."
         )
         return 0
     finally:

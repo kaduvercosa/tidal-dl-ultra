@@ -38,7 +38,7 @@ from ultra_core.biblioteca.nomes import (
 from ultra_core.biblioteca.scan import is_disc_folder
 
 from tidal_dl import ui
-from tidal_dl.qualidade import (
+from tidal_dl.tags.qualidade import (
     QualidadeReal,
     agregar_qualidades,
     sondar_qualidade,

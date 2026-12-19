@@ -38,7 +38,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from tidal_dl import lyrics, ui
+from tidal_dl import ui
+from tidal_dl.letras import lyrics
 
 AUDIO_EXTENSIONS = {".flac", ".m4a", ".mp3", ".mp4"}
 
@@ -76,7 +77,7 @@ def read_audio_info(path: str) -> AudioInfo:
     """Lê tags sem alterar o arquivo. Importa mutagen somente quando usado."""
     from mutagen import File  # noqa: PLC0415
 
-    from tidal_dl.tags_cmd import extrair_ids  # noqa: PLC0415
+    from tidal_dl.tags.tags_cmd import extrair_ids  # noqa: PLC0415
 
     audio = File(path, easy=False)
     if audio is None:
@@ -338,10 +339,10 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
 
     efetivo = copy.copy(settings) if settings is not None else None
     if efetivo is None:
-        from tidal_dl.settings import TidalDLSettings  # noqa: PLC0415
+        from tidal_dl.configuracao.settings import TidalDLSettings  # noqa: PLC0415
 
         efetivo = TidalDLSettings()
-    from tidal_dl.lyrics import normalizar_provedores_tidal  # noqa: PLC0415
+    from tidal_dl.letras.lyrics import normalizar_provedores_tidal  # noqa: PLC0415
 
     efetivo.lyrics_providers = ",".join(normalizar_provedores_tidal(provedores))
     return efetivo
@@ -357,7 +358,7 @@ async def cmd_lyrics(
     http: Any = None,
     sleep=asyncio.sleep,
 ) -> int:
-    from tidal_dl.retro_journal import DiarioRetro, abrir_progresso, cmd_undo  # noqa: PLC0415
+    from tidal_dl.tags.retro_journal import DiarioRetro, abrir_progresso, cmd_undo  # noqa: PLC0415
 
     root = os.path.expanduser(getattr(args, "DIR", None) or directory)
     desfazer = cmd_undo(journal_base, "lyrics", args, ui)
@@ -370,7 +371,7 @@ async def cmd_lyrics(
     refazer = bool(getattr(args, "refazer_pausas", False))
     own_http = http is None and not refazer
     if own_http:
-        from tidal_dl.net import create_client, proxy_efetivo  # noqa: PLC0415
+        from tidal_dl.rede.net import create_client, proxy_efetivo  # noqa: PLC0415
 
         http = create_client(
             requests_per_minute=60,

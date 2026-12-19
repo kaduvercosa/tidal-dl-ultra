@@ -52,7 +52,7 @@ def read_artist_lists(path: str) -> list:
     """
     from ultra_core.tags import ler_tags  # noqa: PLC0415
 
-    from tidal_dl.metadata import vocabulario_tidal  # noqa: PLC0415
+    from tidal_dl.tags.metadata import vocabulario_tidal  # noqa: PLC0415
 
     lists: list = []
     try:
@@ -123,7 +123,7 @@ def scan_directory(
     progress: Optional[Callable[[int, int], None]] = None,
 ) -> list:
     """Lê as tags de artista de todos os FLAC/MP3/M4A (uma lista por arquivo)."""
-    from tidal_dl.tags_cmd import iter_tag_files  # noqa: PLC0415
+    from tidal_dl.tags.tags_cmd import iter_tag_files  # noqa: PLC0415
 
     files = list(iter_tag_files(directory))
     out = []

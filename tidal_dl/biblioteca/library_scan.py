@@ -35,8 +35,8 @@ from ultra_core.biblioteca.scan import (
     unmark_album_downloaded,
 )
 
-from tidal_dl.library_db import LibraryDB
-from tidal_dl.vocabulario import VOCABULARIO_BIBLIOTECA
+from tidal_dl.biblioteca.library_db import LibraryDB
+from tidal_dl.biblioteca.vocabulario import VOCABULARIO_BIBLIOTECA
 
 DedupWriter = Callable[[dict, Path, FolderMeta], Awaitable[None]]
 ProgressCb = Callable[[int, int, Path], None]

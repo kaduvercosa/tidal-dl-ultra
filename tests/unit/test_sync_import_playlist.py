@@ -756,9 +756,7 @@ def test_cli_despacha_sync_e_import(monkeypatch):
         async def aclose(self):
             pass
 
-        async def import_playlist_from_url_or_file(
-            self, source, name=None, auto=False, dry_run=False
-        ):
+        async def import_playlist_from_url_or_file(self, source, name=None, auto=False, dry_run=False):
             chamadas.append(("import", source, name, auto, dry_run))
             return True
 

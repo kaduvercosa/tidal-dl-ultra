@@ -37,27 +37,18 @@ from ultra_core.biblioteca.nomes import (
     pasta_disco,
 )
 
-from tidal_dl import (
-    apple_links,
-    events,
-    fmp4,
-    historico,
-    hls,
-    metadata,
-    musicbrainz,
-    postprocess,
-    progress,
-    progresso_bytes,
-    rede,
-    selecao,
-    sentinel,
-    ui,
-    vigia,
-)
-from tidal_dl import db as dbm
-from tidal_dl import lyrics as lyr
-from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple
-from tidal_dl.constants import (
+from tidal_dl import rede, ui
+from tidal_dl.api import musicbrainz
+from tidal_dl.apple import links as apple_links
+from tidal_dl.auxiliares import events, postprocess, vigia
+from tidal_dl.biblioteca import historico, sentinel
+from tidal_dl.downloads import fmp4, hls
+from tidal_dl.tags import metadata
+from tidal_dl.ui import progress_tracker as progress, progresso_bytes, selecao
+from tidal_dl.biblioteca import db as dbm
+from tidal_dl.letras import lyrics as lyr
+from tidal_dl.apple.cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple
+from tidal_dl.configuracao.constants import (
     CHUNK_SIZE,
     DOLBY_ATMOS_TIER,
     MARK_IN_PROGRESS,
@@ -67,7 +58,7 @@ from tidal_dl.constants import (
     QUALITY_MAP,
     TMP_PREFIX,
 )
-from tidal_dl.exceptions import (
+from tidal_dl.nucleo.exceptions import (
     AuthenticationError,
     DownloadError,
     NonStreamable,
@@ -75,12 +66,12 @@ from tidal_dl.exceptions import (
     PreviewOnly,
     RateLimitError,
 )
-from tidal_dl.genre_lookup import GenreLookup
-from tidal_dl.manifest import resolve_stream, resolve_video_playback
-from tidal_dl.metadata import COVER_SOURCE_APPLE, COVER_SOURCE_TIDAL
-from tidal_dl.models import Album, Stream, Track, Video, join_artists
-from tidal_dl.net import NetworkError
-from tidal_dl.qualidade import (
+from tidal_dl.api.genre_lookup import GenreLookup
+from tidal_dl.downloads.manifest import resolve_stream, resolve_video_playback
+from tidal_dl.tags.metadata import COVER_SOURCE_APPLE, COVER_SOURCE_TIDAL
+from tidal_dl.api.models import Album, Stream, Track, Video, join_artists
+from tidal_dl.rede.net import NetworkError
+from tidal_dl.tags.qualidade import (
     AgregadoQualidade,
     QualidadeReal,
     agregar_qualidades,
@@ -95,11 +86,11 @@ from tidal_dl.qualidade import (
     sondar_qualidade,
     tier_da_qualidade,
 )
-from tidal_dl.qualidade import (
+from tidal_dl.tags.qualidade import (
     template_sem_vazios as _template_sem_vazios,
 )
-from tidal_dl.settings import TidalDLSettings, tamanho_capa
-from tidal_dl.utils import (
+from tidal_dl.configuracao.settings import TidalDLSettings, tamanho_capa
+from tidal_dl.auxiliares.utils import (
     cover_url,
     encontrar_binario,
     human_size,
@@ -547,7 +538,7 @@ def format_real_quality(
     Codec Dolby sem sinal de Atmos é EAC3/AC4 -- ``atmos=True`` só com
     sinal real do playback/catálogo. Sem dado, ``""``.
     """
-    from tidal_dl.qualidade import formato_do_codec
+    from tidal_dl.tags.qualidade import formato_do_codec
 
     qualidade = QualidadeReal(
         formato=formato_do_codec(codec),
@@ -1566,7 +1557,7 @@ class Downloader:
                 break
             rel = ""
         if not rel:
-            from tidal_dl.constants import DEFAULT_FOLDER
+            from tidal_dl.configuracao.constants import DEFAULT_FOLDER
 
             rel = renderizar(DEFAULT_FOLDER)
         return os.path.join(self.settings.directory, rel)
@@ -3042,7 +3033,7 @@ class Downloader:
                 # --check-storage: estimativa conservadora antes de
                 # começar; não caber pula o álbum com erro (não é falha
                 # de faixa); não conseguir medir só avisa e segue.
-                from tidal_dl import armazenamento
+                from tidal_dl.downloads import armazenamento
 
                 estimativa = armazenamento.estimativa_album(tracks, album_quality)
                 if estimativa:

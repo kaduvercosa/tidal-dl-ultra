@@ -37,7 +37,10 @@ def manifest_document(*, attrs=None):
         "albumAudioNormalizationData": {"replayGain": -7.1, "peakAmplitude": 0.99},
     }
     defaults.update(attrs or {})
-    return {"data": {"id": "121210884", "type": "trackManifests", "attributes": defaults}, "links": {"self": "/trackManifests/121210884"}}
+    return {
+        "data": {"id": "121210884", "type": "trackManifests", "attributes": defaults},
+        "links": {"self": "/trackManifests/121210884"},
+    }
 
 
 def test_download_v2_usa_track_manifest_e_entrega_stream_dash_ao_pipeline_atual():
@@ -91,9 +94,7 @@ def test_download_v2_mostra_bloqueio_de_tier_sem_tentar_fallback_de_qualidade():
 
 
 def test_cli_expõe_opt_in_de_download_v2():
-    args = build_parser().parse_args(
-        ["dl", "--api-v2-download", "https://tidal.com/browse/track/121210884"]
-    )
+    args = build_parser().parse_args(["dl", "--api-v2-download", "https://tidal.com/browse/track/121210884"])
 
     assert args.api_v2_download is True
     assert args.SOURCE == ["https://tidal.com/browse/track/121210884"]
@@ -101,14 +102,10 @@ def test_cli_expõe_opt_in_de_download_v2():
 
 def test_cli_v2_download_restringe_a_uma_faixa_direta():
     assert (
-        _api_v2_download_source_error(
-            ["https://tidal.com/browse/track/121210884"], queue_token="@fila"
-        )
+        _api_v2_download_source_error(["https://tidal.com/browse/track/121210884"], queue_token="@fila")
         is None
     )
-    assert "faixa" in _api_v2_download_source_error(
-        ["https://tidal.com/browse/album/1"], queue_token="@fila"
-    )
+    assert "faixa" in _api_v2_download_source_error(["https://tidal.com/browse/album/1"], queue_token="@fila")
     assert "uma faixa" in _api_v2_download_source_error(
         ["https://tidal.com/browse/track/1", "https://tidal.com/browse/track/2"],
         queue_token="@fila",

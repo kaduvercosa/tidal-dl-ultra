@@ -16,8 +16,8 @@ import logging
 import os
 from typing import Any, Awaitable, Callable, Iterable, Optional
 
-from tidal_dl import db as dbm
-from tidal_dl.library_db import (
+from tidal_dl.biblioteca import db as dbm
+from tidal_dl.biblioteca.library_db import (
     STATUS_COMPLETE,
     STATUS_DOWNLOADING,
     STATUS_FAILED,
@@ -25,10 +25,10 @@ from tidal_dl.library_db import (
     STATUS_QUEUED,
     LibraryDB,
 )
-from tidal_dl.library_scan import mark_album_downloaded
-from tidal_dl.models import Album
-from tidal_dl.sentinel import has_sentinel
-from tidal_dl.utils import cover_url
+from tidal_dl.biblioteca.library_scan import mark_album_downloaded
+from tidal_dl.api.models import Album
+from tidal_dl.biblioteca.sentinel import has_sentinel
+from tidal_dl.auxiliares.utils import cover_url
 
 logger = logging.getLogger(__name__)
 

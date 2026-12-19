@@ -46,10 +46,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Awaitable, Callable, Optional
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from tidal_dl.constants import AUTH_URL
-from tidal_dl.exceptions import AuthenticationError
-from tidal_dl.net import HttpClient, error_message
-from tidal_dl.utils import atomic_write_text
+from tidal_dl.configuracao.constants import AUTH_URL
+from tidal_dl.nucleo.exceptions import AuthenticationError
+from tidal_dl.rede.net import HttpClient, error_message
+from tidal_dl.auxiliares.utils import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -73,9 +73,7 @@ CLIENT_SECRET = os.environ.get("TIDAL_DL_CLIENT_SECRET") or _b64(
 )
 _CLIENT_ID_PKCE_CONFIGURED = (os.environ.get("TIDAL_DL_CLIENT_ID_PKCE") or "").strip() or None
 CLIENT_ID_PKCE = _CLIENT_ID_PKCE_CONFIGURED or _b64("NkJEU1JkcEs5aHFFQlRnVQ==")
-_CLIENT_SECRET_PKCE_CONFIGURED = (
-    (os.environ.get("TIDAL_DL_CLIENT_SECRET_PKCE") or "").strip() or None
-)
+_CLIENT_SECRET_PKCE_CONFIGURED = (os.environ.get("TIDAL_DL_CLIENT_SECRET_PKCE") or "").strip() or None
 CLIENT_SECRET_PKCE = _CLIENT_SECRET_PKCE_CONFIGURED or _b64(
     "eGV1UG1ZN25icFo5SUliTEFjUTkzc2hrYTFWTmhlVUFxTjZJY3N6alRHOD0="
 )
@@ -132,7 +130,7 @@ class CredentialStore:
     @property
     def servico_keyring(self) -> str:
         """Um item do keyring por perfil de conta (ver perfil.py)."""
-        from tidal_dl import perfil
+        from tidal_dl.configuracao import perfil
 
         return perfil.servico_keyring(KEYRING_SERVICE)
 
@@ -432,9 +430,7 @@ class _LocalOAuthCallback:
             def _reply(self, status: int, message: str) -> None:
                 body = (
                     "<!doctype html><html lang='pt-BR'><meta charset='utf-8'>"
-                    "<title>TIDAL-DL-ULTRA</title><body><p>"
-                    + message
-                    + "</p></body></html>"
+                    "<title>TIDAL-DL-ULTRA</title><body><p>" + message + "</p></body></html>"
                 ).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -510,9 +506,7 @@ async def login_pkce(
     continua válido, então o usuário não precisa refazer o login do zero.
     """
     if _CUSTOM_PKCE_FLOW and not _CLIENT_ID_PKCE_CONFIGURED:
-        raise AuthenticationError(
-            "Configure TIDAL_DL_CLIENT_ID_PKCE junto com TIDAL_DL_PKCE_REDIRECT_URI."
-        )
+        raise AuthenticationError("Configure TIDAL_DL_CLIENT_ID_PKCE junto com TIDAL_DL_PKCE_REDIRECT_URI.")
     verifier, challenge, unique_key = generate_pkce_pair()
     state = secrets.token_urlsafe(24) if _CUSTOM_PKCE_FLOW else None
     url = build_pkce_authorize_url(challenge, unique_key, state=state)
@@ -544,7 +538,9 @@ async def login_pkce(
                         if callback.code:
                             return await exchange_pkce_code(http, callback.code, verifier, unique_key)
                     if on_error:
-                        on_error("Não recebi o retorno automático; você ainda pode colar a URL final do navegador.")
+                        on_error(
+                            "Não recebi o retorno automático; você ainda pode colar a URL final do navegador."
+                        )
                 finally:
                     await asyncio.to_thread(callback.close)
         else:

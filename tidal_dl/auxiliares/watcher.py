@@ -58,7 +58,7 @@ async def _processar_letras(target_dir: str) -> None:
     """Retro-tagging de letras da pasta (o comando ``lyrics``, sem login)."""
     import argparse
 
-    from tidal_dl.lyrics_cmd import cmd_lyrics
+    from tidal_dl.letras.lyrics_cmd import cmd_lyrics
 
     await cmd_lyrics(
         argparse.Namespace(DIR=None, force=False, dry_run=False, limit=None),

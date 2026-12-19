@@ -196,7 +196,7 @@ def _scan_track_ids(directory: str) -> set:
     """IDs das faixas no disco, lidos da tag TIDALTRACKID (retomada)."""
     from ultra_core.tags import ler_tags
 
-    from tidal_dl.metadata import vocabulario_tidal
+    from tidal_dl.tags.metadata import vocabulario_tidal
 
     vocabulario = vocabulario_tidal()
     ids: set = set()

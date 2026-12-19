@@ -106,7 +106,7 @@ def _enviar() -> None:
     texto = titulo()
     anel = fracao()
     try:  # o `listar` do Atalho mostra o que o banner diria (o iPad só mostra o anel)
-        from tidal_dl.fila import publicar_andamento
+        from tidal_dl.auxiliares.fila import publicar_andamento
 
         publicar_andamento(texto)
     except Exception:  # informação de cortesia: o banner segue sem ela

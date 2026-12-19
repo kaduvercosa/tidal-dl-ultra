@@ -92,7 +92,7 @@ def check_modules() -> list[Check]:
 
 
 def check_binaries() -> list[Check]:
-    from tidal_dl.utils import encontrar_binario
+    from tidal_dl.auxiliares.utils import encontrar_binario
 
     checks = []
     path = encontrar_binario("ffmpeg")
@@ -127,7 +127,7 @@ def check_binaries() -> list[Check]:
 
 
 def check_platform() -> list[Check]:
-    from tidal_dl.utils import is_ios
+    from tidal_dl.auxiliares.utils import is_ios
 
     if is_ios():
         return [Check(PASS, "Plataforma", "iOS/a-Shell detectado (sem keyring; token em arquivo 0600)")]
@@ -149,7 +149,7 @@ def check_config(config_file: str) -> list[Check]:
         mode = stat.S_IMODE(os.stat(config_file).st_mode)
         out.append(Check(PASS if not mode & 0o077 else WARN, "Permissão do config", oct(mode)))
     try:
-        from tidal_dl.settings import TidalDLSettings
+        from tidal_dl.configuracao.settings import TidalDLSettings
 
         TidalDLSettings.from_config(config_file).validate()
         out.append(Check(PASS, "Valores do config", "válidos"))
@@ -173,7 +173,7 @@ def check_credentials(credentials_file: str, *, use_keyring: bool = False) -> li
     where = credentials_file
     avisos: list[Check] = []
     if use_keyring:
-        from tidal_dl.auth import CredentialStore
+        from tidal_dl.api.auth import CredentialStore
 
         # Mesmo filtro do load(): sem o extra (a-Shell) ou com backend
         # fail/null (sem cofre utilizável), vale só o arquivo.
@@ -238,7 +238,7 @@ def _pasta_normalizada(directory: str) -> str:
     p/ o doctor apontar o problema em vez de cair -- quem recusa é o
     ``validate()`` na partida do download.
     """
-    from tidal_dl.utils import normalizar_pasta_download
+    from tidal_dl.auxiliares.utils import normalizar_pasta_download
 
     try:
         return normalizar_pasta_download(directory)
@@ -355,7 +355,7 @@ def check_library_db(lib_path: str) -> list[Check]:
 def check_sentinels(directory: Optional[str]) -> list[Check]:
     if not directory or not os.path.isdir(_pasta_normalizada(directory)):
         return []
-    from tidal_dl.sentinel import discover_sentinels, sentinel_identity, validate_folder
+    from tidal_dl.biblioteca.sentinel import discover_sentinels, sentinel_identity, validate_folder
 
     records, failures, _ = discover_sentinels(_pasta_normalizada(directory))
     bad = len(failures)

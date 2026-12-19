@@ -176,7 +176,7 @@ def _aplicar_proxy_do_ini() -> None:
         try:
             import configparser
 
-            from tidal_dl.utils import get_config_paths
+            from tidal_dl.auxiliares.utils import get_config_paths
 
             cfg = configparser.ConfigParser(interpolation=None)
             cfg.read(get_config_paths()["config_file"], encoding="utf-8")
@@ -195,9 +195,9 @@ def _aplicar_proxy_do_ini() -> None:
 def _ler_credenciais() -> tuple[str, str]:
     """(token, país) do perfil em uso, pelo keyring ou credentials.json."""
     try:
-        from tidal_dl.auth import CredentialStore
-        from tidal_dl.settings import TidalDLSettings
-        from tidal_dl.utils import get_config_paths
+        from tidal_dl.api.auth import CredentialStore
+        from tidal_dl.configuracao.settings import TidalDLSettings
+        from tidal_dl.auxiliares.utils import get_config_paths
 
         caminhos = get_config_paths()
         settings = TidalDLSettings.from_config(caminhos["config_file"])
@@ -228,10 +228,10 @@ def _registrar_erro(texto: str) -> None:
 def _renovar_token() -> tuple[str, str]:
     """Renova uma vez pelo mesmo CredentialStore/TidalAPI do downloader."""
     from tidal_dl.api import TidalAPI
-    from tidal_dl.auth import CredentialStore
-    from tidal_dl.net import create_client, proxy_efetivo
-    from tidal_dl.settings import TidalDLSettings
-    from tidal_dl.utils import get_config_paths
+    from tidal_dl.api.auth import CredentialStore
+    from tidal_dl.rede.net import create_client, proxy_efetivo
+    from tidal_dl.configuracao.settings import TidalDLSettings
+    from tidal_dl.auxiliares.utils import get_config_paths
 
     caminhos = get_config_paths()
     settings = TidalDLSettings.from_config(caminhos["config_file"])
@@ -401,7 +401,7 @@ def diretorio_padrao() -> str:
     if manual:
         return manual
     try:
-        from tidal_dl.utils import get_config_paths
+        from tidal_dl.auxiliares.utils import get_config_paths
 
         base = str(get_config_paths()["config_path"])
     except Exception:  # sem as dependências do programa: cai num lugar seguro
@@ -822,7 +822,7 @@ def _rotulo_accent(texto: str) -> str:
     if os.environ.get("NO_COLOR") or not (sys.stdout.isatty() or os.environ.get("FORCE_COLOR")):
         return texto
     try:
-        from tidal_dl.color import ACCENT
+        from tidal_dl.ui.color import ACCENT
 
         escape = ACCENT.escape if hasattr(ACCENT, "escape") else str(ACCENT)
     except Exception:

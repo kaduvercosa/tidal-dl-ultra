@@ -113,7 +113,7 @@ from ultra_core.apple.links import (
     vocabulario_de as vocabulario_de,
 )
 
-from tidal_dl.apple_vocabulario import VOCABULARIO_TIDAL
+from tidal_dl.apple.vocabulario import VOCABULARIO_TIDAL
 
 globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})
 

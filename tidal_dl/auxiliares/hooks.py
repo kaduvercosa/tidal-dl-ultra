@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Mapping
 from urllib.parse import urlparse
 
-from tidal_dl import events
+from tidal_dl.auxiliares import events
 
 logger = logging.getLogger(__name__)
 

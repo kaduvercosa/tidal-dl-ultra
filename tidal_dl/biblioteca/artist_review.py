@@ -40,7 +40,7 @@ import webbrowser
 from typing import Any, Callable, Optional
 
 from tidal_dl import ui
-from tidal_dl.library_db import LibraryDB
+from tidal_dl.biblioteca.library_db import LibraryDB
 
 SOURCE = "tidal"
 PAGE_SIZE = 100  # máximo por página da API v1 (ver api.PAGE)

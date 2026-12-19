@@ -14,8 +14,8 @@ from typing import Any
 from urllib.parse import quote, unquote_to_bytes
 
 from tidal_dl.api import TidalAPI
-from tidal_dl.constants import API_V2_URL
-from tidal_dl.exceptions import (
+from tidal_dl.configuracao.constants import API_V2_URL
+from tidal_dl.nucleo.exceptions import (
     ForbiddenError,
     ManifestError,
     PreviewOnly,
@@ -70,7 +70,12 @@ class JsonApiResource:
             raise ValueError("Documento JSON:API inválido: recurso deve ser um objeto.")
         resource_id = value.get("id")
         resource_type = value.get("type")
-        if resource_id is None or not str(resource_id).strip() or not isinstance(resource_type, str) or not resource_type:
+        if (
+            resource_id is None
+            or not str(resource_id).strip()
+            or not isinstance(resource_type, str)
+            or not resource_type
+        ):
             raise ValueError("Documento JSON:API inválido: recurso sem id ou type.")
         return cls(
             id=str(resource_id),
@@ -270,8 +275,7 @@ class TidalAPIV2:
             reason = str(attributes.get("previewReason") or "")
             if reason == "FULL_REQUIRES_HIGHER_ACCESS_TIER":
                 raise TidalDLException(
-                    "TIDAL v2 informa que o manifesto completo exige um nível de acesso maior "
-                    "(THIRD_PARTY)."
+                    "TIDAL v2 informa que o manifesto completo exige um nível de acesso maior (THIRD_PARTY)."
                 )
             raise PreviewOnly("A TIDAL v2 disponibilizou apenas uma prévia da faixa.")
 

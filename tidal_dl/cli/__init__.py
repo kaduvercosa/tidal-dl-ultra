@@ -22,25 +22,27 @@ import os
 import sys
 from typing import Any, Optional
 
-from tidal_dl import assistente, perfil, ui
-from tidal_dl import db as dbm
-from tidal_dl.auth import METHOD_DEVICE, METHOD_PKCE, CredentialStore
+from tidal_dl import ui
+from tidal_dl.auxiliares import assistente
+from tidal_dl.configuracao import perfil
+from tidal_dl.biblioteca import db as dbm
+from tidal_dl.api.auth import METHOD_DEVICE, METHOD_PKCE, CredentialStore
 from .commands import build_parser
-from tidal_dl.constants import DEFAULT_FOLDER, DEFAULT_TRACK, QUALITY_LABELS, TMP_PREFIX
-from tidal_dl.core import TidalDL, read_url_file
-from tidal_dl.exceptions import (
+from tidal_dl.configuracao.constants import DEFAULT_FOLDER, DEFAULT_TRACK, QUALITY_LABELS, TMP_PREFIX
+from tidal_dl.nucleo.core import TidalDL, read_url_file
+from tidal_dl.nucleo.exceptions import (
     AuthenticationError,
     ConfigError,
     TidalDLException,
 )
-from tidal_dl.net import (
+from tidal_dl.rede.net import (
     NetworkError,
     aplicar_proxy_ambiente,
     create_client,
     proxy_efetivo,
 )
-from tidal_dl.settings import TidalDLSettings
-from tidal_dl.utils import clean_leftovers, get_config_paths, parse_url
+from tidal_dl.configuracao.settings import TidalDLSettings
+from tidal_dl.auxiliares.utils import clean_leftovers, get_config_paths, parse_url
 
 OFFLINE = {
     "doctor": "doctor",
@@ -364,7 +366,7 @@ def _opcoes_visiveis(st: TidalDLSettings) -> dict[str, str]:
 
 def _config_show(cfg_file: str, st: TidalDLSettings) -> int:
     """``config show``: CONFIGURAÇÃO + [tidal], como o qobuz (proxy redigido)."""
-    from tidal_dl.settings import SECTION
+    from tidal_dl.configuracao.settings import SECTION
 
     pasta = os.path.dirname(cfg_file)
     ap = ui.apresentacao()
@@ -449,8 +451,7 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
         "rotulo": "Downloads simultâneos",
         "chave": "max_workers",
         "opcoes": tuple(
-            (str(valor), f"{valor} por vez" if valor == 1 else f"{valor} em paralelo")
-            for valor in (1, 2, 3)
+            (str(valor), f"{valor} por vez" if valor == 1 else f"{valor} em paralelo") for valor in (1, 2, 3)
         ),
     },
     {
@@ -578,7 +579,7 @@ def _preferencias(cfg_file: str, como_json: bool) -> int:
         validar_valor,
     )
 
-    from tidal_dl.settings import CHAVES_EXTRAS, SECTION
+    from tidal_dl.configuracao.settings import CHAVES_EXTRAS, SECTION
 
     try:
         settings = TidalDLSettings.from_config(cfg_file)
@@ -589,9 +590,7 @@ def _preferencias(cfg_file: str, como_json: bool) -> int:
 
     pendentes: dict[str, str] = {}
     ui.emit_always("PREFERÊNCIAS DO TIDAL-DL-ULTRA")
-    ui.emit_always(
-        "Escolha uma opção pelo número. As alterações só serão gravadas após confirmação."
-    )
+    ui.emit_always("Escolha uma opção pelo número. As alterações só serão gravadas após confirmação.")
     ui.emit_always("Para formatos personalizados ou opções avançadas, use `config set`.")
 
     while True:
@@ -602,9 +601,7 @@ def _preferencias(cfg_file: str, como_json: bool) -> int:
                 grupo_atual = item["grupo"]
                 ui.emit_always(f"{grupo_atual}:")
             valor = pendentes.get(item["chave"], valores.get(item["chave"], ""))
-            ui.emit_always(
-                f"  {numero:>2}. {item['rotulo']} [{_rotulo_preferencia(item, valor)}]"
-            )
+            ui.emit_always(f"  {numero:>2}. {item['rotulo']} [{_rotulo_preferencia(item, valor)}]")
         ui.emit_always("   0. Revisar e salvar")
         ui.emit_always("   q. Sair sem salvar")
 
@@ -655,9 +652,7 @@ def _preferencias(cfg_file: str, como_json: bool) -> int:
     ui.emit_always("Alterações selecionadas:")
     itens_pendentes = [item for item in _PREFERENCIAS if item["chave"] in pendentes]
     for item in itens_pendentes:
-        ui.emit_always(
-            f"  {item['rotulo']}: {_rotulo_preferencia(item, pendentes[item['chave']])}"
-        )
+        ui.emit_always(f"  {item['rotulo']}: {_rotulo_preferencia(item, pendentes[item['chave']])}")
     try:
         confirmar = input("Gravar no config.ini? [s/N]: ").strip().lower()
     except (EOFError, KeyboardInterrupt):
@@ -697,9 +692,7 @@ def _preferencias(cfg_file: str, como_json: bool) -> int:
 
     ui.emit_always(f"Preferências salvas em {cfg_file}.")
     for item in itens_pendentes:
-        ui.emit_always(
-            f"  {item['rotulo']}: {_rotulo_preferencia(item, pendentes[item['chave']])}"
-        )
+        ui.emit_always(f"  {item['rotulo']}: {_rotulo_preferencia(item, pendentes[item['chave']])}")
     return 0
 
 
@@ -711,7 +704,7 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
     """
     from ultra_core.configuracao import ErroConfig, completar, definir, obter
 
-    from tidal_dl.settings import CHAVES_EXTRAS, SECTION
+    from tidal_dl.configuracao.settings import CHAVES_EXTRAS, SECTION
 
     cfg_file = paths["config_file"]
     acao = getattr(args, "acao", None)
@@ -737,7 +730,7 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
             ui.warn(f"{exc} -- mostrando os padrões.")
             st = TidalDLSettings()
         if getattr(args, "json", False):
-            from tidal_dl.settings import SECTION
+            from tidal_dl.configuracao.settings import SECTION
 
             pasta = os.path.dirname(cfg_file)
             ui.emit_json(
@@ -884,8 +877,8 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
     não havia ``@fila`` ou quando a fila está ocupada por outro download);
     o ``fila baixar`` usa isso para o código de saída, como no qobuz.
     """
-    from tidal_dl import atalho as _atalho
-    from tidal_dl import fila as _fila
+    from tidal_dl.auxiliares import atalho as _atalho
+    from tidal_dl.auxiliares import fila as _fila
 
     if _fila.TOKEN not in fontes:
         return await tidal.download_urls(fontes, include_eps=include_eps)
@@ -929,7 +922,7 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
 
 
 async def run_online(command: str, args, settings: TidalDLSettings, paths: dict) -> int:
-    from tidal_dl import _partida
+    from tidal_dl.auxiliares import _partida
 
     tidal = TidalDL(settings, paths=paths)
     try:
@@ -946,7 +939,7 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
             # Blacklist: arquivo explícito que não existe é aviso (o
             # padrão blacklist.txt ausente é silêncio, igual ao qobuz);
             # carregada, diz quantas palavras valem.
-            from tidal_dl import selecao as _selecao
+            from tidal_dl.ui import selecao as _selecao
 
             explicita = getattr(args, "blacklist", None)
             if explicita and not os.path.isfile(os.path.expanduser(explicita)):
@@ -956,7 +949,7 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
                 if palavras:
                     ui.info(f"Blacklist: {len(palavras)} palavra(s) de {settings.blacklist}")
             fontes = _expand_sources(args.SOURCE)
-            from tidal_dl import fila as _fila
+            from tidal_dl.auxiliares import fila as _fila
 
             if getattr(args, "api_v2_download", False):
                 erro_v2 = _api_v2_download_source_error(
@@ -977,7 +970,7 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
             summary = await tidal.download_urls(fontes, include_eps=args.eps)
             return 1 if summary["failed"] else 0
         if command == "fila":  # só `baixar` chega aqui (o resto é offline)
-            from tidal_dl import fila as _fila
+            from tidal_dl.auxiliares import fila as _fila
 
             # Links dados depois de `baixar` vão antes da fila (como `dl LINK @fila`).
             resultado = await _baixar_fontes(tidal, [*getattr(args, "items", []), _fila.TOKEN], paths)
@@ -1016,21 +1009,21 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
         if command == "lucky":
             return 0 if await tidal.lucky(" ".join(args.QUERY), args.type, args.number) else 1
         if command in SYNC:
-            from tidal_dl.library_cmd import cmd_sync_favorites
+            from tidal_dl.biblioteca.library_cmd import cmd_sync_favorites
 
             return await cmd_sync_favorites(args, tidal)
         if command == "retry":
-            from tidal_dl.retry_missing import run_retry
+            from tidal_dl.biblioteca.retry_missing import run_retry
 
             retry_root = getattr(args, "DIR", None) or settings.directory
             return await run_retry(tidal, retry_root)
         if command in ("sync-playlist", "sp"):
-            from tidal_dl.sync_playlist import sync_playlist
+            from tidal_dl.playlists.sync_playlist import sync_playlist
 
             ok = await sync_playlist(tidal, args.URL, auto_confirm=args.yes)
             return 0 if ok else 1
         if command == "export-playlist":
-            from tidal_dl.playlist_manifest import export_tidal_playlist
+            from tidal_dl.playlists.playlist_manifest import export_tidal_playlist
 
             try:
                 payload = await export_tidal_playlist(
@@ -1042,10 +1035,7 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
             except (OSError, TidalDLException, ValueError) as exc:
                 ui.error(str(exc))
                 return 1
-            ui.ok(
-                f"Manifesto salvo: {len(payload['tracks'])} faixas "
-                f"de '{payload['name']}'."
-            )
+            ui.ok(f"Manifesto salvo: {len(payload['tracks'])} faixas de '{payload['name']}'.")
             return 0
         if command in ("import-playlist", "ip"):
             ok = await tidal.import_playlist_from_url_or_file(
@@ -1132,7 +1122,7 @@ def _find_command(argv: list) -> str | None:
 
 def _atalho_pedido(argv: list[str]) -> bool:
     """O modo Atalho foi pedido (flag ou ambiente) para um comando que baixa?"""
-    from tidal_dl import atalho as _atalho
+    from tidal_dl.auxiliares import atalho as _atalho
 
     pedido = _atalho.ligado(argparse.Namespace(atalho="--atalho" in argv))
     return pedido and _find_command(argv) in _atalho.COMANDOS_DE_DOWNLOAD
@@ -1147,7 +1137,7 @@ def _partida_antecipada(argv: list[str]) -> None:
     Comando que não baixa nunca liga o batimento (a importação pode ter
     ligado o primeiro aviso com `--atalho` num comando errado).
     """
-    from tidal_dl import _partida
+    from tidal_dl.auxiliares import _partida
 
     if not _atalho_pedido(argv):
         _partida.parar()
@@ -1213,14 +1203,14 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     _partida_antecipada(argv_lista)
     parser = build_parser()
     args = parser.parse_args(argv)
-    from tidal_dl import atalho as _atalho
+    from tidal_dl.auxiliares import atalho as _atalho
 
     modo_atalho = _atalho.aplicavel(args)  # --atalho ou TIDAL_DL_ATALHO=1
     if modo_atalho:
         # Avisa o iOS desde já (o login pode demorar e o Long Command é
         # cancelado se ficar muito tempo sem progresso); o `--atalho` na linha
         # de comando já ligou isto na importação do pacote.
-        from tidal_dl import _partida
+        from tidal_dl.auxiliares import _partida
 
         _partida.ligar()
         _partida.fase("preparando")
@@ -1230,7 +1220,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         verbose=args.verbose,
         color=False if args.no_color or modo_atalho else None,
     )
-    from tidal_dl.commands import normalizar_ui
+    from tidal_dl.cli.commands import normalizar_ui
 
     _densidade, _layout = normalizar_ui(getattr(args, "ui", None), getattr(args, "interactive_layout", None))
     if _densidade:
@@ -1250,7 +1240,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # config.ini (o Atalho rápido tem que funcionar mesmo com config
     # quebrado ou perfil novo ainda sem config).
     if command == "fila" and getattr(args, "action", "listar") != "baixar":
-        from tidal_dl import fila as _fila
+        from tidal_dl.auxiliares import fila as _fila
 
         return _fila.executar(
             getattr(args, "action", "listar"),
@@ -1301,7 +1291,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         rc = await cmd_config(_argparse.Namespace(show=False, acao="reset", yes=True), paths)
         if getattr(args, "reset", False):
             if rc == 0 and not assistente.etapa_pendente(paths["config_file"]):
-                from tidal_dl.welcome import print_welcome
+                from tidal_dl.ui.welcome import print_welcome
 
                 try:
                     settings = TidalDLSettings.from_config(paths["config_file"])
@@ -1337,7 +1327,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             break
 
     if not command:
-        from tidal_dl.welcome import print_welcome
+        from tidal_dl.ui.welcome import print_welcome
 
         try:
             settings = TidalDLSettings.from_config(paths["config_file"])
@@ -1377,7 +1367,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 ui.configure(accent=settings.accent_color)
             ui.configure(layout_interativo=settings.interactive_layout)
             kind = OFFLINE.get(command, "login")
-            from tidal_dl import doctor
+            from tidal_dl.auxiliares import doctor
 
             directory = os.path.expanduser(
                 doctor.resolve_directory(paths["config_file"]) or settings.directory
@@ -1399,7 +1389,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     and getattr(args, "acao", None) == "reset"
                     and not assistente.etapa_pendente(paths["config_file"])
                 ):
-                    from tidal_dl.welcome import print_welcome
+                    from tidal_dl.ui.welcome import print_welcome
 
                     try:
                         st_pos = TidalDLSettings.from_config(paths["config_file"])
@@ -1409,20 +1399,20 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     print_welcome(parser, paths, st_pos)
                 return rc
             if kind == "completion":
-                from tidal_dl.completion import gerar_completion
+                from tidal_dl.auxiliares.completion import gerar_completion
 
                 ui.emit_always(gerar_completion(parser, args.shell), end="")
                 return 0
             if kind == "update":
-                from tidal_dl.atualizacao import cmd_update
+                from tidal_dl.auxiliares.atualizacao import cmd_update
 
                 return cmd_update(args)
             if kind == "lyrics":
                 if getattr(args, "lyrics_watch", False):
-                    from tidal_dl.watcher import cmd_watch
+                    from tidal_dl.auxiliares.watcher import cmd_watch
 
                     return await cmd_watch(args, directory=directory)
-                from tidal_dl.lyrics_cmd import cmd_lyrics
+                from tidal_dl.letras.lyrics_cmd import cmd_lyrics
 
                 api, http = await _api_retro(args, settings, paths)
                 try:
@@ -1437,7 +1427,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     if http is not None:
                         await http.aclose()
             if kind == "inspect":
-                from tidal_dl.inspect_cmd import cmd_inspect
+                from tidal_dl.auxiliares.inspect_cmd import cmd_inspect
 
                 # `inspect --comparar` confere contra o Tidal quando há login
                 # (como o qobuz autentica no --comparar); sem login, degrada
@@ -1455,7 +1445,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                         await tidal.aclose()
                 return await cmd_inspect(args, directory=directory)
             if kind == "tags":
-                from tidal_dl.tags_cmd import cmd_tags
+                from tidal_dl.tags.tags_cmd import cmd_tags
 
                 api, http = await _api_retro(args, settings, paths)
                 try:
@@ -1470,7 +1460,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     if http is not None:
                         await http.aclose()
             if kind == "duplicates":
-                from tidal_dl.duplicates_cmd import cmd_duplicates
+                from tidal_dl.biblioteca.duplicates_cmd import cmd_duplicates
 
                 return await cmd_duplicates(
                     args,
@@ -1478,15 +1468,15 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     db_path=paths["tidal_db"],
                 )
             if kind == "find-duplicates":
-                from tidal_dl.duplicates_cmd import cmd_find_duplicates
+                from tidal_dl.biblioteca.duplicates_cmd import cmd_find_duplicates
 
                 return await cmd_find_duplicates(getattr(args, "DIR", None) or directory)
             if kind == "cleanup":
-                from tidal_dl.library_cleanup import cmd_cleanup
+                from tidal_dl.biblioteca.library_cleanup import cmd_cleanup
 
                 return await cmd_cleanup(args, directory=getattr(args, "DIR", None) or directory)
             if kind == "organize":
-                from tidal_dl.library_organizer import cmd_organize
+                from tidal_dl.biblioteca.library_organizer import cmd_organize
 
                 return await cmd_organize(
                     args,
@@ -1509,7 +1499,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
 
                 try:
                     if kind == "artists":
-                        from tidal_dl.artist_review import cmd_artist_review
+                        from tidal_dl.biblioteca.artist_review import cmd_artist_review
 
                         return await cmd_artist_review(
                             args,
@@ -1518,7 +1508,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                             config_dir=paths["config_path"],
                         )
                     if kind == "sync-db":
-                        from tidal_dl.sync_db import cmd_sync_db
+                        from tidal_dl.biblioteca.sync_db import cmd_sync_db
 
                         return await cmd_sync_db(
                             args,
@@ -1526,13 +1516,13 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                             db_path=paths["tidal_db"],
                             obter_api=obter_api,
                         )
-                    from tidal_dl.watcher import cmd_watch
+                    from tidal_dl.auxiliares.watcher import cmd_watch
 
                     return await cmd_watch(args, directory=directory)
                 finally:
                     for tidal in _tidal:
                         await tidal.aclose()
-            from tidal_dl.library_cmd import cmd_library, cmd_scan
+            from tidal_dl.biblioteca.library_cmd import cmd_library, cmd_scan
 
             if kind == "doctor":
                 fixes = []
@@ -1584,8 +1574,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             import configparser
 
             from tidal_dl import __version__ as _versao_pacote
-            from tidal_dl import hooks as _hooks
-            from tidal_dl.settings import SECTION
+            from tidal_dl.auxiliares import hooks as _hooks
+            from tidal_dl.configuracao.settings import SECTION
 
             cfg_hooks = configparser.ConfigParser(interpolation=None)
             cfg_hooks.read(paths["config_file"], encoding="utf-8")
@@ -1593,8 +1583,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             automacao = _hooks.preparar(args, cfg_hooks, secao_hooks, _versao_pacote)
             # Modo Atalho do iOS (--atalho): banner de progresso + resumo
             # em texto puro (None, e custo zero, quando desligado).
-            from tidal_dl import _partida
-            from tidal_dl import atalho as _atalho
+            from tidal_dl.auxiliares import _partida
+            from tidal_dl.auxiliares import atalho as _atalho
 
             modo = _atalho.preparar(args, _versao_pacote, automacao_ativa=automacao is not None)
             _partida.parar()  # o modo completo assume o banner (ou não há banner)
@@ -1635,7 +1625,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
 
 def _armar_saida_do_atalho(codigo: int) -> None:
     """Modo Atalho: se o Python não sair sozinho, sai à força (não fica no a-Shell)."""
-    from tidal_dl import vigia
+    from tidal_dl.auxiliares import vigia
 
     if vigia.limite_do_ambiente() > 0 and _atalho_pedido(sys.argv[1:]):
         vigia.armar_saida(codigo)

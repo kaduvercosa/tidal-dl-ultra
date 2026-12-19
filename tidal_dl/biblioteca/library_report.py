@@ -170,8 +170,8 @@ def inspect_file(path: str) -> dict:
     """Lê um arquivo e devolve seus campos e a lista de problemas (códigos)."""
     from ultra_core.tags import ler_tags  # noqa: PLC0415
 
-    from tidal_dl.metadata import capas_embutidas, vocabulario_tidal  # noqa: PLC0415
-    from tidal_dl.tags_cmd import extrair_ids  # noqa: PLC0415
+    from tidal_dl.tags.metadata import capas_embutidas, vocabulario_tidal  # noqa: PLC0415
+    from tidal_dl.tags.tags_cmd import extrair_ids  # noqa: PLC0415
 
     folder = os.path.dirname(path)
     record: dict[str, Any] = {
@@ -236,7 +236,7 @@ def inspect_file(path: str) -> dict:
 
 def scan_directory(directory: str, progress: Optional[Callable[[int, int], None]] = None) -> list:
     """``inspect_file`` em todos os FLAC/MP3/M4A da pasta."""
-    from tidal_dl.tags_cmd import iter_tag_files  # noqa: PLC0415
+    from tidal_dl.tags.tags_cmd import iter_tag_files  # noqa: PLC0415
 
     files = list(iter_tag_files(directory))
     records = []

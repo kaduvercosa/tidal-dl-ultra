@@ -237,7 +237,7 @@ def _estado(path: str, incluir_lrc: bool) -> dict[str, Any]:
     """Tags + capa (+ .lrc) atuais de um arquivo, prontos p/ JSON."""
     from ultra_core.tags import ler_capa, ler_tags  # noqa: PLC0415
 
-    from tidal_dl.metadata import vocabulario_tidal  # noqa: PLC0415
+    from tidal_dl.tags.metadata import vocabulario_tidal  # noqa: PLC0415
 
     estado: dict[str, Any] = {
         "path": os.path.abspath(path),
@@ -397,7 +397,7 @@ def list_runs(base_dir: str, comando: str) -> list[dict[str, Any]]:
 def _restaurar(entrada: dict[str, Any]) -> None:
     from ultra_core.tags import OpcoesTags, gravar_tags  # noqa: PLC0415
 
-    from tidal_dl.metadata import vocabulario_tidal  # noqa: PLC0415
+    from tidal_dl.tags.metadata import vocabulario_tidal  # noqa: PLC0415
 
     path = entrada["path"]
     gravar_tags(

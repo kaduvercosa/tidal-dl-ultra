@@ -17,9 +17,9 @@ from pathlib import Path
 from typing import Any, Optional, cast
 
 from tidal_dl import ui
-from tidal_dl.favorites_sync import SOURCE, FavoritesFetchError, run_sync
-from tidal_dl.library_db import LibraryDB
-from tidal_dl.library_scan import (
+from tidal_dl.biblioteca.favorites_sync import SOURCE, FavoritesFetchError, run_sync
+from tidal_dl.biblioteca.library_db import LibraryDB
+from tidal_dl.biblioteca.library_scan import (
     apply_review_choice,
     reconcile_sentinels,
     run_scan,
@@ -30,7 +30,7 @@ from tidal_dl.library_scan import (
 def library_db_path(config_path: Optional[str] = None) -> str:
     """``library.db`` mora ao lado do config.ini (``$CONFIG_DIR/tidal-dl``)."""
     if config_path is None:
-        from tidal_dl.utils import get_config_paths
+        from tidal_dl.auxiliares.utils import get_config_paths
 
         return get_config_paths()["library_db"]
     return os.path.join(config_path, "library.db")
@@ -72,7 +72,7 @@ def _make_dedup_writer(downloads_db: Optional[str], quality: int):
         return None
 
     async def writer(album: dict, folder, meta) -> None:
-        from tidal_dl import db as dbm
+        from tidal_dl.biblioteca import db as dbm
 
         aid = str(album["source_album_id"])
         if await dbm.a_is_downloaded(downloads_db, aid, "album", 0) is not None:
@@ -309,7 +309,7 @@ async def _library_review(
         ui.error(f"Pasta não encontrada: {root}")
         return 1
 
-    from tidal_dl import library_cleanup, library_report
+    from tidal_dl.biblioteca import library_cleanup, library_report
 
     records = await asyncio.to_thread(library_report.scan_directory, root)
     if not records:
@@ -324,7 +324,7 @@ async def _library_review(
     }
 
     if getattr(args, "duplicates", False):
-        from tidal_dl.duplicates_cmd import find_duplicate_tracks
+        from tidal_dl.biblioteca.duplicates_cmd import find_duplicate_tracks
 
         groups = await find_duplicate_tracks(root)
         extras["duplicatas"] = [[os.path.relpath(path, root) for path in paths] for paths in groups.values()]

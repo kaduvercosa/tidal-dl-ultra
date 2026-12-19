@@ -38,7 +38,7 @@ from ultra_core.qualidade import (
     sondar_qualidade,
 )
 
-from tidal_dl.constants import (
+from tidal_dl.configuracao.constants import (
     DOLBY_ATMOS_TIER,
     DOLBY_CODECS,
     QUALITY_BY_NAME,

@@ -43,8 +43,9 @@ import shutil
 import unicodedata
 from typing import Any, Awaitable, Callable, Optional
 
-from tidal_dl import historico, identidade, ui
-from tidal_dl.utils import encontrar_binario
+from tidal_dl import ui
+from tidal_dl.biblioteca import historico, identidade
+from tidal_dl.auxiliares.utils import encontrar_binario
 
 logger = logging.getLogger(__name__)
 

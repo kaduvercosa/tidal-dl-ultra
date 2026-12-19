@@ -88,11 +88,11 @@ import math
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 from tidal_dl import ui
-from tidal_dl.genre_lookup import GenreLookup, generos_validos
-from tidal_dl.metadata import CAMPOS_BOOLEANOS, campos_desligados, vocabulario_tidal
+from tidal_dl.api.genre_lookup import GenreLookup, generos_validos
+from tidal_dl.tags.metadata import CAMPOS_BOOLEANOS, campos_desligados, vocabulario_tidal
 
 # Nome histórico interno; o mapa de toggles mora em metadata (download e
 # retroativo removem os mesmos campos de arquivo existente).
@@ -215,7 +215,7 @@ def _opcoes(settings: Any, remover: frozenset = frozenset()):
         OpcoesTags,
     )
 
-    from tidal_dl.settings import nomes_com_virgula  # noqa: PLC0415
+    from tidal_dl.configuracao.settings import nomes_com_virgula  # noqa: PLC0415
 
     multi = bool(getattr(settings, "multi_value_tags", False))
     return OpcoesTags(
@@ -378,11 +378,12 @@ def _completar_replaygain_local(
         return frozenset(remover), ""
 
     from ultra_core.replaygain import analisar_replaygain  # noqa: PLC0415
-    from tidal_dl.utils import encontrar_binario  # noqa: PLC0415
+    from tidal_dl.auxiliares.utils import encontrar_binario  # noqa: PLC0415
 
     ffmpeg = encontrar_binario("ffmpeg")
     if ffmpeg:
         motivos: list[str] = []
+        parametros: Mapping[str, Any]
         try:
             parametros = inspect.signature(analisar_replaygain).parameters
         except (TypeError, ValueError):
@@ -398,8 +399,8 @@ def _completar_replaygain_local(
         elif "on_error" not in parametros:
             # Compatibilidade com ultra-core 0.8.2, que ainda não expõe motivos.
             motivos.append("ultra-core 0.8.2 não fornece diagnóstico detalhado")
-        motivo_indisponivel = motivos[-1] if motivos else (
-            "FFmpeg encontrado, mas a medição falhou ou não trouxe medidas"
+        motivo_indisponivel = (
+            motivos[-1] if motivos else ("FFmpeg encontrado, mas a medição falhou ou não trouxe medidas")
         )
     else:
         analise = None
@@ -601,8 +602,8 @@ def _comentario_com_capa(
     linhas Apple novas substituem as antigas (sem novas, as antigas
     ficam).
     """
-    from tidal_dl import apple_links  # noqa: PLC0415
-    from tidal_dl.metadata import _tamanho_legivel  # noqa: PLC0415
+    from tidal_dl.apple import links as apple_links  # noqa: PLC0415
+    from tidal_dl.tags.metadata import _tamanho_legivel  # noqa: PLC0415
 
     linhas = [
         linha
@@ -636,8 +637,8 @@ def _dicionario_da_api(
     como no download: toggle desligado omite o campo e a remoção tira
     o valor velho.
     """
-    from tidal_dl.metadata import build_tags  # noqa: PLC0415
-    from tidal_dl.models import Stream  # noqa: PLC0415
+    from tidal_dl.tags.metadata import build_tags  # noqa: PLC0415
+    from tidal_dl.api.models import Stream  # noqa: PLC0415
 
     # Sem manifesto de playback não há qualidade entregue p/ alegar: o
     # Stream sintético só carrega o formato do contêiner e o ReplayGain
@@ -695,7 +696,7 @@ def _dicionario_da_api(
         if capa:
             comentario = _comentario_com_capa(comentario, capa_fonte or "Apple/iTunes", capa, linhas_apple)
         elif linhas_apple:
-            from tidal_dl import apple_links  # noqa: PLC0415
+            from tidal_dl.apple import links as apple_links  # noqa: PLC0415
 
             base = [
                 linha
@@ -822,7 +823,7 @@ def _decidir_capa(path: str, candidata: bytes, force: bool) -> tuple:
     """
     from ultra_core.tags import dimensoes_imagem, imagem_quadrada  # noqa: PLC0415
 
-    from tidal_dl.metadata import capas_embutidas  # noqa: PLC0415
+    from tidal_dl.tags.metadata import capas_embutidas  # noqa: PLC0415
 
     dimensoes = dimensoes_imagem(candidata)
     if not dimensoes:
@@ -866,11 +867,11 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
     1280 do Tidal como referência e cascata de tamanhos do CDN da Apple.
     ``falha`` é o outcome quando não há bytes (not_found/download_failed).
     """
-    from tidal_dl import apple_links  # noqa: PLC0415
-    from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple  # noqa: PLC0415
-    from tidal_dl.downloader import _APPLE_COVER_SIZES, MAX_COVER_BYTES  # noqa: PLC0415
-    from tidal_dl.metadata import COVER_SOURCE_APPLE  # noqa: PLC0415
-    from tidal_dl.utils import cover_url  # noqa: PLC0415
+    from tidal_dl.apple import links as apple_links  # noqa: PLC0415
+    from tidal_dl.apple.cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple  # noqa: PLC0415
+    from tidal_dl.downloads.downloader import _APPLE_COVER_SIZES, MAX_COVER_BYTES  # noqa: PLC0415
+    from tidal_dl.tags.metadata import COVER_SOURCE_APPLE  # noqa: PLC0415
+    from tidal_dl.auxiliares.utils import cover_url  # noqa: PLC0415
 
     http = ClienteHttpTidal(getattr(api, "http", None))
     captura = apple_links.iniciar_captura()
@@ -1051,7 +1052,7 @@ async def _processar_com_api(
     if modo != "covers" and getattr(settings, "continuous_track_numbers", False):
         numeracao = _numeracao_continua(album, track, faixas)
     if numeracao is None and modo != "covers" and multi_disco:
-        from tidal_dl.metadata import total_do_disco  # noqa: PLC0415
+        from tidal_dl.tags.metadata import total_do_disco  # noqa: PLC0415
 
         numeracao = (None, total_do_disco(track, album, faixas))
 
@@ -1103,8 +1104,8 @@ async def _processar_com_api(
         else:
             outcome, detalhe = falha or "not_found", motivo or ""
         try:
-            from tidal_dl import apple_links  # noqa: PLC0415
-            from tidal_dl.metadata import _item_apple  # noqa: PLC0415
+            from tidal_dl.apple import links as apple_links  # noqa: PLC0415
+            from tidal_dl.tags.metadata import _item_apple  # noqa: PLC0415
 
             linhas_apple = apple_links.linhas_para(
                 album.id, _item_apple(track), "\n".join(antes.get("COMMENT", []))
@@ -1136,7 +1137,7 @@ async def _processar_com_api(
             dicionario["COVER_SOURCE"] = capa_fonte
             dicionario["COMMENT"] = _comentario_com_capa(comentario, capa_fonte, capa_bytes, linhas_apple)
         elif linhas_apple:
-            from tidal_dl import apple_links  # noqa: PLC0415
+            from tidal_dl.apple import links as apple_links  # noqa: PLC0415
 
             base = [
                 linha
@@ -1221,7 +1222,7 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
 
     efetivo = copy.copy(settings) if settings is not None else None
     if efetivo is None:
-        from tidal_dl.settings import TidalDLSettings  # noqa: PLC0415
+        from tidal_dl.configuracao.settings import TidalDLSettings  # noqa: PLC0415
 
         efetivo = TidalDLSettings()
     if getattr(args, "multi_value_tags", False):
@@ -1276,8 +1277,8 @@ def _handle_suggest_names(root: str, settings: Any) -> int:
     """``tags --suggest-names``: só lê as tags; não consulta o Tidal nem grava."""
     from ultra_core.tags import NOMES_COM_VIRGULA_PADRAO  # noqa: PLC0415
 
-    from tidal_dl import name_suggest  # noqa: PLC0415
-    from tidal_dl.settings import nomes_com_virgula  # noqa: PLC0415
+    from tidal_dl.auxiliares import name_suggest  # noqa: PLC0415
+    from tidal_dl.configuracao.settings import nomes_com_virgula  # noqa: PLC0415
 
     if not os.path.isdir(root):
         ui.error(f"A pasta não existe no dispositivo: '{root}'")
@@ -1322,7 +1323,7 @@ def _handle_suggest_names(root: str, settings: Any) -> int:
 
 def _handle_report(root: str, destination: str) -> int:
     """``tags --report [ARQUIVO]``: só leitura; grava um HTML/CSV com os problemas."""
-    from tidal_dl import library_report  # noqa: PLC0415
+    from tidal_dl.biblioteca import library_report  # noqa: PLC0415
 
     if not os.path.isdir(root):
         ui.error(f"A pasta não existe no dispositivo: '{root}'")
@@ -1396,7 +1397,7 @@ async def cmd_tags(
     journal_base: Optional[str] = None,
     buscador_capa: Any = None,
 ) -> int:
-    from tidal_dl.retro_journal import DiarioRetro, abrir_progresso, cmd_undo  # noqa: PLC0415
+    from tidal_dl.tags.retro_journal import DiarioRetro, abrir_progresso, cmd_undo  # noqa: PLC0415
 
     root = os.path.expanduser(getattr(args, "DIR", None) or directory)
     desfazer = cmd_undo(journal_base, "tags", args, ui)

@@ -76,7 +76,7 @@ def _build_application(kind_label: str, history: Any = None):
     from prompt_toolkit.widgets import Frame, TextArea
     from prompt_toolkit.widgets.base import Border
 
-    from tidal_dl.interactive_ui import tema_prompt_atual
+    from tidal_dl.ui.interactive_ui import tema_prompt_atual
 
     width = box_width(ui.raw_width())
     cor = _hex_accent()

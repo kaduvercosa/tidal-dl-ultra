@@ -125,4 +125,3 @@ def test_apple_fallback_cacheia_album_sem_promover_genero_da_primeira_faixa(monk
     assert track_b.genres == ["Jazz"]
     assert album.genres == []
     assert len(chamadas_apple) == 1
-

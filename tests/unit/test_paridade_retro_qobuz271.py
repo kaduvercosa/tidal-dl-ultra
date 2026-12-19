@@ -190,9 +190,7 @@ def test_retag_preserva_genero_valido_e_remove_sentinela():
     assert tags["GENRE"] == "Existing genre"
     assert "GENRE" not in remover
 
-    tags, remover = _dicionario_da_api(
-        {"GENRE": ["None"]}, _track(), _album(), ".flac", settings=settings
-    )
+    tags, remover = _dicionario_da_api({"GENRE": ["None"]}, _track(), _album(), ".flac", settings=settings)
     assert "GENRE" not in tags
     assert "GENRE" in remover
 

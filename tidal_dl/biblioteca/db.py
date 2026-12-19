@@ -24,7 +24,7 @@ from ultra_core.biblioteca.dedup import (
     handle_download_id,
 )
 
-from tidal_dl.vocabulario import VOCABULARIO_BIBLIOTECA
+from tidal_dl.biblioteca.vocabulario import VOCABULARIO_BIBLIOTECA
 
 
 def init_db(path: str | os.PathLike) -> str:

@@ -26,7 +26,7 @@ from ultra_core.biblioteca.catalogo import (
 from ultra_core.biblioteca.catalogo import LibraryDB as _LibraryDBNucleo
 from ultra_core.biblioteca.modelo import VocabularioBiblioteca
 
-from tidal_dl.vocabulario import VOCABULARIO_BIBLIOTECA
+from tidal_dl.biblioteca.vocabulario import VOCABULARIO_BIBLIOTECA
 
 
 class LibraryDB(_LibraryDBNucleo):

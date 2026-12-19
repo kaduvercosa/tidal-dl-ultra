@@ -30,7 +30,7 @@ from ultra_core.configuracao import (
     secao_padrao,
 )
 
-from tidal_dl.constants import (
+from tidal_dl.configuracao.constants import (
     DEFAULT_FOLDER,
     DEFAULT_PLAYLIST_FOLDER,
     DEFAULT_QUALITY,
@@ -39,8 +39,8 @@ from tidal_dl.constants import (
     QUALITY_MAP,
     TRACK_PLACEHOLDERS,
 )
-from tidal_dl.exceptions import ConfigError
-from tidal_dl.utils import (
+from tidal_dl.nucleo.exceptions import ConfigError
+from tidal_dl.auxiliares.utils import (
     atomic_write_text,
     default_download_folder,
     default_video_folder,
@@ -498,7 +498,7 @@ class TidalDLSettings:
         # Datas do filtro de lançamento: normaliza (ano -> ano inteiro)
         # e recusa formato inválido nomeando a chave -- flag parseada e
         # ignorada era o bug que o lote 3 corrige.
-        from tidal_dl.selecao import normalizar_data, normalizar_filtro_gravadora
+        from tidal_dl.ui.selecao import normalizar_data, normalizar_filtro_gravadora
 
         try:
             self.since_date = normalizar_data(self.since_date) or ""
@@ -677,7 +677,7 @@ class TidalDLSettings:
                 for grupo in provedores
                 for nome in (grupo if isinstance(grupo, (list, tuple)) else [grupo])
             ]
-            from tidal_dl.lyrics import normalizar_provedores_tidal
+            from tidal_dl.letras.lyrics import normalizar_provedores_tidal
 
             try:
                 self.lyrics_providers = ",".join(normalizar_provedores_tidal(provedores))
@@ -717,7 +717,7 @@ class TidalDLSettings:
         # --ui é densidade (compact|comfortable); valor antigo de layout
         # (cartao|compacto|tabela) mapeia p/ o layout do seletor, e
         # --layout explícito manda. ui_layout é o nome antigo do dest.
-        from tidal_dl.commands import normalizar_ui
+        from tidal_dl.cli.commands import normalizar_ui
 
         _densidade, layout = normalizar_ui(
             getattr(args, "ui", None) or getattr(args, "ui_layout", None),

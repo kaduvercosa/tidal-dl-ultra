@@ -574,7 +574,7 @@ class BuscadorLetras:
         if proxy:
             self.proxy = proxy
         elif settings is not None:
-            from tidal_dl.net import proxy_efetivo  # noqa: PLC0415
+            from tidal_dl.rede.net import proxy_efetivo  # noqa: PLC0415
 
             self.proxy = proxy_efetivo(settings)
         else:

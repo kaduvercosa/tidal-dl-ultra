@@ -42,10 +42,12 @@ import sys
 from collections import Counter
 from typing import Any, Optional, TypedDict
 
-from tidal_dl import inspect_data, sentinel, ui
-from tidal_dl.color import CINZA_, RESET
-from tidal_dl.library_scan import is_disc_folder
-from tidal_dl.utils import encontrar_binario, human_size
+from tidal_dl import ui
+from tidal_dl.auxiliares import inspect_data
+from tidal_dl.biblioteca import sentinel
+from tidal_dl.ui.color import CINZA_, RESET
+from tidal_dl.biblioteca.library_scan import is_disc_folder
+from tidal_dl.auxiliares.utils import encontrar_binario, human_size
 
 logger = logging.getLogger(__name__)
 
@@ -173,7 +175,7 @@ async def _navegar_arquivos(diretorio_inicial: Any) -> Any:
         return None
 
     # Mesmo estilo visual do seletor principal (accent vigente do config).
-    from tidal_dl.interactive_ui import tema_atual
+    from tidal_dl.ui.interactive_ui import tema_atual
 
     estado: dict = {
         "dir": os.path.abspath(os.path.expanduser(diretorio_inicial)),
@@ -1125,7 +1127,7 @@ def inspect_audio(path: str) -> dict:
     agora sobre o `inspect_data.ler_arquivo` completo; o relatório em
     painéis/JSON do arquivo usa os `detalhes` inteiros.
     """
-    from tidal_dl.lyrics_cmd import read_audio_info
+    from tidal_dl.letras.lyrics_cmd import read_audio_info
 
     info = read_audio_info(path)
     result: dict[str, Any] = {
@@ -1454,8 +1456,8 @@ async def _comparar_com_api(api: Any, caminho: str) -> dict:
     """Tags locais x o que o download gravaria hoje (build_tags da API)."""
     from ultra_core.tags import ler_tags
 
-    from tidal_dl.metadata import build_tags, total_do_disco, vocabulario_tidal
-    from tidal_dl.models import Stream
+    from tidal_dl.tags.metadata import build_tags, total_do_disco, vocabulario_tidal
+    from tidal_dl.api.models import Stream
 
     locais = ler_tags(caminho, vocabulario_tidal())
     track_id = _primeiro(locais, "TIDALTRACKID")
@@ -1510,7 +1512,7 @@ async def comparar_com_tidal(caminho: Any, api: Any = None, como_json: bool = Fa
     import shutil
     import tempfile
 
-    from tidal_dl.tags_cmd import EXTENSOES, processar_arquivo
+    from tidal_dl.tags.tags_cmd import EXTENSOES, processar_arquivo
 
     if not os.path.isfile(caminho):
         ui.error("--comparar precisa de um ARQUIVO de áudio (não de uma pasta).")
