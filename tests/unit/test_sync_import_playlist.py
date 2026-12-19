@@ -180,6 +180,12 @@ def test_parser_csv_exportify_e_ponto_e_virgula(tmp_path):
             '{"track_metadata": {"artist_name": "Radiohead", "track_name": "Creep"}}]}}',
             [{"artist": "Radiohead", "title": "Creep"}],
         ),  # listen repetida some
+        (
+            '{"format":"ultra-playlist","version":1,"service":"qobuz",'
+            '"name":"Mix","tracks":[{"title":"Creep","artist":"Radiohead",'
+            '"isrc":"GBAYE0000267"}]}',
+            [{"artist": "Radiohead", "title": "Creep", "isrc": "GBAYE0000267"}],
+        ),
     ],
 )
 def test_parser_json_formatos(tmp_path, conteudo, esperado):
@@ -301,6 +307,31 @@ def test_matching_limiares_e_auto():
         api.get_track_ids_from_list(lista, auto=True, perguntar=lambda _p: pytest.fail("não devia perguntar"))
     )
     assert ids == [1, 2]
+
+
+def test_matching_prefere_isrc_exato_antes_do_fuzzy():
+    from tidal_dl.api import TidalAPI
+
+    chamadas = []
+    candidato = _candidato(9, "Artista diferente", "Título diferente")
+    candidato["isrc"] = "GBAYE0000267"
+
+    async def buscar(kind, query, *, limit=25, offset=0):
+        chamadas.append(query)
+        itens = [candidato] if query == "GBAYE0000267" else []
+        return Page(items=itens, total=len(itens), limit=limit, offset=offset)
+
+    api = TidalAPI.__new__(TidalAPI)
+    api.search = buscar
+    ids = run(
+        api.get_track_ids_from_list(
+            [{"artist": "Radiohead", "title": "Creep", "isrc": "GBAYE0000267"}],
+            auto=True,
+        )
+    )
+
+    assert ids == [9]
+    assert chamadas == ["GBAYE0000267"]
 
 
 # ---------------------------------------------------------------------- import

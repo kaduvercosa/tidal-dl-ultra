@@ -164,7 +164,11 @@ def _parse_json(path: str) -> list[dict[str, str]]:
             continue
         title, artist = str(title).strip(), str(artist).strip()
         if title:
-            results.append({"artist": artist, "title": title})
+            track = {"artist": artist, "title": title}
+            isrc = _isrc_do_item(item)
+            if isrc:
+                track["isrc"] = isrc
+            results.append(track)
     if not results:
         raise ValueError(f"Nenhuma entrada válida encontrada em {path}")
     return results
@@ -173,7 +177,11 @@ def _parse_json(path: str) -> list[dict[str, str]]:
 def _json_para_lista(data: Any) -> list:
     """Reduz qualquer um dos formatos de JSON à lista de itens (faixas)."""
     if isinstance(data, dict):
-        if isinstance(data.get("playlist"), dict):  # ListenBrainz JSPF
+        if data.get("format") == "ultra-playlist":
+            if data.get("version") != 1:
+                raise ValueError("Versão do manifesto Ultra Playlist não suportada")
+            data = data.get("tracks") or []
+        elif isinstance(data.get("playlist"), dict):  # ListenBrainz JSPF
             data = data["playlist"].get("track") or []
         elif isinstance(data.get("payload"), dict) and "listens" in data["payload"]:
             data = data["payload"]["listens"] or []
@@ -186,6 +194,17 @@ def _json_para_lista(data: Any) -> list:
     if not isinstance(data, list):
         raise ValueError("JSON não contém uma lista de faixas reconhecível")
     return data
+
+
+def _isrc_do_item(item: dict) -> str:
+    """Lê ISRC de manifestos Ultra e de exports que já o incluem."""
+    raw = item.get("isrc") or item.get("ISRC")
+    track = item.get("track")
+    if not raw and isinstance(track, dict):
+        external_ids = track.get("external_ids")
+        if isinstance(external_ids, dict):
+            raw = external_ids.get("isrc")
+    return str(raw or "").strip().upper()
 
 
 def _artista_titulo_do_item(item: dict) -> tuple[Any, Any, bool]:

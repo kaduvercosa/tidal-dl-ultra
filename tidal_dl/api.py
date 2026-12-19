@@ -260,14 +260,36 @@ class TidalAPI:
 
         ui.step(
             "Correspondência de faixas com o catálogo do Tidal "
-            "(fuzzy; duvidosas " + ("aceitas com --auto" if auto else "perguntadas") + ")..."
+            "(ISRC exato antes do fuzzy; duvidosas "
+            + ("aceitas com --auto" if auto else "perguntadas")
+            + ")..."
         )
         valid_track_ids: list[int] = []
+        isrc_hits = 0
         auto_accept = 0.75
         prompt_threshold = 0.60
         for item in tracks_list:
             artist = str(item.get("artist") or "")
             title = str(item.get("title") or "")
+            isrc = str(item.get("isrc") or "").strip().upper()
+            if isrc:
+                try:
+                    isrc_page = await self.search("tracks", isrc, limit=5)
+                    exact = next(
+                        (
+                            Track.from_dict(raw)
+                            for raw in isrc_page.items
+                            if isinstance(raw, dict)
+                            and str(raw.get("isrc") or "").strip().upper() == isrc
+                        ),
+                        None,
+                    )
+                    if exact is not None:
+                        valid_track_ids.append(exact.id)
+                        isrc_hits += 1
+                        continue
+                except Exception as exc:
+                    ui.detail(f"Busca por ISRC indisponível; usando título/artista ({type(exc).__name__}).")
             query = f"{artist} {title}".strip()
             try:
                 page = await self.search("tracks", query, limit=5)
@@ -308,7 +330,10 @@ class TidalAPI:
                     ui.warn("Faixa ignorada manualmente.")
             else:
                 ui.warn(f"Pulando: '{query}' (melhor correspondência: {highest * 100:.0f}% de semelhança)")
-        ui.ok(f"Correspondência: {len(valid_track_ids)} de {len(tracks_list)} faixas encontradas no Tidal.")
+        ui.ok(
+            f"Correspondência: {len(valid_track_ids)} de {len(tracks_list)} faixas "
+            f"encontradas no Tidal; {isrc_hits} por ISRC exato."
+        )
         return valid_track_ids
 
     # -- favoritos ---------------------------------------------------------
