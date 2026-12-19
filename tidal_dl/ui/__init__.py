@@ -52,7 +52,7 @@ from ultra_core.ui.texto import (
     truncar,
 )
 
-from tidal_dl.color import ACCENT
+from tidal_dl.ui.color import ACCENT
 
 # A instância padrão do núcleo é o terminal do programa inteiro: um lock,
 # um estado (quiet/verbose/cor/unicode/largura), uma árvore por tarefa.

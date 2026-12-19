@@ -24,7 +24,7 @@ Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
   mecanismo padrão do formato (a chave vem no manifesto da sessão
   autenticada), não DRM.
 - **Honestidade de qualidade**: qualidade real em tudo (fatia
-  2026-12-15, `tidal_dl/qualidade.py` sobre `ultra_core.qualidade`):
+  2026-12-15, `tidal_dl/tags/qualidade.py` sobre `ultra_core.qualidade`):
   por faixa, probe do arquivo > STREAMINFO do remux > campos reais do
   playback, sem default inventado (desconhecida sai desconhecida; AAC
   por bitrate do tier quando o probe não sabe, nunca bits/taxa PCM;
@@ -62,18 +62,27 @@ Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
 - Código, comentários, mensagens, testes e commits em **português
   brasileiro**.
 - Testes nunca tocam a rede real: Tidal falso em `tests/unit/fakes.py` e
-  `scenario.py`; a camada HTTP (`net.py`) é injetável.
+  `scenario.py`; a camada HTTP (`rede/net.py`) é injetável.
 
 ## 3. Arquitetura (resumo)
 
-- `tidal_dl/api.py` + `auth.py`: cliente da API e login (PKCE para
+- Os adaptadores Apple/iTunes ficam agrupados em `tidal_dl/apple/`; os caminhos antigos (`tidal_dl/apple_cover.py`, `apple_links.py`, `apple_certeza.py`, `apple_memoria.py` e `apple_vocabulario.py`) permanecem como aliases compatíveis.
+- A biblioteca local fica agrupada em `tidal_dl/biblioteca/`; os módulos planos antigos permanecem como aliases compatíveis, e `tidal_dl.biblioteca` expõe o vocabulário da biblioteca.
+- Letras ficam agrupadas em `tidal_dl/letras/`; `tidal_dl.lyrics` e `tidal_dl.lyrics_cmd` continuam como caminhos de compatibilidade.
+- Metadados e operações retroativas de tags ficam em `tidal_dl/tags/`; os caminhos planos antigos continuam como aliases.
+- A UI fica em `tidal_dl/ui/`; `tidal_dl.ui` continua sendo o mesmo ponto de entrada e `tidal_dl.progress` mantém a API de progresso sem sobrescrever `ui.progress`.
+- API e autenticação ficam em `tidal_dl/api/`; `tidal_dl.api` continua sendo o pacote-fachada.
+- Downloads e segmentos ficam em `tidal_dl/downloads/`; playlists em `tidal_dl/playlists/`; transporte HTTP em `tidal_dl/rede/`.
+- Configuração/perfis ficam em `tidal_dl/configuracao/`; comandos auxiliares/utilitários ficam em `tidal_dl/auxiliares/`.
+- Pendências de manutenção ficam em `docs/maintenance/todo.md`; `SKILL.md` permanece na raiz como memória do projeto.
+- `tidal_dl/api/__init__.py` + `api/auth.py`: cliente da API e login (PKCE para
   Lossless/Hi-Res; device-code só AAC 320). Token em `credentials.json`
   (0600) ou keyring quando existe (backend fail/null = ausente).
   `CredentialStore.delete_detalhado` devolve as falhas ao apagar;
   `logout` reporta e sai 1 se o token pode ter ficado no keyring (nunca
   diz "Token apagado" com token vivo). `doctor` consulta o keyring
   (serviço do perfil) quando o config não desliga o keyring.
-- `tidal_dl/downloader.py` + `manifest.py` + `fmp4.py` + `hls.py`:
+- `tidal_dl/downloads/downloader.py` + `manifest.py` + `fmp4.py` + `hls.py`:
   download DASH (FLAC em MP4 fragmentado, remux em Python puro), HLS de
   vídeo, retomada por Range/segmento, pastas `[IN PROGRESS]`/`[INCOMPLETE]`.
   Vídeos avulsos usam `video_directory`; por padrão, `TIDAL Vídeos` é
@@ -125,9 +134,10 @@ Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
   no multi em vez de gravar o total do álbum como se fosse do disco.
   `tag_video_file` fica local (contêiner de vídeo, `TIDALVIDEOID`).
 - Capa Apple + auxiliares + MusicBrainz (lotes 4/5 da paridade, geração
-  no ultra-core 0.5.0): shims `apple_cover.py`/`apple_links.py`/
-  `apple_certeza.py`/`apple_memoria.py`/`postprocess.py`/
-  `report_viewer.py`/`musicbrainz.py` + `apple_vocabulario.py`
+  no ultra-core 0.5.0): implementações em `apple/cover.py`, `apple/links.py`,
+  `apple/certeza.py`, `apple/memoria.py` e `apple/vocabulario.py`; aliases
+  mantêm os imports antigos. Também há shims `postprocess.py`/
+  `report_viewer.py`/`musicbrainz.py`
   (`VOCABULARIO_TIDAL`: envs `TIDAL_DL_APPLE_COVER_*`, pasta de config do
   diário). A busca Apple roda pelo cliente HTTP do programa
   (`ClienteHttpTidal` adapta `net.HttpClient` p/ get/head estilo httpx:
@@ -144,7 +154,7 @@ Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
   downloader (postprocess não emite, p/ não duplicar). `no_credits`/
   `musicbrainz` são as chaves/flags do qobuz; MB é opt-in estrito em
   paralelo com o download.
-- `tidal_dl/tags_cmd.py` + `retro_journal.py`: comando retroativo
+- `tidal_dl/tags/tags_cmd.py` + `retro_journal.py`: comando retroativo
   completo `tags`, equivalente ao qobuz: identifica FLAC/MP3/M4A pelo
   `TIDALTRACKID`/link tag/COMMENT (só `TIDALALBUMID`: casa número/disco
   ou título no álbum), consulta `TidalAPI.get_track`/`get_album` (cache
@@ -205,7 +215,7 @@ Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
   regras do `inspect`). Flags de execução aplicadas em
   `_settings_efetivo` (o caminho offline da CLI não chama `apply_args`;
   isso também faz `--multi-tags` valer de verdade no CLI).
-- `tidal_dl/lyrics.py` + `lyrics_cmd.py`: composição Tidal + cascata do
+- `tidal_dl/letras/lyrics.py` + `lyrics_cmd.py`: composição Tidal + cascata do
   ultra-core (`BuscadorLetras`; Tidal é o primeiro provedor via subclasse
   da engine, candidata capturada sem gravar — quem grava é o fluxo do
   tidal, incluindo letra plana de reserva Musixmatch → LRCLIB). O proxy
@@ -227,9 +237,9 @@ Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
   traz fim de verso como a API do Qobuz: o marcador explícito é a linha
   vazia/♪ e a pausa (≥3 s) é medida dele até o próximo verso
   (`refazer_pausas_lrc`).
-- Biblioteca (Fase 3): `tidal_dl/vocabulario.py` fixa o
+- Biblioteca (Fase 3): `tidal_dl/biblioteca/vocabulario.py` fixa o
   `VocabularioBiblioteca` do Tidal (`source="tidal"`, tag `TIDALALBUMID`,
-  dedup `tidal_dl.db`) e `library_db.py`/`db.py`/`sentinel.py`/
+  dedup `tidal_dl.db`) e `biblioteca/library_db.py`/`db.py`/`sentinel.py`/
   `library_scan.py` são shims sobre `ultra_core.biblioteca` (catálogo
   schema v6 com migração v1 sem perda, dedup único com migração + `.bak`,
   sentinela de payload único lendo os antigos dos dois, scan único que só
@@ -304,7 +314,8 @@ Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
   no tidal (o sync só respeita links presentes). Flags iguais às do
   qobuz: `sync-playlist/sp URL [-y]` + comuns de download;
   `import-playlist/ip FONTE [-n NOME] [--auto]` sem as comuns.
-- UI/config (Fase 4): `tidal_dl/ui.py`/`color.py`/`interactive_ui.py` são
+- UI/config (Fase 4): `tidal_dl/ui/__init__.py`/`ui/color.py`/
+  `ui/interactive_ui.py` são
   fachadas sobre `ultra_core.ui` (terminal/caixas `accent_color`, resumo
   final de download estruturado do ultra-core 0.7 -- `summary_downloads`
   com `itens`/`qualidade`/`diagnostico`, painel de até 72, itens
@@ -436,7 +447,7 @@ Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
   Cobertura com piso de 80% no `pyproject.toml` (`[tool.coverage]`;
   `pytest --cov` exige, medido 81,76% em 2026-12-14). O CI só exige o
   piso quando o `tests.yml` ganhar `--cov=tidal_dl` (manual, ver
-  `todo.md`).
+  `docs/maintenance/todo.md`).
 - Ruff com política declarada no `pyproject.toml` (`E9,F` no repositório
   inteiro; ampliar aos poucos): `ruff check .` limpo localmente
   (2026-12-14). O CI (`.github/workflows/ruff.yml`) já varre o
@@ -446,7 +457,7 @@ Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
   formatação continua no workflow manual `ruff-autofix.yml`.
 - mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
   (corrigir um a um e tirar da lista); `mypy tidal_dl` (não bloqueia no
-  CI) aponta só os 3 erros pré-existentes de `tidal_dl/lyrics.py` com
+  CI) aponta só os 3 erros pré-existentes de `tidal_dl/letras/lyrics.py` com
   os extras opcionais instalados (sem eles, mais 4 de import ausente).
   Vulture
   `--min-confidence 80` limpo.
@@ -454,7 +465,7 @@ Versão do pacote: `0.5.8.1` (`tidal_dl/__init__.py`).
   `.github/workflows/qualidade. yml` (com espaço, commit `c9bd7a8`), e o
   GitHub não o executa assim: **precisa ser renomeado manualmente pelo
   dono para `qualidade.yml`** (fora de PR; o app não tem permissão de
-  Workflows). Ver `todo.md`.
+  Workflows). Ver `docs/maintenance/todo.md`.
 
 ## 5. Rumo: núcleo compartilhado com o qobuz-dl-ultra
 
@@ -484,6 +495,7 @@ ReplayGain local no consumidor TIDAL desta fatia.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-19 | **Organização por domínio e raiz:** API, Apple, auxiliares, biblioteca, configuração, downloads, letras, playlists, rede, tags e UI agrupados; imports planos preservados e pendências movidas para `docs/maintenance/todo.md` | subpacotes de domínio, aliases em `tidal_dl/`, `docs/maintenance/todo.md`, `tests/unit/test_package_layout.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-17 | **ReplayGain usa o resolvedor do doctor:** passa ao `ultra-core` o caminho que `encontrar_binario` procura no `PATH` e em `$APPDIR/bin`; distingue FFmpeg ausente de falha de medição e preserva tags; teste de regressão com caminho a-Shell | `tidal_dl/tags_cmd.py`, `tests/unit/test_replaygain_retroativo.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-17 | **ReplayGain local opcional:** `tags --calcular-replaygain` usa o analisador FFmpeg/EBU R128 do ultra-core para preencher GAIN/PEAK ausentes/zerados; valores válidos, dry-run e undo são preservados; dependência mínima `ultra-core>=0.8.2,<0.9`, publicada no PyPI antes desta integração | `tidal_dl/tags_cmd.py`, `tidal_dl/commands.py`, `tests/unit/test_replaygain_retroativo.py`, `README.md`, `CHANGELOG.md`, `pyproject.toml`, `requirements.txt`, `SKILL.md` |
 | 2026-12-16 | **Apple reconhece álbuns do Tidal com vídeos:** retira `(Video Album)` apenas do título de busca e prova lista/contagem com faixas de áudio, não vídeos; cobre download, `tags` e gênero Apple com teste offline | `tidal_dl/apple_cover.py`, `tidal_dl/downloader.py`, `tidal_dl/tags_cmd.py`, `tests/unit/test_lotes4_5_auxiliares_apple.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

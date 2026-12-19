@@ -1,0 +1,4505 @@
+"""Downloader do tidal-dl-ultra: álbuns, faixas, playlists e vídeos.
+
+Terminal (Fase 4 do núcleo compartilhado): a árvore de cada faixa é a do
+ultra-core, igual à do qobuz-dl-ultra -- sequencial com ramos ao vivo
+(``├─ Áudio transferido``, ``├─ Procurando letras``, ``├─ Letras``) e um
+único ``└─ Concluído``; paralelo com a largada ``Baixando:`` e o bloco
+atômico no fim (``Arquivo``/``Origem``/``Letras`` num ``└─`` só), sem
+emoji na árvore. Um índice só em toda exibição (árvore, barra paralela
+e resumo, pelo ``format_index`` do ultra-core, igual ao qobuz): álbum
+de 1 disco ``[01/03]`` (faixa/total do álbum), multi-disco ``[01.01]``
+(disco.faixa), faixa avulsa ``[03/12]`` com o total conhecido e
+``[03]`` sem ele (não inventar), playlist ``[01/20]`` (posição/total).
+O resumo carrega o índice pronto por item (``TrackResult.indice``),
+nunca recalcula posição/total -- era assim que o multi-disco saía
+``[01/06]`` no resumo e ``[01.01]`` na árvore.
+Cabeçalhos ÁLBUM/FAIXA/PLAYLIST/VÍDEO e o resumo final são caixas accent
+do núcleo; o dado de qualidade/capa é o do Tidal (Atmos parametrizado).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
+
+from ultra_core.biblioteca.nomes import (
+    caminho_playlist,
+    nome_faixa,
+    nome_faixa_playlist,
+    nome_pasta_album,
+    pasta_disco,
+)
+
+from tidal_dl import (
+    apple_links,
+    events,
+    fmp4,
+    historico,
+    hls,
+    metadata,
+    musicbrainz,
+    postprocess,
+    progress,
+    progresso_bytes,
+    rede,
+    selecao,
+    sentinel,
+    ui,
+    vigia,
+)
+from tidal_dl import db as dbm
+from tidal_dl import lyrics as lyr
+from tidal_dl.apple_cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple
+from tidal_dl.constants import (
+    CHUNK_SIZE,
+    DOLBY_ATMOS_TIER,
+    MARK_IN_PROGRESS,
+    MARK_INCOMPLETE,
+    OK_MAX_CHARACTER_LENGTH,
+    QUALITY_BY_NAME,
+    QUALITY_MAP,
+    TMP_PREFIX,
+)
+from tidal_dl.exceptions import (
+    AuthenticationError,
+    DownloadError,
+    NonStreamable,
+    PermanentDownloadError,
+    PreviewOnly,
+    RateLimitError,
+)
+from tidal_dl.genre_lookup import GenreLookup
+from tidal_dl.manifest import resolve_stream, resolve_video_playback
+from tidal_dl.metadata import COVER_SOURCE_APPLE, COVER_SOURCE_TIDAL
+from tidal_dl.models import Album, Stream, Track, Video, join_artists
+from tidal_dl.net import NetworkError
+from tidal_dl.qualidade import (
+    AgregadoQualidade,
+    QualidadeReal,
+    agregar_qualidades,
+    codec_dolby,
+    combinar_qualidades,
+    dict_agregado,
+    dict_qualidade,
+    qualidade_de_dict,
+    qualidade_do_playback,
+    rotulo_catalogo,
+    rotulo_pedido,
+    sondar_qualidade,
+    tier_da_qualidade,
+)
+from tidal_dl.qualidade import (
+    template_sem_vazios as _template_sem_vazios,
+)
+from tidal_dl.settings import TidalDLSettings, tamanho_capa
+from tidal_dl.utils import (
+    cover_url,
+    encontrar_binario,
+    human_size,
+    normalizar_pasta_download,
+    remove_quiet,
+    retry_async,
+    sanitize_component,
+    truncate_name,
+)
+
+logger = logging.getLogger(__name__)
+
+AUDIO_EXTENSIONS = (".flac", ".m4a", ".mp3")
+FFMPEG_TIMEOUT = 120
+
+# Capa Apple HQ (lote 5, igual ao qobuz): cascata de tamanhos do CDN da
+# Apple, do maior p/ o menor, com teto de tamanho -- acima disso tenta o
+# próximo; nenhum servindo, cai p/ a capa do Tidal.
+MAX_COVER_BYTES = 16 * 1024 * 1024
+_APPLE_COVER_SIZES = ("10000x10000bb", "6000x6000bb", "3000x3000bb", "1200x1200bb", "600x600bb")
+FATAL = (AuthenticationError, PreviewOnly)
+
+
+@dataclass
+class TrackResult:
+    track_id: int
+    title: str
+    success: bool = False
+    skipped: bool = False
+    path: str = ""
+    error: str = ""
+    quality: str = ""
+    file_format: str = ""
+    bit_depth: Optional[int] = None
+    sample_rate: Optional[int] = None
+    # Qualidade REAL da faixa (probe > STREAMINFO do remux > playback;
+    # tidal_dl.qualidade). bit_depth/sample_rate/file_format acima são
+    # espelhos dela p/ compatibilidade -- AAC/Atmos não têm bits/taxa.
+    qualidade_real: Optional[QualidadeReal] = None
+    requested_quality: Optional[int] = None
+    fallback_steps: list[tuple[str, str, str]] = field(default_factory=list)
+    quality_reason: str = ""
+    item_kind: str = "faixa"
+    item_index: int = 0
+    item_total: int = 0
+    # Índice de exibição PRONTO (``01/03`` 1 disco, ``01.01`` multi,
+    # ``01/20`` playlist, ``03/12``/``03`` avulsa): árvore, barra
+    # paralela e resumo mostram este mesmo texto, sem recalcular.
+    indice: str = ""
+    disc: int = 0  # disco da faixa (sentinela; 0 = sem disco, ex.: vídeo)
+    number: str = ""  # número da faixa no disco (sentinela/retry)
+    size_bytes: int = 0
+    elapsed: float = 0.0
+
+
+_TIER_CURTO = {
+    "LOW": "AAC 96k",
+    "HIGH": "AAC 320k",
+    "LOSSLESS": "FLAC 16b",
+    "HI_RES": "Hi-Res",
+    "HI_RES_LOSSLESS": "FLAC 24b",
+    "DOLBY_ATMOS": "Dolby Atmos",
+}
+
+
+def _aviso_fallback(prefixo: str, frm: str, to: str) -> str:
+    """Aviso enxuto de 1 linha (cabe no celular) para troca de qualidade."""
+    de = _TIER_CURTO.get(frm.upper(), frm)
+    para = _TIER_CURTO.get(to.upper(), to)
+    return f"{prefixo}: {de} → {para}"
+
+
+@dataclass
+class AlbumResult:
+    album_id: Any
+    title: str = ""
+    artist: str = ""
+    folder: str = ""
+    skipped: bool = False
+    tracks: list[TrackResult] = field(default_factory=list)
+
+    @property
+    def successful(self) -> int:
+        return sum(1 for t in self.tracks if t.success)
+
+    @property
+    def failed(self) -> int:
+        return sum(1 for t in self.tracks if not t.success)
+
+    @property
+    def ok(self) -> bool:
+        return self.skipped or (bool(self.tracks) and self.failed == 0)
+
+
+# ----------------------------------------------------------------------------
+# Eventos p/ os hooks (events.py/hooks.py): mesmos campos do qobuz-dl-ultra.
+# Emitir é barato e nunca levanta erro; sem hook configurado, ninguém escuta.
+# ----------------------------------------------------------------------------
+def _resumo_evento(result: AlbumResult) -> dict:
+    return {
+        "total": len(result.tracks),
+        "concluidas": result.successful,
+        "puladas": sum(1 for t in result.tracks if t.skipped),
+        "falhas": result.failed,
+        "pendentes": 0,
+    }
+
+
+def garantir_qualidade(track: TrackResult) -> QualidadeReal:
+    """Qualidade real da faixa, preenchendo o resultado quando falta.
+
+    Ordem: a já registrada (probe/remux/playback do download); probe
+    do arquivo no disco (existente/pulada, retomada); campos legados
+    do resultado (sentinela antiga/teste) sem inventar número. Sem
+    fonte confiável, ``QualidadeReal()`` (desconhecida).
+    """
+    if track.qualidade_real is not None and track.qualidade_real.conhecida:
+        return track.qualidade_real
+    if track.path and os.path.isfile(track.path):
+        sondada = sondar_qualidade(track.path)
+        if sondada is not None and sondada.conhecida:
+            # Atmos confirmado antes não se perde no probe (ec-3).
+            if track.qualidade_real is not None and track.qualidade_real.atmos:
+                sondada = track.qualidade_real
+            track.qualidade_real = sondada
+            _espelhar_qualidade(track, sondada)
+            return sondada
+    if track.qualidade_real is not None:
+        return track.qualidade_real
+    formato = track.file_format or None
+    if formato in ("EAC3", "AC4", "AC3"):
+        # Codec Dolby sem sinal de Atmos é EAC3/AC4, nunca Atmos.
+        qualidade = QualidadeReal(formato=formato)
+    elif formato == "AAC":
+        bitrate = {"LOW": 96, "HIGH": 320}.get((track.quality or "").upper())
+        qualidade = QualidadeReal(formato="AAC", bitrate_kbps=bitrate)
+    else:
+        qualidade = QualidadeReal(formato=formato, bits=track.bit_depth, taxa_hz=track.sample_rate)
+    track.qualidade_real = qualidade
+    return qualidade
+
+
+def _espelhar_qualidade(track: TrackResult, qualidade: QualidadeReal) -> None:
+    """Espelha a qualidade real nos campos legados do resultado."""
+    track.qualidade_real = qualidade
+    track.bit_depth = qualidade.bits
+    track.sample_rate = qualidade.taxa_hz
+    if qualidade.formato:
+        track.file_format = qualidade.formato
+
+
+def agregado_resultado(result: AlbumResult) -> AgregadoQualidade:
+    """Agregado das faixas de áudio concluídas (novas + existentes)."""
+    return agregar_qualidades(
+        garantir_qualidade(track) for track in result.tracks if track.success and track.item_kind == "faixa"
+    )
+
+
+def _qualidade_evento(result: AlbumResult) -> dict:
+    """Agregado real entregue p/ hooks/eventos (nunca a 1ª faixa).
+
+    ``formato``/``bit_depth``/``sampling_rate`` (kHz) só quando
+    uniforme, como no qobuz; misto sai em ``grupos``/``texto``/
+    ``quality_tag`` explícitos.
+    """
+    agregado = agregado_resultado(result)
+    if not agregado.total:
+        return {"formato": "", "bit_depth": None, "sampling_rate": None}
+    dados = dict_agregado(agregado)
+    dados.setdefault("formato", "")
+    dados.setdefault("bit_depth", None)
+    dados.setdefault("sampling_rate", None)
+    return dados
+
+
+def _emitir_concluido(
+    result: AlbumResult,
+    *,
+    pasta: str,
+    tipo: str,
+    tipo_lancamento: str,
+    titulo: str,
+    artista: str,
+    item_id: Any,
+    url: str,
+    completo: bool,
+    resumo: dict | None = None,
+) -> None:
+    events.lancamento_concluido(
+        pasta,
+        completo,
+        tipo=tipo,
+        tipo_lancamento=tipo_lancamento,
+        titulo=titulo,
+        artista=artista,
+        item_id=item_id,
+        url=url,
+        resumo=resumo if resumo is not None else _resumo_evento(result),
+        faixas_novas=sum(1 for t in result.tracks if t.success and not t.skipped),
+        qualidade=_qualidade_evento(result),
+    )
+
+
+def emitir_progresso(evento: str, **campos: Any) -> None:
+    """Uma linha JSON por evento do ``--progress-json`` (formato único).
+
+    Mesmo formato nos dois programas: ``evento`` (faixa_iniciada/
+    faixa_concluida/faixa_falhou/faixa_pulada/resumo), ``ts`` epoch e os
+    mesmos nomes de campo (track_id/indice/titulo/artista/qualidade/
+    formato/bytes/erro/caminho). Campo None sai do objeto.
+    """
+    registro = {"evento": evento, "ts": round(time.time(), 3)}
+    registro.update({k: v for k, v in campos.items() if v is not None})
+    ui.emit_always(json.dumps(registro, ensure_ascii=False, default=str))
+
+
+def _url_tidal(tipo: str, item_id: Any, url: str = "") -> str:
+    return url or (f"https://tidal.com/{tipo}/{item_id}" if item_id else "")
+
+
+# Rótulo do tipo de lançamento no cabeçalho (classificação interna em
+# inglês), o mesmo mapa do qobuz-dl-ultra.
+_TIPO_LANCAMENTO_ROTULO = {
+    "Album": "Álbum",
+    "Live": "Ao vivo",
+    "Compilation": "Coletânea",
+}
+
+
+def rotulo_tipo_lancamento(tipo: Any) -> str:
+    """Tipo p/ o cabeçalho ("Álbum", "EP", "Single"...); vazio se desconhecido."""
+    texto = str(tipo or "").strip()
+    if not texto or texto == "Desconhecido":
+        return ""
+    return _TIPO_LANCAMENTO_ROTULO.get(texto, texto)
+
+
+def rotulo_destino(path: Any, base: Any = None) -> str:
+    """Pasta de destino p/ o cabeçalho: relativa a ``base`` quando couber.
+
+    Mesmo ``destination_label`` do qobuz-dl-ultra.
+    """
+    if not path:
+        return ""
+    texto = str(path)
+    if base:
+        try:
+            rel = os.path.relpath(texto, str(base))
+        except ValueError:  # outro drive no Windows
+            return texto
+        if rel != "." and not rel.startswith(".."):
+            return rel
+    return texto
+
+
+def cabecalho_download(kind: str, rows: list) -> None:
+    """Cabeçalho de download sem linhas vazias (``print_download_header``).
+
+    Campo que o modelo/API não traz (gravadora, ISRC, duração...) some da
+    caixa em vez de sair em branco -- nada é inventado.
+    """
+    ui.header(kind, [(r, v) for r, v in rows if v not in (None, "")])
+
+
+def _rotulo_faixa_missing(track: Track, volumes: int) -> str:
+    """Número da faixa no ``.missing.txt``: "03" ou "02.03" multi-disco."""
+    numero = f"{track.track_number or 0:02d}"
+    if volumes and volumes > 1:
+        return f"{track.volume_number or 1:02d}.{numero}"
+    return numero
+
+
+def _faixas_em_intervalos(numeros: list[int]) -> str:
+    """Compacta números ordenados em intervalos, por exemplo ``01–10, 12``."""
+    valores = sorted(set(numero for numero in numeros if numero > 0))
+    if not valores:
+        return ""
+    trechos: list[str] = []
+    inicio = anterior = valores[0]
+    for numero in valores[1:]:
+        if numero == anterior + 1:
+            anterior = numero
+            continue
+        trechos.append(f"{inicio:02d}–{anterior:02d}" if inicio != anterior else f"{inicio:02d}")
+        inicio = anterior = numero
+    trechos.append(f"{inicio:02d}–{anterior:02d}" if inicio != anterior else f"{inicio:02d}")
+    return ", ".join(trechos)
+
+
+def _resumo_conteudo_por_disco(faixas: list[Track], videos: list[Video], discos: int) -> str:
+    """Mostra as faixas/vídeos por disco sem inventar posição ausente da API."""
+    if discos <= 1:
+        return ""
+    grupos: dict[int, dict[str, list[int]]] = {
+        numero: {"faixas": [], "vídeos": []} for numero in range(1, discos + 1)
+    }
+    videos_sem_numero = {numero: 0 for numero in range(1, discos + 1)}
+    videos_sem_disco = 0
+    for track in faixas:
+        disco = int(track.volume_number or 1)
+        if disco in grupos and track.track_number:
+            grupos[disco]["faixas"].append(int(track.track_number))
+    for video in videos:
+        disco = video.volume_number
+        numero = video.track_number
+        if disco in grupos:
+            if numero:
+                grupos[disco]["vídeos"].append(int(numero))
+            else:
+                videos_sem_numero[disco] += 1
+        else:
+            videos_sem_disco += 1
+
+    partes: list[str] = []
+    for disco, conteudo in grupos.items():
+        faixa_txt = _faixas_em_intervalos(conteudo["faixas"])
+        video_txt = _faixas_em_intervalos(conteudo["vídeos"])
+        if faixa_txt or video_txt or videos_sem_numero[disco]:
+            itens = []
+            if faixa_txt:
+                itens.append(f"faixas {faixa_txt}")
+            if video_txt:
+                itens.append(f"vídeos {video_txt}")
+            if videos_sem_numero[disco]:
+                itens.append(f"{videos_sem_numero[disco]} vídeo(s) sem numeração")
+            partes.append(f"CD {disco:02d}: " + ", ".join(itens))
+    if videos_sem_disco:
+        partes.append(f"{videos_sem_disco} vídeo(s) sem posição de disco informada")
+    if not partes:
+        return "numeração por disco indisponível"
+    return " · ".join(partes)
+
+
+def indice_da_faixa(track: Track, album: Album, total_album: Any = None, *, fallback: Any = None) -> str:
+    """Índice de exibição da faixa do álbum, pelo ``format_index`` do núcleo.
+
+    1 disco: ``01/03`` (faixa/total do álbum); multi-disco: ``01.01``
+    (disco.faixa, o total não entra); total desconhecido: ``03`` --
+    nunca inventar o denominador. ``fallback`` é o número usado quando
+    a API não traz ``track_number`` (posição na lista do álbum).
+    """
+    numero = track.track_number or fallback
+    total = total_album if total_album else (album.number_of_tracks or None)
+    return ui.format_index(numero, total, track.volume_number, album.number_of_volumes)
+
+
+def numero_do_report(track: Track, album: Album, *, fallback: Any = None) -> str:
+    """``numero`` da faixa no ``.report.json``: "03" ou "02.03" multi.
+
+    O report do núcleo só guarda ``numero`` (não há campo de disco):
+    no multi-disco o disco vai embutido nele (``01.01``, ``01.02``,
+    ``02.01``...), que também é a ordem de ordenação do report --
+    antes era só o número da faixa e o multi saía intercalado
+    (01, 01, 02, 02). Na sentinela o disco vai em campo próprio
+    (``disc``), ao lado do ``number`` da faixa.
+    """
+    return ui.format_index(
+        track.track_number or fallback,
+        None,
+        track.volume_number,
+        album.number_of_volumes,
+    )
+
+
+def criar_missing_placeholder(track: Track, folder: str, reason: str, volumes: int = 1) -> None:
+    """Marcador ``<nº>. <título> [INDISPONÍVEL].missing.txt`` na pasta.
+
+    Mesmo arquivo/conteúdo do qobuz-dl-ultra (``create_missing_placeholder``):
+    quem abre a pasta vê o que falta e por quê, sem abrir a sentinela.
+    Best-effort: nunca derruba o download.
+    """
+    try:
+        numero = _rotulo_faixa_missing(track, volumes)
+        titulo = track.full_title.replace("/", "-").replace("\\", "-")
+        caminho = os.path.join(folder, f"{numero}. {titulo} [INDISPONÍVEL].missing.txt")
+        os.makedirs(folder, exist_ok=True)
+        with open(caminho, "w", encoding="utf-8") as fh:
+            fh.write(f"Faixa: {numero}. {track.full_title}\n")
+            fh.write(f"Artista: {track.artist_names}\n")
+            fh.write(f"Duração: {track.duration or 0}s\n")
+            fh.write(f"Motivo: {reason}\n")
+            fh.write("Status: Faixa indisponível para streaming na conta/região.\n")
+    except Exception as exc:  # marcador é bônus, não requisito
+        logger.debug("Falha ao criar .missing.txt em %s: %s", folder, exc)
+
+
+def remover_missing_placeholder(folder: str, track: Track) -> bool:
+    """Apaga o ``.missing.txt`` da faixa que acabou de baixar (retry).
+
+    Mesmo critério do qobuz: sufixo ". <título> [INDISPONÍVEL].missing.txt".
+    """
+    seguro = track.full_title.replace("/", "-").replace("\\", "-")
+    sufixo = f". {seguro} [INDISPONÍVEL].missing.txt"
+    removido = False
+    try:
+        nomes = os.listdir(folder)
+    except OSError:
+        return False
+    for nome in nomes:
+        if nome.endswith(sufixo):
+            try:
+                os.remove(os.path.join(folder, nome))
+                removido = True
+            except OSError:
+                continue
+    return removido
+
+
+def is_dolby_codec(codec: str) -> bool:
+    return codec_dolby(codec)
+
+
+def dolby_file_format(codec: str) -> str:
+    codec_l = (codec or "").lower()
+    if "ac-4" in codec_l or "ac4" in codec_l:
+        return "AC4"
+    return "EAC3"
+
+
+def is_dolby_atmos(
+    value: str,
+    modes: Optional[list[str]] = None,
+    media_metadata_tags: Optional[list[str]] = None,
+) -> bool:
+    value_l = (value or "").upper()
+    if value_l == DOLBY_ATMOS_TIER:
+        return True
+    if DOLBY_ATMOS_TIER in {(m or "").upper() for m in (modes or [])}:
+        return True
+    if DOLBY_ATMOS_TIER in {(t or "").upper() for t in (media_metadata_tags or [])}:
+        return True
+    return False
+
+
+def format_real_quality(
+    codec: str,
+    bit_depth: Optional[int],
+    sample_rate: Optional[int],
+    *,
+    bitrate_kbps: Optional[int] = None,
+    atmos: bool = False,
+) -> str:
+    """Rótulo curto da qualidade real (``24bit/96kHz``, ``AAC 320 kbps``).
+
+    Codec Dolby sem sinal de Atmos é EAC3/AC4 -- ``atmos=True`` só com
+    sinal real do playback/catálogo. Sem dado, ``""``.
+    """
+    from tidal_dl.qualidade import formato_do_codec
+
+    qualidade = QualidadeReal(
+        formato=formato_do_codec(codec),
+        bits=bit_depth,
+        taxa_hz=sample_rate,
+        bitrate_kbps=bitrate_kbps,
+        atmos=atmos,
+    )
+    return qualidade.rotulo_curto if qualidade.conhecida else ""
+
+
+def rotulo_qualidade_faixa(track: TrackResult) -> str:
+    """``FLAC 24bit/96kHz``/``AAC 320 kbps``/``Dolby Atmos`` da faixa."""
+    qualidade = garantir_qualidade(track)
+    if not qualidade.conhecida:
+        return "qualidade desconhecida"
+    rotulo = qualidade.rotulo_curto
+    if qualidade.formato and rotulo != qualidade.formato and not rotulo.startswith(qualidade.formato):
+        return f"{qualidade.formato} {rotulo}"
+    return rotulo
+
+
+def quality_fields(
+    album_quality: str,
+    cfg_quality: int,
+    audio_modes=None,
+    media_metadata_tags=None,
+):
+    """Estimativa PROVISÓRIA só de formato p/ a pasta antes de baixar.
+
+    ``(formato, None, "")``: bits/taxa NUNCA são estimados (era o
+    16/44,1 assumido e o ``[FLAC 24]`` sem taxa que viravam "real").
+    A pasta nasce com ``[FLAC]``/``[AAC]``/``[ATMOS]`` (sinal do
+    catálogo) e é corrigida no fim pelo agregado real -- sempre que
+    houver ≥1 faixa com qualidade conhecida, completo ou parcial.
+    """
+    if is_dolby_atmos(album_quality, audio_modes, media_metadata_tags):
+        return "ATMOS", None, ""
+    configured = max(0, min(int(cfg_quality), 4))
+    album_rank = QUALITY_BY_NAME.get((album_quality or "").upper())
+    if album_rank is not None:
+        configured = min(configured, album_rank)
+    name = QUALITY_MAP[configured]
+    return ("AAC" if name in ("LOW", "HIGH") else "FLAC"), None, ""
+
+
+def effective_quality(album: Album, configured: int) -> int:
+    """Qualidade a pedir ao playback: a configurada, sem subir nem descer.
+
+    Vale para ``-q/--quality``, ``quality`` do config.ini, a etapa do
+    assistente e a pergunta da busca -- todos deságuam em
+    ``settings.quality``. O máximo que o catálogo anuncia
+    (``album.audio_quality``) não é teto nem piso do pedido: com 4 o
+    playback é sondado no tier máximo mesmo num álbum só-LOSSLESS (o
+    catálogo pode subestimar a faixa) e com menos que 4 o pedido sai
+    exatamente no tier escolhido -- o fallback, quando permitido,
+    desce a partir dele, e o dedup consulta o banco nessa qualidade.
+    """
+    return max(0, min(int(configured), 4))
+
+
+def quality_request_reason(album: Album, configured: int, requested: int) -> str:
+    """Motivo pré-download: nenhum.
+
+    Diagnóstico só nasce de divergência REAL no playback (fallback,
+    tier abaixo do pedido, Atmos indisponível) -- a antiga
+    "sondagem do tier máximo" vazava no resumo até em sucesso, e o
+    limite do catálogo era afirmado antes de o playback responder.
+    Mantida por compatibilidade de chamada; devolve sempre ``""``.
+    """
+    return ""
+
+
+def _falha_de_rede(resultado: Any) -> bool:
+    """Resultado de faixa que falhou por rede (p/ o --adaptive-workers)."""
+    erro = str(getattr(resultado, "error", "") or "").lower()
+    if getattr(resultado, "success", True) or not erro:
+        return False
+    if re.search(r"\b(?:408|425|429|5\d{2})\b", erro):
+        return True
+    return any(
+        marca in erro
+        for marca in (
+            "rede",
+            "network",
+            "http",
+            "timeout",
+            "timed out",
+            "conex",
+            "connection",
+            "rate limit",
+            "limite de requisi",
+            "too many requests",
+            "download",
+            "segmento",
+        )
+    )
+
+
+def _download_error_text(exc: BaseException) -> str:
+    """Preserva o status HTTP transitório no resultado da faixa.
+
+    A mensagem do corpo de um 429/5xx varia por resposta e não serve como
+    sinal confiável para o limitador adaptativo. O prefixo estável mantém o
+    status visível no resumo e permite que o limitador recue corretamente.
+    """
+    status = 429 if isinstance(exc, RateLimitError) else getattr(exc, "status", None)
+    message = getattr(exc, "message", None) or str(exc) or type(exc).__name__
+    if isinstance(status, int) and (status in {408, 425, 429} or status >= 500):
+        return f"HTTP {status}: {message}"
+    return message
+
+
+async def run_limited(coros: list, limit: int, *, adaptive: bool = False) -> list:
+    """Roda ``coros`` com no máximo ``limit`` ao mesmo tempo, na ordem.
+
+    Com ``adaptive`` (--adaptive-workers): falha de rede corta o limite
+    pela metade (mínimo 1) e 4 downloads bons seguidos sobem 1, nunca
+    acima do teto inicial — mesma regra do qobuz.
+    """
+    teto = max(1, limit)
+    if not adaptive:
+        sem = asyncio.Semaphore(teto)
+
+        async def guarded(c):
+            async with sem:
+                return await c
+
+        tasks = [asyncio.ensure_future(guarded(c)) for c in coros]
+        try:
+            return list(await asyncio.gather(*tasks))
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+
+    estado = {"atual": min(2, teto), "rodando": 0, "bons": 0}
+    cond = asyncio.Condition()
+
+    async def guarded_adaptive(c):
+        async with cond:
+            while estado["rodando"] >= estado["atual"]:
+                await cond.wait()
+            estado["rodando"] += 1
+        try:
+            resultado = await c
+        finally:
+            async with cond:
+                estado["rodando"] -= 1
+                cond.notify_all()
+        async with cond:
+            if _falha_de_rede(resultado):
+                estado["atual"] = max(1, estado["atual"] // 2)
+                estado["bons"] = 0
+            elif getattr(resultado, "success", False):
+                estado["bons"] += 1
+                if estado["bons"] >= 4 and estado["atual"] < teto:
+                    estado["atual"] += 1
+                    estado["bons"] = 0
+            cond.notify_all()
+        return resultado
+
+    tasks = [asyncio.ensure_future(guarded_adaptive(c)) for c in coros]
+    try:
+        return list(await asyncio.gather(*tasks))
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
+
+def _sem_marcador_pasta(nome: str) -> str:
+    for prefixo in (MARK_IN_PROGRESS, MARK_INCOMPLETE):
+        if nome.startswith(prefixo):
+            return nome[len(prefixo) :]
+    return nome
+
+
+def _qualidade_sentinela(agregado: AgregadoQualidade) -> dict:
+    """Agregado nas chaves da sentinela (``format`` + extras explícitos)."""
+    dados = dict_agregado(agregado)
+    formato = dados.pop("formato", "")
+    qualidade: dict[str, Any] = {}
+    if formato:
+        qualidade["format"] = formato
+    qualidade.update(dados)
+    return qualidade
+
+
+class Downloader:
+    def __init__(
+        self, api: Any, settings: TidalDLSettings, *, db_path: Optional[str] = None, sleep=asyncio.sleep
+    ):
+        self.api = api
+        # Partida do download: directory/video_directory normalizadas
+        # mesmo com settings montadas à mão (sem validate) -- "~/..." no
+        # a-Shell cai em ~/Documents, não na raiz do container (EPERM).
+        # Best-effort: vazio/raiz fica como veio e a criação da pasta de
+        # trabalho devolve o erro nomeando o caminho.
+        settings._normalizar_pastas(estrito=False)
+        self.settings = settings
+        self.db_path = None if settings.no_database else db_path
+        self._sleep = sleep
+        self._album_cache: dict[int, Album] = {}
+        self._cover_cache: dict[str, Optional[bytes]] = {}
+        self._album_tracks_cache: dict[int, list[Track]] = {}
+        # Capa Apple por álbum: (bytes, origem) -- buscada uma vez por
+        # álbum; None = tentou e a Apple não serviu (cai p/ o Tidal).
+        self._apple_cache: dict[Any, Optional[tuple]] = {}
+        self._apple_locks: dict[Any, asyncio.Lock] = {}
+        self._http_apple = ClienteHttpTidal(getattr(api, "http", None))
+        self._genre_lookup = GenreLookup(api)
+        self._warned_tags = False
+        self._warned_remux = False
+        self._parallel = False
+        self._workers = 1
+        self._letras = lyr.BuscadorLetras(settings, http=self.api.http)
+        # Blacklist (-b): arquivo ausente = sem filtro (padrão do qobuz).
+        self._blacklist = selecao.carregar_blacklist(settings.blacklist)
+        # Limite de banda global (--limit-rate > TIDAL_DL_LIMIT_RATE >
+        # config; a precedência flag>config já veio das settings).
+        rede.configurar_limite(settings.limit_rate)
+        self._warned_verify = False
+        # Pipeline: semáforos de rede/pós-processamento da rodada atual.
+        self._sem_rede: Optional[asyncio.Semaphore] = None
+        self._sem_pos: Optional[asyncio.Semaphore] = None
+
+    def _video_root(self) -> str:
+        # Settings já normalizadas na partida (~/... do a-Shell em
+        # ~/Documents); normalizar de novo cobre troca manual posterior.
+        try:
+            root = normalizar_pasta_download(self.settings.video_directory, "video_directory")
+        except ValueError:
+            root = os.path.expanduser(self.settings.video_directory)
+        music = os.path.abspath(os.path.expanduser(self.settings.directory))
+        return os.path.join(root, "Videos") if os.path.abspath(root) == music else root
+
+    def album_video_folder(self, album: Album) -> str:
+        name = sanitize_component(f"{album.album_artist} - {album.full_title} ({album.year})")
+        return os.path.join(self._video_root(), "Albums", name)
+
+    async def _fetch_bytes(self, url: str) -> Optional[bytes]:
+        try:
+            resp = await self.api.http.request("GET", url)
+        except NetworkError:
+            return None
+        return resp.content if resp.status < 400 and resp.content else None
+
+    def _configure_mode(self, track_count: int) -> str:
+        workers = int(self.settings.max_workers)
+        self._parallel = False
+        label = "Sequencial"
+        if self.settings.delay > 0:
+            workers = 1
+            label = "Sequencial (Safety Delay ativo)"
+        elif workers > 1 and track_count > 1:
+            self._parallel = True
+            label = f"Paralelo ({workers} workers)"
+        else:
+            workers = 1
+        self._workers = workers
+        return label
+
+    async def _rodar_jobs(self, jobs: list) -> list:
+        """Roda os jobs da rodada com pipeline/adaptive conforme settings.
+
+        Pipeline (padrão com workers > 1; ``--no-pipeline`` desliga): a
+        vaga de rede é liberada assim que o áudio baixa e o
+        pós-processamento (remux/letras/tags/verificação) roda num
+        semáforo próprio — até ``workers`` baixando + ``workers``
+        pós-processando. Sem pipeline, a vaga é da faixa inteira, como
+        sempre foi.
+        """
+        pipeline = self._parallel and self._workers > 1 and not self.settings.no_pipeline and len(jobs) > 1
+        if pipeline:
+            self._sem_rede = asyncio.Semaphore(self._workers)
+            self._sem_pos = asyncio.Semaphore(self._workers)
+            limite = self._workers * 2
+        else:
+            self._sem_rede = None
+            self._sem_pos = None
+            limite = self._workers
+        try:
+            return await run_limited(jobs, limite, adaptive=self.settings.adaptive_workers)
+        finally:
+            self._sem_rede = None
+            self._sem_pos = None
+
+    @staticmethod
+    def _hdr(headers: dict, name: str) -> str:
+        lname = name.lower()
+        for key, value in (headers or {}).items():
+            if key.lower() == lname:
+                return str(value)
+        return ""
+
+    def _partes_efetivas(self) -> int:
+        """Conexões por arquivo BTS, no orçamento total de ~16 conexões."""
+        pedido = max(1, min(int(self.settings.download_parts or 1), 4))
+        teto = max(1, 16 // max(1, self._workers))
+        return max(1, min(pedido, teto))
+
+    def _segmentos_efetivos(self) -> int:
+        """Segmentos DASH em paralelo por faixa (0 = automático).
+
+        Automático divide o orçamento de ~16 conexões entre as faixas
+        em paralelo (mínimo 2), como o segment_workers do qobuz.
+        """
+        pedido = int(self.settings.segment_workers or 0)
+        if pedido > 0:
+            return max(1, min(pedido, 16))
+        base = min(8, max(2, (os.cpu_count() or 4) * 2))
+        return max(2, min(base, 16 // max(1, self._workers)))
+
+    async def _bts_em_partes(
+        self, url: str, tmp: str, state: dict, name: str, bar_on: bool, partes: int
+    ) -> bool:
+        """Download BTS em faixas de bytes paralelas (--download-parts).
+
+        Sonda com ``Range: bytes=0-0``; sem 206/total, devolve False e
+        quem chama volta para a conexão única. Cada parte escreve no
+        seu deslocamento e corta no fim da faixa pedida (servidor que
+        ignora o fim do Range não corrompe o arquivo).
+        """
+        async with self.api.http.stream(url, headers={"Range": "bytes=0-0"}) as response:
+            if response.status in (401, 403, 404, 451):
+                raise PermanentDownloadError(
+                    f"HTTP {response.status}: áudio indisponível (região, direitos ou sessão)"
+                )
+            if response.status != 206:
+                return False
+            content_range = self._hdr(response.headers, "content-range")
+            total = 0
+            if "/" in content_range:
+                fim = content_range.rsplit("/", 1)[1].strip()
+                total = int(fim) if fim.isdigit() else 0
+            if total <= 0:
+                return False
+        state["total"] = total
+        if not state.get("announced"):
+            meta = ui.join_meta(f"{total / (1024 * 1024):.1f} MB", state.get("capa", ""))
+            ui.progress(ui.tail(f"Baixando: {name}", meta))
+            state["announced"] = True
+        faixas = []
+        tamanho = (total + partes - 1) // partes
+        for inicio in range(0, total, tamanho):
+            faixas.append((inicio, min(total, inicio + tamanho) - 1))
+        with open(tmp, "wb") as out:
+            out.truncate(total)
+        baixados = [0]
+
+        async def uma_parte(inicio: int, fim: int) -> None:
+            esperado = fim - inicio + 1
+            async with self.api.http.stream(url, headers={"Range": f"bytes={inicio}-{fim}"}) as response:
+                if response.status not in (200, 206):
+                    raise DownloadError(f"HTTP {response.status} ao baixar o áudio")
+                escritos = 0
+                with open(tmp, "r+b") as out:
+                    out.seek(inicio)
+                    async for chunk in response.iter_chunks(CHUNK_SIZE):
+                        if progress.abort_event.is_set():
+                            raise KeyboardInterrupt
+                        if escritos >= esperado:
+                            break
+                        pedaco = chunk[: esperado - escritos]
+                        out.write(pedaco)
+                        escritos += len(pedaco)
+                        baixados[0] += len(pedaco)
+                        await rede.consumir(len(pedaco))
+                if escritos < esperado:
+                    raise DownloadError("download incompleto (parte)")
+
+        with progress.track_bar(total, " ⬇️", enabled=bar_on) as bar:
+            tarefas = [asyncio.ensure_future(uma_parte(inicio, fim)) for inicio, fim in faixas]
+            try:
+                while tarefas:
+                    feitos, pendentes = await asyncio.wait(tarefas, timeout=0.2)
+                    bar.update(baixados[0] - bar.n if hasattr(bar, "n") else 0)
+                    for tarefa in feitos:
+                        tarefa.result()  # levanta o erro da parte
+                    tarefas = list(pendentes)
+            except BaseException:
+                for tarefa in tarefas:
+                    tarefa.cancel()
+                await asyncio.gather(*tarefas, return_exceptions=True)
+                state["bytes"] = 0
+                raise
+            bar.update(total - (bar.n if hasattr(bar, "n") else 0))
+        state["bytes"] = total
+        return True
+
+    async def _bts_attempt(self, url: str, tmp: str, state: dict, name: str, bar_on: bool) -> None:
+        partes = self._partes_efetivas()
+        if partes > 1 and not state["bytes"]:
+            if await self._bts_em_partes(url, tmp, state, name, bar_on, partes):
+                return
+        headers = {"Range": f"bytes={state['bytes']}-"} if state["bytes"] else None
+        async with self.api.http.stream(url, headers=headers) as response:
+            if response.status in (401, 403, 404, 451):
+                raise PermanentDownloadError(
+                    f"HTTP {response.status}: áudio indisponível (região, direitos ou sessão)"
+                )
+            if response.status == 416:
+                total = state.get("total", 0)
+                if state["bytes"] and state["bytes"] == total:
+                    return
+                state["bytes"] = 0
+                raise DownloadError("HTTP 416 antes de o arquivo local estar completo")
+            if response.status not in (200, 206):
+                raise DownloadError(f"HTTP {response.status} ao baixar o áudio")
+
+            mode = "wb"
+            if state["bytes"] and response.status == 206:
+                content_range = self._hdr(response.headers, "content-range")
+                start = (
+                    content_range.split()[-1].split("-")[0]
+                    if content_range.lower().startswith("bytes ")
+                    else ""
+                )
+                if start.isdigit() and int(start) == state["bytes"]:
+                    mode = "ab"
+                else:
+                    state["bytes"] = 0
+            else:
+                state["bytes"] = 0
+
+            length = int(self._hdr(response.headers, "content-length") or 0)
+            total = state["bytes"] + length if length else 0
+            state["total"] = total
+            if not state.get("announced"):
+                # Largada da árvore: no paralelo sai com o tamanho quando o
+                # servidor o informa; no sequencial já saiu antes (a barra
+                # acompanha o resto). Capa entra como métrica, igual ao qobuz.
+                meta = ui.join_meta(
+                    f"{total / (1024 * 1024):.1f} MB" if total else "",
+                    state.get("capa", ""),
+                )
+                ui.progress(ui.tail(f"Baixando: {name}", meta))
+                state["announced"] = True
+
+            with progress.track_bar(total, " ⬇️", enabled=bar_on, initial=state["bytes"]) as bar:
+                with open(tmp, mode) as out:
+                    async for chunk in response.iter_chunks(CHUNK_SIZE):
+                        if progress.abort_event.is_set():
+                            raise KeyboardInterrupt
+                        out.write(chunk)
+                        state["bytes"] += len(chunk)
+                        bar.update(len(chunk))
+                        vigia.pulso()  # bytes chegando = não está travado (vigia do Atalho)
+                        progresso_bytes.registrar(tmp, state["bytes"], total or None)
+                        await rede.consumir(len(chunk))
+        if total and state["bytes"] < total:
+            raise DownloadError("download incompleto")
+
+    async def _fetch_segment(self, url: str) -> bytes:
+        buf = bytearray()
+        async with self.api.http.stream(url) as response:
+            if response.status in (401, 403, 404, 451):
+                raise PermanentDownloadError(f"HTTP {response.status} em segmento DASH")
+            if response.status >= 400:
+                raise DownloadError(f"HTTP {response.status} em segmento DASH")
+            async for chunk in response.iter_chunks(CHUNK_SIZE):
+                buf += chunk
+                await rede.consumir(len(chunk))
+        if not buf:
+            raise DownloadError("segmento DASH vazio")
+        return bytes(buf)
+
+    async def _dash_attempt(self, urls: list, tmp: str, state: dict, name: str, bar_on: bool) -> None:
+        done = state["seg"]
+        if not state.get("announced"):
+            meta = ui.join_meta(f"{len(urls)} segmentos", state.get("capa", ""))
+            ui.progress(ui.tail(f"Baixando: {name}", meta))
+            state["announced"] = True
+        trabalhadores = self._segmentos_efetivos()
+        with progress.track_bar(len(urls), " ↪️", unit="seg", enabled=bar_on, initial=done) as bar:
+            with open(tmp, "ab" if done else "wb") as out:
+                if trabalhadores <= 1 or len(urls) - done <= 1:
+                    for index in range(done, len(urls)):
+                        if progress.abort_event.is_set():
+                            raise KeyboardInterrupt
+                        data = await self._fetch_segment(urls[index])
+                        out.write(data)
+                        state["seg"] = index + 1
+                        state["bytes"] += len(data)
+                        bar.update(1)
+                        bar.set_postfix_str(human_size(state["bytes"]))
+                        vigia.pulso()  # segmento chegou = não está travado (vigia do Atalho)
+                        # Fração por segmentos: o total em bytes só se sabe no fim.
+                        progresso_bytes.registrar(tmp, state["seg"], len(urls))
+                    return
+                # Segmentos em paralelo, escrita em ordem: state["seg"]
+                # só avança no prefixo contíguo já gravado, então a
+                # retomada continua por contagem, como no sequencial.
+                pendentes: dict[int, asyncio.Task] = {}
+                proximo_buscar = done
+                proximo_gravar = done
+                try:
+                    while proximo_gravar < len(urls):
+                        while proximo_buscar < len(urls) and len(pendentes) < trabalhadores:
+                            pendentes[proximo_buscar] = asyncio.ensure_future(
+                                self._fetch_segment(urls[proximo_buscar])
+                            )
+                            proximo_buscar += 1
+                        if progress.abort_event.is_set():
+                            raise KeyboardInterrupt
+                        data = await pendentes.pop(proximo_gravar)
+                        out.write(data)
+                        state["seg"] = proximo_gravar + 1
+                        state["bytes"] += len(data)
+                        bar.update(1)
+                        bar.set_postfix_str(human_size(state["bytes"]))
+                        vigia.pulso()  # segmento chegou = não está travado (vigia do Atalho)
+                        progresso_bytes.registrar(tmp, state["seg"], len(urls))
+                        proximo_gravar += 1
+                except BaseException:
+                    for tarefa in pendentes.values():
+                        tarefa.cancel()
+                    await asyncio.gather(*pendentes.values(), return_exceptions=True)
+                    raise
+
+    async def _download_stream(self, stream: Stream, tmp: str, name: str, capa: str = "") -> int:
+        attempts = self.settings.retries
+        bar_on = self.settings.progress_bar and not self._parallel
+        state: dict = {"bytes": 0, "seg": 0, "capa": capa}
+
+        def warn_retry(number: int, exc: BaseException) -> None:
+            ui.warn(f"Falha de rede. Tentativa {number + 1}/{attempts} para {name} ({exc})")
+
+        async def once() -> None:
+            if progress.abort_event.is_set():
+                raise KeyboardInterrupt
+            if stream.is_dash:
+                await self._dash_attempt(stream.urls, tmp, state, name, bar_on)
+            else:
+                await self._bts_attempt(stream.urls[0], tmp, state, name, bar_on)
+
+        try:
+            await retry_async(
+                once,
+                attempts=attempts,
+                base_delay=2.0,
+                max_delay=32.0,
+                retry_on=(NetworkError, DownloadError, OSError),
+                give_up_on=(asyncio.CancelledError, KeyboardInterrupt, PermanentDownloadError),
+                sleep=self._sleep,
+                on_retry=warn_retry,
+            )
+        finally:
+            progresso_bytes.concluir(tmp)  # sai da conta do anel do Atalho
+        if state["bytes"] == 0:
+            raise DownloadError("download vazio")
+        return state["bytes"]
+
+    async def _ffmpeg_remux(self, src: str, dst: str) -> bool:
+        exe = encontrar_binario("ffmpeg")
+        if not exe:
+            return False
+        proc = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                exe,
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                src,
+                "-c:a",
+                "copy",
+                "-vn",
+                "-f",
+                "flac",
+                dst,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await asyncio.wait_for(proc.wait(), timeout=FFMPEG_TIMEOUT)
+        except asyncio.TimeoutError:
+            logger.debug("ffmpeg travou por mais de %ss; abortado", FFMPEG_TIMEOUT)
+            if proc is not None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                with contextlib.suppress(Exception):
+                    await proc.wait()
+            remove_quiet(dst)
+            return False
+        except (OSError, NotImplementedError) as exc:
+            logger.debug("ffmpeg indisponível: %s", exc)
+            return False
+        if proc.returncode != 0 or not os.path.exists(dst) or os.path.getsize(dst) == 0:
+            logger.debug("ffmpeg falhou no remux de áudio (código %s)", proc.returncode)
+            remove_quiet(dst)
+            return False
+        return True
+
+    async def _remux_flac(self, src: str, dst: str) -> dict:
+        mode = self.settings.remux
+        if mode in ("auto", "python"):
+            try:
+                return await asyncio.to_thread(fmp4.remux_fmp4_flac, src, dst)
+            except DownloadError as exc:
+                if mode == "python":
+                    raise
+                logger.debug("remux Python falhou (%s); tentando ffmpeg", exc)
+        if mode in ("auto", "ffmpeg") and await self._ffmpeg_remux(src, dst):
+            return {}
+        raise DownloadError("não foi possível converter o stream para FLAC (remux Python e ffmpeg falharam)")
+
+    async def _capa_apple(
+        self, album: Album, track: Optional[Track] = None, faixas: Optional[list] = None
+    ) -> Optional[tuple]:
+        """Capa Apple HQ do álbum: (bytes, COVER_SOURCE_APPLE) ou None.
+
+        Mesma busca/prova de identidade do qobuz (ultra-core): UPC do
+        álbum, ISRC/duração/posição da faixa quando há uma em mãos, nº de
+        faixas, lista de faixas (separa Deluxe de padrão) e a capa 1280 do
+        Tidal como imagem de referência. Os links Apple Music achados
+        ficam registrados p/ as tags/COMMENT. Busca uma vez por álbum;
+        qualquer falha devolve None (capa do Tidal).
+        """
+        if album.id in self._apple_cache:
+            return self._apple_cache[album.id]
+        # Playlist paralela: várias faixas do mesmo álbum pedem a capa ao
+        # mesmo tempo -- uma busca só, as outras esperam o cache.
+        async with self._apple_locks.setdefault(album.id, asyncio.Lock()):
+            if album.id in self._apple_cache:
+                return self._apple_cache[album.id]
+            return await self._capa_apple_buscar(album, track, faixas)
+
+    async def _capa_apple_buscar(
+        self, album: Album, track: Optional[Track] = None, faixas: Optional[list] = None
+    ) -> Optional[tuple]:
+        resultado: Optional[tuple] = None
+        captura = apple_links.iniciar_captura()
+        try:
+            titulo_apple, faixas_apple, total_faixas_apple = preparar_album_apple(
+                album.full_title, faixas, album.number_of_tracks
+            )
+            url, _fonte, _motivo = await get_apple_hq_cover(
+                session=self._http_apple,
+                upc=album.upc or None,
+                isrc=track.isrc if track else None,
+                artist=album.album_artist,
+                # Título + versão: "Rare (Deluxe)" não busca a edição padrão.
+                album=titulo_apple,
+                track_title=track.full_title if track else None,
+                release_kind=("single" if album.release_type == "Single" else "full"),
+                strict_edition=True,
+                album_tracks=faixas_apple,
+                deep_album_search=bool(faixas_apple),
+                fallback_countries=bool(faixas_apple),
+                duration=(track.duration or None) if track else None,
+                track_number=(track.track_number or None) if track else None,
+                disc_number=(track.volume_number or None) if track else None,
+                album_track_count=total_faixas_apple,
+                reference_cover_url=cover_url(album.cover, 1280) or None,
+            )
+            if url:
+                dados = await self._baixar_capa_apple(url)
+                if dados:
+                    resultado = (dados, COVER_SOURCE_APPLE)
+        except Exception:
+            logger.debug("Capa Apple indisponível p/ %s", album.id, exc_info=True)
+            resultado = None
+        finally:
+            apple_links.finalizar_captura(captura, album.id, track.id if track else None)
+        self._apple_cache[album.id] = resultado
+        return resultado
+
+    async def _baixar_capa_apple(self, url: str) -> Optional[bytes]:
+        """Baixa a capa Apple na maior resolução que couber no teto."""
+        import re as _re
+
+        for tamanho in _APPLE_COVER_SIZES:
+            candidata = _re.sub(r"/\d+x\d+bb\.(jpg|png)$", f"/{tamanho}.\\1", url)
+            try:
+                resp = await self._http_apple.get(candidata, timeout=30)
+            except Exception:
+                continue
+            if resp.status_code == 200 and 0 < len(resp.content) <= MAX_COVER_BYTES:
+                return resp.content
+        return None
+
+    async def _capa_com_origem(
+        self, album: Album, tamanho: Any = None, track: Optional[Track] = None, faixas: Optional[list] = None
+    ) -> tuple:
+        """(bytes|None, origem): Apple HQ quando og_cover, senão Tidal."""
+        if not (self.settings.embed_art or self.settings.save_cover_file):
+            return None, COVER_SOURCE_TIDAL
+        if getattr(self.settings, "og_cover", True):
+            apple = await self._capa_apple(album, track, faixas)
+            if apple:
+                return apple
+        return await self._cover(album, tamanho), COVER_SOURCE_TIDAL
+
+    async def _cover(self, album: Album, tamanho: Any = None) -> Optional[bytes]:
+        """Capa no tamanho pedido (``embedded_art_size``/``saved_art_size``).
+
+        ``org`` = o maior que a CDN do Tidal entrega (1280). Cache por
+        (capa, tamanho): embutida e solta podem ser tamanhos diferentes,
+        como no qobuz.
+        """
+        if not album.cover or not (self.settings.embed_art or self.settings.save_cover_file):
+            return None
+        # og_cover liga a busca Apple HQ (maior que couber); quando a capa
+        # vem do Tidal, o tamanho pedido vale (embedded/saved_art_size),
+        # sem forçar "org" por cima da configuração.
+        lado = tamanho_capa(self.settings.embedded_art_size if tamanho is None else tamanho)
+        chave = f"{album.cover}:{lado}"
+        if chave not in self._cover_cache:
+            url = cover_url(album.cover, lado)
+            self._cover_cache[chave] = await self._fetch_bytes(url) if url else None
+        return self._cover_cache[chave]
+
+    def _capa_meta(self, cover: Optional[bytes], cover_source: Optional[str] = None) -> str:
+        """Métrica de capa da largada (``capa Tidal (1280)``), forma do qobuz."""
+        if not cover or not self.settings.embed_art:
+            return ""
+        if cover_source == COVER_SOURCE_APPLE:
+            return "capa Apple (HQ)"
+        rotulo = str(self.settings.embedded_art_size or "org")
+        return f"capa Tidal ({rotulo})"
+
+    async def _musicbrainz_ids(self, track: Track, album: Album) -> Any:
+        """IDs do MusicBrainz (opt-in), correspondência estrita do núcleo.
+
+        Nunca derruba o download: sem correspondência ou com falha, None
+        e as tags saem sem os IDs, como no qobuz.
+        """
+        try:
+            return await musicbrainz.lookup_matching(
+                isrc=track.isrc or "",
+                title=track.title,
+                version=track.version,
+                album=album.title,
+                album_version=album.version,
+                artists=[a.name for a in track.artists if a.name],
+                artist_text=track.artist_names,
+                upc=album.upc or "",
+                duration=track.duration or None,
+                session=self._http_apple,
+            )
+        except Exception:
+            logger.debug("MusicBrainz: falha ao buscar IDs", exc_info=True)
+            return None
+
+    # -- arquivos auxiliares (lote 4, iguais aos do qobuz) ----------------
+    def _gerar_tracklist(self, album: Album, tracks: list, pasta: str) -> None:
+        """``<Álbum> - Tracklist.txt`` na pasta (desliga com no_credits).
+
+        Mesmo formato do qobuz (geração no ultra-core); o Tidal não expõe
+        gênero/compositor/descrição, então valem os textos de ausência de
+        lá ("Unknown Genre" etc.) -- divergência que a plataforma impõe.
+        """
+        if getattr(self.settings, "no_credits", False):
+            return
+        from ultra_core.auxiliares import tracklist as _tracklist
+
+        if os.path.isfile(_tracklist.caminho_tracklist(pasta, album.full_title, sanitize_component)):
+            return
+        ui.step("Gerando Digital Booklet...")
+        # Nasce com a qualidade PEDIDA, rotulada como pedida (nunca a
+        # estimativa como se fosse do conteúdo); no fim do download a
+        # linha é corrigida p/ o agregado real
+        # (_atualizar_qualidade_tracklist). Se o processo morrer no
+        # meio, o booklet não mente.
+        qualidade = f"pedida {rotulo_pedido(self.settings.quality)}"
+        dados = {
+            "titulo": album.full_title,
+            "artista": album.album_artist or "Unknown Artist",
+            "compositor": "N/A",
+            "rotulo": album.label or "Independent",
+            "genero": "Unknown Genre",
+            "data_lancamento": album.release_date or "Unknown Date",
+            "qualidade": qualidade,
+            "explicito": album.explicit,
+            "total_discos": album.number_of_volumes,
+            "descricao": "",
+            "faixas": [
+                {
+                    "numero": track.track_number or indice,
+                    "disco": track.volume_number,
+                    "titulo": track.full_title,
+                    "explicito": track.explicit,
+                    "duracao": track.duration,
+                    "artista": track.artist_names,
+                    "creditos": [],
+                }
+                for indice, track in enumerate(tracks, start=1)
+            ],
+        }
+        try:
+            if _tracklist.gerar_tracklist(pasta, dados, sanitizar=sanitize_component):
+                ui.ok("└─ Concluído: Digital Booklet.txt")
+        except Exception:
+            logger.debug("Falha ao gerar o Tracklist.txt", exc_info=True)
+
+    def _atualizar_qualidade_tracklist(self, album: Album, pasta: str, agregado: AgregadoQualidade) -> None:
+        """Corrige a linha QUALIDADE do Tracklist p/ o agregado real."""
+        if getattr(self.settings, "no_credits", False):
+            return
+        from ultra_core.auxiliares import tracklist as _tracklist
+
+        caminho = _tracklist.caminho_tracklist(pasta, album.full_title, sanitize_component)
+        if not os.path.isfile(caminho):
+            return
+        texto = agregado.texto_resumo() or "qualidade desconhecida"
+        try:
+            with open(caminho, encoding="utf-8") as fh:
+                linhas = fh.read().splitlines(keepends=True)
+            novas = [
+                f"QUALIDADE : {texto}\n" if linha.startswith("QUALIDADE :") else linha for linha in linhas
+            ]
+            if novas != linhas:
+                with open(caminho, "w", encoding="utf-8") as fh:
+                    fh.writelines(novas)
+        except OSError:
+            logger.debug("Falha ao atualizar qualidade do Tracklist", exc_info=True)
+
+    def _anexar_letras_tracklist(self, album: Album, pasta: str) -> None:
+        """Anexa as letras baixadas ao Tracklist.txt (extra, nunca falha)."""
+        if getattr(self.settings, "no_credits", False):
+            return
+        from ultra_core.auxiliares import tracklist as _tracklist
+
+        try:
+            if _tracklist.anexar_letras(
+                pasta,
+                album.full_title,
+                sanitizar=sanitize_component,
+                extensoes=(".flac", ".m4a", ".mp4", ".mp3"),
+            ):
+                ui.ok("Letras formatadas e anexadas ao Digital Booklet.")
+        except Exception:
+            logger.debug("Falha ao anexar letras ao Digital Booklet", exc_info=True)
+
+    async def _report_faixa(
+        self,
+        pasta: str,
+        track: Track,
+        album: Album,
+        numero: Any,
+        resultado: TrackResult,
+        *,
+        tipo_default: str = "album",
+        titulo_default: Optional[str] = None,
+        id_default: str = "",
+    ) -> None:
+        """Atualiza a faixa no .report.json (status/motivo do qobuz)."""
+        if resultado.success and resultado.skipped:
+            status, motivo = "ok", "Arquivo já existente"
+        elif resultado.success:
+            status, motivo = "ok", ""
+        else:
+            status, motivo = "falha", resultado.error or ""
+        try:
+            await postprocess.update_track_status(
+                pasta,
+                # "03" 1 disco/playlist, "02.03" multi (disco embutido,
+                # ver numero_do_report); zfill só completa o zero.
+                numero=str(numero).zfill(2),
+                item_id=track.id,
+                titulo=track.full_title,
+                status=status,
+                artista=track.artist_names,
+                artista_album=album.album_artist,
+                tipo_lancamento=album.release_type,
+                motivo=motivo,
+                isrc=track.isrc or "",
+                tipo_default=tipo_default,
+                titulo_default=titulo_default,
+                id_default=id_default,
+            )
+        except Exception:
+            logger.debug("Falha ao atualizar o relatório", exc_info=True)
+
+    async def _album_for(self, track: Track) -> Album:
+        if track.album_id in self._album_cache:
+            return self._album_cache[track.album_id]
+        album = await self.api.get_album(track.album_id)
+        self._album_cache[track.album_id] = album
+        return album
+
+    def album_folder(
+        self,
+        album: Album,
+        *,
+        agregado: Optional[AgregadoQualidade] = None,
+        quality_override: Optional[tuple[str, Optional[int], Any]] = None,
+    ) -> str:
+        """Pasta do álbum: provisória sem ``agregado``, real com ele.
+
+        Sem agregado (antes de baixar) só o formato estimado entra
+        (``[FLAC]``/``[AAC]``/``[ATMOS]`` do sinal do catálogo);
+        ``{bit_depth}``/``{sampling_rate}`` ficam vazios e ``{quality}``
+        é o tier que seria pedido. Com o agregado real (fim do
+        download, sempre que houver ≥1 faixa conhecida -- completo,
+        parcial, faixa avulsa, retry, playlist-as-albums):
+        ``{quality_tag}`` é ``agregado.quality_tag`` (``FLAC 24/96``,
+        misto ``FLAC 24/96 · 16/44.1``, >3 ``FLAC misto``/``misto``;
+        a ``/`` vira fullwidth ``／`` na sanitização do núcleo, senão
+        viraria subpasta), ``{bit_depth}``/``{sampling_rate}``/
+        ``{format}`` só quando uniforme (misto/desconhecida: vazios,
+        sem órfão) e ``{quality}`` é o tier real entregue, ``MIXED``
+        no misto -- nunca o configurado. Agregado só com
+        desconhecidas (ou vazio: nada baixou): sem tag de qualidade
+        falsa -- a provisória ``[FLAC]`` sai, como no qobuz, em vez de
+        ficar órfã prometendo um formato que ninguém entregou. Com
+        conhecidas + desconhecidas, a tag descreve as conhecidas (o
+        resumo e a sentinela contam as desconhecidas).
+        """
+        if quality_override is not None and agregado is None:
+            fmt_o, depth_o, rate_o = quality_override
+            taxa_o = None
+            if rate_o not in (None, ""):
+                try:
+                    taxa_o = int(round(float(str(rate_o).replace(",", ".")) * 1000))
+                except ValueError:
+                    taxa_o = None
+            agregado = agregar_qualidades(
+                [
+                    QualidadeReal(
+                        formato=None if fmt_o == "ATMOS" else fmt_o,
+                        bits=depth_o,
+                        taxa_hz=taxa_o,
+                        atmos=fmt_o == "ATMOS",
+                    )
+                ]
+            )
+        if agregado is not None:
+            taxa = agregado.sampling_rate_khz
+            values_qualidade = {
+                "format": agregado.formato or ("ATMOS" if agregado.atmos else ""),
+                "bit_depth": agregado.bit_depth or "",
+                "sampling_rate": (
+                    int(taxa)
+                    if taxa is not None and float(taxa).is_integer()
+                    else (taxa if taxa is not None else "")
+                ),
+                "quality_tag": agregado.quality_tag,
+                "quality": (
+                    tier_da_qualidade(agregado.distintas[0])
+                    if agregado.uniforme
+                    else ("MIXED" if agregado.misto else "")
+                ),
+            }
+        else:
+            fmt, _depth, _rate = quality_fields(
+                album.audio_quality,
+                self.settings.quality,
+                album.audio_modes,
+                album.media_metadata_tags,
+            )
+            pedido = max(0, min(int(self.settings.quality), 4))
+            catalogo = album.max_quality_rank
+            if catalogo is not None:
+                pedido = min(pedido, catalogo)
+            values_qualidade = {
+                "format": fmt,
+                "bit_depth": "",
+                "sampling_rate": "",
+                "quality_tag": fmt,
+                "quality": DOLBY_ATMOS_TIER if fmt == "ATMOS" else QUALITY_MAP[pedido],
+            }
+        values = {
+            "release_type": album.release_type,
+            "album_artist": album.album_artist,
+            "artist": album.album_artist,
+            "album_title": album.full_title,
+            "album_title_base": album.title,
+            "album": album.full_title,
+            "album_version": album.version,
+            "version_tag": f"({album.version})" if album.version else "",
+            "year": album.year,
+            "release_date": album.release_date,
+            **values_qualidade,
+            "album_id": album.id,
+            "album_url": _url_tidal("album", album.id, album.url),
+            "label": album.label,
+            "copyright": album.copyright,
+            "upc": album.upc,
+            "barcode": album.upc,
+            "track_count": album.number_of_tracks,
+            "disc_count": album.number_of_volumes,
+            "explicit": album.explicit,
+            "media_type": album.release_type,
+        }
+
+        def renderizar(template: str) -> str:
+            return nome_pasta_album(values, _template_sem_vazios(template, values))
+
+        # --fallback-folder-format: se o formato principal falhar (erro
+        # de template ou resultado vazio/com placeholder cru), tenta o
+        # alternativo e, por fim, o padrão do núcleo -- mesma escada do
+        # qobuz, sem derrubar o download por nome de pasta.
+        rel = ""
+        for template in (
+            self.settings.folder_format,
+            self.settings.fallback_folder_format,
+        ):
+            nomes = {
+                trecho.split("}")[0].split(":")[0].split("!")[0]
+                for trecho in template.split("{")[1:]
+                if "}" in trecho
+            }
+            if any(nome and nome not in values for nome in nomes):
+                rel = ""
+                continue
+            try:
+                rel = renderizar(template)
+            except Exception:
+                rel = ""
+            if rel and rel != "." and "{" not in rel:
+                break
+            rel = ""
+        if not rel:
+            from tidal_dl.constants import DEFAULT_FOLDER
+
+            rel = renderizar(DEFAULT_FOLDER)
+        return os.path.join(self.settings.directory, rel)
+
+    def track_basename(
+        self,
+        track: Track,
+        album: Album,
+        *,
+        multi_disc: bool,
+        qualidade: Optional[QualidadeReal] = None,
+    ) -> str:
+        """Nome da faixa; placeholders de qualidade só com a real dela.
+
+        Sem ``qualidade`` (antes de baixar) ``{bit_depth}``/
+        ``{sampling_rate}``/``{format}``/``{quality_tag}``/``{quality}``
+        ficam vazios (sem órfão); depois do probe o arquivo é
+        renomeado com a qualidade real da faixa
+        (``_renomear_faixa_qualidade``). Antes era a estimativa do
+        álbum p/ todas as faixas.
+        """
+        artista_arquivo = self._artista_principal_para_arquivo(track)
+        taxa = qualidade.taxa_hz / 1000 if qualidade and qualidade.taxa_hz else None
+        values = {
+            "track_number": track.track_number,
+            "disc_number": track.volume_number,
+            "track_title": track.full_title,
+            "track_title_base": track.title,
+            "version": track.version,
+            "track_artist": artista_arquivo,
+            "artist": artista_arquivo,
+            "album_artist": album.album_artist,
+            "albumartist": album.album_artist,
+            "album_title": album.full_title,
+            "album_title_base": album.title,
+            "explicit": track.explicit,
+            "track_id": track.id,
+            "isrc": track.isrc,
+            "year": album.year,
+            "bit_depth": (qualidade.bits if qualidade else None) or "",
+            "sampling_rate": (
+                int(taxa)
+                if taxa is not None and float(taxa).is_integer()
+                else (taxa if taxa is not None else "")
+            ),
+            "format": (
+                "ATMOS" if qualidade and qualidade.atmos else (qualidade.formato if qualidade else "") or ""
+            ),
+            "quality_tag": qualidade.rotulo_pasta if qualidade else "",
+            "quality": tier_da_qualidade(qualidade),
+            "release_date": album.release_date,
+        }
+        template = (
+            self.settings.multiple_disc_track_format
+            if multi_disc and self.settings.multiple_disc_one_dir
+            else self.settings.track_format
+        )
+        return nome_faixa(values, _template_sem_vazios(template, values))
+
+    @staticmethod
+    def _artista_principal_para_arquivo(track: Track) -> str:
+        """Artista principal para nomes de arquivo, sem remover créditos das tags."""
+        principais = [
+            artist
+            for artist in track.artists
+            if (artist.type or "").strip().upper() == "MAIN"
+            and artist.name
+            and artist.name.casefold() not in {"unknown", "none", "null"}
+        ]
+        if principais:
+            return join_artists(principais, track.artist.name)
+        artista = str(track.artist.name or "").strip()
+        if artista and artista.casefold() not in {"unknown", "none", "null"}:
+            return artista
+        for artist in track.artists:
+            nome = str(artist.name or "").strip()
+            if nome and nome.casefold() not in {"unknown", "none", "null"}:
+                return nome
+        return track.artist_names
+
+    def _pasta_album_existente(
+        self, album: Album, pasta_provisoria: str, base_faixa: str = ""
+    ) -> Optional[str]:
+        """Pasta do álbum que já existe no disco, em qualquer nome válido.
+
+        A pasta final é corrigida p/ a qualidade real, então a
+        provisória (``[FLAC]``) não encontra sozinha o álbum já
+        baixado/parcial (``[FLAC 24／96]``, ``[INCOMPLETE] ...``).
+        Procura irmãs com o mesmo nome-base (sem o colchete de
+        qualidade) e confere a sentinela quando há uma (álbum de outro
+        serviço/id não entra). Com ``base_faixa``, prefere a pasta que
+        já tem o arquivo da faixa.
+        """
+        pai, folha = os.path.split(pasta_provisoria.rstrip("/\\"))
+        folha_limpa = _sem_marcador_pasta(folha)
+        base_nome = re.sub(r" \[[^\]]*\]$", "", folha_limpa)
+        if not os.path.isdir(pai):
+            return None
+        candidatas: list[str] = []
+        try:
+            nomes = sorted(os.listdir(pai))
+        except OSError:
+            return None
+        for nome in nomes:
+            caminho = os.path.join(pai, nome)
+            if not os.path.isdir(caminho):
+                continue
+            limpo = _sem_marcador_pasta(nome)
+            if limpo not in (folha_limpa, base_nome) and not limpo.startswith(base_nome + " ["):
+                continue
+            payload = sentinel.read_sentinel(caminho)
+            if payload:
+                if payload.get("source") != "tidal":
+                    continue
+                if str(payload.get("album_id") or "") not in ("", str(album.id)):
+                    continue
+            elif caminho != pasta_provisoria and not any(
+                nome_arquivo.lower().endswith(AUDIO_EXTENSIONS)
+                for _raiz, _dirs, arquivos in os.walk(caminho)
+                for nome_arquivo in arquivos
+            ):
+                # Pasta com o nome corrigido mas sem sentinela/áudio
+                # não é deste álbum: não adotar (nem sobrescrever).
+                continue
+            candidatas.append(caminho)
+
+        def prioridade(caminho: str) -> tuple:
+            nome = os.path.basename(caminho)
+            tem_faixa = bool(
+                base_faixa
+                and (
+                    self._existing(caminho, base_faixa)
+                    or any(
+                        self._existing(os.path.join(caminho, sub), base_faixa)
+                        for sub in (os.listdir(caminho) if os.path.isdir(caminho) else [])
+                        if os.path.isdir(os.path.join(caminho, sub))
+                    )
+                )
+            )
+            marcador = (
+                0 if nome.startswith(MARK_INCOMPLETE) else 1 if nome.startswith(MARK_IN_PROGRESS) else 2
+            )
+            return (0 if tem_faixa else 1, marcador, nome)
+
+        candidatas.sort(key=prioridade)
+        return candidatas[0] if candidatas else None
+
+    @staticmethod
+    def _renomear_pasta(origem: str, destino: str) -> bool:
+        """Renomeia a pasta sem sobrescrever destino existente.
+
+        Destino existente não-vazio (outro álbum/faixas) nunca é
+        apagado nem mesclado: devolve ``False`` e quem chama mantém a
+        pasta atual e avisa. Destino vazio sai do caminho.
+        """
+        if os.path.abspath(origem) == os.path.abspath(destino):
+            return True
+        if os.path.isdir(destino):
+            try:
+                if os.listdir(destino):
+                    return False
+                os.rmdir(destino)
+            except OSError:
+                return False
+        elif os.path.exists(destino):
+            return False
+        try:
+            os.makedirs(os.path.dirname(destino) or ".", exist_ok=True)
+            os.replace(origem, destino)
+        except OSError:
+            logger.debug("Não renomeei %s -> %s", origem, destino, exc_info=True)
+            return False
+        return True
+
+    def _agregado_pasta(self, pasta: str, resultados: list[TrackResult]) -> AgregadoQualidade:
+        """Agregado das faixas baixadas + áudio que já morava na pasta.
+
+        Faixa avulsa/playlist-as-albums numa pasta que já tinha outras
+        faixas: a tag da pasta descreve a pasta inteira, não só a
+        faixa nova (senão 1 faixa rotularia o álbum todo).
+        """
+        qualidades = [garantir_qualidade(r) for r in resultados if r.success]
+        conhecidos = {os.path.abspath(r.path) for r in resultados if r.path}
+        for raiz, _dirs, arquivos in os.walk(pasta):
+            for nome in sorted(arquivos):
+                if not nome.lower().endswith((".flac", ".m4a", ".mp4", ".mp3")):
+                    continue
+                caminho = os.path.join(raiz, nome)
+                if os.path.abspath(caminho) in conhecidos:
+                    continue
+                sondada = sondar_qualidade(caminho)
+                qualidades.append(sondada or QualidadeReal())
+        return agregar_qualidades(qualidades)
+
+    def _corrigir_pasta(
+        self,
+        album: Album,
+        pasta_atual: str,
+        agregado: AgregadoQualidade,
+        resultados: list[TrackResult],
+    ) -> str:
+        """Corrige o nome da pasta p/ o agregado real; devolve a pasta final.
+
+        Com ≥1 qualidade conhecida, a tag vira a real; sem nenhuma
+        (desconhecida), a tag provisória ``[FLAC]``/``[AAC]`` sai --
+        pasta sem qualidade no nome, como no qobuz, em vez de órfã
+        prometendo formato não entregue. Destino existente: mantém a
+        atual e avisa, sem sobrescrever. Atualiza caminhos dos
+        resultados e a qualidade da sentinela, quando há uma na pasta.
+        """
+        destino = self.album_folder(album, agregado=agregado)
+        # Pasta [INCOMPLETE] continua incompleta, só troca a qualidade.
+        nome_atual = os.path.basename(pasta_atual.rstrip("/\\"))
+        if nome_atual.startswith(MARK_INCOMPLETE):
+            pai, folha = os.path.split(destino)
+            destino = os.path.join(pai, MARK_INCOMPLETE + folha)
+        if os.path.abspath(destino) == os.path.abspath(pasta_atual):
+            self._atualizar_sentinela_qualidade(pasta_atual, agregado, resultados)
+            return pasta_atual
+        if not self._renomear_pasta(pasta_atual, destino):
+            ui.warn(
+                f"Pasta mantida em {os.path.basename(pasta_atual)}: "
+                f"o destino {os.path.basename(destino)} já existe."
+            )
+            self._atualizar_sentinela_qualidade(pasta_atual, agregado, resultados)
+            return pasta_atual
+        for resultado in resultados:
+            if resultado.path.startswith(pasta_atual):
+                resultado.path = destino + resultado.path[len(pasta_atual) :]
+        self._atualizar_sentinela_qualidade(destino, agregado, resultados)
+        return destino
+
+    def _atualizar_sentinela_qualidade(
+        self,
+        pasta: str,
+        agregado: AgregadoQualidade,
+        resultados: list[TrackResult],
+    ) -> None:
+        """Atualiza qualidade (agregado + por faixa) da sentinela existente."""
+        if not getattr(self.settings, "write_sentinel", True):
+            return
+        payload = sentinel.read_sentinel(pasta)
+        if not payload or payload.get("source") != "tidal":
+            return
+        payload["quality"] = _qualidade_sentinela(agregado)
+        por_id = {str(r.track_id): r for r in resultados}
+        for faixa in payload.get("tracks") or []:
+            if isinstance(faixa, dict) and str(faixa.get("id")) in por_id:
+                resultado = por_id[str(faixa["id"])]
+                if resultado.success:
+                    faixa["quality"] = dict_qualidade(garantir_qualidade(resultado), tier=resultado.quality)
+        sentinel.write_sentinel(pasta, payload)
+
+    def _sentinela_parcial(self, pasta: str, agregado: AgregadoQualidade) -> None:
+        """Erro fatal no meio: sentinela marca as faixas já no disco.
+
+        Sem os TrackResult (a exceção os levou), o sucesso de cada
+        faixa é o arquivo de áudio presente (número no nome) e a
+        qualidade é o probe dele -- o retry repete só as pendentes.
+        """
+        if not getattr(self.settings, "write_sentinel", True):
+            return
+        payload = sentinel.read_sentinel(pasta)
+        if not payload or payload.get("source") != "tidal":
+            return
+        arquivos: dict[str, str] = {}
+        for raiz, _dirs, nomes in os.walk(pasta):
+            for nome in nomes:
+                if nome.lower().endswith(AUDIO_EXTENSIONS):
+                    arquivos.setdefault(nome.split(".", 1)[0], os.path.join(raiz, nome))
+        concluidas = 0
+        for faixa in payload.get("tracks") or []:
+            if not isinstance(faixa, dict):
+                continue
+            caminho = arquivos.get(str(faixa.get("number") or ""))
+            if caminho:
+                faixa["success"] = True
+                qualidade = sondar_qualidade(caminho)
+                if qualidade is not None:
+                    faixa["quality"] = dict_qualidade(qualidade)
+                concluidas += 1
+        payload["tracks_downloaded"] = concluidas
+        if agregado.distintas:
+            payload["quality"] = _qualidade_sentinela(agregado)
+        sentinel.write_sentinel(pasta, payload)
+
+    def _pasta_faixa(self, base_dir: str, track: Track, multi_disc: bool) -> str:
+        """Pasta da faixa: subpasta de disco (prefixo configurável), ou a
+        base direto com multiple_disc_one_dir / disco único."""
+        if not multi_disc or getattr(self.settings, "multiple_disc_one_dir", False):
+            return base_dir
+        prefixo = getattr(self.settings, "multiple_disc_prefix", "CD") or "CD"
+        return os.path.join(base_dir, pasta_disco(track.volume_number, prefixo))
+
+    def _existing(self, folder: str, base: str) -> Optional[str]:
+        for ext in ("flac", "m4a", "mp4"):
+            path = os.path.join(folder, f"{base}.{ext}")
+            if os.path.isfile(path) and os.path.getsize(path) > 0:
+                return path
+        return None
+
+    def _renomear_faixa_qualidade(
+        self,
+        track: Track,
+        album: Album,
+        caminho: str,
+        qualidade: QualidadeReal,
+    ) -> str:
+        """Renomeia a faixa com a qualidade real dela, se o template pede.
+
+        Só quando ``track_format``/``multiple_disc_track_format`` usa
+        placeholder de qualidade; destino existente nunca é
+        sobrescrito (mantém o nome atual e avisa). O ``.lrc`` acompanha.
+        """
+        templates = (
+            self.settings.track_format,
+            self.settings.multiple_disc_track_format,
+        )
+        if not any(
+            "{" + chave + "}" in template
+            for template in templates
+            for chave in ("bit_depth", "sampling_rate", "format", "quality_tag", "quality")
+        ):
+            return caminho
+        base = self.track_basename(
+            track,
+            album,
+            multi_disc=album.number_of_volumes > 1,
+            qualidade=qualidade,
+        )
+        pasta, nome = os.path.split(caminho)
+        _raiz, ext = os.path.splitext(nome)
+        destino = os.path.join(pasta, truncate_name(base, OK_MAX_CHARACTER_LENGTH, ext) + ext)
+        if os.path.abspath(destino) == os.path.abspath(caminho):
+            return caminho
+        if os.path.exists(destino):
+            ui.warn(f"Nome mantido em {nome}: {os.path.basename(destino)} já existe.")
+            return caminho
+        try:
+            os.replace(caminho, destino)
+        except OSError:
+            logger.debug("Não renomeei faixa %s", caminho, exc_info=True)
+            return caminho
+        lrc_antigo = os.path.splitext(caminho)[0] + ".lrc"
+        lrc_novo = os.path.splitext(destino)[0] + ".lrc"
+        if os.path.isfile(lrc_antigo) and not os.path.exists(lrc_novo):
+            with contextlib.suppress(OSError):
+                os.replace(lrc_antigo, lrc_novo)
+        return destino
+
+    async def _download_one_com_report(
+        self,
+        track: Track,
+        album: Album,
+        *args: Any,
+        report_pasta: str,
+        numero: Any,
+        tipo_default: str = "album",
+        titulo_default: Optional[str] = None,
+        id_default: str = "",
+        **kwargs: Any,
+    ) -> TrackResult:
+        """Baixa a faixa e registra o desfecho no .report.json da pasta."""
+        resultado = await self._download_one(track, album, *args, **kwargs)
+        await self._report_faixa(
+            report_pasta,
+            track,
+            album,
+            numero,
+            resultado,
+            tipo_default=tipo_default,
+            titulo_default=titulo_default,
+            id_default=id_default,
+        )
+        return resultado
+
+    async def _download_one(
+        self,
+        track: Track,
+        album: Album,
+        folder: str,
+        base: str,
+        *,
+        cover: Optional[bytes],
+        total_tracks: int,
+        label: str,
+        requested_quality: Optional[int] = None,
+        indice: str = "",
+        titulo: str = "",
+        cover_source: Optional[str] = None,
+        numero_tag: Optional[int] = None,
+        total_tag: Optional[int] = None,
+        numero_continuo: Optional[int] = None,
+        stream_pronto: Optional[Stream] = None,
+        fallback_pronto: Optional[list] = None,
+        erro_stream: Optional[BaseException] = None,
+        renomear_qualidade: bool = True,
+    ) -> TrackResult:
+        """Uma faixa dentro da árvore do núcleo (índice + vista por tarefa).
+
+        O estado da vista é ``contextvars``: no paralelo cada tarefa tem a
+        sua, e o bloco atômico do fechamento não mistura linhas de faixas
+        diferentes. Já-existe não fecha árvore; falha fecha com
+        ``Não concluída`` quando houve ramo aberto.
+        """
+        titulo = titulo or track.full_title
+        # Sem índice do chamador: o da faixa no álbum (total_tracks é o
+        # total do ÁLBUM; multi-disco o format_index ignora o total e
+        # mostra disco.faixa). Quem chama com outro contexto (playlist)
+        # passa o índice pronto.
+        indice = indice or indice_da_faixa(track, album, total_tracks)
+        token_vista = ui.begin_track_view(parallel=self._parallel)
+        token_indice = ui.set_track_index(indice)
+        if self.settings.progress_json:
+            emitir_progresso(
+                "faixa_iniciada",
+                track_id=track.id,
+                indice=indice,
+                titulo=titulo,
+                artista=track.artist_names,
+            )
+        try:
+            result = await self._download_one_inner(
+                track,
+                album,
+                folder,
+                base,
+                cover=cover,
+                total_tracks=total_tracks,
+                label=titulo,
+                requested_quality=requested_quality,
+                cover_source=cover_source,
+                numero_tag=numero_tag,
+                total_tag=total_tag,
+                numero_continuo=numero_continuo,
+                stream_pronto=stream_pronto,
+                fallback_pronto=fallback_pronto,
+                erro_stream=erro_stream,
+                renomear_qualidade=renomear_qualidade,
+            )
+            # Linha de conclusão da árvore ganha a qualidade REAL da
+            # faixa (sequencial e bloco paralelo), como métrica ao lado
+            # do título -- nunca a configurada.
+            # O resumo mostra este mesmo índice (pronto, por item) e a
+            # sentinela guarda o disco ao lado do número da faixa.
+            result.indice = indice
+            result.disc = track.volume_number or 1
+            if not result.number and track.track_number:
+                result.number = str(track.track_number).zfill(2)
+            titulo_fim = titulo
+            if result.success and not result.skipped:
+                titulo_fim = ui.tail(titulo, rotulo_qualidade_faixa(result))
+            ui.finish_track_view(titulo_fim, success=result.success)
+            events.faixa(
+                folder,
+                indice,
+                track.id,
+                track.full_title,
+                track.artist_names,
+                "concluido" if result.success else "falha",
+                events.MOTIVO_EXISTENTE if result.skipped else result.error,
+            )
+            if self.settings.progress_json:
+                emitir_progresso(
+                    "faixa_pulada"
+                    if result.skipped
+                    else ("faixa_concluida" if result.success else "faixa_falhou"),
+                    track_id=track.id,
+                    indice=indice,
+                    titulo=titulo,
+                    artista=track.artist_names,
+                    qualidade=result.quality or None,
+                    qualidade_real=(rotulo_qualidade_faixa(result) if result.success else None),
+                    formato=result.file_format or None,
+                    bytes=result.size_bytes,
+                    erro=result.error or None,
+                    caminho=result.path or None,
+                )
+            return result
+        finally:
+            ui.reset_track_index(token_indice)
+            ui.end_track_view(token_vista)
+
+    async def _verificar_audio(self, caminho: str, label: str) -> bool:
+        """``--verify-download``: decodifica o arquivo inteiro com ffmpeg.
+
+        Sem ffmpeg: avisa uma vez e mantém o arquivo (verificação é
+        opcional, não pode virar falha). Com ffmpeg e erro de decode:
+        False — quem chama renomeia para ``.corrupt`` e trata como falha.
+        """
+        exe = encontrar_binario("ffmpeg")
+        if not exe:
+            if not self._warned_verify:
+                ui.warn("--verify-download: ffmpeg não encontrado; arquivos mantidos sem verificação.")
+                self._warned_verify = True
+            return True
+        proc = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                exe,
+                "-v",
+                "error",
+                "-i",
+                caminho,
+                "-f",
+                "null",
+                "-",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            _saida, erro = await asyncio.wait_for(proc.communicate(), timeout=FFMPEG_TIMEOUT)
+        except asyncio.TimeoutError:
+            if proc is not None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                with contextlib.suppress(Exception):
+                    await proc.wait()
+            ui.warn(f"{label}: verificação passou do prazo; arquivo mantido")
+            return True
+        except (OSError, NotImplementedError) as exc:
+            if not self._warned_verify:
+                ui.warn(f"--verify-download indisponível aqui ({exc}); mantendo arquivos.")
+                self._warned_verify = True
+            return True
+        if proc.returncode != 0:
+            detalhe = erro.decode("utf-8", "replace").strip().splitlines()
+            ui.error(
+                f"{label}: áudio corrompido na verificação" + (f" ({detalhe[-1][:120]})" if detalhe else "")
+            )
+            return False
+        return True
+
+    async def _download_one_inner(
+        self,
+        track: Track,
+        album: Album,
+        folder: str,
+        base: str,
+        *,
+        cover: Optional[bytes],
+        total_tracks: int,
+        label: str,
+        requested_quality: Optional[int] = None,
+        cover_source: Optional[str] = None,
+        numero_tag: Optional[int] = None,
+        total_tag: Optional[int] = None,
+        numero_continuo: Optional[int] = None,
+        stream_pronto: Optional[Stream] = None,
+        fallback_pronto: Optional[list] = None,
+        erro_stream: Optional[BaseException] = None,
+        renomear_qualidade: bool = True,
+    ) -> TrackResult:
+        requested_quality = (
+            effective_quality(album, self.settings.quality)
+            if requested_quality is None
+            else requested_quality
+        )
+        # Diagnóstico nasce vazio: só divergência real do playback o
+        # preenche (quality_request_reason não inventa motivo prévio).
+        result = TrackResult(
+            track.id,
+            track.full_title,
+            requested_quality=requested_quality,
+        )
+        if fallback_pronto:
+            result.fallback_steps.extend(fallback_pronto)
+        # Isolamento por item (igual ao qobuz): criar a pasta e o dedup
+        # moram DENTRO do try da faixa -- um EPERM aqui é falha desta
+        # faixa (resumo + [INCOMPLETE]), não a morte do álbum inteiro.
+        try:
+            os.makedirs(folder, exist_ok=True)
+            found = self._existing(folder, base)
+            if found:
+                if self.settings.verify_after_download and not await self._verificar_audio(found, label):
+                    # Existente corrompido: guarda como .corrupt e baixa de novo.
+                    with contextlib.suppress(OSError):
+                        os.replace(found, found + ".corrupt")
+                    ui.warn(f"{label}: arquivo existente corrompido; baixando de novo")
+                else:
+                    ui.skip(f"Pulando: {label} (já existe)")
+                    result.success = result.skipped = True
+                    result.path = found
+                    # Existente entra no agregado/resumo pela qualidade do
+                    # arquivo (probe), não pela configurada.
+                    qualidade_existente = garantir_qualidade(result)
+                    if renomear_qualidade:
+                        result.path = self._renomear_faixa_qualidade(track, album, found, qualidade_existente)
+                    return result
+        except FATAL:
+            raise
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            result.error = _download_error_text(exc)
+            ui.error(f"{label}: {result.error}")
+            logger.debug("falha ao preparar faixa %s", track.id, exc_info=True)
+            return result
+
+        # MusicBrainz (opt-in) em paralelo com o download, como no qobuz:
+        # a consulta de ~1 s/faixa não soma ao tempo da faixa.
+        mb_task = None
+        if getattr(self.settings, "musicbrainz", False) and track.isrc:
+            mb_task = asyncio.ensure_future(self._musicbrainz_ids(track, album))
+        tmp = os.path.join(folder, f"{TMP_PREFIX}{track.id}.part")
+        remux_tmp = os.path.join(folder, f"{TMP_PREFIX}{track.id}.flac")
+        sem_rede, sem_pos = self._sem_rede, self._sem_pos
+        rede_presa = pos_presa = False
+        try:
+            if sem_rede is not None:
+                await sem_rede.acquire()
+                rede_presa = True
+            if not track.available:
+                raise NonStreamable("faixa indisponível na sua região/conta")
+
+            def on_fallback(frm: str, to: str, why: Exception) -> None:
+                result.fallback_steps.append((frm, to, str(why)))
+                logger.debug("%s: %s -> %s (%s)", label, frm, to, why)
+                ui.warn(_aviso_fallback(label, frm, to))
+
+            atmos_catalogo = is_dolby_atmos(
+                track.audio_quality, track.audio_modes, track.media_metadata_tags
+            ) or is_dolby_atmos(album.audio_quality, album.audio_modes, album.media_metadata_tags)
+            if erro_stream is not None:
+                # Sondagem prévia da faixa avulsa já falhou: o erro é o
+                # desfecho, sem segunda chamada ao playback.
+                raise erro_stream
+            if stream_pronto is not None:
+                # Faixa avulsa: playback sondado 1x p/ o cabeçalho e
+                # reaproveitado aqui, sem baixar/sondar 2x.
+                stream = stream_pronto
+            else:
+                stream = await resolve_stream(
+                    self.api,
+                    track.id,
+                    requested_quality,
+                    allow_fallback=self.settings.allow_quality_fallback,
+                    on_fallback=on_fallback,
+                    preferred_tier=DOLBY_ATMOS_TIER if atmos_catalogo else None,
+                )
+            inicio = time.monotonic()
+            size = await self._download_stream(stream, tmp, label, capa=self._capa_meta(cover, cover_source))
+            result.size_bytes = size
+            result.elapsed = time.monotonic() - inicio
+            # Pipeline: áudio no disco, vaga de rede liberada; o resto
+            # (remux/letras/tags/verificação) é pós-processamento.
+            if rede_presa and sem_rede is not None:
+                sem_rede.release()
+                rede_presa = False
+            if sem_pos is not None:
+                await sem_pos.acquire()
+                pos_presa = True
+            # Ramo "Áudio transferido" no sequencial; no paralelo as
+            # métricas são anotadas p/ o bloco atômico (Arquivo/Origem).
+            ui.done(
+                ui.tail(
+                    f"Concluído: {label}",
+                    ui.stats_text(size, result.elapsed, size),
+                )
+            )
+            bit_depth, rate = stream.bit_depth, stream.sample_rate
+            audio_path, ext = tmp, stream.extension
+            if stream.is_dash and stream.is_flac:
+                if self.settings.remux == "none":
+                    ext = "mp4"
+                else:
+                    if not self._parallel:
+                        ui.step(f"{ui.tree_mid()} Montando o arquivo FLAC final")
+                    info = await self._remux_flac(tmp, remux_tmp)
+                    remove_quiet(tmp)
+                    audio_path = remux_tmp
+                    bit_depth = info.get("bit_depth") or bit_depth
+                    rate = info.get("sample_rate") or rate
+            elif stream.is_dash:
+                ext = "m4a"
+
+            lyrics_plain, lrc, lyrics_source = "", None, ""
+            lyrics_language, lyrics_bilingual = "unknown", False
+            if self.settings.lyrics:
+                ui.search(f"Procurando letras: {label}")
+                data = await self.api.get_lyrics(track.id)
+                resultado = await self._letras.buscar(
+                    resposta_tidal=data,
+                    artist=track.artist_names,
+                    title=track.title,
+                    album=album.full_title,
+                    isrc=track.isrc,
+                    duration=track.duration,
+                    fallback=self.settings.lyrics_fallback,
+                )
+                lyrics_plain, lrc, lyrics_source = (
+                    resultado.plain,
+                    resultado.lrc,
+                    resultado.source,
+                )
+                if getattr(self.settings, "only_synced_lyrics", False) and not lrc:
+                    # only_synced_lyrics: letra plana é descartada, igual
+                    # ao comportamento (sempre sincronizado) do qobuz.
+                    lyrics_plain = ""
+                lyrics_language = resultado.language
+                lyrics_bilingual = resultado.bilingual
+                if lrc:
+                    ui.lyrics(
+                        ui.tail(
+                            f"Letras: {label}",
+                            ui.join_meta("sincronizadas", f"via {lyrics_source}"),
+                        )
+                    )
+                elif lyrics_plain:
+                    ui.lyrics(
+                        ui.tail(
+                            f"Letras: {label}",
+                            ui.join_meta("sem sincronia", f"via {lyrics_source}"),
+                        )
+                    )
+                else:
+                    # Aviso amarelo imediato no sequencial; no paralelo é
+                    # anotado p/ o ramo Letras do bloco (tagged_lines).
+                    for linha in ui.tagged_lines(
+                        "warn",
+                        ui.tail(
+                            f"Nenhuma letra encontrada: {label}",
+                            "via Tidal e cascata do ultra-core",
+                        ),
+                    ):
+                        ui.emit_always(linha)
+
+            # Qualidade real da faixa: probe do arquivo (mutagen) >
+            # STREAMINFO do remux > campos reais do playback. O probe
+            # roda ANTES das tags p/ o COMMENT sair com a real.
+            qualidade_playback = qualidade_do_playback(stream, bit_depth=bit_depth, sample_rate=rate)
+            sondada = await asyncio.to_thread(sondar_qualidade, audio_path)
+            qualidade_real = combinar_qualidades(sondada, qualidade_playback)
+
+            final = os.path.join(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
+            musicbrainz_ids = None
+            if mb_task is not None:
+                with contextlib.suppress(Exception):
+                    musicbrainz_ids = await mb_task
+            tags = None
+            if ext in ("flac", "m4a"):
+                if not getattr(self.settings, "no_genre_tag", False):
+                    await self._genre_lookup.enrich(track, album)
+                # --no-embed-lyrics: a letra não entra nas tags (o .lrc
+                # continua, se save_lrc); a linha "Letra:" do COMMENT só
+                # existe quando a letra foi embutida.
+                embutir = self.settings.embed_lyrics
+                tags = metadata.build_tags(
+                    track,
+                    album,
+                    stream,
+                    # TRACKTOTAL por disco (total_tag de quem chama; na
+                    # numeração contínua, o do álbum). None = não
+                    # conhecido: build_tags só cai no total do álbum em
+                    # disco único, nunca o disfarça de total do disco.
+                    total_tracks=total_tag,
+                    total_discs=album.number_of_volumes,
+                    lyrics=lyrics_plain if embutir else "",
+                    lyrics_synced=(lrc or "") if embutir else "",
+                    lyrics_source=lyrics_source if embutir else "",
+                    lyrics_language=lyrics_language if embutir else "",
+                    lyrics_bilingual=lyrics_bilingual if embutir else False,
+                    cover=cover if self.settings.embed_art else None,
+                    cover_size=self.settings.embedded_art_size,
+                    cover_source=cover_source,
+                    musicbrainz_ids=musicbrainz_ids,
+                    bit_depth=qualidade_real.bits,
+                    sample_rate=qualidade_real.taxa_hz,
+                    qualidade_real=qualidade_real,
+                    settings=self.settings,
+                    track_number=numero_tag if numero_tag is not None else numero_continuo,
+                )
+
+            os.replace(audio_path, final)
+            # Falha de pós-processamento (tags/.lrc) NÃO conta sucesso:
+            # sem isso a faixa entrava no banco/sentinela como completa
+            # e nunca era retomada. O desfecho é falha (abaixo), com o
+            # áudio guardado fora do nome final p/ a retomada não pular
+            # pelo "já existe".
+            falhas_pos: list[str] = []
+            if tags is not None:
+                try:
+                    await asyncio.to_thread(
+                        metadata.tag_file,
+                        final,
+                        tags,
+                        cover if self.settings.embed_art else None,
+                        settings=self.settings,
+                    )
+                except ImportError:
+                    if not self._warned_tags:
+                        ui.warn("mutagen não instalado: arquivos ficarão SEM tags (pip install mutagen)")
+                        self._warned_tags = True
+                    falhas_pos.append("falha ao gravar tags (mutagen não instalado; pip install mutagen)")
+                except Exception as exc:
+                    falhas_pos.append(f"falha ao gravar tags ({exc})")
+            if lrc and self.settings.save_lrc:
+                caminho_lrc = os.path.splitext(final)[0] + ".lrc"
+                try:
+                    # .lrc do qobuz/núcleo: cabeçalho [by:]/[la:] e marcas
+                    # normalizadas (a tag guarda o texto da fonte).
+                    with open(caminho_lrc, "w", encoding="utf-8") as fh:
+                        fh.write(
+                            lyr.conteudo_arquivo_lrc(
+                                lrc,
+                                lyrics_source,
+                                lyrics_language,
+                            )
+                        )
+                except OSError as exc:
+                    remove_quiet(caminho_lrc)  # .lrc parcial não fica
+                    falhas_pos.append(f"falha ao gravar .lrc ({exc})")
+            # Probe final (mutagen, sem ffprobe): confirma a real no
+            # arquivo já nomeado/tagueado.
+            sondada_final = await asyncio.to_thread(sondar_qualidade, final)
+            qualidade_real = combinar_qualidades(sondada_final, qualidade_real)
+            bit_depth, rate = qualidade_real.bits, qualidade_real.taxa_hz
+
+            if self.settings.verify_after_download and not await self._verificar_audio(final, label):
+                with contextlib.suppress(OSError):
+                    os.replace(final, final + ".corrupt")
+                raise DownloadError("verificação de áudio falhou (arquivo guardado como .corrupt)")
+            if falhas_pos:
+                # Fora do nome final: sentinela/banco registram a falha
+                # e a retomada (mesmo comando ou `retry`) baixa de novo
+                # em vez de pular pelo arquivo existente sem tags/.lrc.
+                guardado = final + ".incompleto"
+                try:
+                    os.replace(final, guardado)
+                    detalhe = f"áudio guardado como {os.path.basename(guardado)}"
+                except OSError as exc:
+                    detalhe = f"não foi possível renomear o áudio ({exc})"
+                raise DownloadError("; ".join(falhas_pos) + f" ({detalhe}; rode de novo para retomar)")
+            result.success = True
+            result.path = final
+            result.quality = stream.quality
+            _espelhar_qualidade(result, qualidade_real)
+            if not result.file_format:
+                result.file_format = (
+                    dolby_file_format(stream.codec)
+                    if is_dolby_codec(stream.codec)
+                    else ("FLAC" if ext == "flac" else "AAC")
+                )
+            if renomear_qualidade:
+                result.path = self._renomear_faixa_qualidade(track, album, final, qualidade_real)
+                final = result.path
+            actual_rank = QUALITY_BY_NAME.get((stream.quality or "").upper())
+            fallback_detail = next((why for _frm, _to, why in result.fallback_steps if why), "")
+            detail = f"; resposta da API: {fallback_detail}" if fallback_detail else ""
+            chain = " → ".join([step[0] for step in result.fallback_steps] + [stream.quality])
+            # Diagnóstico SÓ com divergência real e motivo certo: queda
+            # por plano/stream protegido não vira "limite do catálogo".
+            if actual_rank is not None and actual_rank < requested_quality:
+                catalog_rank = album.max_quality_rank
+                motivo = fallback_detail.lower()
+                if "protegid" in motivo:
+                    result.quality_reason = (
+                        f"stream protegido no tier pedido; caminho efetivo: {chain}{detail}"
+                    )
+                elif any(
+                    marca in motivo
+                    for marca in ("permiss", "forbidden", "403", "plano", "assinatura", "sem permissão")
+                ):
+                    result.quality_reason = (
+                        f"tier pedido indisponível para a conta/plano; caminho efetivo: {chain}{detail}"
+                    )
+                elif (
+                    catalog_rank is not None
+                    and actual_rank <= catalog_rank
+                    and any(
+                        marca in motivo
+                        for marca in ("abaixo do solicitado", "sem url", "restrito", "indisponível")
+                    )
+                ):
+                    result.quality_reason = (
+                        f"playback confirmou o limite do catálogo "
+                        f"({QUALITY_MAP[catalog_rank]}); caminho efetivo: {chain}{detail}"
+                    )
+                else:
+                    result.quality_reason = (
+                        f"playback não entregou o tier solicitado; caminho efetivo: {chain}{detail}"
+                    )
+            elif atmos_catalogo and not qualidade_real.atmos:
+                result.quality_reason = (
+                    f"Dolby Atmos indisponível; entregue estéreo "
+                    f"({rotulo_qualidade_faixa(result)}); caminho efetivo: {chain}{detail}"
+                )
+            elif requested_quality >= 4 and bit_depth is not None and bit_depth < 24:
+                result.quality_reason = (
+                    f"o manifesto respondeu HI_RES_LOSSLESS, mas a qualidade "
+                    f"real é {bit_depth} bits" + (f" e {rate / 1000:g} kHz".replace(".", ",") if rate else "")
+                    # Diagnóstico é texto p/ gente: decimal com vírgula
+                    # (44,1 kHz), como no resto do resumo -- o ponto fica
+                    # só nos nomes de pasta/tags (decisão anterior).
+                )
+            if self.db_path:
+                # Linha do tempo p/ `duplicates --historico` (melhor esforço,
+                # igual ao qobuz: nunca derruba o download).
+                await asyncio.to_thread(
+                    historico.registrar,
+                    self.db_path,
+                    track.id,
+                    track.isrc,
+                    track.full_title,
+                    track.artist_names,
+                    result.file_format,
+                    bit_depth or "",
+                    f"{rate / 1000:g}" if rate else "",
+                    os.path.dirname(final),
+                )
+        except FATAL:
+            raise
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            result.error = _download_error_text(exc)
+            ui.error(f"{label}: {result.error}")
+            logger.debug("falha em %s", track.id, exc_info=True)
+        finally:
+            if mb_task is not None and not mb_task.done():
+                mb_task.cancel()
+            if rede_presa and sem_rede is not None:
+                sem_rede.release()
+            if pos_presa and sem_pos is not None:
+                sem_pos.release()
+            remove_quiet(tmp)
+            remove_quiet(remux_tmp)
+            if self.settings.delay:
+                await self._sleep(self.settings.delay)
+        return result
+
+    @staticmethod
+    def _variants(final_dir: str) -> tuple[str, str]:
+        parent, leaf = os.path.split(final_dir.rstrip("/\\"))
+        return os.path.join(parent, MARK_IN_PROGRESS + leaf), os.path.join(parent, MARK_INCOMPLETE + leaf)
+
+    def _prepare_workdir(self, final_dir: str) -> str:
+        progress_dir, incomplete = self._variants(final_dir)
+        for old in (progress_dir, incomplete, final_dir):
+            if os.path.isdir(old):
+                if old != progress_dir:
+                    os.replace(old, progress_dir)
+                return progress_dir
+        os.makedirs(progress_dir, exist_ok=True)
+        return progress_dir
+
+    def _finish_workdir(
+        self,
+        work: str,
+        final_dir: str,
+        ok: bool,
+        fallback_dir: Optional[str] = None,
+    ) -> str:
+        """Fecha a pasta de trabalho sem sobrescrever destino existente.
+
+        Destino (corrigido p/ a qualidade real) já existente e
+        não-vazio nunca é apagado: a pasta cai no ``fallback_dir``
+        (nome provisório/original) e o aviso fica p/ quem chama.
+        """
+        _, incomplete = self._variants(final_dir)
+        target = final_dir if ok else incomplete
+        if self._renomear_pasta(work, target):
+            return target
+        fallback = fallback_dir or final_dir
+        if not ok:
+            _, fallback = self._variants(fallback)
+        if os.path.abspath(fallback) != os.path.abspath(target) and (self._renomear_pasta(work, fallback)):
+            ui.warn(
+                f"Pasta mantida em {os.path.basename(fallback)}: "
+                f"o destino {os.path.basename(target)} já existe."
+            )
+            return fallback
+        return work
+
+    def _print_summary(
+        self, kind: str, title: str, result: AlbumResult, elapsed: float | None = None
+    ) -> None:
+        """Resumo final estruturado (``RESUMO DO ÁLBUM`` etc.).
+
+        Desenho único do ultra-core 0.7 (``summary_downloads`` com
+        seções estruturadas sobre ``Apresentacao``): caixa de até 72
+        colunas, rótulos em accent, itens resumidos com falhas e
+        puladas todas, qualidade/diagnóstico em frase única e decimais
+        com vírgula -- nada de nota em texto livre cinza. A qualidade
+        entregue é o agregado real do núcleo (``linhas_resumo``, com
+        codec e desconhecida explícita; existentes entram pelo probe
+        do arquivo), o alvo só aparece com divergência real e o
+        diagnóstico só com motivo de playback -- sem "até 192" e sem
+        "sondagem do tier máximo" em sucesso.
+        """
+        total = len(result.tracks)
+        skipped = sum(1 for track in result.tracks if track.skipped)
+        failed = result.failed
+        downloaded = sum(1 for track in result.tracks if track.success and not track.skipped)
+        # Agregado real (ultra-core): novas + existentes/puladas pela
+        # qualidade do arquivo/banco confiável, com codec (AAC/Atmos
+        # não saem "16bit/44,1kHz") e desconhecida explícita.
+        agregado = agregado_resultado(result)
+        lowered_tracks = [
+            track
+            for track in result.tracks
+            if track.item_kind == "faixa"
+            and track.success
+            and not track.skipped
+            and QUALITY_BY_NAME.get(track.quality, 9)
+            < (track.requested_quality if track.requested_quality is not None else self.settings.quality)
+        ]
+        quality_diagnostics: dict[str, tuple[int, str]] = {}
+        for track in result.tracks:
+            if track.item_kind == "faixa" and track.success and not track.skipped and track.quality_reason:
+                group = self._quality_reason_group(track.quality_reason)
+                count, example = quality_diagnostics.get(group, (0, track.quality_reason))
+                quality_diagnostics[group] = (count + 1, example)
+        compact_audio_items = agregado.uniforme and not failed and not skipped and agregado.total > 0
+        videos_album = [track for track in result.tracks if track.item_kind == "vídeo"]
+        separar_videos_album = kind == "ÁLBUM" and bool(videos_album)
+
+        itens: list[ui.ItemResumo] = []
+        for track in result.tracks:
+            # Índice pronto por item (o mesmo da árvore/barra): 1 disco
+            # 01/03, multi 01.01, playlist 01/20, avulsa 03/12 ou 03.
+            # O fallback posição/total só cobre resultado montado sem
+            # índice (compatibilidade), nunca recalcula o multi-disco.
+            indice = track.indice or (
+                f"{track.item_index:02d}/{track.item_total:02d}"
+                if track.item_index and track.item_total
+                else ""
+            )
+            if track.skipped:
+                detalhe = "já existente"
+                if track.item_kind == "faixa":
+                    detalhe += f" · {rotulo_qualidade_faixa(track)}"
+                itens.append(
+                    ui.ItemResumo(
+                        (
+                            f"[VIDEO] {track.title}"
+                            if separar_videos_album and track.item_kind == "vídeo"
+                            else track.title
+                        ),
+                        status="pulada",
+                        indice=indice,
+                        detalhe=detalhe,
+                    )
+                )
+            elif track.success:
+                if track.item_kind == "vídeo":
+                    delivered = f"{track.quality or '?'} / {track.file_format or '?'}"
+                    itens.append(
+                        ui.ItemResumo(
+                            f"[VIDEO] {track.title}" if separar_videos_album else track.title,
+                            indice=indice,
+                            detalhe=delivered,
+                        )
+                    )
+                elif compact_audio_items:
+                    # Qualidade uniforme vai na seção própria; item limpo.
+                    itens.append(ui.ItemResumo(track.title, indice=indice))
+                else:
+                    entregue = rotulo_qualidade_faixa(track)
+                    requested = (
+                        track.requested_quality
+                        if track.requested_quality is not None
+                        else self.settings.quality
+                    )
+                    actual_rank = QUALITY_BY_NAME.get((track.quality or "").upper())
+                    divergencia = (
+                        (actual_rank is not None and actual_rank < requested)
+                        or (requested >= 4 and track.bit_depth is not None and track.bit_depth < 24)
+                        or bool(track.quality_reason)
+                    )
+                    # Alvo só com divergência real, e sem "até 192":
+                    # é a qualidade pedida, nomeada como pedida.
+                    detalhe = (
+                        f"alvo {rotulo_pedido(requested)} → entregue {entregue}"
+                        if divergencia
+                        else f"entregue {entregue}"
+                    )
+                    itens.append(
+                        ui.ItemResumo(
+                            track.title,
+                            indice=indice,
+                            detalhe=detalhe,
+                        )
+                    )
+            else:
+                itens.append(
+                    ui.ItemResumo(
+                        (
+                            f"[VIDEO] {track.title}"
+                            if separar_videos_album and track.item_kind == "vídeo"
+                            else track.title
+                        ),
+                        status="falha",
+                        indice=indice,
+                        detalhe=track.error or "falhou",
+                    )
+                )
+
+        qualidade = agregado.texto_resumo()
+        # Diagnóstico em frase única, sem repetir grupo + exemplo igual;
+        # o ajuste automático entra na mesma frase.
+        frases = []
+        if lowered_tracks:
+            frases.append(f"ajuste automático de qualidade em {len(lowered_tracks)} faixa(s)")
+        for group, (count, example) in quality_diagnostics.items():
+            frase = f"{count} {'faixa' if count == 1 else 'faixas'}: {group}"
+            if example != group:
+                frase += f" -- {example}"
+            frases.append(frase)
+        diagnostico = "; ".join(frases)
+
+        rotulo = {
+            "ÁLBUM": "DO ÁLBUM",
+            "PLAYLIST": "DA PLAYLIST",
+            "PLAYLIST IMPORTADA": "DA PLAYLIST IMPORTADA",
+            "VÍDEO": "DO VÍDEO",
+            "FAIXA": "DA FAIXA",
+            "LOTE": "DO LOTE",
+        }.get(kind, f"DO {kind}")
+        total_bytes = sum(track.size_bytes for track in result.tracks) or None
+        so_videos = bool(result.tracks) and all(track.item_kind == "vídeo" for track in result.tracks)
+        if separar_videos_album:
+            faixas_album = [track for track in result.tracks if track.item_kind == "faixa"]
+            itens_faixas = [item for track, item in zip(result.tracks, itens) if track.item_kind == "faixa"]
+            itens_videos = [item for track, item in zip(result.tracks, itens) if track.item_kind == "vídeo"]
+            if faixas_album:
+                baixadas_faixas = sum(track.success and not track.skipped for track in faixas_album)
+                puladas_faixas = sum(track.skipped for track in faixas_album)
+                falhas_faixas = sum(not track.success for track in faixas_album)
+                ui.summary_downloads(
+                    rotulo,
+                    title,
+                    baixadas_faixas,
+                    len(faixas_album),
+                    existing=puladas_faixas,
+                    failed=falhas_faixas,
+                    elapsed=elapsed,
+                    total_bytes=sum(track.size_bytes for track in faixas_album) or None,
+                    itens=itens_faixas,
+                    unidade_itens="faixas",
+                    qualidade=qualidade,
+                    diagnostico=diagnostico,
+                )
+            baixados_videos = sum(track.success and not track.skipped for track in videos_album)
+            pulados_videos = sum(track.skipped for track in videos_album)
+            falhas_videos = sum(not track.success for track in videos_album)
+            ui.summary_downloads(
+                "DOS VÍDEOS DO ÁLBUM",
+                title,
+                baixados_videos,
+                len(videos_album),
+                existing=pulados_videos,
+                failed=falhas_videos,
+                total_bytes=sum(track.size_bytes for track in videos_album) or None,
+                itens=itens_videos,
+                unidade_itens="vídeos",
+            )
+        else:
+            ui.summary_downloads(
+                rotulo,
+                title,
+                downloaded,
+                total,
+                existing=skipped,
+                failed=failed,
+                elapsed=elapsed,
+                total_bytes=total_bytes,
+                itens=itens,
+                unidade_itens="vídeos" if so_videos else "faixas",
+                qualidade=qualidade,
+                diagnostico=diagnostico,
+            )
+        if self.settings.progress_json:
+            emitir_progresso(
+                "resumo",
+                tipo=kind.lower(),
+                titulo=title,
+                baixadas=downloaded,
+                total=total,
+                ja_existentes=skipped,
+                falhas=failed,
+                bytes=total_bytes,
+                tempo_s=round(elapsed, 3) if elapsed else None,
+            )
+
+    @staticmethod
+    def _quality_reason_group(reason: str) -> str:
+        lower = reason.lower()
+        if lower.startswith("playback confirmou o limite do catálogo"):
+            return "limite informado pelo catálogo confirmado pelo playback"
+        if lower.startswith("stream protegido"):
+            return "stream protegido no tier pedido; foi usado fallback"
+        if lower.startswith("tier pedido indisponível para a conta"):
+            return "tier pedido indisponível para a conta/plano; foi usado fallback"
+        if lower.startswith("playback não entregou o tier solicitado"):
+            return "playback devolveu qualidade abaixo da solicitada"
+        if lower.startswith("dolby atmos indisponível"):
+            return "Dolby Atmos indisponível; foi entregue estéreo"
+        if lower.startswith("o manifesto respondeu"):
+            return "qualidade real abaixo dos 24 bits do tier pedido"
+        return reason
+
+    def _motivo_pular_album(self, album: Album) -> str:
+        """Motivo p/ pular o álbum pelos filtros de seleção, ou "".
+
+        ``--albums-only``, ``--since``/``--before`` e ``--filter-label``
+        conferidos no álbum inteiro (a listagem do artista já filtra
+        antes, mas URL direta de álbum também respeita). Blacklist é
+        por título de lançamento/faixa e mora em quem lista os itens.
+        """
+        st = self.settings
+        if st.albums_only and selecao.albums_only_descarta(album):
+            return "single/EP/VA (--albums-only)"
+        if not selecao.album_no_intervalo(album, st):
+            return (
+                f"lançamento de {album.release_date} fora do intervalo "
+                f"({st.since_date or '...'} a {st.before_date or '...'})"
+            )
+        if st.filter_label and not selecao.gravadora_casa(album.label, st.filter_label):
+            return f"gravadora {album.label or '?'} fora do filtro ({st.filter_label})"
+        return ""
+
+    async def _faixas_do_album(self, album: Album) -> list:
+        """Lista de faixas do álbum (cache por id); [] se a API falhar.
+
+        É o dado que permite o ``TRACKTOTAL`` por disco e a numeração
+        contínua fora do download de álbum (faixa avulsa, playlist,
+        ``--playlist-as-albums``, ``--tag-only``): sem a lista completa
+        o total por disco não se inventa.
+        """
+        faixas = self._album_tracks_cache.get(album.id)
+        if faixas is None:
+            try:
+                faixas = await self.api.get_album_tracks(album.id)
+            except Exception:
+                return []
+            self._album_tracks_cache[album.id] = faixas
+        return faixas
+
+    async def _numero_continuo(self, track: Track, album: Album) -> Optional[int]:
+        """Posição 1..N da faixa no álbum (``--continuous-track-numbers``).
+
+        Só em multi-disco; sem a lista de faixas do álbum não dá para
+        saber o deslocamento dos discos anteriores, então busca (com
+        cache) em vez de inventar número. A posição é na ordem
+        disco/faixa (a mesma do download de álbum e do retroativo),
+        não na ordem crua que a API devolver.
+        """
+        if not self.settings.continuous_track_numbers:
+            return None
+        if album.number_of_volumes <= 1:
+            return None
+        faixas = await self._faixas_do_album(album)
+        ordenadas = sorted(faixas, key=lambda t: (t.volume_number or 1, t.track_number or 0))
+        for indice, item in enumerate(ordenadas, start=1):
+            if item.id == track.id:
+                return indice
+        return None
+
+    async def _numeracao_tag(
+        self, track: Track, album: Album, faixas: Any = None
+    ) -> tuple[Optional[int], Optional[int]]:
+        """(número contínuo|None, ``TRACKTOTAL``) coerentes p/ as tags.
+
+        Numeração contínua valendo de verdade (multi-disco + lista com
+        a faixa): número 1..N e total do álbum. Senão: número por disco
+        (None aqui = o ``track_number`` da faixa) e total POR DISCO
+        (``metadata.total_do_disco``; busca a lista do álbum quando
+        multi-disco e ela não veio de quem chama). Total desconhecido
+        sai None: o ``build_tags`` omite/preserva em vez de gravar o
+        total do álbum como se fosse o do disco.
+        """
+        numero = await self._numero_continuo(track, album)
+        if numero is not None:
+            total = album.number_of_tracks or len(faixas or self._album_tracks_cache.get(album.id) or [])
+            return numero, total or None
+        if faixas is None and album.number_of_volumes > 1:
+            faixas = await self._faixas_do_album(album)
+        return None, metadata.total_do_disco(track, album, faixas)
+
+    async def download_album(
+        self,
+        album_id: Any,
+        *,
+        only_track_ids: Optional[set[str]] = None,
+        force_album_dir: Optional[str] = None,
+        suppress_header: bool = False,
+        suppress_summary: bool = False,
+    ) -> AlbumResult:
+        """Baixa um álbum inteiro -- ou, no `retry`, só as faixas pedidas.
+
+        Os parâmetros do `retry` espelham os atributos homônimos do
+        downloader do qobuz-dl-ultra (`force_album_dir`, `only_track_ids`,
+        `suppress_album_summary` + o `suppress_header` da chamada): grava na
+        pasta que já existe (não na recalculada pelo folder_format), mexe só
+        nas faixas de `only_track_ids`, não consulta o banco de "já baixado"
+        (o álbum consta lá justamente por ter sido baixado antes) e deixa
+        cabeçalho/resumo para quem chamou (`retry_missing`).
+
+        Persistência das falhas: a sentinela (`.streamrip.json`) é gravada
+        também quando o álbum fica parcial -- com o `success` REAL de cada
+        faixa e o `error` de quem falhou -- e já antes de baixar (tudo
+        pendente), para um Ctrl+C/morte do processo não apagar o rastro.
+        É dela que o comando `retry` descobre o que falta, como o qobuz
+        descobre pelo `.report.json`. O banco de dedup continua só para
+        álbum completo: parcial não entra, senão o `dl` pularia o resto.
+        """
+        album, tracks, videos = await self.api.get_album_with_items(album_id)
+        self._album_cache[album.id] = album
+        result = AlbumResult(album.id, album.full_title, album.album_artist)
+        album_quality = effective_quality(album, self.settings.quality)
+        album_atmos = is_dolby_atmos(
+            album.audio_quality, album.audio_modes, album.media_metadata_tags
+        ) or any(
+            is_dolby_atmos(track.audio_quality, track.audio_modes, track.media_metadata_tags)
+            for track in tracks
+        )
+        # Pasta provisória só com formato estimado; se o álbum já
+        # existe corrigido/parcial no disco, é lá que ele mora
+        # (retomada não duplica pasta). No retry, force_album_dir é a
+        # pasta existente -- mas a correção final vale também p/ ele.
+        pasta_provisoria = self.album_folder(album)
+        final_dir = force_album_dir or (
+            self._pasta_album_existente(album, pasta_provisoria) or pasta_provisoria
+        )
+        # Sem marcador [INCOMPLETE]/[IN PROGRESS]: _prepare_workdir
+        # recoloca o marcador de trabalho a partir do nome limpo.
+        pai_final, folha_final = os.path.split(final_dir.rstrip("/\\"))
+        final_dir = os.path.join(pai_final, _sem_marcador_pasta(folha_final))
+        result.folder = final_dir
+        retry_mode = only_track_ids is not None
+        # Posição 1..N de cada faixa (numeração contínua), calculada
+        # antes de qualquer filtro p/ faixa pulada não renumerar o álbum.
+        posicoes = {
+            track.id: indice
+            for indice, track in enumerate(
+                sorted(tracks, key=lambda t: (t.volume_number, t.track_number)),
+                start=1,
+            )
+        }
+        # Lista completa do álbum e total anunciado, ANTES da blacklist:
+        # índice [01/03], TRACKTOTAL por disco e numeração contínua são
+        # do álbum, não da lista filtrada (faixa filtrada não renumera
+        # nem encolhe o total das outras).
+        faixas_album = list(tracks)
+        total_album = album.number_of_tracks or len(faixas_album)
+        if not retry_mode:
+            # Filtros de seleção (--albums-only/--since/--before/
+            # --filter-label/blacklist do título): pular sem baixar e
+            # sem contar como falha, igual ao qobuz. O retry ignora:
+            # quem pede a faixa pelo id já decidiu.
+            motivo = self._motivo_pular_album(album)
+            if not motivo and selecao.na_blacklist(album.title, album.version, self._blacklist):
+                motivo = "título na blacklist"
+            if motivo:
+                ui.skip(f"Pulando: {album.album_artist} - {album.full_title} ({motivo})")
+                result.skipped = True
+                total = len(tracks) + len(videos) or album.number_of_tracks
+                _emitir_concluido(
+                    result,
+                    pasta=final_dir,
+                    tipo="album",
+                    tipo_lancamento=album.release_type,
+                    titulo=album.full_title,
+                    artista=album.album_artist,
+                    item_id=album.id,
+                    url=_url_tidal("album", album.id, album.url),
+                    completo=True,
+                    resumo={
+                        "total": total,
+                        "concluidas": total,
+                        "puladas": total,
+                        "falhas": 0,
+                        "pendentes": 0,
+                    },
+                )
+                return result
+            if self._blacklist:
+                # Faixa/vídeo na blacklist sai da lista (e da sentinela):
+                # não é falha nem pendência. A posição original fica
+                # guardada p/ a numeração contínua não renumerar o álbum.
+                mantidas = []
+                for track in tracks:
+                    if selecao.na_blacklist(track.title, track.version, self._blacklist):
+                        ui.skip(f"Blacklist: pulando {track.full_title}")
+                    else:
+                        mantidas.append(track)
+                tracks = mantidas
+                videos = [v for v in videos if not selecao.na_blacklist(v.title, v.version, self._blacklist)]
+        if self.db_path and not retry_mode:
+            prev = await dbm.a_is_downloaded(self.db_path, album.id, "album", album_quality)
+            if prev is not None:
+                ui.skip(
+                    f"Pulando: {album.album_artist} - {album.full_title} (já existe: {prev or 'sem caminho'})"
+                )
+                result.skipped = True
+                total = len(tracks) + len(videos) or album.number_of_tracks
+                _emitir_concluido(
+                    result,
+                    pasta=final_dir,
+                    tipo="album",
+                    tipo_lancamento=album.release_type,
+                    titulo=album.full_title,
+                    artista=album.album_artist,
+                    item_id=album.id,
+                    url=_url_tidal("album", album.id, album.url),
+                    completo=True,
+                    resumo={
+                        "total": total,
+                        "concluidas": total,
+                        "puladas": total,
+                        "falhas": 0,
+                        "pendentes": 0,
+                    },
+                )
+                return result
+
+        # Itens do álbum na ordem da sentinela (faixas, depois vídeos) e o
+        # que a sentinela anterior já sabia deles (retomada/retry), cada
+        # um com número da faixa, índice de exibição pronto e disco --
+        # é o que alimenta resumo (índice), sentinela (number+disc) e o
+        # rótulo do `retry` ("01.01. Giorgio (baixada)" no multi).
+        itens: list[tuple[str, Any, str, str, int]] = [
+            (
+                "faixa",
+                track,
+                str(track.track_number or posicoes.get(track.id) or index).zfill(2),
+                indice_da_faixa(
+                    track,
+                    album,
+                    total_album,
+                    fallback=posicoes.get(track.id),
+                ),
+                track.volume_number or 1,
+            )
+            for index, track in enumerate(tracks, start=1)
+        ] + [
+            (
+                "vídeo",
+                video,
+                str(index).zfill(2),
+                ui.format_index(index, len(videos)),
+                0,
+            )
+            for index, video in enumerate(videos, start=1)
+        ]
+        anteriores = await asyncio.to_thread(self._sentinel_tracks, final_dir)
+
+        def selecionado(kind: str, item: Any) -> bool:
+            return only_track_ids is None or str(item.id) in only_track_ids
+
+        multi = album.number_of_volumes > 1
+        total_items = sum(1 for kind, item, *_resto in itens if selecionado(kind, item))
+        mode = self._configure_mode(total_items)
+
+        events.lancamento_iniciado(
+            final_dir,
+            "album",
+            album.full_title,
+            album.album_artist,
+            album.id,
+            total_items,
+        )
+        # Pasta de trabalho ANTES do cabeçalho: no a-Shell o álbum
+        # mostrava o cabeçalho e morria num "[Errno 1] Operation not
+        # permitted" pelado ao criar a pasta (directory ~/... na raiz do
+        # container). Agora a pré-verificação de espaço (best-effort:
+        # disk_usage que falha vira aviso, não morte) e a criação da
+        # pasta acontecem primeiro -- e, se a pasta não der, o erro
+        # nomeia o caminho e a chave, sem cabeçalho órfão na tela.
+        work = ""
+        if tracks or videos:
+            if self.settings.check_storage and not retry_mode:
+                # --check-storage: estimativa conservadora antes de
+                # começar; não caber pula o álbum com erro (não é falha
+                # de faixa); não conseguir medir só avisa e segue.
+                from tidal_dl import armazenamento
+
+                estimativa = armazenamento.estimativa_album(tracks, album_quality)
+                if estimativa:
+                    try:
+                        medicao = armazenamento.ensure_free_space(self.settings.directory, estimativa)
+                    except armazenamento.InsufficientStorageError as exc:
+                        ui.error(str(exc))
+                        _emitir_concluido(
+                            result,
+                            pasta=final_dir,
+                            tipo="album",
+                            tipo_lancamento=album.release_type,
+                            titulo=album.full_title,
+                            artista=album.album_artist,
+                            item_id=album.id,
+                            url=_url_tidal("album", album.id, album.url),
+                            completo=False,
+                        )
+                        return result
+                    if medicao.erro:
+                        ui.warn(
+                            "Não consegui verificar o espaço livre em "
+                            f"{self.settings.directory} ({medicao.erro}); "
+                            "seguindo sem a pré-verificação "
+                            "(--no-check-storage desliga o aviso)."
+                        )
+            try:
+                work = await asyncio.to_thread(self._prepare_workdir, final_dir)
+            except OSError as exc:
+                ui.error(
+                    f"Não consegui criar a pasta do álbum em {final_dir}: "
+                    f"{exc}. Confira `directory` no config.ini "
+                    f"({self.settings.directory}) -- no a-Shell ela tem "
+                    "que ficar dentro de ~/Documents."
+                )
+                _emitir_concluido(
+                    result,
+                    pasta=final_dir,
+                    tipo="album",
+                    tipo_lancamento=album.release_type,
+                    titulo=album.full_title,
+                    artista=album.album_artist,
+                    item_id=album.id,
+                    url=_url_tidal("album", album.id, album.url),
+                    completo=False,
+                )
+                return result
+
+        # Cabeçalho pré-download: qualidade PEDIDA nomeada como pedida
+        # (sem 192) + máximo do catálogo quando ele anuncia menos.
+        # Álbum não sonda o playback de todas as faixas; Atmos do
+        # catálogo é disponibilidade por faixa, não rótulo do álbum
+        # inteiro (1 faixa Atmos não rotula as outras).
+        video_dir = self.album_video_folder(album)
+        catalogo_rank = album.max_quality_rank
+        if not suppress_header:
+            # Cabeçalho completo do qobuz: tipo/gravadora/duração/destino
+            # e discos na linha de faixas. Sem gênero: o modelo não o
+            # captura (não inventar campo de API).
+            faixas_label = str(len(tracks) or album.number_of_tracks)
+            if album.number_of_volumes > 1:
+                faixas_label += f" · {album.number_of_volumes} discos"
+            duracao_album = album.duration or sum(t.duration or 0 for t in tracks)
+            header_rows = [
+                ("Título", album.full_title),
+                ("Artista", album.album_artist),
+                ("Tipo", rotulo_tipo_lancamento(album.release_type)),
+                ("Ano", str(album.year) if album.release_date else ""),
+                ("Gravadora", album.label),
+                ("Faixas", faixas_label),
+            ]
+            divisao = _resumo_conteudo_por_disco(tracks, videos, album.number_of_volumes)
+            if divisao:
+                header_rows.append(("Conteúdo por CD", divisao))
+            if videos:
+                base_videos = os.path.dirname(os.path.abspath(os.path.expanduser(self.settings.directory)))
+                destino_videos = rotulo_destino(video_dir, base_videos)
+                header_rows.append(("Vídeos", f"{len(videos)} · fora da numeração das faixas"))
+                header_rows.append(("Pasta dos vídeos", destino_videos))
+            header_rows.append(("Duração", ui.format_clock(duracao_album)))
+            header_rows.append(("Qualidade pedida", rotulo_pedido(album_quality)))
+            if catalogo_rank is not None and catalogo_rank < album_quality:
+                header_rows.append(("Máx. no catálogo", rotulo_catalogo(catalogo_rank)))
+            if album_atmos:
+                header_rows.append(("Atmos", "disponível no catálogo (por faixa)"))
+            header_rows += [
+                ("Modo", mode),
+                ("Destino", rotulo_destino(final_dir, self.settings.directory)),
+            ]
+            cabecalho_download("ÁLBUM", header_rows)
+
+        if not tracks and not videos:
+            ui.warn("Álbum sem faixas disponíveis.")
+            _emitir_concluido(
+                result,
+                pasta=final_dir,
+                tipo="album",
+                tipo_lancamento=album.release_type,
+                titulo=album.full_title,
+                artista=album.album_artist,
+                item_id=album.id,
+                url=_url_tidal("album", album.id, album.url),
+                completo=False,
+            )
+            return result
+        # Sentinela "tudo pendente" antes de baixar: se o processo morrer no
+        # meio, a pasta [INCOMPLETE] continua dizendo o que falta (o `retry`
+        # acha); no fim ela é regravada com o resultado real de cada faixa.
+        await self._write_album_sentinel(
+            album,
+            self._merged_results(itens, {}, anteriores, selecionado, work),
+            work,
+        )
+        # Arquivos auxiliares iguais aos do qobuz (lote 4): Tracklist.txt
+        # e .report.json nascem na pasta de trabalho e acompanham o rename
+        # p/ a pasta final/[INCOMPLETE]; o report.html sai a cada atualização.
+        self._gerar_tracklist(album, tracks, work)
+        try:
+            await postprocess.init_report(
+                work,
+                tipo="album",
+                titulo=album.full_title,
+                artista=album.album_artist,
+                tipo_lancamento=album.release_type,
+                item_id=str(album.id),
+                extra={
+                    "rotulo": album.label or "",
+                    "genero": "",
+                    "upc": album.upc or "",
+                    "url": _url_tidal("album", album.id, album.url),
+                },
+                # Sem estimativa pré-download: a qualidade do report
+                # nasce vazia e é preenchida no fim com o agregado
+                # real (postprocess.atualizar_qualidade_report).
+                qualidade={},
+                faixas_previstas=[
+                    {
+                        # Disco embutido no multi ("01.01"): report sem
+                        # intercalar 01, 01, 02, 02 (numero_do_report).
+                        "numero": numero_do_report(track, album, fallback=indice),
+                        "id": track.id,
+                        "titulo": track.full_title,
+                        "artista": track.artist_names,
+                        "artista_album": album.album_artist,
+                        "tipo_lancamento": album.release_type,
+                        "isrc": track.isrc or "",
+                        "compositor": "",
+                    }
+                    for indice, track in enumerate(tracks, start=1)
+                ],
+            )
+        except Exception:
+            logger.debug("Falha ao iniciar o relatório", exc_info=True)
+        if tracks and not getattr(self.settings, "no_genre_tag", False):
+            # V1 do modelo tem prioridade; a relação v2 completa o que falta.
+            await self._genre_lookup.fill_tidal(None, album, faixas=tracks)
+        cover, cover_source = await self._capa_com_origem(
+            album, self.settings.embedded_art_size, faixas=tracks
+        )
+        if self.settings.save_cover_file:
+            # Apple serve embutida e solta (maior que couber, como no
+            # qobuz); Tidal respeita saved_art_size.
+            cover_sol = (
+                cover
+                if cover_source == COVER_SOURCE_APPLE
+                else await self._cover(album, self.settings.saved_art_size)
+            )
+            if cover_sol:
+                with open(os.path.join(work, "cover.jpg"), "wb") as fh:
+                    fh.write(cover_sol)
+                ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
+        jobs = []
+        job_keys: list[tuple[str, str]] = []
+        # TRACKTOTAL é por disco (igual ao qobuz), contado na lista
+        # completa do álbum (antes da blacklist); com
+        # continuous_track_numbers o TRACKNUMBER segue 1..N no álbum
+        # todo (posição original, faixa filtrada não renumera) e o
+        # total vira o do álbum. DISCNUMBER/DISCTOTAL não mudam.
+        continua = bool(getattr(self.settings, "continuous_track_numbers", False))
+        for index, track in enumerate(tracks, start=1):
+            if not selecionado("faixa", track):
+                continue
+            base = self.track_basename(track, album, multi_disc=multi)
+            sub = self._pasta_faixa(work, track, multi)
+            jobs.append(
+                self._download_one_com_report(
+                    track,
+                    album,
+                    sub,
+                    base,
+                    cover=cover,
+                    total_tracks=total_album,
+                    numero_tag=posicoes.get(track.id) if continua else None,
+                    total_tag=(
+                        total_album if continua else metadata.total_do_disco(track, album, faixas_album)
+                    ),
+                    label=track.full_title,
+                    requested_quality=album_quality,
+                    # Um índice só, igual ao qobuz: [01/03] 1 disco,
+                    # [01.01] multi-disco (árvore, barra e resumo).
+                    indice=indice_da_faixa(
+                        track,
+                        album,
+                        total_album,
+                        fallback=posicoes.get(track.id),
+                    ),
+                    titulo=track.full_title,
+                    cover_source=cover_source,
+                    numero_continuo=(
+                        posicoes.get(track.id) if multi and self.settings.continuous_track_numbers else None
+                    ),
+                    report_pasta=work,
+                    numero=numero_do_report(track, album, fallback=posicoes.get(track.id)),
+                )
+            )
+            job_keys.append(("faixa", str(track.id)))
+        for index, video in enumerate(videos, start=1):
+            if not selecionado("vídeo", video):
+                continue
+            jobs.append(
+                self._download_video_one(
+                    video,
+                    video_dir,
+                    album=album,
+                    cover=cover,
+                    label=video.full_title,
+                    indice=ui.format_index(index, len(videos)),
+                )
+            )
+            job_keys.append(("vídeo", str(video.id)))
+        inicio_album = time.monotonic()
+        try:
+            with progress.sigint_guard():
+                feitos = await self._rodar_jobs(jobs)
+        except BaseException:
+            progress.abort_event.set()
+            # Parcial também corrige a pasta: agregado pelo probe do
+            # áudio que já está na pasta de trabalho.
+            agregado_parcial = self._agregado_pasta(work, [])
+            self._sentinela_parcial(work, agregado_parcial)
+            # Sem qualidade conhecida, a tag provisória sai (sem [FLAC]
+            # órfão no [INCOMPLETE]), como no fechamento normal.
+            destino_parcial = self.album_folder(album, agregado=agregado_parcial)
+            await asyncio.to_thread(self._finish_workdir, work, destino_parcial, False, final_dir)
+            for root, _dirs, files in os.walk(os.path.dirname(work)):
+                for filename in files:
+                    if filename.startswith(TMP_PREFIX):
+                        remove_quiet(os.path.join(root, filename))
+            if os.path.isdir(self._video_root()):
+                for root, _dirs, files in os.walk(self._video_root()):
+                    for filename in files:
+                        if filename.startswith(TMP_PREFIX):
+                            remove_quiet(os.path.join(root, filename))
+            raise
+
+        for feito in feitos:
+            if feito.path.startswith(work):
+                feito.path = final_dir + feito.path[len(work) :]
+        result.tracks = self._merged_results(
+            itens, dict(zip(job_keys, feitos)), anteriores, selecionado, work
+        )
+        # .missing.txt por faixa que não baixou (e remoção da que baixou
+        # agora, no retry), igual ao qobuz. Na pasta de trabalho: o
+        # marcador acompanha a renomeação p/ [INCOMPLETE]/final.
+        for track, feito in zip(tracks, result.tracks[: len(tracks)]):
+            if feito.success:
+                remover_missing_placeholder(work, track)
+            else:
+                criar_missing_placeholder(
+                    track,
+                    work,
+                    feito.error or "Faixa indisponível para streaming na conta/região.",
+                    album.number_of_volumes,
+                )
+        ok = bool(result.tracks) and result.failed == 0
+        # Pasta corrigida SEMPRE pelo agregado real: completo, parcial,
+        # retry (force_album_dir incluído) -- agregado de TODAS as
+        # faixas concluídas (novas + existentes), nunca pela 1ª faixa
+        # nem forçando FLAC (AAC continua AAC, Atmos misto sai misto).
+        # Sem nenhuma qualidade conhecida (nada baixou, só vídeo ou
+        # probe mudo), a tag provisória [FLAC]/[AAC] sai em vez de
+        # ficar órfã, como no qobuz.
+        agregado = agregado_resultado(result)
+        target_dir = self.album_folder(album, agregado=agregado)
+        final = await asyncio.to_thread(self._finish_workdir, work, target_dir, ok, final_dir)
+        result.folder = final
+        if final != final_dir:
+            for track in result.tracks:
+                if track.path.startswith(final_dir):
+                    track.path = final + track.path[len(final_dir) :]
+        for track in result.tracks:
+            if track.path.startswith(work):
+                track.path = final + track.path[len(work) :]
+        for index, track in enumerate(result.tracks[: len(tracks)], start=1):
+            track.item_kind, track.item_index, track.item_total = "faixa", index, len(tracks)
+        for index, video_result in enumerate(result.tracks[len(tracks) :], start=1):
+            video_result.item_kind, video_result.item_index, video_result.item_total = (
+                "vídeo",
+                index,
+                len(videos),
+            )
+        # Fecha os auxiliares na pasta final (lote 4): letras no booklet,
+        # .report.json/report.html finalizados e a linha no
+        # collection_index.jsonl ao lado do banco, como no qobuz.
+        self._atualizar_qualidade_tracklist(album, final, agregado)
+        self._anexar_letras_tracklist(album, final)
+        try:
+            await postprocess.finalize_report(final, completo=ok)
+            postprocess.atualizar_qualidade_report(
+                final,
+                dict_agregado(agregado),
+                {
+                    str(t.track_id): dict_qualidade(garantir_qualidade(t), tier=t.quality)
+                    for t in result.tracks
+                    if t.success and t.item_kind == "faixa"
+                },
+            )
+            if self.db_path:
+                postprocess.generate_index_entry(
+                    self.db_path,
+                    str(album.id),
+                    album.full_title,
+                    album.album_artist,
+                    final,
+                    agregado.formato or ("ATMOS" if agregado.atmos else ""),
+                    agregado.bit_depth,
+                    agregado.sampling_rate_khz,
+                    album.release_date,
+                    _url_tidal("album", album.id, album.url),
+                    qualidade_agregada=dict_agregado(agregado),
+                )
+        except Exception:
+            logger.debug("Falha ao fechar os arquivos auxiliares", exc_info=True)
+        if not suppress_summary:
+            self._print_summary(
+                "ÁLBUM",
+                album.full_title,
+                result,
+                elapsed=time.monotonic() - inicio_album,
+            )
+        await self._record_album(album, result, final, complete=ok)
+        if not ok and not suppress_summary:
+            ui.warn(
+                f"{result.failed} faixa(s) falharam: pasta marcada como [INCOMPLETE]. "
+                "Rode o mesmo comando de novo para retomar, ou `tidal-dl retry` "
+                "para repetir só as pendentes."
+            )
+        _emitir_concluido(
+            result,
+            pasta=final,
+            tipo="album",
+            tipo_lancamento=album.release_type,
+            titulo=album.full_title,
+            artista=album.album_artist,
+            item_id=album.id,
+            url=_url_tidal("album", album.id, album.url),
+            completo=ok,
+        )
+        return result
+
+    def _sentinel_tracks(self, final_dir: str) -> dict[tuple[str, str], dict]:
+        """Faixas da sentinela que já existe (pasta final/[INCOMPLETE]/[IN PROGRESS]).
+
+        Chave ``(kind, id)`` com kind ``faixa``/``vídeo`` (sentinela antiga,
+        sem kind, é faixa). Só vale sentinela do próprio Tidal: numa
+        biblioteca mista, a do qobuz não diz nada sobre este álbum.
+        """
+        progress_dir, incomplete = self._variants(final_dir)
+        for pasta in (incomplete, progress_dir, final_dir):
+            payload = sentinel.read_sentinel(pasta)
+            if not payload or payload.get("source") != "tidal":
+                continue
+            faixas: dict[tuple[str, str], dict] = {}
+            for faixa in payload.get("tracks") or []:
+                if not isinstance(faixa, dict) or faixa.get("id") is None:
+                    continue
+                kind = "vídeo" if faixa.get("kind") == "video" else "faixa"
+                faixas[(kind, str(faixa["id"]))] = faixa
+            return faixas
+        return {}
+
+    @staticmethod
+    def _merged_results(
+        itens: list[tuple[str, Any, str, str, int]],
+        feitos: dict[tuple[str, str], TrackResult],
+        anteriores: dict[tuple[str, str], dict],
+        selecionado: Callable[[str, Any], bool],
+        pasta_base: str = "",
+    ) -> list[TrackResult]:
+        """Resultado de TODOS os itens: o que baixou agora + o que já estava.
+
+        Quem não foi tentado nesta rodada (retry) mantém o estado da
+        sentinela anterior -- sucesso continua sucesso (pulada), pendência
+        continua pendência com o erro anterior. Quem foi tentado e ainda
+        não tem resultado (sentinela pré-download) entra pendente.
+        """
+        resultados: list[TrackResult] = []
+        totais = {
+            "faixa": sum(1 for kind, *_r in itens if kind == "faixa"),
+            "vídeo": sum(1 for kind, *_r in itens if kind == "vídeo"),
+        }
+        indices = {"faixa": 0, "vídeo": 0}
+        for kind, item, numero, indice, disco in itens:
+            indices[kind] += 1
+            feito = feitos.get((kind, str(item.id)))
+            if feito is None:
+                anterior = anteriores.get((kind, str(item.id)), {})
+                sucesso = bool(anterior.get("success")) and not selecionado(kind, item)
+                caminho_anterior = str(anterior.get("path") or "")
+                if sucesso and caminho_anterior and pasta_base and not os.path.isabs(caminho_anterior):
+                    caminho_anterior = os.path.join(pasta_base, caminho_anterior)
+                feito = TrackResult(
+                    item.id,
+                    item.full_title,
+                    success=sucesso,
+                    skipped=sucesso,
+                    path=caminho_anterior if sucesso else "",
+                    error="" if sucesso else str(anterior.get("error") or ""),
+                )
+                if sucesso and kind == "faixa":
+                    # Qualidade real gravada por faixa na sentinela
+                    # nova; sentinela antiga não tem -- aí o probe do
+                    # arquivo decide (garantir_qualidade), nunca a
+                    # qualidade da 1ª faixa do álbum.
+                    qualidade_anterior = qualidade_de_dict(anterior.get("quality"))
+                    if qualidade_anterior is not None:
+                        _espelhar_qualidade(feito, qualidade_anterior)
+                    tier_anterior = (
+                        (anterior.get("quality") or {}).get("tier")
+                        if isinstance(anterior.get("quality"), dict)
+                        else None
+                    )
+                    if tier_anterior:
+                        feito.quality = str(tier_anterior)
+            feito.item_kind = kind
+            feito.item_index = indices[kind]
+            feito.item_total = totais[kind]
+            feito.number = numero
+            # Índice pronto e disco também p/ quem não baixou nesta
+            # rodada (retry/existente): resumo e sentinela não
+            # recalculam nem perdem o disco.
+            feito.indice = indice
+            feito.disc = disco
+            resultados.append(feito)
+        return resultados
+
+    async def _write_album_sentinel(self, album: Album, results: list[TrackResult], folder: str) -> None:
+        """Grava a sentinela do álbum (completa ou parcial) em ``folder``.
+
+        Só faixas: vídeo mora em outra pasta (``Videos/``) e o
+        ``validate_folder`` conta arquivos de áudio NESTA pasta -- vídeo na
+        sentinela marcaria todo álbum com vídeo como parcial para sempre.
+        Vídeo que falhou se retoma rodando o `dl` de novo, como antes (o
+        `retry` do qobuz também é só de faixas).
+        """
+        if not self.settings.write_sentinel:
+            return
+        faixas = [track for track in results if track.item_kind == "faixa"]
+        agregado = agregar_qualidades(garantir_qualidade(track) for track in faixas if track.success)
+        payload = sentinel.build_payload(
+            "tidal",
+            album.id,
+            album.full_title,
+            album.album_artist,
+            album.number_of_tracks or len(faixas),
+            [
+                {
+                    "id": str(track.track_id),
+                    "title": track.title,
+                    "success": track.success,
+                    # Caminho relativo à pasta do álbum (com a subpasta
+                    # de disco), igual ao qobuz -- basename perdia o CD 01/.
+                    "path": (os.path.relpath(track.path, folder) if track.path else None),
+                    "kind": "track",
+                    "number": track.number,
+                    # Disco da faixa ao lado do número (antes só o
+                    # número: multi-disco era 01, 01, 02, 02 sem dizer
+                    # de que disco), com o total de discos p/ quem lê
+                    # saber se o disco entra no rótulo. Leitura antiga
+                    # ignora as chaves.
+                    **(
+                        {
+                            "disc": track.disc,
+                            "disc_total": album.number_of_volumes or 1,
+                        }
+                        if track.disc
+                        else {}
+                    ),
+                    **({"error": track.error} if track.error else {}),
+                    # Qualidade real POR FAIXA (nova); leitura antiga
+                    # ignora a chave extra, leitura nova a usa.
+                    **(
+                        {"quality": dict_qualidade(garantir_qualidade(track), tier=track.quality)}
+                        if track.success
+                        else {}
+                    ),
+                }
+                for track in faixas
+            ],
+            release_date=album.release_date,
+            # Agregado explícito: uniforme traz format/bit_depth/
+            # sampling_rate/tier (compatível); misto traz grupos com
+            # contagem e tier MIXED -- nunca 1ª faixa/mínimo disfarçado.
+            quality=_qualidade_sentinela(agregado) if agregado.total else None,
+        )
+        await asyncio.to_thread(sentinel.write_sentinel, folder, payload)
+
+    async def _record_album(
+        self, album: Album, result: AlbumResult, final: str, *, complete: bool = True
+    ) -> None:
+        """Sentinela sempre (é o rastro do `retry`); banco só se completo."""
+        await self._write_album_sentinel(album, result.tracks, final)
+        if complete and self.db_path:
+            # ``quality`` do banco é o tier de DEDUP: o menor tier
+            # entregue, p/ pedir qualidade maior não ser bloqueado por
+            # álbum misto -- não é exibição (resumo/pasta/sentinela
+            # mostram o agregado). formato/bits/taxa só quando
+            # uniforme; misto grava vazio/None, nunca a 1ª faixa.
+            ranks = [
+                QUALITY_BY_NAME.get(track.quality, self.settings.quality)
+                for track in result.tracks
+                if track.quality
+            ]
+            quality = min(ranks) if ranks else self.settings.quality
+            agregado = agregado_resultado(result)
+            await dbm.a_mark_downloaded(
+                self.db_path,
+                album.id,
+                "album",
+                quality=quality,
+                saved_path=final,
+                file_format=agregado.formato or ("ATMOS" if agregado.atmos else ""),
+                bit_depth=agregado.bit_depth,
+                sampling_rate=agregado.sampling_rate_khz,
+                artist=album.album_artist,
+                album=album.full_title,
+                release_date=album.release_date,
+            )
+
+    async def download_track(self, track_id: Any) -> AlbumResult:
+        track = await self.api.get_track(track_id)
+        album = await self._album_for(track)
+        result = AlbumResult(track.album_id, album.full_title, album.album_artist)
+        # Filtros de seleção valem p/ a faixa avulsa também (data,
+        # gravadora, blacklist) -- menos --albums-only, que é sobre a
+        # lista de lançamentos: quem pede a faixa pelo link já decidiu.
+        motivo = ""
+        if not selecao.album_no_intervalo(album, self.settings):
+            motivo = f"lançamento de {album.release_date} fora do intervalo"
+        elif self.settings.filter_label and not selecao.gravadora_casa(
+            album.label, self.settings.filter_label
+        ):
+            motivo = f"gravadora fora do filtro ({self.settings.filter_label})"
+        elif selecao.na_blacklist(track.title, track.version, self._blacklist) or (
+            selecao.na_blacklist(album.title, album.version, self._blacklist)
+        ):
+            motivo = "título na blacklist"
+        if motivo:
+            ui.skip(f"Pulando: {track.artist_names} - {track.full_title} ({motivo})")
+            result.skipped = True
+            result.folder = self.album_folder(album)
+            _emitir_concluido(
+                result,
+                pasta=result.folder,
+                tipo="track",
+                tipo_lancamento=album.release_type,
+                titulo=track.full_title,
+                artista=track.artist_names,
+                item_id=track.id,
+                url=_url_tidal("track", track.id, track.url),
+                completo=True,
+                resumo={"total": 1, "concluidas": 1, "puladas": 1, "falhas": 0, "pendentes": 0},
+            )
+            return result
+        track_quality = effective_quality(album, self.settings.quality)
+        if self.db_path:
+            previous = await dbm.a_is_downloaded(self.db_path, track.id, "track", track_quality)
+            if previous:
+                ui.skip(f"Pulando: {track.artist_names} - {track.full_title} (já existe: {previous})")
+                result.skipped = True
+                pasta = (
+                    os.path.dirname(previous)
+                    if previous and os.path.isfile(previous)
+                    else self.album_folder(album)
+                )
+                result.folder = pasta
+                _emitir_concluido(
+                    result,
+                    pasta=pasta,
+                    tipo="track",
+                    tipo_lancamento=album.release_type,
+                    titulo=track.full_title,
+                    artista=track.artist_names,
+                    item_id=track.id,
+                    url=_url_tidal("track", track.id, track.url),
+                    completo=True,
+                    resumo={"total": 1, "concluidas": 1, "puladas": 1, "falhas": 0, "pendentes": 0},
+                )
+                return result
+        track_atmos = is_dolby_atmos(
+            track.audio_quality, track.audio_modes, track.media_metadata_tags
+        ) or is_dolby_atmos(album.audio_quality, album.audio_modes, album.media_metadata_tags)
+        multi = album.number_of_volumes > 1
+        base = self.track_basename(track, album, multi_disc=multi)
+        pasta_provisoria = self.album_folder(album)
+        folder = self._pasta_album_existente(album, pasta_provisoria, base) or pasta_provisoria
+        pai_folder, folha_folder = os.path.split(folder.rstrip("/\\"))
+        folder = os.path.join(pai_folder, _sem_marcador_pasta(folha_folder))
+        result.folder = folder
+        mode = self._configure_mode(1)
+        sub = self._pasta_faixa(folder, track, multi)
+        existente = self._existing(sub, base)
+        # Faixa única: sonda o playback ANTES do cabeçalho (1 chamada,
+        # reaproveitada no download -- sem baixar/sondar 2x) e mostra a
+        # qualidade real quando conhecida. Já-existe não sonda: vale o
+        # probe do arquivo. Falha da sondagem vira o desfecho da faixa,
+        # sem segunda chamada.
+        stream_pronto: Optional[Stream] = None
+        fallback_pronto: list = []
+        erro_stream: Optional[BaseException] = None
+        qualidade_cabecalho = ""
+        if existente:
+            sondada = sondar_qualidade(existente)
+            if sondada is not None and sondada.conhecida:
+                qualidade_cabecalho = sondada.rotulo_longo
+        elif track.available:
+
+            def _fallback_sondagem(frm: str, to: str, why: Exception) -> None:
+                fallback_pronto.append((frm, to, str(why)))
+
+            try:
+                stream_pronto = await resolve_stream(
+                    self.api,
+                    track.id,
+                    track_quality,
+                    allow_fallback=self.settings.allow_quality_fallback,
+                    on_fallback=_fallback_sondagem,
+                    preferred_tier=DOLBY_ATMOS_TIER if track_atmos else None,
+                )
+                qualidade_sondada = qualidade_do_playback(stream_pronto)
+                if qualidade_sondada.conhecida:
+                    qualidade_cabecalho = qualidade_sondada.rotulo_longo
+            except FATAL:
+                raise
+            except Exception as exc:  # desfecho da faixa, sem re-sondar
+                erro_stream = exc
+        if track.track_number and album.number_of_tracks:
+            faixa_label = f"{track.track_number} de {album.number_of_tracks}"
+        else:
+            faixa_label = str(track.track_number) if track.track_number else ""
+        catalogo_rank = album.max_quality_rank
+        track_rank = QUALITY_BY_NAME.get((track.audio_quality or "").upper())
+        ranks_catalogo = [r for r in (catalogo_rank, track_rank) if r is not None]
+        header_rows = [
+            ("Título", track.full_title),
+            ("Artista", track.artist_names),
+            ("Álbum", album.full_title),
+            ("Faixa", faixa_label),
+            ("Ano", str(album.year) if album.release_date else ""),
+            ("Duração", ui.format_clock(track.duration)),
+            ("Gravadora", album.label),
+            ("ISRC", track.isrc),
+            ("Qualidade pedida", rotulo_pedido(track_quality)),
+        ]
+        if qualidade_cabecalho:
+            header_rows.append(
+                (
+                    "Qualidade do arquivo" if existente else "Qualidade do playback",
+                    qualidade_cabecalho,
+                )
+            )
+        if ranks_catalogo and max(ranks_catalogo) < track_quality:
+            header_rows.append(("Máx. no catálogo", rotulo_catalogo(max(ranks_catalogo))))
+        if track_atmos and not (stream_pronto is not None and stream_pronto.atmos):
+            header_rows.append(("Atmos", "disponível no catálogo"))
+        header_rows += [
+            ("Modo", mode),
+            ("Destino", rotulo_destino(folder, self.settings.directory)),
+        ]
+        cabecalho_download("FAIXA", header_rows)
+        for frm, to, why in fallback_pronto:
+            logger.debug("%s: %s -> %s (%s)", track.full_title, frm, to, why)
+            ui.warn(_aviso_fallback(track.full_title, frm, to))
+        events.lancamento_iniciado(folder, "track", track.full_title, track.artist_names, track.id, 1)
+
+        if not getattr(self.settings, "no_genre_tag", False):
+            await self._genre_lookup.fill_tidal(track, album)
+        cover, cover_source = await self._capa_com_origem(album, self.settings.embedded_art_size, track=track)
+        # cover.jpg solta também na faixa avulsa (save_cover_file), como
+        # no álbum: na raiz da pasta do álbum; Apple serve a maior que
+        # couber, Tidal respeita saved_art_size.
+        if self.settings.save_cover_file:
+            cover_sol = (
+                cover
+                if cover_source == COVER_SOURCE_APPLE
+                else await self._cover(album, self.settings.saved_art_size)
+            )
+            destino_capa = os.path.join(folder, "cover.jpg")
+            if cover_sol and not os.path.exists(destino_capa):
+                # Capa solta é bônus: EPERM aqui não derruba a faixa --
+                # quem decide o desfecho é o download dela (isolado).
+                try:
+                    os.makedirs(folder, exist_ok=True)
+                    with open(destino_capa, "wb") as fh:
+                        fh.write(cover_sol)
+                except OSError as exc:
+                    ui.warn(f"Não consegui salvar a capa em {folder}: {exc}")
+        # Numeração das tags: contínua (1..N + total do álbum) ou por
+        # disco (TRACKTOTAL do disco, buscando a lista do álbum no
+        # multi) -- antes a avulsa gravava o total do álbum sempre.
+        numero_continuo, total_tag = await self._numeracao_tag(track, album)
+        inicio = time.monotonic()
+        with progress.sigint_guard():
+            single = await self._download_one_com_report(
+                track,
+                album,
+                sub,
+                base,
+                cover=cover,
+                total_tracks=album.number_of_tracks,
+                label=track.full_title,
+                requested_quality=track_quality,
+                # [03/12] com o total conhecido, [02.03] multi, [03]
+                # sem total (não inventar) -- árvore e resumo iguais.
+                indice=indice_da_faixa(track, album),
+                titulo=track.full_title,
+                cover_source=cover_source,
+                numero_continuo=numero_continuo,
+                total_tag=total_tag,
+                report_pasta=folder,
+                numero=numero_do_report(track, album, fallback=1),
+                tipo_default="faixa",
+                titulo_default=album.full_title,
+                stream_pronto=stream_pronto,
+                fallback_pronto=fallback_pronto,
+                erro_stream=erro_stream,
+            )
+        result.tracks = [single]
+        single.item_kind, single.item_index, single.item_total = "faixa", 1, 1
+        if single.success:
+            remover_missing_placeholder(folder, track)
+        else:
+            criar_missing_placeholder(
+                track,
+                folder,
+                single.error or "Faixa indisponível para streaming na conta/região.",
+                album.number_of_volumes,
+            )
+        # Pasta corrigida p/ a qualidade real (agregado da pasta
+        # inteira: faixa nova + o que já morava nela), antes do
+        # resumo/banco/evento apontarem p/ ela.
+        agregado = self._agregado_pasta(folder, [single])
+        if single.success:
+            # Sem qualidade conhecida, _corrigir_pasta tira a tag
+            # provisória [FLAC] em vez de deixá-la órfã.
+            folder = self._corrigir_pasta(album, folder, agregado, [single])
+            result.folder = folder
+        try:
+            await postprocess.finalize_report(folder, completo=single.success)
+            postprocess.atualizar_qualidade_report(
+                folder,
+                dict_agregado(agregado),
+                {str(single.track_id): dict_qualidade(garantir_qualidade(single), tier=single.quality)}
+                if single.success
+                else {},
+            )
+        except Exception:
+            logger.debug("Falha ao finalizar o relatório", exc_info=True)
+        self._print_summary(
+            "FAIXA",
+            track.full_title,
+            result,
+            elapsed=time.monotonic() - inicio,
+        )
+        if single.success and not single.skipped and self.db_path:
+            qualidade_single = garantir_qualidade(single)
+            await dbm.a_mark_downloaded(
+                self.db_path,
+                track.id,
+                "track",
+                quality=QUALITY_BY_NAME.get(single.quality, self.settings.quality),
+                saved_path=single.path,
+                file_format=single.file_format,
+                bit_depth=qualidade_single.bits,
+                sampling_rate=(qualidade_single.taxa_hz / 1000 if qualidade_single.taxa_hz else None),
+                artist=track.artist_names,
+                album=album.full_title,
+                title=track.full_title,
+                release_date=album.release_date,
+            )
+        _emitir_concluido(
+            result,
+            pasta=folder,
+            tipo="track",
+            tipo_lancamento=album.release_type,
+            titulo=track.full_title,
+            artista=track.artist_names,
+            item_id=track.id,
+            url=_url_tidal("track", track.id, track.url),
+            completo=single.success,
+        )
+        return result
+
+    @staticmethod
+    def escrever_m3u8(folder: str, title: str, entradas: list[tuple[Track, str]]) -> str:
+        """Grava ``<pasta>/<nome>.m3u8`` na ordem dada; devolve o caminho.
+
+        Igual ao qobuz: só ".m3u8", com "#EXTINF" por faixa e caminho
+        relativo à pasta da playlist (link p/ arquivo de álbum vira
+        ``../...``, como no ``make_m3u`` de lá).
+        """
+        os.makedirs(folder, exist_ok=True)
+        caminho = os.path.join(folder, sanitize_component(title) + ".m3u8")
+        linhas = ["#EXTM3U"]
+        for item, path in entradas:
+            duracao = int(item.duration or 0)
+            # Formato único: "#EXTINF:{dur}, {artista} - {titulo}" com o
+            # 🅴 do TITLE quando explícita, e newline no fim do arquivo.
+            titulo = item.full_title
+            if item.explicit and "🅴" not in titulo:
+                titulo = f"{titulo} 🅴"
+            linhas.append(f"#EXTINF:{duracao}, {item.artist_names} - {titulo}")
+            linhas.append(os.path.relpath(path, folder))
+        with open(caminho, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(linhas) + "\n")
+        return caminho
+
+    async def download_playlist_tracks(
+        self,
+        title: str,
+        tracks: list[Track],
+        folder: str,
+        *,
+        creator: str = "",
+        header_kind: str = "PLAYLIST",
+        header_rows: Optional[list[tuple[str, str]]] = None,
+        indices: Optional[list[int]] = None,
+        total_indice: Optional[int] = None,
+        ordem_m3u: Optional[list[Track]] = None,
+        caminhos_existentes: Optional[dict[int, str]] = None,
+        write_m3u: bool = True,
+        aplicar_filtros: bool = False,
+        como_albuns: Optional[bool] = None,
+    ) -> AlbumResult:
+        """Baixa ``tracks`` para a pasta da playlist (núcleo comum).
+
+        Usado por ``dl`` de playlist, ``import-playlist`` e
+        ``sync-playlist`` -- mesma árvore sequencial/paralela, mesmo nome
+        "artista - título" sem índice e mesmo resumo em caixa. No sync,
+        ``tracks`` é só o que falta: ``indices``/``total_indice`` mantêm
+        a posição na playlist remota e ``ordem_m3u`` +
+        ``caminhos_existentes`` fazem o .m3u8 sair completo, na ordem
+        remota, incluindo o que já estava no disco (tag, sem tag
+        reconhecido ou link).
+        """
+        if aplicar_filtros:
+            # dl de playlist: blacklist/data/gravadora/albums-only
+            # filtram a lista (sync/import não: a lista deles já é a
+            # decisão -- quem sincroniza quer a playlist inteira).
+            mantidas: list[Track] = []
+            for item in tracks:
+                if selecao.na_blacklist(item.title, item.version, self._blacklist):
+                    ui.skip(f"Blacklist: pulando {item.full_title}")
+                    continue
+                album_item = await self._album_for(item)
+                motivo = self._motivo_pular_album(album_item)
+                if motivo:
+                    ui.skip(f"Pulando: {item.full_title} ({motivo})")
+                    continue
+                mantidas.append(item)
+            tracks = mantidas
+        if como_albuns is None:
+            como_albuns = self.settings.playlist_as_albums
+        result = AlbumResult(title, title, creator)
+        result.folder = folder
+        mode = self._configure_mode(len(tracks))
+        # ``header_rows`` são as linhas do meio (sync/import); Título,
+        # Qualidade e Modo são sempre do núcleo comum.
+        meio = (
+            list(header_rows)
+            if header_rows is not None
+            else [
+                ("Criador", creator or "?"),
+                ("Faixas", str(len(tracks))),
+            ]
+        )
+        # Duração (soma das faixas que vão baixar) e destino, como no
+        # cabeçalho de playlist do qobuz; sync/import já trazem Destino.
+        rotulos = {rotulo for rotulo, _v in meio}
+        if "Duração" not in rotulos:
+            meio.append(
+                (
+                    "Duração",
+                    ui.format_clock(sum(t.duration or 0 for t in tracks)),
+                )
+            )
+        # Playlist não sonda todas as faixas: cabeçalho é a qualidade
+        # pedida (sem 192) + máximo do catálogo quando TODAS as faixas
+        # anunciam menos; a real de cada uma vai na árvore/resumo.
+        # Pasta de playlist normal continua sem qualidade no nome.
+        ranks_playlist = [QUALITY_BY_NAME.get((t.audio_quality or "").upper()) for t in tracks]
+        linhas_qualidade = [("Qualidade pedida", rotulo_pedido(self.settings.quality))]
+        if (
+            ranks_playlist
+            and all(r is not None for r in ranks_playlist)
+            and max(r for r in ranks_playlist if r is not None) < self.settings.quality
+        ):
+            linhas_qualidade.append(
+                (
+                    "Máx. no catálogo",
+                    rotulo_catalogo(max(r for r in ranks_playlist if r is not None)),
+                )
+            )
+        if any(is_dolby_atmos(t.audio_quality, t.audio_modes, t.media_metadata_tags) for t in tracks):
+            linhas_qualidade.append(("Atmos", "disponível no catálogo (por faixa)"))
+        # Pasta antes do cabeçalho, como no álbum: erro nomeando o
+        # caminho em vez de cabeçalho + "[Errno 1]" pelado (a-Shell).
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as exc:
+            ui.error(
+                f"Não consegui criar a pasta da playlist em {folder}: "
+                f"{exc}. Confira `directory` no config.ini "
+                f"({self.settings.directory}) -- no a-Shell ela tem que "
+                "ficar dentro de ~/Documents."
+            )
+            _emitir_concluido(
+                result,
+                pasta=folder,
+                tipo="playlist",
+                titulo=title,
+                artista=creator,
+                item_id=title,
+                url="",
+                completo=False,
+            )
+            return result
+        cabecalho_download(
+            header_kind,
+            [
+                ("Título", title),
+                *meio,
+                *linhas_qualidade,
+                ("Modo", mode),
+                *(
+                    []
+                    if "Destino" in rotulos
+                    else [
+                        ("Destino", rotulo_destino(folder, self.settings.directory)),
+                    ]
+                ),
+            ],
+        )
+        events.lancamento_iniciado(folder, "playlist", title, creator, title, len(tracks))
+        posicoes = indices or list(range(1, len(tracks) + 1))
+        total = total_indice or len(tracks)
+        # --playlist-as-albums: álbum/pasta de cada faixa p/ corrigir
+        # a pasta do álbum no fim pelo agregado das faixas baixadas
+        # daquela playlist (+ o que já morava na pasta).
+        albuns_das_faixas: dict[int, Album] = {}
+        pastas_das_faixas: dict[int, str] = {}
+
+        async def _one(index: int, item: Track) -> TrackResult:
+            album = await self._album_for(item)
+            cover, cover_source = await self._capa_com_origem(
+                album, self.settings.embedded_art_size, track=item
+            )
+            titulo = f"{item.artist_names} - {item.full_title}"
+            if como_albuns:
+                # --playlist-as-albums: a faixa mora na pasta do álbum
+                # (com subpasta de disco), nomeada pelo track_format; o
+                # .m3u8 da playlist aponta p/ lá (../), igual ao qobuz.
+                multi = album.number_of_volumes > 1
+                base = self.track_basename(item, album, multi_disc=multi)
+                pasta_provisoria = self.album_folder(album)
+                pasta_album = self._pasta_album_existente(album, pasta_provisoria, base) or pasta_provisoria
+                pai_album, folha_album = os.path.split(pasta_album.rstrip("/\\"))
+                pasta_album = os.path.join(pai_album, _sem_marcador_pasta(folha_album))
+                albuns_das_faixas[item.id] = album
+                pastas_das_faixas[item.id] = pasta_album
+                destino = self._pasta_faixa(pasta_album, item, multi)
+                if self.settings.save_cover_file:
+                    destino_capa = os.path.join(pasta_album, "cover.jpg")
+                    if not os.path.exists(destino_capa):
+                        cover_sol = (
+                            cover
+                            if cover_source == COVER_SOURCE_APPLE
+                            else await self._cover(album, self.settings.saved_art_size)
+                        )
+                        if cover_sol:
+                            os.makedirs(pasta_album, exist_ok=True)
+                            with open(destino_capa, "wb") as fh:
+                                fh.write(cover_sol)
+            else:
+                # Igual ao qobuz: "artista - título", SEM índice numérico.
+                destino = folder
+                artista_arquivo = self._artista_principal_para_arquivo(item)
+                base = nome_faixa_playlist(
+                    {
+                        "artist": artista_arquivo,
+                        "track_artist": artista_arquivo,
+                        "track_title": item.full_title,
+                        "track_title_base": item.title,
+                        "album_title": album.full_title,
+                        "album_artist": album.album_artist,
+                        "explicit": item.explicit,
+                        "track_id": item.id,
+                    }
+                )
+            # Tags da faixa são do álbum dela (também no
+            # --playlist-as-albums): TRACKTOTAL por disco, não o total
+            # do álbum nem o da playlist.
+            numero_continuo, total_tag = await self._numeracao_tag(item, album)
+            return await self._download_one_com_report(
+                item,
+                album,
+                destino,
+                base,
+                cover=cover,
+                total_tracks=album.number_of_tracks,
+                label=titulo,
+                # Playlist: posição/total [01/20] na árvore, na barra
+                # paralela e no resumo (o mesmo índice pronto).
+                indice=ui.format_index(index, total),
+                titulo=titulo,
+                cover_source=cover_source,
+                numero_continuo=numero_continuo,
+                total_tag=total_tag,
+                report_pasta=folder,
+                numero=index,
+                tipo_default="playlist",
+                titulo_default=title,
+                renomear_qualidade=bool(como_albuns),
+            )
+
+        async def one(index: int, item: Track) -> TrackResult:
+            # Isolamento por item: preparar a faixa (álbum, capa,
+            # makedirs da pasta do álbum) falhando é falha dela, não
+            # da playlist inteira -- igual ao álbum/qobuz.
+            try:
+                return await _one(index, item)
+            except FATAL:
+                raise
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                titulo = f"{item.artist_names} - {item.full_title}"
+                erro = str(exc) or type(exc).__name__
+                ui.error(f"{titulo}: {erro}")
+                logger.debug(
+                    "falha ao preparar faixa %s da playlist",
+                    item.id,
+                    exc_info=True,
+                )
+                return TrackResult(item.id, item.full_title, error=erro)
+
+        inicio = time.monotonic()
+        with progress.sigint_guard():
+            result.tracks = await self._rodar_jobs(
+                [one(index, item) for index, item in zip(posicoes, tracks)]
+            )
+        for index, track_result in zip(posicoes, result.tracks):
+            track_result.item_kind = "faixa"
+            track_result.item_index, track_result.item_total = index, total
+        if como_albuns:
+            grupos: dict[str, tuple[Album, str, list[TrackResult]]] = {}
+            for item, track_result in zip(tracks, result.tracks):
+                album_item = albuns_das_faixas.get(item.id)
+                pasta_item = pastas_das_faixas.get(item.id)
+                if album_item is None or not pasta_item:
+                    continue
+                chave = os.path.abspath(pasta_item)
+                if chave not in grupos:
+                    grupos[chave] = (album_item, pasta_item, [])
+                grupos[chave][2].append(track_result)
+            for album_item, pasta_item, resultados in grupos.values():
+                agregado_album = self._agregado_pasta(pasta_item, resultados)
+                if any(r.success for r in resultados):
+                    self._corrigir_pasta(album_item, pasta_item, agregado_album, resultados)
+        try:
+            await postprocess.finalize_report(folder, completo=result.ok)
+            agregado_playlist = agregado_resultado(result)
+            postprocess.atualizar_qualidade_report(
+                folder,
+                dict_agregado(agregado_playlist),
+                {
+                    str(t.track_id): dict_qualidade(garantir_qualidade(t), tier=t.quality)
+                    for t in result.tracks
+                    if t.success
+                },
+            )
+        except Exception:
+            logger.debug("Falha ao finalizar o relatório", exc_info=True)
+        self._print_summary(
+            header_kind,
+            title,
+            result,
+            elapsed=time.monotonic() - inicio,
+        )
+        if write_m3u and not self.settings.no_m3u:
+            baixados = {
+                item.id: res.path for item, res in zip(tracks, result.tracks) if res.success and res.path
+            }
+            existentes = caminhos_existentes or {}
+            entradas = []
+            for item in ordem_m3u if ordem_m3u is not None else tracks:
+                path = baixados.get(item.id) or existentes.get(item.id)
+                if path:
+                    entradas.append((item, path))
+            if entradas:
+                self.escrever_m3u8(folder, title, entradas)
+        _emitir_concluido(
+            result,
+            pasta=folder,
+            tipo="playlist",
+            tipo_lancamento="Playlist",
+            titulo=title,
+            artista=creator,
+            item_id=title,
+            url="",
+            completo=result.ok,
+        )
+        return result
+
+    async def download_playlist(self, uuid: str) -> AlbumResult:
+        playlist = await self.api.get_playlist(uuid)
+        tracks = await self.api.get_playlist_tracks(uuid)
+        rel = caminho_playlist(
+            playlist.title,
+            self.settings.playlist_folder,
+            playlist_id=uuid,
+            creator=playlist.creator,
+        )
+        folder = os.path.join(self.settings.directory, rel)
+        result = await self.download_playlist_tracks(
+            playlist.title,
+            tracks,
+            folder,
+            creator=playlist.creator,
+            aplicar_filtros=True,
+        )
+        result.album_id = uuid
+        return result
+
+    async def _ffmpeg_remux_generic(self, src: str, dst: str, *, extra: list[str] = ()) -> bool:
+        exe = encontrar_binario("ffmpeg")
+        if not exe:
+            return False
+        proc = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                exe,
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                src,
+                "-c",
+                "copy",
+                *extra,
+                dst,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            await asyncio.wait_for(proc.wait(), timeout=FFMPEG_TIMEOUT)
+        except asyncio.TimeoutError:
+            logger.debug("ffmpeg (vídeo) travou por mais de %ss no remux; abortado", FFMPEG_TIMEOUT)
+            if proc is not None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                with contextlib.suppress(Exception):
+                    await proc.wait()
+            remove_quiet(dst)
+            return False
+        except (OSError, NotImplementedError) as exc:
+            logger.debug("ffmpeg indisponível para remux de vídeo: %s", exc)
+            return False
+        if proc.returncode != 0 or not os.path.exists(dst) or os.path.getsize(dst) == 0:
+            logger.debug("ffmpeg (vídeo) falhou no remux (código %s)", proc.returncode)
+            remove_quiet(dst)
+            return False
+        return True
+
+    def video_filename(self, video: Video) -> str:
+        year = f" ({video.year})" if video.release_date else ""
+        nome = f"{video.artist_names} - {video.full_title}{year} [TIDAL ID {video.id}]"
+        return sanitize_component(nome)
+
+    async def _download_video_one(
+        self,
+        video: Video,
+        dest_dir: str,
+        *,
+        album: Optional[Album] = None,
+        cover: Optional[bytes] = None,
+        label: Optional[str] = None,
+        indice: str = "",
+    ) -> TrackResult:
+        label = label or video.full_title
+        if not label.startswith("[VIDEO] "):
+            label = f"[VIDEO] {label}"
+        token_vista = ui.begin_track_view(parallel=self._parallel)
+        token_indice = ui.set_track_index(indice)
+        try:
+            result = await self._download_video_inner(video, dest_dir, album=album, cover=cover, label=label)
+            result.indice = indice
+            ui.finish_track_view(label, success=result.success)
+            events.faixa(
+                dest_dir,
+                indice,
+                video.id,
+                video.full_title,
+                video.artist_names,
+                "concluido" if result.success else "falha",
+                events.MOTIVO_EXISTENTE if result.skipped else result.error,
+            )
+            return result
+        finally:
+            ui.reset_track_index(token_indice)
+            ui.end_track_view(token_vista)
+
+    async def _download_video_inner(
+        self,
+        video: Video,
+        dest_dir: str,
+        *,
+        album: Optional[Album] = None,
+        cover: Optional[bytes] = None,
+        label: str = "",
+    ) -> TrackResult:
+        result = TrackResult(video.id, video.full_title)
+        tmp = os.path.join(dest_dir, f"{TMP_PREFIX}{video.id}.video")
+        try:
+            # Isolamento por item (igual ao qobuz): criar a pasta e o
+            # dedup dentro do try -- EPERM aqui é falha deste vídeo
+            # (resumo + [INCOMPLETE] no álbum), não a morte do álbum.
+            os.makedirs(dest_dir, exist_ok=True)
+            base = self.video_filename(video)
+            if self.db_path:
+                saved = await dbm.a_is_downloaded(self.db_path, video.id, "video")
+                if saved and os.path.isfile(saved):
+                    ui.skip(f"Pulando: {label} (já existe)")
+                    return TrackResult(
+                        video.id,
+                        video.full_title,
+                        success=True,
+                        skipped=True,
+                        path=saved,
+                    )
+            if not video.available:
+                raise NonStreamable("vídeo indisponível na sua região/conta")
+            top_url = await resolve_video_playback(self.api, video.id, self.settings.video_quality)
+
+            def warn_retry(number: int, exc: BaseException) -> None:
+                ui.warn(f"Falha de rede. Tentativa {number + 1}/{self.settings.retries} para {label} ({exc})")
+
+            playlist = await hls.resolve_media_playlist(self.api.http, top_url, self.settings.video_quality)
+            ui.progress(ui.tail(f"Baixando: {label}", f"{len(playlist.segments)} segmentos"))
+            inicio = time.monotonic()
+            bar_on = self.settings.progress_bar and not self._parallel
+
+            def ao_progresso(_bytes: int, prontos: int, total_seg: int) -> None:
+                vigia.pulso()  # segmento de vídeo = sinal de vida (vigia do Atalho)
+                progresso_bytes.registrar(tmp, prontos, total_seg)
+
+            with progress.track_bar(len(playlist.segments), " ↪️", unit="seg", enabled=bar_on) as bar:
+                try:
+                    stats = await hls.download_hls(
+                        self.api.http,
+                        top_url,
+                        tmp,
+                        quality=self.settings.video_quality,
+                        retries=self.settings.retries,
+                        sleep=self._sleep,
+                        bar=bar,
+                        on_retry=warn_retry,
+                        abort_check=progress.abort_event.is_set,
+                        playlist=playlist,
+                        on_progress=ao_progresso,
+                    )
+                finally:
+                    progresso_bytes.concluir(tmp)  # sai da conta do anel do Atalho
+
+            ext = "mp4" if stats["fragmented"] else "ts"
+            final = os.path.join(dest_dir, f"{base}.{ext}")
+            if not stats["fragmented"] and self.settings.remux != "none":
+                remuxed = os.path.join(dest_dir, f"{TMP_PREFIX}remux_{video.id}.mp4")
+                if await self._ffmpeg_remux_generic(tmp, remuxed):
+                    final = os.path.join(dest_dir, f"{base}.mp4")
+                    os.replace(remuxed, final)
+                    remove_quiet(tmp)
+                else:
+                    ui.warn(
+                        f"{label}: FFmpeg indisponível ou falhou; "
+                        "vídeo mantido em TS, sem conversão para MP4."
+                    )
+                    os.replace(tmp, final)
+            else:
+                if not stats["fragmented"]:
+                    ui.warn(f"{label}: remux desativado; vídeo salvo em TS, sem conversão para MP4.")
+                os.replace(tmp, final)
+
+            # Mesma regra do áudio: falha ao gravar tags/sidecar não
+            # conta sucesso nem entra no banco; o vídeo sai do nome
+            # final (.incompleto) p/ a retomada baixar de novo.
+            falhas_pos: list[str] = []
+            if final.endswith(".mp4"):
+                try:
+                    await asyncio.to_thread(metadata.tag_video_file, final, video, album=album, cover=cover)
+                except Exception as exc:
+                    falhas_pos.append(f"falha ao gravar tags do vídeo ({exc})")
+            else:
+                sidecar = {
+                    "title": video.full_title,
+                    "artist": video.artist_names,
+                    "album": album.full_title if album else "",
+                    "album_artist": album.album_artist if album else "",
+                    "release_date": album.release_date if album else video.release_date,
+                    "tidal_video_id": video.id,
+                }
+                try:
+                    with open(final + ".json", "w", encoding="utf-8") as fh:
+                        json.dump(sidecar, fh, ensure_ascii=False, indent=2)
+                except OSError as exc:
+                    remove_quiet(final + ".json")
+                    falhas_pos.append(f"falha ao gravar o sidecar do vídeo ({exc})")
+            if falhas_pos:
+                guardado = final + ".incompleto"
+                try:
+                    os.replace(final, guardado)
+                    detalhe = f"vídeo guardado como {os.path.basename(guardado)}"
+                except OSError as exc:
+                    detalhe = f"não foi possível renomear o vídeo ({exc})"
+                raise DownloadError("; ".join(falhas_pos) + f" ({detalhe}; rode de novo para retomar)")
+            result.success = True
+            result.path = final
+            result.quality = self.settings.video_quality
+            result.file_format = "MP4" if final.endswith(".mp4") else "TS"
+            result.size_bytes = int(stats["bytes"])
+            result.elapsed = time.monotonic() - inicio
+            ui.done(
+                ui.tail(
+                    f"Concluído: {label}",
+                    ui.join_meta(
+                        ui.stats_text(result.size_bytes, result.elapsed, result.size_bytes),
+                        result.file_format,
+                    ),
+                )
+            )
+            if self.db_path:
+                await dbm.a_mark_downloaded(
+                    self.db_path,
+                    video.id,
+                    "video",
+                    quality=0,
+                    saved_path=final,
+                    file_format=result.file_format,
+                    artist=video.artist_names,
+                    title=video.full_title,
+                    release_date=video.release_date,
+                )
+        except PreviewOnly as exc:
+            # Vídeo só-prévia NÃO derruba o álbum (antes era FATAL e
+            # levava as faixas junto): vira falha do item, com aviso --
+            # o álbum fecha [INCOMPLETE] e o resumo conta o vídeo.
+            result.error = str(exc) or type(exc).__name__
+            ui.warn(f"{label}: {result.error} O vídeo fica pendente; o resto do álbum continua.")
+            logger.debug("vídeo %s só prévia", video.id, exc_info=True)
+            remove_quiet(tmp)
+        except AuthenticationError:
+            remove_quiet(tmp)
+            raise
+        except asyncio.CancelledError:
+            remove_quiet(tmp)
+            raise
+        except Exception as exc:
+            result.error = str(exc) or type(exc).__name__
+            ui.error(f"{label}: {result.error}")
+            logger.debug("falha ao baixar vídeo %s", video.id, exc_info=True)
+            remove_quiet(tmp)
+        return result
+
+    async def download_video(self, video_id: Any) -> AlbumResult:
+        video = await self.api.get_video(video_id)
+        result = AlbumResult(video.id, video.full_title, video.artist_names)
+        video_dir = self._video_root()
+        result.folder = video_dir
+        try:
+            # Pasta antes do cabeçalho; erro nomeando o caminho (EPERM
+            # do a-Shell não sai pelado depois da caixa).
+            os.makedirs(video_dir, exist_ok=True)
+        except OSError as exc:
+            erro = (
+                f"Não consegui criar a pasta de vídeo em {video_dir}: "
+                f"{exc}. Confira `video_directory` no config.ini "
+                f"({self.settings.video_directory}) -- no a-Shell ela "
+                "tem que ficar dentro de ~/Documents."
+            )
+            ui.error(erro)
+            falha = TrackResult(video.id, video.full_title, error=erro)
+            falha.item_kind, falha.item_index, falha.item_total = (
+                "vídeo",
+                1,
+                1,
+            )
+            result.tracks = [falha]
+            _emitir_concluido(
+                result,
+                pasta=video_dir,
+                tipo="video",
+                tipo_lancamento="Video",
+                titulo=video.full_title,
+                artista=video.artist_names,
+                item_id=video.id,
+                url=_url_tidal("video", video.id),
+                completo=False,
+            )
+            return result
+        mode = self._configure_mode(1)
+        ui.header(
+            "VÍDEO",
+            [
+                ("Título", video.full_title),
+                ("Artista", video.artist_names),
+                ("Ano", str(video.year or "?")),
+                ("Qualidade", self.settings.video_quality),
+                ("Modo", mode),
+            ],
+        )
+        events.lancamento_iniciado(
+            os.path.join(video_dir, self.video_filename(video)),
+            "video",
+            video.full_title,
+            video.artist_names,
+            video.id,
+            1,
+        )
+        inicio = time.monotonic()
+        track_result = await self._download_video_one(video, video_dir, indice=ui.format_index(1, 1))
+        result.tracks = [track_result]
+        result.skipped = track_result.skipped
+        track_result.item_kind, track_result.item_index, track_result.item_total = "vídeo", 1, 1
+        self._print_summary(
+            "VÍDEO",
+            video.full_title,
+            result,
+            elapsed=time.monotonic() - inicio,
+        )
+        _emitir_concluido(
+            result,
+            pasta=track_result.path or video_dir,
+            tipo="video",
+            tipo_lancamento="Video",
+            titulo=video.full_title,
+            artista=video.artist_names,
+            item_id=video.id,
+            url=_url_tidal("video", video.id),
+            completo=result.ok,
+        )
+        return result
