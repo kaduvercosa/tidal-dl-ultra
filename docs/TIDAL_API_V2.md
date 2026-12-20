@@ -14,7 +14,19 @@ Somente `dl --api-v2-download` testa o manifesto v2 de uma faixa.
 - `GET /albums/{id}/relationships/genres` e
   `GET /tracks/{id}/relationships/genres`, incluindo `?include=genres`;
 - `GET /genres?filter[id]=...` quando o relacionamento não inclui os recursos;
+- `GET /userCollections/{user_id}/relationships/{albums|tracks|artists}` para ler favoritos;
+- `GET /playlists` e `GET /playlists/{id}/relationships/items` para playlists e itens;
 - `GET /trackManifests/{id}` com `usage=DOWNLOAD`, apenas no opt-in de faixa única.
+
+As leituras de metadados também estão organizadas em namespaces compatíveis com
+o padrão do SDK `qobuz_tidal_api_client`: `api.catalog` concentra busca, álbum,
+faixa e gêneros; `api.favorites` lê álbuns, faixas e artistas favoritos; e
+`api.playlists` lista playlists, consulta uma playlist e lê seus itens. Os
+métodos anteriores de catálogo no objeto `TidalAPIV2` continuam disponíveis
+como aliases para compatibilidade. As operações de coleções usam somente GET;
+para percorrer páginas, passe o `cursor` recebido em `api.favorites.next_cursor`
+ou `api.playlists.next_cursor` à próxima chamada. Não há nesta etapa métodos
+para adicionar/remover favoritos ou editar playlists.
 
 O OpenAPI atual limita a busca a 1–256 caracteres. Para a busca com OAuth PKCE,
 a especificação lista os escopos `r_usr` e `search.read`; o acesso efetivo
@@ -87,8 +99,9 @@ depende da conta e não foi testada nos testes unitários.
 
 ## Ainda fora do escopo
 
-Vídeos, playback de catálogo, playlists/favoritos e downloads sem o opt-in
-continuam em v1. `/videoManifests/{id}` não está integrado; o flag v2 não muda
-o fluxo normal do programa.
+Vídeos, playback de catálogo e downloads sem o opt-in continuam em v1.
+`/videoManifests/{id}` não está integrado; o flag v2 não muda o fluxo normal
+do programa. Favoritos e playlists têm agora operações de leitura na v2, mas
+nenhuma escrita/sincronização foi adicionada.
 
 Especificação: [TIDAL API OpenAPI](https://tidal-music.github.io/tidal-api-reference/tidal-api-oas.json).

@@ -219,3 +219,76 @@ def test_401_v2_renova_token_e_preserva_accept_na_retentativa():
     assert document.data.attributes["title"] == "Ready"
     assert transport.creds.access_token == "new-token"
     assert refreshed[0].access_token == "new-token"
+
+
+def test_facade_namespaced_catalog_preserva_metodos_anteriores():
+    payload = {
+        "data": {"id": "42", "type": "albums", "attributes": {"title": "Lemonade"}}
+    }
+    api, _transport, backend = make_api(lambda *args: jresp(payload))
+
+    document = run(api.catalog.get_album("42"))
+
+    assert api.catalog is not None
+    assert document.data.id == "42"
+    assert backend.calls[0][1] == f"{API_V2_URL}/albums/42"
+    assert backend.calls[0][0] == "GET"
+
+
+def test_favoritos_v2_leem_pagina_com_user_id_e_extraem_proximo_cursor():
+    payload = {
+        "data": [{"id": "album-42", "type": "albums"}],
+        "included": [
+            {"id": "album-42", "type": "albums", "attributes": {"title": "Lemonade"}}
+        ],
+        "links": {"next": "https://openapi.tidal.com/v2/favorites?page%5Bcursor%5D=next%2Fpage"},
+    }
+    api, _transport, backend = make_api(lambda *args: jresp(payload))
+
+    document = run(api.favorites.get_albums())
+
+    assert backend.calls[0][0] == "GET"
+    assert backend.calls[0][1] == (
+        f"{API_V2_URL}/userCollections/7/relationships/albums"
+    )
+    assert backend.calls[0][2] == {"countryCode": "BR", "include": "albums"}
+    assert document.included[0].attributes["title"] == "Lemonade"
+    assert api.favorites.next_cursor(document) == "next/page"
+
+
+def test_favoritos_v2_aplicam_cursor_na_pagina_seguinte():
+    api, _transport, backend = make_api(lambda *args: jresp({"data": [], "links": {}}))
+
+    run(api.favorites.get_tracks("cursor-2"))
+
+    assert backend.calls[0][0] == "GET"
+    assert backend.calls[0][1] == f"{API_V2_URL}/userCollections/7/relationships/tracks"
+    assert backend.calls[0][2] == {
+        "countryCode": "BR",
+        "include": "tracks",
+        "page[cursor]": "cursor-2",
+    }
+
+
+def test_playlists_v2_listam_e_leem_itens_com_cursor_sem_escrita():
+    api, _transport, backend = make_api(lambda *args: jresp({"data": [], "links": {}}))
+
+    run(api.playlists.list("list-cursor"))
+    run(api.playlists.get_items("playlist/a", "item-cursor"))
+
+    assert [call[0] for call in backend.calls] == ["GET", "GET"]
+    assert backend.calls[0][1] == f"{API_V2_URL}/playlists"
+    assert backend.calls[0][2] == {
+        "countryCode": "BR",
+        "filter[owners.id]": "me",
+        "page[cursor]": "list-cursor",
+    }
+    assert backend.calls[1][1] == (
+        f"{API_V2_URL}/playlists/playlist%2Fa/relationships/items"
+    )
+    assert backend.calls[1][2] == {
+        "countryCode": "BR",
+        "include": "items",
+        "page[cursor]": "item-cursor",
+    }
+    assert api.playlists.next_cursor(JsonApiDocument.from_dict({"data": [], "links": {}})) is None

@@ -11,7 +11,7 @@ import base64
 import binascii
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import quote, unquote_to_bytes
+from urllib.parse import parse_qs, quote, unquote_to_bytes, urlparse
 
 from tidal_dl.api import TidalAPI
 from tidal_dl.configuracao.constants import API_V2_URL
@@ -39,6 +39,20 @@ def _path_id(value: str | int) -> str:
     if not identifier:
         raise ValueError("O ID TIDAL não pode estar vazio.")
     return quote(identifier, safe="")
+
+
+def _next_cursor(links: Any) -> str | None:
+    """Extrai ``page[cursor]`` de ``links.next`` sem supor formato de URL."""
+    if not isinstance(links, dict):
+        return None
+    next_link = links.get("next")
+    if not isinstance(next_link, str) or not next_link:
+        return None
+    try:
+        values = parse_qs(urlparse(next_link).query).get("page[cursor]")
+    except (TypeError, ValueError):
+        return None
+    return values[0] if values and values[0] else None
 
 
 def _genre_names(resources: list["JsonApiResource"]) -> list[str]:
@@ -131,6 +145,11 @@ class TidalAPIV2:
     def __init__(self, transport: TidalAPI):
         self._transport = transport
         self._genre_cache: dict[tuple[str, str], list[str]] = {}
+        # Namespace shape follows the Qobuz/Tidal SDK facade, while keeping
+        # the existing top-level methods as backward-compatible aliases.
+        self.catalog = TidalV2Catalog(self)
+        self.favorites = TidalV2Favorites(self)
+        self.playlists = TidalV2Playlists(self)
 
     async def _get_document(self, endpoint: str, params: dict[str, Any] | None = None) -> JsonApiDocument:
         body = await self._transport.get(
@@ -335,3 +354,84 @@ class TidalAPIV2:
         except (binascii.Error, ValueError) as exc:
             raise ManifestError(f"URI DATA do manifesto TIDAL v2 inválida: {exc}") from exc
         return mime, content
+
+
+class TidalV2Catalog:
+    """Namespace de leituras do catálogo, no formato ``api.catalog.*``."""
+
+    def __init__(self, api: TidalAPIV2):
+        self._api = api
+
+    async def search(self, query: str) -> JsonApiDocument:
+        return await self._api.search(query)
+
+    async def get_album(self, album_id: str | int) -> JsonApiDocument:
+        return await self._api.get_album(album_id)
+
+    async def get_track(self, track_id: str | int) -> JsonApiDocument:
+        return await self._api.get_track(track_id)
+
+    async def get_album_genres(self, album_id: str | int) -> list[str]:
+        return await self._api.get_album_genres(album_id)
+
+    async def get_track_genres(self, track_id: str | int) -> list[str]:
+        return await self._api.get_track_genres(track_id)
+
+
+class TidalV2Favorites:
+    """Leitura paginada das coleções do usuário via API pública Tidal v2."""
+
+    def __init__(self, api: TidalAPIV2):
+        self._api = api
+
+    async def _page(self, kind: str, cursor: str | None = None) -> JsonApiDocument:
+        user_id = str(self._api._transport.user_id).strip()
+        if not user_id:
+            raise ValueError("A credencial TIDAL não contém um user_id para consultar favoritos.")
+        params: dict[str, Any] = {"include": kind}
+        if cursor:
+            params["page[cursor]"] = cursor
+        endpoint = f"userCollections/{_path_id(user_id)}/relationships/{kind}"
+        return await self._api._get_document(endpoint, params)
+
+    async def get_albums(self, cursor: str | None = None) -> JsonApiDocument:
+        return await self._page("albums", cursor)
+
+    async def get_tracks(self, cursor: str | None = None) -> JsonApiDocument:
+        return await self._page("tracks", cursor)
+
+    async def get_artists(self, cursor: str | None = None) -> JsonApiDocument:
+        return await self._page("artists", cursor)
+
+    @staticmethod
+    def next_cursor(document: JsonApiDocument) -> str | None:
+        return _next_cursor(document.links)
+
+
+class TidalV2Playlists:
+    """Leitura paginada de playlists e itens, sem operações de escrita."""
+
+    def __init__(self, api: TidalAPIV2):
+        self._api = api
+
+    async def list(self, cursor: str | None = None) -> JsonApiDocument:
+        params: dict[str, Any] = {"filter[owners.id]": "me"}
+        if cursor:
+            params["page[cursor]"] = cursor
+        return await self._api._get_document("playlists", params)
+
+    async def get(self, playlist_id: str | int) -> JsonApiDocument:
+        return await self._api._get_document(f"playlists/{_path_id(playlist_id)}")
+
+    async def get_items(
+        self, playlist_id: str | int, cursor: str | None = None
+    ) -> JsonApiDocument:
+        params: dict[str, Any] = {"include": "items"}
+        if cursor:
+            params["page[cursor]"] = cursor
+        endpoint = f"playlists/{_path_id(playlist_id)}/relationships/items"
+        return await self._api._get_document(endpoint, params)
+
+    @staticmethod
+    def next_cursor(document: JsonApiDocument) -> str | None:
+        return _next_cursor(document.links)
