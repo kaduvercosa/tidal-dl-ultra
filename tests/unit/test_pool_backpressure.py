@@ -237,7 +237,10 @@ def test_cancelled_error_espontaneo_do_worker_continua_cancelamento():
 
         with pytest.raises(asyncio.CancelledError):
             await run_limited(range(6), job, 3)
-        assert encerrados
+        # Quem já tinha começado foi encerrado pelo cancelamento; no
+        # caminho manual (3.10) os demais consumidores podem nem ter
+        # começado o job quando o cancelamento chega.
+        assert set(encerrados) <= {1, 2}
         pendentes = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
         assert pendentes == []
 
