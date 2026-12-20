@@ -16,8 +16,15 @@ jobs:
     permissions:
       contents: write
       models: read
-    # Merge the reusable workflow in qobuz-dl-ultra before this PR.
-    uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@master
+    # Reutilizável do qobuz-dl-ultra fixado por SHA (master em
+    # 2026-12-20), nunca @master: atualizar o SHA é decisão deliberada,
+    # depois de revisar o que mudou lá. `secrets: inherit` continua
+    # porque o reutilizável ainda não declara `workflow_call.secrets`
+    # (passar nomes sem declaração reprova o workflow na partida);
+    # com o SHA fixo, o código que recebe os secrets é o revisado.
+    # Quando o qobuz declarar os secrets, trocar inherit pela lista
+    # explícita (GEMINI/GROQ/OPENROUTER/MISTRAL/CEREBRAS_API_KEY).
+    uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@7e2a821ddf3ef882d07d5f9a3251ddc745ce0deb
     with:
       tag: ${{ inputs.tag || github.ref_name }}
       projeto: ${{ github.repository }}

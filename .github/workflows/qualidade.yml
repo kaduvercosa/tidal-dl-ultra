@@ -33,13 +33,12 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev-full,video,keyring]"
 
-      # Não bloqueia: baseline conhecida de 3 erros pré-existentes em
-      # tidal_dl/lyrics.py e módulos fora da verificação em
-      # [[tool.mypy.overrides]] no pyproject.toml.
-      - name: mypy (não bloqueia)
-        continue-on-error: true
+      # Bloqueia (desde 2026-12-20): fora da baseline de módulos com
+      # ignore_errors em [[tool.mypy.overrides]] no pyproject.toml, o
+      # mypy está limpo -- erro novo ou fora da baseline reprova o job.
+      # A baseline encolhe módulo a módulo (docs/maintenance/todo.md).
+      - name: mypy
         run: mypy tidal_dl
 
-      - name: Vulture (não bloqueia)
-        continue-on-error: true
+      - name: Vulture (código sem uso)
         run: vulture tidal_dl --min-confidence 80

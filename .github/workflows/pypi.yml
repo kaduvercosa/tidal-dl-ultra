@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       manual_version:
-        description: 'Versão a forçar no PyPI (ex.: 2.5.6) -- obrigatório, sem default de propósito (ver nota abaixo)'
+        description: 'Versão a forçar no PyPI (ex.: 0.5.9) -- obrigatório, sem default de propósito (ver nota abaixo)'
         required: true
         # ANTES: default: '2.5.2' -- um valor fixo que ficava desatualizado
         # a cada release e nunca era atualizado junto. Sem perceber, dar
@@ -60,6 +60,26 @@ jobs:
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "Versão que será injetada: $VERSION"
+
+      - name: Confere a tag contra o __version__ (release)
+        # Numa release publicada, a tag tem de ser exatamente o
+        # __version__ do código da tag: divergiu, não publica nada
+        # (antes publicava o __version__ do arquivo ignorando a tag).
+        # O dispatch manual fica fora: lá forçar a versão é o objetivo
+        # e o passo seguinte sobrescreve o __version__ de propósito.
+        if: github.event_name != 'workflow_dispatch'
+        run: |
+          CODIGO="$(python - <<'PY'
+          import re
+          texto = open('tidal_dl/__init__.py', encoding='utf-8').read()
+          print(re.search(r'^__version__ = "([^"]+)"', texto, re.MULTILINE).group(1))
+          PY
+          )"
+          if [ "$VERSION" != "$CODIGO" ]; then
+            echo "Tag v$VERSION diverge do __version__ $CODIGO em tidal_dl/__init__.py; publicação abortada." >&2
+            exit 1
+          fi
+          echo "Tag e __version__ conferem: $VERSION"
 
       - name: Sobrescreve __version__ no dispatch manual
         # ANTES: esse valor era calculado e guardado em $VERSION, mas nunca

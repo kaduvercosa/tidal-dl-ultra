@@ -30,9 +30,9 @@ jobs:
       - name: Compile all Python modules
         run: python -m compileall -q tidal_dl tests
 
-      # Política declarada no pyproject.toml ([tool.ruff.lint]: E9,F),
-      # varrendo o repositório inteiro. Sem `ruff format --check` por
-      # enquanto: 107 arquivos seriam reformatados de uma vez (churn
-      # grande); a formatação continua no workflow manual ruff-autofix.
+      # Política declarada no pyproject.toml ([tool.ruff.lint]:
+      # E,W,F,B,I, ignorando só E501), varrendo o repositório inteiro.
+      # Sem `ruff format --check` por enquanto (churn grande); a
+      # formatação continua no workflow manual ruff-autofix.
       - name: Lint whole repository
         run: ruff check .
