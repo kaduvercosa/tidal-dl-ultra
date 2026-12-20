@@ -9,6 +9,9 @@
 - Destinos de áudio e vídeo são testados antes da transferência; indisponibilidade usa o default do dispositivo/runtime nesta operação, com aviso, sem alterar a configuração.
 - Áudio, tags e LRC passam por staging; falhas de armazenamento não marcam sucesso nem provocam troca de destino, downgrade de qualidade ou retry de rede, e o arquivo final existente não é sobrescrito.
 
+### Alterado
+- Downloads paralelos (álbum/playlist, com pipeline e `--adaptive-workers`) e os retroativos `tags`/`lyrics` rodam num pool de workers fixos com backpressure do ultra-core (`run_pool`, fila limitada): nenhuma tarefa/coroutine por faixa/arquivo é criada antes da vez do item, então lote grande não materializa o lote inteiro em memória. Ordem dos resultados, limites (`--concurrency`/`max_workers`, máximo efetivo 3 nos retroativos), árvore de downloads, falha por faixa como resultado de erro, exceção fatal cancelando o resto (item ainda na fila nem começa, inclusive erro de saída nos retroativos) e Ctrl+C (saída 130, `KeyboardInterrupt` relançado no chamador) continuam como eram. Dependência sobe para `ultra-core>=0.9.0,<0.10`.
+
 ## [0.5.8.3] - 2026-12-18
 
 - **Download experimental pela API v2:** `dl --api-v2-download` testa o

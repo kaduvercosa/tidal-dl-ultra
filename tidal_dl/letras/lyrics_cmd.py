@@ -514,8 +514,6 @@ async def cmd_lyrics(
                 )
             )
 
-        semaforo = asyncio.Semaphore(workers)
-
         async def processar_refazer(titulo: str, indice: int, path: str, info: Any) -> str:
             """``--refazer-pausas`` de um arquivo; devolve o status."""
             from ultra_core.letras.engine import pause_marks  # noqa: PLC0415
@@ -606,124 +604,137 @@ async def cmd_lyrics(
             return "pausas_refeitas"
 
         async def processar(index: int, path: str) -> None:
-            async with semaforo:
-                status = "ok"
-                try:
-                    info = await asyncio.to_thread(read_audio_info, path)
-                    titulo = f"{info.artist} - {info.title}".strip(" -") or os.path.basename(path)
-                    if refazer:
-                        status = await processar_refazer(titulo, index, path, info)
-                    elif not info.artist or not info.title:
+            status = "ok"
+            try:
+                info = await asyncio.to_thread(read_audio_info, path)
+                titulo = f"{info.artist} - {info.title}".strip(" -") or os.path.basename(path)
+                if refazer:
+                    status = await processar_refazer(titulo, index, path, info)
+                elif not info.artist or not info.title:
+                    stats["missing"] += 1
+                    status = "sem_tags"
+                    bloco(titulo, index, "atencao", "tags ARTIST/TITLE ausentes")
+                elif info.has_lyrics and not force and embed:
+                    # Com embed_lyrics=false o alvo é o .lrc: letra
+                    # embutida existente não pula a geração dele.
+                    stats["skipped"] += 1
+                    status = "ja_tinha"
+                    bloco(
+                        titulo, index, "inalterado", "já tem letra embutida (use --force para substituir)"
+                    )
+                else:
+                    resposta = None
+                    if api is not None and info.track_id:
+                        resposta = await api.get_lyrics(info.track_id)
+                    resultado = await buscador.buscar(
+                        resposta_tidal=resposta,
+                        artist=info.artist,
+                        title=info.title,
+                        album=info.album,
+                        isrc=info.isrc,
+                        fallback=fallback,
+                    )
+                    plain, synced = resultado.plain, resultado.lrc or ""
+                    if only_synced and not synced:
+                        plain = ""  # só sincronizada, como no download
+                    if not plain and not synced:
                         stats["missing"] += 1
-                        status = "sem_tags"
-                        bloco(titulo, index, "atencao", "tags ARTIST/TITLE ausentes")
-                    elif info.has_lyrics and not force and embed:
-                        # Com embed_lyrics=false o alvo é o .lrc: letra
-                        # embutida existente não pula a geração dele.
-                        stats["skipped"] += 1
-                        status = "ja_tinha"
-                        bloco(
-                            titulo, index, "inalterado", "já tem letra embutida (use --force para substituir)"
-                        )
-                    else:
-                        resposta = None
-                        if api is not None and info.track_id:
-                            resposta = await api.get_lyrics(info.track_id)
-                        resultado = await buscador.buscar(
-                            resposta_tidal=resposta,
-                            artist=info.artist,
-                            title=info.title,
-                            album=info.album,
-                            isrc=info.isrc,
-                            fallback=fallback,
-                        )
-                        plain, synced = resultado.plain, resultado.lrc or ""
-                        if only_synced and not synced:
-                            plain = ""  # só sincronizada, como no download
-                        if not plain and not synced:
-                            stats["missing"] += 1
-                            status = "sem_letra"
-                            if only_synced and resultado.plain:
-                                bloco(
-                                    titulo,
-                                    index,
-                                    "atencao",
-                                    "só letra plana encontrada e "
-                                    "only_synced_lyrics (só sincronizada) "
-                                    "está ligado; nada gravado",
-                                )
-                            else:
-                                bloco(titulo, index, "atencao", "nenhum provedor encontrou letra")
-                        elif not embed and not (synced and save_lrc):
-                            # embed_lyrics=false e sem .lrc para gravar:
-                            # achou, mas o config manda não gravar nada.
-                            stats["found"] += 1
-                            stats["skipped"] += 1
-                            status = "sem_gravar"
+                        status = "sem_letra"
+                        if only_synced and resultado.plain:
                             bloco(
                                 titulo,
                                 index,
                                 "atencao",
-                                "letra encontrada, mas embed_lyrics está "
-                                "desligado e não há .lrc para gravar; "
-                                "nada gravado",
+                                "só letra plana encontrada e "
+                                "only_synced_lyrics (só sincronizada) "
+                                "está ligado; nada gravado",
+                            )
+                        else:
+                            bloco(titulo, index, "atencao", "nenhum provedor encontrou letra")
+                    elif not embed and not (synced and save_lrc):
+                        # embed_lyrics=false e sem .lrc para gravar:
+                        # achou, mas o config manda não gravar nada.
+                        stats["found"] += 1
+                        stats["skipped"] += 1
+                        status = "sem_gravar"
+                        bloco(
+                            titulo,
+                            index,
+                            "atencao",
+                            "letra encontrada, mas embed_lyrics está "
+                            "desligado e não há .lrc para gravar; "
+                            "nada gravado",
+                            [("Fonte", resultado.source)],
+                        )
+                    else:
+                        stats["found"] += 1
+                        if dry:
+                            destino = "letra embutida" if embed else "só o .lrc"
+                            bloco(
+                                titulo,
+                                index,
+                                "alterado",
+                                f"encontraria letra (gravaria {destino})",
                                 [("Fonte", resultado.source)],
                             )
                         else:
-                            stats["found"] += 1
-                            if dry:
-                                destino = "letra embutida" if embed else "só o .lrc"
-                                bloco(
-                                    titulo,
-                                    index,
-                                    "alterado",
-                                    f"encontraria letra (gravaria {destino})",
-                                    [("Fonte", resultado.source)],
+                            snap = (
+                                await asyncio.to_thread(diario.snapshot, path)
+                                if diario is not None
+                                else None
+                            )
+                            if embed:
+                                await asyncio.to_thread(
+                                    write_lyrics,
+                                    path,
+                                    plain,
+                                    synced,
+                                    resultado.source,
+                                    resultado.language,
+                                    resultado.bilingual,
                                 )
-                            else:
-                                snap = (
-                                    await asyncio.to_thread(diario.snapshot, path)
-                                    if diario is not None
-                                    else None
+                            if synced and save_lrc:
+                                lrc_path = os.path.splitext(path)[0] + ".lrc"
+                                await asyncio.to_thread(
+                                    _gravar_lrc,
+                                    lrc_path,
+                                    synced,
+                                    resultado.source,
+                                    resultado.language,
                                 )
-                                if embed:
-                                    await asyncio.to_thread(
-                                        write_lyrics,
-                                        path,
-                                        plain,
-                                        synced,
-                                        resultado.source,
-                                        resultado.language,
-                                        resultado.bilingual,
-                                    )
-                                if synced and save_lrc:
-                                    lrc_path = os.path.splitext(path)[0] + ".lrc"
-                                    await asyncio.to_thread(
-                                        _gravar_lrc,
-                                        lrc_path,
-                                        synced,
-                                        resultado.source,
-                                        resultado.language,
-                                    )
-                                if diario is not None:
-                                    await asyncio.to_thread(diario.record, snap)
-                                stats["updated"] += 1
-                                bloco(
-                                    titulo,
-                                    index,
-                                    "alterado",
-                                    "letra atualizada",
-                                    [("Fonte", resultado.source)],
-                                )
-                except Exception as exc:
-                    stats["failed"] += 1
-                    status = "falha"
-                    bloco(os.path.basename(path), index, "erro", str(exc), [("Arquivo", path)])
-                if progresso is not None:
-                    progresso.record(path, status)
+                            if diario is not None:
+                                await asyncio.to_thread(diario.record, snap)
+                            stats["updated"] += 1
+                            bloco(
+                                titulo,
+                                index,
+                                "alterado",
+                                "letra atualizada",
+                                [("Fonte", resultado.source)],
+                            )
+            except Exception as exc:
+                stats["failed"] += 1
+                status = "falha"
+                bloco(os.path.basename(path), index, "erro", str(exc), [("Arquivo", path)])
+            if progresso is not None:
+                progresso.record(path, status)
+
+        async def executar(indice: int, path: str) -> None:
+            await processar(indice + 1, path)
 
         try:
-            await asyncio.gather(*(processar(i, p) for i, p in enumerate(files, start=1)))
+            # Pool com backpressure via run_limited (workers fixos +
+            # fila limitada, sem tarefa/coroutine por arquivo). Falha
+            # de arquivo já vira stats/bloco dentro de processar;
+            # exceção que escapa dele (ex.: BrokenPipeError ao imprimir
+            # o bloco, com o leitor do pipe fechado) é fatal: cancela
+            # os arquivos ainda na fila em vez de continuar gravando
+            # sem conseguir imprimir, e sobe aqui. Ctrl+C idem, como
+            # KeyboardInterrupt (130). Import tardio: o downloader é
+            # pesado e o CLI já importa os retroativos sob demanda.
+            from tidal_dl.downloads.downloader import run_limited  # noqa: PLC0415
+
+            await run_limited(files, executar, workers)
         except KeyboardInterrupt:
             ui.warn("Interrompido. Rode de novo com --resume para continuar.")
             return 130

@@ -298,7 +298,7 @@ def test_download_parts_bts(tmp_path):
 
 
 def test_adaptive_workers_corta_e_sobe():
-    async def job(resultado):
+    async def job(indice, resultado):
         return resultado
 
     resultados = [
@@ -306,7 +306,7 @@ def test_adaptive_workers_corta_e_sobe():
         TrackResult(2, "B", success=True),
         TrackResult(3, "C", success=True),
     ]
-    feitos = run(run_limited([job(r) for r in resultados], 2, adaptive=True))
+    feitos = run(run_limited(resultados, job, 2, adaptive=True))
     assert [r.track_id for r in feitos] == [1, 2, 3]
 
 
