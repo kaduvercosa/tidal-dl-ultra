@@ -122,6 +122,19 @@ ignore_missing_imports = true
 module = ["keyring", "keyring.*", "platformdirs", "platformdirs.*"]
 ignore_missing_imports = true
 
+# Extras opcionais importados com guarda (try/except): cryptography (extra
+# video, segmentos HLS AES-128 em downloads/hls.py) e rapidfuzz (extra
+# speed, match fuzzy em auxiliares/fuzzy.py -- hoje mascarado pela baseline
+# ignore_errors do módulo, mas o override mantém o mypy limpo quando ele
+# sair da baseline). Sem os overrides, `mypy tidal_dl` acusa
+# import-not-found em ambiente sem os extras (ex.: só dev-full/a-Shell); o
+# CI de qualidade instala o extra video e não via o furo. O brotli (extra
+# speed) não é importado pelo código -- só o httpx o usa se presente -- e
+# não precisa de override.
+[[tool.mypy.overrides]]
+module = ["cryptography", "cryptography.*", "rapidfuzz", "rapidfuzz.*"]
+ignore_missing_imports = true
+
 [[tool.mypy.overrides]]
 module = [
     "tidal_dl.cli",
