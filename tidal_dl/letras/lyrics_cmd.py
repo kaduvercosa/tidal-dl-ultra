@@ -727,8 +727,9 @@ async def cmd_lyrics(
             # fila limitada, sem tarefa/coroutine por arquivo). Falha
             # de arquivo já vira stats/bloco dentro de processar;
             # exceção que escapa dele (ex.: BrokenPipeError ao imprimir
-            # o bloco, com o leitor do pipe fechado) é fatal: cancela
-            # os arquivos ainda na fila em vez de continuar gravando
+            # o bloco, com o leitor do pipe fechado) é fatal via
+            # is_fatal do pool do ultra-core 0.9.1: cancela os
+            # arquivos ainda na fila em vez de continuar gravando
             # sem conseguir imprimir, e sobe aqui. Ctrl+C idem, como
             # KeyboardInterrupt (130). Import tardio: o downloader é
             # pesado e o CLI já importa os retroativos sob demanda.

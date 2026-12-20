@@ -3,8 +3,11 @@
 O lote entra como itens + ``worker(indice, item)``: workers fixos e fila
 limitada (``limit * 2``), sem tarefa/coroutine por faixa. A semântica de
 falha é a de sempre -- falha de faixa volta como resultado de erro do
-job; exceção que escapa do worker é fatal (cancela o resto e sobe);
-cancelamento/Ctrl+C propagam sem deixar tarefa órfã.
+job; exceção que escapa do worker é fatal via ``is_fatal`` do
+ultra-core 0.9.1 (cancela o resto e sobe a original, sem supervisor/
+barreira/tradução locais no tidal); cancelamento/Ctrl+C propagam sem
+deixar tarefa órfã. Os casos fatais/cancelamento rodam nos dois
+caminhos do núcleo: TaskGroup (3.11+) e manual forçado (3.10).
 """
 
 import asyncio
@@ -17,6 +20,19 @@ from tidal_dl.exceptions import AuthenticationError
 
 def run(c):
     return asyncio.run(c)
+
+
+# Os dois caminhos de orquestração do núcleo: TaskGroup (3.11+) e
+# manual (3.10, forçado trocando ``_TaskGroup`` por None). O contrato
+# fatal/cancelamento tem de ser o mesmo nos dois.
+ambos_caminhos = pytest.mark.parametrize(
+    "manual", [False, True], ids=["taskgroup", "manual-3.10"]
+)
+
+
+def forcar_caminho(manual, monkeypatch):
+    if manual:
+        monkeypatch.setattr(ultra_core.pool, "_TaskGroup", None)
 
 
 def test_backpressure_produtor_bloqueia_com_fila_cheia():
@@ -79,7 +95,9 @@ def test_falha_de_item_como_resultado_nao_cancela_o_lote():
     assert [r.success for r in out] == [True, False, True, False, True, False]
 
 
-def test_excecao_fatal_cancela_restantes_e_sobe_a_original():
+@ambos_caminhos
+def test_excecao_fatal_cancela_restantes_e_sobe_a_original(manual, monkeypatch):
+    forcar_caminho(manual, monkeypatch)
     feitos = []
     cancelados = []
 
@@ -97,13 +115,16 @@ def test_excecao_fatal_cancela_restantes_e_sobe_a_original():
     with pytest.raises(AuthenticationError, match="sessão morta"):
         run(run_limited(range(10), job, 3))
     # Nada além do item fatal concluiu: quem já estava em voo foi
-    # cancelado e quem ainda não tinha começado nem começa (a barreira
-    # do fatal no worker), com a limpeza terminada antes de subir.
+    # cancelado e quem ainda não tinha começado nem começa (o pool do
+    # núcleo fecha a porta no primeiro fatal), com a limpeza
+    # terminada antes de subir.
     assert feitos == []
     assert set(cancelados) <= {1, 2}
 
 
-def test_cancelamento_externo_propaga_sem_orfas():
+@ambos_caminhos
+def test_cancelamento_externo_propaga_sem_orfas(manual, monkeypatch):
+    forcar_caminho(manual, monkeypatch)
     async def cenario():
         iniciados = []
         encerrados = []
@@ -131,7 +152,9 @@ def test_cancelamento_externo_propaga_sem_orfas():
     run(cenario())
 
 
-def test_keyboard_interrupt_do_worker_propaga_e_cancela_restantes():
+@ambos_caminhos
+def test_keyboard_interrupt_do_worker_propaga_e_cancela_restantes(manual, monkeypatch):
+    forcar_caminho(manual, monkeypatch)
     # Ctrl+C durante o download: o job levanta KeyboardInterrupt (via
     # abort_event) e ele tem de subir -- é o caminho da saída 130 --
     # cancelando os demais, sem virar resultado nem CancelledError.
@@ -171,17 +194,17 @@ def test_lote_vazio_e_mais_workers_que_itens():
     assert run(run_limited(["x"], job, 8)) == ["x"]
 
 
-@pytest.mark.parametrize("manual", [False, True], ids=["taskgroup", "manual-3.10"])
+@ambos_caminhos
 def test_keyboard_interrupt_chega_como_keyboard_interrupt_no_await(manual, monkeypatch):
-    # Regressão (review do PR #96): KeyboardInterrupt escapando da
-    # tarefa do pool não chegava ao chamador como ele mesmo -- no
-    # caminho manual (Python 3.10) o await recebia CancelledError e o
-    # except KeyboardInterrupt do álbum/playlist (saída 130) não
-    # rodava; no TaskGroup (3.11+) derrubava a tarefa principal por
-    # fora da cadeia de await. O tipo tem de ser observado DENTRO da
-    # corrotina principal, não fora do asyncio.run.
-    if manual:
-        monkeypatch.setattr(ultra_core.pool, "_TaskGroup", None)
+    # Regressão (review do PR #96, agora pelo núcleo 0.9.1 sem tradução
+    # local): KeyboardInterrupt do worker chega ao chamador como ele
+    # mesmo nos dois caminhos -- no manual (Python 3.10) o await não
+    # pode receber CancelledError (o except KeyboardInterrupt do
+    # álbum/playlist, saída 130, não rodaria) e no TaskGroup (3.11+)
+    # não pode derrubar a tarefa principal por fora da cadeia de
+    # await. O tipo tem de ser observado DENTRO da corrotina
+    # principal, não fora do asyncio.run.
+    forcar_caminho(manual, monkeypatch)
     feitos = []
 
     async def principal():
@@ -199,7 +222,9 @@ def test_keyboard_interrupt_chega_como_keyboard_interrupt_no_await(manual, monke
     assert feitos == []
 
 
-def test_erro_de_saida_fatal_nao_processa_arquivos_na_fila():
+@ambos_caminhos
+def test_erro_de_saida_fatal_nao_processa_arquivos_na_fila(manual, monkeypatch):
+    forcar_caminho(manual, monkeypatch)
     # Regressão (review do PR #96): nos retroativos tags/lyrics, uma
     # exceção que escapa do processar (ex.: BrokenPipeError ao
     # imprimir o bloco, leitor do pipe fechado) não pode virar item
@@ -218,10 +243,12 @@ def test_erro_de_saida_fatal_nao_processa_arquivos_na_fila():
     assert gravados == ["arq0.flac"]
 
 
-def test_cancelled_error_espontaneo_do_worker_continua_cancelamento():
-    # CancelledError levantado pelo próprio worker não é fatal
-    # guardado nem vira outro tipo: chega ao await como cancelamento
-    # e os itens em voo são encerrados, sem órfãs.
+@ambos_caminhos
+def test_cancelled_error_espontaneo_do_worker_continua_cancelamento(manual, monkeypatch):
+    forcar_caminho(manual, monkeypatch)
+    # CancelledError levantado pelo próprio worker é fatal do núcleo
+    # e não vira outro tipo: chega ao await como cancelamento e os
+    # itens em voo são encerrados, sem órfãs.
     async def principal():
         encerrados = []
 
@@ -245,3 +272,97 @@ def test_cancelled_error_espontaneo_do_worker_continua_cancelamento():
         assert pendentes == []
 
     run(principal())
+
+
+@ambos_caminhos
+def test_excecao_generica_que_escapa_eh_fatal_com_fila_cheia(manual, monkeypatch):
+    # O predicado is_fatal do tidal marca qualquer exceção que escapa
+    # do worker (falha comum já virou TrackResult/stats dentro do
+    # job): disco cheio no meio do lote cancela o resto, item na fila
+    # nem começa e a fila cheia não trava o encerramento.
+    forcar_caminho(manual, monkeypatch)
+    iniciados = []
+
+    async def job(indice, item):
+        iniciados.append(item)
+        if item == 0:
+            raise OSError(28, "No space left on device")
+        await asyncio.sleep(0.05)
+        return item
+
+    with pytest.raises(OSError, match="No space left"):
+        run(run_limited(range(20), job, 2))
+    assert set(iniciados) <= {0, 1}
+
+
+@ambos_caminhos
+def test_system_exit_do_worker_propaga_como_ele_mesmo(manual, monkeypatch):
+    forcar_caminho(manual, monkeypatch)
+    feitos = []
+
+    async def job(indice, item):
+        if item == 0:
+            raise SystemExit(3)
+        await asyncio.sleep(0.05)
+        feitos.append(item)
+        return item
+
+    with pytest.raises(SystemExit) as excinfo:
+        run(run_limited(range(6), job, 3))
+    assert excinfo.value.code == 3
+    assert feitos == []
+
+
+@ambos_caminhos
+def test_erro_do_iteravel_eh_fatal_e_cancela_em_voo(manual, monkeypatch):
+    # Erro ao produzir item (ex.: lista preguiçosa de faixas quebrando
+    # no meio) é fatal do núcleo: sobe como ele mesmo, sem virar
+    # resultado parcial, e quem estava em voo é encerrado.
+    forcar_caminho(manual, monkeypatch)
+    encerrados = []
+
+    def itens():
+        yield 0
+        yield 1
+        raise RuntimeError("catálogo quebrou no meio")
+
+    async def job(indice, item):
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            encerrados.append(item)
+            raise
+        return item
+
+    with pytest.raises(RuntimeError, match="catálogo quebrou"):
+        run(run_limited(itens(), job, 2))
+    assert set(encerrados) <= {0, 1}
+
+
+@ambos_caminhos
+def test_fatal_no_adaptativo_nao_comeca_quem_esperava_vaga(manual, monkeypatch):
+    # Com --adaptive-workers o gate começa com no máximo 2 executando;
+    # quem espera vaga no gate não pode começar depois do fatal (o
+    # pool cancela os consumidores, inclusive os em espera).
+    forcar_caminho(manual, monkeypatch)
+    iniciados = []
+
+    async def job(indice, item):
+        iniciados.append(item)
+        if item == 0:
+            await asyncio.sleep(0.01)
+            raise AuthenticationError("sessão morta")
+        await asyncio.sleep(0.05)
+        return TrackResult(item, str(item), success=True)
+
+    with pytest.raises(AuthenticationError, match="sessão morta"):
+        run(run_limited(range(10), job, 6, adaptive=True))
+    assert set(iniciados) <= {0, 1}
+
+
+def test_predicado_is_fatal_marca_toda_excecao_que_escapa():
+    from tidal_dl.downloads.downloader import _excecao_do_worker_eh_fatal
+
+    assert _excecao_do_worker_eh_fatal(AuthenticationError("x")) is True
+    assert _excecao_do_worker_eh_fatal(BrokenPipeError("x")) is True
+    assert _excecao_do_worker_eh_fatal(OSError(28, "disco cheio")) is True
