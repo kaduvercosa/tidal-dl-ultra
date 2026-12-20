@@ -670,19 +670,23 @@ def _download_error_text(exc: BaseException) -> str:
     return message
 
 
-class _FatalDoPool(Exception):
-    """Marcador interno: o worker levantou a exceção fatal guardada.
+def _excecao_do_worker_eh_fatal(exc: BaseException) -> bool:
+    """Predicado ``is_fatal`` do pool: exceção que escapa é fatal.
 
-    ``KeyboardInterrupt``/``SystemExit`` que escapam de uma tarefa do
-    pool não chegam ao chamador como eles mesmos (no caminho manual do
-    Python 3.10 viram ``CancelledError`` no ``await``; no ``TaskGroup``
-    do 3.11+ derrubam a tarefa principal por fora da cadeia de
-    ``await``). Por isso o worker intercepta qualquer ``BaseException``
-    que não seja cancelamento, guarda a original e levanta este
-    marcador -- uma ``Exception`` comum, que o pool coleta como item --
-    para ``run_limited`` relançar a original no chamador, após a
-    limpeza do pool. Nunca escapa de ``run_limited``.
+    Falha comum de item nunca chega aqui como exceção: o job de
+    download a converte em ``TrackResult`` de erro e os retroativos
+    ``tags``/``lyrics`` a convertem em stats/bloco dentro do
+    ``processar``. O que escapa do worker é o que não dá para seguir
+    tentando no resto do lote -- ``AuthenticationError``/
+    ``PreviewOnly`` (sessão morta, relançados pelo job), erro de
+    saída (``BrokenPipeError`` ao imprimir, sem leitor do pipe),
+    disco cheio e afins. É o comportamento aprovado de sempre do
+    ``run_limited``; quem executa o fail-fast agora é o pool do
+    ultra-core 0.9.1 (para de puxar/começar item, cancela os em voo
+    uma vez, aguarda a limpeza e propaga a exceção original), sem
+    supervisor/barreira/tradução locais.
     """
+    return True
 
 
 async def run_limited(
@@ -694,113 +698,70 @@ async def run_limited(
 ) -> list:
     """Roda ``worker(indice, item)`` com no máximo ``limit`` ao mesmo tempo.
 
-    Pool de workers fixos do ultra-core (``run_pool``): ``limit``
+    Pool de workers fixos do ultra-core 0.9.1 (``run_pool``): ``limit``
     consumidores e fila limitada (``limit * 2``) com backpressure -- o
     produtor bloqueia com a fila cheia e nunca se cria uma
     tarefa/coroutine por faixa, nem com lote de 10 mil itens. O
     resultado volta na ordem original dos itens.
 
-    Semântica de falha igual à de sempre: falha de faixa volta como
-    ``TrackResult`` de erro (quem converte é o job); exceção que escapa
-    do ``worker`` (ex.: ``AuthenticationError``, ``BrokenPipeError`` da
-    saída) é fatal -- cancela os itens em voo/na fila e sobe a exceção
-    original, sem tentar o resto do lote com a sessão morta ou sem
+    Semântica de falha igual à de sempre, agora pelo contrato do
+    núcleo: falha de faixa volta como ``TrackResult`` de erro (quem
+    converte é o job); exceção que escapa do ``worker`` é fatal via
+    ``is_fatal=_excecao_do_worker_eh_fatal`` -- o pool cancela os
+    itens em voo, item ainda na fila nem começa e a exceção original
+    sobe, sem tentar o resto do lote com a sessão morta ou sem
     saída. ``KeyboardInterrupt`` do worker (Ctrl+C detectado pelo
-    polling de ``abort_event``, saída 130) idem: é interceptado no
-    worker, guardado e relançado aqui como ``KeyboardInterrupt`` --
-    escapando da tarefa do pool ele chegaria ao chamador como
-    ``CancelledError`` (3.10) ou derrubaria a tarefa principal por
-    fora do ``await`` (``TaskGroup``, 3.11+). Cancelamento externo
-    continua ``CancelledError``, separado do fatal: o pool cancela
-    produtor/consumidores e aguarda a limpeza antes de subir.
+    polling de ``abort_event``, saída 130), ``SystemExit`` e
+    ``CancelledError`` espontâneo também são fatais do núcleo e
+    chegam ao chamador como eles mesmos, nos caminhos TaskGroup
+    (3.11+) e manual (3.10) -- não capturar o ``CancelledError`` do
+    pool como falha comum: cancelamento externo propaga como
+    ``CancelledError`` após a limpeza, p/ o ``asyncio.run`` traduzir
+    o Ctrl+C do terminal.
 
     Com ``adaptive`` (--adaptive-workers): falha de rede corta o limite
     pela metade (mínimo 1) e 4 downloads bons seguidos sobem 1, nunca
     acima do teto inicial — mesma regra do qobuz. O gate adaptativo
     mora dentro do worker do pool: os consumidores são ``limit``, mas
     só ``estado["atual"]`` executam por vez (começa em no máximo 2).
+    Quem espera vaga no gate é cancelado pelo pool se um fatal ou o
+    cancelamento externo encerrar o lote: item novo não começa.
     """
     teto = max(1, limit)
+    if not adaptive:
+        return await run_pool(
+            items, worker, workers=teto, is_fatal=_excecao_do_worker_eh_fatal
+        )
+
     estado = {"atual": min(2, teto), "rodando": 0, "bons": 0}
     cond = asyncio.Condition()
-    # Primeira exceção fatal: cancela o pool e é relançada no lugar do
-    # CancelledError que o cancelamento do pool produz.
-    fatal: list[BaseException] = []
-    tarefa_pool: Optional[asyncio.Task] = None
 
     async def executar(indice: int, item: Any) -> Any:
-        if fatal:
-            # Fatal já conhecido: não começa item novo da fila. O
-            # cancelamento do pool é assíncrono e o consumidor poderia
-            # retirar o próximo item (fila.get com item pronto não
-            # cede o laço) e processá-lo antes de o cancelamento ser
-            # entregue -- ex.: gravar mais um arquivo do retroativo
-            # depois do BrokenPipeError.
-            raise _FatalDoPool
-        if adaptive:
-            async with cond:
-                while estado["rodando"] >= estado["atual"]:
-                    await cond.wait()
-                estado["rodando"] += 1
+        async with cond:
+            while estado["rodando"] >= estado["atual"]:
+                await cond.wait()
+            estado["rodando"] += 1
         try:
-            if fatal:
-                # Fatal enquanto esperava vaga no gate adaptativo.
-                raise _FatalDoPool
             resultado = await worker(indice, item)
-        except asyncio.CancelledError:
-            # Cancelamento (externo ou espontâneo do worker) não é
-            # fatal guardado nem cancela o pool de novo -- um segundo
-            # cancel() interromperia a limpeza assíncrona de quem já
-            # está encerrando. Propaga como cancelamento.
-            raise
-        except BaseException as exc:
-            # Fatal, inclusive KeyboardInterrupt/SystemExit: guarda a
-            # original, cancela o pool e levanta o marcador interno
-            # (ver _FatalDoPool) em vez de deixar a exceção escapar
-            # da tarefa do pool.
-            if not fatal:
-                fatal.append(exc)
-                if tarefa_pool is not None and not tarefa_pool.done():
-                    tarefa_pool.cancel()
-            raise _FatalDoPool from None
         finally:
-            if adaptive:
-                async with cond:
-                    estado["rodando"] -= 1
-                    cond.notify_all()
-        if adaptive:
             async with cond:
-                if _falha_de_rede(resultado):
-                    estado["atual"] = max(1, estado["atual"] // 2)
-                    estado["bons"] = 0
-                elif getattr(resultado, "success", False):
-                    estado["bons"] += 1
-                    if estado["bons"] >= 4 and estado["atual"] < teto:
-                        estado["atual"] += 1
-                        estado["bons"] = 0
+                estado["rodando"] -= 1
                 cond.notify_all()
+        async with cond:
+            if _falha_de_rede(resultado):
+                estado["atual"] = max(1, estado["atual"] // 2)
+                estado["bons"] = 0
+            elif getattr(resultado, "success", False):
+                estado["bons"] += 1
+                if estado["bons"] >= 4 and estado["atual"] < teto:
+                    estado["atual"] += 1
+                    estado["bons"] = 0
+            cond.notify_all()
         return resultado
 
-    tarefa_pool = asyncio.ensure_future(run_pool(items, executar, workers=teto))
-    try:
-        resultados = await tarefa_pool
-    except BaseException as exc:
-        # Fatal (cancelamos o pool), cancelamento externo ou Ctrl+C:
-        # garante produtor/consumidores encerrados antes de propagar,
-        # sem deixar tarefa órfã baixando atrás do resumo parcial.
-        if not tarefa_pool.done():
-            tarefa_pool.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await tarefa_pool
-        if fatal and isinstance(exc, asyncio.CancelledError):
-            raise fatal[0] from None
-        raise
-    if fatal:
-        # O lote terminou antes de o cancelamento fazer efeito (ex.:
-        # fatal no último item): a exceção guardada manda, não o
-        # resultado parcial com a exceção como item do pool.
-        raise fatal[0]
-    return resultados
+    return await run_pool(
+        items, executar, workers=teto, is_fatal=_excecao_do_worker_eh_fatal
+    )
 
 
 async def _executar_job(indice: int, job: Callable[[], Awaitable[Any]]) -> Any:

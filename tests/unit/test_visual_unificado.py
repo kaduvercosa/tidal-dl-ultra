@@ -362,7 +362,7 @@ def test_sem_cor_sem_ansi(tmp_path, capsys, monkeypatch):
     assert "\x1b[" not in capsys.readouterr().out
 
 
-def test_dependencia_ultra_core_090():
+def test_dependencia_ultra_core_091():
     raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     with open(os.path.join(raiz, "pyproject.toml"), encoding="utf-8") as fh:
-        assert "ultra-core>=0.9.0,<0.10" in fh.read()
+        assert "ultra-core>=0.9.1,<0.10" in fh.read()
