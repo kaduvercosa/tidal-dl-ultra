@@ -116,6 +116,10 @@ class ColoredArgumentParser(argparse.ArgumentParser):
                 settings = TidalDLSettings.from_config(paths["config_file"])
             except Exception:
                 settings = TidalDLSettings()
+            if settings.accent_color:
+                from tidal_dl import ui
+
+                ui.configure(accent=settings.accent_color)
             welcome.print_welcome(self, paths, settings)
             return
         destino.write(self.format_help())

@@ -155,6 +155,22 @@ def check_config(config_file: str) -> list[Check]:
         out.append(Check(PASS, "Valores do config", "válidos"))
     except Exception as exc:
         out.append(Check(FAIL, "Valores do config", str(exc)))
+    # accent_color inválido não bloqueia nada (cai na cor padrão com
+    # aviso), mas o doctor aponta: é o lugar de descobrir o porquê da
+    # cor diferente da escrita no config.ini. Nome válido não é aviso.
+    try:
+        from tidal_dl.configuracao.accent import normalizar_accent
+        from tidal_dl.configuracao.settings import SECTION
+
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg.read(config_file, encoding="utf-8")
+        secao = SECTION if cfg.has_section(SECTION) else "DEFAULT"
+        bruto = cfg.get(secao, "accent_color", fallback="")
+        _aplicado, aviso = normalizar_accent(bruto)
+        if aviso:
+            out.append(Check(WARN, "accent_color", aviso))
+    except Exception:
+        pass  # config ilegível já virou FAIL acima; doctor não cai por isso
     return out
 
 

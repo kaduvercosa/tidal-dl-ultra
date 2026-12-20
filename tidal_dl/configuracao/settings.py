@@ -8,7 +8,10 @@ A leitura migra as chaves antigas dos dois programas (``default_quality``,
 ``cover_size`` -> ``embedded_art_size``/``saved_art_size``,
 ``default_folder`` -> ``directory``): a chave nova manda quando existe, a
 antiga continua valendo quando é a única presente, e nenhum config.ini
-existente precisa mudar. Valor inválido é erro claro nomeando a chave.
+existente precisa mudar. Valor inválido é erro claro nomeando a chave --
+com uma exceção: ``accent_color`` é cosmético e nunca bloqueia comando
+(nome de cor básico vale e é aplicado; inválido cai na cor padrão com
+aviso, ver ``configuracao/accent.py``).
 
 Só o que a plataforma impõe fica fora da tabela comum, como extras do
 Tidal: vídeo (``video_directory``/``video_quality``/``remux``), a cascata
@@ -39,6 +42,7 @@ from tidal_dl.auxiliares.utils import (
     normalizar_pasta_download,
     validate_template,
 )
+from tidal_dl.configuracao.accent import resolver_accent
 from tidal_dl.configuracao.constants import (
     DEFAULT_FOLDER,
     DEFAULT_PLAYLIST_FOLDER,
@@ -467,6 +471,9 @@ class TidalDLSettings:
                     raise ConfigError(str(exc)) from exc
 
     def validate(self) -> None:
+        # accent_color nunca é erro: nome válido vira o RGB da cor e
+        # inválido vira a cor padrão com aviso (configuracao/accent.py).
+        self.accent_color = resolver_accent(self.accent_color)
         self._normalizar_pastas(estrito=True)
         if self.quality not in QUALITY_MAP:
             raise ConfigError(f"quality inválida: {self.quality} (use 0-4)")
@@ -547,6 +554,17 @@ class TidalDLSettings:
         try:
             cfg = ler_config(config_file)
             secao = secao_padrao(cfg, SECTION)
+            # accent_color resolvido ANTES da tabela do núcleo: o
+            # ultra-core 0.9.1 só aceita R;G;B e levantava ErroConfig
+            # para "red"/inválido, bloqueando até o login. Nome válido
+            # vira o RGB da cor; inválido, a cor padrão com aviso --
+            # só em memória, o config.ini do usuário não é reescrito.
+            if cfg.has_option(secao, "accent_color"):
+                cfg.set(
+                    secao,
+                    "accent_color",
+                    resolver_accent(cfg.get(secao, "accent_color")),
+                )
             padroes = {
                 nome: (getattr(base, nome) if valor is None else valor)
                 for nome, valor in _PADROES_PROGRAMA.items()

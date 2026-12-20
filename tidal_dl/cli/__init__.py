@@ -770,6 +770,18 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
             if chave.lower() == "quality" and not (valor.isdigit() and 0 <= int(valor) <= 4):
                 ui.error("quality inválido: use 0, 1, 2, 3 ou 4")
                 return 2
+            if chave.lower() == "accent_color":
+                # Nome de cor básico vale: grava o R;G;B canônico (o
+                # núcleo só valida/grava esse formato). Inválido aqui é
+                # erro claro sem gravar -- diferente do valor já no
+                # config.ini, que nunca bloqueia comando nenhum.
+                from tidal_dl.configuracao.accent import normalizar_accent
+
+                aplicado, aviso = normalizar_accent(valor)
+                if aviso:
+                    ui.error(aviso)
+                    return 2
+                valor = aplicado
             antigo = definir(
                 cfg_file,
                 SECTION,
@@ -1263,6 +1275,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         except ConfigError as exc:
             ui.warn(f"{exc} -- mostrando os padrões.")
             settings = TidalDLSettings()
+        if settings.accent_color:
+            ui.configure(accent=settings.accent_color)
         return _config_show(paths["config_file"], settings)
 
     # Primeira vez = sem config.ini OU assistente interrompido no meio
@@ -1299,6 +1313,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     settings = TidalDLSettings.from_config(paths["config_file"])
                 except ConfigError:
                     settings = TidalDLSettings()
+                if settings.accent_color:
+                    ui.configure(accent=settings.accent_color)
                 ui.blank()
                 print_welcome(parser, paths, settings)
             return rc
@@ -1335,6 +1351,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             settings = TidalDLSettings.from_config(paths["config_file"])
         except ConfigError:
             settings = TidalDLSettings()
+        if settings.accent_color:
+            ui.configure(accent=settings.accent_color)
         print_welcome(parser, paths, settings)
         return 0
 
@@ -1397,6 +1415,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                         st_pos = TidalDLSettings.from_config(paths["config_file"])
                     except ConfigError:
                         st_pos = TidalDLSettings()
+                    if st_pos.accent_color:
+                        ui.configure(accent=st_pos.accent_color)
                     ui.blank()
                     print_welcome(parser, paths, st_pos)
                 return rc

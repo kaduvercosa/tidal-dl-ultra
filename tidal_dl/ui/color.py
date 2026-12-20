@@ -36,6 +36,8 @@ from ultra_core.ui.cor import (
     RESET as _RESET,
 )
 
+from tidal_dl.configuracao.accent import resolver_accent as _resolver_accent
+
 try:  # colorama é dependência declarada; sem ela, só o Windows legado perde.
     from colorama import just_fix_windows_console
 
@@ -107,8 +109,11 @@ def _load_accent_texto() -> str:
 
 
 # Lido 1x no import: vale para toda a execução (editar o config.ini no meio
-# de uma execução só muda o accent na próxima, como sempre foi).
-ACCENT = Accent.de_texto(_load_accent_texto(), cor=COLOR_ON)
+# de uma execução só muda o accent na próxima, como sempre foi). Nome de
+# cor básico ("red"/"vermelho") é resolvido para o RGB da cor e inválido
+# cai na cor padrão com aviso -- nunca bloqueia a abertura nem degrada
+# em silêncio (configuracao/accent.py).
+ACCENT = Accent.de_texto(_resolver_accent(_load_accent_texto()), cor=COLOR_ON)
 _ACCENT_RGB = ACCENT.rgb
 _ACCENT = ACCENT.escape
 ACCENT_DARK = ACCENT.escape_escuro
