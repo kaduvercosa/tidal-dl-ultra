@@ -178,8 +178,12 @@ def test_config_show(tmp_path, capsys):
     assert "quality" in capsys.readouterr().out
 
 
-def test_reset_global_roda_o_assistente_uma_unica_vez(monkeypatch, capsys):
+def test_reset_global_roda_o_assistente_uma_unica_vez(monkeypatch, tmp_path, capsys):
     import builtins
+
+    # O assistente com os padrões cria TidalDownloads/ e TIDAL Vídeos/
+    # relativos ao cwd: sem chdir, suja a raiz do repositório.
+    monkeypatch.chdir(tmp_path)
 
     # -r/--reset é o ÚNICO "reset" do programa (o antigo `config --reset`, que
     # só apagava o arquivo sem perguntar nada, foi removido: colidia com esta
@@ -217,6 +221,7 @@ def test_primeira_execucao_roda_assistente_automaticamente(monkeypatch, tmp_path
 
     from tidal_dl.utils import get_config_paths
 
+    monkeypatch.chdir(tmp_path)  # assistente cria as pastas padrão no cwd
     os.remove(get_config_paths()["config_file"])  # simula instalação nova (sem env fixture)
     respostas = iter(["", "", "", "3"] + [""] * 10)
     monkeypatch.setattr(builtins, "input", lambda prompt="": next(respostas, ""))
