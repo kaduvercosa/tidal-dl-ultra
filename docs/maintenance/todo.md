@@ -11,7 +11,7 @@
 
 - [ ] Tirar módulos da baseline do mypy um a um (`cli`, `color`, `core`,
   `downloader`, `favorites_sync`, `fuzzy`, `lyrics_cmd`, `manifest`,
-  `models`, `progress`, `ui`): corrigir os erros e remover da lista em
+  `models`, `progress_tracker`, `ui`): corrigir os erros e remover da lista em
   `[[tool.mypy.overrides]]`. Fora da baseline o mypy está limpo
   (conferido em 2026-12-20; os antigos 3 erros em `tidal_dl/lyrics.py`
   sumiram com a reorganização por domínio).
@@ -20,10 +20,11 @@
   candidatos medidos então: `C4`/`PIE`/`RET`/`FURB` pequenos, `UP`/`SIM`
   médios; `ruff format --check .` continua churn grande — adotar aos
   poucos, sem churn de uma vez).
-- [ ] Colar os workflows preparados em 2026-12-20 (qualidade
-  bloqueante, Dependabot só após checks verdes, PyPI reprovando tag
-  divergente do `__version__`, changelog do qobuz fixado por SHA) e
-  conferir os jobs verdes na aba Actions; o app dos PRs não grava
+- [x] Workflows da fatia dos portões colados pelo dono na master em
+  2026-12-20 (qualidade bloqueante, Dependabot só após checks
+  verdes, PyPI reprovando tag divergente do `__version__`, changelog
+  do qobuz fixado por SHA, comentário do Ruff), conferidos byte a
+  byte contra os preparados; o app dos PRs não grava
   `.github/workflows/`.
 
 ## Concluído recentemente
