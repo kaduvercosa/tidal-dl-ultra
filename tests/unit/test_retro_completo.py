@@ -9,15 +9,15 @@ import json
 import struct
 from types import SimpleNamespace
 
-from ultra_core.tags import gravar_tags, ler_tags
-
-from tidal_dl import lyrics as ly
-from tidal_dl import lyrics_cmd
 from tidal_dl.lyrics_cmd import cmd_lyrics
 from tidal_dl.metadata import vocabulario_tidal
 from tidal_dl.models import Album, Artist, Track
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.tags_cmd import cmd_tags, extrair_ids
+from ultra_core.tags import gravar_tags, ler_tags
+
+from tidal_dl import lyrics as ly
+from tidal_dl import lyrics_cmd
 
 
 def flac_minimo(caminho):

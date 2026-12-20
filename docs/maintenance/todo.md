@@ -15,9 +15,16 @@
   `[[tool.mypy.overrides]]`. Fora da baseline o mypy está limpo
   (conferido em 2026-12-20; os antigos 3 erros em `tidal_dl/lyrics.py`
   sumiram com a reorganização por domínio).
-- [ ] Ampliar a política do Ruff além de `E9,F` (conferido em 2026-12-14:
-  `E,F` completo = 113 apontamentos; `ruff format --check .` reformataria
-  107 arquivos — adotar aos poucos, sem churn de uma vez).
+- [ ] Ampliar a política do Ruff além de `E,W,F,B,I` (degrau de
+  2026-12-20 a partir de `E9,F`, ignorando só `E501`; próximos
+  candidatos medidos então: `C4`/`PIE`/`RET`/`FURB` pequenos, `UP`/`SIM`
+  médios; `ruff format --check .` continua churn grande — adotar aos
+  poucos, sem churn de uma vez).
+- [ ] Colar os workflows preparados em 2026-12-20 (qualidade
+  bloqueante, Dependabot só após checks verdes, PyPI reprovando tag
+  divergente do `__version__`, changelog do qobuz fixado por SHA) e
+  conferir os jobs verdes na aba Actions; o app dos PRs não grava
+  `.github/workflows/`.
 
 ## Concluído recentemente
 

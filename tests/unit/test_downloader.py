@@ -477,7 +477,8 @@ def test_retomada_dash_continua_no_segmento_que_faltava(tmp_path):
     sc.backend.cut["https://cdn/1/seg2.m4s"] = 3
     res = run(sc.downloader().download_album(10))
     assert res.ok and open(res.tracks[0].path, "rb").read()[:4] == b"fLaC"
-    hits = lambda name: sum(1 for c in sc.backend.calls if c[0] == "STREAM" and c[1].endswith(name))
+    def hits(name):
+        return sum(1 for c in sc.backend.calls if c[0] == "STREAM" and c[1].endswith(name))
     assert hits("init.mp4") == 1 and hits("seg1.m4s") == 1 and hits("seg2.m4s") == 2
 
 
@@ -663,11 +664,12 @@ def test_audio_indisponivel_usa_default_so_na_operacao_e_guarda_artefatos(
 def test_video_indisponivel_usa_default_video_e_salva_sidecar_no_fallback(
     tmp_path, monkeypatch, capsys
 ):
-    from tidal_dl.downloads import downloader as downloader_module
+    from fakes import b64, jresp, make_client
     from tidal_dl.downloader import Downloader as CompatDownloader
+
     from tidal_dl.api import TidalAPI
     from tidal_dl.configuracao.settings import TidalDLSettings
-    from fakes import b64, jresp, make_client
+    from tidal_dl.downloads import downloader as downloader_module
 
     def handler(method, url, params, data, headers):
         if "playbackinfopostpaywall" in url:
@@ -707,8 +709,9 @@ def test_video_indisponivel_usa_default_video_e_salva_sidecar_no_fallback(
 
 
 def test_default_tambem_indisponivel_gera_erro_explicito(tmp_path, monkeypatch):
-    from tidal_dl.downloads import downloader as downloader_module
     from tidal_dl.exceptions import DownloadError
+
+    from tidal_dl.downloads import downloader as downloader_module
 
     sc = Scenario(tmp_path)
     target = tmp_path / "externo"

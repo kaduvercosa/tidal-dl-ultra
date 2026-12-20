@@ -4,10 +4,10 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from tidal_dl.library_db import LibraryDB
 
 from tidal_dl import library_scan as ls
 from tidal_dl import sentinel as sn
-from tidal_dl.library_db import LibraryDB
 
 
 @pytest.fixture(autouse=True)

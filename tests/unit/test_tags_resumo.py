@@ -25,14 +25,14 @@ import struct
 from types import SimpleNamespace
 
 import pytest
-from ultra_core.tags import gravar_tags, ler_tags
-
-from tidal_dl import ui
 from tidal_dl.lyrics_cmd import read_audio_info, write_lyrics
 from tidal_dl.metadata import tag_flac, vocabulario_tidal
 from tidal_dl.models import Album, Artist, Track
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.tags_cmd import _diffs, _mudancas, cmd_tags, processar_arquivo
+from ultra_core.tags import gravar_tags, ler_tags
+
+from tidal_dl import ui
 
 pytestmark = pytest.mark.unit
 

@@ -78,7 +78,8 @@ def test_scan_pasta_inexistente(tmp_path, lib):
 def test_library_acoes(tmp_path, lib, capsys):
     a = lib.upsert_album("tidal", "1", "B", "A")
     lib.update_status(a, "downloading")
-    ns = lambda **kw: SimpleNamespace(TARGET=None, limit=None, fix=False, dry_run=False, **kw)
+    def ns(**kw):
+        return SimpleNamespace(TARGET=None, limit=None, fix=False, dry_run=False, **kw)
     for action in ("status", "missing", "history", "reset-stuck"):
         assert asyncio.run(lc.cmd_library(ns(action=action), directory=str(tmp_path), lib=lib)) == 0
     assert lib.get_album(a)["download_status"] == "not_downloaded"
@@ -88,7 +89,8 @@ def test_library_unmark_e_reconcile(tmp_path, lib):
     a = lib.upsert_album("tidal", "1", "B", "A")
     pasta = _pasta(tmp_path, "A - B")
     ls.mark_album_downloaded(lib, a, folder=pasta)
-    ns = lambda **kw: SimpleNamespace(limit=None, fix=False, dry_run=False, **kw)
+    def ns(**kw):
+        return SimpleNamespace(limit=None, fix=False, dry_run=False, **kw)
     assert asyncio.run(lc.cmd_library(ns(action="unmark", TARGET="1"), directory="x", lib=lib)) == 0
     assert not sn.has_sentinel(pasta)
     assert asyncio.run(lc.cmd_library(ns(action="unmark", TARGET="999"), directory="x", lib=lib)) == 1

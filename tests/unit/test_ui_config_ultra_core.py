@@ -13,9 +13,9 @@ import re
 
 import pytest
 from scenario import Scenario
+from tidal_dl.settings import TidalDLSettings
 
 from tidal_dl import cli, ui
-from tidal_dl.settings import TidalDLSettings
 
 
 @pytest.fixture()
@@ -58,11 +58,11 @@ def test_snapshot_sequencial_ramos_ao_vivo(tmp_path, tela):
     arvore = _linhas_arvore(tela.getvalue())
     assert arvore[0].startswith("[01/02] Baixando: Song1")
     assert "capa Tidal (org)" in arvore[0]
-    assert any(l.startswith("[01/02] ├─ Áudio transferido") for l in arvore)
-    assert any(l.startswith("[01/02] ├─ Procurando letras: Song1") for l in arvore)
-    assert any(l.startswith("[01/02] ├─ Letras: Song1") for l in arvore)
+    assert any(linha.startswith("[01/02] ├─ Áudio transferido") for linha in arvore)
+    assert any(linha.startswith("[01/02] ├─ Procurando letras: Song1") for linha in arvore)
+    assert any(linha.startswith("[01/02] ├─ Letras: Song1") for linha in arvore)
     # Um único fechamento └─ por faixa, sem emoji na árvore.
-    assert [l for l in arvore if "└─" in l] == [
+    assert [linha for linha in arvore if "└─" in linha] == [
         "[01/02] └─ Concluído: Song1   FLAC 24bit/96kHz",
         "[02/02] └─ Concluído: Song2   FLAC 24bit/96kHz",
     ]
@@ -179,9 +179,8 @@ def test_config_cli_get_set_completar_path(tmp_path, tela):
 
 
 def test_seletor_compacto_ordenar_tons_accent(tmp_path):
-    from ultra_core.ui.seletor import ordenar_itens, textos_linha_compacta
-
     from tidal_dl.interactive_ui import qualidade_classe, tema_atual
+    from ultra_core.ui.seletor import ordenar_itens, textos_linha_compacta
 
     itens = [
         {"title": "B", "artist": "Zed", "year": "2020", "quality": "AAC 320k"},

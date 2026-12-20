@@ -6,6 +6,7 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Callable, Optional
 from urllib.parse import urljoin
 
@@ -244,7 +245,7 @@ async def download_hls(
                     on_retry(number, exc)
 
             data = await retry_async(
-                lambda: one_segment(segment),
+                partial(one_segment, segment),
                 attempts=retries,
                 base_delay=1.5,
                 retry_on=(NetworkError, DownloadError, OSError),

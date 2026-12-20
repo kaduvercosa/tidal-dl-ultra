@@ -623,7 +623,8 @@ class BuscadorLetras:
             restricao = normalizar_provedores_tidal(getattr(self.settings, "lyrics_providers", "") or "")
         except ValueError:
             restricao = ()
-        permite = lambda nome: not restricao or nome in restricao
+        def permite(nome):
+            return not restricao or nome in restricao
         plain_tidal = plain_lyrics(data) if permite("tidal") else ""
         if not fallback:
             lrc = synced_lyrics(data) if permite("tidal") else None

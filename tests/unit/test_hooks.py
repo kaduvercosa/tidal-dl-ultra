@@ -25,10 +25,10 @@ import json
 import types
 
 import pytest
-
-from tidal_dl import cli, events, hooks
 from tidal_dl.commands import build_parser
 from tidal_dl.settings import CHAVES_EXTRAS, TidalDLSettings
+
+from tidal_dl import cli, events, hooks
 
 pytestmark = pytest.mark.unit
 

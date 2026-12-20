@@ -1,13 +1,13 @@
 """tidal-dl-ultra: downloader de terminal para o Tidal (irmão do qobuz-dl-ultra)."""
 
+import os as _os
+import sys as _sys
+
 from .compatibilidade.imports_legados import (
     instalar_aliases_legados as _instalar_aliases_legados,
 )
 
 _instalar_aliases_legados()
-
-import os as _os
-import sys as _sys
 
 if any(a.startswith(("--perfil", "--profile")) for a in _sys.argv) or (
     "TIDAL_DL_PROFILE" in _os.environ

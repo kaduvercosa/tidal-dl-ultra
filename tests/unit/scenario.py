@@ -87,7 +87,7 @@ class Scenario:
         }
 
     def add_track_files(self, t: int):
-        for tier in ("dash", "bts"):
+        for _tier in ("dash", "bts"):
             pass
         self.backend.files[f"https://cdn/{t}/init.mp4"] = fakes.make_init(96000, 2, 24)
         for n in (1, 2):

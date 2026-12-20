@@ -71,7 +71,7 @@ try:
             )
         return _PromptSessionReal(*args, **kwargs)
 
-    setattr(_pt, "PromptSession", _prompt_session_guardado)
+    _pt.PromptSession = _prompt_session_guardado
 except ImportError:
     pass
 

@@ -13,8 +13,6 @@ import re
 import fakes
 import pytest
 from scenario import Scenario
-
-from tidal_dl import sentinel
 from tidal_dl.downloader import TrackResult, _aviso_fallback
 from tidal_dl.exceptions import AuthenticationError
 from tidal_dl.models import Album, Artist, Stream, Track
@@ -23,6 +21,8 @@ from tidal_dl.qualidade import (
     agregar_qualidades,
     qualidade_do_playback,
 )
+
+from tidal_dl import sentinel
 
 
 def run(c):
@@ -148,8 +148,8 @@ def test_album_uniforme_24_96(tmp_path, capsys):
     assert report["qualidade"]["quality_tag"] == "FLAC 24/96"
     assert report["faixas"][0]["qualidade"]["sampling_rate"] == 96
     indice = [
-        json.loads(l)
-        for l in open(os.path.join(os.path.dirname(sc.db), "collection_index.jsonl"), encoding="utf-8")
+        json.loads(linha)
+        for linha in open(os.path.join(os.path.dirname(sc.db), "collection_index.jsonl"), encoding="utf-8")
     ]
     assert indice[-1]["qualidade_agregada"]["quality_tag"] == "FLAC 24/96"
     tracklist = open(os.path.join(res.folder, "Alb - Tracklist.txt"), encoding="utf-8").read()

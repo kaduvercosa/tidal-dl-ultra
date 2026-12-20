@@ -7,11 +7,11 @@ Tudo offline, com keyring falso em dict.
 import os
 
 import pytest
-
-from tidal_dl import auth
 from tidal_dl.commands import build_parser
 from tidal_dl.net import NetworkError, aplicar_proxy_ambiente, proxy_efetivo, validar_proxy
 from tidal_dl.settings import TidalDLSettings
+
+from tidal_dl import auth
 
 
 class KeyringFalso:

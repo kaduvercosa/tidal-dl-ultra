@@ -3,19 +3,37 @@
 ## [Unreleased]
 
 ### Adicionado
-- API, Apple/iTunes, auxiliares, biblioteca, configuração, downloads, letras, playlists, rede, tags e UI foram agrupados em subpacotes; imports antigos continuam funcionando. Pendências internas foram movidas para `docs/maintenance/todo.md`.
-- `library review [PASTA]`: auditoria local somente leitura de tags, capas, letras, temporários antigos e pastas vazias. `--duplicates` e `--catalog` são opcionais; JSON inclui todos os achados e HTML os achados locais. O relatório nunca sobrescreve um arquivo existente.
-- `tags --report` também identifica faixas sem letra embutida ou arquivo `.lrc`; um `.lrc` existente conta como letra.
-- Destinos de áudio e vídeo são testados antes da transferência; indisponibilidade usa o default do dispositivo/runtime nesta operação, com aviso, sem alterar a configuração.
-- Áudio, tags e LRC passam por staging; falhas de armazenamento não marcam sucesso nem provocam troca de destino, downgrade de qualidade ou retry de rede, e o arquivo final existente não é sobrescrito.
+- Cliente experimental da API v2 organizado em namespaces (`api.catalog`, `api.favorites`, `api.playlists`), com leitura de favoritos e playlists/itens somente via GET e paginação por cursor; métodos antigos de catálogo continuam como aliases e não há escrita em favoritos/playlists.
+- Teste de sincronia de versão (`tests/unit/test_versao_sincronia.py`): `__version__`, `SKILL.md`, seção lançada mais recente do `CHANGELOG.md` e README (badge dinâmico, sem versão fixa divergente) precisam concordar.
 
 ### Alterado
 - Downloads paralelos (álbum/playlist, com pipeline e `--adaptive-workers`) e os retroativos `tags`/`lyrics` rodam num pool de workers fixos com backpressure do ultra-core (`run_pool`, fila limitada): nenhuma tarefa/coroutine por faixa/arquivo é criada antes da vez do item, então lote grande não materializa o lote inteiro em memória. Ordem dos resultados, limites (`--concurrency`/`max_workers`, máximo efetivo 3 nos retroativos), árvore de downloads, falha por faixa como resultado de erro, exceção fatal cancelando o resto (item ainda na fila nem começa, inclusive erro de saída nos retroativos) e Ctrl+C (saída 130) continuam como eram — agora pelo contrato de erro fatal/cancelamento do pool do ultra-core 0.9.1 (`is_fatal`), sem as proteções locais que contornavam o pool 0.9.0 (supervisor, barreira e tradução de Ctrl+C no tidal). Dependência sobe para `ultra-core>=0.9.1,<0.10`.
+- Política do Ruff ampliada de `E9,F` para `E,W,F,B,I` (ignorando só `E501`, linhas longas de textos de interface), com a baseline corrigida sem mudar comportamento: imports ordenados, `zip(..., strict=False)` explícito, variáveis ambíguas/`lambda` atribuída renomeadas/convertidas e lambda do HLS prendendo o segmento do laço.
 
 ### Corrigido
 - Suíte de testes não depende mais do disco real: o cenário falso desliga a pré-verificação de espaço (a estimativa do álbum derrubava o teste em máquina/tmpfs com pouco espaço livre; o teste da checagem liga `check_storage` explicitamente) fixa `video_directory` dentro da pasta temporária e roda o assistente de primeira configuração com cwd temporário (testes gravavam `TIDAL Vídeos/` e `TidalDownloads/` na raiz do repositório).
 - `mypy tidal_dl` limpo também sem os extras opcionais `keyring`/`platformdirs` instalados (imports com guarda ganharam `ignore_missing_imports`, como `numpy`/`acoustid`); no CI de qualidade isso removia o erro permanente de `platformdirs` ausente.
 - Documentação desatualizada: versão no `SKILL.md` (0.5.8.5) e `docs/maintenance/todo.md` sem os itens já cumpridos (workflows `qualidade.yml`/`pypi.yml` aplicados; baseline do mypy sem os antigos erros de `tidal_dl/lyrics.py`).
+- `CHANGELOG.md` reorganizado com evidência das tags: itens já publicados nas 0.5.8.4/0.5.8.5 saíram do `[Unreleased]` para as seções datadas abaixo, que faltavam.
+
+## [0.5.8.5] - 2026-12-19
+
+### Adicionado
+- Destinos de áudio e vídeo são testados antes da transferência; indisponibilidade usa o default do dispositivo/runtime nesta operação, com aviso, sem alterar a configuração.
+- Áudio, tags e LRC passam por staging; falhas de armazenamento não marcam sucesso nem provocam troca de destino, downgrade de qualidade ou retry de rede, e o arquivo final existente não é sobrescrito.
+
+## [0.5.8.4] - 2026-12-19
+
+### Adicionado
+- API, Apple/iTunes, auxiliares, biblioteca, configuração, downloads, letras, playlists, rede, tags e UI foram agrupados em subpacotes; imports antigos continuam funcionando. Pendências internas foram movidas para `docs/maintenance/todo.md`.
+- `library review [PASTA]`: auditoria local somente leitura de tags, capas, letras, temporários antigos e pastas vazias. `--duplicates` e `--catalog` são opcionais; JSON inclui todos os achados e HTML os achados locais. O relatório nunca sobrescreve um arquivo existente.
+- `tags --report` também identifica faixas sem letra embutida ou arquivo `.lrc`; um `.lrc` existente conta como letra.
+- `import-playlist` lê manifestos `ultra-playlist` do qobuz-dl-ultra com matching por ISRC exato quando o manifesto o preserva, e ganhou `--dry-run` para prévia das correspondências sem baixar áudio nem criar `.m3u8`.
+- `export-playlist` salva uma playlist TIDAL como manifesto JSON `ultra-playlist` (título, artista, álbum e ISRC, na ordem), importável pelos dois programas ultra, sem substituir arquivo existente sem `--force`.
+- Menu guiado de preferências do TIDAL nas configurações.
+
+### Alterado
+- Downloads adaptativos (`--adaptive-workers`) começam de forma conservadora.
 
 ## [0.5.8.3] - 2026-12-18
 

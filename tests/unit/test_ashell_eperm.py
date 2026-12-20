@@ -21,13 +21,13 @@ import re
 import fakes
 import pytest
 from scenario import Scenario
-
-from tidal_dl import armazenamento, ui
 from tidal_dl.exceptions import ConfigError
 from tidal_dl.models import Album, Artist, Track, Video
 from tidal_dl.qualidade import QualidadeReal, agregar_qualidades
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.utils import normalizar_pasta_download
+
+from tidal_dl import armazenamento, ui
 
 MEDIA = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\nseg0.ts\n#EXT-X-ENDLIST\n"
 

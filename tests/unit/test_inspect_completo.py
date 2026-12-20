@@ -12,9 +12,6 @@ import sys
 from types import ModuleType, SimpleNamespace
 
 import pytest
-from ultra_core.tags import gravar_tags
-
-from tidal_dl import inspect_cmd, inspect_data
 from tidal_dl.commands import build_parser
 from tidal_dl.inspect_cmd import (
     _checar_genuinidade,
@@ -26,6 +23,9 @@ from tidal_dl.inspect_cmd import (
 )
 from tidal_dl.metadata import vocabulario_tidal
 from tidal_dl.models import Album, Artist, Track
+from ultra_core.tags import gravar_tags
+
+from tidal_dl import inspect_cmd, inspect_data
 
 
 def run(coro):
@@ -221,7 +221,7 @@ class _FakeArray(list):
 
     def __mul__(self, outro):
         if isinstance(outro, (list, tuple)):
-            return _FakeArray(a * b for a, b in zip(self, outro))
+            return _FakeArray(a * b for a, b in zip(self, outro, strict=False))
         return _FakeArray(a * outro for a in self)
 
     __rmul__ = __mul__
@@ -250,7 +250,7 @@ def _numpy_falso(corte_frac):
 
     modulo.fft = SimpleNamespace(rfft=rfft)
     modulo.abs = lambda a: _FakeArray(abs(x) for x in a)
-    modulo.mean = lambda arrays, axis=0: _FakeArray(sum(coluna) / len(coluna) for coluna in zip(*arrays))
+    modulo.mean = lambda arrays, axis=0: _FakeArray(sum(coluna) / len(coluna) for coluna in zip(*arrays, strict=False))
     modulo.log10 = lambda a: _FakeArray(math.log10(x) for x in a)
     modulo.linspace = lambda ini, fim, n: _FakeArray(ini + (fim - ini) * i / (n - 1) for i in range(n))
     modulo.max = lambda a: max(a)

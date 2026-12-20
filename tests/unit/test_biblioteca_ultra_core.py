@@ -16,9 +16,6 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from ultra_core.tags import gravar_tags
-
-from tidal_dl import db, historico, sentinel
 from tidal_dl.commands import build_parser
 from tidal_dl.constants import DEFAULT_FOLDER, DEFAULT_TRACK
 from tidal_dl.downloader import Downloader
@@ -30,6 +27,9 @@ from tidal_dl.library_organizer import cmd_organize, list_runs, organize_directo
 from tidal_dl.library_scan import reconcile_sentinels, run_scan
 from tidal_dl.models import Album, Artist, Track
 from tidal_dl.settings import TidalDLSettings
+from ultra_core.tags import gravar_tags
+
+from tidal_dl import db, historico, sentinel
 
 
 def run(coro):

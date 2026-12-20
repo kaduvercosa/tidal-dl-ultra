@@ -3,10 +3,10 @@
 import asyncio
 
 import pytest
-
-from tidal_dl import favorites_sync as fs
 from tidal_dl.library_db import LibraryDB
 from tidal_dl.models import Page
+
+from tidal_dl import favorites_sync as fs
 
 
 class FakeAPI:

@@ -108,7 +108,7 @@ def test_album_capa_apple_links_e_auxiliares(tmp_path, monkeypatch):
     assert report["tipo"] == "album" and report["identificacao"]["id"] == "10"
     assert report["progresso"]["resumo"]["concluidas"] == 2
     assert "Alb" in open(os.path.join(pasta, "report.html"), encoding="utf-8").read()
-    indice = [json.loads(l) for l in open(tmp_path / "collection_index.jsonl", encoding="utf-8")]
+    indice = [json.loads(linha) for linha in open(tmp_path / "collection_index.jsonl", encoding="utf-8")]
     assert indice[-1]["album_id"] == "10"
     assert indice[-1]["url"] == "https://tidal.com/album/10"
     assert indice[-1]["caminho"] == os.path.abspath(pasta)

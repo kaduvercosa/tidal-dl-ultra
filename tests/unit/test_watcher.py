@@ -10,9 +10,9 @@ import os
 from types import SimpleNamespace
 
 import pytest
+from tidal_dl.commands import build_parser
 
 from tidal_dl import watcher
-from tidal_dl.commands import build_parser
 
 
 def run(coro):

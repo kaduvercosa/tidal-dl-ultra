@@ -11,11 +11,11 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
-from tidal_dl import artist_review as ar
 from tidal_dl.commands import build_parser
 from tidal_dl.library_db import LibraryDB
 from tidal_dl.models import Album, Page
+
+from tidal_dl import artist_review as ar
 
 
 def run(coro):

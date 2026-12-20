@@ -87,7 +87,7 @@ def suggest_from_lists(
         seen_pairs: set = set()
         for entries in per_file:
             seen_items.update(entries)
-            seen_pairs.update(zip(entries, entries[1:]))
+            seen_pairs.update(zip(entries, entries[1:], strict=False))
         present.update(seen_items)
         together.update(seen_pairs)
 
