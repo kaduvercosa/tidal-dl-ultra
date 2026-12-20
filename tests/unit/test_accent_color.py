@@ -187,6 +187,24 @@ def test_config_set_invalido_erro_claro_sem_gravar(tmp_path, monkeypatch, capsys
     assert "accent_color = red" in cfg  # nada foi gravado por cima
 
 
+def test_aviso_com_stderr_fechado_nao_vaza_nem_derruba(tmp_path, monkeypatch, capsys):
+    # `config show --json 2>&-`: sem stderr, o aviso se perde em
+    # silêncio -- nunca vai para o stdout (JSON) nem levanta.
+    import io
+    import sys
+
+    fechado = io.StringIO()
+    fechado.close()
+    monkeypatch.setattr(sys, "stderr", fechado)
+    cfg = _config(tmp_path, "banana-stderr-fechado")
+    st = TidalDLSettings.from_config(str(cfg))  # não levanta
+    assert st.accent_color == "95;168;211"
+    monkeypatch.setattr(sys, "stderr", None)
+    cfg2 = _config(tmp_path, "banana-stderr-none")
+    assert TidalDLSettings.from_config(str(cfg2)).accent_color == "95;168;211"
+    assert "accent_color inválido" not in capsys.readouterr().out
+
+
 def test_doctor_aponta_accent_invalido_sem_falhar(tmp_path):
     from tidal_dl.auxiliares import doctor
 

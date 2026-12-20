@@ -134,13 +134,18 @@ def avisar_accent_invalido(valor: object, aviso: str | None) -> None:
     JSON, e o aviso aparece mesmo com ``--quiet`` (é problema de
     configuração, não progresso).
     """
-    if not aviso:
+    if not aviso or sys.stderr is None:
         return
     chave = str(valor or "").strip()
     if chave in _AVISADOS:
         return
     _AVISADOS.add(chave)
-    print(f"[!] {aviso}", file=sys.stderr)
+    try:
+        print(f"[!] {aviso}", file=sys.stderr)
+    except (OSError, ValueError):
+        # stderr fechado (ex.: `config show --json 2>&-`): o aviso se
+        # perde, mas nunca vaza para o stdout nem derruba o comando.
+        pass
 
 
 def resolver_accent(valor: object) -> str:
