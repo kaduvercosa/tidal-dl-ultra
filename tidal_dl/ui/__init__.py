@@ -91,6 +91,12 @@ def configure(
     ``largura``, ``estilo_caixa``, ``teto_caixa``, ``saida``, ``espelho``,
     ``ui_mode``, ``layout_interativo``.
     """
+    if isinstance(kwargs.get("accent"), str):
+        # Nome de cor básico vale (e é aplicado); inválido cai na cor
+        # padrão com aviso -- o núcleo só entende R;G;B.
+        from tidal_dl.configuracao.accent import resolver_accent
+
+        kwargs["accent"] = resolver_accent(kwargs["accent"])
     if color is not None:
         kwargs.setdefault("cor", color)
     if quiet is not None:
