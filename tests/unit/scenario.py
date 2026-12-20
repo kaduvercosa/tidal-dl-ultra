@@ -51,6 +51,14 @@ class Scenario:
         # Sem tradução nos testes: com ela, a cascata consultaria provedores
         # externos de verdade atrás da versão bilíngue (rede real proibida).
         settings.setdefault("lyrics_translation_lang", "")
+        # Sem pré-verificação de espaço: ela mede o disco real de quem roda
+        # a suíte e derruba o álbum do cenário em máquina/tmpfs com pouco
+        # espaço livre (a estimativa passa de 200 MiB). Quem testa a
+        # checagem liga `check_storage=True` explicitamente.
+        settings.setdefault("check_storage", False)
+        # Vídeo dentro do tmp_path: o padrão é relativo ao cwd e os testes
+        # de vídeo gravavam `TIDAL Vídeos/` na raiz do repositório.
+        settings.setdefault("video_directory", str(tmp_path / "videos"))
         self.settings = TidalDLSettings(directory=self.dir, **settings)
         self.settings.validate()
         self.db = str(tmp_path / "t.db")

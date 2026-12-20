@@ -12,6 +12,11 @@
 ### Alterado
 - Downloads paralelos (álbum/playlist, com pipeline e `--adaptive-workers`) e os retroativos `tags`/`lyrics` rodam num pool de workers fixos com backpressure do ultra-core (`run_pool`, fila limitada): nenhuma tarefa/coroutine por faixa/arquivo é criada antes da vez do item, então lote grande não materializa o lote inteiro em memória. Ordem dos resultados, limites (`--concurrency`/`max_workers`, máximo efetivo 3 nos retroativos), árvore de downloads, falha por faixa como resultado de erro, exceção fatal cancelando o resto (item ainda na fila nem começa, inclusive erro de saída nos retroativos) e Ctrl+C (saída 130) continuam como eram — agora pelo contrato de erro fatal/cancelamento do pool do ultra-core 0.9.1 (`is_fatal`), sem as proteções locais que contornavam o pool 0.9.0 (supervisor, barreira e tradução de Ctrl+C no tidal). Dependência sobe para `ultra-core>=0.9.1,<0.10`.
 
+### Corrigido
+- Suíte de testes não depende mais do disco real: o cenário falso desliga a pré-verificação de espaço (a estimativa do álbum derrubava o teste em máquina/tmpfs com pouco espaço livre; o teste da checagem liga `check_storage` explicitamente) fixa `video_directory` dentro da pasta temporária e roda o assistente de primeira configuração com cwd temporário (testes gravavam `TIDAL Vídeos/` e `TidalDownloads/` na raiz do repositório).
+- `mypy tidal_dl` limpo também sem os extras opcionais `keyring`/`platformdirs` instalados (imports com guarda ganharam `ignore_missing_imports`, como `numpy`/`acoustid`); no CI de qualidade isso removia o erro permanente de `platformdirs` ausente.
+- Documentação desatualizada: versão no `SKILL.md` (0.5.8.5) e `docs/maintenance/todo.md` sem os itens já cumpridos (workflows `qualidade.yml`/`pypi.yml` aplicados; baseline do mypy sem os antigos erros de `tidal_dl/lyrics.py`).
+
 ## [0.5.8.3] - 2026-12-18
 
 - **Download experimental pela API v2:** `dl --api-v2-download` testa o

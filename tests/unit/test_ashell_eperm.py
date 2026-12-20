@@ -283,7 +283,8 @@ def test_disk_usage_que_falha_vira_aviso_e_album_segue(tmp_path, monkeypatch, ca
     assert medicao.erro and medicao.enough  # desconhecido != insuficiente
     assert armazenamento.ensure_free_space(str(tmp_path), 10**9).erro
 
-    sc = _album_com_videos(Scenario(tmp_path, tracks=2), videos=0)
+    # O Scenario desliga a checagem por padrão; aqui ela é o objeto do teste.
+    sc = _album_com_videos(Scenario(tmp_path, tracks=2, check_storage=True), videos=0)
     res = run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
     assert res.ok and res.successful == 2

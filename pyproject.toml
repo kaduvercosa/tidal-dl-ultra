@@ -110,6 +110,14 @@ ignore_missing_imports = true
 module = ["acoustid", "acoustid.*"]
 ignore_missing_imports = true
 
+# Extras opcionais importados com guarda (try/except): keyring (cofre de
+# credenciais) e platformdirs (pasta de config; no a-Shell pode faltar).
+# Sem o override, `mypy tidal_dl` acusa import-not-found em ambiente sem
+# os extras -- inclusive no CI de qualidade, que não instala platformdirs.
+[[tool.mypy.overrides]]
+module = ["keyring", "keyring.*", "platformdirs", "platformdirs.*"]
+ignore_missing_imports = true
+
 [[tool.mypy.overrides]]
 module = [
     "tidal_dl.cli",

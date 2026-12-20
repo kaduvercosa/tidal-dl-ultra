@@ -249,7 +249,9 @@ def test_estimativa_e_espaco(tmp_path):
 
 
 def test_check_storage_pula_album_sem_espaco(tmp_path, monkeypatch):
-    sc = Scenario(tmp_path, tracks=2)
+    # O Scenario desliga a checagem por padrão (não depender do disco real);
+    # aqui ela é o objeto do teste, então liga explicitamente.
+    sc = Scenario(tmp_path, tracks=2, check_storage=True)
     monkeypatch.setattr(
         "shutil.disk_usage",
         lambda path: SimpleNamespace(free=0, total=0, used=0),

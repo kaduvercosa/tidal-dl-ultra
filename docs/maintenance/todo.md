@@ -2,11 +2,6 @@
 
 ## Prioridades
 
-- [ ] **Aplicar à mão os workflows `qualidade.yml` e `pypi.yml`** (fora de PR:
-  o token de PR não tem permissão de Workflows): `qualidade.yml` agora instala
-  o projeto com `pip install -e ".[dev-full,video,keyring]"` (antes fixava
-  `ultra-core>=0.5.0,<0.6`); `pypi.yml` passa a versão manual por `env:` e a
-  valida antes do `sed`.
 - [ ] **Validar contra a conta real**: conferir login PKCE, Hi-Res, Dolby
   Atmos e vídeo contra o CDN real, e o assistente de primeira
   configuração da 0.5.1 (nunca testado contra conta real nem no
@@ -17,8 +12,9 @@
 - [ ] Tirar módulos da baseline do mypy um a um (`cli`, `color`, `core`,
   `downloader`, `favorites_sync`, `fuzzy`, `lyrics_cmd`, `manifest`,
   `models`, `progress`, `ui`): corrigir os erros e remover da lista em
-  `[[tool.mypy.overrides]]`. Fora da baseline restam 3 erros em
-  `tidal_dl/lyrics.py`.
+  `[[tool.mypy.overrides]]`. Fora da baseline o mypy está limpo
+  (conferido em 2026-12-20; os antigos 3 erros em `tidal_dl/lyrics.py`
+  sumiram com a reorganização por domínio).
 - [ ] Ampliar a política do Ruff além de `E9,F` (conferido em 2026-12-14:
   `E,F` completo = 113 apontamentos; `ruff format --check .` reformataria
   107 arquivos — adotar aos poucos, sem churn de uma vez).
