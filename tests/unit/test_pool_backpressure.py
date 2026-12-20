@@ -10,6 +10,7 @@ cancelamento/Ctrl+C propagam sem deixar tarefa órfã.
 import asyncio
 
 import pytest
+import ultra_core.pool
 from tidal_dl.downloader import TrackResult, run_limited
 from tidal_dl.exceptions import AuthenticationError
 
@@ -95,10 +96,11 @@ def test_excecao_fatal_cancela_restantes_e_sobe_a_original():
 
     with pytest.raises(AuthenticationError, match="sessão morta"):
         run(run_limited(range(10), job, 3))
-    # Nada além da primeira onda chegou a concluir; quem estava em voo
-    # foi cancelado (e a limpeza terminou antes de a exceção subir).
+    # Nada além do item fatal concluiu: quem já estava em voo foi
+    # cancelado e quem ainda não tinha começado nem começa (a barreira
+    # do fatal no worker), com a limpeza terminada antes de subir.
     assert feitos == []
-    assert cancelados
+    assert set(cancelados) <= {1, 2}
 
 
 def test_cancelamento_externo_propaga_sem_orfas():
@@ -167,3 +169,76 @@ def test_lote_vazio_e_mais_workers_que_itens():
     assert run(run_limited([], job, 3)) == []
     assert run(run_limited(iter([]), job, 1)) == []
     assert run(run_limited(["x"], job, 8)) == ["x"]
+
+
+@pytest.mark.parametrize("manual", [False, True], ids=["taskgroup", "manual-3.10"])
+def test_keyboard_interrupt_chega_como_keyboard_interrupt_no_await(manual, monkeypatch):
+    # Regressão (review do PR #96): KeyboardInterrupt escapando da
+    # tarefa do pool não chegava ao chamador como ele mesmo -- no
+    # caminho manual (Python 3.10) o await recebia CancelledError e o
+    # except KeyboardInterrupt do álbum/playlist (saída 130) não
+    # rodava; no TaskGroup (3.11+) derrubava a tarefa principal por
+    # fora da cadeia de await. O tipo tem de ser observado DENTRO da
+    # corrotina principal, não fora do asyncio.run.
+    if manual:
+        monkeypatch.setattr(ultra_core.pool, "_TaskGroup", None)
+    feitos = []
+
+    async def principal():
+        async def job(indice, item):
+            if item == 0:
+                raise KeyboardInterrupt
+            await asyncio.sleep(0.05)
+            feitos.append(item)
+            return item
+
+        with pytest.raises(KeyboardInterrupt):
+            await run_limited(range(6), job, 3)
+
+    run(principal())
+    assert feitos == []
+
+
+def test_erro_de_saida_fatal_nao_processa_arquivos_na_fila():
+    # Regressão (review do PR #96): nos retroativos tags/lyrics, uma
+    # exceção que escapa do processar (ex.: BrokenPipeError ao
+    # imprimir o bloco, leitor do pipe fechado) não pode virar item
+    # coletado pelo pool enquanto o resto da fila continua sendo
+    # gravado -- é fatal, cancela a fila e sobe na hora. É a
+    # semântica do run_limited que os dois comandos consomem.
+    gravados = []
+
+    async def executar(indice, path):
+        gravados.append(path)
+        if indice == 0:
+            raise BrokenPipeError("leitor do pipe fechou")
+
+    with pytest.raises(BrokenPipeError):
+        run(run_limited([f"arq{i}.flac" for i in range(6)], executar, 1))
+    assert gravados == ["arq0.flac"]
+
+
+def test_cancelled_error_espontaneo_do_worker_continua_cancelamento():
+    # CancelledError levantado pelo próprio worker não é fatal
+    # guardado nem vira outro tipo: chega ao await como cancelamento
+    # e os itens em voo são encerrados, sem órfãs.
+    async def principal():
+        encerrados = []
+
+        async def job(indice, item):
+            if item == 0:
+                raise asyncio.CancelledError
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                encerrados.append(item)
+                raise
+            return item
+
+        with pytest.raises(asyncio.CancelledError):
+            await run_limited(range(6), job, 3)
+        assert encerrados
+        pendentes = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        assert pendentes == []
+
+    run(principal())

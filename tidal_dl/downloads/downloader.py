@@ -670,6 +670,21 @@ def _download_error_text(exc: BaseException) -> str:
     return message
 
 
+class _FatalDoPool(Exception):
+    """Marcador interno: o worker levantou a exceção fatal guardada.
+
+    ``KeyboardInterrupt``/``SystemExit`` que escapam de uma tarefa do
+    pool não chegam ao chamador como eles mesmos (no caminho manual do
+    Python 3.10 viram ``CancelledError`` no ``await``; no ``TaskGroup``
+    do 3.11+ derrubam a tarefa principal por fora da cadeia de
+    ``await``). Por isso o worker intercepta qualquer ``BaseException``
+    que não seja cancelamento, guarda a original e levanta este
+    marcador -- uma ``Exception`` comum, que o pool coleta como item --
+    para ``run_limited`` relançar a original no chamador, após a
+    limpeza do pool. Nunca escapa de ``run_limited``.
+    """
+
+
 async def run_limited(
     items: Iterable[Any],
     worker: Callable[[int, Any], Awaitable[Any]],
@@ -687,11 +702,17 @@ async def run_limited(
 
     Semântica de falha igual à de sempre: falha de faixa volta como
     ``TrackResult`` de erro (quem converte é o job); exceção que escapa
-    do ``worker`` (ex.: ``AuthenticationError``) é fatal -- cancela os
-    itens em voo/na fila e sobe a exceção original, sem tentar o resto
-    do lote com a sessão morta. Cancelamento externo e
-    ``KeyboardInterrupt`` (Ctrl+C, saída 130) propagam pelo pool, que
-    cancela produtor/consumidores e aguarda a limpeza antes de subir.
+    do ``worker`` (ex.: ``AuthenticationError``, ``BrokenPipeError`` da
+    saída) é fatal -- cancela os itens em voo/na fila e sobe a exceção
+    original, sem tentar o resto do lote com a sessão morta ou sem
+    saída. ``KeyboardInterrupt`` do worker (Ctrl+C detectado pelo
+    polling de ``abort_event``, saída 130) idem: é interceptado no
+    worker, guardado e relançado aqui como ``KeyboardInterrupt`` --
+    escapando da tarefa do pool ele chegaria ao chamador como
+    ``CancelledError`` (3.10) ou derrubaria a tarefa principal por
+    fora do ``await`` (``TaskGroup``, 3.11+). Cancelamento externo
+    continua ``CancelledError``, separado do fatal: o pool cancela
+    produtor/consumidores e aguarda a limpeza antes de subir.
 
     Com ``adaptive`` (--adaptive-workers): falha de rede corta o limite
     pela metade (mínimo 1) e 4 downloads bons seguidos sobem 1, nunca
@@ -708,19 +729,40 @@ async def run_limited(
     tarefa_pool: Optional[asyncio.Task] = None
 
     async def executar(indice: int, item: Any) -> Any:
+        if fatal:
+            # Fatal já conhecido: não começa item novo da fila. O
+            # cancelamento do pool é assíncrono e o consumidor poderia
+            # retirar o próximo item (fila.get com item pronto não
+            # cede o laço) e processá-lo antes de o cancelamento ser
+            # entregue -- ex.: gravar mais um arquivo do retroativo
+            # depois do BrokenPipeError.
+            raise _FatalDoPool
         if adaptive:
             async with cond:
                 while estado["rodando"] >= estado["atual"]:
                     await cond.wait()
                 estado["rodando"] += 1
         try:
+            if fatal:
+                # Fatal enquanto esperava vaga no gate adaptativo.
+                raise _FatalDoPool
             resultado = await worker(indice, item)
-        except Exception as exc:
+        except asyncio.CancelledError:
+            # Cancelamento (externo ou espontâneo do worker) não é
+            # fatal guardado nem cancela o pool de novo -- um segundo
+            # cancel() interromperia a limpeza assíncrona de quem já
+            # está encerrando. Propaga como cancelamento.
+            raise
+        except BaseException as exc:
+            # Fatal, inclusive KeyboardInterrupt/SystemExit: guarda a
+            # original, cancela o pool e levanta o marcador interno
+            # (ver _FatalDoPool) em vez de deixar a exceção escapar
+            # da tarefa do pool.
             if not fatal:
                 fatal.append(exc)
                 if tarefa_pool is not None and not tarefa_pool.done():
                     tarefa_pool.cancel()
-            raise
+            raise _FatalDoPool from None
         finally:
             if adaptive:
                 async with cond:

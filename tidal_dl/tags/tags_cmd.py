@@ -90,8 +90,6 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
 
-from ultra_core.pool import run_pool
-
 from tidal_dl import ui
 from tidal_dl.api.genre_lookup import GenreLookup, generos_validos
 from tidal_dl.tags.metadata import CAMPOS_BOOLEANOS, campos_desligados, vocabulario_tidal
@@ -1710,15 +1708,18 @@ async def cmd_tags(
         await processar(indice + 1, path)
 
     try:
-        # Pool com backpressure: workers fixos + fila limitada, sem
-        # tarefa/coroutine por arquivo. Falha de arquivo já vira
-        # stats/bloco dentro de processar; exceção que escapa dele
-        # (bug) sobe aqui em vez de sumir como item do pool.
-        # Ctrl+C propaga pelo pool (cancela e aguarda a limpeza).
-        resultados = await run_pool(files, executar, workers=workers)
-        for resultado in resultados:
-            if isinstance(resultado, Exception):
-                raise resultado
+        # Pool com backpressure via run_limited (workers fixos + fila
+        # limitada, sem tarefa/coroutine por arquivo). Falha de
+        # arquivo já vira stats/bloco dentro de processar; exceção que
+        # escapa dele (ex.: BrokenPipeError ao imprimir o bloco, com o
+        # leitor do pipe fechado) é fatal: cancela os arquivos ainda
+        # na fila em vez de continuar gravando sem conseguir imprimir,
+        # e sobe aqui. Ctrl+C idem, como KeyboardInterrupt (130).
+        # Import tardio: o downloader é pesado e o CLI já importa os
+        # retroativos sob demanda.
+        from tidal_dl.downloads.downloader import run_limited  # noqa: PLC0415
+
+        await run_limited(files, executar, workers)
     except KeyboardInterrupt:
         ui.warn("Interrompido. Rode de novo com --resume para continuar.")
         return 130
