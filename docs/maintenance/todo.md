@@ -20,15 +20,15 @@
   candidatos medidos então: `C4`/`PIE`/`RET`/`FURB` pequenos, `UP`/`SIM`
   médios; `ruff format --check .` continua churn grande — adotar aos
   poucos, sem churn de uma vez).
-- [x] Workflows da fatia dos portões colados pelo dono na master em
+
+## Concluído recentemente
+
+- [x] 2026-12-20: workflows da fatia dos portões colados pelo dono na master em
   2026-12-20 (qualidade bloqueante, Dependabot só após checks
   verdes, PyPI reprovando tag divergente do `__version__`, changelog
   do qobuz fixado por SHA, comentário do Ruff), conferidos byte a
   byte contra os preparados; o app dos PRs não grava
   `.github/workflows/`.
-
-## Concluído recentemente
-
 - [x] 2026-12-14: release 0.5.1 — assistente de primeira configuração em
   6 etapas (853 testes).
 - [x] 2026-12-13: release 0.5.0 — paridade completa com o qobuz-dl-ultra
