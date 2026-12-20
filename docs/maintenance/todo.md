@@ -11,16 +11,24 @@
 
 - [ ] Tirar módulos da baseline do mypy um a um (`cli`, `color`, `core`,
   `downloader`, `favorites_sync`, `fuzzy`, `lyrics_cmd`, `manifest`,
-  `models`, `progress`, `ui`): corrigir os erros e remover da lista em
+  `models`, `progress_tracker`, `ui`): corrigir os erros e remover da lista em
   `[[tool.mypy.overrides]]`. Fora da baseline o mypy está limpo
   (conferido em 2026-12-20; os antigos 3 erros em `tidal_dl/lyrics.py`
   sumiram com a reorganização por domínio).
-- [ ] Ampliar a política do Ruff além de `E9,F` (conferido em 2026-12-14:
-  `E,F` completo = 113 apontamentos; `ruff format --check .` reformataria
-  107 arquivos — adotar aos poucos, sem churn de uma vez).
+- [ ] Ampliar a política do Ruff além de `E,W,F,B,I` (degrau de
+  2026-12-20 a partir de `E9,F`, ignorando só `E501`; próximos
+  candidatos medidos então: `C4`/`PIE`/`RET`/`FURB` pequenos, `UP`/`SIM`
+  médios; `ruff format --check .` continua churn grande — adotar aos
+  poucos, sem churn de uma vez).
 
 ## Concluído recentemente
 
+- [x] 2026-12-20: workflows da fatia dos portões colados pelo dono na master em
+  2026-12-20 (qualidade bloqueante, Dependabot só após checks
+  verdes, PyPI reprovando tag divergente do `__version__`, changelog
+  do qobuz fixado por SHA, comentário do Ruff), conferidos byte a
+  byte contra os preparados; o app dos PRs não grava
+  `.github/workflows/`.
 - [x] 2026-12-14: release 0.5.1 — assistente de primeira configuração em
   6 etapas (853 testes).
 - [x] 2026-12-13: release 0.5.0 — paridade completa com o qobuz-dl-ultra

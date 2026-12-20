@@ -443,30 +443,38 @@ Versão do pacote: `0.5.8.5` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest`: 1019 testes (2026-12-15, release 0.5.7 sobre o ultra-core
-  0.8.0 do PyPI; 1004 na release 0.5.6, 989 na 0.5.5).
-  Cobertura com piso de 80% no `pyproject.toml` (`[tool.coverage]`;
-  `pytest --cov` exige, medido 81,76% em 2026-12-14). O CI só exige o
-  piso quando o `tests.yml` ganhar `--cov=tidal_dl` (manual, ver
-  `docs/maintenance/todo.md`).
-- Ruff com política declarada no `pyproject.toml` (`E9,F` no repositório
-  inteiro; ampliar aos poucos): `ruff check .` limpo localmente
-  (2026-12-14). O CI (`.github/workflows/ruff.yml`) já varre o
-  repositório inteiro (colado manualmente pelo dono; o app do GitHub
-  usado nos PRs não tem permissão de Workflows). Sem `ruff format --check` por enquanto: 107 arquivos
-  seriam reformatados de uma vez (churn grande, decisão futura); a
-  formatação continua no workflow manual `ruff-autofix.yml`.
+- `pytest`: 1191 testes (2026-12-20, sobre o ultra-core 0.9.1 do PyPI;
+  1186 antes do teste de sincronia de versão desta fatia). Cobertura
+  com piso de 80% no `pyproject.toml` (`[tool.coverage]`), medido
+  81,84% em 2026-12-20; o `tests.yml` já roda com `--cov=tidal_dl` e
+  JUnit XML, então o piso bloqueia no CI nos 4 Pythons (3.10–3.13).
+- Ruff com política declarada no `pyproject.toml` (`E,W,F,B,I` no
+  repositório inteiro desde 2026-12-20, ignorando só `E501` — linhas
+  longas de textos de interface; degrau a partir de `E9,F` na direção
+  do qobuz `E,W,F,B,C,T`): `ruff check .` limpo. O CI
+  (`.github/workflows/ruff.yml`) varre o repositório inteiro e lê a
+  política do `pyproject.toml`. Sem `ruff format --check` por enquanto
+  (churn grande, decisão futura); a formatação continua no workflow
+  manual `ruff-autofix.yml`.
 - mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
-  (corrigir um a um e tirar da lista); `mypy tidal_dl` (não bloqueia no
-  CI) aponta só os 3 erros pré-existentes de `tidal_dl/letras/lyrics.py` com
-  os extras opcionais instalados (sem eles, mais 4 de import ausente).
-  Vulture
-  `--min-confidence 80` limpo.
-- O workflow de CI com mypy/Vulture entrou com o nome errado,
-  `.github/workflows/qualidade. yml` (com espaço, commit `c9bd7a8`), e o
-  GitHub não o executa assim: **precisa ser renomeado manualmente pelo
-  dono para `qualidade.yml`** (fora de PR; o app não tem permissão de
-  Workflows). Ver `docs/maintenance/todo.md`.
+  (`ignore_errors` em `cli`, `color`, `core`, `downloader`,
+  `favorites_sync`, `fuzzy`, `lyrics_cmd`, `manifest`, `models`,
+  `progress_tracker` e `ui`; corrigir um a um e tirar da lista, ver
+  `docs/maintenance/todo.md`). Fora da baseline, `mypy tidal_dl` está
+  limpo com e sem os extras opcionais. Vulture `--min-confidence 80`
+  limpo. O `qualidade.yml` colado pelo dono em 2026-12-20 (o app do
+  GitHub usado nos PRs não tem permissão de Workflows) torna os dois
+  **bloqueantes** no CI (sem `continue-on-error`): erro novo ou fora
+  da baseline reprova o job. Na mesma colagem entraram os demais
+  workflows da fatia: Dependabot minor/patch só após todos os checks
+  verdes, PyPI reprovando release com tag divergente do
+  `__version__` e changelog reutilizável do qobuz fixado por SHA.
+- Versão sincronizada por teste (`tests/unit/test_versao_sincronia.py`):
+  `__version__` = linha "Versão do pacote" deste arquivo = seção
+  lançada mais recente do `CHANGELOG.md`; README sem versão fixa
+  divergente (badge dinâmico do PyPI). Ao subir a versão, mover o
+  `[Unreleased]` para a seção datada e atualizar este arquivo no
+  mesmo PR.
 
 ## 5. Rumo: núcleo compartilhado com o qobuz-dl-ultra
 
@@ -496,6 +504,7 @@ ReplayGain local no consumidor TIDAL desta fatia.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-20 | **Portões e qualidade:** Ruff de `E9,F` para `E,W,F,B,I` (só `E501` ignorado) com baseline corrigida sem mudar comportamento (imports ordenados, `zip(strict=False)` explícito, `l`/`lambda` atribuída, lambda do HLS via `partial` prendendo o segmento, E402 resolvido movendo imports); teste de sincronia de versão (`__version__` x SKILL.md x CHANGELOG x README); CHANGELOG reorganizado por evidência das tags (seções 0.5.8.4/0.5.8.5 datadas criadas, `[Unreleased]` só com o pós-0.5.8.5, incluindo namespaces da API v2); seção 4 e todo.md atualizados (1191 testes, cobertura 81,84%); workflows colados pelo dono na master em 2026-12-20 (app sem permissão de Workflows; conferidos byte a byte contra os preparados): qualidade com mypy/Vulture bloqueantes e comentário obsoleto corrigido, Dependabot minor/patch só após todos os checks verdes, PyPI reprovando release com tag divergente do `__version__`, changelog reutilizável do qobuz fixado por SHA (inherit mantido até o qobuz declarar `workflow_call.secrets`); merge autorizado pelo dono após a colagem, sem publicação | `pyproject.toml`, `tests/unit/test_versao_sincronia.py`, `CHANGELOG.md`, `SKILL.md`, `docs/maintenance/todo.md`, `tidal_dl/__init__.py`, `tidal_dl/configuracao/constants.py`, `tidal_dl/downloads/hls.py`, `tidal_dl/downloads/downloader.py`, `tidal_dl/nucleo/core.py`, `tidal_dl/letras/lyrics.py` |
 | 2026-12-20 | **Auditoria pós-pool (testes/mypy/docs):** cenário falso da suíte desliga `check_storage` (estimativa >200 MiB derrubava `test_cabecalho_do_album_completo` em tmpfs pequeno; teste da checagem liga explicitamente) fixa `video_directory` no tmp e assistente com cwd temporário (testes gravavam `TIDAL Vídeos/`/`TidalDownloads/` na raiz do repo); overrides do mypy p/ extras opcionais com guarda (`keyring`/`platformdirs`) — mypy limpo sem extras e sem o erro permanente no CI de qualidade; versão do SKILL.md p/ 0.5.8.5 e todo.md sem itens já cumpridos; sem merge/publicação nesta fatia | `tests/unit/scenario.py`, `tests/unit/test_hooks_engine_lote3.py`, `tests/unit/test_ashell_eperm.py`, `tests/unit/test_cli.py`, `pyproject.toml`, `SKILL.md`, `CHANGELOG.md`, `docs/maintenance/todo.md` |
 | 2026-12-20 | **Pool 0.9.1 sem proteções locais:** removidos o supervisor local do `run_limited` (`_FatalDoPool`, barreira de item novo, cancelamento da tarefa do pool e tradução de Ctrl+C/CancelledError que contornavam o pool 0.9.0); `run_limited` passa `is_fatal=_excecao_do_worker_eh_fatal` (sempre verdadeiro — falha comum já vira `TrackResult`/stats dentro do job; o que escapa, ex. `AuthenticationError`/`BrokenPipeError`/disco cheio, é fatal) ao `run_pool` do ultra-core 0.9.1, que executa o fail-fast nos caminhos TaskGroup (3.11+) e manual (3.10); ordem, árvore, limites/pipeline/adaptive, Ctrl+C (130) e exceções comuns por item intactos; dependência `ultra-core>=0.9.1,<0.10` (CI vermelho só na instalação até o núcleo 0.9.1 publicar no PyPI, ordem núcleo primeiro); casos fatais/cancelamento parametrizados nos dois caminhos + genérica com fila cheia, `SystemExit`, erro do iterável, fatal no gate adaptativo e predicado em `test_pool_backpressure.py`, 1186 no total, Ruff/mypy/Vulture limpos (validação local com o ultra-core corrigido instalado do clone); sem merge/publicação nesta fatia | `tidal_dl/downloads/downloader.py`, `tidal_dl/tags/tags_cmd.py`, `tidal_dl/letras/lyrics_cmd.py`, `tests/unit/test_pool_backpressure.py`, `tests/unit/test_visual_unificado.py`, `pyproject.toml`, `requirements.txt`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-20 | **Pool com backpressure (ultra-core 0.9.0):** downloads de álbum/playlist (`run_limited(items, worker, ...)` sobre `ultra_core.pool.run_pool`, jobs do álbum como `partial`, pipeline/adaptive preservados) e retroativos `tags`/`lyrics` migram de tarefa/coroutine por item + semáforo/gather p/ workers fixos + fila limitada; ordem, falha por faixa como resultado, exceção fatal cancelando o resto, Ctrl+C (130), limites e árvore intactos; dependência `ultra-core>=0.9.0,<0.10` (núcleo 0.9.0 publicado no PyPI antes, ordem núcleo primeiro; faixa estreita 0.x como sempre); review do PR #96 corrigido (Ctrl+C do worker relançado como `KeyboardInterrupt` no chamador nos caminhos TaskGroup e manual 3.10, erro de saída fatal parando a fila dos retroativos via `run_limited`); 12 testes novos em `test_pool_backpressure.py`, 1172 no total, Ruff/mypy/Vulture limpos; sem merge/publicação nesta fatia | `tidal_dl/downloads/downloader.py`, `tidal_dl/tags/tags_cmd.py`, `tidal_dl/letras/lyrics_cmd.py`, `tests/unit/test_pool_backpressure.py`, `tests/unit/test_downloader.py`, `tests/unit/test_hooks_engine_lote3.py`, `tests/unit/test_visual_unificado.py`, `pyproject.toml`, `requirements.txt`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

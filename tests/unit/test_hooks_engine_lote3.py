@@ -118,8 +118,8 @@ def test_events_arquivo_ndjson(tmp_path):
     events.emitir("faixa", titulo="Song")
     events.emitir("sessao_concluida", ok=True)
     events.fechar()
-    linhas = [json.loads(l) for l in destino.read_text(encoding="utf-8").splitlines()]
-    assert [l["evento"] for l in linhas] == ["faixa", "sessao_concluida"]
+    linhas = [json.loads(linha) for linha in destino.read_text(encoding="utf-8").splitlines()]
+    assert [linha["evento"] for linha in linhas] == ["faixa", "sessao_concluida"]
     assert linhas[0]["v"] == 1 and linhas[0]["titulo"] == "Song"
 
 

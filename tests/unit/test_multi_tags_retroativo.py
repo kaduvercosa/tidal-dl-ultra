@@ -12,13 +12,13 @@ import struct
 from types import SimpleNamespace
 
 import pytest
-from ultra_core.tags import OpcoesTags, gravar_tags, ler_tags
-
-from tidal_dl import metadata
 from tidal_dl.commands import build_parser
 from tidal_dl.models import Album, Artist, Track
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.tags_cmd import cmd_tags, processar_arquivo
+from ultra_core.tags import OpcoesTags, gravar_tags, ler_tags
+
+from tidal_dl import metadata
 
 SEM_QUEBRA = OpcoesTags(multi_value_fields=frozenset())
 

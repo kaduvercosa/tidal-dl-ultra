@@ -4,6 +4,22 @@
 #            Espelha o papel do constants.py do qobuz-dl-ultra.
 # ==============================================================================
 
+from ultra_core.biblioteca.nomes import (
+    DEFAULT_FOLDER,
+    DEFAULT_MULTIPLE_DISC_TRACK,
+    DEFAULT_TRACK,
+    MARK_IN_PROGRESS,
+    MARK_INCOMPLETE,
+    OK_MAX_CHARACTER_LENGTH,
+    TEMPLATE_PASTA_PLAYLIST,
+)
+from ultra_core.biblioteca.nomes import (
+    FOLDER_PLACEHOLDERS as _FOLDER_PLACEHOLDERS_NUCLEO,
+)
+from ultra_core.biblioteca.nomes import (
+    TRACK_PLACEHOLDERS as _TRACK_PLACEHOLDERS_NUCLEO,
+)
+
 API_URL = "https://api.tidalhifi.com/v1"
 LISTEN_URL = "https://listen.tidal.com/v1"
 API_V2_URL = "https://openapi.tidal.com/v2"
@@ -69,21 +85,6 @@ DOLBY_ATMOS_TIER = "DOLBY_ATMOS"
 # e limites do qobuz-dl-ultra. Quem já tem folder_format/track_format/
 # playlist_folder no config.ini continua com o formato dele; só o padrão
 # de quem não configurou nada mudou para o padrão único.
-from ultra_core.biblioteca.nomes import (
-    DEFAULT_FOLDER,
-    DEFAULT_MULTIPLE_DISC_TRACK,
-    DEFAULT_TRACK,
-    MARK_IN_PROGRESS,
-    MARK_INCOMPLETE,
-    OK_MAX_CHARACTER_LENGTH,
-    TEMPLATE_PASTA_PLAYLIST,
-)
-from ultra_core.biblioteca.nomes import (
-    FOLDER_PLACEHOLDERS as _FOLDER_PLACEHOLDERS_NUCLEO,
-)
-from ultra_core.biblioteca.nomes import (
-    TRACK_PLACEHOLDERS as _TRACK_PLACEHOLDERS_NUCLEO,
-)
 
 # Qualidade real também no nome da faixa (renomeada após o probe):
 # {format}/{quality_tag}/{quality} além de {bit_depth}/{sampling_rate}.

@@ -11,13 +11,13 @@ from types import SimpleNamespace
 
 import mutagen.id3 as id3
 import pytest
+from tidal_dl.commands import build_parser
+from tidal_dl.metadata import vocabulario_tidal
+from tidal_dl.models import Page
 from ultra_core.tags import gravar_tags
 
 from tidal_dl import db as dbm
 from tidal_dl import sync_db
-from tidal_dl.commands import build_parser
-from tidal_dl.metadata import vocabulario_tidal
-from tidal_dl.models import Page
 
 
 def run(coro):

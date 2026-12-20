@@ -800,7 +800,6 @@ def test_video_incompleto_avisa_no_banner() -> None:
 
 def test_flags_atalho_nos_comandos_que_baixam_e_nao_no_fila() -> None:
     import pytest
-
     from tidal_dl.commands import build_parser
 
     parser = build_parser()
@@ -883,9 +882,10 @@ class _TidalFalsoAtalho:
 def _ambiente_cli(monkeypatch, tmp_path) -> None:
     import os
 
-    from tidal_dl import perfil
     from tidal_dl.settings import TidalDLSettings
     from tidal_dl.utils import get_config_paths
+
+    from tidal_dl import perfil
 
     monkeypatch.delenv(perfil.ENV, raising=False)
     monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
@@ -898,8 +898,9 @@ def _ambiente_cli(monkeypatch, tmp_path) -> None:
 
 
 def test_cli_dl_atalho_arroba_fila_resumo_e_codigo_zero_com_falha(monkeypatch, tmp_path, capsys) -> None:
-    from tidal_dl import cli, fila
     from tidal_dl.utils import get_config_paths
+
+    from tidal_dl import cli, fila
 
     _ambiente_cli(monkeypatch, tmp_path)
     _TidalFalsoAtalho.baixados = []
@@ -942,9 +943,10 @@ def test_cli_dl_sem_atalho_continua_saindo_1_com_falha(monkeypatch, tmp_path, ca
 def test_cli_dl_atalho_com_perfil_usa_a_fila_do_perfil(monkeypatch, tmp_path, capsys) -> None:
     import os
 
-    from tidal_dl import cli, fila, perfil
     from tidal_dl.settings import TidalDLSettings
     from tidal_dl.utils import get_config_paths
+
+    from tidal_dl import cli, fila, perfil
 
     _ambiente_cli(monkeypatch, tmp_path)
     _TidalFalsoAtalho.baixados = []

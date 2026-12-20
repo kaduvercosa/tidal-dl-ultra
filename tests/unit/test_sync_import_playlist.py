@@ -75,7 +75,7 @@ class DownloaderFalso:
             result.tracks.append(TrackResult(item.id, item.full_title, success=True, path=path))
         if kw.get("write_m3u", True):
             baixados = {
-                item.id: res.path for item, res in zip(tracks, result.tracks) if res.success and res.path
+                item.id: res.path for item, res in zip(tracks, result.tracks, strict=False) if res.success and res.path
             }
             existentes = kw.get("caminhos_existentes") or {}
             entradas = [

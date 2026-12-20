@@ -715,7 +715,7 @@ def _gerar_grafico_html(caminho_audio: Any, genuinidade: Any) -> Any:
             f"LIMITE DA AUDIÇÃO HUMANA</text>"
         )
 
-    pontos = " ".join(f"{_x_px(f):.1f},{_y_px(db):.1f}" for f, db in zip(freqs, media_db) if f <= nyquist_hz)
+    pontos = " ".join(f"{_x_px(f):.1f},{_y_px(db):.1f}" for f, db in zip(freqs, media_db, strict=False) if f <= nyquist_hz)
     partes_svg.append(
         f'<polyline points="{pontos}" fill="none" stroke="var(--cor-destaque)" '
         f'stroke-width="2.5" stroke-linejoin="round"/>'

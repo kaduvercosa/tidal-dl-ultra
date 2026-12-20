@@ -421,7 +421,7 @@ def _tabela(cabecalhos: list, linhas: list, larguras: list) -> list:
 
     def linha(celulas: list, estilos: list | None = None) -> str:
         partes = []
-        for i, (celula, largura) in enumerate(zip(celulas, larguras)):
+        for i, (celula, largura) in enumerate(zip(celulas, larguras, strict=False)):
             texto = alinhar(truncar(str(celula), largura), largura)
             estilo = (estilos or [""] * len(celulas))[i]
             if estilo == "accent" and accent:

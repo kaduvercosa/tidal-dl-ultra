@@ -174,7 +174,7 @@ def test_comment_maximo_so_quando_catalogo_oferece_acima():
     assert "Máx. no Tidal: Hi-Res Lossless" in linhas
     assert "Hi-res: Não" in linhas
     # Sem capa/letra novas, sem as linhas equivalentes (nada inventado).
-    assert not any(l.startswith(("Capa", "Letra:")) for l in linhas)
+    assert not any(linha.startswith(("Capa", "Letra:")) for linha in linhas)
 
 
 def test_comment_atmos_e_aac_e_url_do_modelo():

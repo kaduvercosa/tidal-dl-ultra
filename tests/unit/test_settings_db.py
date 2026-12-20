@@ -4,10 +4,10 @@ import os
 from types import SimpleNamespace
 
 import pytest
-
-from tidal_dl import db
 from tidal_dl.exceptions import ConfigError
 from tidal_dl.settings import TidalDLSettings
+
+from tidal_dl import db
 
 
 def test_defaults_validos():

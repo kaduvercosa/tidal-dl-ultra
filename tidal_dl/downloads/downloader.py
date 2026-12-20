@@ -3028,8 +3028,8 @@ class Downloader:
         so_videos = bool(result.tracks) and all(track.item_kind == "vídeo" for track in result.tracks)
         if separar_videos_album:
             faixas_album = [track for track in result.tracks if track.item_kind == "faixa"]
-            itens_faixas = [item for track, item in zip(result.tracks, itens) if track.item_kind == "faixa"]
-            itens_videos = [item for track, item in zip(result.tracks, itens) if track.item_kind == "vídeo"]
+            itens_faixas = [item for track, item in zip(result.tracks, itens, strict=False) if track.item_kind == "faixa"]
+            itens_videos = [item for track, item in zip(result.tracks, itens, strict=False) if track.item_kind == "vídeo"]
             if faixas_album:
                 baixadas_faixas = sum(track.success and not track.skipped for track in faixas_album)
                 puladas_faixas = sum(track.skipped for track in faixas_album)
@@ -3565,7 +3565,7 @@ class Downloader:
         # todo (posição original, faixa filtrada não renumera) e o
         # total vira o do álbum. DISCNUMBER/DISCTOTAL não mudam.
         continua = bool(getattr(self.settings, "continuous_track_numbers", False))
-        for index, track in enumerate(tracks, start=1):
+        for _index, track in enumerate(tracks, start=1):
             if not selecionado("faixa", track):
                 continue
             base = self.track_basename(track, album, multi_disc=multi)
@@ -3652,12 +3652,12 @@ class Downloader:
             if feito.path.startswith(work):
                 feito.path = final_dir + feito.path[len(work) :]
         result.tracks = self._merged_results(
-            itens, dict(zip(job_keys, feitos)), anteriores, selecionado, work
+            itens, dict(zip(job_keys, feitos, strict=False)), anteriores, selecionado, work
         )
         # .missing.txt por faixa que não baixou (e remoção da que baixou
         # agora, no retry), igual ao qobuz. Na pasta de trabalho: o
         # marcador acompanha a renomeação p/ [INCOMPLETE]/final.
-        for track, feito in zip(tracks, result.tracks[: len(tracks)]):
+        for track, feito in zip(tracks, result.tracks[: len(tracks)], strict=False):
             if feito.success:
                 remover_missing_placeholder(work, track)
             else:
@@ -4456,13 +4456,13 @@ class Downloader:
 
         inicio = time.monotonic()
         with progress.sigint_guard():
-            result.tracks = await self._rodar_jobs(list(zip(posicoes, tracks)), executar)
-        for index, track_result in zip(posicoes, result.tracks):
+            result.tracks = await self._rodar_jobs(list(zip(posicoes, tracks, strict=False)), executar)
+        for index, track_result in zip(posicoes, result.tracks, strict=False):
             track_result.item_kind = "faixa"
             track_result.item_index, track_result.item_total = index, total
         if como_albuns:
             grupos: dict[str, tuple[Album, str, list[TrackResult]]] = {}
-            for item, track_result in zip(tracks, result.tracks):
+            for item, track_result in zip(tracks, result.tracks, strict=False):
                 album_item = albuns_das_faixas.get(item.id)
                 pasta_item = pastas_das_faixas.get(item.id)
                 if album_item is None or not pasta_item:
@@ -4497,7 +4497,7 @@ class Downloader:
         )
         if write_m3u and not self.settings.no_m3u:
             baixados = {
-                item.id: res.path for item, res in zip(tracks, result.tracks) if res.success and res.path
+                item.id: res.path for item, res in zip(tracks, result.tracks, strict=False) if res.success and res.path
             }
             existentes = caminhos_existentes or {}
             entradas = []

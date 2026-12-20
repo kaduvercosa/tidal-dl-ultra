@@ -1,7 +1,6 @@
 """Testes do catálogo local (library.db)."""
 
 import pytest
-
 from tidal_dl.library_db import (
     STATUS_COMPLETE,
     STATUS_DOWNLOADING,

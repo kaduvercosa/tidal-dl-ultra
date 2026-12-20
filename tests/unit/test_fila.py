@@ -12,10 +12,10 @@ import os
 import urllib.error
 
 import pytest
-
-from tidal_dl import cli, fila, perfil
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.utils import get_config_paths
+
+from tidal_dl import cli, fila, perfil
 
 pytestmark = pytest.mark.unit
 

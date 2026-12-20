@@ -17,9 +17,9 @@ import sys
 from types import SimpleNamespace
 
 import pytest
+from tidal_dl.commands import build_parser
 
 from tidal_dl import cli, duplicates_cmd
-from tidal_dl.commands import build_parser
 
 pytestmark = pytest.mark.unit
 

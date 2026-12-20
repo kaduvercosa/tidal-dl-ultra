@@ -12,12 +12,12 @@ from types import SimpleNamespace
 
 import mutagen.id3 as id3
 import pytest
-from ultra_core.tags import OpcoesTags, VocabularioServico, gravar_tags, ler_capa, ler_tags
-
-from tidal_dl import metadata as md
 from tidal_dl.commands import build_parser
 from tidal_dl.settings import TidalDLSettings
 from tidal_dl.tags_cmd import cmd_tags, processar_arquivo
+from ultra_core.tags import OpcoesTags, VocabularioServico, gravar_tags, ler_capa, ler_tags
+
+from tidal_dl import metadata as md
 
 # A normalização só divide multivalorado com multi-tags ligado (igual ao
 # qobuz); estes testes de contrato exercitam esse modo.

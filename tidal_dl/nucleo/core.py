@@ -332,7 +332,7 @@ async def _tui_select(
             pref = " " * (5 if is_multi else 3)
             res.append(("class:meta", pref + borders["top"] + "\n"))
             res.append(("class:meta", pref + "│ "))
-            for idx, (h, w) in enumerate(zip(headers, widths)):
+            for idx, (h, w) in enumerate(zip(headers, widths, strict=False)):
                 # Faixas: FUNÇÃO, ANO e QUALIDADE (3 últimas) centralizadas, igual ao qobuz.
                 centro = item_category == "track" and idx >= 3
                 res.append(
@@ -496,7 +496,7 @@ async def _tui_select(
             elif modo == "tabela":
                 campos = _CAMPOS.get(item_category, [])
                 celulas = []
-                for idx, (campo, largura) in enumerate(zip(campos, widths)):
+                for idx, (campo, largura) in enumerate(zip(campos, widths, strict=False)):
                     valor = meta.get(campo, "")
                     if campo == "role" and not valor:
                         valor = meta.get("type", "—")
@@ -535,7 +535,7 @@ async def _tui_select(
                         titulo_linha.append((ql_st, ql_str))
                 card_line(titulo_linha, hovered, checked, border_st)
                 if hovered:
-                    for estilo, texto in linhas_detalhe_compacto(meta, item_category, columns)[1:]:
+                    for _estilo, texto in linhas_detalhe_compacto(meta, item_category, columns)[1:]:
                         # Uma linha por detalhe, como o cartão do qobuz:
                         # a linha juntada com " · " se separa de volta.
                         for parte in texto.strip().split(" · "):

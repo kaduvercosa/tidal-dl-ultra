@@ -5,8 +5,9 @@ import os
 import sqlite3
 import time
 
-from tidal_dl import doctor
 from tidal_dl.library_db import LibraryDB
+
+from tidal_dl import doctor
 
 
 def test_config_ausente_e_aviso_nao_falha(tmp_path):
