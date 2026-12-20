@@ -90,6 +90,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
 
+from ultra_core.pool import run_pool
+
 from tidal_dl import ui
 from tidal_dl.api.genre_lookup import GenreLookup, generos_validos
 from tidal_dl.tags.metadata import CAMPOS_BOOLEANOS, campos_desligados, vocabulario_tidal
@@ -1580,76 +1582,74 @@ async def cmd_tags(
         cache_capas = _CacheCapas(_buscador)
     if modo in ("tags", "both") and usar_api:
         cache_generos = GenreLookup(api)
-    semaforo = asyncio.Semaphore(workers)
 
     async def processar(index: int, path: str) -> None:
-        async with semaforo:
-            try:
-                if usar_api and cache is not None:
-                    resultado = await _processar_com_api(
-                        path,
-                        api,
-                        cache,
-                        dry_run=dry,
-                        diario=diario,
-                        settings=settings,
-                        modo=modo,
-                        force_covers=force_covers,
-                        cache_capas=cache_capas,
-                        cache_generos=cache_generos,
-                        calcular_replaygain=calcular_replaygain,
-                        replaygain_tolerante=replaygain_tolerante,
-                    )
-                elif modo == "covers":
-                    # Só capas sem API: nenhuma tag é regravada e a capa
-                    # não é pesquisada (sem prova de identidade).
-                    from ultra_core.tags import ler_tags  # noqa: PLC0415
+        try:
+            if usar_api and cache is not None:
+                resultado = await _processar_com_api(
+                    path,
+                    api,
+                    cache,
+                    dry_run=dry,
+                    diario=diario,
+                    settings=settings,
+                    modo=modo,
+                    force_covers=force_covers,
+                    cache_capas=cache_capas,
+                    cache_generos=cache_generos,
+                    calcular_replaygain=calcular_replaygain,
+                    replaygain_tolerante=replaygain_tolerante,
+                )
+            elif modo == "covers":
+                # Só capas sem API: nenhuma tag é regravada e a capa
+                # não é pesquisada (sem prova de identidade).
+                from ultra_core.tags import ler_tags  # noqa: PLC0415
 
-                    antes = await asyncio.to_thread(ler_tags, path, vocabulario_tidal())
-                    resultado = ResultadoArquivo(
-                        path=path,
-                        rotulo=_rotulo(antes, path),
-                        fonte="local",
-                        capa_outcome="not_searched",
-                        capa_detalhe="sem login/API: capa não pesquisada",
-                        gravado=False,
-                    )
-                else:
-                    snap = (
-                        await asyncio.to_thread(diario.snapshot, path)
-                        if diario is not None and not dry
-                        else None
-                    )
-                    resultado = await asyncio.to_thread(
-                        processar_arquivo,
-                        path,
-                        dry_run=dry,
-                        settings=settings,
-                        calcular_replaygain=calcular_replaygain,
-                        replaygain_tolerante=replaygain_tolerante,
-                    )
-                    if diario is not None and not dry:
-                        await asyncio.to_thread(diario.record, snap)
-                    if modo == "both":
-                        resultado.capa_detalhe = "sem login/API: capa não pesquisada"
-            except Exception as exc:
-                stats["falhas"] += 1
-                ui.blank()
-                ap.emitir(
-                    _sem_marcador_no_indice(
-                        ap.bloco_item(
-                            ui.BlocoItem(
-                                os.path.basename(path),
-                                status="erro",
-                                indice=(index, len(files)),
-                                detalhes=[("Erro", str(exc)), ("Arquivo", path)],
-                            )
+                antes = await asyncio.to_thread(ler_tags, path, vocabulario_tidal())
+                resultado = ResultadoArquivo(
+                    path=path,
+                    rotulo=_rotulo(antes, path),
+                    fonte="local",
+                    capa_outcome="not_searched",
+                    capa_detalhe="sem login/API: capa não pesquisada",
+                    gravado=False,
+                )
+            else:
+                snap = (
+                    await asyncio.to_thread(diario.snapshot, path)
+                    if diario is not None and not dry
+                    else None
+                )
+                resultado = await asyncio.to_thread(
+                    processar_arquivo,
+                    path,
+                    dry_run=dry,
+                    settings=settings,
+                    calcular_replaygain=calcular_replaygain,
+                    replaygain_tolerante=replaygain_tolerante,
+                )
+                if diario is not None and not dry:
+                    await asyncio.to_thread(diario.record, snap)
+                if modo == "both":
+                    resultado.capa_detalhe = "sem login/API: capa não pesquisada"
+        except Exception as exc:
+            stats["falhas"] += 1
+            ui.blank()
+            ap.emitir(
+                _sem_marcador_no_indice(
+                    ap.bloco_item(
+                        ui.BlocoItem(
+                            os.path.basename(path),
+                            status="erro",
+                            indice=(index, len(files)),
+                            detalhes=[("Erro", str(exc)), ("Arquivo", path)],
                         )
                     )
                 )
-                if progresso is not None:
-                    progresso.record(path, "falha")
-                return
+            )
+            if progresso is not None:
+                progresso.record(path, "falha")
+            return
         stats[resultado.fonte] += 1
         if resultado.status == "sem_id":
             stats["sem_id"] += 1
@@ -1706,8 +1706,19 @@ async def cmd_tags(
         if progresso is not None:
             progresso.record(path, resultado.status)
 
+    async def executar(indice: int, path: str) -> None:
+        await processar(indice + 1, path)
+
     try:
-        await asyncio.gather(*(processar(i, p) for i, p in enumerate(files, start=1)))
+        # Pool com backpressure: workers fixos + fila limitada, sem
+        # tarefa/coroutine por arquivo. Falha de arquivo já vira
+        # stats/bloco dentro de processar; exceção que escapa dele
+        # (bug) sobe aqui em vez de sumir como item do pool.
+        # Ctrl+C propaga pelo pool (cancela e aguarda a limpeza).
+        resultados = await run_pool(files, executar, workers=workers)
+        for resultado in resultados:
+            if isinstance(resultado, Exception):
+                raise resultado
     except KeyboardInterrupt:
         ui.warn("Interrompido. Rode de novo com --resume para continuar.")
         return 130

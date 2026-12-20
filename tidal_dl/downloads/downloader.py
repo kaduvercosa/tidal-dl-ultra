@@ -29,7 +29,9 @@ import os
 import re
 import tempfile
 import time
+from collections.abc import Awaitable, Iterable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Callable, Optional
 
 from ultra_core.biblioteca.nomes import (
@@ -39,6 +41,8 @@ from ultra_core.biblioteca.nomes import (
     nome_pasta_album,
     pasta_disco,
 )
+from ultra_core.pool import run_pool
+
 try:
     from ultra_core.auxiliares.destinos import (
         DownloadDirectoryUnavailableError,
@@ -666,64 +670,110 @@ def _download_error_text(exc: BaseException) -> str:
     return message
 
 
-async def run_limited(coros: list, limit: int, *, adaptive: bool = False) -> list:
-    """Roda ``coros`` com no máximo ``limit`` ao mesmo tempo, na ordem.
+async def run_limited(
+    items: Iterable[Any],
+    worker: Callable[[int, Any], Awaitable[Any]],
+    limit: int,
+    *,
+    adaptive: bool = False,
+) -> list:
+    """Roda ``worker(indice, item)`` com no máximo ``limit`` ao mesmo tempo.
+
+    Pool de workers fixos do ultra-core (``run_pool``): ``limit``
+    consumidores e fila limitada (``limit * 2``) com backpressure -- o
+    produtor bloqueia com a fila cheia e nunca se cria uma
+    tarefa/coroutine por faixa, nem com lote de 10 mil itens. O
+    resultado volta na ordem original dos itens.
+
+    Semântica de falha igual à de sempre: falha de faixa volta como
+    ``TrackResult`` de erro (quem converte é o job); exceção que escapa
+    do ``worker`` (ex.: ``AuthenticationError``) é fatal -- cancela os
+    itens em voo/na fila e sobe a exceção original, sem tentar o resto
+    do lote com a sessão morta. Cancelamento externo e
+    ``KeyboardInterrupt`` (Ctrl+C, saída 130) propagam pelo pool, que
+    cancela produtor/consumidores e aguarda a limpeza antes de subir.
 
     Com ``adaptive`` (--adaptive-workers): falha de rede corta o limite
     pela metade (mínimo 1) e 4 downloads bons seguidos sobem 1, nunca
-    acima do teto inicial — mesma regra do qobuz.
+    acima do teto inicial — mesma regra do qobuz. O gate adaptativo
+    mora dentro do worker do pool: os consumidores são ``limit``, mas
+    só ``estado["atual"]`` executam por vez (começa em no máximo 2).
     """
     teto = max(1, limit)
-    if not adaptive:
-        sem = asyncio.Semaphore(teto)
-
-        async def guarded(c):
-            async with sem:
-                return await c
-
-        tasks = [asyncio.ensure_future(guarded(c)) for c in coros]
-        try:
-            return list(await asyncio.gather(*tasks))
-        except BaseException:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            raise
-
     estado = {"atual": min(2, teto), "rodando": 0, "bons": 0}
     cond = asyncio.Condition()
+    # Primeira exceção fatal: cancela o pool e é relançada no lugar do
+    # CancelledError que o cancelamento do pool produz.
+    fatal: list[BaseException] = []
+    tarefa_pool: Optional[asyncio.Task] = None
 
-    async def guarded_adaptive(c):
-        async with cond:
-            while estado["rodando"] >= estado["atual"]:
-                await cond.wait()
-            estado["rodando"] += 1
-        try:
-            resultado = await c
-        finally:
+    async def executar(indice: int, item: Any) -> Any:
+        if adaptive:
             async with cond:
-                estado["rodando"] -= 1
-                cond.notify_all()
-        async with cond:
-            if _falha_de_rede(resultado):
-                estado["atual"] = max(1, estado["atual"] // 2)
-                estado["bons"] = 0
-            elif getattr(resultado, "success", False):
-                estado["bons"] += 1
-                if estado["bons"] >= 4 and estado["atual"] < teto:
-                    estado["atual"] += 1
+                while estado["rodando"] >= estado["atual"]:
+                    await cond.wait()
+                estado["rodando"] += 1
+        try:
+            resultado = await worker(indice, item)
+        except Exception as exc:
+            if not fatal:
+                fatal.append(exc)
+                if tarefa_pool is not None and not tarefa_pool.done():
+                    tarefa_pool.cancel()
+            raise
+        finally:
+            if adaptive:
+                async with cond:
+                    estado["rodando"] -= 1
+                    cond.notify_all()
+        if adaptive:
+            async with cond:
+                if _falha_de_rede(resultado):
+                    estado["atual"] = max(1, estado["atual"] // 2)
                     estado["bons"] = 0
-            cond.notify_all()
+                elif getattr(resultado, "success", False):
+                    estado["bons"] += 1
+                    if estado["bons"] >= 4 and estado["atual"] < teto:
+                        estado["atual"] += 1
+                        estado["bons"] = 0
+                cond.notify_all()
         return resultado
 
-    tasks = [asyncio.ensure_future(guarded_adaptive(c)) for c in coros]
+    tarefa_pool = asyncio.ensure_future(run_pool(items, executar, workers=teto))
     try:
-        return list(await asyncio.gather(*tasks))
-    except BaseException:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        resultados = await tarefa_pool
+    except BaseException as exc:
+        # Fatal (cancelamos o pool), cancelamento externo ou Ctrl+C:
+        # garante produtor/consumidores encerrados antes de propagar,
+        # sem deixar tarefa órfã baixando atrás do resumo parcial.
+        if not tarefa_pool.done():
+            tarefa_pool.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await tarefa_pool
+        if fatal and isinstance(exc, asyncio.CancelledError):
+            raise fatal[0] from None
         raise
+    if fatal:
+        # O lote terminou antes de o cancelamento fazer efeito (ex.:
+        # fatal no último item): a exceção guardada manda, não o
+        # resultado parcial com a exceção como item do pool.
+        raise fatal[0]
+    return resultados
+
+
+async def _executar_job(indice: int, job: Callable[[], Awaitable[Any]]) -> Any:
+    """Worker do pool p/ jobs do álbum: só cria a coroutine na vez do item.
+
+    Os jobs entram como ``partial`` (descritor chamável), nunca como
+    coroutine pronta -- é o que permite ao pool segurar o lote inteiro
+    sem materializar uma tarefa/coroutine por faixa.
+    """
+    return await job()
+
+
+async def _resultado_pronto(resultado: Any) -> Any:
+    """Job já resolvido (ex.: vídeo sem destino): devolve o resultado."""
+    return resultado
 
 
 def _sem_marcador_pasta(nome: str) -> str:
@@ -1078,17 +1128,25 @@ class Downloader:
         self._workers = workers
         return label
 
-    async def _rodar_jobs(self, jobs: list) -> list:
-        """Roda os jobs da rodada com pipeline/adaptive conforme settings.
+    async def _rodar_jobs(
+        self, items: list, worker: Callable[[int, Any], Awaitable[Any]]
+    ) -> list:
+        """Roda os itens da rodada com pipeline/adaptive conforme settings.
+
+        ``items`` + ``worker(indice, item)`` vão para o pool com
+        backpressure (``run_limited``/``run_pool``): nenhuma
+        tarefa/coroutine por faixa é criada antes da vez dela.
 
         Pipeline (padrão com workers > 1; ``--no-pipeline`` desliga): a
         vaga de rede é liberada assim que o áudio baixa e o
         pós-processamento (remux/letras/tags/verificação) roda num
         semáforo próprio — até ``workers`` baixando + ``workers``
-        pós-processando. Sem pipeline, a vaga é da faixa inteira, como
-        sempre foi.
+        pós-processando, com ``workers * 2`` consumidores no pool.
+        Sem pipeline, a vaga é da faixa inteira, como sempre foi. Os
+        semáforos de rede/pós são da rodada (instância), compartilhados
+        por todos os itens dela; não há semáforo global entre lotes.
         """
-        pipeline = self._parallel and self._workers > 1 and not self.settings.no_pipeline and len(jobs) > 1
+        pipeline = self._parallel and self._workers > 1 and not self.settings.no_pipeline and len(items) > 1
         if pipeline:
             self._sem_rede = asyncio.Semaphore(self._workers)
             self._sem_pos = asyncio.Semaphore(self._workers)
@@ -1098,7 +1156,7 @@ class Downloader:
             self._sem_pos = None
             limite = self._workers
         try:
-            return await run_limited(jobs, limite, adaptive=self.settings.adaptive_workers)
+            return await run_limited(items, worker, limite, adaptive=self.settings.adaptive_workers)
         finally:
             self._sem_rede = None
             self._sem_pos = None
@@ -3494,6 +3552,8 @@ class Downloader:
                 with open(os.path.join(work, "cover.jpg"), "wb") as fh:
                     fh.write(cover_sol)
                 ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
+        # Jobs como partial (descritor), não coroutine: o pool só
+        # chama na vez do item, com backpressure (ver _executar_job).
         jobs = []
         job_keys: list[tuple[str, str]] = []
         # TRACKTOTAL é por disco (igual ao qobuz), contado na lista
@@ -3508,7 +3568,8 @@ class Downloader:
             base = self.track_basename(track, album, multi_disc=multi)
             sub = self._pasta_faixa(work, track, multi)
             jobs.append(
-                self._download_one_com_report(
+                partial(
+                    self._download_one_com_report,
                     track,
                     album,
                     sub,
@@ -3545,10 +3606,11 @@ class Downloader:
             if video_preflight_error:
                 erro = f"Destino de vídeo indisponível para {video.full_title}: {video_preflight_error}"
                 ui.error(f"{erro} O vídeo não foi gravado; o áudio do álbum continua normalmente.")
-                jobs.append(asyncio.sleep(0, result=TrackResult(video.id, video.full_title, error=erro)))
+                jobs.append(partial(_resultado_pronto, TrackResult(video.id, video.full_title, error=erro)))
             else:
                 jobs.append(
-                    self._download_video_one(
+                    partial(
+                        self._download_video_one,
                         video,
                         video_dir,
                         album=album,
@@ -3561,7 +3623,7 @@ class Downloader:
         inicio_album = time.monotonic()
         try:
             with progress.sigint_guard():
-                feitos = await self._rodar_jobs(jobs)
+                feitos = await self._rodar_jobs(jobs, _executar_job)
         except BaseException:
             progress.abort_event.set()
             # Parcial também corrige a pasta: agregado pelo probe do
@@ -4384,11 +4446,14 @@ class Downloader:
                 )
                 return TrackResult(item.id, item.full_title, error=erro)
 
+        async def executar(_indice: int, par: tuple[int, Track]) -> TrackResult:
+            # Item do pool = (posição na playlist, faixa); a coroutine
+            # da faixa só nasce quando um worker pega o item.
+            return await one(par[0], par[1])
+
         inicio = time.monotonic()
         with progress.sigint_guard():
-            result.tracks = await self._rodar_jobs(
-                [one(index, item) for index, item in zip(posicoes, tracks)]
-            )
+            result.tracks = await self._rodar_jobs(list(zip(posicoes, tracks)), executar)
         for index, track_result in zip(posicoes, result.tracks):
             track_result.item_kind = "faixa"
             track_result.item_index, track_result.item_total = index, total

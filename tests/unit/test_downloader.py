@@ -273,14 +273,14 @@ def test_remux_python_falho_sem_ffmpeg_falha_a_faixa(tmp_path, monkeypatch):
 def test_run_limited_respeita_limite_e_ordem():
     active, peak = [0], [0]
 
-    async def job(i):
+    async def job(indice, i):
         active[0] += 1
         peak[0] = max(peak[0], active[0])
         await asyncio.sleep(0)
         active[0] -= 1
         return i
 
-    out = run(run_limited([job(i) for i in range(6)], 2))
+    out = run(run_limited(range(6), job, 2))
     assert out == list(range(6)) and peak[0] <= 2
 
 
@@ -289,7 +289,7 @@ def test_run_limited_adaptativo_comeca_com_no_maximo_dois_workers():
     first_wave = asyncio.Event()
     release = asyncio.Event()
 
-    async def job(i):
+    async def job(indice, i):
         active[0] += 1
         peak[0] = max(peak[0], active[0])
         if active[0] == 2:
@@ -300,7 +300,7 @@ def test_run_limited_adaptativo_comeca_com_no_maximo_dois_workers():
         return TrackResult(i, str(i), success=True)
 
     async def scenario():
-        task = asyncio.create_task(run_limited([job(i) for i in range(8)], 6, adaptive=True))
+        task = asyncio.create_task(run_limited(range(8), job, 6, adaptive=True))
         await asyncio.wait_for(first_wave.wait(), timeout=1)
         await asyncio.sleep(0)
         assert active[0] == 2
@@ -332,15 +332,14 @@ def test_adaptativo_reconhece_status_http_sem_depender_do_texto(exc, esperado):
 def test_run_limited_cancela_restantes_no_erro():
     done = []
 
-    async def ok(i):
+    async def job(indice, i):
+        if i == 0:
+            raise AuthenticationError("x")
         await asyncio.sleep(0.05)
         done.append(i)
 
-    async def boom():
-        raise AuthenticationError("x")
-
     with pytest.raises(AuthenticationError):
-        run(run_limited([boom(), ok(1), ok(2)], 3))
+        run(run_limited(range(3), job, 3))
     assert done == []
 
 

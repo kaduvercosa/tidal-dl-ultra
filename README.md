@@ -57,7 +57,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 1. Instale o **a-Shell** na App Store.
 2. Instale as dependências (todas Python puro):
    ```sh
-   pip install "ultra-core>=0.8.2,<0.9" httpx mutagen colorama prompt_toolkit tqdm
+   pip install "ultra-core>=0.9.0,<1.0" httpx mutagen colorama prompt_toolkit tqdm
    ```
 3. Instale o programa (PyPI, quando publicado) **ou** copie a pasta do projeto para dentro do a-Shell:
    ```sh
@@ -185,7 +185,7 @@ Bloco comum de download (mesmas flags do qobuz-dl-ultra): letras `--no-lrc-files
 ### Modo sequencial x paralelo
 
 * **Sequencial** (`--max-workers 1`): uma faixa por vez, com barra de progresso e os ramos da árvore ao vivo (`[01/15] Baixando: …`, `├─ Áudio transferido`, `├─ Letras: …`, `└─ Concluído: …`), igual ao qobuz-dl-ultra. Melhor para acompanhar o que está acontecendo e para conexões instáveis (cada faixa retoma de onde parou se cair).
-* **Paralelo** (`--max-workers N`, N > 1; **o padrão agora é 3**, igual ao qobuz — quem tem `max_workers` no `config.ini` mantém o seu): várias faixas ao mesmo tempo, sem barras; cada faixa fecha num bloco único com `Arquivo`/`Origem`/`Letras`. Nos dois modos o índice é o mesmo da árvore e do resumo: `[01/03]` álbum de 1 disco, `[01.01]` multi-disco, `[03/12]` faixa avulsa, `[01/20]` playlist.
+* **Paralelo** (`--max-workers N`, N > 1; **o padrão agora é 3**, igual ao qobuz — quem tem `max_workers` no `config.ini` mantém o seu): várias faixas ao mesmo tempo, sem barras; cada faixa fecha num bloco único com `Arquivo`/`Origem`/`Letras`. Nos dois modos o índice é o mesmo da árvore e do resumo: `[01/03]` álbum de 1 disco, `[01.01]` multi-disco, `[03/12]` faixa avulsa, `[01/20]` playlist. Por baixo, um pool de workers fixos com fila limitada (backpressure, do ultra-core) alimenta os downloads e os retroativos `tags`/`lyrics`: lote grande não cria uma tarefa por faixa de uma vez.
 * `--delay` sempre força o modo sequencial ("Safety Delay"), mesmo com `--max-workers` alto.
 * `--progress-json` emite o progresso em JSON (uma linha por evento), para scripts.
 
