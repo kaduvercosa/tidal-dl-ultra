@@ -128,8 +128,22 @@ FFMPEG_TIMEOUT = 120
 # Apple, do maior p/ o menor, com teto de tamanho -- acima disso tenta o
 # próximo; nenhum servindo, cai p/ a capa do Tidal.
 MAX_COVER_BYTES = 16 * 1024 * 1024
+# Escrita do download: chunks de rede (128 KiB) acumulam até este tamanho
+# e gravam fora do event loop (asyncio.to_thread). No a-Shell/disco lento,
+# escrever por chunk no loop bloqueava as outras faixas; o estado de
+# retomada (bytes/seg) só avança com o que já gravou.
+_BUFFER_ESCRITA = 1024 * 1024
 _APPLE_COVER_SIZES = ("10000x10000bb", "6000x6000bb", "3000x3000bb", "1200x1200bb", "600x600bb")
 FATAL = (AuthenticationError, PreviewOnly)
+
+
+def _gravar_pedacos(out: Any, pedacos: list[bytes]) -> int:
+    """Grava os pedaços acumulados (roda em thread via ``to_thread``)."""
+    total = 0
+    for pedaco in pedacos:
+        out.write(pedaco)
+        total += len(pedaco)
+    return total
 
 
 @dataclass
@@ -695,6 +709,7 @@ async def run_limited(
     limit: int,
     *,
     adaptive: bool = False,
+    inicio_adaptativo: Optional[int] = None,
 ) -> list:
     """Roda ``worker(indice, item)`` com no máximo ``limit`` ao mesmo tempo.
 
@@ -723,7 +738,9 @@ async def run_limited(
     pela metade (mínimo 1) e 4 downloads bons seguidos sobem 1, nunca
     acima do teto inicial — mesma regra do qobuz. O gate adaptativo
     mora dentro do worker do pool: os consumidores são ``limit``, mas
-    só ``estado["atual"]`` executam por vez (começa em no máximo 2).
+    só ``estado["atual"]`` executam por vez (começa em no máximo 2;
+    com pipeline, ``inicio_adaptativo`` é proporcional ao teto
+    ``2×workers`` p/ o ramp-up não estrangular rede+pós juntos).
     Quem espera vaga no gate é cancelado pelo pool se um fatal ou o
     cancelamento externo encerrar o lote: item novo não começa.
     """
@@ -733,7 +750,8 @@ async def run_limited(
             items, worker, workers=teto, is_fatal=_excecao_do_worker_eh_fatal
         )
 
-    estado = {"atual": min(2, teto), "rodando": 0, "bons": 0}
+    inicio = min(2, teto) if inicio_adaptativo is None else max(1, min(int(inicio_adaptativo), teto))
+    estado = {"atual": inicio, "rodando": 0, "bons": 0}
     cond = asyncio.Condition()
 
     async def executar(indice: int, item: Any) -> Any:
@@ -839,6 +857,12 @@ class Downloader:
         self._album_cache: dict[int, Album] = {}
         self._cover_cache: dict[str, Optional[bytes]] = {}
         self._album_tracks_cache: dict[int, list[Track]] = {}
+        # Locks por chave dos caches acima: playlist paralela com faixas
+        # do mesmo álbum não busca álbum/capa/faixas duplicado (corrida
+        # check-then-await), como a capa Apple já fazia.
+        self._album_locks: dict[int, asyncio.Lock] = {}
+        self._cover_locks: dict[str, asyncio.Lock] = {}
+        self._album_tracks_locks: dict[int, asyncio.Lock] = {}
         # Capa Apple por álbum: (bytes, origem) -- buscada uma vez por
         # álbum; None = tentou e a Apple não serviu (cai p/ o Tidal).
         self._apple_cache: dict[Any, Optional[tuple]] = {}
@@ -1110,11 +1134,27 @@ class Downloader:
         return os.path.join(self._video_root(), "Albums", name)
 
     async def _fetch_bytes(self, url: str) -> Optional[bytes]:
+        """Capa do Tidal em streaming, com o mesmo teto da capa Apple.
+
+        Corpo inteiro via ``request`` não tinha teto: capa gigante (ou
+        resposta errada) entrava inteira na memória. Acima de
+        ``MAX_COVER_BYTES`` devolve None (sem capa), como a Apple.
+        """
         try:
-            resp = await self.api.http.request("GET", url)
+            async with self.api.http.stream(url) as resp:
+                if resp.status >= 400:
+                    return None
+                pedacos: list[bytes] = []
+                total = 0
+                async for chunk in resp.iter_chunks(CHUNK_SIZE):
+                    total += len(chunk)
+                    if total > MAX_COVER_BYTES:
+                        return None
+                    pedacos.append(chunk)
         except NetworkError:
             return None
-        return resp.content if resp.status < 400 and resp.content else None
+        dados = pedacos[0] if len(pedacos) == 1 else b"".join(pedacos)
+        return dados or None
 
     def _configure_mode(self, track_count: int) -> str:
         workers = int(self.settings.max_workers)
@@ -1159,7 +1199,16 @@ class Downloader:
             self._sem_pos = None
             limite = self._workers
         try:
-            return await run_limited(items, worker, limite, adaptive=self.settings.adaptive_workers)
+            return await run_limited(
+                items,
+                worker,
+                limite,
+                adaptive=self.settings.adaptive_workers,
+                # Pipeline: teto 2×workers (rede+pós); começar em 2
+                # estrangulava os dois juntos até o ramp-up. Começa em
+                # workers (metade do teto), recuo/ramp-up iguais.
+                inicio_adaptativo=self._workers if pipeline else None,
+            )
         finally:
             self._sem_rede = None
             self._sem_pos = None
@@ -1225,45 +1274,59 @@ class Downloader:
             faixas.append((inicio, min(total, inicio + tamanho) - 1))
         with open(tmp, "wb") as out:
             out.truncate(total)
-        baixados = [0]
-
-        async def uma_parte(inicio: int, fim: int) -> None:
-            esperado = fim - inicio + 1
-            async with self.api.http.stream(url, headers={"Range": f"bytes={inicio}-{fim}"}) as response:
-                if response.status not in (200, 206):
-                    raise DownloadError(f"HTTP {response.status} ao baixar o áudio")
-                escritos = 0
-                with open(tmp, "r+b") as out:
-                    out.seek(inicio)
-                    async for chunk in response.iter_chunks(CHUNK_SIZE):
-                        if progress.abort_event.is_set():
-                            raise KeyboardInterrupt
-                        if escritos >= esperado:
-                            break
-                        pedaco = chunk[: esperado - escritos]
-                        out.write(pedaco)
-                        escritos += len(pedaco)
-                        baixados[0] += len(pedaco)
-                        await rede.consumir(len(pedaco))
-                if escritos < esperado:
-                    raise DownloadError("download incompleto (parte)")
 
         with progress.track_bar(total, " ⬇️", enabled=bar_on) as bar:
+
+            async def uma_parte(inicio: int, fim: int) -> None:
+                esperado = fim - inicio + 1
+                async with self.api.http.stream(
+                    url, headers={"Range": f"bytes={inicio}-{fim}"}
+                ) as response:
+                    if response.status not in (200, 206):
+                        raise DownloadError(f"HTTP {response.status} ao baixar o áudio")
+                    recebidos = 0
+                    escritos = 0
+                    buffer: list[bytes] = []
+                    buffer_bytes = 0
+                    with open(tmp, "r+b") as out:
+                        out.seek(inicio)
+
+                        async def descarregar() -> None:
+                            nonlocal escritos, buffer, buffer_bytes
+                            if not buffer:
+                                return
+                            gravados = await asyncio.to_thread(_gravar_pedacos, out, buffer)
+                            buffer = []
+                            buffer_bytes = 0
+                            escritos += gravados
+                            # Barra por bytes gravados, sem polling.
+                            bar.update(gravados)
+
+                        async for chunk in response.iter_chunks(CHUNK_SIZE):
+                            if progress.abort_event.is_set():
+                                raise KeyboardInterrupt
+                            if recebidos >= esperado:
+                                break
+                            pedaco = chunk[: esperado - recebidos]
+                            recebidos += len(pedaco)
+                            buffer.append(pedaco)
+                            buffer_bytes += len(pedaco)
+                            await rede.consumir(len(pedaco))
+                            if buffer_bytes >= _BUFFER_ESCRITA:
+                                await descarregar()
+                        await descarregar()
+                    if escritos < esperado:
+                        raise DownloadError("download incompleto (parte)")
+
             tarefas = [asyncio.ensure_future(uma_parte(inicio, fim)) for inicio, fim in faixas]
             try:
-                while tarefas:
-                    feitos, pendentes = await asyncio.wait(tarefas, timeout=0.2)
-                    bar.update(baixados[0] - bar.n if hasattr(bar, "n") else 0)
-                    for tarefa in feitos:
-                        tarefa.result()  # levanta o erro da parte
-                    tarefas = list(pendentes)
+                await asyncio.gather(*tarefas)
             except BaseException:
                 for tarefa in tarefas:
                     tarefa.cancel()
                 await asyncio.gather(*tarefas, return_exceptions=True)
                 state["bytes"] = 0
                 raise
-            bar.update(total - (bar.n if hasattr(bar, "n") else 0))
         state["bytes"] = total
         return True
 
@@ -1318,31 +1381,59 @@ class Downloader:
 
             with progress.track_bar(total, " ⬇️", enabled=bar_on, initial=state["bytes"]) as bar:
                 with open(tmp, mode) as out:
-                    async for chunk in response.iter_chunks(CHUNK_SIZE):
-                        if progress.abort_event.is_set():
-                            raise KeyboardInterrupt
-                        out.write(chunk)
-                        state["bytes"] += len(chunk)
-                        bar.update(len(chunk))
-                        vigia.pulso()  # bytes chegando = não está travado (vigia do Atalho)
-                        progresso_bytes.registrar(tmp, state["bytes"], total or None)
-                        await rede.consumir(len(chunk))
+                    buffer: list[bytes] = []
+                    buffer_bytes = 0
+
+                    async def descarregar() -> None:
+                        nonlocal buffer, buffer_bytes
+                        if not buffer:
+                            return
+                        gravados = await asyncio.to_thread(_gravar_pedacos, out, buffer)
+                        buffer = []
+                        buffer_bytes = 0
+                        # Retomada só conta o já gravado: buffer perdido
+                        # numa queda é rebaixado pelo Range, sem buraco.
+                        state["bytes"] += gravados
+                        bar.update(gravados)
+
+                    try:
+                        async for chunk in response.iter_chunks(CHUNK_SIZE):
+                            if progress.abort_event.is_set():
+                                raise KeyboardInterrupt
+                            buffer.append(chunk)
+                            buffer_bytes += len(chunk)
+                            vigia.pulso()  # bytes chegando = não está travado (vigia do Atalho)
+                            progresso_bytes.registrar(tmp, state["bytes"] + buffer_bytes, total or None)
+                            await rede.consumir(len(chunk))
+                            if buffer_bytes >= _BUFFER_ESCRITA:
+                                await descarregar()
+                    except asyncio.CancelledError:
+                        raise
+                    except BaseException:
+                        # Queda/aborto: grava o prefixo já recebido p/
+                        # a retomada por Range continuar dele, como
+                        # quando a escrita era por chunk.
+                        with contextlib.suppress(Exception):
+                            await descarregar()
+                        raise
+                    await descarregar()
         if total and state["bytes"] < total:
             raise DownloadError("download incompleto")
 
     async def _fetch_segment(self, url: str) -> bytes:
-        buf = bytearray()
+        pedacos: list[bytes] = []
         async with self.api.http.stream(url) as response:
             if response.status in (401, 403, 404, 451):
                 raise PermanentDownloadError(f"HTTP {response.status} em segmento DASH")
             if response.status >= 400:
                 raise DownloadError(f"HTTP {response.status} em segmento DASH")
             async for chunk in response.iter_chunks(CHUNK_SIZE):
-                buf += chunk
+                pedacos.append(chunk)
                 await rede.consumir(len(chunk))
-        if not buf:
+        if not pedacos:
             raise DownloadError("segmento DASH vazio")
-        return bytes(buf)
+        # join de uma vez: sem bytearray + cópia bytes() do segmento.
+        return pedacos[0] if len(pedacos) == 1 else b"".join(pedacos)
 
     async def _dash_attempt(self, urls: list, tmp: str, state: dict, name: str, bar_on: bool) -> None:
         done = state["seg"]
@@ -1358,7 +1449,7 @@ class Downloader:
                         if progress.abort_event.is_set():
                             raise KeyboardInterrupt
                         data = await self._fetch_segment(urls[index])
-                        out.write(data)
+                        await asyncio.to_thread(out.write, data)
                         state["seg"] = index + 1
                         state["bytes"] += len(data)
                         bar.update(1)
@@ -1383,7 +1474,8 @@ class Downloader:
                         if progress.abort_event.is_set():
                             raise KeyboardInterrupt
                         data = await pendentes.pop(proximo_gravar)
-                        out.write(data)
+                        # Escrita fora do loop, em ordem (prefixo contíguo).
+                        await asyncio.to_thread(out.write, data)
                         state["seg"] = proximo_gravar + 1
                         state["bytes"] += len(data)
                         bar.update(1)
@@ -1585,10 +1677,13 @@ class Downloader:
         # sem forçar "org" por cima da configuração.
         lado = tamanho_capa(self.settings.embedded_art_size if tamanho is None else tamanho)
         chave = f"{album.cover}:{lado}"
-        if chave not in self._cover_cache:
-            url = cover_url(album.cover, lado)
-            self._cover_cache[chave] = await self._fetch_bytes(url) if url else None
-        return self._cover_cache[chave]
+        if chave in self._cover_cache:
+            return self._cover_cache[chave]
+        async with self._cover_locks.setdefault(chave, asyncio.Lock()):
+            if chave not in self._cover_cache:
+                url = cover_url(album.cover, lado)
+                self._cover_cache[chave] = await self._fetch_bytes(url) if url else None
+            return self._cover_cache[chave]
 
     def _capa_meta(self, cover: Optional[bytes], cover_source: Optional[str] = None) -> str:
         """Métrica de capa da largada (``capa Tidal (1280)``), forma do qobuz."""
@@ -1755,9 +1850,10 @@ class Downloader:
     async def _album_for(self, track: Track) -> Album:
         if track.album_id in self._album_cache:
             return self._album_cache[track.album_id]
-        album = await self.api.get_album(track.album_id)
-        self._album_cache[track.album_id] = album
-        return album
+        async with self._album_locks.setdefault(track.album_id, asyncio.Lock()):
+            if track.album_id not in self._album_cache:
+                self._album_cache[track.album_id] = await self.api.get_album(track.album_id)
+            return self._album_cache[track.album_id]
 
     def album_folder(
         self,
@@ -2496,6 +2592,13 @@ class Downloader:
         mb_task = None
         if getattr(self.settings, "musicbrainz", False) and track.isrc:
             mb_task = asyncio.ensure_future(self._musicbrainz_ids(track, album))
+        # Prefetch de letra/gênero junto com o download (lançado após
+        # resolver o stream, consumido no pós): a rede sequencial da
+        # letra/gênero não ocupa mais a vaga de pós-processamento.
+        # Falha do download cancela as tarefas no finally; falha da
+        # letra/gênero sobe no pós, como antes.
+        letra_task = None
+        genero_task = None
         tmp = os.path.join(folder, f"{TMP_PREFIX}{track.id}.part")
         remux_tmp = os.path.join(folder, f"{TMP_PREFIX}{track.id}.flac")
         staged_audio: Optional[str] = None
@@ -2534,6 +2637,27 @@ class Downloader:
                     on_fallback=on_fallback,
                     preferred_tier=DOLBY_ATMOS_TIER if atmos_catalogo else None,
                 )
+            if self.settings.lyrics:
+
+                async def buscar_letra() -> Any:
+                    data = await self.api.get_lyrics(track.id)
+                    return await self._letras.buscar(
+                        resposta_tidal=data,
+                        artist=track.artist_names,
+                        title=track.title,
+                        album=album.full_title,
+                        isrc=track.isrc,
+                        duration=track.duration,
+                        fallback=self.settings.lyrics_fallback,
+                    )
+
+                letra_task = asyncio.ensure_future(buscar_letra())
+            # Gênero só entra nas tags de FLAC/M4A (DASH FLAC com
+            # remux=none sai MP4 sem tags): prefetch só nesses casos.
+            if not getattr(self.settings, "no_genre_tag", False) and not (
+                stream.is_dash and stream.is_flac and self.settings.remux == "none"
+            ):
+                genero_task = asyncio.ensure_future(self._genre_lookup.enrich(track, album))
             inicio = time.monotonic()
             size = await self._download_stream(stream, tmp, label, capa=self._capa_meta(cover, cover_source))
             result.size_bytes = size
@@ -2574,16 +2698,20 @@ class Downloader:
             lyrics_language, lyrics_bilingual = "unknown", False
             if self.settings.lyrics:
                 ui.search(f"Procurando letras: {label}")
-                data = await self.api.get_lyrics(track.id)
-                resultado = await self._letras.buscar(
-                    resposta_tidal=data,
-                    artist=track.artist_names,
-                    title=track.title,
-                    album=album.full_title,
-                    isrc=track.isrc,
-                    duration=track.duration,
-                    fallback=self.settings.lyrics_fallback,
-                )
+                # Resultado do prefetch lançado junto com o download;
+                # as linhas da árvore saem aqui, na mesma ordem de antes.
+                resultado = await letra_task if letra_task is not None else None
+                if resultado is None:  # pragma: no cover - prefetch sempre lançado
+                    data = await self.api.get_lyrics(track.id)
+                    resultado = await self._letras.buscar(
+                        resposta_tidal=data,
+                        artist=track.artist_names,
+                        title=track.title,
+                        album=album.full_title,
+                        isrc=track.isrc,
+                        duration=track.duration,
+                        fallback=self.settings.lyrics_fallback,
+                    )
                 lyrics_plain, lrc, lyrics_source = (
                     resultado.plain,
                     resultado.lrc,
@@ -2638,7 +2766,10 @@ class Downloader:
             tags = None
             if ext in ("flac", "m4a"):
                 if not getattr(self.settings, "no_genre_tag", False):
-                    await self._genre_lookup.enrich(track, album)
+                    if genero_task is not None:
+                        await genero_task
+                    else:  # pragma: no cover - prefetch sempre lançado
+                        await self._genre_lookup.enrich(track, album)
                 # --no-embed-lyrics: a letra não entra nas tags (o .lrc
                 # continua, se save_lrc); a linha "Letra:" do COMMENT só
                 # existe quando a letra foi embutida.
@@ -2822,6 +2953,16 @@ class Downloader:
         finally:
             if mb_task is not None and not mb_task.done():
                 mb_task.cancel()
+            for tarefa_prefetch in (letra_task, genero_task):
+                if tarefa_prefetch is None:
+                    continue
+                if not tarefa_prefetch.done():
+                    tarefa_prefetch.cancel()
+                elif not tarefa_prefetch.cancelled():
+                    # Download falhou antes do consumo: recupera a
+                    # exceção p/ não vazar "never retrieved" no log;
+                    # o desfecho da faixa é o erro do download.
+                    tarefa_prefetch.exception()
             if rede_presa and sem_rede is not None:
                 sem_rede.release()
             if pos_presa and sem_pos is not None:
@@ -3136,13 +3277,17 @@ class Downloader:
         o total por disco não se inventa.
         """
         faixas = self._album_tracks_cache.get(album.id)
-        if faixas is None:
-            try:
-                faixas = await self.api.get_album_tracks(album.id)
-            except Exception:
-                return []
-            self._album_tracks_cache[album.id] = faixas
-        return faixas
+        if faixas is not None:
+            return faixas
+        async with self._album_tracks_locks.setdefault(album.id, asyncio.Lock()):
+            faixas = self._album_tracks_cache.get(album.id)
+            if faixas is None:
+                try:
+                    faixas = await self.api.get_album_tracks(album.id)
+                except Exception:
+                    return []
+                self._album_tracks_cache[album.id] = faixas
+            return faixas
 
     async def _numero_continuo(self, track: Track, album: Album) -> Optional[int]:
         """Posição 1..N da faixa no álbum (``--continuous-track-numbers``).
@@ -3537,11 +3682,16 @@ class Downloader:
             )
         except Exception:
             logger.debug("Falha ao iniciar o relatório", exc_info=True)
-        if tracks and not getattr(self.settings, "no_genre_tag", False):
-            # V1 do modelo tem prioridade; a relação v2 completa o que falta.
-            await self._genre_lookup.fill_tidal(None, album, faixas=tracks)
-        cover, cover_source = await self._capa_com_origem(
-            album, self.settings.embedded_art_size, faixas=tracks
+        # Gênero e capa são independentes: em paralelo, a primeira faixa
+        # não espera as duas buscas em série antes de baixar.
+        async def genero_album() -> None:
+            if tracks and not getattr(self.settings, "no_genre_tag", False):
+                # V1 do modelo tem prioridade; a relação v2 completa o que falta.
+                await self._genre_lookup.fill_tidal(None, album, faixas=tracks)
+
+        _genero, (cover, cover_source) = await asyncio.gather(
+            genero_album(),
+            self._capa_com_origem(album, self.settings.embedded_art_size, faixas=tracks),
         )
         if self.settings.save_cover_file:
             # Apple serve embutida e solta (maior que couber, como no
@@ -4078,9 +4228,19 @@ class Downloader:
             ui.warn(_aviso_fallback(track.full_title, frm, to))
         events.lancamento_iniciado(folder, "track", track.full_title, track.artist_names, track.id, 1)
 
-        if not getattr(self.settings, "no_genre_tag", False):
-            await self._genre_lookup.fill_tidal(track, album)
-        cover, cover_source = await self._capa_com_origem(album, self.settings.embedded_art_size, track=track)
+        # Gênero, capa e numeração são independentes: em paralelo.
+        async def genero_faixa() -> None:
+            if not getattr(self.settings, "no_genre_tag", False):
+                await self._genre_lookup.fill_tidal(track, album)
+
+        _genero, (cover, cover_source), (numero_continuo, total_tag) = await asyncio.gather(
+            genero_faixa(),
+            self._capa_com_origem(album, self.settings.embedded_art_size, track=track),
+            # Numeração das tags: contínua (1..N + total do álbum) ou
+            # por disco (TRACKTOTAL do disco, buscando a lista do álbum
+            # no multi) -- antes a avulsa gravava o total do álbum sempre.
+            self._numeracao_tag(track, album),
+        )
         # cover.jpg solta também na faixa avulsa (save_cover_file), como
         # no álbum: na raiz da pasta do álbum; Apple serve a maior que
         # couber, Tidal respeita saved_art_size.
@@ -4100,10 +4260,6 @@ class Downloader:
                         fh.write(cover_sol)
                 except OSError as exc:
                     ui.warn(f"Não consegui salvar a capa em {folder}: {exc}")
-        # Numeração das tags: contínua (1..N + total do álbum) ou por
-        # disco (TRACKTOTAL do disco, buscando a lista do álbum no
-        # multi) -- antes a avulsa gravava o total do álbum sempre.
-        numero_continuo, total_tag = await self._numeracao_tag(track, album)
         inicio = time.monotonic()
         with progress.sigint_guard():
             single = await self._download_one_com_report(
@@ -4357,8 +4513,14 @@ class Downloader:
 
         async def _one(index: int, item: Track) -> TrackResult:
             album = await self._album_for(item)
-            cover, cover_source = await self._capa_com_origem(
-                album, self.settings.embedded_art_size, track=item
+            # Capa e numeração são independentes: em paralelo (caches
+            # com lock deduplicam faixas do mesmo álbum).
+            (cover, cover_source), (numero_continuo, total_tag) = await asyncio.gather(
+                self._capa_com_origem(album, self.settings.embedded_art_size, track=item),
+                # Tags da faixa são do álbum dela (também no
+                # --playlist-as-albums): TRACKTOTAL por disco, não o
+                # total do álbum nem o da playlist.
+                self._numeracao_tag(item, album),
             )
             titulo = f"{item.artist_names} - {item.full_title}"
             if como_albuns:
@@ -4402,10 +4564,6 @@ class Downloader:
                         "track_id": item.id,
                     }
                 )
-            # Tags da faixa são do álbum dela (também no
-            # --playlist-as-albums): TRACKTOTAL por disco, não o total
-            # do álbum nem o da playlist.
-            numero_continuo, total_tag = await self._numeracao_tag(item, album)
             return await self._download_one_com_report(
                 item,
                 album,
@@ -4676,6 +4834,8 @@ class Downloader:
                         abort_check=progress.abort_event.is_set,
                         playlist=playlist,
                         on_progress=ao_progresso,
+                        # Mesma janela/orçamento dos segmentos DASH.
+                        segment_workers=self._segmentos_efetivos(),
                     )
                 finally:
                     progresso_bytes.concluir(tmp)  # sai da conta do anel do Atalho

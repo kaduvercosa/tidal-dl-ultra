@@ -1,0 +1,186 @@
+"""Desempenho/paralelismo: janela HLS, prefetch, caches sem corrida.
+
+Medição reproduzível em ``tools/benchmark_desempenho.py``; aqui ficam as
+garantias de comportamento (ordem de escrita, pico em voo, uma busca só
+por chave de cache, gate adaptativo proporcional e teto da capa).
+"""
+
+import asyncio
+import contextlib
+
+import pytest
+from scenario import Scenario
+from tidal_dl.downloader import TrackResult, run_limited
+from tidal_dl.net import limites_conexoes
+
+from tidal_dl import hls
+from tidal_dl.downloads import downloader as dl_mod
+
+
+def run(c):
+    return asyncio.run(c)
+
+
+class _HttpLatencia:
+    """Stream falso com latência fixa; registra o pico em voo."""
+
+    def __init__(self, latencia=0.02, dados=None):
+        self.latencia = latencia
+        self.dados = dados or {}
+        self.em_voo = 0
+        self.pico = 0
+        self.buscas: list[str] = []
+
+    @contextlib.asynccontextmanager
+    async def stream(self, url, headers=None, timeout=None):
+        self.buscas.append(url)
+        self.em_voo += 1
+        self.pico = max(self.pico, self.em_voo)
+        http = self
+
+        class Resp:
+            status = 200
+            headers: dict = {}
+
+            async def iter_chunks(self, tamanho):
+                await asyncio.sleep(http.latencia)
+                yield http.dados.get(url, url.encode())
+
+        try:
+            yield Resp()
+        finally:
+            self.em_voo -= 1
+
+
+def _playlist(n=12):
+    return hls.MediaPlaylist(
+        segments=[hls.Segment(f"https://cdn/seg{i:02d}.ts", i) for i in range(n)]
+    )
+
+
+def test_hls_janela_paralela_grava_em_ordem(tmp_path):
+    http = _HttpLatencia()
+    dest = str(tmp_path / "v.ts")
+    stats = run(
+        hls.download_hls(http, "https://cdn/m.m3u8", dest, playlist=_playlist(), segment_workers=6)
+    )
+    esperado = b"".join(f"https://cdn/seg{i:02d}.ts".encode() for i in range(12))
+    assert open(dest, "rb").read() == esperado
+    assert stats["segments"] == 12
+    assert http.pico > 1  # janela de verdade, não série disfarçada
+
+
+def test_hls_janela_um_e_serie(tmp_path):
+    http = _HttpLatencia()
+    dest = str(tmp_path / "v.ts")
+    run(hls.download_hls(http, "https://cdn/m.m3u8", dest, playlist=_playlist(4), segment_workers=1))
+    assert http.pico == 1
+
+
+def test_hls_aborto_cancela_em_voo(tmp_path):
+    http = _HttpLatencia(latencia=0.05)
+    dest = str(tmp_path / "v.ts")
+    with pytest.raises(KeyboardInterrupt):
+        run(
+            hls.download_hls(
+                http,
+                "https://cdn/m.m3u8",
+                dest,
+                playlist=_playlist(),
+                segment_workers=6,
+                abort_check=lambda: len(http.buscas) >= 6,
+            )
+        )
+
+
+def test_limites_conexoes_escalam_com_workers():
+    assert limites_conexoes(1) == (20, 10)
+    assert limites_conexoes(3) == (22, 11)
+    assert limites_conexoes(8) == (32, 16)
+    assert limites_conexoes(100) == (32, 16)
+
+
+def test_gate_adaptativo_inicio_proporcional():
+    async def cenario(inicio):
+        pico = 0
+        rodando = 0
+
+        async def job(indice, item):
+            nonlocal pico, rodando
+            rodando += 1
+            pico = max(pico, rodando)
+            await asyncio.sleep(0.02)
+            rodando -= 1
+            return TrackResult(item, str(item), success=True)
+
+        tarefa = asyncio.ensure_future(
+            run_limited(range(12), job, 6, adaptive=True, inicio_adaptativo=inicio)
+        )
+        await asyncio.sleep(0.01)  # antes de qualquer sucesso/ramp-up
+        pico_inicial = pico
+        await tarefa
+        return pico_inicial
+
+    assert run(cenario(None)) == 2  # padrão conservador de sempre
+    assert run(cenario(3)) >= 3  # pipeline: metade do teto 2×workers
+
+
+def test_caches_sem_corrida_buscam_uma_vez(tmp_path):
+    sc = Scenario(tmp_path, tracks=2)
+    downloader = sc.downloader()
+    album = run(sc.api.get_album(10))
+    track = run(sc.api.get_track(1))
+    sc.backend.calls.clear()
+
+    async def cenario():
+        albuns = await asyncio.gather(*(downloader._album_for(track) for _ in range(5)))
+        capas = await asyncio.gather(*(downloader._cover(album) for _ in range(5)))
+        faixas = await asyncio.gather(*(downloader._faixas_do_album(album) for _ in range(5)))
+        return albuns, capas, faixas
+
+    albuns, capas, faixas = run(cenario())
+    assert all(a is albuns[0] for a in albuns)
+    assert all(c == capas[0] and c for c in capas)
+    assert all(f == faixas[0] and f for f in faixas)
+    buscas_album = [c for c in sc.backend.calls if "/albums/10" in c[1] and "items" not in c[1]]
+    buscas_capa = [c for c in sc.backend.calls if c[0] == "STREAM" and "resources.tidal.com" in c[1]]
+    assert len(buscas_album) == 1
+    assert len(buscas_capa) == 1
+
+
+def test_capa_acima_do_teto_nao_entra_na_memoria(tmp_path, monkeypatch):
+    sc = Scenario(tmp_path, tracks=1)
+    downloader = sc.downloader()
+    monkeypatch.setattr(dl_mod, "MAX_COVER_BYTES", 10)
+    sc.backend.files["https://cdn/capa-grande.jpg"] = b"x" * 100
+    assert run(downloader._fetch_bytes("https://cdn/capa-grande.jpg")) is None
+    sc.backend.files["https://cdn/capa-ok.jpg"] = b"12345"
+    assert run(downloader._fetch_bytes("https://cdn/capa-ok.jpg")) == b"12345"
+
+
+def test_prefetch_letra_roda_junto_com_download(tmp_path, monkeypatch):
+    sc = Scenario(tmp_path, tracks=1)
+    downloader = sc.downloader()
+    ordem: list[str] = []
+    buscar_original = downloader._letras.buscar
+    download_original = downloader._download_stream
+
+    async def buscar(**kwargs):
+        ordem.append("letra-inicio")
+        await asyncio.sleep(0.01)
+        ordem.append("letra-fim")
+        return await buscar_original(**kwargs)
+
+    async def download_stream(*args, **kwargs):
+        ordem.append("download-inicio")
+        await asyncio.sleep(0.05)
+        ordem.append("download-fim")
+        return await download_original(*args, **kwargs)
+
+    monkeypatch.setattr(downloader._letras, "buscar", buscar)
+    monkeypatch.setattr(downloader, "_download_stream", download_stream)
+    res = run(downloader.download_album(10))
+    assert res.ok
+    # Letra começou (e terminou) durante o download, não depois dele.
+    assert ordem.index("letra-inicio") < ordem.index("download-fim")
+    assert ordem.index("letra-fim") < ordem.index("download-fim")

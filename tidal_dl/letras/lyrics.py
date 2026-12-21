@@ -482,10 +482,19 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
                 user_agent=(f"tidal-dl-ultra/{__version__} (https://github.com/kaduvercosa/tidal-dl-ultra)"),
                 terminal=_TerminalTidal,
             )
-            # Resposta do Tidal da busca corrente, por thread: downloads
-            # paralelos compartilham a engine sem misturar respostas.
+            # Resposta do Tidal e candidata da busca corrente, por
+            # thread: downloads paralelos (inclusive o prefetch de
+            # letra junto ao download) compartilham a engine sem
+            # misturar resposta nem candidata entre faixas.
             self._local = threading.local()
-            self.candidata: Any = None
+
+        @property
+        def candidata(self) -> Any:
+            return getattr(self._local, "candidata", None)
+
+        @candidata.setter
+        def candidata(self, valor: Any) -> None:
+            self._local.candidata = valor
 
         def _provider_tidal(self, query: Any) -> Any:
             lrc = synced_lyrics(getattr(self._local, "resposta", None) or {})
