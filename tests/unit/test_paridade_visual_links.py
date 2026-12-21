@@ -143,7 +143,7 @@ def test_config_set_nova_e_accent_aplicado_no_painel(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("largura", [40, 80])
-def _desligado_test_config_completar_e_perfis_paineis_do_qobuz(tmp_path, capsys, largura):
+def test_config_completar_e_perfis_paineis_do_qobuz(tmp_path, capsys, largura):
     _terminal(largura)
     cfg = tmp_path / "config.ini"
     cfg.write_text("[tidal]\nquality = 2\n", encoding="utf-8")
@@ -153,7 +153,7 @@ def _desligado_test_config_completar_e_perfis_paineis_do_qobuz(tmp_path, capsys,
     assert "╭─ CONFIG COMPLETADO " in out
     assert "ARQUIVO" in out and "ACRESCENTADAS" in out
     assert "├" in out  # divisória entre cabeçalho, chaves e aviso
-    assert "Nenhuma opção que já existia foi alterada." in out
+    assert "Nenhuma opção que já existia" in out and "foi alterada." in out  # quebra em 40 colunas
     assert max(len(linha) for linha in out.splitlines()) <= largura
 
     args = _args_config(acao="perfis", chave=None, valor=None)
@@ -183,7 +183,7 @@ def test_inspect_mostrar_links_dentro_do_retangulo(capsys, largura):
 
 
 @pytest.mark.parametrize("largura", [40, 80])
-def _desligado_test_inspect_abrir_erro_e_sucesso_sem_url_solta(tmp_path, monkeypatch, capsys, largura):
+def test_inspect_abrir_erro_e_sucesso_sem_url_solta(tmp_path, monkeypatch, capsys, largura):
     _terminal(largura)
     arquivo = tmp_path / "01.flac"
     arquivo.write_bytes(b"fLaC")
@@ -217,7 +217,7 @@ def _desligado_test_inspect_abrir_erro_e_sucesso_sem_url_solta(tmp_path, monkeyp
 # auth: URL do login dentro do painel LINKS
 # --------------------------------------------------------------------------
 @pytest.mark.parametrize("largura", [40, 80])
-def _desligado_test_login_pkce_url_no_painel_links(tmp_path, monkeypatch, capsys, largura):
+def test_login_pkce_url_no_painel_links(tmp_path, monkeypatch, capsys, largura):
     _terminal(largura)
     from tidal_dl.api.auth import Credentials
     from tidal_dl.configuracao.settings import TidalDLSettings
@@ -254,7 +254,7 @@ def _desligado_test_login_pkce_url_no_painel_links(tmp_path, monkeypatch, capsys
 # doctor / fila: respiro do qobuz; fila continua texto puro do Atalho
 # --------------------------------------------------------------------------
 @pytest.mark.parametrize("largura", [40, 80])
-def _desligado_test_doctor_respiro_antes_e_depois(capsys, largura):
+def test_doctor_respiro_antes_e_depois(capsys, largura):
     _terminal(largura)
     resultados = [doctor.Check(doctor.PASS, "Python", "3.12")]
     assert doctor.render(resultados) == 0
