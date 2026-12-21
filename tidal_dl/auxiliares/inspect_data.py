@@ -392,11 +392,17 @@ _ROTULOS_COMENTARIO = (
     "Capa",
     "Letra",
 )
-_RE_COMENTARIO_AGARRADO = re.compile(
-    r"\s+(?=(?:"
-    + "|".join(re.escape(rotulo) for rotulo in _ROTULOS_COMENTARIO)
-    + r"):\s)"
-)
+_ROTULOS_RE = "|".join(re.escape(rotulo) for rotulo in _ROTULOS_COMENTARIO)
+# Espaço após os dois-pontos é opcional nos rótulos conhecidos: COMMENT
+# compacto ("Faixa Tidal:https://...") também separa e abre o link.
+_RE_COMENTARIO_AGARRADO = re.compile(r"\s+(?=(?:" + _ROTULOS_RE + r"):\s*)")
+# COMMENT legado (MP3 antigo): as partes vinham juntadas com " | " em
+# vez de quebra de linha ("Fonte: Tidal | ... | Faixa Tidal: https://...
+# | Letra: ..."). O separador só corta antes de rótulo conhecido: o
+# " | Solicitada: org" da linha da capa embutida continua dentro dela.
+_RE_COMENTARIO_PIPE = re.compile(r"\s*\|\s*(?=(?:" + _ROTULOS_RE + r"):\s*)")
+_RE_COMENTARIO_INICIO = re.compile(r"^(?:" + _ROTULOS_RE + r"):\s*")
+_RE_LINHA_CONHECIDA = re.compile(r"^(" + _ROTULOS_RE + r"):\s*(.*)$")
 _RE_LINHA_COMENTARIO = re.compile(r"^([^:]{1,40}):\s+(.*)$")
 
 
@@ -406,27 +412,44 @@ def destrinchar_comentario(texto: Any) -> list:
     Cada linha do COMMENT técnico (``Fonte: Tidal``, ``Qualidade: ...``,
     ``Faixa Tidal: https://...``) vira um item próprio; linha em branco
     vira ``("", "")`` e linha sem ``Rótulo:`` vira ``("", linha)``. Se o
-    COMMENT chegou colapsado numa linha só (gravador que trocou as
-    quebras por espaço), as partes são separadas pelos rótulos conhecidos
-    do formato técnico — sem inventar parte que não estava lá.
+    COMMENT chegou colapsado (gravador que trocou as quebras por espaço,
+    ou o legado MP3 que juntava as partes com ``" | "`` -- inclusive a
+    ``Letra:`` no fim, depois dos links), as partes são separadas pelos
+    rótulos conhecidos do formato técnico, em qualquer linha, sem
+    inventar parte que não estava lá: o link sai sozinho no valor dele
+    (clicável), sem o ``" |"`` do separador grudado.
     """
-    linhas = [
+    brutas = [
         linha.strip()
         for linha in str(texto or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     ]
-    uteis = [linha for linha in linhas if linha]
-    if len(uteis) == 1:
-        partes = _RE_COMENTARIO_AGARRADO.split(uteis[0])
-        if len(partes) > 1:
-            linhas = partes
+    # COMMENT inteiro numa linha só: separa mesmo começando com texto
+    # livre antes da primeira parte técnica (comportamento anterior).
+    linha_unica = len([linha for linha in brutas if linha]) == 1
+    linhas = []
+    for linha in brutas:
+        if not linha:
+            linhas.append("")
+            continue
+        for parte in _RE_COMENTARIO_PIPE.split(linha):
+            parte = parte.strip()
+            # Linha técnica colapsada com espaço ("Faixa Tidal: https://...
+            # Letra: ..."): separa pelos rótulos conhecidos. Texto livre
+            # (não começa com rótulo conhecido) fica como está.
+            if linha_unica or _RE_COMENTARIO_INICIO.match(parte):
+                linhas.extend(p.strip() for p in _RE_COMENTARIO_AGARRADO.split(parte))
+            elif parte:
+                linhas.append(parte)
     saida = []
     for linha in linhas:
         if not linha:
             saida.append(("", ""))
             continue
-        achou = _RE_LINHA_COMENTARIO.match(linha)
+        achou = _RE_LINHA_CONHECIDA.match(linha) or _RE_LINHA_COMENTARIO.match(linha)
         if achou and "://" not in achou.group(1):
-            saida.append((achou.group(1).strip(), achou.group(2).strip()))
+            # Separador legado que sobrou no fim do valor ("Tidal |").
+            valor = re.sub(r"\s*\|\s*$", "", achou.group(2).strip())
+            saida.append((achou.group(1).strip(), valor))
         else:
             saida.append(("", linha))
     while saida and saida[0] == ("", ""):
@@ -757,7 +780,9 @@ def link_do_arquivo(campos: dict, destino: str) -> str:
     """URL do `destino` (chave de DESTINOS_LINK) ou "" se o arquivo não tem.
 
     Procura primeiro na tag própria; arquivo antigo, que só tem o link no
-    COMMENT, também funciona (linha ``Rótulo: https://...``).
+    COMMENT, também funciona (linha ``Rótulo: https://...``) -- inclusive
+    o COMMENT legado MP3 com as partes juntadas por ``" | "``, pelo mesmo
+    destrinchamento do painel COMMENT.
     """
     if destino not in DESTINOS_LINK:
         return ""
@@ -765,12 +790,10 @@ def link_do_arquivo(campos: dict, destino: str) -> str:
     url = str(campos.get(canonico) or "").strip()
     if url.startswith(("http://", "https://")):
         return url.split(" / ")[0]
-    for linha in str(campos.get("comentario") or "").splitlines():
-        linha = linha.strip()
-        if linha.startswith(prefixo):
-            resto = linha[len(prefixo) :].strip()
-            if resto.startswith(("http://", "https://")):
-                return resto.split()[0]
+    rotulo = prefixo.rstrip(":")
+    for parte_rotulo, valor in destrinchar_comentario(campos.get("comentario") or ""):
+        if parte_rotulo == rotulo and valor.startswith(("http://", "https://")):
+            return valor.split()[0]
     return ""
 
 

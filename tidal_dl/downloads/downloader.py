@@ -936,6 +936,11 @@ class Downloader:
         # os mesmos temporários/final em paralelo.
         self._video_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._cover_locks: dict[str, asyncio.Lock] = {}
+        # cover.jpg solto: uma gravação por destino de cada vez
+        # (playlist paralela, faixas do mesmo álbum) e falha de escrita
+        # lembrada p/ avisar uma vez só, sem repetir a tentativa por faixa.
+        self._cover_file_locks: dict[str, asyncio.Lock] = {}
+        self._cover_file_falhas: set[str] = set()
         self._album_tracks_locks: dict[int, asyncio.Lock] = {}
         # Capa Apple por álbum: (bytes, origem) -- buscada uma vez por
         # álbum; None = tentou e a Apple não serviu (cai p/ o Tidal).
@@ -1812,6 +1817,70 @@ class Downloader:
                 url = cover_url(album.cover, lado)
                 self._cover_cache[chave] = await self._fetch_bytes(url) if url else None
             return self._cover_cache[chave]
+
+    async def _salvar_cover_sol(
+        self, pasta: str, album: Album, cover: Optional[bytes], cover_source: Optional[str]
+    ) -> bool:
+        """Grava o ``cover.jpg`` solto em ``pasta``; True se gravou agora.
+
+        Regra única de todos os fluxos (álbum normal, ``--so-videos``,
+        faixa avulsa e playlist como álbuns): ``cover.jpg`` que já
+        existe nunca é sobrescrito -- pode ser capa personalizada do
+        dono -- e a capa solta é bônus: ``OSError`` ao criar a pasta ou
+        gravar (EPERM do a-Shell, disco cheio) vira aviso uma vez por
+        destino, nunca derruba álbum/vídeos/playlist/faixa. Apple serve
+        embutida e solta (maior que couber, como no qobuz); Tidal
+        respeita ``saved_art_size``. Trava por destino: faixas do mesmo
+        álbum em paralelo não disputam o mesmo arquivo.
+        """
+        if not self.settings.save_cover_file:
+            return False
+        destino = os.path.join(pasta, "cover.jpg")
+
+        def ja_existe() -> bool:
+            # lexists: symlink (mesmo quebrado) também é escolha do dono.
+            # Variante de caixa (``Cover.JPG``): no filesystem do iOS
+            # (a-Shell) e do Windows, gravar ``cover.jpg`` por cima dela
+            # sobrescreveria o mesmo arquivo.
+            if os.path.lexists(destino):
+                return True
+            try:
+                return any(nome.lower() == "cover.jpg" for nome in os.listdir(pasta))
+            except OSError:
+                return False
+
+        chave = os.path.abspath(destino)
+        locks = getattr(self, "_cover_file_locks", None)
+        if locks is None:
+            locks = self._cover_file_locks = {}
+        falhas = getattr(self, "_cover_file_falhas", None)
+        if falhas is None:
+            falhas = self._cover_file_falhas = set()
+        async with locks.setdefault(chave, asyncio.Lock()):
+            if chave in falhas or ja_existe():
+                return False
+            cover_sol = (
+                cover
+                if cover_source == COVER_SOURCE_APPLE
+                else await self._cover(album, self.settings.saved_art_size)
+            )
+            if not cover_sol or ja_existe():
+                return False
+            criado = False
+            try:
+                os.makedirs(pasta, exist_ok=True)
+                with open(destino, "wb") as fh:
+                    criado = True
+                    fh.write(cover_sol)
+            except OSError as exc:
+                if criado:
+                    # Escrita parcial (disco cheio) não vira cover.jpg
+                    # truncado preservado nas próximas execuções.
+                    remove_quiet(destino)
+                falhas.add(chave)
+                ui.warn(f"Não consegui salvar a capa em {pasta}: {exc}")
+                return False
+            return True
 
     def _capa_meta(self, cover: Optional[bytes], cover_source: Optional[str] = None) -> str:
         """Métrica de capa da largada (``capa Tidal (1280)``), forma do qobuz."""
@@ -3647,19 +3716,10 @@ class Downloader:
             cover, cover_source = await self._capa_com_origem(
                 album, self.settings.embedded_art_size, faixas=faixas
             )
-            if self.settings.save_cover_file:
-                # Mesma regra do álbum normal: Apple serve embutida e
-                # solta; Tidal respeita saved_art_size.
-                cover_sol = (
-                    cover
-                    if cover_source == COVER_SOURCE_APPLE
-                    else await self._cover(album, self.settings.saved_art_size)
-                )
-                if cover_sol:
-                    os.makedirs(video_dir, exist_ok=True)
-                    with open(os.path.join(video_dir, "cover.jpg"), "wb") as fh:
-                        fh.write(cover_sol)
-                    ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
+            # Mesma regra do álbum normal (_salvar_cover_sol): cover.jpg
+            # existente (personalizado) fica, OSError vira aviso.
+            if await self._salvar_cover_sol(video_dir, album, cover, cover_source):
+                ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
             if cover:
                 ui.ok(f"Capa do álbum reutilizada nos vídeos · {cover_source or 'Tidal'}")
         jobs = []
@@ -4148,18 +4208,8 @@ class Downloader:
             )
         else:
             cover, cover_source = None, COVER_SOURCE_TIDAL
-        if self.settings.save_cover_file and precisa_capa:
-            # Apple serve embutida e solta (maior que couber, como no
-            # qobuz); Tidal respeita saved_art_size.
-            cover_sol = (
-                cover
-                if cover_source == COVER_SOURCE_APPLE
-                else await self._cover(album, self.settings.saved_art_size)
-            )
-            if cover_sol:
-                with open(os.path.join(work, "cover.jpg"), "wb") as fh:
-                    fh.write(cover_sol)
-                ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
+        if precisa_capa and await self._salvar_cover_sol(work, album, cover, cover_source):
+            ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
         if cover and precisa_capa:
             # Aviso único: a capa foi buscada 1x p/ o álbum e é a mesma
             # embutida em todas as faixas (sem repetir na árvore).
@@ -4727,24 +4777,11 @@ class Downloader:
             cover, cover_source = None, COVER_SOURCE_TIDAL
             numero_continuo, total_tag = None, None
         # cover.jpg solta também na faixa avulsa (save_cover_file), como
-        # no álbum: na raiz da pasta do álbum; Apple serve a maior que
-        # couber, Tidal respeita saved_art_size.
-        if self.settings.save_cover_file and precisa_capa:
-            cover_sol = (
-                cover
-                if cover_source == COVER_SOURCE_APPLE
-                else await self._cover(album, self.settings.saved_art_size)
-            )
-            destino_capa = os.path.join(folder, "cover.jpg")
-            if cover_sol and not os.path.exists(destino_capa):
-                # Capa solta é bônus: EPERM aqui não derruba a faixa --
-                # quem decide o desfecho é o download dela (isolado).
-                try:
-                    os.makedirs(folder, exist_ok=True)
-                    with open(destino_capa, "wb") as fh:
-                        fh.write(cover_sol)
-                except OSError as exc:
-                    ui.warn(f"Não consegui salvar a capa em {folder}: {exc}")
+        # no álbum: na raiz da pasta do álbum, pela regra única do
+        # _salvar_cover_sol (existente fica; EPERM vira aviso, não
+        # derruba a faixa -- quem decide o desfecho é o download dela).
+        if precisa_capa:
+            await self._salvar_cover_sol(folder, album, cover, cover_source)
         inicio = time.monotonic()
         with progress.sigint_guard():
             single = await self._download_one_com_report(
@@ -5090,18 +5127,11 @@ class Downloader:
                 if cover and len(grupo) > 1 and album.id not in capas_avisadas:
                     capas_avisadas.add(album.id)
                     ui.ok(f"Capa reutilizada do álbum {album.full_title} · {cover_source or 'Tidal'}")
-                if como_albuns and self.settings.save_cover_file:
-                    destino_capa = os.path.join(pasta_album, "cover.jpg")
-                    if not os.path.exists(destino_capa):
-                        cover_sol = (
-                            cover
-                            if cover_source == COVER_SOURCE_APPLE
-                            else await self._cover(album, self.settings.saved_art_size)
-                        )
-                        if cover_sol:
-                            os.makedirs(pasta_album, exist_ok=True)
-                            with open(destino_capa, "wb") as fh:
-                                fh.write(cover_sol)
+                if como_albuns:
+                    # Regra única (_salvar_cover_sol): existente fica e
+                    # OSError vira aviso -- a capa solta não derruba a
+                    # faixa nem a playlist.
+                    await self._salvar_cover_sol(pasta_album, album, cover, cover_source)
             else:
                 cover, cover_source = None, COVER_SOURCE_TIDAL
                 numero_continuo, total_tag = None, None

@@ -455,6 +455,60 @@ def test_destrinchar_comentario_partes_e_agarrado():
     assert not inspect_data.eh_comentario("COVER_SOURCE")
 
 
+# COMMENT legado MP3: partes juntadas com " | " (a Letra no fim, depois
+# dos links). Antes o valor do link saía "https://... |" e não era
+# reconhecido como URL: nada clicável no painel.
+COMMENT_LEGADO_MP3 = COMMENT_FOTO.replace("\n", " | ")
+
+
+def test_destrinchar_comentario_legado_mp3_pipe():
+    partes = inspect_data.destrinchar_comentario(COMMENT_LEGADO_MP3)
+    # Igual ao COMMENT com quebras, inclusive o " | Solicitada: org"
+    # interno da linha da capa, que não é separador de parte.
+    assert partes == inspect_data.destrinchar_comentario(COMMENT_FOTO)
+    assert ("Faixa Tidal", URL_TIDAL) in partes
+    assert ("Letra", "LRCLIB (sincronizada)") in partes
+    # Misto: pipe numa linha e quebra de verdade na seguinte também separa.
+    misto = f"Fonte: Tidal | Faixa Tidal: {URL_TIDAL} | Letra: LRCLIB (sincronizada)\nTipo: Album"
+    assert inspect_data.destrinchar_comentario(misto) == [
+        ("Fonte", "Tidal"),
+        ("Faixa Tidal", URL_TIDAL),
+        ("Letra", "LRCLIB (sincronizada)"),
+        ("Tipo", "Album"),
+    ]
+    # O --abrir acha o link no COMMENT legado, sem tag própria.
+    campos = {"comentario": COMMENT_LEGADO_MP3}
+    assert inspect_data.link_do_arquivo(campos, "tidal") == URL_TIDAL
+    assert inspect_data.link_do_arquivo(campos, "album") == URL_ALBUM
+    # Compacto, sem espaço após os dois-pontos (devin-ai PR #119): o
+    # --abrir aceitava antes do destrinchamento e continua aceitando.
+    compacto = f"Fonte:Tidal | Faixa Tidal:{URL_TIDAL} | Letra:LRCLIB (sincronizada)"
+    assert inspect_data.destrinchar_comentario(compacto) == [
+        ("Fonte", "Tidal"),
+        ("Faixa Tidal", URL_TIDAL),
+        ("Letra", "LRCLIB (sincronizada)"),
+    ]
+    assert inspect_data.link_do_arquivo({"comentario": compacto}, "tidal") == URL_TIDAL
+    assert inspect_data.link_do_arquivo({"comentario": f"Faixa Tidal:{URL_TIDAL}"}, "tidal") == URL_TIDAL
+
+
+@pytest.mark.parametrize("largura", [40, 80])
+def test_inspect_comment_legado_mp3_link_clicavel(capsys, largura):
+    _terminal(largura)
+    inspect_cmd._mostrar_detalhes(_detalhes_com_comment(comment=COMMENT_LEGADO_MP3))
+    bruto = capsys.readouterr().out
+    out = _sem_ansi(bruto)
+    assert "╭─ COMMENT " in out
+    assert "│ Fonte: Tidal" in out
+    assert any(linha.startswith("│ Letra:") for linha in out.splitlines())
+    # Link do COMMENT legado clicável como um só, sem o " |" grudado:
+    # segmentos concatenam na URL exata (painel LINKS + painel COMMENT).
+    assert _trechos_clicaveis(bruto, URL_TIDAL) == URL_TIDAL + URL_TIDAL
+    assert _trechos_clicaveis(bruto, URL_APPLE) == URL_APPLE + URL_APPLE
+    for linha in out.splitlines():
+        assert len(linha) <= largura, linha
+
+
 @pytest.mark.parametrize("largura", [40, 72, 80])
 def test_inspect_comment_destrinchado_painel_proprio(capsys, largura):
     _terminal(largura)
