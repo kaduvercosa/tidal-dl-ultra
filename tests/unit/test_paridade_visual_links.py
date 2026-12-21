@@ -110,7 +110,7 @@ def test_link_clicavel_sanitiza_controle_e_espaco():
 # config set / completar / perfis / preferencias
 # --------------------------------------------------------------------------
 @pytest.mark.parametrize("largura", [40, 80])
-def _desligado_test_config_set_painel_opcao_alterada(tmp_path, capsys, largura):
+def test_config_set_painel_opcao_alterada(tmp_path, capsys, largura):
     _terminal(largura)
     cfg = tmp_path / "config.ini"
     cfg.write_text("[tidal]\nquality = 2\n", encoding="utf-8")
@@ -143,7 +143,7 @@ def test_config_set_nova_e_accent_aplicado_no_painel(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("largura", [40, 80])
-def _desligado_test_config_completar_e_perfis_paineis_do_qobuz(tmp_path, capsys, largura):
+def test_config_completar_e_perfis_paineis_do_qobuz(tmp_path, capsys, largura):
     _terminal(largura)
     cfg = tmp_path / "config.ini"
     cfg.write_text("[tidal]\nquality = 2\n", encoding="utf-8")
@@ -169,7 +169,7 @@ def _desligado_test_config_completar_e_perfis_paineis_do_qobuz(tmp_path, capsys,
 # inspect: LINKS no relatório e no --abrir (sucesso e erro)
 # --------------------------------------------------------------------------
 @pytest.mark.parametrize("largura", [40, 80])
-def _desligado_test_inspect_mostrar_links_dentro_do_retangulo(capsys, largura):
+def test_inspect_mostrar_links_dentro_do_retangulo(capsys, largura):
     _terminal(largura)
     inspect_cmd._mostrar_links(
         [("Faixa no Tidal", URL_TIDAL), ("Faixa na Apple Music", URL_APPLE)]
