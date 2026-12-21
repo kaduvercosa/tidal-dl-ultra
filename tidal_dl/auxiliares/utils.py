@@ -94,12 +94,15 @@ def documentos_ios() -> str:
     (``.../Containers/Data/Application/<UUID>``), um nível acima -- e
     gravar ali dá ``[Errno 1] Operation not permitted``. Toda pasta de
     download no iOS tem que morar dentro de ``Documents`` (ou numa pasta
-    externa escolhida, iCloud/Arquivos).
+    externa escolhida, iCloud/Arquivos). Sempre absoluta: base relativa
+    (``TIDAL_DL_IOS_HOME=DadosTidal``) fazia a normalização não ser
+    idempotente -- normalizar de novo acrescentava a base outra vez
+    (``DadosTidal/DadosTidal/...``, devin-ai PR #103).
     """
     ios_home = os.environ.get("TIDAL_DL_IOS_HOME")
     if ios_home:
-        return ios_home
-    return os.path.join(os.environ.get("HOME", ""), "Documents")
+        return os.path.abspath(os.path.expanduser(ios_home))
+    return os.path.abspath(os.path.join(os.environ.get("HOME", ""), "Documents"))
 
 
 def _resto_no_container(caminho: str) -> Optional[str]:
@@ -118,6 +121,69 @@ def _resto_no_container(caminho: str) -> Optional[str]:
     return None
 
 
+def _uuid_container(caminho: str) -> Optional[str]:
+    """UUID do container em ``.../Containers/Data/Application/<UUID>/...``."""
+    marcador = "/Containers/Data/Application/"
+    if marcador not in caminho:
+        return None
+    uuid = caminho.rsplit(marcador, 1)[1].split("/")[0]
+    return uuid or None
+
+
+def _uuid_container_atual() -> Optional[str]:
+    """UUID do container atual, pelo ``$HOME`` -- independente de
+    ``TIDAL_DL_IOS_HOME``, que pode apontar p/ uma subpasta de
+    ``Documents`` e não identifica a raiz do container."""
+    return _uuid_container(os.environ.get("HOME", ""))
+
+
+def caminho_portatil_container_antigo(caminho: Any) -> Optional[str]:
+    """``~/Documents/...`` se ``caminho`` é de um container iOS antigo.
+
+    Reinstalar/atualizar o a-Shell troca o UUID do container
+    (``.../Containers/Data/Application/<UUID>/Documents/...``) e o
+    ``config.ini`` restaurado fica com o UUID velho: o caminho gravado
+    não existe mais, embora a pasta seja a mesma em ``~/Documents``.
+    Quando o sufixo é ``Documents/...`` de outro container, devolve a
+    forma portátil ``~/Documents/...`` com o mesmo sufixo, para o
+    config ser regravado uma vez e o aviso de destino indisponível
+    sumir (igual aos irmãos amazon/deezer).
+
+    Devolve ``None`` (nada a corrigir, valor preservado como está)
+    para: container atual, ``~/...``/relativo/``$PWD``, caminho de
+    container sem o sufixo ``Documents``, destino externo
+    (iCloud/Arquivos, volume) mesmo indisponível e destino de outro
+    container que comprovadamente existe (pasta de outro app exposta
+    no Arquivos, ou container ainda vivo) -- só UUID de container que
+    não existe mais é instalação antiga; o resto não é remapeado nem
+    regravado por cima da escolha da pessoa.
+    """
+    if not is_ios():
+        return None
+    bruto = str(caminho or "").strip()
+    if not os.path.isabs(bruto):
+        return None
+    normalizado = os.path.normpath(bruto)
+    documentos = os.path.normpath(documentos_ios())
+    if normalizado == documentos or normalizado.startswith(documentos + os.sep):
+        return None  # container atual: já vale como está
+    marcador = "/Containers/Data/Application/"
+    if marcador not in normalizado:
+        return None  # externo (iCloud/Arquivos/volume): preservado
+    # Última ocorrência: vale também p/ container aninhado (testes
+    # simulando um container dentro de outro caminho).
+    resto = normalizado.rsplit(marcador, 1)[1]
+    partes = resto.split(os.sep)
+    if len(partes) < 2 or not partes[0] or partes[1] != "Documents":
+        return None  # container sem sufixo Documents/...: preservado
+    if partes[0] == _uuid_container_atual():
+        return None  # container atual, mesmo fora da base TIDAL_DL_IOS_HOME
+    if os.path.isdir(normalizado):
+        return None  # destino acessível (outro app/container vivo): preservado
+    sufixo = partes[2:]
+    return "~/Documents" + ("/" + "/".join(sufixo) if sufixo else "")
+
+
 def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
     """Normaliza/valida ``directory``/``video_directory`` já na partida.
 
@@ -125,9 +191,9 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
       chave e o caminho (nunca um ``[Errno 1]`` pelado no meio do álbum);
     - no iOS/a-Shell, ``~/...`` resolve dentro de ``~/Documents`` (o
       ``~`` do shell), não na raiz do container (o ``$HOME`` do Python);
-    - absoluto dentro do container sem ``/Documents`` (inclusive de
-      container antigo) é remapeado p/ dentro de ``~/Documents``
-      preservando o resto do caminho;
+    - absoluto dentro do container (inclusive de container antigo,
+      com ou sem ``/Documents``) é remapeado p/ dentro de
+      ``~/Documents`` preservando o resto do caminho;
     - relativo no iOS nasce dentro de ``~/Documents``; fora do iOS,
       relativo e absoluto externos passam como vieram (só ``~`` expande).
     """
@@ -166,9 +232,30 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
             resto_container = _resto_no_container(normalizado)
             if (
                 resto_container is not None
-                and resto_container != "Documents"
-                and not resto_container.startswith("Documents/")
+                and (resto_container == "Documents" or resto_container.startswith("Documents/"))
+                and _uuid_container(normalizado) == _uuid_container_atual()
+                and _uuid_container_atual() is not None
             ):
+                # Documents do container atual já vale como está, mesmo
+                # fora da base TIDAL_DL_IOS_HOME (que pode ser subpasta).
+                return normalizado
+            if (
+                resto_container is not None
+                and (resto_container == "Documents" or resto_container.startswith("Documents/"))
+                and os.path.isdir(normalizado)
+            ):
+                # Destino de outro container que existe (pasta de outro
+                # app no Arquivos): escolha válida, sem remapear.
+                return normalizado
+            if resto_container is not None:
+                # Container antigo (UUID trocado na reinstalação do
+                # a-Shell): o sufixo Documents/... é a mesma pasta no
+                # container atual, sem duplicar o Documents. Sem o
+                # sufixo, o resto inteiro entra em Documents (EPERM).
+                if resto_container == "Documents":
+                    return base
+                if resto_container.startswith("Documents/"):
+                    return os.path.join(base, resto_container[len("Documents/") :])
                 return os.path.join(base, resto_container) if resto_container else base
         return normalizado
     return expandido

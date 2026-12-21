@@ -151,7 +151,8 @@ def check_config(config_file: str) -> list[Check]:
     try:
         from tidal_dl.configuracao.settings import TidalDLSettings
 
-        TidalDLSettings.from_config(config_file).validate()
+        # Diagnóstico não grava: autocorreção só em memória aqui.
+        TidalDLSettings.from_config(config_file, persistir=False).validate()
         out.append(Check(PASS, "Valores do config", "válidos"))
     except Exception as exc:
         out.append(Check(FAIL, "Valores do config", str(exc)))
@@ -451,13 +452,25 @@ def run_checks(
 
 
 def resolve_directory(config_file: str) -> Optional[str]:
-    """Lê ``directory`` sem exigir config válido."""
+    """Lê ``directory`` sem exigir config válido, já normalizado.
+
+    A normalização (best-effort, ``_pasta_normalizada``) faz o ramo
+    offline enxergar a mesma pasta dos settings: ``~/...`` dentro de
+    ``~/Documents`` e container iOS antigo remapeado p/ o atual --
+    inclusive no ``--dry-run``, em que o config.ini não é regravado e
+    a leitura crua encontraria o UUID antigo.
+    """
     cfg = configparser.ConfigParser(interpolation=None)
     try:
         cfg.read(config_file, encoding="utf-8")
     except configparser.Error:
         return None
-    return cfg.get("tidal", "directory", fallback=None)
+    bruto = cfg.get("tidal", "directory", fallback=None)
+    if bruto is None:
+        bruto = cfg.get("DEFAULT", "directory", fallback=None)
+    if not bruto:
+        return bruto
+    return _pasta_normalizada(bruto)
 
 
 # Próximo passo sugerido por checagem com aviso/falha (painel do doctor).

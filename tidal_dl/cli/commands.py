@@ -113,7 +113,7 @@ class ColoredArgumentParser(argparse.ArgumentParser):
 
             paths = get_config_paths()
             try:
-                settings = TidalDLSettings.from_config(paths["config_file"])
+                settings = TidalDLSettings.from_config(paths["config_file"], persistir=False)
             except Exception:
                 settings = TidalDLSettings()
             if settings.accent_color:
