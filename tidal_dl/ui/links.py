@@ -1,11 +1,13 @@
 """Painel de links clicáveis — ponte local até o ultra-core publicar.
 
-PONTE TEMPORÁRIA: o ultra-core publicado (0.9.1) ainda não tem a primitiva
-de painel de links do desenho aprovado (retângulo ``LINKS``, rótulo legível
-e URL clicável). Quando o núcleo publicar a primitiva, apague este módulo e
-troque ``ui.painel_links``/``ui.linhas_painel_links``/``ui.link_clicavel``
-pela chamada do núcleo — os chamadores (inspect, login, ``inspect
---abrir``) não mudam de desenho, só de origem.
+PONTE TEMPORÁRIA: o ultra-core já mergeou o OSC 8 completo
+(``hiperlink`` com terminador BEL/ST, ``esquema_link_seguro``,
+``link_arquivo``, ``extrair_links``/``remover_osc8``), mas a versão
+publicada no PyPI ainda não o traz. ``link_clicavel`` já delega ao
+``hiperlink`` do núcleo quando ele existe; o retângulo ``LINKS``
+continua local até o núcleo publicar a primitiva de painel — os
+chamadores (inspect, login, ``inspect --abrir``) não mudam de
+desenho, só de origem.
 
 Desenho corrigido pelo dono (foto do qobuz PR #76, 2026-12-21): a URL
 NUNCA vaza para fora do retângulo nem aumenta o painel. Ela quebra
@@ -92,6 +94,32 @@ def link_clicavel(
     destino = _url_limpa(url)
     if not ativo or not destino or not _eh_web(destino):
         return str(texto)
+    # Núcleo com OSC 8 completo: a sequência sai de lá (terminador BEL,
+    # como este painel sempre usou). A restrição a http/https continua
+    # daqui: file:/mailto: do núcleo não viram clique a partir de tag
+    # alheia. Sem a API nova, vale a montagem local idêntica.
+    try:
+        from ultra_core.ui import hiperlink as _hiperlink_nucleo
+
+        hiperlink: Any = _hiperlink_nucleo
+        # ``ativo`` já é a decisão de quem chama (painel com cor/TTY e
+        # fora do espelho): o terminal-shim só impede o hiperlink de
+        # desfazer a decisão relendo o estado global.
+        class _TerminalAtivo:
+            cor_ligada = True
+            espelho = None
+
+        return str(
+            hiperlink(
+                destino,
+                str(texto),
+                _TerminalAtivo(),
+                identificador=id_link,
+                terminador="bel",
+            )
+        )
+    except TypeError:
+        pass  # núcleo publicado sem terminador/esquema: fallback abaixo
     params = f"id={id_link}" if id_link else ""
     return f"\x1b]8;{params};{destino}\x07{texto}\x1b]8;;\x07"
 

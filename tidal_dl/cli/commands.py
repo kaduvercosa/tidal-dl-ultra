@@ -493,6 +493,27 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
         help="baixa só os vídeos do álbum/playlist/artista e ignora as músicas",
     )
     selecao.add_argument(
+        "--sem-videos",
+        dest="sem_videos",
+        action="store_true",
+        default=False,
+        help="ignora os vídeos do álbum/playlist/artista e baixa só as músicas",
+    )
+    selecao.add_argument(
+        "--abrir-pasta",
+        dest="abrir_pasta",
+        action="store_true",
+        default=False,
+        help="abre a pasta de destino no gerenciador de arquivos ao terminar",
+    )
+    selecao.add_argument(
+        "--notificar",
+        dest="notificar",
+        action="store_true",
+        default=False,
+        help="notificação do sistema ao fim do download (opt-in; ou notificar = true no config.ini)",
+    )
+    selecao.add_argument(
         "--no-m3u", action="store_true", default=False, help="não cria arquivos .m3u8 ao baixar playlists"
     )
     selecao.add_argument(
@@ -1215,7 +1236,7 @@ def doctor_args(sub):
     p = sub.add_parser(
         "doctor",
         aliases=["check"],
-        usage="tidal-dl doctor [--fix] [--json]",
+        usage="tidal-dl doctor [--fix] [--json] [--completo]",
         help="verifica a saúde da instalação e da biblioteca",
         description="Diagnostica ambiente, config, login, bancos e sentinelas, sem "
         "rede e sem nunca mostrar segredos. Somente leitura, a não ser com "
@@ -1229,6 +1250,12 @@ def doctor_args(sub):
         help="corrige o que é seguro (permissão do config/token, pasta de downloads)",
     )
     p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
+    p.add_argument(
+        "--completo",
+        action="store_true",
+        default=False,
+        help="inclui sistema/dispositivo, pastas nativas, terminal (UTF-8/VT) e fila",
+    )
     return p
 
 
@@ -1757,14 +1784,16 @@ def config_args(sub):
     p = sub.add_parser(
         "config",
         aliases=["cfg"],
-        usage="tidal-dl config [show|path|get|set|completar|reset|perfis|preferencias] [CHAVE] [VALOR]",
-        help="mostra e altera o config.ini (show, path, get, set, completar, reset, perfis, preferencias)",
+        usage="tidal-dl config [show|path|get|set|completar|reset|perfis|preferencias|backup|exportar] [CHAVE] [VALOR]",
+        help="mostra e altera o config.ini (show, path, get, set, completar, reset, perfis, preferencias, backup, exportar)",
         description="Sem ação, mostra a configuração (show). O assistente é o "
         "reset (ou -r/--reset). Ações: show (mostra tudo), "
         "path (caminho do config.ini), get CHAVE, set CHAVE VALOR "
         "(validado pela tabela unificada; --nova cria chave fora "
         "da tabela), completar (acrescenta as chaves que faltam "
-        "com o padrão, sem mudar comportamento), reset "
+        "com o padrão, sem mudar comportamento), backup [DESTINO] "
+        "(cópia do config.ini sem segredos, nunca sobrescreve), "
+        "exportar (imprime o config sem segredos, p/ compartilhar), reset "
         "(assistente de novo), perfis (lista os perfis de "
         "conta; veja --perfil) e preferencias (menu guiado com "
         "confirmação antes de gravar). Chaves antigas (cover_size, "
@@ -1774,9 +1803,20 @@ def config_args(sub):
         "acao",
         nargs="?",
         default=None,
-        choices=["show", "path", "get", "set", "completar", "reset", "perfis", "preferencias"],
+        choices=[
+            "show",
+            "path",
+            "get",
+            "set",
+            "completar",
+            "reset",
+            "perfis",
+            "preferencias",
+            "backup",
+            "exportar",
+        ],
         metavar="ação",
-        help="show|path|get|set|completar|reset|perfis|preferencias",
+        help="show|path|get|set|completar|reset|perfis|preferencias|backup|exportar",
     )
     p.add_argument("chave", nargs="?", default=None, metavar="CHAVE")
     p.add_argument("valor", nargs="?", default=None, metavar="VALOR")
@@ -1878,13 +1918,34 @@ def fila_args(sub):
 def completion_args(sub):
     p = sub.add_parser(
         "completion",
-        usage="tidal-dl completion bash|zsh|fish",
+        usage="tidal-dl completion bash|zsh|fish|powershell",
         help="gera o script de autocompletar do shell",
         description="Imprime o script de autocompletar gerado do parser real "
         "(comandos, aliases e flags). Ex.: "
-        "`tidal-dl completion zsh > ~/.zsh/completions/_tidal-dl`.",
+        "`tidal-dl completion zsh > ~/.zsh/completions/_tidal-dl` ou, no "
+        "PowerShell, `tidal-dl completion powershell >> $PROFILE`.",
     )
-    p.add_argument("shell", choices=["bash", "zsh", "fish"], metavar="SHELL")
+    p.add_argument("shell", choices=["bash", "zsh", "fish", "powershell"], metavar="SHELL")
+    return p
+
+
+def hooks_args(sub):
+    p = sub.add_parser(
+        "hooks",
+        usage="tidal-dl hooks exemplos",
+        help="exemplos de hooks por shell (PowerShell, CMD, bash/zsh, Termux)",
+        description="Imprime exemplos de on_complete/on_error/on_finish para "
+        "PowerShell, CMD, bash/zsh e Termux. Os dados do evento vão por "
+        "variável de ambiente (TIDAL_DL_*), nunca interpolados no comando.",
+    )
+    p.add_argument(
+        "acao",
+        nargs="?",
+        default="exemplos",
+        choices=["exemplos"],
+        metavar="ação",
+        help="exemplos (padrão)",
+    )
     return p
 
 
@@ -2123,6 +2184,7 @@ def build_parser() -> argparse.ArgumentParser:
         watch_args,
         update_args,
         completion_args,
+        hooks_args,
     ):
         fn(sub)
     # Nome do comando em cada subparser p/ a ajuda em painel.

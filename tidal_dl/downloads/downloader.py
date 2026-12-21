@@ -78,6 +78,7 @@ from tidal_dl.auxiliares.utils import (
 )
 from tidal_dl.biblioteca import db as dbm
 from tidal_dl.biblioteca import historico, sentinel
+from tidal_dl.compatibilidade.plataforma import caminho_final
 from tidal_dl.configuracao.constants import (
     CHUNK_SIZE,
     DOLBY_ATMOS_TIER,
@@ -835,8 +836,40 @@ def _staging_path(destination: str) -> str:
 
 
 def _publish_no_replace(staged: str, destination: str) -> None:
-    """Publica por hard-link atômico, sem substituir arquivo de outra tarefa."""
-    os.link(staged, destination)
+    """Publica sem substituir arquivo de outra tarefa.
+
+    Hard-link atômico quando o sistema de arquivos suporta; onde não
+    suporta (storage compartilhado emulado do Android/Termux, alguns
+    volumes externos), cópia exclusiva (``xb``: falha se o destino
+    nasceu no meio) + fsync, e o staging sai. Destino existente é
+    ``FileExistsError`` nos dois caminhos -- nunca sobrescreve.
+    """
+    try:
+        os.link(staged, destination)
+    except FileExistsError:
+        raise
+    except OSError:
+        # Sem hard link neste destino: publica copiando com exclusão.
+        import shutil
+
+        criado = False
+        try:
+            with open(staged, "rb") as origem, open(destination, "xb") as saida:
+                criado = True
+                shutil.copyfileobj(origem, saida, length=1024 * 1024)
+                saida.flush()
+                os.fsync(saida.fileno())
+        except BaseException:
+            # Cópia interrompida (disco cheio etc.): o parcial que ESTA
+            # cópia criou sai do destino final, senão a retomada pula
+            # a faixa como completa. Destino que já existia (xb recusou)
+            # nunca é apagado. O staging fica p/ o chamador limpar.
+            if criado:
+                with contextlib.suppress(OSError):
+                    os.unlink(destination)
+            raise
+        os.unlink(staged)
+        return
     try:
         os.unlink(staged)
     except OSError:
@@ -856,6 +889,22 @@ def _qualidade_sentinela(agregado: AgregadoQualidade) -> dict:
         qualidade["format"] = formato
     qualidade.update(dados)
     return qualidade
+
+
+def _arquivo_e_da_faixa(caminho: str, track_id: Any) -> bool:
+    """O arquivo é desta faixa? Prova: tag ``TIDALTRACKID`` igual.
+
+    Sem tag legível não há prova (nome encurtado pode ser de outra
+    faixa): devolve False e o download segue, publicando com sufixo
+    em vez de pular a faixa errada.
+    """
+    try:
+        from ultra_core.tags import ler_tags
+
+        valores = ler_tags(caminho).get("TIDALTRACKID") or []
+    except Exception:
+        return False
+    return any(str(valor) == str(track_id) for valor in valores)
 
 
 class Downloader:
@@ -2083,7 +2132,11 @@ class Downloader:
             from tidal_dl.configuracao.constants import DEFAULT_FOLDER
 
             rel = renderizar(DEFAULT_FOLDER)
-        return os.path.join(self.settings.directory, rel)
+        # Orçamento de caminho (Windows 260/componente 255 bytes) e
+        # colisão caixa/NFC-NFD: pasta existente com o mesmo nome é a
+        # retomada e volta como veio; nome que só difere por caixa/
+        # acento ganha sufixo em vez de misturar dois álbuns.
+        return caminho_final(self.settings.directory, rel, reutilizar_sufixo=True)
 
     def track_basename(
         self,
@@ -2375,11 +2428,53 @@ class Downloader:
         prefixo = getattr(self.settings, "multiple_disc_prefix", "CD") or "CD"
         return os.path.join(base_dir, pasta_disco(track.volume_number, prefixo))
 
-    def _existing(self, folder: str, base: str) -> Optional[str]:
+    def _existing(self, folder: str, base: str, track_id: Any = None) -> Optional[str]:
         for ext in ("flac", "m4a", "mp4"):
-            path = os.path.join(folder, f"{base}.{ext}")
-            if os.path.isfile(path) and os.path.getsize(path) > 0:
-                return path
+            # O nome gravado pode ter sido encurtado pelo orçamento de
+            # caminho/colisão: procura também o nome final resolvido e
+            # os sufixos, senão a repetição baixa de novo e falha no
+            # destino existente (devin-ai #117). Nome encurtado pode
+            # ser de OUTRA faixa que encurtou igual: com track_id, a
+            # identidade sai da tag TIDALTRACKID; sem prova, não pula.
+            candidatos = [os.path.join(folder, f"{base}.{ext}")]
+            try:
+                from tidal_dl.compatibilidade.plataforma import (
+                    ajustar_caminho_total,
+                    resolver_colisao,
+                )
+
+                ajustado = ajustar_caminho_total(folder, f"{base}.{ext}")
+                if ajustado not in candidatos:
+                    candidatos.append(ajustado)
+                resolvido = caminho_final(folder, f"{base}.{ext}")
+            except ValueError:
+                resolvido = ""  # esta extensão não cabe; a próxima pode caber
+            if resolvido and resolvido not in candidatos:
+                candidatos.append(resolvido)
+            if len(candidatos) > 1:
+                # Sufixos a partir do nome AJUSTADO (não do próximo
+                # livre), pelo mesmo resolvedor que gravou: a faixa
+                # salva como (2) é achada na retomada, com o sufixo
+                # dentro do limite de bytes.
+                base_ajustada = candidatos[1]
+                ocupados = [base_ajustada]
+                for _ in range(4):
+                    candidato = resolver_colisao(base_ajustada, ocupados)
+                    ocupados.append(candidato)
+                    if candidato not in candidatos:
+                        candidatos.append(candidato)
+            for path in candidatos:
+                if not (os.path.isfile(path) and os.path.getsize(path) > 0):
+                    continue
+                if os.path.basename(path) == f"{base}.{ext}" or track_id is None:
+                    return path
+                if _arquivo_e_da_faixa(path, track_id):
+                    return path
+                if ext == "mp4":
+                    # MP4 do --remux none não carrega TIDALTRACKID:
+                    # sem tag p/ provar, o nome encurtado exato vale
+                    # como retomada (senão baixa de novo p/ sempre).
+                    return path
         return None
 
     def _renomear_faixa_qualidade(
@@ -2413,7 +2508,7 @@ class Downloader:
         )
         pasta, nome = os.path.split(caminho)
         _raiz, ext = os.path.splitext(nome)
-        destino = os.path.join(pasta, truncate_name(base, OK_MAX_CHARACTER_LENGTH, ext) + ext)
+        destino = caminho_final(pasta, truncate_name(base, OK_MAX_CHARACTER_LENGTH, ext) + ext)
         if os.path.abspath(destino) == os.path.abspath(caminho):
             return caminho
         if os.path.exists(destino):
@@ -2655,7 +2750,7 @@ class Downloader:
         # faixa (resumo + [INCOMPLETE]), não a morte do álbum inteiro.
         try:
             os.makedirs(folder, exist_ok=True)
-            found = self._existing(folder, base)
+            found = self._existing(folder, base, getattr(track, "id", None))
             if found:
                 if self.settings.verify_after_download and not await self._verificar_audio(found, label):
                     # Existente corrompido: guarda como .corrupt e baixa de novo.
@@ -2858,7 +2953,7 @@ class Downloader:
             # do remux > campos reais do playback; o probe roda ANTES
             # das tags p/ o COMMENT sair com a real.
             qualidade_playback = qualidade_do_playback(stream, bit_depth=bit_depth, sample_rate=rate)
-            final = os.path.join(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
+            final = caminho_final(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
             staged_audio = _staging_path(final)
             os.replace(audio_path, staged_audio)
             if lrc and self.settings.save_lrc:
@@ -3546,6 +3641,13 @@ class Downloader:
             # sentinela/report as contam) e o álbum não entra no banco
             # de completos, senão um download normal depois pularia.
             tracks = []
+        sem_videos = bool(getattr(self.settings, "sem_videos", False)) and not retry_mode
+        videos_ignorados = len(videos) if sem_videos else 0
+        if sem_videos:
+            # --sem-videos: os vídeos são ignorados de verdade (nem
+            # sentinela/report os contam); o álbum de músicas entra no
+            # banco normalmente, como num download sem vídeos.
+            videos = []
         if self.db_path and not retry_mode and not so_videos:
             prev = await dbm.a_is_downloaded(self.db_path, album.id, "album", album_quality)
             if prev is not None:
@@ -3717,6 +3819,8 @@ class Downloader:
                 destino_videos = rotulo_destino(video_dir, base_videos)
                 header_rows.append(("Vídeos", f"{len(videos)} · fora da numeração das faixas"))
                 header_rows.append(("Pasta dos vídeos", destino_videos))
+            elif videos_ignorados:
+                header_rows.append(("Vídeos", f"{videos_ignorados} · ignorados (--sem-videos)"))
             header_rows.append(("Duração", ui.format_clock(duracao_album)))
             header_rows.append(("Qualidade pedida", rotulo_pedido(album_quality)))
             if catalogo_rank is not None and catalogo_rank < album_quality:
@@ -3805,6 +3909,7 @@ class Downloader:
             self._existing(
                 self._pasta_faixa(work, t, multi),
                 self.track_basename(t, album, multi_disc=multi),
+                t.id,
             )
             for t in selecionadas
         )
@@ -4032,7 +4137,12 @@ class Downloader:
                 result,
                 elapsed=time.monotonic() - inicio_album,
             )
-        await self._record_album(album, result, final, complete=ok and not so_videos)
+        # Seleção parcial (--so-videos/--sem-videos com itens ignorados)
+        # nunca marca o álbum completo no banco: um download completo
+        # depois não pode ser pulado com itens faltando (devin-ai #117).
+        await self._record_album(
+            album, result, final, complete=ok and not so_videos and not videos_ignorados
+        )
         if not ok and not suppress_summary:
             ui.warn(
                 f"{result.failed} faixa(s) falharam: pasta marcada como [INCOMPLETE]. "
@@ -4303,7 +4413,7 @@ class Downloader:
         result.folder = folder
         mode = self._configure_mode(1)
         sub = self._pasta_faixa(folder, track, multi)
-        existente = self._existing(sub, base)
+        existente = self._existing(sub, base, track.id)
         # Faixa única: sonda o playback ANTES do cabeçalho (1 chamada,
         # reaproveitada no download -- sem baixar/sondar 2x) e mostra a
         # qualidade real quando conhecida. Já-existe não sonda: vale o
@@ -4722,7 +4832,7 @@ class Downloader:
                     }
                 )
             # Pré-checagem já-existe antes de capa/numeração.
-            existente = self._existing(destino, base)
+            existente = self._existing(destino, base, item.id)
             precisa_capa = (
                 not existente
                 or self.settings.verify_after_download
@@ -4912,7 +5022,7 @@ class Downloader:
             playlist_id=uuid,
             creator=playlist.creator,
         )
-        folder = os.path.join(self.settings.directory, rel)
+        folder = caminho_final(self.settings.directory, rel, reutilizar_sufixo=True)
         result = await self.download_playlist_tracks(
             playlist.title,
             tracks,
@@ -5126,7 +5236,7 @@ class Downloader:
                 await sem_pos.acquire()
                 pos_presa = True
 
-            final = os.path.join(dest_dir, f"{base}.mp4")
+            final = caminho_final(dest_dir, f"{base}.mp4")
             if stats["fragmented"]:
                 os.replace(tmp, final)
             else:
@@ -5236,6 +5346,9 @@ class Downloader:
 
     async def _download_video(self, video_id: Any) -> AlbumResult:
         video = await self.api.get_video(video_id)
+        if getattr(self.settings, "sem_videos", False):
+            ui.warn(f"Vídeo ignorado (--sem-videos): {video.full_title}")
+            return AlbumResult(video.id, video.full_title, video.artist_names)
         result = AlbumResult(video.id, video.full_title, video.artist_names)
         video_dir = self._video_root()
         result.folder = video_dir

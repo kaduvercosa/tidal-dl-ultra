@@ -1,0 +1,99 @@
+# Cross-platform: Windows, macOS, Linux, iOS/a-Shell e Termux
+
+O tidal-dl-ultra roda no mesmo desenho em todos os sistemas. A regra
+cross-platform mora no ultra-core (`ultra_core.plataforma`, PR #34 do
+núcleo); enquanto a versão publicada do núcleo no PyPI não traz essa
+API, o tidal usa a ponte `tidal_dl/compatibilidade/plataforma.py` —
+mesma regra, origem local. Quando o núcleo publicar, a ponte passa a
+delegar sozinha, sem mudança de comportamento nem de pin
+(`ultra-core>=0.9.1,<0.10` continua instalando do PyPI).
+
+## Pastas nativas
+
+| Sistema | Config (`config.ini`, token, bancos, fila) | Downloads padrão |
+|---|---|---|
+| Windows | `%APPDATA%\tidal-dl\` | `TidalDownloads` (relativo) ou `directory` |
+| macOS | `~/Library/Application Support/tidal-dl/` | idem |
+| Linux | `$XDG_CONFIG_HOME/tidal-dl/` ou `~/.config/tidal-dl/` | idem |
+| Termux | `~/.config/tidal-dl/` | `~/storage/shared/Download/TidalDownloads` com `termux-setup-storage`; sem ele, `~/Downloads/TidalDownloads` |
+| iOS/a-Shell | `~/Documents/tidal-dl/` (histórico, visível no Arquivos) | `~/Documents/TidalDownloads` |
+
+`CONFIG_DIR` e `TIDAL_DL_IOS_HOME` continuam tendo prioridade. Nas
+pastas configuradas, `%USERPROFILE%` (Windows) e `$HOME`/`${HOME}`
+(POSIX/Termux) expandem; variável desconhecida fica como veio, nunca
+vira vazio apagando meio caminho.
+
+## Termux (Android)
+
+```sh
+pkg install python
+termux-setup-storage   # libera ~/storage/shared (Download visível nos apps)
+pip install tidal-dl-ultra
+tidal-dl doctor --completo
+tidal-dl login
+tidal-dl dl "https://tidal.com/browse/album/123456"
+```
+
+Sem `termux-setup-storage`, o destino padrão fica dentro da casa do
+app (`~/Downloads/TidalDownloads`) e some se o app for desinstalado —
+rode o comando acima para o download cair no Download compartilhado.
+Notificação ao fim: instale o Termux:API e ligue o opt-in
+(`notificar = true` no config ou `--notificar`).
+
+## Windows e PowerShell
+
+- Terminal: UTF-8 nos fluxos e VT (cores/OSC 8) ligados na partida;
+  o CMD em cp1252 não derruba mais o comando no primeiro `✔`/acento.
+- Comando em texto (hooks, exemplos) segue a regra do
+  `CommandLineToArgvW`: `C:\Users\...` sem perder barras, sem aspa
+  simples; URL com `&` citada com aspa dupla para o CMD não cortar.
+- Executável procurado também como `.exe`/`.bat`/`.cmd` (PATHEXT
+  seguro): `ffmpeg.exe` no PATH é encontrado.
+- Autocompletar: `tidal-dl completion powershell >> $PROFILE` e
+  reabra o terminal.
+- Hooks: `tidal-dl hooks exemplos` traz PowerShell, CMD, bash/zsh e
+  Termux, com os dados em variáveis `TIDAL_DL_*`.
+
+## Orçamento de caminho e colisão
+
+- Componente cabe em 255 **bytes** (truncamento no meio, extensão e
+  fim do nome — `[FLAC 24/96]`, versão — preservados).
+- No Windows o caminho **total** cabe em 260 caracteres, cortando os
+  componentes relativos mais longos; pasta base longa demais é erro
+  claro nomeando a base, nunca download para outra pasta em silêncio.
+- Colisão caixa/NFC-NFD: nome que só difere por caixa ou acentuação
+  do que já existe ganha ` (2)`, ` (3)`... em vez de misturar dois
+  álbuns/faixas no mesmo arquivo (Windows/APFS enxergam como um só).
+  O próprio caminho já existente é a retomada e volta como veio.
+
+## Comandos e flags novos
+
+- `tidal-dl dl URL --sem-videos` — ignora os vídeos do
+  álbum/playlist/artista e baixa só as músicas (espelho do
+  `--so-videos`; os dois juntos é erro claro). Vídeo direto com
+  `--sem-videos` avisa e não baixa.
+- `tidal-dl dl URL --abrir-pasta` — abre o destino no gerenciador de
+  arquivos ao terminar (Explorer/`open`/`xdg-open`/`termux-open`; no
+  iOS avisa que não há rota e mostra o caminho).
+- `tidal-dl dl URL --notificar` ou `notificar = true` no config —
+  notificação do sistema ao fim, só com opt-in explícito.
+- `tidal-dl config backup [DESTINO]` — cópia do `config.ini` sem
+  segredos (`<redacted>`), atômica, nunca sobrescreve.
+- `tidal-dl config exportar` — imprime o config sem segredos, para
+  compartilhar/restaurar preferência.
+- `tidal-dl doctor --completo [--json]` — dispositivo, pastas
+  nativas, terminal (UTF-8/VT), fila e se a regra cross-platform já
+  vem do núcleo ou da ponte local.
+- `tidal-dl hooks exemplos` — exemplos por shell.
+- SIGTERM (kill/systemd/fechar o Termux) encerra limpo com código
+  143 e a dica de retomar; Ctrl+C continua 130.
+
+## CI Windows/macOS
+
+O app do GitHub não grava em `.github/workflows/`: o workflow pronto
+mora em [`docs/ci-colavel/tests-crossplatform.yml`](ci-colavel/tests-crossplatform.yml)
+(Windows + macOS arm64, Python 3.10/3.13) até ser colado em
+`.github/workflows/tests-crossplatform.yml`. Enquanto não colar, ele
+não roda e nenhum CI Windows/macOS é dado como verde — a validação
+desta fatia é simulação em teste no Linux
+(`tests/unit/test_cross_platform_tidal.py`), sem aparelho real.

@@ -1,4 +1,4 @@
-"""Autocompletar do shell (``tidal-dl completion bash|zsh|fish``).
+"""Autocompletar do shell (``tidal-dl completion bash|zsh|fish|powershell``).
 
 Gerado do parser real (comandos, aliases e flags de cada subcomando),
 como no qobuz-dl-ultra: comando novo entra no completion sozinho, sem
@@ -92,4 +92,35 @@ def gerar_completion(parser: argparse.ArgumentParser, shell: str) -> str:
                         f"complete -c tidal-dl -n '__fish_seen_subcommand_from {nome}' -s {flag[1]}"
                     )
         return "\n".join(linhas) + "\n"
-    raise ValueError(f"shell desconhecido: {shell} (use bash, zsh ou fish)")
+    if shell == "powershell":
+        # Register-ArgumentCompleter nativo do PowerShell 5.1+/7: sem
+        # módulo externo. Instalar: `tidal-dl completion powershell >>
+        # $PROFILE` e reabrir o terminal.
+        mapa = "\n".join(
+            f"        '{nome}' = @({', '.join(repr(flag) for flag in flags)})"
+            for nome, flags in sorted(por_comando.items())
+        )
+        return (
+            "# tidal-dl completion (powershell) -- gerado por `tidal-dl completion powershell`\n"
+            "# Instalar: tidal-dl completion powershell >> $PROFILE\n"
+            "Register-ArgumentCompleter -Native -CommandName tidal-dl, tdl -ScriptBlock {\n"
+            "    param($wordToComplete, $commandAst, $cursorPosition)\n"
+            f"    $comandos = @({', '.join(repr(nome) for nome in comandos)})\n"
+            f"    $globais = @({', '.join(repr(flag) for flag in globais)})\n"
+            "    $flagsPorComando = @{\n"
+            f"{mapa}\n"
+            "    }\n"
+            "    $palavras = @($commandAst.CommandElements | ForEach-Object { $_.ToString() })\n"
+            "    if ($palavras.Count -le 2) {\n"
+            "        $candidatos = $comandos + $globais\n"
+            "    } elseif ($flagsPorComando.ContainsKey($palavras[1])) {\n"
+            "        $candidatos = $flagsPorComando[$palavras[1]] + $globais\n"
+            "    } else {\n"
+            "        $candidatos = $globais\n"
+            "    }\n"
+            "    $candidatos | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n"
+            "        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n"
+            "    }\n"
+            "}\n"
+        )
+    raise ValueError(f"shell desconhecido: {shell} (use bash, zsh, fish ou powershell)")

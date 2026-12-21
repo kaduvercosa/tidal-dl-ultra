@@ -138,6 +138,12 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
         descricao="cascata do ultra-core quando o Tidal não tem letra sincronizada",
     ),
     ChaveConfig(
+        "notificar",
+        "bool",
+        "false",
+        descricao="notificação do sistema ao fim do download (opt-in; --notificar liga na sessão)",
+    ),
+    ChaveConfig(
         "proxy",
         "texto",
         "",
@@ -537,6 +543,9 @@ class TidalDLSettings:
     # Só de sessão (flags do dl, sem chave de config, como no qobuz):
     dry_run: bool = False
     so_videos: bool = False  # --so-videos: álbum/playlist/artista só vídeos
+    sem_videos: bool = False  # --sem-videos: ignora os vídeos, só as músicas
+    abrir_pasta: bool = False  # --abrir-pasta: abre o destino ao terminar
+    notificar: bool = False  # notificação opt-in (config notificar/--notificar)
     tag_only: bool = False
     no_album_artist_tag: bool = False
     no_album_title_tag: bool = False
@@ -851,10 +860,15 @@ class TidalDLSettings:
             "musicbrainz",
             "dry_run",
             "so_videos",
+            "sem_videos",
+            "abrir_pasta",
+            "notificar",
             "tag_only",
         ):
             if getattr(args, nome, False):
                 setattr(self, nome, True)
+        if self.so_videos and self.sem_videos:
+            raise ConfigError("--so-videos e --sem-videos se anulam: use só um dos dois")
         if getattr(args, "no_multi_tags", False):
             self.multi_value_tags = False
         if getattr(args, "verify_after_download", False):
@@ -918,7 +932,7 @@ class TidalDLSettings:
         ):
             cfg.remove_option(SECTION, antiga)
         for f in fields(self):
-            if f.name in ("proxy_cli", "dry_run", "tag_only", "no_pipeline"):
+            if f.name in ("proxy_cli", "dry_run", "tag_only", "no_pipeline", "sem_videos", "abrir_pasta"):
                 continue  # sessão: não vão ao config.ini
             val = getattr(self, f.name)
             if f.name == "video_quality":

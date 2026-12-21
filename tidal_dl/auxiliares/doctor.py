@@ -127,11 +127,66 @@ def check_binaries() -> list[Check]:
 
 
 def check_platform() -> list[Check]:
-    from tidal_dl.auxiliares.utils import is_ios
+    from tidal_dl.compatibilidade.plataforma import detectar_dispositivo, rotulo_dispositivo
 
-    if is_ios():
-        return [Check(PASS, "Plataforma", "iOS/a-Shell detectado (sem keyring; token em arquivo 0600)")]
-    return [Check(PASS, "Plataforma", sys.platform)]
+    aparelho = detectar_dispositivo()
+    detalhe = f"{rotulo_dispositivo(aparelho)} ({sys.platform})"
+    if aparelho == "ios":
+        detalhe += " (sem keyring; token em arquivo 0600)"
+    elif aparelho == "termux":
+        detalhe += " (destino padrão no Download compartilhado com termux-setup-storage)"
+    return [Check(PASS, "Plataforma", detalhe)]
+
+
+def check_crossplatform(fila_dir: Optional[str] = None) -> list[Check]:
+    """``doctor --completo``: dispositivo, pastas nativas, terminal, fila.
+
+    Somente leitura e sem segredo: caminhos e estado, nunca conteúdo
+    de config/credencial. A linha do ultra-core diz se a regra
+    cross-platform já vem do núcleo publicado ou da ponte local.
+    """
+    from tidal_dl.compatibilidade import plataforma as ponte
+
+    aparelho = ponte.detectar_dispositivo()
+    terminal = ponte.estado_terminal()
+    checks = [
+        Check(PASS, "Dispositivo", f"{ponte.rotulo_dispositivo(aparelho)} ({aparelho})"),
+        Check(PASS, "Pasta de config nativa", ponte.pasta_config_nativa("tidal-dl")),
+        Check(PASS, "Pasta de cache nativa", ponte.pasta_cache_nativa("tidal-dl")),
+        Check(PASS, "Downloads padrão do sistema", ponte.pasta_downloads_padrao()),
+        Check(
+            PASS if terminal["utf8"] else WARN,
+            "Terminal",
+            f"encoding={terminal['encoding'] or '?'} utf8={'sim' if terminal['utf8'] else 'não'} "
+            f"tty={'sim' if terminal['tty'] else 'não'} vt={'sim' if terminal['vt'] else 'não'} "
+            f"NO_COLOR={'sim' if terminal['no_color'] else 'não'}",
+        ),
+        Check(
+            PASS,
+            "ultra-core cross-platform",
+            "API do núcleo instalado"
+            if ponte.nucleo_tem_plataforma()
+            else "ponte local (núcleo publicado ainda sem ultra_core.plataforma)",
+        ),
+    ]
+    rota = ponte.comando_notificacao("tidal-dl", "teste")
+    checks.append(
+        Check(
+            PASS,
+            "Notificação opt-in",
+            f"rota disponível: {rota[0]} (liga com notificar = true ou --notificar)"
+            if rota
+            else "sem rota neste dispositivo (iOS usa o Atalho/ntfy)",
+        )
+    )
+    if fila_dir:
+        pendentes = 0
+        try:
+            pendentes = len(os.listdir(fila_dir)) if os.path.isdir(fila_dir) else 0
+        except OSError:
+            pendentes = 0
+        checks.append(Check(PASS, "Fila", f"{fila_dir} ({pendentes} arquivo(s))"))
+    return checks
 
 
 def check_config(config_file: str) -> list[Check]:
@@ -436,9 +491,13 @@ def run_checks(
     directory: Optional[str],
     credentials_file: Optional[str] = None,
     use_keyring: bool = False,
+    completo: bool = False,
+    fila_dir: Optional[str] = None,
 ) -> list[Check]:
     results: list[Check] = [check_python()]
     results += check_platform()
+    if completo:
+        results += check_crossplatform(fila_dir)
     results += check_modules()
     results += check_binaries()
     results += check_config(config_file)

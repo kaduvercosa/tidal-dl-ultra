@@ -35,14 +35,45 @@ def is_ios() -> bool:
 
 
 def _user_config_dir() -> str:
-    try:  # platformdirs é opcional aqui (no a-Shell pode não estar instalado)
+    """Pasta-mãe da config nativa do sistema (sem depender de platformdirs).
+
+    Windows ``%APPDATA%``, macOS ``~/Library/Application Support``,
+    Linux XDG/``~/.config``, Termux ``~/.config`` -- a mesma pasta que
+    o platformdirs devolvia, agora pela ponte cross-platform (núcleo
+    quando ele publicar, fallback local enquanto não). O iOS não passa
+    por aqui: ``get_config_paths`` mantém ``~/Documents/tidal-dl``,
+    o caminho histórico visível no Arquivos.
+    """
+    from tidal_dl.compatibilidade.plataforma import pasta_config_nativa
+
+    return os.path.dirname(pasta_config_nativa("tidal-dl"))
+
+
+def _pastas_config_legadas() -> list[str]:
+    """Pastas ``tidal-dl`` de instalações anteriores à regra nativa.
+
+    Windows com platformdirs gravava em ``%LOCALAPPDATA%`` (Local, não
+    o Roaming nativo); macOS sem o extra gravava em ``~/.config``.
+    Trocar a pasta sem olhar o legado fazia a atualização parecer
+    instalação nova, órfã de config/sessão/bancos (devin-ai #117).
+    """
+    from tidal_dl.compatibilidade.plataforma import detectar_dispositivo
+
+    aparelho = detectar_dispositivo()
+    candidatas: list[str] = []
+    if aparelho == "windows":
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            candidatas.append(os.path.join(local, "tidal-dl"))
+    elif aparelho == "macos":
+        candidatas.append(os.path.join(os.path.expanduser("~"), ".config", "tidal-dl"))
+    try:  # platformdirs instalado pode apontar p/ outro lugar ainda
         import platformdirs
 
-        return platformdirs.user_config_dir()
+        candidatas.append(os.path.join(platformdirs.user_config_dir(), "tidal-dl"))
     except Exception:
-        if os.name == "nt":
-            return os.environ.get("APPDATA") or os.path.expanduser("~")
-        return os.path.join(os.path.expanduser("~"), ".config")
+        pass
+    return candidatas
 
 
 def get_config_paths() -> dict:
@@ -65,7 +96,38 @@ def get_config_paths() -> dict:
     # sempre (ver perfil.py).
     from tidal_dl.configuracao import perfil
 
-    config_path = perfil.subpasta(os.path.join(config_dir, "tidal-dl"))
+    raiz_nativa = os.path.join(config_dir, "tidal-dl")
+    config_path = perfil.subpasta(raiz_nativa)
+    if not os.environ.get("CONFIG_DIR") and not ios_home and not is_ios():
+        # Instalação anterior na pasta legada e nada na nativa: a árvore
+        # inteira continua na legada (config, sessão, bancos, fila e
+        # perfis novos juntos), sem mover nem apagar nada. A decisão é
+        # pelo config do perfil PADRÃO: perfil novo nasce ao lado dos
+        # outros, e `config perfis` lista todos da mesma raiz.
+        tem_nativo = os.path.isfile(os.path.join(raiz_nativa, "config.ini")) or os.path.isfile(
+            os.path.join(config_path, "config.ini")
+        )
+        if not tem_nativo:
+            for legada in _pastas_config_legadas():
+                # Vale o config padrão, o do perfil ativo ou qualquer
+                # perfil existente na legada: quem só usava --perfil
+                # não perde acesso na atualização.
+                tem_legado = os.path.isfile(os.path.join(legada, "config.ini")) or os.path.isfile(
+                    os.path.join(perfil.subpasta(legada), "config.ini")
+                )
+                if not tem_legado:
+                    pasta_perfis = os.path.join(legada, perfil.PASTA)
+                    try:
+                        tem_legado = any(
+                            os.path.isfile(os.path.join(pasta_perfis, nome, "config.ini"))
+                            for nome in os.listdir(pasta_perfis)
+                        )
+                    except OSError:
+                        tem_legado = False
+                if os.path.abspath(legada) != os.path.abspath(raiz_nativa) and tem_legado:
+                    config_dir = os.path.dirname(legada)
+                    config_path = perfil.subpasta(legada)
+                    break
     return {
         "config_dir": config_dir,
         "config_path": config_path,
@@ -83,6 +145,14 @@ def default_download_folder() -> str:
         return os.path.join(ios_home, "TidalDownloads")
     if is_ios():
         return os.path.join(os.environ["HOME"], "Documents", "TidalDownloads")
+    from tidal_dl.compatibilidade.plataforma import detectar_dispositivo, pasta_downloads_padrao
+
+    if detectar_dispositivo() == "termux":
+        # Termux: dentro do Download compartilhado (visível nos outros
+        # apps) quando o termux-setup-storage já rodou; senão na casa
+        # do app. Relativo aqui cairia na pasta do processo, que no
+        # Android some com o app.
+        return os.path.join(pasta_downloads_padrao(), "TidalDownloads")
     return "TidalDownloads"
 
 
@@ -213,7 +283,12 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
                 resto = resto[len("Documents") :].lstrip("/\\")
             return os.path.normpath(os.path.join(base, resto)) if resto else base
         return os.path.normpath(os.path.expanduser(texto))
-    expandido = os.path.expanduser(texto)
+    # %USERPROFILE% (Windows) e $HOME/${HOME} (POSIX/Termux) expandem;
+    # variável desconhecida fica como veio (nunca vira vazio e apaga
+    # meio caminho configurado).
+    from tidal_dl.compatibilidade.plataforma import expandir_caminho
+
+    expandido = expandir_caminho(texto)
     if ios and not os.path.isabs(expandido):
         # Relativo no a-Shell: dentro de Documents, nunca contra um CWD
         # que pode ser a raiz do container. "../X" sobe e o remapeamento
@@ -290,10 +365,17 @@ _BINARIOS: dict[str, Optional[str]] = {}
 
 
 def encontrar_binario(nome: str) -> Optional[str]:
-    """Procura um executável no PATH e em ``$APPDIR/bin`` (a-Shell). Com cache."""
+    """Procura um executável no PATH e em ``$APPDIR/bin`` (a-Shell). Com cache.
+
+    No Windows a busca é a da ponte cross-platform (``.exe``/``.bat``/
+    ``.cmd`` do PATHEXT seguro, ``%VAR%`` expandido): procurar só o
+    nome pelado dizia "não instalado" para o ``ffmpeg.exe`` no PATH.
+    """
     if nome in _BINARIOS:
         return _BINARIOS[nome]
-    caminho = shutil.which(nome)
+    from tidal_dl.compatibilidade.plataforma import resolver_executavel
+
+    caminho = resolver_executavel(nome) or shutil.which(nome)
     if not caminho:
         appdir = os.environ.get("APPDIR", "")
         if appdir and os.path.isdir(os.path.join(appdir, "bin")):
