@@ -45,7 +45,18 @@ def problemas_device(info: Any) -> list[str]:
             f"o formato pode ter mudado. Resposta bruta: {info!r}"
         ]
     problemas = []
+    for campo in ("deviceCode", "userCode"):
+        valor = info.get(campo)
+        if not isinstance(valor, str) or not valor.strip():
+            problemas.append(
+                f"device_authorization com '{campo}' inutilizável "
+                f"({type(valor).__name__}) -- o login por código de aparelho "
+                "depende dele como texto. Chaves recebidas: "
+                f"{sorted(info.keys())}"
+            )
     for campo in _CAMPOS_DEVICE:
+        if campo in ("deviceCode", "userCode"):
+            continue
         if info.get(campo) in (None, ""):
             problemas.append(
                 f"device_authorization sem o campo '{campo}' -- o login por "

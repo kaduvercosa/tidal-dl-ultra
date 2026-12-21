@@ -195,3 +195,18 @@ def test_canary_busca_credenciais_do_ambiente(metodo):
     )
     assert erros == []
     assert creds is not None and creds.auth_method == metodo
+
+
+def test_canary_device_codigo_nao_texto_avisa():
+    body = dict(_DEVICE_OK, deviceCode={"valor": "x"})
+    assert any("deviceCode" in p for p in canary.problemas_device(body))
+
+
+def test_canary_busca_sem_total_number_of_items():
+    def handler(metodo, url, params, data, headers):
+        if "/search/albums" in url:
+            return _resposta({"items": [_ALBUM], "limit": 5, "offset": 0})
+        return _handler_ok(metodo, url, params, data, headers)
+
+    problemas = asyncio.run(canary_busca.checar(_api(handler)))
+    assert any("totalNumberOfItems" in p for p in problemas)

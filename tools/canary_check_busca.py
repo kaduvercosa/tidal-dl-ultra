@@ -131,6 +131,13 @@ async def checar(api: Optional[Any] = None, env: Optional[Mapping[str, str]] = N
                 f"(totalNumberOfItems={pagina.total!r})."
             )
             return problemas
+        if pagina.total < len(pagina.items):
+            problemas.append(
+                "Busca de álbuns com totalNumberOfItems menor que os itens "
+                f"da página ({pagina.total!r} < {len(pagina.items)}) -- "
+                "a paginação da busca quebraria em silêncio."
+            )
+            return problemas
         primeiro = pagina.items[0] if isinstance(pagina.items[0], dict) else {}
         album_id = primeiro.get("id")
         if not album_id:
