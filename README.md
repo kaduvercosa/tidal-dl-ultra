@@ -164,17 +164,18 @@ tidal-dl watch ~/Music                   # observa a pasta e injeta letras em ar
 tidal-dl fila baixar                     # baixa a fila do Atalho (o mesmo que dl @fila)
 tidal-dl --perfil casa dl URL            # outra conta (config/token/bancos próprios)
 tidal-dl stats                           # estatísticas do que você baixou (--artistas lista todos; --json p/ scripts)
-tidal-dl completion zsh                  # script de autocompletar (bash|zsh|fish)
+tidal-dl completion zsh                  # script de autocompletar (bash|zsh|fish|powershell)
+tidal-dl hooks exemplos                  # exemplos de hooks (PowerShell, CMD, bash/zsh, Termux)
 tidal-dl update                          # confere o PyPI e atualiza (--check só confere; -y sem perguntar)
 ```
 
 Qualidades (`-q`): `0` AAC 96 · `1` AAC 320 · `2` FLAC 16-bit/44,1 kHz · `3` Hi-Res legado (taxa por faixa) · `4` Hi-Res Lossless (FLAC 24-bit, taxa por faixa).
 
-Códigos de saída (para scripts): `0` = deu certo; `1` = algo falhou (inclusive `user` sem ler o plano, `scan` com pasta que falhou, `artists` com discografia/confirmação que falhou, playlist vazia no `dl`/`sync-playlist`/`import-playlist` e cancelamento na confirmação/seleção); `2` = uso/config inválidos (ex.: `sync-favorites --limit 0`, `scan --max-depth -1`); `130` = Ctrl+C. Um item que quebra no meio de um lote (`dl` com várias URLs, `lucky`, discografia, seleção da busca) conta como falha dele e os próximos continuam.
+Códigos de saída (para scripts): `0` = deu certo; `1` = algo falhou (inclusive `user` sem ler o plano, `scan` com pasta que falhou, `artists` com discografia/confirmação que falhou, playlist vazia no `dl`/`sync-playlist`/`import-playlist` e cancelamento na confirmação/seleção); `2` = uso/config inválidos (ex.: `sync-favorites --limit 0`, `scan --max-depth -1`); `130` = Ctrl+C; `143` = SIGTERM (encerramento limpo, rode de novo para retomar). Um item que quebra no meio de um lote (`dl` com várias URLs, `lucky`, discografia, seleção da busca) conta como falha dele e os próximos continuam.
 
 As flags globais `--quiet` (mostra só avisos e erros), `-v`/`--verbose`, `--no-color`, `--ui auto|compact|comfortable` (densidade; `--layout auto|cartao|compacto|tabela` é o layout do seletor, e os valores antigos de `--ui` mapeiam para ele), `--log-level` e `--proxy URL` valem antes **e depois** do subcomando (ex.: `tidal-dl dl URL --quiet`), igual ao qobuz-dl-ultra. A tela inicial, a ajuda (`--help`) e o `doctor` saem nos mesmos painéis do qobuz, na sua **cor de destaque** (`accent_color`: presets ou RGB personalizado no assistente de configuração, com preview; no `config.ini` também vale nome de cor básico em inglês ou português — ex.: `accent_color = red` ou `vermelho` — e valor inválido cai na cor padrão com aviso, sem bloquear comando nenhum). O seletor interativo tem layout compacto (tecla `c`), ordenação (tecla `o`: relevância/data/título/artista/qualidade; `a`/`y`/`Y` diretas), `n` nova pesquisa, `m` menu e `b` artista e busca em caixa com histórico (↑/↓).
 
-Opções úteis: `-d PASTA`, `-ff` / `-tf` (formatos), `--max-workers N` (1 = sequencial com barra; >1 = paralelo), `--delay SEG` (força sequencial), `--no-progress`, `--no-db`, `--no-lyrics`, `--no-lyrics-fallback`, `--no-cover`, `--og-cover`, `--no-credits`/`--with-credits`, `--musicbrainz`, `--no-sentinel`, `--remux auto|python|ffmpeg|none`, `--video-directory PASTA`, `--video-quality low|medium|high`, `--so-videos` (só os vídeos, ignora as músicas).
+Opções úteis: `-d PASTA`, `-ff` / `-tf` (formatos), `--max-workers N` (1 = sequencial com barra; >1 = paralelo), `--delay SEG` (força sequencial), `--no-progress`, `--no-db`, `--no-lyrics`, `--no-lyrics-fallback`, `--no-cover`, `--og-cover`, `--no-credits`/`--with-credits`, `--musicbrainz`, `--no-sentinel`, `--remux auto|python|ffmpeg|none`, `--video-directory PASTA`, `--video-quality low|medium|high`, `--so-videos` (só os vídeos, ignora as músicas), `--sem-videos` (só as músicas, ignora os vídeos), `--abrir-pasta` (abre o destino ao terminar), `--notificar` (notificação do sistema ao fim, opt-in; ou `notificar = true` no config).
 
 Hooks e engine (mesmas flags do qobuz-dl-ultra): `--events ARQUIVO|-` (NDJSON), `--on-complete`/`--on-error`/`--on-finish COMANDO` (dados em `TIDAL_DL_*`, JSON no stdin; no iOS/a-Shell avisa e sugere webhook/ntfy), `--rescan navidrome,plex,jellyfin`, `--verify-download`, `--check-storage`/`--no-check-storage`, `--limit-rate 2M`, `--segment-workers N` (segmentos DASH e HLS de vídeo em paralelo, escrita em ordem), `--download-parts N` (BTS em partes), `--no-pipeline`, `--adaptive-workers`. Hooks disparam em dl/search/lucky/sync-playlist/import-playlist/retry/fila/sync-favorites.
 
@@ -224,7 +225,7 @@ tidal-dl library reconcile [DIR] [--fix]   # sentinelas do disco ⇄ catálogo
 tidal-dl library reset-stuck               # destrava álbuns presos após CTRL+C
 tidal-dl library unmark <ID>
 
-tidal-dl doctor [--json]                   # diagnóstico (somente leitura, sem segredos)
+tidal-dl doctor [--json] [--completo]      # diagnóstico (somente leitura, sem segredos)
 ```
 
 **Biblioteca grande:** rode `sync-favorites` (sem download), depois `scan`, e só então `--download-missing`.
@@ -292,6 +293,8 @@ tidal-dl config completar         # acrescenta as chaves que faltam com o padrã
 tidal-dl config preferencias      # edita escolhas comuns em um menu guiado
 tidal-dl config reset             # assistente de novo (atalho global: -r)
 tidal-dl config perfis            # perfis de conta e o que está em uso (--json)
+tidal-dl config backup            # cópia do config.ini sem segredos (nunca sobrescreve)
+tidal-dl config exportar          # imprime o config sem segredos, p/ compartilhar
 ```
 
 O arquivo é o `config.ini` (seção `[tidal]`), em:
@@ -299,11 +302,13 @@ O arquivo é o `config.ini` (seção `[tidal]`), em:
 | Ambiente | Pasta |
 |---|---|
 | a-Shell | `$TIDAL_DL_IOS_HOME/tidal-dl/` (ou `~/Documents/tidal-dl/`) |
-| Linux/macOS | `~/.config/tidal-dl/` |
+| macOS | `~/Library/Application Support/tidal-dl/` |
+| Linux | `$XDG_CONFIG_HOME/tidal-dl/` ou `~/.config/tidal-dl/` |
+| Termux | `~/.config/tidal-dl/` (downloads padrão em `~/storage/shared/Download/TidalDownloads` com `termux-setup-storage`) |
 | Windows | `%APPDATA%\tidal-dl\` |
 | Qualquer | `$CONFIG_DIR/tidal-dl/` (tem prioridade) |
 
-Chaves principais (mesmos nomes/polaridades/padrões do qobuz-dl-ultra): `directory`, `video_directory`, `quality`, `video_quality`, `allow_quality_fallback`, `folder_format`, `track_format`, `embed_art`, `save_cover_file`, `embedded_art_size`/`saved_art_size` (`org` = maior capa), `lyrics`, `lyrics_fallback`, `lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`, `save_lrc`, `max_workers` (padrão 3), `progress_bar`, `progress_json`, `interactive_layout`, `interactive_sort_date`, `default_limit`, `multiple_disc_prefix`, `multiple_disc_one_dir`, `multiple_disc_track_format`, `continuous_track_numbers`, `only_synced_lyrics`, `og_cover` (padrão ligado: capa Apple HQ; sem correspondência na Apple, a capa do Tidal respeita `embedded_art_size`/`saved_art_size`), `no_credits`, `musicbrainz`, `no_m3u`, `albums_only`, `smart_discography`, `playlist_as_albums`, `fallback_folder_format`, `embed_lyrics`, `multi_value_tags`, `artists_with_comma` (nomes com vírgula separados por `;`), `interactive_skip_quality`, `filter_label`, `blacklist`, `since_date`, `before_date`, toggles `no_*_tag`/`no_link_tags`, `verify_after_download`, `check_storage`, `limit_rate`, `segment_workers`, `download_parts`, `adaptive_workers`, `events_file`, `on_complete`, `on_error`, `on_finish`, `hook_timeout`, `subsonic_url`, `subsonic_user`, `accent_color` (`R;G;B` ou nome de cor básico EN/pt-BR, ex.: `red`/`vermelho`; inválido usa a cor padrão com aviso), `proxy` (precedência: `--proxy` > `TIDAL_DL_PROXY` > `config.ini` > `HTTPS_PROXY` > `ALL_PROXY`; vale p/ download, letras, hooks, fila e `update`), `retries`, `remux`, `no_database`, `write_sentinel`, `disable_keyring`. Chaves antigas (`default_quality`, `no_fallback`, `fetch_lyrics`, `no_lrc_files`, `cover_size`, `default_folder`…) continuam lidas e migram para os nomes novos; a chave nova manda quando as duas existem. Argumento na linha de comando > `config.ini` > padrão.
+Chaves principais (mesmos nomes/polaridades/padrões do qobuz-dl-ultra): `directory`, `video_directory`, `quality`, `video_quality`, `allow_quality_fallback`, `folder_format`, `track_format`, `embed_art`, `save_cover_file`, `embedded_art_size`/`saved_art_size` (`org` = maior capa), `lyrics`, `lyrics_fallback`, `lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`, `save_lrc`, `max_workers` (padrão 3), `progress_bar`, `progress_json`, `interactive_layout`, `interactive_sort_date`, `default_limit`, `multiple_disc_prefix`, `multiple_disc_one_dir`, `multiple_disc_track_format`, `continuous_track_numbers`, `only_synced_lyrics`, `og_cover` (padrão ligado: capa Apple HQ; sem correspondência na Apple, a capa do Tidal respeita `embedded_art_size`/`saved_art_size`), `no_credits`, `musicbrainz`, `no_m3u`, `albums_only`, `smart_discography`, `playlist_as_albums`, `fallback_folder_format`, `embed_lyrics`, `multi_value_tags`, `artists_with_comma` (nomes com vírgula separados por `;`), `interactive_skip_quality`, `filter_label`, `blacklist`, `since_date`, `before_date`, toggles `no_*_tag`/`no_link_tags`, `verify_after_download`, `check_storage`, `limit_rate`, `segment_workers`, `download_parts`, `adaptive_workers`, `events_file`, `on_complete`, `on_error`, `on_finish`, `hook_timeout`, `subsonic_url`, `subsonic_user`, `accent_color` (`R;G;B` ou nome de cor básico EN/pt-BR, ex.: `red`/`vermelho`; inválido usa a cor padrão com aviso), `proxy` (precedência: `--proxy` > `TIDAL_DL_PROXY` > `config.ini` > `HTTPS_PROXY` > `ALL_PROXY`; vale p/ download, letras, hooks, fila e `update`), `retries`, `remux`, `no_database`, `write_sentinel`, `disable_keyring`, `notificar` (notificação opt-in ao fim do download). Chaves antigas (`default_quality`, `no_fallback`, `fetch_lyrics`, `no_lrc_files`, `cover_size`, `default_folder`…) continuam lidas e migram para os nomes novos; a chave nova manda quando as duas existem. Argumento na linha de comando > `config.ini` > padrão.
 
 
 **Variáveis de ambiente.** Os dois programas ultra leem os mesmos sufixos, trocando só o prefixo (`TIDAL_DL_*` aqui, `QOBUZ_DL_*` no qobuz-dl-ultra):
@@ -356,6 +361,17 @@ export TIDAL_DL_PROFILE=trabalho                 # vale para toda a sessão do t
 ```
 
 Os perfis ficam em `perfis/NOME/`, dentro da pasta de configuração. O nome aceita letras, números, `.`, `_` e `-` (até 32); `padrao`/`default` significam o perfil padrão, e nome inválido encerra com mensagem (nunca cai no padrão em silêncio). A pasta de músicas (`directory`) é escolhida no `config.ini` de cada perfil — perfis podem apontar para a mesma biblioteca ou para pastas diferentes. Com `--perfil NOME` a fila também é a do perfil: `tidal-dl --perfil casa fila listar` (no `python3 -m tidal_dl.fila`, o perfil vale pela variável: `TIDAL_DL_PROFILE=casa python3 -m tidal_dl.fila listar`).
+
+## 🌍 Windows, macOS, Linux, iOS e Termux
+
+Pastas nativas por sistema, terminal UTF-8/VT no Windows, completion
+PowerShell, orçamento de caminho (componente 255 bytes, total 260 no
+Windows) e colisão caixa/NFC-NFD com sufixo, destino Termux no
+Download compartilhado e `doctor --completo`: ver
+[`docs/CROSS-PLATFORM.md`](docs/CROSS-PLATFORM.md). O workflow de CI
+Windows/macOS pronto para colar mora em
+[`docs/ci-colavel/`](docs/ci-colavel/README.md) (o app não grava em
+`.github/workflows/`; enquanto não colar, ele não roda).
 
 ## 🔧 Solução de problemas
 

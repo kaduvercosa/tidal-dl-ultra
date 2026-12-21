@@ -66,6 +66,7 @@ OFFLINE = {
     "rename": "organize",
     "logout": "logout",
     "completion": "completion",
+    "hooks": "hooks",
     "update": "update",
     "upgrade": "update",
     # Bônus artists/sync-db/watch: rodam sem login quando nada precisa da
@@ -121,6 +122,7 @@ def _persistir_offline(command: str, args) -> bool:
         "duplicates",
         "dups",
         "completion",
+        "hooks",
         "update",
         "upgrade",
         "logout",
@@ -132,6 +134,8 @@ def _persistir_offline(command: str, args) -> bool:
         "get",
         "path",
         "perfis",
+        "backup",
+        "exportar",
     ):
         return False
     return True
@@ -774,6 +778,33 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
     if acao == "path":
         ui.emit_always(cfg_file)
         return 0
+    if acao in ("backup", "exportar"):
+        # Backup/export sem segredos: preferência compartilhável, nunca
+        # sessão. Backup nunca sobrescreve (nem o próprio config).
+        from tidal_dl.compatibilidade.plataforma import backup_sem_segredos, texto_sem_segredos
+
+        if not os.path.isfile(cfg_file):
+            ui.error(f"config.ini não encontrado: {cfg_file} (rode `tidal-dl config reset`)")
+            return 2
+        if acao == "exportar":
+            with open(cfg_file, encoding="utf-8") as arquivo:
+                ui.emit_always(texto_sem_segredos(arquivo.read()), end="")
+            return 0
+        destino = getattr(args, "chave", None)  # `config backup [DESTINO]`
+        try:
+            gravado = backup_sem_segredos(
+                cfg_file, os.path.expanduser(destino) if destino else None
+            )
+        except (OSError, ValueError) as exc:
+            ui.error(str(exc))
+            return 2
+        if getattr(args, "json", False):
+            ui.emit_json({"backup": gravado, "origem": cfg_file, "segredos": "redigidos"})
+            return 0
+        ui.painel("BACKUP DO CONFIG").kv("Arquivo", gravado).detail(
+            "Segredos redigidos (<redacted>); o config ativo não foi alterado."
+        ).emit()
+        return 0
     if acao == "show":
         try:
             st = TidalDLSettings.from_config(cfg_file, persistir=False)
@@ -1340,6 +1371,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         "config",
         "cfg",
         "completion",
+        "hooks",
         "update",
         "upgrade",
         "doctor",
@@ -1430,6 +1462,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     "config",
                     "logout",
                     "completion",
+                    "hooks",
                     "stats",
                 ):
                     raise
@@ -1476,6 +1509,11 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 from tidal_dl.auxiliares.completion import gerar_completion
 
                 ui.emit_always(gerar_completion(parser, args.shell), end="")
+                return 0
+            if kind == "hooks":
+                from tidal_dl.compatibilidade.plataforma import exemplos_hooks
+
+                ui.emit_always(exemplos_hooks())
                 return 0
             if kind == "update":
                 from tidal_dl.auxiliares.atualizacao import cmd_update
@@ -1613,6 +1651,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     directory=directory,
                     credentials_file=paths["credentials_file"],
                     use_keyring=not settings.disable_keyring,
+                    completo=bool(getattr(args, "completo", False)),
+                    fila_dir=paths.get("fila_dir"),
                 )
                 if getattr(args, "json", False):
                     saida = doctor.to_json(results)
@@ -1681,6 +1721,27 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             finally:
                 await _hooks.encerrar(automacao, sessao_ok, interrompida)
                 await _atalho.encerrar(modo, sessao_ok, interrompida)
+                if not interrompida and not getattr(settings, "dry_run", False):
+                    from tidal_dl.compatibilidade import plataforma as _ponte
+
+                    # Notificação do sistema: só com opt-in explícito
+                    # (config notificar = true ou --notificar).
+                    _ponte.notificar(
+                        "tidal-dl",
+                        "Download concluído." if sessao_ok else "Download terminou com problemas.",
+                        habilitado=bool(getattr(settings, "notificar", False)),
+                    )
+                    if getattr(settings, "abrir_pasta", False):
+                        destino = (
+                            settings.video_directory
+                            if getattr(settings, "so_videos", False)
+                            else settings.directory
+                        )
+                        if not _ponte.abrir_pasta(destino):
+                            ui.warn(
+                                f"Não consegui abrir a pasta {destino} neste dispositivo; "
+                                "ela continua no caminho acima."
+                            )
     except ConfigError as exc:
         ui.error(f"Configuração inválida: {exc}")
         return 2
@@ -1705,10 +1766,34 @@ def _armar_saida_do_atalho(codigo: int) -> None:
         vigia.armar_saida(codigo)
 
 
+class _EncerramentoPorSinal(Exception):
+    """SIGTERM recebido: sai 143 (128+15), sem traceback."""
+
+    def __init__(self, sinal: int) -> None:
+        super().__init__(sinal)
+        self.sinal = sinal
+
+
 def main() -> None:
+    # UTF-8 nos fluxos + VT no Windows antes de qualquer saída: o CMD
+    # em cp1252 derrubava o comando no primeiro ✔/acento.
+    from tidal_dl.compatibilidade.plataforma import preparar_terminal, sinais_encerramento
+
+    preparar_terminal()
     codigo = 0
     try:
-        codigo = asyncio.run(async_main())
+        # SIGTERM (kill, systemd, fechar o Termux) encerra limpo com
+        # 143; SIGINT continua o KeyboardInterrupt de sempre (130).
+        import signal as _signal
+
+        def _ao_sinal(numero: int) -> None:
+            raise _EncerramentoPorSinal(numero)
+
+        with sinais_encerramento(_ao_sinal, sinais=[_signal.SIGTERM]):
+            codigo = asyncio.run(async_main())
+    except _EncerramentoPorSinal:
+        ui.warn("\nEncerrado (SIGTERM). Rode o mesmo comando de novo para retomar.")
+        codigo = 143
     except KeyboardInterrupt:
         ui.warn("\nInterrompido. Rode o mesmo comando de novo para retomar.")
         # No modo Atalho, interromper sai 1 (como no qobuz); fora dele, 130.

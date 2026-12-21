@@ -78,6 +78,7 @@ from tidal_dl.auxiliares.utils import (
 )
 from tidal_dl.biblioteca import db as dbm
 from tidal_dl.biblioteca import historico, sentinel
+from tidal_dl.compatibilidade.plataforma import caminho_final
 from tidal_dl.configuracao.constants import (
     CHUNK_SIZE,
     DOLBY_ATMOS_TIER,
@@ -2083,7 +2084,11 @@ class Downloader:
             from tidal_dl.configuracao.constants import DEFAULT_FOLDER
 
             rel = renderizar(DEFAULT_FOLDER)
-        return os.path.join(self.settings.directory, rel)
+        # Orçamento de caminho (Windows 260/componente 255 bytes) e
+        # colisão caixa/NFC-NFD: pasta existente com o mesmo nome é a
+        # retomada e volta como veio; nome que só difere por caixa/
+        # acento ganha sufixo em vez de misturar dois álbuns.
+        return caminho_final(self.settings.directory, rel)
 
     def track_basename(
         self,
@@ -2413,7 +2418,7 @@ class Downloader:
         )
         pasta, nome = os.path.split(caminho)
         _raiz, ext = os.path.splitext(nome)
-        destino = os.path.join(pasta, truncate_name(base, OK_MAX_CHARACTER_LENGTH, ext) + ext)
+        destino = caminho_final(pasta, truncate_name(base, OK_MAX_CHARACTER_LENGTH, ext) + ext)
         if os.path.abspath(destino) == os.path.abspath(caminho):
             return caminho
         if os.path.exists(destino):
@@ -2858,7 +2863,7 @@ class Downloader:
             # do remux > campos reais do playback; o probe roda ANTES
             # das tags p/ o COMMENT sair com a real.
             qualidade_playback = qualidade_do_playback(stream, bit_depth=bit_depth, sample_rate=rate)
-            final = os.path.join(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
+            final = caminho_final(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
             staged_audio = _staging_path(final)
             os.replace(audio_path, staged_audio)
             if lrc and self.settings.save_lrc:
@@ -3546,6 +3551,13 @@ class Downloader:
             # sentinela/report as contam) e o álbum não entra no banco
             # de completos, senão um download normal depois pularia.
             tracks = []
+        sem_videos = bool(getattr(self.settings, "sem_videos", False)) and not retry_mode
+        videos_ignorados = len(videos) if sem_videos else 0
+        if sem_videos:
+            # --sem-videos: os vídeos são ignorados de verdade (nem
+            # sentinela/report os contam); o álbum de músicas entra no
+            # banco normalmente, como num download sem vídeos.
+            videos = []
         if self.db_path and not retry_mode and not so_videos:
             prev = await dbm.a_is_downloaded(self.db_path, album.id, "album", album_quality)
             if prev is not None:
@@ -3717,6 +3729,8 @@ class Downloader:
                 destino_videos = rotulo_destino(video_dir, base_videos)
                 header_rows.append(("Vídeos", f"{len(videos)} · fora da numeração das faixas"))
                 header_rows.append(("Pasta dos vídeos", destino_videos))
+            elif videos_ignorados:
+                header_rows.append(("Vídeos", f"{videos_ignorados} · ignorados (--sem-videos)"))
             header_rows.append(("Duração", ui.format_clock(duracao_album)))
             header_rows.append(("Qualidade pedida", rotulo_pedido(album_quality)))
             if catalogo_rank is not None and catalogo_rank < album_quality:
@@ -4912,7 +4926,7 @@ class Downloader:
             playlist_id=uuid,
             creator=playlist.creator,
         )
-        folder = os.path.join(self.settings.directory, rel)
+        folder = caminho_final(self.settings.directory, rel)
         result = await self.download_playlist_tracks(
             playlist.title,
             tracks,
@@ -5126,7 +5140,7 @@ class Downloader:
                 await sem_pos.acquire()
                 pos_presa = True
 
-            final = os.path.join(dest_dir, f"{base}.mp4")
+            final = caminho_final(dest_dir, f"{base}.mp4")
             if stats["fragmented"]:
                 os.replace(tmp, final)
             else:
@@ -5236,6 +5250,9 @@ class Downloader:
 
     async def _download_video(self, video_id: Any) -> AlbumResult:
         video = await self.api.get_video(video_id)
+        if getattr(self.settings, "sem_videos", False):
+            ui.warn(f"Vídeo ignorado (--sem-videos): {video.full_title}")
+            return AlbumResult(video.id, video.full_title, video.artist_names)
         result = AlbumResult(video.id, video.full_title, video.artist_names)
         video_dir = self._video_root()
         result.folder = video_dir

@@ -1,0 +1,60 @@
+name: Tests cross-platform
+
+# Workflow COLÁVEL: o app do GitHub não grava em .github/workflows/,
+# então este arquivo mora em docs/ci-colavel/ até o Eduardo colar em
+# .github/workflows/tests-crossplatform.yml. Enquanto não colar, ele
+# NÃO roda e nenhum CI Windows/macOS deve ser dado como verde.
+# Destino: .github/workflows/tests-crossplatform.yml
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    name: ${{ matrix.os }} Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python-version: "3.10"
+          - os: windows-latest
+            python-version: "3.13"
+          # macos-14 é Apple Silicon (arm64); macos-13 era Intel.
+          - os: macos-14
+            python-version: "3.10"
+          - os: macos-14
+            python-version: "3.13"
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Instala o pacote e as dependências de teste
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,video]"
+
+      - name: Testes
+        run: python -m pytest -q --junitxml=test-results.xml
+
+      - name: Sobe o relatório JUnit XML como artefato
+        if: ${{ !cancelled() && hashFiles('test-results.xml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-${{ matrix.os }}-py${{ matrix.python-version }}
+          path: test-results.xml
+          if-no-files-found: ignore
