@@ -143,26 +143,32 @@ def test_config_set_nova_e_accent_aplicado_no_painel(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("largura", [40, 80])
-def _desligado_test_config_completar_e_perfis_paineis_do_qobuz(tmp_path, capsys, largura):
+def test_config_completar_painel_do_qobuz(tmp_path, capsys, largura):
     _terminal(largura)
     cfg = tmp_path / "config.ini"
     cfg.write_text("[tidal]\nquality = 2\n", encoding="utf-8")
     args = _args_config(acao="completar", chave=None, valor=None)
     assert cli._cmd_config_acao(args, {"config_file": str(cfg)}) == 0
     out = _sem_ansi(capsys.readouterr().out)
-    assert "╭─ CONFIG COMPLETADO " in out
-    assert "ARQUIVO" in out and "ACRESCENTADAS" in out
-    assert "├" in out  # divisória entre cabeçalho, chaves e aviso
-    assert "Nenhuma opção que já existia" in out and "foi alterada." in out  # quebra em 40 colunas
-    assert max(len(linha) for linha in out.splitlines()) <= largura
+    assert "╭─ CONFIG COMPLETADO " in out, out
+    assert "ARQUIVO" in out and "ACRESCENTADAS" in out, out
+    assert "├" in out, out  # divisória entre cabeçalho, chaves e aviso
+    assert "Nenhuma opção que já existia" in out and "foi alterada." in out, out
+    assert max(len(linha) for linha in out.splitlines()) <= largura, out
 
+
+@pytest.mark.parametrize("largura", [40, 80])
+def test_config_perfis_painel_do_qobuz(tmp_path, capsys, largura):
+    _terminal(largura)
+    cfg = tmp_path / "config.ini"
+    cfg.write_text("[tidal]\nquality = 2\n", encoding="utf-8")
     args = _args_config(acao="perfis", chave=None, valor=None)
     assert cli._cmd_config_acao(args, {"config_file": str(cfg)}) == 0
     out = _sem_ansi(capsys.readouterr().out)
-    assert "╭─ PERFIS " in out and "EM USO" in out
-    assert "Use outro perfil com:" in out
-    assert "tidal-dl --perfil NOME <comando>" in out.replace("\n", " ") or "tidal-dl" in out
-    assert max(len(linha) for linha in out.splitlines()) <= largura
+    assert "╭─ PERFIS " in out and "EM USO" in out, out
+    assert "Use outro perfil com:" in out, out
+    assert "tidal-dl" in out and "--perfil" in out, out
+    assert max(len(linha) for linha in out.splitlines()) <= largura, out
 
 
 # --------------------------------------------------------------------------
