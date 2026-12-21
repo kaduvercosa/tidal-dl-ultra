@@ -260,10 +260,12 @@ async def fazer_login(
                         "o código:",
                     ],
                 )
-                # Link no retângulo LINKS, clicável (OSC 8), na mesma
-                # largura das caixas do assistente; sem cor/TTY ou no
-                # espelho do Atalho, sai inteiro fora da caixa,
-                # copiável (fallback igual ao do qobuz).
+                # Link no retângulo LINKS, na mesma largura das caixas
+                # do assistente, quebrando visualmente dentro dele
+                # (bordas intactas, nada vaza) e um link só: cada
+                # segmento OSC 8 para a URI inteira, mesmo id. Sem
+                # cor/TTY ou no espelho do Atalho, sai inteiro fora da
+                # caixa, copiável (fallback igual ao do qobuz).
                 ui.painel_links([("Confirmar o código no Tidal", url)], cols=48, sempre=True)
                 ui.emit_always(f"  {_rotulo(f'Código: {code}')}")
                 ui.emit_always("")
@@ -295,10 +297,12 @@ async def fazer_login(
                     "LOGIN PELO NAVEGADOR",
                     instrucoes,
                 )
-                # Link no retângulo LINKS, clicável (OSC 8), na mesma
-                # largura das caixas do assistente; sem cor/TTY ou no
-                # espelho do Atalho, sai inteiro fora da caixa,
-                # copiável (fallback igual ao do qobuz).
+                # Link no retângulo LINKS, na mesma largura das caixas
+                # do assistente, quebrando visualmente dentro dele
+                # (bordas intactas, nada vaza) e um link só: cada
+                # segmento OSC 8 para a URI inteira, mesmo id. Sem
+                # cor/TTY ou no espelho do Atalho, sai inteiro fora da
+                # caixa, copiável (fallback igual ao do qobuz).
                 ui.painel_links([("Entrar no Tidal pelo navegador", url)], cols=48, sempre=True)
                 if not uses_local_pkce_callback():
                     ui.emit_always("Se o app do Tidal abrir sozinho,")
