@@ -270,8 +270,9 @@ class ClienteHttpTidal:
             if params:
                 separador = "&" if "?" in url else "?"
                 url = url + separador + urllib.parse.urlencode(params)
+            abrir = getattr(self._http, "stream_com_politica", self._http.stream)
             return _StreamEstiloHttpx(
-                self._http.stream(url, headers=headers, timeout=timeout),
+                abrir(url, headers=headers, timeout=timeout),
                 ao_fechar=self._guardar_generos_de_stream,
             )
         (url,) = args

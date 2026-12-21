@@ -327,6 +327,47 @@ class HttpClient:
     def stream(self, url: str, *, headers: Optional[dict] = None, timeout: Optional[float] = None):
         return self.backend.stream(url, headers=headers, timeout=timeout)
 
+    @contextlib.asynccontextmanager
+    async def stream_com_politica(
+        self, url: str, *, headers: Optional[dict] = None, timeout: Optional[float] = None
+    ):
+        """Stream com a mesma política do ``request``: limite + retry.
+
+        Para consultas (JSON da Apple via ultra-core 0.9.2), que antes
+        iam pelo ``request``: cada tentativa passa pelo limitador e
+        429/5xx fecha a resposta, espera o ``Retry-After`` e abre um
+        stream novo, sem antecipar a leitura do corpo. Erro de rede ao
+        abrir também repete; erro no meio do corpo sobe p/ quem lê.
+        """
+        for attempt in range(1, self._retries + 1):
+            await self._limiter.wait()
+            contexto = self.backend.stream(url, headers=headers, timeout=timeout)
+            try:
+                resp = await contexto.__aenter__()
+            except NetworkError:
+                if attempt >= self._retries:
+                    raise
+                await self._sleep(self._base_delay * 2 ** (attempt - 1))
+                continue
+            status = int(getattr(resp, "status", 0) or 0)
+            if (status == 429 or status >= 500) and attempt < self._retries:
+                cabecalhos = getattr(resp, "headers", {}) or {}
+                bruto = cabecalhos.get("Retry-After") or cabecalhos.get("retry-after") or 0
+                try:
+                    wait = float(bruto or 0)
+                except (TypeError, ValueError):
+                    wait = 0.0
+                wait = max(wait, self._base_delay * 2 ** (attempt - 1))
+                await contexto.__aexit__(None, None, None)
+                logger.debug("HTTP %s em %s; nova tentativa em %.1fs", status, url, wait)
+                await self._sleep(min(wait, 60.0))
+                continue
+            try:
+                yield resp
+            finally:
+                await contexto.__aexit__(None, None, None)
+            return
+
     async def aclose(self) -> None:
         await self.backend.aclose()
 

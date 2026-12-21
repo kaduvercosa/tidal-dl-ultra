@@ -280,3 +280,33 @@ def test_config_e_flags_das_chaves_novas(tmp_path):
     args = parser.parse_args(["dl", "https://tidal.com/album/10", "--with-credits"])
     aplicadas.apply_args(args)
     assert aplicadas.no_credits is False
+
+
+def test_stream_apple_repete_apos_429(tmp_path):
+    # ultra-core 0.9.2 busca o JSON da Apple em streaming: a política de
+    # limite/retry do HttpClient precisa valer também nesse caminho.
+    sc = Scenario(tmp_path, lyrics=False)
+    chamadas = []
+
+    def handler(method, url, params, data, headers):
+        chamadas.append(url)
+        if len(chamadas) == 1:
+            return fakes.Response(429, {"Retry-After": "0"}, b"")
+        return fakes.jresp({"resultCount": 0, "results": []})
+
+    sc.backend.handler = handler
+    cliente = sc.downloader()._http_apple
+
+    async def buscar():
+        async with cliente.stream(
+            "GET", "https://itunes.apple.com/search", params={"term": "x"}, timeout=5
+        ) as resp:
+            corpo = b""
+            async for pedaco in resp.aiter_bytes():
+                corpo += pedaco
+            return resp.status_code, corpo
+
+    status, corpo = run(buscar())
+    assert status == 200
+    assert b"resultCount" in corpo
+    assert len(chamadas) == 2
