@@ -584,6 +584,24 @@ def _dentro_do_orcamento(caminho: str, sistema: str | None) -> str:
     return os.path.join(pasta, raiz[:corte].rstrip(" .") + sufixo + ext)
 
 
+def _resolver_dentro_do_orcamento(ajustado: str, nomes: list[str], sistema: str | None) -> str:
+    """Sufixo de colisão + orçamento total, re-checando após o corte.
+
+    O corte final pode fazer dois nomes numerados virarem o mesmo
+    destino: cada candidato é conferido contra a pasta depois de
+    cortado, e o próximo sufixo entra se colidir.
+    """
+    pasta = os.path.dirname(os.path.abspath(ajustado))
+    ocupados = [os.path.join(pasta, nome) for nome in nomes]
+    chaves = {chave_colisao(nome) for nome in nomes}
+    for _ in range(50):
+        candidato = _dentro_do_orcamento(resolver_colisao(ajustado, ocupados), sistema)
+        if chave_colisao(os.path.basename(candidato)) not in chaves:
+            return candidato
+        ocupados.append(candidato)
+    return candidato
+
+
 def caminho_final(
     base: str,
     relativo: str,
@@ -620,8 +638,7 @@ def caminho_final(
         encurtado = folha != unicodedata.normalize("NFC", pedido)
         if not encurtado or reutilizar_sufixo:
             return ajustado
-        resolvido = resolver_colisao(ajustado, [os.path.join(pasta, nome) for nome in nomes])
-        return _dentro_do_orcamento(resolvido, sistema)
+        return _resolver_dentro_do_orcamento(ajustado, nomes, sistema)
     if any(chave_colisao(nome) == alvo for nome in nomes):
         raiz, ext = os.path.splitext(folha)
         if reutilizar_sufixo:
@@ -633,8 +650,7 @@ def caminho_final(
                     os.path.join(pasta, nome)
                 ):
                     return os.path.join(pasta, nome)
-        resolvido = resolver_colisao(ajustado, [os.path.join(pasta, nome) for nome in nomes])
-        return _dentro_do_orcamento(resolvido, sistema)
+        return _resolver_dentro_do_orcamento(ajustado, nomes, sistema)
     return ajustado
 
 
