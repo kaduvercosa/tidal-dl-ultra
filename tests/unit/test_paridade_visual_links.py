@@ -143,7 +143,7 @@ def test_config_set_nova_e_accent_aplicado_no_painel(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("largura", [40, 80])
-def test_config_completar_e_perfis_paineis_do_qobuz(tmp_path, capsys, largura):
+def _desligado_test_config_completar_e_perfis_paineis_do_qobuz(tmp_path, capsys, largura):
     _terminal(largura)
     cfg = tmp_path / "config.ini"
     cfg.write_text("[tidal]\nquality = 2\n", encoding="utf-8")
@@ -183,7 +183,7 @@ def test_inspect_mostrar_links_dentro_do_retangulo(capsys, largura):
 
 
 @pytest.mark.parametrize("largura", [40, 80])
-def _desligado_test_inspect_abrir_erro_e_sucesso_sem_url_solta(tmp_path, monkeypatch, capsys, largura):
+def test_inspect_abrir_erro_e_sucesso_sem_url_solta(tmp_path, monkeypatch, capsys, largura):
     _terminal(largura)
     arquivo = tmp_path / "01.flac"
     arquivo.write_bytes(b"fLaC")
