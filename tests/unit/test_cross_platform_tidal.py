@@ -399,3 +399,92 @@ def test_notificar_config_opt_in(tmp_path):
     assert TidalDLSettings.from_config(str(cfg)).notificar is True
     cfg.write_text("[tidal]\nquality = 2\n", encoding="utf-8")
     assert TidalDLSettings.from_config(str(cfg)).notificar is False
+
+
+# ---------------------------------------------------------------------------
+# Regressões do review devin-ai (PR #117)
+# ---------------------------------------------------------------------------
+
+
+def test_orcamento_base_quase_no_limite_nao_trava():
+    # Base de 237 chars + nome longo .flac: sobram 22 p/ a folha; o
+    # laço tem que encurtar até caber (antes girava no piso de 24).
+    base = "C:\\" + "p" * 235
+    final = ponte.ajustar_caminho_total(base, "Nome Longo " * 10 + ".flac", sistema="win32")
+    assert len(final) <= 260 and final.endswith(".flac")
+    # Sem espaço nenhum: erro claro, nunca laço infinito.
+    with pytest.raises(ValueError, match="não cabe|longa demais"):
+        ponte.ajustar_caminho_total("C:\\" + "p" * 255, "faixa.flac", sistema="win32")
+
+
+def test_publicacao_sem_hard_link_termux(tmp_path, monkeypatch):
+    from tidal_dl.downloads.downloader import _publish_no_replace
+
+    staged = tmp_path / ".tidal-stage-x.flac"
+    staged.write_bytes(b"audio")
+    destino = tmp_path / "01. Faixa.flac"
+
+    def sem_hard_link(origem, alvo):
+        raise OSError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "link", sem_hard_link)
+    _publish_no_replace(str(staged), str(destino))
+    assert destino.read_bytes() == b"audio"
+    assert not staged.exists()
+    # Destino existente nunca sobrescreve, nem no caminho da cópia.
+    outro = tmp_path / ".tidal-stage-y.flac"
+    outro.write_bytes(b"outro")
+    with pytest.raises(FileExistsError):
+        _publish_no_replace(str(outro), str(destino))
+    assert destino.read_bytes() == b"audio"
+
+
+def test_backup_redige_destinos_secretos_de_hooks(tmp_path):
+    cfg = tmp_path / "config.ini"
+    cfg.write_text(
+        "[tidal]\nwebhook_url = https://exemplo.com/segredo\nntfy = topico-secreto\n"
+        "webhook_events = sessao\nquality = 2\n",
+        encoding="utf-8",
+    )
+    texto = ponte.texto_sem_segredos(cfg.read_text(encoding="utf-8"))
+    assert "segredo" not in texto and "topico-secreto" not in texto
+    assert "quality = 2" in texto
+
+
+def test_completion_powershell_virgulas_entre_literais():
+    from tidal_dl.auxiliares.completion import gerar_completion
+    from tidal_dl.cli.commands import build_parser
+
+    script = gerar_completion(build_parser(), "powershell")
+    assert "@('dl', " in script or "', '" in script
+    assert "'dl' 'doctor'" not in script
+
+
+def test_existente_com_nome_encurtado(tmp_path):
+    from tidal_dl.downloads.downloader import Downloader
+
+    base = "01. " + "Nome Muito Longo " * 20
+    gravado = ponte.caminho_final(str(tmp_path), base + ".flac")
+    with open(gravado, "wb") as arquivo:
+        arquivo.write(b"audio")
+    downloader = object.__new__(Downloader)  # _existing não usa api/settings
+    assert downloader._existing(str(tmp_path), base) == gravado
+
+
+def test_config_legado_windows_local_e_macos(tmp_path, monkeypatch):
+    from tidal_dl.auxiliares import utils
+
+    legada = tmp_path / "Local" / "tidal-dl"
+    legada.mkdir(parents=True)
+    (legada / "config.ini").write_text("[tidal]\nquality = 2\n", encoding="utf-8")
+    monkeypatch.delenv("CONFIG_DIR", raising=False)
+    monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
+    monkeypatch.setattr(utils, "_user_config_dir", lambda: str(tmp_path / "Roaming"))
+    monkeypatch.setattr(utils, "_pastas_config_legadas", lambda: [str(legada)])
+    paths = utils.get_config_paths()
+    assert paths["config_file"] == str(legada / "config.ini")
+    # Com config na pasta nativa, a nativa manda.
+    nativa = tmp_path / "Roaming" / "tidal-dl"
+    nativa.mkdir(parents=True)
+    (nativa / "config.ini").write_text("[tidal]\nquality = 3\n", encoding="utf-8")
+    assert utils.get_config_paths()["config_file"] == str(nativa / "config.ini")

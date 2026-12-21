@@ -49,6 +49,33 @@ def _user_config_dir() -> str:
     return os.path.dirname(pasta_config_nativa("tidal-dl"))
 
 
+def _pastas_config_legadas() -> list[str]:
+    """Pastas ``tidal-dl`` de instalações anteriores à regra nativa.
+
+    Windows com platformdirs gravava em ``%LOCALAPPDATA%`` (Local, não
+    o Roaming nativo); macOS sem o extra gravava em ``~/.config``.
+    Trocar a pasta sem olhar o legado fazia a atualização parecer
+    instalação nova, órfã de config/sessão/bancos (devin-ai #117).
+    """
+    from tidal_dl.compatibilidade.plataforma import detectar_dispositivo
+
+    aparelho = detectar_dispositivo()
+    candidatas: list[str] = []
+    if aparelho == "windows":
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            candidatas.append(os.path.join(local, "tidal-dl"))
+    elif aparelho == "macos":
+        candidatas.append(os.path.join(os.path.expanduser("~"), ".config", "tidal-dl"))
+    try:  # platformdirs instalado pode apontar p/ outro lugar ainda
+        import platformdirs
+
+        candidatas.append(os.path.join(platformdirs.user_config_dir(), "tidal-dl"))
+    except Exception:
+        pass
+    return candidatas
+
+
 def get_config_paths() -> dict:
     """Resolve os caminhos de config (Windows, Linux/macOS e iOS/a-Shell).
 
@@ -70,6 +97,19 @@ def get_config_paths() -> dict:
     from tidal_dl.configuracao import perfil
 
     config_path = perfil.subpasta(os.path.join(config_dir, "tidal-dl"))
+    if not os.environ.get("CONFIG_DIR") and not ios_home and not is_ios():
+        # Instalação anterior na pasta legada e nada na nativa: continua
+        # na legada (config, sessão, bancos e fila juntos), sem mover
+        # nem apagar nada. Instalação nova nasce na nativa.
+        if not os.path.isfile(os.path.join(config_path, "config.ini")):
+            for legada in _pastas_config_legadas():
+                legada_perfil = perfil.subpasta(legada)
+                if os.path.abspath(legada_perfil) != os.path.abspath(config_path) and os.path.isfile(
+                    os.path.join(legada_perfil, "config.ini")
+                ):
+                    config_dir = os.path.dirname(legada)
+                    config_path = legada_perfil
+                    break
     return {
         "config_dir": config_dir,
         "config_path": config_path,

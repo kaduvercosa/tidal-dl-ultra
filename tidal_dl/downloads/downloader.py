@@ -836,8 +836,28 @@ def _staging_path(destination: str) -> str:
 
 
 def _publish_no_replace(staged: str, destination: str) -> None:
-    """Publica por hard-link atômico, sem substituir arquivo de outra tarefa."""
-    os.link(staged, destination)
+    """Publica sem substituir arquivo de outra tarefa.
+
+    Hard-link atômico quando o sistema de arquivos suporta; onde não
+    suporta (storage compartilhado emulado do Android/Termux, alguns
+    volumes externos), cópia exclusiva (``xb``: falha se o destino
+    nasceu no meio) + fsync, e o staging sai. Destino existente é
+    ``FileExistsError`` nos dois caminhos -- nunca sobrescreve.
+    """
+    try:
+        os.link(staged, destination)
+    except FileExistsError:
+        raise
+    except OSError:
+        # Sem hard link neste destino: publica copiando com exclusão.
+        import shutil
+
+        with open(staged, "rb") as origem, open(destination, "xb") as saida:
+            shutil.copyfileobj(origem, saida, length=1024 * 1024)
+            saida.flush()
+            os.fsync(saida.fileno())
+        os.unlink(staged)
+        return
     try:
         os.unlink(staged)
     except OSError:
@@ -2382,9 +2402,16 @@ class Downloader:
 
     def _existing(self, folder: str, base: str) -> Optional[str]:
         for ext in ("flac", "m4a", "mp4"):
-            path = os.path.join(folder, f"{base}.{ext}")
-            if os.path.isfile(path) and os.path.getsize(path) > 0:
-                return path
+            # O nome gravado pode ter sido encurtado pelo orçamento de
+            # caminho/colisão: procura também o nome final resolvido,
+            # senão a repetição baixa de novo e falha no destino
+            # existente (devin-ai #117).
+            for path in (
+                os.path.join(folder, f"{base}.{ext}"),
+                caminho_final(folder, f"{base}.{ext}"),
+            ):
+                if os.path.isfile(path) and os.path.getsize(path) > 0:
+                    return path
         return None
 
     def _renomear_faixa_qualidade(
@@ -4046,7 +4073,12 @@ class Downloader:
                 result,
                 elapsed=time.monotonic() - inicio_album,
             )
-        await self._record_album(album, result, final, complete=ok and not so_videos)
+        # Seleção parcial (--so-videos/--sem-videos com itens ignorados)
+        # nunca marca o álbum completo no banco: um download completo
+        # depois não pode ser pulado com itens faltando (devin-ai #117).
+        await self._record_album(
+            album, result, final, complete=ok and not so_videos and not videos_ignorados
+        )
         if not ok and not suppress_summary:
             ui.warn(
                 f"{result.failed} faixa(s) falharam: pasta marcada como [INCOMPLETE]. "

@@ -302,7 +302,12 @@ async def sync_playlist(
             playlist_id=uuid,
             creator=playlist.creator,
         )
-        target = os.path.join(old_root, rel)
+        # Mesma resolução de colisão/orçamento do download: sem ela o
+        # sync abriria a pasta da outra playlist que só difere por
+        # caixa/acento e moveria faixas alheias (devin-ai #117).
+        from tidal_dl.compatibilidade.plataforma import caminho_final
+
+        target = caminho_final(old_root, rel)
     try:
         # Sem escrita no destino não se pode inferir que arquivos locais
         # devam ser removidos; o preflight vem antes do scan e do resumo.

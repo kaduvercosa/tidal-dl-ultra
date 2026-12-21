@@ -1405,7 +1405,9 @@ class TidalDL:
             self.settings.playlist_folder,
             creator=_platform_label if _platform_label != "arquivo" else "",
         )
-        folder = os.path.join(self.settings.directory, rel)
+        from tidal_dl.compatibilidade.plataforma import caminho_final
+
+        folder = caminho_final(self.settings.directory, rel)
         result = await dl.download_playlist_tracks(
             playlist_name,
             tracks,

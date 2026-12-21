@@ -522,20 +522,36 @@ def ajustar_caminho_total(
             f"({len(base_limpa)} caracteres); escolha uma pasta mais curta"
         )
     while len(montar()) > teto:
-        indice = max(range(len(partes)), key=lambda i: len(partes[i]))
-        atual = partes[indice]
-        if len(atual) <= 16:
-            raise ValueError(f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}")
         excesso = len(montar()) - teto
-        # Um componente nunca cai abaixo de 24 caracteres num passo só:
-        # o próximo laço corta o seguinte mais longo, e a extensão do
-        # arquivo sobrevive (truncar p/ 8 bytes comia o ".flac").
-        alvo_chars = max(24, len(atual) - excesso)
-        novo = truncar_componente_bytes(atual, max(24, _bytes(atual) * alvo_chars // len(atual)))
+        # Corta o componente mais longo, mas um passo só nunca derruba
+        # um componente abaixo de 24 caracteres enquanto outro ainda
+        # pode ceder (distribui o corte e preserva a extensão). Sem
+        # componente acima de 24, o piso cai: o alvo é o que falta, e
+        # abaixo de 12 caracteres o erro é claro -- cada iteração
+        # reduz o total, nunca gira no mesmo corte (devin-ai #117).
+        longos = [i for i, parte in enumerate(partes) if len(parte) > 24]
+        if longos:
+            indice = max(longos, key=lambda i: len(partes[i]))
+            alvo_chars = max(24, len(partes[indice]) - excesso)
+        else:
+            indice = max(range(len(partes)), key=lambda i: len(partes[i]))
+            alvo_chars = len(partes[indice]) - excesso
+            if alvo_chars < 12:
+                raise ValueError(
+                    f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}; "
+                    "escolha uma pasta base mais curta"
+                )
+        atual = partes[indice]
+        novo = truncar_componente_bytes(atual, max(12, _bytes(atual) * alvo_chars // len(atual)))
         if len(novo) >= len(atual) or len(novo) > alvo_chars:
             raiz, ext = os.path.splitext(atual)
             corte = max(4, alvo_chars - len(ext) - 3)
             novo = f"{raiz[:corte]}...{ext}" if ext else f"{atual[: max(4, alvo_chars - 3)]}..."
+        if len(novo) >= len(atual):  # progresso garantido, sem laço infinito
+            raise ValueError(
+                f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}; "
+                "escolha uma pasta base mais curta"
+            )
         partes[indice] = novo
     return montar()
 
@@ -787,6 +803,9 @@ def exemplos_hooks() -> str:
 # ---------------------------------------------------------------------------
 
 _RE_SENSIVEL = re.compile(r"(token|password|senha|secret|cookie|auth|credential|api[_-]?key)", re.IGNORECASE)
+# Destinos secretos dos hooks do tidal: a URL do webhook e o tópico
+# ntfy são credencial na prática (quem tem, posta no canal).
+_CHAVES_SECRETAS = frozenset({"webhook_url", "ntfy", "ntfy_token", "plex_token", "jellyfin_api_key"})
 _RE_LINHA_CHAVE = re.compile(r"^(?P<recuo>\s*)(?P<chave>[^=:\[#][^=:]*?)(?P<sep>\s*[=:]\s*)(?P<valor>.*)$")
 
 
@@ -797,11 +816,8 @@ def texto_sem_segredos(texto: str) -> str:
     ``*_secret``...), incluindo continuação recuada do valor: backup
     é para compartilhar/restaurar preferência, nunca sessão.
     """
-    from ultra_core import configuracao as _config_nucleo
-
-    _do_nucleo = getattr(_config_nucleo, "texto_sem_segredos", None)
-    if _do_nucleo is not None:
-        return str(_do_nucleo(texto))
+    # Sempre local: a tabela do núcleo não conhece os destinos
+    # secretos dos hooks do tidal (webhook_url/ntfy).
     linhas: list[str] = []
     redigindo = False
     for linha in texto.splitlines():
@@ -811,7 +827,7 @@ def texto_sem_segredos(texto: str) -> str:
         casamento = _RE_LINHA_CHAVE.match(linha)
         if casamento:
             chave = casamento.group("chave").strip().lower()
-            if _RE_SENSIVEL.search(chave):
+            if chave in _CHAVES_SECRETAS or _RE_SENSIVEL.search(chave):
                 redigindo = True
                 if casamento.group("valor").strip():
                     linha = (
@@ -832,11 +848,7 @@ def backup_sem_segredos(caminho: str, destino: str | None = None) -> str:
     Destino explícito que já existe -- inclusive o próprio config
     ativo -- é ``FileExistsError``: backup nunca sobrescreve.
     """
-    from ultra_core import configuracao as _config_nucleo
-
-    _do_nucleo = getattr(_config_nucleo, "backup_sem_segredos", None)
-    if _do_nucleo is not None:
-        return str(_do_nucleo(caminho, destino))
+    # Sempre local, pelo mesmo motivo de texto_sem_segredos.
     with open(caminho, encoding="utf-8") as arquivo:
         texto = arquivo.read()
     if destino is None:

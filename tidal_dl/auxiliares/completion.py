@@ -97,7 +97,7 @@ def gerar_completion(parser: argparse.ArgumentParser, shell: str) -> str:
         # módulo externo. Instalar: `tidal-dl completion powershell >>
         # $PROFILE` e reabrir o terminal.
         mapa = "\n".join(
-            f"        '{nome}' = @({' '.join(repr(flag) for flag in flags)})"
+            f"        '{nome}' = @({', '.join(repr(flag) for flag in flags)})"
             for nome, flags in sorted(por_comando.items())
         )
         return (
@@ -105,8 +105,8 @@ def gerar_completion(parser: argparse.ArgumentParser, shell: str) -> str:
             "# Instalar: tidal-dl completion powershell >> $PROFILE\n"
             "Register-ArgumentCompleter -Native -CommandName tidal-dl, tdl -ScriptBlock {\n"
             "    param($wordToComplete, $commandAst, $cursorPosition)\n"
-            f"    $comandos = @({' '.join(repr(nome) for nome in comandos)})\n"
-            f"    $globais = @({' '.join(repr(flag) for flag in globais)})\n"
+            f"    $comandos = @({', '.join(repr(nome) for nome in comandos)})\n"
+            f"    $globais = @({', '.join(repr(flag) for flag in globais)})\n"
             "    $flagsPorComando = @{\n"
             f"{mapa}\n"
             "    }\n"
