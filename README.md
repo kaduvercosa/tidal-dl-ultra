@@ -378,6 +378,8 @@ Os testes usam um Tidal falso (`tests/unit/fakes.py`, `scenario.py`): nunca toca
 
 A camada experimental e somente de leitura da API v2, seus testes e o smoke test com uma conta estão descritos em [`docs/TIDAL_API_V2.md`](docs/TIDAL_API_V2.md).
 
+**Canário da API** (igual ao do qobuz-dl-ultra): `tools/canary_check.py` confere o contrato de autenticação (`device_authorization` + URL PKCE) sem conta, e `tools/canary_check_busca.py` confere sessão + busca + metadata + playback com uma sessão real via variáveis de ambiente (`TIDAL_ACCESS_TOKEN`/`TIDAL_REFRESH_TOKEN` + `TIDAL_USER_ID`), sem baixar nada e sem imprimir token. O workflow agendado `.github/workflows/canary.yaml` roda os dois todo dia e avisa por e-mail se algo mudar na API; sem os secrets `TIDAL_*`, a segunda camada falha nomeando o que falta.
+
 ## ⚠️ Aviso legal
 
 Este projeto é independente e **não é afiliado ao Tidal**. Use apenas com a sua própria assinatura, para uso pessoal, e respeite os Termos de Serviço e as leis de direitos autorais do seu país. Você é responsável pelo uso que fizer. As credenciais de cliente OAuth embutidas são as usadas pela comunidade de ferramentas Tidal e podem ser substituídas por variáveis de ambiente (`TIDAL_DL_CLIENT_ID`, `TIDAL_DL_CLIENT_SECRET`, `TIDAL_DL_CLIENT_ID_PKCE`, `TIDAL_DL_CLIENT_SECRET_PKCE`, `TIDAL_DL_PKCE_REDIRECT_URI`, `TIDAL_DL_PKCE_SCOPE`).
