@@ -89,7 +89,7 @@ from tidal_dl.configuracao.constants import (
     TMP_PREFIX,
 )
 from tidal_dl.configuracao.settings import TidalDLSettings, tamanho_capa
-from tidal_dl.downloads import fmp4, hls
+from tidal_dl.downloads import fmp4, hls, ts_mp4
 from tidal_dl.downloads.janela import baixar_janela
 from tidal_dl.downloads.manifest import resolve_stream, resolve_video_playback
 from tidal_dl.letras import lyrics as lyr
@@ -3540,7 +3540,13 @@ class Downloader:
                         mantidas.append(track)
                 tracks = mantidas
                 videos = [v for v in videos if not selecao.na_blacklist(v.title, v.version, self._blacklist)]
-        if self.db_path and not retry_mode:
+        so_videos = bool(getattr(self.settings, "so_videos", False)) and not retry_mode
+        if so_videos:
+            # --so-videos: as músicas são ignoradas de verdade (nem
+            # sentinela/report as contam) e o álbum não entra no banco
+            # de completos, senão um download normal depois pularia.
+            tracks = []
+        if self.db_path and not retry_mode and not so_videos:
             prev = await dbm.a_is_downloaded(self.db_path, album.id, "album", album_quality)
             if prev is not None:
                 ui.skip(
@@ -3687,7 +3693,11 @@ class Downloader:
             # Cabeçalho completo do qobuz: tipo/gravadora/duração/destino
             # e discos na linha de faixas. Sem gênero: o modelo não o
             # captura (não inventar campo de API).
-            faixas_label = str(len(tracks) or album.number_of_tracks)
+            faixas_label = (
+                "0 · ignoradas (--so-videos)"
+                if so_videos
+                else str(len(tracks) or album.number_of_tracks)
+            )
             if album.number_of_volumes > 1:
                 faixas_label += f" · {album.number_of_volumes} discos"
             duracao_album = album.duration or sum(t.duration or 0 for t in tracks)
@@ -3720,7 +3730,11 @@ class Downloader:
             cabecalho_download("ÁLBUM", header_rows)
 
         if not tracks and not videos:
-            ui.warn("Álbum sem faixas disponíveis.")
+            ui.warn(
+                "Álbum sem vídeos disponíveis (--so-videos)."
+                if so_videos
+                else "Álbum sem faixas disponíveis."
+            )
             _emitir_concluido(
                 result,
                 pasta=final_dir,
@@ -3833,7 +3847,11 @@ class Downloader:
         if cover and precisa_capa:
             # Aviso único: a capa foi buscada 1x p/ o álbum e é a mesma
             # embutida em todas as faixas (sem repetir na árvore).
-            ui.ok(f"Capa do álbum reutilizada em todas as faixas · {cover_source or 'Tidal'}")
+            ui.ok(
+                f"Capa do álbum reutilizada nos vídeos · {cover_source or 'Tidal'}"
+                if so_videos
+                else f"Capa do álbum reutilizada em todas as faixas · {cover_source or 'Tidal'}"
+            )
         # Jobs como partial (descritor), não coroutine: o pool só
         # chama na vez do item, com backpressure (ver _executar_job).
         jobs = []
@@ -4014,7 +4032,7 @@ class Downloader:
                 result,
                 elapsed=time.monotonic() - inicio_album,
             )
-        await self._record_album(album, result, final, complete=ok)
+        await self._record_album(album, result, final, complete=ok and not so_videos)
         if not ok and not suppress_summary:
             ui.warn(
                 f"{result.failed} faixa(s) falharam: pasta marcada como [INCOMPLETE]. "
@@ -4885,6 +4903,8 @@ class Downloader:
 
     async def download_playlist(self, uuid: str) -> AlbumResult:
         playlist = await self.api.get_playlist(uuid)
+        if getattr(self.settings, "so_videos", False):
+            return await self._download_playlist_videos(uuid, playlist)
         tracks = await self.api.get_playlist_tracks(uuid)
         rel = caminho_playlist(
             playlist.title,
@@ -4901,6 +4921,48 @@ class Downloader:
             aplicar_filtros=True,
         )
         result.album_id = uuid
+        return result
+
+    async def _download_playlist_videos(self, uuid: str, playlist: Any) -> AlbumResult:
+        """``--so-videos`` em playlist: só os vídeos, músicas ignoradas."""
+        _tracks, videos = await self.api.get_playlist_items(uuid)
+        result = AlbumResult(uuid, playlist.title, playlist.creator)
+        folder = os.path.join(
+            self._video_root(), "Playlists", sanitize_component(playlist.title)
+        )
+        result.folder = folder
+        if not videos:
+            ui.warn("Playlist sem vídeos disponíveis (--so-videos).")
+            return result
+        mode = self._configure_mode(len(videos))
+        cabecalho_download(
+            "PLAYLIST",
+            [
+                ("Título", playlist.title),
+                ("Faixas", "0 · ignoradas (--so-videos)"),
+                ("Vídeos", str(len(videos))),
+                ("Modo", mode),
+                ("Destino", folder),
+            ],
+        )
+        inicio = time.monotonic()
+        jobs = [
+            partial(
+                self._download_video_one,
+                video,
+                folder,
+                label=video.full_title,
+                indice=ui.format_index(index, len(videos)),
+            )
+            for index, video in enumerate(videos, start=1)
+        ]
+        with progress.sigint_guard():
+            result.tracks = await self._rodar_jobs(jobs, _executar_job)
+        for index, item in enumerate(result.tracks, start=1):
+            item.item_kind, item.item_index, item.item_total = "vídeo", index, len(videos)
+        self._print_summary(
+            "PLAYLIST", playlist.title, result, elapsed=time.monotonic() - inicio
+        )
         return result
 
     async def _ffmpeg_remux_generic(self, src: str, dst: str, *, extra: list[str] = ()) -> bool:
@@ -5064,24 +5126,28 @@ class Downloader:
                 await sem_pos.acquire()
                 pos_presa = True
 
-            ext = "mp4" if stats["fragmented"] else "ts"
-            final = os.path.join(dest_dir, f"{base}.{ext}")
-            if not stats["fragmented"] and self.settings.remux != "none":
-                remuxed = os.path.join(dest_dir, f"{TMP_PREFIX}remux_{video.id}.mp4")
-                if await self._ffmpeg_remux_generic(tmp, remuxed):
-                    final = os.path.join(dest_dir, f"{base}.mp4")
-                    os.replace(remuxed, final)
-                    remove_quiet(tmp)
-                else:
-                    ui.warn(
-                        f"{label}: FFmpeg indisponível ou falhou; "
-                        "vídeo mantido em TS, sem conversão para MP4."
-                    )
-                    os.replace(tmp, final)
-            else:
-                if not stats["fragmented"]:
-                    ui.warn(f"{label}: remux desativado; vídeo salvo em TS, sem conversão para MP4.")
+            final = os.path.join(dest_dir, f"{base}.mp4")
+            if stats["fragmented"]:
                 os.replace(tmp, final)
+            else:
+                # TS sempre vira MP4, independente de ffmpeg e do
+                # --remux (que é do FLAC): remux em Python puro
+                # primeiro, ffmpeg como plano B; sem os dois, o item
+                # falha em vez de entregar .ts como final.
+                remuxed = os.path.join(dest_dir, f"{TMP_PREFIX}remux_{video.id}.mp4")
+                erro_python = ""
+                try:
+                    await executores.rodar("pos", ts_mp4.remux_ts_mp4, tmp, remuxed)
+                except Exception as exc:
+                    erro_python = str(exc)
+                    remove_quiet(remuxed)
+                    if not await self._ffmpeg_remux_generic(tmp, remuxed):
+                        raise DownloadError(
+                            "não foi possível converter o vídeo TS para MP4 "
+                            f"(Python puro: {erro_python}; ffmpeg indisponível ou falhou)"
+                        ) from exc
+                os.replace(remuxed, final)
+                remove_quiet(tmp)
 
             # Mesma regra do áudio: falha ao gravar tags/sidecar não
             # conta sucesso nem entra no banco; o vídeo sai do nome
@@ -5118,7 +5184,7 @@ class Downloader:
             result.success = True
             result.path = final
             result.quality = self.settings.video_quality
-            result.file_format = "MP4" if final.endswith(".mp4") else "TS"
+            result.file_format = "MP4"
             result.size_bytes = int(stats["bytes"])
             result.elapsed = time.monotonic() - inicio
             ui.done(

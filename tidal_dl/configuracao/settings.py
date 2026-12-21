@@ -536,6 +536,7 @@ class TidalDLSettings:
     limit_rate: str = ""
     # Só de sessão (flags do dl, sem chave de config, como no qobuz):
     dry_run: bool = False
+    so_videos: bool = False  # --so-videos: álbum/playlist/artista só vídeos
     tag_only: bool = False
     no_album_artist_tag: bool = False
     no_album_title_tag: bool = False
@@ -849,6 +850,7 @@ class TidalDLSettings:
             "multi_value_tags",
             "musicbrainz",
             "dry_run",
+            "so_videos",
             "tag_only",
         ):
             if getattr(args, nome, False):

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Adicionado
+- **`--so-videos`**: em álbum, playlist e artista (discografia), baixa só os vídeos e ignora as músicas; o cabeçalho avisa `Faixas: 0 · ignoradas (--so-videos)`, álbum sem vídeos avisa e não baixa nada, e o álbum não entra no banco de completos (um download normal depois não é pulado).
+- **Vídeo TS sempre vira MP4**, independente de ffmpeg e do `--remux` (que é do FLAC): remux em Python puro (`downloads/ts_mp4.py`, H.264 + AAC sem re-encode, funciona no a-Shell), ffmpeg como plano B para codec fora disso; sem conversão possível o item falha em vez de entregar `.ts` como final. MP4 recebe as tags nativas (sem sidecar JSON).
+
 ## [0.5.9] - 2026-12-21
 
 ### Adicionado

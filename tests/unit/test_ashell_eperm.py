@@ -203,7 +203,7 @@ def _album_com_videos(sc, *, videos=2, preview=()):
 
     sc.backend.handler = handler
     sc.backend.files["https://cdn/media.m3u8"] = MEDIA.encode()
-    sc.backend.files["https://cdn/seg0.ts"] = b"AAAA"
+    sc.backend.files["https://cdn/seg0.ts"] = fakes.make_ts()
     return sc
 
 

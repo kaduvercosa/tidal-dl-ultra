@@ -4,7 +4,7 @@ import asyncio
 import os
 
 import pytest
-from fakes import b64, jresp, make_client
+from fakes import b64, jresp, make_client, make_ts
 from tidal_dl.downloader import Downloader
 from tidal_dl.exceptions import ResourceNotFoundError
 from tidal_dl.models import Artist, Video
@@ -13,7 +13,7 @@ from tidal_dl.settings import TidalDLSettings
 from tidal_dl import auth, db, sentinel
 from tidal_dl.api import TidalAPI
 
-MEDIA = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\nseg0.ts\nseg1.ts\n#EXT-X-ENDLIST\n"
+MEDIA = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\nseg0.ts\n#EXT-X-ENDLIST\n"
 
 
 def run(c):
@@ -43,8 +43,7 @@ def make(tmp_path, *, video_id=99, handler=None, **kw):
 
     client, backend = make_client(handler or default_handler)
     backend.files["https://cdn/media.m3u8"] = MEDIA.encode()
-    backend.files["https://cdn/seg0.ts"] = b"AAAA"
-    backend.files["https://cdn/seg1.ts"] = b"BBBB"
+    backend.files["https://cdn/seg0.ts"] = make_ts()
     api = TidalAPI(client, auth.Credentials("t", "r", 9e12, "7", "BR"))
     settings = TidalDLSettings(video_directory=str(tmp_path / "Videos"), **kw)
     settings.validate()
@@ -56,12 +55,12 @@ def test_download_video_completo(tmp_path, capsys):
     res = run(dl.download_video(99))
     assert res.ok and res.tracks[0].success
     path = res.tracks[0].path
-    assert path.endswith(".ts") and open(path, "rb").read() == b"AAAABBBB"
+    assert path.endswith(".mp4") and open(path, "rb").read()[4:8] == b"ftyp"
     out = capsys.readouterr().out
     assert "VÍDEO" in out and "Baixando: [VIDEO] Music Video" in out
     assert "└─ Concluído: [VIDEO] Music Video" in out and "RESUMO DO VÍDEO" in out
     assert "[01/01] Music Video" in out
-    assert os.path.isfile(path + ".json")  # TS não suporta tags nativas
+    assert not os.path.isfile(path + ".json")  # MP4 recebe tags nativas
     assert db.is_downloaded(str(tmp_path / "t.db"), 99, "video") == path
     # sentinela é só para álbuns; vídeo não deve criar uma
     assert not sentinel.has_sentinel(os.path.dirname(path))
@@ -79,7 +78,7 @@ def test_download_video_pula_se_ja_baixado(tmp_path):
 def test_download_video_nome_de_arquivo_usa_artista_titulo_ano(tmp_path):
     dl, _ = make(tmp_path)
     res = run(dl.download_video(99))
-    assert os.path.basename(res.tracks[0].path) == "Artist - Music Video (2023) [TIDAL ID 99].ts"
+    assert os.path.basename(res.tracks[0].path) == "Artist - Music Video (2023) [TIDAL ID 99].mp4"
 
 
 def test_video_filename_diferencia_ids_com_titulo_igual(tmp_path):
@@ -105,23 +104,20 @@ def test_download_video_inexistente(tmp_path):
         run(dl.download_video(99))
 
 
-def test_download_video_com_ffmpeg_ausente_mantem_ts_e_avisa(tmp_path, monkeypatch, capsys):
+def test_download_video_com_ffmpeg_ausente_vira_mp4_python(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("tidal_dl.downloader.encontrar_binario", lambda name: None)
     dl, _ = make(tmp_path)
     res = run(dl.download_video(99))
-    assert res.tracks[0].path.endswith(".ts") and res.tracks[0].file_format == "TS"
+    assert res.tracks[0].path.endswith(".mp4") and res.tracks[0].file_format == "MP4"
     out = capsys.readouterr().out
-    assert "FFmpeg indisponível ou falhou" in out
-    assert "vídeo mantido em TS" in out
+    assert "mantido em TS" not in out
 
 
-def test_download_video_remux_none_mantem_ts_e_avisa(tmp_path, capsys):
+def test_download_video_remux_none_ainda_vira_mp4(tmp_path, capsys):
+    # --remux é do FLAC; vídeo TS sempre vira MP4.
     dl, _ = make(tmp_path, remux="none")
     res = run(dl.download_video(99))
-    assert res.tracks[0].path.endswith(".ts")
-    out = capsys.readouterr().out
-    assert "remux desativado" in out
-    assert "vídeo salvo em TS" in out
+    assert res.tracks[0].path.endswith(".mp4")
 
 
 def test_download_video_falha_de_stream_registra_erro(tmp_path):
@@ -199,6 +195,6 @@ def test_download_video_segmentos_criptografados(tmp_path):
     media = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-KEY:METHOD=AES-128,URI="https://cdn/key"\nseg0.ts\n'
     backend.files["https://cdn/media.m3u8"] = media.encode()
     backend.files["https://cdn/key"] = key
-    backend.files["https://cdn/seg0.ts"] = enc(b"conteudo secreto do segmento", 0)
+    backend.files["https://cdn/seg0.ts"] = enc(make_ts(), 0)
     res = run(dl.download_video(99))
-    assert res.ok and open(res.tracks[0].path, "rb").read() == b"conteudo secreto do segmento"
+    assert res.ok and res.tracks[0].path.endswith(".mp4")
