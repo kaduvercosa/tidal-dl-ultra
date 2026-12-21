@@ -3639,13 +3639,27 @@ class Downloader:
                 completo=False,
             )
             return result
-        # Capa do álbum buscada 1x e reutilizada nos vídeos (tags),
-        # sem gravar cover.jpg em pasta nenhuma de áudio.
+        # Capa do álbum buscada 1x e reutilizada nos vídeos (tags);
+        # cover.jpg solto, quando pedido, vai p/ a pasta de vídeos --
+        # nunca p/ a de áudio.
         cover, cover_source = None, COVER_SOURCE_TIDAL
         if not video_preflight_error:
             cover, cover_source = await self._capa_com_origem(
                 album, self.settings.embedded_art_size, faixas=faixas
             )
+            if self.settings.save_cover_file:
+                # Mesma regra do álbum normal: Apple serve embutida e
+                # solta; Tidal respeita saved_art_size.
+                cover_sol = (
+                    cover
+                    if cover_source == COVER_SOURCE_APPLE
+                    else await self._cover(album, self.settings.saved_art_size)
+                )
+                if cover_sol:
+                    os.makedirs(video_dir, exist_ok=True)
+                    with open(os.path.join(video_dir, "cover.jpg"), "wb") as fh:
+                        fh.write(cover_sol)
+                    ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
             if cover:
                 ui.ok(f"Capa do álbum reutilizada nos vídeos · {cover_source or 'Tidal'}")
         jobs = []
@@ -3744,20 +3758,28 @@ class Downloader:
             is_dolby_atmos(track.audio_quality, track.audio_modes, track.media_metadata_tags)
             for track in tracks
         )
-        # Pasta provisória só com formato estimado; se o álbum já
-        # existe corrigido/parcial no disco, é lá que ele mora
-        # (retomada não duplica pasta). No retry, force_album_dir é a
-        # pasta existente -- mas a correção final vale também p/ ele.
-        pasta_provisoria = self.album_folder(album)
-        final_dir = force_album_dir or (
-            self._pasta_album_existente(album, pasta_provisoria) or pasta_provisoria
-        )
-        # Sem marcador [INCOMPLETE]/[IN PROGRESS]: _prepare_workdir
-        # recoloca o marcador de trabalho a partir do nome limpo.
-        pai_final, folha_final = os.path.split(final_dir.rstrip("/\\"))
-        final_dir = os.path.join(pai_final, _sem_marcador_pasta(folha_final))
-        result.folder = final_dir
         retry_mode = only_track_ids is not None
+        so_videos = bool(getattr(self.settings, "so_videos", False)) and not retry_mode
+        if so_videos:
+            # Nem calcular a pasta de áudio: caminho de música longo
+            # demais (limite do Windows) não pode bloquear os clipes
+            # com a pasta de vídeo válida. Filtro/blacklist abaixo já
+            # reportam o destino de vídeo.
+            final_dir = self.album_video_folder(album)
+        else:
+            # Pasta provisória só com formato estimado; se o álbum já
+            # existe corrigido/parcial no disco, é lá que ele mora
+            # (retomada não duplica pasta). No retry, force_album_dir é a
+            # pasta existente -- mas a correção final vale também p/ ele.
+            pasta_provisoria = self.album_folder(album)
+            final_dir = force_album_dir or (
+                self._pasta_album_existente(album, pasta_provisoria) or pasta_provisoria
+            )
+            # Sem marcador [INCOMPLETE]/[IN PROGRESS]: _prepare_workdir
+            # recoloca o marcador de trabalho a partir do nome limpo.
+            pai_final, folha_final = os.path.split(final_dir.rstrip("/\\"))
+            final_dir = os.path.join(pai_final, _sem_marcador_pasta(folha_final))
+        result.folder = final_dir
         # Posição 1..N de cada faixa (numeração contínua), calculada
         # antes de qualquer filtro p/ faixa pulada não renumerar o álbum.
         posicoes = {
@@ -3816,7 +3838,6 @@ class Downloader:
                         mantidas.append(track)
                 tracks = mantidas
                 videos = [v for v in videos if not selecao.na_blacklist(v.title, v.version, self._blacklist)]
-        so_videos = bool(getattr(self.settings, "so_videos", False)) and not retry_mode
         if so_videos:
             # --so-videos tem fluxo próprio, só na raiz de vídeo: nada
             # aqui pode preparar/renomear/gravar na pasta de áudio --

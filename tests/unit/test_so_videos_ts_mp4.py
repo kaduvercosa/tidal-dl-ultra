@@ -55,6 +55,22 @@ def test_album_so_videos_ignora_musicas(tmp_path, capsys):
     # Nem a raiz de áudio é criada: o destino é só a pasta de vídeos.
     assert not os.path.exists(sc.dir)
     assert res.folder.startswith(sc.settings.video_directory)
+    # save_cover_file ligado: cover.jpg solto vai p/ a pasta de vídeos.
+    assert os.path.isfile(os.path.join(res.folder, "cover.jpg"))
+
+
+def test_album_so_videos_nao_calcula_pasta_de_audio(tmp_path):
+    """Caminho de áudio inválido/longo não bloqueia os clipes."""
+    sc = _album_com_videos(Scenario(tmp_path, tracks=2), videos=1)
+    sc.settings.so_videos = True
+    dl = sc.downloader()
+
+    def pasta_audio_proibida(*_args, **_kwargs):
+        raise AssertionError("album_folder não pode ser chamado no --so-videos")
+
+    dl.album_folder = pasta_audio_proibida
+    res = run(dl.download_album(10))
+    assert res.ok and len(res.tracks) == 1 and res.tracks[0].success
 
 
 def test_album_so_videos_sem_videos_avisa(tmp_path, capsys):
