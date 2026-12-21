@@ -354,6 +354,88 @@ def agrupar_tags(campos: dict, tags: dict) -> list:
     return grupos
 
 
+def eh_comentario(chave: Any) -> bool:
+    """A tag é o COMMENT (``COMMENT``/``DESCRIPTION``/``COMM``/``©cmt``)?
+
+    No relatório ele sai de OUTRAS TAGS e ganha painel próprio
+    destrinchado (``destrinchar_comentario``): como valor único de kv, as
+    partes ficavam agarradas na coluna do valor, com os rótulos sem cor
+    e as URLs partidas pela quebra da caixa.
+    """
+    return _chave_canonica(chave) == "comentario"
+
+
+# Rótulos do COMMENT técnico (``comentario_tecnico`` daqui e o espelho do
+# qobuz, biblioteca mista): servem para destrinchar também o COMMENT que
+# algum gravador colapsou numa linha só, sem as quebras originais.
+_ROTULOS_COMENTARIO = (
+    "Fonte",
+    "Qualidade",
+    "Máx. no Tidal",
+    "Máx. no Qobuz",
+    "Hi-res",
+    "Duração",
+    "Tipo",
+    "Lançamento",
+    "Trk ID",
+    "Faixa Tidal",
+    "Álbum Tidal",
+    "Artista Tidal",
+    "Faixa Qobuz",
+    "Álbum Qobuz",
+    "Artista Qobuz",
+    "Faixa Apple Music",
+    "Álbum Apple Music",
+    "Apple Music (faixa)",
+    "Apple Music (álbum)",
+    "Capa embutida",
+    "Capa",
+    "Letra",
+)
+_RE_COMENTARIO_AGARRADO = re.compile(
+    r"\s+(?=(?:"
+    + "|".join(re.escape(rotulo) for rotulo in _ROTULOS_COMENTARIO)
+    + r"):\s)"
+)
+_RE_LINHA_COMENTARIO = re.compile(r"^([^:]{1,40}):\s+(.*)$")
+
+
+def destrinchar_comentario(texto: Any) -> list:
+    """COMMENT -> ``[(rótulo, valor)]``, uma parte por item, na ordem.
+
+    Cada linha do COMMENT técnico (``Fonte: Tidal``, ``Qualidade: ...``,
+    ``Faixa Tidal: https://...``) vira um item próprio; linha em branco
+    vira ``("", "")`` e linha sem ``Rótulo:`` vira ``("", linha)``. Se o
+    COMMENT chegou colapsado numa linha só (gravador que trocou as
+    quebras por espaço), as partes são separadas pelos rótulos conhecidos
+    do formato técnico — sem inventar parte que não estava lá.
+    """
+    linhas = [
+        linha.strip()
+        for linha in str(texto or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    ]
+    uteis = [linha for linha in linhas if linha]
+    if len(uteis) == 1:
+        partes = _RE_COMENTARIO_AGARRADO.split(uteis[0])
+        if len(partes) > 1:
+            linhas = partes
+    saida = []
+    for linha in linhas:
+        if not linha:
+            saida.append(("", ""))
+            continue
+        achou = _RE_LINHA_COMENTARIO.match(linha)
+        if achou and "://" not in achou.group(1):
+            saida.append((achou.group(1).strip(), achou.group(2).strip()))
+        else:
+            saida.append(("", linha))
+    while saida and saida[0] == ("", ""):
+        saida.pop(0)
+    while saida and saida[-1] == ("", ""):
+        saida.pop()
+    return saida
+
+
 # --------------------------------------------------------------------------
 # Capas
 # --------------------------------------------------------------------------
@@ -816,6 +898,8 @@ __all__ = [
     "MIN_COVER_SIDE",
     "agrupar_tags",
     "completar",
+    "destrinchar_comentario",
+    "eh_comentario",
     "dimensoes_imagem",
     "formatar_duracao",
     "formatar_tamanho",
