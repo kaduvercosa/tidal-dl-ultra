@@ -197,9 +197,12 @@ def _resto_no_container(caminho: str) -> Optional[str]:
 def _uuid_container(caminho: str) -> Optional[str]:
     """UUID do container em ``.../Containers/Data/Application/<UUID>/...``."""
     marcador = "/Containers/Data/Application/"
-    if marcador not in caminho:
+    # Separador normalizado: caminho/HOME com "\" (simulação no
+    # Windows) identifica o container igual ao POSIX do a-Shell.
+    normalizado = caminho.replace("\\", "/")
+    if marcador not in normalizado:
         return None
-    uuid = caminho.rsplit(marcador, 1)[1].split("/")[0]
+    uuid = normalizado.rsplit(marcador, 1)[1].split("/")[0]
     return uuid or None
 
 
@@ -238,15 +241,21 @@ def caminho_portatil_container_antigo(caminho: Any) -> Optional[str]:
         return None
     normalizado = os.path.normpath(bruto)
     documentos = os.path.normpath(documentos_ios())
-    if normalizado == documentos or normalizado.startswith(documentos + os.sep):
+    # Comparações com separador normalizado: o caminho gravado no
+    # config é POSIX (a-Shell) mesmo quando a simulação roda no
+    # Windows, onde o normpath troca "/" por "\" e o marcador com
+    # "/" nunca casava -- a autocorreção não disparava.
+    barra = normalizado.replace("\\", "/")
+    docs_barra = documentos.replace("\\", "/")
+    if barra == docs_barra or barra.startswith(docs_barra + "/"):
         return None  # container atual: já vale como está
     marcador = "/Containers/Data/Application/"
-    if marcador not in normalizado:
+    if marcador not in barra:
         return None  # externo (iCloud/Arquivos/volume): preservado
     # Última ocorrência: vale também p/ container aninhado (testes
     # simulando um container dentro de outro caminho).
-    resto = normalizado.rsplit(marcador, 1)[1]
-    partes = resto.split(os.sep)
+    resto = barra.rsplit(marcador, 1)[1]
+    partes = resto.split("/")
     if len(partes) < 2 or not partes[0] or partes[1] != "Documents":
         return None  # container sem sufixo Documents/...: preservado
     if partes[0] == _uuid_container_atual():
@@ -333,9 +342,18 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
                 if resto_container == "Documents":
                     return base
                 if resto_container.startswith("Documents/"):
-                    return os.path.join(base, resto_container[len("Documents/") :])
-                return os.path.join(base, resto_container) if resto_container else base
-        return normalizado
+                    resto_container = resto_container[len("Documents/") :]
+                # Join por partes: resto com "/" não vira separador
+                # misto ("...\\TidalDownloads/Albuns") no Windows.
+                return os.path.join(base, *resto_container.split("/")) if resto_container else base
+            # Externo absoluto (iCloud/Arquivos/volume): preservado como
+            # veio, só sem o separador final -- o normpath no Windows
+            # reescreveria um caminho POSIX do a-Shell com "\\" e até
+            # prefixo de unidade ("C:\\var\\mobile\\...").
+            return expandido.rstrip("/\\") or expandido
+        # Fora do iOS, absoluto externo também passa como veio (só "~"
+        # e variáveis expandem), sem separador final.
+        return expandido.rstrip("/\\") or expandido
     return expandido
 
 

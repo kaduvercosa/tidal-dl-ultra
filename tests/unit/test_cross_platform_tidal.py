@@ -172,13 +172,16 @@ def test_conftest_guarda_input_real_da_plataforma():
 
     from prompt_toolkit.application import Application
     from prompt_toolkit.input import DummyInput
+    from prompt_toolkit.output import DummyOutput
 
     if sys.platform == "win32":
         from prompt_toolkit.input.win32 import Win32Input as InputReal
     else:
         from prompt_toolkit.input.vt100 import Vt100Input as InputReal
 
-    app = Application(input=DummyInput())
+    # output dummy também: sem console (runner Windows) o Win32Output
+    # real levanta NoConsoleScreenBufferError já na construção.
+    app = Application(input=DummyInput(), output=DummyOutput())
     app.input = object.__new__(InputReal)  # sem abrir terminal de verdade
     with pytest.raises(AssertionError, match="terminal real"):
         run(app.run_async())
