@@ -222,3 +222,10 @@ def test_canary_device_url_nao_texto_avisa():
 def test_canary_device_prazo_nan_avisa():
     body = dict(_DEVICE_OK, expiresIn="NaN")
     assert any("expiresIn" in p for p in canary.problemas_device(body))
+
+
+def test_canary_busca_metodo_invalido_com_sessao_falha():
+    creds, erros = canary_busca.credenciais_do_ambiente(
+        {"TIDAL_ACCESS_TOKEN": "x", "TIDAL_USER_ID": "42", "TIDAL_AUTH_METHOD": "banana"}
+    )
+    assert creds is None and any("TIDAL_AUTH_METHOD" in e for e in erros)

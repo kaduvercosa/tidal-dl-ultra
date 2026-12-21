@@ -218,8 +218,8 @@ async def checar(api: Optional[Any] = None, env: Optional[Mapping[str, str]] = N
 
 
 def main() -> int:
-    creds, _ = credenciais_do_ambiente()
-    if creds is None:
+    creds, erros = credenciais_do_ambiente()
+    if creds is None and not erros:
         print("PULADO -- camada opcional sem sessão; canário padrão não pede conta nem secrets.")
         return 0
     problemas = asyncio.run(checar())
