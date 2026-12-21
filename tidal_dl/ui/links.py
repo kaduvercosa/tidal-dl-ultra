@@ -15,11 +15,13 @@ só (linha lógica única): quebra só visualmente, sem quebra nem espaço
 dentro da URL, e qualquer trecho clicado abre o endereço completo.
 Concatenar os trechos visíveis devolve a URL exata.
 
-Sem cor ligada (pipe, ``NO_COLOR``, script) não sai OSC 8 nem ANSI: o
-painel continua, com a URL em texto puro partida nos mesmos trechos.
-Quem precisa da URL copiável inteira (login, abertura manual) pede
-``copiavel=True``: sem OSC 8, a URL integral sai também numa linha só
-depois do painel, pronta para selecionar e colar.
+Sem cor/TTY (``--no-color``, ``NO_COLOR``, pipe, script) ou com o
+espelho do modo Atalho ligado, não há clique para compensar a quebra
+-- mesmo fallback do qobuz-dl-ultra (PR #74): nada de retângulo com a
+URL segmentada dentro (copiar pegaria só um pedaço, com bordas no
+meio); cada URL sai INTEIRA numa linha só, fora do painel, com o
+rótulo na linha anterior, pronta para copiar. Com OSC 8, o painel
+segmentado clicável continua como acima.
 """
 
 from __future__ import annotations
@@ -81,6 +83,22 @@ def _trechos(url: str, largura: int) -> list[str]:
     return trechos or [""]
 
 
+def _pode_clicar(term: Any) -> bool:
+    """OSC 8 só com cor/TTY e fora do espelho do Atalho (texto puro)."""
+    return bool(term.cor_ligada) and getattr(term, "espelho", None) is None
+
+
+def _linhas_simples(pares: list[tuple[str, str]]) -> list[str]:
+    """Sem OSC 8: rótulo e URL inteira numa linha só, copiável."""
+    linhas: list[str] = []
+    for indice, (rotulo, url) in enumerate(pares):
+        if indice:
+            linhas.append("")
+        linhas.append(f"{rotulo.rstrip(':') or 'Link'}:")
+        linhas.append(url)
+    return linhas
+
+
 def linhas_painel_links(
     links: Iterable[tuple[Any, Any]],
     *,
@@ -93,13 +111,18 @@ def linhas_painel_links(
     ``links``: ``(rótulo legível, url)`` — ex.: ``("Faixa no Tidal", ...)``,
     ``("Faixa na Apple Music", ...)``. Rótulo em ``accent_color`` com ``:``,
     URL recuada na cor padrão, clicável trecho a trecho. Sem link válido,
-    devolve ``[]`` (caixa vazia não existe neste desenho).
+    devolve ``[]`` (caixa vazia não existe neste desenho). Sem OSC 8
+    (sem cor/TTY ou espelho do Atalho), devolve as URLs inteiras em
+    texto puro, fora do retângulo: sem o clique, segmentar dentro da
+    caixa só dificultaria copiar o endereço (igual ao qobuz).
     """
     term = terminal if terminal is not None else _term.padrao
     pares = [(str(rotulo).strip(), _url_limpa(url)) for rotulo, url in links]
     pares = [(rotulo, url) for rotulo, url in pares if url]
     if not pares:
         return []
+    if not _pode_clicar(term):
+        return _linhas_simples(pares)
     largura_cols = _COLS_PADRAO if cols is None else cols
     interno = term.largura_caixa(largura_cols) - 4
     reset = term.c(RESET)
@@ -111,7 +134,7 @@ def linhas_painel_links(
         for parte in quebrar_linhas(f"{nome}:", interno):
             internas.append(f"{term.accent.escape}{parte}{reset}" if reset else parte)
         for trecho in _trechos(url, interno - _RECUO_URL):
-            internas.append(" " * _RECUO_URL + link_clicavel(trecho, url, ativo=bool(term.cor_ligada)))
+            internas.append(" " * _RECUO_URL + link_clicavel(trecho, url, ativo=_pode_clicar(term)))
     return term.caixa(str(titulo), internas, cols=largura_cols)
 
 
@@ -122,15 +145,15 @@ def painel_links(
     cols: int | None = None,
     lead: bool = False,
     sempre: bool = False,
-    copiavel: bool = False,
 ) -> None:
     """Emite o painel ``LINKS`` numa escrita só (respeita ``--quiet``).
 
     ``sempre=True`` ignora o ``--quiet`` (login e erro de abertura: o
     link é o passo obrigatório, como os menus do assistente). ``lead``
-    põe um respiro antes, como o ``Painel.emit``. ``copiavel=True``
-    garante a URL integral copiável quando não há OSC 8 (sem cor): ela
-    sai também inteira, numa linha só, depois do painel.
+    põe um respiro antes, como o ``Painel.emit``. Sem OSC 8 (sem
+    cor/TTY ou espelho do Atalho) não há retângulo: cada URL sai
+    inteira numa linha só, pronta para copiar, em qualquer chamador
+    (inspect, login, ``--abrir``) -- sem precisar pedir à parte.
     """
     pares = [(str(rotulo), _url_limpa(url)) for rotulo, url in links]
     linhas = linhas_painel_links(pares, titulo=titulo, cols=cols)
@@ -138,10 +161,6 @@ def painel_links(
         return
     escrever = _term.padrao.emit_always if sempre else _term.padrao.emit
     escrever(("\n" if lead else "") + "\n".join(linhas) + "\n")
-    if copiavel and not _term.padrao.cor_ligada:
-        for _rotulo, url in pares:
-            if url:
-                escrever(url)
 
 
 __all__ = ["link_clicavel", "linhas_painel_links", "painel_links"]
