@@ -1,23 +1,33 @@
 # Workflows coláveis
 
 O app do GitHub usado pela Muse **não grava** em `.github/workflows/`.
-Arquivo nesta pasta é só o modelo pronto: ele não roda, não aparece na
-aba Actions e nenhum CI deve ser dado como verde por causa dele.
+Arquivo nesta pasta é o modelo pronto para colar: ele, sozinho, não
+roda nem aparece na aba Actions — quem roda é a cópia colada em
+`.github/workflows/`. Modelo e workflow ativo precisam ficar
+idênticos; divergência entre os dois é defeito de documentação.
 
 ## `tests-crossplatform.yml`
 
-Roda a suíte em Windows e macOS arm64 (`macos-14`), Python 3.10 e
-3.13 — os extremos que importam (piso suportado e o Python do
-a-Shell). O `tests.yml` atual continua cobrindo 3.10–3.15 no Linux.
+Roda a suíte em Windows (`windows-latest`) e macOS arm64
+(`macos-latest` — o `macos-14` não rodou no ultra-core em
+2026-12-21), Python 3.10 e 3.13 — os extremos que importam (piso
+suportado e o Python do a-Shell). O `tests.yml` continua cobrindo
+3.10–3.15 no Linux. O passo de testes usa `-ra --tb=short` (nome e
+erro de cada falha no log) e o artefato JUnit sobe com `always()`.
 
-Para ativar, Eduardo:
+**Estado:** colado e ativo desde 2026-12-21
+(`.github/workflows/tests-crossplatform.yml`, commit `33ec126`); o
+modelo desta pasta está sincronizado byte a byte com ele
+(`macos-latest`, `-ra --tb=short`, `always()`).
 
-1. No GitHub, abra o repositório `tidal-dl-ultra` → **Add file** →
-   **Create new file**.
-2. Nome exato: `.github/workflows/tests-crossplatform.yml`
-3. Cole o conteúdo inteiro de `tests-crossplatform.yml` desta pasta.
-4. **Commit changes** direto na `master` (ou numa branch + PR).
-5. Aba **Actions** → **Tests cross-platform** deve rodar com 4 jobs
+Para atualizar no futuro, Eduardo:
+
+1. No GitHub, abra `.github/workflows/tests-crossplatform.yml` →
+   **Edit** (ou **Add file** → **Create new file** com esse nome
+   exato, se um dia ele deixar de existir).
+2. Cole o conteúdo inteiro de `tests-crossplatform.yml` desta pasta.
+3. **Commit changes** direto na `master` (ou numa branch + PR).
+4. Aba **Actions** → **Tests cross-platform** deve rodar com 4 jobs
    (windows/macos × 3.10/3.13). Verde só vale depois disso.
 
 Se um job falhar, o relatório JUnit de cada job fica como artefato da

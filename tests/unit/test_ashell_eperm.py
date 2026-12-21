@@ -95,6 +95,8 @@ def test_fora_do_ios_nada_muda(tmp_path, monkeypatch):
     from tidal_dl import utils
 
     monkeypatch.setenv("HOME", str(tmp_path))
+    # No Windows o expanduser usa USERPROFILE, não HOME.
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
     # Quando a suíte roda no próprio a-Shell, tmp_path já fica dentro de
     # Containers/Data/Application; aqui simulamos explicitamente um SO não-iOS.
@@ -242,7 +244,7 @@ def test_album_mostra_videos_fora_da_numeracao_musical(tmp_path, monkeypatch, ca
 
     res = run(sc.downloader().download_album(10))
     out = re.sub(r"\x1b\[[0-9;]*m", "", capsys.readouterr().out)
-    out = " ".join(out.replace("│", " ").split()).casefold()
+    out = " ".join(out.replace("│", " ").split()).casefold().replace("\\", "/")
     docs = home / "Documents"
     assert res.ok and res.successful == 6
     assert "cd 01: faixas 01–02 · cd 02: faixas 01–02, vídeos 03–04" in out
@@ -387,15 +389,18 @@ def test_falha_no_destino_de_video_nao_bloqueia_audio_do_album(tmp_path, monkeyp
     sc.settings.video_directory = str(target)
     errors = []
 
+    def _dentro(path, root):
+        try:
+            return os.path.commonpath((os.path.abspath(path), os.path.abspath(root))) == os.path.abspath(
+                root
+            )
+        except ValueError:
+            return False  # unidades/raízes diferentes (Windows): fora
+
     def prepare(preferred, fallback_path, *, preferred_error=None):
         candidates = (preferred, fallback_path)
         if any(
-            path is not None
-            and any(
-                os.path.commonpath((os.path.abspath(path), os.path.abspath(root)))
-                == os.path.abspath(root)
-                for root in (target, fallback)
-            )
+            path is not None and any(_dentro(path, root) for root in (target, fallback))
             for path in candidates
         ):
             raise DownloadDirectoryUnavailableError(

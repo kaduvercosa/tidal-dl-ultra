@@ -90,8 +90,8 @@ def detectar_dispositivo(
     if (
         plataforma == "ios"
         or ambiente.get("TIDAL_DL_IOS_HOME")
-        or (plataforma == "darwin" and "/Containers/Data/Application/" in lar)
-        or "/Containers/Data/Application/" in ambiente.get("HOME", "")
+        or (plataforma == "darwin" and "/Containers/Data/Application/" in lar.replace("\\", "/"))
+        or "/Containers/Data/Application/" in ambiente.get("HOME", "").replace("\\", "/")
     ):
         return "ios"
     prefixo = ambiente.get("PREFIX", "")
@@ -261,9 +261,14 @@ def resolver_executavel(
 ) -> str | None:
     """Caminho do executável ou ``None`` (nunca levanta).
 
-    No Windows procura também ``.exe``/``.bat``/``.cmd`` (``PATHEXT``
-    seguro): o ``tdl`` do pip é ``tdl.exe`` e procurar só ``tdl``
-    dizia "não instalado".
+    No Windows procura também as extensões do ``PATHEXT`` seguro
+    (``.exe``/``.bat``/``.cmd``/``.com``): o ``tdl`` do pip é
+    ``tdl.exe`` e procurar só ``tdl`` dizia "não instalado". Mesma
+    regra do núcleo: o ``PATHEXT`` do ambiente só entra filtrado
+    pela lista segura e a variante minúscula vem antes da
+    maiúscula -- em filesystem sem distinção de caixa (NTFS/APFS),
+    tentar ``.EXE`` primeiro casa com o ``ffmpeg.exe`` existente e
+    devolve o caminho com a caixa errada.
     """
     if _nucleo is not None:
         achado = _nucleo.resolver_executavel(nome, env=env, windows=windows, casa=casa)
@@ -275,7 +280,17 @@ def resolver_executavel(
         return None
     extensoes: tuple[str, ...] = ("",)
     if win and not os.path.splitext(bruto)[1]:
-        variantes = tuple(dict.fromkeys([*_PATHEXT_SEGURO, *(e.lower() for e in _PATHEXT_SEGURO)]))
+        pathext = ambiente.get("PATHEXT", "")
+        do_env = tuple(
+            ext if ext.startswith(".") else f".{ext}"
+            for ext in (parte.strip().upper() for parte in pathext.split(";"))
+            if ext
+        )
+        seguras = tuple(ext for ext in do_env if ext in _PATHEXT_SEGURO) or _PATHEXT_SEGURO
+        # Minúscula antes da maiúscula: no Windows/APFS o FS ignora a
+        # caixa e a primeira variante que casa é a devolvida; na
+        # simulação em Linux o arquivo em maiúsculas também casa.
+        variantes = tuple(dict.fromkeys([*(ext.lower() for ext in seguras), *seguras]))
         extensoes = ("", *variantes)
     if os.path.sep in bruto or (win and ("\\" in bruto or "/" in bruto)):
         for ext in extensoes:

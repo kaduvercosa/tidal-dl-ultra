@@ -639,7 +639,8 @@ def test_sync_link_conta_e_orfao_so_perde_o_link(tmp_path, monkeypatch):
     links = json.load(open(os.path.join(pasta, ".playlist_links.json"), encoding="utf-8"))["links"]
     assert list(links) == ["1"]
     m3u = open(os.path.join(pasta, "Minha Lista.m3u8"), encoding="utf-8").read()
-    assert os.path.relpath(alvo, pasta) in m3u
+    # .m3u8 sempre com "/" (formato portátil), mesmo no Windows.
+    assert os.path.relpath(alvo, pasta).replace(os.sep, "/") in m3u
 
 
 def test_sync_url_invalida_e_playlist_vazia(tmp_path, monkeypatch):

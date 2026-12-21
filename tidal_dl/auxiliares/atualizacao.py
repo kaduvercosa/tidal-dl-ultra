@@ -85,7 +85,7 @@ def _eh_ios() -> bool:
     """iOS / a-Shell: não se abre processo (pode encerrar o app inteiro)."""
     return (
         sys.platform in {"ios", "emscripten", "wasi"}
-        or "Containers/Data/Application" in os.environ.get("HOME", "")
+        or "Containers/Data/Application" in os.environ.get("HOME", "").replace("\\", "/")
         or bool(os.environ.get("TIDAL_DL_IOS_HOME"))
     )
 

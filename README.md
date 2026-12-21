@@ -369,10 +369,12 @@ Pastas nativas por sistema, terminal UTF-8/VT no Windows, completion
 PowerShell, orçamento de caminho (componente 255 bytes, total 260 no
 Windows) e colisão caixa/NFC-NFD com sufixo, destino Termux no
 Download compartilhado e `doctor --completo`: ver
-[`docs/CROSS-PLATFORM.md`](docs/CROSS-PLATFORM.md). O workflow de CI
-Windows/macOS pronto para colar mora em
+[`docs/CROSS-PLATFORM.md`](docs/CROSS-PLATFORM.md). O CI
+Windows/macOS (`windows-latest` + `macos-latest`, Python 3.10/3.13)
+está ativo em `.github/workflows/tests-crossplatform.yml` desde
+2026-12-21; o modelo sincronizado para futuras atualizações mora em
 [`docs/ci-colavel/`](docs/ci-colavel/README.md) (o app não grava em
-`.github/workflows/`; enquanto não colar, ele não roda).
+`.github/workflows/`).
 
 ## 🔧 Solução de problemas
 

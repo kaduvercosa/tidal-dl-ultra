@@ -86,7 +86,7 @@ def _find_config_file() -> str:
             config_dir = os.environ.get("APPDATA", "")
         else:
             home_dir = os.environ.get("HOME", "")
-            if "Containers/Data/Application" in home_dir:
+            if "Containers/Data/Application" in home_dir.replace("\\", "/"):
                 config_dir = os.path.join(home_dir, "Documents")
             else:
                 config_dir = os.path.join(home_dir, ".config")

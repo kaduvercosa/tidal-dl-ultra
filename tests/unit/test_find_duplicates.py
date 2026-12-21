@@ -114,7 +114,11 @@ def test_agrupa_e_lista_os_caminhos(tmp_path, monkeypatch, capsys):
     assert run(duplicates_cmd.cmd_find_duplicates(str(tmp_path))) == 0
     saida = capsys.readouterr().out
     assert "1 grupo(s) de duplicatas encontrados (1 arquivo(s) redundante(s))" in saida
-    assert "a.flac" in saida and "b.flac" in saida  # caminho quebra na largura única
+    # O caminho completo quebra na largura do painel e, com o tmp longo
+    # do macOS (/private/var/folders/...), o próprio nome do arquivo
+    # parte entre linhas: compara sem bordas/quebras/espaços.
+    compacta = "".join(saida.replace("│", " ").split())
+    assert "a.flac" in compacta and "b.flac" in compacta
 
 
 def test_m4a_tambem_varre_e_duplicatas_e_pulado(tmp_path, monkeypatch, capsys):

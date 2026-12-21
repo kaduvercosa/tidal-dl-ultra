@@ -168,8 +168,9 @@ def test_config_e_credenciais_nao_vazam_entre_perfis(config_dir, monkeypatch):
     st_casa.quality = 4
     st_casa.save(casa["config_file"])
     CredentialStore(casa["credentials_file"]).save(Credentials("tok-casa", "ref", 9e12, "2", "US"))
-    for caminho in (casa["config_file"], casa["credentials_file"]):
-        assert stat.S_IMODE(os.stat(caminho).st_mode) == 0o600
+    if os.name == "posix":  # chmod 600 não existe no Windows (ACL)
+        for caminho in (casa["config_file"], casa["credentials_file"]):
+            assert stat.S_IMODE(os.stat(caminho).st_mode) == 0o600
     # Logout num perfil não apaga o token do outro.
     assert CredentialStore(casa["credentials_file"]).delete()
     assert CredentialStore(padrao["credentials_file"]).load().access_token == "tok-padrao"

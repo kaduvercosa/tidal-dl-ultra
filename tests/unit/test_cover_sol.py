@@ -76,7 +76,12 @@ def test_so_videos_preserva_cover_variante_de_caixa(tmp_path):
     assert res.ok and res.tracks[0].success
     with open(os.path.join(res.folder, "Cover.JPG"), "rb") as fh:
         assert fh.read() == CUSTOM
-    assert not os.path.exists(os.path.join(res.folder, "cover.jpg"))
+    # Nada de ``exists(cover.jpg)``: em filesystem sem distinção de
+    # caixa (APFS/NTFS/iOS) ele enxerga o próprio Cover.JPG. O que
+    # prova que nada foi gravado por cima é a listagem exata: só a
+    # variante do dono, com o nome e o conteúdo originais.
+    variantes = [n for n in os.listdir(res.folder) if n.lower() == "cover.jpg"]
+    assert variantes == ["Cover.JPG"]
 
 
 def test_so_videos_oserror_na_capa_nao_derruba_videos(tmp_path, monkeypatch, capsys):

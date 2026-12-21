@@ -351,7 +351,9 @@ def test_placeholders_album_url_bit_depth_e_sampling_rate(tmp_path, monkeypatch)
 
     real = QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)
     pasta_real = dl.album_folder(album, agregado=agregar_qualidades([real]))
-    assert pasta_real.endswith("Alb [16/44.1]")
+    # A "/" do template é separador de pasta nos dois sistemas; no
+    # Windows o caminho volta com "\".
+    assert pasta_real.replace(os.sep, "/").endswith("Alb [16/44.1]")
     assert dl.track_basename(_track(), album, multi_disc=False, qualidade=real) == "16bit 44.1kHz Song"
 
     # {album_url}: valor entregue ao template é a URL do álbum (a do
