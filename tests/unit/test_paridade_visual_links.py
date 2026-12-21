@@ -17,10 +17,9 @@ import re
 
 import pytest
 
+from tidal_dl import cli, ui
 from tidal_dl.auxiliares import assistente, doctor, inspect_cmd
 from tidal_dl.ui.links import linhas_painel_links, link_clicavel
-
-from tidal_dl import cli, ui
 
 pytestmark = pytest.mark.unit
 

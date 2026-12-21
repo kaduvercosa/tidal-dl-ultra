@@ -299,8 +299,9 @@ async def fazer_login(
                 # caixas do assistente).
                 ui.painel_links([("Entrar no Tidal pelo navegador", url)], cols=48, sempre=True)
                 if not uses_local_pkce_callback():
-                    ui.emit_always("Se o app do Tidal abrir sozinho no fim, abra o link")
-                    ui.emit_always("de novo em outro navegador ou em aba anônima.")
+                    ui.emit_always("Se o app do Tidal abrir sozinho,")
+                    ui.emit_always("abra o link em outro navegador")
+                    ui.emit_always("ou em aba anônima.")
                     ui.emit_always("")
 
             def on_error(mensagem: str) -> None:
