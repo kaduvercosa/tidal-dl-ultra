@@ -25,6 +25,7 @@ quebrou -- pensado pra virar uma falha de CI que dispara notificação.
 from __future__ import annotations
 
 import asyncio
+import math
 import sys
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlsplit
@@ -63,18 +64,21 @@ def problemas_device(info: Any) -> list[str]:
                 "código de aparelho depende dele. Chaves recebidas: "
                 f"{sorted(info.keys())}"
             )
-    if not (info.get("verificationUriComplete") or info.get("verificationUri")):
+    url_efetiva = info.get("verificationUriComplete") or info.get("verificationUri")
+    if not isinstance(url_efetiva, str) or not url_efetiva.strip():
         problemas.append(
-            "device_authorization sem 'verificationUriComplete' nem "
-            "'verificationUri' -- não há URL para o usuário autorizar. "
-            f"Chaves recebidas: {sorted(info.keys())}"
+            "device_authorization sem URL de verificação utilizável "
+            "('verificationUriComplete'/'verificationUri' como texto) -- "
+            "não há endereço para o usuário autorizar. Chaves recebidas: "
+            f"{sorted(info.keys())}"
         )
     for campo in ("interval", "expiresIn"):
         valor = info.get(campo)
         if valor not in (None, ""):
             try:
-                if float(valor) <= 0:
-                    problemas.append(f"'{campo}' veio não-positivo: {valor!r}")
+                numero = float(valor)
+                if not math.isfinite(numero) or numero <= 0:
+                    problemas.append(f"'{campo}' veio inválido: {valor!r}")
             except (TypeError, ValueError):
                 problemas.append(f"'{campo}' veio não-numérico: {valor!r}")
     return problemas

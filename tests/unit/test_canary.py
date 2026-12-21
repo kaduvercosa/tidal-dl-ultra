@@ -210,3 +210,13 @@ def test_canary_busca_sem_total_number_of_items():
 
     problemas = asyncio.run(canary_busca.checar(_api(handler)))
     assert any("totalNumberOfItems" in p for p in problemas)
+
+
+def test_canary_device_url_nao_texto_avisa():
+    body = dict(_DEVICE_OK, verificationUriComplete={"url": "https://link.tidal.com/ABCD"})
+    assert any("URL de verificação" in p for p in canary.problemas_device(body))
+
+
+def test_canary_device_prazo_nan_avisa():
+    body = dict(_DEVICE_OK, expiresIn="NaN")
+    assert any("expiresIn" in p for p in canary.problemas_device(body))
