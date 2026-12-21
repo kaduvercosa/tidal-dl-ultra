@@ -90,8 +90,8 @@ def detectar_dispositivo(
     if (
         plataforma == "ios"
         or ambiente.get("TIDAL_DL_IOS_HOME")
-        or (plataforma == "darwin" and "/Containers/Data/Application/" in lar)
-        or "/Containers/Data/Application/" in ambiente.get("HOME", "")
+        or (plataforma == "darwin" and "/Containers/Data/Application/" in lar.replace("\\", "/"))
+        or "/Containers/Data/Application/" in ambiente.get("HOME", "").replace("\\", "/")
     ):
         return "ios"
     prefixo = ambiente.get("PREFIX", "")

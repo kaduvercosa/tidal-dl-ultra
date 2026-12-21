@@ -89,7 +89,7 @@ def _detectar_pasta_padrao() -> str:
 
     home_dir = os.environ.get("HOME", "")
 
-    if "Containers/Data/Application" in home_dir:
+    if "Containers/Data/Application" in home_dir.replace("\\", "/"):
         candidatos.append(os.path.join(home_dir, "Documents"))
 
     if "com.termux" in home_dir or os.environ.get("ANDROID_ROOT") or os.environ.get("ANDROID_DATA"):

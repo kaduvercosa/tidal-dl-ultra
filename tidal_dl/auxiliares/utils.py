@@ -31,7 +31,8 @@ def is_ios() -> bool:
         return True
     if os.environ.get("TIDAL_DL_NO_IOS_AUTODETECT") == "1":
         return False
-    return "Containers/Data/Application" in os.environ.get("HOME", "")
+    # replace: HOME com separador "\" (simulação no Windows) casa igual.
+    return "Containers/Data/Application" in os.environ.get("HOME", "").replace("\\", "/")
 
 
 def _user_config_dir() -> str:

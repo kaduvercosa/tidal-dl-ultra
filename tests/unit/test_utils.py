@@ -83,6 +83,11 @@ def test_config_paths_autodeteccao_ashell(monkeypatch):
     monkeypatch.delenv("CONFIG_DIR", raising=False)
     monkeypatch.setenv("HOME", "/private/var/mobile/Containers/Data/Application/ABC/Documents/..")
     assert u.is_ios()
+    # HOME com separador do Windows (simulação no runner Windows): o
+    # marcador do container casa igual, sem depender da barra.
+    monkeypatch.setenv("HOME", r"C:\Temp\Containers\Data\Application\ABC")
+    assert u.is_ios()
+    monkeypatch.setenv("HOME", "/private/var/mobile/Containers/Data/Application/ABC/Documents/..")
     # Simulação iOS rodando no Windows: o join devolve separador "\".
     assert u.get_config_paths()["config_dir"].replace(os.sep, "/").endswith("/Documents")
 
