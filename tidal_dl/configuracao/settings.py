@@ -368,7 +368,14 @@ def _regravar_chave_ini(texto: str, secao: str, chave: str, valor: str) -> Optio
             break  # opção irmã (mesmo recuo ou menos): preservada
         remover.add(j)
     linhas = [linha for j, linha in enumerate(linhas) if j not in remover]
-    linhas[i] = f"{casamento.group('recuo')}{casamento.group('chave')}{casamento.group('sep')} {valor}"
+    # Valor multilinha (continuação no INI): as linhas seguintes voltam
+    # recuadas além da opção, senão a releitura rejeita o config inteiro.
+    partes_valor = valor.split("\n")
+    linhas[i] = (
+        f"{casamento.group('recuo')}{casamento.group('chave')}{casamento.group('sep')} {partes_valor[0]}"
+    )
+    continuacoes = [f"{casamento.group('recuo')}    {parte}" for parte in partes_valor[1:]]
+    linhas[i + 1 : i + 1] = continuacoes
     novo = "\n".join(linhas) + ("\n" if texto.endswith("\n") else "")
     return novo, declarante
 

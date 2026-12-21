@@ -118,6 +118,22 @@ def _resto_no_container(caminho: str) -> Optional[str]:
     return None
 
 
+def _uuid_container(caminho: str) -> Optional[str]:
+    """UUID do container em ``.../Containers/Data/Application/<UUID>/...``."""
+    marcador = "/Containers/Data/Application/"
+    if marcador not in caminho:
+        return None
+    uuid = caminho.rsplit(marcador, 1)[1].split("/")[0]
+    return uuid or None
+
+
+def _uuid_container_atual() -> Optional[str]:
+    """UUID do container atual, pelo ``$HOME`` -- independente de
+    ``TIDAL_DL_IOS_HOME``, que pode apontar p/ uma subpasta de
+    ``Documents`` e não identifica a raiz do container."""
+    return _uuid_container(os.environ.get("HOME", ""))
+
+
 def caminho_portatil_container_antigo(caminho: Any) -> Optional[str]:
     """``~/Documents/...`` se ``caminho`` é de um container iOS antigo.
 
@@ -154,6 +170,8 @@ def caminho_portatil_container_antigo(caminho: Any) -> Optional[str]:
     partes = resto.split(os.sep)
     if len(partes) < 2 or not partes[0] or partes[1] != "Documents":
         return None  # container sem sufixo Documents/...: preservado
+    if partes[0] == _uuid_container_atual():
+        return None  # container atual, mesmo fora da base TIDAL_DL_IOS_HOME
     sufixo = partes[2:]
     return "~/Documents" + ("/" + "/".join(sufixo) if sufixo else "")
 
@@ -204,6 +222,15 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
             if normalizado == base or normalizado.startswith(base + os.sep):
                 return normalizado
             resto_container = _resto_no_container(normalizado)
+            if (
+                resto_container is not None
+                and (resto_container == "Documents" or resto_container.startswith("Documents/"))
+                and _uuid_container(normalizado) == _uuid_container_atual()
+                and _uuid_container_atual() is not None
+            ):
+                # Documents do container atual já vale como está, mesmo
+                # fora da base TIDAL_DL_IOS_HOME (que pode ser subpasta).
+                return normalizado
             if resto_container is not None:
                 # Container antigo (UUID trocado na reinstalação do
                 # a-Shell): o sufixo Documents/... é a mesma pasta no
