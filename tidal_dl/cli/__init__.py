@@ -97,7 +97,11 @@ DOWNLOAD_CMDS = {
 
 
 def _load_settings(paths: dict, args) -> TidalDLSettings:
-    settings = TidalDLSettings.from_config(paths["config_file"])
+    # --dry-run simula sem gravar nada: nem a autocorreção de
+    # container iOS antigo regrava o config (vale só em memória).
+    settings = TidalDLSettings.from_config(
+        paths["config_file"], persistir=not getattr(args, "dry_run", False)
+    )
     return settings.apply_args(args)
 
 
@@ -1360,7 +1364,11 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     try:
         if command in OFFLINE or command == "login":
             settings = (
-                TidalDLSettings.from_config(paths["config_file"])
+                # --dry-run (tags/lyrics/organize...) não grava nada,
+                # nem a autocorreção de container iOS antigo.
+                TidalDLSettings.from_config(
+                    paths["config_file"], persistir=not getattr(args, "dry_run", False)
+                )
                 if os.path.exists(paths["config_file"])
                 else TidalDLSettings()
             )
