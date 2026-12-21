@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 from dataclasses import dataclass, field
@@ -171,21 +172,29 @@ async def _get_text(api_http: Any, url: str) -> str:
     return response.content.decode("utf-8", errors="replace")
 
 
-async def _get_bytes(api_http: Any, url: str) -> bytes:
+async def _get_bytes(
+    api_http: Any, url: str, on_activity: Optional[Callable[[], None]] = None
+) -> bytes:
     async with api_http.stream(url) as response:
         if response.status in (401, 403, 404, 451):
             raise PermanentDownloadError(f"HTTP {response.status} em segmento HLS")
         if response.status >= 400:
             raise DownloadError(f"HTTP {response.status} em segmento HLS")
-        buffer = bytearray()
+        pedacos: list[bytes] = []
         async for chunk in response.iter_chunks(1 << 17):
-            buffer += chunk
+            pedacos.append(chunk)
+            if on_activity is not None:
+                # Sinal de vida por chunk recebido: com limite de banda
+                # e janela paralela, segmento gravado demora e o vigia
+                # do Atalho não pode achar que travou (devin-ai #109).
+                on_activity()
             from tidal_dl import rede
 
             await rede.consumir(len(chunk))
-    if not buffer:
+    if not pedacos:
         raise DownloadError("segmento HLS vazio")
-    return bytes(buffer)
+    # join de uma vez: sem bytearray + cópia bytes() do segmento inteiro.
+    return pedacos[0] if len(pedacos) == 1 else b"".join(pedacos)
 
 
 async def resolve_media_playlist(api_http: Any, top_url: str, quality: str = "HIGH") -> MediaPlaylist:
@@ -197,6 +206,17 @@ async def resolve_media_playlist(api_http: Any, top_url: str, quality: str = "HI
     else:
         base_url = top_url
     return parse_media_playlist(text, base_url)
+
+
+def _gravar(output: Any, data: bytes, confirmado: int) -> None:
+    """Grava em thread; falha parcial trunca ao confirmado (sem duplicar)."""
+    try:
+        output.write(data)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            output.truncate(confirmado)
+            output.seek(confirmado)
+        raise
 
 
 async def download_hls(
@@ -212,62 +232,109 @@ async def download_hls(
     abort_check: Optional[Callable[[], bool]] = None,
     playlist: Optional[MediaPlaylist] = None,
     on_progress: Optional[Callable[[int, int, int], None]] = None,
+    segment_workers: int = 6,
+    on_activity: Optional[Callable[[], None]] = None,
 ) -> dict:
-    """Baixa os segmentos HLS. ``on_progress(bytes, segmentos_prontos,
-    segmentos_total)`` avisa a cada segmento (anel/vigia do modo Atalho)."""
+    """Baixa os segmentos HLS em janela paralela, escrita em ordem.
+
+    ``on_progress(bytes, segmentos_prontos, segmentos_total)`` avisa a
+    cada segmento gravado (anel/vigia do modo Atalho). A janela
+    (``segment_workers``, mesmo orçamento de conexões dos segmentos
+    DASH) limita quantos segmentos ficam residentes por vez; a
+    descriptografia AES e a escrita rodam fora do event loop
+    (``asyncio.to_thread``), então um segmento lento no disco não
+    trava a rede dos outros. Ordem de escrita, retry por segmento,
+    aborto (``KeyboardInterrupt``) e cancelamento são os de antes:
+    falha/aborto cancela os segmentos em voo e propaga a exceção.
+    """
     if playlist is None:
         playlist = await resolve_media_playlist(api_http, top_url, quality)
     key_cache: dict[str, bytes] = {}
+    key_locks: dict[str, asyncio.Lock] = {}
     total_bytes = 0
 
     async def fetch_key(key: Key) -> bytes:
-        if key.uri not in key_cache:
-            key_cache[key.uri] = await _get_bytes(api_http, key.uri)
-        return key_cache[key.uri]
+        # Janela paralela: vários segmentos pedem a mesma chave ao mesmo
+        # tempo -- uma busca só, os outros esperam o cache (sem corrida
+        # check-then-await baixando a chave duplicada).
+        if key.uri in key_cache:
+            return key_cache[key.uri]
+        async with key_locks.setdefault(key.uri, asyncio.Lock()):
+            if key.uri not in key_cache:
+                key_cache[key.uri] = await _get_bytes(api_http, key.uri, on_activity)
+            return key_cache[key.uri]
 
     async def one_segment(segment: Segment) -> bytes:
-        raw = await _get_bytes(api_http, segment.url)
+        raw = await _get_bytes(api_http, segment.url, on_activity)
         if segment.key is None or segment.key.method == "NONE":
             return raw
         if segment.key.method != "AES-128":
             raise DownloadError(f"método de criptografia HLS não suportado: {segment.key.method}")
-        return decrypt_segment(raw, await fetch_key(segment.key), derive_iv(segment.key, segment.sequence))
+        chave = await fetch_key(segment.key)
+        # AES fora do loop: CPU do segmento não bloqueia a rede alheia.
+        return await asyncio.to_thread(
+            decrypt_segment, raw, chave, derive_iv(segment.key, segment.sequence)
+        )
 
+    def retry_callback(number: int, exc: BaseException) -> None:
+        if on_retry:
+            on_retry(number, exc)
+
+    async def buscar(segment: Segment) -> bytes:
+        return await retry_async(
+            partial(one_segment, segment),
+            attempts=retries,
+            base_delay=1.5,
+            retry_on=(NetworkError, DownloadError, OSError),
+            give_up_on=(
+                asyncio.CancelledError,
+                KeyboardInterrupt,
+                PermanentDownloadError,
+                MissingDependencyError,
+            ),
+            sleep=sleep,
+            on_retry=retry_callback,
+        )
+
+    janela = max(1, int(segment_workers or 1))
+    segmentos = playlist.segments
+    gravado = 0
     with open(dest_path, "wb") as output:
         if playlist.init_url:
-            output.write(await _get_bytes(api_http, playlist.init_url))
-        for indice, segment in enumerate(playlist.segments, 1):
-            if abort_check and abort_check():
-                raise KeyboardInterrupt
-
-            def retry_callback(number: int, exc: BaseException) -> None:
-                if on_retry:
-                    on_retry(number, exc)
-
-            data = await retry_async(
-                partial(one_segment, segment),
-                attempts=retries,
-                base_delay=1.5,
-                retry_on=(NetworkError, DownloadError, OSError),
-                give_up_on=(
-                    asyncio.CancelledError,
-                    KeyboardInterrupt,
-                    PermanentDownloadError,
-                    MissingDependencyError,
-                ),
-                sleep=sleep,
-                on_retry=retry_callback,
-            )
-            output.write(data)
-            total_bytes += len(data)
-            if on_progress is not None:
-                on_progress(total_bytes, indice, len(playlist.segments))
-            if bar is not None:
-                bar.update(1)
-                set_postfix = getattr(bar, "set_postfix_str", None)
-                if set_postfix:
-                    set_postfix(human_size(total_bytes))
+            init = await _get_bytes(api_http, playlist.init_url, on_activity)
+            await asyncio.to_thread(_gravar, output, init, 0)
+            gravado += len(init)
+        pendentes: dict[int, asyncio.Task] = {}
+        proximo_buscar = 0
+        proximo_gravar = 0
+        try:
+            while proximo_gravar < len(segmentos):
+                while proximo_buscar < len(segmentos) and len(pendentes) < janela:
+                    pendentes[proximo_buscar] = asyncio.ensure_future(buscar(segmentos[proximo_buscar]))
+                    proximo_buscar += 1
+                if abort_check and abort_check():
+                    raise KeyboardInterrupt
+                data = await pendentes.pop(proximo_gravar)
+                # Escrita fora do loop, mas em ordem: só o prefixo
+                # contíguo grava, como no DASH.
+                await asyncio.to_thread(_gravar, output, data, gravado)
+                gravado += len(data)
+                total_bytes += len(data)
+                proximo_gravar += 1
+                if on_progress is not None:
+                    on_progress(total_bytes, proximo_gravar, len(segmentos))
+                if bar is not None:
+                    bar.update(1)
+                    set_postfix = getattr(bar, "set_postfix_str", None)
+                    if set_postfix:
+                        set_postfix(human_size(total_bytes))
+        except BaseException:
+            for tarefa in pendentes.values():
+                tarefa.cancel()
+            if pendentes:
+                await asyncio.gather(*pendentes.values(), return_exceptions=True)
+            raise
 
     if total_bytes == 0:
         raise DownloadError("download de vídeo vazio")
-    return {"segments": len(playlist.segments), "bytes": total_bytes, "fragmented": playlist.is_fragmented}
+    return {"segments": len(segmentos), "bytes": total_bytes, "fragmented": playlist.is_fragmented}

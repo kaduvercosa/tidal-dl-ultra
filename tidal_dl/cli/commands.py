@@ -149,7 +149,9 @@ class ColoredArgumentParser(argparse.ArgumentParser):
                         rotulo += f" {str(acao.dest).upper()}"
                 else:
                     rotulo = str(acao.metavar or acao.dest)
-                ajuda = (acao.help or "").replace("%(prog)s", "tidal-dl")
+                # %% é o escape do % literal p/ o argparse (3.14+ valida o
+                # help); o painel próprio exibe um % só.
+                ajuda = (acao.help or "").replace("%(prog)s", "tidal-dl").replace("%%", "%")
                 itens.append((rotulo, ajuda))
             if itens:
                 titulo = {
@@ -1074,7 +1076,9 @@ def import_playlist_args(sub):
         "--auto",
         action="store_true",
         default=False,
-        help="aceita automaticamente correspondências duvidosas (>=60% de similaridade)",
+        # %% escapa o % literal: o argparse do Python 3.14+ valida o
+        # help no add_argument e rejeita "% d" como formato inválido.
+        help="aceita automaticamente correspondências duvidosas (>=60%% de similaridade)",
     )
     p.add_argument(
         "--dry-run",

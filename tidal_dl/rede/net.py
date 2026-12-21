@@ -101,13 +101,38 @@ class Backend(Protocol):
 # ---------------------------------------------------------------------------
 
 
+def limites_conexoes(max_workers: int = 3) -> tuple[int, int]:
+    """(conexões, keepalive) do httpx pelo orçamento de downloads.
+
+    Segmentos/partes dividem ~16 conexões; letra/gênero/capa/API em
+    prefetch somam por worker. Fixo em 20/10, a fila invisível era do
+    httpx com workers/segmentos altos; agora escala até 32/16.
+    """
+    total = min(32, max(20, 16 + 2 * max(1, int(max_workers or 1))))
+    return total, total // 2
+
+
 class HttpxBackend:
     """Backend baseado em ``httpx`` (import tardio: o módulo carrega sem ele)."""
 
-    def __init__(self, *, timeout: float = 30.0, verify: bool = True, proxy: str = ""):
+    def __init__(
+        self,
+        *,
+        timeout: float = 30.0,
+        verify: bool = True,
+        proxy: str = "",
+        max_connections: Optional[int] = None,
+        max_workers: int = 3,
+    ):
         import httpx  # noqa: PLC0415 - import tardio de propósito
 
         self._httpx = httpx
+        conexoes, keepalive = limites_conexoes(max_workers)
+        if max_connections:
+            conexoes = max(1, int(max_connections))
+            keepalive = max(1, conexoes // 2)
+        self.max_connections = conexoes
+        self.max_keepalive_connections = keepalive
         kwargs: dict[str, Any] = {}
         if proxy:
             # httpx >= 0.26 usa proxy=; versões antigas, proxies=.
@@ -118,7 +143,7 @@ class HttpxBackend:
                     verify=verify,
                     proxy=proxy,
                     headers={"User-Agent": USER_AGENT},
-                    limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+                    limits=httpx.Limits(max_connections=conexoes, max_keepalive_connections=keepalive),
                 )
                 return
             except TypeError:
@@ -128,7 +153,7 @@ class HttpxBackend:
             timeout=httpx.Timeout(timeout, connect=15.0),
             verify=verify,
             headers={"User-Agent": USER_AGENT},
-            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            limits=httpx.Limits(max_connections=conexoes, max_keepalive_connections=keepalive),
             **kwargs,
         )
 
@@ -313,6 +338,8 @@ def create_client(**kwargs: Any) -> HttpClient:
             timeout=kwargs.pop("timeout", 30.0),
             verify=kwargs.pop("verify", True),
             proxy=kwargs.pop("proxy", "") or "",
+            max_connections=kwargs.pop("max_connections", None),
+            max_workers=kwargs.pop("max_workers", 3),
         )
     except ImportError as exc:  # pragma: no cover
         raise TidalDLException("O pacote 'httpx' não está instalado. Rode: pip install httpx") from exc

@@ -689,6 +689,7 @@ class TidalDL:
                 requests_per_minute=self.settings.requests_per_minute,
                 retries=self.settings.retries,
                 proxy=proxy_efetivo(self.settings),
+                max_workers=self.settings.max_workers,
             )
         self.api = TidalAPI(self._http, creds, on_refresh=self._persist)
         await self.api.ensure_token()

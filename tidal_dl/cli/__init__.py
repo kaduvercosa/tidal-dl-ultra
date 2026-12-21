@@ -1141,6 +1141,7 @@ async def _api_retro(args, settings: TidalDLSettings, paths: dict):
         requests_per_minute=settings.requests_per_minute,
         retries=settings.retries,
         proxy=proxy_efetivo(settings),
+        max_workers=settings.max_workers,
     )
     api = TidalAPI(http, creds, on_refresh=lambda c: store.save(c))
     try:

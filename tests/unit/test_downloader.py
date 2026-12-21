@@ -488,7 +488,8 @@ def test_erro_permanente_nao_repete(tmp_path, capsys):
     del sc.backend.files["https://cdn/1/plain.flac"]
     res = run(sc.downloader().download_album(10))
     assert not res.ok and "HTTP 404" in res.tracks[0].error
-    assert sum(1 for c in sc.backend.calls if c[0] == "STREAM") == 1
+    # Áudio tentado uma vez só (a capa também vai por STREAM agora).
+    assert sum(1 for c in sc.backend.calls if c[0] == "STREAM" and c[1].endswith("plain.flac")) == 1
     assert "Falha de rede" not in capsys.readouterr().out
 
 
