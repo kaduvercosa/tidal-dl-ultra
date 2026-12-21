@@ -1020,8 +1020,11 @@ def _mostrar_links(links: list) -> None:
     (``Faixa no Tidal:``, ``Álbum no Tidal:``, ``Artista no Tidal:``,
     ``Faixa na Apple Music:``...) e cada link como linha lógica única
     clicável — quebra só visualmente nos trechos da caixa, sem quebra
-    nem espaço dentro da URL. A primitiva ainda é ponte local
-    (``tidal_dl/ui/links.py``) até o ultra-core publicar a dele.
+    nem espaço dentro da URL. Sem cor/TTY ou no espelho do Atalho,
+    sem clique para compensar a quebra, cada URL sai inteira numa
+    linha só, fora do retângulo, pronta para copiar. A primitiva
+    ainda é ponte local (``tidal_dl/ui/links.py``) até o ultra-core
+    publicar a dele.
     """
     # Tag multivalor chega juntada com " / ": cada URL é um link só,
     # nunca o texto combinado como destino do clique.
@@ -1433,9 +1436,9 @@ def abrir_link_do_arquivo(caminho: str, destino: str, abridor: Any = None) -> in
         ui.painel_links([(rotulo, url)])
         return 0
     ui.error("Não consegui abrir o link. Abra manualmente:")
-    # Erro sai mesmo com --quiet (como o ui.error) e a URL integral
-    # fica copiável sem OSC 8: é o caminho manual que resta.
-    ui.painel_links([(rotulo, url)], sempre=True, copiavel=True)
+    # Erro sai mesmo com --quiet (como o ui.error); sem OSC 8 a URL
+    # sai inteira fora da caixa, copiável: é o caminho manual que resta.
+    ui.painel_links([(rotulo, url)], sempre=True)
     return 1
 
 

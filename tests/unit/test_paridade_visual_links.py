@@ -5,8 +5,11 @@ larga): ``config set`` igual ao qobuz (sem linha verde solta), inspect
 com LINKS dentro do retângulo e rótulos legíveis, cada link como linha
 lógica única clicável via OSC 8 mesmo quebrando visualmente (sem quebra
 nem espaço na URL), login e erro do ``--abrir`` sem URL solta, e os
-painéis de config/doctor da mesma classe alinhados ao qobuz. A fila
-continua texto puro do Atalho, como no qobuz.
+painéis de config/doctor da mesma classe alinhados ao qobuz. Sem
+cor/TTY ou no espelho do Atalho, sem clique para compensar a quebra,
+cada URL sai inteira numa linha só, fora do retângulo, pronta para
+copiar -- mesmo fallback do qobuz (PR #74), em todos os chamadores.
+A fila continua texto puro do Atalho, como no qobuz.
 """
 
 from __future__ import annotations
@@ -89,14 +92,39 @@ def test_painel_links_retangulo_rotulos_e_osc8(largura):
     assert ui.padrao.accent.escape in bruto
 
 
-def test_painel_links_sem_cor_sem_osc8_e_vazio():
-    _terminal(40, cor=False)
-    linhas = linhas_painel_links([("Faixa no Tidal", URL_TIDAL)])
+@pytest.mark.parametrize("largura", [40, 80])
+def test_painel_links_sem_cor_url_inteira_fora_do_retangulo(largura):
+    # Sem clique para compensar a quebra, segmentar dentro da caixa
+    # deixaria a URL longa não-copiável (só um pedaço, com bordas):
+    # cada URL sai inteira numa linha só, fora do retângulo, igual
+    # ao qobuz -- mesmo a que caberia na caixa em 80 colunas.
+    _terminal(largura, cor=False)
+    linhas = linhas_painel_links(
+        [("Faixa no Tidal", URL_TIDAL), ("Faixa na Apple Music", URL_APPLE)]
+    )
+    assert linhas == [
+        "Faixa no Tidal:",
+        URL_TIDAL,
+        "",
+        "Faixa na Apple Music:",
+        URL_APPLE,
+    ]
     bruto = "\n".join(linhas)
     assert "\x1b]8" not in bruto and "\x1b[" not in bruto
-    assert "LINKS" in bruto
+    assert "╭" not in bruto and "│" not in bruto and "╰" not in bruto
     assert linhas_painel_links([]) == []
     assert linhas_painel_links([("Faixa no Tidal", "   ")]) == []
+
+
+@pytest.mark.parametrize("largura", [40, 80])
+def test_painel_links_espelho_do_atalho_url_inteira_sem_osc8(monkeypatch, largura):
+    # Espelho do Atalho é texto puro mesmo com cor ligada: sem OSC 8
+    # e com a URL inteira copiável, como no qobuz.
+    _terminal(largura)
+    monkeypatch.setattr(ui.padrao, "espelho", lambda texto: None)
+    linhas = linhas_painel_links([("Faixa na Apple Music", URL_APPLE)])
+    assert linhas == ["Faixa na Apple Music:", URL_APPLE]
+    assert "\x1b]8" not in "\n".join(linhas)
 
 
 def test_link_clicavel_sanitiza_controle_e_espaco():
@@ -190,6 +218,18 @@ def test_inspect_mostrar_links_dentro_do_retangulo(capsys, largura):
 
 
 @pytest.mark.parametrize("largura", [40, 80])
+def test_inspect_mostrar_links_sem_cor_url_inteira_copiavel(capsys, largura):
+    _terminal(largura, cor=False)
+    inspect_cmd._mostrar_links(
+        [("Faixa no Tidal", URL_TIDAL), ("Faixa na Apple Music", URL_APPLE)]
+    )
+    out = capsys.readouterr().out
+    assert "\x1b]8" not in out and "╭─ LINKS" not in out
+    assert URL_TIDAL in out.splitlines()
+    assert URL_APPLE in out.splitlines()
+
+
+@pytest.mark.parametrize("largura", [40, 80])
 def test_inspect_abrir_erro_e_sucesso_sem_url_solta(tmp_path, monkeypatch, capsys, largura):
     _terminal(largura)
     arquivo = tmp_path / "01.flac"
@@ -206,11 +246,12 @@ def test_inspect_abrir_erro_e_sucesso_sem_url_solta(tmp_path, monkeypatch, capsy
     assert "╭─ LINKS " in out and "Faixa na Apple Music:" in out
     assert _trechos_clicaveis(bruto, URL_APPLE) == URL_APPLE
 
-    # Erro com --quiet e sem cor: painel e URL integral copiável saem.
+    # Erro com --quiet e sem cor: sem retângulo segmentado, a URL
+    # integral sai numa linha só, copiável (fallback do qobuz).
     ui.configure(quiet=True, color=False, largura=largura)
     assert inspect_cmd.abrir_link_do_arquivo(str(arquivo), "apple", abridor=lambda url: False) == 1
     out = _sem_ansi(capsys.readouterr().out)
-    assert "LINKS" in out and URL_APPLE in out.splitlines()
+    assert "╭─ LINKS" not in out and URL_APPLE in out.splitlines()
     ui.configure(quiet=False, color=True, largura=largura)
 
     assert inspect_cmd.abrir_link_do_arquivo(str(arquivo), "apple", abridor=lambda url: True) == 0
@@ -282,10 +323,12 @@ def test_fila_continua_texto_puro_do_atalho():
     assert "\x1b]8" not in texto and "╭" not in texto
 
 
-def test_login_sem_cor_url_integral_copiavel(tmp_path, monkeypatch, capsys):
-    # Sem OSC 8 (--no-color), o painel sozinho partiria a URL com bordas:
-    # a integral sai também numa linha só, pronta para colar no navegador.
-    _terminal(40, cor=False)
+@pytest.mark.parametrize("largura", [40, 80])
+def test_login_sem_cor_url_integral_copiavel(tmp_path, monkeypatch, capsys, largura):
+    # Sem OSC 8 (--no-color), nada de retângulo com a URL segmentada:
+    # ela sai inteira numa linha só, pronta para colar no navegador,
+    # igual ao qobuz (antes saía a caixa E a integral duplicada).
+    _terminal(largura, cor=False)
     from tidal_dl.api.auth import Credentials
     from tidal_dl.configuracao.settings import TidalDLSettings
 
@@ -309,8 +352,8 @@ def test_login_sem_cor_url_integral_copiavel(tmp_path, monkeypatch, capsys):
         assistente.fazer_login(TidalDLSettings(disable_keyring=True), paths, "pkce", http=HttpFalso())
     )
     out = _sem_ansi(capsys.readouterr().out)
-    assert "LINKS" in out
-    assert url_login in out.splitlines()
+    assert "╭─ LINKS" not in out
+    assert out.splitlines().count(url_login) == 1
 
 
 def test_inspect_links_multivalor_e_esquema_nao_web(capsys):
