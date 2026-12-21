@@ -1014,18 +1014,18 @@ def _eh_url(valor: Any) -> bool:
 
 
 def _mostrar_links(links: list) -> None:
-    """Painel LINKS dentro do retângulo, URL em linha lógica única.
+    """Painel LINKS dentro do retângulo, um link só por URL.
 
-    Desenho aprovado: rótulo legível em accent (``Faixa no Tidal:``,
-    ``Álbum no Tidal:``, ``Artista no Tidal:``, ``Faixa na Apple
-    Music:``...) e cada link numa linha lógica única dentro do
-    retângulo, na mesma largura dos painéis vizinhos — clicável
-    inteiro via OSC 8 onde o terminal suporta e pelo detector de URL
-    do a-Shell (que não tem OSC 8) onde não suporta, mesmo quebrando
-    visualmente na tela estreita. Segmentar a URL em trechos da caixa
-    fazia o a-Shell abrir só o primeiro trecho, cortado. Sem cor/TTY
-    ou no espelho do Atalho, cada URL sai inteira numa linha só, fora
-    do retângulo, pronta para copiar. A primitiva ainda é ponte local
+    Desenho corrigido pelo dono (foto do qobuz PR #76): rótulo legível
+    em accent (``Faixa no Tidal:``, ``Álbum no Tidal:``, ``Artista no
+    Tidal:``, ``Faixa na Apple Music:``...) e a URL quebrando
+    visualmente dentro do retângulo — cortada para a linha de baixo por
+    causa da caixa, bordas intactas, nada vazando e painel sem crescer,
+    na mesma largura dos vizinhos. Continua um link só: cada segmento
+    visual leva OSC 8 para a URI inteira, todos com o mesmo ``id``, e
+    clicar qualquer pedaço abre o endereço completo. Sem cor/TTY ou no
+    espelho do Atalho, cada URL sai inteira numa linha só, fora do
+    retângulo, pronta para copiar. A primitiva ainda é ponte local
     (``tidal_dl/ui/links.py``) até o ultra-core publicar a dele.
     """
     # Tag multivalor chega juntada com " / ": cada URL é um link só,
@@ -1058,9 +1058,11 @@ def _mostrar_comment(valor: Any) -> None:
     própria linha com o rótulo em ``accent_color`` e o valor na cor
     padrão (quebrando com recuo quando não cabe); link (``Faixa Tidal:``,
     ``Faixa Apple Music:``...) tem o rótulo na linha anterior e a URL
-    recuada em linha lógica única, clicável inteira (OSC 8/detector do
-    a-Shell), como no painel LINKS e na mesma largura dos painéis
-    vizinhos. Sem cor/TTY, a URL continua inteira numa linha só.
+    recuada quebrando visualmente dentro do retângulo (bordas
+    intactas, nada vaza), um link só com cada segmento OSC 8 para a
+    URI inteira e mesmo ``id``, como no painel LINKS e na mesma largura
+    dos painéis vizinhos. Sem cor/TTY, a URL sai inteira na linha dela
+    quando cabe e segmentada dentro da caixa quando não cabe.
     """
     from ultra_core.ui.texto import largura_celulas, quebrar_linhas
 

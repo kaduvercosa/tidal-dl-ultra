@@ -15,10 +15,9 @@ O relatório sai em painéis, todos na mesma largura:
   as tags que o programa entende, por assunto.
 - **LINKS** — faixa/álbum/artista no Tidal, Qobuz e Apple Music, com
   rótulo legível (`Faixa no Tidal:`, `Faixa na Apple Music:`...) e cada
-  URL em linha lógica única dentro do retângulo: clicável inteira mesmo
-  quebrando visualmente na tela estreita — via OSC 8 nos terminais que
-  suportam e pelo detector de URL do a-Shell no iPhone/iPad (o a-Shell
-  não tem OSC 8; ele detecta a URL no texto e abre com um toque).
+  URL quebrando visualmente dentro do retângulo, sem vazar das bordas:
+  continua um link só, e tocar/clicar qualquer pedaço abre o endereço
+  completo (cada segmento aponta para a URL inteira).
 - **OUTRAS TAGS** — tudo o que não entrou nos grupos acima.
 - **COMMENT** — o comentário técnico destrinchado: cada parte
   (`Fonte:`, `Qualidade:`, `Hi-res:`, `Duração:`, `Tipo:`,
@@ -31,8 +30,7 @@ O relatório sai em painéis, todos na mesma largura:
 
 Sem cor (`--no-color`/`NO_COLOR`), sem terminal interativo ou no modo
 Atalho, cada URL do painel LINKS sai inteira numa linha só, fora do
-retângulo, pronta para copiar; no painel COMMENT a URL continua inteira
-na linha dela.
+retângulo, pronta para copiar.
 
 ## Opções
 

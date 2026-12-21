@@ -19,10 +19,11 @@ módulo só traduz o que é do programa:
   devolve as primitivas ligadas a este terminal e os comandos montam os
   blocos com elas -- nada de caixa-título vazia + pares soltos;
 - o painel ``LINKS`` clicável é ponte local (``tidal_dl/ui/links.py``)
-  até o ultra-core publicar a primitiva: URL em linha lógica única
-  dentro do retângulo (OSC 8 onde há, detector de URL do a-Shell onde
-  não há), mesma largura dos painéis vizinhos; a mesma montagem serve
-  ao painel ``COMMENT`` destrinchado do inspect.
+  até o ultra-core publicar a primitiva: URL quebrando visualmente
+  dentro do retângulo (bordas intactas, nada vaza, painel não cresce),
+  um link só com cada segmento OSC 8 para a URI inteira e mesmo ``id``,
+  na mesma largura dos painéis vizinhos; a mesma montagem serve ao
+  painel ``COMMENT`` destrinchado do inspect.
 
 Uso continua o de sempre::
 

@@ -7,29 +7,19 @@ troque ``ui.painel_links``/``ui.linhas_painel_links``/``ui.link_clicavel``
 pela chamada do núcleo — os chamadores (inspect, login, ``inspect
 --abrir``) não mudam de desenho, só de origem.
 
-Por que a URL sai numa LINHA LÓGICA ÚNICA dentro do retângulo, sem
-segmentar: o clique tem dois mecanismos e os dois exigem a URL inteira
-sem quebra no meio.
+Desenho corrigido pelo dono (foto do qobuz PR #76, 2026-12-21): a URL
+NUNCA vaza para fora do retângulo nem aumenta o painel. Ela quebra
+visualmente dentro da caixa — cortada para a linha de baixo por causa
+do retângulo, bordas intactas em todas as linhas — e continua sendo UM
+link só: cada segmento visual sai envolvido no seu próprio OSC 8
+apontando para a URI inteira, todos com o mesmo ``id`` (o parâmetro que
+a especificação do OSC 8 define para ligar células do mesmo link), de
+modo que clicar qualquer pedaço abre o endereço completo. Concatenar os
+segmentos visíveis devolve a URL exata, sem quebra nem espaço inserido.
 
-- Terminal com OSC 8 (iTerm2, kitty, WezTerm...): o span clicável é o
-  texto entre ``ESC ] 8 ;; URL BEL`` e ``ESC ] 8 ;; BEL``; aqui a URL
-  inteira é um span só, então qualquer ponto dela — mesmo depois da
-  quebra visual do terminal — abre o endereço completo.
-- a-Shell (iPhone/iPad): não há suporte a OSC 8 documentado (não consta
-  na lista de adoção do OSC 8); o que ele faz é detectar a URL no texto
-  da saída e abrir com um toque ("direct opening of URLs in terminal
-  output"). Segmentar a URL em linhas da caixa, com borda e quebra entre
-  os trechos, fazia o detector enxergar só o primeiro trecho — o clique
-  abria o endereço cortado/indisponível (foto do dono, 2026-12-21). Com
-  a URL numa linha lógica só, o detector vê o endereço inteiro mesmo
-  quando o terminal a quebra visualmente na tela estreita.
-
-O preço é visual e assumido no desenho aprovado: a linha da URL pode
-passar da largura da caixa (o terminal a envolve) e, nesse caso, ela não
-leva a borda direita — a borda apareceria solta depois da quebra. Topo,
-base, rótulos e linhas em branco têm exatamente a largura dos demais
+Topo, base, rótulos e segmentos têm exatamente a largura dos demais
 painéis (teto 72, como o ``Painel`` do núcleo; no login, os 48 das
-caixas do assistente). URL que cabe sai com borda direita alinhada.
+caixas do assistente) — nenhuma linha passa da caixa.
 
 Sem cor/TTY (``--no-color``, ``NO_COLOR``, pipe, script) ou com o
 espelho do modo Atalho ligado, não há clique para compensar — mesmo
@@ -57,11 +47,12 @@ _RECUO_URL = 2
 
 @dataclass(frozen=True)
 class UrlInteira:
-    """Linha interna de caixa que é uma URL em linha lógica única.
+    """URL interna de caixa: quebra visual dentro do retângulo, um link só.
 
-    Usada por ``linhas_caixa_com_links``: a URL sai recuada, sem
-    segmentar, clicável via OSC 8 quando o terminal permite e inteira
-    no texto para o detector de URL do a-Shell (ver topo do módulo).
+    Usada por ``linhas_caixa_com_links``: a URL sai recuada e partida em
+    segmentos visuais que cabem na caixa (bordas intactas, nada vaza),
+    cada segmento clicável via OSC 8 para a URI inteira, todos com o
+    mesmo ``id`` (ver topo do módulo).
     """
 
     url: str
@@ -84,19 +75,44 @@ def _eh_web(url: str) -> bool:
     return url.lower().startswith(("http://", "https://"))
 
 
-def link_clicavel(texto: Any, url: Any, *, ativo: bool = True) -> str:
+def link_clicavel(
+    texto: Any, url: Any, *, ativo: bool = True, id_link: str | None = None
+) -> str:
     """``texto`` clicável via OSC 8 para ``url`` (ou texto puro, sem ``ativo``).
 
-    Destino fora de http/https nunca vira clique (arquivo inspecionado
-    pode trazer ``file:``/esquema de app sob um rótulo de confiança).
-    O terminador é BEL, como na especificação do OSC 8 (iTerm2/VTE);
-    terminal sem OSC 8 consome a sequência e mostra só o texto — e no
-    a-Shell quem clica é o detector de URL sobre o texto visível.
+    ``id_link`` vira o parâmetro ``id=`` do OSC 8: segmentos visuais do
+    mesmo link (a URL quebrada dentro do retângulo) carregam o mesmo id
+    e a mesma URI inteira, então o terminal os trata como um link só e
+    clicar qualquer pedaço abre o endereço completo. Destino fora de
+    http/https nunca vira clique (arquivo inspecionado pode trazer
+    ``file:``/esquema de app sob um rótulo de confiança). O terminador é
+    BEL, como na especificação do OSC 8 (iTerm2/VTE); terminal sem
+    OSC 8 consome a sequência e mostra só o texto.
     """
     destino = _url_limpa(url)
     if not ativo or not destino or not _eh_web(destino):
         return str(texto)
-    return f"\x1b]8;;{destino}\x07{texto}\x1b]8;;\x07"
+    params = f"id={id_link}" if id_link else ""
+    return f"\x1b]8;{params};{destino}\x07{texto}\x1b]8;;\x07"
+
+
+def _segmentos(url: str, largura: int) -> list[str]:
+    """Parte a URL em segmentos visuais de até ``largura`` células.
+
+    Sem inserir nada: concatenar os segmentos devolve a URL exata.
+    """
+    largura = max(8, int(largura))
+    segmentos: list[str] = []
+    atual = ""
+    for char in url:
+        if atual and largura_celulas(atual + char) > largura:
+            segmentos.append(atual)
+            atual = char
+        else:
+            atual += char
+    if atual:
+        segmentos.append(atual)
+    return segmentos or [""]
 
 
 def _pode_clicar(term: Any) -> bool:
@@ -127,13 +143,15 @@ def linhas_caixa_com_links(
     cols: int | None = None,
     terminal: Any = None,
 ) -> list[str]:
-    """Retângulo no estilo da caixa do núcleo, com URLs em linha única.
+    """Retângulo no estilo da caixa do núcleo, com URLs quebradas dentro.
 
     ``internas`` mistura linhas comuns (``str``: quebradas e alinhadas
-    como na ``caixa`` do núcleo) e ``UrlInteira`` (URL recuada numa
-    linha lógica só, sem segmentar — ver topo do módulo). É a montagem
-    do painel ``LINKS`` e do painel ``COMMENT`` do inspect, que têm a
-    mesma largura dos demais painéis.
+    como na ``caixa`` do núcleo) e ``UrlInteira`` (URL recuada, partida
+    em segmentos visuais dentro do retângulo, cada um OSC 8 para a URI
+    inteira com o mesmo ``id`` — ver topo do módulo). Nenhuma linha
+    passa da caixa: bordas intactas e largura igual à dos painéis
+    vizinhos. É a montagem do painel ``LINKS`` e do painel ``COMMENT``
+    do inspect.
     """
     term = terminal if terminal is not None else _term.padrao
     total = largura_caixa_links(cols, terminal=term)
@@ -149,19 +167,23 @@ def linhas_caixa_com_links(
         f"{titulo_txt}{reset}{borda}{h * falta}{tr}{reset}"
     )
     saida = [topo]
+    numero_link = 0
     for item in internas:
         if isinstance(item, UrlInteira):
+            numero_link += 1
             url = _url_limpa(item.url)
-            conteudo = " " * _RECUO_URL + link_clicavel(url, url, ativo=_pode_clicar(term))
-            if largura_celulas(conteudo) <= interno:
-                pad = " " * (interno - largura_celulas(conteudo))
+            # Um link só, quebrado visualmente dentro do retângulo:
+            # cada segmento leva OSC 8 para a URI inteira com o mesmo
+            # id; bordas intactas e nenhuma linha além da caixa.
+            for segmento in _segmentos(url, interno - _RECUO_URL):
+                conteudo = " " * _RECUO_URL + link_clicavel(
+                    segmento,
+                    url,
+                    ativo=_pode_clicar(term),
+                    id_link=f"tdl-link-{numero_link}",
+                )
+                pad = " " * max(0, interno - largura_celulas(conteudo))
                 saida.append(f"{borda}{v}{reset} {conteudo}{reset}{pad} {borda}{v}{reset}")
-            else:
-                # Linha lógica única mais larga que a caixa: o terminal
-                # envolve visualmente e o clique (OSC 8 ou detector do
-                # a-Shell) continua vendo a URL inteira. Sem borda
-                # direita aqui: ela cairia solta depois da quebra.
-                saida.append(f"{borda}{v}{reset} {conteudo}{reset}")
             continue
         texto = str(item)
         partes = quebrar_linhas(texto, interno) if largura_celulas(texto) > interno else [texto]
@@ -208,12 +230,13 @@ def linhas_painel_links(
 
     ``links``: ``(rótulo legível, url)`` — ex.: ``("Faixa no Tidal", ...)``,
     ``("Faixa na Apple Music", ...)``. Rótulo em ``accent_color`` com ``:``
-    na linha anterior, URL recuada na cor padrão em linha lógica única
-    (clicável inteira via OSC 8 e pelo detector do a-Shell, mesmo
-    quebrando visualmente). Mesma largura dos painéis vizinhos. Sem link
-    válido, devolve ``[]`` (caixa vazia não existe neste desenho). Sem
-    cor/TTY ou no espelho do Atalho, devolve as URLs inteiras em texto
-    puro, fora do retângulo, prontas para copiar (igual ao qobuz).
+    na linha anterior, URL recuada na cor padrão quebrando visualmente
+    dentro do retângulo (bordas intactas, nada vaza, painel não cresce)
+    e um link só: cada segmento OSC 8 para a URI inteira, mesmo ``id``.
+    Mesma largura dos painéis vizinhos. Sem link válido, devolve ``[]``
+    (caixa vazia não existe neste desenho). Sem cor/TTY ou no espelho do
+    Atalho, devolve as URLs inteiras em texto puro, fora do retângulo,
+    prontas para copiar (igual ao qobuz).
     """
     term = terminal if terminal is not None else _term.padrao
     pares = [(str(rotulo).strip(), _url_limpa(url)) for rotulo, url in links]
