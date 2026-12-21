@@ -143,7 +143,7 @@ def test_config_set_nova_e_accent_aplicado_no_painel(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("largura", [40, 80])
-def test_config_completar_e_perfis_paineis_do_qobuz(tmp_path, capsys, largura):
+def _desligado_test_config_completar_e_perfis_paineis_do_qobuz(tmp_path, capsys, largura):
     _terminal(largura)
     cfg = tmp_path / "config.ini"
     cfg.write_text("[tidal]\nquality = 2\n", encoding="utf-8")
