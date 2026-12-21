@@ -21,6 +21,13 @@ from tidal_dl.nucleo.exceptions import DownloadError
 _TAMANHO_PACOTE = 188
 _TIPO_H264 = 0x1B
 _TIPO_AAC_ADTS = 0x0F
+# stream_types de áudio que este remux NÃO sabe preservar (AAC-LATM,
+# AC-3/E-AC-3, DTS, MP2/MP3, dados privados de PES -- onde mora o AC-3
+# de DVB -- etc.): presentes na PMT, o remux falha p/ quem chama tentar
+# o ffmpeg, em vez de publicar um MP4 mudo como se fosse completo.
+_TIPOS_AUDIO_NAO_SUPORTADO = frozenset(
+    {0x03, 0x04, 0x06, 0x11, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x8A, 0xA0, 0xA1, 0xA2}
+)
 _TAXAS_AAC = (96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
 
 
@@ -519,8 +526,27 @@ def remux_ts_mp4(src: str, dst: str) -> None:
     if len(dados) < _TAMANHO_PACOTE or dados[0] != 0x47:
         raise DownloadError("arquivo de vídeo não é MPEG-TS")
     tipos = _pids_pmt(dados)
-    pid_video = next((pid for pid, t in tipos.items() if t == _TIPO_H264), None)
-    pid_audio = next((pid for pid, t in tipos.items() if t == _TIPO_AAC_ADTS), None)
+    pids_video = [pid for pid, t in tipos.items() if t == _TIPO_H264]
+    pids_audio = [pid for pid, t in tipos.items() if t == _TIPO_AAC_ADTS]
+    # Áudio presente mas não preservável (ou trilha repetida, que seria
+    # descartada em silêncio): falhar aqui aciona o fallback p/ ffmpeg;
+    # sem ele, o item falha honesto em vez de virar MP4 mudo registrado
+    # como bom e pulado nos próximos downloads.
+    nao_suportado = sorted(t for t in tipos.values() if t in _TIPOS_AUDIO_NAO_SUPORTADO)
+    if nao_suportado:
+        raise DownloadError(
+            "vídeo TS com áudio não suportado pelo remux Python "
+            f"(stream_types: {[hex(t) for t in nao_suportado]}); "
+            "só AAC-ADTS (0x0f) é preservado"
+        )
+    if len(pids_video) > 1 or len(pids_audio) > 1:
+        raise DownloadError(
+            "vídeo TS com trilhas repetidas "
+            f"({len(pids_video)} de vídeo, {len(pids_audio)} de áudio); "
+            "o remux Python preserva uma de cada"
+        )
+    pid_video = pids_video[0] if pids_video else None
+    pid_audio = pids_audio[0] if pids_audio else None
     if pid_video is None:
         raise DownloadError(f"vídeo TS sem H.264 (stream_types: {sorted(tipos.values())})")
     pids = {pid_video} | ({pid_audio} if pid_audio is not None else set())

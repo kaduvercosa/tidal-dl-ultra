@@ -52,6 +52,9 @@ def test_album_so_videos_ignora_musicas(tmp_path, capsys):
         if nome.endswith((".flac", ".m4a"))
     ]
     assert musicas == []
+    # Nem a raiz de áudio é criada: o destino é só a pasta de vídeos.
+    assert not os.path.exists(sc.dir)
+    assert res.folder.startswith(sc.settings.video_directory)
 
 
 def test_album_so_videos_sem_videos_avisa(tmp_path, capsys):
@@ -60,6 +63,112 @@ def test_album_so_videos_sem_videos_avisa(tmp_path, capsys):
     res = run(sc.downloader().download_album(10))
     assert not res.ok and res.tracks == []
     assert "sem vídeos disponíveis (--so-videos)" in capsys.readouterr().out
+
+
+def test_album_so_videos_nao_toca_pasta_nem_sentinela_de_audio(tmp_path):
+    """Álbum parcial + ``--so-videos``: pendências de áudio sobrevivem.
+
+    Regressão devin-ai PR #116: o modo só vídeos renomeava a pasta de
+    áudio e regravava a sentinela vazia, apagando o rastro do `retry`.
+    """
+    from tidal_dl import retry_missing, sentinel
+
+    sc = _album_com_videos(Scenario(tmp_path, tracks=3, retries=1), videos=1)
+    sc.forbidden = {(2, q) for q in ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")}
+    parcial = run(sc.downloader().download_album(10))
+    assert not parcial.ok and parcial.failed == 1
+    pasta_audio = parcial.folder
+    sentinela_antes = sentinel.read_sentinel(pasta_audio)
+    assert [t["success"] for t in sentinela_antes["tracks"]] == [True, False, True]
+    arquivos_antes = sorted(os.listdir(pasta_audio))
+
+    sc.settings.so_videos = True
+    res = run(sc.downloader().download_album(10))
+
+    assert res.ok and len(res.tracks) == 1 and res.tracks[0].item_kind == "vídeo"
+    # Pasta de áudio intacta: mesmo nome, mesmos arquivos, mesma sentinela.
+    assert os.path.isdir(pasta_audio)
+    assert sorted(os.listdir(pasta_audio)) == arquivos_antes
+    assert sentinel.read_sentinel(pasta_audio) == sentinela_antes
+    pendente = retry_missing.read_pending(pasta_audio)
+    assert pendente is not None
+    assert [(t.id, t.situacao) for t in pendente.tracks] == [("2", "falha")]
+    # O destino do modo só vídeos é a pasta de vídeos, não a de áudio.
+    assert res.folder != pasta_audio
+    assert res.folder.startswith(sc.settings.video_directory)
+
+
+def test_sync_favorites_nao_expoe_so_videos():
+    """``sync-favorites --so-videos`` marcaria o álbum completo sem músicas."""
+    from tidal_dl.cli.commands import build_parser
+
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["sync-favorites", "--download-missing", "--so-videos"])
+    # Nos comandos de download a flag continua existindo.
+    args = build_parser().parse_args(["dl", "https://tidal.com/browse/album/10", "--so-videos"])
+    assert args.so_videos is True
+
+
+@pytest.mark.parametrize("tipo_audio", [0x11, 0x81, 0x06, 0x03])
+def test_remux_ts_audio_nao_suportado_falha_sem_mp4_mudo(tmp_path, tipo_audio):
+    """AAC-LATM (0x11) e afins: falhar p/ o fallback, nunca MP4 mudo."""
+    dados = bytearray(make_ts())
+    pos = dados.find(b"\x0f\xe1\x01")
+    assert pos > 0
+    dados[pos] = tipo_audio
+    src = tmp_path / "video.ts"
+    dst = tmp_path / "video.mp4"
+    src.write_bytes(bytes(dados))
+    with pytest.raises(DownloadError):
+        remux_ts_mp4(str(src), str(dst))
+    assert not dst.exists()
+
+
+def test_playlist_so_videos_clipe_repetido_um_job_so(tmp_path):
+    """Clipe repetido na playlist: um download, resultado reaproveitado."""
+    import fakes
+
+    sc = _album_com_videos(Scenario(tmp_path, tracks=1), videos=1)
+    original = sc.backend.handler
+    pedidos_video = []
+
+    def handler(method, url, params, data, headers):
+        if "/videos/" in url and "playbackinfopostpaywall" in url:
+            pedidos_video.append(url)
+        if "/playlists/" in url and url.endswith("/items"):
+            clipe = {
+                "type": "video",
+                "item": {
+                    "id": 901,
+                    "title": "Clipe1",
+                    "artist": {"id": 1, "name": "Art"},
+                    "artists": [{"id": 1, "name": "Art", "type": "MAIN"}],
+                    "releaseDate": "2020-01-02",
+                    "duration": 180,
+                },
+            }
+            return fakes.jresp(
+                {
+                    "items": [
+                        {"type": "track", "item": sc.track_json(1)},
+                        clipe,
+                        dict(clipe),
+                    ],
+                    "totalNumberOfItems": 3,
+                }
+            )
+        return original(method, url, params, data, headers)
+
+    sc.backend.handler = handler
+    sc.settings.so_videos = True
+    res = run(sc.downloader().download_playlist("pl-1"))
+
+    assert res.ok and len(res.tracks) == 2
+    assert len(pedidos_video) == 1
+    assert res.tracks[0].path == res.tracks[1].path
+    assert os.path.isfile(res.tracks[0].path)
+    assert not res.tracks[0].skipped and res.tracks[1].skipped
+    assert [t.item_index for t in res.tracks] == [1, 2]
 
 
 def test_flag_so_videos_parseia_e_aplica(tmp_path):

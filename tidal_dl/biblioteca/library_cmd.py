@@ -658,7 +658,19 @@ async def cmd_sync_favorites(
     watch = getattr(args, "every", None)
 
     async def download_fn(album_id: str) -> bool:
-        return bool(await tidal.download_from_id(album_id, "album"))
+        # Defesa além do parser (que não expõe --so-videos aqui): quem
+        # chama direto com a flag ligada nas settings baixaria só os
+        # clipes e o álbum entraria como completo no catálogo, sem as
+        # músicas. A sincronização sempre baixa o álbum de áudio.
+        settings = getattr(tidal, "settings", None)
+        so_videos = bool(getattr(settings, "so_videos", False))
+        if so_videos and settings is not None:
+            settings.so_videos = False
+        try:
+            return bool(await tidal.download_from_id(album_id, "album"))
+        finally:
+            if so_videos and settings is not None:
+                settings.so_videos = True
 
     async def confirm(targets: list[dict]) -> bool:
         ui.warn(f"{len(targets)} álbum(ns) serão baixados.")
