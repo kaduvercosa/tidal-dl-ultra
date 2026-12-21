@@ -1014,17 +1014,19 @@ def _eh_url(valor: Any) -> bool:
 
 
 def _mostrar_links(links: list) -> None:
-    """Painel LINKS dentro do retângulo, URL clicável via OSC 8.
+    """Painel LINKS dentro do retângulo, um link só por URL.
 
-    Desenho aprovado (igual nos irmãos): rótulo legível em accent
-    (``Faixa no Tidal:``, ``Álbum no Tidal:``, ``Artista no Tidal:``,
-    ``Faixa na Apple Music:``...) e cada link como linha lógica única
-    clicável — quebra só visualmente nos trechos da caixa, sem quebra
-    nem espaço dentro da URL. Sem cor/TTY ou no espelho do Atalho,
-    sem clique para compensar a quebra, cada URL sai inteira numa
-    linha só, fora do retângulo, pronta para copiar. A primitiva
-    ainda é ponte local (``tidal_dl/ui/links.py``) até o ultra-core
-    publicar a dele.
+    Desenho corrigido pelo dono (foto do qobuz PR #76): rótulo legível
+    em accent (``Faixa no Tidal:``, ``Álbum no Tidal:``, ``Artista no
+    Tidal:``, ``Faixa na Apple Music:``...) e a URL quebrando
+    visualmente dentro do retângulo — cortada para a linha de baixo por
+    causa da caixa, bordas intactas, nada vazando e painel sem crescer,
+    na mesma largura dos vizinhos. Continua um link só: cada segmento
+    visual leva OSC 8 para a URI inteira, todos com o mesmo ``id``, e
+    clicar qualquer pedaço abre o endereço completo. Sem cor/TTY ou no
+    espelho do Atalho, cada URL sai inteira numa linha só, fora do
+    retângulo, pronta para copiar. A primitiva ainda é ponte local
+    (``tidal_dl/ui/links.py``) até o ultra-core publicar a dele.
     """
     # Tag multivalor chega juntada com " / ": cada URL é um link só,
     # nunca o texto combinado como destino do clique.
@@ -1035,6 +1037,56 @@ def _mostrar_links(links: list) -> None:
         if parte.strip()
     ]
     ui.painel_links(separados)
+
+
+def _rotulo_accent(rotulo: str) -> str:
+    """``Rótulo:`` em accent_color (o resto da linha fica na cor padrão)."""
+    from ultra_core.ui.cor import RESET
+
+    reset = ui.c(RESET)
+    if not reset:
+        return f"{rotulo}:"
+    return f"{ui.padrao.accent.escape}{rotulo}:{reset}"
+
+
+def _mostrar_comment(valor: Any) -> None:
+    """Painel COMMENT destrinchado: cada parte na sua linha, rótulo accent.
+
+    Desenho aprovado (foto do dono, 2026-12-21): o COMMENT não é mais um
+    valor único agarrado em OUTRAS TAGS. Cada parte do COMMENT técnico
+    (``Fonte:``, ``Qualidade:``, ``Hi-res:``, ``Duração:``...) sai na
+    própria linha com o rótulo em ``accent_color`` e o valor na cor
+    padrão (quebrando com recuo quando não cabe); link (``Faixa Tidal:``,
+    ``Faixa Apple Music:``...) tem o rótulo na linha anterior e a URL
+    recuada quebrando visualmente dentro do retângulo (bordas
+    intactas, nada vaza), um link só com cada segmento OSC 8 para a
+    URI inteira e mesmo ``id``, como no painel LINKS e na mesma largura
+    dos painéis vizinhos. Sem cor/TTY, a URL sai inteira na linha dela
+    quando cabe e segmentada dentro da caixa quando não cabe.
+    """
+    from ultra_core.ui.texto import largura_celulas, quebrar_linhas
+
+    interno = ui.largura_interna_caixa()
+    internas: list = []
+    for rotulo, parte in inspect_data.destrinchar_comentario(valor):
+        if not rotulo and not parte:
+            internas.append("")
+        elif rotulo and _eh_url(parte):
+            internas.append(_rotulo_accent(rotulo))
+            internas.append(ui.UrlInteira(parte))
+        elif rotulo:
+            prefixo = f"{rotulo}: "
+            if largura_celulas(prefixo) <= interno - 12:
+                pedacos = quebrar_linhas(parte, interno - largura_celulas(prefixo))
+                internas.append(f"{_rotulo_accent(rotulo)} {pedacos[0]}")
+                internas.extend(" " * largura_celulas(prefixo) + p for p in pedacos[1:])
+            else:
+                internas.append(_rotulo_accent(rotulo))
+                internas.extend("  " + p for p in quebrar_linhas(parte, interno - 2))
+        else:
+            internas.extend(quebrar_linhas(parte, interno))
+    if internas:
+        ui.emitir_caixa_com_links("COMMENT", internas)
 
 
 def _mostrar_detalhes(detalhes: Any) -> None:
@@ -1051,11 +1103,17 @@ def _mostrar_detalhes(detalhes: Any) -> None:
             _mostrar_links(links)
             links = []
             continue
+        # O COMMENT sai do grupo (OUTRAS TAGS) e ganha painel próprio
+        # destrinchado logo depois dele, na mesma posição do relatório.
+        comentarios = [valor for rotulo, valor in itens if inspect_data.eh_comentario(rotulo)]
+        itens = [(rotulo, valor) for rotulo, valor in itens if not inspect_data.eh_comentario(rotulo)]
         titulo_limpo = (
             titulo.split(" ", 1)[-1]
             if titulo[:1] not in ("ABCDEFGHIJKLMNOPQRSTUVWXYZÁÉÍÓÚÂÊÔÃÕÇ")
             else titulo
         )
+        if comentarios and titulo_limpo.startswith("OUTRAS TAGS"):
+            titulo_limpo = f"OUTRAS TAGS ({len(itens)})"
         grupo = ui.painel(titulo_limpo)
         for rotulo, valor in itens:
             if _eh_url(valor):
@@ -1064,6 +1122,8 @@ def _mostrar_detalhes(detalhes: Any) -> None:
                 grupo.kv(str(rotulo), valor)
         if grupo:
             grupo.emit(lead=False)
+        for comentario in comentarios:
+            _mostrar_comment(comentario)
     if links:
         _mostrar_links(links)
     if not detalhes["tags"]:

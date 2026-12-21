@@ -1,15 +1,20 @@
-"""Paridade visual aprovada: painel OPÇÃO ALTERADA e painel LINKS (OSC 8).
+"""Paridade visual aprovada: OPÇÃO ALTERADA, LINKS e COMMENT destrinchado.
 
-Captura a saída de verdade em 40 e 80 colunas (iPhone/a-Shell e tela
-larga): ``config set`` igual ao qobuz (sem linha verde solta), inspect
-com LINKS dentro do retângulo e rótulos legíveis, cada link como linha
-lógica única clicável via OSC 8 mesmo quebrando visualmente (sem quebra
-nem espaço na URL), login e erro do ``--abrir`` sem URL solta, e os
-painéis de config/doctor da mesma classe alinhados ao qobuz. Sem
-cor/TTY ou no espelho do Atalho, sem clique para compensar a quebra,
-cada URL sai inteira numa linha só, fora do retângulo, pronta para
-copiar -- mesmo fallback do qobuz (PR #74), em todos os chamadores.
-A fila continua texto puro do Atalho, como no qobuz.
+Captura a saída de verdade em 40, 72 e 80 colunas (iPhone/a-Shell, teto
+do painel e tela larga): ``config set`` igual ao qobuz (sem linha verde
+solta), inspect com LINKS dentro do retângulo, na mesma largura dos
+painéis vizinhos e com rótulos legíveis. A URL nunca vaza do retângulo
+nem aumenta o painel (correção da foto do qobuz PR #76): quebra
+visualmente dentro da caixa, bordas intactas, e continua um link só --
+cada segmento visual com OSC 8 para a URI inteira, todos com o mesmo
+``id``, clicar qualquer pedaço abre o endereço completo. O COMMENT sai
+de OUTRAS TAGS destrinchado em painel próprio: cada parte na sua linha,
+rótulo em accent, links em linhas próprias com a mesma quebra. Login e
+erro do ``--abrir`` sem URL solta; painéis de config/doctor alinhados ao
+qobuz. Sem cor/TTY (``NO_COLOR``) ou no espelho do Atalho, cada URL do
+LINKS sai inteira numa linha só, fora do retângulo, pronta para copiar
+-- mesmo fallback do qobuz (PR #74), em todos os chamadores. A fila
+continua texto puro do Atalho, como no qobuz.
 """
 
 from __future__ import annotations
@@ -21,13 +26,13 @@ import re
 import pytest
 
 from tidal_dl import cli, ui
-from tidal_dl.auxiliares import assistente, doctor, inspect_cmd
+from tidal_dl.auxiliares import assistente, doctor, inspect_cmd, inspect_data
 from tidal_dl.ui.links import linhas_painel_links, link_clicavel
 
 pytestmark = pytest.mark.unit
 
-_ANSI = re.compile(r"\x1b(?:\[[0-9;]*m|\]8;;[^\x07]*\x07)")
-_OSC8 = re.compile(r"\x1b\]8;;([^\x07]*)\x07([^\x1b]*)\x1b\]8;;\x07")
+_ANSI = re.compile(r"\x1b(?:\[[0-9;]*m|\]8;[^;\x07]*;[^\x07]*\x07)")
+_OSC8 = re.compile(r"\x1b\]8;([^;\x07]*);([^\x07]*)\x07([^\x1b]*)\x1b\]8;;\x07")
 
 URL_TIDAL = "https://tidal.com/track/123456789"
 URL_ALBUM = "https://tidal.com/album/987654321"
@@ -58,14 +63,23 @@ def _args_config(**kwargs):
 
 
 def _trechos_clicaveis(bruto: str, url: str) -> str:
-    """Concatena os trechos visíveis cujo OSC 8 aponta para ``url``."""
-    return "".join(texto for alvo, texto in _OSC8.findall(bruto) if alvo == url)
+    """Concatena os segmentos visíveis cujo OSC 8 aponta para ``url``."""
+    return "".join(texto for _params, alvo, texto in _OSC8.findall(bruto) if alvo == url)
+
+
+def _ids_do_link(bruto: str, url: str) -> set:
+    """Os ``id=`` dos segmentos OSC 8 que apontam para ``url``."""
+    return {
+        params.removeprefix("id=")
+        for params, alvo, _texto in _OSC8.findall(bruto)
+        if alvo == url and params.startswith("id=")
+    }
 
 
 # --------------------------------------------------------------------------
 # Ponte local de links
 # --------------------------------------------------------------------------
-@pytest.mark.parametrize("largura", [40, 80])
+@pytest.mark.parametrize("largura", [40, 72, 80])
 def test_painel_links_retangulo_rotulos_e_osc8(largura):
     _terminal(largura)
     linhas = linhas_painel_links(
@@ -81,18 +95,25 @@ def test_painel_links_retangulo_rotulos_e_osc8(largura):
     assert "╭─ LINKS " in out
     for rotulo in ("Faixa no Tidal:", "Álbum no Tidal:", "Artista no Tidal:", "Faixa na Apple Music:"):
         assert f"│ {rotulo}" in out
-    # Retângulo fechado e nenhuma linha passa da largura do terminal.
+    # Retângulo fechado e intacto, na mesma largura dos painéis
+    # vizinhos (Painel do núcleo): TODA linha tem a largura da caixa e
+    # borda dos dois lados -- a URL quebra dentro, nunca vaza nem
+    # aumenta o painel.
     assert out.splitlines()[-1].startswith("╰")
-    assert max(len(linha) for linha in out.splitlines()) <= largura
-    # Linha lógica única: os trechos clicáveis concatenam na URL exata,
-    # sem quebra/espaço inserido, e o alvo OSC 8 é a URL inteira.
+    largura_caixa = len(_sem_ansi(ui.painel("LINKS").render()[0]))
+    for linha in out.splitlines():
+        assert len(linha) == largura_caixa, linha
+        assert linha[0] in "╭│╰" and linha[-1] in "╮│╯", linha
+    # Um link só por URL: os segmentos visuais concatenam na URL exata,
+    # cada um com OSC 8 para a URI inteira e todos com o mesmo id.
     for url in (URL_TIDAL, URL_ALBUM, URL_ARTISTA, URL_APPLE):
         assert _trechos_clicaveis(bruto, url) == url
+        assert len(_ids_do_link(bruto, url)) == 1
     # Rótulo em accent_color.
     assert ui.padrao.accent.escape in bruto
 
 
-@pytest.mark.parametrize("largura", [40, 80])
+@pytest.mark.parametrize("largura", [40, 72, 80])
 def test_painel_links_sem_cor_url_inteira_fora_do_retangulo(largura):
     # Sem clique para compensar a quebra, segmentar dentro da caixa
     # deixaria a URL longa não-copiável (só um pedaço, com bordas):
@@ -116,7 +137,7 @@ def test_painel_links_sem_cor_url_inteira_fora_do_retangulo(largura):
     assert linhas_painel_links([("Faixa no Tidal", "   ")]) == []
 
 
-@pytest.mark.parametrize("largura", [40, 80])
+@pytest.mark.parametrize("largura", [40, 72, 80])
 def test_painel_links_espelho_do_atalho_url_inteira_sem_osc8(monkeypatch, largura):
     # Espelho do Atalho é texto puro mesmo com cor ligada: sem OSC 8
     # e com a URL inteira copiável, como no qobuz.
@@ -203,7 +224,7 @@ def test_config_perfis_painel_do_qobuz(tmp_path, capsys, largura):
 # --------------------------------------------------------------------------
 # inspect: LINKS no relatório e no --abrir (sucesso e erro)
 # --------------------------------------------------------------------------
-@pytest.mark.parametrize("largura", [40, 80])
+@pytest.mark.parametrize("largura", [40, 72, 80])
 def test_inspect_mostrar_links_dentro_do_retangulo(capsys, largura):
     _terminal(largura)
     inspect_cmd._mostrar_links(
@@ -214,10 +235,12 @@ def test_inspect_mostrar_links_dentro_do_retangulo(capsys, largura):
     assert "╭─ LINKS " in out
     assert "Faixa no Tidal:" in out and "Faixa na Apple Music:" in out
     assert _trechos_clicaveis(bruto, URL_APPLE) == URL_APPLE
+    assert len(_ids_do_link(bruto, URL_APPLE)) == 1
+    # Nada vaza do retângulo, nem em 40 colunas.
     assert max(len(linha) for linha in out.splitlines()) <= largura
 
 
-@pytest.mark.parametrize("largura", [40, 80])
+@pytest.mark.parametrize("largura", [40, 72, 80])
 def test_inspect_mostrar_links_sem_cor_url_inteira_copiavel(capsys, largura):
     _terminal(largura, cor=False)
     inspect_cmd._mostrar_links(
@@ -295,6 +318,8 @@ def test_login_pkce_url_no_painel_links(tmp_path, monkeypatch, capsys, largura):
     assert "LOGIN PELO NAVEGADOR" in out
     assert "╭─ LINKS " in out and "Entrar no Tidal pelo navegador:" in out
     assert _trechos_clicaveis(bruto, url_login) == url_login
+    assert len(_ids_do_link(bruto, url_login)) == 1
+    # Também no login (48, largura das caixas do assistente) nada vaza.
     assert max(len(linha) for linha in out.splitlines()) <= largura
 
 
@@ -369,3 +394,122 @@ def test_inspect_links_multivalor_e_esquema_nao_web(capsys):
     assert _trechos_clicaveis(bruto, URL_ALBUM) == URL_ALBUM
     assert "file:///etc/passwd" in _sem_ansi(bruto)
     assert "\x1b]8;;file:" not in bruto  # esquema não-web não vira clique
+
+
+# --------------------------------------------------------------------------
+# inspect: COMMENT destrinchado em painel próprio
+# --------------------------------------------------------------------------
+COMMENT_FOTO = "\n".join(
+    [
+        "Fonte: Tidal",
+        "Qualidade: FLAC 24-bit / 44,1 kHz / Estéreo",
+        "Hi-res: Sim",
+        "Duração: 3:45",
+        "Tipo: Album",
+        "Lançamento: 01/01/2024",
+        "Trk ID: 123456789",
+        f"Faixa Tidal: {URL_TIDAL}",
+        f"Álbum Tidal: {URL_ALBUM}",
+        f"Faixa Apple Music: {URL_APPLE}",
+        "Capa embutida: 1.2 MiB | Solicitada: org",
+        "Capa: Apple/iTunes",
+        "Letra: LRCLIB (sincronizada)",
+    ]
+)
+
+
+def _detalhes_com_comment(comment=COMMENT_FOTO, outras=None):
+    itens = outras if outras is not None else [("COVER_SOURCE", "Apple/iTunes"), ("COMMENT", comment)]
+    return {
+        "tecnico": {"Arquivo": "01 - Exemplo.flac"},
+        "tags": dict(itens),
+        "grupos": [
+            ("🔗 LINKS", [("Faixa no Tidal", URL_TIDAL), ("Faixa na Apple Music", URL_APPLE)]),
+            (f"📝 OUTRAS TAGS ({len(itens)})", itens),
+        ],
+        "capas": [],
+        "letras": {"embutida": False, "sincronizada": False, "linhas": 0, "previa": "", "lrc": None},
+        "problemas": [],
+        "caminho": "/tmp/exemplo/01 - Exemplo.flac",
+    }
+
+
+def test_destrinchar_comentario_partes_e_agarrado():
+    partes = inspect_data.destrinchar_comentario(COMMENT_FOTO)
+    assert partes[0] == ("Fonte", "Tidal")
+    assert ("Qualidade", "FLAC 24-bit / 44,1 kHz / Estéreo") in partes
+    assert ("Faixa Apple Music", URL_APPLE) in partes
+    assert ("Capa embutida", "1.2 MiB | Solicitada: org") in partes
+    # COMMENT colapsado numa linha só (quebras viraram espaço): as
+    # partes se separam pelos rótulos conhecidos, sem inventar nada.
+    agarrado = COMMENT_FOTO.replace("\n", " ")
+    assert inspect_data.destrinchar_comentario(agarrado) == partes
+    # Texto livre sem rótulo e linha em branco sobrevivem como estão.
+    assert inspect_data.destrinchar_comentario("só um recado\n\nFonte: Tidal") == [
+        ("", "só um recado"),
+        ("", ""),
+        ("Fonte", "Tidal"),
+    ]
+    assert inspect_data.eh_comentario("COMMENT")
+    assert inspect_data.eh_comentario("©cmt")
+    assert not inspect_data.eh_comentario("COVER_SOURCE")
+
+
+@pytest.mark.parametrize("largura", [40, 72, 80])
+def test_inspect_comment_destrinchado_painel_proprio(capsys, largura):
+    _terminal(largura)
+    inspect_cmd._mostrar_detalhes(_detalhes_com_comment())
+    bruto = capsys.readouterr().out
+    out = _sem_ansi(bruto)
+    # Sai de OUTRAS TAGS (contagem sem ele) e ganha o painel COMMENT,
+    # na mesma largura dos painéis vizinhos.
+    assert "OUTRAS TAGS (1)" in out
+    assert "╭─ COMMENT " in out
+    linhas = out.splitlines()
+    topo_comment = next(linha for linha in linhas if "─ COMMENT " in linha)
+    topo_links = next(linha for linha in linhas if "─ LINKS " in linha)
+    assert len(topo_comment) == len(topo_links)
+    # Cada parte na própria linha, começando na margem do painel (não
+    # agarrada na coluna do valor de um kv), rótulo em accent_color.
+    for rotulo in ("Fonte:", "Qualidade:", "Hi-res:", "Duração:", "Tipo:", "Capa:", "Letra:"):
+        assert any(linha.startswith(f"│ {rotulo}") for linha in linhas), rotulo
+        assert f"{ui.padrao.accent.escape}{rotulo}" in bruto
+    assert "│ Fonte: Tidal" in out
+    # Links em linhas próprias: rótulo na anterior, URL recuada
+    # quebrando visualmente dentro do retângulo, bordas intactas.
+    assert any(linha.startswith("│ Faixa Apple Music:") for linha in linhas)
+    # A URL sai nos dois painéis (LINKS e COMMENT); em cada um, os
+    # segmentos concatenam na URL exata com um único id por painel.
+    assert _trechos_clicaveis(bruto, URL_APPLE) == URL_APPLE + URL_APPLE
+    assert len(_ids_do_link(bruto, URL_APPLE)) == 2
+    # Nenhuma linha passa da largura da caixa: nada vaza do retângulo.
+    for linha in linhas:
+        assert len(linha) <= largura, linha
+
+
+@pytest.mark.parametrize("largura", [40, 72, 80])
+def test_inspect_comment_sem_cor_url_inteira(capsys, largura):
+    # NO_COLOR/sem TTY: sem OSC 8 nem accent, mas o COMMENT continua
+    # destrinchado, sem vazar do retângulo; a URL que cabe sai inteira
+    # na linha dela e a longa quebra dentro da caixa (o LINKS, fora do
+    # painel, mantém a URL inteira copiável).
+    _terminal(largura, cor=False)
+    inspect_cmd._mostrar_detalhes(_detalhes_com_comment())
+    bruto = capsys.readouterr().out
+    assert "\x1b]8" not in bruto and "\x1b[" not in bruto
+    assert "─ COMMENT " in bruto
+    assert any(URL_APPLE in linha for linha in bruto.splitlines())  # LINKS, copiável
+    assert any(URL_TIDAL in linha for linha in bruto.splitlines())
+    assert "Fonte: Tidal" in bruto
+    for linha in bruto.splitlines():
+        if linha[:1] in "╭│╰+-|":
+            assert len(linha) <= largura, linha
+
+
+def test_inspect_comment_sozinho_sem_outras_tags(capsys):
+    # Só o COMMENT em OUTRAS TAGS: o grupo some e fica só o painel dele.
+    _terminal(40)
+    inspect_cmd._mostrar_detalhes(_detalhes_com_comment(outras=[("COMMENT", COMMENT_FOTO)]))
+    out = _sem_ansi(capsys.readouterr().out)
+    assert "OUTRAS TAGS" not in out
+    assert "╭─ COMMENT " in out

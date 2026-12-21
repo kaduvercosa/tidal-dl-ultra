@@ -18,8 +18,12 @@ módulo só traduz o que é do programa:
   legenda de cores, bloco por item, resumo explicado): ``ui.apresentacao()``
   devolve as primitivas ligadas a este terminal e os comandos montam os
   blocos com elas -- nada de caixa-título vazia + pares soltos;
-- o painel ``LINKS`` clicável (OSC 8) é ponte local
-  (``tidal_dl/ui/links.py``) até o ultra-core publicar a primitiva.
+- o painel ``LINKS`` clicável é ponte local (``tidal_dl/ui/links.py``)
+  até o ultra-core publicar a primitiva: URL quebrando visualmente
+  dentro do retângulo (bordas intactas, nada vaza, painel não cresce),
+  um link só com cada segmento OSC 8 para a URI inteira e mesmo ``id``,
+  na mesma largura dos painéis vizinhos; a mesma montagem serve ao
+  painel ``COMMENT`` destrinchado do inspect.
 
 Uso continua o de sempre::
 
@@ -55,7 +59,15 @@ from ultra_core.ui.texto import (
 )
 
 from tidal_dl.ui.color import ACCENT
-from tidal_dl.ui.links import linhas_painel_links, link_clicavel, painel_links
+from tidal_dl.ui.links import (
+    UrlInteira,
+    emitir_caixa_com_links,
+    largura_interna_caixa,
+    linhas_caixa_com_links,
+    linhas_painel_links,
+    link_clicavel,
+    painel_links,
+)
 
 # A instância padrão do núcleo é o terminal do programa inteiro: um lock,
 # um estado (quiet/verbose/cor/unicode/largura), uma árvore por tarefa.
@@ -352,6 +364,7 @@ __all__ = [
     "NARROW",
     "Painel",
     "TerminalUI",
+    "UrlInteira",
     "TqdmLoggingHandler",
     "anotar_ramo",
     "apresentacao",
@@ -375,6 +388,7 @@ __all__ = [
     "emit",
     "emit_always",
     "emit_box",
+    "emitir_caixa_com_links",
     "emit_json",
     "emit_wrapped",
     "end_track_view",
@@ -398,7 +412,9 @@ __all__ = [
     "join_meta",
     "juntar_blocos",
     "labeled_lines",
+    "largura_interna_caixa",
     "link_clicavel",
+    "linhas_caixa_com_links",
     "linhas_painel_links",
     "layout",
     "light_bar_char",
