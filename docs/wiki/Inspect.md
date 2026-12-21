@@ -24,7 +24,12 @@ O relatório sai em painéis, todos na mesma largura:
   `Lançamento:`, `Trk ID:`, capa, letra) na sua linha, com o rótulo na
   cor de destaque (`accent_color`), e os links (`Faixa Tidal:`,
   `Faixa Apple Music:`...) em linhas próprias, clicáveis como no
-  painel LINKS.
+  painel LINKS. COMMENT legado de MP3, com as partes juntadas por
+  ` | ` em vez de quebra de linha (inclusive a linha da letra depois
+  dos links), também é separado parte a parte e o link continua um
+  só, clicável — inclusive na tela estreita do a-Shell no
+  iPhone/iPad, onde tocar qualquer segmento da URL abre o endereço
+  completo.
 - **CAPAS EMBUTIDAS**, **LETRAS**, **DIAGNÓSTICO** e **SENTINELA DA
   PASTA**.
 
