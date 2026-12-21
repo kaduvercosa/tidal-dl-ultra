@@ -2478,6 +2478,7 @@ class Downloader:
         fallback_pronto: Optional[list] = None,
         erro_stream: Optional[BaseException] = None,
         renomear_qualidade: bool = True,
+        mostrar_capa: bool = True,
     ) -> TrackResult:
         """Uma faixa dentro da árvore do núcleo (índice + vista por tarefa).
 
@@ -2520,6 +2521,7 @@ class Downloader:
                 fallback_pronto=fallback_pronto,
                 erro_stream=erro_stream,
                 renomear_qualidade=renomear_qualidade,
+                mostrar_capa=mostrar_capa,
             )
             # Linha de conclusão da árvore ganha a qualidade REAL da
             # faixa (sequencial e bloco paralelo), como métrica ao lado
@@ -2632,6 +2634,7 @@ class Downloader:
         fallback_pronto: Optional[list] = None,
         erro_stream: Optional[BaseException] = None,
         renomear_qualidade: bool = True,
+        mostrar_capa: bool = True,
     ) -> TrackResult:
         requested_quality = (
             effective_quality(album, self.settings.quality)
@@ -2751,7 +2754,12 @@ class Downloader:
             ):
                 genero_task = asyncio.ensure_future(self._com_aux(self._genre_lookup.enrich(track, album)))
             inicio = time.monotonic()
-            size = await self._download_stream(stream, tmp, label, capa=self._capa_meta(cover, cover_source))
+            size = await self._download_stream(
+                stream,
+                tmp,
+                label,
+                capa=self._capa_meta(cover, cover_source) if mostrar_capa else "",
+            )
             result.size_bytes = size
             result.elapsed = time.monotonic() - inicio
             # Pipeline: áudio no disco, vaga de rede liberada; o resto
@@ -3822,6 +3830,10 @@ class Downloader:
                 with open(os.path.join(work, "cover.jpg"), "wb") as fh:
                     fh.write(cover_sol)
                 ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
+        if cover and precisa_capa:
+            # Aviso único: a capa foi buscada 1x p/ o álbum e é a mesma
+            # embutida em todas as faixas (sem repetir na árvore).
+            ui.ok(f"Capa do álbum reutilizada em todas as faixas · {cover_source or 'Tidal'}")
         # Jobs como partial (descritor), não coroutine: o pool só
         # chama na vez do item, com backpressure (ver _executar_job).
         jobs = []
@@ -3862,6 +3874,7 @@ class Downloader:
                     ),
                     titulo=track.full_title,
                     cover_source=cover_source,
+                    mostrar_capa=False,
                     numero_continuo=(
                         posicoes.get(track.id) if multi and self.settings.continuous_track_numbers else None
                     ),
@@ -4656,6 +4669,7 @@ class Downloader:
         for faixa_grupo in tracks:
             grupos_album.setdefault(faixa_grupo.album_id, []).append(faixa_grupo)
         capas_album: dict[Any, asyncio.Task] = {}
+        capas_avisadas: set[Any] = set()
 
         async def _one(index: int, item: Track) -> TrackResult:
             album = await self._album_for(item)
@@ -4734,6 +4748,9 @@ class Downloader:
                     # total do álbum nem o da playlist.
                     self._numeracao_tag(item, album),
                 )
+                if cover and len(grupo) > 1 and album.id not in capas_avisadas:
+                    capas_avisadas.add(album.id)
+                    ui.ok(f"Capa reutilizada do álbum {album.full_title} · {cover_source or 'Tidal'}")
                 if como_albuns and self.settings.save_cover_file:
                     destino_capa = os.path.join(pasta_album, "cover.jpg")
                     if not os.path.exists(destino_capa):
@@ -4762,6 +4779,7 @@ class Downloader:
                 indice=ui.format_index(index, total),
                 titulo=titulo,
                 cover_source=cover_source,
+                mostrar_capa=len(grupos_album.get(item.album_id) or [item]) <= 1,
                 numero_continuo=numero_continuo,
                 total_tag=total_tag,
                 report_pasta=folder,
