@@ -59,6 +59,10 @@ def test_caminho_portatil_container_antigo_so_sufixo_documents(ios):
     assert corrigir("/Volumes/Externo/TidalDownloads") is None
     assert corrigir("/var/mobile/Containers/Data/Application/UUID-ANTIGO/Library/X") is None
     assert corrigir("") is None
+    if os.name == "posix":
+        # Barra invertida literal no nome (POSIX): não vira separador
+        # na migração -- a pasta restaurada continua sendo uma só.
+        assert corrigir(f"{ANTIGO}/AC\\DC") == "~/Documents/AC\\DC"
 
 
 def test_normalizar_remapeia_container_antigo_com_documents(ios):

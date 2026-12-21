@@ -200,7 +200,10 @@ def _resto_no_container(caminho: str) -> Optional[str]:
     Percorre de trás para frente para lidar também com caminhos aninhados
     (ex.: testes simulando um container dentro do tmp_path no iOS).
     """
-    partes = [p for p in caminho.replace("\\", "/").split("/") if p]
+    # Só no Windows "\" é separador; em POSIX (a-Shell) ele pode ser
+    # parte do nome da pasta (ex.: "AC\\DC") e precisa sobreviver.
+    barra = caminho.replace("\\", "/") if os.name == "nt" else caminho
+    partes = [p for p in barra.split("/") if p]
     for i in range(len(partes) - 4, -1, -1):
         if partes[i : i + 3] == ["Containers", "Data", "Application"]:
             return "/".join(partes[i + 4 :])
@@ -258,8 +261,15 @@ def caminho_portatil_container_antigo(caminho: Any) -> Optional[str]:
     # config é POSIX (a-Shell) mesmo quando a simulação roda no
     # Windows, onde o normpath troca "/" por "\" e o marcador com
     # "/" nunca casava -- a autocorreção não disparava.
-    barra = normalizado.replace("\\", "/")
-    docs_barra = documentos.replace("\\", "/")
+    # Só no Windows "\" é separador; em POSIX ele pode ser parte do
+    # nome (ex.: pasta "AC\\DC" restaurada do container antigo) e o
+    # sufixo portátil precisa preservar o nome como veio.
+    if os.name == "nt":
+        barra = normalizado.replace("\\", "/")
+        docs_barra = documentos.replace("\\", "/")
+    else:
+        barra = normalizado
+        docs_barra = documentos
     if barra == docs_barra or barra.startswith(docs_barra + "/"):
         return None  # container atual: já vale como está
     marcador = "/Containers/Data/Application/"
