@@ -513,3 +513,38 @@ def test_inspect_comment_sozinho_sem_outras_tags(capsys):
     out = _sem_ansi(capsys.readouterr().out)
     assert "OUTRAS TAGS" not in out
     assert "╭─ COMMENT " in out
+
+
+@pytest.mark.parametrize("largura", [40, 72, 80])
+def test_inspect_comment_so_url_continua_no_painel_links(capsys, largura):
+    # Regressão apontada pelo devin-ai: COMMENT que é só uma URL não
+    # pode virar texto comum partido no painel COMMENT -- continua no
+    # LINKS, clicável com cor e inteira copiável sem cor.
+    detalhes = _detalhes_com_comment(outras=[("COMMENT", URL_APPLE)])
+    detalhes["grupos"] = [detalhes["grupos"][1]]  # sem o grupo LINKS das tags
+    _terminal(largura)
+    inspect_cmd._mostrar_detalhes(detalhes)
+    bruto = capsys.readouterr().out
+    out = _sem_ansi(bruto)
+    assert "╭─ LINKS " in out and "COMMENT:" in out
+    assert "─ COMMENT " not in out
+    assert _trechos_clicaveis(bruto, URL_APPLE) == URL_APPLE
+    assert len(_ids_do_link(bruto, URL_APPLE)) == 1
+    assert max(len(linha) for linha in out.splitlines()) <= largura
+
+    _terminal(largura, cor=False)
+    inspect_cmd._mostrar_detalhes(detalhes)
+    out = capsys.readouterr().out
+    assert "\x1b]8" not in out
+    assert URL_APPLE in out.splitlines()  # inteira, copiável
+
+
+def test_inspect_comment_url_solta_entre_partes_e_clicavel(capsys):
+    # URL sem rótulo numa linha do COMMENT também é um link só dentro
+    # do retângulo, não texto comum partido sem clique.
+    _terminal(40)
+    inspect_cmd._mostrar_comment(f"Fonte: Tidal\n{URL_APPLE}")
+    bruto = capsys.readouterr().out
+    assert _trechos_clicaveis(bruto, URL_APPLE) == URL_APPLE
+    assert len(_ids_do_link(bruto, URL_APPLE)) == 1
+    assert max(len(linha) for linha in _sem_ansi(bruto).splitlines()) <= 40

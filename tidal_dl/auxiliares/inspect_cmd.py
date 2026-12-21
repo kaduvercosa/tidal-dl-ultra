@@ -1071,8 +1071,12 @@ def _mostrar_comment(valor: Any) -> None:
     for rotulo, parte in inspect_data.destrinchar_comentario(valor):
         if not rotulo and not parte:
             internas.append("")
-        elif rotulo and _eh_url(parte):
-            internas.append(_rotulo_accent(rotulo))
+        elif _eh_url(parte):
+            # Link com rótulo (Faixa Tidal:) ou URL solta numa linha do
+            # COMMENT: um link só dentro do retângulo, nunca texto comum
+            # partido sem clique.
+            if rotulo:
+                internas.append(_rotulo_accent(rotulo))
             internas.append(ui.UrlInteira(parte))
         elif rotulo:
             prefixo = f"{rotulo}: "
@@ -1123,7 +1127,13 @@ def _mostrar_detalhes(detalhes: Any) -> None:
         if grupo:
             grupo.emit(lead=False)
         for comentario in comentarios:
-            _mostrar_comment(comentario)
+            if _eh_url(str(comentario).strip()):
+                # COMMENT que é só uma URL: continua indo para o painel
+                # LINKS, como antes do destrinchamento (clicável com cor
+                # e inteira copiável sem cor).
+                links.append(("COMMENT", str(comentario).strip()))
+            else:
+                _mostrar_comment(comentario)
     if links:
         _mostrar_links(links)
     if not detalhes["tags"]:
