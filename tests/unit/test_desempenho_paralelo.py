@@ -101,28 +101,35 @@ def test_limites_conexoes_escalam_com_workers():
 
 
 def test_gate_adaptativo_inicio_proporcional():
-    async def cenario(inicio):
+    async def cenario(inicio, esperado):
         pico = 0
         rodando = 0
+        liberar = asyncio.Event()
 
         async def job(indice, item):
             nonlocal pico, rodando
             rodando += 1
             pico = max(pico, rodando)
-            await asyncio.sleep(0.02)
+            await liberar.wait()  # segura a vaga: sem sucesso/ramp-up
             rodando -= 1
             return TrackResult(item, str(item), success=True)
 
         tarefa = asyncio.ensure_future(
             run_limited(range(12), job, 6, adaptive=True, inicio_adaptativo=inicio)
         )
-        await asyncio.sleep(0.01)  # antes de qualquer sucesso/ramp-up
+        # Espera determinística (sem sleep fixo, que falha sob carga no
+        # CI): até o gate encher, com prazo generoso.
+        for _ in range(2000):
+            if rodando >= esperado:
+                break
+            await asyncio.sleep(0.001)
         pico_inicial = pico
+        liberar.set()
         await tarefa
         return pico_inicial
 
-    assert run(cenario(None)) == 2  # padrão conservador de sempre
-    assert run(cenario(3)) >= 3  # pipeline: metade do teto 2×workers
+    assert run(cenario(None, 2)) == 2  # padrão conservador de sempre
+    assert run(cenario(3, 3)) == 3  # pipeline: metade do teto 2×workers
 
 
 def test_caches_sem_corrida_buscam_uma_vez(tmp_path):
@@ -165,15 +172,19 @@ def test_prefetch_letra_roda_junto_com_download(tmp_path, monkeypatch):
     buscar_original = downloader._letras.buscar
     download_original = downloader._download_stream
 
+    letra_pronta = asyncio.Event()
+
     async def buscar(**kwargs):
         ordem.append("letra-inicio")
-        await asyncio.sleep(0.01)
         ordem.append("letra-fim")
+        letra_pronta.set()
         return await buscar_original(**kwargs)
 
     async def download_stream(*args, **kwargs):
         ordem.append("download-inicio")
-        await asyncio.sleep(0.05)
+        # Sem prefetch, a letra só começaria depois do download e este
+        # wait estouraria o prazo: determinístico, sem sleep fixo.
+        await asyncio.wait_for(letra_pronta.wait(), timeout=10)
         ordem.append("download-fim")
         return await download_original(*args, **kwargs)
 
