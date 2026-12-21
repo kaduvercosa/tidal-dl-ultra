@@ -132,8 +132,56 @@ def test_resolver_executavel_windows_pathext(tmp_path):
     exe = tmp_path / "ffmpeg.exe"
     exe.write_text("binario falso", encoding="utf-8")
     env = {"PATH": str(tmp_path)}
+    # Caixa exata do arquivo: em filesystem sem distinção de caixa
+    # (APFS/NTFS) tentar ".EXE" antes casava com o ffmpeg.exe e
+    # devolvia o caminho maiúsculo (falha do CI macOS 2026-12-21).
     assert ponte.resolver_executavel("ffmpeg", env=env, windows=True) == str(exe)
     assert ponte.resolver_executavel("nao-existe", env=env, windows=True) is None
+
+
+def test_resolver_executavel_windows_pathext_do_ambiente(tmp_path):
+    exe = tmp_path / "ffmpeg.exe"
+    exe.write_text("binario falso", encoding="utf-8")
+    (tmp_path / "ferramenta.ps1").write_text("script", encoding="utf-8")
+    env = {"PATH": str(tmp_path), "PATHEXT": ".EXE;.BAT;.CMD"}
+    assert ponte.resolver_executavel("ffmpeg", env=env, windows=True) == str(exe)
+    # Extensão fora da lista segura nunca entra, mesmo vindo do PATHEXT.
+    env_inseguro = {"PATH": str(tmp_path), "PATHEXT": ".PS1;.EXE"}
+    assert ponte.resolver_executavel("ferramenta", env=env_inseguro, windows=True) is None
+    assert ponte.resolver_executavel("ffmpeg", env=env_inseguro, windows=True) == str(exe)
+
+
+def test_resolver_executavel_windows_extensao_maiuscula(tmp_path):
+    exe = tmp_path / "FFMPEG.EXE"
+    exe.write_text("binario falso", encoding="utf-8")
+    env = {"PATH": str(tmp_path)}
+    achado = ponte.resolver_executavel("FFMPEG", env=env, windows=True)
+    # No Linux (simulação) só a variante maiúscula casa; no APFS/NTFS
+    # a minúscula casaria antes com o mesmo arquivo -- nos dois casos
+    # o caminho devolvido aponta para o arquivo que existe.
+    assert achado is not None and os.path.isfile(achado)
+
+
+def test_conftest_guarda_input_real_da_plataforma():
+    # Regressão do CI Windows: o conftest importava Vt100Input, cujo
+    # módulo tem ``assert sys.platform != "win32"`` -- AssertionError
+    # na coleta, suíte inteira sem rodar. A guarda precisa barrar o
+    # input real DESTA plataforma (Win32Input no Windows, Vt100Input
+    # nos POSIX/iOS) e deixar pipe/dummy passar.
+    import sys
+
+    from prompt_toolkit.application import Application
+    from prompt_toolkit.input import DummyInput
+
+    if sys.platform == "win32":
+        from prompt_toolkit.input.win32 import Win32Input as InputReal
+    else:
+        from prompt_toolkit.input.vt100 import Vt100Input as InputReal
+
+    app = Application(input=DummyInput())
+    app.input = object.__new__(InputReal)  # sem abrir terminal de verdade
+    with pytest.raises(AssertionError, match="terminal real"):
+        run(app.run_async())
 
 
 # ---------------------------------------------------------------------------

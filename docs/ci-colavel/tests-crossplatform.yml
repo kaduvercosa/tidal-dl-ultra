@@ -28,10 +28,10 @@ jobs:
             python-version: "3.10"
           - os: windows-latest
             python-version: "3.13"
-          # macos-14 é Apple Silicon (arm64); macos-13 era Intel.
-          - os: macos-14
+          # macos-latest é Apple Silicon (arm64); macos-14 não rodou no ultra-core em 2026-12-21.
+          - os: macos-latest
             python-version: "3.10"
-          - os: macos-14
+          - os: macos-latest
             python-version: "3.13"
     steps:
       - name: Checkout do código
@@ -49,10 +49,12 @@ jobs:
           python -m pip install -e ".[dev,video]"
 
       - name: Testes
-        run: python -m pytest -q --junitxml=test-results.xml
+        # -ra/--tb=short: nome e erro de cada falha no log (o -q puro
+        # cortou sem nomes na 1ª execução Windows do ultra-core, 2026-12-21).
+        run: python -m pytest -q -ra --tb=short --junitxml=test-results.xml
 
       - name: Sobe o relatório JUnit XML como artefato
-        if: ${{ !cancelled() && hashFiles('test-results.xml') != '' }}
+        if: ${{ always() && hashFiles('test-results.xml') != '' }}
         uses: actions/upload-artifact@v7
         with:
           name: junit-${{ matrix.os }}-py${{ matrix.python-version }}

@@ -80,12 +80,22 @@ except ImportError:
 # `Application.run_async` com o input real segfaulta (ctypes/sigint do prompt_toolkit).
 try:
     from prompt_toolkit.application import Application as _AppPT
-    from prompt_toolkit.input.vt100 import Vt100Input as _Vt100Input
+
+    # O input do terminal real muda por sistema: no Windows é o
+    # Win32Input e o módulo vt100 nem importa lá (``assert
+    # sys.platform != "win32"`` no topo dele -- AssertionError, não
+    # ImportError, derrubava a coleta da suíte inteira no CI Windows).
+    # No iOS/a-Shell (``sys.platform == "ios"``) e nos demais POSIX o
+    # input real continua sendo o Vt100Input, como antes.
+    if sys.platform == "win32":
+        from prompt_toolkit.input.win32 import Win32Input as _InputReal
+    else:
+        from prompt_toolkit.input.vt100 import Vt100Input as _InputReal
 
     _run_async_real = _AppPT.run_async
 
     async def _run_async_guardado(self, *args, **kwargs):
-        if type(self.input) is _Vt100Input:  # pipe/dummy de teste são outras classes
+        if type(self.input) is _InputReal:  # pipe/dummy de teste são outras classes
             raise AssertionError(
                 "Application.run_async() abriria o terminal real dentro de um teste "
                 "(segfault no a-Shell). Use um falso com monkeypatch ou passe "
@@ -94,7 +104,7 @@ try:
         return await _run_async_real(self, *args, **kwargs)
 
     _AppPT.run_async = _run_async_guardado  # type: ignore[method-assign]
-except ImportError:
+except (ImportError, AssertionError):
     pass
 
 # Garante que o pacote do repositório vence qualquer cópia instalada.
