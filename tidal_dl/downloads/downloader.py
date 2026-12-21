@@ -852,10 +852,22 @@ def _publish_no_replace(staged: str, destination: str) -> None:
         # Sem hard link neste destino: publica copiando com exclusão.
         import shutil
 
-        with open(staged, "rb") as origem, open(destination, "xb") as saida:
-            shutil.copyfileobj(origem, saida, length=1024 * 1024)
-            saida.flush()
-            os.fsync(saida.fileno())
+        criado = False
+        try:
+            with open(staged, "rb") as origem, open(destination, "xb") as saida:
+                criado = True
+                shutil.copyfileobj(origem, saida, length=1024 * 1024)
+                saida.flush()
+                os.fsync(saida.fileno())
+        except BaseException:
+            # Cópia interrompida (disco cheio etc.): o parcial que ESTA
+            # cópia criou sai do destino final, senão a retomada pula
+            # a faixa como completa. Destino que já existia (xb recusou)
+            # nunca é apagado. O staging fica p/ o chamador limpar.
+            if criado:
+                with contextlib.suppress(OSError):
+                    os.unlink(destination)
+            raise
         os.unlink(staged)
         return
     try:
@@ -877,6 +889,22 @@ def _qualidade_sentinela(agregado: AgregadoQualidade) -> dict:
         qualidade["format"] = formato
     qualidade.update(dados)
     return qualidade
+
+
+def _arquivo_e_da_faixa(caminho: str, track_id: Any) -> bool:
+    """O arquivo é desta faixa? Prova: tag ``TIDALTRACKID`` igual.
+
+    Sem tag legível não há prova (nome encurtado pode ser de outra
+    faixa): devolve False e o download segue, publicando com sufixo
+    em vez de pular a faixa errada.
+    """
+    try:
+        from ultra_core.tags import ler_tags
+
+        valores = ler_tags(caminho).get("TIDALTRACKID") or []
+    except Exception:
+        return False
+    return any(str(valor) == str(track_id) for valor in valores)
 
 
 class Downloader:
@@ -2108,7 +2136,7 @@ class Downloader:
         # colisão caixa/NFC-NFD: pasta existente com o mesmo nome é a
         # retomada e volta como veio; nome que só difere por caixa/
         # acento ganha sufixo em vez de misturar dois álbuns.
-        return caminho_final(self.settings.directory, rel)
+        return caminho_final(self.settings.directory, rel, reutilizar_sufixo=True)
 
     def track_basename(
         self,
@@ -2400,17 +2428,39 @@ class Downloader:
         prefixo = getattr(self.settings, "multiple_disc_prefix", "CD") or "CD"
         return os.path.join(base_dir, pasta_disco(track.volume_number, prefixo))
 
-    def _existing(self, folder: str, base: str) -> Optional[str]:
+    def _existing(self, folder: str, base: str, track_id: Any = None) -> Optional[str]:
         for ext in ("flac", "m4a", "mp4"):
             # O nome gravado pode ter sido encurtado pelo orçamento de
-            # caminho/colisão: procura também o nome final resolvido,
-            # senão a repetição baixa de novo e falha no destino
-            # existente (devin-ai #117).
-            for path in (
-                os.path.join(folder, f"{base}.{ext}"),
-                caminho_final(folder, f"{base}.{ext}"),
-            ):
-                if os.path.isfile(path) and os.path.getsize(path) > 0:
+            # caminho/colisão: procura também o nome final resolvido e
+            # os sufixos, senão a repetição baixa de novo e falha no
+            # destino existente (devin-ai #117). Nome encurtado pode
+            # ser de OUTRA faixa que encurtou igual: com track_id, a
+            # identidade sai da tag TIDALTRACKID; sem prova, não pula.
+            candidatos = [os.path.join(folder, f"{base}.{ext}")]
+            try:
+                from tidal_dl.compatibilidade.plataforma import ajustar_caminho_total
+
+                ajustado = ajustar_caminho_total(folder, f"{base}.{ext}")
+                if ajustado not in candidatos:
+                    candidatos.append(ajustado)
+                resolvido = caminho_final(folder, f"{base}.{ext}")
+            except ValueError:
+                resolvido = ""  # esta extensão não cabe; a próxima pode caber
+            if resolvido and resolvido not in candidatos:
+                candidatos.append(resolvido)
+                raiz, extensao = os.path.splitext(resolvido)
+                # O encurtado ocupado por outra faixa empurra p/ (2)...
+                base_resolvida = os.path.join(folder, os.path.basename(resolvido))
+                if base_resolvida not in candidatos:
+                    candidatos.append(base_resolvida)
+                for numero in range(2, 6):
+                    candidatos.append(f"{raiz} ({numero}){extensao}")
+            for path in candidatos:
+                if not (os.path.isfile(path) and os.path.getsize(path) > 0):
+                    continue
+                if os.path.basename(path) == f"{base}.{ext}" or track_id is None:
+                    return path
+                if _arquivo_e_da_faixa(path, track_id):
                     return path
         return None
 
@@ -2687,7 +2737,7 @@ class Downloader:
         # faixa (resumo + [INCOMPLETE]), não a morte do álbum inteiro.
         try:
             os.makedirs(folder, exist_ok=True)
-            found = self._existing(folder, base)
+            found = self._existing(folder, base, getattr(track, "id", None))
             if found:
                 if self.settings.verify_after_download and not await self._verificar_audio(found, label):
                     # Existente corrompido: guarda como .corrupt e baixa de novo.
@@ -3846,6 +3896,7 @@ class Downloader:
             self._existing(
                 self._pasta_faixa(work, t, multi),
                 self.track_basename(t, album, multi_disc=multi),
+                t.id,
             )
             for t in selecionadas
         )
@@ -4349,7 +4400,7 @@ class Downloader:
         result.folder = folder
         mode = self._configure_mode(1)
         sub = self._pasta_faixa(folder, track, multi)
-        existente = self._existing(sub, base)
+        existente = self._existing(sub, base, track.id)
         # Faixa única: sonda o playback ANTES do cabeçalho (1 chamada,
         # reaproveitada no download -- sem baixar/sondar 2x) e mostra a
         # qualidade real quando conhecida. Já-existe não sonda: vale o
@@ -4768,7 +4819,7 @@ class Downloader:
                     }
                 )
             # Pré-checagem já-existe antes de capa/numeração.
-            existente = self._existing(destino, base)
+            existente = self._existing(destino, base, item.id)
             precisa_capa = (
                 not existente
                 or self.settings.verify_after_download
@@ -4958,7 +5009,7 @@ class Downloader:
             playlist_id=uuid,
             creator=playlist.creator,
         )
-        folder = caminho_final(self.settings.directory, rel)
+        folder = caminho_final(self.settings.directory, rel, reutilizar_sufixo=True)
         result = await self.download_playlist_tracks(
             playlist.title,
             tracks,

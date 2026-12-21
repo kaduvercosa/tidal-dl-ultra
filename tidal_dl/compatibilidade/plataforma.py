@@ -418,8 +418,8 @@ def truncar_componente_bytes(nome: str, limite: int = LIMITE_COMPONENTE_BYTES) -
     Trunca no meio (``começo...fim``) para o fim do nome -- qualidade,
     ``[FLAC 24/96]``, versão -- continuar legível.
     """
-    if _nucleo is not None:
-        return str(_nucleo.truncar_componente_bytes(nome, limite))
+    # Local sempre: com limite pequeno (12-15) a extensão continua
+    # preservada -- sem ela a gravação de tags rejeita o arquivo.
     texto = unicodedata.normalize("NFC", str(nome))
     if _bytes(texto) <= limite:
         return texto
@@ -428,6 +428,11 @@ def truncar_componente_bytes(nome: str, limite: int = LIMITE_COMPONENTE_BYTES) -
         raiz, ext = texto, ""
     orcamento = limite - _bytes(ext) - 3
     if orcamento < 8:
+        if ext and limite > _bytes(ext) + 3:
+            inicio = _cortar_bytes(raiz, limite - _bytes(ext) - 3)
+            return f"{inicio}...{ext}" if inicio else f"...{ext}"
+        if ext and limite > _bytes(ext):
+            return _cortar_bytes(raiz, limite - _bytes(ext)) + ext
         return _cortar_bytes(texto, limite) or "_"
     inicio = _cortar_bytes(raiz, (orcamento * 2) // 3)
     resto = orcamento - _bytes(inicio)
@@ -556,13 +561,25 @@ def ajustar_caminho_total(
     return montar()
 
 
-def caminho_final(base: str, relativo: str, *, sistema: str | None = None) -> str:
+def caminho_final(
+    base: str,
+    relativo: str,
+    *,
+    sistema: str | None = None,
+    reutilizar_sufixo: bool = False,
+) -> str:
     """Caminho de destino pronto: orçamento + colisão resolvida.
 
     Colisão só é resolvida contra nome DIFERENTE que o sistema
     enxerga como o mesmo (caixa/NFC-NFD): o próprio caminho já
     existente é o arquivo da retomada/dedup e volta como veio --
     quem decide pular/sobrescrever é o downloader, não esta função.
+    Exceção: nome encurtado pelo orçamento que já existe pode ser de
+    OUTRO item que encurtou para o mesmo nome; aí vale o próximo
+    sufixo livre (a identidade do existente é conferida no dedup).
+    ``reutilizar_sufixo`` (pasta de álbum/playlist): a pasta com
+    sufixo já criada é reutilizada em vez de ganhar outro sufixo a
+    cada sincronização.
     """
     ajustado = ajustar_caminho_total(base, relativo, sistema=sistema)
     pasta = os.path.dirname(os.path.abspath(ajustado))
@@ -570,10 +587,25 @@ def caminho_final(base: str, relativo: str, *, sistema: str | None = None) -> st
         nomes = os.listdir(pasta)
     except OSError:
         return ajustado
-    alvo = chave_colisao(os.path.basename(ajustado))
-    if any(nome == os.path.basename(ajustado) for nome in nomes):
-        return ajustado  # ele mesmo: retomada, sem sufixo
+    folha = os.path.basename(ajustado)
+    alvo = chave_colisao(folha)
+    pedido = os.path.basename(str(relativo).replace("\\", "/").rstrip("/"))
+    if any(nome == folha for nome in nomes):
+        # Encurtado pelo orçamento (folha menor que o pedido NFC) pode
+        # ser de outro item: próximo sufixo livre. Igual (inclusive
+        # pedido em NFD) é ele mesmo: retomada, sem sufixo.
+        encurtado = len(folha) < len(unicodedata.normalize("NFC", pedido))
+        if not encurtado or reutilizar_sufixo:
+            return ajustado
+        return resolver_colisao(ajustado, [os.path.join(pasta, nome) for nome in nomes])
     if any(chave_colisao(nome) == alvo for nome in nomes):
+        raiz, ext = os.path.splitext(folha)
+        if reutilizar_sufixo:
+            for nome in nomes:
+                if chave_colisao(nome) == chave_colisao(f"{raiz} (2){ext}") and os.path.isdir(
+                    os.path.join(pasta, nome)
+                ):
+                    return os.path.join(pasta, nome)
         return resolver_colisao(ajustado, [os.path.join(pasta, nome) for nome in nomes])
     return ajustado
 
@@ -820,8 +852,12 @@ def texto_sem_segredos(texto: str) -> str:
     # secretos dos hooks do tidal (webhook_url/ntfy).
     linhas: list[str] = []
     redigindo = False
+    recuo_chave = 0
     for linha in texto.splitlines():
-        if redigindo and linha[:1] in (" ", "\t") and linha.strip():
+        # Continuação de valor é recuo MAIOR que o da chave; opção
+        # seguinte com o mesmo recuo é preferência, não segredo.
+        recuo = len(linha) - len(linha.lstrip(" \t"))
+        if redigindo and linha.strip() and recuo > recuo_chave:
             continue
         redigindo = False
         casamento = _RE_LINHA_CHAVE.match(linha)
@@ -829,6 +865,7 @@ def texto_sem_segredos(texto: str) -> str:
             chave = casamento.group("chave").strip().lower()
             if chave in _CHAVES_SECRETAS or _RE_SENSIVEL.search(chave):
                 redigindo = True
+                recuo_chave = len(casamento.group("recuo"))
                 if casamento.group("valor").strip():
                     linha = (
                         f"{casamento.group('recuo')}{casamento.group('chave')}"

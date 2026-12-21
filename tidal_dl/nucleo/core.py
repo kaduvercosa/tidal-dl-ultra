@@ -1407,7 +1407,7 @@ class TidalDL:
         )
         from tidal_dl.compatibilidade.plataforma import caminho_final
 
-        folder = caminho_final(self.settings.directory, rel)
+        folder = caminho_final(self.settings.directory, rel, reutilizar_sufixo=True)
         result = await dl.download_playlist_tracks(
             playlist_name,
             tracks,

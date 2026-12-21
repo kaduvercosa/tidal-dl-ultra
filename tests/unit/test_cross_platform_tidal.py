@@ -488,3 +488,60 @@ def test_config_legado_windows_local_e_macos(tmp_path, monkeypatch):
     nativa.mkdir(parents=True)
     (nativa / "config.ini").write_text("[tidal]\nquality = 3\n", encoding="utf-8")
     assert utils.get_config_paths()["config_file"] == str(nativa / "config.ini")
+
+
+def test_truncar_limite_pequeno_preserva_extensao():
+    for limite in (12, 13, 14, 15):
+        cortado = ponte.truncar_componente_bytes("Nome Muito Longo Da Faixa.flac", limite)
+        assert cortado.endswith(".flac"), (limite, cortado)
+        assert len(cortado.encode("utf-8")) <= limite
+
+
+def test_copia_interrompida_nao_deixa_parcial(tmp_path, monkeypatch):
+    import shutil as _shutil
+
+    from tidal_dl.downloads.downloader import _publish_no_replace
+
+    staged = tmp_path / ".tidal-stage-x.flac"
+    staged.write_bytes(b"audio completo")
+    destino = tmp_path / "01. Faixa.flac"
+    monkeypatch.setattr(os, "link", lambda a, b: (_ for _ in ()).throw(OSError(1, "sem hard link")))
+
+    def copia_que_falha(origem, saida, length=0):
+        saida.write(b"parcial")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(_shutil, "copyfileobj", copia_que_falha)
+    with pytest.raises(OSError, match="No space"):
+        _publish_no_replace(str(staged), str(destino))
+    assert not destino.exists()
+
+
+def test_pasta_playlist_reutiliza_sufixo(tmp_path):
+    (tmp_path / "Playlist").mkdir()
+    (tmp_path / "Playlist (2)").mkdir()
+    # Colisão caixa: a pasta com sufixo já criada é reutilizada.
+    assert ponte.caminho_final(str(tmp_path), "playlist", reutilizar_sufixo=True) == str(
+        tmp_path / "Playlist (2)"
+    )
+
+
+def test_backup_preferencia_alinhada_apos_segredo():
+    texto = "[tidal]\n    ntfy = topico-secreto\n    quality = 2\n    directory = ~/Music\n"
+    saida = ponte.texto_sem_segredos(texto)
+    assert "topico-secreto" not in saida
+    assert "quality = 2" in saida and "directory = ~/Music" in saida
+
+
+def test_existente_encurtado_de_outra_faixa_nao_pula(tmp_path):
+    from tidal_dl.downloads.downloader import Downloader
+
+    base = "01. " + "Nome Muito Longo " * 20
+    gravado = ponte.caminho_final(str(tmp_path), base + ".flac")
+    with open(gravado, "wb") as arquivo:
+        arquivo.write(b"audio de outra faixa sem tag")
+    downloader = object.__new__(Downloader)
+    # Sem prova de identidade (tag), não pula: baixa e publica com sufixo.
+    assert downloader._existing(str(tmp_path), base, track_id=999) is None
+    destino = ponte.caminho_final(str(tmp_path), base + ".flac")
+    assert destino != gravado and destino.endswith("(2).flac")

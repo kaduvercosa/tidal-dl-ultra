@@ -96,19 +96,21 @@ def get_config_paths() -> dict:
     # sempre (ver perfil.py).
     from tidal_dl.configuracao import perfil
 
-    config_path = perfil.subpasta(os.path.join(config_dir, "tidal-dl"))
+    raiz_nativa = os.path.join(config_dir, "tidal-dl")
+    config_path = perfil.subpasta(raiz_nativa)
     if not os.environ.get("CONFIG_DIR") and not ios_home and not is_ios():
-        # Instalação anterior na pasta legada e nada na nativa: continua
-        # na legada (config, sessão, bancos e fila juntos), sem mover
-        # nem apagar nada. Instalação nova nasce na nativa.
-        if not os.path.isfile(os.path.join(config_path, "config.ini")):
+        # Instalação anterior na pasta legada e nada na nativa: a árvore
+        # inteira continua na legada (config, sessão, bancos, fila e
+        # perfis novos juntos), sem mover nem apagar nada. A decisão é
+        # pelo config do perfil PADRÃO: perfil novo nasce ao lado dos
+        # outros, e `config perfis` lista todos da mesma raiz.
+        if not os.path.isfile(os.path.join(raiz_nativa, "config.ini")):
             for legada in _pastas_config_legadas():
-                legada_perfil = perfil.subpasta(legada)
-                if os.path.abspath(legada_perfil) != os.path.abspath(config_path) and os.path.isfile(
-                    os.path.join(legada_perfil, "config.ini")
+                if os.path.abspath(legada) != os.path.abspath(raiz_nativa) and os.path.isfile(
+                    os.path.join(legada, "config.ini")
                 ):
                     config_dir = os.path.dirname(legada)
-                    config_path = legada_perfil
+                    config_path = perfil.subpasta(legada)
                     break
     return {
         "config_dir": config_dir,
