@@ -480,6 +480,16 @@ def test_destrinchar_comentario_legado_mp3_pipe():
     campos = {"comentario": COMMENT_LEGADO_MP3}
     assert inspect_data.link_do_arquivo(campos, "tidal") == URL_TIDAL
     assert inspect_data.link_do_arquivo(campos, "album") == URL_ALBUM
+    # Compacto, sem espaço após os dois-pontos (devin-ai PR #119): o
+    # --abrir aceitava antes do destrinchamento e continua aceitando.
+    compacto = f"Fonte:Tidal | Faixa Tidal:{URL_TIDAL} | Letra:LRCLIB (sincronizada)"
+    assert inspect_data.destrinchar_comentario(compacto) == [
+        ("Fonte", "Tidal"),
+        ("Faixa Tidal", URL_TIDAL),
+        ("Letra", "LRCLIB (sincronizada)"),
+    ]
+    assert inspect_data.link_do_arquivo({"comentario": compacto}, "tidal") == URL_TIDAL
+    assert inspect_data.link_do_arquivo({"comentario": f"Faixa Tidal:{URL_TIDAL}"}, "tidal") == URL_TIDAL
 
 
 @pytest.mark.parametrize("largura", [40, 80])

@@ -393,13 +393,16 @@ _ROTULOS_COMENTARIO = (
     "Letra",
 )
 _ROTULOS_RE = "|".join(re.escape(rotulo) for rotulo in _ROTULOS_COMENTARIO)
-_RE_COMENTARIO_AGARRADO = re.compile(r"\s+(?=(?:" + _ROTULOS_RE + r"):\s)")
+# Espaço após os dois-pontos é opcional nos rótulos conhecidos: COMMENT
+# compacto ("Faixa Tidal:https://...") também separa e abre o link.
+_RE_COMENTARIO_AGARRADO = re.compile(r"\s+(?=(?:" + _ROTULOS_RE + r"):\s*)")
 # COMMENT legado (MP3 antigo): as partes vinham juntadas com " | " em
 # vez de quebra de linha ("Fonte: Tidal | ... | Faixa Tidal: https://...
 # | Letra: ..."). O separador só corta antes de rótulo conhecido: o
 # " | Solicitada: org" da linha da capa embutida continua dentro dela.
-_RE_COMENTARIO_PIPE = re.compile(r"\s*\|\s*(?=(?:" + _ROTULOS_RE + r"):\s)")
-_RE_COMENTARIO_INICIO = re.compile(r"^(?:" + _ROTULOS_RE + r"):\s")
+_RE_COMENTARIO_PIPE = re.compile(r"\s*\|\s*(?=(?:" + _ROTULOS_RE + r"):\s*)")
+_RE_COMENTARIO_INICIO = re.compile(r"^(?:" + _ROTULOS_RE + r"):\s*")
+_RE_LINHA_CONHECIDA = re.compile(r"^(" + _ROTULOS_RE + r"):\s*(.*)$")
 _RE_LINHA_COMENTARIO = re.compile(r"^([^:]{1,40}):\s+(.*)$")
 
 
@@ -442,7 +445,7 @@ def destrinchar_comentario(texto: Any) -> list:
         if not linha:
             saida.append(("", ""))
             continue
-        achou = _RE_LINHA_COMENTARIO.match(linha)
+        achou = _RE_LINHA_CONHECIDA.match(linha) or _RE_LINHA_COMENTARIO.match(linha)
         if achou and "://" not in achou.group(1):
             # Separador legado que sobrou no fim do valor ("Tidal |").
             valor = re.sub(r"\s*\|\s*$", "", achou.group(2).strip())
