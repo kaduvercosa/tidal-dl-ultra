@@ -1,0 +1,90 @@
+name: Canário -- API do Tidal
+
+# Roda sozinho, num horário fixo, sem precisar de push/PR nenhum. Ajuste
+# o cron como quiser -- "0 9 * * *" = todo dia às 9h UTC (~6h em
+# horário de Brasília). Sintaxe: minuto hora dia mês dia-da-semana.
+# Mesmo desenho do canary.yaml do qobuz-dl-ultra.
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:  # botão manual, pra testar sem esperar o horário
+
+permissions:
+  contents: read
+
+jobs:
+  canario:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Instala o projeto
+        run: pip install -e .
+
+      - name: Roda o health-check de autenticação (sem conta)
+        id: canario
+        run: PYTHONPATH=. python tools/canary_check.py
+
+      - name: Roda o health-check de sessão + busca + metadata + playback
+        id: canario_busca
+        if: always() && steps.canario.outcome != 'cancelled'
+        env:
+          TIDAL_ACCESS_TOKEN: ${{ secrets.TIDAL_ACCESS_TOKEN }}
+          TIDAL_REFRESH_TOKEN: ${{ secrets.TIDAL_REFRESH_TOKEN }}
+          TIDAL_USER_ID: ${{ secrets.TIDAL_USER_ID }}
+          TIDAL_COUNTRY_CODE: ${{ secrets.TIDAL_COUNTRY_CODE }}
+          TIDAL_AUTH_METHOD: ${{ secrets.TIDAL_AUTH_METHOD }}
+        run: PYTHONPATH=. python tools/canary_check_busca.py
+
+      # -----------------------------------------------------------------
+      # NOTIFICAÇÃO POR E-MAIL -- duas camadas, redundantes de propósito:
+      #
+      # 1) GitHub já manda e-mail sozinho quando um workflow agendado
+      #    falha, SE a notificação de "Actions" estiver ligada nas suas
+      #    configurações pessoais do GitHub (Settings -> Notifications ->
+      #    Actions -> "Send notifications for failed workflows only" ou
+      #    "all"). Isso não exige NENHUM secret nem passo extra -- só
+      #    conferir se está marcado.
+      #
+      # 2) O passo abaixo manda um e-mail explícito via SMTP, que funciona
+      #    independente da configuração de notificação do GitHub.
+      #    `if: failure()` dispara se QUALQUER passo anterior falhar --
+      #    canario (auth) OU canario_busca (sessão+busca) -- então em dia
+      #    normal (tudo ok) não gera e-mail nenhum, sem spam diário.
+      #
+      #    Exige secrets no repo (Settings -> Secrets and variables ->
+      #    Actions): EMAIL_USERNAME, EMAIL_PASSWORD (senha de app, não a
+      #    senha normal da conta), EMAIL_TO, e os TIDAL_* do passo acima
+      #    (recomendo uma conta separada só pra isso). Se você já confiou
+      #    na camada 1, pode simplesmente apagar este passo.
+      - name: Envia e-mail de alerta (só se algum canário falhou)
+        if: failure()
+        uses: dawidd6/action-send-mail@v23
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          username: ${{ secrets.EMAIL_USERNAME }}
+          password: ${{ secrets.EMAIL_PASSWORD }}
+          subject: "🚨 tidal-dl-ultra: possível mudança na API do Tidal"
+          to: ${{ secrets.EMAIL_TO }}
+          from: Canário tidal-dl-ultra
+          body: |
+            Um dos health-checks agendados contra a API do Tidal falhou:
+
+              - tools/canary_check.py         (device_authorization + URL PKCE, sem conta)
+              - tools/canary_check_busca.py   (sessão + busca + metadata + playback)
+
+            Isso normalmente significa que o Tidal mudou algo do lado de
+            fora -- formato da auth, da busca/metadata ou do playback.
+            Se a mensagem disser "sessão recusada" ou "refresh_token",
+            é o token do secret que expirou/rotacionou, não a API.
+
+            Ver o log completo (com a mensagem de erro exata de qual dos
+            dois falhou) em:
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
