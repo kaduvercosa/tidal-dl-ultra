@@ -151,7 +151,8 @@ def check_config(config_file: str) -> list[Check]:
     try:
         from tidal_dl.configuracao.settings import TidalDLSettings
 
-        TidalDLSettings.from_config(config_file).validate()
+        # Diagnóstico não grava: autocorreção só em memória aqui.
+        TidalDLSettings.from_config(config_file, persistir=False).validate()
         out.append(Check(PASS, "Valores do config", "válidos"))
     except Exception as exc:
         out.append(Check(FAIL, "Valores do config", str(exc)))

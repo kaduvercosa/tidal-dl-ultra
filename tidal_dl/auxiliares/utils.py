@@ -151,9 +151,12 @@ def caminho_portatil_container_antigo(caminho: Any) -> Optional[str]:
 
     Devolve ``None`` (nada a corrigir, valor preservado como está)
     para: container atual, ``~/...``/relativo/``$PWD``, caminho de
-    container sem o sufixo ``Documents`` e destino externo
-    (iCloud/Arquivos, volume) mesmo indisponível -- externo não é
-    remapeado nem regravado por cima da escolha da pessoa.
+    container sem o sufixo ``Documents``, destino externo
+    (iCloud/Arquivos, volume) mesmo indisponível e destino de outro
+    container que comprovadamente existe (pasta de outro app exposta
+    no Arquivos, ou container ainda vivo) -- só UUID de container que
+    não existe mais é instalação antiga; o resto não é remapeado nem
+    regravado por cima da escolha da pessoa.
     """
     if not is_ios():
         return None
@@ -175,6 +178,8 @@ def caminho_portatil_container_antigo(caminho: Any) -> Optional[str]:
         return None  # container sem sufixo Documents/...: preservado
     if partes[0] == _uuid_container_atual():
         return None  # container atual, mesmo fora da base TIDAL_DL_IOS_HOME
+    if os.path.isdir(normalizado):
+        return None  # destino acessível (outro app/container vivo): preservado
     sufixo = partes[2:]
     return "~/Documents" + ("/" + "/".join(sufixo) if sufixo else "")
 
@@ -233,6 +238,14 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
             ):
                 # Documents do container atual já vale como está, mesmo
                 # fora da base TIDAL_DL_IOS_HOME (que pode ser subpasta).
+                return normalizado
+            if (
+                resto_container is not None
+                and (resto_container == "Documents" or resto_container.startswith("Documents/"))
+                and os.path.isdir(normalizado)
+            ):
+                # Destino de outro container que existe (pasta de outro
+                # app no Arquivos): escolha válida, sem remapear.
                 return normalizado
             if resto_container is not None:
                 # Container antigo (UUID trocado na reinstalação do

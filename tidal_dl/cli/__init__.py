@@ -96,6 +96,47 @@ DOWNLOAD_CMDS = {
 } | SYNC
 
 
+def _persistir_offline(command: str, args) -> bool:
+    """A leitura offline pode regravar o config (autocorreção iOS)?
+
+    Só fluxos que gravam de verdade: simulação (``--dry-run``),
+    diagnóstico sem ``--fix``, ``cleanup`` sem ``--apagar`` e comandos
+    de leitura (stats/scan/library/inspect/duplicates/completion/
+    update/logout/config show|get|path|perfis) não alteram o
+    config.ini -- a correção vale só em memória neles.
+    """
+    if getattr(args, "dry_run", False):
+        return False
+    if command in ("doctor", "check"):
+        return bool(getattr(args, "fix", False))
+    if command in ("cleanup", "clean"):
+        return bool(getattr(args, "apagar", False))
+    if command in (
+        "stats",
+        "scan",
+        "library-scan",
+        "library",
+        "lib",
+        "inspect",
+        "duplicates",
+        "dups",
+        "completion",
+        "update",
+        "upgrade",
+        "logout",
+    ):
+        return False
+    if command in ("config", "cfg") and getattr(args, "acao", None) in (
+        None,
+        "show",
+        "get",
+        "path",
+        "perfis",
+    ):
+        return False
+    return True
+
+
 def _load_settings(paths: dict, args) -> TidalDLSettings:
     # --dry-run simula sem gravar nada: nem a autocorreção de
     # container iOS antigo regrava o config (vale só em memória).
@@ -735,7 +776,7 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
         return 0
     if acao == "show":
         try:
-            st = TidalDLSettings.from_config(cfg_file)
+            st = TidalDLSettings.from_config(cfg_file, persistir=False)
         except ConfigError as exc:
             ui.warn(f"{exc} -- mostrando os padrões.")
             st = TidalDLSettings()
@@ -1276,7 +1317,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # sem assistente de primeira execução.
     if getattr(args, "show_config", False):
         try:
-            settings = TidalDLSettings.from_config(paths["config_file"])
+            settings = TidalDLSettings.from_config(paths["config_file"], persistir=False)
         except ConfigError as exc:
             ui.warn(f"{exc} -- mostrando os padrões.")
             settings = TidalDLSettings()
@@ -1353,7 +1394,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         from tidal_dl.ui.welcome import print_welcome
 
         try:
-            settings = TidalDLSettings.from_config(paths["config_file"])
+            settings = TidalDLSettings.from_config(paths["config_file"], persistir=False)
         except ConfigError:
             settings = TidalDLSettings()
         if settings.accent_color:
@@ -1364,10 +1405,11 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     try:
         if command in OFFLINE or command == "login":
             settings = (
-                # --dry-run (tags/lyrics/organize...) não grava nada,
-                # nem a autocorreção de container iOS antigo.
+                # Simulação/diagnóstico/leitura não gravam nada, nem a
+                # autocorreção de container iOS antigo (ver
+                # _persistir_offline); ela vale só em memória nesses.
                 TidalDLSettings.from_config(
-                    paths["config_file"], persistir=not getattr(args, "dry_run", False)
+                    paths["config_file"], persistir=_persistir_offline(command, args)
                 )
                 if os.path.exists(paths["config_file"])
                 else TidalDLSettings()

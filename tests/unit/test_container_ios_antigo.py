@@ -321,3 +321,44 @@ def test_ios_home_relativo_nao_duplica_base_no_doctor_fix(ios, tmp_path, monkeyp
     assert any(f.name == "Pasta de downloads" and f.ok for f in fixes)
     assert (tmp_path / "DadosTidal" / "Musica").is_dir()
     assert not (tmp_path / "DadosTidal" / "DadosTidal").exists()
+
+
+def test_container_de_outro_app_existente_preservado(ios, tmp_path):
+    # devin-ai PR #106: pasta de outro app exposta no Arquivos também mora
+    # em Containers/Data/Application/<UUID>/Documents; se ela existe, é
+    # destino válido escolhido -- não é instalação antiga do a-Shell.
+    outro = tmp_path / "Containers" / "Data" / "Application" / "UUID-OUTRO" / "Documents" / "Biblioteca"
+    outro.mkdir(parents=True)
+    assert utils.caminho_portatil_container_antigo(str(outro)) is None
+    assert utils.normalizar_pasta_download(str(outro)) == str(outro)
+    original = f"[tidal]\ndirectory = {outro}\n"
+    caminho = _gravar_config(tmp_path / "cfg", original)
+    settings = TidalDLSettings.from_config(str(caminho))
+    assert caminho.read_text(encoding="utf-8") == original
+    assert settings.directory == str(outro)
+
+
+def test_doctor_e_cleanup_sem_gravar_nao_regravam_config(ios, tmp_path, monkeypatch, capsys):
+    # devin-ai PR #106: diagnóstico/simulação prometem não gravar; a
+    # autocorreção vale só em memória até um fluxo de escrita.
+    import asyncio
+
+    from tidal_dl import cli
+
+    pasta_cfg = tmp_path / "cfgdir" / "tidal-dl"
+    caminho = _gravar_config(pasta_cfg, f"[tidal]\ndirectory = {ANTIGO}/TidalDownloads\n")
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "cfgdir"))
+    original = caminho.read_text(encoding="utf-8")
+    os.utime(caminho, (1_000_000, 1_000_000))
+    assert asyncio.run(cli.async_main(["doctor", "--json"])) == 0
+    capsys.readouterr()
+    assert caminho.read_text(encoding="utf-8") == original
+    assert caminho.stat().st_mtime == 1_000_000
+    assert asyncio.run(cli.async_main(["cleanup"])) == 0
+    capsys.readouterr()
+    assert caminho.read_text(encoding="utf-8") == original
+    assert caminho.stat().st_mtime == 1_000_000
+    # Com --fix, o diagnóstico pode gravar e a autocorreção persiste.
+    assert asyncio.run(cli.async_main(["doctor", "--fix", "--json"])) == 0
+    capsys.readouterr()
+    assert "directory = ~/Documents/TidalDownloads" in caminho.read_text(encoding="utf-8")
