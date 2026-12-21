@@ -416,21 +416,21 @@ def _listar_perfis(cfg_file: str, como_json: bool) -> int:
             }
         )
         return 0
-    ap = ui.apresentacao()
-    ap.emitir(
-        ap.painel(
-            "PERFIS",
-            pares=[("Em uso", ativo or "padrão")],
-            linhas=[
-                None,
-                f"{'*' if ativo is None else ' '} padrão",
-                *(f"{'*' if nome == ativo else ' '} {nome}" for nome in existentes),
-                None,
-                "Um perfil novo nasce na primeira vez que você o usa.",
-            ],
-        ),
-        ap.comando_sugerido("tidal-dl --perfil NOME <comando>", rotulo="Use outro perfil com"),
+    # Igual ao qobuz: um Painel só, comando sugerido dentro da caixa.
+    painel = ui.painel("PERFIS")
+    painel.kv("Em uso", ativo or "padrão")
+    painel.rule()
+    painel.text(f"{'*' if ativo is None else ' '} padrão")
+    for nome in existentes:
+        painel.text(f"{'*' if nome == ativo else ' '} {nome}")
+    painel.rule()
+    painel.detail(
+        ui.colorir_rotulo("Use outro perfil com:", ui.padrao)
+        + " "
+        + ui.colorir_rotulo("tidal-dl --perfil NOME <comando>", ui.padrao)
     )
+    painel.detail("Um perfil novo nasce na primeira vez que você o usa.")
+    painel.emit()
     return 0
 
 
@@ -692,9 +692,13 @@ def _preferencias(cfg_file: str, como_json: bool) -> int:
         ui.error(f"Não alterei nada: {exc}")
         return 1
 
-    ui.emit_always(f"Preferências salvas em {cfg_file}.")
+    # Igual ao qobuz: painel PREFERÊNCIAS SALVAS, sem linhas soltas.
+    painel = ui.painel("PREFERÊNCIAS SALVAS")
+    painel.kv("Arquivo", cfg_file)
+    painel.kv("Opções alteradas", str(len(itens_pendentes)))
     for item in itens_pendentes:
-        ui.emit_always(f"  {item['rotulo']}: {_rotulo_preferencia(item, pendentes[item['chave']])}")
+        painel.kv(item["rotulo"], _rotulo_preferencia(item, pendentes[item["chave"]]))
+    painel.emit()
     return 0
 
 
@@ -791,8 +795,14 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
                 extras=CHAVES_EXTRAS,
             )
             if chave.lower() == "accent_color":
+                # Painel já na cor nova: o usuário vê o accent aplicado.
                 ui.configure(accent=valor)
-            ui.ok(f"{chave.lower()} = {valor}" + (f" (antes: {antigo})" if antigo is not None else " (nova)"))
+            # Igual ao qobuz: painel OPÇÃO ALTERADA (Opção/Antes/Agora em
+            # accent_color), sem a linha verde solta de antes.
+            antes = "(nova)" if antigo is None else (antigo if antigo != "" else "(vazio)")
+            ui.painel("OPÇÃO ALTERADA").kv("Opção", f"[{SECTION}] {chave.lower()}").kv(
+                "Antes", antes
+            ).kv("Agora", valor if valor != "" else "(vazio)").emit()
             return 0
         if acao == "completar":
             # Canônico (igual ao qobuz): painel/JSON com o que entrou,
@@ -811,32 +821,23 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
                     }
                 )
                 return 0
-            ap = ui.apresentacao()
+            # Igual ao qobuz: Painel com divisória entre o cabeçalho, as
+            # chaves que entraram e o aviso final.
             if not acrescentadas:
-                ap.emitir(
-                    ap.painel(
-                        "CONFIG COMPLETO",
-                        pares=[
-                            ("Arquivo", cfg_file),
-                        ],
-                        linhas=[
-                            "Todas as opções já estão no config.ini. Nada foi alterado.",
-                        ],
-                    )
-                )
+                ui.painel("CONFIG COMPLETO").kv("Arquivo", cfg_file).detail(
+                    "Todas as opções já estão no config.ini. Nada foi alterado."
+                ).emit()
                 return 0
-            ap.emitir(
-                ap.painel(
-                    "CONFIG COMPLETADO",
-                    pares=[
-                        ("Arquivo", cfg_file),
-                        ("Seção", f"[{SECTION}]"),
-                        ("Acrescentadas", len(acrescentadas)),
-                        *((chave, valor if valor != "" else "(vazio)") for chave, valor in novas.items()),
-                    ],
-                    linhas=["Nenhuma opção que já existia foi alterada."],
-                )
-            )
+            painel = ui.painel("CONFIG COMPLETADO")
+            painel.kv("Arquivo", cfg_file)
+            painel.kv("Seção", f"[{SECTION}]")
+            painel.kv("Acrescentadas", str(len(acrescentadas)))
+            painel.rule()
+            for chave_nova, valor_novo in novas.items():
+                painel.kv(chave_nova, valor_novo if valor_novo != "" else "(vazio)")
+            painel.rule()
+            painel.detail("Nenhuma opção que já existia foi alterada.")
+            painel.emit()
             return 0
     except (ErroConfig, OSError) as exc:
         ui.error(str(exc))
