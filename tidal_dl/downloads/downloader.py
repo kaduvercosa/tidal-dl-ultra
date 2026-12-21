@@ -5023,7 +5023,13 @@ class Downloader:
             1,
         )
         inicio = time.monotonic()
-        track_result = await self._download_video_one(video, video_dir, indice=ui.format_index(1, 1))
+        # Vídeo avulso também sob o guard: limpa abort_event de uma
+        # operação anterior no mesmo processo (fila) e instala o
+        # handler de Ctrl+C, como álbum/faixa/playlist já faziam.
+        with progress.sigint_guard():
+            track_result = await self._download_video_one(
+                video, video_dir, indice=ui.format_index(1, 1)
+            )
         result.tracks = [track_result]
         result.skipped = track_result.skipped
         track_result.item_kind, track_result.item_index, track_result.item_total = "vídeo", 1, 1

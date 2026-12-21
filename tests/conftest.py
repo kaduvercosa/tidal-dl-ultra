@@ -229,6 +229,21 @@ def _restaura_estado_do_ui():
 
 
 @pytest.fixture(autouse=True)
+def _abort_event_limpo():
+    """`abort_event` global não vaza entre testes (pytest-randomly).
+
+    Um teste de Ctrl+C deixa o evento ligado; sem limpar, o próximo
+    download (ex.: vídeo avulso) aborta com KeyboardInterrupt e o
+    pytest encerra a sessão inteira no meio.
+    """
+    from tidal_dl.ui import progress_tracker as _progress
+
+    _progress.abort_event.clear()
+    yield
+    _progress.abort_event.clear()
+
+
+@pytest.fixture(autouse=True)
 def _stdin_sem_tty(monkeypatch):
     """`sys.stdin` de todo teste é um fluxo vazio e sem TTY.
 
