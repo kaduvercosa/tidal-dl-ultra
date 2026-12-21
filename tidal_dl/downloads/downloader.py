@@ -4898,7 +4898,10 @@ class Downloader:
             if item.explicit and "🅴" not in titulo:
                 titulo = f"{titulo} 🅴"
             linhas.append(f"#EXTINF:{duracao}, {item.artist_names} - {titulo}")
-            linhas.append(os.path.relpath(path, folder))
+            # .m3u8 é formato portátil: separador sempre "/", mesmo no
+            # Windows (relpath devolve "..\..\Single\..."; players
+            # Windows aceitam "/" e o arquivo continua válido fora dele).
+            linhas.append(os.path.relpath(path, folder).replace(os.sep, "/"))
         with open(caminho, "w", encoding="utf-8") as fh:
             fh.write("\n".join(linhas) + "\n")
         return caminho

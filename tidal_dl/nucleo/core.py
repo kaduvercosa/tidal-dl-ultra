@@ -1881,9 +1881,15 @@ class TidalDL:
 
 
 def read_url_file(path: str) -> list[str]:
-    """Lê URLs de um .txt (uma por linha; ``#`` comenta)."""
+    """Lê URLs de um .txt (uma por linha; ``#`` comenta).
+
+    ``utf-8-sig`` aceita o BOM do Bloco de Notas e ``errors="replace"``
+    impede que um comentário em ANSI/cp1252 (arquivo salvo na locale
+    do Windows) derrube a leitura com UnicodeDecodeError -- as URLs
+    são ASCII e saem intactas.
+    """
     urls = []
-    with open(os.path.expanduser(path), encoding="utf-8") as fh:
+    with open(os.path.expanduser(path), encoding="utf-8-sig", errors="replace") as fh:
         for line in fh:
             line = line.split("#", 1)[0].strip()
             if line:

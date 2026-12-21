@@ -88,7 +88,9 @@ def get_config_paths() -> dict:
         if ios_home:
             config_dir = ios_home
         elif is_ios():
-            config_dir = os.path.join(os.environ["HOME"], "Documents")
+            # normpath: HOME terminando em ".../Documents/.." (shell do
+            # a-Shell) não vira ".../Documents/../Documents".
+            config_dir = os.path.normpath(os.path.join(os.environ["HOME"], "Documents"))
         else:
             config_dir = _user_config_dir()
     # Perfil de conta (--perfil NOME): outra subpasta, com config.ini,

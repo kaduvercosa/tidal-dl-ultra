@@ -142,7 +142,9 @@ def test_config_novo_e_antigo_mesmo_comportamento(tmp_path):
         assert st.allow_quality_fallback is False
         assert st.lyrics is False
         assert st.save_lrc is False
-        assert st.directory == "/tmp/musica"
+        # No Windows o normpath devolve "\tmp\musica" (raiz da unidade
+        # atual): mesma pasta, separador do sistema.
+        assert st.directory.replace(os.sep, "/") == "/tmp/musica"
         assert st.embedded_art_size == "640"
     assert st_novo.saved_art_size == "320"
     assert st_antigo.saved_art_size == "640"  # cover_size migra pros dois

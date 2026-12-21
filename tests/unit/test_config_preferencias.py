@@ -48,7 +48,8 @@ def test_preferencias_grava_em_lote_preservando_comentarios(tmp_path, monkeypatc
     conteudo = cfg.read_text(encoding="utf-8")
     assert "quality = 4" in conteudo
     assert "# comentário importante" in conteudo
-    assert os.stat(cfg).st_mode & 0o777 == 0o600
+    if os.name == "posix":  # chmod 600 não existe no Windows (ACL)
+        assert os.stat(cfg).st_mode & 0o777 == 0o600
     assert "PREFERÊNCIAS SALVAS" in capsys.readouterr().out  # painel, igual ao qobuz
 
 

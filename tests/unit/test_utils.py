@@ -83,7 +83,8 @@ def test_config_paths_autodeteccao_ashell(monkeypatch):
     monkeypatch.delenv("CONFIG_DIR", raising=False)
     monkeypatch.setenv("HOME", "/private/var/mobile/Containers/Data/Application/ABC/Documents/..")
     assert u.is_ios()
-    assert u.get_config_paths()["config_dir"].endswith("/Documents")
+    # Simulação iOS rodando no Windows: o join devolve separador "\".
+    assert u.get_config_paths()["config_dir"].replace(os.sep, "/").endswith("/Documents")
 
 
 def test_retry_async_sucesso_apos_falhas():

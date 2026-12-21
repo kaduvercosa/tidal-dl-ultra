@@ -108,9 +108,14 @@ def test_doctor_fix_chmod_e_pasta(tmp_path):
     os.chmod(cfg, 0o644)
     pasta = tmp_path / "musica"
     fixes = doctor.apply_fixes(config_file=str(cfg), directory=str(pasta))
-    assert stat.S_IMODE(os.stat(cfg).st_mode) == 0o600
     assert pasta.is_dir()
-    assert {f.name for f in fixes} == {"Permissão do config", "Pasta de downloads"}
+    if os.name == "posix":
+        # chmod 600 não existe no Windows (ACL): lá o fix de permissão
+        # nem é tentado e só a pasta entra.
+        assert stat.S_IMODE(os.stat(cfg).st_mode) == 0o600
+        assert {f.name for f in fixes} == {"Permissão do config", "Pasta de downloads"}
+    else:
+        assert {f.name for f in fixes} == {"Pasta de downloads"}
 
 
 def test_default_limit_e_sort_date():

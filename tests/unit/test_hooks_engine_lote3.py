@@ -155,7 +155,18 @@ def test_variaveis_de_ambiente_tidal():
 @pytest.mark.skipif(sys.platform == "ios", reason="a-Shell não suporta subprocesso /bin/sh")
 def test_executar_comando_env_e_stdin(tmp_path):
     destino = tmp_path / "saida.txt"
-    comando = f'cat > {tmp_path}/stdin.json; printf %s "$TIDAL_DL_TITULO" > {destino}'
+    # Comando de hook é do shell do sistema (cmd.exe no Windows não tem
+    # cat/printf/$VAR): o dublê é um script Python, que roda igual nos
+    # dois shells e prova env TIDAL_DL_* + JSON no stdin do mesmo jeito.
+    script = tmp_path / "hook.py"
+    script.write_text(
+        "import os, pathlib, sys\n"
+        "pasta = pathlib.Path(os.environ['TIDAL_DL_PASTA'])\n"
+        "(pasta / 'stdin.json').write_bytes(sys.stdin.buffer.read())\n"
+        "(pasta / 'saida.txt').write_text(os.environ['TIDAL_DL_TITULO'], encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    comando = f'"{sys.executable}" "{script}"'
     ev = {"evento": "lancamento_concluido", "titulo": "Alb", "pasta": str(tmp_path)}
     assert run(hooks.executar_comando(comando, ev, timeout=10))
     assert destino.read_text(encoding="utf-8") == "Alb"

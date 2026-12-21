@@ -391,6 +391,14 @@ def test_refresh_renovado_e_persistido(tmp_path):
 def test_read_url_file(tmp_path):
     f = tmp_path / "u.txt"
     f.write_text(
-        "# comentário\nhttps://tidal.com/browse/album/1  # inline\n\n  https://tidal.com/browse/track/2 \n"
+        "# comentário\nhttps://tidal.com/browse/album/1  # inline\n\n  https://tidal.com/browse/track/2 \n",
+        encoding="utf-8",
     )
     assert read_url_file(str(f)) == ["https://tidal.com/browse/album/1", "https://tidal.com/browse/track/2"]
+    # Arquivo salvo na locale do Windows (ANSI/cp1252, sem encoding no
+    # write_text) ou com BOM do Bloco de Notas: comentário acentuado
+    # não derruba a leitura e as URLs saem intactas.
+    f.write_bytes("# comentário\nhttps://tidal.com/browse/album/1\n".encode("cp1252"))
+    assert read_url_file(str(f)) == ["https://tidal.com/browse/album/1"]
+    f.write_bytes(b"\xef\xbb\xbfhttps://tidal.com/browse/track/2\n")
+    assert read_url_file(str(f)) == ["https://tidal.com/browse/track/2"]
