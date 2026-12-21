@@ -14,6 +14,8 @@ import asyncio as _asyncio
 import re as _re
 import sys as _sys
 import types as _types
+import urllib as urllib  # reexportado; saiu do núcleo na 0.9.2
+import urllib.parse  # noqa: F401
 from typing import Any
 
 from ultra_core.apple import capa as _nucleo
@@ -123,9 +125,6 @@ from ultra_core.apple.capa import (
 )
 from ultra_core.apple.capa import (
     unicodedata as unicodedata,
-)
-from ultra_core.apple.capa import (
-    urllib as urllib,
 )
 from ultra_core.apple.capa import (
     vocabulario_de as vocabulario_de,
@@ -242,11 +241,78 @@ class ClienteHttpTidal:
         # O cliente é do programa (api.http): quem fecha é o dono dele.
         return None
 
-    def stream(self, url: str, headers: Any = None, timeout: Any = None) -> Any:
-        """Stream cru do cliente do programa (capa em streaming, com teto)."""
+    def _guardar_generos_de_stream(self, corpo: bytes) -> None:
+        """Gênero do JSON da Apple também quando ele vem em streaming."""
+        if not corpo:
+            return
+
+        class _Resp:
+            def json(_self: Any) -> Any:
+                import json as _json
+
+                return _json.loads(corpo)
+
+        self._guardar_generos(_Resp())  # type: ignore[arg-type]
+
+    def stream(self, *args: Any, headers: Any = None, timeout: Any = None, **kw: Any) -> Any:
+        """Stream do cliente do programa, nos dois formatos de chamada.
+
+        O uso interno chama ``stream(url)`` e lê ``status``/``iter_chunks``;
+        o ultra-core 0.9.2 chama estilo httpx, ``stream("GET", url,
+        params=..., headers=..., timeout=...)``, e lê
+        ``status_code``/``aiter_bytes``. Os dois caem no mesmo stream cru.
+        """
         if self._http is None or not hasattr(self._http, "stream"):
             raise RuntimeError("cliente HTTP sem stream")
+        if len(args) == 2:  # estilo httpx: (método, url)
+            _metodo, url = args
+            params = kw.get("params")
+            if params:
+                separador = "&" if "?" in url else "?"
+                url = url + separador + urllib.parse.urlencode(params)
+            return _StreamEstiloHttpx(
+                self._http.stream(url, headers=headers, timeout=timeout),
+                ao_fechar=self._guardar_generos_de_stream,
+            )
+        (url,) = args
         return self._http.stream(url, headers=headers, timeout=timeout)
+
+
+class _StreamEstiloHttpx:
+    """Adapta o stream cru (``status``/``iter_chunks``) p/ estilo httpx."""
+
+    def __init__(self, contexto: Any, ao_fechar: Any = None):
+        self._contexto = contexto
+        self._resp: Any = None
+        self._ao_fechar = ao_fechar
+        self._corpo = bytearray()
+
+    async def __aenter__(self) -> "_StreamEstiloHttpx":
+        self._resp = await self._contexto.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc: Any) -> Any:
+        resultado = await self._contexto.__aexit__(*exc)
+        if self._ao_fechar is not None:
+            self._ao_fechar(bytes(self._corpo) or self.content)
+        return resultado
+
+    @property
+    def status_code(self) -> int:
+        return int(getattr(self._resp, "status", 0) or 0)
+
+    @property
+    def headers(self) -> dict:
+        return dict(getattr(self._resp, "headers", {}) or {})
+
+    @property
+    def content(self) -> bytes:
+        return bytes(getattr(self._resp, "content", b"") or b"")
+
+    async def aiter_bytes(self, tamanho: int = 65536) -> Any:
+        async for pedaco in self._resp.iter_chunks(tamanho):
+            self._corpo += pedaco
+            yield pedaco
 
 
 def _content_length(headers: Any) -> int | None:

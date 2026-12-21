@@ -103,7 +103,19 @@ class FakeBackend:
     async def stream(self, url, *, headers=None, timeout=None):
         self.calls.append(("STREAM", url, None, None, headers))
         if url not in self.files:
-            yield FakeStream(404, b"")
+            # Como o backend real: stream de URL qualquer vai à rede
+            # (aqui, ao handler falso), não só a arquivos registrados.
+            # O ultra-core 0.9.2 busca JSON da Apple em streaming.
+            if self.handler is None:
+                yield FakeStream(404, b"")
+                return
+            from urllib.parse import parse_qsl, urlsplit
+
+            partes = urlsplit(url)
+            params = dict(parse_qsl(partes.query))
+            limpa = partes._replace(query="").geturl()
+            resp = self.handler("GET", limpa, params, {}, headers or {})
+            yield FakeStream(resp.status, resp.content, resp.headers)
             return
         data = self.files[url]
         rng = (headers or {}).get("Range", "")
