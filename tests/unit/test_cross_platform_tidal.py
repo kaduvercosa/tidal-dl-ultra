@@ -545,3 +545,47 @@ def test_existente_encurtado_de_outra_faixa_nao_pula(tmp_path):
     assert downloader._existing(str(tmp_path), base, track_id=999) is None
     destino = ponte.caminho_final(str(tmp_path), base + ".flac")
     assert destino != gravado and destino.endswith("(2).flac")
+
+
+def test_sufixo_colisao_dentro_do_limite_de_bytes(tmp_path):
+    nome = "á" * 120 + ".flac"  # 245 bytes: sufixo estouraria sem encurtar
+    (tmp_path / nome).write_bytes(b"x")
+    destino = ponte.caminho_final(str(tmp_path), "Á" * 120 + ".flac")
+    assert destino.endswith("(2).flac")
+    assert len(os.path.basename(destino).encode("utf-8")) <= 255
+
+
+def test_retomada_acha_faixa_com_sufixo(tmp_path):
+    from tidal_dl.downloads.downloader import Downloader
+
+    base = "01. " + "Nome Muito Longo " * 20
+    ajustado = ponte.ajustar_caminho_total(str(tmp_path), base + ".flac")
+    com_sufixo = ponte.resolver_colisao(ajustado, [ajustado])
+    with open(com_sufixo, "wb") as arquivo:
+        arquivo.write(b"audio mp4 sem tag")
+    downloader = object.__new__(Downloader)
+    # MP4 sem TIDALTRACKID: o nome encurtado com sufixo é a retomada.
+    assert downloader._existing(str(tmp_path), base, track_id=999) is None  # flac exige prova
+    base_mp4 = base
+    ajustado_mp4 = ponte.ajustar_caminho_total(str(tmp_path), base_mp4 + ".mp4")
+    com_sufixo_mp4 = ponte.resolver_colisao(ajustado_mp4, [ajustado_mp4])
+    with open(com_sufixo_mp4, "wb") as arquivo:
+        arquivo.write(b"audio mp4 sem tag")
+    achado = downloader._existing(str(tmp_path), base_mp4, track_id=999)
+    assert achado == com_sufixo_mp4
+
+
+def test_perfil_so_na_pasta_legada(tmp_path, monkeypatch):
+    from tidal_dl.auxiliares import utils
+    from tidal_dl.configuracao import perfil
+
+    legada = tmp_path / "Local" / "tidal-dl"
+    perfil_dir = legada / "perfis" / "casa"
+    perfil_dir.mkdir(parents=True)
+    (perfil_dir / "config.ini").write_text("[tidal]\nquality = 2\n", encoding="utf-8")
+    monkeypatch.delenv("CONFIG_DIR", raising=False)
+    monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
+    monkeypatch.setenv(perfil.ENV, "casa")
+    monkeypatch.setattr(utils, "_user_config_dir", lambda: str(tmp_path / "Roaming"))
+    monkeypatch.setattr(utils, "_pastas_config_legadas", lambda: [str(legada)])
+    assert utils.get_config_paths()["config_file"] == str(perfil_dir / "config.ini")

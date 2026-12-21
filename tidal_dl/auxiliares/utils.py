@@ -106,9 +106,22 @@ def get_config_paths() -> dict:
         # outros, e `config perfis` lista todos da mesma raiz.
         if not os.path.isfile(os.path.join(raiz_nativa, "config.ini")):
             for legada in _pastas_config_legadas():
-                if os.path.abspath(legada) != os.path.abspath(raiz_nativa) and os.path.isfile(
-                    os.path.join(legada, "config.ini")
-                ):
+                # Vale o config padrão, o do perfil ativo ou qualquer
+                # perfil existente na legada: quem só usava --perfil
+                # não perde acesso na atualização.
+                tem_legado = os.path.isfile(os.path.join(legada, "config.ini")) or os.path.isfile(
+                    os.path.join(perfil.subpasta(legada), "config.ini")
+                )
+                if not tem_legado:
+                    pasta_perfis = os.path.join(legada, perfil.PASTA)
+                    try:
+                        tem_legado = any(
+                            os.path.isfile(os.path.join(pasta_perfis, nome, "config.ini"))
+                            for nome in os.listdir(pasta_perfis)
+                        )
+                    except OSError:
+                        tem_legado = False
+                if os.path.abspath(legada) != os.path.abspath(raiz_nativa) and tem_legado:
                     config_dir = os.path.dirname(legada)
                     config_path = perfil.subpasta(legada)
                     break

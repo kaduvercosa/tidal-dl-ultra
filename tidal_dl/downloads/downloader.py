@@ -2438,7 +2438,10 @@ class Downloader:
             # identidade sai da tag TIDALTRACKID; sem prova, não pula.
             candidatos = [os.path.join(folder, f"{base}.{ext}")]
             try:
-                from tidal_dl.compatibilidade.plataforma import ajustar_caminho_total
+                from tidal_dl.compatibilidade.plataforma import (
+                    ajustar_caminho_total,
+                    resolver_colisao,
+                )
 
                 ajustado = ajustar_caminho_total(folder, f"{base}.{ext}")
                 if ajustado not in candidatos:
@@ -2448,19 +2451,29 @@ class Downloader:
                 resolvido = ""  # esta extensão não cabe; a próxima pode caber
             if resolvido and resolvido not in candidatos:
                 candidatos.append(resolvido)
-                raiz, extensao = os.path.splitext(resolvido)
-                # O encurtado ocupado por outra faixa empurra p/ (2)...
-                base_resolvida = os.path.join(folder, os.path.basename(resolvido))
-                if base_resolvida not in candidatos:
-                    candidatos.append(base_resolvida)
-                for numero in range(2, 6):
-                    candidatos.append(f"{raiz} ({numero}){extensao}")
+            if len(candidatos) > 1:
+                # Sufixos a partir do nome AJUSTADO (não do próximo
+                # livre), pelo mesmo resolvedor que gravou: a faixa
+                # salva como (2) é achada na retomada, com o sufixo
+                # dentro do limite de bytes.
+                base_ajustada = candidatos[1]
+                ocupados = [base_ajustada]
+                for _ in range(4):
+                    candidato = resolver_colisao(base_ajustada, ocupados)
+                    ocupados.append(candidato)
+                    if candidato not in candidatos:
+                        candidatos.append(candidato)
             for path in candidatos:
                 if not (os.path.isfile(path) and os.path.getsize(path) > 0):
                     continue
                 if os.path.basename(path) == f"{base}.{ext}" or track_id is None:
                     return path
                 if _arquivo_e_da_faixa(path, track_id):
+                    return path
+                if ext == "mp4":
+                    # MP4 do --remux none não carrega TIDALTRACKID:
+                    # sem tag p/ provar, o nome encurtado exato vale
+                    # como retomada (senão baixa de novo p/ sempre).
                     return path
         return None
 

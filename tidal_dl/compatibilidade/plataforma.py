@@ -457,8 +457,9 @@ def resolver_colisao(caminho: str, existentes: Iterable[str] | None = None) -> s
 
     Sem ``existentes``, lê a pasta do destino quando ela existe.
     """
-    if _nucleo is not None:
-        return str(_nucleo.resolver_colisao(caminho, existentes))
+    # Local sempre: o sufixo " (n)" entra DENTRO do limite de bytes do
+    # componente (encurta a raiz), senão o segundo download falha ao
+    # salvar um nome já no teto.
     destino = unicodedata.normalize("NFC", str(caminho))
     if existentes is None:
         pasta = os.path.dirname(os.path.abspath(destino))
@@ -477,8 +478,13 @@ def resolver_colisao(caminho: str, existentes: Iterable[str] | None = None) -> s
     if alvo not in ocupados:
         return destino
     raiz, ext = os.path.splitext(destino)
+    pasta_destino, folha_raiz = os.path.split(raiz)
     for numero in range(2, 1000):
-        candidato = f"{raiz} ({numero}){ext}"
+        sufixo = f" ({numero}){ext}"
+        folha = folha_raiz
+        if _bytes(folha + sufixo) > LIMITE_COMPONENTE_BYTES:
+            folha = _cortar_bytes(folha, LIMITE_COMPONENTE_BYTES - _bytes(sufixo))
+        candidato = os.path.join(pasta_destino, folha + sufixo) if pasta_destino else folha + sufixo
         chaves = {chave_colisao(candidato), chave_colisao(os.path.basename(candidato))}
         if not chaves & ocupados:
             return candidato
@@ -561,6 +567,17 @@ def ajustar_caminho_total(
     return montar()
 
 
+def _dentro_do_orcamento(caminho: str, sistema: str | None) -> str:
+    """Encurta a folha (preservando sufixo/extensão) p/ o total caber."""
+    if not eh_windows(sistema) or len(caminho) <= LIMITE_CAMINHO_WINDOWS:
+        return caminho
+    pasta, folha = os.path.split(caminho)
+    excesso = len(caminho) - LIMITE_CAMINHO_WINDOWS
+    raiz, ext = os.path.splitext(folha)
+    corte = max(4, len(raiz) - excesso)
+    return os.path.join(pasta, raiz[:corte].rstrip(" .") + ext)
+
+
 def caminho_final(
     base: str,
     relativo: str,
@@ -594,10 +611,11 @@ def caminho_final(
         # Encurtado pelo orçamento (folha menor que o pedido NFC) pode
         # ser de outro item: próximo sufixo livre. Igual (inclusive
         # pedido em NFD) é ele mesmo: retomada, sem sufixo.
-        encurtado = len(folha) < len(unicodedata.normalize("NFC", pedido))
+        encurtado = folha != unicodedata.normalize("NFC", pedido)
         if not encurtado or reutilizar_sufixo:
             return ajustado
-        return resolver_colisao(ajustado, [os.path.join(pasta, nome) for nome in nomes])
+        resolvido = resolver_colisao(ajustado, [os.path.join(pasta, nome) for nome in nomes])
+        return _dentro_do_orcamento(resolvido, sistema)
     if any(chave_colisao(nome) == alvo for nome in nomes):
         raiz, ext = os.path.splitext(folha)
         if reutilizar_sufixo:
@@ -606,7 +624,8 @@ def caminho_final(
                     os.path.join(pasta, nome)
                 ):
                     return os.path.join(pasta, nome)
-        return resolver_colisao(ajustado, [os.path.join(pasta, nome) for nome in nomes])
+        resolvido = resolver_colisao(ajustado, [os.path.join(pasta, nome) for nome in nomes])
+        return _dentro_do_orcamento(resolvido, sistema)
     return ajustado
 
 
