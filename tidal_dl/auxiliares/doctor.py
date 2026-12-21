@@ -514,7 +514,7 @@ def render(results: list[Check]) -> int:
         resumo=resumo,
         terminal=ui.padrao,
     )
-    ui.emit_always("\n" + texto)
+    ui.emit_always("\n" + texto + "\n")  # respiro antes/depois, como o qobuz
     return 1 if fails else 0
 
 
