@@ -17,7 +17,9 @@ módulo só traduz o que é do programa:
   (painel com conteúdo, pares ``rótulo: valor`` com o rótulo em accent,
   legenda de cores, bloco por item, resumo explicado): ``ui.apresentacao()``
   devolve as primitivas ligadas a este terminal e os comandos montam os
-  blocos com elas -- nada de caixa-título vazia + pares soltos.
+  blocos com elas -- nada de caixa-título vazia + pares soltos;
+- o painel ``LINKS`` clicável (OSC 8) é ponte local
+  (``tidal_dl/ui/links.py``) até o ultra-core publicar a primitiva.
 
 Uso continua o de sempre::
 
@@ -53,6 +55,7 @@ from ultra_core.ui.texto import (
 )
 
 from tidal_dl.ui.color import ACCENT
+from tidal_dl.ui.links import linhas_painel_links, link_clicavel, painel_links
 
 # A instância padrão do núcleo é o terminal do programa inteiro: um lock,
 # um estado (quiet/verbose/cor/unicode/largura), uma árvore por tarefa.
@@ -395,12 +398,15 @@ __all__ = [
     "join_meta",
     "juntar_blocos",
     "labeled_lines",
+    "link_clicavel",
+    "linhas_painel_links",
     "layout",
     "light_bar_char",
     "lyrics",
     "ok",
     "padrao",
     "painel",
+    "painel_links",
     "print_lock",
     "progress",
     "progress_ncols",

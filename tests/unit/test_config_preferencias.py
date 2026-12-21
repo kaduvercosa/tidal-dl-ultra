@@ -49,7 +49,7 @@ def test_preferencias_grava_em_lote_preservando_comentarios(tmp_path, monkeypatc
     assert "quality = 4" in conteudo
     assert "# comentário importante" in conteudo
     assert os.stat(cfg).st_mode & 0o777 == 0o600
-    assert "Preferências salvas" in capsys.readouterr().out
+    assert "PREFERÊNCIAS SALVAS" in capsys.readouterr().out  # painel, igual ao qobuz
 
 
 def test_preferencias_pode_criar_config_apos_confirmacao(tmp_path, monkeypatch):

@@ -47,7 +47,6 @@ from tidal_dl.auxiliares import inspect_data
 from tidal_dl.auxiliares.utils import encontrar_binario, human_size
 from tidal_dl.biblioteca import sentinel
 from tidal_dl.biblioteca.library_scan import is_disc_folder
-from tidal_dl.ui.color import CINZA_, RESET
 
 logger = logging.getLogger(__name__)
 
@@ -1015,16 +1014,16 @@ def _eh_url(valor: Any) -> bool:
 
 
 def _mostrar_links(links: list) -> None:
-    """Links FORA de caixa, cada URL inteira numa linha só (copiável)."""
-    if not links:
-        return
-    ui.emit("")
-    ap = ui.apresentacao()
-    ap.emitir(ap.titulo_secao("Links"))
-    for rotulo, url in links:
-        ui.emit(f"{ui.c(CINZA_)}{rotulo}{ui.c(RESET)}")
-        ui.emit(str(url).strip())
-    ui.emit("")
+    """Painel LINKS dentro do retângulo, URL clicável via OSC 8.
+
+    Desenho aprovado (igual nos irmãos): rótulo legível em accent
+    (``Faixa no Tidal:``, ``Álbum no Tidal:``, ``Artista no Tidal:``,
+    ``Faixa na Apple Music:``...) e cada link como linha lógica única
+    clicável — quebra só visualmente nos trechos da caixa, sem quebra
+    nem espaço dentro da URL. A primitiva ainda é ponte local
+    (``tidal_dl/ui/links.py``) até o ultra-core publicar a dele.
+    """
+    ui.painel_links([(str(rotulo), str(url)) for rotulo, url in links])
 
 
 def _mostrar_detalhes(detalhes: Any) -> None:
@@ -1413,10 +1412,20 @@ def abrir_link_do_arquivo(caminho: str, destino: str, abridor: Any = None) -> in
             "para derivar as link tags do COMMENT."
         )
         return 1
+    rotulo = {
+        "tidal": "Faixa no Tidal",
+        "album": "Álbum no Tidal",
+        "artista": "Artista no Tidal",
+        "qobuz": "Faixa no Qobuz",
+        "apple": "Faixa na Apple Music",
+        "apple-album": "Álbum na Apple Music",
+    }.get(destino, "Link")
     if (abridor or abrir_url)(url):
-        ui.info(f"Aberto: {url}")
+        ui.info("Link aberto.")
+        ui.painel_links([(rotulo, url)])
         return 0
-    ui.error(f"Não consegui abrir: {url}")
+    ui.error("Não consegui abrir o link. Abra manualmente:")
+    ui.painel_links([(rotulo, url)])
     return 1
 
 
