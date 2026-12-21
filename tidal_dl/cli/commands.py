@@ -407,9 +407,15 @@ def _add_provedor_arg(p) -> None:  # parser ou grupo de argumentos
     )
 
 
-def add_common_arg(p: argparse.ArgumentParser) -> None:
+def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> None:
     """Opções compartilhadas por todo comando que baixa, agrupadas por
-    assunto na ajuda (mesmos grupos do qobuz-dl-ultra)."""
+    assunto na ajuda (mesmos grupos do qobuz-dl-ultra).
+
+    ``so_videos=False`` esconde o ``--so-videos``: o sync-favorites
+    marca o álbum completo no catálogo quando o download volta sucesso,
+    e só clipes baixados não são álbum de áudio completo -- as próximas
+    sincronizações pulariam as músicas para sempre.
+    """
     p.paineis_extras = [PAINEL_CHAVES]  # type: ignore[attr-defined]
     qualidade = p.add_argument_group("qualidade e execução")
     qualidade.add_argument(
@@ -485,13 +491,14 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
         default=False,
         help="não baixa singles, EPs ou lançamentos de vários artistas (VA)",
     )
-    selecao.add_argument(
-        "--so-videos",
-        dest="so_videos",
-        action="store_true",
-        default=False,
-        help="baixa só os vídeos do álbum/playlist/artista e ignora as músicas",
-    )
+    if so_videos:
+        selecao.add_argument(
+            "--so-videos",
+            dest="so_videos",
+            action="store_true",
+            default=False,
+            help="baixa só os vídeos do álbum/playlist/artista e ignora as músicas",
+        )
     selecao.add_argument(
         "--sem-videos",
         dest="sem_videos",
@@ -997,7 +1004,9 @@ def sync_favorites_args(sub):
     )
     p.add_argument("--dry-run", action="store_true", default=False, help="só mostra o diff")
     p.add_argument("--yes", "-y", action="store_true", default=False, help="não pede confirmação")
-    add_common_arg(p)
+    # Sem --so-videos: sucesso só com clipes marcaria o álbum completo
+    # no catálogo e as músicas nunca seriam baixadas depois.
+    add_common_arg(p, so_videos=False)
     return p
 
 

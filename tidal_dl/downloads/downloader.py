@@ -931,6 +931,10 @@ class Downloader:
         # do mesmo álbum não busca álbum/capa/faixas duplicado (corrida
         # check-then-await), como a capa Apple já fazia.
         self._album_locks: dict[int, asyncio.Lock] = {}
+        # Um download por (pasta, vídeo) de cada vez: clipe repetido
+        # fora dos fluxos que já deduplicam (álbum normal) não disputa
+        # os mesmos temporários/final em paralelo.
+        self._video_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._cover_locks: dict[str, asyncio.Lock] = {}
         self._album_tracks_locks: dict[int, asyncio.Lock] = {}
         # Capa Apple por álbum: (bytes, origem) -- buscada uma vez por
@@ -1112,8 +1116,6 @@ class Downloader:
         local_settings, token = self._settings_operation()
         try:
             old_audio, old_video = local_settings.directory, local_settings.video_directory
-            audio_root = self._effective_download_root(old_audio, "áudio")
-            local_settings.directory = audio_root
             video_preflight_error = ""
             if prefetched_items is None:
                 prefetched = await self.api.get_album_with_items(album_id)
@@ -1122,6 +1124,12 @@ class Downloader:
             else:
                 prefetched = prefetched_items
             _album, _tracks, videos = prefetched
+            # --so-videos não toca a raiz de áudio (nem cria/prova a
+            # pasta): destino indisponível de música não pode travar
+            # um download que é só de clipes.
+            so_videos = bool(getattr(local_settings, "so_videos", False)) and only_track_ids is None
+            audio_root = old_audio if so_videos else self._effective_download_root(old_audio, "áudio")
+            local_settings.directory = audio_root
             video_root = old_video
             if videos:
                 video_target = old_video
@@ -3524,6 +3532,193 @@ class Downloader:
             faixas = await self._faixas_do_album(album)
         return None, metadata.total_do_disco(track, album, faixas)
 
+    @staticmethod
+    def _videos_unicos(videos: list[Video]) -> tuple[list[Video], dict[str, int]]:
+        """Vídeos sem repetição de ID + posição de cada ID na lista única.
+
+        Um job por ID: clipe repetido (playlist/álbum) disputaria os
+        mesmos temporários e o mesmo arquivo final em paralelo.
+        """
+        unicos: list[Video] = []
+        posicao: dict[str, int] = {}
+        for video in videos:
+            if str(video.id) not in posicao:
+                posicao[str(video.id)] = len(unicos)
+                unicos.append(video)
+        return unicos, posicao
+
+    @staticmethod
+    def _replicar_resultados_videos(
+        videos: list[Video], feitos: list[TrackResult], posicao: dict[str, int]
+    ) -> list[TrackResult]:
+        """Resultado por posição original, reaproveitando o job único.
+
+        A repetição é cópia própria (índice da posição) e, em sucesso,
+        conta como já existente: baixado foi uma vez só.
+        """
+        resultados: list[TrackResult] = []
+        vistos: set[str] = set()
+        for video in videos:
+            feito = feitos[posicao[str(video.id)]]
+            if str(video.id) in vistos:
+                feito = copy.copy(feito)
+                if feito.success:
+                    feito.skipped = True
+                    feito.size_bytes = 0
+                    feito.elapsed = 0.0
+            vistos.add(str(video.id))
+            resultados.append(feito)
+        for index, item in enumerate(resultados, start=1):
+            item.item_kind, item.item_index, item.item_total = "vídeo", index, len(videos)
+            item.indice = ui.format_index(index, len(videos))
+        return resultados
+
+    async def _download_album_so_videos(
+        self,
+        album: Album,
+        videos: list[Video],
+        result: AlbumResult,
+        *,
+        faixas: list[Track],
+        suppress_header: bool = False,
+        suppress_summary: bool = False,
+        video_preflight_error: str = "",
+    ) -> AlbumResult:
+        """``--so-videos`` de álbum: só os clipes, na raiz de vídeo.
+
+        Fluxo próprio de propósito: a pasta de áudio não é preparada,
+        renomeada nem regravada (sem sentinela/tracklist/report/cover
+        nela) e o álbum não entra no banco de completos -- um álbum
+        parcial continua parcial, com as pendências p/ o `retry`, e um
+        download normal depois baixa as músicas normalmente.
+        """
+        video_dir = self.album_video_folder(album)
+        result.folder = video_dir
+        unicos, posicao = self._videos_unicos(videos)
+        mode = self._configure_mode(len(unicos))
+        events.lancamento_iniciado(
+            video_dir,
+            "album",
+            album.full_title,
+            album.album_artist,
+            album.id,
+            len(videos),
+        )
+        if not suppress_header:
+            base_videos = os.path.dirname(
+                os.path.abspath(os.path.expanduser(self.settings.directory))
+            )
+            header_rows = [
+                ("Título", album.full_title),
+                ("Artista", album.album_artist),
+                ("Tipo", rotulo_tipo_lancamento(album.release_type)),
+                ("Ano", str(album.year) if album.release_date else ""),
+                ("Gravadora", album.label),
+                ("Faixas", "0 · ignoradas (--so-videos)"),
+            ]
+            if videos:
+                header_rows.append(("Vídeos", f"{len(videos)} · fora da numeração das faixas"))
+            header_rows += [
+                ("Duração", ui.format_clock(album.duration or sum(v.duration or 0 for v in videos))),
+                ("Qualidade de vídeo", self.settings.video_quality),
+                ("Modo", mode),
+                ("Destino", rotulo_destino(video_dir, base_videos)),
+            ]
+            cabecalho_download("ÁLBUM", header_rows)
+        if not videos:
+            ui.warn("Álbum sem vídeos disponíveis (--so-videos).")
+            _emitir_concluido(
+                result,
+                pasta=video_dir,
+                tipo="album",
+                tipo_lancamento=album.release_type,
+                titulo=album.full_title,
+                artista=album.album_artist,
+                item_id=album.id,
+                url=_url_tidal("album", album.id, album.url),
+                completo=False,
+            )
+            return result
+        # Capa do álbum buscada 1x e reutilizada nos vídeos (tags);
+        # cover.jpg solto, quando pedido, vai p/ a pasta de vídeos --
+        # nunca p/ a de áudio.
+        cover, cover_source = None, COVER_SOURCE_TIDAL
+        if not video_preflight_error:
+            cover, cover_source = await self._capa_com_origem(
+                album, self.settings.embedded_art_size, faixas=faixas
+            )
+            if self.settings.save_cover_file:
+                # Mesma regra do álbum normal: Apple serve embutida e
+                # solta; Tidal respeita saved_art_size.
+                cover_sol = (
+                    cover
+                    if cover_source == COVER_SOURCE_APPLE
+                    else await self._cover(album, self.settings.saved_art_size)
+                )
+                if cover_sol:
+                    os.makedirs(video_dir, exist_ok=True)
+                    with open(os.path.join(video_dir, "cover.jpg"), "wb") as fh:
+                        fh.write(cover_sol)
+                    ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
+            if cover:
+                ui.ok(f"Capa do álbum reutilizada nos vídeos · {cover_source or 'Tidal'}")
+        jobs = []
+        for video in unicos:
+            if video_preflight_error:
+                erro = f"Destino de vídeo indisponível para {video.full_title}: {video_preflight_error}"
+                ui.error(f"{erro} O vídeo não foi gravado.")
+                jobs.append(partial(_resultado_pronto, TrackResult(video.id, video.full_title, error=erro)))
+            else:
+                jobs.append(
+                    partial(
+                        self._download_video_one,
+                        video,
+                        video_dir,
+                        album=album,
+                        cover=cover,
+                        label=video.full_title,
+                        indice=ui.format_index(posicao[str(video.id)] + 1, len(videos)),
+                    )
+                )
+        inicio = time.monotonic()
+        try:
+            with progress.sigint_guard():
+                feitos = await self._rodar_jobs(jobs, _executar_job)
+        except BaseException:
+            progress.abort_event.set()
+            if not video_preflight_error and os.path.isdir(self._video_root()):
+                for root, _dirs, files in os.walk(self._video_root()):
+                    for filename in files:
+                        if filename.startswith(TMP_PREFIX):
+                            remove_quiet(os.path.join(root, filename))
+            raise
+        result.tracks = self._replicar_resultados_videos(videos, feitos, posicao)
+        ok = bool(result.tracks) and result.failed == 0
+        if not suppress_summary:
+            self._print_summary(
+                "ÁLBUM",
+                album.full_title,
+                result,
+                elapsed=time.monotonic() - inicio,
+            )
+        if not ok and not suppress_summary:
+            ui.warn(
+                f"{result.failed} vídeo(s) falharam. Rode o mesmo comando "
+                "de novo para retomar só os vídeos."
+            )
+        _emitir_concluido(
+            result,
+            pasta=video_dir,
+            tipo="album",
+            tipo_lancamento=album.release_type,
+            titulo=album.full_title,
+            artista=album.album_artist,
+            item_id=album.id,
+            url=_url_tidal("album", album.id, album.url),
+            completo=ok,
+        )
+        return result
+
     async def _download_album(
         self,
         album_id: Any,
@@ -3563,20 +3758,28 @@ class Downloader:
             is_dolby_atmos(track.audio_quality, track.audio_modes, track.media_metadata_tags)
             for track in tracks
         )
-        # Pasta provisória só com formato estimado; se o álbum já
-        # existe corrigido/parcial no disco, é lá que ele mora
-        # (retomada não duplica pasta). No retry, force_album_dir é a
-        # pasta existente -- mas a correção final vale também p/ ele.
-        pasta_provisoria = self.album_folder(album)
-        final_dir = force_album_dir or (
-            self._pasta_album_existente(album, pasta_provisoria) or pasta_provisoria
-        )
-        # Sem marcador [INCOMPLETE]/[IN PROGRESS]: _prepare_workdir
-        # recoloca o marcador de trabalho a partir do nome limpo.
-        pai_final, folha_final = os.path.split(final_dir.rstrip("/\\"))
-        final_dir = os.path.join(pai_final, _sem_marcador_pasta(folha_final))
-        result.folder = final_dir
         retry_mode = only_track_ids is not None
+        so_videos = bool(getattr(self.settings, "so_videos", False)) and not retry_mode
+        if so_videos:
+            # Nem calcular a pasta de áudio: caminho de música longo
+            # demais (limite do Windows) não pode bloquear os clipes
+            # com a pasta de vídeo válida. Filtro/blacklist abaixo já
+            # reportam o destino de vídeo.
+            final_dir = self.album_video_folder(album)
+        else:
+            # Pasta provisória só com formato estimado; se o álbum já
+            # existe corrigido/parcial no disco, é lá que ele mora
+            # (retomada não duplica pasta). No retry, force_album_dir é a
+            # pasta existente -- mas a correção final vale também p/ ele.
+            pasta_provisoria = self.album_folder(album)
+            final_dir = force_album_dir or (
+                self._pasta_album_existente(album, pasta_provisoria) or pasta_provisoria
+            )
+            # Sem marcador [INCOMPLETE]/[IN PROGRESS]: _prepare_workdir
+            # recoloca o marcador de trabalho a partir do nome limpo.
+            pai_final, folha_final = os.path.split(final_dir.rstrip("/\\"))
+            final_dir = os.path.join(pai_final, _sem_marcador_pasta(folha_final))
+        result.folder = final_dir
         # Posição 1..N de cada faixa (numeração contínua), calculada
         # antes de qualquer filtro p/ faixa pulada não renumerar o álbum.
         posicoes = {
@@ -3635,12 +3838,20 @@ class Downloader:
                         mantidas.append(track)
                 tracks = mantidas
                 videos = [v for v in videos if not selecao.na_blacklist(v.title, v.version, self._blacklist)]
-        so_videos = bool(getattr(self.settings, "so_videos", False)) and not retry_mode
         if so_videos:
-            # --so-videos: as músicas são ignoradas de verdade (nem
-            # sentinela/report as contam) e o álbum não entra no banco
-            # de completos, senão um download normal depois pularia.
-            tracks = []
+            # --so-videos tem fluxo próprio, só na raiz de vídeo: nada
+            # aqui pode preparar/renomear/gravar na pasta de áudio --
+            # num álbum parcial isso apagava a sentinela com as
+            # pendências e o `retry` não achava mais as faixas.
+            return await self._download_album_so_videos(
+                album,
+                videos,
+                result,
+                faixas=tracks,
+                suppress_header=suppress_header,
+                suppress_summary=suppress_summary,
+                video_preflight_error=video_preflight_error,
+            )
         sem_videos = bool(getattr(self.settings, "sem_videos", False)) and not retry_mode
         videos_ignorados = len(videos) if sem_videos else 0
         if sem_videos:
@@ -5056,20 +5267,23 @@ class Downloader:
             ],
         )
         inicio = time.monotonic()
+        # Um job por ID de vídeo: clipe repetido na playlist disputaria
+        # os mesmos temporários/final em paralelo (corrompe ou perde o
+        # arquivo). As posições repetidas reaproveitam o resultado.
+        unicos, posicao = self._videos_unicos(videos)
         jobs = [
             partial(
                 self._download_video_one,
                 video,
                 folder,
                 label=video.full_title,
-                indice=ui.format_index(index, len(videos)),
+                indice=ui.format_index(posicao[str(video.id)] + 1, len(videos)),
             )
-            for index, video in enumerate(videos, start=1)
+            for video in unicos
         ]
         with progress.sigint_guard():
-            result.tracks = await self._rodar_jobs(jobs, _executar_job)
-        for index, item in enumerate(result.tracks, start=1):
-            item.item_kind, item.item_index, item.item_total = "vídeo", index, len(videos)
+            feitos = await self._rodar_jobs(jobs, _executar_job)
+        result.tracks = self._replicar_resultados_videos(videos, feitos, posicao)
         self._print_summary(
             "PLAYLIST", playlist.title, result, elapsed=time.monotonic() - inicio
         )
@@ -5136,7 +5350,11 @@ class Downloader:
         token_vista = ui.begin_track_view(parallel=self._parallel)
         token_indice = ui.set_track_index(indice)
         try:
-            result = await self._download_video_inner(video, dest_dir, album=album, cover=cover, label=label)
+            trava = self._video_locks.setdefault((os.path.abspath(dest_dir), str(video.id)), asyncio.Lock())
+            async with trava:
+                result = await self._download_video_inner(
+                    video, dest_dir, album=album, cover=cover, label=label
+                )
             result.indice = indice
             ui.finish_track_view(label, success=result.success)
             events.faixa(
