@@ -217,6 +217,13 @@ class TidalAPI:
     async def get_playlist_tracks(self, uuid: str) -> list[Track]:
         return [Track.from_dict(i) for i in await self._paged_items(f"playlists/{uuid}/items")]
 
+    async def get_playlist_items(self, uuid: str) -> tuple[list[Track], list[Video]]:
+        """``(faixas, vídeos)`` da playlist, sem descartar os vídeos."""
+        entries = await self._paged_items_typed(f"playlists/{uuid}/items")
+        tracks = [Track.from_dict(d) for t, d in entries if t == "track"]
+        videos = [Video.from_dict(d) for t, d in entries if t == "video"]
+        return tracks, videos
+
     async def get_artist(self, artist_id: Any) -> dict:
         return await self.get(f"artists/{artist_id}")
 

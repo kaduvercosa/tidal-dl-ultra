@@ -431,7 +431,7 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
         "--remux",
         choices=["auto", "python", "ffmpeg", "none"],
         default=None,
-        help="como converter o DASH em FLAC (auto = Python puro, ffmpeg como plano B)",
+        help="como converter o DASH em FLAC (auto = Python puro, ffmpeg como plano B); vídeo TS sempre vira MP4",
     )
     qualidade.add_argument("--no-db", action="store_true", default=False, help="ignora o banco de dedup")
     qualidade.add_argument(
@@ -484,6 +484,13 @@ def add_common_arg(p: argparse.ArgumentParser) -> None:
         action="store_true",
         default=False,
         help="não baixa singles, EPs ou lançamentos de vários artistas (VA)",
+    )
+    selecao.add_argument(
+        "--so-videos",
+        dest="so_videos",
+        action="store_true",
+        default=False,
+        help="baixa só os vídeos do álbum/playlist/artista e ignora as músicas",
     )
     selecao.add_argument(
         "--no-m3u", action="store_true", default=False, help="não cria arquivos .m3u8 ao baixar playlists"

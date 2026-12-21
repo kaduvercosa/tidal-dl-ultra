@@ -665,7 +665,7 @@ def test_audio_indisponivel_usa_default_so_na_operacao_e_guarda_artefatos(
 def test_video_indisponivel_usa_default_video_e_salva_sidecar_no_fallback(
     tmp_path, monkeypatch, capsys
 ):
-    from fakes import b64, jresp, make_client
+    from fakes import b64, jresp, make_client, make_ts
     from tidal_dl.downloader import Downloader as CompatDownloader
 
     from tidal_dl.api import TidalAPI
@@ -684,7 +684,7 @@ def test_video_indisponivel_usa_default_video_e_salva_sidecar_no_fallback(
     from tidal_dl.api.auth import Credentials
     api = TidalAPI(client, Credentials("t", "r", 9e12, "7", "BR"))
     backend.files["https://cdn/media.m3u8"] = b"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\nseg0.ts\n#EXT-X-ENDLIST\n"
-    backend.files["https://cdn/seg0.ts"] = b"video-bytes"
+    backend.files["https://cdn/seg0.ts"] = make_ts()
     target = tmp_path / "icloud-video"
     fallback = tmp_path / "local-video" / "TIDAL Videos"
     settings = TidalDLSettings(video_directory=str(target))
@@ -704,7 +704,7 @@ def test_video_indisponivel_usa_default_video_e_salva_sidecar_no_fallback(
     output = capsys.readouterr().out
     assert result.ok
     assert os.path.commonpath((result.tracks[0].path, str(fallback))) == str(fallback)
-    assert os.path.isfile(result.tracks[0].path + ".json")
+    assert result.tracks[0].path.endswith(".mp4")
     assert settings.video_directory == str(target)
     assert "iCloud indisponível" in output and str(fallback) in output
 

@@ -85,7 +85,9 @@ Versão do pacote: `0.5.9` (`tidal_dl/__init__.py`).
   (serviço do perfil) quando o config não desliga o keyring.
 - `tidal_dl/downloads/downloader.py` + `manifest.py` + `fmp4.py` + `hls.py`:
   download DASH (FLAC em MP4 fragmentado, remux em Python puro), HLS de
-  vídeo, retomada por Range/segmento, pastas `[IN PROGRESS]`/`[INCOMPLETE]`.
+  vídeo (`ts_mp4.py`: TS sempre vira MP4 em Python puro H.264+AAC,
+  ffmpeg plano B, sem entregar `.ts`; `--so-videos` ignora as músicas
+  em álbum/playlist/artista), retomada por Range/segmento, pastas `[IN PROGRESS]`/`[INCOMPLETE]`.
   Vídeos avulsos usam `video_directory`; por padrão, `TIDAL Vídeos` é
   irmã de `directory` (música), e vídeos de álbuns ficam em
   `TIDAL Vídeos/Albums/<álbum>`. No cabeçalho de álbum multi-disco,
@@ -523,6 +525,7 @@ ReplayGain local no consumidor TIDAL desta fatia.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-21 | **`--so-videos` + vídeo TS sempre MP4:** flag de seleção (álbum/playlist/artista só vídeos, músicas ignoradas, álbum não entra no banco de completos, cabeçalho avisa); remux TS->MP4 em Python puro (`downloads/ts_mp4.py`, demux TS/PES, H.264 Annex B->avcC, AAC ADTS->esds, sem re-encode) independente de ffmpeg/`--remux`, ffmpeg plano B, falha honesta sem `.ts` final nem sidecar; validado com TS real gerado localmente (ffprobe/decode) e testes sintéticos; sem publicação, conta real/iPhone pendentes | `tidal_dl/downloads/ts_mp4.py`, `tidal_dl/downloads/downloader.py`, `tidal_dl/cli/commands.py`, `tidal_dl/configuracao/settings.py`, `tidal_dl/api/__init__.py`, `tests/unit/test_so_videos_ts_mp4.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-21 | **Release 0.5.9 preparada:** bump 0.5.8.5 → 0.5.9 reunindo o acumulado desde a 0.5.8.5 (pool/backpressure, paridade visual, COMMENT/links, desempenho em duas fatias, capa reutilizada com aviso único, canário sem conta, autocorreção de container iOS, `accent_color` nomeado); CHANGELOG fechado em 2026-12-21; pin `ultra-core>=0.9.1,<0.10` já aceita o ultra-core 0.9.2 publicado; sem tag/release nesta fatia | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-21 | **Rótulo da capa reutilizada:** álbum/playlist agrupada avisam uma vez que a capa do álbum é reutilizada em todas as faixas, sem repetir capa Apple/Tidal por faixa; avulsa mantém rótulo; reuso real já era 1 busca/download por álbum; 3 testes | `tidal_dl/downloads/downloader.py`, `tests/unit/test_capa_rotulo.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-21 | **COMMENT destrinchado + LINKS um link só no retângulo:** inspect tira o COMMENT de OUTRAS TAGS e mostra painel `COMMENT` próprio (mesma largura dos vizinhos; cada parte na sua linha, rótulo em accent, valor padrão, link com rótulo na linha anterior e URL recuada quebrando visualmente dentro da caixa; `inspect_data.destrinchar_comentario` separa também COMMENT colapsado numa linha pelos rótulos conhecidos); `ui/links.py` monta o retângulo sem vazar nem crescer — URL partida em segmentos visuais dentro da caixa, bordas intactas, cada segmento OSC 8 para a URI inteira com o mesmo `id` (correção da foto do qobuz PR #76: nada de URL fora do retângulo), largura do Painel (72; 48 no login); sem cor/espelho o fallback copiável segue igual; matriz 40/72/80 com/sem cor; confirmação do toque em cada segmento no iPhone/a-Shell pendente; sem publicação | `tidal_dl/ui/links.py`, `tidal_dl/ui/__init__.py`, `tidal_dl/auxiliares/inspect_cmd.py`, `tidal_dl/auxiliares/inspect_data.py`, `tidal_dl/auxiliares/assistente.py`, `tests/unit/test_paridade_visual_links.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/wiki/Inspect.md` |

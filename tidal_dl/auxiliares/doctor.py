@@ -105,7 +105,7 @@ def check_binaries() -> list[Check]:
             Check(
                 PASS,
                 "ffmpeg",
-                "ausente (ok: remux FLAC em Python puro; inspect --completo/espectral degradam com aviso)",
+                "ausente (ok: remux FLAC e vídeo TS->MP4 em Python puro; inspect --completo/espectral degradam com aviso)",
             )
         )
     # fpcalc (Chromaprint): só o --find-duplicates usa, e degrada sem ele
