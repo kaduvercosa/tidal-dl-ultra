@@ -48,10 +48,19 @@ def _url_limpa(url: Any) -> str:
     return texto.replace(" ", "%20")
 
 
+def _eh_web(url: str) -> bool:
+    """Só http/https vira clique: esquema não-web de tag alheia é texto."""
+    return url.lower().startswith(("http://", "https://"))
+
+
 def link_clicavel(texto: Any, url: Any, *, ativo: bool = True) -> str:
-    """``texto`` clicável via OSC 8 para ``url`` (ou texto puro, sem ``ativo``)."""
+    """``texto`` clicável via OSC 8 para ``url`` (ou texto puro, sem ``ativo``).
+
+    Destino fora de http/https nunca vira clique (arquivo inspecionado
+    pode trazer ``file:``/esquema de app sob um rótulo de confiança).
+    """
     destino = _url_limpa(url)
-    if not ativo or not destino:
+    if not ativo or not destino or not _eh_web(destino):
         return str(texto)
     return f"\x1b]8;;{destino}\x07{texto}\x1b]8;;\x07"
 

@@ -1023,7 +1023,15 @@ def _mostrar_links(links: list) -> None:
     nem espaço dentro da URL. A primitiva ainda é ponte local
     (``tidal_dl/ui/links.py``) até o ultra-core publicar a dele.
     """
-    ui.painel_links([(str(rotulo), str(url)) for rotulo, url in links])
+    # Tag multivalor chega juntada com " / ": cada URL é um link só,
+    # nunca o texto combinado como destino do clique.
+    separados = [
+        (str(rotulo), parte.strip())
+        for rotulo, url in links
+        for parte in str(url).split(" / ")
+        if parte.strip()
+    ]
+    ui.painel_links(separados)
 
 
 def _mostrar_detalhes(detalhes: Any) -> None:

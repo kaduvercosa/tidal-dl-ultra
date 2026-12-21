@@ -304,3 +304,18 @@ def test_login_sem_cor_url_integral_copiavel(tmp_path, monkeypatch, capsys):
     out = _sem_ansi(capsys.readouterr().out)
     assert "LINKS" in out
     assert url_login in out.splitlines()
+
+
+def test_inspect_links_multivalor_e_esquema_nao_web(capsys):
+    _terminal(80)
+    inspect_cmd._mostrar_links(
+        [
+            ("Faixa no Tidal", f"{URL_TIDAL} / {URL_ALBUM}"),
+            ("Faixa no Tidal", "file:///etc/passwd"),
+        ]
+    )
+    bruto = capsys.readouterr().out
+    assert _trechos_clicaveis(bruto, URL_TIDAL) == URL_TIDAL
+    assert _trechos_clicaveis(bruto, URL_ALBUM) == URL_ALBUM
+    assert "file:///etc/passwd" in _sem_ansi(bruto)
+    assert "\x1b]8;;file:" not in bruto  # esquema não-web não vira clique
