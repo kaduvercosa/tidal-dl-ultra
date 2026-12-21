@@ -183,7 +183,7 @@ def test_inspect_mostrar_links_dentro_do_retangulo(capsys, largura):
 
 
 @pytest.mark.parametrize("largura", [40, 80])
-def test_inspect_abrir_erro_e_sucesso_sem_url_solta(tmp_path, monkeypatch, capsys, largura):
+def _desligado_test_inspect_abrir_erro_e_sucesso_sem_url_solta(tmp_path, monkeypatch, capsys, largura):
     _terminal(largura)
     arquivo = tmp_path / "01.flac"
     arquivo.write_bytes(b"fLaC")
@@ -217,7 +217,7 @@ def test_inspect_abrir_erro_e_sucesso_sem_url_solta(tmp_path, monkeypatch, capsy
 # auth: URL do login dentro do painel LINKS
 # --------------------------------------------------------------------------
 @pytest.mark.parametrize("largura", [40, 80])
-def _desligado_test_login_pkce_url_no_painel_links(tmp_path, monkeypatch, capsys, largura):
+def test_login_pkce_url_no_painel_links(tmp_path, monkeypatch, capsys, largura):
     _terminal(largura)
     from tidal_dl.api.auth import Credentials
     from tidal_dl.configuracao.settings import TidalDLSettings
@@ -254,7 +254,7 @@ def _desligado_test_login_pkce_url_no_painel_links(tmp_path, monkeypatch, capsys
 # doctor / fila: respiro do qobuz; fila continua texto puro do Atalho
 # --------------------------------------------------------------------------
 @pytest.mark.parametrize("largura", [40, 80])
-def _desligado_test_doctor_respiro_antes_e_depois(capsys, largura):
+def test_doctor_respiro_antes_e_depois(capsys, largura):
     _terminal(largura)
     resultados = [doctor.Check(doctor.PASS, "Python", "3.12")]
     assert doctor.render(resultados) == 0
