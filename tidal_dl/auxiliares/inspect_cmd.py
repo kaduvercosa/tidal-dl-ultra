@@ -1425,7 +1425,9 @@ def abrir_link_do_arquivo(caminho: str, destino: str, abridor: Any = None) -> in
         ui.painel_links([(rotulo, url)])
         return 0
     ui.error("Não consegui abrir o link. Abra manualmente:")
-    ui.painel_links([(rotulo, url)])
+    # Erro sai mesmo com --quiet (como o ui.error) e a URL integral
+    # fica copiável sem OSC 8: é o caminho manual que resta.
+    ui.painel_links([(rotulo, url)], sempre=True, copiavel=True)
     return 1
 
 

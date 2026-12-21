@@ -199,6 +199,13 @@ def test_inspect_abrir_erro_e_sucesso_sem_url_solta(tmp_path, monkeypatch, capsy
     assert "╭─ LINKS " in out and "Faixa na Apple Music:" in out
     assert _trechos_clicaveis(bruto, URL_APPLE) == URL_APPLE
 
+    # Erro com --quiet e sem cor: painel e URL integral copiável saem.
+    ui.configure(quiet=True, color=False, largura=largura)
+    assert inspect_cmd.abrir_link_do_arquivo(str(arquivo), "apple", abridor=lambda url: False) == 1
+    out = _sem_ansi(capsys.readouterr().out)
+    assert "LINKS" in out and URL_APPLE in out.splitlines()
+    ui.configure(quiet=False, color=True, largura=largura)
+
     assert inspect_cmd.abrir_link_do_arquivo(str(arquivo), "apple", abridor=lambda url: True) == 0
     bruto = capsys.readouterr().out
     out = _sem_ansi(bruto)
@@ -266,3 +273,34 @@ def test_fila_continua_texto_puro_do_atalho():
     texto = _texto_adicao(Adicao(link="https://exemplo.com/x", resultado="invalido"))
     assert "Link não reconhecido" in texto
     assert "\x1b]8" not in texto and "╭" not in texto
+
+
+def test_login_sem_cor_url_integral_copiavel(tmp_path, monkeypatch, capsys):
+    # Sem OSC 8 (--no-color), o painel sozinho partiria a URL com bordas:
+    # a integral sai também numa linha só, pronta para colar no navegador.
+    _terminal(40, cor=False)
+    from tidal_dl.api.auth import Credentials
+    from tidal_dl.configuracao.settings import TidalDLSettings
+
+    url_login = "https://login.tidal.com/authorize?response_type=code&client_id=exemplo"
+
+    async def login_falso(http, *, show_url, ask_redirect, on_error):
+        show_url(url_login)
+        return Credentials(access_token="A", refresh_token="R", user_id="1", country_code="BR")
+
+    class HttpFalso:
+        async def aclose(self):
+            return None
+
+    monkeypatch.setattr(assistente, "login_pkce", login_falso)
+    monkeypatch.setattr(assistente, "uses_local_pkce_callback", lambda: False)
+    paths = {
+        "config_file": str(tmp_path / "config.ini"),
+        "credentials_file": str(tmp_path / "credentials.json"),
+    }
+    asyncio.run(
+        assistente.fazer_login(TidalDLSettings(disable_keyring=True), paths, "pkce", http=HttpFalso())
+    )
+    out = _sem_ansi(capsys.readouterr().out)
+    assert "LINKS" in out
+    assert url_login in out.splitlines()

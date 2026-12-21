@@ -17,6 +17,9 @@ Concatenar os trechos visíveis devolve a URL exata.
 
 Sem cor ligada (pipe, ``NO_COLOR``, script) não sai OSC 8 nem ANSI: o
 painel continua, com a URL em texto puro partida nos mesmos trechos.
+Quem precisa da URL copiável inteira (login, abertura manual) pede
+``copiavel=True``: sem OSC 8, a URL integral sai também numa linha só
+depois do painel, pronta para selecionar e colar.
 """
 
 from __future__ import annotations
@@ -110,18 +113,26 @@ def painel_links(
     cols: int | None = None,
     lead: bool = False,
     sempre: bool = False,
+    copiavel: bool = False,
 ) -> None:
     """Emite o painel ``LINKS`` numa escrita só (respeita ``--quiet``).
 
-    ``sempre=True`` ignora o ``--quiet`` (login: o link é o passo
-    obrigatório, como os menus do assistente). ``lead`` põe um respiro
-    antes, como o ``Painel.emit``.
+    ``sempre=True`` ignora o ``--quiet`` (login e erro de abertura: o
+    link é o passo obrigatório, como os menus do assistente). ``lead``
+    põe um respiro antes, como o ``Painel.emit``. ``copiavel=True``
+    garante a URL integral copiável quando não há OSC 8 (sem cor): ela
+    sai também inteira, numa linha só, depois do painel.
     """
-    linhas = linhas_painel_links(links, titulo=titulo, cols=cols)
+    pares = [(str(rotulo), _url_limpa(url)) for rotulo, url in links]
+    linhas = linhas_painel_links(pares, titulo=titulo, cols=cols)
     if not linhas:
         return
     escrever = _term.padrao.emit_always if sempre else _term.padrao.emit
     escrever(("\n" if lead else "") + "\n".join(linhas) + "\n")
+    if copiavel and not _term.padrao.cor_ligada:
+        for _rotulo, url in pares:
+            if url:
+                escrever(url)
 
 
 __all__ = ["link_clicavel", "linhas_painel_links", "painel_links"]

@@ -263,7 +263,7 @@ async def fazer_login(
                 # Link dentro do retângulo LINKS, clicável (OSC 8),
                 # sem URL solta fora de painel (mesma largura das
                 # caixas do assistente).
-                ui.painel_links([("Confirmar o código no Tidal", url)], cols=48, sempre=True)
+                ui.painel_links([("Confirmar o código no Tidal", url)], cols=48, sempre=True, copiavel=True)
                 ui.emit_always(f"  {_rotulo(f'Código: {code}')}")
                 ui.emit_always("")
                 ui.emit_always("Aguardando autorização...")
@@ -297,7 +297,7 @@ async def fazer_login(
                 # Link dentro do retângulo LINKS, clicável (OSC 8),
                 # sem URL solta fora de painel (mesma largura das
                 # caixas do assistente).
-                ui.painel_links([("Entrar no Tidal pelo navegador", url)], cols=48, sempre=True)
+                ui.painel_links([("Entrar no Tidal pelo navegador", url)], cols=48, sempre=True, copiavel=True)
                 if not uses_local_pkce_callback():
                     ui.emit_always("Se o app do Tidal abrir sozinho,")
                     ui.emit_always("abra o link em outro navegador")
