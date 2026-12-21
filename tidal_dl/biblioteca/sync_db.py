@@ -253,8 +253,10 @@ async def sync_database(
             except Exception as exc:
                 resumo["falhas"] += 1
                 ui.error(f"Erro ao processar {file_path}: {exc}")
-    except KeyboardInterrupt:
-        await descarregar_marcas()
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        # Ctrl+C no asyncio.run (3.11+) chega como cancelamento:
+        # grava o lote acumulado (shield) antes de propagar.
+        await asyncio.shield(descarregar_marcas())
         ui.warn("Sincronização interrompida forçadamente pelo usuário!")
         ui.warn("Não se preocupe, todo o progresso até aqui foi salvo com segurança.")
         resumo["albuns"] = len(added_albums)

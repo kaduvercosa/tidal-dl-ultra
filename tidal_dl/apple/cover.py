@@ -335,18 +335,13 @@ async def baixar_capa_apple_cascata(
         (candidata, status, tamanho)
         for candidata, (status, tamanho) in zip(candidatos, sondagens, strict=False)
     ]
-    # Maior que cabe, confirmado pelo HEAD: um download só.
+    # Ordem de resolução preservada; o HEAD só elimina o que já se
+    # sabe que não serve (grande demais, vazio, inexistente). Tamanho
+    # sem Content-Length continua candidato na posição dele, e falha
+    # de um tamanho não pula os seguintes que cabem.
     for candidata, status, tamanho in conhecidos:
-        if status == 200 and tamanho is not None and 0 < tamanho <= teto:
-            dados = await _baixar_com_teto(http, candidata, teto)
-            if dados:
-                return dados
-            break
-    # Sem confirmação utilizável: streaming em ordem, pulando o que o
-    # HEAD já provou grande demais ou inexistente.
-    for candidata, status, tamanho in conhecidos:
-        if status == 200 and tamanho is not None:
-            continue  # já se sabe: ou não coube, ou o download falhou
+        if status == 200 and tamanho is not None and not (0 < tamanho <= teto):
+            continue
         if status in (401, 403, 404, 451):
             continue
         dados = await _baixar_com_teto(http, candidata, teto)

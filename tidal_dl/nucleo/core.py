@@ -1141,7 +1141,10 @@ class TidalDL:
                     and not getattr(self.settings, "tag_only", False)
                     and getattr(self, "api", None) is not None
                 ):
-                    parsed_next = parse_url(urls[indice + 1])
+                    try:
+                        parsed_next = parse_url(urls[indice + 1])
+                    except Exception:
+                        parsed_next = None  # malformada: erro dela, na vez dela
                     if parsed_next and parsed_next[0] == "album":
                         proximo = asyncio.ensure_future(
                             self.api.get_album_with_items(parsed_next[1])

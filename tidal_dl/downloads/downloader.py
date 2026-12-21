@@ -4434,6 +4434,9 @@ class Downloader:
         # inteira: faixa nova + o que já morava nela), antes do
         # resumo/banco/evento apontarem p/ ela.
         agregado = self._agregado_pasta(folder, [single])
+        # Report pendente grava ANTES da renomeação, p/ acompanhar a
+        # pasta (flush depois recriaria a pasta antiga).
+        await self._descarregar_report()
         if single.success:
             # Sem qualidade conhecida, _corrigir_pasta tira a tag
             # provisória [FLAC] em vez de deixá-la órfã.
@@ -4698,6 +4701,7 @@ class Downloader:
                 )
             )
             if precisa_capa:
+                grupo = grupos_album.get(item.album_id) or [item]
                 tarefa_capa = capas_album.get(album.id)
                 if tarefa_capa is None:
                     tarefa_capa = asyncio.ensure_future(
@@ -4706,7 +4710,18 @@ class Downloader:
                                 album,
                                 self.settings.embedded_art_size,
                                 track=item,
-                                faixas=grupos_album.get(item.album_id) or [item],
+                                # Lista parcial NÃO é prova da edição:
+                                # a validação Apple compararia a
+                                # contagem da playlist com o trackCount
+                                # e rejeitaria a capa certa. Só lista
+                                # completa (sem duplicatas) entra.
+                                faixas=(
+                                    grupo
+                                    if len({t.id for t in grupo}) == len(grupo)
+                                    and album.number_of_tracks
+                                    and len(grupo) == album.number_of_tracks
+                                    else None
+                                ),
                             )
                         )
                     )
@@ -4799,6 +4814,7 @@ class Downloader:
                 if chave not in grupos:
                     grupos[chave] = (album_item, pasta_item, [])
                 grupos[chave][2].append(track_result)
+            await self._descarregar_report()
             for album_item, pasta_item, resultados in grupos.values():
                 agregado_album = self._agregado_pasta(pasta_item, resultados)
                 if any(r.success for r in resultados):
