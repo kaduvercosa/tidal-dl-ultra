@@ -57,7 +57,8 @@ def test_snapshot_sequencial_ramos_ao_vivo(tmp_path, tela):
     assert res.ok
     arvore = _linhas_arvore(tela.getvalue())
     assert arvore[0].startswith("[01/02] Baixando: Song1")
-    assert "capa Tidal (org)" in arvore[0]
+    assert "capa Tidal" not in arvore[0]
+    assert tela.getvalue().count("Capa do álbum reutilizada em todas as faixas") == 1
     assert any(linha.startswith("[01/02] ├─ Áudio transferido") for linha in arvore)
     assert any(linha.startswith("[01/02] ├─ Procurando letras: Song1") for linha in arvore)
     assert any(linha.startswith("[01/02] ├─ Letras: Song1") for linha in arvore)
