@@ -137,12 +137,27 @@ _APPLE_COVER_SIZES = ("10000x10000bb", "6000x6000bb", "3000x3000bb", "1200x1200b
 FATAL = (AuthenticationError, PreviewOnly)
 
 
-def _gravar_pedacos(out: Any, pedacos: list[bytes]) -> int:
-    """Grava os pedaços acumulados (roda em thread via ``to_thread``)."""
+def _gravar_pedacos(out: Any, pedacos: list[bytes], confirmado: Optional[int] = None) -> int:
+    """Grava os pedaços acumulados (roda em thread via ``to_thread``).
+
+    Com ``confirmado`` (deslocamento já confirmado no arquivo), falha
+    parcial de escrita trunca de volta a ele: sem isso a retomada por
+    Range/segmento anexaria depois do prefixo duplicado e publicaria
+    áudio corrompido (review devin-ai do PR #109). Sem ``confirmado``
+    (partes BTS, deslocamentos próprios), quem chama trunca o arquivo
+    inteiro na nova tentativa.
+    """
     total = 0
-    for pedaco in pedacos:
-        out.write(pedaco)
-        total += len(pedaco)
+    try:
+        for pedaco in pedacos:
+            out.write(pedaco)
+            total += len(pedaco)
+    except BaseException:
+        if confirmado is not None:
+            with contextlib.suppress(OSError):
+                out.truncate(confirmado)
+                out.seek(confirmado)
+        raise
     return total
 
 
@@ -1388,7 +1403,9 @@ class Downloader:
                         nonlocal buffer, buffer_bytes
                         if not buffer:
                             return
-                        gravados = await asyncio.to_thread(_gravar_pedacos, out, buffer)
+                        gravados = await asyncio.to_thread(
+                            _gravar_pedacos, out, buffer, state["bytes"]
+                        )
                         buffer = []
                         buffer_bytes = 0
                         # Retomada só conta o já gravado: buffer perdido
@@ -1442,6 +1459,9 @@ class Downloader:
             ui.progress(ui.tail(f"Baixando: {name}", meta))
             state["announced"] = True
         trabalhadores = self._segmentos_efetivos()
+        # Deslocamento confirmado no arquivo (retomada anexa depois dos
+        # segmentos já gravados): falha parcial de escrita trunca aqui.
+        base_arquivo = os.path.getsize(tmp) if done and os.path.exists(tmp) else 0
         with progress.track_bar(len(urls), " ↪️", unit="seg", enabled=bar_on, initial=done) as bar:
             with open(tmp, "ab" if done else "wb") as out:
                 if trabalhadores <= 1 or len(urls) - done <= 1:
@@ -1449,7 +1469,9 @@ class Downloader:
                         if progress.abort_event.is_set():
                             raise KeyboardInterrupt
                         data = await self._fetch_segment(urls[index])
-                        await asyncio.to_thread(out.write, data)
+                        await asyncio.to_thread(
+                            _gravar_pedacos, out, [data], base_arquivo + state["bytes"]
+                        )
                         state["seg"] = index + 1
                         state["bytes"] += len(data)
                         bar.update(1)
@@ -1475,7 +1497,9 @@ class Downloader:
                             raise KeyboardInterrupt
                         data = await pendentes.pop(proximo_gravar)
                         # Escrita fora do loop, em ordem (prefixo contíguo).
-                        await asyncio.to_thread(out.write, data)
+                        await asyncio.to_thread(
+                            _gravar_pedacos, out, [data], base_arquivo + state["bytes"]
+                        )
                         state["seg"] = proximo_gravar + 1
                         state["bytes"] += len(data)
                         bar.update(1)
@@ -4836,6 +4860,9 @@ class Downloader:
                         on_progress=ao_progresso,
                         # Mesma janela/orçamento dos segmentos DASH.
                         segment_workers=self._segmentos_efetivos(),
+                        # Pulso por chunk recebido (limite de banda +
+                        # janela: segmento gravado demora, vigia não).
+                        on_activity=vigia.pulso,
                     )
                 finally:
                     progresso_bytes.concluir(tmp)  # sai da conta do anel do Atalho

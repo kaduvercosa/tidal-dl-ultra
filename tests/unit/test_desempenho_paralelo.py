@@ -184,3 +184,55 @@ def test_prefetch_letra_roda_junto_com_download(tmp_path, monkeypatch):
     # Letra começou (e terminou) durante o download, não depois dele.
     assert ordem.index("letra-inicio") < ordem.index("download-fim")
     assert ordem.index("letra-fim") < ordem.index("download-fim")
+
+
+def test_gravar_pedacos_falha_parcial_trunca_ao_confirmado(tmp_path):
+    # Review devin-ai #109: disco aceita parte do lote e falha; sem
+    # truncar ao confirmado, a retomada duplicava o prefixo.
+    destino = tmp_path / "audio.part"
+    destino.write_bytes(b"AB")
+    with open(destino, "r+b") as out:
+        out.seek(2)
+
+        class DiscoQueFalha:
+            def __init__(self, real):
+                self.real = real
+                self.escritas = 0
+
+            def write(self, dados):
+                self.escritas += 1
+                if self.escritas == 2:
+                    raise OSError(28, "disco cheio")
+                return self.real.write(dados)
+
+            def truncate(self, tamanho):
+                return self.real.truncate(tamanho)
+
+            def seek(self, posicao):
+                return self.real.seek(posicao)
+
+        with pytest.raises(OSError, match="disco cheio"):
+            dl_mod._gravar_pedacos(DiscoQueFalha(out), [b"C", b"D"], confirmado=2)
+    assert destino.read_bytes() == b"AB"  # sem o "C" duplicado na retomada
+
+
+def test_hls_on_activity_por_chunk_recebido(tmp_path):
+    # Review devin-ai #109: vigia precisa de sinal por chunk, não só
+    # por segmento gravado (limite de banda + janela paralela).
+    http = _HttpLatencia(latencia=0.01)
+    pulsos: list[int] = []
+    progressos: list[int] = []
+    dest = str(tmp_path / "v.ts")
+    run(
+        hls.download_hls(
+            http,
+            "https://cdn/m.m3u8",
+            dest,
+            playlist=_playlist(6),
+            segment_workers=3,
+            on_activity=lambda: pulsos.append(1),
+            on_progress=lambda _b, prontos, _t: progressos.append(prontos),
+        )
+    )
+    assert len(pulsos) == 6  # um por segmento/chunk recebido
+    assert progressos == [1, 2, 3, 4, 5, 6]

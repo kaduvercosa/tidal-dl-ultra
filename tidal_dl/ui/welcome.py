@@ -177,7 +177,7 @@ def extract_subcommands(parser: argparse.ArgumentParser) -> list[tuple[str, Opti
         primary = choice.dest
         sp = action.choices[primary]
         aliases = [n for n, p in action.choices.items() if p is sp and n != primary]
-        out.append((primary, ", ".join(aliases) or None, choice.help or ""))
+        out.append((primary, ", ".join(aliases) or None, (choice.help or "").replace("%%", "%")))
     return out
 
 
@@ -186,7 +186,7 @@ def extract_global_flags(parser: argparse.ArgumentParser) -> list[tuple[str, str
     for a in parser._actions:
         if isinstance(a, (argparse._HelpAction, argparse._SubParsersAction)):
             continue
-        out.append((", ".join(a.option_strings), a.dest, a.help or ""))
+        out.append((", ".join(a.option_strings), a.dest, (a.help or "").replace("%%", "%")))
     return out
 
 

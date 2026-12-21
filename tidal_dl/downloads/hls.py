@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 from dataclasses import dataclass, field
@@ -171,7 +172,9 @@ async def _get_text(api_http: Any, url: str) -> str:
     return response.content.decode("utf-8", errors="replace")
 
 
-async def _get_bytes(api_http: Any, url: str) -> bytes:
+async def _get_bytes(
+    api_http: Any, url: str, on_activity: Optional[Callable[[], None]] = None
+) -> bytes:
     async with api_http.stream(url) as response:
         if response.status in (401, 403, 404, 451):
             raise PermanentDownloadError(f"HTTP {response.status} em segmento HLS")
@@ -180,6 +183,11 @@ async def _get_bytes(api_http: Any, url: str) -> bytes:
         pedacos: list[bytes] = []
         async for chunk in response.iter_chunks(1 << 17):
             pedacos.append(chunk)
+            if on_activity is not None:
+                # Sinal de vida por chunk recebido: com limite de banda
+                # e janela paralela, segmento gravado demora e o vigia
+                # do Atalho não pode achar que travou (devin-ai #109).
+                on_activity()
             from tidal_dl import rede
 
             await rede.consumir(len(chunk))
@@ -200,6 +208,17 @@ async def resolve_media_playlist(api_http: Any, top_url: str, quality: str = "HI
     return parse_media_playlist(text, base_url)
 
 
+def _gravar(output: Any, data: bytes, confirmado: int) -> None:
+    """Grava em thread; falha parcial trunca ao confirmado (sem duplicar)."""
+    try:
+        output.write(data)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            output.truncate(confirmado)
+            output.seek(confirmado)
+        raise
+
+
 async def download_hls(
     api_http: Any,
     top_url: str,
@@ -214,6 +233,7 @@ async def download_hls(
     playlist: Optional[MediaPlaylist] = None,
     on_progress: Optional[Callable[[int, int, int], None]] = None,
     segment_workers: int = 6,
+    on_activity: Optional[Callable[[], None]] = None,
 ) -> dict:
     """Baixa os segmentos HLS em janela paralela, escrita em ordem.
 
@@ -241,11 +261,11 @@ async def download_hls(
             return key_cache[key.uri]
         async with key_locks.setdefault(key.uri, asyncio.Lock()):
             if key.uri not in key_cache:
-                key_cache[key.uri] = await _get_bytes(api_http, key.uri)
+                key_cache[key.uri] = await _get_bytes(api_http, key.uri, on_activity)
             return key_cache[key.uri]
 
     async def one_segment(segment: Segment) -> bytes:
-        raw = await _get_bytes(api_http, segment.url)
+        raw = await _get_bytes(api_http, segment.url, on_activity)
         if segment.key is None or segment.key.method == "NONE":
             return raw
         if segment.key.method != "AES-128":
@@ -278,9 +298,12 @@ async def download_hls(
 
     janela = max(1, int(segment_workers or 1))
     segmentos = playlist.segments
+    gravado = 0
     with open(dest_path, "wb") as output:
         if playlist.init_url:
-            await asyncio.to_thread(output.write, await _get_bytes(api_http, playlist.init_url))
+            init = await _get_bytes(api_http, playlist.init_url, on_activity)
+            await asyncio.to_thread(_gravar, output, init, 0)
+            gravado += len(init)
         pendentes: dict[int, asyncio.Task] = {}
         proximo_buscar = 0
         proximo_gravar = 0
@@ -294,7 +317,8 @@ async def download_hls(
                 data = await pendentes.pop(proximo_gravar)
                 # Escrita fora do loop, mas em ordem: só o prefixo
                 # contíguo grava, como no DASH.
-                await asyncio.to_thread(output.write, data)
+                await asyncio.to_thread(_gravar, output, data, gravado)
+                gravado += len(data)
                 total_bytes += len(data)
                 proximo_gravar += 1
                 if on_progress is not None:
