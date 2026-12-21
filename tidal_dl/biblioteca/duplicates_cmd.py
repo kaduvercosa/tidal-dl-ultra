@@ -35,7 +35,6 @@ instalação e degrada para o híbrido acima, arquivo a arquivo.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -44,6 +43,7 @@ import unicodedata
 from typing import Any, Awaitable, Callable, Optional
 
 from tidal_dl import ui
+from tidal_dl.auxiliares import executores
 from tidal_dl.auxiliares.utils import encontrar_binario
 from tidal_dl.biblioteca import historico, identidade
 
@@ -102,10 +102,12 @@ def _fingerprint(caminho: str) -> Optional[str]:
 
 async def find_duplicate_tracks(directory: str) -> dict[str, list[str]]:
     """Grupos de arquivos com a mesma assinatura (só os com 2+ arquivos)."""
-    arquivos = await asyncio.to_thread(identidade.listar_audio, directory)
+    arquivos = await executores.rodar("scan", identidade.listar_audio, directory)
     assinaturas: dict[str, list[str]] = {}
-    for caminho in arquivos:
-        fp = await asyncio.to_thread(_fingerprint, caminho)
+    # Fingerprint em janela paralela no executor de scan (ordem igual).
+    for caminho, fp in zip(
+        arquivos, await executores.mapear_scan(_fingerprint, arquivos), strict=False
+    ):
         if fp:
             assinaturas.setdefault(fp, []).append(caminho)
     return {fp: paths for fp, paths in assinaturas.items() if len(paths) > 1}
@@ -203,7 +205,7 @@ async def cmd_find_duplicates(directory: str) -> int:
             ],
         )
     )
-    arquivos = await asyncio.to_thread(identidade.listar_audio, directory)
+    arquivos = await executores.rodar("scan", identidade.listar_audio, directory)
     if not arquivos:
         ap.emitir(
             ap.conclusao(
@@ -216,14 +218,19 @@ async def cmd_find_duplicates(directory: str) -> int:
 
     assinaturas: dict[str, list[str]] = {}
     ignorados = 0
-    for idx, caminho in enumerate(arquivos, start=1):
-        fp = await asyncio.to_thread(_assinatura, caminho, acustico)
-        if fp is None:
-            ignorados += 1
-        else:
-            assinaturas.setdefault(fp, []).append(caminho)
-        if idx % 25 == 0 or idx == len(arquivos):
-            ui.emit_always(f"    [{idx}/{len(arquivos)}] processados...")
+    # Janela paralela em blocos de 25: mesmas linhas de progresso, sem
+    # pagar a latência de cada arquivo em série.
+    from functools import partial
+
+    for inicio in range(0, len(arquivos), 25):
+        bloco = arquivos[inicio : inicio + 25]
+        fps = await executores.mapear_scan(partial(_assinatura, acustico=acustico), bloco)
+        for caminho, fp in zip(bloco, fps, strict=False):
+            if fp is None:
+                ignorados += 1
+            else:
+                assinaturas.setdefault(fp, []).append(caminho)
+        ui.emit_always(f"    [{inicio + len(bloco)}/{len(arquivos)}] processados...")
 
     grupos = {fp: paths for fp, paths in assinaturas.items() if len(paths) > 1}
     if not grupos:

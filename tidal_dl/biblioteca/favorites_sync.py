@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 from typing import Any, Awaitable, Callable, Iterable, Optional
 
 from tidal_dl.api.models import Album
@@ -95,16 +96,32 @@ async def refresh_library(lib: LibraryDB, api: Any, *, source: str = SOURCE, dry
     ids = [p["source_album_id"] for p in parsed]
     complete = api_total is not None and len(items) >= api_total
 
-    new_albums: list[dict] = []
-    for p in parsed:
-        existing = await asyncio.to_thread(lib.get_album_by_source_id, source, p["source_album_id"])
-        if existing is None:
-            new_albums.append(p)
-        if not dry_run:
-            fields = {k: v for k, v in p.items() if k not in ("source_album_id", "title", "artist")}
-            await asyncio.to_thread(
-                lib.upsert_album, source, p["source_album_id"], p["title"], p["artist"], **fields
-            )
+    # Consulta + upsert de todos os favoritos numa thread só: antes eram
+    # dois hops de executor por álbum (biblioteca grande = milhares).
+    parar = threading.Event()
+
+    def _aplicar() -> list[dict]:
+        novos = []
+        for item in parsed:
+            if parar.is_set():
+                break
+            if lib.get_album_by_source_id(source, item["source_album_id"]) is None:
+                novos.append(item)
+            if not dry_run:
+                fields = {
+                    k: v for k, v in item.items() if k not in ("source_album_id", "title", "artist")
+                }
+                lib.upsert_album(source, item["source_album_id"], item["title"], item["artist"], **fields)
+        return novos
+
+    try:
+        new_albums = await asyncio.to_thread(_aplicar)
+    except asyncio.CancelledError:
+        # A thread não morre com o cancelamento: manda parar entre
+        # álbuns, senão ela registra favoritos que ninguém processou
+        # e eles somem do próximo --download-new.
+        parar.set()
+        raise
 
     removed: list[dict] = []
     if complete:
@@ -180,8 +197,11 @@ async def download_albums(
 ) -> dict:
     done = failed = 0
     failures: list[dict] = []
-    for a in albums:
-        await asyncio.to_thread(lib.update_status, a["id"], STATUS_QUEUED)
+    def _enfileirar() -> None:
+        for album in albums:
+            lib.update_status(album["id"], STATUS_QUEUED)
+
+    await asyncio.to_thread(_enfileirar)
 
     for i, a in enumerate(albums, start=1):
         if stop_event is not None and stop_event.is_set():

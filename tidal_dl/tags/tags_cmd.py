@@ -92,6 +92,7 @@ from typing import Any, Mapping, Optional
 
 from tidal_dl import ui
 from tidal_dl.api.genre_lookup import GenreLookup, generos_validos
+from tidal_dl.auxiliares import executores
 from tidal_dl.tags.metadata import CAMPOS_BOOLEANOS, campos_desligados, vocabulario_tidal
 
 # Nome histórico interno; o mapa de toggles mora em metadata (download e
@@ -869,7 +870,12 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
     ``falha`` é o outcome quando não há bytes (not_found/download_failed).
     """
     from tidal_dl.apple import links as apple_links  # noqa: PLC0415
-    from tidal_dl.apple.cover import ClienteHttpTidal, get_apple_hq_cover, preparar_album_apple  # noqa: PLC0415
+    from tidal_dl.apple.cover import (  # noqa: PLC0415
+        ClienteHttpTidal,
+        baixar_capa_apple_cascata,
+        get_apple_hq_cover,
+        preparar_album_apple,
+    )
     from tidal_dl.auxiliares.utils import cover_url  # noqa: PLC0415
     from tidal_dl.downloads.downloader import _APPLE_COVER_SIZES, MAX_COVER_BYTES  # noqa: PLC0415
     from tidal_dl.tags.metadata import COVER_SOURCE_APPLE  # noqa: PLC0415
@@ -902,14 +908,9 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
         apple_links.finalizar_captura(captura, album.id, track.id if track else None)
     if not url:
         return None, None, motivo or "nenhum candidato passou pelos filtros", "not_found"
-    for tamanho in _APPLE_COVER_SIZES:
-        candidata = re.sub(r"/\d+x\d+bb\.(jpg|png)$", f"/{tamanho}.\\1", url)
-        try:
-            resp = await http.get(candidata, timeout=30)
-        except Exception:
-            continue
-        if resp.status_code == 200 and 0 < len(resp.content) <= MAX_COVER_BYTES:
-            return resp.content, fonte or COVER_SOURCE_APPLE, None, None
+    dados = await baixar_capa_apple_cascata(http, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES)
+    if dados:
+        return dados, fonte or COVER_SOURCE_APPLE, None, None
     return None, None, "a imagem encontrada na Apple não pôde ser baixada", "download_failed"
 
 
@@ -994,7 +995,7 @@ async def _processar_com_api(
     from ultra_core.tags import gravar_tags, ler_tags  # noqa: PLC0415
 
     vocabulario = vocabulario_tidal()
-    antes = await asyncio.to_thread(ler_tags, path, vocabulario)
+    antes = await executores.rodar("pos", ler_tags, path, vocabulario)
     track_id, album_id = extrair_ids(antes)
     track = None
     if track_id:
@@ -1015,8 +1016,9 @@ async def _processar_com_api(
                 capa_detalhe="sem ID do Tidal nas tags: capa não pesquisada",
                 gravado=False,
             )
-        snap = await asyncio.to_thread(diario.snapshot, path) if diario is not None and not dry_run else None
-        resultado = await asyncio.to_thread(
+        snap = await executores.rodar("pos", diario.snapshot, path) if diario is not None and not dry_run else None
+        resultado = await executores.rodar(
+            "pos",
             processar_arquivo,
             path,
             dry_run=dry_run,
@@ -1025,7 +1027,7 @@ async def _processar_com_api(
             replaygain_tolerante=replaygain_tolerante,
         )
         if diario is not None and not dry_run:
-            await asyncio.to_thread(diario.record, snap)
+            await executores.rodar("pos", diario.record, snap)
         resultado.status = "sem_id"
         if modo == "both":
             resultado.capa_detalhe = "sem ID do Tidal nas tags: capa não pesquisada"
@@ -1099,7 +1101,7 @@ async def _processar_com_api(
         except Exception as exc:  # noqa: BLE001 -- capa é bônus, não derruba
             dados, fonte, motivo, falha = None, None, f"{type(exc).__name__}: {exc}", "error"
         if dados:
-            trocar, outcome, detalhe = await asyncio.to_thread(_decidir_capa, path, dados, force_covers)
+            trocar, outcome, detalhe = await executores.rodar("pos", _decidir_capa, path, dados, force_covers)
             if trocar:
                 capa_bytes, capa_fonte = dados, fonte or "Apple/iTunes"
         else:
@@ -1197,8 +1199,9 @@ async def _processar_com_api(
         gravado=gravado,
     )
     if not dry_run and gravado:
-        snap = await asyncio.to_thread(diario.snapshot, path) if diario is not None else None
-        await asyncio.to_thread(
+        snap = await executores.rodar("pos", diario.snapshot, path) if diario is not None else None
+        await executores.rodar(
+            "pos",
             gravar_tags,
             path,
             dicionario,
@@ -1207,7 +1210,7 @@ async def _processar_com_api(
             vocabulario=vocabulario,
         )
         if diario is not None:
-            await asyncio.to_thread(diario.record, snap)
+            await executores.rodar("pos", diario.record, snap)
     return resultado
 
 
@@ -1603,7 +1606,7 @@ async def cmd_tags(
                 # não é pesquisada (sem prova de identidade).
                 from ultra_core.tags import ler_tags  # noqa: PLC0415
 
-                antes = await asyncio.to_thread(ler_tags, path, vocabulario_tidal())
+                antes = await executores.rodar("pos", ler_tags, path, vocabulario_tidal())
                 resultado = ResultadoArquivo(
                     path=path,
                     rotulo=_rotulo(antes, path),
@@ -1614,11 +1617,12 @@ async def cmd_tags(
                 )
             else:
                 snap = (
-                    await asyncio.to_thread(diario.snapshot, path)
+                    await executores.rodar("pos", diario.snapshot, path)
                     if diario is not None and not dry
                     else None
                 )
-                resultado = await asyncio.to_thread(
+                resultado = await executores.rodar(
+            "pos",
                     processar_arquivo,
                     path,
                     dry_run=dry,
@@ -1627,7 +1631,7 @@ async def cmd_tags(
                     replaygain_tolerante=replaygain_tolerante,
                 )
                 if diario is not None and not dry:
-                    await asyncio.to_thread(diario.record, snap)
+                    await executores.rodar("pos", diario.record, snap)
                 if modo == "both":
                     resultado.capa_detalhe = "sem login/API: capa não pesquisada"
         except Exception as exc:

@@ -28,6 +28,7 @@ import os
 from typing import Any, Callable, Optional
 
 from tidal_dl import ui
+from tidal_dl.auxiliares import executores
 from tidal_dl.biblioteca import db as dbm
 
 logger = logging.getLogger(__name__)
@@ -123,6 +124,19 @@ async def _buscar_por_isrc(api: Any, isrc: str) -> Optional[dict]:
     return None
 
 
+def _gravar_marcas(db_path: str, marcas: list) -> None:
+    """Grava os registros do dedup em lote, numa thread só (sem hop/arquivo)."""
+    for item_id, media_type, kwargs in marcas:
+        dbm.mark_downloaded(db_path, item_id, media_type, **kwargs)
+
+
+def _ler_tags_seguro(file_path: str) -> tuple:
+    try:
+        return _read_local_tags(file_path), None
+    except Exception as exc:  # falha do arquivo, tratada no laço principal
+        return None, exc
+
+
 async def sync_database(
     directory: str,
     db_path: str,
@@ -138,7 +152,7 @@ async def sync_database(
     ui.step("Iniciando Sincronização do Banco de Dados Local...")
     ui.step(f"Escaneando diretório: {directory}")
 
-    all_files = await asyncio.to_thread(_list_audio_files, directory)
+    all_files = await executores.rodar("scan", _list_audio_files, directory)
     resumo = {"arquivos": len(all_files), "faixas": 0, "albuns": 0, "sem_id": 0, "falhas": 0}
     if not all_files:
         ui.warn(f"Nenhum arquivo de áudio encontrado em {directory}.")
@@ -146,13 +160,25 @@ async def sync_database(
 
     ui.step(f"{len(all_files)} arquivos de áudio encontrados. Processando tags e metadados...")
     dbm.init_db(db_path)
+    # Tags de todos os arquivos em janela paralela de scan (ordem igual);
+    # a busca por ISRC na API continua em série, com o intervalo de sempre.
+    leituras = await executores.mapear_scan(_ler_tags_seguro, all_files)
+    marcas: list = []
+
+    async def descarregar_marcas() -> None:
+        if marcas:
+            lote = list(marcas)
+            marcas.clear()
+            await executores.rodar("pos", _gravar_marcas, db_path, lote)
+
     added_albums: set[str] = set()
     api_indisponivel = False
 
     try:
-        for file_path in all_files:
+        for file_path, (dados, erro_leitura) in zip(all_files, leituras, strict=False):
             try:
-                dados = await asyncio.to_thread(_read_local_tags, file_path)
+                if erro_leitura is not None:
+                    raise erro_leitura
                 track_id = dados["track_id"]
                 album_id = dados["album_id"]
 
@@ -184,11 +210,12 @@ async def sync_database(
                 quality = _qualidade_inferida(file_path, dados["bit_depth"])
                 file_format = os.path.splitext(file_path)[1].lstrip(".").upper()
                 if track_id:
-                    await dbm.a_mark_downloaded(
-                        db_path,
-                        track_id,
-                        "track",
-                        quality=quality,
+                    marcas.append(
+                        (
+                            track_id,
+                            "track",
+                            dict(
+                                quality=quality,
                         saved_path=file_path,
                         file_format=file_format,
                         quality_met=1,
@@ -197,34 +224,45 @@ async def sync_database(
                         release_date=dados["release_date"] or None,
                         artist=dados["artist"] or None,
                         album=dados["album"] or None,
-                        title=dados["title"] or None,
+                                title=dados["title"] or None,
+                            ),
+                        )
                     )
                     resumo["faixas"] += 1
                 if album_id and album_id not in added_albums:
-                    await dbm.a_mark_downloaded(
-                        db_path,
-                        album_id,
-                        "album",
-                        quality=quality,
-                        saved_path=os.path.dirname(file_path),
-                        file_format=file_format,
-                        quality_met=1,
-                        bit_depth=dados["bit_depth"],
-                        sampling_rate=dados["sampling_rate"],
-                        release_date=dados["release_date"] or None,
-                        artist=dados["artist"] or None,
-                        album=dados["album"] or None,
+                    marcas.append(
+                        (
+                            album_id,
+                            "album",
+                            dict(
+                                quality=quality,
+                                saved_path=os.path.dirname(file_path),
+                                file_format=file_format,
+                                quality_met=1,
+                                bit_depth=dados["bit_depth"],
+                                sampling_rate=dados["sampling_rate"],
+                                release_date=dados["release_date"] or None,
+                                artist=dados["artist"] or None,
+                                album=dados["album"] or None,
+                            ),
+                        )
                     )
                     added_albums.add(album_id)
+                if len(marcas) >= 100:
+                    await descarregar_marcas()
             except Exception as exc:
                 resumo["falhas"] += 1
                 ui.error(f"Erro ao processar {file_path}: {exc}")
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        # Ctrl+C no asyncio.run (3.11+) chega como cancelamento:
+        # grava o lote acumulado (shield) antes de propagar.
+        await asyncio.shield(descarregar_marcas())
         ui.warn("Sincronização interrompida forçadamente pelo usuário!")
         ui.warn("Não se preocupe, todo o progresso até aqui foi salvo com segurança.")
         resumo["albuns"] = len(added_albums)
         raise
 
+    await descarregar_marcas()
     resumo["albuns"] = len(added_albums)
     ui.ok(
         f"Sincronização concluída! Restauradas {resumo['faixas']} faixas e "
