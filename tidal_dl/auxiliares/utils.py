@@ -118,6 +118,46 @@ def _resto_no_container(caminho: str) -> Optional[str]:
     return None
 
 
+def caminho_portatil_container_antigo(caminho: Any) -> Optional[str]:
+    """``~/Documents/...`` se ``caminho`` é de um container iOS antigo.
+
+    Reinstalar/atualizar o a-Shell troca o UUID do container
+    (``.../Containers/Data/Application/<UUID>/Documents/...``) e o
+    ``config.ini`` restaurado fica com o UUID velho: o caminho gravado
+    não existe mais, embora a pasta seja a mesma em ``~/Documents``.
+    Quando o sufixo é ``Documents/...`` de outro container, devolve a
+    forma portátil ``~/Documents/...`` com o mesmo sufixo, para o
+    config ser regravado uma vez e o aviso de destino indisponível
+    sumir (igual aos irmãos amazon/deezer).
+
+    Devolve ``None`` (nada a corrigir, valor preservado como está)
+    para: container atual, ``~/...``/relativo/``$PWD``, caminho de
+    container sem o sufixo ``Documents`` e destino externo
+    (iCloud/Arquivos, volume) mesmo indisponível -- externo não é
+    remapeado nem regravado por cima da escolha da pessoa.
+    """
+    if not is_ios():
+        return None
+    bruto = str(caminho or "").strip()
+    if not os.path.isabs(bruto):
+        return None
+    normalizado = os.path.normpath(bruto)
+    documentos = os.path.normpath(documentos_ios())
+    if normalizado == documentos or normalizado.startswith(documentos + os.sep):
+        return None  # container atual: já vale como está
+    marcador = "/Containers/Data/Application/"
+    if marcador not in normalizado:
+        return None  # externo (iCloud/Arquivos/volume): preservado
+    # Última ocorrência: vale também p/ container aninhado (testes
+    # simulando um container dentro de outro caminho).
+    resto = normalizado.rsplit(marcador, 1)[1]
+    partes = resto.split(os.sep)
+    if len(partes) < 2 or not partes[0] or partes[1] != "Documents":
+        return None  # container sem sufixo Documents/...: preservado
+    sufixo = partes[2:]
+    return "~/Documents" + ("/" + "/".join(sufixo) if sufixo else "")
+
+
 def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
     """Normaliza/valida ``directory``/``video_directory`` já na partida.
 
@@ -125,9 +165,9 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
       chave e o caminho (nunca um ``[Errno 1]`` pelado no meio do álbum);
     - no iOS/a-Shell, ``~/...`` resolve dentro de ``~/Documents`` (o
       ``~`` do shell), não na raiz do container (o ``$HOME`` do Python);
-    - absoluto dentro do container sem ``/Documents`` (inclusive de
-      container antigo) é remapeado p/ dentro de ``~/Documents``
-      preservando o resto do caminho;
+    - absoluto dentro do container (inclusive de container antigo,
+      com ou sem ``/Documents``) é remapeado p/ dentro de
+      ``~/Documents`` preservando o resto do caminho;
     - relativo no iOS nasce dentro de ``~/Documents``; fora do iOS,
       relativo e absoluto externos passam como vieram (só ``~`` expande).
     """
@@ -164,11 +204,15 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
             if normalizado == base or normalizado.startswith(base + os.sep):
                 return normalizado
             resto_container = _resto_no_container(normalizado)
-            if (
-                resto_container is not None
-                and resto_container != "Documents"
-                and not resto_container.startswith("Documents/")
-            ):
+            if resto_container is not None:
+                # Container antigo (UUID trocado na reinstalação do
+                # a-Shell): o sufixo Documents/... é a mesma pasta no
+                # container atual, sem duplicar o Documents. Sem o
+                # sufixo, o resto inteiro entra em Documents (EPERM).
+                if resto_container == "Documents":
+                    return base
+                if resto_container.startswith("Documents/"):
+                    return os.path.join(base, resto_container[len("Documents/") :])
                 return os.path.join(base, resto_container) if resto_container else base
         return normalizado
     return expandido

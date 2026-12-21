@@ -11,7 +11,11 @@ antiga continua valendo quando é a única presente, e nenhum config.ini
 existente precisa mudar. Valor inválido é erro claro nomeando a chave --
 com uma exceção: ``accent_color`` é cosmético e nunca bloqueia comando
 (nome de cor básico vale e é aplicado; inválido cai na cor padrão com
-aviso, ver ``configuracao/accent.py``).
+aviso, ver ``configuracao/accent.py``). Pasta gravada de container iOS
+antigo (UUID trocado na reinstalação do a-Shell) com sufixo
+``Documents/...`` é autocorrigida na leitura: regravada uma vez como
+``~/Documents/...`` no config; destino externo indisponível é
+preservado sem regravar.
 
 Só o que a plataforma impõe fica fora da tabela comum, como extras do
 Tidal: vídeo (``video_directory``/``video_quality``/``remux``), a cascata
@@ -20,14 +24,17 @@ de letras opcional (``lyrics_fallback``) e ``proxy``.
 
 from __future__ import annotations
 
+import configparser
 import os
+import re
 from dataclasses import dataclass, field, fields
-from typing import Any
+from typing import Any, Optional
 
 from ultra_core.biblioteca.nomes import PLACEHOLDERS_PASTA_PLAYLIST
 from ultra_core.configuracao import (
     ChaveConfig,
     ErroConfig,
+    gravar_texto,
     ler_config,
     ler_valores,
     secao_padrao,
@@ -35,6 +42,7 @@ from ultra_core.configuracao import (
 
 from tidal_dl.auxiliares.utils import (
     atomic_write_text,
+    caminho_portatil_container_antigo,
     default_download_folder,
     default_video_folder,
     is_ios,
@@ -297,6 +305,121 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
 )
 
 
+# Pastas gravadas no config que a autocorreção de container antigo alcança.
+CHAVES_PASTA = ("directory", "video_directory")
+
+
+def _regravar_chave_ini(texto: str, secao: str, chave: str, valor: str) -> Optional[tuple[str, str]]:
+    """Troca ``chave`` na seção que a declara, preservando o resto.
+
+    A ocorrência válida é a da seção do programa; sem ela, a de
+    ``[DEFAULT]`` (herdada) -- nunca cria cópia local por cima da
+    herança. Opções irmãs com o mesmo recuo são preservadas: só
+    continuação de verdade (recuo maior que o da chave) sai junto
+    com o valor antigo. Comentários, ordem e linhas em branco
+    ficam. Devolve ``(novo_texto, seção_declarante)`` ou ``None``
+    quando a chave não é declarada em nenhuma das duas. Mesmo
+    desenho do deezer-dl-ultra (o ``definir_no_texto`` do núcleo
+    criaria cópia local sobre o ``[DEFAULT]`` herdado).
+    """
+    # Mesmo cabeçalho do ConfigParser (SECTCRE, ganancioso até o
+    # último "]"): comentário após o colchete vale, nome é exato
+    # (caixa/espaços distinguem seção; só [DEFAULT] herda).
+    padrao_secao = re.compile(r"^\s*\[(?P<nome>.+)\]")
+    padrao_chave = re.compile(r"^(?P<recuo>\s*)(?P<chave>[^\s=:#;][^=:]*?)(?P<sep>\s*[=:])(?P<valor>.*)$")
+    linhas = texto.splitlines()
+    ocorrencias: dict[str, int] = {}
+    atual = ""
+    recuo_opcao: Optional[int] = None
+    for i, linha in enumerate(linhas):
+        if not linha.strip() or linha.lstrip()[:1] in ("#", ";"):
+            continue  # branco/comentário não encerra continuação
+        # Recuo como no ConfigParser: todo espaço em branco (tabulação,
+        # não separável...) conta 1 caractere.
+        recuo_linha = len(linha) - len(linha.lstrip())
+        if recuo_opcao is not None and recuo_linha > recuo_opcao:
+            continue  # continuação do valor anterior, mesmo com "[...]"
+        casamento = padrao_secao.match(linha)
+        if casamento:
+            atual = casamento.group("nome")
+            recuo_opcao = None
+            continue
+        casamento = padrao_chave.match(linha)
+        if casamento:
+            recuo_opcao = recuo_linha
+            if casamento.group("chave").strip().lower() == chave and atual in (secao, "DEFAULT"):
+                ocorrencias.setdefault(atual, i)
+    declarante = secao if secao in ocorrencias else ("DEFAULT" if "DEFAULT" in ocorrencias else None)
+    if declarante is None:
+        return None
+    i = ocorrencias[declarante]
+    casamento = padrao_chave.match(linhas[i])
+    assert casamento is not None
+    recuo = len(casamento.group("recuo"))
+    # Continuações do valor antigo saem (mesmo após branco/comentário,
+    # como no ConfigParser); branco/comentário e opção irmã ficam.
+    remover: set[int] = set()
+    for j in range(i + 1, len(linhas)):
+        seguinte = linhas[j]
+        if not seguinte.strip() or seguinte.lstrip()[:1] in ("#", ";"):
+            continue
+        recuo_seguinte = len(seguinte) - len(seguinte.lstrip())
+        if recuo_seguinte <= recuo:
+            break  # opção irmã (mesmo recuo ou menos): preservada
+        remover.add(j)
+    linhas = [linha for j, linha in enumerate(linhas) if j not in remover]
+    linhas[i] = f"{casamento.group('recuo')}{casamento.group('chave')}{casamento.group('sep')} {valor}"
+    novo = "\n".join(linhas) + ("\n" if texto.endswith("\n") else "")
+    return novo, declarante
+
+
+def _autocorrigir_container_antigo(
+    cfg: configparser.ConfigParser, secao: str, caminho: str, *, persistir: bool = True
+) -> None:
+    """Regrava uma vez pasta de container iOS antigo como ``~/Documents/...``.
+
+    Só o sufixo ``Documents/...`` de outro container é corrigido
+    (``utils.caminho_portatil_container_antigo``); destino externo
+    indisponível fica preservado, sem regravar. A gravação preserva
+    comentários/ordem e acontece uma vez: na leitura seguinte o
+    valor já é ``~/Documents/...`` e nada muda. Com
+    ``persistir=False`` (``--dry-run``: simulação não grava nada) a
+    correção vale só em memória. Falha ao gravar (config
+    somente-leitura) nunca bloqueia o comando: em memória a
+    normalização já remapeia p/ o container atual, e a próxima
+    leitura tenta de novo.
+    """
+    correcoes: list[tuple[str, str]] = []
+    for chave in CHAVES_PASTA:
+        if not cfg.has_option(secao, chave):
+            continue
+        bruto = cfg.get(secao, chave)
+        corrigido = caminho_portatil_container_antigo(bruto)
+        if corrigido and corrigido != bruto.strip():
+            correcoes.append((chave, corrigido))
+    if not correcoes:
+        return
+    texto = None
+    if persistir:
+        try:
+            with open(caminho, encoding="utf-8") as arquivo:
+                texto = arquivo.read()
+        except OSError:
+            texto = None
+    for chave, corrigido in correcoes:
+        declarante = secao
+        if texto is not None:
+            regravado = _regravar_chave_ini(texto, secao, chave, corrigido)
+            if regravado is not None:
+                texto, declarante = regravado
+        cfg.set(declarante, chave, corrigido)
+    if texto is not None:
+        try:
+            gravar_texto(caminho, texto)
+        except OSError:
+            pass  # só em memória desta vez; próxima leitura tenta de novo
+
+
 def tamanho_capa(valor: Any) -> int:
     """``embedded_art_size``/``saved_art_size`` -> lado em px p/ a CDN.
 
@@ -540,12 +663,14 @@ class TidalDLSettings:
     # -- config.ini --------------------------------------------------------
 
     @classmethod
-    def from_config(cls, config_file: str) -> "TidalDLSettings":
+    def from_config(cls, config_file: str, *, persistir: bool = True) -> "TidalDLSettings":
         """Lê o config.ini pela tabela unificada do núcleo (com migração).
 
         Seção ``[tidal]`` quando existe, senão ``[DEFAULT]`` (formato
         antigo). Chave desconhecida é ignorada; valor inválido levanta
         ``ConfigError`` nomeando a chave -- nada de fallback silencioso.
+        ``persistir=False`` (``--dry-run``) não grava nada: nem a
+        autocorreção de container antigo regrava o config.ini.
         """
         base = cls()
         if not os.path.isfile(config_file):
@@ -554,6 +679,12 @@ class TidalDLSettings:
         try:
             cfg = ler_config(config_file)
             secao = secao_padrao(cfg, SECTION)
+            # Container iOS antigo (UUID trocado na reinstalação do
+            # a-Shell): pasta gravada com sufixo Documents/... é
+            # regravada uma vez como ~/Documents/... e o aviso de
+            # destino indisponível some; externo indisponível é
+            # preservado sem regravar.
+            _autocorrigir_container_antigo(cfg, secao, config_file, persistir=persistir)
             # accent_color resolvido ANTES da tabela do núcleo: o
             # ultra-core 0.9.1 só aceita R;G;B e levantava ErroConfig
             # para "red"/inválido, bloqueando até o login. Nome válido
