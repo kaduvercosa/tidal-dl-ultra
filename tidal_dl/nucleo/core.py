@@ -707,7 +707,9 @@ class TidalDL:
             raise TidalDLException("TidalDL não inicializado (chame initialize()).")
         return self.api, self.downloader
 
-    async def download_from_id(self, item_id: Any, kind: str = "album", *, include_eps: bool = False) -> bool:
+    async def download_from_id(
+        self, item_id: Any, kind: str = "album", *, include_eps: bool = False, prefetched_items: Any = None
+    ) -> bool:
         """Baixa um item. Devolve True se tudo deu certo (ou já existia)."""
         api, dl = self._need()
         kind = kind.lower()
@@ -726,7 +728,7 @@ class TidalDL:
             return await self._tag_only(item_id, kind, include_eps=include_eps)
         try:
             if kind == "album":
-                return (await dl.download_album(item_id)).ok
+                return (await dl.download_album(item_id, prefetched_items=prefetched_items)).ok
             if kind == "track":
                 return (await dl.download_track(item_id)).ok
             if kind == "playlist":
@@ -816,15 +818,34 @@ class TidalDL:
         albums.sort(key=lambda a: (a.release_date or "9999", a.title))
         ui.info(f"{info.get('name', artist_id)}: {len(albums)} álbum(ns).")
         ok = True
-        for a in albums:
-            try:
-                ok = (await dl.download_album(a.id)).ok and ok
-            except AuthenticationError:
-                raise
-            except Exception as exc:
-                logger.debug("Erro inesperado no álbum %s", a.id, exc_info=True)
-                ui.error(f"{a.full_title}: erro inesperado: {exc}")
-                ok = False
+        # Prefetch do próximo álbum: metadados dele buscam durante o
+        # download atual; tela/ordem/resumos iguais. Erro do prefetch
+        # vira erro daquele álbum na vez dele.
+        proximo: Any = None
+        try:
+            for indice, a in enumerate(albums):
+                atual, proximo = proximo, None
+                if indice + 1 < len(albums):
+                    proximo = asyncio.ensure_future(
+                        api.get_album_with_items(albums[indice + 1].id)
+                    )
+                    # Erro fica guardado na tarefa p/ a vez do álbum;
+                    # o callback só evita "exception never retrieved"
+                    # se o lote abortar antes.
+                    proximo.add_done_callback(
+                        lambda t: None if t.cancelled() else t.exception()
+                    )
+                try:
+                    ok = (await dl.download_album(a.id, prefetched_items=atual)).ok and ok
+                except AuthenticationError:
+                    raise
+                except Exception as exc:
+                    logger.debug("Erro inesperado no álbum %s", a.id, exc_info=True)
+                    ui.error(f"{a.full_title}: erro inesperado: {exc}")
+                    ok = False
+        finally:
+            if proximo is not None and not proximo.done():
+                proximo.cancel()
         return ok
 
     # -- --dry-run / --tag-only -------------------------------------------
@@ -1065,13 +1086,15 @@ class TidalDL:
             ui.error(f"{kind} {ident}: erro inesperado: {exc}")
             return False
 
-    async def handle_url(self, url: str, *, include_eps: bool = False) -> bool:
+    async def handle_url(self, url: str, *, include_eps: bool = False, prefetched_items: Any = None) -> bool:
         parsed = parse_url(url)
         if not parsed:
             ui.error(f"URL não reconhecida: {url}")
             return False
         kind, ident = parsed
-        return await self.download_from_id(ident, kind, include_eps=include_eps)
+        return await self.download_from_id(
+            ident, kind, include_eps=include_eps, prefetched_items=prefetched_items
+        )
 
     def _seletor_kwargs(self) -> dict:
         """Layout/ordenação do seletor vindos do config (iguais ao qobuz)."""
@@ -1106,21 +1129,48 @@ class TidalDL:
                 ],
             )
         ok = failed = 0
-        for u in urls:
-            try:
-                good = await self.handle_url(u, include_eps=include_eps)
-            except AuthenticationError:
-                raise
-            except TidalDLException as exc:
-                ui.error(f"{u}: {exc}")
-                good = False
-            except Exception as exc:
-                # Um item que quebra de forma inesperada conta como falha
-                # dele, não do lote inteiro: os próximos ainda baixam.
-                logger.debug("Erro inesperado em %s", u, exc_info=True)
-                ui.error(f"{u}: erro inesperado: {exc}")
-                good = False
-            ok, failed = (ok + 1, failed) if good else (ok, failed + 1)
+        # Prefetch do próximo álbum do lote durante o item atual (sem
+        # dry-run/tag-only, que não baixam).
+        proximo: Any = None
+        try:
+            for indice, u in enumerate(urls):
+                atual, proximo = proximo, None
+                if (
+                    indice + 1 < len(urls)
+                    and not getattr(self.settings, "dry_run", False)
+                    and not getattr(self.settings, "tag_only", False)
+                    and getattr(self, "api", None) is not None
+                ):
+                    parsed_next = parse_url(urls[indice + 1])
+                    if parsed_next and parsed_next[0] == "album":
+                        proximo = asyncio.ensure_future(
+                            self.api.get_album_with_items(parsed_next[1])
+                        )
+                        proximo.add_done_callback(
+                            lambda t: None if t.cancelled() else t.exception()
+                        )
+                try:
+                    if atual is None:
+                        good = await self.handle_url(u, include_eps=include_eps)
+                    else:
+                        good = await self.handle_url(
+                            u, include_eps=include_eps, prefetched_items=atual
+                        )
+                except AuthenticationError:
+                    raise
+                except TidalDLException as exc:
+                    ui.error(f"{u}: {exc}")
+                    good = False
+                except Exception as exc:
+                    # Um item que quebra de forma inesperada conta como falha
+                    # dele, não do lote inteiro: os próximos ainda baixam.
+                    logger.debug("Erro inesperado em %s", u, exc_info=True)
+                    ui.error(f"{u}: erro inesperado: {exc}")
+                    good = False
+                ok, failed = (ok + 1, failed) if good else (ok, failed + 1)
+        finally:
+            if proximo is not None and not proximo.done():
+                proximo.cancel()
         if lote:
             ui.summary_downloads(
                 "DO LOTE",

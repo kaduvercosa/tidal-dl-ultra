@@ -15,7 +15,6 @@ informa. ISRC ausente ou mal formado (ex.: "000000000000") é ignorado.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import re
 import unicodedata
@@ -161,9 +160,16 @@ def listar_audio(diretorio: str, ignorar: Iterable[str] = ("_duplicatas",)) -> l
 
 
 async def ler_pasta(diretorio: str, leitor: Callable[[str], LeituraFaixa] = ler_faixa) -> list[LeituraFaixa]:
-    """Lê todos os arquivos de áudio da pasta sem travar o laço de eventos."""
-    caminhos = await asyncio.to_thread(listar_audio, diretorio)
-    return await asyncio.to_thread(lambda: [leitor(c) for c in caminhos])
+    """Lê todos os arquivos de áudio da pasta sem travar o laço de eventos.
+
+    Leitura em janela paralela no executor dedicado de scan (ordem
+    preservada): antes era série numa thread só, e biblioteca grande
+    pagava a latência de cada arquivo somada.
+    """
+    from tidal_dl.auxiliares import executores
+
+    caminhos = await executores.rodar("scan", listar_audio, diretorio)
+    return await executores.mapear_scan(leitor, caminhos)
 
 
 # -------------------------------------------------------------------- grupos

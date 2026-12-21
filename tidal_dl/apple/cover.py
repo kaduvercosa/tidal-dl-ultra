@@ -10,6 +10,7 @@ busca espera (``get``/``head`` estilo httpx).
 
 from __future__ import annotations
 
+import asyncio as _asyncio
 import re as _re
 import sys as _sys
 import types as _types
@@ -240,6 +241,118 @@ class ClienteHttpTidal:
     async def aclose(self) -> None:
         # O cliente é do programa (api.http): quem fecha é o dono dele.
         return None
+
+    def stream(self, url: str, headers: Any = None, timeout: Any = None) -> Any:
+        """Stream cru do cliente do programa (capa em streaming, com teto)."""
+        if self._http is None or not hasattr(self._http, "stream"):
+            raise RuntimeError("cliente HTTP sem stream")
+        return self._http.stream(url, headers=headers, timeout=timeout)
+
+
+def _content_length(headers: Any) -> int | None:
+    for chave, valor in dict(headers or {}).items():
+        if str(chave).lower() == "content-length":
+            try:
+                tamanho = int(str(valor).strip())
+            except ValueError:
+                return None
+            return tamanho if tamanho >= 0 else None
+    return None
+
+
+async def _baixar_get_com_teto(http: Any, url: str, teto: int) -> bytes | None:
+    """GET único conferindo o teto no corpo (fallback sem stream)."""
+    try:
+        resp = await http.get(url, timeout=30)
+    except Exception:
+        return None
+    dados = getattr(resp, "content", b"") or b""
+    if int(getattr(resp, "status_code", 0) or 0) == 200 and 0 < len(dados) <= teto:
+        return dados
+    return None
+
+
+async def _baixar_com_teto(http: Any, url: str, teto: int) -> bytes | None:
+    """Baixa ``url`` em streaming abortando acima de ``teto`` (sem corpo inteiro)."""
+    try:
+        async with http.stream(url, timeout=30) as resp:
+            if int(getattr(resp, "status", 0) or 0) != 200:
+                # Stream indisponível p/ esta URL mas o HEAD confirmou
+                # que existe: um GET resolve (cliente/fake sem stream
+                # de CDN). 404 de verdade também cai aqui uma vez só.
+                return await _baixar_get_com_teto(http, url, teto)
+            anunciado = _content_length(getattr(resp, "headers", {}))
+            if anunciado is not None and not (0 < anunciado <= teto):
+                return None  # nem lê o corpo: já se sabe que não cabe
+            pedacos: list[bytes] = []
+            total = 0
+            async for chunk in resp.iter_chunks(128 * 1024):
+                total += len(chunk)
+                if total > teto:
+                    return None
+                pedacos.append(chunk)
+    except RuntimeError:
+        # Cliente sem stream (fakes/embeds antigos).
+        return await _baixar_get_com_teto(http, url, teto)
+    except Exception:
+        return None
+    dados = pedacos[0] if len(pedacos) == 1 else b"".join(pedacos)
+    return dados or None
+
+
+async def baixar_capa_apple_cascata(
+    http: Any, url: str, tamanhos: Any, teto: int
+) -> bytes | None:
+    """Maior capa Apple que couber no teto, sem descartar corpos em série.
+
+    Antes cada tamanho era baixado inteiro (``resp.content``) do maior
+    para o menor e descartado se passasse de 16 MiB: no pior caso, três
+    corpos gigantes em série para ficar com o quarto. Agora os
+    ``HEAD`` dos candidatos rodam em paralelo e só o maior tamanho que
+    cabe é baixado, em streaming com aborto no teto. Sem
+    ``Content-Length`` confiável, cai para streaming em ordem (ainda
+    abortando no teto, nunca o corpo inteiro acima dele).
+    """
+    candidatos: list[str] = []
+    for tamanho in tamanhos:
+        candidata = _re.sub(r"/\d+x\d+bb\.(jpg|png)$", f"/{tamanho}.\\1", url)
+        if candidata not in candidatos:
+            candidatos.append(candidata)
+    if not candidatos:
+        return None
+
+    async def sondar(candidata: str) -> tuple[int, int | None]:
+        try:
+            resp = await http.head(candidata, timeout=30)
+        except Exception:
+            return 0, None
+        return int(getattr(resp, "status_code", 0) or 0), _content_length(
+            getattr(resp, "headers", {})
+        )
+
+    sondagens = await _asyncio.gather(*(sondar(c) for c in candidatos))
+    conhecidos = [
+        (candidata, status, tamanho)
+        for candidata, (status, tamanho) in zip(candidatos, sondagens, strict=False)
+    ]
+    # Maior que cabe, confirmado pelo HEAD: um download só.
+    for candidata, status, tamanho in conhecidos:
+        if status == 200 and tamanho is not None and 0 < tamanho <= teto:
+            dados = await _baixar_com_teto(http, candidata, teto)
+            if dados:
+                return dados
+            break
+    # Sem confirmação utilizável: streaming em ordem, pulando o que o
+    # HEAD já provou grande demais ou inexistente.
+    for candidata, status, tamanho in conhecidos:
+        if status == 200 and tamanho is not None:
+            continue  # já se sabe: ou não coube, ou o download falhou
+        if status in (401, 403, 404, 451):
+            continue
+        dados = await _baixar_com_teto(http, candidata, teto)
+        if dados:
+            return dados
+    return None
 
 
 async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:

@@ -86,6 +86,12 @@ class ProgressoRetro:
         self.known = False
         self._skip = False
         self._lock = threading.Lock()
+        # Gravar o JSON inteiro a cada arquivo é O(N²) num lote grande
+        # (relê + reescreve tudo): record só persiste a cada 25 arquivos
+        # ou 1 s; start/finish sempre. Interrupção perde no máximo os
+        # últimos <25 registros, que o --resume simplesmente refaz.
+        self._desde_save = 0
+        self._ultimo_save = 0.0
 
     @classmethod
     def open(cls, base_dir: str, comando: str, root: str) -> "ProgressoRetro":
@@ -156,7 +162,10 @@ class ProgressoRetro:
             return
         with self._lock:
             self.files[self._key(path)] = {"sig": assinatura, "status": status}
-        self.save()
+            self._desde_save += 1
+            deve_salvar = self._desde_save >= 25 or (time.monotonic() - self._ultimo_save) >= 1.0
+        if deve_salvar:
+            self.save()
 
     def finish(self) -> None:
         with self._lock:
@@ -164,6 +173,9 @@ class ProgressoRetro:
         self.save()
 
     def save(self) -> None:
+        with self._lock:
+            self._desde_save = 0
+            self._ultimo_save = time.monotonic()
         data = self._load() or {"version": 1, "roots": {}}
         with self._lock:
             data.setdefault("roots", {})[self.root] = {

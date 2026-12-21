@@ -98,6 +98,8 @@ class GenreLookup:
         self._album_apple_genres: dict[Any, list[str]] = {}
         self._album_apple_checked: set[Any] = set()
         self._album_locks: dict[Any, asyncio.Lock] = {}
+        self._track_v2_genres: dict[Any, list[str]] = {}
+        self._track_locks: dict[Any, asyncio.Lock] = {}
 
     async def fill_tidal(self, track: Any, album: Any, faixas: Any = None) -> list[str]:
         """Preenche com v1/v2 apenas, sem consultar Apple."""
@@ -107,13 +109,22 @@ class GenreLookup:
 
         track_id = getattr(track, "id", None)
         if track_id:
-            try:
-                names = generos_validos(await self.v2.get_track_genres(track_id))
-            except Exception:
-                logger.debug("Gênero TIDAL v2 indisponível para a faixa %s", track_id, exc_info=True)
-                names = []
+            # Dedup por faixa: mesma faixa repetida na playlist (ou em
+            # jobs simultâneos) consulta a v2 uma vez só.
+            async with self._track_locks.setdefault(track_id, asyncio.Lock()):
+                if track_id not in self._track_v2_genres:
+                    try:
+                        self._track_v2_genres[track_id] = generos_validos(
+                            await self.v2.get_track_genres(track_id)
+                        )
+                    except Exception:
+                        logger.debug(
+                            "Gênero TIDAL v2 indisponível para a faixa %s", track_id, exc_info=True
+                        )
+                        self._track_v2_genres[track_id] = []
+                names = self._track_v2_genres[track_id]
             if names:
-                track.genres = names
+                track.genres = list(names)
                 return _generos_modelos(track, album)
 
         return await self._album_v2(album, track=track)

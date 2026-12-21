@@ -11,7 +11,9 @@ from functools import partial
 from typing import Any, Callable, Optional
 from urllib.parse import urljoin
 
+from tidal_dl.auxiliares import executores
 from tidal_dl.auxiliares.utils import human_size, retry_async
+from tidal_dl.downloads.janela import ORCAMENTO_PADRAO, baixar_janela
 from tidal_dl.nucleo.exceptions import DownloadError, PermanentDownloadError
 from tidal_dl.rede.net import NetworkError
 
@@ -234,6 +236,7 @@ async def download_hls(
     on_progress: Optional[Callable[[int, int, int], None]] = None,
     segment_workers: int = 6,
     on_activity: Optional[Callable[[], None]] = None,
+    orcamento_bytes: int = ORCAMENTO_PADRAO,
 ) -> dict:
     """Baixa os segmentos HLS em janela paralela, escrita em ordem.
 
@@ -242,8 +245,9 @@ async def download_hls(
     (``segment_workers``, mesmo orçamento de conexões dos segmentos
     DASH) limita quantos segmentos ficam residentes por vez; a
     descriptografia AES e a escrita rodam fora do event loop
-    (``asyncio.to_thread``), então um segmento lento no disco não
-    trava a rede dos outros. Ordem de escrita, retry por segmento,
+    (executores dedicados), com escritora separada e orçamento de
+    bytes prontos esperando escrita, então um segmento lento no disco
+    não trava a rede dos outros. Ordem de escrita, retry por segmento,
     aborto (``KeyboardInterrupt``) e cancelamento são os de antes:
     falha/aborto cancela os segmentos em voo e propaga a exceção.
     """
@@ -271,9 +275,10 @@ async def download_hls(
         if segment.key.method != "AES-128":
             raise DownloadError(f"método de criptografia HLS não suportado: {segment.key.method}")
         chave = await fetch_key(segment.key)
-        # AES fora do loop: CPU do segmento não bloqueia a rede alheia.
-        return await asyncio.to_thread(
-            decrypt_segment, raw, chave, derive_iv(segment.key, segment.sequence)
+        # AES fora do loop, no executor de pós: CPU do segmento não
+        # bloqueia a rede alheia nem disputa com a escrita.
+        return await executores.rodar(
+            "pos", decrypt_segment, raw, chave, derive_iv(segment.key, segment.sequence)
         )
 
     def retry_callback(number: int, exc: BaseException) -> None:
@@ -302,38 +307,32 @@ async def download_hls(
     with open(dest_path, "wb") as output:
         if playlist.init_url:
             init = await _get_bytes(api_http, playlist.init_url, on_activity)
-            await asyncio.to_thread(_gravar, output, init, 0)
+            await executores.rodar("escrita", _gravar, output, init, 0)
             gravado += len(init)
-        pendentes: dict[int, asyncio.Task] = {}
-        proximo_buscar = 0
-        proximo_gravar = 0
-        try:
-            while proximo_gravar < len(segmentos):
-                while proximo_buscar < len(segmentos) and len(pendentes) < janela:
-                    pendentes[proximo_buscar] = asyncio.ensure_future(buscar(segmentos[proximo_buscar]))
-                    proximo_buscar += 1
-                if abort_check and abort_check():
-                    raise KeyboardInterrupt
-                data = await pendentes.pop(proximo_gravar)
-                # Escrita fora do loop, mas em ordem: só o prefixo
-                # contíguo grava, como no DASH.
-                await asyncio.to_thread(_gravar, output, data, gravado)
-                gravado += len(data)
-                total_bytes += len(data)
-                proximo_gravar += 1
-                if on_progress is not None:
-                    on_progress(total_bytes, proximo_gravar, len(segmentos))
-                if bar is not None:
-                    bar.update(1)
-                    set_postfix = getattr(bar, "set_postfix_str", None)
-                    if set_postfix:
-                        set_postfix(human_size(total_bytes))
-        except BaseException:
-            for tarefa in pendentes.values():
-                tarefa.cancel()
-            if pendentes:
-                await asyncio.gather(*pendentes.values(), return_exceptions=True)
-            raise
+
+        async def gravar(indice: int, data: bytes) -> None:
+            nonlocal gravado, total_bytes
+            # Escritora separada (janela.py): grava em ordem no
+            # executor de escrita, sem segurar as buscas.
+            await executores.rodar("escrita", _gravar, output, data, gravado)
+            gravado += len(data)
+            total_bytes += len(data)
+            if on_progress is not None:
+                on_progress(total_bytes, indice + 1, len(segmentos))
+            if bar is not None:
+                bar.update(1)
+                set_postfix = getattr(bar, "set_postfix_str", None)
+                if set_postfix:
+                    set_postfix(human_size(total_bytes))
+
+        await baixar_janela(
+            lambda indice: buscar(segmentos[indice]),
+            gravar,
+            total=len(segmentos),
+            trabalhadores=janela,
+            orcamento_bytes=orcamento_bytes,
+            abort_check=abort_check,
+        )
 
     if total_bytes == 0:
         raise DownloadError("download de vídeo vazio")
