@@ -574,8 +574,14 @@ def _dentro_do_orcamento(caminho: str, sistema: str | None) -> str:
     pasta, folha = os.path.split(caminho)
     excesso = len(caminho) - LIMITE_CAMINHO_WINDOWS
     raiz, ext = os.path.splitext(folha)
+    # O sufixo de colisão " (n)" nunca é cortado: sem ele o segundo
+    # arquivo sobrescreve o primeiro.
+    casamento = re.search(r" \(\d+\)$", raiz)
+    sufixo = casamento.group(0) if casamento else ""
+    if sufixo:
+        raiz = raiz[: -len(sufixo)]
     corte = max(4, len(raiz) - excesso)
-    return os.path.join(pasta, raiz[:corte].rstrip(" .") + ext)
+    return os.path.join(pasta, raiz[:corte].rstrip(" .") + sufixo + ext)
 
 
 def caminho_final(
@@ -619,8 +625,11 @@ def caminho_final(
     if any(chave_colisao(nome) == alvo for nome in nomes):
         raiz, ext = os.path.splitext(folha)
         if reutilizar_sufixo:
+            # O nome gravado pode ter sido encurtado p/ o sufixo caber:
+            # procura pelo nome que o resolvedor realmente gerou.
+            gerado = os.path.basename(resolver_colisao(ajustado, [ajustado]))
             for nome in nomes:
-                if chave_colisao(nome) == chave_colisao(f"{raiz} (2){ext}") and os.path.isdir(
+                if chave_colisao(nome) == chave_colisao(gerado) and os.path.isdir(
                     os.path.join(pasta, nome)
                 ):
                     return os.path.join(pasta, nome)

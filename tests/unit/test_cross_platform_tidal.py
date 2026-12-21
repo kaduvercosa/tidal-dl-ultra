@@ -589,3 +589,12 @@ def test_perfil_so_na_pasta_legada(tmp_path, monkeypatch):
     monkeypatch.setattr(utils, "_user_config_dir", lambda: str(tmp_path / "Roaming"))
     monkeypatch.setattr(utils, "_pastas_config_legadas", lambda: [str(legada)])
     assert utils.get_config_paths()["config_file"] == str(perfil_dir / "config.ini")
+
+
+def test_orcamento_total_preserva_sufixo_colisao():
+    pasta = "C:\\" + "pasta longa\\" * 20
+    caminho = pasta + "Nome Muito Longo Da Faixa (2).mp4"
+    assert len(caminho) > 260
+    ajustado = ponte._dentro_do_orcamento(caminho, "windows")
+    assert len(ajustado) <= 260
+    assert ajustado.endswith(" (2).mp4")

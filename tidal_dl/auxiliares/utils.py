@@ -104,7 +104,10 @@ def get_config_paths() -> dict:
         # perfis novos juntos), sem mover nem apagar nada. A decisão é
         # pelo config do perfil PADRÃO: perfil novo nasce ao lado dos
         # outros, e `config perfis` lista todos da mesma raiz.
-        if not os.path.isfile(os.path.join(raiz_nativa, "config.ini")):
+        tem_nativo = os.path.isfile(os.path.join(raiz_nativa, "config.ini")) or os.path.isfile(
+            os.path.join(config_path, "config.ini")
+        )
+        if not tem_nativo:
             for legada in _pastas_config_legadas():
                 # Vale o config padrão, o do perfil ativo ou qualquer
                 # perfil existente na legada: quem só usava --perfil
