@@ -56,7 +56,7 @@ jobs:
       #    passo.
       - name: Envia e-mail de alerta (só se algum canário falhou)
         if: failure()
-        uses: dawidd6/action-send-mail@v23
+        uses: dawidd6/action-send-mail@v24
         with:
           server_address: smtp.gmail.com
           server_port: 465
