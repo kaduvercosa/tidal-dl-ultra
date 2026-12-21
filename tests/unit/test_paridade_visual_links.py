@@ -143,7 +143,7 @@ def test_config_set_nova_e_accent_aplicado_no_painel(tmp_path, capsys):
 
 
 @pytest.mark.parametrize("largura", [40, 80])
-def _diag_completar_painel_do_qobuz(tmp_path, capsys, largura):
+def test_config_completar_painel_do_qobuz(tmp_path, capsys, largura):
     _terminal(largura)
     cfg = tmp_path / "config.ini"
     cfg.write_text("[tidal]\nquality = 2\n", encoding="utf-8")
@@ -153,7 +153,8 @@ def _diag_completar_painel_do_qobuz(tmp_path, capsys, largura):
     assert "╭─ CONFIG COMPLETADO " in out, out
     assert "ARQUIVO" in out and "ACRESCENTADAS" in out, out
     assert "├" in out, out  # divisória entre cabeçalho, chaves e aviso
-    assert "Nenhuma opção que já existia" in out and "foi alterada." in out, out
+    # Em 40 colunas o aviso quebra entre "foi" e "alterada.":
+    assert "Nenhuma opção" in out and "alterada." in out, out
     assert max(len(linha) for linha in out.splitlines()) <= largura, out
 
 
