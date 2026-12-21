@@ -378,7 +378,7 @@ Os testes usam um Tidal falso (`tests/unit/fakes.py`, `scenario.py`): nunca toca
 
 A camada experimental e somente de leitura da API v2, seus testes e o smoke test com uma conta estão descritos em [`docs/TIDAL_API_V2.md`](docs/TIDAL_API_V2.md).
 
-**Canário da API** (igual ao do qobuz-dl-ultra): `tools/canary_check.py` confere o contrato de autenticação (`device_authorization` + URL PKCE) sem conta, e `tools/canary_check_busca.py` confere sessão + busca + metadata + playback com uma sessão real via variáveis de ambiente (`TIDAL_ACCESS_TOKEN`/`TIDAL_REFRESH_TOKEN` + `TIDAL_USER_ID`), sem baixar nada e sem imprimir token. O workflow agendado `.github/workflows/canary.yaml` roda os dois todo dia e avisa por e-mail se algo mudar na API; sem os secrets `TIDAL_*`, a segunda camada falha nomeando o que falta.
+**Canário da API** (igual ao do qobuz-dl-ultra): `tools/canary_check.py` confere o contrato de autenticação (`device_authorization` + URL PKCE) sem conta, e `tools/canary_check_busca.py` confere sessão + busca + metadata + playback com uma sessão real via variáveis de ambiente (`TIDAL_ACCESS_TOKEN`/`TIDAL_REFRESH_TOKEN` + `TIDAL_USER_ID`), sem baixar nada e sem imprimir token. O workflow agendado `.github/workflows/canary.yaml` roda todo dia só a camada sem conta e avisa por e-mail se algo mudar na API, sem pedir `user_id`, token nem secret de sessão; a camada com sessão é opcional, fora do caminho padrão, e pula sem falhar quando não há sessão definida.
 
 ## ⚠️ Aviso legal
 

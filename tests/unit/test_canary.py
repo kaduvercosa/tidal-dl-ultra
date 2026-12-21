@@ -137,9 +137,11 @@ def test_canary_busca_ok_sem_vazar_token(capsys):
     assert "manifesto-assinado" not in saida.out + saida.err
 
 
-def test_canary_busca_sem_secrets_avisa():
-    problemas = asyncio.run(canary_busca.checar(env={}))
-    assert any("TIDAL_USER_ID" in p for p in problemas)
+def test_canary_busca_sem_secrets_pula_sem_falhar():
+    # Camada opcional fora do caminho padrão: sem sessão, não pede nada.
+    assert asyncio.run(canary_busca.checar(env={})) == []
+    creds, erros = canary_busca.credenciais_do_ambiente({})
+    assert creds is None and erros == []
 
 
 def test_canary_busca_sessao_recusada_distingue_token():
@@ -220,3 +222,10 @@ def test_canary_device_url_nao_texto_avisa():
 def test_canary_device_prazo_nan_avisa():
     body = dict(_DEVICE_OK, expiresIn="NaN")
     assert any("expiresIn" in p for p in canary.problemas_device(body))
+
+
+def test_canary_busca_metodo_invalido_com_sessao_falha():
+    creds, erros = canary_busca.credenciais_do_ambiente(
+        {"TIDAL_ACCESS_TOKEN": "x", "TIDAL_USER_ID": "42", "TIDAL_AUTH_METHOD": "banana"}
+    )
+    assert creds is None and any("TIDAL_AUTH_METHOD" in e for e in erros)
