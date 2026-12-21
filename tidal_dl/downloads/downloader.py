@@ -1459,9 +1459,10 @@ class Downloader:
             ui.progress(ui.tail(f"Baixando: {name}", meta))
             state["announced"] = True
         trabalhadores = self._segmentos_efetivos()
-        # Deslocamento confirmado no arquivo (retomada anexa depois dos
-        # segmentos já gravados): falha parcial de escrita trunca aqui.
-        base_arquivo = os.path.getsize(tmp) if done and os.path.exists(tmp) else 0
+        # state["bytes"] já acumula tudo que gravou nas tentativas
+        # anteriores (= tamanho do temporário): é o deslocamento
+        # confirmado p/ truncar em falha parcial, sem somar a base
+        # de novo (devin-ai #109: somar inseria zeros na retomada).
         with progress.track_bar(len(urls), " ↪️", unit="seg", enabled=bar_on, initial=done) as bar:
             with open(tmp, "ab" if done else "wb") as out:
                 if trabalhadores <= 1 or len(urls) - done <= 1:
@@ -1470,7 +1471,7 @@ class Downloader:
                             raise KeyboardInterrupt
                         data = await self._fetch_segment(urls[index])
                         await asyncio.to_thread(
-                            _gravar_pedacos, out, [data], base_arquivo + state["bytes"]
+                            _gravar_pedacos, out, [data], state["bytes"]
                         )
                         state["seg"] = index + 1
                         state["bytes"] += len(data)
@@ -1498,7 +1499,7 @@ class Downloader:
                         data = await pendentes.pop(proximo_gravar)
                         # Escrita fora do loop, em ordem (prefixo contíguo).
                         await asyncio.to_thread(
-                            _gravar_pedacos, out, [data], base_arquivo + state["bytes"]
+                            _gravar_pedacos, out, [data], state["bytes"]
                         )
                         state["seg"] = proximo_gravar + 1
                         state["bytes"] += len(data)

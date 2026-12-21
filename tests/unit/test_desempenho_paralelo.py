@@ -247,3 +247,27 @@ def test_hls_on_activity_por_chunk_recebido(tmp_path):
     )
     assert len(pulsos) == 6  # um por segmento/chunk recebido
     assert progressos == [1, 2, 3, 4, 5, 6]
+
+
+def test_dash_retomada_confirmado_sem_contar_base_duas_vezes(tmp_path, monkeypatch):
+    # Review devin-ai #109: na retomada DASH, o confirmado é só
+    # state["bytes"] (já inclui tentativas anteriores); somar o
+    # tamanho do arquivo truncaria além do fim, inserindo zeros.
+    sc = Scenario(tmp_path, tracks=1, retries=3)
+    sc.backend.cut["https://cdn/1/seg2.m4s"] = 3
+    confirmados: list[int] = []
+    gravar_original = dl_mod._gravar_pedacos
+
+    def gravar(out, pedacos, confirmado=None):
+        if confirmado is not None:
+            confirmados.append(confirmado)
+        return gravar_original(out, pedacos, confirmado)
+
+    monkeypatch.setattr(dl_mod, "_gravar_pedacos", gravar)
+    res = run(sc.downloader().download_album(10))
+    assert res.ok
+    init = sc.backend.files["https://cdn/1/init.mp4"]
+    seg1 = sc.backend.files["https://cdn/1/seg1.m4s"]
+    # Escrita do seg2 na retomada confirma init+seg1, não o dobro.
+    assert len(init) + len(seg1) in confirmados
+    assert 2 * (len(init) + len(seg1)) not in confirmados
