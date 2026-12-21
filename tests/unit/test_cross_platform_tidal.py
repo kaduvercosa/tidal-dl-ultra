@@ -277,7 +277,17 @@ def test_sinais_encerramento_restaura_handler():
     antes = signal.getsignal(signal.SIGTERM)
     recebidos = []
     with ponte.sinais_encerramento(recebidos.append, sinais=[signal.SIGTERM]):
-        os.kill(os.getpid(), signal.SIGTERM)
+        if os.name == "nt":
+            # No Windows, os.kill(pid, SIGTERM) chama TerminateProcess
+            # e mata o processo do pytest na hora (handler nunca roda;
+            # a suíte morria na posição aleatória deste teste, sem
+            # JUnit). Invoca o handler instalado direto: prova a
+            # instalação/restauração sem matar a suíte.
+            handler = signal.getsignal(signal.SIGTERM)
+            assert callable(handler)
+            handler(signal.SIGTERM, None)
+        else:
+            os.kill(os.getpid(), signal.SIGTERM)
     assert recebidos == [signal.SIGTERM]
     assert signal.getsignal(signal.SIGTERM) == antes
 
