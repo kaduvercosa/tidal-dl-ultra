@@ -35,6 +35,19 @@ def is_ios() -> bool:
     return "Containers/Data/Application" in os.environ.get("HOME", "").replace("\\", "/")
 
 
+def _caminho_absoluto(texto: str) -> bool:
+    """Absoluto no sistema atual OU caminho POSIX com raiz (``/...``).
+
+    Desde o Python 3.13, ``ntpath.isabs("/private/...")`` é False no
+    Windows (só unidade/UNC conta): um caminho gravado no a-Shell e
+    lido na simulação Windows parecia relativo, a autocorreção de
+    container antigo não disparava e o externo POSIX era juntado à
+    base virando ``C:\\var\\...``. Caminho com raiz POSIX é absoluto
+    para as regras de pasta daqui em qualquer sistema.
+    """
+    return os.path.isabs(texto) or texto.startswith("/")
+
+
 def _user_config_dir() -> str:
     """Pasta-mãe da config nativa do sistema (sem depender de platformdirs).
 
@@ -237,7 +250,7 @@ def caminho_portatil_container_antigo(caminho: Any) -> Optional[str]:
     if not is_ios():
         return None
     bruto = str(caminho or "").strip()
-    if not os.path.isabs(bruto):
+    if not _caminho_absoluto(bruto):
         return None
     normalizado = os.path.normpath(bruto)
     documentos = os.path.normpath(documentos_ios())
@@ -301,12 +314,12 @@ def normalizar_pasta_download(valor: Any, rotulo: str = "directory") -> str:
     from tidal_dl.compatibilidade.plataforma import expandir_caminho
 
     expandido = expandir_caminho(texto)
-    if ios and not os.path.isabs(expandido):
+    if ios and not _caminho_absoluto(expandido):
         # Relativo no a-Shell: dentro de Documents, nunca contra um CWD
         # que pode ser a raiz do container. "../X" sobe e o remapeamento
         # do container abaixo traz de volta p/ Documents/X.
         expandido = os.path.normpath(os.path.join(documentos_ios(), expandido))
-    if os.path.isabs(expandido):
+    if _caminho_absoluto(expandido):
         normalizado = os.path.normpath(expandido)
         if os.path.dirname(normalizado) == normalizado:
             raise ValueError(
