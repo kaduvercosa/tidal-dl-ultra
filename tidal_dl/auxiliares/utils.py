@@ -94,12 +94,15 @@ def documentos_ios() -> str:
     (``.../Containers/Data/Application/<UUID>``), um nível acima -- e
     gravar ali dá ``[Errno 1] Operation not permitted``. Toda pasta de
     download no iOS tem que morar dentro de ``Documents`` (ou numa pasta
-    externa escolhida, iCloud/Arquivos).
+    externa escolhida, iCloud/Arquivos). Sempre absoluta: base relativa
+    (``TIDAL_DL_IOS_HOME=DadosTidal``) fazia a normalização não ser
+    idempotente -- normalizar de novo acrescentava a base outra vez
+    (``DadosTidal/DadosTidal/...``, devin-ai PR #103).
     """
     ios_home = os.environ.get("TIDAL_DL_IOS_HOME")
     if ios_home:
-        return ios_home
-    return os.path.join(os.environ.get("HOME", ""), "Documents")
+        return os.path.abspath(os.path.expanduser(ios_home))
+    return os.path.abspath(os.path.join(os.environ.get("HOME", ""), "Documents"))
 
 
 def _resto_no_container(caminho: str) -> Optional[str]:

@@ -301,3 +301,23 @@ def test_ios_home_subpasta_nao_confunde_container_atual(ios, tmp_path, monkeypat
     settings_antigo = TidalDLSettings.from_config(str(caminho_antigo))
     assert "directory = ~/Documents/Musica" in caminho_antigo.read_text(encoding="utf-8")
     assert settings_antigo.directory == str(ios / "Documents" / "DadosTidal" / "Musica")
+
+
+def test_ios_home_relativo_nao_duplica_base_no_doctor_fix(ios, tmp_path, monkeypatch):
+    # devin-ai PR #103: base relativa + directory relativo fazia o
+    # doctor --fix criar DadosTidal/DadosTidal/Musica.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TIDAL_DL_IOS_HOME", "DadosTidal")
+    caminho = _gravar_config(tmp_path / "cfg", "[tidal]\ndirectory = Musica\n")
+    resolvido = doctor.resolve_directory(str(caminho))
+    assert resolvido == str(tmp_path / "DadosTidal" / "Musica")
+    # Normalizar de novo é idempotente (sem duplicar a base).
+    assert utils.normalizar_pasta_download(resolvido) == resolvido
+    fixes = doctor.apply_fixes(
+        config_file=str(caminho),
+        directory=resolvido,
+        credentials_file=str(tmp_path / "credentials.json"),
+    )
+    assert any(f.name == "Pasta de downloads" and f.ok for f in fixes)
+    assert (tmp_path / "DadosTidal" / "Musica").is_dir()
+    assert not (tmp_path / "DadosTidal" / "DadosTidal").exists()
