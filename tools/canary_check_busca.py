@@ -16,12 +16,11 @@ downloader já usa: ``sessions``, ``search/albums`` (``items`` /
 ``tracks/{id}/playbackinfopostpaywall`` (presença de ``manifest`` e
 ``audioQuality`` -- o manifesto em si nunca é impresso nem baixado).
 
-Precisa de uma sessão real via variáveis de ambiente:
-``TIDAL_ACCESS_TOKEN`` + ``TIDAL_USER_ID`` (e ``TIDAL_COUNTRY_CODE``
-opcional), ou só ``TIDAL_REFRESH_TOKEN`` + ``TIDAL_USER_ID`` (renova na
-hora; ``TIDAL_AUTH_METHOD`` = ``pkce``|``device_code``, padrão pkce).
-Recomendo uma conta separada só pra isso, não a principal. Nenhum token
-é impresso, em sucesso ou em falha.
+OPCIONAL e fora do caminho padrão: o canário agendado roda só o
+canary_check.py, sem conta e sem secrets de sessão, igual ao qobuz.
+Este check só roda se alguém definir voluntariamente uma sessão via
+variáveis de ambiente; sem elas, ele pula e sai com código 0, sem
+pedir nada. Nenhum token é impresso, em sucesso ou em falha.
 
 Um detalhe pra não confundir alerta: se o token expirar/for revogado,
 este check falha por ISSO, não por mudança na API -- o problema aparece
@@ -57,11 +56,8 @@ def credenciais_do_ambiente(env: Optional[Mapping[str, str]] = None) -> tuple[Op
     refresh = (valores.get("TIDAL_REFRESH_TOKEN") or "").strip()
     user_id = (valores.get("TIDAL_USER_ID") or "").strip()
     if not user_id or not (access or refresh):
-        return None, [
-            "TIDAL_USER_ID e TIDAL_ACCESS_TOKEN (ou TIDAL_REFRESH_TOKEN) "
-            "não definidos -- configure os secrets no repositório "
-            "(ver .github/workflows/canary.yaml)."
-        ]
+        # Sem sessão definida: camada opcional pulada, não é falha.
+        return None, []
     metodo = (valores.get("TIDAL_AUTH_METHOD") or auth_mod.METHOD_PKCE).strip()
     if metodo not in (auth_mod.METHOD_PKCE, auth_mod.METHOD_DEVICE):
         return None, [f"TIDAL_AUTH_METHOD inválido: {metodo!r} (use pkce ou device_code)."]
@@ -93,8 +89,10 @@ async def checar(api: Optional[Any] = None, env: Optional[Mapping[str, str]] = N
     refresh_antes = ""
     if proprio:
         creds, erros = credenciais_do_ambiente(env)
-        if erros or creds is None:
+        if erros:
             return erros
+        if creds is None:
+            return []  # opcional sem sessão: nada a conferir
         refresh_antes = creds.refresh_token
         http = create_client()
         api = TidalAPI(http, creds)
@@ -220,6 +218,10 @@ async def checar(api: Optional[Any] = None, env: Optional[Mapping[str, str]] = N
 
 
 def main() -> int:
+    creds, _ = credenciais_do_ambiente()
+    if creds is None:
+        print("PULADO -- camada opcional sem sessão; canário padrão não pede conta nem secrets.")
+        return 0
     problemas = asyncio.run(checar())
     if not problemas:
         print("OK -- sessão, busca, metadata, itens e playback no formato esperado.")
