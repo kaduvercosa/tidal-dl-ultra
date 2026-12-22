@@ -95,6 +95,25 @@ def test_adicionar_repetido_e_posicao(f):
     assert [i.link for i in f.pendentes()] == [ALBUM, FAIXA]
 
 
+def test_ordem_com_relogio_grosso_do_windows(f, monkeypatch):
+    # No Windows, time.time_ns() tem resolução de ~15 ms: links adicionados
+    # em seguida empatam no instante e a ordem não pode depender do UUID.
+    monkeypatch.setattr(fila.time, "time_ns", lambda: 1_700_000_000_000_000_000)
+    f._garantir()
+    # Arquivo alheio na pasta não derruba a adição nem entra na conta.
+    with open(os.path.join(f.dir, "2²-notas.txt"), "w", encoding="utf-8") as arquivo:
+        arquivo.write("notas")
+    links = [f"https://tidal.com/browse/album/{100 + n}" for n in range(10)]
+    for link in links:
+        assert f.adicionar(link).resultado == "novo"
+    assert [i.link for i in f.pendentes()] == links
+    # Falho registrado pelo consumidor também entra depois dos existentes.
+    f.registrar_falho(FAIXA, "rede caiu")
+    assert [i.link for i in f.falhos()] == [FAIXA]
+    assert f.repetir() == 1
+    assert [i.link for i in f.pendentes()] == [*links, FAIXA]
+
+
 def test_reivindicar_concluir_falhar_repetir_limpar(f):
     f.adicionar(ALBUM)
     f.adicionar(FAIXA)

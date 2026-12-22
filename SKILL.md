@@ -418,7 +418,10 @@ Versão do pacote: `0.5.9` (`tidal_dl/__init__.py`).
   `async_main` repete o `preparar(argv)` (uso como biblioteca/testes) e
   restaura `TIDAL_DL_PROFILE` ao sair. `fila.py` (só stdlib, rápido p/ o
   Atalho): pasta `fila/` ao lado do config do perfil, um arquivo por link
-  (`.link`/`.andamento`/`.falhou`, marca `ativo` de 30 s, `andamento.json`
+  (`.link`/`.andamento`/`.falhou`, nome `<instante>-<uuid>` estritamente
+  crescente sobre os existentes — no Windows o `time_ns` tem resolução de
+  ~15 ms e o empate embaralhava a ordem —, marca `ativo` de 30 s,
+  `andamento.json`
   ao vivo, `nomes.json`); ações `adicionar|listar|nome|repetir|limpar` sem
   login via `fila.executar` (chamada em `cli._async_main` antes do
   assistente de 1ª execução e da leitura do config) e `baixar` =
