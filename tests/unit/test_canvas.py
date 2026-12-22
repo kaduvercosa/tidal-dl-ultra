@@ -323,3 +323,21 @@ def test_repetir_faixa_quality_tag_na_pasta_pai(tmp_path):
     res2 = run(sc.downloader().download_track(1))
     assert res2.skipped
     assert _canvas_de(res.folder)[4:8] == b"ftyp"
+
+
+def test_raiz_do_arquivo_playlist_sem_rotulo_de_qualidade(tmp_path):
+    # devin-ai PR #129 (5ª rodada): Playlist != Playlist FLAC.
+    sc = Scenario(tmp_path, tracks=2)
+    sc.settings.folder_format = "Playlist {quality_tag}/{album_title}"
+    dl = sc.downloader()
+    album = run(sc.api.get_album(100))
+    playlist = tmp_path / "outra" / "Playlist" / "Alb"
+    playlist.mkdir(parents=True)
+    arquivo = playlist / "01. Faixa 1.flac"
+    arquivo.write_bytes(b"x")
+    assert dl._raiz_album_do_arquivo(str(arquivo), album) is None
+    real = tmp_path / "outra" / "Playlist FLAC 16／44.1" / "Alb"
+    real.mkdir(parents=True)
+    arquivo2 = real / "01. Faixa 1.flac"
+    arquivo2.write_bytes(b"x")
+    assert dl._raiz_album_do_arquivo(str(arquivo2), album) == str(real)

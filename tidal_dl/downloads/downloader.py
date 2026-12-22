@@ -1947,29 +1947,41 @@ class Downloader:
         # Sem sentinela, só a estrutura relativa completa distingue
         # álbum de playlist comum de mesmo nome (``Playlist/Art - Alb``
         # x ``Album/Art - Alb``); a raiz pode ser outro --directory.
+        # Compara com os caminhos que album_folder renderiza p/ cada
+        # qualidade possível (provisória FLAC, real FLAC 24／96...),
+        # sem apagar palavras: ``Playlist`` não vira ``Playlist FLAC``.
         # Formato de um componente só não distingue: não usar.
-        esperada = os.path.relpath(self.album_folder(album), self.settings.directory)
-        partes = [parte for parte in esperada.split(os.sep) if parte not in ("", ".", "..")]
-        if len(partes) < 2:
-            return None
-        def normalizar(componente: str) -> str:
-            # {quality_tag} pode estar em qualquer pasta do formato:
-            # provisória diz FLAC, real diz FLAC 24／96.
-            limpo = re.sub(r" \[[^\]]*\]$", "", _sem_marcador_pasta(componente))
-            limpo = re.sub(
-                r"\b(?:FLAC|AAC|ATMOS|MP3|MIXED|misto)"
-                r"(?:\s+\d+／\d+(?:\.\d+)?)?\b",
-                "",
-                limpo,
-            )
-            return " ".join(limpo.split())
-
-        partes = [normalizar(parte) for parte in partes]
+        qualidades = [QualidadeReal(formato="AAC"), QualidadeReal(formato="MP3")]
+        qualidades += [
+            QualidadeReal(formato="FLAC", bits=bits, taxa_hz=int(taxa * 1000))
+            for bits in (16, 24)
+            for taxa in (44.1, 48, 88.2, 96, 176.4, 192)
+        ]
+        agregados = [None, agregar_qualidades([])]
+        agregados += [agregar_qualidades([q]) for q in qualidades]
+        agregados += [
+            agregar_qualidades([qualidades[2], qualidades[-1]]),
+            agregar_qualidades([qualidades[0], qualidades[2]]),
+            agregar_qualidades([QualidadeReal(atmos=True)]),
+        ]
         atuais = pasta.split(os.sep)
-        if len(atuais) < len(partes):
-            return None
-        atuais = [normalizar(parte) for parte in atuais[-len(partes):]]
-        return pasta if atuais == partes else None
+        for agregado in agregados:
+            esperada = os.path.relpath(
+                self.album_folder(album, agregado=agregado),
+                self.settings.directory,
+            )
+            partes = [
+                parte for parte in esperada.split(os.sep) if parte not in ("", ".", "..")
+            ]
+            if len(partes) < 2 or len(atuais) < len(partes):
+                continue
+            candidatas = atuais[-len(partes):]
+            if (
+                candidatas[:-1] == partes[:-1]
+                and _sem_marcador_pasta(candidatas[-1]) == partes[-1]
+            ):
+                return pasta
+        return None
 
     async def _salvar_canvas(self, pasta: str, album: Album) -> bool:
         """Grava ``canvas.mp4`` em ``pasta``; True se gravou agora.
