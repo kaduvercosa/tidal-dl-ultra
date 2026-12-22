@@ -2013,7 +2013,7 @@ class Downloader:
             # separadores fixos entre campos ({quality_tag}] {quality}).
             token = (
                 r"(?:FLAC|AAC|MP3|ATMOS|HI_RES_LOSSLESS|LOSSLESS|HIGH|LOW"
-                r"|MIXED|misto|\d+(?:\.\d+)?)"
+                r"|MIXED|misto|\d+(?:\.\d+)?(?:kHz|kbps)?)"
             )
             padrao = (
                 re.escape(esperado[:prefixo])

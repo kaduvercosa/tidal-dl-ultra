@@ -408,3 +408,16 @@ def test_repetir_faixa_format_como_componente(tmp_path):
     res2 = run(sc.downloader().download_track(1))
     assert res2.skipped
     assert _canvas_de(res.folder)[4:8] == b"ftyp"
+
+
+def test_repetir_faixa_quality_tag_colado_khz(tmp_path):
+    # devin-ai PR #129 (11ª rodada): (FLAC 24／96kHz) sem sentinela.
+    sc = Scenario(tmp_path, tracks=2)
+    sc.settings.folder_format = "{release_type}/{album_title} ({quality_tag}kHz)"
+    sc.settings.write_sentinel = False
+    res = run(sc.downloader().download_track(1))
+    assert res.ok
+    sc.settings.animated_cover = True
+    res2 = run(sc.downloader().download_track(1))
+    assert res2.skipped
+    assert _canvas_de(res.folder)[4:8] == b"ftyp"
