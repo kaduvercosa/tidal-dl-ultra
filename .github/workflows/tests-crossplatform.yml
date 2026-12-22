@@ -1,10 +1,12 @@
 name: Tests cross-platform
 
-# Workflow COLÁVEL: o app do GitHub não grava em .github/workflows/,
-# então este arquivo mora em docs/ci-colavel/ até o Eduardo colar em
-# .github/workflows/tests-crossplatform.yml. Enquanto não colar, ele
-# NÃO roda e nenhum CI Windows/macOS deve ser dado como verde.
-# Destino: .github/workflows/tests-crossplatform.yml
+# Workflow cross-platform ATIVO desde 2026-12-21 (commit 33ec126):
+# a cópia que roda mora em .github/workflows/tests-crossplatform.yml e
+# o modelo em docs/ci-colavel/tests-crossplatform.yml fica sincronizado
+# byte a byte com ela. O app do GitHub não grava em .github/workflows/:
+# para atualizar, edite o modelo e cole o conteúdo inteiro no workflow
+# ativo (passo a passo em docs/ci-colavel/README.md); divergência entre
+# os dois é defeito de documentação.
 
 on:
   push:
@@ -12,14 +14,35 @@ on:
   pull_request:
     branches: [main, master]
   workflow_dispatch:
+  # Semanal (segunda 06:00 UTC, igual ao qobuz): único evento
+  # automático com macOS (decisão de Eduardo, 2026-12-22: macOS fora
+  # de PR e de push, só semanal e manual); schedule só roda na
+  # branch padrão.
+  schedule:
+    - cron: "0 6 * * 1"
 
 permissions:
   contents: read
+
+# Fila do macOS arm64 escassa (2026-12): job que não consegue runner
+# em ~15 min é cancelado pelo GitHub antes de qualquer step
+# ("The job was not acquired by Runner of type hosted"). Push novo no
+# mesmo PR cancela o run do head substituído para ele não competir
+# pela fila; push na branch padrão, schedule e
+# workflow_dispatch nunca cancelam (grupo único por run).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pytest:
     name: ${{ matrix.os }} Python ${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
+    # Teto finito (o padrão é 360 min): job travado libera o runner
+    # escasso. Não conta o tempo de fila — quem cancela job sem
+    # runner em ~15 min é o GitHub, não este timeout. A suíte
+    # roda em ~1 min quando consegue runner.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -28,11 +51,14 @@ jobs:
             python-version: "3.10"
           - os: windows-latest
             python-version: "3.13"
-          # macos-latest é Apple Silicon (arm64); macos-14 não rodou no ultra-core em 2026-12-21.
-          - os: macos-latest
-            python-version: "3.10"
-          - os: macos-latest
-            python-version: "3.13"
+          # NENHUM macOS na matriz (decisão de Eduardo,
+          # 2026-12-22, substituindo o "1 macOS por PR"): em
+          # pull_request e em push não roda job macOS nenhum;
+          # macOS completo só no schedule semanal e no
+          # workflow_dispatch manual, nos jobs separados abaixo
+          # (macos-15 / 3.10 e macos-latest / 3.13). Fila macOS
+          # arm64 escassa cancela job sem runner em ~15 min.
+          # macos-14 foi aposentado pelo GitHub em 2026-11-02.
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
@@ -42,6 +68,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Instala o pacote e as dependências de teste
         run: |
@@ -58,5 +85,84 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: junit-${{ matrix.os }}-py${{ matrix.python-version }}
+          path: test-results.xml
+          if-no-files-found: ignore
+
+  # macOS completo SÓ no semanal/manual (decisão de Eduardo,
+  # 2026-12-22): em pull_request e em push os dois jobs macOS são
+  # PULADOS pelo if — 0 runner macOS consumido; merge pode entrar
+  # sem prova macOS até o schedule de segunda 06:00 UTC (ou um
+  # workflow_dispatch manual antes de mergear, se quiser a prova).
+  # Jobs separados, e não pernas de matriz, de propósito: o
+  # contexto matrix não existe em jobs.<id>.if, e perna removida da
+  # matriz não postaria check nenhum (check obrigatório com esse
+  # nome ficaria "Expected" para sempre). Job pulado por
+  # condicional posta o check com este mesmo nome e o GitHub o
+  # conta como "Success" para check obrigatório (docs:
+  # "Troubleshooting required status checks"). if por step não
+  # serviria: o job pegaria o runner macOS do mesmo jeito, só
+  # pularia os steps. Manter os steps em sincronia com o job
+  # pytest acima.
+  pytest-macos-310:
+    name: macos-15 Python 3.10
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Instala o pacote e as dependências de teste
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,video]"
+
+      - name: Testes
+        run: python -m pytest -q -ra --tb=short --junitxml=test-results.xml
+
+      - name: Sobe o relatório JUnit XML como artefato
+        if: ${{ always() && hashFiles('test-results.xml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-macos-15-py3.10
+          path: test-results.xml
+          if-no-files-found: ignore
+
+  pytest-macos-latest-313:
+    name: macos-latest Python 3.13
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Instala o pacote e as dependências de teste
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,video]"
+
+      - name: Testes
+        run: python -m pytest -q -ra --tb=short --junitxml=test-results.xml
+
+      - name: Sobe o relatório JUnit XML como artefato
+        if: ${{ always() && hashFiles('test-results.xml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-macos-latest-py3.13
           path: test-results.xml
           if-no-files-found: ignore
