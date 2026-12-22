@@ -13,6 +13,8 @@ fontes aceitas são ``{"qobuz", "tidal"}`` — é o que permite uma biblioteca
 mista funcionar nos dois programas.
 """
 
+import os
+
 from ultra_core.biblioteca.sentinela import (
     AUDIO_EXTENSIONS,
     CAMPOS_QUALIDADE,
@@ -33,8 +35,8 @@ from ultra_core.biblioteca.sentinela import (
     sentinel_identity,
     utc_now_iso,
     validate_folder,
-    write_sentinel,
 )
+from ultra_core.biblioteca.sentinela import write_sentinel as _write_sentinel_nucleo
 
 __all__ = [
     "AUDIO_EXTENSIONS",
@@ -58,3 +60,15 @@ __all__ = [
     "validate_folder",
     "write_sentinel",
 ]
+
+
+def write_sentinel(folder: str | os.PathLike, payload: dict) -> bool:
+    """Grava a sentinela só em pasta existente (best-effort).
+
+    O ``atomic_write_json`` do ultra-core 0.9.3 cria as pastas pai; sem
+    esta guarda, gravar numa pasta inexistente criaria uma pasta vazia só
+    com a sentinela, marcando um álbum como baixado sem nenhuma música.
+    """
+    if not os.path.isdir(folder):
+        return False
+    return _write_sentinel_nucleo(folder, payload)

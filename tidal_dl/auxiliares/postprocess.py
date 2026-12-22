@@ -10,6 +10,7 @@ com as tags ``TIDALTRACKID`` dos arquivos.
 
 from __future__ import annotations
 
+import errno as errno
 import os
 import sys as _sys
 import types as _types
