@@ -367,17 +367,21 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
     return efetivo
 
 
-def _marca_automatica_existente(path: str, info: AudioInfo, save_lrc: bool) -> bool:
-    """Tradução automática já gravada? COMMENT do áudio ou cabeçalho do .lrc."""
-    if lyrics.tem_marca_traducao_automatica(info.comment):
-        return True
-    if not save_lrc:
-        return False
+def _estado_lrc(path: str) -> tuple[bool, bool, bool]:
+    """``(existe, marca_automatica, bilingue)`` do ``.lrc`` ao lado do áudio.
+
+    Bilíngue pelo cabeçalho ``[la:en+pt]`` ou pela marca de tradução
+    automática no ``[by:]`` -- é o que protege o sidecar de rebaixamento
+    sem confundir o destino dele com o da letra embutida.
+    """
     try:
         with open(os.path.splitext(path)[0] + ".lrc", encoding="utf-8", errors="replace") as handle:
-            return lyrics.tem_marca_traducao_automatica(handle.read(4096))
+            cabecalho = handle.read(4096)
     except OSError:
-        return False
+        return False, False, False
+    marca = lyrics.tem_marca_traducao_automatica(cabecalho)
+    bilingue = marca or bool(re.search(r"^\[la:[^\]]*\+[^\]]*\]", cabecalho, re.MULTILINE))
+    return True, marca, bilingue
 
 
 async def cmd_lyrics(
@@ -659,7 +663,8 @@ async def cmd_lyrics(
                     info.has_lyrics
                     and not force
                     and embed
-                    and not _marca_automatica_existente(path, info, save_lrc)
+                    and not lyrics.tem_marca_traducao_automatica(info.comment)
+                    and not (save_lrc and _estado_lrc(path)[1])
                 ):
                     # Com embed_lyrics=false o alvo é o .lrc: letra
                     # embutida existente não pula a geração dele. Bilíngue
@@ -685,23 +690,32 @@ async def cmd_lyrics(
                     plain, synced = resultado.plain, resultado.lrc or ""
                     if only_synced and not synced:
                         plain = ""  # só sincronizada, como no download
-                    # A proteção vale p/ o destino escrito: embutida
-                    # e/ou .lrc (embed_lyrics=false não rebaixa o .lrc
-                    # bilíngue, e .lrc marcado sem embutida idem).
-                    upgrade_automatica = bool(
-                        not force
-                        and (embed or save_lrc)
-                        and _marca_automatica_existente(path, info, save_lrc)
+                    # Proteção por destino, nunca rebaixar: embutida
+                    # humana não é trocada sem --force (mesmo com .lrc
+                    # automático ao lado), automática só sai por humana,
+                    # .lrc bilíngue idem -- e destino ausente (embutida
+                    # ou .lrc) pode ser preenchido sem bloquear o outro.
+                    marca_audio = lyrics.tem_marca_traducao_automatica(info.comment)
+                    _lrc_existe, marca_lrc, lrc_bilingue = (
+                        _estado_lrc(path) if save_lrc else (False, False, False)
                     )
                     humana = bool(
                         resultado.bilingual
                         and not getattr(resultado, "traducao_automatica", False)
                         and (plain or synced)
                     )
-                    if upgrade_automatica and not humana:
-                        # Nunca rebaixar: sem bilíngue humana nova, a
-                        # automática gravada fica como está (nem vazio,
-                        # nem sem tradução, nem automática de novo).
+                    escreve_embed = bool(
+                        embed
+                        and (plain or synced)
+                        and (force or not info.has_lyrics or (marca_audio and humana))
+                    )
+                    escreve_lrc = bool(
+                        save_lrc and synced and (force or not lrc_bilingue or humana)
+                    )
+                    upgrade_automatica = bool(
+                        humana and ((marca_audio and escreve_embed) or (marca_lrc and escreve_lrc))
+                    )
+                    if (marca_audio or marca_lrc) and not escreve_embed and not escreve_lrc:
                         stats["skipped"] += 1
                         status = "traducao_automatica_mantida"
                         bloco(
@@ -725,7 +739,7 @@ async def cmd_lyrics(
                             )
                         else:
                             bloco(titulo, index, "atencao", "nenhum provedor encontrou letra")
-                    elif not embed and not (synced and save_lrc):
+                    elif not escreve_embed and not escreve_lrc:
                         # embed_lyrics=false e sem .lrc para gravar:
                         # achou, mas o config manda não gravar nada.
                         stats["found"] += 1
@@ -743,7 +757,13 @@ async def cmd_lyrics(
                     else:
                         stats["found"] += 1
                         if dry:
-                            destino = "letra embutida" if embed else "só o .lrc"
+                            destino = (
+                                "letra embutida + .lrc"
+                                if escreve_embed and escreve_lrc
+                                else "letra embutida"
+                                if escreve_embed
+                                else "só o .lrc"
+                            )
                             bloco(
                                 titulo,
                                 index,
@@ -761,7 +781,7 @@ async def cmd_lyrics(
                                 if diario is not None
                                 else None
                             )
-                            if embed:
+                            if escreve_embed:
                                 await asyncio.to_thread(
                                     write_lyrics,
                                     path,
@@ -772,7 +792,7 @@ async def cmd_lyrics(
                                     resultado.bilingual,
                                     bool(getattr(resultado, "traducao_automatica", False)),
                                 )
-                            if synced and save_lrc:
+                            if escreve_lrc:
                                 lrc_path = os.path.splitext(path)[0] + ".lrc"
                                 await asyncio.to_thread(
                                     _gravar_lrc,

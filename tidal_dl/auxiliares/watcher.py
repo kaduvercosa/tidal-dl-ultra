@@ -55,7 +55,11 @@ def _pastas_alteradas(antes: dict[str, tuple[int, int]], depois: dict[str, tuple
 
 
 async def _processar_letras(
-    target_dir: str, settings: Any = None, lyrics_auto_translation: bool = False
+    target_dir: str,
+    settings: Any = None,
+    lyrics_auto_translation: bool = False,
+    api: Any = None,
+    http: Any = None,
 ) -> None:
     """Retro-tagging de letras da pasta (o comando ``lyrics``, sem login).
 
@@ -78,6 +82,8 @@ async def _processar_letras(
         ),
         directory=target_dir,
         settings=settings,
+        api=api,
+        http=http,
     )
 
 
@@ -140,6 +146,8 @@ async def cmd_watch(
     directory: str,
     processar: Optional[Callable[[str], Any]] = None,
     settings: Any = None,
+    api: Any = None,
+    http: Any = None,
 ) -> int:
     """``watch [PASTA]`` (e as flags legadas ``--watch``/``lyrics --watch``)."""
     root = os.path.expanduser(getattr(args, "DIR", None) or directory)
@@ -149,8 +157,21 @@ async def cmd_watch(
     if processar is None:
         automatica = bool(getattr(args, "lyrics_auto_translation", False))
 
+        if api is None and settings is not None and not getattr(settings, "lyrics_fallback", True):
+            ui.warn(
+                "lyrics_fallback = false e sem login: nenhuma fonte de letra "
+                "disponível no monitoramento (rode `tidal-dl login` ou ligue "
+                "o lyrics_fallback)."
+            )
+
         async def processar(pasta: str) -> None:
-            await _processar_letras(pasta, settings=settings, lyrics_auto_translation=automatica)
+            await _processar_letras(
+                pasta,
+                settings=settings,
+                lyrics_auto_translation=automatica,
+                api=api,
+                http=http,
+            )
 
     try:
         await watch_directory(root, processar=processar)

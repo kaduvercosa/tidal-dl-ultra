@@ -1530,7 +1530,14 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 if getattr(args, "lyrics_watch", False):
                     from tidal_dl.auxiliares.watcher import cmd_watch
 
-                    return await cmd_watch(args, directory=directory, settings=settings)
+                    api, http = await _api_retro(args, settings, paths)
+                    try:
+                        return await cmd_watch(
+                            args, directory=directory, settings=settings, api=api, http=http
+                        )
+                    finally:
+                        if http is not None:
+                            await http.aclose()
                 from tidal_dl.letras.lyrics_cmd import cmd_lyrics
 
                 api, http = await _api_retro(args, settings, paths)
@@ -1637,7 +1644,14 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                         )
                     from tidal_dl.auxiliares.watcher import cmd_watch
 
-                    return await cmd_watch(args, directory=directory, settings=settings)
+                    api, http = await _api_retro(args, settings, paths)
+                    try:
+                        return await cmd_watch(
+                            args, directory=directory, settings=settings, api=api, http=http
+                        )
+                    finally:
+                        if http is not None:
+                            await http.aclose()
                 finally:
                     for tidal in _tidal:
                         await tidal.aclose()

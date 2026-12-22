@@ -322,7 +322,9 @@ def test_retro_nunca_rebaixa_automatica(tmp_path, monkeypatch, resultado):
     assert lidas["LYRICS"] == [LETRA_AUTO]
     assert lidas["UNSYNCEDLYRICS"] == ["hello\nolá"]
     assert lidas["COMMENT"] == [COMENTARIO_AUTO]
-    assert not (tmp_path / "a.lrc").exists()
+    # Destino ausente pode ser preenchido sem rebaixar o áudio: só o
+    # resultado vazio não cria .lrc nenhum.
+    assert (tmp_path / "a.lrc").exists() is bool(resultado.lrc)
 
 
 def test_retro_humana_existente_nao_busca(tmp_path, monkeypatch):
@@ -421,8 +423,8 @@ def test_retro_lrc_marcado_sem_embutida_nao_rebaixa(tmp_path, monkeypatch):
     lrc.write_text(original, encoding="utf-8")
     sem_traducao = ly.ResultadoLetra("hello", "[00:01.00] hello", "LRCLIB", language="en")
     assert _rodar_retro(tmp_path, monkeypatch, sem_traducao) == 0
-    assert lrc.read_text(encoding="utf-8") == original
-    assert not ler_tags(path).get("LYRICS")
+    assert lrc.read_text(encoding="utf-8") == original  # .lrc protegido
+    assert ler_tags(path)["LYRICS"] == ["[00:01.00] hello"]  # embutida ausente preenchida
 
 
 def test_conteudo_lrc_marca_traducao_automatica():
@@ -509,3 +511,78 @@ def test_dry_run_comando_sugerido_preserva_flag(tmp_path, monkeypatch, capsys):
     )
     out = capsys.readouterr().out
     assert "tidal-dl lyrics --lyrics-auto-translation" in out
+
+
+def test_retro_embutida_humana_com_lrc_automatico_so_troca_lrc(tmp_path, monkeypatch):
+    path = flac_minimo(tmp_path / "a.flac")
+    gravar_tags(
+        path,
+        {
+            "TITLE": "Faixa",
+            "ARTIST": "Artista",
+            "LYRICS": "[00:01.00] hello\n[00:01.00] (olá humana antiga)",
+            "LYRICS_BILINGUAL": "1",
+            "COMMENT": "Letra: Musixmatch (sincronizada, bilíngue EN+PT)",
+        },
+    )
+    lrc = tmp_path / "a.lrc"
+    lrc.write_text("[by:LRCLIB (tradução automática)]\n[la:en+pt]\n" + LETRA_AUTO + "\n", encoding="utf-8")
+    humana = ly.ResultadoLetra(
+        "hello\nolá nova",
+        "[00:01.00] hello\n[00:01.00] (olá nova)",
+        "BiniLyrics",
+        language="en+pt",
+        bilingual=True,
+    )
+    assert _rodar_retro(tmp_path, monkeypatch, humana) == 0
+    assert "olá humana antiga" in ler_tags(path)["LYRICS"][0]  # embutida humana intacta
+    assert "olá nova" in lrc.read_text(encoding="utf-8")  # só o .lrc trocou
+
+
+def test_retro_so_lrc_ausente_nao_e_bloqueado_pela_marca_no_audio(tmp_path, monkeypatch):
+    _semear_automatica(tmp_path)
+    sem_traducao = ly.ResultadoLetra("hello", "[00:01.00] hello", "LRCLIB", language="en")
+    monkeypatch.setattr(lyrics_cmd.lyrics, "BuscadorLetras", _BuscadorFixo)
+    _BuscadorFixo.resultado = sem_traducao
+    assert (
+        asyncio.run(
+            cmd_lyrics(
+                _args_retro(tmp_path),
+                directory=str(tmp_path),
+                settings=TidalDLSettings(max_workers=1, embed_lyrics=False),
+                journal_base=str(tmp_path / "cfg"),
+                http=object(),
+            )
+        )
+        == 0
+    )
+    assert "hello" in (tmp_path / "a.lrc").read_text(encoding="utf-8")
+
+
+def test_watch_passa_api_e_avisa_sem_fonte(tmp_path, monkeypatch, capsys):
+    from tidal_dl import watcher
+
+    capturado = {}
+
+    async def cmd_lyrics_falso(args, *, directory, settings=None, api=None, http=None, **kwargs):
+        capturado.update(api=api, http=http)
+        return 0
+
+    monkeypatch.setattr(lyrics_cmd, "cmd_lyrics", cmd_lyrics_falso)
+    api, http = object(), object()
+    asyncio.run(watcher._processar_letras(str(tmp_path), api=api, http=http))
+    assert capturado == {"api": api, "http": http}
+
+    async def watch_falso(root, processar=None):
+        return None
+
+    monkeypatch.setattr(watcher, "watch_directory", watch_falso)
+    rc = asyncio.run(
+        watcher.cmd_watch(
+            SimpleNamespace(DIR=str(tmp_path)),
+            directory=str(tmp_path),
+            settings=TidalDLSettings(lyrics_fallback=False),
+        )
+    )
+    assert rc == 0
+    assert "nenhuma fonte de letra" in capsys.readouterr().out
