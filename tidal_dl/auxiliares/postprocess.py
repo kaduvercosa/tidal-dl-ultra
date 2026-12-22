@@ -10,6 +10,7 @@ com as tags ``TIDALTRACKID`` dos arquivos.
 
 from __future__ import annotations
 
+import errno as errno
 import os
 import sys as _sys
 import types as _types
@@ -161,9 +162,6 @@ from ultra_core.auxiliares.relatorio import (
 )
 from ultra_core.auxiliares.relatorio import (
     datetime as datetime,
-)
-from ultra_core.auxiliares.relatorio import (
-    errno as errno,
 )
 from ultra_core.auxiliares.relatorio import (
     finalize_report as finalize_report,
