@@ -2625,11 +2625,19 @@ class Downloader:
         """
         pai, folha = os.path.split(pasta_atual.rstrip("/\\"))
         folha = _sem_marcador_pasta(folha)
-        base = re.sub(r" \[[^\]]*\]$", "", folha)
-        if folha != base and agregado.quality_tag:
-            folha = f"{base} [{agregado.quality_tag.replace('/', '／')}]"
-        elif folha != base:
-            folha = base
+        m = re.match(r"^(.*) \[([^\]]*)\]$", folha)
+        # Só colchete de QUALIDADE é trocado/removido: [Deluxe] e
+        # afins são parte do título/formato e ficam intactos.
+        if m and re.match(
+            r"(?i)(FLAC|AAC|ATMOS|MP3|M4A|EAC3|AC-?3|DTS|MIXED|HI_?RES)([ /／·].*)?$",
+            m.group(2).strip(),
+        ):
+            base = m.group(1)
+            folha = (
+                f"{base} [{agregado.quality_tag.replace('/', '／')}]"
+                if agregado.quality_tag
+                else base
+            )
         return os.path.join(pai, folha)
 
     def _corrigir_pasta(
@@ -2746,6 +2754,12 @@ class Downloader:
             # ser de OUTRA faixa que encurtou igual: com track_id, a
             # identidade sai da tag TIDALTRACKID; sem prova, não pula.
             candidatos = [os.path.join(folder, f"{base}.{ext}")]
+            # Homônima publicada com sufixo (outro ID ocupava o nome
+            # exato): a retomada procura os sufixos e exige prova de ID.
+            candidatos.extend(
+                os.path.join(folder, f"{base} ({numero}).{ext}") for numero in range(2, 6)
+            )
+            ajustado = ""
             try:
                 from tidal_dl.compatibilidade.plataforma import (
                     ajustar_caminho_total,
@@ -2760,12 +2774,12 @@ class Downloader:
                 resolvido = ""  # esta extensão não cabe; a próxima pode caber
             if resolvido and resolvido not in candidatos:
                 candidatos.append(resolvido)
-            if len(candidatos) > 1:
+            if ajustado:
                 # Sufixos a partir do nome AJUSTADO (não do próximo
                 # livre), pelo mesmo resolvedor que gravou: a faixa
                 # salva como (2) é achada na retomada, com o sufixo
                 # dentro do limite de bytes.
-                base_ajustada = candidatos[1]
+                base_ajustada = ajustado
                 ocupados = [base_ajustada]
                 for _ in range(4):
                     candidato = resolver_colisao(base_ajustada, ocupados)
@@ -2781,11 +2795,12 @@ class Downloader:
                 # lançamentos homônimos do mesmo artista principal
                 # (parceiros diferentes) compartilham a pasta nova, e
                 # aceitar o arquivo do outro pulava a faixa pedida.
-                if os.path.basename(path) == f"{base}.{ext}" and ext == "mp4":
-                    return path
                 if _arquivo_e_da_faixa(path, track_id):
                     return path
-                if ext == "mp4":
+                if ext == "mp4" and os.path.basename(path) not in {
+                    f"{base}.{ext}",
+                    *(f"{base} ({numero}).{ext}" for numero in range(2, 6)),
+                }:
                     # MP4 do --remux none não carrega TIDALTRACKID:
                     # sem tag p/ provar, o nome encurtado exato vale
                     # como retomada (senão baixa de novo p/ sempre).
@@ -3271,6 +3286,13 @@ class Downloader:
             # das tags p/ o COMMENT sair com a real.
             qualidade_playback = qualidade_do_playback(stream, bit_depth=bit_depth, sample_rate=rate)
             final = caminho_final(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
+            if os.path.exists(final):
+                # Nome ocupado por outra faixa/lançamento (homônima):
+                # reserva sufixo em vez de falhar na publicação sem
+                # sobrescrita. A retomada acha o sufixo pelo ID.
+                from tidal_dl.compatibilidade.plataforma import resolver_colisao
+
+                final = resolver_colisao(final)
             staged_audio = _staging_path(final)
             os.replace(audio_path, staged_audio)
             if lrc and self.settings.save_lrc:

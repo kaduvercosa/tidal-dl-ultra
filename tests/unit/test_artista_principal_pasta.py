@@ -193,3 +193,27 @@ def test_corrigir_pasta_legada_preserva_nome(tmp_path):
     final = dl._corrigir_pasta(album, str(legada), agregado, [])
     assert final == str(tmp_path / "Ana, Bia" / "Disco (2026) [FLAC 16／44.1]")
     assert os.path.isdir(final)
+
+
+def test_existente_homonima_com_sufixo_e_achada_pelo_id(tmp_path):
+
+    dl = _downloader(tmp_path)
+    pasta = tmp_path / "Playlist" / "Lista"
+    arquivo = _flac_minimo(
+        pasta / "Ana - Encontro (2).flac",
+        {"TITLE": "Encontro", "ARTIST": "Ana", "TIDALTRACKID": "999"},
+    )
+    assert dl._existing(str(pasta), "Ana - Encontro", track_id=999) == str(arquivo)
+    assert dl._existing(str(pasta), "Ana - Encontro", track_id=111) is None
+
+
+def test_corrigir_pasta_preserva_colchete_do_titulo(tmp_path):
+    from tidal_dl.tags.qualidade import QualidadeReal, agregar_qualidades
+
+    dl = _downloader(tmp_path, folder_format="{album_title}")
+    album = _album([Artist(1, "Ana", "MAIN")], title="Disco [Deluxe]")
+    pasta = tmp_path / "Disco [Deluxe]"
+    pasta.mkdir(parents=True)
+    agregado = agregar_qualidades([QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)])
+    final = dl._corrigir_pasta(album, str(pasta), agregado, [])
+    assert final == str(pasta)
