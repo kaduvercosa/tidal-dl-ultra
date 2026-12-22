@@ -16,9 +16,13 @@ suportado e o Python do a-Shell). O `tests.yml` continua cobrindo
 erro de cada falha no log) e o artefato JUnit sobe com `always()`.
 
 **Estado:** colado e ativo desde 2026-12-21
-(`.github/workflows/tests-crossplatform.yml`, commit `33ec126`); o
-modelo desta pasta está sincronizado byte a byte com ele
-(`macos-latest`, `-ra --tb=short`, `always()`).
+(`.github/workflows/tests-crossplatform.yml`, commit `33ec126`). O
+modelo desta pasta é idêntico ao ativo no conteúdo que roda
+(`macos-latest`, `-ra --tb=short`, `always()`); só o cabeçalho de
+comentário do modelo foi corrigido (o antigo dizia "enquanto não
+colar, ele NÃO roda") e falta colar esse cabeçalho no workflow ativo
+para voltar a ficar byte a byte — passo abaixo, só comentário, sem
+mudar nenhum job.
 
 Para atualizar no futuro, Eduardo:
 
