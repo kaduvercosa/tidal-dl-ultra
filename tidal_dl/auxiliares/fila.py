@@ -558,6 +558,30 @@ class Fila:
                 return achado
         return ""
 
+    def _base_nova(self) -> str:
+        """Nome ordenável estritamente depois dos que já estão na fila.
+
+        ``time.time_ns()`` no Windows tem resolução de ~15 ms: dois links
+        adicionados em seguida empatam no instante e o UUID desempatava ao
+        acaso, embaralhando a ordem. Olhar os arquivos existentes e ficar
+        um passo acima do maior instante garante a ordem de chegada.
+        """
+        maior = 0
+        try:
+            nomes = os.listdir(self.dir)
+        except OSError:
+            nomes = []
+        for nome in nomes:
+            prefixo, _, _ = nome.partition("-")
+            # Só o formato que o gerador usa: arquivo alheio na pasta
+            # (ex.: "2²-notas.txt") não pode derrubar a adição.
+            if len(prefixo) == 20 and prefixo.isascii() and prefixo.isdecimal():
+                maior = max(maior, int(prefixo))
+        instante = max(time.time_ns(), maior + 1)
+        # UUID curto (6) como antes: o completo alonga o caminho no
+        # Windows e pode estourar o limite em pasta de fila profunda.
+        return f"{instante:020d}-{uuid.uuid4().hex[:6]}"
+
     def contar_pendentes(self) -> int:
         try:
             return sum(1 for n in os.listdir(self.dir) if n.endswith(SUFIXO_PENDENTE))
@@ -579,7 +603,7 @@ class Fila:
             if chave_do_link(item.link) == chave:
                 return Adicao(link, "andamento", 0, rodando)
         self._garantir()
-        base = f"{time.time_ns():020d}-{uuid.uuid4().hex[:6]}"
+        base = self._base_nova()
         temporario = os.path.join(self.dir, f".tmp-{base}")
         with open(temporario, "w", encoding="utf-8") as arquivo:
             arquivo.write(link + "\n")
@@ -633,7 +657,7 @@ class Fila:
         """Link dado na linha de comando que falhou: `repetir` também o traz."""
         try:
             self._garantir()
-            base = f"{time.time_ns():020d}-{uuid.uuid4().hex[:6]}"
+            base = self._base_nova()
             temporario = os.path.join(self.dir, f".tmp-{base}")
             with open(temporario, "w", encoding="utf-8") as arquivo:
                 arquivo.write(str(link).strip() + "\n")
