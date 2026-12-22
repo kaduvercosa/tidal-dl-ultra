@@ -163,14 +163,11 @@ from ultra_core.auxiliares.relatorio import (
     datetime as datetime,
 )
 from ultra_core.auxiliares.relatorio import (
-    errno as errno,
-)
-from ultra_core.auxiliares.relatorio import (
     finalize_report as finalize_report,
 )
 from ultra_core.auxiliares.relatorio import (
     init_report as init_report,
-)
+
 from ultra_core.auxiliares.relatorio import (
     json as json,
 )
@@ -340,3 +337,5 @@ def generate_index_entry(  # noqa: F811 -- sobrescreve o reexport do núcleo
     index_path = os.path.join(os.path.dirname(db_path), "collection_index.jsonl")
     with open(index_path, "a", encoding="utf-8") as file:
         file.write(_json.dumps(entry, ensure_ascii=False) + "\n")
+
+errno=__import__('errno')
