@@ -12,9 +12,16 @@ on:
 permissions:
   contents: read
 
+# Diário e manual nunca rodam juntos (não baixar/instalar duas vezes
+# para a mesma sonda); o segundo espera, nunca cancela o primeiro.
+concurrency:
+  group: canario-api-tidal
+  cancel-in-progress: false
+
 jobs:
   canario:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
@@ -23,7 +30,13 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
 
+      # Projeto inteiro de propósito: o canário importa
+      # tidal_dl.api.auth e tidal_dl.rede.net, e o requirements.txt
+      # não cobre segno/packaging nem httpx[http2,socks] do
+      # pyproject.toml. O cache pip acima evita rebaixar as rodas
+      # todo dia; a resolução continua conferida no índice.
       - name: Instala o projeto
         run: pip install -e .
 
