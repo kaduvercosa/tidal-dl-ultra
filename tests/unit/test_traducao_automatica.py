@@ -112,7 +112,7 @@ def _etapa(monkeypatch, st, respostas):
 
 def test_assistente_padrao_nao_com_aviso(monkeypatch, capsys):
     st = TidalDLSettings()
-    _etapa(monkeypatch, st, ["", "", "", ""])  # letras, automática, paralelos, layout
+    _etapa(monkeypatch, st, ["", "", "", "", ""])  # letras, automática, capa animada, paralelos, layout
     out = capsys.readouterr().out
     assert "Google Tradutor web não oficial" in out
     assert "linhas da letra são enviadas ao Google" in out
@@ -123,21 +123,21 @@ def test_assistente_padrao_nao_com_aviso(monkeypatch, capsys):
 
 def test_assistente_sim_e_reconfiguracao_preserva(monkeypatch, capsys):
     st = TidalDLSettings()
-    _etapa(monkeypatch, st, ["", "s", "", ""])
+    _etapa(monkeypatch, st, ["", "s", "", "", ""])
     assert st.lyrics_auto_translation is True
     # Reconfigurar com Enter preserva o sim já gravado.
-    _etapa(monkeypatch, st, ["", "", "", ""])
+    _etapa(monkeypatch, st, ["", "", "", "", ""])
     out = capsys.readouterr().out
     assert "Tradução automática: [ Sim ] Não" in out
     assert st.lyrics_auto_translation is True
     # E dá para desligar explicitamente.
-    _etapa(monkeypatch, st, ["", "n", "", ""])
+    _etapa(monkeypatch, st, ["", "n", "", "", ""])
     assert st.lyrics_auto_translation is False
 
 
 def test_assistente_sem_letras_nao_pergunta_e_desliga(monkeypatch, capsys):
     st = TidalDLSettings(lyrics=True, lyrics_auto_translation=True)
-    _etapa(monkeypatch, st, ["n", "", ""])  # sem letras, paralelos, layout
+    _etapa(monkeypatch, st, ["n", "", "", ""])  # sem letras, capa animada, paralelos, layout
     out = capsys.readouterr().out
     assert "Tradução automática:" not in out
     assert st.lyrics is False and st.lyrics_auto_translation is False

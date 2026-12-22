@@ -45,6 +45,10 @@ class Scenario:
         for lado in (80, 160, 320, 640, 750, 1080, 1280):
             url = f"https://resources.tidal.com/images/aa/bb/cc/{lado}x{lado}.jpg"
             self.backend.files[url] = b"\xff\xd8\xff" + b"c" * 40
+        # Canvas do álbum (videoCover): MP4 mínimo com caixa ftyp.
+        self.backend.files[
+            "https://resources.tidal.com/videos/dd/ee/ff/1280x1280.mp4"
+        ] = b"\x00\x00\x00\x18ftypmp42" + b"v" * 40
         self.creds = auth.Credentials("tok", "ref", 9e12, "7", "BR")
         self.api = TidalAPI(self.client, self.creds)
         self.dir = str(tmp_path / "music")
@@ -80,7 +84,7 @@ class Scenario:
             "volumeNumber": vol,
             "artist": {"id": 1, "name": "Art"},
             "artists": [{"id": 1, "name": "Art", "type": "MAIN"}],
-            "album": {"id": album or self.album_id, "title": "Alb", "cover": "aa-bb-cc"},
+            "album": {"id": album or self.album_id, "title": "Alb", "cover": "aa-bb-cc", "videoCover": "dd-ee-ff"},
             "isrc": f"I{t}",
             "replayGain": -5.0,
             "explicit": t == 2,
@@ -159,6 +163,7 @@ class Scenario:
                     "numberOfTracks": self.n,
                     "numberOfVolumes": self.volumes,
                     "cover": "aa-bb-cc",
+                    "videoCover": "dd-ee-ff",
                     "audioQuality": self.quality,
                     "upc": "999",
                     "type": "ALBUM",

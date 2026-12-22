@@ -15,7 +15,7 @@ import shutil
 from typing import Any, Awaitable, Callable, Optional, TypeVar
 from urllib.parse import urlsplit
 
-from tidal_dl.configuracao.constants import IMAGE_URL, OK_MAX_CHARACTER_LENGTH
+from tidal_dl.configuracao.constants import IMAGE_URL, OK_MAX_CHARACTER_LENGTH, VIDEO_COVER_URL
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -515,6 +515,19 @@ def cover_url(cover_uuid: Optional[str], size: int = 1280) -> Optional[str]:
     if not cover_uuid:
         return None
     return f"{IMAGE_URL}/{cover_uuid.replace('-', '/')}/{size}x{size}.jpg"
+
+
+def animated_cover_url(video_cover_uuid: Optional[str], size: int = 1280) -> Optional[str]:
+    """URL do canvas (``videoCover`` do álbum) a partir do UUID.
+
+    Mesmo desenho da capa parada na CDN do Tidal, trocando ``images``/
+    ``.jpg`` por ``videos``/``.mp4``; tamanhos válidos são os da capa
+    (80/160/320/640/1280) e fora deles cai no maior.
+    """
+    if not video_cover_uuid or not isinstance(video_cover_uuid, str):
+        return None
+    lado = size if size in (80, 160, 320, 640, 1280) else 1280
+    return f"{VIDEO_COVER_URL}/{video_cover_uuid.replace('-', '/')}/{lado}x{lado}.mp4"
 
 
 # ---------------------------------------------------------------------------
