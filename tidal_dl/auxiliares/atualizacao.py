@@ -68,7 +68,12 @@ def _tupla_versao(versao: str) -> tuple[int, ...]:
 
 
 def _mais_nova(remota: str, instalada: str) -> bool:
-    return _tupla_versao(remota) > _tupla_versao(instalada)
+    try:
+        from packaging.version import Version
+
+        return Version(remota) > Version(instalada)
+    except Exception:
+        return _tupla_versao(remota) > _tupla_versao(instalada)
 
 
 def nova_versao_disponivel(atual: Optional[str] = None, timeout: float = 2.0) -> Optional[str]:

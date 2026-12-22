@@ -130,6 +130,35 @@ def _titulo_etapa(numero: int, nome: str) -> None:
     ui.emit_always("")
 
 
+def linhas_qr_login(url: str, largura: int) -> list[str]:
+    """QR do login por dispositivo (segno), só em tela larga.
+
+    Desenho aprovado por Eduardo (2026-12-22): tela larga mostra o QR
+    com endereço e código em texto logo abaixo; iPhone/tela estreita
+    mostra só endereço clicável e código, sem QR. O QR é gerado
+    localmente só da URL pública de autorização, nunca de token.
+    Sem segno instalado, degrada para só endereço/código.
+    """
+    if largura < 64 or not url:
+        return []
+    try:
+        import io
+
+        import segno
+
+        saida = io.StringIO()
+        segno.make(url, error="m").terminal(out=saida, compact=True)
+        texto = saida.getvalue()
+    except Exception:
+        return []
+    linhas = [linha.rstrip() for linha in str(texto).splitlines() if linha.strip()]
+    from tidal_dl.auxiliares.utilidades import largura_texto
+
+    if not linhas or max(largura_texto(linha) for linha in linhas) > largura - 4:
+        return []
+    return linhas
+
+
 def _caixa(titulo: str, linhas: list[str]) -> None:
     for linha in ui.padrao.caixa(titulo, linhas):
         ui.emit_always(linha)
@@ -266,6 +295,8 @@ async def fazer_login(
                 # segmento OSC 8 para a URI inteira, mesmo id. Sem
                 # cor/TTY ou no espelho do Atalho, sai inteiro fora da
                 # caixa, copiável (fallback igual ao do qobuz).
+                for linha_qr in linhas_qr_login(url, ui.raw_width()):
+                    ui.emit_always(f"  {linha_qr}")
                 ui.painel_links([("Confirmar o código no Tidal", url)], cols=48, sempre=True)
                 ui.emit_always(f"  {_rotulo(f'Código: {code}')}")
                 ui.emit_always("")

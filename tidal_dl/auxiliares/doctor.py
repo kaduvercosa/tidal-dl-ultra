@@ -29,12 +29,15 @@ from typing import Optional
 
 PASS, WARN, FAIL = "PASS", "WARN", "FAIL"
 
-REQUIRED_MODULES = ["ultra_core", "httpx", "mutagen", "colorama", "prompt_toolkit", "tqdm"]
+REQUIRED_MODULES = ["ultra_core", "httpx", "mutagen", "colorama", "prompt_toolkit", "tqdm", "segno", "packaging"]
 OPTIONAL_MODULES = {
     "keyring": "guardar o token no cofre do sistema (não existe no a-Shell)",
     "platformdirs": "pasta de config padrão do sistema",
     "rapidfuzz": "match fuzzy mais rápido",
     "brotli": "respostas HTTP comprimidas",
+    "aiolimiter": "limitador de taxa da API (extra enhanced; sem ele, ponte local)",
+    "filelock": "trava entre processos (sem ele, ponte local)",
+    "wcwidth": "largura de texto no terminal (sem ele, ponte local)",
     "cryptography": "baixar vídeos com segmentos HLS criptografados (AES-128)",
     "numpy": "análise espectral no inspect (extra analyze)",
     "acoustid": "fingerprint de áudio no --find-duplicates (extra duplicates; "

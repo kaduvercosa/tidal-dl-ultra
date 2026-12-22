@@ -127,6 +127,12 @@ class HttpxBackend:
         import httpx  # noqa: PLC0415 - import tardio de propósito
 
         self._httpx = httpx
+        try:
+            import h2  # noqa: F401
+
+            self._http2 = True
+        except Exception:
+            self._http2 = False
         conexoes, keepalive = limites_conexoes(max_workers)
         if max_connections:
             conexoes = max(1, int(max_connections))
@@ -138,6 +144,7 @@ class HttpxBackend:
             # httpx >= 0.26 usa proxy=; versões antigas, proxies=.
             try:
                 self._client = httpx.AsyncClient(
+                    http2=self._http2,
                     follow_redirects=True,
                     timeout=httpx.Timeout(timeout, connect=15.0),
                     verify=verify,
@@ -149,6 +156,7 @@ class HttpxBackend:
             except TypeError:
                 kwargs["proxies"] = proxy
         self._client = httpx.AsyncClient(
+            http2=self._http2,
             follow_redirects=True,
             timeout=httpx.Timeout(timeout, connect=15.0),
             verify=verify,
@@ -280,9 +288,23 @@ class HttpClient:
     ):
         self.backend = backend
         self._limiter = RateLimiter(requests_per_minute, clock=clock, sleep=sleep)
+        self._limitador_ponte = None
+        if clock is time.monotonic and sleep is asyncio.sleep and requests_per_minute:
+            from tidal_dl.auxiliares.utilidades import criar_limitador
+
+            taxa = max(1.0, requests_per_minute / 60.0)
+            periodo = max(1.0, 60.0 / requests_per_minute)
+            self._limitador_ponte = criar_limitador(taxa, periodo)
         self._retries = max(1, retries)
         self._base_delay = base_delay
         self._sleep = sleep
+
+    async def _esperar_limite(self) -> None:
+        if self._limitador_ponte is not None:
+            async with self._limitador_ponte:
+                pass
+        else:
+            await self._limiter.wait()
 
     async def request(
         self,
@@ -300,7 +322,7 @@ class HttpClient:
         attempts = self._retries if retry else 1
         resp: Optional[Response] = None
         for attempt in range(1, attempts + 1):
-            await self._limiter.wait()
+            await self._esperar_limite()
             try:
                 resp = await self.backend.request(
                     method, url, params=params, data=data, headers=headers, timeout=timeout
@@ -340,7 +362,7 @@ class HttpClient:
         abrir também repete; erro no meio do corpo sobe p/ quem lê.
         """
         for attempt in range(1, self._retries + 1):
-            await self._limiter.wait()
+            await self._esperar_limite()
             contexto = self.backend.stream(url, headers=headers, timeout=timeout)
             try:
                 resp = await contexto.__aenter__()
