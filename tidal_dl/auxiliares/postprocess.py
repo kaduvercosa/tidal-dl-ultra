@@ -339,4 +339,3 @@ def generate_index_entry(  # noqa: F811 -- sobrescreve o reexport do núcleo
     with open(index_path, "a", encoding="utf-8") as file:
         file.write(_json.dumps(entry, ensure_ascii=False) + "\n")
 
-errno=__import__('errno')
