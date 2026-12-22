@@ -291,3 +291,22 @@ def test_repetir_faixa_multidisco_canvas_na_raiz(tmp_path):
     assert res2.skipped
     assert _canvas_de(res.folder)[4:8] == b"ftyp"
     assert not os.path.exists(os.path.join(res.folder, "CD 02", "canvas.mp4"))
+
+
+def test_raiz_do_arquivo_nao_confunde_playlist_de_mesmo_nome(tmp_path):
+    # devin-ai PR #129 (3ª rodada): playlist comum indexada pelo
+    # sync-db com o mesmo nome da pasta do álbum não recebe canvas.
+    sc = Scenario(tmp_path, tracks=2)
+    dl = sc.downloader()
+    album = run(sc.api.get_album(100))
+    playlist = tmp_path / "outra-raiz" / "Playlist" / "Art - Alb (2020)"
+    playlist.mkdir(parents=True)
+    arquivo = playlist / "01. Faixa 1.flac"
+    arquivo.write_bytes(b"x")
+    assert dl._raiz_album_do_arquivo(str(arquivo), album) is None
+    relativa = os.path.relpath(dl.album_folder(album), sc.settings.directory)
+    album_dir = tmp_path / "outra-raiz" / relativa
+    album_dir.mkdir(parents=True)
+    arquivo2 = album_dir / "01. Faixa 1.flac"
+    arquivo2.write_bytes(b"x")
+    assert dl._raiz_album_do_arquivo(str(arquivo2), album) == str(album_dir)

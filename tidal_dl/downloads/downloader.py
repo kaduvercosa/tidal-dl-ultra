@@ -1924,8 +1924,8 @@ class Downloader:
 
         Vale mesmo com ``--directory`` diferente na repetição: sobe da
         subpasta de disco (``CD 01``) p/ a raiz e só aceita pasta que
-        prova ser deste álbum — sentinela do Tidal com o ID, ou nome
-        igual ao da pasta do álbum (sem marcador/tag de qualidade).
+        prova ser deste álbum — sentinela do Tidal com o ID, ou a
+        estrutura relativa completa da pasta do álbum.
         Pasta de playlist comum não passa e não recebe canvas.
         """
         if not caminho or not os.path.isfile(caminho):
@@ -1944,13 +1944,25 @@ class Downloader:
             ):
                 return pasta
             return None
-        folha = _sem_marcador_pasta(os.path.basename(pasta))
-        base = re.sub(r" \[[^\]]*\]$", "", folha)
-        folha_album = _sem_marcador_pasta(
-            os.path.basename(self.album_folder(album).rstrip("/\\"))
+        # Sem sentinela, só a estrutura relativa completa distingue
+        # álbum de playlist comum de mesmo nome (``Playlist/Art - Alb``
+        # x ``Album/Art - Alb``); a raiz pode ser outro --directory.
+        # Formato de um componente só não distingue: não usar.
+        esperada = os.path.relpath(self.album_folder(album), self.settings.directory)
+        partes = [parte for parte in esperada.split(os.sep) if parte not in ("", ".", "..")]
+        if len(partes) < 2:
+            return None
+        partes[-1] = re.sub(
+            r" \[[^\]]*\]$", "", _sem_marcador_pasta(partes[-1])
         )
-        base_album = re.sub(r" \[[^\]]*\]$", "", folha_album)
-        return pasta if base == base_album else None
+        atuais = pasta.split(os.sep)
+        if len(atuais) < len(partes):
+            return None
+        atuais = atuais[-len(partes):]
+        atuais[-1] = re.sub(
+            r" \[[^\]]*\]$", "", _sem_marcador_pasta(atuais[-1])
+        )
+        return pasta if atuais == partes else None
 
     async def _salvar_canvas(self, pasta: str, album: Album) -> bool:
         """Grava ``canvas.mp4`` em ``pasta``; True se gravou agora.
