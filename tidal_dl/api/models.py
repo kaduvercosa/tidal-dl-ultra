@@ -80,6 +80,24 @@ def join_artists(artists: list[Artist], fallback: str = "Unknown") -> str:
     return ", ".join(dict.fromkeys(names)) or fallback
 
 
+def artista_principal(artists: list[Artist], fallback: str = "Unknown") -> str:
+    """Só o 1º artista principal (``MAIN``), p/ o nome da pasta.
+
+    A escolha é pela lista estruturada da API, nunca cortando texto na
+    vírgula: nome com vírgula (Tyler, The Creator) fica intacto e
+    compilação continua ``Various Artists``. Tags, créditos, relatório
+    e nome do arquivo seguem com todos (``join_artists``).
+    """
+    validos = [
+        a for a in artists if a.name and a.name.strip().casefold() not in {"unknown", "none", "null"}
+    ]
+    principais = [a for a in validos if (a.type or "").strip().upper() == "MAIN"]
+    escolhidos = principais or validos
+    if escolhidos:
+        return escolhidos[0].name.strip()
+    return (fallback or "").strip() or "Unknown"
+
+
 @dataclass
 class Album:
     id: int
@@ -148,6 +166,11 @@ class Album:
     def album_artist(self) -> str:
         main = [a for a in self.artists if (a.type or "").upper() == "MAIN"]
         return join_artists(main or self.artists, self.artist.name)
+
+    @property
+    def artista_principal_pasta(self) -> str:
+        """Artista da pasta: só o 1º principal (tags/arquivo com todos)."""
+        return artista_principal(self.artists, self.artist.name)
 
     @property
     def year(self) -> str:

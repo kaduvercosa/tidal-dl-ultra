@@ -1242,7 +1242,7 @@ class Downloader:
         return os.path.join(root, "Videos") if os.path.abspath(root) == music else root
 
     def album_video_folder(self, album: Album) -> str:
-        name = sanitize_component(f"{album.album_artist} - {album.full_title} ({album.year})")
+        name = sanitize_component(f"{album.artista_principal_pasta} - {album.full_title} ({album.year})")
         return os.path.join(self._video_root(), "Albums", name)
 
     async def _fetch_bytes(self, url: str) -> Optional[bytes]:
@@ -2353,8 +2353,8 @@ class Downloader:
             }
         values = {
             "release_type": album.release_type,
-            "album_artist": album.album_artist,
-            "artist": album.album_artist,
+            "album_artist": album.artista_principal_pasta,
+            "artist": album.artista_principal_pasta,
             "album_title": album.full_title,
             "album_title_base": album.title,
             "album": album.full_title,
