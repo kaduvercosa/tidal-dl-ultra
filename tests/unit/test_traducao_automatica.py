@@ -358,3 +358,154 @@ def test_write_lyrics_automatica_marca_comment(tmp_path):
     lidas = ler_tags(path)
     assert "tradução automática" in lidas["COMMENT"][0]
     assert lidas["LYRICS_BILINGUAL"] == ["1"]
+
+
+# ---------------------------------------------------------------------------
+# Apontamentos do devin-ai no PR: .lrc, watch, plana bilíngue, dry-run
+# ---------------------------------------------------------------------------
+
+
+def test_retro_so_lrc_nunca_rebaixa_e_humana_atualiza(tmp_path, monkeypatch):
+    path = _semear_automatica(tmp_path)
+    lrc = tmp_path / "a.lrc"
+    lrc.write_text(
+        "[by:LRCLIB (tradução automática)]\n[la:en+pt]\n" + LETRA_AUTO + "\n", encoding="utf-8"
+    )
+    settings = TidalDLSettings(max_workers=1, embed_lyrics=False)
+    sem_traducao = ly.ResultadoLetra("hello", "[00:01.00] hello", "LRCLIB", language="en")
+    monkeypatch.setattr(lyrics_cmd.lyrics, "BuscadorLetras", _BuscadorFixo)
+    _BuscadorFixo.resultado = sem_traducao
+    assert (
+        asyncio.run(
+            cmd_lyrics(
+                _args_retro(tmp_path),
+                directory=str(tmp_path),
+                settings=settings,
+                journal_base=str(tmp_path / "cfg"),
+                http=object(),
+            )
+        )
+        == 0
+    )
+    assert "olá" in lrc.read_text(encoding="utf-8")  # .lrc bilíngue preservado
+    humana = ly.ResultadoLetra(
+        "hello\nolá humana",
+        "[00:01.00] hello\n[00:01.00] (olá humana)",
+        "Musixmatch",
+        language="en+pt",
+        bilingual=True,
+    )
+    _BuscadorFixo.resultado = humana
+    assert (
+        asyncio.run(
+            cmd_lyrics(
+                _args_retro(tmp_path),
+                directory=str(tmp_path),
+                settings=settings,
+                journal_base=str(tmp_path / "cfg"),
+                http=object(),
+            )
+        )
+        == 0
+    )
+    assert "olá humana" in lrc.read_text(encoding="utf-8")
+    assert "tradução automática" not in lrc.read_text(encoding="utf-8")
+    assert ler_tags(path)["LYRICS"] == [LETRA_AUTO]  # áudio intocado no modo só .lrc
+
+
+def test_retro_lrc_marcado_sem_embutida_nao_rebaixa(tmp_path, monkeypatch):
+    path = flac_minimo(tmp_path / "a.flac")
+    gravar_tags(path, {"TITLE": "Faixa", "ARTIST": "Artista"})
+    lrc = tmp_path / "a.lrc"
+    original = "[by:LRCLIB (tradução automática)]\n[la:en+pt]\n" + LETRA_AUTO + "\n"
+    lrc.write_text(original, encoding="utf-8")
+    sem_traducao = ly.ResultadoLetra("hello", "[00:01.00] hello", "LRCLIB", language="en")
+    assert _rodar_retro(tmp_path, monkeypatch, sem_traducao) == 0
+    assert lrc.read_text(encoding="utf-8") == original
+    assert not ler_tags(path).get("LYRICS")
+
+
+def test_conteudo_lrc_marca_traducao_automatica():
+    conteudo = ly.conteudo_arquivo_lrc(LETRA_AUTO, "LRCLIB", "en+pt", traducao_automatica=True)
+    assert conteudo.startswith("[by:LRCLIB (tradução automática)]")
+    assert "tradução automática" not in ly.conteudo_arquivo_lrc(LETRA_AUTO, "LRCLIB", "en+pt")
+
+
+def test_plana_bilingue_deriva_da_candidata():
+    candidata = SimpleNamespace(
+        text="[00:01.00] hello\n[00:01.00] (olá)",
+        source="LRCLIB",
+        synchronized=True,
+        bilingual=True,
+        language="en+pt",
+        auto_translation=True,
+    )
+
+    class Engine:
+        def buscar(self, *args):
+            return candidata
+
+        def close(self):
+            pass
+
+    buscador = ly.BuscadorLetras(engine=Engine())
+    resultado = asyncio.run(
+        buscador.buscar(resposta_tidal={"lyrics": "hello"}, artist="A", title="T")
+    )
+    assert resultado.plain == "hello\n(olá)"
+
+
+def test_watch_passa_flag_e_settings(tmp_path, monkeypatch):
+    from tidal_dl import watcher
+
+    capturado = {}
+
+    async def cmd_lyrics_falso(args, *, directory, settings=None, **kwargs):
+        capturado["args"] = args
+        capturado["directory"] = directory
+        capturado["settings"] = settings
+        return 0
+
+    monkeypatch.setattr(lyrics_cmd, "cmd_lyrics", cmd_lyrics_falso)
+    settings = TidalDLSettings()
+    asyncio.run(
+        watcher._processar_letras(str(tmp_path), settings=settings, lyrics_auto_translation=True)
+    )
+    assert capturado["args"].lyrics_auto_translation is True
+    assert capturado["settings"] is settings
+    # E o cmd_watch monta o processamento com a flag do parser.
+    async def watch_falso(root, processar=None):
+        await processar(root)
+
+    monkeypatch.setattr(watcher, "watch_directory", watch_falso)
+    capturado.clear()
+    rc = asyncio.run(
+        watcher.cmd_watch(
+            SimpleNamespace(DIR=str(tmp_path), lyrics_auto_translation=True),
+            directory=str(tmp_path),
+            settings=settings,
+        )
+    )
+    assert rc == 0
+    assert capturado["args"].lyrics_auto_translation is True
+    assert capturado["settings"] is settings
+    assert build_parser().parse_args(["watch", "--lyrics-auto-translation"]).lyrics_auto_translation
+
+
+def test_dry_run_comando_sugerido_preserva_flag(tmp_path, monkeypatch, capsys):
+    path = flac_minimo(tmp_path / "a.flac")
+    gravar_tags(path, {"TITLE": "Faixa", "ARTIST": "Artista"})
+    automatica = ly.ResultadoLetra(
+        "hello\nolá",
+        LETRA_AUTO,
+        "LRCLIB",
+        language="en+pt",
+        bilingual=True,
+        traducao_automatica=True,
+    )
+    assert (
+        _rodar_retro(tmp_path, monkeypatch, automatica, dry_run=True, lyrics_auto_translation=True)
+        == 0
+    )
+    out = capsys.readouterr().out
+    assert "tidal-dl lyrics --lyrics-auto-translation" in out

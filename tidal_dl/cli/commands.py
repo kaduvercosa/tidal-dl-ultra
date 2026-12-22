@@ -2065,6 +2065,7 @@ def watch_args(sub):
     p.add_argument(
         "DIR", metavar="PASTA", nargs="?", default=None, help="pasta a observar (padrão: a do config.ini)"
     )
+    _add_traducao_automatica_arg(p)
     return p
 
 

@@ -3100,7 +3100,11 @@ class Downloader:
                         # .lrc do qobuz/núcleo: cabeçalho [by:]/[la:] e
                         # marcas normalizadas (a tag guarda o texto da fonte).
                         with open(staged_lrc, "w", encoding="utf-8") as fh:
-                            fh.write(lyr.conteudo_arquivo_lrc(lrc, lyrics_source, lyrics_language))
+                            fh.write(
+                                lyr.conteudo_arquivo_lrc(
+                                    lrc, lyrics_source, lyrics_language, lyrics_auto_translation
+                                )
+                            )
                     except OSError as exc:
                         falhas.append(f"falha ao gravar .lrc ({exc})")
                 # Probe final (mutagen, sem ffprobe): confirma a real no

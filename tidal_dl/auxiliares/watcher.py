@@ -54,15 +54,30 @@ def _pastas_alteradas(antes: dict[str, tuple[int, int]], depois: dict[str, tuple
     return {os.path.dirname(path) for path, assinatura in depois.items() if antes.get(path) != assinatura}
 
 
-async def _processar_letras(target_dir: str) -> None:
-    """Retro-tagging de letras da pasta (o comando ``lyrics``, sem login)."""
+async def _processar_letras(
+    target_dir: str, settings: Any = None, lyrics_auto_translation: bool = False
+) -> None:
+    """Retro-tagging de letras da pasta (o comando ``lyrics``, sem login).
+
+    As settings do config e o opt-in da flag valem também no
+    monitoramento: sem passá-los, ``lyrics --watch
+    --lyrics-auto-translation`` aceitava a flag e buscava desligado.
+    """
     import argparse
 
     from tidal_dl.letras.lyrics_cmd import cmd_lyrics
 
     await cmd_lyrics(
-        argparse.Namespace(DIR=None, force=False, dry_run=False, limit=None),
+        argparse.Namespace(
+            DIR=None,
+            force=False,
+            dry_run=False,
+            limit=None,
+            lyrics_providers=None,
+            lyrics_auto_translation=bool(lyrics_auto_translation),
+        ),
         directory=target_dir,
+        settings=settings,
     )
 
 
@@ -124,12 +139,19 @@ async def cmd_watch(
     *,
     directory: str,
     processar: Optional[Callable[[str], Any]] = None,
+    settings: Any = None,
 ) -> int:
     """``watch [PASTA]`` (e as flags legadas ``--watch``/``lyrics --watch``)."""
     root = os.path.expanduser(getattr(args, "DIR", None) or directory)
     if not os.path.isdir(root):
         ui.error(f"Pasta não encontrada: {root}")
         return 1
+    if processar is None:
+        automatica = bool(getattr(args, "lyrics_auto_translation", False))
+
+        async def processar(pasta: str) -> None:
+            await _processar_letras(pasta, settings=settings, lyrics_auto_translation=automatica)
+
     try:
         await watch_directory(root, processar=processar)
     except KeyboardInterrupt:

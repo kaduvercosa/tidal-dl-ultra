@@ -421,16 +421,23 @@ def linha_comentario_letra(
     return linha
 
 
-def conteudo_arquivo_lrc(synced: str, source: str = "", language: str = "") -> str:
+def conteudo_arquivo_lrc(
+    synced: str, source: str = "", language: str = "", traducao_automatica: bool = False
+) -> str:
     """Conteúdo do ``.lrc``: cabeçalho ``[by:]``/``[la:]`` + LRC normalizado.
 
     Mesmo desenho do ``_save_lrc_file`` do núcleo (o arquivo do qobuz):
     fonte e idioma no cabeçalho -- idioma desconhecido sai "unknown",
     como nas candidatas Musixmatch/LRCLIB de lá -- e marcas canônicas.
+    Tradução automática marca a fonte no ``[by:]`` p/ o retroativo
+    reconhecer o ``.lrc`` mesmo sem letra embutida e nunca rebaixá-lo.
     """
     cabecalho = []
     if source:
-        cabecalho.append(f"[by:{source}]")
+        fonte = source
+        if traducao_automatica and not tem_marca_traducao_automatica(fonte):
+            fonte = f"{fonte} ({MARCA_TRADUCAO_AUTOMATICA})"
+        cabecalho.append(f"[by:{fonte}]")
     cabecalho.append(f"[la:{language or 'unknown'}]")
     return "\n".join(cabecalho) + "\n" + normalizar_lrc(synced)
 
@@ -714,7 +721,14 @@ class BuscadorLetras:
         except Exception as exc:  # cascata opcional: cai para a reserva
             logger.debug("cascata de letras indisponível para %s - %s: %s", artist, title, exc)
         if candidata is not None and candidata.text:
-            plain = plain_tidal or plain_lyrics({"subtitles": candidata.text})
+            # Bilíngue: a plana deriva da candidata (com a tradução), não
+            # do texto plano original do Tidal -- UNSYNCEDLYRICS também
+            # tem que mostrar a tradução que o COMMENT anuncia.
+            plain = (
+                plain_lyrics({"subtitles": candidata.text})
+                if getattr(candidata, "bilingual", False)
+                else plain_tidal or plain_lyrics({"subtitles": candidata.text})
+            )
             return ResultadoLetra(
                 plain,
                 candidata.text,
