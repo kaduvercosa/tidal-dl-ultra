@@ -578,7 +578,9 @@ class Fila:
             if len(prefixo) == 20 and prefixo.isascii() and prefixo.isdecimal():
                 maior = max(maior, int(prefixo))
         instante = max(time.time_ns(), maior + 1)
-        return f"{instante:020d}-{uuid.uuid4().hex}"
+        # UUID curto (6) como antes: o completo alonga o caminho no
+        # Windows e pode estourar o limite em pasta de fila profunda.
+        return f"{instante:020d}-{uuid.uuid4().hex[:6]}"
 
     def contar_pendentes(self) -> int:
         try:
