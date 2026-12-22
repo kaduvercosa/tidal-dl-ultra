@@ -1994,6 +1994,20 @@ class Downloader:
                 and esperado[-1 - sufixo] == outro[-1 - sufixo]
             ):
                 sufixo += 1
+            # Não cortar valor de campo no meio: FLAC x AAC compartilham
+            # o sufixo AC, mas o token inteiro é o campo {format}.
+            while (
+                prefixo > 0
+                and esperado[prefixo - 1].isalnum()
+                and esperado[prefixo].isalnum()
+            ):
+                prefixo -= 1
+            while (
+                sufixo > 0
+                and esperado[-sufixo].isalnum()
+                and esperado[-sufixo - 1].isalnum()
+            ):
+                sufixo -= 1
             fim = len(esperado) - sufixo if sufixo else len(esperado)
             # Só tokens que o renderizador emite p/ qualidade, com os
             # separadores fixos entre campos ({quality_tag}] {quality}).

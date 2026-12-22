@@ -395,3 +395,16 @@ def test_repetir_faixa_template_quality_tag_e_quality(tmp_path):
     res2 = run(sc.downloader().download_track(1))
     assert res2.skipped
     assert _canvas_de(res.folder)[4:8] == b"ftyp"
+
+
+def test_repetir_faixa_format_como_componente(tmp_path):
+    # devin-ai PR #129 (10ª rodada): {format}/... sem sentinela.
+    sc = Scenario(tmp_path, tracks=2)
+    sc.settings.folder_format = "{format}/{album_title} {quality_tag}"
+    sc.settings.write_sentinel = False
+    res = run(sc.downloader().download_track(1))
+    assert res.ok
+    sc.settings.animated_cover = True
+    res2 = run(sc.downloader().download_track(1))
+    assert res2.skipped
+    assert _canvas_de(res.folder)[4:8] == b"ftyp"
