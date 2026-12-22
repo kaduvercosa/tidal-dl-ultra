@@ -383,3 +383,15 @@ def test_raiz_do_arquivo_album_misto_aac96_sem_sentinela(tmp_path):
     arquivo = pasta / "01. Faixa 1.flac"
     arquivo.write_bytes(b"x")
     assert dl._raiz_album_do_arquivo(str(arquivo), album) == str(pasta)
+
+
+def test_repetir_faixa_template_quality_tag_e_quality(tmp_path):
+    # devin-ai PR #129 (9ª rodada): Alb [FLAC 24／96] HI_RES_LOSSLESS.
+    sc = Scenario(tmp_path, tracks=2)
+    sc.settings.folder_format = "{release_type}/{album_title} [{quality_tag}] {quality}"
+    res = run(sc.downloader().download_track(1))
+    assert res.ok
+    sc.settings.animated_cover = True
+    res2 = run(sc.downloader().download_track(1))
+    assert res2.skipped
+    assert _canvas_de(res.folder)[4:8] == b"ftyp"

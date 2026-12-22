@@ -1995,9 +1995,16 @@ class Downloader:
             ):
                 sufixo += 1
             fim = len(esperado) - sufixo if sufixo else len(esperado)
+            # Só tokens que o renderizador emite p/ qualidade, com os
+            # separadores fixos entre campos ({quality_tag}] {quality}).
+            token = (
+                r"(?:FLAC|AAC|MP3|ATMOS|HI_RES_LOSSLESS|LOSSLESS|HIGH|LOW"
+                r"|MIXED|misto|\d+(?:\.\d+)?)"
+            )
             padrao = (
                 re.escape(esperado[:prefixo])
-                + r"[A-Za-z0-9 ·／.]+"
+                + token
+                + r"(?:[ ·／\[\]()_-]+" + token + r")*"
                 + re.escape(esperado[fim:])
             )
             if not re.fullmatch(padrao, atual):
