@@ -15,6 +15,12 @@ on:
         # versão antiga de novo no PyPI. Removido: agora o campo fica
         # vazio até alguém preencher de propósito.
 
+# Publicações nunca juntas e nunca canceladas: um segundo disparo
+# (release ou manual) espera o primeiro terminar.
+concurrency:
+  group: publish-pypi
+  cancel-in-progress: false
+
 jobs:
   # Roda a MESMA suíte de tests.yml antes de publicar -- sem isso, uma
   # release com testes quebrados ainda subia pro PyPI normalmente, já que
@@ -26,6 +32,7 @@ jobs:
     name: Build and publish to PyPI
     needs: testes
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     permissions:
       id-token: write
@@ -39,6 +46,7 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+          cache: pip
 
       - name: Extrai a versão
         id: extract_version
@@ -98,7 +106,8 @@ jobs:
           grep "^__version__" tidal_dl/__init__.py
 
       - name: Instala as ferramentas de build
-        run: python -m pip install --upgrade pip build
+        # Sem atualizar o pip: o do setup-python basta para o build.
+        run: python -m pip install build
 
       - name: Compila o pacote
         run: python -m build
