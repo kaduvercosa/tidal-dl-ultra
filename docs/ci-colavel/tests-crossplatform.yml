@@ -1,10 +1,12 @@
 name: Tests cross-platform
 
-# Workflow COLÁVEL: o app do GitHub não grava em .github/workflows/,
-# então este arquivo mora em docs/ci-colavel/ até o Eduardo colar em
-# .github/workflows/tests-crossplatform.yml. Enquanto não colar, ele
-# NÃO roda e nenhum CI Windows/macOS deve ser dado como verde.
-# Destino: .github/workflows/tests-crossplatform.yml
+# Workflow cross-platform ATIVO desde 2026-12-21 (commit 33ec126):
+# a cópia que roda mora em .github/workflows/tests-crossplatform.yml e
+# o modelo em docs/ci-colavel/tests-crossplatform.yml fica sincronizado
+# byte a byte com ela. O app do GitHub não grava em .github/workflows/:
+# para atualizar, edite o modelo e cole o conteúdo inteiro no workflow
+# ativo (passo a passo em docs/ci-colavel/README.md); divergência entre
+# os dois é defeito de documentação.
 
 on:
   push:
