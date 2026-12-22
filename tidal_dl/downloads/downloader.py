@@ -2798,6 +2798,19 @@ class Downloader:
                 # aceitar o arquivo do outro pulava a faixa pedida.
                 if _arquivo_e_da_faixa(path, track_id):
                     return path
+                if (
+                    ext == "mp4"
+                    and path == candidatos[0]
+                    and str(track_id) not in self._indice_faixas(folder)
+                ):
+                    # MP4 bruto anterior ao índice (sem registro): não dá
+                    # p/ provar que é desta faixa; avisa e baixa com
+                    # sufixo em vez de reutilizar áudio possivelmente
+                    # de outra faixa homônima.
+                    ui.warn(
+                        f"MP4 existente sem registro de identidade: {os.path.basename(path)}; "
+                        "baixando esta faixa com sufixo (apague a cópia antiga se for a mesma)"
+                    )
                 if ext == "mp4" and self._indice_faixas(folder).get(str(track_id)) == os.path.basename(path):
                     # MP4 bruto (--remux none) não carrega TIDALTRACKID:
                     # a identidade vem do índice da pasta (ID->arquivo
