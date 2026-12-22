@@ -15,7 +15,12 @@ substitui. Salvaguardas iguais às do qobuz: ``--dry-run``,
 ``--max-workers`` (máximo efetivo 3), ``--resume``/``--incremental`` e
 undo (``--undo``/``--undo-list``/``--no-undo``/``--undo-force``, cobrindo
 letra embutida e ``.lrc``; ver ``retro_journal``). Sem login, a cascata
-roda sem o provedor Tidal, como antes.
+roda sem o provedor Tidal, como antes. Letra bilíngue com ``tradução
+automática`` no COMMENT (Google Tradutor web não oficial, opt-in via
+``lyrics_auto_translation``/``--lyrics-auto-translation``) não conta como
+tradução humana: sem ``--force`` ela é candidata a upgrade e só é trocada
+por bilíngue humana -- resultado vazio, sem tradução ou automático de novo
+mantém o arquivo como está (nunca rebaixa, nunca apaga valor com vazio).
 
 ``--refazer-pausas`` espelha o modo homônimo do qobuz: só olha arquivos
 cuja letra embutida já tem ``♪ ♪ ♪`` e só regrava os em que as pausas
@@ -58,6 +63,7 @@ class AudioInfo:
     lyrics_source: str = ""
     lyrics_lang: str = ""
     lyrics_bilingual: bool = False
+    comment: str = ""  # COMMENT gravado (marca de tradução automática)
 
 
 def _value(tags: Any, *keys: str) -> str:
@@ -145,11 +151,18 @@ def read_audio_info(path: str) -> AudioInfo:
         lyrics_source=_value(brutas, "LYRICS_SOURCE"),
         lyrics_lang=_value(brutas, "LYRICS_LANG"),
         lyrics_bilingual=_value(brutas, "LYRICS_BILINGUAL") in ("1", "true", "True"),
+        comment=_value(brutas, "COMMENT", "©CMT"),
     )
 
 
 def write_lyrics(
-    path: str, plain: str, synced: str, source: str = "", language: str = "unknown", bilingual: bool = False
+    path: str,
+    plain: str,
+    synced: str,
+    source: str = "",
+    language: str = "unknown",
+    bilingual: bool = False,
+    traducao_automatica: bool = False,
 ) -> None:
     """Atualiza os campos de letra e preserva os demais metadados.
 
@@ -174,6 +187,7 @@ def write_lyrics(
             synced=bool(synced),
             language=language,
             bilingual=bilingual,
+            traducao_automatica=traducao_automatica,
         )
         if source and (synced or plain)
         else ""
@@ -331,9 +345,11 @@ def refazer_pausas_lrc(synced: str) -> str:
 
 
 def _settings_efetivo(args: Any, settings: Any) -> Any:
-    """Settings do comando: config + ``--provedor`` (vence o config.ini)."""
+    """Settings do comando: config + flags (``--provedor`` e tradução
+    automática opt-in vencem o config.ini, sem tocar o original)."""
     provedores = getattr(args, "lyrics_providers", None)
-    if not provedores:
+    automatica = bool(getattr(args, "lyrics_auto_translation", False))
+    if not provedores and not automatica:
         return settings
     import copy  # noqa: PLC0415
 
@@ -342,9 +358,12 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
         from tidal_dl.configuracao.settings import TidalDLSettings  # noqa: PLC0415
 
         efetivo = TidalDLSettings()
-    from tidal_dl.letras.lyrics import normalizar_provedores_tidal  # noqa: PLC0415
+    if provedores:
+        from tidal_dl.letras.lyrics import normalizar_provedores_tidal  # noqa: PLC0415
 
-    efetivo.lyrics_providers = ",".join(normalizar_provedores_tidal(provedores))
+        efetivo.lyrics_providers = ",".join(normalizar_provedores_tidal(provedores))
+    if automatica:
+        efetivo.lyrics_auto_translation = True
     return efetivo
 
 
@@ -467,6 +486,15 @@ async def cmd_lyrics(
                 (
                     "Modo",
                     "substituir existentes" if force else "preencher ausentes",
+                )
+            )
+            pares_cabecalho.append(
+                (
+                    "Tradução automática",
+                    "ligada (Google Tradutor web não oficial; linhas da letra "
+                    "enviadas ao Google, só sem tradução humana)"
+                    if bool(getattr(settings, "lyrics_auto_translation", False))
+                    else "desligada",
                 )
             )
             pares_cabecalho.append(
@@ -614,9 +642,16 @@ async def cmd_lyrics(
                     stats["missing"] += 1
                     status = "sem_tags"
                     bloco(titulo, index, "atencao", "tags ARTIST/TITLE ausentes")
-                elif info.has_lyrics and not force and embed:
+                elif (
+                    info.has_lyrics
+                    and not force
+                    and embed
+                    and not lyrics.tem_marca_traducao_automatica(info.comment)
+                ):
                     # Com embed_lyrics=false o alvo é o .lrc: letra
-                    # embutida existente não pula a geração dele.
+                    # embutida existente não pula a geração dele. Bilíngue
+                    # com "tradução automática" no COMMENT não pula: ela
+                    # não é tradução humana e pode ser trocada por uma.
                     stats["skipped"] += 1
                     status = "ja_tinha"
                     bloco(
@@ -637,7 +672,31 @@ async def cmd_lyrics(
                     plain, synced = resultado.plain, resultado.lrc or ""
                     if only_synced and not synced:
                         plain = ""  # só sincronizada, como no download
-                    if not plain and not synced:
+                    upgrade_automatica = bool(
+                        info.has_lyrics
+                        and not force
+                        and embed
+                        and lyrics.tem_marca_traducao_automatica(info.comment)
+                    )
+                    humana = bool(
+                        resultado.bilingual
+                        and not getattr(resultado, "traducao_automatica", False)
+                        and (plain or synced)
+                    )
+                    if upgrade_automatica and not humana:
+                        # Nunca rebaixar: sem bilíngue humana nova, a
+                        # automática gravada fica como está (nem vazio,
+                        # nem sem tradução, nem automática de novo).
+                        stats["skipped"] += 1
+                        status = "traducao_automatica_mantida"
+                        bloco(
+                            titulo,
+                            index,
+                            "inalterado",
+                            "tradução automática mantida: nenhuma tradução "
+                            "humana encontrada (nada rebaixado)",
+                        )
+                    elif not plain and not synced:
                         stats["missing"] += 1
                         status = "sem_letra"
                         if only_synced and resultado.plain:
@@ -674,7 +733,11 @@ async def cmd_lyrics(
                                 titulo,
                                 index,
                                 "alterado",
-                                f"encontraria letra (gravaria {destino})",
+                                (
+                                    "encontraria tradução humana p/ trocar a automática"
+                                    if upgrade_automatica
+                                    else f"encontraria letra (gravaria {destino})"
+                                ),
                                 [("Fonte", resultado.source)],
                             )
                         else:
@@ -692,6 +755,7 @@ async def cmd_lyrics(
                                     resultado.source,
                                     resultado.language,
                                     resultado.bilingual,
+                                    bool(getattr(resultado, "traducao_automatica", False)),
                                 )
                             if synced and save_lrc:
                                 lrc_path = os.path.splitext(path)[0] + ".lrc"
@@ -709,7 +773,11 @@ async def cmd_lyrics(
                                 titulo,
                                 index,
                                 "alterado",
-                                "letra atualizada",
+                                (
+                                    "tradução automática trocada por humana"
+                                    if upgrade_automatica
+                                    else "letra atualizada"
+                                ),
                                 [("Fonte", resultado.source)],
                             )
             except Exception as exc:
