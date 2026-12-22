@@ -155,3 +155,41 @@ def test_organize_nome_com_virgula_protegido(tmp_path):
         artists_with_comma=("Fulano, O Tal",),
     )
     assert "Fulano, O Tal - Disco" in destino
+
+
+def test_existente_homonimo_de_outro_lancamento_nao_pula(tmp_path):
+    # Dois singles homônimos do mesmo principal compartilham a pasta:
+    # arquivo de mesmo nome sem prova de ID não é aceito como baixado.
+    dl = _downloader(tmp_path)
+    pasta = tmp_path / "Album" / "Ana - Encontro (2026) [FLAC]"
+    pasta.mkdir(parents=True)
+    (pasta / "01. Encontro.flac").write_bytes(b"audio do outro single")
+    assert dl._existing(str(pasta), "01. Encontro", track_id=999) is None
+
+
+def test_pasta_legada_e_retomada_sem_duplicar(tmp_path):
+    from tidal_dl import sentinel
+
+    dl = _downloader(tmp_path)
+    album = _album([Artist(1, "Ana", "MAIN"), Artist(2, "Bia", "MAIN")], title="Disco")
+    legada = tmp_path / "Album" / "[INCOMPLETE] Ana, Bia - Disco (2026) [FLAC 16／44.1]"
+    legada.mkdir(parents=True)
+    (legada / "01. Um.flac").write_bytes(b"audio")
+    sentinel.write_sentinel(
+        legada, sentinel.build_payload("tidal", "10", "Disco", "Ana, Bia", 10)
+    )
+    achada = dl._pasta_album_existente(album, dl.album_folder(album))
+    assert achada == str(legada)
+
+
+def test_corrigir_pasta_legada_preserva_nome(tmp_path):
+    from tidal_dl.tags.qualidade import QualidadeReal, agregar_qualidades
+
+    dl = _downloader(tmp_path)
+    album = _album([Artist(1, "Ana", "MAIN"), Artist(2, "Bia", "MAIN")], title="Disco")
+    legada = tmp_path / "Ana, Bia" / "Disco (2026) [FLAC]"
+    legada.mkdir(parents=True)
+    agregado = agregar_qualidades([QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)])
+    final = dl._corrigir_pasta(album, str(legada), agregado, [])
+    assert final == str(tmp_path / "Ana, Bia" / "Disco (2026) [FLAC 16／44.1]")
+    assert os.path.isdir(final)

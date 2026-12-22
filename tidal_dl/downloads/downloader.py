@@ -2276,6 +2276,7 @@ class Downloader:
         *,
         agregado: Optional[AgregadoQualidade] = None,
         quality_override: Optional[tuple[str, Optional[int], Any]] = None,
+        artista: Optional[str] = None,
     ) -> str:
         """Pasta do álbum: provisória sem ``agregado``, real com ele.
 
@@ -2353,8 +2354,8 @@ class Downloader:
             }
         values = {
             "release_type": album.release_type,
-            "album_artist": album.artista_principal_pasta,
-            "artist": album.artista_principal_pasta,
+            "album_artist": artista or album.artista_principal_pasta,
+            "artist": artista or album.artista_principal_pasta,
             "album_title": album.full_title,
             "album_title_base": album.title,
             "album": album.full_title,
@@ -2501,38 +2502,48 @@ class Downloader:
         serviço/id não entra). Com ``base_faixa``, prefere a pasta que
         já tem o arquivo da faixa.
         """
-        pai, folha = os.path.split(pasta_provisoria.rstrip("/\\"))
-        folha_limpa = _sem_marcador_pasta(folha)
-        base_nome = re.sub(r" \[[^\]]*\]$", "", folha_limpa)
-        if not os.path.isdir(pai):
-            return None
+        # Candidatos: nome novo (só artista principal) e nome legado
+        # (todos os principais, de antes desta fatia) -- retomar a
+        # pasta antiga em vez de duplicar o álbum; a migração do nome
+        # é do `organize`, não do download. A sentinela valida o ID.
+        provisorias = [pasta_provisoria]
+        if album.album_artist != album.artista_principal_pasta:
+            legada = self.album_folder(album, artista=album.album_artist)
+            if legada != pasta_provisoria:
+                provisorias.append(legada)
         candidatas: list[str] = []
-        try:
-            nomes = sorted(os.listdir(pai))
-        except OSError:
-            return None
-        for nome in nomes:
-            caminho = os.path.join(pai, nome)
-            if not os.path.isdir(caminho):
+        for provisoria in provisorias:
+            pai, folha = os.path.split(provisoria.rstrip("/\\"))
+            folha_limpa = _sem_marcador_pasta(folha)
+            base_nome = re.sub(r" \[[^\]]*\]$", "", folha_limpa)
+            if not os.path.isdir(pai):
                 continue
-            limpo = _sem_marcador_pasta(nome)
-            if limpo not in (folha_limpa, base_nome) and not limpo.startswith(base_nome + " ["):
+            try:
+                nomes = sorted(os.listdir(pai))
+            except OSError:
                 continue
-            payload = sentinel.read_sentinel(caminho)
-            if payload:
-                if payload.get("source") != "tidal":
+            for nome in nomes:
+                caminho = os.path.join(pai, nome)
+                if not os.path.isdir(caminho) or caminho in candidatas:
                     continue
-                if str(payload.get("album_id") or "") not in ("", str(album.id)):
+                limpo = _sem_marcador_pasta(nome)
+                if limpo not in (folha_limpa, base_nome) and not limpo.startswith(base_nome + " ["):
                     continue
-            elif caminho != pasta_provisoria and not any(
-                nome_arquivo.lower().endswith(AUDIO_EXTENSIONS)
-                for _raiz, _dirs, arquivos in os.walk(caminho)
-                for nome_arquivo in arquivos
-            ):
-                # Pasta com o nome corrigido mas sem sentinela/áudio
-                # não é deste álbum: não adotar (nem sobrescrever).
-                continue
-            candidatas.append(caminho)
+                payload = sentinel.read_sentinel(caminho)
+                if payload:
+                    if payload.get("source") != "tidal":
+                        continue
+                    if str(payload.get("album_id") or "") not in ("", str(album.id)):
+                        continue
+                elif caminho != provisoria and not any(
+                    nome_arquivo.lower().endswith(AUDIO_EXTENSIONS)
+                    for _raiz, _dirs, arquivos in os.walk(caminho)
+                    for nome_arquivo in arquivos
+                ):
+                    # Pasta com o nome corrigido mas sem sentinela/áudio
+                    # não é deste álbum: não adotar (nem sobrescrever).
+                    continue
+                candidatas.append(caminho)
 
         def prioridade(caminho: str) -> tuple:
             nome = os.path.basename(caminho)
@@ -2602,6 +2613,25 @@ class Downloader:
                 qualidades.append(sondada or QualidadeReal())
         return agregar_qualidades(qualidades)
 
+    @staticmethod
+    def _destino_preservando_pasta(pasta_atual: str, agregado: AgregadoQualidade) -> str:
+        """Destino corrigindo só a qualidade, sem migrar o nome da pasta.
+
+        Pasta legada/existente (ex.: todos os artistas, ou formato de
+        pasta antigo) mantém pai e nome-base; só o colchete de
+        qualidade da folha é trocado pelo agregado real (ou sai, sem
+        qualidade conhecida). Renomear p/ o formato novo é do
+        `organize` retroativo, não do download/retry.
+        """
+        pai, folha = os.path.split(pasta_atual.rstrip("/\\"))
+        folha = _sem_marcador_pasta(folha)
+        base = re.sub(r" \[[^\]]*\]$", "", folha)
+        if folha != base and agregado.quality_tag:
+            folha = f"{base} [{agregado.quality_tag.replace('/', '／')}]"
+        elif folha != base:
+            folha = base
+        return os.path.join(pai, folha)
+
     def _corrigir_pasta(
         self,
         album: Album,
@@ -2618,7 +2648,12 @@ class Downloader:
         atual e avisa, sem sobrescrever. Atualiza caminhos dos
         resultados e a qualidade da sentinela, quando há uma na pasta.
         """
-        destino = self.album_folder(album, agregado=agregado)
+        # Pasta existente/legada não migra de nome no download: só a
+        # qualidade é corrigida (migração é do `organize`).
+        if os.path.abspath(pasta_atual) != os.path.abspath(self.album_folder(album)):
+            destino = self._destino_preservando_pasta(pasta_atual, agregado)
+        else:
+            destino = self.album_folder(album, agregado=agregado)
         # Pasta [INCOMPLETE] continua incompleta, só troca a qualidade.
         nome_atual = os.path.basename(pasta_atual.rstrip("/\\"))
         if nome_atual.startswith(MARK_INCOMPLETE):
@@ -2740,7 +2775,13 @@ class Downloader:
             for path in candidatos:
                 if not (os.path.isfile(path) and os.path.getsize(path) > 0):
                     continue
-                if os.path.basename(path) == f"{base}.{ext}" or track_id is None:
+                if track_id is None:
+                    return path
+                # Nome exato também exige prova de identidade: dois
+                # lançamentos homônimos do mesmo artista principal
+                # (parceiros diferentes) compartilham a pasta nova, e
+                # aceitar o arquivo do outro pulava a faixa pedida.
+                if os.path.basename(path) == f"{base}.{ext}" and ext == "mp4":
                     return path
                 if _arquivo_e_da_faixa(path, track_id):
                     return path
@@ -4551,7 +4592,13 @@ class Downloader:
         # probe mudo), a tag provisória [FLAC]/[AAC] sai em vez de
         # ficar órfã, como no qobuz.
         agregado = agregado_resultado(result)
-        target_dir = self.album_folder(album, agregado=agregado)
+        # Pasta existente/legada (incl. retry com force_album_dir) não
+        # migra de nome: só qualidade/marcador são corrigidos, e o
+        # retry continua achando a sentinela onde ela estava.
+        if force_album_dir or os.path.abspath(final_dir) != os.path.abspath(pasta_provisoria):
+            target_dir = self._destino_preservando_pasta(final_dir, agregado)
+        else:
+            target_dir = self.album_folder(album, agregado=agregado)
         final = await executores.rodar("pos", self._finish_workdir, work, target_dir, ok, final_dir)
         result.folder = final
         if final != final_dir:
