@@ -228,6 +228,7 @@ def comentario_tecnico(
     lyrics_source: str = "",
     lyrics_language: str = "",
     lyrics_bilingual: bool = False,
+    lyrics_auto_translation: bool = False,
     qualidade_real: Optional[QualidadeReal] = None,
 ) -> str:
     """COMMENT técnico no mesmo formato do qobuz-dl-ultra, vocabulário Tidal.
@@ -313,6 +314,7 @@ def comentario_tecnico(
                 synced=bool(lyrics_synced),
                 language=lyrics_language,
                 bilingual=lyrics_bilingual,
+                traducao_automatica=lyrics_auto_translation,
             )
         )
     return "\n".join(linhas)
@@ -383,6 +385,7 @@ def build_tags(
     lyrics_source: str = "",
     lyrics_language: str = "",
     lyrics_bilingual: bool = False,
+    lyrics_auto_translation: bool = False,
     cover: Optional[bytes] = None,
     cover_size: Any = None,
     cover_source: Optional[str] = None,
@@ -526,6 +529,7 @@ def build_tags(
             lyrics_source=lyrics_source,
             lyrics_language=lyrics_language,
             lyrics_bilingual=lyrics_bilingual,
+            lyrics_auto_translation=lyrics_auto_translation,
             qualidade_real=qualidade_real,
         )
         if incluir_comentario and stream is not None

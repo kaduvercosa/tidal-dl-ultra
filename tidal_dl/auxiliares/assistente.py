@@ -630,6 +630,23 @@ def _etapa_preferencias(st: TidalDLSettings) -> None:
         padrao_sim=st.lyrics,
     )
     ui.emit_always("")
+    if st.lyrics:
+        # Desenho aprovado: padrão Não, aviso explícito antes da pergunta.
+        # Na reconfiguração, Enter preserva a escolha já gravada.
+        atual = bool(getattr(st, "lyrics_auto_translation", False))
+        ui.emit_always("A tradução automática usa o Google Tradutor web não oficial:")
+        ui.emit_always("as linhas da letra são enviadas ao Google, e ela só entra")
+        ui.emit_always("quando nenhuma fonte traz tradução humana.")
+        ui.emit_always("")
+        st.lyrics_auto_translation = _sim_nao(
+            f"Tradução automática: {'[ Sim ] Não' if atual else '[ Não ] Sim'} "
+            f"(s/n) [Enter = {'s' if atual else 'n'}]",
+            padrao_sim=atual,
+        )
+        ui.emit_always("")
+    else:
+        # Sem letras, tradução automática não faz sentido: fica desligada.
+        st.lyrics_auto_translation = False
     while True:
         bruto = _perguntar(
             "Downloads ao mesmo tempo (1 a 16)",
@@ -714,7 +731,15 @@ def _resumo(st: TidalDLSettings, creds: Optional[Credentials], metodo_login: str
             "Nomes:",
             render_template(st.folder_format, _EXEMPLO_PASTA).strip(),
         ),
-        ("Letras:", "sim" if st.lyrics else "não"),
+        (
+            "Letras:",
+            (
+                "sim · tradução automática: "
+                + ("sim" if getattr(st, "lyrics_auto_translation", False) else "não")
+            )
+            if st.lyrics
+            else "não",
+        ),
         ("Paralelos:", str(st.max_workers)),
         ("Layout:", st.interactive_layout),
     ]

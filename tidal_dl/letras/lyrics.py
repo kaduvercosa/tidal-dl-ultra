@@ -321,6 +321,35 @@ class ResultadoLetra:
     source: str = ""
     language: str = "unknown"
     bilingual: bool = False
+    # Tradução veio do Google Tradutor web não oficial (opt-in), não de
+    # fonte humana: o COMMENT marca e o retroativo pode trocar por humana.
+    traducao_automatica: bool = False
+
+
+MARCA_TRADUCAO_AUTOMATICA = "tradução automática"
+
+
+def tem_marca_traducao_automatica(texto: Any) -> bool:
+    """O texto (COMMENT/fonte) marca tradução automática?"""
+    return MARCA_TRADUCAO_AUTOMATICA in str(texto or "").casefold()
+
+
+def candidata_traducao_automatica(candidata: Any) -> bool:
+    """Candidata do núcleo é tradução automática (atributo ou fonte)?
+
+    O ultra-core novo pode sinalizar por atributo ou já trazer a marca
+    na fonte; os dois jeitos valem, e o núcleo antigo (sem o recurso)
+    simplesmente nunca marca.
+    """
+    for nome in (
+        "traducao_automatica",
+        "auto_translation",
+        "automatic_translation",
+        "lyrics_auto_translation",
+    ):
+        if bool(getattr(candidata, nome, False)):
+            return True
+    return tem_marca_traducao_automatica(getattr(candidata, "source", ""))
 
 
 _LRC_TIMESTAMP = re.compile(r"\[(\d{2,}):(\d{2})\.(\d{1,3})\]")
@@ -355,12 +384,22 @@ def normalizar_lrc(lrc_text: str) -> str:
     return "\n".join(normalizadas)
 
 
-def linha_comentario_letra(source: str, *, synced: bool, language: str = "", bilingual: bool = False) -> str:
+def linha_comentario_letra(
+    source: str,
+    *,
+    synced: bool,
+    language: str = "",
+    bilingual: bool = False,
+    traducao_automatica: bool = False,
+) -> str:
     """Linha "Letra: ..." do COMMENT, com idioma quando conhecido.
 
     Sincronizada usa a linha do núcleo (``build_line``, a do qobuz:
     "Letra: X (sincronizada, bilíngue EN+PT)"); plana mantém o recado
-    "sem sincronia" do tidal, com o idioma ao lado quando há.
+    "sem sincronia" do tidal, com o idioma ao lado quando há. Tradução
+    automática (Google Tradutor web não oficial, opt-in) é marcada com
+    ``tradução automática`` na própria linha, uma vez só, p/ o
+    retroativo saber que ela não conta como tradução humana.
     """
     idioma = str(language or "").strip()
     if idioma.lower() == "unknown":
@@ -368,21 +407,37 @@ def linha_comentario_letra(source: str, *, synced: bool, language: str = "", bil
     if synced:
         from ultra_core.letras.comentario import build_line  # noqa: PLC0415
 
-        return build_line(source, bilingual=bilingual, language=idioma or None)
-    detalhe = "sem sincronia" + (f", {idioma.upper()}" if idioma else "")
-    return f"Letra: {source} ({detalhe})"
+        linha = build_line(source, bilingual=bilingual, language=idioma or None)
+    else:
+        detalhe = "sem sincronia" + (f", {idioma.upper()}" if idioma else "")
+        linha = f"Letra: {source} ({detalhe})"
+    if (traducao_automatica or tem_marca_traducao_automatica(source)) and not tem_marca_traducao_automatica(
+        linha
+    ):
+        if linha.endswith(")"):
+            linha = f"{linha[:-1]}, {MARCA_TRADUCAO_AUTOMATICA})"
+        else:
+            linha = f"{linha} ({MARCA_TRADUCAO_AUTOMATICA})"
+    return linha
 
 
-def conteudo_arquivo_lrc(synced: str, source: str = "", language: str = "") -> str:
+def conteudo_arquivo_lrc(
+    synced: str, source: str = "", language: str = "", traducao_automatica: bool = False
+) -> str:
     """Conteúdo do ``.lrc``: cabeçalho ``[by:]``/``[la:]`` + LRC normalizado.
 
     Mesmo desenho do ``_save_lrc_file`` do núcleo (o arquivo do qobuz):
     fonte e idioma no cabeçalho -- idioma desconhecido sai "unknown",
     como nas candidatas Musixmatch/LRCLIB de lá -- e marcas canônicas.
+    Tradução automática marca a fonte no ``[by:]`` p/ o retroativo
+    reconhecer o ``.lrc`` mesmo sem letra embutida e nunca rebaixá-lo.
     """
     cabecalho = []
     if source:
-        cabecalho.append(f"[by:{source}]")
+        fonte = source
+        if traducao_automatica and not tem_marca_traducao_automatica(fonte):
+            fonte = f"{fonte} ({MARCA_TRADUCAO_AUTOMATICA})"
+        cabecalho.append(f"[by:{fonte}]")
     cabecalho.append(f"[la:{language or 'unknown'}]")
     return "\n".join(cabecalho) + "\n" + normalizar_lrc(synced)
 
@@ -411,6 +466,15 @@ def opcoes_de_settings(settings: Any) -> Any:
     Padrões: todos os provedores, sem sync por palavra e tradução para
     português (mesmos padrões do qobuz-dl-ultra). Nome de provedor inválido
     no config.ini não derruba o download: volta para "todos" com aviso.
+
+    ``lyrics_auto_translation`` (opt-in) NÃO entra como kwarg: o
+    ultra-core publicado (0.9.2) ainda não conhece o campo e o
+    ``OpcoesLetra`` dele é frozen sem esse atributo -- kwarg novo seria
+    ``TypeError`` e ``setattr`` comum, ``FrozenInstanceError``. O objeto
+    é construído como sempre e o atributo é posto com
+    ``object.__setattr__`` (vale p/ frozen com ou sem o campo); se nem
+    assim couber (slots sem o campo), o recurso só fica indisponível
+    naquele núcleo, sem derrubar nada. O núcleo novo lê o atributo.
     """
     from ultra_core.letras.provedores import OpcoesLetra
 
@@ -419,11 +483,20 @@ def opcoes_de_settings(settings: Any) -> Any:
     except ValueError as exc:
         logger.warning("lyrics_providers inválido (%s); usando todos", exc)
         provedores = ()
-    return OpcoesLetra(
+    opcoes = OpcoesLetra(
         lyrics_providers=provedores,
         lyrics_word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
         lyrics_translation_lang=str(getattr(settings, "lyrics_translation_lang", "pt") or ""),
     )
+    try:
+        object.__setattr__(
+            opcoes,
+            "lyrics_auto_translation",
+            bool(getattr(settings, "lyrics_auto_translation", False)),
+        )
+    except (AttributeError, TypeError):
+        pass  # núcleo antigo sem espaço p/ o atributo: sem o recurso, sem erro
+    return opcoes
 
 
 def _traduzir_env_mxm() -> None:
@@ -507,6 +580,7 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
             self.candidata = candidate
             result["synchronized"] = candidate.synchronized
             result["bilingual"] = candidate.bilingual
+            result["traducao_automatica"] = candidata_traducao_automatica(candidate)
             result["language"] = candidate.language
             result["embedded"] = bool(embed_lyrics)
             result["saved_external"] = bool(save_lrc)
@@ -647,13 +721,21 @@ class BuscadorLetras:
         except Exception as exc:  # cascata opcional: cai para a reserva
             logger.debug("cascata de letras indisponível para %s - %s: %s", artist, title, exc)
         if candidata is not None and candidata.text:
-            plain = plain_tidal or plain_lyrics({"subtitles": candidata.text})
+            # Bilíngue: a plana deriva da candidata (com a tradução), não
+            # do texto plano original do Tidal -- UNSYNCEDLYRICS também
+            # tem que mostrar a tradução que o COMMENT anuncia.
+            plain = (
+                plain_lyrics({"subtitles": candidata.text})
+                if getattr(candidata, "bilingual", False)
+                else plain_tidal or plain_lyrics({"subtitles": candidata.text})
+            )
             return ResultadoLetra(
                 plain,
                 candidata.text,
                 candidata.source,
                 language=str(getattr(candidata, "language", "") or "unknown"),
                 bilingual=bool(getattr(candidata, "bilingual", False)),
+                traducao_automatica=candidata_traducao_automatica(candidata),
             )
         lrc_tidal = synced_lyrics(data) if permite("tidal") else None
         if lrc_tidal:

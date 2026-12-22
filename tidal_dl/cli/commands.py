@@ -407,6 +407,24 @@ def _add_provedor_arg(p) -> None:  # parser ou grupo de argumentos
     )
 
 
+def _add_traducao_automatica_arg(p) -> None:  # parser ou grupo de argumentos
+    """--lyrics-auto-translation: opt-in explícito, com o aviso no help.
+
+    Mesmo padrão liga-só do ``--lyrics-word-sync``; desligar é pelo
+    config.ini (``lyrics_auto_translation = false``, o padrão).
+    """
+    p.add_argument(
+        "--lyrics-auto-translation",
+        dest="lyrics_auto_translation",
+        action="store_true",
+        default=False,
+        help="tradução automática opt-in via Google Tradutor web não oficial: "
+        "as linhas da letra são enviadas ao Google, e ela só entra quando "
+        "nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true "
+        "no config.ini; padrão: desligada)",
+    )
+
+
 def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> None:
     """Opções compartilhadas por todo comando que baixa, agrupadas por
     assunto na ajuda (mesmos grupos do qobuz-dl-ultra).
@@ -605,6 +623,7 @@ def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> Non
         help="grava letras sincronizadas por palavra (LRC estendido) quando a "
         "fonte oferece; a maioria dos players só lê por linha",
     )
+    _add_traducao_automatica_arg(letras)
     letras.add_argument(
         "-e", "--embed-art", action="store_true", default=False, help="embute a capa no arquivo de áudio"
     )
@@ -1364,6 +1383,7 @@ def lyrics_args(sub):
         help="pasta a varrer (padrão: diretório de downloads)",
     )
     _add_provedor_arg(p)
+    _add_traducao_automatica_arg(p)
     p.add_argument("--force", action="store_true", default=False, help="substitui letras já existentes")
     p.add_argument(
         "--dry-run",
@@ -2045,6 +2065,7 @@ def watch_args(sub):
     p.add_argument(
         "DIR", metavar="PASTA", nargs="?", default=None, help="pasta a observar (padrão: a do config.ini)"
     )
+    _add_traducao_automatica_arg(p)
     return p
 
 

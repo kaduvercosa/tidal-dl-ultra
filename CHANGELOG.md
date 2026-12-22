@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Adicionado
+- **Tradução automática opt-in (sem lançamento):** `lyrics_auto_translation = false` por padrão (config get/set/completar/preferências, assistente perguntando `Tradução automática: [ Não ] Sim` com aviso explícito e flag `--lyrics-auto-translation` nos downloads e no retroativo `lyrics`, no padrão liga-só do `--lyrics-word-sync`). Ligada, usa o Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (motor no ultra-core, incl. lrc.red); o COMMENT marca `tradução automática`. O efeito depende do ultra-core novo: com o publicado 0.9.2 (sem o recurso, `OpcoesLetra` frozen sem o campo) o programa tolera o núcleo antigo sem erro e nada é enviado. No retroativo, bilíngue com a marca no COMMENT não conta como humana: só é trocada por tradução humana, nunca rebaixada nem apagada por resultado vazio. Sem tag/release/PyPI nesta fatia.
+
 ## [0.5.10] - 2026-12-22
 
 ### Adicionado

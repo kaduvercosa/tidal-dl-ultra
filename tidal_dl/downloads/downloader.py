@@ -2968,6 +2968,7 @@ class Downloader:
 
             lyrics_plain, lrc, lyrics_source = "", None, ""
             lyrics_language, lyrics_bilingual = "unknown", False
+            lyrics_auto_translation = False
             if self.settings.lyrics:
                 ui.search(f"Procurando letras: {label}")
                 # Resultado do prefetch lançado junto com o download;
@@ -2995,6 +2996,7 @@ class Downloader:
                     lyrics_plain = ""
                 lyrics_language = resultado.language
                 lyrics_bilingual = resultado.bilingual
+                lyrics_auto_translation = bool(getattr(resultado, "traducao_automatica", False))
                 if lrc:
                     ui.lyrics(
                         ui.tail(
@@ -3068,6 +3070,7 @@ class Downloader:
                         lyrics_source=lyrics_source if embutir else "",
                         lyrics_language=lyrics_language if embutir else "",
                         lyrics_bilingual=lyrics_bilingual if embutir else False,
+                        lyrics_auto_translation=lyrics_auto_translation if embutir else False,
                         cover=cover if settings_pos.embed_art else None,
                         cover_size=settings_pos.embedded_art_size,
                         cover_source=cover_source,
@@ -3097,7 +3100,11 @@ class Downloader:
                         # .lrc do qobuz/núcleo: cabeçalho [by:]/[la:] e
                         # marcas normalizadas (a tag guarda o texto da fonte).
                         with open(staged_lrc, "w", encoding="utf-8") as fh:
-                            fh.write(lyr.conteudo_arquivo_lrc(lrc, lyrics_source, lyrics_language))
+                            fh.write(
+                                lyr.conteudo_arquivo_lrc(
+                                    lrc, lyrics_source, lyrics_language, lyrics_auto_translation
+                                )
+                            )
                     except OSError as exc:
                         falhas.append(f"falha ao gravar .lrc ({exc})")
                 # Probe final (mutagen, sem ffprobe): confirma a real no

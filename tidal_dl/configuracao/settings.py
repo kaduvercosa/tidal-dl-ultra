@@ -137,6 +137,16 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
         "true",
         descricao="cascata do ultra-core quando o Tidal não tem letra sincronizada",
     ),
+    # Tradução automática opt-in (desenho aprovado): chave local p/ valer
+    # mesmo com a tabela antiga do ultra-core publicado (0.9.2, sem o
+    # recurso); o efeito depende do ultra-core novo ler o atributo.
+    ChaveConfig(
+        "lyrics_auto_translation",
+        "bool",
+        "false",
+        descricao="tradução automática opt-in via Google Tradutor web não oficial "
+        "(linhas da letra enviadas ao Google; só quando nenhuma fonte traz tradução humana)",
+    ),
     ChaveConfig(
         "notificar",
         "bool",
@@ -497,6 +507,9 @@ class TidalDLSettings:
     lyrics_providers: str = ""  # fontes da cascata separadas por vírgula; "" = todas
     lyrics_word_sync: bool = False  # sincronização por palavra quando a fonte oferece
     lyrics_translation_lang: str = "pt"  # idioma da tradução bilíngue; "" = sem tradução
+    # Opt-in desligado por padrão: Google Tradutor web não oficial, linhas
+    # da letra enviadas ao Google, só sem tradução humana (motor no núcleo).
+    lyrics_auto_translation: bool = False
     save_lrc: bool = True  # grava .lrc quando há letra sincronizada
     no_database: bool = False
     write_sentinel: bool = True
@@ -835,6 +848,8 @@ class TidalDLSettings:
                 setattr(self, attr, False)
         if getattr(args, "lyrics_word_sync", False):
             self.lyrics_word_sync = True
+        if getattr(args, "lyrics_auto_translation", False):
+            self.lyrics_auto_translation = True
         provedores = getattr(args, "lyrics_providers", None)
         if provedores:
             # --provedor pode repetir e cada uso traz uma lista.

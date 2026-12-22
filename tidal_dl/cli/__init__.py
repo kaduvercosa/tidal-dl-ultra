@@ -563,6 +563,13 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
     },
     {
         "grupo": "Tags, letras e capas",
+        "rotulo": "Tradução automática (Google Tradutor web não oficial; "
+        "linhas da letra enviadas ao Google, só sem tradução humana)",
+        "chave": "lyrics_auto_translation",
+        "opcoes": (("false", "Não"), ("true", "Sim")),
+    },
+    {
+        "grupo": "Tags, letras e capas",
         "rotulo": "Embutir capa no arquivo de áudio",
         "chave": "embed_art",
         "opcoes": (("true", "Sim"), ("false", "Não")),
@@ -1181,6 +1188,12 @@ async def _api_retro(args, settings: TidalDLSettings, paths: dict):
         await http.aclose()
         ui.warn("Token expirado: rodando sem a API. Rode `tidal-dl login`.")
         return None, None
+    except NetworkError:
+        # API é opcional nos retroativos/watch: falha de rede ao renovar
+        # não encerra o comando nem vaza o cliente já criado.
+        await http.aclose()
+        ui.warn("Sem rede p/ renovar a sessão: rodando sem a API do Tidal.")
+        return None, None
     return api, http
 
 
@@ -1523,7 +1536,14 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 if getattr(args, "lyrics_watch", False):
                     from tidal_dl.auxiliares.watcher import cmd_watch
 
-                    return await cmd_watch(args, directory=directory)
+                    api, http = await _api_retro(args, settings, paths)
+                    try:
+                        return await cmd_watch(
+                            args, directory=directory, settings=settings, api=api, http=http
+                        )
+                    finally:
+                        if http is not None:
+                            await http.aclose()
                 from tidal_dl.letras.lyrics_cmd import cmd_lyrics
 
                 api, http = await _api_retro(args, settings, paths)
@@ -1630,7 +1650,14 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                         )
                     from tidal_dl.auxiliares.watcher import cmd_watch
 
-                    return await cmd_watch(args, directory=directory)
+                    api, http = await _api_retro(args, settings, paths)
+                    try:
+                        return await cmd_watch(
+                            args, directory=directory, settings=settings, api=api, http=http
+                        )
+                    finally:
+                        if http is not None:
+                            await http.aclose()
                 finally:
                     for tidal in _tidal:
                         await tidal.aclose()
