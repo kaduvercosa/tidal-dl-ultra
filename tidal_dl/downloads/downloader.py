@@ -1951,7 +1951,11 @@ class Downloader:
         # qualidade possível (provisória FLAC, real FLAC 24／96...),
         # sem apagar palavras: ``Playlist`` não vira ``Playlist FLAC``.
         # Formato de um componente só não distingue: não usar.
-        qualidades = [QualidadeReal(formato="AAC"), QualidadeReal(formato="MP3")]
+        qualidades = [
+            QualidadeReal(formato=formato, bitrate_kbps=taxa)
+            for formato in ("AAC", "MP3")
+            for taxa in (None, 64, 96, 128, 160, 192, 256, 320)
+        ]
         qualidades += [
             QualidadeReal(formato="FLAC", bits=bits, taxa_hz=int(taxa * 1000))
             for bits in (16, 24)

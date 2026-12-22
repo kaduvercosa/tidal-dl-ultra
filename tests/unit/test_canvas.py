@@ -341,3 +341,17 @@ def test_raiz_do_arquivo_playlist_sem_rotulo_de_qualidade(tmp_path):
     arquivo2 = real / "01. Faixa 1.flac"
     arquivo2.write_bytes(b"x")
     assert dl._raiz_album_do_arquivo(str(arquivo2), album) == str(real)
+
+
+def test_repetir_faixa_aac_sem_sentinela_outro_destino(tmp_path):
+    # devin-ai PR #129 (6ª rodada): pasta [AAC 320] sem sentinela.
+    sc = Scenario(tmp_path, tracks=2)
+    sc.settings.quality = 1
+    sc.settings.write_sentinel = False
+    res = run(sc.downloader().download_track(1))
+    assert res.ok
+    sc.settings.directory = str(tmp_path / "outro")
+    sc.settings.animated_cover = True
+    res2 = run(sc.downloader().download_track(1))
+    assert res2.skipped
+    assert _canvas_de(res.folder)[4:8] == b"ftyp"
