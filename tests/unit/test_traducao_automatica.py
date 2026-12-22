@@ -586,3 +586,58 @@ def test_watch_passa_api_e_avisa_sem_fonte(tmp_path, monkeypatch, capsys):
     )
     assert rc == 0
     assert "nenhuma fonte de letra" in capsys.readouterr().out
+
+
+def test_retro_revisita_automatica_preserva_lrc_manual(tmp_path, monkeypatch):
+    path = _semear_automatica(tmp_path)
+    lrc = tmp_path / "a.lrc"
+    manual = "[00:01.500] hello\n"
+    lrc.write_text(manual, encoding="utf-8")
+    sem_traducao = ly.ResultadoLetra("hello", "[00:01.00] hello", "LRCLIB", language="en")
+    assert _rodar_retro(tmp_path, monkeypatch, sem_traducao) == 0
+    assert lrc.read_text(encoding="utf-8") == manual
+    assert ler_tags(path)["LYRICS"] == [LETRA_AUTO]
+    humana = ly.ResultadoLetra(
+        "hello\nolá humana",
+        "[00:01.00] hello\n[00:01.00] (olá humana)",
+        "Musixmatch",
+        language="en+pt",
+        bilingual=True,
+    )
+    assert _rodar_retro(tmp_path, monkeypatch, humana) == 0
+    assert "olá humana" in ler_tags(path)["LYRICS"][0]  # áudio trocou
+    assert lrc.read_text(encoding="utf-8") == manual  # .lrc manual preservado
+
+
+def test_api_retro_falha_de_rede_degrada_sem_api(tmp_path, monkeypatch):
+    from tidal_dl.rede.net import NetworkError
+
+    fechado = []
+
+    class HttpFalso:
+        async def aclose(self):
+            fechado.append(True)
+
+    class ApiFalsa:
+        def __init__(self, http, creds, on_refresh=None):
+            pass
+
+        async def ensure_token(self):
+            raise NetworkError("sem rede")
+
+    monkeypatch.setattr(cli, "create_client", lambda **kwargs: HttpFalso())
+    monkeypatch.setattr(
+        cli.CredentialStore, "load", lambda self: SimpleNamespace(user_id="1")
+    )
+    import tidal_dl.api as api_mod
+
+    monkeypatch.setattr(api_mod, "TidalAPI", ApiFalsa)
+    api, http = asyncio.run(
+        cli._api_retro(
+            SimpleNamespace(),
+            TidalDLSettings(disable_keyring=True),
+            {"credentials_file": str(tmp_path / "credentials.json")},
+        )
+    )
+    assert (api, http) == (None, None)
+    assert fechado == [True]

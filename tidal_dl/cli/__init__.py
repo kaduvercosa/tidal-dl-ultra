@@ -1188,6 +1188,12 @@ async def _api_retro(args, settings: TidalDLSettings, paths: dict):
         await http.aclose()
         ui.warn("Token expirado: rodando sem a API. Rode `tidal-dl login`.")
         return None, None
+    except NetworkError:
+        # API é opcional nos retroativos/watch: falha de rede ao renovar
+        # não encerra o comando nem vaza o cliente já criado.
+        await http.aclose()
+        ui.warn("Sem rede p/ renovar a sessão: rodando sem a API do Tidal.")
+        return None, None
     return api, http
 
 

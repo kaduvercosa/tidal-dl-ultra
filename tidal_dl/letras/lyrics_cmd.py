@@ -710,7 +710,14 @@ async def cmd_lyrics(
                         and (force or not info.has_lyrics or (marca_audio and humana))
                     )
                     escreve_lrc = bool(
-                        save_lrc and synced and (force or not lrc_bilingue or humana)
+                        save_lrc
+                        and synced
+                        and (force or not lrc_bilingue or humana)
+                        # Revisita de áudio automático não sobrescreve
+                        # .lrc existente sem marca (ajuste manual) sem
+                        # --force: só preenche ausente ou troca o
+                        # automático por humana.
+                        and not (marca_audio and not force and _lrc_existe and not marca_lrc)
                     )
                     upgrade_automatica = bool(
                         humana and ((marca_audio and escreve_embed) or (marca_lrc and escreve_lrc))
