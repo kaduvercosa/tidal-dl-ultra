@@ -58,3 +58,19 @@ def test_readme_sem_versao_fixa_divergente():
     assert "img.shields.io/pypi/v/tidal-dl-ultra" in readme
     fixas = re.findall(rf"tidal-dl-ultra[ =@v]+({_VERSAO})", readme)
     assert all(versao == tidal_dl.__version__ for versao in fixas), fixas
+
+
+def test_requirements_espelha_dependencias_do_pyproject():
+    # O requirements.txt já divergiu uma vez (faltavam segno, packaging e os
+    # extras httpx[http2,socks]); ele é a rota de instalação manual/a-Shell,
+    # então precisa espelhar as dependências obrigatórias do pyproject.
+    pyproject = _ler("pyproject.toml")
+    bloco = re.search(r"^dependencies = \[(.*?)^\]", pyproject, flags=re.MULTILINE | re.DOTALL)
+    assert bloco, "pyproject.toml sem o bloco dependencies"
+    do_pyproject = re.findall(r'"([^"]+)"', bloco.group(1))
+    do_requirements = [
+        linha.strip()
+        for linha in _ler("requirements.txt").splitlines()
+        if linha.strip() and not linha.strip().startswith("#")
+    ]
+    assert do_requirements == do_pyproject

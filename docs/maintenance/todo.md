@@ -2,6 +2,13 @@
 
 ## Prioridades
 
+- [ ] **Rótulo DESTINO sem a pasta base (pendência visual, aguardando
+  mockup aprovado)**: no cabeçalho/resumo o destino mostrado omite a pasta
+  base configurada, o que já fez parecer que o download caiu na pasta
+  errada. Correção é mudança visual: só implementar depois de mostrar o
+  desenho atual × proposto ao Eduardo e ele aprovar (registrado na
+  auditoria final de 2026-12-22; não implementar sem aprovação).
+
 - [ ] **Validar contra a conta real**: conferir login PKCE, Hi-Res, Dolby
   Atmos e vídeo contra o CDN real, e o assistente de primeira
   configuração da 0.5.1 (nunca testado contra conta real nem no
