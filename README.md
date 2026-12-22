@@ -27,7 +27,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 
 * **Lossless e Hi-Res** (FLAC 16-bit/44,1 kHz ou 24-bit com a taxa de cada faixa, conforme o plano) e AAC. O programa pede exatamente a qualidade configurada (`-q/--quality`, `quality` do config.ini, assistente ou pergunta da busca; com 4, sonda o tier máximo mesmo se o catálogo anunciar menos) e mostra a qualidade **real entregue** de cada faixa (por exemplo, `FLAC 24bit/48kHz`, `AAC 320 kbps`) — no cabeçalho (`Qualidade pedida: Hi-Res Lossless (FLAC 24-bit, taxa por faixa)`, mais `Máx. no catálogo` quando o catálogo anuncia menos), na árvore, no resumo agrupado com codec e nas tags. Nada de taxa prometida: sem fonte confiável, a qualidade sai como desconhecida, nunca inventada. Só desce um degrau quando a API confirma que o tier está indisponível (`--no-fallback` desliga); falha de rede, autenticação, rate limit ou manifesto inválido não vira fallback silencioso.
 * **Python puro, sem ffmpeg obrigatório.** O Tidal entrega Hi-Res como DASH (FLAC dentro de MP4 fragmentado); o remux para FLAC nativo é feito em Python (`fmp4.py`), sem re-encode. ffmpeg é só plano B.
-* **Funciona no a-Shell**: dependências obrigatórias sem extensão nativa (`ultra-core`, `httpx`, `mutagen`, `colorama`, `prompt_toolkit` e `tqdm`), sem keyring por padrão (token em arquivo `0600`), sem `aiosqlite`/`tenacity`; saída adaptada a tela estreita. `rapidfuzz`, `brotli` e `cryptography` ficam opcionais porque podem exigir wheels específicos no iOS.
+* **Funciona no a-Shell**: dependências obrigatórias sem extensão nativa (`ultra-core`, `httpx[http2,socks]`, `mutagen`, `colorama`, `prompt_toolkit`, `tqdm`, `segno` e `packaging`), sem keyring por padrão (token em arquivo `0600`), sem `aiosqlite`/`tenacity`; saída adaptada a tela estreita. `rapidfuzz`, `brotli` e `cryptography` ficam opcionais porque podem exigir wheels específicos no iOS.
 * **Tags completas**: título/artista/álbum, faixa/disco, data, ISRC, `BARCODE` (UPC), copyright, BPM, **ReplayGain de faixa e álbum**, capa, letra e IDs do Tidal (`TIDALTRACKID`, `TIDALALBUMID`) — os IDs permitem ao `scan` reconhecer seus álbuns com certeza. FLAC e M4A.
 * **Nomes de arquivo por artista principal**: placeholders `{artist}` e `{track_artist}` priorizam artistas com crédito principal (`MAIN`); quando a API não classifica os créditos, usam o campo singular `artist`. Tags e créditos mantêm a lista completa.
 * **Capa Apple HQ + links Apple Music** (igual ao qobuz-dl-ultra): a capa é buscada primeiro na Apple, na maior resolução que couber, com prova de identidade por UPC/ISRC (duração, posição, nº de faixas, lista de faixas e imagem quando há Pillow); sem correspondência confiável, vale a capa do Tidal. Em títulos Tidal com o sufixo `(Video Album)`, a busca remove o sufixo e compara apenas as faixas de áudio, nunca os clipes. Origem na tag `COVER_SOURCE` e no COMMENT, links em `APPLE_MUSIC_TRACK_URL`/`APPLE_MUSIC_ALBUM_URL`. Desligue com `og_cover = false` no `config.ini`.
@@ -57,7 +57,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
 1. Instale o **a-Shell** na App Store.
 2. Instale as dependências (todas Python puro):
    ```sh
-   pip install "ultra-core>=0.9.1,<0.10" httpx mutagen colorama prompt_toolkit tqdm
+   pip install "ultra-core>=0.9.1,<0.10" "httpx[http2,socks]" mutagen colorama prompt_toolkit tqdm segno packaging
    ```
 3. Instale o programa (PyPI, quando publicado) **ou** copie a pasta do projeto para dentro do a-Shell:
    ```sh

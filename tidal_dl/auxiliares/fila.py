@@ -526,13 +526,16 @@ class Fila:
     def guardar_nome(self, chave: str, nome: str) -> None:
         try:
             self._garantir()
-            dados = self.nomes()
-            dados[chave] = nome
-            temporario = os.path.join(self.dir, f".tmp-nomes-{uuid.uuid4().hex[:6]}")
-            with open(temporario, "w", encoding="utf-8") as arquivo:
-                json.dump(dados, arquivo, ensure_ascii=False)
-            os.replace(temporario, os.path.join(self.dir, ARQUIVO_NOMES))
-        except OSError:
+            from tidal_dl.auxiliares.utilidades import trava_de_arquivo
+
+            with trava_de_arquivo(os.path.join(self.dir, ARQUIVO_NOMES), timeout=5.0):
+                dados = self.nomes()
+                dados[chave] = nome
+                temporario = os.path.join(self.dir, f".tmp-nomes-{uuid.uuid4().hex[:6]}")
+                with open(temporario, "w", encoding="utf-8") as arquivo:
+                    json.dump(dados, arquivo, ensure_ascii=False)
+                os.replace(temporario, os.path.join(self.dir, ARQUIVO_NOMES))
+        except (OSError, TimeoutError):
             pass  # o nome é só enfeite: sem cache, a próxima consulta refaz
 
     def nome_do_link(
