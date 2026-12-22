@@ -2,13 +2,22 @@ name: Publicar wiki
 on: workflow_dispatch
 permissions:
   contents: write
+# Duas publicações nunca juntas; a segunda espera, nunca cancela.
+concurrency:
+  group: publicar-wiki
+  cancel-in-progress: false
 jobs:
   publicar:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
+      # Só a pasta das páginas: o resto da branch temporária não é
+      # usado por este workflow. O clone da wiki abaixo continua
+      # completo de propósito (o push precisa do histórico dela).
       - uses: actions/checkout@v4
         with:
           ref: wiki-publicacao-temp
+          sparse-checkout: wiki-temp
       - name: Publicar páginas na wiki
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
