@@ -96,6 +96,10 @@ nasceu como modelo colável em
 e foi colado/ativado em 2026-12-21 como
 `.github/workflows/tests-crossplatform.yml` (Windows + macOS arm64
 `macos-latest`, Python 3.10/3.13, `-ra --tb=short`, artefato JUnit
-com `always()`). O modelo em `docs/ci-colavel/` fica sincronizado
-byte a byte com o workflow ativo para futuras atualizações. Aparelho
+com `always()`). Modelo e workflow ativo são idênticos no conteúdo
+que roda; só o cabeçalho de comentário do modelo foi corrigido
+(PR #122, 2026-12-22 — o antigo dizia "enquanto não colar, ele NÃO
+roda") e falta colar esse cabeçalho no workflow ativo para os dois
+voltarem a ficar byte a byte (passo do Eduardo, só comentário,
+nenhum job muda; ver `docs/ci-colavel/README.md`). Aparelho
 Windows/macOS real continua pendente — o CI é runner, não aparelho.

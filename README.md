@@ -372,9 +372,12 @@ Download compartilhado e `doctor --completo`: ver
 [`docs/CROSS-PLATFORM.md`](docs/CROSS-PLATFORM.md). O CI
 Windows/macOS (`windows-latest` + `macos-latest`, Python 3.10/3.13)
 está ativo em `.github/workflows/tests-crossplatform.yml` desde
-2026-12-21; o modelo sincronizado para futuras atualizações mora em
-[`docs/ci-colavel/`](docs/ci-colavel/README.md) (o app não grava em
-`.github/workflows/`).
+2026-12-21; o modelo para futuras atualizações mora em
+[`docs/ci-colavel/`](docs/ci-colavel/README.md), idêntico ao ativo
+no conteúdo que roda — só o cabeçalho de comentário do modelo foi
+corrigido (PR #122) e falta colá-lo no workflow ativo para voltar a
+ficar byte a byte (o app não grava em `.github/workflows/`; nenhum
+job muda).
 
 ## 🔧 Solução de problemas
 

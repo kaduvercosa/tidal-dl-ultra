@@ -1,51 +1,104 @@
 # Cross-platform
 
-> Página preparada para a wiki do GitHub (publicação manual: o app não
-> grava na wiki nem toca em `wiki-publicacao-temp`). Conteúdo espelha
-> `docs/CROSS-PLATFORM.md` do repositório.
+> Fonte da página [[Cross-platform]] da wiki do GitHub: a versão
+> adaptada mora em `wiki-temp/Cross-platform.md` na branch
+> `wiki-publicacao-temp` (publicação pelo workflow, quando o dono
+> rodar). Conteúdo espelha `docs/CROSS-PLATFORM.md` do repositório;
+> ao mudar um, atualize o outro.
 
 O tidal-dl-ultra roda em Windows, macOS, Linux, iOS/a-Shell e
 Android/Termux, com o mesmo desenho e a mesma organização de pastas.
+A regra cross-platform mora no ultra-core (`ultra_core.plataforma`);
+enquanto a versão publicada do núcleo no PyPI (0.9.2) não traz essa
+API, o tidal usa a ponte `tidal_dl/compatibilidade/plataforma.py` —
+mesma regra, origem local, sem mudar o pin
+(`ultra-core>=0.9.1,<0.10`).
 
-## Pastas
+> Estado: esta página descreve a `master` (commit `d216765`,
+> 2026-12-22, PRs #117/#120/#121/#122), ainda sem publicação — quem
+> instala o 0.5.9 do PyPI ainda não recebe a fatia cross-platform.
+> Ver o estado master × PyPI na [[Home]].
 
-| Sistema | Config | Downloads padrão |
+## Pastas nativas
+
+| Sistema | Config (`config.ini`, token, bancos, fila) | Downloads padrão |
 |---|---|---|
-| Windows | `%APPDATA%\tidal-dl\` | `directory` do config |
+| Windows | `%APPDATA%\tidal-dl\` | `TidalDownloads` (relativo) ou `directory` |
 | macOS | `~/Library/Application Support/tidal-dl/` | idem |
-| Linux | `~/.config/tidal-dl/` (ou `$XDG_CONFIG_HOME`) | idem |
-| Termux | `~/.config/tidal-dl/` | `~/storage/shared/Download/TidalDownloads` com `termux-setup-storage` |
+| Linux | `$XDG_CONFIG_HOME/tidal-dl/` ou `~/.config/tidal-dl/` | idem |
+| Termux | `~/.config/tidal-dl/` | `~/storage/shared/Download/TidalDownloads` com `termux-setup-storage`; sem ele, `~/Downloads/TidalDownloads` |
 | iOS/a-Shell | `~/Documents/tidal-dl/` | `~/Documents/TidalDownloads` |
 
-`%USERPROFILE%`, `$HOME` e `${HOME}` expandem nas pastas configuradas.
+`CONFIG_DIR` e `TIDAL_DL_IOS_HOME` continuam tendo prioridade. Nas
+pastas configuradas, `%USERPROFILE%`, `$HOME` e `${HOME}` expandem;
+variável desconhecida fica como veio, nunca vira vazio apagando meio
+caminho. Instalação por dispositivo: [[Instalação]].
 
-## Termux
+## Termux (Android)
 
 ```sh
 pkg install python
-termux-setup-storage
+termux-setup-storage   # libera ~/storage/shared (Download visível nos apps)
 pip install tidal-dl-ultra
 tidal-dl doctor --completo
+tidal-dl login
 ```
 
-## Windows/PowerShell
+Sem `termux-setup-storage`, o destino padrão fica dentro da casa do
+app (`~/Downloads/TidalDownloads`) e some se o app for desinstalado.
+Notificação ao fim: instale o Termux:API e ligue o opt-in
+(`notificar = true` no config ou `--notificar`).
 
-Terminal UTF-8 + VT na partida, executável `.exe`/`.bat`/`.cmd`
-encontrado no PATH, autocompletar com
-`tidal-dl completion powershell >> $PROFILE` e exemplos de hooks com
-`tidal-dl hooks exemplos`.
+## Windows e PowerShell
+
+- Terminal UTF-8 + VT (cores/OSC 8) ligados na partida; o CMD em
+  cp1252 não derruba o comando no primeiro acento.
+- Comando em texto (hooks, exemplos) segue a regra do
+  `CommandLineToArgvW`; executável `.exe`/`.bat`/`.cmd` encontrado
+  no PATH (PATHEXT seguro).
+- Autocompletar: `tidal-dl completion powershell >> $PROFILE` e
+  reabra o terminal.
+- Hooks: `tidal-dl hooks exemplos` traz PowerShell, CMD, bash/zsh e
+  Termux, com os dados em variáveis `TIDAL_DL_*`. Ver
+  [[Hooks-e-eventos]].
 
 ## Caminhos longos e colisão
 
-Componente até 255 bytes, total até 260 caracteres no Windows
-(extensão preservada) e nome que só difere por caixa/acento do
-existente ganha ` (2)` em vez de misturar álbuns.
+- Componente até 255 **bytes** (truncamento no meio, extensão e fim
+  do nome preservados).
+- No Windows o caminho **total** cabe em 260 caracteres; pasta base
+  longa demais é erro claro nomeando a base, nunca download para
+  outra pasta em silêncio.
+- Nome que só difere por caixa/acento do existente ganha ` (2)`,
+  ` (3)`... em vez de misturar álbuns/faixas no mesmo arquivo
+  (Windows/APFS enxergam como um só). O próprio caminho já existente
+  é a retomada e volta como veio. Ver
+  [[Armazenamento-e-falhas-de-escrita]].
 
-## Novidades
+## Comandos e flags da fatia
 
-- `--sem-videos`: só as músicas, ignora os vídeos.
-- `--abrir-pasta`: abre o destino ao terminar.
+- `--sem-videos`: só as músicas, ignora os vídeos (espelho do
+  `--so-videos`; os dois juntos é erro claro).
+- `--abrir-pasta`: abre o destino ao terminar (no iOS avisa que não
+  há rota e mostra o caminho).
 - `--notificar` / `notificar = true`: notificação opt-in ao fim.
 - `config backup` / `config exportar`: config sem segredos.
-- `doctor --completo`: dispositivo, pastas nativas, terminal e fila.
+- `doctor --completo [--json]`: dispositivo, pastas nativas,
+  terminal, fila e se a regra cross-platform já vem do núcleo ou da
+  ponte local.
 - SIGTERM encerra limpo com código 143; Ctrl+C continua 130.
+
+## CI Windows/macOS
+
+O workflow `tests-crossplatform.yml` (Windows + macOS arm64
+`macos-latest`, Python 3.10/3.13) está ativo em
+`.github/workflows/` desde 2026-12-21; o Linux cobre 3.10–3.15 no
+`tests.yml` (ver [[Python]]). O modelo em `docs/ci-colavel/` é
+idêntico ao ativo no conteúdo que roda; só o cabeçalho de comentário
+do modelo foi corrigido (PR #122) e falta colá-lo no workflow ativo
+para voltar a ficar byte a byte — passo manual, só comentário,
+nenhum job muda. Aparelho Windows/macOS/Termux real continua
+pendente de confirmação: o CI é runner, não aparelho.
+
+Fonte completa no repositório:
+[docs/CROSS-PLATFORM.md](https://github.com/kaduvercosa/tidal-dl-ultra/blob/master/docs/CROSS-PLATFORM.md).
