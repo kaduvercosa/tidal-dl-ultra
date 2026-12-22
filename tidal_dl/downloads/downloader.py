@@ -952,6 +952,7 @@ class Downloader:
         # álbum; None = tentou e a Apple não serviu (cai p/ o Tidal).
         self._apple_cache: dict[Any, Optional[tuple]] = {}
         self._apple_locks: dict[Any, asyncio.Lock] = {}
+        self._indice_locks: dict[str, asyncio.Lock] = {}
         self._http_apple = ClienteHttpTidal(getattr(api, "http", None))
         self._genre_lookup = GenreLookup(api)
         self._warned_tags = False
@@ -2797,12 +2798,38 @@ class Downloader:
                 # aceitar o arquivo do outro pulava a faixa pedida.
                 if _arquivo_e_da_faixa(path, track_id):
                     return path
-                if ext == "mp4":
-                    # MP4 do --remux none não carrega TIDALTRACKID:
-                    # sem tag p/ provar, o nome encurtado exato vale
-                    # como retomada (senão baixa de novo p/ sempre).
+                if ext == "mp4" and self._indice_faixas(folder).get(str(track_id)) == os.path.basename(path):
+                    # MP4 bruto (--remux none) não carrega TIDALTRACKID:
+                    # a identidade vem do índice da pasta (ID->arquivo
+                    # gravado na publicação). Sem registro p/ este ID,
+                    # o MP4 pode ser de outra faixa homônima: não pula.
                     return path
         return None
+
+    @staticmethod
+    def _indice_faixas(folder: str) -> dict[str, str]:
+        try:
+            with open(os.path.join(folder, ".tidal-faixas.json"), encoding="utf-8") as fh:
+                dados = json.load(fh)
+            return dados if isinstance(dados, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    async def _registrar_faixa_pasta(self, folder: str, track_id: Any, caminho: str) -> None:
+        """Associa ID->arquivo no índice da pasta (retomada do MP4 bruto)."""
+        trava = self._indice_locks.setdefault(os.path.abspath(folder), asyncio.Lock())
+        async with trava:
+            indice = self._indice_faixas(folder)
+            indice[str(track_id)] = os.path.basename(caminho)
+            destino = os.path.join(folder, ".tidal-faixas.json")
+            temporario = destino + ".tmp"
+            try:
+                with open(temporario, "w", encoding="utf-8") as fh:
+                    json.dump(indice, fh, ensure_ascii=False, sort_keys=True)
+                os.replace(temporario, destino)
+            except OSError:
+                with contextlib.suppress(OSError):
+                    os.unlink(temporario)
 
     def _renomear_faixa_qualidade(
         self,
@@ -3423,6 +3450,8 @@ class Downloader:
             if renomear_qualidade:
                 result.path = self._renomear_faixa_qualidade(track, album, final, qualidade_real)
                 final = result.path
+            if final.lower().endswith('.mp4'):
+                await self._registrar_faixa_pasta(folder, track.id, final)
             actual_rank = QUALITY_BY_NAME.get((stream.quality or "").upper())
             fallback_detail = next((why for _frm, _to, why in result.fallback_steps if why), "")
             detail = f"; resposta da API: {fallback_detail}" if fallback_detail else ""

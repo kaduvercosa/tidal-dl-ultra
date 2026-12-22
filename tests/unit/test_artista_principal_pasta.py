@@ -220,13 +220,22 @@ def test_corrigir_pasta_preserva_colchete_do_titulo(tmp_path):
 
 
 
-def test_mp4_bruto_existente_e_retomada(tmp_path):
-    # MP4 bruto (--remux none) não carrega TIDALTRACKID: nome exato ou
-    # com sufixo continua valendo como retomada (comportamento antigo),
-    # senão cada repetição duplicava com um sufixo novo.
+def test_mp4_bruto_retomada_pelo_indice_da_pasta(tmp_path):
+    # MP4 bruto (--remux none) não carrega TIDALTRACKID: a identidade
+    # vem do índice ID->arquivo da pasta. Mesmo ID retoma; outro ID
+    # homônimo não entra no arquivo alheio.
+    import asyncio
+    import json
+
     dl = _downloader(tmp_path)
     pasta = tmp_path / "Playlist" / "Lista"
     pasta.mkdir(parents=True)
     arquivo = pasta / "Ana - Encontro.mp4"
     arquivo.write_bytes(b"mp4 bruto sem tag de id")
+    assert dl._existing(str(pasta), "Ana - Encontro", track_id=999) is None
+    asyncio.run(dl._registrar_faixa_pasta(str(pasta), 999, str(arquivo)))
+    assert json.loads((pasta / ".tidal-faixas.json").read_text()) == {
+        "999": "Ana - Encontro.mp4"
+    }
     assert dl._existing(str(pasta), "Ana - Encontro", track_id=999) == str(arquivo)
+    assert dl._existing(str(pasta), "Ana - Encontro", track_id=111) is None
