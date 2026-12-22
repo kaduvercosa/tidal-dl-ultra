@@ -292,7 +292,9 @@ class HttpClient:
         if clock is time.monotonic and sleep is asyncio.sleep and requests_per_minute:
             from tidal_dl.auxiliares.utilidades import criar_limitador
 
-            self._limitador_ponte = criar_limitador(max(1.0, requests_per_minute / 60.0), 1.0)
+            taxa = max(1.0, requests_per_minute / 60.0)
+            periodo = max(1.0, 60.0 / requests_per_minute)
+            self._limitador_ponte = criar_limitador(taxa, periodo)
         self._retries = max(1, retries)
         self._base_delay = base_delay
         self._sleep = sleep
