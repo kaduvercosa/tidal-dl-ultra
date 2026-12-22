@@ -13,10 +13,19 @@ on:
 permissions:
   contents: read
 
+# Push novo no mesmo PR cancela o run do head substituído: sem baixar
+# e instalar tudo de novo por um commit que já não é o head. Push na
+# branch padrão, tag, schedule e workflow_dispatch nunca cancelam
+# (grupo único por run). Mesmo desenho do tests-crossplatform.yml.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   qualidade:
     name: mypy + código sem uso (vulture)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
@@ -25,13 +34,16 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
 
-      # Instala o próprio projeto (ultra-core na faixa do pyproject.toml, sem
-      # duplicar versões aqui) + mypy/vulture (dev-full) e os extras tipados.
+      # Só o que este job roda: mypy e vulture (piso do vulture igual
+      # ao do extra dev-full). O dev-full também puxava pytest,
+      # pytest-cov, pytest-randomly e ruff, que aqui não executam.
+      # Os extras video/keyring ficam: com cryptography/keyring
+      # instalados o mypy tipa essas chamadas de verdade, em vez de
+      # cair no ignore_missing_imports do pyproject.toml.
       - name: Instala o projeto e as ferramentas
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev-full,video,keyring]"
+        run: python -m pip install -e ".[video,keyring]" mypy "vulture>=2.11"
 
       # Bloqueia (desde 2026-12-20): fora da baseline de módulos com
       # ignore_errors em [[tool.mypy.overrides]] no pyproject.toml, o
