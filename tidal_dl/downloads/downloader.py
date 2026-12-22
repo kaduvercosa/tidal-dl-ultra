@@ -1947,55 +1947,62 @@ class Downloader:
         # Sem sentinela, só a estrutura relativa completa distingue
         # álbum de playlist comum de mesmo nome (``Playlist/Art - Alb``
         # x ``Album/Art - Alb``); a raiz pode ser outro --directory.
-        # Compara com os caminhos que album_folder renderiza p/ cada
-        # qualidade possível (provisória FLAC, real FLAC 24／96...),
-        # sem apagar palavras: ``Playlist`` não vira ``Playlist FLAC``.
+        # Renderiza a pasta com duas qualidades bem diferentes: o
+        # trecho que muda entre elas é o rótulo de qualidade (vale
+        # qualquer valor real, misto incluso); o resto tem de bater
+        # exato -- ``Playlist`` não vira ``Playlist FLAC``.
         # Formato de um componente só não distingue: não usar.
-        qualidades = [
-            QualidadeReal(formato=formato, bitrate_kbps=taxa)
-            for formato in ("AAC", "MP3")
-            for taxa in (None, 64, 96, 128, 160, 192, 256, 320)
-        ]
-        qualidades += [
-            QualidadeReal(formato="FLAC", bits=bits, taxa_hz=int(taxa * 1000))
-            for bits in (16, 24)
-            for taxa in (44.1, 48, 88.2, 96, 176.4, 192)
-        ]
-        agregados = [None, agregar_qualidades([])]
-        agregados += [agregar_qualidades([q]) for q in qualidades]
-        # Pares mistos explícitos (sem índices da lista uniforme).
-        mistas = [
-            QualidadeReal(formato="AAC"),
-            QualidadeReal(formato="AAC", bitrate_kbps=320),
-            QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
-            QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
-            QualidadeReal(formato="FLAC", bits=24, taxa_hz=192000),
-            QualidadeReal(atmos=True),
-        ]
-        agregados += [
-            agregar_qualidades([a, b])
-            for i, a in enumerate(mistas)
-            for b in mistas[i + 1:]
-        ]
-        agregados.append(agregar_qualidades([QualidadeReal(atmos=True)]))
-        atuais = pasta.split(os.sep)
-        for agregado in agregados:
+        def partes_relativas(agregado) -> list[str]:
             esperada = os.path.relpath(
                 self.album_folder(album, agregado=agregado),
                 self.settings.directory,
             )
-            partes = [
+            return [
                 parte for parte in esperada.split(os.sep) if parte not in ("", ".", "..")
             ]
-            if len(partes) < 2 or len(atuais) < len(partes):
+
+        referencia = partes_relativas(
+            agregar_qualidades([QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)])
+        )
+        contraste = partes_relativas(
+            agregar_qualidades([QualidadeReal(formato="AAC", bitrate_kbps=320)])
+        )
+        sem_rotulo = partes_relativas(agregar_qualidades([]))
+        atuais = pasta.split(os.sep)
+        if len(referencia) < 2 or len(atuais) < len(referencia):
+            return None
+        candidatas = atuais[-len(referencia):]
+        candidatas[-1] = _sem_marcador_pasta(candidatas[-1])
+        if candidatas == sem_rotulo:
+            return pasta
+        if len(contraste) != len(referencia):
+            return pasta if candidatas == referencia else None
+        for atual, esperado, outro in zip(candidatas, referencia, contraste, strict=True):
+            if esperado == outro:
+                if atual != esperado:
+                    return None
                 continue
-            candidatas = atuais[-len(partes):]
-            if (
-                candidatas[:-1] == partes[:-1]
-                and _sem_marcador_pasta(candidatas[-1]) == partes[-1]
+            prefixo = 0
+            while (
+                prefixo < min(len(esperado), len(outro))
+                and esperado[prefixo] == outro[prefixo]
             ):
-                return pasta
-        return None
+                prefixo += 1
+            sufixo = 0
+            while (
+                sufixo < min(len(esperado), len(outro)) - prefixo
+                and esperado[-1 - sufixo] == outro[-1 - sufixo]
+            ):
+                sufixo += 1
+            fim = len(esperado) - sufixo if sufixo else len(esperado)
+            padrao = (
+                re.escape(esperado[:prefixo])
+                + r"[A-Za-z0-9 ·／.]+"
+                + re.escape(esperado[fim:])
+            )
+            if not re.fullmatch(padrao, atual):
+                return None
+        return pasta
 
     async def _salvar_canvas(self, pasta: str, album: Album) -> bool:
         """Grava ``canvas.mp4`` em ``pasta``; True se gravou agora.
