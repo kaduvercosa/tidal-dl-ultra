@@ -219,18 +219,14 @@ def test_corrigir_pasta_preserva_colchete_do_titulo(tmp_path):
     assert final == str(pasta)
 
 
-def test_mp4_bruto_retomada_pelo_registro_do_banco(tmp_path):
-    from tidal_dl import db as dbm
 
+def test_mp4_bruto_existente_e_retomada(tmp_path):
+    # MP4 bruto (--remux none) não carrega TIDALTRACKID: nome exato ou
+    # com sufixo continua valendo como retomada (comportamento antigo),
+    # senão cada repetição duplicava com um sufixo novo.
+    dl = _downloader(tmp_path)
     pasta = tmp_path / "Playlist" / "Lista"
     pasta.mkdir(parents=True)
     arquivo = pasta / "Ana - Encontro.mp4"
     arquivo.write_bytes(b"mp4 bruto sem tag de id")
-    banco = str(tmp_path / "tidal.db")
-    dbm.init_db(banco)
-    dbm.mark_downloaded(banco, 999, "track", saved_path=str(arquivo))
-    dl = _downloader(tmp_path)
-    dl.db_path = banco
-    assert dl._existing(str(pasta), "Ana - Encontro", track_id=999) is None
-    assert dl._existente_registrado(str(pasta), 999) == str(arquivo)
-    assert dl._existente_registrado(str(pasta), 111) is None
+    assert dl._existing(str(pasta), "Ana - Encontro", track_id=999) == str(arquivo)
