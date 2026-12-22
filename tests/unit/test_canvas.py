@@ -223,3 +223,46 @@ def test_oserror_ao_gravar_vira_aviso_e_nao_derruba(tmp_path, monkeypatch, capsy
     assert res.ok and all(t.success for t in res.tracks)
     assert not os.path.exists(os.path.join(res.folder, "canvas.mp4"))
     assert capsys.readouterr().out.count("Não consegui salvar a capa animada") == 1
+
+
+def test_repetir_album_ja_baixado_adiciona_canvas(tmp_path):
+    # devin-ai PR #129: ativar depois e repetir não pulava o canvas.
+    sc = Scenario(tmp_path, tracks=2)
+    res = run(sc.downloader().download_album(10))
+    assert res.ok and not os.path.exists(os.path.join(res.folder, "canvas.mp4"))
+    sc.settings.animated_cover = True
+    res2 = run(sc.downloader().download_album(10))
+    assert res2.skipped
+    assert _canvas_de(res.folder)[4:8] == b"ftyp"
+    assert len(_pedidos_canvas(sc)) == 1
+
+
+def test_repetir_faixa_ja_baixada_adiciona_canvas(tmp_path):
+    sc = Scenario(tmp_path, tracks=2)
+    res = run(sc.downloader().download_track(1))
+    assert res.ok and not os.path.exists(os.path.join(res.folder, "canvas.mp4"))
+    sc.settings.animated_cover = True
+    res2 = run(sc.downloader().download_track(1))
+    assert res2.skipped
+    assert _canvas_de(res.folder)[4:8] == b"ftyp"
+    assert len(_pedidos_canvas(sc)) == 1
+
+
+def test_canvas_depois_do_audio_e_sem_reter_bytes(tmp_path, monkeypatch):
+    # devin-ai PR #129: canvas não ocupa o espaço da música nem fica
+    # retido na memória depois de gravado.
+    from tidal_dl.downloader import Downloader
+
+    sc = Scenario(tmp_path, tracks=2, animated_cover=True)
+    dl = sc.downloader()
+    original = Downloader._salvar_canvas
+    viu_audio = []
+
+    async def espiar(self, pasta, album):
+        viu_audio.append(any(n.endswith(".flac") for n in os.listdir(pasta)))
+        return await original(self, pasta, album)
+
+    monkeypatch.setattr(Downloader, "_salvar_canvas", espiar)
+    res = run(dl.download_album(10))
+    assert res.ok and viu_audio == [True]
+    assert dl._canvas_tasks == {}

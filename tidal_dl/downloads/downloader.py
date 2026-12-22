@@ -942,9 +942,9 @@ class Downloader:
         # lembrada p/ avisar uma vez só, sem repetir a tentativa por faixa.
         self._cover_file_locks: dict[str, asyncio.Lock] = {}
         self._cover_file_falhas: set[str] = set()
-        # Canvas: bytes uma vez por álbum + trava/falha por destino.
-        self._canvas_cache: dict[Any, Optional[bytes]] = {}
-        self._canvas_locks: dict[Any, asyncio.Lock] = {}
+        # Canvas: download em andamento por álbum (sem reter bytes de
+        # álbuns já gravados) + trava/falha por destino.
+        self._canvas_tasks: dict[Any, asyncio.Task] = {}
         self._canvas_file_locks: dict[str, asyncio.Lock] = {}
         self._canvas_falhas: set[str] = set()
         self._album_tracks_locks: dict[int, asyncio.Lock] = {}
@@ -1890,26 +1890,40 @@ class Downloader:
 
 
     async def _canvas_bytes(self, album: Album) -> Optional[bytes]:
-        """Bytes do canvas do álbum, buscados uma vez e reutilizados."""
-        if album.id in self._canvas_cache:
-            return self._canvas_cache[album.id]
-        async with self._canvas_locks.setdefault(album.id, asyncio.Lock()):
-            if album.id not in self._canvas_cache:
-                url = animated_cover_url(getattr(album, "video_cover", None), 1280)
-                dados = await self._fetch_bytes(url) if url else None
-                # Só MP4 de verdade (caixa ftyp): resposta errada/HTML da
-                # CDN não vira canvas.mp4 preservado nas próximas rodadas.
-                if dados is not None and dados[4:8] != b"ftyp":
-                    dados = None
-                self._canvas_cache[album.id] = dados
-            return self._canvas_cache[album.id]
+        """Bytes do canvas do álbum, deduplicados só enquanto baixam.
+
+        Faixas/destinos do mesmo álbum em paralelo compartilham a
+        tarefa em andamento; concluída, ela sai do mapa e os bytes
+        não ficam retidos na sessão (discografia não acumula canvas
+        de álbum já gravado na memória). Destino que já tem o arquivo
+        nem chama aqui (``_salvar_canvas`` confere antes).
+        """
+
+        async def baixar() -> Optional[bytes]:
+            url = animated_cover_url(getattr(album, "video_cover", None), 1280)
+            dados = await self._fetch_bytes(url) if url else None
+            # Só MP4 de verdade (caixa ftyp): resposta errada/HTML da
+            # CDN não vira canvas.mp4 preservado nas próximas rodadas.
+            if dados is not None and dados[4:8] != b"ftyp":
+                return None
+            return dados
+
+        tarefa = self._canvas_tasks.get(album.id)
+        if tarefa is None:
+            tarefa = asyncio.ensure_future(baixar())
+            self._canvas_tasks[album.id] = tarefa
+        try:
+            return await tarefa
+        finally:
+            if tarefa.done() and self._canvas_tasks.get(album.id) is tarefa:
+                del self._canvas_tasks[album.id]
 
     async def _salvar_canvas(self, pasta: str, album: Album) -> bool:
         """Grava ``canvas.mp4`` em ``pasta``; True se gravou agora.
 
         Opt-in (``animated_cover``, padrão desligado) e só quando o
         álbum traz ``videoCover``: sem canvas, nada extra e sem erro.
-        Uma vez por álbum (bytes em cache; playlist agrupa pelo álbum,
+        Uma vez por álbum (download deduplicado; playlist agrupa pelo álbum,
         faixa avulsa usa a pasta dela), arquivo existente nunca é
         sobrescrito (inclusive variante de caixa) e qualquer falha —
         rede, resposta que não é MP4 ou escrita — vira aviso uma vez
@@ -4005,6 +4019,13 @@ class Downloader:
         if self.db_path and not retry_mode and not so_videos:
             prev = await dbm.a_is_downloaded(self.db_path, album.id, "album", album_quality)
             if prev is not None:
+                # Álbum já no disco: só o canvas que falta entra (opt-in
+                # ligado depois, ou falha da rodada anterior), sem
+                # baixar nem retaguear o áudio.
+                pasta_prev = prev if prev and os.path.isdir(prev) else final_dir
+                if os.path.isdir(pasta_prev):
+                    result.folder = pasta_prev
+                    await self._salvar_canvas(pasta_prev, album)
                 ui.skip(
                     f"Pulando: {album.album_artist} - {album.full_title} (já existe: {prev or 'sem caminho'})"
                 )
@@ -4301,10 +4322,6 @@ class Downloader:
                 if so_videos
                 else f"Capa do álbum reutilizada em todas as faixas · {cover_source or 'Tidal'}"
             )
-        # Canvas opt-in na pasta do álbum (mesmo com tudo já no disco:
-        # o helper confere o existente antes de baixar). --so-videos
-        # não chega aqui (fluxo próprio, sem tocar a pasta de áudio).
-        await self._salvar_canvas(work, album)
         # Jobs como partial (descritor), não coroutine: o pool só
         # chama na vez do item, com backpressure (ver _executar_job).
         jobs = []
@@ -4445,6 +4462,10 @@ class Downloader:
                 index,
                 len(videos),
             )
+        # Canvas opt-in só depois do áudio publicado na pasta final:
+        # arquivo auxiliar não ocupa o espaço das músicas.
+        if any(t.success for t in result.tracks[: len(tracks)]):
+            await self._salvar_canvas(final, album)
         # Fecha os auxiliares na pasta final (lote 4): letras no booklet,
         # .report.json/report.html finalizados e a linha no
         # collection_index.jsonl ao lado do banco, como no qobuz.
@@ -4728,6 +4749,15 @@ class Downloader:
         if self.db_path:
             previous = await dbm.a_is_downloaded(self.db_path, track.id, "track", track_quality)
             if previous:
+                # Faixa já no disco: só o canvas que falta entra, na
+                # raiz real do álbum (nunca na subpasta de disco).
+                pasta_album = self._pasta_album_existente(
+                    album,
+                    self.album_folder(album),
+                    self.track_basename(track, album, multi_disc=album.number_of_volumes > 1),
+                )
+                if pasta_album and os.path.isdir(pasta_album):
+                    await self._salvar_canvas(pasta_album, album)
                 ui.skip(f"Pulando: {track.artist_names} - {track.full_title} (já existe: {previous})")
                 result.skipped = True
                 pasta = (
@@ -4869,7 +4899,6 @@ class Downloader:
         # derruba a faixa -- quem decide o desfecho é o download dela).
         if precisa_capa:
             await self._salvar_cover_sol(folder, album, cover, cover_source)
-        await self._salvar_canvas(folder, album)
         inicio = time.monotonic()
         with progress.sigint_guard():
             single = await self._download_one_com_report(
@@ -4932,6 +4961,9 @@ class Downloader:
             )
         except Exception:
             logger.debug("Falha ao finalizar o relatório", exc_info=True)
+        # Canvas só depois do áudio publicado (não ocupa o espaço dele).
+        if single.success:
+            await self._salvar_canvas(folder, album)
         self._print_summary(
             "FAIXA",
             track.full_title,
@@ -5226,13 +5258,6 @@ class Downloader:
             else:
                 cover, cover_source = None, COVER_SOURCE_TIDAL
                 numero_continuo, total_tag = None, None
-            if como_albuns:
-                # Canvas uma vez por álbum na pasta dele (trava por
-                # destino + bytes em cache: faixas do mesmo álbum em
-                # paralelo não baixam nem gravam duas vezes). Playlist
-                # comum (pasta única) não grava: canvas.mp4 de álbuns
-                # diferentes colidiria no mesmo nome.
-                await self._salvar_canvas(pasta_album, album)
             return await self._download_one_com_report(
                 item,
                 album,
@@ -5302,8 +5327,15 @@ class Downloader:
             await self._descarregar_report()
             for album_item, pasta_item, resultados in grupos.values():
                 agregado_album = self._agregado_pasta(pasta_item, resultados)
+                pasta_final = pasta_item
                 if any(r.success for r in resultados):
-                    self._corrigir_pasta(album_item, pasta_item, agregado_album, resultados)
+                    pasta_final = self._corrigir_pasta(
+                        album_item, pasta_item, agregado_album, resultados
+                    )
+                    # Canvas uma vez por álbum, só depois das faixas do
+                    # lote publicadas (não ocupa o espaço das seguintes).
+                    # Playlist comum não grava: nome colidiria entre álbuns.
+                    await self._salvar_canvas(pasta_final, album_item)
         try:
             await self._descarregar_report()
             await postprocess.finalize_report(folder, completo=result.ok)
