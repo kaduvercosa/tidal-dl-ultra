@@ -11,7 +11,7 @@ Downloader de terminal para o Tidal (Lossless/Hi-Res, FLAC 16-bit/44,1 kHz
 ou 24-bit com taxa por faixa), irmão do qobuz-dl-ultra: mesma organização de pastas/nomes, mesmo
 catálogo local (`library.db`), mesma sentinela `.streamrip.json`. Uma
 biblioteca que mistura os dois serviços funciona com os dois programas.
-Versão do pacote: `0.5.9` (`tidal_dl/__init__.py`).
+Versão do pacote: `0.5.10` (`tidal_dl/__init__.py`).
 
 ## 2. Regras que não se quebram
 
@@ -468,7 +468,7 @@ Versão do pacote: `0.5.9` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest`: 1407 testes (2026-12-22, sobre o ultra-core 0.9.2 do PyPI).
+- `pytest`: 1411 testes (2026-12-22, sobre o ultra-core 0.9.2 do PyPI).
   Cobertura com piso de 80% no `pyproject.toml` (`[tool.coverage]`),
   medido 82,45% em 2026-12-22; o `tests.yml` já roda com
   `--cov=tidal_dl` e JUnit XML, então o piso bloqueia no CI nos 6
@@ -530,6 +530,7 @@ ReplayGain local no consumidor TIDAL desta fatia.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-22 | **Release 0.5.10 preparada:** bump 0.5.9 → 0.5.10 reunindo o acumulado desde a 0.5.9 (cross-platform Windows/macOS/Termux, `--so-videos` com remux TS→MP4 em Python puro, correções Windows, docs vencidos, pacotes PyPI prioridade 1+2, QR segno no login e macOS só semanal/manual); CHANGELOG fechado em 2026-12-22; pin `ultra-core>=0.9.1,<0.10` aceita o ultra-core 0.9.3; sem tag/release nesta fatia | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-22 | **Pacotes PyPI prioridade 1+2 + QR segno + macOS semanal:** `httpx[http2,socks]`, `segno` (QR login dispositivo só tela larga, desenho aprovado; estreita só endereço/código), `packaging` no update, extra `enhanced` aiolimiter e ponte `auxiliares/utilidades.py` (núcleo>pacote>reserva) p/ limitador API, trava nomes fila e largura; modelo ci-colavel sincronizado com ativo colado (macOS só semanal/manual); 1411 testes locais, Ruff/mypy/Vulture limpos; sem publicação | `pyproject.toml`, `tidal_dl/auxiliares/utilidades.py`, `tidal_dl/auxiliares/assistente.py`, `tidal_dl/rede/net.py`, `docs/ci-colavel/`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-22 | **Fila no Windows + cabeçalho cross-platform + docs vencidos (PRs #121/#122):** PR #121 corrigiu a ordem da fila no Windows (`time.time_ns()` com resolução de ~15 ms empatava links adicionados em seguida e o UUID desempatava ao acaso; o nome novo fica estritamente um passo acima do maior instante já na pasta, em `adicionar` e no falho registrado, arquivo alheio não derruba a adição; mesma correção do qobuz, só biblioteca padrão, a-Shell intacto; suíte em 1407 testes sobre o ultra-core 0.9.2 do PyPI, cobertura 82,45%); PR #122 corrigiu o cabeçalho vencido do modelo `docs/ci-colavel/tests-crossplatform.yml` (dizia "enquanto não colar, ele NÃO roda", mas o workflow está ativo desde 2026-12-21) — modelo e ativo idênticos no conteúdo que roda, falta o Eduardo colar só o cabeçalho de comentário no workflow ativo para voltar a ficar byte a byte (o app não grava em `.github/workflows/`; nenhum job muda); esta fatia corrige os docs que ficaram vencidos depois do #122 (`docs/CROSS-PLATFORM.md` e README com a ressalva modelo × ativo, §4/registro deste SKILL, `docs/wiki/Inspect.md` sincronizado com a wiki-temp sem perder o detalhe do COMMENT legado MP3, fonte `docs/wiki/Cross-platform.md` atualizada) e a branch `wiki-publicacao-temp` ganha a página `Cross-platform.md` (23 arquivos em `wiki-temp/`, link no `_Sidebar` e na Home, base `master` `d216765`/PR #122) **sem rodar o workflow de publicação**; sem publicação | `SKILL.md`, `docs/CROSS-PLATFORM.md`, `README.md`, `CHANGELOG.md`, `docs/wiki/Inspect.md`, `docs/wiki/Cross-platform.md`, `wiki-temp/` (branch `wiki-publicacao-temp`) |
 | 2026-12-21 | **CI Windows/macOS ativo + correções dos runners:** workflow `tests-crossplatform.yml` colado/ativado (`windows-latest`+`macos-latest`, 3.10/3.13) e modelo `docs/ci-colavel/` sincronizado byte a byte (`macos-latest`, `-ra --tb=short`, `always()`); conftest guarda o input real por plataforma (`Win32Input` no Windows — vt100 tem `assert sys.platform != "win32"` e derrubava a coleta; `Vt100Input` nos POSIX/iOS, a-Shell intacto c/ doc holzschu conferida); `resolver_executavel` local espelha o núcleo (`.exe` minúsculo antes de `.EXE`, `PATHEXT` filtrado pela lista segura — APFS/NTFS devolvia caixa errada); teste `Cover.JPG` confere listagem exata em vez de `exists(cover.jpg)`; rodada 2 dos runners: duplicates com tmp longo do macOS, chmod 600 só POSIX nos testes, `.m3u8` sempre com `/`, lista de URLs ANSI/BOM sem `UnicodeDecodeError`, config iOS sem duplicar `Documents`, testes de separador/shell por sistema; sem publicação | `tests/conftest.py`, `tidal_dl/compatibilidade/plataforma.py`, `tests/unit/test_cross_platform_tidal.py`, `tests/unit/test_cover_sol.py`, `docs/ci-colavel/`, `docs/CROSS-PLATFORM.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

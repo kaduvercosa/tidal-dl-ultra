@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.10] - 2026-12-22
+
 ### Adicionado
 - **Pacotes PyPI prioridade 1+2 + QR de login (sem publicação):** `httpx[http2,socks]` (HTTP/2 quando `h2` presente e proxy `socks5://` sem instalar nada a mais), `segno` para QR no login por dispositivo em tela larga (endereço e código em texto abaixo; iPhone/tela estreita só endereço clicável e código, desenho aprovado), `packaging` na comparação de versão do `update`, extra `enhanced` com `aiolimiter` e ponte `auxiliares/utilidades.py` (núcleo > pacote avulso > reserva local) para limitador da API, trava do cache de nomes da fila e largura de texto; modelo `docs/ci-colavel/tests-crossplatform.yml` sincronizado com o ativo já colado (macOS só semanal/manual, fora de PR/push).
 
