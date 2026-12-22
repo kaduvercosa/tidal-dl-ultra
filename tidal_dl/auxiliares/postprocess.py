@@ -168,7 +168,7 @@ from ultra_core.auxiliares.relatorio import (
 )
 from ultra_core.auxiliares.relatorio import (
     init_report as init_report,
-
+)
 from ultra_core.auxiliares.relatorio import (
     json as json,
 )
