@@ -338,4 +338,3 @@ def generate_index_entry(  # noqa: F811 -- sobrescreve o reexport do núcleo
     index_path = os.path.join(os.path.dirname(db_path), "collection_index.jsonl")
     with open(index_path, "a", encoding="utf-8") as file:
         file.write(_json.dumps(entry, ensure_ascii=False) + "\n")
-
