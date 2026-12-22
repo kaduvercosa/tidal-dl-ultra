@@ -468,7 +468,7 @@ Versão do pacote: `0.5.10` (`tidal_dl/__init__.py`).
 
 ## 4. Qualidade
 
-- `pytest`: 1407 testes (2026-12-22, sobre o ultra-core 0.9.2 do PyPI).
+- `pytest`: 1411 testes (2026-12-22, sobre o ultra-core 0.9.2 do PyPI).
   Cobertura com piso de 80% no `pyproject.toml` (`[tool.coverage]`),
   medido 82,45% em 2026-12-22; o `tests.yml` já roda com
   `--cov=tidal_dl` e JUnit XML, então o piso bloqueia no CI nos 6
