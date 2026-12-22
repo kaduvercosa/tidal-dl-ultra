@@ -355,3 +355,17 @@ def test_repetir_faixa_aac_sem_sentinela_outro_destino(tmp_path):
     res2 = run(sc.downloader().download_track(1))
     assert res2.skipped
     assert _canvas_de(res.folder)[4:8] == b"ftyp"
+
+
+def test_raiz_do_arquivo_album_flac_misto_sem_sentinela(tmp_path):
+    # devin-ai PR #129 (7ª rodada): pasta [FLAC 24／192 · 16／44.1].
+    sc = Scenario(tmp_path, tracks=2)
+    dl = sc.downloader()
+    album = run(sc.api.get_album(100))
+    relativa = os.path.relpath(dl.album_folder(album), sc.settings.directory)
+    pai = os.path.dirname(relativa)
+    pasta = tmp_path / "outra" / pai / "Art - Alb (2020) [FLAC 24／192 · 16／44.1]"
+    pasta.mkdir(parents=True)
+    arquivo = pasta / "01. Faixa 1.flac"
+    arquivo.write_bytes(b"x")
+    assert dl._raiz_album_do_arquivo(str(arquivo), album) == str(pasta)

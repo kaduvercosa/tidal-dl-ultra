@@ -1963,11 +1963,21 @@ class Downloader:
         ]
         agregados = [None, agregar_qualidades([])]
         agregados += [agregar_qualidades([q]) for q in qualidades]
-        agregados += [
-            agregar_qualidades([qualidades[2], qualidades[-1]]),
-            agregar_qualidades([qualidades[0], qualidades[2]]),
-            agregar_qualidades([QualidadeReal(atmos=True)]),
+        # Pares mistos explícitos (sem índices da lista uniforme).
+        mistas = [
+            QualidadeReal(formato="AAC"),
+            QualidadeReal(formato="AAC", bitrate_kbps=320),
+            QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
+            QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+            QualidadeReal(formato="FLAC", bits=24, taxa_hz=192000),
+            QualidadeReal(atmos=True),
         ]
+        agregados += [
+            agregar_qualidades([a, b])
+            for i, a in enumerate(mistas)
+            for b in mistas[i + 1:]
+        ]
+        agregados.append(agregar_qualidades([QualidadeReal(atmos=True)]))
         atuais = pasta.split(os.sep)
         for agregado in agregados:
             esperada = os.path.relpath(
