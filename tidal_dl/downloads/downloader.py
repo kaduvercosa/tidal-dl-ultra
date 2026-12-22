@@ -1952,16 +1952,23 @@ class Downloader:
         partes = [parte for parte in esperada.split(os.sep) if parte not in ("", ".", "..")]
         if len(partes) < 2:
             return None
-        partes[-1] = re.sub(
-            r" \[[^\]]*\]$", "", _sem_marcador_pasta(partes[-1])
-        )
+        def normalizar(componente: str) -> str:
+            # {quality_tag} pode estar em qualquer pasta do formato:
+            # provisória diz FLAC, real diz FLAC 24／96.
+            limpo = re.sub(r" \[[^\]]*\]$", "", _sem_marcador_pasta(componente))
+            limpo = re.sub(
+                r"\b(?:FLAC|AAC|ATMOS|MP3|MIXED|misto)"
+                r"(?:\s+\d+／\d+(?:\.\d+)?)?\b",
+                "",
+                limpo,
+            )
+            return " ".join(limpo.split())
+
+        partes = [normalizar(parte) for parte in partes]
         atuais = pasta.split(os.sep)
         if len(atuais) < len(partes):
             return None
-        atuais = atuais[-len(partes):]
-        atuais[-1] = re.sub(
-            r" \[[^\]]*\]$", "", _sem_marcador_pasta(atuais[-1])
-        )
+        atuais = [normalizar(parte) for parte in atuais[-len(partes):]]
         return pasta if atuais == partes else None
 
     async def _salvar_canvas(self, pasta: str, album: Album) -> bool:

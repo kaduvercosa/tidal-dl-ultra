@@ -310,3 +310,16 @@ def test_raiz_do_arquivo_nao_confunde_playlist_de_mesmo_nome(tmp_path):
     arquivo2 = album_dir / "01. Faixa 1.flac"
     arquivo2.write_bytes(b"x")
     assert dl._raiz_album_do_arquivo(str(arquivo2), album) == str(album_dir)
+
+
+def test_repetir_faixa_quality_tag_na_pasta_pai(tmp_path):
+    # devin-ai PR #129 (4ª rodada): {quality_tag} na pasta pai muda
+    # de FLAC (provisória) p/ FLAC 24／96 (real) e não pode barrar.
+    sc = Scenario(tmp_path, tracks=2)
+    sc.settings.folder_format = "Qualidade {quality_tag}/{album_title}"
+    res = run(sc.downloader().download_track(1))
+    assert res.ok
+    sc.settings.animated_cover = True
+    res2 = run(sc.downloader().download_track(1))
+    assert res2.skipped
+    assert _canvas_de(res.folder)[4:8] == b"ftyp"
