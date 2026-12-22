@@ -266,3 +266,28 @@ def test_canvas_depois_do_audio_e_sem_reter_bytes(tmp_path, monkeypatch):
     res = run(dl.download_album(10))
     assert res.ok and viu_audio == [True]
     assert dl._canvas_tasks == {}
+
+
+def test_repetir_faixa_em_outro_destino_adiciona_canvas_no_original(tmp_path):
+    # devin-ai PR #129 (2ª rodada): banco acha o arquivo no destino
+    # original mesmo repetindo com outro --directory.
+    sc = Scenario(tmp_path, tracks=2)
+    res = run(sc.downloader().download_track(1))
+    assert res.ok
+    sc.settings.directory = str(tmp_path / "outro-destino")
+    sc.settings.animated_cover = True
+    res2 = run(sc.downloader().download_track(1))
+    assert res2.skipped
+    assert _canvas_de(res.folder)[4:8] == b"ftyp"
+    assert not os.path.exists(os.path.join(str(tmp_path / "outro-destino"), "canvas.mp4"))
+
+
+def test_repetir_faixa_multidisco_canvas_na_raiz(tmp_path):
+    sc = Scenario(tmp_path, tracks=4, volumes=2)
+    res = run(sc.downloader().download_track(3))
+    assert res.ok
+    sc.settings.animated_cover = True
+    res2 = run(sc.downloader().download_track(3))
+    assert res2.skipped
+    assert _canvas_de(res.folder)[4:8] == b"ftyp"
+    assert not os.path.exists(os.path.join(res.folder, "CD 02", "canvas.mp4"))

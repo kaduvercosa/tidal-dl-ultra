@@ -1918,6 +1918,40 @@ class Downloader:
             if tarefa.done() and self._canvas_tasks.get(album.id) is tarefa:
                 del self._canvas_tasks[album.id]
 
+
+    def _raiz_album_do_arquivo(self, caminho: str, album: Album) -> Optional[str]:
+        """Raiz real do álbum a partir do arquivo que o banco registrou.
+
+        Vale mesmo com ``--directory`` diferente na repetição: sobe da
+        subpasta de disco (``CD 01``) p/ a raiz e só aceita pasta que
+        prova ser deste álbum — sentinela do Tidal com o ID, ou nome
+        igual ao da pasta do álbum (sem marcador/tag de qualidade).
+        Pasta de playlist comum não passa e não recebe canvas.
+        """
+        if not caminho or not os.path.isfile(caminho):
+            return None
+        pasta = os.path.dirname(os.path.abspath(caminho))
+        prefixo = getattr(self.settings, "multiple_disc_prefix", "CD") or "CD"
+        if re.fullmatch(rf"{re.escape(prefixo)} \d+", os.path.basename(pasta)):
+            pasta = os.path.dirname(pasta)
+        if not os.path.isdir(pasta):
+            return None
+        payload = sentinel.read_sentinel(pasta)
+        if payload:
+            if payload.get("source") == "tidal" and str(payload.get("album_id") or "") in (
+                "",
+                str(album.id),
+            ):
+                return pasta
+            return None
+        folha = _sem_marcador_pasta(os.path.basename(pasta))
+        base = re.sub(r" \[[^\]]*\]$", "", folha)
+        folha_album = _sem_marcador_pasta(
+            os.path.basename(self.album_folder(album).rstrip("/\\"))
+        )
+        base_album = re.sub(r" \[[^\]]*\]$", "", folha_album)
+        return pasta if base == base_album else None
+
     async def _salvar_canvas(self, pasta: str, album: Album) -> bool:
         """Grava ``canvas.mp4`` em ``pasta``; True se gravou agora.
 
@@ -4751,10 +4785,14 @@ class Downloader:
             if previous:
                 # Faixa já no disco: só o canvas que falta entra, na
                 # raiz real do álbum (nunca na subpasta de disco).
-                pasta_album = self._pasta_album_existente(
-                    album,
-                    self.album_folder(album),
-                    self.track_basename(track, album, multi_disc=album.number_of_volumes > 1),
+                pasta_album = self._raiz_album_do_arquivo(previous, album) or (
+                    self._pasta_album_existente(
+                        album,
+                        self.album_folder(album),
+                        self.track_basename(
+                            track, album, multi_disc=album.number_of_volumes > 1
+                        ),
+                    )
                 )
                 if pasta_album and os.path.isdir(pasta_album):
                     await self._salvar_canvas(pasta_album, album)
