@@ -636,7 +636,7 @@ def test_retomada_acha_faixa_com_sufixo(tmp_path):
     import json as _json
 
     (tmp_path / ".tidal-faixas.json").write_text(
-        _json.dumps({"999": com_sufixo_mp4.rsplit("/", 1)[-1]})
+        _json.dumps({"999": os.path.basename(com_sufixo_mp4)})
     )
     achado = downloader._existing(str(tmp_path), base_mp4, track_id=999)
     assert achado == com_sufixo_mp4
