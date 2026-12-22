@@ -2807,6 +2807,27 @@ class Downloader:
                     return path
         return None
 
+    def _existente_registrado(self, folder: str, track_id: Any) -> Optional[str]:
+        """Arquivo já baixado desta faixa pelo banco de dedup (ID->caminho).
+
+        MP4 bruto (``--remux none``) não carrega ``TIDALTRACKID``: o
+        registro por ID é a prova de identidade na retomada, e
+        homônimo de outro ID não entra. Só vale na mesma pasta.
+        """
+        if not self.db_path:
+            return None
+        try:
+            registrado = dbm.is_downloaded(self.db_path, track_id, "track")
+        except Exception:
+            return None
+        if (
+            registrado
+            and os.path.isfile(registrado)
+            and os.path.dirname(os.path.abspath(registrado)) == os.path.abspath(folder)
+        ):
+            return registrado
+        return None
+
     def _renomear_faixa_qualidade(
         self,
         track: Track,
@@ -3081,6 +3102,8 @@ class Downloader:
         try:
             os.makedirs(folder, exist_ok=True)
             found = self._existing(folder, base, getattr(track, "id", None))
+            if not found:
+                found = self._existente_registrado(folder, track.id)
             if found:
                 if self.settings.verify_after_download and not await self._verificar_audio(found, label):
                     # Existente corrompido: guarda como .corrupt e baixa de novo.
@@ -3289,10 +3312,23 @@ class Downloader:
             if os.path.exists(final):
                 # Nome ocupado por outra faixa/lançamento (homônima):
                 # reserva sufixo em vez de falhar na publicação sem
-                # sobrescrita. A retomada acha o sufixo pelo ID.
+                # sobrescrita. O sufixo também precisa estar livre p/
+                # a letra (.lrc) e p/ áudio de outra extensão com o
+                # mesmo nome-base, senão a letra sobrescrevia a do
+                # outro arquivo. A retomada acha o sufixo pelo ID.
                 from tidal_dl.compatibilidade.plataforma import resolver_colisao
 
-                final = resolver_colisao(final)
+                ocupados = [final]
+                while True:
+                    candidato = resolver_colisao(final, ocupados)
+                    raiz_candidato = os.path.splitext(candidato)[0]
+                    if not any(
+                        os.path.exists(raiz_candidato + ext_outra)
+                        for ext_outra in (".lrc", ".flac", ".m4a", ".mp4", ".mp3")
+                    ):
+                        final = candidato
+                        break
+                    ocupados.append(candidato)
             staged_audio = _staging_path(final)
             os.replace(audio_path, staged_audio)
             if lrc and self.settings.save_lrc:
@@ -3413,6 +3449,26 @@ class Downloader:
             if renomear_qualidade:
                 result.path = self._renomear_faixa_qualidade(track, album, final, qualidade_real)
                 final = result.path
+            if self.db_path:
+                # Associação ID->caminho p/ a retomada provar identidade
+                # mesmo sem tag de ID no arquivo (MP4 bruto).
+                with contextlib.suppress(Exception):
+                    await dbm.a_mark_downloaded(
+                        self.db_path,
+                        track.id,
+                        "track",
+                        quality=QUALITY_BY_NAME.get(stream.quality, requested_quality),
+                        saved_path=final,
+                        file_format=result.file_format,
+                        bit_depth=qualidade_real.bits,
+                        sampling_rate=(
+                            qualidade_real.taxa_hz / 1000 if qualidade_real.taxa_hz else None
+                        ),
+                        artist=track.artist_names,
+                        album=album.full_title,
+                        title=track.full_title,
+                        release_date=album.release_date,
+                    )
             actual_rank = QUALITY_BY_NAME.get((stream.quality or "").upper())
             fallback_detail = next((why for _frm, _to, why in result.fallback_steps if why), "")
             detail = f"; resposta da API: {fallback_detail}" if fallback_detail else ""
