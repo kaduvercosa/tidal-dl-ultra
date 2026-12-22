@@ -36,6 +36,7 @@ from ultra_core.biblioteca.nomes import (
     titulo_sem_versao,
 )
 from ultra_core.biblioteca.scan import is_disc_folder
+from ultra_core.tags import NOMES_COM_VIRGULA_PADRAO, dividir_multi
 
 from tidal_dl import ui
 from tidal_dl.tags.qualidade import (
@@ -76,7 +77,33 @@ def _number(value: Any, fallback: int = 0) -> int:
         return fallback
 
 
-def metadata_for_file(path: str) -> dict[str, Any]:
+def _artista_principal_da_tag(tags: dict, protegidos: Any = ()) -> str:
+    """1º artista principal p/ a pasta, da tag estruturada ou unida.
+
+    Tag multivalorada: o 1º valor. Tag unida (``"A, B"``): divide com
+    ``dividir_multi`` protegendo nome com vírgula (lista do núcleo +
+    ``artists_with_comma`` do config) -- nunca corte cego na vírgula.
+    Compilação (``Various Artists``) fica como está.
+    """
+    protegidos_todos = frozenset(NOMES_COM_VIRGULA_PADRAO) | frozenset(
+        str(nome).strip() for nome in (protegidos or ()) if str(nome).strip()
+    )
+    for keys in (("ALBUMARTIST", "ALBUM ARTIST"), ("ARTIST",)):
+        for key in keys:
+            value = tags.get(key)
+            valores = value if isinstance(value, (list, tuple)) else [value]
+            for item in valores:
+                texto = str(item or "").strip()
+                if not texto:
+                    continue
+                if len(valores) > 1:
+                    return texto
+                partes = dividir_multi(texto, protegidos_todos)
+                return partes[0] if partes else texto
+    return ""
+
+
+def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
     """Reconstrói, tanto quanto possível, os placeholders a partir das tags."""
     from ultra_core.tags import ler_tags
 
@@ -178,6 +205,10 @@ def metadata_for_file(path: str) -> dict[str, Any]:
         "sampling_rate": sampling_rate,
         "quality_tag": qualidade.rotulo_pasta,
         "quality": tier_da_qualidade(qualidade),
+        # Pasta só com o 1º artista principal; arquivo/tags com todos.
+        "_artista_pasta": _artista_principal_da_tag(tags, protegidos)
+        or album_artist
+        or track_artist,
         "_qualidade": qualidade,
         "media_type": release_type,
         "release_type": release_type,
@@ -255,7 +286,12 @@ def _destination(
 
 
 def _plan_moves(
-    root: str, folder_format: str, track_format: str, *, include_playlists: bool
+    root: str,
+    folder_format: str,
+    track_format: str,
+    *,
+    include_playlists: bool,
+    artists_with_comma: Any = (),
 ) -> tuple[list[dict[str, str]], list[dict[str, str]], list[dict[str, Any]]]:
     """Plano seguro: conflito/erro numa pasta bloqueia o álbum inteiro."""
     audio = _audio_files(root, include_playlists)
@@ -273,7 +309,7 @@ def _plan_moves(
     agregados: dict[str, Any] = {}
     for source in audio:
         try:
-            metadados[source] = metadata_for_file(source)
+            metadados[source] = metadata_for_file(source, artists_with_comma)
         except Exception:
             metadados[source] = {}
     for source in audio:
@@ -291,6 +327,10 @@ def _plan_moves(
             taxa = agregado.sampling_rate_khz
             attrs_pasta = {
                 **attrs,
+                # Pasta: {artist}/{album_artist} só o 1º principal.
+                "artist": attrs.get("_artista_pasta") or attrs.get("artist", ""),
+                "album_artist": attrs.get("_artista_pasta") or attrs.get("album_artist", ""),
+                "albumartist": attrs.get("_artista_pasta") or attrs.get("albumartist", ""),
                 "format": agregado.formato or ("ATMOS" if agregado.atmos else ""),
                 "bit_depth": agregado.bit_depth or "",
                 "sampling_rate": (
@@ -699,11 +739,18 @@ def organize_directory(
     no_undo: bool = False,
     include_playlists: bool = False,
     show_files: bool = False,
+    artists_with_comma: Any = (),
 ) -> dict[str, Any]:
     root = os.path.abspath(os.path.expanduser(root))
     if not os.path.isdir(root):
         raise NotADirectoryError(root)
-    moves, errors, audit = _plan_moves(root, folder_format, track_format, include_playlists=include_playlists)
+    moves, errors, audit = _plan_moves(
+        root,
+        folder_format,
+        track_format,
+        include_playlists=include_playlists,
+        artists_with_comma=artists_with_comma,
+    )
     track_count = sum(m["source"].lower().endswith(AUDIO_EXTENSIONS) for m in moves)
     unchanged = [a for a in audit if a["status"] == "unchanged"]
     skipped = [a for a in audit if a["status"] == "skipped"]
@@ -842,6 +889,7 @@ async def cmd_organize(
     journal_base: str,
     folder_format: str,
     track_format: str,
+    artists_with_comma: Any = (),
 ) -> int:
     if getattr(arguments, "undo_list", False):
         runs = list_runs(journal_base)
@@ -928,6 +976,7 @@ async def cmd_organize(
             no_undo=bool(getattr(arguments, "no_undo", False)),
             include_playlists=bool(getattr(arguments, "include_playlists", False)),
             show_files=bool(getattr(arguments, "show_files", False)),
+            artists_with_comma=artists_with_comma,
         )
     except (OSError, ValueError) as exc:
         if isinstance(exc, (FileNotFoundError, NotADirectoryError)):

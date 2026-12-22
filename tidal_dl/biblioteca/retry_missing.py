@@ -178,30 +178,54 @@ async def retry_album_folder(app: TidalDL, pending: PendingAlbum) -> dict[str, i
     clean = album_folder_for_retry(pending.folder)
     folder_now = clean if os.path.isdir(clean) else pending.folder
     if not os.path.isdir(folder_now):
+        # Irmãs e sobrinhas (formato Artista/álbum: a pasta pode ter
+        # mudado de diretório de artista): a sentinela é a identidade.
         pai = os.path.dirname(os.path.abspath(pending.folder))
+        candidatas = []
         try:
             for nome in sorted(os.listdir(pai)):
                 candidata = os.path.join(pai, nome)
                 if not os.path.isdir(candidata):
                     continue
-                payload = sentinel.read_sentinel(candidata)
-                if (
-                    payload
-                    and payload.get("source") == "tidal"
-                    and str(payload.get("album_id") or "") == pending.album_id
-                ):
-                    folder_now = candidata
-                    break
+                candidatas.append(candidata)
+                try:
+                    candidatas.extend(
+                        os.path.join(candidata, sub)
+                        for sub in sorted(os.listdir(candidata))
+                        if os.path.isdir(os.path.join(candidata, sub))
+                    )
+                except OSError:
+                    pass
         except OSError:
-            pass
-    after = await asyncio.to_thread(read_pending, folder_now)
+            candidatas = []
+        for candidata in candidatas:
+            payload = sentinel.read_sentinel(candidata)
+            if (
+                payload
+                and payload.get("source") == "tidal"
+                and str(payload.get("album_id") or "") == pending.album_id
+            ):
+                folder_now = candidata
+                break
+    # Sentinela ilegível/ausente na pasta final não é sucesso: sem
+    # prova, a faixa continua pendente (nunca "baixada" por sumiço).
+    payload_final = sentinel.read_sentinel(folder_now) if os.path.isdir(folder_now) else None
+    sentinela_ok = bool(
+        payload_final
+        and payload_final.get("source") == "tidal"
+        and str(payload_final.get("album_id") or "") == pending.album_id
+    )
+    after = await asyncio.to_thread(read_pending, folder_now) if sentinela_ok else None
     still = {t.id: t for t in (after.tracks if after else [])}
 
     counts = {"baixadas": 0, "indisponiveis": 0, "falhas": 0}
     for track in pending.tracks:
         label = f"{track.rotulo_numero}. {track.titulo}".strip(". ")
         remaining = still.get(track.id)
-        if remaining is None:
+        if remaining is None and not sentinela_ok:
+            counts["falhas"] += 1
+            ui.error(f"{label} (sentinela não encontrada; não confirmado)")
+        elif remaining is None:
             counts["baixadas"] += 1
             ui.ok(f"{label} (baixada)")
         elif remaining.situacao == "falha":

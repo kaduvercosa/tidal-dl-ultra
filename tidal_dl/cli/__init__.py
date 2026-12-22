@@ -29,7 +29,7 @@ from tidal_dl.auxiliares.utils import clean_leftovers, get_config_paths, parse_u
 from tidal_dl.biblioteca import db as dbm
 from tidal_dl.configuracao import perfil
 from tidal_dl.configuracao.constants import DEFAULT_FOLDER, DEFAULT_TRACK, QUALITY_LABELS, TMP_PREFIX
-from tidal_dl.configuracao.settings import TidalDLSettings
+from tidal_dl.configuracao.settings import TidalDLSettings, nomes_com_virgula
 from tidal_dl.nucleo.core import TidalDL, read_url_file
 from tidal_dl.nucleo.exceptions import (
     AuthenticationError,
@@ -1622,6 +1622,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     journal_base=paths["config_path"],
                     folder_format=getattr(args, "folder_format", None) or settings.folder_format,
                     track_format=getattr(args, "track_format", None) or settings.track_format,
+                    artists_with_comma=nomes_com_virgula(settings),
                 )
             if kind in ("artists", "sync-db", "watch"):
                 # API sob demanda: só cria TidalDL (e exige login) se o

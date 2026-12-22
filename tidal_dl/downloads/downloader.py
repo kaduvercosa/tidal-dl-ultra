@@ -952,6 +952,7 @@ class Downloader:
         # álbum; None = tentou e a Apple não serviu (cai p/ o Tidal).
         self._apple_cache: dict[Any, Optional[tuple]] = {}
         self._apple_locks: dict[Any, asyncio.Lock] = {}
+        self._indice_locks: dict[str, asyncio.Lock] = {}
         self._http_apple = ClienteHttpTidal(getattr(api, "http", None))
         self._genre_lookup = GenreLookup(api)
         self._warned_tags = False
@@ -1242,7 +1243,7 @@ class Downloader:
         return os.path.join(root, "Videos") if os.path.abspath(root) == music else root
 
     def album_video_folder(self, album: Album) -> str:
-        name = sanitize_component(f"{album.album_artist} - {album.full_title} ({album.year})")
+        name = sanitize_component(f"{album.artista_principal_pasta} - {album.full_title} ({album.year})")
         return os.path.join(self._video_root(), "Albums", name)
 
     async def _fetch_bytes(self, url: str) -> Optional[bytes]:
@@ -2276,6 +2277,7 @@ class Downloader:
         *,
         agregado: Optional[AgregadoQualidade] = None,
         quality_override: Optional[tuple[str, Optional[int], Any]] = None,
+        artista: Optional[str] = None,
     ) -> str:
         """Pasta do álbum: provisória sem ``agregado``, real com ele.
 
@@ -2353,8 +2355,8 @@ class Downloader:
             }
         values = {
             "release_type": album.release_type,
-            "album_artist": album.album_artist,
-            "artist": album.album_artist,
+            "album_artist": artista or album.artista_principal_pasta,
+            "artist": artista or album.artista_principal_pasta,
             "album_title": album.full_title,
             "album_title_base": album.title,
             "album": album.full_title,
@@ -2501,38 +2503,48 @@ class Downloader:
         serviço/id não entra). Com ``base_faixa``, prefere a pasta que
         já tem o arquivo da faixa.
         """
-        pai, folha = os.path.split(pasta_provisoria.rstrip("/\\"))
-        folha_limpa = _sem_marcador_pasta(folha)
-        base_nome = re.sub(r" \[[^\]]*\]$", "", folha_limpa)
-        if not os.path.isdir(pai):
-            return None
+        # Candidatos: nome novo (só artista principal) e nome legado
+        # (todos os principais, de antes desta fatia) -- retomar a
+        # pasta antiga em vez de duplicar o álbum; a migração do nome
+        # é do `organize`, não do download. A sentinela valida o ID.
+        provisorias = [pasta_provisoria]
+        if album.album_artist != album.artista_principal_pasta:
+            legada = self.album_folder(album, artista=album.album_artist)
+            if legada != pasta_provisoria:
+                provisorias.append(legada)
         candidatas: list[str] = []
-        try:
-            nomes = sorted(os.listdir(pai))
-        except OSError:
-            return None
-        for nome in nomes:
-            caminho = os.path.join(pai, nome)
-            if not os.path.isdir(caminho):
+        for provisoria in provisorias:
+            pai, folha = os.path.split(provisoria.rstrip("/\\"))
+            folha_limpa = _sem_marcador_pasta(folha)
+            base_nome = re.sub(r" \[[^\]]*\]$", "", folha_limpa)
+            if not os.path.isdir(pai):
                 continue
-            limpo = _sem_marcador_pasta(nome)
-            if limpo not in (folha_limpa, base_nome) and not limpo.startswith(base_nome + " ["):
+            try:
+                nomes = sorted(os.listdir(pai))
+            except OSError:
                 continue
-            payload = sentinel.read_sentinel(caminho)
-            if payload:
-                if payload.get("source") != "tidal":
+            for nome in nomes:
+                caminho = os.path.join(pai, nome)
+                if not os.path.isdir(caminho) or caminho in candidatas:
                     continue
-                if str(payload.get("album_id") or "") not in ("", str(album.id)):
+                limpo = _sem_marcador_pasta(nome)
+                if limpo not in (folha_limpa, base_nome) and not limpo.startswith(base_nome + " ["):
                     continue
-            elif caminho != pasta_provisoria and not any(
-                nome_arquivo.lower().endswith(AUDIO_EXTENSIONS)
-                for _raiz, _dirs, arquivos in os.walk(caminho)
-                for nome_arquivo in arquivos
-            ):
-                # Pasta com o nome corrigido mas sem sentinela/áudio
-                # não é deste álbum: não adotar (nem sobrescrever).
-                continue
-            candidatas.append(caminho)
+                payload = sentinel.read_sentinel(caminho)
+                if payload:
+                    if payload.get("source") != "tidal":
+                        continue
+                    if str(payload.get("album_id") or "") not in ("", str(album.id)):
+                        continue
+                elif caminho != provisoria and not any(
+                    nome_arquivo.lower().endswith(AUDIO_EXTENSIONS)
+                    for _raiz, _dirs, arquivos in os.walk(caminho)
+                    for nome_arquivo in arquivos
+                ):
+                    # Pasta com o nome corrigido mas sem sentinela/áudio
+                    # não é deste álbum: não adotar (nem sobrescrever).
+                    continue
+                candidatas.append(caminho)
 
         def prioridade(caminho: str) -> tuple:
             nome = os.path.basename(caminho)
@@ -2602,6 +2614,33 @@ class Downloader:
                 qualidades.append(sondada or QualidadeReal())
         return agregar_qualidades(qualidades)
 
+    @staticmethod
+    def _destino_preservando_pasta(pasta_atual: str, agregado: AgregadoQualidade) -> str:
+        """Destino corrigindo só a qualidade, sem migrar o nome da pasta.
+
+        Pasta legada/existente (ex.: todos os artistas, ou formato de
+        pasta antigo) mantém pai e nome-base; só o colchete de
+        qualidade da folha é trocado pelo agregado real (ou sai, sem
+        qualidade conhecida). Renomear p/ o formato novo é do
+        `organize` retroativo, não do download/retry.
+        """
+        pai, folha = os.path.split(pasta_atual.rstrip("/\\"))
+        folha = _sem_marcador_pasta(folha)
+        m = re.match(r"^(.*) \[([^\]]*)\]$", folha)
+        # Só colchete de QUALIDADE é trocado/removido: [Deluxe] e
+        # afins são parte do título/formato e ficam intactos.
+        if m and re.match(
+            r"(?i)(FLAC|AAC|ATMOS|MP3|M4A|EAC3|AC-?3|DTS|MIXED|HI_?RES)([ /／·].*)?$",
+            m.group(2).strip(),
+        ):
+            base = m.group(1)
+            folha = (
+                f"{base} [{agregado.quality_tag.replace('/', '／')}]"
+                if agregado.quality_tag
+                else base
+            )
+        return os.path.join(pai, folha)
+
     def _corrigir_pasta(
         self,
         album: Album,
@@ -2618,7 +2657,12 @@ class Downloader:
         atual e avisa, sem sobrescrever. Atualiza caminhos dos
         resultados e a qualidade da sentinela, quando há uma na pasta.
         """
-        destino = self.album_folder(album, agregado=agregado)
+        # Pasta existente/legada não migra de nome no download: só a
+        # qualidade é corrigida (migração é do `organize`).
+        if os.path.abspath(pasta_atual) != os.path.abspath(self.album_folder(album)):
+            destino = self._destino_preservando_pasta(pasta_atual, agregado)
+        else:
+            destino = self.album_folder(album, agregado=agregado)
         # Pasta [INCOMPLETE] continua incompleta, só troca a qualidade.
         nome_atual = os.path.basename(pasta_atual.rstrip("/\\"))
         if nome_atual.startswith(MARK_INCOMPLETE):
@@ -2711,6 +2755,12 @@ class Downloader:
             # ser de OUTRA faixa que encurtou igual: com track_id, a
             # identidade sai da tag TIDALTRACKID; sem prova, não pula.
             candidatos = [os.path.join(folder, f"{base}.{ext}")]
+            # Homônima publicada com sufixo (outro ID ocupava o nome
+            # exato): a retomada procura os sufixos e exige prova de ID.
+            candidatos.extend(
+                os.path.join(folder, f"{base} ({numero}).{ext}") for numero in range(2, 6)
+            )
+            ajustado = ""
             try:
                 from tidal_dl.compatibilidade.plataforma import (
                     ajustar_caminho_total,
@@ -2725,12 +2775,12 @@ class Downloader:
                 resolvido = ""  # esta extensão não cabe; a próxima pode caber
             if resolvido and resolvido not in candidatos:
                 candidatos.append(resolvido)
-            if len(candidatos) > 1:
+            if ajustado:
                 # Sufixos a partir do nome AJUSTADO (não do próximo
                 # livre), pelo mesmo resolvedor que gravou: a faixa
                 # salva como (2) é achada na retomada, com o sufixo
                 # dentro do limite de bytes.
-                base_ajustada = candidatos[1]
+                base_ajustada = ajustado
                 ocupados = [base_ajustada]
                 for _ in range(4):
                     candidato = resolver_colisao(base_ajustada, ocupados)
@@ -2740,16 +2790,59 @@ class Downloader:
             for path in candidatos:
                 if not (os.path.isfile(path) and os.path.getsize(path) > 0):
                     continue
-                if os.path.basename(path) == f"{base}.{ext}" or track_id is None:
+                if track_id is None:
                     return path
+                # Nome exato também exige prova de identidade: dois
+                # lançamentos homônimos do mesmo artista principal
+                # (parceiros diferentes) compartilham a pasta nova, e
+                # aceitar o arquivo do outro pulava a faixa pedida.
                 if _arquivo_e_da_faixa(path, track_id):
                     return path
-                if ext == "mp4":
-                    # MP4 do --remux none não carrega TIDALTRACKID:
-                    # sem tag p/ provar, o nome encurtado exato vale
-                    # como retomada (senão baixa de novo p/ sempre).
+                if (
+                    ext == "mp4"
+                    and path == candidatos[0]
+                    and str(track_id) not in self._indice_faixas(folder)
+                ):
+                    # MP4 bruto anterior ao índice (sem registro): não dá
+                    # p/ provar que é desta faixa; avisa e baixa com
+                    # sufixo em vez de reutilizar áudio possivelmente
+                    # de outra faixa homônima.
+                    ui.warn(
+                        f"MP4 existente sem registro de identidade: {os.path.basename(path)}; "
+                        "baixando esta faixa com sufixo (apague a cópia antiga se for a mesma)"
+                    )
+                if ext == "mp4" and self._indice_faixas(folder).get(str(track_id)) == os.path.basename(path):
+                    # MP4 bruto (--remux none) não carrega TIDALTRACKID:
+                    # a identidade vem do índice da pasta (ID->arquivo
+                    # gravado na publicação). Sem registro p/ este ID,
+                    # o MP4 pode ser de outra faixa homônima: não pula.
                     return path
         return None
+
+    @staticmethod
+    def _indice_faixas(folder: str) -> dict[str, str]:
+        try:
+            with open(os.path.join(folder, ".tidal-faixas.json"), encoding="utf-8") as fh:
+                dados = json.load(fh)
+            return dados if isinstance(dados, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    async def _registrar_faixa_pasta(self, folder: str, track_id: Any, caminho: str) -> None:
+        """Associa ID->arquivo no índice da pasta (retomada do MP4 bruto)."""
+        trava = self._indice_locks.setdefault(os.path.abspath(folder), asyncio.Lock())
+        async with trava:
+            indice = self._indice_faixas(folder)
+            indice[str(track_id)] = os.path.basename(caminho)
+            destino = os.path.join(folder, ".tidal-faixas.json")
+            temporario = destino + ".tmp"
+            try:
+                with open(temporario, "w", encoding="utf-8") as fh:
+                    json.dump(indice, fh, ensure_ascii=False, sort_keys=True)
+                os.replace(temporario, destino)
+            except OSError:
+                with contextlib.suppress(OSError):
+                    os.unlink(temporario)
 
     def _renomear_faixa_qualidade(
         self,
@@ -3230,6 +3323,26 @@ class Downloader:
             # das tags p/ o COMMENT sair com a real.
             qualidade_playback = qualidade_do_playback(stream, bit_depth=bit_depth, sample_rate=rate)
             final = caminho_final(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
+            if os.path.exists(final):
+                # Nome ocupado por outra faixa/lançamento (homônima):
+                # reserva sufixo em vez de falhar na publicação sem
+                # sobrescrita. O sufixo também precisa estar livre p/
+                # a letra (.lrc) e p/ áudio de outra extensão com o
+                # mesmo nome-base, senão a letra sobrescrevia a do
+                # outro arquivo. A retomada acha o sufixo pelo ID.
+                from tidal_dl.compatibilidade.plataforma import resolver_colisao
+
+                ocupados = [final]
+                while True:
+                    candidato = resolver_colisao(final, ocupados)
+                    raiz_candidato = os.path.splitext(candidato)[0]
+                    if not any(
+                        os.path.exists(raiz_candidato + ext_outra)
+                        for ext_outra in (".lrc", ".flac", ".m4a", ".mp4", ".mp3")
+                    ):
+                        final = candidato
+                        break
+                    ocupados.append(candidato)
             staged_audio = _staging_path(final)
             os.replace(audio_path, staged_audio)
             if lrc and self.settings.save_lrc:
@@ -3350,6 +3463,8 @@ class Downloader:
             if renomear_qualidade:
                 result.path = self._renomear_faixa_qualidade(track, album, final, qualidade_real)
                 final = result.path
+            if final.lower().endswith('.mp4'):
+                await self._registrar_faixa_pasta(folder, track.id, final)
             actual_rank = QUALITY_BY_NAME.get((stream.quality or "").upper())
             fallback_detail = next((why for _frm, _to, why in result.fallback_steps if why), "")
             detail = f"; resposta da API: {fallback_detail}" if fallback_detail else ""
@@ -4551,7 +4666,13 @@ class Downloader:
         # probe mudo), a tag provisória [FLAC]/[AAC] sai em vez de
         # ficar órfã, como no qobuz.
         agregado = agregado_resultado(result)
-        target_dir = self.album_folder(album, agregado=agregado)
+        # Pasta existente/legada (incl. retry com force_album_dir) não
+        # migra de nome: só qualidade/marcador são corrigidos, e o
+        # retry continua achando a sentinela onde ela estava.
+        if force_album_dir or os.path.abspath(final_dir) != os.path.abspath(pasta_provisoria):
+            target_dir = self._destino_preservando_pasta(final_dir, agregado)
+        else:
+            target_dir = self.album_folder(album, agregado=agregado)
         final = await executores.rodar("pos", self._finish_workdir, work, target_dir, ok, final_dir)
         result.folder = final
         if final != final_dir:

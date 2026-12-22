@@ -632,6 +632,12 @@ def test_retomada_acha_faixa_com_sufixo(tmp_path):
     com_sufixo_mp4 = ponte.resolver_colisao(ajustado_mp4, [ajustado_mp4])
     with open(com_sufixo_mp4, "wb") as arquivo:
         arquivo.write(b"audio mp4 sem tag")
+    # MP4 bruto: identidade pelo índice da pasta (ID->arquivo).
+    import json as _json
+
+    (tmp_path / ".tidal-faixas.json").write_text(
+        _json.dumps({"999": os.path.basename(com_sufixo_mp4)})
+    )
     achado = downloader._existing(str(tmp_path), base_mp4, track_id=999)
     assert achado == com_sufixo_mp4
 

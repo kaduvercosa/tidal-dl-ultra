@@ -197,6 +197,8 @@ Cabeçalho (`ÁLBUM`/`FAIXA`/`PLAYLIST`/`LOTE`) e resumo (`RESUMO DO ÁLBUM` etc
 
 ### Variáveis de formatação
 
+Na **pasta**, `{album_artist}` e `{artist}` mostram só o **1º artista principal** (ex.: `Album/Artista A - Disco (2026) [FLAC 24／96]/`, mesmo num disco de Artista A com Artista B); compilação continua `Various Artists` e nome com vírgula (Tyler, The Creator) fica intacto. Tags, créditos, relatório e nome do arquivo continuam com todos os artistas. Pasta que já existe não renomeia sozinha: `tidal-dl organize --dry-run` mostra antes o que mudaria.
+
 Pasta (`folder_format`): `{release_type}` `{album_artist}` `{album_title}` `{album_title_base}` `{year}` `{quality_tag}` `{format}` `{bit_depth}` `{sampling_rate}` `{album_id}` `{album_url}` `{quality}` `{label}` `{upc}` `{track_count}` …
 Faixa (`track_format`): `{track_number}` `{disc_number}` `{track_title}` `{track_title_base}` `{track_artist}` `{album_artist}` `{album_title}` `{explicit}` `{track_id}` `{isrc}` `{year}` `{bit_depth}` `{sampling_rate}` … (na faixa, `{format}`/`{quality_tag}`/`{quality}`/`{bit_depth}`/`{sampling_rate}` são a qualidade real entregue daquela faixa: o arquivo é renomeado após o download quando o template usa algum deles; AAC não ganha bits/taxa e desconhecida sai vazia, sem órfão)
 Playlist (`playlist_folder`): `{playlist_title}` `{playlist_id}` `{creator}`
