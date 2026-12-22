@@ -65,6 +65,7 @@ from tidal_dl.apple.cover import (
 )
 from tidal_dl.auxiliares import events, executores, postprocess, vigia
 from tidal_dl.auxiliares.utils import (
+    animated_cover_url,
     cover_url,
     default_download_folder,
     default_video_folder,
@@ -941,6 +942,11 @@ class Downloader:
         # lembrada p/ avisar uma vez só, sem repetir a tentativa por faixa.
         self._cover_file_locks: dict[str, asyncio.Lock] = {}
         self._cover_file_falhas: set[str] = set()
+        # Canvas: bytes uma vez por álbum + trava/falha por destino.
+        self._canvas_cache: dict[Any, Optional[bytes]] = {}
+        self._canvas_locks: dict[Any, asyncio.Lock] = {}
+        self._canvas_file_locks: dict[str, asyncio.Lock] = {}
+        self._canvas_falhas: set[str] = set()
         self._album_tracks_locks: dict[int, asyncio.Lock] = {}
         # Capa Apple por álbum: (bytes, origem) -- buscada uma vez por
         # álbum; None = tentou e a Apple não serviu (cai p/ o Tidal).
@@ -1880,6 +1886,76 @@ class Downloader:
                 falhas.add(chave)
                 ui.warn(f"Não consegui salvar a capa em {pasta}: {exc}")
                 return False
+            return True
+
+
+    async def _canvas_bytes(self, album: Album) -> Optional[bytes]:
+        """Bytes do canvas do álbum, buscados uma vez e reutilizados."""
+        if album.id in self._canvas_cache:
+            return self._canvas_cache[album.id]
+        async with self._canvas_locks.setdefault(album.id, asyncio.Lock()):
+            if album.id not in self._canvas_cache:
+                url = animated_cover_url(getattr(album, "video_cover", None), 1280)
+                dados = await self._fetch_bytes(url) if url else None
+                # Só MP4 de verdade (caixa ftyp): resposta errada/HTML da
+                # CDN não vira canvas.mp4 preservado nas próximas rodadas.
+                if dados is not None and dados[4:8] != b"ftyp":
+                    dados = None
+                self._canvas_cache[album.id] = dados
+            return self._canvas_cache[album.id]
+
+    async def _salvar_canvas(self, pasta: str, album: Album) -> bool:
+        """Grava ``canvas.mp4`` em ``pasta``; True se gravou agora.
+
+        Opt-in (``animated_cover``, padrão desligado) e só quando o
+        álbum traz ``videoCover``: sem canvas, nada extra e sem erro.
+        Uma vez por álbum (bytes em cache; playlist agrupa pelo álbum,
+        faixa avulsa usa a pasta dela), arquivo existente nunca é
+        sobrescrito (inclusive variante de caixa) e qualquer falha —
+        rede, resposta que não é MP4 ou escrita — vira aviso uma vez
+        por destino, sem derrubar as músicas. ``cover.jpg`` e a capa
+        embutida não são tocados; player sem suporte ignora o arquivo.
+        """
+        if not getattr(self.settings, "animated_cover", False):
+            return False
+        if not getattr(album, "video_cover", None):
+            return False
+        destino = os.path.join(pasta, "canvas.mp4")
+
+        def ja_existe() -> bool:
+            if os.path.lexists(destino):
+                return True
+            try:
+                return any(nome.lower() == "canvas.mp4" for nome in os.listdir(pasta))
+            except OSError:
+                return False
+
+        chave = os.path.abspath(destino)
+        async with self._canvas_file_locks.setdefault(chave, asyncio.Lock()):
+            if chave in self._canvas_falhas or ja_existe():
+                return False
+            dados = await self._canvas_bytes(album)
+            if not dados:
+                self._canvas_falhas.add(chave)
+                ui.warn(f"Não consegui baixar a capa animada do álbum {album.full_title}")
+                return False
+            if ja_existe():
+                return False
+            criado = False
+            try:
+                os.makedirs(pasta, exist_ok=True)
+                with open(destino, "xb") as fh:
+                    criado = True
+                    fh.write(dados)
+            except FileExistsError:
+                return False
+            except OSError as exc:
+                if criado:
+                    remove_quiet(destino)
+                self._canvas_falhas.add(chave)
+                ui.warn(f"Não consegui salvar a capa animada em {pasta}: {exc}")
+                return False
+            ui.ok("CAPA ANIMADA: canvas.mp4 (uma vez no álbum)")
             return True
 
     def _capa_meta(self, cover: Optional[bytes], cover_source: Optional[str] = None) -> str:
@@ -4225,6 +4301,10 @@ class Downloader:
                 if so_videos
                 else f"Capa do álbum reutilizada em todas as faixas · {cover_source or 'Tidal'}"
             )
+        # Canvas opt-in na pasta do álbum (mesmo com tudo já no disco:
+        # o helper confere o existente antes de baixar). --so-videos
+        # não chega aqui (fluxo próprio, sem tocar a pasta de áudio).
+        await self._salvar_canvas(work, album)
         # Jobs como partial (descritor), não coroutine: o pool só
         # chama na vez do item, com backpressure (ver _executar_job).
         jobs = []
@@ -4789,6 +4869,7 @@ class Downloader:
         # derruba a faixa -- quem decide o desfecho é o download dela).
         if precisa_capa:
             await self._salvar_cover_sol(folder, album, cover, cover_source)
+        await self._salvar_canvas(folder, album)
         inicio = time.monotonic()
         with progress.sigint_guard():
             single = await self._download_one_com_report(
@@ -5145,6 +5226,13 @@ class Downloader:
             else:
                 cover, cover_source = None, COVER_SOURCE_TIDAL
                 numero_continuo, total_tag = None, None
+            if como_albuns:
+                # Canvas uma vez por álbum na pasta dele (trava por
+                # destino + bytes em cache: faixas do mesmo álbum em
+                # paralelo não baixam nem gravam duas vezes). Playlist
+                # comum (pasta única) não grava: canvas.mp4 de álbuns
+                # diferentes colidiria no mesmo nome.
+                await self._salvar_canvas(pasta_album, album)
             return await self._download_one_com_report(
                 item,
                 album,

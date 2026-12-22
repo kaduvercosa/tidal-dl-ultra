@@ -148,6 +148,13 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
         "(linhas da letra enviadas ao Google; só quando nenhuma fonte traz tradução humana)",
     ),
     ChaveConfig(
+        "animated_cover",
+        "bool",
+        "false",
+        descricao="capa animada opt-in: baixa o canvas.mp4 do álbum (videoCover do Tidal), "
+        "uma vez por álbum, ao lado das músicas; player sem suporte ignora o arquivo",
+    ),
+    ChaveConfig(
         "notificar",
         "bool",
         "false",
@@ -492,6 +499,9 @@ class TidalDLSettings:
     # og_cover liga a busca na Apple com prova de identidade por UPC/ISRC;
     # desligada, vale só a capa do Tidal e nenhum link Apple novo.
     og_cover: bool = True
+    # Canvas opt-in (desenho aprovado): padrão desligado; ligado, grava
+    # canvas.mp4 uma vez por álbum, sem tocar cover.jpg/capa embutida.
+    animated_cover: bool = False
     # Arquivos auxiliares (mesmas chaves/defaults do qobuz): no_credits
     # desliga o "<Álbum> - Tracklist.txt"; .report.json/report.html e
     # collection_index.jsonl são sempre gerados. musicbrainz (opt-in)
@@ -833,6 +843,8 @@ class TidalDLSettings:
             self.save_cover_file = False
         if getattr(args, "og_cover", False):
             self.og_cover = True
+        if getattr(args, "animated_cover", False):
+            self.animated_cover = True
         if getattr(args, "no_credits", False):
             self.no_credits = True
         if getattr(args, "with_credits", False):

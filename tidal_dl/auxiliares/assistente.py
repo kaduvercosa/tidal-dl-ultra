@@ -647,6 +647,14 @@ def _etapa_preferencias(st: TidalDLSettings) -> None:
     else:
         # Sem letras, tradução automática não faz sentido: fica desligada.
         st.lyrics_auto_translation = False
+    # Desenho aprovado: padrão Não; Enter preserva na reconfiguração.
+    atual_canvas = bool(getattr(st, "animated_cover", False))
+    st.animated_cover = _sim_nao(
+        f"Capa animada: {'[ Sim ] Não' if atual_canvas else '[ Não ] Sim'} "
+        f"(s/n) [Enter = {'s' if atual_canvas else 'n'}]",
+        padrao_sim=atual_canvas,
+    )
+    ui.emit_always("")
     while True:
         bruto = _perguntar(
             "Downloads ao mesmo tempo (1 a 16)",
@@ -739,6 +747,10 @@ def _resumo(st: TidalDLSettings, creds: Optional[Credentials], metodo_login: str
             )
             if st.lyrics
             else "não",
+        ),
+        (
+            "Capa animada:",
+            "sim" if getattr(st, "animated_cover", False) else "não",
         ),
         ("Paralelos:", str(st.max_workers)),
         ("Layout:", st.interactive_layout),

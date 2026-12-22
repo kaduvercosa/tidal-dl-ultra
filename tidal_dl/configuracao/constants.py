@@ -25,6 +25,7 @@ LISTEN_URL = "https://listen.tidal.com/v1"
 API_V2_URL = "https://openapi.tidal.com/v2"
 AUTH_URL = "https://auth.tidal.com/v1/oauth2"
 IMAGE_URL = "https://resources.tidal.com/images"
+VIDEO_COVER_URL = "https://resources.tidal.com/videos"
 
 # Qualidade: número -> valor de `audioquality` da API.
 #   0 LOW  = AAC 96 kbps         1 HIGH = AAC 320 kbps
@@ -113,6 +114,7 @@ __all__ = [
     "API_V2_URL",
     "AUTH_URL",
     "IMAGE_URL",
+    "VIDEO_COVER_URL",
     "QUALITY_MAP",
     "QUALITY_BY_NAME",
     "QUALITY_LABELS",

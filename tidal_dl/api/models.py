@@ -88,6 +88,7 @@ class Album:
     artist: Artist = field(default_factory=Artist)
     artists: list[Artist] = field(default_factory=list)
     cover: Optional[str] = None
+    video_cover: Optional[str] = None  # canvas do álbum (videoCover), quando a API traz
     release_date: str = ""
     duration: int = 0
     number_of_tracks: int = 0
@@ -122,6 +123,7 @@ class Album:
             artist=Artist.from_dict(d.get("artist")),
             artists=[Artist.from_dict(a) for a in (d.get("artists") or [])],
             cover=d.get("cover"),
+            video_cover=d.get("videoCover") if isinstance(d.get("videoCover"), str) else None,
             release_date=str(d.get("releaseDate") or d.get("streamStartDate") or "")[:10],
             duration=_int(d.get("duration")),
             number_of_tracks=_int(d.get("numberOfTracks")),
@@ -183,6 +185,7 @@ class Track:
     album_id: int = 0
     album_title: str = ""
     album_cover: Optional[str] = None
+    album_video_cover: Optional[str] = None
     track_number: int = 0
     volume_number: int = 1
     duration: int = 0
@@ -215,6 +218,7 @@ class Track:
             album_id=_int(album.get("id")),
             album_title=str(album.get("title") or ""),
             album_cover=album.get("cover"),
+            album_video_cover=album.get("videoCover") if isinstance(album.get("videoCover"), str) else None,
             track_number=_int(d.get("trackNumber")),
             volume_number=max(1, _int(d.get("volumeNumber"), 1)),
             duration=_int(d.get("duration")),

@@ -656,6 +656,15 @@ def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> Non
         help="busca a capa Apple HQ com prova de identidade; sem correspondência, a do Tidal no tamanho configurado (embedded/saved_art_size)",
     )
     letras.add_argument(
+        "--animated-cover",
+        dest="animated_cover",
+        action="store_true",
+        default=False,
+        help="baixa a capa animada do álbum (canvas.mp4, uma vez por álbum, "
+        "ao lado das músicas; ou animated_cover = true no config.ini; "
+        "padrão: desligada)",
+    )
+    letras.add_argument(
         "--no-credits",
         action="store_true",
         default=False,

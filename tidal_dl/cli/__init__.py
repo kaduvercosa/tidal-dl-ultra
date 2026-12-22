@@ -582,6 +582,12 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
     },
     {
         "grupo": "Tags, letras e capas",
+        "rotulo": "Capa animada (canvas.mp4 uma vez por álbum)",
+        "chave": "animated_cover",
+        "opcoes": (("false", "Não"), ("true", "Sim")),
+    },
+    {
+        "grupo": "Tags, letras e capas",
         "rotulo": "Gravar tag de gênero",
         "chave": "no_genre_tag",
         "opcoes": (("false", "Sim"), ("true", "Não")),
