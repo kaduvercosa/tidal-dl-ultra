@@ -482,3 +482,69 @@ def test_diff_comment_cru_agrupavel(tmp_path):
     # Cru, sem resumo truncado/repr: o renderizador agrupa por categoria.
     assert diffs[0].antigos == ("Letra: LRCLIB\nFonte: Tidal",)
     assert diffs[0].novos == ("Fonte: Tidal\nLetra: Genius",)
+
+
+# ---------------------------------------------------------------------------
+# Devin PR #141: biblioteca mista e legado compacto/misto
+# ---------------------------------------------------------------------------
+
+
+def test_misto_qobuz_tidal_offline_preserva_os_dois_links_e_link_tag(tmp_path):
+    path = flac_minimo(tmp_path / "a.flac")
+    gravar_tags(
+        path,
+        {
+            "TITLE": "Faixa",
+            "ARTIST": "Artista",
+            "TIDAL_TRACK_URL": "https://tidal.com/track/123",
+        },
+        vocabulario=vocabulario_tidal(),
+    )
+    from mutagen.flac import FLAC
+
+    audio = FLAC(path)
+    audio["COMMENT"] = [
+        "Faixa Qobuz: https://www.qobuz.com/track/11\n"
+        "Fonte: Qobuz\n"
+        "Faixa Tidal: https://tidal.com/track/123"
+    ]
+    audio.save()
+    assert processar_arquivo(path).gravado
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert "Faixa Qobuz: https://www.qobuz.com/track/11" in lidas["COMMENT"][0]
+    assert "Faixa Tidal: https://tidal.com/track/123" in lidas["COMMENT"][0]
+    assert lidas["TIDAL_TRACK_URL"] == ["https://tidal.com/track/123"]
+    # Segunda execução: nada muda (excedente estável no fim).
+    segunda = processar_arquivo(path)
+    assert segunda.mudancas == [] and not segunda.gravado
+
+
+def test_misto_api_link_tidal_entra_e_qobuz_fica_como_excedente():
+    antes = {
+        "COMMENT": [
+            "Fonte: Qobuz\nQualidade: FLAC 24-bit / 96 kHz / Estéreo\n"
+            "Faixa Qobuz: https://www.qobuz.com/track/11"
+        ]
+    }
+    tags, _remover = _dicionario_da_api(antes, _track(), _album(), ".flac")
+    comentario = tags["COMMENT"]
+    assert "Faixa Tidal: https://tidal.com/track/123" in comentario
+    assert "Faixa Qobuz: https://www.qobuz.com/track/11" in comentario
+    assert comentario.index("Faixa Tidal:") < comentario.index("Faixa Qobuz:")
+
+
+@pytest.mark.parametrize(
+    "antigo",
+    [
+        "Fonte:Tidal | Letra:LRCLIB",
+        "Fonte: Tidal\nCapa: Tidal | Letra: LRCLIB",
+        "Fonte:Tidal\nLetra:LRCLIB",
+    ],
+)
+def test_lyrics_legado_compacto_e_misto_nao_deixa_fonte_antiga(tmp_path, antigo):
+    path = mp3_minimo(tmp_path / "a.mp3")
+    gravar_tags(path, {"TITLE": "Faixa", "COMMENT": antigo}, vocabulario=vocabulario_tidal())
+    write_lyrics(path, "plana", "[00:01.00] verso", source="Genius")
+    comentario = ler_tags(path, vocabulario_tidal())["COMMENT"][0]
+    assert comentario.count("Letra:") == 1
+    assert "Letra: Genius" in comentario and "LRCLIB" not in comentario

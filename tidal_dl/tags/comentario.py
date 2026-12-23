@@ -162,7 +162,7 @@ _ROTULOS_LEGADO = (
     r"Letra|Lyrics)"
 )
 _RE_CORTE_LEGADO = re.compile(rf"\s+\|\s+(?={_ROTULOS_LEGADO}:)", re.IGNORECASE)
-_RE_LINHA_ROTULADA = re.compile(r"^([^:/|]{1,48}?):(?:\s+(.*))?$", re.DOTALL)
+_RE_LINHA_ROTULADA = re.compile(r"^([^:/|]{1,48}?):(?:\s*(.*))?$", re.DOTALL)
 _RE_NOTA_APOS_LINK = re.compile(r"^([^:/|]{1,48}?):\s+(https?://\S+)\s+\|\s+(.+)$", re.DOTALL)
 _RE_NOTA_APOS_CAMPO = re.compile(r"^([^:/|]{1,48}?):\s+([^|]+?)\s+\|\s+(.+)$", re.DOTALL)
 
@@ -255,7 +255,10 @@ def _segmentos(texto: str) -> list[str]:
         bruto = linhas[0] if linhas else ""
         trechos = _RE_CORTE_LEGADO.split(bruto) if bruto else []
     else:
-        trechos = linhas
+        # Misto (quebras + " | " legado numa linha): o pipe também
+        # separa diante de rótulo técnico, sem partir nota livre nem o
+        # "| Solicitada:" da capa embutida.
+        trechos = [trecho for linha in linhas for trecho in _RE_CORTE_LEGADO.split(linha)]
     segmentos: list[str] = []
     for trecho in trechos:
         segmentos.extend(_partir_nota(trecho.strip()))
@@ -593,28 +596,202 @@ except ImportError:  # ultra-core 0.9.4 (PyPI) ainda sem o registro
     USANDO_NUCLEO = False
 
 if USANDO_NUCLEO:
-    analisar_comentario = _nucleo_analisar
-    agrupar_comentario = _nucleo_agrupar
-    atualizar_comentario = _nucleo_atualizar
-    comentarios_equivalentes = _nucleo_equivalentes
-    comparar_comentarios = _nucleo_comparar
-    forcar_ordem_canonica_comentario = _nucleo_forcar
-    largura_rotulo_comentario = _nucleo_largura
-    mesclar_comentario = _nucleo_mesclar
-    montar_comentario = _nucleo_montar
-    ordenar_comentario = _nucleo_ordenar
-    precisa_canonicalizar_comentario = _nucleo_precisa
-    valor_do_slot_comentario = _nucleo_valor
+    _analisar = _nucleo_analisar
+    _agrupar = _nucleo_agrupar
+    _atualizar = _nucleo_atualizar
+    _equivalentes = _nucleo_equivalentes
+    _comparar = _nucleo_comparar
+    _forcar = _nucleo_forcar
+    _largura = _nucleo_largura
+    _mesclar = _nucleo_mesclar
+    _montar = _nucleo_montar
+    _ordenar = _nucleo_ordenar
+    _precisa = _nucleo_precisa
+    _valor = _nucleo_valor
 else:
-    analisar_comentario = _reserva_analisar
-    agrupar_comentario = _reserva_agrupar
-    atualizar_comentario = _reserva_atualizar
-    comentarios_equivalentes = _reserva_equivalentes
-    comparar_comentarios = _reserva_comparar
-    forcar_ordem_canonica_comentario = _reserva_forcar
-    largura_rotulo_comentario = _reserva_largura_rotulo
-    mesclar_comentario = _reserva_mesclar
-    montar_comentario = _reserva_montar
-    ordenar_comentario = _reserva_ordenar
-    precisa_canonicalizar_comentario = _reserva_precisa_canonicalizar
-    valor_do_slot_comentario = _reserva_valor_do_slot
+    _analisar = _reserva_analisar
+    _agrupar = _reserva_agrupar
+    _atualizar = _reserva_atualizar
+    _equivalentes = _reserva_equivalentes
+    _comparar = _reserva_comparar
+    _forcar = _reserva_forcar
+    _largura = _reserva_largura_rotulo
+    _mesclar = _reserva_mesclar
+    _montar = _reserva_montar
+    _ordenar = _reserva_ordenar
+    _precisa = _reserva_precisa_canonicalizar
+    _valor = _reserva_valor_do_slot
+
+analisar_comentario = _analisar
+agrupar_comentario = _agrupar
+comentarios_equivalentes = _equivalentes
+comparar_comentarios = _comparar
+largura_rotulo_comentario = _largura
+montar_comentario = _montar
+ordenar_comentario = _ordenar
+precisa_canonicalizar_comentario = _precisa
+valor_do_slot_comentario = _valor
+
+# Rótulo técnico compacto ("Letra:LRCLIB", legado MP3 que o inspect já
+# aceitava): sem o espaço, o parser tratava a fonte antiga como nota e
+# a troca de letra deixava duas indicações (devin-ai PR #141). A ponte
+# normaliza o legado antes de mesclar/forçar -- vale p/ o núcleo novo
+# e p/ a reserva --, inclusive o misto de quebras com " | " numa linha.
+_RE_ROTULO_COMPACTO = re.compile(
+    rf"^({_ROTULOS_LEGADO}):(?=[^\s/])", re.IGNORECASE
+)
+
+
+def _normalizar_legado(comentario: Any) -> Any:
+    """COMMENT com legado compacto/misto na forma que o parser lê."""
+    if comentario is None or isinstance(comentario, Mapping):
+        return comentario
+    segmentos: list[str] = []
+    for valor in _valores(comentario):
+        for linha in valor.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+            for trecho in _RE_CORTE_LEGADO.split(linha.strip()):
+                trecho = trecho.strip()
+                if trecho:
+                    segmentos.append(_RE_ROTULO_COMPACTO.sub(r"\1: ", trecho))
+    return "\n".join(segmentos)
+
+
+def _preservar_excedentes(antigo: Any, resultado: str) -> str:
+    """Link/máx. de OUTRO serviço no mesmo slot não some na mescla.
+
+    Biblioteca mista: ``Faixa Qobuz:`` e ``Faixa Tidal:`` ocupam o mesmo
+    slot 04.1 e a regra da duplicata (primeira ocorrência) apagava o
+    segundo serviço -- e a link tag dele junto (devin-ai PR #141). O
+    excedente de outro serviço é preservado no fim (categoria 08, na
+    ordem relativa), onde a derivação de link tags continua achando-o
+    pelo rótulo; duplicata do mesmo serviço continua valendo a
+    primeira. Idempotente: rodar de novo devolve o mesmo texto.
+    """
+    linhas_resultado = _analisar(resultado)
+    primeiras = _primeiras(linhas_resultado)
+    textos = {linha.texto for linha in linhas_resultado}
+    excedentes: list[str] = []
+    for linha in _analisar(_normalizar_legado(antigo)):
+        if not linha.tecnica or not linha.valor or linha.texto in textos:
+            continue
+        ocupante = primeiras.get(linha.slot)
+        if ocupante is None:
+            continue
+        servico = str(linha.servico_detectado or "").strip().casefold()
+        servico_ocupante = str(ocupante.servico_detectado or "").strip().casefold()
+        if servico and servico_ocupante and servico != servico_ocupante:
+            excedentes.append(linha.texto)
+            textos.add(linha.texto)
+    if not excedentes:
+        return resultado
+    return "\n".join([resultado, *excedentes]) if resultado else "\n".join(excedentes)
+
+
+def mesclar_comentario(antigo: Any, novo: Any = None, *, servico: str | None = None) -> str:
+    """Mescla por slot preservando excedente de outro serviço (ver acima)."""
+    resultado = _mesclar(_normalizar_legado(antigo), _normalizar_legado(novo), servico=servico)
+    return _preservar_excedentes(antigo, resultado)
+
+
+def atualizar_comentario(antigo: Any, *, servico: str | None = None, **valores: Any) -> str:
+    """``mesclar_comentario`` com os slots como palavras-chave."""
+    return mesclar_comentario(antigo, valores, servico=servico)
+
+
+def forcar_ordem_canonica_comentario(comentario: Any) -> str:
+    """Ordem canônica forçada (``tags``), sem perder outro serviço."""
+    resultado = _forcar(_normalizar_legado(comentario))
+    return _preservar_excedentes(comentario, resultado)
+
+
+def restaurar_excedentes(
+    path: str,
+    comentario: Any,
+    *,
+    aplicar_link_tags: bool = True,
+    remover_link_tags: Any = frozenset(),
+) -> bool:
+    """Regrava o COMMENT final se a gravação do núcleo derrubou excedente.
+
+    O ``gravar_tags`` do ultra-core novo ordena o COMMENT na escrita e
+    a deduplicação por slot derruba o link de outro serviço que a
+    ponte preservou no fim (biblioteca mista). Sem excedente, não toca
+    no arquivo; com excedente, o COMMENT final volta verbatim via
+    mutagen (FLAC ``COMMENT``, MP3 ``COMM``, M4A ``©cmt``), depois da
+    gravação normal -- link tags já derivadas do COMMENT final.
+    """
+    texto = "\n".join(_valores(comentario)).strip()
+    if not texto:
+        return False
+    linhas = _analisar(texto)
+    primeiras = _primeiras(linhas)
+    tem_excedente = any(
+        linha.tecnica
+        and linha.valor
+        and primeiras.get(linha.slot) is not linha
+        and str(linha.servico_detectado or "").strip()
+        and str(primeiras[linha.slot].servico_detectado or "").strip()
+        and str(linha.servico_detectado).strip().casefold()
+        != str(primeiras[linha.slot].servico_detectado).strip().casefold()
+        for linha in linhas
+        if linha.slot in primeiras
+    )
+    if not tem_excedente:
+        return False
+    import os
+
+    # Link tags derivadas do COMMENT final (com o excedente): a
+    # gravação do núcleo derivou do COMMENT já deduplicado por slot e
+    # a tag do outro serviço sumiria junto.
+    urls: dict[str, str] = {}
+    descricoes: dict[str, str] = {}
+    try:
+        from ultra_core.tags import urls_do_comentario
+
+        from tidal_dl.tags.metadata import vocabulario_tidal
+
+        vocabulario = vocabulario_tidal()
+        urls = urls_do_comentario(texto, vocabulario) if aplicar_link_tags else {}
+        urls = {campo: url for campo, url in urls.items() if campo not in remover_link_tags}
+        descricoes = {campo: descricao for _prefixo, campo, descricao in vocabulario.links}
+    except Exception:
+        urls = {}
+    ext = os.path.splitext(str(path))[1].lower()
+    if ext == ".flac":
+        from mutagen.flac import FLAC
+
+        audio_flac = FLAC(path)
+        audio_flac["COMMENT"] = [texto]
+        for campo, url in urls.items():
+            audio_flac[campo] = [url]
+        audio_flac.save()
+    elif ext in (".m4a", ".mp4"):
+        from mutagen.mp4 import MP4, MP4FreeForm
+
+        audio_mp4 = MP4(path)
+        audio_mp4["\xa9cmt"] = [texto]
+        for campo, url in urls.items():
+            audio_mp4[f"----:com.apple.iTunes:{campo}"] = [MP4FreeForm(url.encode("utf-8"))]
+        audio_mp4.save()
+    elif ext == ".mp3":
+        from mutagen.id3 import COMM, ID3, WXXX, ID3NoHeaderError
+
+        try:
+            tags = ID3(path)
+        except ID3NoHeaderError:
+            tags = ID3()
+        existentes = tags.getall("COMM")
+        if existentes:
+            existentes[0].text = [texto]
+            for extra in existentes[1:]:
+                tags.delall(f"COMM:{extra.desc}:{extra.lang}")
+        else:
+            tags.add(COMM(encoding=3, lang="eng", desc="", text=[texto]))
+        for campo, url in urls.items():
+            descricao = descricoes.get(campo, campo)
+            tags.delall(f"WXXX:{descricao}")
+            tags.add(WXXX(encoding=3, desc=descricao, url=url))
+        tags.save(path)
+    else:
+        return False
+    return True

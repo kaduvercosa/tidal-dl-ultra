@@ -725,6 +725,11 @@ def tag_flac(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, set
     gravar_tags(
         path, tags, capa=cover, opcoes=_opcoes_download(tags, settings), vocabulario=vocabulario_tidal()
     )
+    from tidal_dl.tags.comentario import restaurar_excedentes
+
+    restaurar_excedentes(
+        path, tags.get("COMMENT"), remover_link_tags=campos_desligados(settings)
+    )
 
 
 def tag_m4a(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None) -> None:
@@ -739,6 +744,11 @@ def tag_m4a(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, sett
     tags = _tags_com_comentario_mesclado(path, tags)
     gravar_tags(
         path, tags, capa=cover, opcoes=_opcoes_download(tags, settings), vocabulario=vocabulario_tidal()
+    )
+    from tidal_dl.tags.comentario import restaurar_excedentes
+
+    restaurar_excedentes(
+        path, tags.get("COMMENT"), remover_link_tags=campos_desligados(settings)
     )
 
 

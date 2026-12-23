@@ -770,6 +770,11 @@ def processar_arquivo(
         resultado.generos, resultado.genero_fonte = [], "removido"
     if not dry_run and mudancas:
         gravar_tags(path, dicionario, capa=None, opcoes=_opcoes(settings, remover), vocabulario=vocabulario)
+        from tidal_dl.tags.comentario import restaurar_excedentes
+
+        restaurar_excedentes(
+            path, dicionario.get("COMMENT"), remover_link_tags=_campos_desligados(settings)
+        )
     return resultado
 
 
@@ -913,13 +918,26 @@ def _dicionario_da_api(
                 if valor and valor != "?":
                     novos[slot] = valor
         if not getattr(settings, "no_link_tags", False):
+            from tidal_dl.tags.comentario import analisar_comentario
+
+            servicos_antigos = {
+                linha.slot: str(linha.servico_detectado or "").strip().casefold()
+                for linha in analisar_comentario(comentario_antigo)
+                if linha.tecnica and linha.valor
+            }
             for slot in ("faixa_servico", "album_servico", "artista_servico"):
                 if slot == "album_servico" and getattr(settings, "no_album_url_tag", False):
                     continue
-                if valor_do_slot_comentario(comentario_antigo, slot) is None:
-                    valor = valor_do_slot_comentario(montado, slot)
-                    if valor:
-                        novos[slot] = valor
+                # Slot ocupado por link de OUTRO serviço (biblioteca
+                # mista) não é link do Tidal presente: o do Tidal entra
+                # no slot e o outro é preservado como excedente (08).
+                if servicos_antigos.get(slot) in (None, "", "tidal") and (
+                    valor_do_slot_comentario(comentario_antigo, slot) is not None
+                ):
+                    continue
+                valor = valor_do_slot_comentario(montado, slot)
+                if valor:
+                    novos[slot] = valor
         if capa:
             from tidal_dl.tags.metadata import _tamanho_legivel
 
@@ -1508,6 +1526,15 @@ async def _processar_com_api(
                 capa=capa_bytes,
                 opcoes=_opcoes(settings, remover),
                 vocabulario=vocabulario,
+            )
+            from tidal_dl.tags.comentario import restaurar_excedentes
+
+            await executores.rodar(
+                "pos",
+                restaurar_excedentes,
+                path,
+                dicionario.get("COMMENT"),
+                remover_link_tags=frozenset(remover) | _campos_desligados(settings),
             )
             if diario is not None:
                 await executores.rodar("pos", diario.record, snap)
