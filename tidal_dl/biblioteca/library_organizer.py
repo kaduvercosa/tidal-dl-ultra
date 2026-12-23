@@ -13,6 +13,14 @@ caixa-insensível) acompanham e são renomeados junto; relacionados do
 tracklist, playlist) só acompanham quando a pasta inteira do álbum muda,
 preservando subpastas. Desconhecido e lixo de SO (``.DS_Store``,
 ``Thumbs.db``, ``.part``...) ficam no lugar, com aviso, mantendo a pasta.
+Faixa que é link simbólico nunca é movida (fica, com aviso, e os
+relacionados do álbum ficam com ela); link apontando para faixa que
+seria movida bloqueia o álbum para não quebrar o link, salvo
+renomeação só de caixa em volume que ignora caixa. ``Scans``/
+``Artwork`` com faixas próprias é álbum aninhado, não arte do externo,
+e ativo guardado na subpasta do disco segue as faixas para a pasta de
+disco canônica. Entre volumes a cópia vai para temporário no destino
+e só publica o nome final integral, sem truncado nem sobrescrever.
 Pasta esvaziada por esta execução (e pais vazios até, sem incluir, a
 raiz) é removida com ``os.rmdir`` revalidado na hora; raiz, symlink e
 pasta vazia pré-existente alheia nunca são apagados. A pasta
@@ -25,6 +33,7 @@ faça uma cópia independente antes da execução real.
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -601,6 +610,26 @@ def _pastas_criadas_previstas(root: str, moves: list[dict[str, str]]) -> list[st
     return sorted(criadas, key=lambda p: p.count(os.sep), reverse=True)
 
 
+def _so_muda_caixa(origem: str, destino: str) -> bool:
+    """Renomeação só de capitalização na mesma pasta, em volume que
+    ignora caixa (APFS/NTFS): o destino já resolve para a própria
+    origem, então atalho para ela continua válido (devin qobuz PR #95).
+    Em volume sensível à caixa o destino não existe e devolve False;
+    entrada distinta com a grafia do destino (hardlink) também."""
+    if os.path.dirname(os.path.abspath(origem)) != os.path.dirname(os.path.abspath(destino)):
+        return False
+    nome_origem = os.path.basename(origem)
+    nome_destino = os.path.basename(destino)
+    if nome_origem == nome_destino or nome_origem.casefold() != nome_destino.casefold():
+        return False
+    try:
+        if nome_destino in os.listdir(os.path.dirname(origem)):
+            return False
+        return os.path.samefile(origem, destino)
+    except OSError:
+        return False
+
+
 def _mp4s_do_indice(pasta: str) -> set[str]:
     """MP4 brutos (áudio) registrados no ``.tidal-faixas.json`` da pasta."""
     try:
@@ -639,9 +668,44 @@ def _plan_moves(
     blocked_roots: set[str] = set()
     album_dirs: dict[str, set[str]] = {}
     listagens: dict[str, list[str]] = {}
+    # Origens indexadas pela chave do álbum (devin qobuz PR #95: sem
+    # revarrer a biblioteca inteira para cada álbum ao decidir se ele
+    # sai inteiro) e destino de cada subpasta de disco, p/ os ativos
+    # dela seguirem as faixas mesmo trocando o nome (``Disc 1`` ->
+    # ``CD 01`` canônico do núcleo).
+    fontes_por_raiz: dict[str, list[str]] = {}
+    destino_por_disco: dict[str, dict[str, str]] = {}
 
     def key(path: str) -> str:
         return os.path.normcase(os.path.abspath(path))
+
+    # Faixa que é link simbólico nunca é movida (devin qobuz PR #95:
+    # entre volumes a cópia seguiria o link e o undo devolveria arquivo
+    # comum, não o link). Fica no lugar, com aviso, antes de ler tags;
+    # as demais faixas do álbum seguem e os relacionados do álbum
+    # ficam (álbum parcial), mantendo a pasta.
+    audio_original = audio
+    links_audio: list[str] = []
+    audio_real: list[str] = []
+    for _fonte in audio:
+        fontes_por_raiz.setdefault(key(_album_root(_fonte)), []).append(_fonte)
+        if os.path.islink(_fonte):
+            links_audio.append(_fonte)
+            motivo = "faixa é link simbólico; ficou no lugar (nunca é movida nem apagada)"
+            avisos.append({"source": _fonte, "reason": motivo, "_root": key(_album_root(_fonte))})
+            audit[key(_fonte)] = {
+                "source": _fonte,
+                "destination": None,
+                "source_dir": os.path.dirname(_fonte),
+                "status": "skipped",
+                "reason": motivo,
+                # Pulada por política, não por erro: aviso basta, o
+                # comando não sai com código de falha (devin qobuz PR #95).
+                "sem_erro": True,
+            }
+        else:
+            audio_real.append(_fonte)
+    audio = audio_real
 
     # 1ª passada: metadados + agregado real por pasta de álbum.
     metadados: dict[str, dict[str, Any]] = {}
@@ -693,6 +757,12 @@ def _plan_moves(
                 attrs_pasta=attrs_pasta,
             )
             album_dirs.setdefault(root_key, set()).add(key(album_dir))
+            if is_disc_folder(os.path.basename(os.path.dirname(source))):
+                relativo_destino = os.path.relpath(os.path.dirname(destination), album_dir)
+                if relativo_destino != ".":
+                    destino_por_disco.setdefault(root_key, {})[key(os.path.dirname(source))] = (
+                        relativo_destino
+                    )
             changed = key(source) != key(destination)
             audit[key(source)] = {
                 "source": source,
@@ -758,7 +828,7 @@ def _plan_moves(
                 break
             pasta = pai
 
-    for source in audio:
+    for source in audio_original:
         _marcar_com_audio(os.path.dirname(source))
     for atual, _dirs, arquivos in os.walk(root):
         if ".tidal-faixas.json" in arquivos and any(os.path.isfile(mp4) for mp4 in _mp4s_do_indice(atual)):
@@ -800,9 +870,7 @@ def _plan_moves(
         # Álbum parcial: faixa deste álbum que fica (já certa/bloqueada)
         # mantém os relacionados do álbum na pasta antiga.
         ficam = [
-            source
-            for source in audio
-            if key(_album_root(source)) == root_key and key(source) not in faixas_planejadas
+            source for source in fontes_por_raiz.get(root_key, []) if key(source) not in faixas_planejadas
         ]
         if ficam:
             avisos.append(
@@ -846,11 +914,11 @@ def _plan_moves(
                             "_root": root_key,
                         }
                     )
-                elif (
-                    key(caminho_dir) in pastas_com_audio
-                    and not is_disc_folder(nome_dir)
-                    and nome_dir.casefold() not in _ALBUM_SUBPASTAS
-                ):
+                elif key(caminho_dir) in pastas_com_audio and not is_disc_folder(nome_dir):
+                    # Fronteira de álbum vence o nome: ``Scans``/``Artwork``
+                    # com faixas próprias (inclusive só link ou MP4
+                    # indexado) é outro álbum, não arte deste
+                    # (devin qobuz PR #95).
                     avisos.append(
                         {
                             "source": caminho_dir,
@@ -905,7 +973,15 @@ def _plan_moves(
                         }
                     )
                     continue
-                destination = os.path.abspath(os.path.join(album_dir, relative))
+                destino_relativo = relative
+                partes_rel = relative.split(os.sep)
+                if len(partes_rel) > 1 and is_disc_folder(partes_rel[0]):
+                    disco_destino = destino_por_disco.get(root_key, {}).get(
+                        key(os.path.join(album_root, partes_rel[0]))
+                    )
+                    if disco_destino:
+                        destino_relativo = os.path.join(disco_destino, *partes_rel[1:])
+                destination = os.path.abspath(os.path.join(album_dir, destino_relativo))
                 if key(asset) == key(destination):
                     continue
                 planned.append(
@@ -918,6 +994,27 @@ def _plan_moves(
                     }
                 )
                 planned_sources.add(key(asset))
+
+    # Link preservado apontando para faixa que seria movida quebraria
+    # com a mudança: bloqueia o álbum da faixa referenciada, sem tocar
+    # no link (devin qobuz PR #95). Relativo, absoluto e biblioteca
+    # acessada por link caem no realpath dos dois lados.
+    faixas_por_origem = {
+        key(os.path.realpath(item["source"])): item for item in planned if item["tipo"] == "faixa"
+    }
+    for link in links_audio:
+        referenciada = faixas_por_origem.get(key(os.path.realpath(link)))
+        if referenciada is None or _so_muda_caixa(referenciada["source"], referenciada["destination"]):
+            continue
+        blocked_roots.add(referenciada["_root"])
+        errors.append(
+            {
+                "source": link,
+                "reason": "link simbólico aponta para faixa que seria "
+                f"movida ({os.path.basename(referenciada['source'])}); "
+                "álbum bloqueado para não quebrar o link",
+            }
+        )
 
     # Conflitos: dois arquivos para o mesmo destino (caixa-insensível, p/
     # Windows/APFS), destino ocupado por quem não está no plano, ou a
@@ -970,7 +1067,11 @@ def _plan_moves(
             record.setdefault("reason", "a pasta do álbum foi bloqueada para evitar movimentação parcial")
     known = {key(e["source"]) for e in errors}
     for record in audit.values():
-        if record["status"] == "skipped" and key(record["source"]) not in known:
+        if (
+            record["status"] == "skipped"
+            and not record.get("sem_erro")
+            and key(record["source"]) not in known
+        ):
             errors.append(
                 {
                     "source": record["source"],
@@ -1057,14 +1158,56 @@ def _move_no_replace(source: str, destination: str) -> None:
     # lexists: symlink quebrado no destino está ocupado, nunca é trocado.
     if os.path.lexists(destination):
         raise FileExistsError(destination)
-    os.makedirs(os.path.dirname(destination), exist_ok=True)
+    pasta_destino = os.path.dirname(destination)
+    os.makedirs(pasta_destino, exist_ok=True)
     try:
         os.rename(source, destination)
-    except OSError:
-        # Outro filesystem (NAS/USB): move sem sobrescrever.
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    # Outro volume (NAS/USB): copia para temporário exclusivo no volume
+    # de destino e só publica o nome final com a cópia integral — falha
+    # no meio (sem espaço) não deixa faixa truncada bloqueando o destino
+    # (devin qobuz PR #95). Publicar é link+unlink (nunca sobrescreve);
+    # onde link não existe (FAT/a-Shell), rename após reconferir o
+    # destino livre.
+    temporario = os.path.join(pasta_destino, f".~tidal-organize-dest-{uuid.uuid4().hex}")
+    try:
+        shutil.copy2(source, temporario)
         if os.path.lexists(destination):
-            raise FileExistsError(destination) from None
-        shutil.move(source, destination)
+            raise FileExistsError(destination)
+        try:
+            os.link(temporario, destination)
+        except OSError:
+            if os.path.lexists(destination):
+                raise FileExistsError(destination) from None
+            os.rename(temporario, destination)
+            temporario = ""
+    finally:
+        if temporario:
+            try:
+                os.remove(temporario)
+            except OSError:
+                logger.debug(
+                    "Não foi possível remover o temporário %s",
+                    temporario,
+                    exc_info=True,
+                )
+    try:
+        os.remove(source)
+    except OSError:
+        # Publicado mas origem não saiu: desfaz a publicação para a
+        # reversão não deixar cópia sem registro no destino.
+        try:
+            os.remove(destination)
+        except OSError:
+            logger.warning(
+                "Cópia publicada em %s e origem %s não removida",
+                destination,
+                source,
+            )
+        raise
 
 
 def _current_location(entry: dict[str, Any]) -> str | None:

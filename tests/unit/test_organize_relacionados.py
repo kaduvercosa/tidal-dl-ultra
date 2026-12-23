@@ -447,3 +447,275 @@ def test_mp4_bruto_leva_letra_e_album_aninhado_so_mp4_fica(tmp_path):
     assert (aninhado / ".tidal-faixas.json").is_file()
     assert not os.path.exists(os.path.join(destino, "Outro álbum"))
     assert any("aninhado" in a["reason"] for a in resultado["avisos"])
+
+
+# --- Paridade reversa com os reforços devin do qobuz PR #95 (2026-12-23) ---
+
+
+def test_album_aninhado_em_scans_nao_e_arte_do_externo(tmp_path):
+    # devin qobuz PR #95: Scans com faixas próprias é outro álbum; a capa
+    # dele não acompanha o álbum externo (antes a exceção de subpasta de
+    # arte levava a capa do aninhado junto).
+    raiz, pasta = _biblioteca(tmp_path)
+    scans = pasta / "Scans"
+    _flac(scans / "solto.flac", {"ALBUM": "Outro"})  # sem TITLE
+    (scans / "cover.jpg").write_bytes(b"capa do outro")
+    (pasta / "cover.jpg").write_bytes(b"capa deste")
+
+    resultado = _organize(raiz, tmp_path)
+    destino = _destino(resultado)
+    assert os.path.isfile(os.path.join(destino, "cover.jpg"))
+    assert (scans / "cover.jpg").read_bytes() == b"capa do outro"
+    assert (scans / "solto.flac").is_file()
+    assert not os.path.exists(os.path.join(destino, "Scans"))
+    assert any("aninhado" in a["reason"] for a in resultado["avisos"])
+
+
+def test_ativo_do_disco_segue_para_pasta_canonica(tmp_path):
+    # devin qobuz PR #95: cover em "Disc 1" recriava "Disc 1" ao lado do
+    # "CD 01" canônico das faixas.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "album-velho"
+    _flac(pasta / "Disc 1" / "velha1.flac", _tags("Um", "1", DISCNUMBER="1", DISCTOTAL="2"))
+    _flac(pasta / "Disc 2" / "velha2.flac", _tags("Dois", "1", DISCNUMBER="2", DISCTOTAL="2"))
+    (pasta / "Disc 1" / "cover.jpg").write_bytes(b"x")
+
+    resultado = _organize(raiz, tmp_path)
+    assert resultado["errors"] == 0
+    album = os.path.dirname(_destino(resultado))
+    assert os.path.isfile(os.path.join(album, "CD 01", "01. Um.flac"))
+    assert os.path.isfile(os.path.join(album, "CD 01", "cover.jpg"))
+    assert not os.path.exists(os.path.join(album, "Disc 1"))
+    assert not pasta.exists()
+
+
+def test_entre_volumes_falha_na_copia_nao_deixa_destino_truncado(tmp_path, monkeypatch):
+    # devin qobuz PR #95: shutil.move direto no nome final deixava cópia
+    # truncada bloqueando o destino após a reversão.
+    import errno
+    import shutil as shutil_mod
+
+    from tidal_dl.biblioteca import library_organizer as organizer
+
+    origem = tmp_path / "origem.flac"
+    origem.write_bytes(b"audio completo")
+    destino = tmp_path / "outro-volume" / "destino.flac"
+    rename_real = os.rename
+
+    def rename_exdev(src, dst):
+        if os.path.abspath(dst) == os.path.abspath(destino):
+            raise OSError(errno.EXDEV, "outro volume")
+        return rename_real(src, dst)
+
+    def copia_que_falha(src, dst, *args, **kwargs):
+        with open(dst, "wb") as fh:
+            fh.write(b"truncado")
+        raise OSError(errno.ENOSPC, "sem espaço")
+
+    monkeypatch.setattr(organizer.os, "rename", rename_exdev)
+    monkeypatch.setattr(shutil_mod, "copy2", copia_que_falha)
+    with pytest.raises(OSError):
+        organizer._move_no_replace(str(origem), str(destino))
+    assert origem.read_bytes() == b"audio completo"  # original intacto
+    assert not destino.exists()  # nada truncado no nome final
+    assert list(destino.parent.iterdir()) == []  # temporário limpo
+
+
+def test_entre_volumes_copia_integral_publica_sem_sobrescrever(tmp_path, monkeypatch):
+    import errno
+
+    from tidal_dl.biblioteca import library_organizer as organizer
+
+    origem = tmp_path / "origem.flac"
+    origem.write_bytes(b"audio completo")
+    destino = tmp_path / "outro-volume" / "destino.flac"
+    rename_real = os.rename
+
+    def rename_exdev(src, dst):
+        if os.path.abspath(dst) == os.path.abspath(destino):
+            raise OSError(errno.EXDEV, "outro volume")
+        return rename_real(src, dst)
+
+    monkeypatch.setattr(organizer.os, "rename", rename_exdev)
+    organizer._move_no_replace(str(origem), str(destino))
+    assert destino.read_bytes() == b"audio completo"
+    assert not origem.exists()
+    assert [p.name for p in destino.parent.iterdir()] == ["destino.flac"]
+
+
+def test_faixa_symlink_fica_e_nao_vira_copia(tmp_path):
+    # devin qobuz PR #95 rodada 2: entre volumes a cópia seguiria o link e
+    # o undo devolveria arquivo comum. Link nunca é movido nem apagado.
+    raiz, pasta = _biblioteca(tmp_path)
+    referencia = tmp_path / "referencia.flac"
+    _flac(referencia, _tags("Dois", "2"))
+    (pasta / "velha2.flac").unlink()
+    try:
+        os.symlink(referencia, pasta / "velha2.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+    (pasta / "cover.jpg").write_bytes(b"x")
+
+    resultado = _organize(raiz, tmp_path)
+    destino = _destino(resultado)
+    assert os.path.isfile(os.path.join(destino, "01. Um.flac"))
+    assert os.path.islink(pasta / "velha2.flac")  # continua link, no lugar
+    assert os.path.realpath(pasta / "velha2.flac") == os.path.realpath(referencia)
+    assert (pasta / "cover.jpg").is_file()  # álbum parcial: capa fica
+    assert resultado["skipped_tracks"] == 1
+    assert resultado["errors"] == 0  # preservar link é aviso, não falha
+    assert any("link simbólico" in a["reason"] for a in resultado["avisos"])
+
+    desfeito = undo_run(str(tmp_path / "config"), "last")
+    assert desfeito["restored"] >= 1
+    assert os.path.islink(pasta / "velha2.flac")
+
+
+def test_album_aninhado_so_com_link_mantem_a_capa(tmp_path):
+    # devin qobuz PR #95 rodada 3: álbum aninhado só de links sumia do
+    # índice de pastas com áudio e a capa dele ia para o álbum externo.
+    raiz, pasta = _biblioteca(tmp_path)
+    referencia = tmp_path / "referencia.flac"
+    _flac(referencia, _tags("Solto", "1", ALBUM="Outro"))
+    scans = pasta / "Scans"
+    scans.mkdir()
+    try:
+        os.symlink(referencia, scans / "01.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+    (scans / "cover.jpg").write_bytes(b"capa do aninhado")
+
+    resultado = _organize(raiz, tmp_path)
+    destino = _destino(resultado)
+    assert os.path.isfile(os.path.join(destino, "01. Um.flac"))
+    assert (scans / "cover.jpg").read_bytes() == b"capa do aninhado"
+    assert os.path.islink(scans / "01.flac")
+    assert not os.path.exists(os.path.join(destino, "Scans"))
+
+
+@pytest.mark.parametrize("relativo", [True, False])
+def test_link_para_faixa_que_moveria_bloqueia_album(tmp_path, relativo):
+    # devin qobuz PR #95 rodada 3: mover a faixa referenciada quebraria o
+    # link preservado; o álbum bloqueia e nada se move.
+    raiz, pasta = _biblioteca(tmp_path)
+    alvo = "velha1.flac" if relativo else str(pasta / "velha1.flac")
+    try:
+        os.symlink(alvo, pasta / "atalho.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+
+    resultado = _organize(raiz, tmp_path)
+    assert resultado["moved"] == 0
+    assert resultado["errors"] >= 1
+    assert (pasta / "velha1.flac").is_file()
+    assert (pasta / "velha2.flac").is_file()
+    assert os.path.islink(pasta / "atalho.flac")
+    assert any("não quebrar o link" in e["reason"] for e in resultado["error_details"])
+
+
+def test_biblioteca_por_symlink_atalho_para_faixa_bloqueia(tmp_path):
+    # devin qobuz PR #95 rodada 4: raiz acessada por link simbólico — o
+    # alvo resolvido do atalho tem o prefixo físico, a origem planejada
+    # o do link; sem realpath dos dois lados o bloqueio não encontrava.
+    raiz_real, pasta = _biblioteca(tmp_path)
+    try:
+        os.symlink("velha1.flac", pasta / "atalho.flac")
+        raiz_link = tmp_path / "musica-link"
+        os.symlink(raiz_real, raiz_link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+
+    resultado = _organize(raiz_link, tmp_path)
+    assert resultado["moved"] == 0
+    assert resultado["errors"] >= 1
+    assert (pasta / "velha1.flac").is_file()
+    assert os.path.islink(pasta / "atalho.flac")
+
+
+def test_renomeacao_so_de_caixa_nao_bloqueia_atalho(tmp_path, monkeypatch):
+    # devin qobuz PR #95 rodada 4: em volume que ignora caixa (APFS),
+    # trocar só a capitalização mantém o atalho válido; não bloqueia. O
+    # helper é dublado para simular o volume insensível neste sistema.
+    from tidal_dl.biblioteca import library_organizer as organizer
+
+    raiz = tmp_path / "musica"
+    pasta = raiz / "Art" / "Alb"
+    _flac(pasta / "01. faixa.flac", _tags("Faixa", "1"))
+    try:
+        os.symlink("01. faixa.flac", pasta / "favorita.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+    monkeypatch.setattr(organizer, "_so_muda_caixa", lambda _o, _d: True)
+
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title}")
+    assert resultado["errors"] == 0
+    assert (pasta / "01. Faixa.flac").is_file()
+    assert os.path.islink(pasta / "favorita.flac")
+
+
+def test_destinos_diferentes_na_mesma_pasta_bloqueiam_sem_mover_capa(tmp_path):
+    # Paridade qobuz PR #95 (já valia aqui): faixas da mesma pasta com
+    # álbuns/destinos diferentes — não dá para saber de quem é a capa; o
+    # álbum inteiro bloqueia, nada parcial.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "album-velho"
+    _flac(pasta / "velha1.flac", _tags("Um", "1"))
+    _flac(pasta / "velha2.flac", _tags("Dois", "1", ALBUM="Outro"))
+    (pasta / "cover.jpg").write_bytes(b"x")
+
+    resultado = _organize(raiz, tmp_path)
+    assert resultado["errors"] >= 1 and resultado["moved"] == 0
+    assert (pasta / "velha1.flac").is_file()
+    assert (pasta / "velha2.flac").is_file()
+    assert (pasta / "cover.jpg").is_file()
+
+
+def test_conflito_caixa_insensivel_bloqueia_sem_perder(tmp_path):
+    # Paridade qobuz PR #95 (já valia aqui): destinos que só diferem na
+    # caixa colidem em Windows/APFS; bloqueia sem perder faixa.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "album-velho"
+    _flac(pasta / "velha1.flac", _tags("Um", "1"))
+    _flac(pasta / "velha2.flac", _tags("UM", "1"))
+
+    resultado = _organize(raiz, tmp_path)
+    assert resultado["errors"] >= 1 and resultado["moved"] == 0
+    assert (pasta / "velha1.flac").is_file()
+    assert (pasta / "velha2.flac").is_file()
+
+
+def test_multi_disco_qualidade_mista_uma_pasta_de_album(tmp_path):
+    # Paridade qobuz PR #95 (já valia aqui): agregado do álbum inteiro
+    # (não por pasta física de disco) — qualidade mista entre discos gera
+    # uma pasta só, sem bloquear o álbum.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "album-velho"
+
+    def flac_bits(caminho, tags, bits, taxa):
+        info = (
+            struct.pack(">HH", 4096, 4096)
+            + (0).to_bytes(3, "big")
+            + (0).to_bytes(3, "big")
+            + ((taxa << 44) | (1 << 41) | ((bits - 1) << 36)).to_bytes(8, "big")
+            + bytes(16)
+        )
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+        gravar_tags(str(caminho), tags)
+
+    flac_bits(pasta / "CD 01" / "velha1.flac", _tags("Um", "1", DISCNUMBER="1", DISCTOTAL="2"), 16, 44100)
+    flac_bits(pasta / "CD 02" / "velha2.flac", _tags("Dois", "1", DISCNUMBER="2", DISCTOTAL="2"), 24, 96000)
+    (pasta / "cover.jpg").write_bytes(b"x")
+
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title} [{quality_tag}]")
+    assert resultado["errors"] == 0
+    albuns = {
+        os.path.dirname(os.path.dirname(m["destination"]))
+        for m in resultado["changes"]
+        if m["tipo"] == "faixa"
+    }
+    assert len(albuns) == 1  # uma pasta só, com a qualidade mista real
+    album = albuns.pop()
+    assert "24" in album and "96" in album and "16" in album and "44.1" in album
+    assert os.path.isfile(os.path.join(album, "cover.jpg"))
+    assert not pasta.exists()
