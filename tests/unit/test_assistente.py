@@ -8,6 +8,7 @@ cor/login quando interrompido.
 import asyncio
 import builtins
 import os
+import sys
 import time
 from types import SimpleNamespace
 
@@ -376,7 +377,10 @@ def test_cancelamento_da_autorizacao_volta_ao_menu(tmp_path, monkeypatch):
         with pytest.raises(assistente.VoltarMenuLogin):
             await tarefa
 
-    asyncio.run(cenario_sigint())
+    if sys.platform != "win32":
+        # No Windows, os.kill(SIGINT) não entrega o sinal como no POSIX
+        # (sem console no CI); o tratador vale para o Ctrl+C real.
+        asyncio.run(cenario_sigint())
 
     async def cenario_externo():
         tarefa = asyncio.create_task(
