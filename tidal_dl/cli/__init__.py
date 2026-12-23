@@ -1537,6 +1537,20 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         command == "dl"
         and _fila_assistente.TOKEN in _expand_sources(getattr(args, "SOURCE", []))
     )
+    if fluxo_fila and first_run and sys.stdin.isatty() and not getattr(args, "atalho", False):
+        # Mas fila com item nativo deste perfil, em terminal interativo,
+        # merece o assistente (login) antes de marcar o item como falho.
+        fontes = _expand_sources(getattr(args, "SOURCE", []) or getattr(args, "items", []))
+        perfil_ativo = perfil.nome_ativo() or ""
+        precisa_local = any(
+            _fila_assistente.programa_do_link(f) == "tidal"
+            for f in fontes
+            if f != _fila_assistente.TOKEN
+        ) or any(
+            item.dono == "tidal" and item.perfil == perfil_ativo
+            for item in _fila_assistente.Fila().pendentes()
+        )
+        fluxo_fila = not precisa_local
     sem_assistente = fluxo_fila or command in (
         "config",
         "cfg",
