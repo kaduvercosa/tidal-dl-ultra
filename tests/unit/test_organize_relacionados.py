@@ -823,3 +823,30 @@ def test_hardlink_de_faixa_organizada_nao_bloqueia_outro_album(tmp_path):
     assert any("destino já existe" in e["reason"] for e in resultado["error_details"])
     assert (pasta_a / "01. Um.flac").is_file()
     assert os.path.islink(pasta_a / "atalho.flac")
+
+
+def test_link_alvo_unicode_decomposto_bloqueia(tmp_path, monkeypatch):
+    # devin PR #139: no APFS, acento composto e decomposto são a mesma
+    # entrada; o índice normaliza NFC antes de confirmar a identidade.
+    # samefile é dublado para simular o volume insensível neste sistema.
+    import unicodedata
+
+    raiz, pasta = _biblioteca(tmp_path)
+    (pasta / "velha1.flac").rename(pasta / "Café.flac")
+    alvo_nfd = unicodedata.normalize("NFD", "Café.flac")
+    try:
+        os.symlink(alvo_nfd, pasta / "atalho.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+    samefile_real = os.path.samefile
+
+    def samefile_apfs(a, b):
+        if {os.path.basename(a), os.path.basename(b)} == {"atalho.flac", "Café.flac"}:
+            return True
+        return samefile_real(a, b)
+
+    monkeypatch.setattr(os.path, "samefile", samefile_apfs)
+    resultado = _organize(raiz, tmp_path)
+    assert resultado["moved"] == 0
+    assert (pasta / "Café.flac").is_file()
+    assert any("não quebrar o link" in e["reason"] for e in resultado["error_details"])

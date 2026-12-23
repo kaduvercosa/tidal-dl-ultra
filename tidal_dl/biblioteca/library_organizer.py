@@ -41,6 +41,7 @@ import re
 import shutil
 import tempfile
 import time
+import unicodedata
 import uuid
 from collections import Counter
 from pathlib import Path
@@ -1016,13 +1017,19 @@ def _plan_moves(
     faixas_por_origem = {
         key(os.path.realpath(item["source"])): item for item in planned if item["tipo"] == "faixa"
     }
+
     # Índice por grafia dobrada: só candidatos com o mesmo caminho a
     # menos da caixa são conferidos, sem varrer todas as faixas por
     # atalho (devin PR #139).
+    def grafia(caminho: str) -> str:
+        # NFC + casefold: no APFS, acento composto e decomposto são a
+        # mesma entrada (devin PR #139).
+        return unicodedata.normalize("NFC", key(caminho)).casefold()
+
     faixas_por_grafia: dict[str, list[dict[str, str]]] = {}
     for item in planned:
         if item["tipo"] == "faixa":
-            faixas_por_grafia.setdefault(key(os.path.realpath(item["source"])).casefold(), []).append(item)
+            faixas_por_grafia.setdefault(grafia(os.path.realpath(item["source"])), []).append(item)
     for link in links_audio:
         alvo = os.path.realpath(link)
         referenciada = faixas_por_origem.get(key(alvo))
@@ -1033,11 +1040,11 @@ def _plan_moves(
             # pela identidade bloqueia — hardlink em outra pasta/nome é
             # outra entrada e continua válido se esta mover (devin
             # PR #139).
-            for item in faixas_por_grafia.get(key(alvo).casefold(), []):
+            for item in faixas_por_grafia.get(grafia(alvo), []):
                 origem = os.path.realpath(item["source"])
-                if os.path.dirname(origem).casefold() != os.path.dirname(alvo).casefold():
+                if grafia(os.path.dirname(origem)) != grafia(os.path.dirname(alvo)):
                     continue
-                if os.path.basename(origem).casefold() != os.path.basename(alvo).casefold():
+                if grafia(os.path.basename(origem)) != grafia(os.path.basename(alvo)):
                     continue
                 try:
                     if os.path.samefile(link, item["source"]):
