@@ -639,3 +639,93 @@ def test_offline_pipe_fechado_para_cedo(tmp_path, monkeypatch):
         )
     convertidos = [p for p in arquivos if ler_tags(p)["GENRE"] == ["Rock", "Pop"]]
     assert len(convertidos) == 1  # só o primeiro; o resto nem foi tocado
+
+
+def test_disco_unicode_decimal_casa_faixa_certa_sem_id_de_faixa(tmp_path, capsys):
+    # DISCNUMBER=２ (decimal Unicode) vale 2: sem ID de faixa, casa a
+    # faixa 1 do disco 2, não a do disco 1.
+    album = _album(999, number_of_volumes=2, number_of_tracks=2)
+    tracks = [
+        _track(101, 999, track_number=1, volume_number=1, title="Disco Um"),
+        _track(201, 999, track_number=1, volume_number=2, title="Disco Dois"),
+    ]
+    path = flac_minimo(tmp_path / "d2.flac")
+    gravar_tags(
+        path,
+        {
+            "TITLE": "Velha",
+            "TRACKNUMBER": "1",
+            "DISCNUMBER": "２",
+            "TIDALALBUMID": "999",
+        },
+        vocabulario=vocabulario_tidal(),
+    )
+    rc = _rodar(tmp_path, ApiFalsa([album], tracks))
+    assert rc == 0
+    tags = ler_tags(path)
+    assert tags["TITLE"] == ["Disco Dois"]
+    assert tags["DISCNUMBER"] == ["2"]
+
+
+def test_pipe_fechado_nao_deixa_gravacao_fora_do_diario(tmp_path, monkeypatch):
+    # 2 workers offline: o primeiro bloco detecta o pipe fechado com a
+    # segunda gravação em andamento; ela termina E entra no diário
+    # (--undo restaura os dois), em vez de ficar alterada sem registro.
+    import threading
+
+    from tidal_dl.tags import tags_cmd as tags_cmd_mod
+
+    for nome in ("a.flac", "b.flac"):
+        gravar_tags(
+            flac_minimo(tmp_path / nome),
+            {"TITLE": nome, "GENRE": "Rock, Pop"},
+            opcoes=SEM_QUEBRA,
+        )
+    real_processar = tags_cmd_mod.processar_arquivo
+    b_comecou = threading.Event()
+    liberar_b = threading.Event()
+
+    def processar_lento(path, **kwargs):
+        if path.endswith("b.flac"):
+            b_comecou.set()
+            liberar_b.wait(timeout=10)
+        else:
+            b_comecou.wait(timeout=10)  # garante os dois em andamento
+        return real_processar(path, **kwargs)
+
+    monkeypatch.setattr(tags_cmd_mod, "processar_arquivo", processar_lento)
+    real_ap = ui.apresentacao()
+
+    class SemLeitor:
+        def __init__(self):
+            self.chamadas = 0
+
+        def __getattr__(self, nome):
+            return getattr(real_ap, nome)
+
+        def emitir(self, texto, *args, **kwargs):
+            self.chamadas += 1
+            if self.chamadas > 1:
+                threading.Timer(0.3, liberar_b.set).start()
+                raise BrokenPipeError
+            real_ap.emitir(texto, *args, **kwargs)
+
+    monkeypatch.setattr(ui, "apresentacao", SemLeitor)
+    journal = tmp_path / "journal"
+    with pytest.raises(BrokenPipeError):
+        asyncio.run(
+            cmd_tags(
+                _args(DIR=str(tmp_path), offline=True, tags_only=False, max_workers=2, no_undo=False),
+                directory=str(tmp_path),
+                api=None,
+                settings=TidalDLSettings(multi_value_tags=True),
+                journal_base=str(journal),
+            )
+        )
+    assert ler_tags(str(tmp_path / "b.flac"))["GENRE"] == ["Rock", "Pop"]
+    registros = "".join(
+        arquivo.read_text(encoding="utf-8", errors="ignore")
+        for arquivo in journal.rglob("*")
+        if arquivo.is_file()
+    )
+    assert "a.flac" in registros and "b.flac" in registros

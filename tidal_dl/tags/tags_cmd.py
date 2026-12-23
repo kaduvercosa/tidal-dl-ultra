@@ -305,7 +305,7 @@ def extrair_ids(tags: dict[str, list[str]]) -> tuple[Optional[int], Optional[int
     def _id(chave: str, padrao: re.Pattern) -> Optional[int]:
         for valor in tags.get(chave, []):
             texto = str(valor).strip()
-            if texto.isascii() and texto.isdigit():
+            if texto.isdecimal():
                 return int(texto)
         for fonte in ("TIDAL_TRACK_URL", "TIDAL_ALBUM_URL", "COMMENT"):
             for valor in tags.get(fonte, []):
@@ -315,6 +315,32 @@ def extrair_ids(tags: dict[str, list[str]]) -> tuple[Optional[int], Optional[int
         return None
 
     return _id("TIDALTRACKID", _RE_TRACK_URL), _id("TIDALALBUMID", _RE_ALBUM_URL)
+
+
+async def _aguardar_sem_perder(coro: Any) -> Any:
+    """Espera a operação terminar mesmo sob cancelamento do worker.
+
+    A gravação roda numa thread que o cancelamento não interrompe:
+    sem isto, um BrokenPipe/Ctrl+C cancelando o worker entre gravar e
+    registrar no diário deixava o arquivo alterado fora do ``--undo``.
+    A operação já iniciada (snapshot + gravação + registro) termina e
+    só então o cancelamento é relançado; itens ainda na fila seguem
+    cancelados pelo pool.
+    """
+    tarefa = asyncio.ensure_future(coro)
+    cancelado = False
+    while not tarefa.done():
+        try:
+            await asyncio.shield(tarefa)
+        except asyncio.CancelledError:
+            cancelado = True
+    if cancelado:
+        # Consome o resultado/erro da operação concluída e relança o
+        # cancelamento: quem chamou não segue como se nada tivesse sido.
+        if not tarefa.cancelled():
+            tarefa.exception()  # marca como recuperada, sem mascarar o cancelamento
+        raise asyncio.CancelledError
+    return tarefa.result()
 
 
 def _genero_para_gravar(generos: list[str], settings: Any = None) -> Any:
@@ -335,7 +361,7 @@ def _int_tag(antes: dict[str, list[str]], chave: str) -> Optional[int]:
     valores = antes.get(chave) or []
     if valores:
         numero = str(valores[0]).split("/")[0].strip()
-        if numero.isascii() and numero.isdigit():
+        if numero.isdecimal():
             return int(numero)
     return None
 
@@ -1169,22 +1195,27 @@ async def _processar_com_api(
             )
             _preencher_info_local(resultado_sem_id, antes)
             return resultado_sem_id
-        snap = (
-            await executores.rodar("pos", diario.snapshot, path)
-            if diario is not None and not dry_run
-            else None
-        )
-        resultado = await executores.rodar(
-            "pos",
-            processar_arquivo,
-            path,
-            dry_run=dry_run,
-            settings=settings,
-            calcular_replaygain=calcular_replaygain,
-            replaygain_tolerante=replaygain_tolerante,
-        )
-        if diario is not None and not dry_run:
-            await executores.rodar("pos", diario.record, snap)
+
+        async def _gravar_local() -> ResultadoArquivo:
+            snap = (
+                await executores.rodar("pos", diario.snapshot, path)
+                if diario is not None and not dry_run
+                else None
+            )
+            resultado_local = await executores.rodar(
+                "pos",
+                processar_arquivo,
+                path,
+                dry_run=dry_run,
+                settings=settings,
+                calcular_replaygain=calcular_replaygain,
+                replaygain_tolerante=replaygain_tolerante,
+            )
+            if diario is not None and not dry_run:
+                await executores.rodar("pos", diario.record, snap)
+            return resultado_local
+
+        resultado = await _aguardar_sem_perder(_gravar_local())
         resultado.status = "sem_id"
         if modo == "both":
             resultado.capa_detalhe = "sem ID do Tidal nas tags: capa não pesquisada"
@@ -1407,18 +1438,22 @@ async def _processar_com_api(
         resultado.genero_fonte = "arquivo" if generos_anteriores else ""
         resultado.genero_sem_fonte = quer_genero
     if not dry_run and gravado:
-        snap = await executores.rodar("pos", diario.snapshot, path) if diario is not None else None
-        await executores.rodar(
-            "pos",
-            gravar_tags,
-            path,
-            dicionario,
-            capa=capa_bytes,
-            opcoes=_opcoes(settings, remover),
-            vocabulario=vocabulario,
-        )
-        if diario is not None:
-            await executores.rodar("pos", diario.record, snap)
+
+        async def _gravar_api() -> None:
+            snap = await executores.rodar("pos", diario.snapshot, path) if diario is not None else None
+            await executores.rodar(
+                "pos",
+                gravar_tags,
+                path,
+                dicionario,
+                capa=capa_bytes,
+                opcoes=_opcoes(settings, remover),
+                vocabulario=vocabulario,
+            )
+            if diario is not None:
+                await executores.rodar("pos", diario.record, snap)
+
+        await _aguardar_sem_perder(_gravar_api())
     return resultado
 
 
@@ -2097,22 +2132,27 @@ async def cmd_tags(
                 )
                 _preencher_info_local(resultado, antes)
             else:
-                snap = (
-                    await executores.rodar("pos", diario.snapshot, path)
-                    if diario is not None and not dry
-                    else None
-                )
-                resultado = await executores.rodar(
-                    "pos",
-                    processar_arquivo,
-                    path,
-                    dry_run=dry,
-                    settings=settings,
-                    calcular_replaygain=calcular_replaygain,
-                    replaygain_tolerante=replaygain_tolerante,
-                )
-                if diario is not None and not dry:
-                    await executores.rodar("pos", diario.record, snap)
+
+                async def _gravar_offline() -> ResultadoArquivo:
+                    snap = (
+                        await executores.rodar("pos", diario.snapshot, path)
+                        if diario is not None and not dry
+                        else None
+                    )
+                    resultado_local = await executores.rodar(
+                        "pos",
+                        processar_arquivo,
+                        path,
+                        dry_run=dry,
+                        settings=settings,
+                        calcular_replaygain=calcular_replaygain,
+                        replaygain_tolerante=replaygain_tolerante,
+                    )
+                    if diario is not None and not dry:
+                        await executores.rodar("pos", diario.record, snap)
+                    return resultado_local
+
+                resultado = await _aguardar_sem_perder(_gravar_offline())
                 if modo == "both":
                     resultado.capa_detalhe = "sem login/API: capa não pesquisada"
         except Exception as exc:
