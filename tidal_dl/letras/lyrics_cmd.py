@@ -134,7 +134,10 @@ def read_audio_info(path: str) -> AudioInfo:
                 brutas[str(frame.desc).upper()] = [str(frame.url)]
             comm = tags.getall("COMM")
             if comm:
-                brutas["COMMENT"] = [str(comm[0].text[0])] if comm[0].text else []
+                principal = next(
+                    (f for f in comm if not str(f.desc or "").strip()), comm[0]
+                )
+                brutas["COMMENT"] = [str(t) for t in (principal.text or [])]
             if uslt and getattr(uslt[0], "desc", ""):
                 # No MP3 a fonte é a descrição do USLT (ver write_lyrics).
                 brutas.setdefault("LYRICS_SOURCE", [str(uslt[0].desc)])
@@ -283,8 +286,16 @@ def write_lyrics(
                     None,
                 )
                 if comm is not None:
-                    atual = next((str(t) for t in comm.text if str(t).strip()), "")
-                    comm.text = [atualizar_comentario(atual, servico="Tidal", letra=linha)]
+                    # Todos os valores do frame (undo pode restaurar
+                    # links em valores separados): só o primeiro
+                    # apagava os demais (devin PR #141 rodada 3).
+                    comm.text = [
+                        atualizar_comentario(
+                            [str(t) for t in (comm.text or [])],
+                            servico="Tidal",
+                            letra=linha,
+                        )
+                    ]
                 else:
                     tags.add(COMM(encoding=3, lang="eng", desc="", text=[linha]))
         tags.save(path)

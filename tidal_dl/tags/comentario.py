@@ -229,8 +229,32 @@ def _classificar(rotulo: str, valor: str = "") -> tuple[str, str]:
             return slot, sufixo
     pelado = _ROTULOS_LINK_PELADOS.get(normalizado)
     if pelado and str(valor).strip().startswith(("http://", "https://")):
-        return pelado, ""
+        # Rótulo genérico ("Faixa:"): o serviço vem da URL, senão a
+        # mescla trata o slot como preenchido por serviço desconhecido
+        # e apaga o link do outro serviço (devin PR #141 rodada 3).
+        return pelado, servico_da_url(valor)
     return "notas", ""
+
+
+def servico_da_url(valor: Any) -> str:
+    """Serviço dono de uma URL de link ("" se não reconhecido)."""
+    texto = str(valor or "").strip().casefold()
+    for marca, nome in (
+        ("tidal.com", "Tidal"),
+        ("qobuz.com", "Qobuz"),
+        ("deezer.com", "Deezer"),
+        ("music.amazon.", "Amazon Music"),
+        ("amazon.", "Amazon Music"),
+    ):
+        if marca in texto:
+            return nome
+    return ""
+
+
+def servico_da_linha(linha: Any) -> str:
+    """Serviço da linha: rótulo, ou URL quando o rótulo é genérico."""
+    detectado = str(getattr(linha, "servico_detectado", "") or "").strip()
+    return detectado or servico_da_url(getattr(linha, "valor", ""))
 
 
 def _valores(comentario: Any) -> list[str]:
@@ -245,9 +269,6 @@ def _valores(comentario: Any) -> list[str]:
     return [str(comentario)]
 
 
-_RE_INICIO_TECNICO = re.compile(rf"^(?:{_ROTULOS_LEGADO}):", re.IGNORECASE)
-
-
 def _dividir_pipe(linha: str) -> list[str]:
     """Pipe legado só separa linha que já começa técnica (devin PR #141).
 
@@ -258,7 +279,16 @@ def _dividir_pipe(linha: str) -> list[str]:
     """
     texto = linha.strip()
     primeiro = texto.split(" | ", 1)[0].strip()
-    if _RE_INICIO_TECNICO.match(texto) or _normalizar(primeiro) in _SERVICOS:
+    # O primeiro trecho é classificado pelo mesmo reconhecedor dos
+    # campos (Maximum on Tidal:/Hi-resolution: inclusive), não por uma
+    # lista paralela que fica para trás (devin PR #141 rodada 3).
+    casamento = _RE_LINHA_ROTULADA.match(primeiro)
+    tecnico = bool(
+        casamento
+        and _classificar(casamento.group(1).strip(), (casamento.group(2) or "").strip())[0]
+        != "notas"
+    )
+    if tecnico or _normalizar(primeiro) in _SERVICOS:
         return _RE_CORTE_LEGADO.split(texto)
     return [texto] if texto else []
 
@@ -688,8 +718,8 @@ def _preservar_excedentes(antigo: Any, resultado: str) -> str:
         ocupante = primeiras.get(linha.slot)
         if ocupante is None:
             continue
-        servico = str(linha.servico_detectado or "").strip().casefold()
-        servico_ocupante = str(ocupante.servico_detectado or "").strip().casefold()
+        servico = servico_da_linha(linha).casefold()
+        servico_ocupante = servico_da_linha(ocupante).casefold()
         if servico and servico_ocupante and servico != servico_ocupante:
             excedentes.append(linha.texto)
             textos.add(linha.texto)
@@ -741,10 +771,10 @@ def restaurar_excedentes(
         linha.tecnica
         and linha.valor
         and primeiras.get(linha.slot) is not linha
-        and str(linha.servico_detectado or "").strip()
-        and str(primeiras[linha.slot].servico_detectado or "").strip()
-        and str(linha.servico_detectado).strip().casefold()
-        != str(primeiras[linha.slot].servico_detectado).strip().casefold()
+        and servico_da_linha(linha)
+        and servico_da_linha(primeiras[linha.slot])
+        and servico_da_linha(linha).casefold()
+        != servico_da_linha(primeiras[linha.slot]).casefold()
         for linha in linhas
         if linha.slot in primeiras
     )

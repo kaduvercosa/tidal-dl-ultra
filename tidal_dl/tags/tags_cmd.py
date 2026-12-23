@@ -918,13 +918,13 @@ def _dicionario_da_api(
                 if valor and valor != "?":
                     novos[slot] = valor
         if not getattr(settings, "no_link_tags", False):
-            from tidal_dl.tags.comentario import analisar_comentario
+            from tidal_dl.tags.comentario import analisar_comentario, servico_da_linha
 
             servicos_antigos: dict[str, set[str]] = {}
             for linha in analisar_comentario(comentario_antigo):
                 if linha.tecnica and linha.valor:
                     servicos_antigos.setdefault(linha.slot, set()).add(
-                        str(linha.servico_detectado or "").strip().casefold()
+                        servico_da_linha(linha).casefold()
                     )
             for slot in ("faixa_servico", "album_servico", "artista_servico"):
                 if slot == "album_servico" and getattr(settings, "no_album_url_tag", False):

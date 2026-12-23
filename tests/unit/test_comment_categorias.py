@@ -629,3 +629,63 @@ def test_misto_api_nao_troca_link_tidal_existente_em_nenhuma_ordem():
         )
         assert "https://listen.tidal.com/track/123" in tags["COMMENT"], antigo
         assert "https://www.qobuz.com/track/11" in tags["COMMENT"], antigo
+
+
+def test_misto_rotulo_generico_servico_pela_url_nas_duas_ordens():
+    """Devin rodada 3: 'Faixa:' genérico não apaga o link do Qobuz."""
+    tidal = "Faixa: https://tidal.com/track/123"
+    qobuz = "Faixa Qobuz: https://www.qobuz.com/track/11"
+    for antigo in (f"{tidal}\n{qobuz}", f"{qobuz}\n{tidal}"):
+        tags, _remover = _dicionario_da_api(
+            {"COMMENT": [antigo], "TIDALTRACKID": ["123"]}, _track(), _album(), ".flac"
+        )
+        assert "https://tidal.com/track/123" in tags["COMMENT"], antigo
+        assert "https://www.qobuz.com/track/11" in tags["COMMENT"], antigo
+
+
+def test_lyrics_mp3_apos_undo_preserva_valores_separados(tmp_path):
+    """Devin rodada 3: lyrics lê todos os valores do COMM principal."""
+    from tidal_dl.tags.retro_journal import DiarioRetro, undo
+
+    path = mp3_minimo(tmp_path / "a.mp3")
+    gravar_tags(path, {"TITLE": "Faixa"}, vocabulario=vocabulario_tidal())
+    tags = id3.ID3(path)
+    tags.add(
+        id3.COMM(
+            encoding=3,
+            lang="eng",
+            desc="",
+            text=[
+                "Faixa Qobuz: https://www.qobuz.com/track/11",
+                "Faixa Tidal: https://tidal.com/track/123",
+            ],
+        )
+    )
+    tags.save(path)
+    diario = DiarioRetro.create(str(tmp_path), "tags", str(tmp_path))
+    snap = diario.snapshot(path)
+    assert processar_arquivo(path).gravado
+    assert diario.record(snap)
+    assert undo(str(tmp_path), "tags")["restored"] == 1
+    write_lyrics(path, "plana", "[00:01.00] verso", source="Genius")
+    comentario = ler_tags(path, vocabulario_tidal())["COMMENT"][0]
+    assert "https://www.qobuz.com/track/11" in comentario
+    assert "https://tidal.com/track/123" in comentario
+    assert "Letra: Genius" in comentario
+
+
+@pytest.mark.parametrize(
+    "antigo",
+    [
+        "Maximum on Tidal: FLAC 24-bit | Lyrics: LRCLIB",
+        "Hi-resolution: Yes | Lyrics: LRCLIB",
+    ],
+)
+def test_lyrics_pipe_rotulo_tecnico_ingles_nao_deixa_fonte_antiga(tmp_path, antigo):
+    """Devin rodada 3: pipe após rótulo técnico EN separa a letra."""
+    path = mp3_minimo(tmp_path / "a.mp3")
+    gravar_tags(path, {"TITLE": "Faixa", "COMMENT": antigo}, vocabulario=vocabulario_tidal())
+    write_lyrics(path, "plana", "[00:01.00] verso", source="Genius")
+    comentario = ler_tags(path, vocabulario_tidal())["COMMENT"][0]
+    assert comentario.count("Letra:") == 1
+    assert "Letra: Genius" in comentario and "LRCLIB" not in comentario
