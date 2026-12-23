@@ -1124,7 +1124,7 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
         dados = resultado.get("dados") or {}
         itens_dados = dados.get("itens") if isinstance(dados, dict) else None
         nome_dono = ""
-        if isinstance(itens_dados, list) and itens_dados:
+        if isinstance(itens_dados, list) and len(itens_dados) == 1:
             primeiro = itens_dados[0]
             if isinstance(primeiro, dict):
                 nome_dono = str(primeiro.get("nome") or "").strip()
@@ -1952,13 +1952,9 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 # NDJSON no stderr (flag ou config) ficam desligados nesta
                 # rodada; o JSON interno do delegado é canal capturado.
                 settings.progress_json = False
-                if getattr(args, "events_file", None) == "-":
-                    args.events_file = None
-                if cfg_hooks.has_option(secao_hooks, "events_file") and (
-                    cfg_hooks.get(secao_hooks, "events_file", fallback="").strip() == "-"
-                ):
-                    cfg_hooks.set(secao_hooks, "events_file", "")
-            automacao = _hooks.preparar(args, cfg_hooks, secao_hooks, _versao_pacote)
+            automacao = _hooks.preparar(
+                args, cfg_hooks, secao_hooks, _versao_pacote, sem_stderr=modo_atalho
+            )
             # Modo Atalho do iOS (--atalho): banner de progresso + resumo
             # em texto puro (None, e custo zero, quando desligado).
             from tidal_dl.auxiliares import _partida

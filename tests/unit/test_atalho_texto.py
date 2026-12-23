@@ -926,6 +926,14 @@ def test_dl_atalho_events_stderr_nao_devolve_ndjson(tidal_falso, capsys):
     assert_texto_puro(saida.err)
 
 
+def test_dl_atalho_events_do_ambiente_nao_devolve_ndjson(tidal_falso, monkeypatch, capsys):
+    monkeypatch.setenv("TIDAL_DL_EVENTS_FILE", "-")
+    assert asyncio.run(cli.async_main(["dl", "--atalho", T1])) == 0
+    saida = capsys.readouterr()
+    assert_texto_puro(saida.out, sem_url=True)
+    assert_texto_puro(saida.err)
+
+
 def test_dl_atalho_events_do_config_nao_devolve_ndjson(tidal_falso, tmp_path, capsys):
     _config(tmp_path, extra="events_file = -\n")
     assert asyncio.run(cli.async_main(["dl", "--atalho", T1])) == 0

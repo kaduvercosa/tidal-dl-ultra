@@ -306,3 +306,51 @@ def test_faixa_fase_e_interno_sem_ndjson(tmp_path):
     assert [e["evento"] for e in recebidos] == ["faixa_fase", "faixa"]
     linhas = destino.read_text(encoding="utf-8").splitlines()
     assert len(linhas) == 1 and "faixa_fase" not in linhas[0]
+
+
+def test_nome_aprendido_nao_vaza_do_item_anterior_nem_de_artista():
+    a = _novo()
+    a.definir_link(1, 2, 0)
+    events.lancamento_iniciado("/m/A", "album", "Disco A", "Art", "1", 2)
+    assert a.ultimo_nome() == "Art — Disco A"
+    a.definir_link(2, 2, 0)  # link seguinte falha antes de anunciar
+    assert a.ultimo_nome() == ""
+    events.lancamento_iniciado("/m/B1", "album", "Um", "Art", "2", 2)
+    events.lancamento_iniciado("/m/B2", "album", "Dois", "Art", "3", 2)
+    assert a.ultimo_nome() == ""  # artista: nenhum álbum nomeia o link
+
+
+def test_fase_em_subpasta_nao_cria_lancamento_fantasma():
+    agora = [100.0]
+    a = _novo(agora)
+    events.lancamento_iniciado("/m/Album", "album", "Disco", "Art", "1", 4)
+    events.faixa_fase("/m/Album/CD 01", 1, "t1", "Um", "baixando")
+    assert len(a._lancs) == 1
+    assert a.titulo() == "Álbum 0/4 · Art"
+    events.faixa("/m/Album/CD 01", 1, "t1", "Um", "Art", "concluido")
+    assert len(a._lancs) == 1
+    # Vídeo avulso: anúncio é o arquivo, fase é a pasta dele.
+    b = _novo(agora)
+    events.lancamento_iniciado("/v/Clip.mp4", "video", "Clip", "Art", "9", 1)
+    events.faixa_fase("/v", 1, "9", "Clip", "baixando")
+    assert len(b._lancs) == 1
+    assert b.titulo() == "Vídeo · Art"
+
+
+def test_delegado_antigo_sem_total_nao_esconde_parcial():
+    a = _novo()
+    a.registrar_delegado(
+        "qobuz",
+        "https://play.qobuz.com/album/abc",
+        {"ok": True, "novas": 4, "falhas": 0, "itens": [
+            {"programa": "qobuz", "tipo": "Álbum", "nome": "Q — Disco",
+             "novas": 4, "falhas": 0, "ok": True}]},
+        True,
+    )
+    events.lancamento_iniciado("/m/W", "album", "WILD", "KATSEYE", "1", 2)
+    events.faixa("/m/W", 1, "t1", "Um", "K", "concluido")
+    events.faixa("/m/W", 2, "t2", "Dois", "K", "falha", "timeout")
+    texto, dados = a.resumo(ok=False)
+    assert texto.splitlines()[0] == "⚠ Parcial · 5/6 faixas"
+    assert dados["parcial"] is True
+    assert dados["prontas"] == 5 and dados["total"] == 6

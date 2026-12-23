@@ -565,6 +565,7 @@ class Atalho:
         # (link, programa, nome conhecido, motivo curto)
         self._fila_falharam: list[tuple[str, str, str, str]] = []
         self._fila_parciais = 0  # links parciais (X/Y prontas) da rodada
+        self._fila_falhas_completas = 0  # links 0 prontas já representados no bloco
         self._fila_link_inicio = 0  # lançamentos antes do link atual (anel)
         self._delegados: list[dict[str, Any]] = []  # itens do outro programa
         self.delegando = False  # delegado cuidando do banner agora
@@ -602,6 +603,20 @@ class Atalho:
     def _obter(self, pasta: str) -> _Lancamento:
         chave = events._chave_pasta(pasta)
         lanc = self._lancs.get(chave)
+        if lanc is None and self._lancs:
+            # Faixa/vídeo grava em subpasta (disco, pasta de vídeos) ou o
+            # anúncio é o arquivo dentro da pasta: é o MESMO lançamento,
+            # não um fantasma sem metadados roubando o banner.
+            candidatos = [
+                item
+                for item in self._lancs.values()
+                if chave.startswith(item.chave + os.sep)
+                or item.chave.startswith(chave + os.sep)
+            ]
+            if candidatos:
+                lanc = max(candidatos, key=lambda item: len(item.chave))
+                self._atual = lanc.chave
+                return lanc
         if lanc is None:
             lanc = _Lancamento(
                 chave=chave,
@@ -746,12 +761,16 @@ class Atalho:
                 ):
                     if delegado.get("prontas"):
                         self._fila_parciais += 1
+                    else:
+                        self._fila_falhas_completas += 1
                     return
             todos = list(self._lancs.values())
             do_link = todos[self._fila_link_inicio :] if self.fila_ativa else todos
             if any(lanc.falhas or lanc.completo is False for lanc in do_link):
                 if any(lanc.prontas for lanc in do_link):
                     self._fila_parciais += 1
+                else:
+                    self._fila_falhas_completas += 1
                 return
             registro = (
                 link,
@@ -811,7 +830,12 @@ class Atalho:
                                 item.get("prontas")
                                 or (int(item.get("novas") or 0) + int(item.get("puladas") or 0))
                             ),
-                            "total": int(item.get("total") or 0),
+                            "total": int(item.get("total") or 0)
+                            or (
+                                int(item.get("novas") or 0)
+                                + int(item.get("puladas") or 0)
+                                + int(item.get("falhas") or 0)
+                            ),
                             "falhas": int(item.get("falhas") or 0),
                             "faltaram": faltaram,
                             "motivo": motivo_curto(item.get("motivo"))
@@ -831,7 +855,12 @@ class Atalho:
                         "novas": int((dados or {}).get("novas") or 0),
                         "puladas": int((dados or {}).get("puladas") or 0),
                         "prontas": int((dados or {}).get("prontas") or 0),
-                        "total": int((dados or {}).get("total") or 0),
+                        "total": int((dados or {}).get("total") or 0)
+                        or (
+                            int((dados or {}).get("novas") or 0)
+                            + int((dados or {}).get("puladas") or 0)
+                            + int((dados or {}).get("falhas") or 0)
+                        ),
                         "falhas": int((dados or {}).get("falhas") or 0),
                         "faltaram": [],
                         "motivo": motivo_curto((dados or {}).get("motivo"))
@@ -844,10 +873,17 @@ class Atalho:
                 )
 
     def ultimo_nome(self) -> str:
-        """Nome aprendido do lançamento atual (p/ gravar no item/cache)."""
+        """Nome aprendido DESTE link (p/ gravar no item/cache).
+
+        Só quando o link rendeu exatamente um lançamento: link que
+        falhou antes de anunciar não herda o nome do item anterior, e
+        link de artista (vários álbuns) não ganha o nome de um deles."""
         with self._trava:
-            lanc = self._lancs.get(self._atual)
-            if lanc is None or not (lanc.artista or lanc.titulo):
+            do_link = self._lancs_do_link()
+            if len(do_link) != 1:
+                return ""
+            lanc = do_link[0]
+            if not (lanc.artista or lanc.titulo):
                 return ""
             return lanc.nome
 
@@ -1348,7 +1384,9 @@ class Atalho:
         novas = sum(e["novas"] for e in estat.values()) + sum(
             d["novas"] for d in delegados
         )
-        puladas = sum(e["puladas"] for e in estat.values())
+        puladas = sum(e["puladas"] for e in estat.values()) + sum(
+            int(d.get("puladas") or 0) for d in delegados
+        )
         falhas = sum(e["falhas"] for e in estat.values()) + sum(
             d["falhas"] for d in delegados
         )
@@ -1481,7 +1519,11 @@ class Atalho:
             int(item.get("prontas") or 0) for item in itens_json
         )
         total_geral = sum(int(item.get("total") or 0) for item in itens_json)
-        parcial_geral = bool(falhas and prontas_geral and total_geral > prontas_geral)
+        parcial_geral = bool(
+            falhas
+            and prontas_geral
+            and (total_geral > prontas_geral or any(i.get("parcial") for i in itens_json))
+        )
         dados: dict[str, Any] = {
             "ok": bool(
                 ok
@@ -1505,8 +1547,8 @@ class Atalho:
         if self.fila_ativa:
             dados["fila"] = {
                 "links": self._fila_indice,
-                "falharam": len(falharam),
-                "parciais": max(self._fila_parciais, 1 if parcial_geral else 0),
+                "falharam": len(falharam) + self._fila_falhas_completas,
+                "parciais": self._fila_parciais,
             }
 
         if not lancs and not delegados:
@@ -1539,12 +1581,14 @@ class Atalho:
             cabeca.append(f"{MARCA_ATENCAO} {self.travamento}")
         if self.fila_ativa:
             texto_fila = _plural(self._fila_indice, "link", "links")
-            parciais = max(self._fila_parciais, 1 if parcial_geral else 0)
-            if parciais:
-                texto_fila += " · " + _plural(parciais, "parcial", "parciais")
-            if falharam:
-                verbo = "não baixou" if len(falharam) == 1 else "não baixaram"
-                texto_fila += f" · {len(falharam)} {verbo}"
+            if self._fila_parciais:
+                texto_fila += " · " + _plural(
+                    self._fila_parciais, "parcial", "parciais"
+                )
+            nao_baixaram = len(falharam) + self._fila_falhas_completas
+            if nao_baixaram:
+                verbo = "não baixou" if nao_baixaram == 1 else "não baixaram"
+                texto_fila += f" · {nao_baixaram} {verbo}"
             cabeca.insert(
                 2 if (lancs or delegados) else len(cabeca), f"Fila: {texto_fila}"
             )

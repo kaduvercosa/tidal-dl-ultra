@@ -798,6 +798,7 @@ def preparar(
     section: str = "tidal",
     versao: str = "",
     ambiente: Mapping[str, str] | None = None,
+    sem_stderr: bool = False,
 ) -> Automacao | None:
     """Liga eventos e hooks conforme a configuração. Devolve None (e não custa
     nada) quando o comando não baixa ou nada foi configurado.
@@ -811,6 +812,11 @@ def preparar(
     if getattr(arguments, "dry_run", False):
         return None
     cfg = carregar(arguments, config, section, ambiente)
+    if sem_stderr and cfg.eventos_arquivo.strip() == "-":
+        # Modo Atalho: o destino efetivo (flag > ambiente > INI) sendo o
+        # stderr, o NDJSON vazaria no resultado em texto puro. Arquivo de
+        # verdade continua valendo.
+        cfg.eventos_arquivo = ""
     if not cfg.algo_ligado():
         return None
     events.reiniciar()

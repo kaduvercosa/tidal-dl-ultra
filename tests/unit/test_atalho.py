@@ -936,14 +936,14 @@ def test_cli_dl_atalho_arroba_fila_resumo_e_codigo_zero_com_falha(monkeypatch, t
     # Como no qobuz: rodou e terminou (com 1 falha) -> 0; o JSON diz o resto.
     assert codigo == 0
     assert "⚠ Parcial · 1/2 faixas" in saida
-    assert "Fila: 2 links · 1 parcial" in saida
+    assert "Fila: 2 links · 1 não baixou" in saida  # link 0/1 não é parcial
     # Parcial já está no bloco do álbum (nome/X/Y/motivo): sem duplicar ID.
     assert "[ LINKS QUE FALHARAM ]" not in saida
     assert "repetir baixa só a que faltou" in saida
     dados = json.loads(saida.strip().splitlines()[-1])
     assert dados["ok"] is False and dados["programa"] == "tidal"
     assert (dados["albuns"], dados["novas"], dados["falhas"]) == (2, 1, 1)
-    assert dados["fila"] == {"links": 2, "falharam": 0, "parciais": 1}
+    assert dados["fila"] == {"links": 2, "falharam": 1, "parciais": 0}
     assert len(dados["itens"]) == 2
     assert "[ TIDAL · ÁLBUNS ]" in saida  # resumo único com o programa
     assert [i.link for i in f.falhos()] == ["https://tidal.com/browse/album/123"]
