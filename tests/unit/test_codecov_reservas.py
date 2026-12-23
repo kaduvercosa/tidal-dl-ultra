@@ -454,9 +454,10 @@ def test_plataforma_reserva_downloads_padrao(sem_nucleo, tmp_path):
     assert ponte.pasta_downloads_padrao(env={}, casa=casa, dispositivo="termux") == os.path.join(
         casa, "storage", "shared", "Download"
     )
-    assert ponte.pasta_downloads_padrao(
-        env={"XDG_DOWNLOAD_DIR": "~/Baixados"}, casa=casa, dispositivo="linux"
-    ) == os.path.join(casa, "Baixados")
+    # normpath: a expansão mantém o "/" do XDG mesmo rodando no Windows.
+    assert os.path.normpath(
+        ponte.pasta_downloads_padrao(env={"XDG_DOWNLOAD_DIR": "~/Baixados"}, casa=casa, dispositivo="linux")
+    ) == os.path.normpath(os.path.join(casa, "Baixados"))
 
 
 def test_plataforma_reserva_terminal(sem_nucleo):
@@ -579,10 +580,21 @@ def test_plataforma_reserva_sinais(sem_nucleo):
 # ---------------------------------------------------------------------------
 
 
-def test_search_prompt_constroi_caixa_real():
+def test_search_prompt_constroi_caixa_real(monkeypatch):
     from prompt_toolkit.application import Application
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
     from prompt_toolkit.widgets.base import Border
 
+    # Sem console real: no CI Windows, Application() sem output levanta
+    # NoConsoleScreenBufferError já na construção. Input/output dummy
+    # mantêm a construção real (layout, Frame, bindings) sem terminal.
+    def application_dummy(*args, **kwargs):
+        kwargs.setdefault("input", create_pipe_input())
+        kwargs.setdefault("output", DummyOutput())
+        return Application(*args, **kwargs)
+
+    monkeypatch.setattr("prompt_toolkit.application.Application", application_dummy)
     cantos_antes = (Border.TOP_LEFT, Border.TOP_RIGHT, Border.BOTTOM_LEFT, Border.BOTTOM_RIGHT)
     app = search_prompt._build_application("faixas")
     assert isinstance(app, Application)
