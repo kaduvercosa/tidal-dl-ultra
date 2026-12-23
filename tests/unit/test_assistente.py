@@ -534,3 +534,42 @@ def test_cofre_mesma_chave_por_link_simbolico(tmp_path, monkeypatch):
     a = CredentialStore(str(real / "credentials.json"), use_keyring=True)
     b = CredentialStore(str(link / "credentials.json"), use_keyring=True)
     assert a.servico_keyring == b.servico_keyring
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="link simbólico exige privilégio no Windows")
+def test_cofre_ignora_link_do_arquivo_de_credenciais(tmp_path, monkeypatch):
+    # credentials.json como link para outra pasta: a chave é da pasta
+    # do perfil; gravar no cofre (que remove o link) e reler encontra.
+    import json as _json
+
+    monkeypatch.delenv("CONFIG_DIR", raising=False)
+    perfil = tmp_path / "perfil"
+    segredos = tmp_path / "segredos"
+    perfil.mkdir()
+    segredos.mkdir()
+    alvo = segredos / "tidal.json"
+    alvo.write_text("{}", encoding="utf-8")
+    link = perfil / "credentials.json"
+    link.symlink_to(alvo)
+    gravados = {}
+
+    class KeyringFalso:
+        def set_password(self, servico, usuario, segredo):
+            gravados[(servico, usuario)] = segredo
+
+        def get_password(self, servico, usuario):
+            return gravados.get((servico, usuario))
+
+        def delete_password(self, servico, usuario):
+            gravados.pop((servico, usuario), None)
+
+    monkeypatch.setattr(
+        CredentialStore,
+        "_keyring",
+        lambda self, forcar=False: KeyringFalso() if (self.use_keyring or forcar) else None,
+    )
+    store = CredentialStore(str(link), use_keyring=True)
+    assert store.save(Credentials("bruno", "r", 0, "2", "BR", "pkce")) == "keyring"
+    assert not link.exists()  # link removido, sessão no cofre da pasta
+    assert CredentialStore(str(link), use_keyring=True).load().access_token == "bruno"
+    assert _json.loads(alvo.read_text(encoding="utf-8")) == {}

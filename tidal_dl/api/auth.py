@@ -151,7 +151,9 @@ class CredentialStore:
         como migração, quando esta é a configuração que o resolvedor
         sem override escolheria, e nunca vence uma sessão em arquivo.
         """
-        pasta = os.path.normcase(os.path.dirname(os.path.realpath(self.path)))
+        # Resolve links da PASTA, não do arquivo: credentials.json
+        # como link para outra pasta não muda a identidade da config.
+        pasta = os.path.normcase(os.path.realpath(os.path.dirname(os.path.abspath(self.path))))
         resumo = hashlib.sha256(pasta.encode("utf-8")).hexdigest()[:16]
         return f"{self.servico_keyring_legado}:{resumo}"
 
@@ -195,9 +197,12 @@ class CredentialStore:
             return False
         finally:
             os.environ.update(guardados)
-        return os.path.normcase(os.path.realpath(padrao)) == os.path.normcase(
-            os.path.realpath(self.path)
-        )
+        def pasta_de(caminho: str) -> str:
+            return os.path.normcase(
+                os.path.realpath(os.path.dirname(os.path.abspath(caminho)))
+            )
+
+        return pasta_de(padrao) == pasta_de(self.path)
 
     def save(self, creds: Credentials) -> str:
         """Devolve onde gravou: ``"keyring"`` ou o caminho do arquivo."""
