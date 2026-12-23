@@ -632,6 +632,9 @@ def test_backup_redige_proxy_webhook_ntfy_e_continuacao(tmp_path):
     destino = ponte.backup_sem_segredos(str(cfg))
     texto = open(destino, encoding="utf-8").read()
     assert "senha-proxy" not in texto
+    # Proxy sai vazio (não <redacted>): backup restaurado não pode
+    # bloquear os downloads com um proxy inválido (devin-ai #134).
+    assert "proxy =" in texto and "<redacted>" not in texto.split("proxy =")[1].splitlines()[0]
     assert "segredo-webhook" not in texto
     assert "topico-secreto" not in texto
     assert "quality = 2" in texto
@@ -669,6 +672,7 @@ def test_backup_redige_segredo_com_dois_pontos(tmp_path):
     texto = open(destino, encoding="utf-8").read()
     assert "segredo" not in texto and "senha" not in texto
     assert "<redacted>" in texto
+    assert "proxy:" in texto and "proxy: <redacted>" not in texto
     assert "quality: 2" in texto
 
 

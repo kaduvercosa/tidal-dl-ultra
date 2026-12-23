@@ -559,9 +559,12 @@ def ajustar_caminho_total(
         # Corta o componente mais longo, mas um passo só nunca derruba
         # um componente abaixo de 24 caracteres enquanto outro ainda
         # pode ceder (distribui o corte e preserva a extensão). Sem
-        # componente acima de 24, o piso cai: o alvo é o que falta, e
-        # abaixo de 12 caracteres o erro é claro -- cada iteração
-        # reduz o total, nunca gira no mesmo corte (devin-ai #117).
+        # componente acima de 24, o piso cai: o alvo é o que falta
+        # (mínimo 4 caracteres; abaixo disso o erro é claro) -- cada
+        # iteração reduz o total, nunca gira no mesmo corte
+        # (devin-ai #117). O piso antigo de 12 levantava ValueError
+        # num componente multibyte curto que cabia truncado (caso do
+        # qobuz PR #93: base de 249 + "夜に駆ける.完全生産限定盤").
         longos = [i for i, parte in enumerate(partes) if len(parte) > 24]
         if longos:
             indice = max(longos, key=lambda i: len(partes[i]))
@@ -569,17 +572,22 @@ def ajustar_caminho_total(
         else:
             indice = max(range(len(partes)), key=lambda i: len(partes[i]))
             alvo_chars = len(partes[indice]) - excesso
-            if alvo_chars < 12:
+            if alvo_chars < 4:
                 raise ValueError(
                     f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}; "
                     "escolha uma pasta base mais curta"
                 )
         atual = partes[indice]
-        novo = truncar_componente_bytes(atual, max(12, _bytes(atual) * alvo_chars // len(atual)))
+        novo = truncar_componente_bytes(atual, max(4, _bytes(atual) * alvo_chars // len(atual)))
         if len(novo) >= len(atual) or len(novo) > alvo_chars:
             raiz, ext = os.path.splitext(atual)
-            corte = max(4, alvo_chars - len(ext) - 3)
-            novo = f"{raiz[:corte]}...{ext}" if ext else f"{atual[: max(4, alvo_chars - 3)]}..."
+            if ext and len(ext) + 4 <= alvo_chars:
+                novo = f"{raiz[: alvo_chars - len(ext) - 3]}...{ext}"
+            else:
+                # "Extensão" longa demais p/ o alvo (ponto no meio de
+                # título multibyte): corta o componente inteiro, sem
+                # preservar o sufixo -- senão o corte não encolhe.
+                novo = f"{atual[: alvo_chars - 3]}..." if alvo_chars >= 4 else atual[:alvo_chars]
         if len(novo) >= len(atual):  # progresso garantido, sem laço infinito
             raise ValueError(
                 f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}; "
@@ -916,7 +924,10 @@ def texto_sem_segredos(texto: str) -> str:
 
     Vale qualquer chave cujo nome pareça credencial (``*_token``,
     ``*_secret``...), incluindo continuação recuada do valor: backup
-    é para compartilhar/restaurar preferência, nunca sessão.
+    é para compartilhar/restaurar preferência, nunca sessão. O
+    ``proxy`` sai com valor vazio, não ``<redacted>``: restaurado, o
+    marcador viraria um endereço de proxy inválido e bloquearia os
+    downloads (devin-ai no PR #134); vazio volta ao proxy do ambiente.
     """
     # Sempre local: a tabela do núcleo não conhece os destinos
     # secretos do tidal (proxy com credencial, webhook_url/ntfy).
@@ -937,10 +948,11 @@ def texto_sem_segredos(texto: str) -> str:
                 redigindo = True
                 recuo_chave = len(casamento.group("recuo"))
                 if casamento.group("valor").strip():
+                    marcador = "" if chave == "proxy" or chave.endswith("_proxy") else "<redacted>"
                     linha = (
                         f"{casamento.group('recuo')}{casamento.group('chave')}"
-                        f"{casamento.group('sep')}<redacted>"
-                    )
+                        f"{casamento.group('sep')}{marcador}"
+                    ).rstrip()
                 linhas.append(linha)
                 continue
         linhas.append(linha)
