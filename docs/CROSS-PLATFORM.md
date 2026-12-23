@@ -10,7 +10,7 @@ delegar sozinha, sem mudança de comportamento nem de pin
 
 ## Pastas nativas
 
-| Sistema | Config (`config.ini`, token, bancos, fila) | Downloads padrão |
+| Sistema | Config (`config.ini`, token, bancos) | Downloads padrão |
 |---|---|---|
 | Windows | `%APPDATA%\tidal-dl\` | `TidalDownloads` (relativo) ou `directory` |
 | macOS | `~/Library/Application Support/tidal-dl/` | idem |
@@ -18,7 +18,7 @@ delegar sozinha, sem mudança de comportamento nem de pin
 | Termux | `~/.config/tidal-dl/` | `~/storage/shared/Download/TidalDownloads` com `termux-setup-storage`; sem ele, `~/Downloads/TidalDownloads` |
 | iOS/a-Shell | `~/Documents/tidal-dl/` (histórico, visível no Arquivos) | `~/Documents/TidalDownloads` |
 
-`CONFIG_DIR` e `TIDAL_DL_IOS_HOME` continuam tendo prioridade. Nas
+`CONFIG_DIR` e `TIDAL_DL_IOS_HOME` continuam tendo prioridade. A fila é única e compartilhada (udl/Qobuz/Tidal) em `<config ultra-dl>/fila` (`Documents/.ultra-dl/fila` no a-Shell, `~/.config/ultra-dl/fila` fora; `ULTRA_DL_FILA_DIR` muda para os três). Nas
 pastas configuradas, `%USERPROFILE%` (Windows) e `$HOME`/`${HOME}`
 (POSIX/Termux) expandem; variável desconhecida fica como veio, nunca
 vira vazio apagando meio caminho.

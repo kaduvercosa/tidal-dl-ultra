@@ -460,7 +460,7 @@ def test_resumo_sem_json_por_padrao_e_com_json_quando_pedido() -> None:
     texto, dados = b.resumo(ok=True)
     events.desassinar(b.ao_evento)
     assert json.loads(texto.splitlines()[-1]) == dados
-    assert set(dados) == {"ok", "albuns", "novas", "falhas"}
+    assert set(dados) == {"ok", "programa", "albuns", "novas", "falhas", "itens"}
 
 
 def test_resumo_plural_dos_titulos_dos_blocos() -> None:
@@ -522,7 +522,14 @@ def test_resumo_sem_albuns_nao_e_sucesso() -> None:
     texto, dados = a.resumo(ok=True)
     events.desassinar(a.ao_evento)
     assert "Nenhum álbum foi processado." in texto
-    assert dados == {"ok": False, "albuns": 0, "novas": 0, "falhas": 0}
+    assert dados == {
+        "ok": False,
+        "programa": "tidal",
+        "albuns": 0,
+        "novas": 0,
+        "falhas": 0,
+        "itens": [],
+    }
 
 
 def test_resumo_de_album_que_nao_terminou() -> None:
@@ -573,7 +580,9 @@ def test_simulacao_completa_gera_banner_e_resumo() -> None:
     ]
     assert fracoes == sorted(fracoes)
     texto, dados = a.resumo(ok=False)
-    assert dados == {"ok": False, "albuns": 4, "novas": 12, "falhas": 1}
+    assert dados["ok"] is False and dados["programa"] == "tidal"
+    assert (dados["albuns"], dados["novas"], dados["falhas"]) == (4, 12, 1)
+    assert len(dados["itens"]) == 4
     linhas = texto.splitlines()
     assert linhas.index("[ ÁLBUM ]") < linhas.index("[ PLAYLIST ]")
     assert "[ FAIXAS AVULSAS ]" in linhas
@@ -663,11 +672,11 @@ def test_com_fila_o_titulo_antes_do_1o_lancamento_alterna_fila_e_etapa() -> None
     relogio = [0.0]
     a = _novo(executar=_Gravador(), relogio=lambda: relogio[0], rotacao=3.0)
     a.definir_link(1, 1, 0)
-    assert a.titulo() == "Fila · link 1/1"
+    assert a.titulo() == "Fila 1/1 · lendo o link"
     relogio[0] = 3.5
-    assert a.titulo().startswith("Tidal · lendo o link · ")
+    assert a.titulo().startswith("Fila 1/1 · Tidal · lendo o link")
     relogio[0] = 6.5
-    assert a.titulo() == "Fila · link 1/1"
+    assert a.titulo() == "Fila 1/1 · lendo o link"
     events.desassinar(a.ao_evento)
 
 
@@ -891,6 +900,8 @@ def _ambiente_cli(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData" / "Roaming"))
     monkeypatch.setenv("TIDAL_DL_FILA_REDE", "0")
     paths = get_config_paths()
     os.makedirs(paths["config_path"], exist_ok=True)
@@ -917,13 +928,12 @@ def test_cli_dl_atalho_arroba_fila_resumo_e_codigo_zero_com_falha(monkeypatch, t
     assert "Concluído com 1 falha" in saida
     assert "Fila: 2 links · 1 não baixou" in saida
     assert "[ LINKS QUE FALHARAM ]" in saida
-    assert json.loads(saida.strip().splitlines()[-1]) == {
-        "ok": False,
-        "albuns": 2,
-        "novas": 1,
-        "falhas": 1,
-        "fila": {"links": 2, "falharam": 1},
-    }
+    dados = json.loads(saida.strip().splitlines()[-1])
+    assert dados["ok"] is False and dados["programa"] == "tidal"
+    assert (dados["albuns"], dados["novas"], dados["falhas"]) == (2, 1, 1)
+    assert dados["fila"] == {"links": 2, "falharam": 1}
+    assert len(dados["itens"]) == 2
+    assert "[ TIDAL · ÁLBUNS ]" in saida  # resumo único com o programa
     assert [i.link for i in f.falhos()] == ["https://tidal.com/browse/album/123"]
     assert ui.padrao.espelho is None
 

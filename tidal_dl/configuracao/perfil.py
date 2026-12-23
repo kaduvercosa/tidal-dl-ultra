@@ -2,8 +2,10 @@
 # MÓDULO: perfil.py (TIDAL-DL-ULTRA)
 # DESCRIÇÃO: Perfis de conta. `--perfil NOME` (ou TIDAL_DL_PROFILE=NOME) faz o
 #   programa usar OUTRA pasta de configuração, com config.ini, credenciais
-#   (`credentials.json`), bancos (`tidal_dl.db`, `library.db`), fila do
-#   Atalho e token no keyring próprios. Sem perfil, tudo fica onde sempre ficou.
+#   (`credentials.json`), bancos (`tidal_dl.db`, `library.db`) e token no
+#   keyring próprios. A fila do Atalho é única e compartilhada (udl, Qobuz
+#   e Tidal): o perfil vai gravado no item, não cria fila separada. Sem
+#   perfil, tudo fica onde sempre ficou.
 #
 #     <config_dir>/tidal-dl/                 <- perfil padrão (como antes)
 #     <config_dir>/tidal-dl/perfis/<nome>/   <- perfil "nome"

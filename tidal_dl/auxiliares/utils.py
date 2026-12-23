@@ -90,6 +90,13 @@ def _pastas_config_legadas() -> list[str]:
     return candidatas
 
 
+def _fila_dir_compartilhado() -> str:
+    """Pasta da fila única compartilhada (ver auxiliares/fila.py)."""
+    from tidal_dl.auxiliares.fila import diretorio_padrao
+
+    return diretorio_padrao()
+
+
 def get_config_paths() -> dict:
     """Resolve os caminhos de config (Windows, Linux/macOS e iOS/a-Shell).
 
@@ -108,8 +115,9 @@ def get_config_paths() -> dict:
         else:
             config_dir = _user_config_dir()
     # Perfil de conta (--perfil NOME): outra subpasta, com config.ini,
-    # credenciais, bancos e fila próprios. Sem perfil, o caminho é o de
-    # sempre (ver perfil.py).
+    # credenciais e bancos próprios. A fila NÃO é do perfil: é única e
+    # compartilhada (udl/Qobuz/Tidal), o perfil vai gravado no item.
+    # Sem perfil, o caminho é o de sempre (ver perfil.py).
     from tidal_dl.configuracao import perfil
 
     raiz_nativa = os.path.join(config_dir, "tidal-dl")
@@ -151,7 +159,7 @@ def get_config_paths() -> dict:
         "tidal_db": os.path.join(config_path, "tidal_dl.db"),
         "library_db": os.path.join(config_path, "library.db"),
         "credentials_file": os.path.join(config_path, "credentials.json"),
-        "fila_dir": os.path.join(config_path, "fila"),
+        "fila_dir": _fila_dir_compartilhado(),
     }
 
 
