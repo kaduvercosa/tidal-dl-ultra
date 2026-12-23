@@ -35,6 +35,7 @@ def config_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData" / "Roaming"))
     return tmp_path
 
 
@@ -65,7 +66,16 @@ def test_sem_perfil_o_caminho_e_o_de_sempre(config_dir):
     assert caminhos["library_db"] == str(config_dir / "tidal-dl" / "library.db")
     assert caminhos["credentials_file"] == str(config_dir / "tidal-dl" / "credentials.json")
     # A fila é única e compartilhada: não mora na pasta do programa/perfil.
-    assert caminhos["fila_dir"] == str(config_dir / ".config" / "ultra-dl" / "fila")
+    import sys
+
+    esperado = (
+        config_dir / "AppData" / "Roaming" / "ultra-dl" / "fila"
+        if sys.platform.startswith("win")
+        else config_dir / "Library" / "Application Support" / "ultra-dl" / "fila"
+        if sys.platform == "darwin"
+        else config_dir / ".config" / "ultra-dl" / "fila"
+    )
+    assert caminhos["fila_dir"] == str(esperado)
 
 
 def test_perfil_tem_pasta_propria(config_dir, monkeypatch):
@@ -77,7 +87,16 @@ def test_perfil_tem_pasta_propria(config_dir, monkeypatch):
     assert caminhos["tidal_db"] == str(base / "tidal_dl.db")
     assert caminhos["library_db"] == str(base / "library.db")
     assert caminhos["credentials_file"] == str(base / "credentials.json")
-    assert caminhos["fila_dir"] == str(config_dir / ".config" / "ultra-dl" / "fila")
+    import sys
+
+    esperado = (
+        config_dir / "AppData" / "Roaming" / "ultra-dl" / "fila"
+        if sys.platform.startswith("win")
+        else config_dir / "Library" / "Application Support" / "ultra-dl" / "fila"
+        if sys.platform == "darwin"
+        else config_dir / ".config" / "ultra-dl" / "fila"
+    )
+    assert caminhos["fila_dir"] == str(esperado)
 
 
 def test_perfil_invalido_na_variavel_cai_no_padrao_sem_levantar(monkeypatch):

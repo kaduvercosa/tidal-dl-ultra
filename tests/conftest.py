@@ -34,6 +34,7 @@ os.environ["HOME"] = str(_TMP)
 # A fila única mora em <config ultra-dl>/fila (XDG no Linux): sem isolar,
 # o CI (XDG_CONFIG_HOME do runner) vazava a fila p/ fora do tmp.
 os.environ["XDG_CONFIG_HOME"] = str(_TMP / ".config")
+os.environ["APPDATA"] = str(_TMP / "AppData" / "Roaming")
 os.environ.pop("TIDAL_DL_IOS_HOME", None)
 os.environ.pop("APPDIR", None)
 # No a-Shell (iOS), tempfile.mkdtemp() fica dentro de Containers/Data/Application:

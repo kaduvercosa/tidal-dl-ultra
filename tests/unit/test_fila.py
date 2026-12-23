@@ -32,6 +32,7 @@ def _ambiente(monkeypatch, tmp_path):
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData" / "Roaming"))
     monkeypatch.setenv("TIDAL_DL_FILA_REDE", "0")  # nome só quando o teste pede
     fila._ultimo_erro.clear()
 
@@ -155,11 +156,22 @@ def test_andamento_ao_vivo(f):
     assert f.ler_andamento() is None
 
 
+
+def _fila_esperada(tmp_path):
+    """`<config ultra-dl>/fila` nativo da plataforma (APPDATA/XDG/...)."""
+    import sys
+
+    if sys.platform.startswith("win"):
+        return str(tmp_path / "AppData" / "Roaming" / "ultra-dl" / "fila")
+    if sys.platform == "darwin":
+        return str(tmp_path / "Library" / "Application Support" / "ultra-dl" / "fila")
+    return str(tmp_path / ".config" / "ultra-dl" / "fila")
+
 def test_diretorio_padrao_e_a_fila_unica_compartilhada(monkeypatch, tmp_path):
     # <config ultra-dl>/fila, igual nos três; perfil NÃO muda a pasta.
-    assert fila.diretorio_padrao() == str(tmp_path / ".config" / "ultra-dl" / "fila")
+    assert fila.diretorio_padrao() == _fila_esperada(tmp_path)
     monkeypatch.setenv(perfil.ENV, "casa")
-    assert fila.diretorio_padrao() == str(tmp_path / ".config" / "ultra-dl" / "fila")
+    assert fila.diretorio_padrao() == _fila_esperada(tmp_path)
     # Variáveis antigas apontam para o mesmo lugar; a nova manda nos três.
     monkeypatch.setenv("TIDAL_DL_FILA_DIR", str(tmp_path / "outra"))
     assert fila.diretorio_padrao() == str(tmp_path / "outra")

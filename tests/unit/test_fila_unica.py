@@ -31,6 +31,7 @@ def _ambiente(monkeypatch, tmp_path):
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData" / "Roaming"))
     monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
     monkeypatch.delenv("TIDAL_DL_PROFILE", raising=False)
     monkeypatch.delenv("ULTRA_DL_FILA_DIR", raising=False)

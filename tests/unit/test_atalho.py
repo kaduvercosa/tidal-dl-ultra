@@ -901,6 +901,7 @@ def _ambiente_cli(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData" / "Roaming"))
     monkeypatch.setenv("TIDAL_DL_FILA_REDE", "0")
     paths = get_config_paths()
     os.makedirs(paths["config_path"], exist_ok=True)
