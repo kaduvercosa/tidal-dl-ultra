@@ -310,6 +310,80 @@ def test_espectral_sem_ffmpeg_e_faixa_curta(arquivo, monkeypatch):
     assert resultado["disponivel"] is False and "curta" in resultado["motivo"]
 
 
+def test_espectral_numpy_quebrado_degrada_e_relatorio_sai(arquivo, monkeypatch, capsys):
+    # Regressão a-Shell (2026-12-23): numpy presente, mas o cálculo levanta
+    # TypeError do dispatcher e derrubava o inspect inteiro como "Não foi
+    # possível ler esse arquivo". Análise opcional degrada com motivo.
+    modulo = _numpy_falso(0.97)
+
+    def mean_quebrado(*a, **kw):
+        raise TypeError(
+            "descriptor '__name__' for 'type' objects doesn't apply to a "
+            "'numpy._ArrayFunctionDispatcher' object"
+        )
+
+    modulo.mean = mean_quebrado
+    monkeypatch.setitem(sys.modules, "numpy", modulo)
+    _ffmpeg_falso(monkeypatch)
+
+    resultado = _checar_genuinidade(arquivo, 44100, 180.0)
+    assert resultado["disponivel"] is False
+    assert "Análise espectral indisponível" in resultado["motivo"]
+    assert "_ArrayFunctionDispatcher" in resultado["motivo"]
+
+    assert run(cmd_inspect(args_inspect(arquivo, sem_espectro=False), directory="/tmp")) == 0
+    out = capsys.readouterr().out
+    assert "INSPETOR DE ÁUDIO" in out and "AUTENTICIDADE" in out
+    assert "Análise espectral indisponível" in out
+    assert "Não foi possível ler esse arquivo" not in out
+
+    assert run(cmd_inspect(args_inspect(arquivo, sem_espectro=False, json=True), directory="/tmp")) == 0
+    dados = json.loads(capsys.readouterr().out)
+    assert dados["campos"]["titulo"] == "Um"
+    assert dados["autenticidade"]["disponivel"] is False
+    assert "indisponível" in dados["autenticidade"]["motivo"]
+
+
+def test_completo_falhando_degrada_arquivo_e_pasta(arquivo, tmp_path, monkeypatch, capsys):
+    # --completo é análise opcional: ffmpeg falhando de forma inesperada
+    # degrada (ok=None) no arquivo, no JSON e no resumo da pasta, sem
+    # derrubar o relatório nem marcar o áudio como corrompido.
+    def completar_quebrado(detalhes):
+        raise RuntimeError("ffmpeg explodiu")
+
+    monkeypatch.setattr(inspect_data, "completar", completar_quebrado)
+    assert run(cmd_inspect(args_inspect(arquivo, completo=True), directory="/tmp")) == 0
+    out = capsys.readouterr().out
+    assert "INSPETOR DE ÁUDIO" in out
+    assert "Integridade não verificada" in out and "ffmpeg explodiu" in out
+
+    assert run(cmd_inspect(args_inspect(arquivo, completo=True, json=True), directory="/tmp")) == 0
+    dados = json.loads(capsys.readouterr().out)
+    assert dados["integridade"]["ok"] is None
+    assert "ffmpeg explodiu" in dados["integridade"]["mensagem"]
+    assert dados["volume"] is None
+
+    pasta = tmp_path / "Pasta"
+    flac_minimo(pasta / "01. Um.flac", dict(TAGS_COMPLETAS))
+
+    def integridade_quebrada(caminho, timeout=180):
+        raise RuntimeError("ffmpeg explodiu")
+
+    monkeypatch.setattr(inspect_data, "verificar_integridade", integridade_quebrada)
+    assert run(cmd_inspect(args_inspect(str(pasta), resumo=True, completo=True), directory="/tmp")) == 0
+    out = capsys.readouterr().out
+    assert "RESUMO DA PASTA" in out and "CORROMPIDO" not in out
+    assert "NÃO VERIFICADA" in out and "ffmpeg explodiu" in out
+    assert "Integridade não verificada" in out
+
+    args = args_inspect(str(pasta), resumo=True, completo=True, json=True)
+    assert run(cmd_inspect(args, directory="/tmp")) == 0
+    dados = json.loads(capsys.readouterr().out)
+    assert dados["arquivos"][0]["integridade"]["ok"] is None
+    assert dados["totais"]["corrompidos"] == 0
+    assert dados["totais"]["integridade_nao_verificada"] == 1
+
+
 # ------------------------------------------------------------------ comparar
 class ApiFalsa:
     def __init__(self, titulo="Um", isrc="USUM71703861"):

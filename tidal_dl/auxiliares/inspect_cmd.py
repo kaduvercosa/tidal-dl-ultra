@@ -24,7 +24,8 @@ complexidade, só diverge o que a plataforma impõe (vocabulário Tidal,
 
 Degradações elegantes (a-Shell): sem terminal interativo (script/cron), a
 pasta cai para o resumo com aviso em vez de travar; sem o extra opcional
-`analyze` (numpy, compilado) ou sem ffmpeg, a análise espectral e o
+`analyze` (numpy, compilado) ou sem ffmpeg -- ou com qualquer um dos dois
+presente mas falhando no cálculo --, a análise espectral e o
 `--completo` avisam o motivo e o resto do relatório sai igual; sem login,
 o `--comparar` mostra só a simulação do `tags`. Só leitura -- a única
 escrita é o gráfico `-spec.html` da análise espectral, como no qobuz.
@@ -327,6 +328,31 @@ async def _navegar_arquivos(diretorio_inicial: Any) -> Any:
 # Análise espectral de autenticidade (extra opcional `analyze`: numpy)
 # --------------------------------------------------------------------------
 def _checar_genuinidade(caminho: Any, sample_rate: Any, duracao_s: Any) -> dict:
+    """Heurística espectral com degradação total: nunca derruba o inspect.
+
+    A análise é opcional (extra `analyze`/numpy compilado + ffmpeg): além
+    de ausente, o numpy presente pode falhar no cálculo (no a-Shell, um
+    `TypeError` do dispatcher do numpy escapava e o comando inteiro saía
+    como "Não foi possível ler esse arquivo"). Qualquer exceção do cálculo
+    vira disponivel=False com o motivo em pt-BR e o relatório/JSON sai
+    igual, só sem o veredito de autenticidade.
+    """
+    try:
+        return _calcular_genuinidade(caminho, sample_rate, duracao_s)
+    except Exception as exc:  # noqa: BLE001 -- análise opcional não derruba
+        logger.debug("análise espectral falhou", exc_info=True)
+        return {
+            "disponivel": False,
+            "motivo": (
+                "Análise espectral indisponível: o cálculo opcional "
+                f"(numpy/ffmpeg) falhou ({exc}). O restante do relatório "
+                "não foi afetado; use --sem-espectro para pular a análise "
+                "ou reinstale o extra 'analyze'."
+            ),
+        }
+
+
+def _calcular_genuinidade(caminho: Any, sample_rate: Any, duracao_s: Any) -> dict:
     """Heurística "genuinamente lossless/hi-res ou upsample de fonte lossy?".
 
     Mesma do qobuz: decodifica janelas via ffmpeg, FFT em cada uma e mede
@@ -1224,7 +1250,17 @@ def _analisar_arquivo(caminho: Any, completo: Any, espectro: Any, falar: bool = 
     if completo:
         if falar:
             ui.step("Decodificando o áudio e medindo o volume (ffmpeg)...")
-        inspect_data.completar(detalhes)
+        try:
+            inspect_data.completar(detalhes)
+        except Exception as exc:  # noqa: BLE001 -- --completo é opcional
+            # ffmpeg presente mas falhando de forma inesperada degrada
+            # como ffmpeg ausente (ok=None), sem derrubar o relatório.
+            logger.debug("--completo falhou", exc_info=True)
+            detalhes["integridade"] = {
+                "ok": None,
+                "mensagem": f"análise opcional do ffmpeg falhou: {exc}",
+            }
+            detalhes["volume"] = None
     genuinidade = None
     if espectro:
         if falar:
@@ -1381,7 +1417,16 @@ def _inspecionar_pasta(
         except Exception as exc:  # noqa: BLE001 -- um arquivo ruim não derruba
             row = {"path": caminho, "error": str(exc)}
         if completo and not row.get("error"):
-            row["integridade"] = inspect_data.verificar_integridade(caminho)
+            try:
+                row["integridade"] = inspect_data.verificar_integridade(caminho)
+            except Exception as exc:  # noqa: BLE001 -- opcional não derruba
+                # Uma faixa com ffmpeg falhando não derruba o resumo da
+                # pasta nem marca o áudio como corrompido (ok=None).
+                logger.debug("integridade falhou em %s", caminho, exc_info=True)
+                row["integridade"] = {
+                    "ok": None,
+                    "mensagem": f"análise opcional do ffmpeg falhou: {exc}",
+                }
         return row
 
     # Paralelismo limitado (ordem preservada): parse é I/O+CPU leve;
@@ -1399,6 +1444,9 @@ def _inspecionar_pasta(
     problemas = Counter(c for r in legiveis for c in r.get("problemas_codigos", []))
     formatos = Counter(f"{r.get('codec') or r.get('format', '')} {_qualidade(r)}".strip() for r in legiveis)
     corrompidos = [r for r in rows if (r.get("integridade") or {}).get("ok") is False]
+    # ok=None: ffmpeg ausente/falhando -- não verificada, nunca "íntegra"
+    # nem corrompida; o resumo precisa dizer isso (não só o JSON).
+    nao_verificados = [r for r in rows if completo and (r.get("integridade") or {}).get("ok") is None]
     totais: dict = {
         "arquivos": len(arquivos),
         "legiveis": len(legiveis),
@@ -1410,6 +1458,7 @@ def _inspecionar_pasta(
     }
     if completo:
         totais["corrompidos"] = len(corrompidos)
+        totais["integridade_nao_verificada"] = len(nao_verificados)
 
     erros = any(r.get("error") for r in rows) or bool(corrompidos)
     if auditoria and any(a["problemas"] for a in auditoria):
@@ -1477,6 +1526,14 @@ def _inspecionar_pasta(
                     f"CORROMPIDO: {str(integridade.get('mensagem'))[:120]}",
                 )
             )
+        elif completo and integridade.get("ok") is None:
+            status = "atencao"
+            detalhes.append(
+                (
+                    "Integridade",
+                    f"NÃO VERIFICADA: {str(integridade.get('mensagem'))[:120]}",
+                )
+            )
         problemas_faixa = row.get("problemas") or []
         if problemas_faixa and status == "inalterado":
             status = "atencao"
@@ -1499,6 +1556,7 @@ def _inspecionar_pasta(
     ]
     if completo:
         pares_totais.append(("Áudio corrompido", len(corrompidos)))
+        pares_totais.append(("Integridade não verificada", len(nao_verificados)))
     linhas_totais = [] if problemas else ["Nenhum problema encontrado nas tags desta pasta."]
     blocos.append(ap.painel("TOTAIS", pares=pares_totais, linhas=linhas_totais))
     if problemas:
