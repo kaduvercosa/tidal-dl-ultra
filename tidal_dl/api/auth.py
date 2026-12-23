@@ -143,10 +143,11 @@ class CredentialStore:
 
     def _keyring(self, *, forcar: bool = False):
         # A chave do cofre só identifica o perfil, não a pasta: com
-        # CONFIG_DIR/TIDAL_DL_IOS_HOME apontando para outra configuração,
-        # o cofre é o da configuração principal e não pode ser lido,
-        # gravado nem apagado a partir daqui.
-        if os.environ.get("CONFIG_DIR") or os.environ.get("TIDAL_DL_IOS_HOME"):
+        # CONFIG_DIR/TIDAL_DL_IOS_HOME apontando para OUTRA configuração,
+        # o cofre é o da principal e não pode ser lido, gravado nem
+        # apagado a partir daqui. Override igual à pasta padrão é a
+        # mesma configuração e preserva o cofre.
+        if not self._cofre_e_desta_config():
             return None
         if not self.use_keyring and not forcar:
             return None
@@ -166,6 +167,27 @@ class CredentialStore:
             return keyring
         except Exception:
             return None
+
+    def _cofre_e_desta_config(self) -> bool:
+        """O cofre (chave só por perfil) pertence a esta configuração?"""
+        if not os.environ.get("CONFIG_DIR") and not os.environ.get("TIDAL_DL_IOS_HOME"):
+            return True
+        guardados = {
+            nome: os.environ.pop(nome)
+            for nome in ("CONFIG_DIR", "TIDAL_DL_IOS_HOME")
+            if nome in os.environ
+        }
+        try:
+            from tidal_dl.auxiliares.utils import get_config_paths
+
+            padrao = get_config_paths()["credentials_file"]
+        except Exception:
+            return False
+        finally:
+            os.environ.update(guardados)
+        return os.path.normcase(os.path.abspath(padrao)) == os.path.normcase(
+            os.path.abspath(self.path)
+        )
 
     def save(self, creds: Credentials) -> str:
         """Devolve onde gravou: ``"keyring"`` ou o caminho do arquivo."""

@@ -628,7 +628,10 @@ def test_servidor_local_limita_conexoes_simultaneas():
         extra = socket.create_connection(("127.0.0.1", servidor.port), timeout=5)
         extra.sendall(b"GET / HTTP/1.0\r\n\r\n")
         extra.settimeout(5)
-        assert extra.recv(4096) == b""
+        try:
+            assert extra.recv(4096) == b""
+        except (ConnectionResetError, ConnectionAbortedError):
+            pass  # Windows aborta a conexão recusada em vez de fechar limpo
         extra.close()
     finally:
         for conexao in presas:

@@ -553,6 +553,7 @@ async def fazer_login(
     if not interativo() or threading.current_thread() is not threading.main_thread():
         return await _fazer_login_inner(settings, paths, metodo, http=http)
     tarefa = asyncio.ensure_future(_fazer_login_inner(settings, paths, metodo, http=http))
+    loop = asyncio.get_running_loop()
     ctrl_c = False
 
     def _ao_ctrl_c(numero: int, _quadro: object) -> None:
@@ -560,7 +561,9 @@ async def fazer_login(
         if _PROMPT_LOGIN_ATIVO.get():
             raise KeyboardInterrupt
         ctrl_c = True
-        tarefa.cancel()
+        # Acorda o seletor: cancelar direto deixaria o loop dormindo
+        # até a espera do servidor (thread) terminar, até 5 min.
+        loop.call_soon_threadsafe(tarefa.cancel)
 
     anterior = signal.getsignal(signal.SIGINT)
     try:

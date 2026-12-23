@@ -382,6 +382,39 @@ def test_cancelamento_da_autorizacao_volta_ao_menu(tmp_path, monkeypatch):
         # (sem console no CI); o tratador vale para o Ctrl+C real.
         asyncio.run(cenario_sigint())
 
+    # Espera em thread (servidor do navegador): o tratador precisa
+    # acordar o loop, senão o menu só volta no timeout de 5 min.
+    import threading as _threading
+    import time as _time
+
+    evento = _threading.Event()
+
+    async def login_pkce_espera(http, **_kw):
+        try:
+            await asyncio.to_thread(evento.wait, 30)
+        except asyncio.CancelledError:
+            evento.set()  # libera a thread, como o close() do servidor
+            raise
+
+    monkeypatch.setattr(assistente, "login_pkce", login_pkce_espera)
+    monkeypatch.setattr(assistente, "_perguntar_abertura_navegador", lambda: "abrir")
+
+    async def cenario_thread():
+        tarefa = asyncio.create_task(
+            assistente.fazer_login(
+                TidalDLSettings(disable_keyring=True), paths, "pkce", http=HttpFalso()
+            )
+        )
+        await asyncio.sleep(0.1)
+        inicio = _time.monotonic()
+        os.kill(os.getpid(), _signal.SIGINT)
+        with pytest.raises(assistente.VoltarMenuLogin):
+            await tarefa
+        assert _time.monotonic() - inicio < 5
+
+    if sys.platform != "win32":
+        asyncio.run(cenario_thread())
+
     async def cenario_externo():
         tarefa = asyncio.create_task(
             assistente.fazer_login(
@@ -407,3 +440,23 @@ def test_config_dir_separado_nao_toca_cofre_principal(tmp_path, monkeypatch):
     assert store._keyring(forcar=True) is None
     CredentialStore(paths["credentials_file"]).save(Credentials("bruno", "r", 0, "2", "BR", "pkce"))
     assert CredentialStore(paths["credentials_file"]).load().access_token == "bruno"
+
+
+def test_config_dir_igual_ao_padrao_preserva_cofre(tmp_path, monkeypatch):
+    # CONFIG_DIR com o caminho padrão é a mesma configuração: o cofre
+    # continua valendo; pasta diferente isola (teste anterior).
+    from tidal_dl.auxiliares import utils as _utils
+
+    monkeypatch.setattr(_utils, "_user_config_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(_utils, "is_ios", lambda: False)
+    monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
+    monkeypatch.delenv("TIDAL_DL_PROFILE", raising=False)
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    caminho = str(tmp_path / "tidal-dl" / "credentials.json")
+    store = CredentialStore(caminho, use_keyring=True)
+    assert store._cofre_e_desta_config() is True
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "outra"))
+    outra = CredentialStore(
+        str(tmp_path / "outra" / "tidal-dl" / "credentials.json"), use_keyring=True
+    )
+    assert outra._cofre_e_desta_config() is False
