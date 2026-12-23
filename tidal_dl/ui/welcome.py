@@ -63,7 +63,7 @@ COMMAND_DESCRIPTIONS_PT = {
     "organize": "Reaplica folder_format/track_format aos arquivos existentes, sem rede; use --dry-run para revisar e --undo para restaurar a organização anterior.",
     "stats": "Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.",
     "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam), perfis e backup/exportar sem segredos. Credenciais ficam ocultas.",
-    "fila": "Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixar (direto no terminal, o mesmo que dl @fila).",
+    "fila": "Fila única compartilhada (udl, Qobuz e Tidal): adicionar, listar, nome, repetir, limpar, remover e baixar (o mesmo que dl @fila).",
     "completion": "Gera o script de autocompletar do shell (bash/zsh/fish/powershell).",
     "hooks": "Exemplos de hooks por shell (PowerShell, CMD, bash/zsh, Termux), com os dados em TIDAL_DL_*.",
     "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
@@ -100,7 +100,7 @@ COMMAND_USAGE = {
     "organize": ("organize [opções] [PASTA]", "organize --dry-run"),
     "stats": ("stats [--artistas] [--json]", "stats --artistas"),
     "config": ("config [show|path|get|set|completar|reset|perfis|backup]", "config get quality"),
-    "fila": ("fila [adicionar|listar|nome|repetir|limpar|baixar] [LINK ...]", "fila baixar"),
+    "fila": ("fila [adicionar|listar|nome|repetir|limpar|remover|baixar] [LINK ...]", "fila baixar"),
     "completion": ("completion bash|zsh|fish|powershell", "completion zsh"),
     "hooks": ("hooks exemplos", "hooks exemplos"),
     "update": ("update [--check] [-y]", "update --check"),
@@ -124,7 +124,7 @@ FLAG_DESCRIPTIONS_PT = {
     "interactive_layout": "layout do seletor: auto|cartao|compacto|tabela",
     "log_level": "nível de log (DEBUG|INFO|WARNING|ERROR|CRITICAL)",
     "proxy": "proxy HTTP(S) p/ as requisições",
-    "perfil": "outra conta: config/token/bancos/fila em perfis/NOME",
+    "perfil": "outra conta: config/token/bancos em perfis/NOME (a fila é única; o perfil vai no item)",
 }
 
 

@@ -63,7 +63,8 @@ def test_sem_perfil_o_caminho_e_o_de_sempre(config_dir):
     assert caminhos["tidal_db"] == str(config_dir / "tidal-dl" / "tidal_dl.db")
     assert caminhos["library_db"] == str(config_dir / "tidal-dl" / "library.db")
     assert caminhos["credentials_file"] == str(config_dir / "tidal-dl" / "credentials.json")
-    assert caminhos["fila_dir"] == str(config_dir / "tidal-dl" / "fila")
+    # A fila é única e compartilhada: não mora na pasta do programa/perfil.
+    assert caminhos["fila_dir"] == str(config_dir / ".config" / "ultra-dl" / "fila")
 
 
 def test_perfil_tem_pasta_propria(config_dir, monkeypatch):
@@ -75,7 +76,7 @@ def test_perfil_tem_pasta_propria(config_dir, monkeypatch):
     assert caminhos["tidal_db"] == str(base / "tidal_dl.db")
     assert caminhos["library_db"] == str(base / "library.db")
     assert caminhos["credentials_file"] == str(base / "credentials.json")
-    assert caminhos["fila_dir"] == str(base / "fila")
+    assert caminhos["fila_dir"] == str(config_dir / ".config" / "ultra-dl" / "fila")
 
 
 def test_perfil_invalido_na_variavel_cai_no_padrao_sem_levantar(monkeypatch):

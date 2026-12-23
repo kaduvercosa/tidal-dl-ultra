@@ -73,7 +73,15 @@ from typing import Any, Callable, Iterable, Mapping
 
 from tidal_dl import ui
 from tidal_dl.auxiliares import _partida, events, vigia
-from tidal_dl.auxiliares.fila import encerrar_andamento, link_curto, publicar_andamento
+from tidal_dl.auxiliares.fila import (
+    ENV_POSICAO,
+    ENV_SESSAO,
+    encerrar_andamento,
+    link_curto,
+    programa_do_link,
+    publicar_andamento,
+    rotulo_com_nome,
+)
 from tidal_dl.ui import progresso_bytes
 
 logger = logging.getLogger(__name__)
@@ -147,12 +155,33 @@ def _verdadeiro(valor: Any) -> bool:
     return str(valor or "").strip().lower() in _VERDADEIRO
 
 
+def sessao_externa(
+    ambiente: Mapping[str, str] | None = None,
+) -> tuple[bool, str]:
+    """(é sessão externa da fila?, posição "i/N") a partir do ambiente.
+
+    Quem consome a fila única e delega um link ao programa dono chama o
+    dono com `ULTRA_DL_FILA_SESSAO=1` e `ULTRA_DL_FILA_POSICAO=i/N`: o
+    delegado mostra o banner com prefixo `Fila i/N`, suprime o resumo do
+    link e devolve só o JSON (`--atalho-json`) para o consumidor agregar
+    no resumo final único.
+    """
+    amb = os.environ if ambiente is None else ambiente
+    if not _verdadeiro(amb.get(ENV_SESSAO, "")):
+        return False, ""
+    posicao = str(amb.get(ENV_POSICAO, "")).strip()
+    if not re.fullmatch(r"\d+/\d+", posicao):
+        posicao = ""
+    return True, posicao
+
+
 def ligado(arguments: Any, ambiente: Mapping[str, str] | None = None) -> bool:
-    """True se o modo atalho foi pedido: flag `--atalho` ou TIDAL_DL_ATALHO."""
+    """True se o modo atalho foi pedido: `--atalho`, TIDAL_DL_ATALHO ou
+    sessão externa da fila única (delegado pelo consumidor)."""
     if bool(getattr(arguments, "atalho", False)):
         return True
     amb = os.environ if ambiente is None else ambiente
-    return _verdadeiro(amb.get("TIDAL_DL_ATALHO", ""))
+    return _verdadeiro(amb.get("TIDAL_DL_ATALHO", "")) or sessao_externa(amb)[0]
 
 
 def aplicavel(arguments: Any, ambiente: Mapping[str, str] | None = None) -> bool:
@@ -344,6 +373,8 @@ class Atalho:
         inicio_processo: float | None = None,
         escala: int | None = None,
         batida: float | None = None,
+        sessao_externa_fila: bool = False,
+        posicao_fila: str = "",
     ) -> None:
         self.esperados = max(0, int(esperados))  # lançamentos prometidos pelos links
         self.faixas_esperadas = max(0, int(faixas_esperadas))
@@ -383,12 +414,23 @@ class Atalho:
         self.vigia: vigia.Vigia | None = None
         self._sessao: dict[str, Any] = {}
         self._tarefa: asyncio.Task[None] | None = None
-        # Fila de links (`dl --atalho @fila`): só preenchido nesse modo.
+        # Fila única (`dl --atalho @fila`): só preenchido nesse modo.
         self.fila_ativa = False
         self._fila_indice = 0
         self._fila_total = 0
         self._fila_espera = 0
-        self._fila_falharam: list[str] = []
+        self._fila_falharam: list[tuple[str, str]] = []  # (link, programa)
+        self._fila_link_inicio = 0  # lançamentos antes do link atual (anel)
+        self._delegados: list[dict[str, Any]] = []  # itens do outro programa
+        self.delegando = False  # delegado cuidando do banner agora
+        # Sessão externa: este processo é o delegado de um link da fila.
+        self.sessao_externa = sessao_externa_fila
+        if sessao_externa_fila:
+            self.fila_ativa = True
+            if "/" in posicao_fila:
+                indice, _, total = posicao_fila.partition("/")
+                self._fila_indice = int(indice) if indice.isdigit() else 0
+                self._fila_total = int(total) if total.isdigit() else 0
         self.emite_sessao = False  # True quando nenhum hook abriu a sessão de eventos
 
     # -- eventos -----------------------------------------------------------
@@ -470,19 +512,73 @@ class Atalho:
 
     # -- fila de links -----------------------------------------------------
     def definir_link(self, indice: int, total: int, espera: int) -> None:
-        """O consumidor da fila vai começar o link `indice` de `total`."""
+        """O consumidor da fila vai começar o link `indice` de `total`.
+
+        O anel é POR LINK: ao trocar de link, as contas do anel zeram e
+        só os lançamentos deste link contam (o título leva o prefixo
+        `Fila i/N`); o resumo final continua juntando todos os links.
+        """
         with self._trava:
             self.fila_ativa = True
+            if indice != self._fila_indice:
+                self._fila_link_inicio = len(self._lancs)
+                self._feitas_max = 0
+                self._total_max = 0
+                self._anel_n = 0
+                self._anel_m = 0
+                self._anel_enviado = (0, 0)
+                self._batidas = 0
+                self._anel_parado_desde = self._relogio()
+                self._ultima_fracao = None
             self._fila_indice = indice
             self._fila_total = total
             self._fila_espera = espera
             self._etapa = ""
 
-    def registrar_link_falho(self, link: str) -> None:
+    def registrar_link_falho(self, link: str, programa: str = "") -> None:
         with self._trava:
             self.fila_ativa = True
-            if link not in self._fila_falharam:
-                self._fila_falharam.append(link)
+            registro = (link, programa or programa_do_link(link) or "tidal")
+            if registro not in self._fila_falharam:
+                self._fila_falharam.append(registro)
+
+    def registrar_delegado(
+        self, programa: str, link: str, dados: Mapping[str, Any] | None, ok: bool
+    ) -> None:
+        """Item baixado pelo outro programa, para o resumo final único.
+
+        Usa os `itens` do JSON do delegado quando ele os manda; sem eles,
+        monta o item do link e dos totais do JSON (nome só do que se sabe:
+        cache/slug do link, nunca inventado).
+        """
+        itens = []
+        if dados and isinstance(dados.get("itens"), list):
+            itens = [i for i in dados["itens"] if isinstance(i, Mapping)]
+        with self._trava:
+            self.fila_ativa = True
+            if itens:
+                for item in itens:
+                    self._delegados.append(
+                        {
+                            "programa": str(item.get("programa") or programa),
+                            "tipo": str(item.get("tipo") or "Álbum"),
+                            "nome": str(item.get("nome") or link_curto(link, NOME_MAX)),
+                            "novas": int(item.get("novas") or 0),
+                            "falhas": int(item.get("falhas") or 0),
+                            "ok": bool(item.get("ok", ok)),
+                        }
+                    )
+            else:
+                self._delegados.append(
+                    {
+                        "programa": programa,
+                        "tipo": "Álbum",
+                        "nome": rotulo_com_nome(link),
+                        "novas": int((dados or {}).get("novas") or 0),
+                        "falhas": int((dados or {}).get("falhas") or 0),
+                        "ok": ok,
+                    }
+                )
 
     def processou(self) -> bool:
         """True se algum lançamento (ou a fila) chegou a rodar.
@@ -506,10 +602,16 @@ class Atalho:
                     total += 1
             return total
 
+    def _prefixo_fila(self) -> str:
+        """`Fila i/N · ` quando a rodada da fila está em andamento."""
+        if self.fila_ativa and self._fila_total:
+            return f"Fila {self._fila_indice}/{self._fila_total} · "
+        return ""
+
     def _tela_fila(self) -> str:
         if self._fila_espera:
-            return f"Fila: {self._fila_espera} esperando · link {self._fila_indice}/{self._fila_total}"
-        return f"Fila · link {self._fila_indice}/{self._fila_total}"
+            return f"{self._fila_espera} esperando"
+        return "lendo o link"
 
     def espelhar(self, texto: Any) -> None:
         """Recebe cada mensagem que o terminal mostraria (de qualquer thread)."""
@@ -529,7 +631,9 @@ class Atalho:
         return max(len(lanc.terminais), lanc.faixas)
 
     def _totais(self) -> tuple[int, int]:
-        lancs = self._lancs.values()
+        # Anel por link: na fila, só os lançamentos do link atual contam.
+        todos = list(self._lancs.values())
+        lancs = todos[self._fila_link_inicio :] if self.fila_ativa else todos
         feitas = sum(self._feitas_lanc(lanc) for lanc in lancs)
         total = sum(max(lanc.faixas, len(lanc.terminais)) for lanc in lancs)
         total = max(total, self.faixas_esperadas)
@@ -613,34 +717,43 @@ class Atalho:
         return f"{cabecalho} · faixa {atual}/{lanc.faixas}"
 
     def _titulo_locked(self) -> str:
+        prefixo = self._prefixo_fila()
         lanc = self._lancs.get(self._atual)
         if lanc is None:
             agora = self._relogio()
             decorridos = max(int(agora - self._t0), 0)
             lendo = f"Tidal · {self.fase} · {decorridos - decorridos % 2} s"
-            if self.fila_ativa and self._fila_total:
+            if prefixo:
                 # Antes do 1º lançamento (a API ainda responde) o título alterna
-                # entre a fila e a etapa com os segundos, para não ficar parado.
+                # entre a espera da fila e a etapa com os segundos.
                 passo = self.rotacao if self.rotacao > 0 else 0
                 vez = int((agora - self._inicio) // passo) % 2 if passo else 0
-                return self._tela_fila() if vez == 0 else lendo
+                tela = self._tela_fila() if vez == 0 else lendo
+                return _curto(prefixo + tela, TITULO_MAX)
             return lendo
         agora = self._relogio()
         if self._aviso and agora < self._aviso_ate:
-            return _curto(self._aviso, TITULO_MAX)  # falha: fica parada
+            return _curto(prefixo + self._aviso, TITULO_MAX)  # falha: fica parada
         telas = [self._tela_andamento(lanc)]
         if self._etapa:
             telas.append(self._etapa[:1].upper() + self._etapa[1:])
         if lanc.nome:
             telas.append(lanc.nome)
-        if self.fila_ativa and self._fila_total:
+        if prefixo and self._fila_espera:
             telas.append(self._tela_fila())
         passo = self.rotacao if self.rotacao > 0 else 0
         indice = int((agora - self._inicio) // passo) % len(telas) if passo else 0
-        return _curto(telas[indice], TITULO_MAX)
+        return _curto(prefixo + telas[indice], TITULO_MAX)
 
     def _enviar(self, forcar: bool = False) -> None:
-        """Manda ao `progress` só o que mudou. Chamar só da thread do laço."""
+        """Manda ao `progress` só o que mudou. Chamar só da thread do laço.
+
+        Enquanto um link está delegado, quem cuida do banner é o programa
+        dono (sessão externa, prefixo `Fila i/N`): o consumidor não
+        sobrescreve título, anel nem andamento ao vivo.
+        """
+        if self.delegando:
+            return
         with self._trava:
             titulo = self._titulo_locked()
             fracao = self._anel_locked()
@@ -715,12 +828,22 @@ class Atalho:
             _ATIVO = None
 
     def finalizar(self, ok: bool, interrompida: bool = False) -> None:
-        """Último envio ao banner, resumo em texto e `progress --done`."""
+        """Último envio ao banner, resumo em texto e `progress --done`.
+
+        Em sessão externa (delegado da fila única) o resumo do link é
+        suprimido -- sai só a linha JSON, quando `--atalho-json` -- e o
+        banner NÃO fecha (`--done` é do consumidor, dono da rodada).
+        """
         self.parar()
         try:
             self._enviar()
         except Exception as exc:
             logger.debug("atalho: último envio falhou (%s)", exc, exc_info=True)
+        if self.sessao_externa:
+            _texto, dados = self.resumo(ok and not interrompida, interrompida)
+            if self.com_json:
+                ui.emit_always(json.dumps(dados, separators=(",", ":")))
+            return
         encerrar_andamento()
         texto, _ = self.resumo(ok and not interrompida, interrompida)
         ui.emit_always(texto)
@@ -785,11 +908,16 @@ class Atalho:
 
         Primeira linha: status e tempo (é o que a notificação mostra). Depois,
         os totais e um bloco por tipo: álbuns, playlists e faixas avulsas.
+        Na fila única o resumo é um só, com o programa em cada bloco
+        (`[ TIDAL · ÁLBUM ]`, `[ QOBUZ · PLAYLIST ]`, `[ LINKS QUE
+        FALHARAM ]`), somando nativos e delegados.
         """
         interrompida = interrompida or bool(self.travamento)
         with self._trava:
             lancs = list(self._lancs.values())
             sessao = dict(self._sessao)
+            delegados = list(self._delegados)
+            falharam = list(self._fila_falharam)
         grupos: dict[str, list[_Lancamento]] = {
             "Álbum": [],
             "Playlist": [],
@@ -801,11 +929,24 @@ class Atalho:
         estat = {id(lanc): self._estatisticas(lanc) for lanc in lancs}
 
         faixas = sum(e["total"] for e in estat.values())
-        novas = sum(e["novas"] for e in estat.values())
+        novas = sum(e["novas"] for e in estat.values()) + sum(
+            d["novas"] for d in delegados
+        )
         puladas = sum(e["puladas"] for e in estat.values())
-        falhas = sum(e["falhas"] for e in estat.values())
-        falharam = list(self._fila_falharam)
-        todos_ok = all(e["bom"] for e in estat.values()) and not falharam
+        falhas = sum(e["falhas"] for e in estat.values()) + sum(
+            d["falhas"] for d in delegados
+        )
+        todos_ok = (
+            all(e["bom"] for e in estat.values())
+            and all(d["ok"] for d in delegados)
+            and not falharam
+        )
+        com_programa = self.fila_ativa or bool(delegados)
+
+        def etiqueta_bloco(rotulo: str, programa: str = "tidal") -> str:
+            if com_programa:
+                return etiqueta(f"{programa.upper()} · {rotulo}")
+            return etiqueta(rotulo)
 
         blocos: list[str] = []
         for rotulo, plural in (
@@ -817,7 +958,7 @@ class Atalho:
             itens = grupos.get(rotulo) or []
             if not itens:
                 continue
-            linhas = [etiqueta(plural if len(itens) > 1 else rotulo)]
+            linhas = [etiqueta_bloco(plural if len(itens) > 1 else rotulo)]
             if rotulo == "Faixa":
                 est_g = [estat[id(i)] for i in itens]
                 nomes = [n for i in itens for n in i.falhas.values()]
@@ -844,20 +985,51 @@ class Atalho:
                     linhas.extend(self._linhas_falhas(list(lanc.falhas.values())))
             blocos.append("\n".join(linhas))
 
+        # Itens delegados ao outro programa, agrupados por programa+tipo.
+        plurais = {"Álbum": "Álbuns", "Playlist": "Playlists", "Faixa": "Faixas avulsas"}
+        grupos_delegados: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for delegado in delegados:
+            chave = (delegado["programa"], delegado["tipo"])
+            grupos_delegados.setdefault(chave, []).append(delegado)
+        for (programa, tipo), itens_d in grupos_delegados.items():
+            rotulo = plurais.get(tipo, tipo) if len(itens_d) > 1 else tipo
+            linhas = [etiqueta_bloco(rotulo, programa)]
+            for delegado in itens_d:
+                marca = MARCA_OK if delegado["ok"] else MARCA_ATENCAO
+                linhas.append(f"{marca} {_curto(delegado['nome'], NOME_MAX)}")
+                detalhe = _plural(delegado["novas"], "nova", "novas")
+                if delegado["falhas"]:
+                    detalhe += " · " + _plural(delegado["falhas"], "falha", "falhas")
+                linhas.append(RECUO + detalhe)
+            blocos.append("\n".join(linhas))
+
         duracao = sessao.get("duracao_s")
         if not isinstance(duracao, (int, float)):
             duracao = self._relogio() - self._inicio
         tempo = _duracao_texto(float(duracao))
+        itens_json = [
+            {
+                "programa": "tidal",
+                "tipo": lanc.rotulo,
+                "nome": lanc.nome,
+                "novas": estat[id(lanc)]["novas"],
+                "falhas": estat[id(lanc)]["falhas"],
+                "ok": bool(estat[id(lanc)]["bom"]),
+            }
+            for lanc in lancs
+        ] + delegados
         dados: dict[str, Any] = {
-            "ok": bool(ok and lancs and todos_ok and not interrompida),
-            "albuns": len(lancs),
+            "ok": bool(ok and (lancs or delegados) and todos_ok and not interrompida),
+            "programa": "tidal",
+            "albuns": len(lancs) + len(delegados),
             "novas": novas,
             "falhas": falhas,
+            "itens": itens_json,
         }
         if self.fila_ativa:
             dados["fila"] = {"links": self._fila_indice, "falharam": len(falharam)}
 
-        if not lancs:
+        if not lancs and not delegados:
             cabeca = ["Interrompido antes de terminar."] if interrompida else []
             cabeca.append("Nenhum álbum foi processado.")
         else:
@@ -882,11 +1054,15 @@ class Atalho:
             if falharam:
                 verbo = "não baixou" if len(falharam) == 1 else "não baixaram"
                 texto_fila += f" · {len(falharam)} {verbo}"
-            cabeca.insert(2 if lancs else len(cabeca), f"Fila: {texto_fila}")
+            cabeca.insert(
+                2 if (lancs or delegados) else len(cabeca), f"Fila: {texto_fila}"
+            )
         if falharam:
             bloco = [etiqueta("Links que falharam")]
-            for link in falharam[:FALHAS_POR_ALBUM]:
-                bloco.append(f"{MARCA_ATENCAO} {link_curto(link, NOME_MAX)}")
+            for link, programa in falharam[:FALHAS_POR_ALBUM]:
+                bloco.append(
+                    f"{MARCA_ATENCAO} [{programa.upper()}] {link_curto(link, NOME_MAX)}"
+                )
             if len(falharam) > FALHAS_POR_ALBUM:
                 bloco.append(f"{RECUO}… e mais {len(falharam) - FALHAS_POR_ALBUM}")
             bloco.append(f'{RECUO}volta à fila com "repetir"')
@@ -932,11 +1108,14 @@ def preparar(
     fontes = getattr(arguments, "SOURCE", None)
     if isinstance(fontes, str):  # import-playlist: uma fonte só
         fontes = [fontes]
+    externa, posicao = sessao_externa(ambiente)
     atalho = Atalho(
         inicio_processo=_partida.T0,
         esperados=esperados_de_fontes(fontes),
         faixas_esperadas=faixas_esperadas_de_fontes(fontes),
         com_json=bool(getattr(arguments, "atalho_json", False)),
+        sessao_externa_fila=externa,
+        posicao_fila=posicao,
     )
     if not automacao_ativa:
         events.reiniciar()

@@ -860,8 +860,9 @@ def dl_args(sub):
         "SOURCE",
         metavar="URL_OU_ARQUIVO",
         nargs="+",
-        help="URL(s) do Tidal ou caminho de um .txt; @fila baixa também a fila "
-        "de links do modo Atalho (python3 -m tidal_dl.fila adicionar LINK)",
+        help="URL(s) do Tidal ou caminho de um .txt; @fila esvazia a fila única "
+        "compartilhada (Tidal e Qobuz, delegando os do outro programa; "
+        "python3 -m tidal_dl.fila adicionar LINK)",
     )
     p.add_argument(
         "--api-v2-download",
@@ -1901,7 +1902,7 @@ def config_args(sub):
 
 
 def fila_args(sub):
-    """Fila de links do Atalho, como no qobuz-dl-ultra.
+    """Fila única compartilhada do Atalho, como no qobuz-dl-ultra.
 
     Só o ``baixar`` entra na conta (é o ``dl [LINK...] @fila`` com a saída
     normal do terminal); as demais ações mexem só na pasta da fila, sem
@@ -1911,36 +1912,43 @@ def fila_args(sub):
     """
     p = sub.add_parser(
         "fila",
-        usage="tidal-dl fila [adicionar|listar|nome|repetir|limpar|baixar] [LINK ...]",
+        usage="tidal-dl fila [adicionar|listar|nome|repetir|limpar|remover|baixar] [LINK ...]",
         description=(
-            "Fila de links do modo Atalho do iOS, usada também direto no "
-            "terminal. 'adicionar LINK...' coloca links na fila; 'listar' (padrão) "
-            "mostra o que espera, baixa e falhou; 'nome LINK...' mostra artista e "
-            "título; 'repetir' devolve à fila os que falharam; 'limpar "
-            "[tudo|pendentes|falhos]' apaga links; 'baixar' baixa a fila, um link "
-            "por vez, com a saída normal do terminal (o mesmo que dl @fila; links "
-            "dados depois de 'baixar' vão primeiro; com banner do iOS e resumo "
-            "para a notificação, use dl --atalho @fila). Só o 'baixar' entra na conta; "
-            "as demais ações não pedem login. Com --perfil NOME a fila é a do perfil. "
+            "Fila única compartilhada de links (udl, Qobuz e Tidal), do modo "
+            "Atalho do iOS e também direto no terminal: qualquer porta aceita "
+            "link dos dois serviços e enxerga os mesmos itens. 'adicionar "
+            "LINK...' coloca links na fila; 'listar' (padrão) mostra o que "
+            "espera, baixa e falhou, com o programa de cada item; 'nome "
+            "LINK...' mostra artista e título; 'repetir' devolve à fila os que "
+            "falharam; 'limpar [tudo|pendentes|falhos]' apaga links; 'remover "
+            "N|LINK' remove um item (N é a posição do listar); 'baixar' esvazia "
+            "a fila na ordem de chegada, baixando os do Tidal e delegando os do "
+            "Qobuz ao qobuz-dl (o mesmo que dl @fila; links dados depois de "
+            "'baixar' vão primeiro; com banner do iOS e resumo para a "
+            "notificação, use dl --atalho @fila). Só o 'baixar' entra na conta; "
+            "as demais ações não pedem login. A fila é uma só para todos os "
+            "perfis: com --perfil NOME ao adicionar, o perfil fica gravado no "
+            "item e a delegação usa esse perfil no programa dono. "
             "O 'baixar' usa as opções do config.ini e aceita as de rede "
             "(--max-workers, --segment-workers, --download-parts, --limit-rate); "
             "para qualidade, pasta e outras opções de download, "
             "use: tidal-dl dl [opções] @fila."
         ),
-        help="fila de links do Atalho: adicionar, listar, repetir, limpar e baixar",
+        help="fila única compartilhada: adicionar, listar, repetir, limpar, remover e baixar",
     )
     p.add_argument(
         "action",
         nargs="?",
         default="listar",
-        choices=["adicionar", "listar", "nome", "repetir", "limpar", "baixar"],
+        choices=["adicionar", "listar", "nome", "repetir", "limpar", "remover", "baixar"],
         help="o que fazer (padrão: listar)",
     )
     p.add_argument(
         "items",
         nargs="*",
         metavar="LINK",
-        help="links do Tidal (adicionar, nome, baixar) ou o que limpar (tudo, pendentes ou falhos)",
+        help="links do Tidal ou do Qobuz (adicionar, nome, baixar), o que limpar "
+        "(tudo, pendentes ou falhos) ou a posição/link a remover",
     )
     rede = p.add_argument_group("opções de rede (valem só para 'baixar')")
     rede.add_argument(

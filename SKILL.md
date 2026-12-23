@@ -489,40 +489,52 @@ Versão do pacote: `0.5.11` (`tidal_dl/__init__.py`).
   `--on-complete/--on-error/--on-finish`, o `--events` em arquivo e o
   rescan Navidrome/Subsonic entraram depois (lote 3 da paridade, PR B).
 
-- Perfis + fila do Atalho (equivalentes ao qobuz): `perfil.py` (só stdlib,
+- Perfis + fila única compartilhada do Atalho (equivalentes ao qobuz): `perfil.py` (só stdlib,
   lido na importação em `tidal_dl/__init__.py` via `preparar_ou_sair`, porque
   `color`/`cli` calculam caminhos ao importar; `--perfil`/`--profile` ou
   `TIDAL_DL_PROFILE`, nome `^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$` sem
   `con/prn/aux/nul`, `padrao`/`default` = sem perfil, inválido encerra) faz
   `utils.get_config_paths` e `color._find_config_file` usarem
-  `tidal-dl/perfis/<nome>/` (config.ini, credentials.json 0600, bancos,
-  `fila/`) e `auth.CredentialStore` usar o serviço de keyring
+  `tidal-dl/perfis/<nome>/` (config.ini, credentials.json 0600, bancos;
+  a fila NÃO é do perfil) e `auth.CredentialStore` usar o serviço de keyring
   `tidal-dl-ultra:<nome>`; `config perfis [--json]` lista (antes de ler o
   config, como a fila offline) e o `config show` mostra o perfil.
   `async_main` repete o `preparar(argv)` (uso como biblioteca/testes) e
   restaura `TIDAL_DL_PROFILE` ao sair. `fila.py` (só stdlib, rápido p/ o
-  Atalho): pasta `fila/` ao lado do config do perfil, um arquivo por link
-  (`.link`/`.andamento`/`.falhou`, nome `<instante>-<uuid>` estritamente
-  crescente sobre os existentes — no Windows o `time_ns` tem resolução de
-  ~15 ms e o empate embaralhava a ordem —, marca `ativo` de 30 s,
-  `andamento.json`
-  ao vivo, `nomes.json`); ações `adicionar|listar|nome|repetir|limpar` sem
-  login via `fila.executar` (chamada em `cli._async_main` antes do
-  assistente de 1ª execução e da leitura do config) e `baixar` =
-  `dl [LINK...] @fila` via `cli._baixar_fontes` (devolve `fila.Resultado`;
-  sai 1 se algum link falhou ou fila ocupada; `--max-workers` é a única
-  opção de rede, o resto é do config ou de `dl [opções] @fila`); o mesmo
-  pelo `python3 -m tidal_dl.fila` (argparse próprio, `--dir`; perfil só
-  pela variável). Nome do link: API v1 com o token do `credentials.json`
-  do perfil, sem renovar (sem login/keyring-only/token vencido →
-  `[ ÁLBUM ] <id>` + motivo; `TIDAL_DL_FILA_REDE=0` desliga) — o Tidal não
-  tem consulta pública como o Qobuz.
+  Atalho) é a fila ÚNICA compartilhada (udl/Qobuz/Tidal) em
+  `<config ultra-dl>/fila` (`ULTRA_DL_FILA_DIR` > variáveis antigas >
+  `ultra_core.fila.diretorio_padrao()` quando o núcleo trouxer a fila >
+  reserva local idêntica, pois o 0.9.4 publicado não a traz; pin intacto):
+  um arquivo por item (`.link`/`.andamento`/`.falhou`, nome
+  `<instante>-<uuid>` estritamente crescente — ordem global entre os dois
+  serviços —, marca `ativo` compartilhada de 30 s, `andamento.json` ao
+  vivo, `nomes.json` com chave `programa:tipo:id`); conteúdo = link +
+  `campo: valor` (programa/perfil/tentativas/flags JSON/motivo). Ações
+  `adicionar|listar|nome|repetir|limpar|remover` sem login via
+  `fila.executar` (antes do assistente/config), aceitando link dos dois
+  serviços; `baixar` = `dl [LINK...] @fila` via `cli._baixar_fontes`
+  (nativo Tidal no perfil ativo; Qobuz e Tidal de outro perfil delegados
+  via `fila.delegar` em thread, sessão externa
+  `ULTRA_DL_FILA_SESSAO/POSICAO`, perfil gravado no item; ausente →
+  `.falhou` com instrução e segue; devolve `fila.Resultado` com `itens`;
+  sai 1 se algum falhou ou ocupada); o mesmo pelo
+  `python3 -m tidal_dl.fila` (argparse próprio, `--dir`, `--perfil`).
+  Migração das filas antigas do Tidal (padrão+perfis) na leitura, sem
+  consumidor ativo: idempotente, backup com
+  `migrada-para-fila-unica.json`, importação posterior, andamento órfão
+  volta a pendente, nomes prefixados `tidal:`. Nome do link: Tidal pela
+  API v1 com token do perfil (401 renova uma vez; sem login →
+  `[ TIDAL · ÁLBUM ] <id>` + motivo); Qobuz por cache/slug/API pública
+  sem token alheio; `TIDAL_DL_FILA_REDE=0` desliga.
 - Modo `--atalho` completo (equivalente ao qobuz): `atalho.py` (banner
   iOS/Dynamic Island via `progress` do a-Shell, só pela thread do laço,
-  máx. 2×/s; título girando andamento/etapa/nome + tela da fila; resumo em
-  texto puro p/ notificação com blocos `[ ÁLBUM ]`/`[ PLAYLIST ]`/
-  `[ FAIXAS AVULSAS ]`/`[ VÍDEO ]`/`[ LINKS QUE FALHARAM ]`;
-  `--atalho-json` mesmo formato; `python3 -m tidal_dl.atalho` simula),
+  máx. 2×/s; título girando andamento/etapa/nome, na fila com prefixo
+  `Fila i/N ·` e anel por link; resumo final único p/ notificação com
+  programa por bloco na fila (`[ TIDAL · ÁLBUM ]`/`[ QOBUZ · PLAYLIST ]`/
+  `[ LINKS QUE FALHARAM ]`), delegados agregados do JSON do dono;
+  `--atalho-json` com `programa`+`itens`; sessão externa
+  (`ULTRA_DL_FILA_SESSAO=1`) suprime o resumo do link, só JSON, sem
+  `progress --done`; `python3 -m tidal_dl.atalho` simula),
   `_partida.py` (banner desde a importação com `--atalho` e do início do
   `async_main` com `TIDAL_DL_ATALHO=1`: carregando → lendo a configuração
   → preparando → entrando na conta → lendo o link, anel por etapa),

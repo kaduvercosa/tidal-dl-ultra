@@ -8,8 +8,9 @@ quando são necessários. ``tags``/``lyrics`` usam a API quando há login
 sem o Tidal). ``artists``/``sync-db``/``watch`` também entram por aqui e só
 pedem a API (login) sob demanda. Os demais criam ``TidalDL`` e renovam o
 token sozinhos. ``--perfil NOME`` troca a pasta de
-config/credenciais/bancos/fila inteira (ver perfil.py); é lido antes do
-argparse, em ``tidal_dl/__init__.py``.
+config/credenciais/bancos inteira (ver perfil.py; a fila é única e
+compartilhada, o perfil vai gravado no item); é lido antes do argparse,
+em ``tidal_dl/__init__.py``.
 """
 
 from __future__ import annotations
@@ -1022,24 +1023,58 @@ def _api_v2_download_source_error(
 
 
 async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, include_eps: bool = False):
-    """Baixa as fontes; com ``@fila``, esvazia também a fila do Atalho.
+    """Baixa as fontes; com ``@fila``, esvazia a fila única compartilhada.
 
-    Devolve o ``fila.Resultado`` quando a fila foi consumida (None quando
-    não havia ``@fila`` ou quando a fila está ocupada por outro download);
-    o ``fila baixar`` usa isso para o código de saída, como no qobuz.
+    Link do Tidal baixa nativamente; link do Qobuz (e link do Tidal com
+    perfil gravado diferente do ativo) é delegado ao programa dono em
+    sessão externa da fila, na ordem global de chegada. Devolve o
+    ``fila.Resultado`` quando a fila foi consumida (None quando não havia
+    ``@fila`` ou quando a fila está ocupada por outro download); o
+    ``fila baixar`` usa isso para o código de saída, como no qobuz.
     """
     from tidal_dl.auxiliares import atalho as _atalho
     from tidal_dl.auxiliares import fila as _fila
 
     if _fila.TOKEN not in fontes:
         return await tidal.download_urls(fontes, include_eps=include_eps)
-    fila_obj = _fila.Fila(paths.get("fila_dir") or os.path.join(paths["config_path"], "fila"))
+    fila_obj = _fila.Fila()
     problemas = [0]
     modo = _atalho.ativo()  # modo Atalho: banner ganha a tela da fila
+    perfil_ativo = perfil.nome_ativo() or ""
 
     async def baixar(links: list[str]) -> None:
         summary = await tidal.download_urls(links, include_eps=include_eps)
         problemas[0] += summary["failed"]
+
+    async def baixar_item(link, item, indice: int, total: int) -> None:
+        programa = item.dono if item is not None else (_fila.programa_do_link(link) or "tidal")
+        perfil_item = item.perfil if item is not None else perfil_ativo
+        # Nativo só quando é Tidal no perfil ativo; o resto delega ao dono
+        # (Qobuz sempre; Tidal de outro perfil, a si mesmo com --perfil).
+        if programa == "tidal" and perfil_item == perfil_ativo:
+            await baixar([link])
+            return
+        if modo is not None:
+            modo.delegando = True
+        try:
+            # Fora do event loop: o batimento da marca `ativo` e o banner
+            # continuam vivos enquanto o delegado baixa.
+            resultado = await asyncio.to_thread(
+                _fila.delegar,
+                link,
+                programa,
+                perfil=perfil_item,
+                posicao=f"{indice}/{total}",
+                atalho=modo is not None,
+                diretorio=fila_obj.dir,
+            )
+        finally:
+            if modo is not None:
+                modo.delegando = False
+        if modo is not None:
+            modo.registrar_delegado(programa, link, resultado["dados"], resultado["ok"])
+        if not resultado["ok"]:
+            raise RuntimeError(resultado["motivo"] or "delegação falhou")
 
     def ao_link(indice: int, total: int, esperando: int) -> None:
         if modo is not None:
@@ -1061,6 +1096,7 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
             ao_link=ao_link,
             problemas=total_problemas,
             ao_falhar=modo.registrar_link_falho if modo is not None else None,
+            baixar_item=baixar_item,
         )
     except _fila.FilaOcupada as exc:
         ui.warn(str(exc))
@@ -1069,6 +1105,17 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
         _fila.encerrar_andamento(fila_obj)
         raise
     _fila.encerrar_andamento(fila_obj)
+    if modo is None and resultado.itens:
+        # Terminal: resumo final único, com o programa em cada item (no
+        # modo Atalho quem mostra é o resumo do atalho.py).
+        linhas = [f"Fila: {resultado.links} link(s) processado(s)"]
+        for registro in resultado.itens:
+            marca = "⚠" if not registro["ok"] else "✓"
+            linhas.append(
+                f"{marca} [{registro['programa'].upper()}] "
+                f"{_fila.rotulo_com_nome(registro['link'])}"
+            )
+        ui.info("\n".join(linhas))
     return resultado
 
 
@@ -1403,7 +1450,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         return _fila.executar(
             getattr(args, "action", "listar"),
             getattr(args, "items", []),
-            _fila.Fila(paths["fila_dir"]),
+            _fila.Fila(),
         )
     if command in ("config", "cfg") and getattr(args, "acao", None) == "perfis":
         return _listar_perfis(paths["config_file"], bool(getattr(args, "json", False)))

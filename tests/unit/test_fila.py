@@ -63,7 +63,7 @@ def test_chave_do_link(link, esperado):
 @pytest.mark.parametrize(
     "link",
     [
-        "https://open.qobuz.com/album/123",
+        "https://open.qobuz.com/mix/123",
         "https://tidal.com/browse/album/abc",
         "https://tidal.com/browse/mix/123",
         "album/123",
@@ -78,9 +78,13 @@ def test_link_invalido(link):
 
 def test_rotulos():
     assert fila.rotulo_do_link(ALBUM) == "Álbum 123"
-    assert fila.rotulo_com_nome(ALBUM) == "[ ÁLBUM ] 123"
-    assert fila.rotulo_com_nome(ALBUM, "Artista — Título") == "[ ÁLBUM ] Artista — Título"
-    assert fila.rotulo_com_nome(PLAYLIST) == "[ PLAYLIST ] 12345678-1234-1234-1234-123456789abc"
+    assert fila.rotulo_com_nome(ALBUM) == "[ TIDAL · ÁLBUM ] 123"
+    assert fila.rotulo_com_nome(ALBUM, "Artista — Título") == "[ TIDAL · ÁLBUM ] Artista — Título"
+    assert fila.rotulo_com_nome(PLAYLIST) == "[ TIDAL · PLAYLIST ] 12345678-1234-1234-1234-123456789abc"
+    # Link do outro serviço entra igual, com o programa no rótulo.
+    qobuz = "https://open.qobuz.com/album/0886446218915"
+    assert fila.chave_geral(qobuz) == ("qobuz", "album", "0886446218915")
+    assert fila.rotulo_com_nome(qobuz) == "[ QOBUZ · ÁLBUM ] 0886446218915"
 
 
 # -- pasta da fila -------------------------------------------------------------
@@ -150,12 +154,16 @@ def test_andamento_ao_vivo(f):
     assert f.ler_andamento() is None
 
 
-def test_diretorio_padrao_acompanha_o_perfil(monkeypatch, tmp_path):
-    assert fila.diretorio_padrao() == str(tmp_path / "tidal-dl" / "fila")
+def test_diretorio_padrao_e_a_fila_unica_compartilhada(monkeypatch, tmp_path):
+    # <config ultra-dl>/fila, igual nos três; perfil NÃO muda a pasta.
+    assert fila.diretorio_padrao() == str(tmp_path / ".config" / "ultra-dl" / "fila")
     monkeypatch.setenv(perfil.ENV, "casa")
-    assert fila.diretorio_padrao() == str(tmp_path / "tidal-dl" / "perfis" / "casa" / "fila")
+    assert fila.diretorio_padrao() == str(tmp_path / ".config" / "ultra-dl" / "fila")
+    # Variáveis antigas apontam para o mesmo lugar; a nova manda nos três.
     monkeypatch.setenv("TIDAL_DL_FILA_DIR", str(tmp_path / "outra"))
     assert fila.diretorio_padrao() == str(tmp_path / "outra")
+    monkeypatch.setenv("ULTRA_DL_FILA_DIR", str(tmp_path / "unica"))
+    assert fila.diretorio_padrao() == str(tmp_path / "unica")
 
 
 # -- nome legível --------------------------------------------------------------
@@ -252,7 +260,7 @@ def test_buscar_nome_renova_token_e_repete(monkeypatch, tmp_path):
 
 
 def test_nome_do_link_usa_cache(f):
-    f.guardar_nome("album:123", "Artista — Disco")
+    f.guardar_nome("tidal:album:123", "Artista — Disco")
     assert f.nome_do_link(ALBUM, rede=False) == "Artista — Disco"
     assert f.nome_do_link(FAIXA, rede=False) == ""  # sem slug no link do Tidal
 
@@ -325,13 +333,13 @@ def test_consumir_problemas_conta_como_falha(f):
 def test_executar_adicionar_listar_repetir_limpar(f, capsys):
     assert fila.executar("adicionar", [ALBUM, FAIXA], f) == 0
     saida = capsys.readouterr().out
-    assert "Na fila: posição 1" in saida and "[ ÁLBUM ] 123" in saida
+    assert "Na fila: posição 1" in saida and "[ TIDAL · ÁLBUM ] 123" in saida
     assert "Nenhum download rodando: inicie o Long Command." in saida
     assert fila.executar("listar", [], f) == 0
     saida = capsys.readouterr().out
     assert "Fila: 2 esperando" in saida and "Esperando" in saida
     assert fila.executar("nome", [ALBUM], f) == 0
-    assert "[ ÁLBUM ] 123" in capsys.readouterr().out
+    assert "[ TIDAL · ÁLBUM ] 123" in capsys.readouterr().out
     assert fila.executar("limpar", ["pendentes"], f) == 0
     assert "2 link(s) apagados" in capsys.readouterr().out
     assert fila.executar("repetir", [], f) == 0
@@ -339,7 +347,7 @@ def test_executar_adicionar_listar_repetir_limpar(f, capsys):
 
 
 def test_executar_uso_errado_e_link_invalido(f, capsys):
-    assert fila.executar("adicionar", ["https://open.qobuz.com/album/1"], f) == 2
+    assert fila.executar("adicionar", ["https://exemplo.com/album/1"], f) == 2
     assert "Link não reconhecido" in capsys.readouterr().out
     assert fila.executar("adicionar", [], f) == 2
     assert fila.executar("listar", [ALBUM], f) == 2
@@ -371,13 +379,15 @@ def test_cli_fila_sem_login_e_sem_assistente(capsys, tmp_path):
     assert not os.path.exists(get_config_paths()["config_file"])
 
 
-def test_cli_fila_do_perfil_e_isolada(capsys):
+def test_cli_fila_unica_todos_os_perfis(capsys):
+    # Fila única: adicionado com --perfil aparece em qualquer perfil, com o
+    # perfil gravado no item (a delegação usa esse perfil no dono).
     assert asyncio.run(cli.async_main(["--perfil", "casa", "fila", "adicionar", ALBUM])) == 0
     capsys.readouterr()
     assert asyncio.run(cli.async_main(["fila", "listar"])) == 0
-    assert "0 esperando" in capsys.readouterr().out
-    assert asyncio.run(cli.async_main(["fila", "listar", "--perfil", "casa"])) == 0
-    assert "1 esperando" in capsys.readouterr().out
+    saida = capsys.readouterr().out
+    assert "1 esperando" in saida and "(perfil casa)" in saida
+    assert fila.Fila().pendentes()[0].perfil == "casa"
 
 
 class _TidalFalso:
