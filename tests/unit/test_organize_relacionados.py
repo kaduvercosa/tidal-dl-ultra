@@ -850,3 +850,29 @@ def test_link_alvo_unicode_decomposto_bloqueia(tmp_path, monkeypatch):
     assert resultado["moved"] == 0
     assert (pasta / "Café.flac").is_file()
     assert any("não quebrar o link" in e["reason"] for e in resultado["error_details"])
+
+
+def test_hardlink_caixa_distinta_volume_sensivel_nao_bloqueia(tmp_path):
+    # Paridade com o qobuz PR #96 (devin): em volume sensível à caixa,
+    # duas entradas hardlink que só diferem na caixa são entradas
+    # distintas — atalho para a que já está no nome correto continua
+    # válido quando a outra renomeia, mesmo com samefile confirmando o
+    # mesmo arquivo.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "Art" / "Alb"
+    _flac(pasta / "01. Um.FLAC", _tags("Um", "1"))
+    try:
+        os.link(pasta / "01. Um.FLAC", pasta / "01. um.flac")
+        os.symlink("01. Um.FLAC", pasta / "favorita.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem hardlink/symlink neste sistema")
+    if not {"01. Um.FLAC", "01. um.flac"} <= set(os.listdir(pasta)):
+        pytest.skip("volume ignora caixa: entradas distintas não coexistem")
+
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title}")
+    assert resultado["errors"] == 0
+    assert resultado["moved"] == 1
+    assert (pasta / "01. Um.flac").is_file()  # renomeada (extensão preservada)
+    assert (pasta / "01. Um.FLAC").is_file()  # entrada do atalho, intacta
+    assert os.path.islink(pasta / "favorita.flac")
+    assert os.path.exists(pasta / "favorita.flac")  # atalho continua válido
