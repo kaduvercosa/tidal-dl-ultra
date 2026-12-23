@@ -1614,10 +1614,16 @@ def organize_args(sub):
         "consultar o Tidal nem alterar áudio ou tags. Use --dry-run para uma "
         "prévia somente leitura e --show-files para ver cada caminho. Destinos "
         "já existentes não são sobrescritos. A pasta Playlist é preservada por "
-        "padrão; --include-playlists a inclui. Ao mudar a pasta de um álbum, os "
-        "demais arquivos dela, inclusive ocultos, acompanham as faixas. O "
-        "journal permite --undo, mas não é backup dos arquivos: faça uma cópia "
-        "independente antes da execução real.",
+        "padrão; --include-playlists a inclui. Relacionados da faixa (mesmo "
+        "nome: .lrc/.txt/.missing.txt/.cue/.log/.nfo e capa da faixa) acompanham "
+        "renomeados; relacionados conhecidos do álbum (capa, canvas.mp4, "
+        "sentinela, report, booklet, tracklist) acompanham quando a pasta "
+        "inteira muda. Desconhecido e lixo de sistema (.DS_Store, Thumbs.db, "
+        ".part) ficam no lugar, com aviso, mantendo a pasta. Pasta esvaziada "
+        "pela execução é removida (nunca a raiz nem link simbólico); --dry-run "
+        "lista as que sumiriam e as mantidas com o motivo. O journal permite "
+        "--undo (recria a origem e limpa o destino vazio), mas não é backup "
+        "dos arquivos: faça uma cópia independente antes da execução real.",
     )
     p.add_argument(
         "DIR",
