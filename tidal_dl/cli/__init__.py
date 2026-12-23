@@ -1041,8 +1041,26 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
     problemas = [0]
     modo = _atalho.ativo()  # modo Atalho: banner ganha a tela da fila
     perfil_ativo = perfil.nome_ativo() or ""
+    # Opções da rodada compatíveis com o dono vão junto na delegação:
+    # simulação nunca vira download real no filho, tag-only idem.
+    extra: list[str] = []
+    if getattr(getattr(tidal, "settings", None), "dry_run", False):
+        extra.append("--dry-run")
+    if getattr(getattr(tidal, "settings", None), "tag_only", False):
+        extra.append("--tag-only")
+    inicializado = [getattr(tidal, "api", None) is not None]
 
     async def baixar(links: list[str]) -> None:
+        if not inicializado[0]:
+            # Login só quando um item nativo aparece: fila só do outro
+            # programa (ou de outro perfil) não exige login aqui, e a
+            # falha de autenticação vira falha DESTE item, sem travar
+            # a delegação dos demais.
+            try:
+                await tidal.initialize()
+            except AuthenticationError as exc:
+                raise RuntimeError(str(exc)) from exc
+            inicializado[0] = True
         summary = await tidal.download_urls(links, include_eps=include_eps)
         problemas[0] += summary["failed"]
 
@@ -1057,17 +1075,31 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
         if modo is not None:
             modo.delegando = True
         try:
-            # Fora do event loop: o batimento da marca `ativo` e o banner
-            # continuam vivos enquanto o delegado baixa.
-            resultado = await asyncio.to_thread(
-                _fila.delegar,
-                link,
-                programa,
-                perfil=perfil_item,
-                posicao=f"{indice}/{total}",
-                atalho=modo is not None,
-                diretorio=fila_obj.dir,
-            )
+            if _fila.sem_subprocesso():
+                # iOS/a-Shell não abre subprocesso (pode encerrar o app):
+                # o dono roda neste processo, em sessão externa.
+                resultado = await _fila.delegar_no_processo(
+                    link,
+                    programa,
+                    perfil=perfil_item,
+                    posicao=f"{indice}/{total}",
+                    atalho=modo is not None,
+                    diretorio=fila_obj.dir,
+                    extra=extra,
+                )
+            else:
+                # Fora do event loop: o batimento da marca `ativo` e o
+                # banner continuam vivos enquanto o delegado baixa.
+                resultado = await asyncio.to_thread(
+                    _fila.delegar,
+                    link,
+                    programa,
+                    perfil=perfil_item,
+                    posicao=f"{indice}/{total}",
+                    atalho=modo is not None,
+                    diretorio=fila_obj.dir,
+                    extra=extra,
+                )
         finally:
             if modo is not None:
                 modo.delegando = False
@@ -1097,6 +1129,7 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
             problemas=total_problemas,
             ao_falhar=modo.registrar_link_falho if modo is not None else None,
             baixar_item=baixar_item,
+            simular=bool(getattr(getattr(tidal, "settings", None), "dry_run", False)),
         )
     except _fila.FilaOcupada as exc:
         ui.warn(str(exc))
@@ -1123,13 +1156,22 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
     from tidal_dl.auxiliares import _partida
 
     tidal = TidalDL(settings, paths=paths)
-    try:
-        _partida.fase("entrando na conta")  # banner da partida (modo Atalho)
-        await tidal.initialize()
-        _partida.fase("lendo o link")
-    except AuthenticationError as exc:
-        ui.error(str(exc))
-        return 1
+    # Fila única: o login é preguiçoso (só quando um item nativo aparece,
+    # ver `_baixar_fontes`) -- fila só do Qobuz, ou só de outro perfil,
+    # baixa sem login neste perfil.
+    from tidal_dl.auxiliares import fila as _fila_mod
+
+    fluxo_fila = command == "fila" or (
+        command == "dl" and _fila_mod.TOKEN in _expand_sources(getattr(args, "SOURCE", []))
+    )
+    if not fluxo_fila:
+        try:
+            _partida.fase("entrando na conta")  # banner da partida (modo Atalho)
+            await tidal.initialize()
+            _partida.fase("lendo o link")
+        except AuthenticationError as exc:
+            ui.error(str(exc))
+            return 1
     try:
         if command in ("user", "me", "auth", "account", "profile", "info"):
             return await cmd_user(tidal, bool(getattr(args, "json", False)))

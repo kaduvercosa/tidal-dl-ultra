@@ -34,6 +34,7 @@ def _sem_perfil(monkeypatch):
 def config_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
     return tmp_path
 
 

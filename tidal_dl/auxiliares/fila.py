@@ -1048,17 +1048,21 @@ class Fila:
         return saida
 
     # -- quem consome ------------------------------------------------------
-    def reivindicar(self) -> Item | None:
+    def reivindicar(self, excluir: set[str] | None = None) -> Item | None:
         """Pega o próximo pendente (renomeia para `.andamento`) ou None.
 
         Só lê o candidato da vez (antes lia todos os pendentes a cada
-        reivindicação: consumir a fila era O(N²) em leituras).
+        reivindicação: consumir a fila era O(N²) em leituras). `excluir`
+        pula nomes já processados nesta rodada (simulação devolve o item
+        à fila e ele não pode ser reivindicado de novo).
         """
         try:
             nomes = sorted(n for n in os.listdir(self.dir) if n.endswith(SUFIXO_PENDENTE))
         except OSError:
             return None
         for nome in nomes:
+            if excluir and nome in excluir:
+                continue
             item = self._ler(nome, "pendente")
             if item is None:
                 continue
@@ -1136,6 +1140,8 @@ class Fila:
         A numeração do `listar` é global: baixando, esperando, falharam.
         Item baixando não se remove (devolve None e nada é apagado).
         """
+        if self.esta_ativo():
+            return None  # posição muda com a rodada: remova pelo link
         pendentes, andamento, falhos = self.listar_tudo()
         todos = [*andamento, *pendentes, *falhos]
         if not 1 <= posicao <= len(todos):
@@ -1446,6 +1452,63 @@ def _json_da_saida(saida: str) -> dict[str, Any] | None:
     return None
 
 
+_ENVS_PERFIL = ("TIDAL_DL_PROFILE", "QOBUZ_DL_PROFILE", "ULTRA_DL_PERFIL")
+
+
+def sem_subprocesso() -> bool:
+    """True onde abrir processo não é permitido (iOS/a-Shell pode encerrar
+    o app inteiro, nem se tenta -- mesma regra dos hooks)."""
+    return sys.platform in {"ios", "emscripten", "wasi"}
+
+
+def _ambiente_delegado(
+    perfil: str, posicao: str, atalho: bool, diretorio: str
+) -> dict[str, str]:
+    """Ambiente do delegado: sessão externa só no modo Atalho (no terminal
+    ela ligaria o modo Atalho no filho e o código de saída deixaria de
+    dizer a falha) e perfil do item sem herdar o do consumidor (item sem
+    perfil é o padrão do dono, nunca a conta de quem consome)."""
+    ambiente = dict(os.environ)
+    for nome in _ENVS_PERFIL:
+        ambiente.pop(nome, None)
+    if atalho:
+        ambiente[ENV_SESSAO] = "1"
+        if posicao:
+            ambiente[ENV_POSICAO] = posicao
+    else:
+        ambiente.pop(ENV_SESSAO, None)
+        ambiente.pop(ENV_POSICAO, None)
+    if diretorio:
+        ambiente[ENV_FILA_DIR] = diretorio
+    return ambiente
+
+
+def _argv_delegado(
+    link: str, perfil: str, atalho: bool, extra: Iterable[str]
+) -> list[str]:
+    argv = ["dl"]
+    if atalho:
+        argv += ["--atalho", "--atalho-json"]
+    if perfil:
+        argv += ["--perfil", perfil]
+    argv += [str(opcao) for opcao in extra]
+    argv.append(link)
+    return argv
+
+
+def _resultado_delegacao(
+    programa: str, codigo: int, dados: dict[str, Any] | None
+) -> dict[str, Any]:
+    ok = codigo == 0 and (dados is None or bool(dados.get("ok", True)))
+    motivo = ""
+    if not ok:
+        if dados is not None and dados.get("falhas"):
+            motivo = f"{_INFO_PROGRAMA[programa]['nome']}: {dados['falhas']} falha(s)"
+        else:
+            motivo = f"{_INFO_PROGRAMA[programa]['nome']} saiu com código {codigo}"
+    return {"ok": ok, "codigo": codigo, "dados": dados, "motivo": motivo}
+
+
 def delegar(
     link: str,
     programa: str,
@@ -1454,34 +1517,28 @@ def delegar(
     posicao: str = "",
     atalho: bool = False,
     diretorio: str = "",
+    extra: Iterable[str] = (),
     executar: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
-    """Chama o programa dono em sessão externa da fila e devolve o resultado.
+    """Chama o programa dono e devolve o resultado da delegação.
 
-    O delegado roda `dl LINK` com `ULTRA_DL_FILA_SESSAO=1` e
-    `ULTRA_DL_FILA_POSICAO=i/N` (banner com prefixo `Fila i/N`, resumo do
-    link suprimido) e o perfil gravado no item. No modo Atalho, pede
-    `--atalho --atalho-json` e lê o JSON para o consumidor agregar no
-    resumo final único; fora dele, o delegado herda o terminal.
+    No modo Atalho, o delegado roda em sessão externa
+    (`ULTRA_DL_FILA_SESSAO=1`, `ULTRA_DL_FILA_POSICAO=i/N`, banner com
+    prefixo `Fila i/N`, resumo do link suprimido) com `--atalho-json`, e
+    o JSON é lido para o consumidor agregar no resumo final único. No
+    terminal, herda o terminal sem sessão externa: o código de saída do
+    filho diz a falha de verdade. `extra` propaga opções da rodada
+    compatíveis com o dono (ex.: `--dry-run`, `--tag-only`).
     Devolve {"ok", "codigo", "dados", "motivo"}. Levanta
     `ProgramaAusente` (com a instrução de instalação) se o dono não
-    estiver instalado; Ctrl+C propaga.
+    estiver instalado; Ctrl+C propaga. No iOS/a-Shell não se abre
+    subprocesso: quem chama usa `delegar_no_processo`.
     """
     comando = comando_do_programa(programa)
     if comando is None:
         raise ProgramaAusente(instrucao_instalacao(programa))
-    argv = [*comando, "dl"]
-    if atalho:
-        argv += ["--atalho", "--atalho-json"]
-    if perfil:
-        argv += ["--perfil", perfil]
-    argv.append(link)
-    ambiente = dict(os.environ)
-    ambiente[ENV_SESSAO] = "1"
-    if posicao:
-        ambiente[ENV_POSICAO] = posicao
-    if diretorio:
-        ambiente[ENV_FILA_DIR] = diretorio
+    argv = [*comando, *_argv_delegado(link, perfil, atalho, extra)]
+    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio)
     rodar = executar or subprocess.run
     try:
         if atalho:
@@ -1497,14 +1554,90 @@ def delegar(
         ) from exc
     codigo = int(getattr(resultado, "returncode", 1))
     dados = _json_da_saida(getattr(resultado, "stdout", "") or "") if atalho else None
-    ok = codigo == 0 and (dados is None or bool(dados.get("ok", True)))
-    motivo = ""
-    if not ok:
-        if dados is not None and dados.get("falhas"):
-            motivo = f"{_INFO_PROGRAMA[programa]['nome']}: {dados['falhas']} falha(s)"
-        else:
-            motivo = f"{_INFO_PROGRAMA[programa]['nome']} saiu com código {codigo}"
-    return {"ok": ok, "codigo": codigo, "dados": dados, "motivo": motivo}
+    return _resultado_delegacao(programa, codigo, dados)
+
+
+async def delegar_no_processo(
+    link: str,
+    programa: str,
+    *,
+    perfil: str = "",
+    posicao: str = "",
+    atalho: bool = False,
+    diretorio: str = "",
+    extra: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Delegação sem subprocesso (iOS/a-Shell): o dono roda neste processo.
+
+    Importa o `cli` do programa dono e chama o `async_main` dele com os
+    mesmos argumentos/ambiente da sessão externa, capturando a saída no
+    modo Atalho para ler o JSON. Ambiente, `sys.argv` e (na delegação a
+    si mesmo) o estado do modo Atalho/eventos do consumidor são
+    restaurados no fim. Programa não instalado levanta `ProgramaAusente`
+    com a instrução; Ctrl+C/cancelamento propaga.
+    """
+    import contextlib
+    import inspect
+    import io
+
+    modulo = str(_INFO_PROGRAMA[programa]["modulo"])
+    if importlib.util.find_spec(modulo) is None:
+        raise ProgramaAusente(instrucao_instalacao(programa))
+    argv = _argv_delegado(link, perfil, atalho, extra)
+    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio)
+    env_antigo = dict(os.environ)
+    argv_antigo = list(sys.argv)
+    foto: dict[str, Any] = {}
+    if programa == PROGRAMA_TIDAL:
+        # Delegação a si mesmo: o filho mexe nos globais do consumidor.
+        try:
+            from tidal_dl import ui as _ui
+            from tidal_dl.auxiliares import atalho as _atalho_mod
+            from tidal_dl.auxiliares import events as _events
+
+            foto = {
+                "ativo": _atalho_mod._ATIVO,
+                "espelho": _ui.padrao.espelho,
+                "assinantes": list(_events._estado.assinantes),
+            }
+        except Exception:
+            foto = {}
+    saida = io.StringIO()
+    codigo = 1
+    try:
+        os.environ.clear()
+        os.environ.update(ambiente)
+        sys.argv = [f"{programa}-dl", *argv]
+        cli_modulo = importlib.import_module(f"{modulo}.cli")
+        async_main = getattr(cli_modulo, "async_main", None)
+        contexto = (
+            contextlib.redirect_stdout(saida) if atalho else contextlib.nullcontext()
+        )
+        with contexto:
+            if callable(async_main):
+                parametros = inspect.signature(async_main).parameters
+                resultado = (
+                    await async_main(argv) if parametros else await async_main()
+                )
+            else:
+                resultado = await asyncio.to_thread(cli_modulo.main)
+        codigo = int(resultado) if isinstance(resultado, int) else 0
+    except SystemExit as exc:
+        codigo = int(exc.code) if isinstance(exc.code, int) else 1
+    finally:
+        os.environ.clear()
+        os.environ.update(env_antigo)
+        sys.argv = argv_antigo
+        if foto:
+            from tidal_dl import ui as _ui
+            from tidal_dl.auxiliares import atalho as _atalho_mod
+            from tidal_dl.auxiliares import events as _events
+
+            _atalho_mod._ATIVO = foto["ativo"]
+            _ui.padrao.espelho = foto["espelho"]
+            _events._estado.assinantes = foto["assinantes"]
+    dados = _json_da_saida(saida.getvalue()) if atalho else None
+    return _resultado_delegacao(programa, codigo, dados)
 
 
 # ----------------------------------------------------------------------------
@@ -1519,6 +1652,7 @@ async def consumir(
     ao_falhar: Callable[[str, str], None] | None = None,
     batimento: float = BATIMENTO_S,
     baixar_item: Callable[[str, Item | None, int, int], Awaitable[Any]] | None = None,
+    simular: bool = False,
 ) -> Resultado:
     """Baixa os links dados e depois esvazia a fila única, um link por vez.
 
@@ -1536,6 +1670,8 @@ async def consumir(
     * Um link que levanta erro (inclusive programa dono ausente) vai para
       `.falhou` com o motivo e a fila segue; `repetir` devolve.
     * Interrompido no meio (Ctrl+C, cancelamento), o link volta à fila.
+    * `simular` (`--dry-run`): nada é confirmado nem removido -- o item
+      volta à fila ao fim de cada link, tenha dado certo ou não.
 
     Levanta `FilaOcupada` se outro consumidor já está rodando (a marca
     `ativo` é compartilhada pelos três programas).
@@ -1560,13 +1696,14 @@ async def consumir(
     coracao = asyncio.get_running_loop().create_task(_bater())
     resultado = Resultado()
     restantes = [str(link) for link in iniciais]
+    simulados: set[str] = set()
     try:
         while True:
             item: Item | None = None
             if restantes:
                 link = restantes.pop(0)
             else:
-                item = f.reivindicar()
+                item = f.reivindicar(simulados)
                 if item is None:
                     break
                 link = item.link
@@ -1599,6 +1736,11 @@ async def consumir(
                 resultado.falharam.append(link)
                 if ao_falhar is not None:
                     ao_falhar(link, programa)
+            if simular:
+                if item is not None:
+                    f.devolver(item)  # simulação não confirma nem remove
+                    simulados.add(item.nome)  # nome já de volta a `.link`
+            elif motivo:
                 if item is not None:
                     f.falhar(item, motivo)
                 else:
@@ -1753,7 +1895,13 @@ def _comando_remover(fila: Fila, alvo: str) -> int:
     else:
         return _uso("Uso: tidal-dl fila remover N|LINK (N é a posição do listar)")
     if item is None:
-        print("Nada removido: esse item não está esperando nem falhou na fila.")
+        if alvo.isdigit() and fila.esta_ativo():
+            print(
+                "Nada removido: há um download da fila rodando e a posição "
+                "muda com a rodada; remova pelo link."
+            )
+        else:
+            print("Nada removido: esse item não está esperando nem falhou na fila.")
         return 1
     nome = fila.nome_do_link(item.link, rede=False)
     fila.descarregar_nomes()

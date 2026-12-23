@@ -30,6 +30,7 @@ QOBUZ_PLAYLIST = "https://play.qobuz.com/playlist/777"
 def _ambiente(monkeypatch, tmp_path):
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
     monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
     monkeypatch.delenv("TIDAL_DL_PROFILE", raising=False)
     monkeypatch.delenv("ULTRA_DL_FILA_DIR", raising=False)
@@ -390,3 +391,151 @@ def test_cli_fila_adicionar_qobuz_e_remover(capsys):
     assert asyncio.run(cli.async_main(["fila", "remover", "1"])) == 0
     assert "Removido da fila" in capsys.readouterr().out
     assert fila.Fila().pendentes() == []
+
+
+# -- apontamentos do review (devin PR #146) --------------------------------------
+
+
+def test_delegar_terminal_sem_sessao_externa_e_sem_perfil_herdado(monkeypatch):
+    # No terminal a sessão externa ligaria o modo Atalho no filho e o
+    # código de saída deixaria de dizer a falha; item sem perfil é o
+    # padrão do dono, nunca a conta de quem consome.
+    monkeypatch.setattr(fila, "comando_do_programa", lambda p: ["tidal-dl"])
+    monkeypatch.setenv("TIDAL_DL_PROFILE", "casa")
+    chamadas = []
+
+    class Resultado:
+        returncode = 1
+        stdout = ""
+
+    def executar(argv, **kwargs):
+        chamadas.append((argv, kwargs))
+        return Resultado()
+
+    saida = fila.delegar(TIDAL_ALBUM, "tidal", atalho=False, executar=executar)
+    argv, kwargs = chamadas[0]
+    assert "--perfil" not in argv
+    assert "ULTRA_DL_FILA_SESSAO" not in kwargs["env"]
+    assert "TIDAL_DL_PROFILE" not in kwargs["env"]
+    assert saida["ok"] is False  # falha do filho não é sucesso
+
+
+def test_delegar_propaga_dry_run_e_tag_only(monkeypatch):
+    monkeypatch.setattr(fila, "comando_do_programa", lambda p: ["qobuz-dl"])
+    chamadas = []
+
+    class Resultado:
+        returncode = 0
+        stdout = ""
+
+    fila.delegar(
+        QOBUZ_ALBUM,
+        "qobuz",
+        extra=["--dry-run", "--tag-only"],
+        executar=lambda argv, **kw: chamadas.append(argv) or Resultado(),
+    )
+    assert chamadas[0][-3:] == ["--dry-run", "--tag-only", QOBUZ_ALBUM]
+
+
+def test_consumir_simular_nao_confirma_nem_remove(f):
+    f.adicionar(TIDAL_ALBUM)
+    f.adicionar(QOBUZ_ALBUM)
+
+    async def baixar_item(link, item, indice, total):
+        if item.dono == "qobuz":
+            raise RuntimeError("simulação falhou")
+
+    resultado = asyncio.run(
+        fila.consumir(
+            lambda links: None,
+            fila=f,
+            baixar_item=baixar_item,
+            batimento=60,
+            simular=True,
+        )
+    )
+    assert resultado.falharam == [QOBUZ_ALBUM]
+    assert [i.link for i in f.pendentes()] == [TIDAL_ALBUM, QOBUZ_ALBUM]
+    assert f.falhos() == []
+
+
+def test_remover_por_posicao_com_consumidor_ativo_recusa(f, capsys):
+    f.adicionar(TIDAL_ALBUM)
+    f.adicionar(TIDAL_FAIXA)
+    f.marcar_ativo()
+    assert fila.executar("remover", ["1"], f) == 1
+    assert "remova pelo link" in capsys.readouterr().out
+    assert len(f.pendentes()) == 2
+    assert fila.executar("remover", [TIDAL_ALBUM], f) == 0  # link é estável
+    f.limpar_ativo()
+
+
+def test_delegar_no_processo_sem_subprocesso(monkeypatch):
+    # Rota do iOS/a-Shell: dono roda neste processo, sessão externa e
+    # JSON capturado, ambiente restaurado no fim.
+    import sys
+    import types
+
+    chamadas = []
+    modulo = types.ModuleType("qobuz_dl")
+    cli_modulo = types.ModuleType("qobuz_dl.cli")
+
+    async def async_main(argv):
+        chamadas.append((list(argv), os.environ.get("ULTRA_DL_FILA_SESSAO")))
+        print('{"ok":true,"programa":"qobuz","novas":2,"falhas":0,"itens":[]}')
+        return 0
+
+    cli_modulo.async_main = async_main
+    modulo.cli = cli_modulo
+    monkeypatch.setitem(sys.modules, "qobuz_dl", modulo)
+    monkeypatch.setitem(sys.modules, "qobuz_dl.cli", cli_modulo)
+    monkeypatch.setattr(
+        fila.importlib.util, "find_spec", lambda nome: object()
+    )
+    saida = asyncio.run(
+        fila.delegar_no_processo(
+            QOBUZ_ALBUM, "qobuz", perfil="casa", posicao="1/2", atalho=True
+        )
+    )
+    assert saida["ok"] is True and saida["dados"]["novas"] == 2
+    assert chamadas[0][0][:4] == ["dl", "--atalho", "--atalho-json", "--perfil"]
+    assert chamadas[0][1] == "1"
+    assert "ULTRA_DL_FILA_SESSAO" not in os.environ
+
+
+def test_cli_fila_so_qobuz_sem_login_tidal(monkeypatch, tmp_path, capsys):
+    from tidal_dl.settings import TidalDLSettings
+    from tidal_dl.utils import get_config_paths
+
+    class TidalDeslogado:
+        def __init__(self, settings, paths=None):
+            self.settings = settings
+            self.api = None
+
+        async def initialize(self):
+            from tidal_dl.nucleo.exceptions import AuthenticationError
+
+            raise AuthenticationError("Você não está logado")
+
+        async def download_urls(self, urls, include_eps=False):  # pragma: no cover
+            raise AssertionError("não pode baixar nativo")
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(cli, "TidalDL", TidalDeslogado)
+    TidalDLSettings().save(get_config_paths()["config_file"])
+    monkeypatch.setattr(
+        fila,
+        "delegar",
+        lambda link, programa, **kw: {
+            "ok": True,
+            "codigo": 0,
+            "dados": None,
+            "motivo": "",
+        },
+    )
+    f = fila.Fila()
+    f.adicionar(QOBUZ_ALBUM)
+    assert asyncio.run(cli.async_main(["fila", "baixar"])) == 0
+    assert f.pendentes() == []

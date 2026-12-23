@@ -1125,7 +1125,11 @@ def preparar(
     if atalho.emite_sessao:
         events.sessao_iniciada(getattr(arguments, "command", None), versao)
     atalho.iniciar()
-    _ligar_vigia(atalho, ambiente)
+    if not externa:
+        # O vigia é do consumidor: o delegado (sobretudo no mesmo
+        # processo, no a-Shell) não pode cancelar a rodada nem armar a
+        # saída forçada do processo inteiro.
+        _ligar_vigia(atalho, ambiente)
     return atalho
 
 
@@ -1179,8 +1183,10 @@ async def encerrar(atalho: Atalho | None, ok: bool, interrompida: bool = False) 
         events.desassinar(atalho.ao_evento)
         if atalho.vigia is not None:
             atalho.vigia.parar()
+        if not atalho.sessao_externa:
             # Rede de segurança: acabou a sessão; se o Python não sair sozinho
             # (thread presa), sai à força em vez de ficar rodando no a-Shell.
+            # Na sessão externa quem manda no processo é o consumidor.
             vigia.armar_saida(0 if ok and not interrompida else 1)
 
 

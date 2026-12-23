@@ -31,6 +31,7 @@ def _ambiente(monkeypatch, tmp_path):
     monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
     monkeypatch.setenv("TIDAL_DL_FILA_REDE", "0")  # nome só quando o teste pede
     fila._ultimo_erro.clear()
 
