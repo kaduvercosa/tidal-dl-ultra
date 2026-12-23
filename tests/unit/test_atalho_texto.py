@@ -251,7 +251,10 @@ def _qobuz_falso(tmp_path, monkeypatch) -> Path:
         script = bin_dir / "qdl"
         script.write_text("#!/usr/bin/env python3\n" + corpo, encoding="utf-8")
         script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("ULTRA_DL_QOBUZ_CMD", str(script))
+    # Pelo PATH (como no ultra-core): ULTRA_DL_QOBUZ_CMD com caminho
+    # do Windows quebra no shlex.split do comando manual (as barras).
+    monkeypatch.delenv("ULTRA_DL_QOBUZ_CMD", raising=False)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("QDL_REGISTRO", str(registro))
     return registro
 
