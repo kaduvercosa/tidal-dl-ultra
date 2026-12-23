@@ -289,3 +289,88 @@ def test_watch_vigia_incremental(tmp_path):
     assert vigia.poll() == {str(nova / "01.flac")}
     assert vigia.poll() == set()
     assert not vigia.quentes
+
+
+def test_destino_livre_respeita_caixa_do_volume(tmp_path):
+    """Devin #143: "Demo.flac" arquivado bloqueia "demo.flac"."""
+    from tidal_dl.biblioteca.duplicates_cmd import _destino_livre as destino_dup
+    from tidal_dl.playlists.sync_playlist import _destino_livre as destino_sync
+
+    ocupados = {"Demo.flac"}
+    assert destino_dup(str(tmp_path), "demo.flac", ocupados).endswith("demo (2).flac")
+    ocupados = {"Demo.flac"}
+    assert destino_sync(str(tmp_path), "demo.flac", ocupados).endswith("demo (2).flac")
+
+
+def test_watch_arquivo_novo_nao_nasce_estavel(tmp_path):
+    """Devin #143: descoberta e comparação em polls distintos."""
+    from tidal_dl.auxiliares.watcher import _Vigia
+
+    vigia = _Vigia(str(tmp_path))
+    novo = tmp_path / "copiando.flac"
+    novo.write_bytes(b"x" * 10)
+    assert vigia.poll() == {str(novo)}
+    assert str(novo) in vigia.quentes  # ainda observado após o poll
+    with open(novo, "ab") as handle:
+        handle.write(b"y" * 10)
+    assert vigia.poll() == {str(novo)}  # crescimento detectado
+    assert vigia.poll() == set()  # estabilizou
+    assert str(novo) not in vigia.quentes
+
+
+def test_watch_raiz_reconectada(tmp_path):
+    """Devin #143: volume desmontado e remontado volta a detectar."""
+    import shutil
+
+    from tidal_dl.auxiliares.watcher import _Vigia
+
+    raiz = tmp_path / "musica"
+    raiz.mkdir()
+    (raiz / "antiga.flac").write_bytes(b"a")
+    vigia = _Vigia(str(raiz))
+    shutil.rmtree(raiz)
+    assert vigia.poll() == set()
+    raiz.mkdir()
+    (raiz / "antiga.flac").write_bytes(b"a")
+    (raiz / "nova.flac").write_bytes(b"b")
+    achados = vigia.poll()
+    assert str(raiz / "nova.flac") in achados
+
+
+def test_diarios_tolera_utf8_rasgado(tmp_path):
+    """Devin #143: crash no meio de um caractere não derruba a leitura."""
+    from tidal_dl.tags.retro_journal import ProgressoRetro
+
+    raiz = tmp_path / "musica"
+    raiz.mkdir()
+    (raiz / "01.flac").write_bytes(b"x")
+    progresso = ProgressoRetro.open(str(tmp_path), "tags", str(raiz))
+    progresso.start(keep_done=False)
+    progresso.record(str(raiz / "01.flac"), "ok")
+    with open(progresso._diario_path, "ab") as handle:
+        handle.write('{"raiz": "'.encode() + "ç".encode()[:1])  # UTF-8 rasgado
+    reaberto = ProgressoRetro.open(str(tmp_path), "tags", str(raiz))
+    reaberto.enable_skip()
+    assert reaberto.filter_pending([str(raiz / "01.flac")]) == ([], 1)
+
+
+def test_lote_sqlite_preserva_ordem_da_mesma_faixa(tmp_path):
+    """Devin #143: última cópia da varredura vence no caminho."""
+    from tidal_dl.biblioteca import db as dbm
+
+    banco = str(tmp_path / "dedup.sqlite3")
+    for nome in ("A.flac", "B.flac", "C.flac"):
+        (tmp_path / nome).write_bytes(b"x")
+    dbm.mark_downloaded_lote(
+        banco,
+        [
+            {"item_id": "7", "media_type": "track", "quality": 3,
+             "saved_path": str(tmp_path / "A.flac")},
+            {"item_id": "7", "media_type": "track", "quality": 3,
+             "saved_path": str(tmp_path / "B.flac"), "title": "Título"},
+            {"item_id": "7", "media_type": "track", "quality": 3,
+             "saved_path": str(tmp_path / "C.flac")},
+        ],
+    )
+    achados = dbm.caminhos_baixados(banco, ["7"])
+    assert achados["7"].endswith("C.flac")

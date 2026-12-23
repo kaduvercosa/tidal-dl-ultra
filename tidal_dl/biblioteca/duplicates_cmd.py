@@ -305,9 +305,15 @@ def _destino_livre(pasta: str, nome: str, ocupados: set[str] | None = None) -> s
     base, ext = os.path.splitext(nome)
     candidato_nome = nome
     n = 2
+    # Ocupados por chave de colisão (caixa/NFC-NFD): em volume que
+    # ignora caixa, "Demo.flac" arquivado bloqueia "demo.flac" --
+    # conjunto com grafia literal sobrescreveria o arquivado.
+    from tidal_dl.compatibilidade.plataforma import chave_colisao
+
+    chaves_ocupadas = {chave_colisao(nome) for nome in ocupados} if ocupados is not None else None
     while (
-        candidato_nome in ocupados
-        if ocupados is not None
+        chave_colisao(candidato_nome) in chaves_ocupadas
+        if chaves_ocupadas is not None
         else os.path.exists(os.path.join(pasta, candidato_nome))
     ):
         candidato_nome = f"{base} ({n}){ext}"
@@ -343,10 +349,10 @@ def _ler_diario(diretorio: str) -> list[dict[str, str]]:
     except (OSError, ValueError):
         pass
     try:
-        with open(
-            os.path.join(diretorio, PASTA_SOBRAS, DIARIO_APPEND), encoding="utf-8"
-        ) as arquivo:
-            for linha in arquivo:
+        with open(os.path.join(diretorio, PASTA_SOBRAS, DIARIO_APPEND), "rb") as arquivo:
+            # Binário pelo mesmo motivo do progresso: UTF-8 rasgado
+            # no crash não pode derrubar a leitura do diário.
+            for linha in arquivo.read().decode("utf-8", "replace").splitlines():
                 try:
                     item = json.loads(linha)
                 except ValueError:

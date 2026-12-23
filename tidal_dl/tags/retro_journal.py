@@ -117,8 +117,11 @@ class ProgressoRetro:
     def _replay_diario(self) -> None:
         """Aplica as linhas anexadas depois do último snapshot."""
         try:
-            with open(self._diario_path, encoding="utf-8") as handle:
-                linhas = handle.readlines()
+            # Binário: crash pode rasgar um caractere UTF-8 no meio e
+            # o modo texto levantaria UnicodeDecodeError antes do
+            # tratamento de linha inválida.
+            with open(self._diario_path, "rb") as handle:
+                linhas = handle.read().decode("utf-8", "replace").splitlines()
         except OSError:
             return
         for linha in linhas:

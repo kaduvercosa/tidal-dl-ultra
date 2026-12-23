@@ -2860,7 +2860,12 @@ class Downloader:
         # + parse de identidade, e _existing roda 2x por faixa
         # (pré-checagem e dentro do download).
         nomes = self._nomes_pasta(folder)
-        presentes = {nome.casefold(): nome for nome in nomes}
+        # Variantes de caixa coexistem em volume sensível: guarda
+        # todas por chave e devolve a grafia REAL do disco (devolver
+        # a pedida apontava playlist/retomada p/ arquivo inexistente).
+        presentes: dict[str, list[str]] = {}
+        for nome in nomes:
+            presentes.setdefault(nome.casefold(), []).append(nome)
         indice_mp4: dict[str, str] | None = None
         for ext in ("flac", "m4a", "mp4"):
             # O nome gravado pode ter sido encurtado pelo orçamento de
@@ -2901,42 +2906,43 @@ class Downloader:
                     if candidato not in candidatos:
                         candidatos.append(candidato)
             for path in candidatos:
-                nome_real = presentes.get(os.path.basename(path).casefold())
-                if nome_real is None:
-                    continue
-                caminho_real = os.path.join(folder, nome_real)
-                try:
-                    if os.path.getsize(caminho_real) <= 0:
+                pedido = os.path.basename(path)
+                variantes = presentes.get(pedido.casefold(), [])
+                # Grafia exata primeiro; depois as variantes em ordem.
+                for nome_real in sorted(variantes, key=lambda nome: (nome != pedido, nome)):
+                    caminho_real = os.path.join(folder, nome_real)
+                    try:
+                        if os.path.getsize(caminho_real) <= 0:
+                            continue
+                    except OSError:
                         continue
-                except OSError:
-                    continue
-                if track_id is None:
-                    return path
-                # Nome exato também exige prova de identidade: dois
-                # lançamentos homônimos do mesmo artista principal
-                # (parceiros diferentes) compartilham a pasta nova, e
-                # aceitar o arquivo do outro pulava a faixa pedida.
-                if self._identidade(caminho_real) == str(track_id):
-                    return path
-                if ext == "mp4":
-                    if indice_mp4 is None:
-                        indice_mp4 = self._indice_memoria(folder)
-                    if path == candidatos[0] and str(track_id) not in indice_mp4:
-                        # MP4 bruto anterior ao índice (sem registro):
-                        # não dá p/ provar que é desta faixa; avisa e
-                        # baixa com sufixo em vez de reutilizar áudio
-                        # possivelmente de outra faixa homônima.
-                        ui.warn(
-                            f"MP4 existente sem registro de identidade: {os.path.basename(path)}; "
-                            "baixando esta faixa com sufixo (apague a cópia antiga se for a mesma)"
-                        )
-                    if indice_mp4.get(str(track_id)) == nome_real:
-                        # MP4 bruto (--remux none) não carrega
-                        # TIDALTRACKID: a identidade vem do índice da
-                        # pasta (ID->arquivo gravado na publicação).
-                        # Sem registro p/ este ID, o MP4 pode ser de
-                        # outra faixa homônima: não pula.
-                        return path
+                    if track_id is None:
+                        return caminho_real
+                    # Nome exato também exige prova de identidade: dois
+                    # lançamentos homônimos do mesmo artista principal
+                    # (parceiros diferentes) compartilham a pasta nova, e
+                    # aceitar o arquivo do outro pulava a faixa pedida.
+                    if self._identidade(caminho_real) == str(track_id):
+                        return caminho_real
+                    if ext == "mp4":
+                        if indice_mp4 is None:
+                            indice_mp4 = self._indice_memoria(folder)
+                        if path == candidatos[0] and str(track_id) not in indice_mp4:
+                            # MP4 bruto anterior ao índice (sem registro):
+                            # não dá p/ provar que é desta faixa; avisa e
+                            # baixa com sufixo em vez de reutilizar áudio
+                            # possivelmente de outra faixa homônima.
+                            ui.warn(
+                                f"MP4 existente sem registro de identidade: {os.path.basename(path)}; "
+                                "baixando esta faixa com sufixo (apague a cópia antiga se for a mesma)"
+                            )
+                        if indice_mp4.get(str(track_id)) == nome_real:
+                            # MP4 bruto (--remux none) não carrega
+                            # TIDALTRACKID: a identidade vem do índice da
+                            # pasta (ID->arquivo gravado na publicação).
+                            # Sem registro p/ este ID, o MP4 pode ser de
+                            # outra faixa homônima: não pula.
+                            return caminho_real
         return None
 
     @staticmethod

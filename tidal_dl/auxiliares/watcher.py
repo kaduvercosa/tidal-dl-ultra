@@ -125,9 +125,35 @@ class _Vigia:
                 del self.arquivos[caminho]
                 self.quentes.discard(caminho)
 
+    def _redescobrir_raiz(self, alterados: set[str]) -> None:
+        """Raiz reapareceu (volume reconectado): redescobre a subárvore.
+
+        Compara com a última foto: conhecido e igual não é chegada;
+        novo ou alterado entra como alterado/quente.
+        """
+        for root, _dirs, files in os.walk(self.raiz):
+            self._registrar_pasta(root)
+            for name in files:
+                if not name.lower().endswith(AUDIO_EXTENSIONS):
+                    continue
+                caminho = os.path.join(root, name)
+                anterior = self.arquivos.get(caminho)
+                atual = self._registrar_arquivo(caminho)
+                if atual is not None and atual != anterior:
+                    alterados.add(caminho)
+                    self.quentes.add(caminho)
+
     def poll(self) -> set[str]:
         """Caminhos novos/alterados desde o poll anterior."""
         alterados: set[str] = set()
+        # Quentes de ANTES deste poll: quem é descoberto agora só é
+        # comparado no próximo (senão nasce "estável" no mesmo ciclo
+        # e o debounce pode expirar no meio da cópia).
+        quentes_antes = set(self.quentes)
+        if self.raiz not in self.pastas:
+            if os.path.isdir(self.raiz):
+                self._redescobrir_raiz(alterados)
+            return alterados
         # Pastas: só os nomes de cada conhecida (listdir sem stat de
         # arquivo); relista a que ganhou/perdeu entrada. Mtime sozinho
         # não basta: no Windows ele pode ficar no mesmo tick.
@@ -141,7 +167,7 @@ class _Vigia:
             if nomes != self._nomes_pastas.get(pasta):
                 self._listar_pasta(pasta, alterados)
         # Quentes: stat todo poll até estabilizar (cópia em andamento).
-        for caminho in list(self.quentes):
+        for caminho in quentes_antes:
             anterior = self.arquivos.get(caminho)
             atual = self._registrar_arquivo(caminho)
             if atual is None:

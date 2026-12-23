@@ -252,9 +252,15 @@ def _destino_livre(pasta: str, nome: str, ocupados: Optional[set[str]] = None) -
     base, ext = os.path.splitext(nome)
     candidato_nome = nome
     n = 2
+    # Ocupados por chave de colisão (caixa/NFC-NFD): em volume que
+    # ignora caixa, "Demo.flac" arquivado bloqueia "demo.flac" --
+    # conjunto com grafia literal sobrescreveria o arquivado.
+    from tidal_dl.compatibilidade.plataforma import chave_colisao
+
+    chaves_ocupadas = {chave_colisao(nome) for nome in ocupados} if ocupados is not None else None
     while (
-        candidato_nome in ocupados
-        if ocupados is not None
+        chave_colisao(candidato_nome) in chaves_ocupadas
+        if chaves_ocupadas is not None
         else os.path.exists(os.path.join(pasta, candidato_nome))
     ):
         candidato_nome = f"{base} ({n}){ext}"

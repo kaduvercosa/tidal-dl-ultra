@@ -201,7 +201,10 @@ def mark_downloaded_lote(path: str, registros: list[dict[str, Any]]) -> None:
         funcao_nucleo(path, registros, vocabulario=VOCABULARIO_BIBLIOTECA)
         return
     agora = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    grupos: dict[tuple[str, ...], list[list[Any]]] = {}
+    # Só sequências CONSECUTIVAS com o mesmo conjunto de colunas:
+    # agrupar o lote inteiro reordenava gravações da mesma faixa e a
+    # cópia errada vencia no caminho gravado.
+    grupos: list[tuple[tuple[str, ...], list[list[Any]]]] = []
     for registro in registros:
         valores: dict[str, Any] = {}
         for campo in _CAMPOS_MARCA:
@@ -211,18 +214,20 @@ def mark_downloaded_lote(path: str, registros: list[dict[str, Any]]) -> None:
             if valor is not None:
                 valores[campo] = valor
         colunas = tuple(valores)
-        grupos.setdefault(colunas, []).append(
-            [
-                str(registro.get("item_id", registro.get("id"))),
-                str(registro.get("media_type") or "album"),
-                int(registro.get("quality") or 0),
-                *valores.values(),
-            ]
-        )
+        parametros = [
+            str(registro.get("item_id", registro.get("id"))),
+            str(registro.get("media_type") or "album"),
+            int(registro.get("quality") or 0),
+            *valores.values(),
+        ]
+        if grupos and grupos[-1][0] == colunas:
+            grupos[-1][1].append(parametros)
+        else:
+            grupos.append((colunas, [parametros]))
 
     def gravar() -> None:
         with sqlite3.connect(path) as conn:
-            for colunas, parametros in grupos.items():
+            for colunas, parametros in grupos:
                 todas = ["id", "media_type", "quality", *colunas]
                 marcas = ", ".join("?" for _ in todas)
                 atualizacoes = ", ".join(f"{c}=excluded.{c}" for c in colunas)
