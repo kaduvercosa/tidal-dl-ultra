@@ -587,13 +587,22 @@ def ajustar_caminho_total(
         if not (ultimo_e_arquivo and indice == len(partes) - 1):
             # Pasta (ou componente do meio): começo + fim, p/ títulos
             # que só diferem no sufixo não colidirem na mesma pasta
-            # (a sincronização moveria faixas da playlist errada).
-            if alvo_chars >= 7:
-                inicio = (alvo_chars - 3 + 1) // 2
-                fim = alvo_chars - 3 - inicio
+            # (a sincronização moveria faixas da playlist errada). O
+            # comprimento não passa do corte por bytes de antes: em
+            # título misto ASCII/multibyte ele deixava a pasta bem
+            # abaixo do teto, com espaço p/ o prefixo [IN PROGRESS]
+            # e p/ o nome da faixa; consumir os 260 na pasta impede
+            # salvar qualquer faixa (devin-ai no PR #134).
+            por_bytes = truncar_componente_bytes(
+                atual, max(4, _bytes(atual) * alvo_chars // len(atual))
+            )
+            alvo_pasta = min(alvo_chars, len(por_bytes)) if len(por_bytes) >= 4 else alvo_chars
+            if alvo_pasta >= 7:
+                inicio = (alvo_pasta - 3 + 1) // 2
+                fim = alvo_pasta - 3 - inicio
                 novo = f"{atual[:inicio]}...{atual[-fim:]}"
             else:
-                novo = f"{atual[: alvo_chars - 3]}..."
+                novo = f"{atual[: alvo_pasta - 3]}..."
             partes[indice] = novo
             continue
         novo = truncar_componente_bytes(atual, max(4, _bytes(atual) * alvo_chars // len(atual)))

@@ -636,6 +636,22 @@ def test_ajustar_caminho_pasta_mp3_e_titulos_distintivos():
     assert um != outro
 
 
+def test_pasta_abreviada_deixa_espaco_para_faixa():
+    # devin-ai no PR #134: título misto ASCII/multibyte; o corte de
+    # pasta por caracteres consumia os 260 e nenhuma faixa cabia
+    # depois (nem com o prefixo da pasta de trabalho).
+    raiz = "C:\\" + "x" * 165
+    titulo = "夜" * 33 + "a" * 92 + "駆" * 21
+    pasta = ponte.ajustar_caminho_total(raiz, titulo, sistema="win32")
+    assert len(pasta) <= 260 - 25
+    pai, folha = pasta.rsplit("\\", 1)
+    trabalho = pai + "\\[IN PROGRESS] " + folha
+    faixa = ponte.ajustar_caminho_total(
+        trabalho, "01. a.flac", sistema="win32", ultimo_e_arquivo=True
+    )
+    assert len(faixa) <= 260 and faixa.endswith(".flac")
+
+
 def test_backup_nome_do_contrato_e_sufixo_sem_sobrescrever(tmp_path):
     # Contrato igual ao do qobuz, mesmo com o núcleo 0.9.3 presente:
     # config.ini.backup.ini ao lado (o backup do núcleo usa
