@@ -114,15 +114,18 @@ Na primeira vez que você rodar um comando de download sem ter um `config.ini`, 
 ## 🔑 Login
 
 ```sh
-tidal-dl login            # PKCE: Lossless / Hi-Res (recomendado)
-tidal-dl login --device   # código de dispositivo: só AAC 320 kbps
+tidal-dl login            # deslogado: menu servidor no navegador ou QR (qualquer perfil)
+tidal-dl login --navegador # servidor local: Lossless / Hi-Res (recomendado)
+tidal-dl login --qr       # QR/código de dispositivo: só AAC 320 kbps (--device idem)
 tidal-dl user             # conta, país, plano e qualidade máxima (auth/me idem; --json p/ scripts, sem credencial)
 tidal-dl logout           # apaga o token salvo neste aparelho
 ```
 
-No login por dispositivo (`--device`), tela larga mostra o **QR code** (via `segno`, Python puro) com o endereço e o código em texto logo abaixo, para apontar a câmera do celular; no iPhone/tela estreita (a-Shell) não há QR — só o endereço clicável e o código, que é o desenho aprovado. Sem o `segno` instalado, o login continua só com endereço e código, sem erro.
+Deslogado, `tidal-dl login` mostra o mesmo menu no perfil padrão e em qualquer `--perfil`: **1) navegador com servidor local** ou **2) QR code/código de dispositivo** (no assistente há também pular). Já logado, pergunta manter/trocar; flag explícita avisa que substitui a sessão daquele perfil. Falha ou Ctrl+C num método volta ao menu. Perfil novo que só fez login retoma a configuração da etapa 3 no próximo comando, sem repetir o login.
 
-Por padrão, o login PKCE mantém o fluxo legado e pede que você cole a URL final. Para usar um app registrado no painel de desenvolvedor TIDAL, configure `TIDAL_DL_CLIENT_ID_PKCE`, `TIDAL_DL_PKCE_REDIRECT_URI` e, se o app exigir, `TIDAL_DL_CLIENT_SECRET_PKCE` no ambiente local. Registre no painel exatamente a mesma URI de retorno — por exemplo, `http://localhost:11112/callback` — e, se necessário, configure `TIDAL_DL_PKCE_SCOPE` com os escopos habilitados para esse app. Com uma URI loopback, o programa abre o navegador, recebe o retorno localmente e valida o estado OAuth sem pedir para colar a URL. O secret fica somente no ambiente local; não o coloque no repositório nem o compartilhe. Se o callback local não funcionar no a-Shell, o fluxo ainda oferece a colagem manual.
+No login por QR/dispositivo (`--qr`/`--device`), tela larga mostra o **QR code** (via `segno`, Python puro) com o endereço e o código em texto logo abaixo, para apontar a câmera do celular; no iPhone/tela estreita (a-Shell) não há QR — só o endereço clicável e o código, que é o desenho aprovado. Sem o `segno` instalado, o login continua só com endereço e código, sem erro.
+
+No login pelo navegador, o programa sobe um servidor local em `http://localhost:11112/` (só neste aparelho, ao lado da porta 11111 do qobuz-dl-ultra) e abre a página dele: autorize no Tidal pelo botão e cole a URL final de retorno na própria página, na mesma sessão, sem recomeçar. Ele **não** promete retorno automático no cliente embutido, porque o redirect dele é o do Android, não um `localhost` registrado; porta ocupada, navegador que não abre ou timeout de 5 minutos caem para colar a URL no terminal. Enter abre o servidor, `u` só mostra o link e `v` volta ao menu; sem terminal interativo, mostra o link e pede a URL, sem abrir nada sozinho. Para usar um app registrado no painel de desenvolvedor TIDAL, configure `TIDAL_DL_CLIENT_ID_PKCE`, `TIDAL_DL_PKCE_REDIRECT_URI` e, se o app exigir, `TIDAL_DL_CLIENT_SECRET_PKCE` no ambiente local. Registre no painel exatamente a mesma URI de retorno — por exemplo, `http://localhost:11112/callback` — e, se necessário, configure `TIDAL_DL_PKCE_SCOPE` com os escopos habilitados para esse app. Com uma URI loopback registrada, o servidor local captura o retorno sozinho e valida o estado OAuth sem pedir para colar a URL. O secret fica somente no ambiente local; não o coloque no repositório nem o compartilhe. Se o callback local não funcionar no a-Shell, o fluxo ainda oferece a colagem manual.
 
 Erros comuns: colar de volta a URL de login que o programa mostrou (o programa avisa e pergunta de novo, até 3 vezes, sem precisar recomeçar); ou, se o app do Tidal estiver instalado, ele abrir sozinho no fim do login e "engolir" o redirecionamento — nesse caso abra o link de novo em outro navegador ou em aba anônima.
 
@@ -387,7 +390,7 @@ job muda).
 ## 🔧 Solução de problemas
 
 * **"Você não está logado"** → `tidal-dl login`.
-* **Só baixa AAC** → você entrou com `--device`; refaça o login PKCE. Confira também `tidal-dl user` (plano e qualidade máxima).
+* **Só baixa AAC** → você entrou com `--qr`/`--device`; refaça com `tidal-dl login --navegador`. Confira também `tidal-dl user` (plano e qualidade máxima).
 * **"Apenas prévia (PREVIEW)"** → assinatura inativa ou sem direito ao conteúdo.
 * **Álbum ficou `[INCOMPLETE]`** → rode o mesmo comando de novo; só o que falhou é baixado.
 * **Erro de remux** → `--remux ffmpeg` (se houver ffmpeg) ou `--remux none` para guardar o `.mp4` bruto.

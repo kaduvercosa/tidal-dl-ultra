@@ -147,7 +147,8 @@ def test_login_existente_mantido_sem_rede(tmp_path, monkeypatch, capsys):
     _responder(monkeypatch, [""] * 16)
     assert _rodar(paths) == 0
     out = capsys.readouterr().out
-    assert "Você já está logado (usuário 7, país BR" in out
+    assert "Conta: usuário 7 · país BR" in out
+    assert "Você já está logado" in out
     assert "Manter este login?" in out
     assert "Como você quer entrar" not in out
     assert CredentialStore(paths["credentials_file"]).load().access_token == "t"
@@ -264,3 +265,34 @@ def test_nao_comecar_sai_limpo(tmp_path, monkeypatch, capsys, resposta):
     _responder(monkeypatch, [resposta])
     assert _rodar(_paths(tmp_path)) == 130
     assert "Traceback" not in capsys.readouterr().out
+
+
+def test_etapa_login_menu_servidor_qr_e_falha_volta_ao_menu(tmp_path, monkeypatch, capsys):
+    # Mesmo menu do comando login (+ pular): falha no navegador volta ao
+    # menu e o QR conclui, sem perguntar armazenamento de novo.
+    paths = _paths(tmp_path)
+    _responder(monkeypatch, ["1", "2"])
+    metodos = []
+
+    async def fazer_login_falso(st, paths_, metodo, http=None):
+        metodos.append(metodo)
+        if metodo == "pkce":
+            from tidal_dl.exceptions import AuthenticationError
+
+            raise AuthenticationError("recusado")
+        return Credentials("A", "R", 0, "7", "BR", metodo), paths_["credentials_file"]
+
+    monkeypatch.setattr(assistente, "fazer_login", fazer_login_falso)
+    st = TidalDLSettings(disable_keyring=True)
+    creds, metodo = asyncio.run(
+        assistente._etapa_login(st, paths, armazenamento_definido=True)
+    )
+    assert metodos == ["pkce", "device_code"]
+    assert creds.user_id == "7" and metodo == "device_code"
+    out = capsys.readouterr().out
+    assert out.count("Navegador com servidor local (recomendado)") == 2
+    assert "QR code / código de dispositivo" in out
+    assert "Pular por enquanto" in out
+    assert "Perfil: padrão" in out and "Conta: deslogado" in out
+    assert "Login falhou: recusado" in out
+    assert "por QR/dispositivo (só AAC 320 kbps)" in out
