@@ -521,3 +521,16 @@ def test_arquivo_novo_vence_legado_do_cofre(tmp_path, monkeypatch):
     with open(paths["credentials_file"], "w", encoding="utf-8") as fh:
         _json.dump(Credentials("bruno", "r", 0, "2", "BR", "pkce").to_dict(), fh)
     assert store.load().access_token == "bruno"  # arquivo novo vence
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="link simbólico exige privilégio no Windows")
+def test_cofre_mesma_chave_por_link_simbolico(tmp_path, monkeypatch):
+    # Login pelo caminho real, logout pelo link: mesma pasta física,
+    # mesma chave do cofre.
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    a = CredentialStore(str(real / "credentials.json"), use_keyring=True)
+    b = CredentialStore(str(link / "credentials.json"), use_keyring=True)
+    assert a.servico_keyring == b.servico_keyring

@@ -151,7 +151,7 @@ class CredentialStore:
         como migração, quando esta é a configuração que o resolvedor
         sem override escolheria, e nunca vence uma sessão em arquivo.
         """
-        pasta = os.path.normcase(os.path.dirname(os.path.abspath(self.path)))
+        pasta = os.path.normcase(os.path.dirname(os.path.realpath(self.path)))
         resumo = hashlib.sha256(pasta.encode("utf-8")).hexdigest()[:16]
         return f"{self.servico_keyring_legado}:{resumo}"
 
@@ -195,8 +195,8 @@ class CredentialStore:
             return False
         finally:
             os.environ.update(guardados)
-        return os.path.normcase(os.path.abspath(padrao)) == os.path.normcase(
-            os.path.abspath(self.path)
+        return os.path.normcase(os.path.realpath(padrao)) == os.path.normcase(
+            os.path.realpath(self.path)
         )
 
     def save(self, creds: Credentials) -> str:
