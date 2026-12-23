@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Corrigido
-- **`login` explícito em perfil novo não abre mais o assistente:** sem `config.ini` (perfil novo ou instalação nova), `tidal-dl --perfil teste-qr login --device` caía no assistente de primeira configuração, cuja etapa 2 tem Enter = navegador/PKCE — o `--device` era ignorado e, ao fim do assistente, o login rodaria de novo por cima. Agora `login` (com ou sem `--device`) vai direto ao método pedido, como o `logout` já fazia; o assistente roda no próximo comando comum e a etapa 2 reconhece o login já feito (manter/trocar). Sem lançamento nesta fatia.
+- **`login` explícito em perfil novo não abre mais o assistente:** sem `config.ini` (perfil novo ou instalação nova), `tidal-dl --perfil teste-qr login --device` caía no assistente de primeira configuração, cuja etapa 2 tem Enter = navegador/PKCE — o `--device` era ignorado e, ao fim do assistente, o login rodaria de novo por cima. Agora `login` (com ou sem `--device`) vai direto ao método pedido, como o `logout` já fazia; o assistente roda no próximo comando comum e a etapa 2 reconhece o login já feito (manter/trocar). De quebra, dois furos apontados pelo devin-ai no PR: sem `config.ini` o login respeita `TIDAL_DL_DISABLE_KEYRING=1` (antes salvava no cofre e o download pós-assistente não achava a sessão) e o login com token só no cofre registra a pasta do perfil novo para ele aparecer em `config perfis` (sem criar `config.ini`). Sem lançamento nesta fatia.
 
 ## [0.5.11] - 2026-12-22
 

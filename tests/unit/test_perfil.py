@@ -209,6 +209,31 @@ def test_keyring_do_store_e_por_perfil(config_dir, monkeypatch):
     assert padrao.load().access_token == "tok-padrao"
 
 
+def test_login_no_cofre_registra_pasta_do_perfil_novo(config_dir, monkeypatch):
+    # Devin no PR #136: login explícito em perfil inédito com token só no
+    # cofre não criava a pasta do perfil, e `config perfis` o omitia.
+    # A pasta nasce, mas sem config.ini (o assistente ainda roda depois).
+    gravados = {}
+
+    class KeyringFalso:
+        def set_password(self, servico, usuario, segredo):
+            gravados[(servico, usuario)] = segredo
+
+        def get_password(self, servico, usuario):
+            return gravados.get((servico, usuario))
+
+        def delete_password(self, servico, usuario):
+            gravados.pop((servico, usuario), None)
+
+    monkeypatch.setattr(CredentialStore, "_keyring", lambda self, **_kw: KeyringFalso())
+    monkeypatch.setenv(perfil.ENV, "trabalho")
+    paths = get_config_paths()
+    store = CredentialStore(paths["credentials_file"], use_keyring=True)
+    assert store.save(Credentials("tok")) == "keyring"
+    assert perfil.listar_de(paths["config_file"]) == ["trabalho"]
+    assert not os.path.exists(paths["config_file"])
+
+
 def test_cor_le_o_config_do_perfil(config_dir, monkeypatch):
     from tidal_dl import color
 

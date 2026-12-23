@@ -264,6 +264,26 @@ def test_login_explicito_sem_config_nao_abre_assistente(monkeypatch, argv, devic
     assert chamadas == [("login", device)]
 
 
+def test_login_sem_config_respeita_disable_keyring_do_ambiente(monkeypatch):
+    # Devin no PR #136: sem config.ini o despacho usava TidalDLSettings()
+    # cru e ignorava TIDAL_DL_DISABLE_KEYRING=1 -- o token ia pro cofre e,
+    # depois do assistente (que grava disable_keyring), o download não o
+    # encontrava. from_config aceita INI ausente e aplica o ambiente.
+    from tidal_dl.utils import get_config_paths
+
+    os.remove(get_config_paths()["config_file"])
+    monkeypatch.setenv("TIDAL_DL_DISABLE_KEYRING", "1")
+    vistos = []
+
+    async def cmd_login_falso(args, settings, paths, http=None):
+        vistos.append(settings.disable_keyring)
+        return 0
+
+    monkeypatch.setattr(cli, "cmd_login", cmd_login_falso)
+    assert run(["login", "--device"]) == 0
+    assert vistos == [True]
+
+
 def test_config_invalido_retorna_2(tmp_path):
     from tidal_dl.utils import get_config_paths
 

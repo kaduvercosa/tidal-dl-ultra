@@ -161,6 +161,11 @@ class CredentialStore:
         if kr is not None:
             try:
                 kr.set_password(self.servico_keyring, "credentials", blob)
+                # Registra a pasta do perfil mesmo com o token só no
+                # cofre: sem ela `config perfis` omite o perfil recém-
+                # autenticado. Sem config.ini de propósito -- a ausência
+                # dele ainda dispara o assistente no próximo comando.
+                os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
                 if os.path.exists(self.path):
                     os.remove(self.path)  # não deixa segredo duplicado em disco
                 return "keyring"

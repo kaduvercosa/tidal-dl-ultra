@@ -1462,15 +1462,15 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
 
     try:
         if command in OFFLINE or command == "login":
-            settings = (
-                # Simulação/diagnóstico/leitura não gravam nada, nem a
-                # autocorreção de container iOS antigo (ver
-                # _persistir_offline); ela vale só em memória nesses.
-                TidalDLSettings.from_config(
-                    paths["config_file"], persistir=_persistir_offline(command, args)
-                )
-                if os.path.exists(paths["config_file"])
-                else TidalDLSettings()
+            # from_config mesmo sem config.ini (perfil/instalação nova):
+            # ele devolve os padrões já com o ambiente aplicado -- sem
+            # isso o login ignorava TIDAL_DL_DISABLE_KEYRING=1, salvava
+            # no cofre e o download pós-assistente não achava a sessão.
+            # Simulação/diagnóstico/leitura não gravam nada, nem a
+            # autocorreção de container iOS antigo (ver
+            # _persistir_offline); ela vale só em memória nesses.
+            settings = TidalDLSettings.from_config(
+                paths["config_file"], persistir=_persistir_offline(command, args)
             )
             # Sem validate(): comando offline (doctor!) roda mesmo com
             # config quebrado -- só o que afeta a tela é aplicado aqui.
