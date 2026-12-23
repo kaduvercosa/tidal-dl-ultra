@@ -430,17 +430,40 @@ def test_cancelamento_da_autorizacao_volta_ao_menu(tmp_path, monkeypatch):
 
 
 def test_config_dir_separado_nao_toca_cofre_principal(tmp_path, monkeypatch):
-    # Devin PR #136: CONFIG_DIR de teste + keyring desligado não pode
-    # apagar a sessão principal do cofre (a chave ignora a pasta).
+    # Devin PR #136: CONFIG_DIR de teste não pode apagar nem ler a
+    # sessão principal: a chave do cofre é vinculada à pasta, e a
+    # legada (só perfil) de outra instalação fica intacta.
+    import json as _json
+
     paths = _paths(tmp_path)
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    gravados = {
+        ("tidal-dl-ultra", "credentials"): _json.dumps(
+            Credentials("ana", "r", 0, "1", "BR", "pkce").to_dict()
+        )
+    }
+
+    class KeyringFalso:
+        def set_password(self, servico, usuario, segredo):
+            gravados[(servico, usuario)] = segredo
+
+        def get_password(self, servico, usuario):
+            return gravados.get((servico, usuario))
+
+        def delete_password(self, servico, usuario):
+            gravados.pop((servico, usuario), None)
+
+    monkeypatch.setattr(
+        CredentialStore,
+        "_keyring",
+        lambda self, forcar=False: KeyringFalso() if (self.use_keyring or forcar) else None,
+    )
     store = CredentialStore(paths["credentials_file"], use_keyring=True)
-    # Nesta configuração o cofre nem é alcançado: ler/gravar/apagar
-    # ficam só no arquivo desta pasta.
-    assert store._keyring(forcar=True) is None
+    assert store.servico_keyring != store.servico_keyring_legado
+    assert store.load() is None  # não enxerga a Ana da outra instalação
     CredentialStore(paths["credentials_file"]).save(Credentials("bruno", "r", 0, "2", "BR", "pkce"))
     assert CredentialStore(paths["credentials_file"]).load().access_token == "bruno"
-
+    assert ("tidal-dl-ultra", "credentials") in gravados  # legada intacta
 
 def test_config_dir_igual_ao_padrao_preserva_cofre(tmp_path, monkeypatch):
     # CONFIG_DIR com o caminho padrão é a mesma configuração: o cofre
@@ -460,3 +483,41 @@ def test_config_dir_igual_ao_padrao_preserva_cofre(tmp_path, monkeypatch):
         str(tmp_path / "outra" / "tidal-dl" / "credentials.json"), use_keyring=True
     )
     assert outra._cofre_e_desta_config() is False
+
+
+def test_arquivo_novo_vence_legado_do_cofre(tmp_path, monkeypatch):
+    # Instalação legada com Ana no cofre (chave só perfil) e login novo
+    # do Bruno em arquivo na pasta nativa: o arquivo vence, sem voltar
+    # à conta antiga; sem arquivo, o legado migra (load encontra Ana).
+    import json as _json
+
+    monkeypatch.delenv("CONFIG_DIR", raising=False)
+    monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
+    paths = _paths(tmp_path)
+    gravados = {
+        ("tidal-dl-ultra", "credentials"): _json.dumps(
+            Credentials("ana", "r", 0, "1", "BR", "pkce").to_dict()
+        )
+    }
+
+    class KeyringFalso:
+        def set_password(self, servico, usuario, segredo):
+            gravados[(servico, usuario)] = segredo
+
+        def get_password(self, servico, usuario):
+            return gravados.get((servico, usuario))
+
+        def delete_password(self, servico, usuario):
+            gravados.pop((servico, usuario), None)
+
+    monkeypatch.setattr(
+        CredentialStore,
+        "_keyring",
+        lambda self, forcar=False: KeyringFalso() if (self.use_keyring or forcar) else None,
+    )
+    store = CredentialStore(paths["credentials_file"], use_keyring=True)
+    assert store.load().access_token == "ana"  # migração do legado
+    os.makedirs(os.path.dirname(paths["credentials_file"]), exist_ok=True)
+    with open(paths["credentials_file"], "w", encoding="utf-8") as fh:
+        _json.dump(Credentials("bruno", "r", 0, "2", "BR", "pkce").to_dict(), fh)
+    assert store.load().access_token == "bruno"  # arquivo novo vence

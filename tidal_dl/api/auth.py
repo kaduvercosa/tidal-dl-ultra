@@ -135,20 +135,30 @@ class CredentialStore:
         self.use_keyring = use_keyring
 
     @property
-    def servico_keyring(self) -> str:
-        """Um item do keyring por perfil de conta (ver perfil.py)."""
+    def servico_keyring_legado(self) -> str:
+        """Chave antiga do keyring: só o perfil, sem a pasta de config."""
         from tidal_dl.configuracao import perfil
 
         return perfil.servico_keyring(KEYRING_SERVICE)
 
+    @property
+    def servico_keyring(self) -> str:
+        """Item do keyring vinculado à pasta de config e ao perfil.
+
+        A chave antiga (só perfil) misturava instalações: login numa
+        pasta nativa nova voltava à conta da instalação legada. A nova
+        inclui um resumo da pasta das credenciais; a antiga só é lida
+        como migração, quando esta é a configuração que o resolvedor
+        sem override escolheria, e nunca vence uma sessão em arquivo.
+        """
+        pasta = os.path.normcase(os.path.dirname(os.path.abspath(self.path)))
+        resumo = hashlib.sha256(pasta.encode("utf-8")).hexdigest()[:16]
+        return f"{self.servico_keyring_legado}:{resumo}"
+
     def _keyring(self, *, forcar: bool = False):
-        # A chave do cofre só identifica o perfil, não a pasta: com
-        # CONFIG_DIR/TIDAL_DL_IOS_HOME apontando para OUTRA configuração,
-        # o cofre é o da principal e não pode ser lido, gravado nem
-        # apagado a partir daqui. Override igual à pasta padrão é a
-        # mesma configuração e preserva o cofre.
-        if not self._cofre_e_desta_config():
-            return None
+        # A chave nova é vinculada à pasta: outra configuração usa
+        # outro item e nunca toca o da principal. Só a chave legada
+        # (só perfil) exige conferir a quem ela pertence.
         if not self.use_keyring and not forcar:
             return None
         try:
@@ -169,7 +179,7 @@ class CredentialStore:
             return None
 
     def _cofre_e_desta_config(self) -> bool:
-        """O cofre (chave só por perfil) pertence a esta configuração?"""
+        """A chave legada do cofre (só perfil) pertence a esta config?"""
         if not os.environ.get("CONFIG_DIR") and not os.environ.get("TIDAL_DL_IOS_HOME"):
             return True
         guardados = {
@@ -202,6 +212,7 @@ class CredentialStore:
                 os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
                 if os.path.exists(self.path):
                     os.remove(self.path)  # não deixa segredo duplicado em disco
+                self._apagar_legado(kr)
                 return "keyring"
             except Exception as exc:
                 logger.debug("keyring indisponível (%s); usando arquivo", exc)
@@ -210,11 +221,10 @@ class CredentialStore:
             os.chmod(self.path, 0o600)
         except OSError:
             pass
-        # Na configuração padrão, sessão nova em arquivo substitui a
-        # antiga também no cofre: sem apagar, religar o keyring
-        # ressuscitaria a conta anterior (confirmaria uma conta e o
-        # download usaria outra). Com CONFIG_DIR separado, _keyring()
-        # devolve None e a sessão principal fica intacta.
+        # Sessão nova em arquivo substitui a antiga também no cofre
+        # vinculado a esta pasta: sem apagar, religar o keyring
+        # ressuscitaria a conta anterior. A chave legada só sai se ela
+        # pertencer a esta configuração; a de outra instalação fica.
         kr_antigo = self._keyring(forcar=True)
         if kr_antigo is not None:
             try:
@@ -222,7 +232,18 @@ class CredentialStore:
                     kr_antigo.delete_password(self.servico_keyring, "credentials")
             except Exception as exc:
                 logger.debug("não consegui apagar a sessão antiga do cofre (%s)", exc)
+            self._apagar_legado(kr_antigo)
         return self.path
+
+    def _apagar_legado(self, kr) -> None:
+        """Apaga a chave legada só se ela for desta configuração."""
+        if not self._cofre_e_desta_config():
+            return
+        try:
+            if kr.get_password(self.servico_keyring_legado, "credentials"):
+                kr.delete_password(self.servico_keyring_legado, "credentials")
+        except Exception as exc:
+            logger.debug("não consegui apagar a chave legada do cofre (%s)", exc)
 
     def load(self) -> Optional[Credentials]:
         kr = self._keyring()
@@ -237,9 +258,20 @@ class CredentialStore:
             with open(self.path, encoding="utf-8") as fh:
                 data = json.load(fh)
         except (OSError, ValueError):
-            return None
+            data = None
         creds = Credentials.from_dict(data) if isinstance(data, dict) else None
-        return creds if creds and creds.access_token else None
+        if creds and creds.access_token:
+            return creds
+        # Migração da chave legada (só perfil): só quando ela pertence
+        # a esta configuração e não há sessão em arquivo mais nova.
+        if kr is not None and self._cofre_e_desta_config():
+            try:
+                blob = kr.get_password(self.servico_keyring_legado, "credentials")
+                if blob:
+                    return Credentials.from_dict(json.loads(blob))
+            except Exception:
+                pass
+        return None
 
     def delete_detalhado(self) -> tuple[bool, list[str]]:
         """Apaga o login de TODOS os lugares; devolve ``(apagou_algo, falhas)``.
@@ -255,20 +287,24 @@ class CredentialStore:
         falhas: list[str] = []
         kr = self._keyring(forcar=True)
         if kr is not None:
-            try:
-                presente = kr.get_password(self.servico_keyring, "credentials")
-            except Exception as exc:
-                presente = None
-                falhas.append(f"keyring ilegível ({exc})")
-            if presente:
+            servicos = [self.servico_keyring]
+            if self._cofre_e_desta_config():
+                servicos.append(self.servico_keyring_legado)
+            for servico in servicos:
                 try:
-                    kr.delete_password(self.servico_keyring, "credentials")
-                    if kr.get_password(self.servico_keyring, "credentials"):
-                        falhas.append("o token continua no keyring após apagar")
-                    else:
-                        removed = True
+                    presente = kr.get_password(servico, "credentials")
                 except Exception as exc:
-                    falhas.append(f"não foi possível apagar do keyring ({exc})")
+                    presente = None
+                    falhas.append(f"keyring ilegível ({exc})")
+                if presente:
+                    try:
+                        kr.delete_password(servico, "credentials")
+                        if kr.get_password(servico, "credentials"):
+                            falhas.append("o token continua no keyring após apagar")
+                        else:
+                            removed = True
+                    except Exception as exc:
+                        falhas.append(f"não foi possível apagar do keyring ({exc})")
         if os.path.exists(self.path):
             try:
                 os.remove(self.path)

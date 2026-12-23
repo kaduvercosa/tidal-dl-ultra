@@ -195,15 +195,19 @@ def test_keyring_do_store_e_por_perfil(config_dir, monkeypatch):
     monkeypatch.setattr(CredentialStore, "_keyring", lambda self, **_kw: falso)
     padrao = CredentialStore(get_config_paths()["credentials_file"], use_keyring=True)
     assert padrao.save(Credentials("tok-padrao")) == "keyring"
+    servico_padrao = padrao.servico_keyring
     monkeypatch.setenv(perfil.ENV, "casa")
     casa = CredentialStore(get_config_paths()["credentials_file"], use_keyring=True)
     # O perfil novo não enxerga o token do padrão no keyring.
     assert casa.load() is None
     casa.save(Credentials("tok-casa"))
+    # Chave vinculada à pasta+perfil (a legada era só perfil).
     assert set(gravados) == {
-        ("tidal-dl-ultra", "credentials"),
-        ("tidal-dl-ultra:casa", "credentials"),
+        (servico_padrao, "credentials"),
+        (casa.servico_keyring, "credentials"),
     }
+    assert servico_padrao.startswith("tidal-dl-ultra:")
+    assert casa.servico_keyring.startswith("tidal-dl-ultra:casa:")
     casa.delete()
     monkeypatch.delenv(perfil.ENV)  # volta ao processo do perfil padrão
     assert padrao.load().access_token == "tok-padrao"
