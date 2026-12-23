@@ -719,3 +719,79 @@ def test_multi_disco_qualidade_mista_uma_pasta_de_album(tmp_path):
     assert "24" in album and "96" in album and "16" in album and "44.1" in album
     assert os.path.isfile(os.path.join(album, "cover.jpg"))
     assert not pasta.exists()
+
+
+def test_entre_volumes_link_legado_continua_link(tmp_path, monkeypatch):
+    # devin PR #139: diário antigo (antes de faixa link ficar) no undo
+    # entre volumes — copy2 seguiria o link e restauraria cópia comum.
+    import errno
+
+    from tidal_dl.biblioteca import library_organizer as organizer
+
+    referencia = tmp_path / "referencia.flac"
+    referencia.write_bytes(b"audio de referencia")
+    rename_real = os.rename
+
+    def rename_exdev(src, dst):
+        raise OSError(errno.EXDEV, "outro volume")
+
+    monkeypatch.setattr(organizer.os, "rename", rename_exdev)
+    for nome, alvo in (("valido.flac", str(referencia)), ("quebrado.flac", "/sumiu/faixa.flac")):
+        origem = tmp_path / "origem" / nome
+        origem.parent.mkdir(exist_ok=True)
+        try:
+            os.symlink(alvo, origem)
+        except (OSError, NotImplementedError):
+            pytest.skip("sem symlink neste sistema")
+        destino = tmp_path / "outro-volume" / nome
+        organizer._move_no_replace(str(origem), str(destino))
+        assert os.path.islink(destino)
+        assert os.readlink(destino) == alvo
+        assert not os.path.lexists(origem)
+    assert referencia.read_bytes() == b"audio de referencia"
+    assert rename_real is not None
+
+
+def test_link_alvo_com_grafia_diferente_bloqueia(tmp_path, monkeypatch):
+    # devin PR #139: no APFS que ignora caixa o alvo do link pode ter
+    # grafia diferente da faixa; a identidade da entrada confirma o
+    # bloqueio sem casefold indiscriminado. samefile é dublado para
+    # simular o volume insensível neste sistema.
+    raiz, pasta = _biblioteca(tmp_path)
+    try:
+        os.symlink("VELHA1.flac", pasta / "atalho.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+    samefile_real = os.path.samefile
+
+    def samefile_apfs(a, b):
+        if {os.path.basename(a), os.path.basename(b)} == {"atalho.flac", "velha1.flac"}:
+            return True
+        return samefile_real(a, b)
+
+    monkeypatch.setattr(os.path, "samefile", samefile_apfs)
+    resultado = _organize(raiz, tmp_path)
+    assert resultado["moved"] == 0
+    assert (pasta / "velha1.flac").is_file()
+    assert os.path.islink(pasta / "atalho.flac")
+    assert any("não quebrar o link" in e["reason"] for e in resultado["error_details"])
+
+
+def test_ativo_disco_ambiguo_fica_com_aviso(tmp_path):
+    # devin PR #139: subpasta com faixas de vários discos — a última
+    # faixa decidia o CD da capa pela ordem dos nomes.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "album-velho"
+    _flac(pasta / "Disc 1" / "a.flac", _tags("Um", "1", DISCNUMBER="1", DISCTOTAL="2"))
+    _flac(pasta / "Disc 1" / "z.flac", _tags("Dois", "1", DISCNUMBER="2", DISCTOTAL="2"))
+    (pasta / "Disc 1" / "cover.jpg").write_bytes(b"x")
+
+    resultado = _organize(raiz, tmp_path)
+    assert resultado["errors"] == 0
+    album = os.path.dirname(_destino(resultado))
+    assert os.path.isfile(os.path.join(album, "CD 01", "01. Um.flac"))
+    assert os.path.isfile(os.path.join(album, "CD 02", "01. Dois.flac"))
+    assert (pasta / "Disc 1" / "cover.jpg").is_file()  # ambíguo: fica
+    assert not os.path.exists(os.path.join(album, "CD 01", "cover.jpg"))
+    assert not os.path.exists(os.path.join(album, "CD 02", "cover.jpg"))
+    assert any("vários discos" in a["reason"] for a in resultado["avisos"])

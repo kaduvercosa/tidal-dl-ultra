@@ -674,7 +674,7 @@ def _plan_moves(
     # dela seguirem as faixas mesmo trocando o nome (``Disc 1`` ->
     # ``CD 01`` canônico do núcleo).
     fontes_por_raiz: dict[str, list[str]] = {}
-    destino_por_disco: dict[str, dict[str, str]] = {}
+    destino_por_disco: dict[str, dict[str, set[str]]] = {}
 
     def key(path: str) -> str:
         return os.path.normcase(os.path.abspath(path))
@@ -760,9 +760,9 @@ def _plan_moves(
             if is_disc_folder(os.path.basename(os.path.dirname(source))):
                 relativo_destino = os.path.relpath(os.path.dirname(destination), album_dir)
                 if relativo_destino != ".":
-                    destino_por_disco.setdefault(root_key, {})[key(os.path.dirname(source))] = (
-                        relativo_destino
-                    )
+                    destino_por_disco.setdefault(root_key, {}).setdefault(
+                        key(os.path.dirname(source)), set()
+                    ).add(relativo_destino)
             changed = key(source) != key(destination)
             audit[key(source)] = {
                 "source": source,
@@ -976,11 +976,25 @@ def _plan_moves(
                 destino_relativo = relative
                 partes_rel = relative.split(os.sep)
                 if len(partes_rel) > 1 and is_disc_folder(partes_rel[0]):
-                    disco_destino = destino_por_disco.get(root_key, {}).get(
-                        key(os.path.join(album_root, partes_rel[0]))
+                    discos_destino = destino_por_disco.get(root_key, {}).get(
+                        key(os.path.join(album_root, partes_rel[0])), set()
                     )
-                    if disco_destino:
-                        destino_relativo = os.path.join(disco_destino, *partes_rel[1:])
+                    if len(discos_destino) > 1:
+                        # Subpasta reúne faixas de vários discos: a ordem
+                        # dos nomes não diz de quem é o ativo; fica, com
+                        # aviso, em vez de ir para o CD errado (devin
+                        # PR #139).
+                        avisos.append(
+                            {
+                                "source": asset,
+                                "reason": "subpasta de disco reúne faixas de vários discos; "
+                                "relacionado ficou no lugar (não dá para saber o disco dele)",
+                                "_root": root_key,
+                            }
+                        )
+                        continue
+                    if discos_destino:
+                        destino_relativo = os.path.join(next(iter(discos_destino)), *partes_rel[1:])
                 destination = os.path.abspath(os.path.join(album_dir, destino_relativo))
                 if key(asset) == key(destination):
                     continue
@@ -1002,8 +1016,22 @@ def _plan_moves(
     faixas_por_origem = {
         key(os.path.realpath(item["source"])): item for item in planned if item["tipo"] == "faixa"
     }
+    faixas_planejadas_itens = [item for item in planned if item["tipo"] == "faixa"]
     for link in links_audio:
         referenciada = faixas_por_origem.get(key(os.path.realpath(link)))
+        if referenciada is None:
+            # APFS que ignora caixa: o alvo pode ter grafia diferente da
+            # faixa e o realpath mantém a grafia do link; a identidade
+            # da entrada confirma sem casefold indiscriminado (em volume
+            # sensível, grafias distintas são arquivos distintos)
+            # (devin PR #139).
+            for item in faixas_planejadas_itens:
+                try:
+                    if os.path.samefile(link, item["source"]):
+                        referenciada = item
+                        break
+                except OSError:
+                    continue
         if referenciada is None or _so_muda_caixa(referenciada["source"], referenciada["destination"]):
             continue
         blocked_roots.add(referenciada["_root"])
@@ -1166,6 +1194,24 @@ def _move_no_replace(source: str, destination: str) -> None:
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
+    if os.path.islink(source):
+        # Link entre volumes (diário legado no undo/reversão): recria o
+        # link com o mesmo alvo, válido ou quebrado, sem seguir para
+        # cópia do alvo (devin PR #139). Só apaga a origem já publicado.
+        os.symlink(os.readlink(source), destination)
+        try:
+            os.remove(source)
+        except OSError:
+            try:
+                os.remove(destination)
+            except OSError:
+                logger.warning(
+                    "Link publicado em %s e origem %s não removida",
+                    destination,
+                    source,
+                )
+            raise
+        return
     # Outro volume (NAS/USB): copia para temporário exclusivo no volume
     # de destino e só publica o nome final com a cópia integral — falha
     # no meio (sem espaço) não deixa faixa truncada bloqueando o destino
