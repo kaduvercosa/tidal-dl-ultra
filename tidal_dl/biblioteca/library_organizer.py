@@ -70,20 +70,14 @@ _PASTAS_PLAYLIST = {"playlist", "playlists"}
 # Relacionados do álbum conhecidos pelo nome (caixa-insensível): só estes
 # acompanham a pasta quando ela muda inteira. O resto é desconhecido e
 # fica (decisão do Eduardo, 2026-12-23), com aviso mantendo a pasta.
-_ALBUM_NOMES = {
-    "cover.jpg",
-    "cover.jpeg",
-    "cover.png",
-    "cover.webp",
-    "folder.jpg",
-    "folder.jpeg",
-    "folder.png",
-    "front.jpg",
-    "front.jpeg",
-    "front.png",
-    "back.jpg",
-    "back.jpeg",
-    "back.png",
+# Capas compartilhadas do álbum: nunca viram capa de faixa, mesmo se uma
+# faixa se chamar ``Cover.flac`` (devin PR #137).
+_CAPAS_ALBUM_RESERVADAS = {
+    f"{nome}{ext}"
+    for nome in ("cover", "folder", "front", "back")
+    for ext in (".jpg", ".jpeg", ".png", ".webp")
+}
+_ALBUM_NOMES = _CAPAS_ALBUM_RESERVADAS | {
     "canvas.mp4",
     ".streamrip.json",
     ".tidal-faixas.json",
@@ -408,10 +402,21 @@ def _relacionados_da_faixa(
     encontrados: list[tuple[str, str]] = []
     ficam: list[str] = []
     for nome in listagens[pasta]:
-        if not nome.casefold().startswith(stem.casefold()):
-            continue
-        resto = nome[len(stem) :]
-        if resto.casefold() not in sufixos:
+        if nome.casefold() in _CAPAS_ALBUM_RESERVADAS:
+            continue  # capa do álbum, não da faixa (ex.: ``Cover.flac``)
+        # Sufixo pelo final: casefold pode mudar o comprimento (ß/ﬀ),
+        # então cortar pelo tamanho do stem erraria o resto.
+        resto = next(
+            (
+                nome[len(nome) - len(sufixo) :]
+                for sufixo in sufixos
+                if len(nome) > len(sufixo)
+                and nome.casefold().endswith(sufixo)
+                and nome[: len(nome) - len(sufixo)].casefold() == stem.casefold()
+            ),
+            None,
+        )
+        if resto is None:
             continue
         origem = os.path.join(pasta, nome)
         if os.path.islink(origem) or not os.path.isfile(origem):
@@ -490,6 +495,18 @@ def _pastas_vazias_previstas(
                 return os.path.normcase(pasta) in raizes_album
             pasta = pai
 
+    # Saídas/chegadas indexadas por pasta numa passagem só: sem isso a
+    # previsão é quadrática em bibliotecas grandes (devin PR #137).
+    saidas: dict[str, set[str]] = {}
+    chegadas_por_pasta: dict[str, set[str]] = {}
+    for item in moves:
+        saidas.setdefault(os.path.dirname(item["source"]), set()).add(os.path.basename(item["source"]))
+        filho = item["destination"]
+        pai = os.path.dirname(filho)
+        while dentro(pai):
+            chegadas_por_pasta.setdefault(pai, set()).add(os.path.basename(filho))
+            filho, pai = pai, os.path.dirname(pai)
+
     seriam: list[str] = []
     mantidas: list[dict[str, Any]] = []
     removiveis: set[str] = set()
@@ -504,22 +521,12 @@ def _pastas_vazias_previstas(
         except OSError:
             continue
         sobra = dict(atuais)
-        for item in moves:
-            if os.path.dirname(item["source"]) == pasta:
-                sobra.pop(os.path.basename(item["source"]), None)
+        for nome in saidas.get(pasta, ()):
+            sobra.pop(nome, None)
         for nome, caminho in list(sobra.items()):
             if os.path.normcase(caminho) in removiveis:
                 del sobra[nome]
-        # Chegadas: destino (ou pasta intermediária dele) dentro desta pasta.
-        chegadas: set[str] = set()
-        for item in moves:
-            destino = item["destination"]
-            if os.path.dirname(destino) == pasta:
-                chegadas.add(os.path.basename(destino))
-                continue
-            relativo = os.path.relpath(destino, pasta)
-            if not relativo.startswith(".." + os.sep) and relativo != "..":
-                chegadas.add(relativo.split(os.sep, 1)[0])
+        chegadas = chegadas_por_pasta.get(pasta, set())
         for nome in chegadas:
             sobra.setdefault(nome, os.path.join(pasta, nome))
         if not sobra:
@@ -784,6 +791,25 @@ def _plan_moves(
                 }
             )
             continue
+        # MP4 bruto é áudio do álbum (índice .tidal-faixas.json ID->arquivo),
+        # não vídeo desconhecido: acompanha com nome/caminho preservados.
+        mp4s_do_indice: set[str] = set()
+        for atual_indice, _dirs_indice, arquivos_indice in os.walk(album_root):
+            if ".tidal-faixas.json" not in arquivos_indice:
+                continue
+            try:
+                with open(os.path.join(atual_indice, ".tidal-faixas.json"), encoding="utf-8") as fh:
+                    indice = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if isinstance(indice, dict):
+                for nome_indice in indice.values():
+                    if (
+                        isinstance(nome_indice, str)
+                        and os.path.basename(nome_indice) == nome_indice
+                        and nome_indice.casefold().endswith(".mp4")
+                    ):
+                        mp4s_do_indice.add(key(os.path.join(atual_indice, nome_indice)))
         for current, dirs, files in os.walk(album_root):
             mantidas_dirs = []
             for nome_dir in sorted(dirs):
@@ -842,7 +868,7 @@ def _plan_moves(
                     )
                     continue
                 relative = os.path.relpath(asset, album_root)
-                if not _eh_relacionado_album(name, relative):
+                if not _eh_relacionado_album(name, relative) and key(asset) not in mp4s_do_indice:
                     avisos.append(
                         {
                             "source": asset,
@@ -886,7 +912,9 @@ def _plan_moves(
                     }
                 )
     for dest_key, items in by_destination.items():
-        conflict = len(items) > 1 or (os.path.exists(items[0]["destination"]) and dest_key not in source_keys)
+        conflict = len(items) > 1 or (
+            os.path.lexists(items[0]["destination"]) and dest_key not in source_keys
+        )
         if not conflict:
             continue
         for item in items:
@@ -998,14 +1026,15 @@ def list_runs(base_dir: str) -> list[dict[str, Any]]:
 
 
 def _move_no_replace(source: str, destination: str) -> None:
-    if os.path.exists(destination):
+    # lexists: symlink quebrado no destino está ocupado, nunca é trocado.
+    if os.path.lexists(destination):
         raise FileExistsError(destination)
     os.makedirs(os.path.dirname(destination), exist_ok=True)
     try:
         os.rename(source, destination)
     except OSError:
         # Outro filesystem (NAS/USB): move sem sobrescrever.
-        if os.path.exists(destination):
+        if os.path.lexists(destination):
             raise FileExistsError(destination) from None
         shutil.move(source, destination)
 
@@ -1017,7 +1046,7 @@ def _current_location(entry: dict[str, Any]) -> str | None:
     else:
         candidates += [entry.get("temp"), entry.get("source"), entry.get("destination")]
     for candidate in candidates:
-        if candidate and os.path.exists(candidate):
+        if candidate and os.path.lexists(candidate):
             return candidate
     return None
 
@@ -1045,7 +1074,7 @@ def _rollback_moves(run_dir: str | None, journal: dict[str, Any], *, dry_run: bo
     safe: list[tuple[dict[str, Any], str]] = []
     for entry, current in active:
         source_key = os.path.normcase(os.path.abspath(entry["source"]))
-        if os.path.exists(entry["source"]) and source_key not in current_paths:
+        if os.path.lexists(entry["source"]) and source_key not in current_paths:
             counts["conflict"] += 1
             continue
         safe.append((entry, current))
@@ -1071,7 +1100,7 @@ def _rollback_moves(run_dir: str | None, journal: dict[str, Any], *, dry_run: bo
             continue
         staged = entry.get("undo_temp")
         source = str(entry["source"])
-        if not isinstance(staged, str) or not os.path.exists(staged):
+        if not isinstance(staged, str) or not os.path.lexists(staged):
             counts["missing"] += 1
             continue
         try:

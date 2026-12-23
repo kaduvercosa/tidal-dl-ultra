@@ -350,3 +350,76 @@ def test_cmd_resumo_separa_faixa_album_pastas_e_avisos(tmp_path, capsys):
     assert "Pastas mantidas com sobra" in saida
     assert ".DS_Store" in saida
     assert (pasta / "velha1.flac").exists()  # dry-run
+
+
+def test_destino_symlink_quebrado_bloqueia_e_nao_e_trocado(tmp_path):
+    # devin PR #137: exists() segue o link e via destino livre; o rename
+    # substituía o link quebrado e o undo não o restaurava.
+    raiz, pasta = _biblioteca(tmp_path)
+    (pasta / "velha1.cue").write_text("x", encoding="utf-8")
+    previa = _organize(raiz, tmp_path, dry_run=True)
+    destino = _destino(previa)
+    os.makedirs(destino)
+    try:
+        os.symlink("/disco-externo-desconectado/01. Um.cue", os.path.join(destino, "01. Um.cue"))
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+
+    resultado = _organize(raiz, tmp_path)
+    assert resultado["errors"] >= 1 and resultado["moved"] == 0
+    assert (pasta / "velha1.flac").is_file() and (pasta / "velha1.cue").is_file()
+    assert os.path.islink(os.path.join(destino, "01. Um.cue"))
+
+
+def test_capa_do_album_nao_vira_capa_de_faixa_cover(tmp_path):
+    # devin PR #137: faixa ``Cover.flac`` roubava o ``cover.jpg`` do álbum.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "Art" / "Alb"
+    _flac(pasta / "Cover.flac", _tags())
+    (pasta / "cover.jpg").write_bytes(b"capa do album")
+    (pasta / "Cover.lrc").write_text("letra", encoding="utf-8")
+
+    # Renomeação na mesma pasta: capa fica com o nome do álbum.
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title}")
+    assert resultado["errors"] == 0
+    assert (pasta / "01. Um.flac").is_file()
+    assert (pasta / "01. Um.lrc").is_file()
+    assert (pasta / "cover.jpg").read_bytes() == b"capa do album"
+    assert not (pasta / "01. Um.jpg").exists()
+
+    # Mudança de pasta: capa acompanha como relacionado do álbum.
+    resultado = _organize(raiz, tmp_path)
+    destino = _destino(resultado)
+    assert os.path.isfile(os.path.join(destino, "cover.jpg"))
+    assert not os.path.exists(os.path.join(destino, "01. Um.jpg"))
+    assert resultado["sidecars_album"] >= 1
+
+
+def test_sidecar_unicode_casefold_comprimento_diferente(tmp_path):
+    # devin PR #137: casefold de ﬀ vira ff (comprimento muda); cortar o
+    # resto pelo tamanho do stem perdia o sidecar.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "album-velho"
+    _flac(pasta / "ﬀaixa.flac", _tags())
+    (pasta / "FFAIXA.LRC").write_text("letra", encoding="utf-8")
+
+    resultado = _organize(raiz, tmp_path)
+    destino = _destino(resultado)
+    assert resultado["errors"] == 0
+    assert os.path.isfile(os.path.join(destino, "01. Um.LRC"))
+
+
+def test_mp4_bruto_do_indice_acompanha_album_video_desconhecido_fica(tmp_path):
+    # devin PR #137: MP4 bruto é áudio do álbum (.tidal-faixas.json);
+    # vídeo fora do índice continua desconhecido e fica.
+    raiz, pasta = _biblioteca(tmp_path)
+    (pasta / ".tidal-faixas.json").write_text(json.dumps({"123": "03. Bruta.mp4"}), encoding="utf-8")
+    (pasta / "03. Bruta.mp4").write_bytes(b"audio mp4")
+    (pasta / "video-solto.mp4").write_bytes(b"video")
+
+    resultado = _organize(raiz, tmp_path)
+    destino = _destino(resultado)
+    assert os.path.isfile(os.path.join(destino, "03. Bruta.mp4"))
+    assert os.path.isfile(os.path.join(destino, ".tidal-faixas.json"))
+    assert (pasta / "video-solto.mp4").is_file()
+    assert any("video-solto.mp4" in a["source"] for a in resultado["avisos"])
