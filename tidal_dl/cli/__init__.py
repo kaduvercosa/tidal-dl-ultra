@@ -1386,6 +1386,11 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # funcionar (e ser scriptáveis) antes de existir config.ini.
     # `logout` também: apagar o login tem que funcionar sem config (e com
     # ele quebrado), como no qobuz-dl-ultra.
+    # `login` idem: ele já é a etapa 2 do assistente. Sem a isenção, um
+    # perfil novo com `login --device` caía no assistente (Enter = PKCE,
+    # ignorando o --device) e, ao fim dele, o login rodava de novo por
+    # cima. Explícito vai direto; o assistente roda no próximo comando
+    # comum e a etapa 2 reconhece o login já feito (manter/trocar).
     sem_assistente = command in (
         "config",
         "cfg",
@@ -1395,6 +1400,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         "upgrade",
         "doctor",
         "check",
+        "login",
         "logout",
     )
     if getattr(args, "reset", False) or (

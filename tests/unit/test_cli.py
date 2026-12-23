@@ -231,6 +231,39 @@ def test_primeira_execucao_roda_assistente_automaticamente(monkeypatch, tmp_path
     assert os.path.isfile(get_config_paths()["config_file"])
 
 
+@pytest.mark.parametrize(
+    "argv,device",
+    [
+        (["--perfil", "teste-qr", "login", "--device"], True),
+        (["login", "--device"], True),
+        (["login"], False),
+    ],
+)
+def test_login_explicito_sem_config_nao_abre_assistente(monkeypatch, argv, device):
+    # Foto do Eduardo (2026-12-23): perfil novo + `login --device` caía no
+    # assistente de primeira configuração, cuja etapa 2 tem Enter = PKCE;
+    # o --device era ignorado e, ao fim do assistente, o login rodaria de
+    # novo. Login explícito é a própria etapa 2: vai direto, sem assistente.
+    from tidal_dl.utils import get_config_paths
+
+    if "--perfil" not in argv:
+        os.remove(get_config_paths()["config_file"])
+    chamadas = []
+
+    async def cmd_config_falso(ns, paths):
+        chamadas.append(("assistente", ns.acao))
+        return 0
+
+    async def cmd_login_falso(args, settings, paths, http=None):
+        chamadas.append(("login", bool(args.device)))
+        return 0
+
+    monkeypatch.setattr(cli, "cmd_config", cmd_config_falso)
+    monkeypatch.setattr(cli, "cmd_login", cmd_login_falso)
+    assert run(argv) == 0
+    assert chamadas == [("login", device)]
+
+
 def test_config_invalido_retorna_2(tmp_path):
     from tidal_dl.utils import get_config_paths
 
