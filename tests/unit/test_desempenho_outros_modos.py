@@ -394,6 +394,24 @@ def test_removidas_audio_e_lrc_mesmo_nome_base(tmp_path):
     assert (removidas / "Demo.flac").read_bytes() == b"arquivada"
 
 
+def test_removidas_so_lrc_mantem_extensao(tmp_path):
+    """Devin #143: áudio já arquivado (symlink quebrado), só resta a letra."""
+    from tidal_dl.compatibilidade.plataforma import chave_colisao
+    from tidal_dl.playlists.sync_playlist import _mover_para_removidas
+
+    removidas = tmp_path / "_removidas"
+    removidas.mkdir()
+    (removidas / "Demo.lrc").write_text("arquivada", encoding="utf-8")
+    # Sem demo.flac (alvo já movido): só o .lrc ao lado existe.
+    (tmp_path / "demo.lrc").write_text("[00:01.00] letra", encoding="utf-8")
+    ocupados = {chave_colisao(nome) for nome in os.listdir(removidas)}
+    assert _mover_para_removidas(str(tmp_path), str(tmp_path / "demo.flac"), ocupados)
+    assert (removidas / "demo (2).lrc").exists()
+    assert not (removidas / "demo.flac").exists()
+    assert not (removidas / "demo (2).flac").exists()
+    assert (removidas / "Demo.lrc").read_text(encoding="utf-8") == "arquivada"
+
+
 def test_diario_caminho_com_separador_unicode(tmp_path):
     """Devin #143: U+2028 no caminho não corta o registro do diário."""
     from tidal_dl.biblioteca.duplicates_cmd import _ler_diario, mover_sobras

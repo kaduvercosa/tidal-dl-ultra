@@ -289,13 +289,15 @@ def _mover_para_removidas(
         return False
     from tidal_dl.compatibilidade.plataforma import chave_colisao
 
-    base_audio, ext_audio = os.path.splitext(os.path.basename(path))
+    base_audio = os.path.splitext(os.path.basename(path))[0]
+    # Cada origem guarda a própria extensão: se o áudio já saiu
+    # (ex.: symlink quebrado após arquivar o alvo) e só resta o
+    # .lrc, a letra arquiva como .lrc, nunca com extensão de áudio.
+    extensoes = [os.path.splitext(origem)[1] for origem in origens]
     candidato_base = base_audio
     n = 2
     while True:
-        nomes = [candidato_base + ext_audio]
-        if len(origens) > 1:
-            nomes.append(candidato_base + ".lrc")
+        nomes = [candidato_base + ext for ext in extensoes]
         if ocupados is not None:
             livre = all(chave_colisao(nome) not in ocupados for nome in nomes)
         else:
