@@ -45,6 +45,39 @@ Versão do pacote: `0.5.11` (`tidal_dl/__init__.py`).
   pergunta da busca, via `downloader.effective_quality`); só pedir 4
   sonda o tier máximo acima do que o catálogo anuncia. O dedup consulta
   o banco na qualidade pedida.
+- **COMMENT com categorias e endereço fixo** (desenho aprovado
+  2026-12-23, `tidal_dl/tags/comentario.py`): slots 01 ORIGEM `fonte`;
+  02 QUALIDADE `qualidade`/`maximo_servico`/`hi_res`; 03 FAIXA
+  `duracao`/`tipo`/`lancamento`/`trk_id`; 04 LINKS DO SERVIÇO
+  `faixa_servico`/`album_servico`/`artista_servico`; 05 LINKS EXTERNOS
+  `faixa_apple`/`album_apple`; 06 CAPA `capa_embutida`/`capa`; 07 LETRA
+  `letra`; 08 NOTAS (usuário/desconhecidas, ordem relativa, sempre no
+  fim). Cabeçalho de categoria **só no painel** (tag sem `01 ORIGEM`),
+  slot vazio colapsa sem placeholder, valor novo troca só o slot dele
+  e sem valor novo o antigo fica (vazio nunca apaga) em TODOS os
+  caminhos: download/re-download (`metadata.tag_flac/tag_m4a` mesclam
+  o COMMENT novo sobre o do arquivo — antes o re-download substituía
+  inteiro e capa/letra/Apple sumiam, paridade qobuz), `tags` API e
+  offline (links que faltam em 04/05, fragmento preenche a espinha
+  factual que faltar sem realegar qualidade/máx./hi-res do montado
+  sintético), `--covers-only` (troca 05/06 no lugar, sem regravar só
+  p/ reordenar nem metadado), `lyrics` (troca 07 FLAC/M4A `©cmt`/MP3
+  COMM, nota em 08; fragmento só-letra depois preenche), inspect/diff
+  agrupados com coluna fixa de 17 (`largura_rotulo_comentario`, link
+  um só no retângulo; diff do COMMENT vai cru, não resumo truncado).
+  **Decisão nova do Eduardo:** o `tags` retroativo FORÇA a ordem
+  canônica mesmo só reordenando (fora de ordem sem valor novo regrava;
+  2ª execução sem mudança — teste exato em
+  `test_comment_categorias.py`); nos outros caminhos só reordenar não
+  é diff. Legado pelo slot (`Cover:`→06.1, `Álbum na Apple
+  Music:`→05.2, EN, MP3 ` | `, serviço solto→01), texto preservado até
+  reescrever, duplicata fica a primeira, álbum Apple novo sem faixa
+  nova descarta a faixa antiga. O registro único é
+  `ultra_core.comentario` (ultra-core PR #45, não publicado; PyPI
+  0.9.4 sem a API): a ponte consome a API quando presente
+  (`USANDO_NUCLEO`) e cai p/ reserva local mínima testada sem ela —
+  pin `ultra-core>=0.9.1,<0.10` não sobe nesta fatia; quando o núcleo
+  novo publicar/instalar, a reserva sai sem mudar chamador.
 - **Numeração de disco/faixa igual ao qobuz** (fatia 2026-12-15): um
   índice só em toda exibição (árvore, barra paralela e resumo, pelo
   `format_index` do ultra-core, zero à esquerda) — álbum 1 disco
@@ -174,8 +207,9 @@ Versão do pacote: `0.5.11` (`tidal_dl/__init__.py`).
   só valor novo substitui; `TRACKTOTAL` por disco também sem a
   contínua — multi-disco busca a lista completa do álbum, lista
   parcial preserva o total gravado); capa, letras, ReplayGain de
-  álbum, COMMENT existente (qualidade entregue; só ganha links que
-  faltam) e vocabulário alheio são preservados. Exibição agrupada por
+  álbum, COMMENT existente por slot (qualidade entregue; ganha links
+  que faltam em 04/05 e força a ordem canônica mesmo só reordenando)
+  e vocabulário alheio são preservados. Exibição agrupada por
   álbum (desenho aprovado 2026-12-23, painel ÁLBUM do qobuz sem
   intercalar): `_pre_varredura` lê os IDs gravados e resolve a faixa
   pela API (cache `_CacheAlbuns` com trava por chave, faixa
@@ -584,6 +618,7 @@ ReplayGain local no consumidor TIDAL desta fatia.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-23 | **COMMENT com categorias/endereço fixo (desenho aprovado, sem lançamento):** ponte `tidal_dl/tags/comentario.py` consumindo `ultra_core.comentario` do ultra-core PR #45 quando presente e reserva local mínima testada com o 0.9.4 do PyPI (pin não sobe, mergeável sem publicar o núcleo); slots 01–08, cabeçalho só no painel, slot vazio colapsa, notas em 08, legado pelo slot com texto preservado, duplicata primeira, álbum Apple novo sem faixa descarta a antiga. Todos os caminhos por slot: download monta (`comentario_tecnico`) e re-download mescla sobre o arquivo preservando capa/letra/Apple/nota sem valor novo (paridade qobuz, antes sumiam), `tags` API preenche links/factual que faltam sem realegar qualidade sintética e offline idem, `--covers-only` troca 05/06 no lugar sem regravar só p/ reordenar, `lyrics` troca 07 FLAC/M4A/MP3 com nota em 08 e fragmento só-letra, inspect agrupado coluna fixa 17 e diff COMMENT cru agrupável. Decisão nova: `tags` retroativo força ordem canônica mesmo só reordenando, com teste exato (fora de ordem sem valor novo regrava canônico, 2ª execução sem mudança) em API e offline. 15 testes novos, suíte local 1583 passed/3 skipped (core 0.9.4) e fatia verde também com o core novo via PYTHONPATH, Ruff/mypy (101 arquivos)/Vulture limpos; sem config/dependência nova (a-Shell intacto), sem tag/release/PyPI, conta real/iPhone/a-Shell pendentes | `tidal_dl/tags/comentario.py`, `tidal_dl/tags/metadata.py`, `tidal_dl/tags/tags_cmd.py`, `tidal_dl/letras/lyrics_cmd.py`, `tidal_dl/auxiliares/inspect_cmd.py`, `tidal_dl/auxiliares/inspect_data.py`, `tests/unit/test_comment_categorias.py`, `tests/unit/test_paridade_visual_links.py`, `tests/unit/test_retro_tags_album_genero.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/wiki/Tags-retroativas.md`, `docs/wiki/Inspect.md` |
 | 2026-12-23 | **Organize: paridade reversa com os reforços devin do qobuz PR #95 (sem lançamento):** auditoria do tidal (PR #137) contra o qobuz PR #95 reproduziu 6 gaps reais — faixa symlink movida como faixa comum (entre volumes viraria cópia e o undo devolveria arquivo comum), atalho p/ faixa que moveria bloqueando só por conflito de destino duplicado (sem a regra de não quebrar o link; biblioteca por symlink idem), renomeação só de caixa bloqueada pelo atalho, `Scans`/`Artwork` com álbum próprio (inclusive só link) tendo a capa levada pelo álbum externo, ativo em `Disc 1/` recriando a pasta velha ao lado do `CD 01` canônico e cópia entre volumes direto no nome final via `shutil.move` (truncado em falha, sobrescrevendo em corrida, qualquer `OSError` caindo p/ cópia). Correções espelhando o qobuz: faixa link fica com aviso `sem_erro` (álbum parcial, capa fica, comando sai 0), link p/ faixa planejada bloqueia o álbum via `realpath` dos dois lados salvo `_so_muda_caixa` (volume que ignora caixa), fronteira de álbum aninhado vencendo o nome da subpasta de arte (MP4 indexado do tidal mantido), `destino_por_disco` p/ o ativo seguir as faixas, `_move_no_replace` só com fallback `EXDEV` copiando p/ temporário no destino e publicando integral sem sobrescrever (link+unlink, rename reconferindo onde link não existe) e origens indexadas por álbum; devin do PR achou mais 3 da mesma classe, corrigidos com teste: undo de diário legado entre volumes recriando o link (válido/quebrado) em vez de cópia do alvo, alvo com grafia diferente no APFS bloqueando por `samefile` e ativo de subpasta com vários discos ficando com aviso em vez de ir p/ o CD da última faixa; rodada 2 do devin: busca por grafia indexada (sem varrer faixas por atalho) e só a mesma entrada bloqueia (hardlink em outra pasta/nome não), com asserção de readlink tolerando prefixo estendido do Windows; rodada 3: índice/comparações em NFC (acento composto × decomposto no APFS). Provados não aplicáveis/já corretos, com teste de paridade: destinos diferentes na mesma pasta e conflito só de caixa já bloqueavam sem mover capa, agregado multi-disco já gerava uma pasta só com qualidade mista real, e multi-disco achatado/prefixo configurável não existem no tidal (pasta de disco é a canônica do núcleo). 18 testes novos, suíte local 1571 passed, Ruff/mypy/Vulture limpos; sem config/dependência nova (a-Shell intacto), sem tag/release/PyPI/wiki publicar | `tidal_dl/biblioteca/library_organizer.py`, `tests/unit/test_organize_relacionados.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-23 | **Organize: relacionados faixa/álbum + pasta vazia (desenho aprovado, sem lançamento):** classificação dos movimentos (`tipo` faixa/relacionado_faixa/relacionado_album no plano/journal); da faixa pelo mesmo stem caixa-insensível (`.lrc`/`.txt`/`.missing.txt`/`.cue`/`.log`/`.nfo`/capa da faixa, sufixo original preservado — cue/log/nfo/capa não ficam mais órfãos nem com stem velho); do álbum só conhecidos (capa/canvas/sentinela/`.tidal-faixas.json`/report/booklet/tracklist/`*.missing.txt` indisponível/playlist/arte em Scans-Artwork) e só se a pasta inteira muda p/ destino único, preservando subpastas e ativos do pai no multi-disco; desconhecido/lixo de SO (`.DS_Store`/`Thumbs.db`/`.part`/`.tmp`), symlink, álbum aninhado e raiz da biblioteca ficam com aviso mantendo a pasta (decisão do Eduardo; antes a varredura movia tudo); pasta esvaziada pela execução + pais vazios até sem incluir a raiz removidos com `os.rmdir` revalidado (raiz/symlink/vazia pré-existente alheia nunca), dry-run lista que sumiriam/mantidas/avisos, resumo separa faixa × álbum e removidas/mantidas, journal registra `pastas_removidas`/`pastas_criadas` e undo recria origem + limpa destino vazio (journal antigo sem campos não apaga pasta); conflito de destino caixa-insensível e origem duplicada bloqueiam o álbum; 14 testes novos (5 do devin PR #137, incl. rodada 2: letra do MP4 indexado e álbum aninhado só-MP4; symlink quebrado no destino via lexists, capa reservada x Cover.flac, sidecar Unicode casefold, MP4 bruto do índice; previsão de pastas indexada, 300 álbuns×10 em 0,107s), suíte local 1526 passed, Ruff/mypy/Vulture limpos, prévia conferida em 40 colunas; sem config/dependência nova (a-Shell intacto), sem tag/release/PyPI, paridade do qobuz em fatia própria | `tidal_dl/biblioteca/library_organizer.py`, `tidal_dl/cli/commands.py`, `tests/unit/test_organize_relacionados.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-23 | **Login servidor no navegador ou QR em qualquer perfil (desenho aprovado pelo Eduardo, sem lançamento):** foto dele mostrou perfil novo + `login --device` caindo no assistente (etapa 2 Enter = PKCE, `--device` ignorado, login duplicado ao fim); reproduzido e corrigido isentando `login` do assistente de primeira vez. Ele pediu então, deslogado em qualquer perfil (padrão ou nomeado), escolher servidor no navegador igual ao qobuz ou QR: menu único `Perfil:`/`Conta:` no comando e na etapa 2 (+ pular), flags diretas `--navegador`/`--qr` (alias `--device`, exclusivas), já logado manter/trocar e flag avisando substituição, falha/Ctrl+C voltando ao menu, perfil novo que só logou retomando da etapa 3 sem repetir login. Servidor só `127.0.0.1:11112`: redirect loopback registrado captura sozinho; cliente embutido (redirect Android, sem registro loopback provado) abre página local com botão de autorizar + campo para colar a URL final na mesma sessão PKCE, token anti-injeção, sem logar código e sem prometer automático; porta ocupada/navegador que não abre/timeout 5 min caem para colagem no terminal sem recomeçar, Enter abre/`u` link/`v` menu, headless não abre nada. QR largo ≥64 com endereço+código e estreito só link+código mantidos. Devin do PR apontou e foi corrigido: sem INI respeitar `TIDAL_DL_DISABLE_KEYRING=1` e token só no cofre registrar a pasta do perfil. 1509 testes locais (3 skipped), Ruff/mypy/Vulture limpos, captura 40/80 colunas conferida; sem tag/release/PyPI, conta real/iPhone/a-Shell pendentes | `tidal_dl/api/auth.py`, `tidal_dl/auxiliares/assistente.py`, `tidal_dl/cli/__init__.py`, `tidal_dl/cli/commands.py`, `tidal_dl/ui/welcome.py`, `tests/unit/test_auth.py`, `tests/unit/test_cli.py`, `tests/unit/test_assistente.py`, `tests/unit/test_paridade_visual_links.py`, `tests/unit/test_perfil.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |

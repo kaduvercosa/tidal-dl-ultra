@@ -354,7 +354,11 @@ def test_tela_estreita_painel_curto(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "Artista A · 1 de 12 faixas" in out
     assert "Gênero: Rock · Alternative (Tidal)" in out
-    assert all(len(linha) <= 40 for linha in out.splitlines())
+    # Sem cor, a URL do diff do COMMENT sai íntegra numa linha lógica
+    # copiável (desenho do núcleo); todo o resto cabe nas 40 colunas.
+    assert all(
+        len(linha) <= 40 or "https://" in linha for linha in out.splitlines()
+    )
 
 
 # -------------------------------------------------------------------- gênero

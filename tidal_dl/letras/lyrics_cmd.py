@@ -168,7 +168,11 @@ def write_lyrics(
 
     Além do texto: ``LYRICS_SOURCE``/``LYRICS_LANG``/``LYRICS_BILINGUAL``
     e a linha "Letra: ..." do COMMENT (com idioma), como o núcleo grava
-    no qobuz-dl-ultra. Sincronizada sem idioma conhecido grava
+    no qobuz-dl-ultra -- trocada no slot 07 do endereço fixo
+    (``tidal_dl.tags.comentario``), sem descer para o fim: capa/links
+    ficam nos slots deles e a nota do usuário continua na categoria
+    08. Sem COMMENT antigo, nasce o fragmento só com a letra, que o
+    próximo caminho completo preenche no lugar certo. Sincronizada sem idioma conhecido grava
     ``LYRICS_LANG=unknown`` (candidatas Musixmatch/LRCLIB de lá); plana
     só grava idioma quando conhecido. No MP3, a fonte é a descrição do
     frame USLT e o idioma dele é o ISO 639-2 do núcleo (``uslt_lang``);
@@ -176,7 +180,7 @@ def write_lyrics(
     ``UNSYNCEDLYRICS`` à parte) e, sem plana nova, o frame existente é
     preservado -- gravar a sincronizada não apaga a plana guardada.
     """
-    from ultra_core.letras.comentario import merge_flac, merge_mp3  # noqa: PLC0415
+    from tidal_dl.tags.comentario import atualizar_comentario  # noqa: PLC0415
 
     idioma = str(language or "").strip()
     idioma_conhecido = idioma if idioma.lower() != "unknown" else ""
@@ -207,7 +211,7 @@ def write_lyrics(
             if lang_tag:
                 audio["LYRICS_LANG"] = [lang_tag]
             if linha:
-                audio["COMMENT"] = [merge_flac(audio.get("COMMENT"), linha)]
+                audio["COMMENT"] = [atualizar_comentario(audio.get("COMMENT"), servico="Tidal", letra=linha)]
         audio.save()
         return
     if suffix in (".m4a", ".mp4"):
@@ -224,7 +228,7 @@ def write_lyrics(
                 audio["----:com.apple.iTunes:LYRICS_LANG"] = [MP4FreeForm(lang_tag.encode("utf-8"))]
             if linha:
                 atual = audio.get("\xa9cmt") or []
-                audio["\xa9cmt"] = [merge_flac(list(atual), linha)]
+                audio["\xa9cmt"] = [atualizar_comentario(list(atual), servico="Tidal", letra=linha)]
         audio.save()
         return
     if suffix == ".mp3":
@@ -275,7 +279,7 @@ def write_lyrics(
                 )
                 if comm is not None:
                     atual = next((str(t) for t in comm.text if str(t).strip()), "")
-                    comm.text = [merge_mp3(atual, linha)]
+                    comm.text = [atualizar_comentario(atual, servico="Tidal", letra=linha)]
                 else:
                     tags.add(COMM(encoding=3, lang="eng", desc="", text=[linha]))
         tags.save(path)

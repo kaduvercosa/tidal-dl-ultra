@@ -366,8 +366,11 @@ def eh_comentario(chave: Any) -> bool:
 
 
 # Rótulos do COMMENT técnico (``comentario_tecnico`` daqui e o espelho do
-# qobuz, biblioteca mista): servem para destrinchar também o COMMENT que
-# algum gravador colapsou numa linha só, sem as quebras originais.
+# qobuz, biblioteca mista), legados inclusive (``Cover:``, ``Álbum na
+# Apple Music:``): servem para destrinchar também o COMMENT que algum
+# gravador colapsou numa linha só, sem as quebras originais. Quem
+# classifica cada parte no slot do endereço fixo p/ agrupar o painel é
+# ``tidal_dl.tags.comentario``.
 _ROTULOS_COMENTARIO = (
     "Fonte",
     "Qualidade",
@@ -386,10 +389,14 @@ _ROTULOS_COMENTARIO = (
     "Artista Qobuz",
     "Faixa Apple Music",
     "Álbum Apple Music",
+    "Faixa na Apple Music",
+    "Álbum na Apple Music",
     "Apple Music (faixa)",
     "Apple Music (álbum)",
     "Capa embutida",
     "Capa",
+    "Cover source",
+    "Cover",
     "Letra",
 )
 _ROTULOS_RE = "|".join(re.escape(rotulo) for rotulo in _ROTULOS_COMENTARIO)

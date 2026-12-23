@@ -1,0 +1,620 @@
+"""Ponte do COMMENT com categorias e endereço fixo (desenho aprovado).
+
+Cada parte técnica do COMMENT tem endereço que nunca muda (categoria
+``01``--``08`` + slot): 01 ORIGEM ``fonte``; 02 QUALIDADE
+``qualidade``/``maximo_servico``/``hi_res``; 03 FAIXA
+``duracao``/``tipo``/``lancamento``/``trk_id``; 04 LINKS DO SERVIÇO
+``faixa_servico``/``album_servico``/``artista_servico``; 05 LINKS
+EXTERNOS ``faixa_apple``/``album_apple``; 06 CAPA
+``capa_embutida``/``capa``; 07 LETRA ``letra``; 08 NOTAS (linhas do
+usuário/desconhecidas, ordem relativa dele, sempre no fim).
+
+Decisões de Eduardo (2026-12-23): cabeçalho de categoria **só no
+painel** (na tag vão as linhas de sempre, na ordem canônica, sem
+``01 ORIGEM``); slot vazio **colapsa** (sem placeholder); notas na
+categoria 08; e o modo retroativo ``tags`` **força** a ordem canônica
+mesmo quando só reordena (nos outros caminhos, só reordenar não é
+diff). Valor novo explícito troca o slot no lugar; sem valor novo, o
+antigo fica (vazio nunca apaga) -- inclusive capa/letra/links Apple
+num re-download sem eles. Fragmento parcial (só capa/letra) é lido por
+slot e o próximo caminho completo preenche o que falta no lugar certo.
+
+O registro único mora no ultra-core (``ultra_core.comentario``, PR #45,
+ainda não publicado no PyPI: o instalado 0.9.4 não tem a API). Quando o
+núcleo presente expõe a API, ela é consumida direto; sem ela, vale a
+reserva local mínima deste módulo (mesmas regras/slots, testada), para
+o tidal ser mergeável sem publicar o núcleo. Quando o núcleo novo for
+o instalado, a reserva sai -- nenhum chamador muda.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+__all__ = [
+    "USANDO_NUCLEO",
+    "agrupar_comentario",
+    "analisar_comentario",
+    "atualizar_comentario",
+    "comentarios_equivalentes",
+    "comparar_comentarios",
+    "forcar_ordem_canonica_comentario",
+    "largura_rotulo_comentario",
+    "mesclar_comentario",
+    "montar_comentario",
+    "ordenar_comentario",
+    "precisa_canonicalizar_comentario",
+    "valor_do_slot_comentario",
+]
+
+# (chave, categoria, endereço, rótulo canônico com {servico} onde entra)
+_SLOTS = (
+    ("fonte", "origem", "01.1", "Fonte"),
+    ("qualidade", "qualidade", "02.1", "Qualidade"),
+    ("maximo_servico", "qualidade", "02.2", "Máx. no {servico}"),
+    ("hi_res", "qualidade", "02.3", "Hi-res"),
+    ("duracao", "faixa", "03.1", "Duração"),
+    ("tipo", "faixa", "03.2", "Tipo"),
+    ("lancamento", "faixa", "03.3", "Lançamento"),
+    ("trk_id", "faixa", "03.4", "Trk ID"),
+    ("faixa_servico", "links_servico", "04.1", "Faixa {servico}"),
+    ("album_servico", "links_servico", "04.2", "Álbum {servico}"),
+    ("artista_servico", "links_servico", "04.3", "Artista {servico}"),
+    ("faixa_apple", "links_externos", "05.1", "Faixa Apple Music"),
+    ("album_apple", "links_externos", "05.2", "Álbum Apple Music"),
+    ("capa_embutida", "capa", "06.1", "Capa embutida"),
+    ("capa", "capa", "06.2", "Capa"),
+    ("letra", "letra", "07.1", "Letra"),
+    ("notas", "notas", "08", ""),
+)
+_CHAVES = tuple(slot[0] for slot in _SLOTS)
+_ORDEM = {chave: indice for indice, chave in enumerate(_CHAVES)}
+_CATEGORIA = {slot[0]: slot[1] for slot in _SLOTS}
+_ENDERECO = {slot[0]: slot[2] for slot in _SLOTS}
+_CABECALHOS = (
+    ("origem", "01 ORIGEM"),
+    ("qualidade", "02 QUALIDADE"),
+    ("faixa", "03 FAIXA"),
+    ("links_servico", "04 LINKS DO SERVIÇO"),
+    ("links_externos", "05 LINKS EXTERNOS"),
+    ("capa", "06 CAPA"),
+    ("letra", "07 LETRA"),
+    ("notas", "08 NOTAS"),
+)
+_SERVICOS = {
+    "qobuz": "Qobuz",
+    "tidal": "Tidal",
+    "amazon music": "Amazon Music",
+    "amazon": "Amazon Music",
+    "deezer": "Deezer",
+}
+_ROTULOS_EXATOS = {
+    "fonte": "fonte",
+    "source": "fonte",
+    "qualidade": "qualidade",
+    "quality": "qualidade",
+    "max": "maximo_servico",
+    "max.": "maximo_servico",
+    "maximo": "maximo_servico",
+    "hi-res": "hi_res",
+    "hi res": "hi_res",
+    "hires": "hi_res",
+    "hi-resolution": "hi_res",
+    "duracao": "duracao",
+    "duration": "duracao",
+    "tipo": "tipo",
+    "type": "tipo",
+    "lancamento": "lancamento",
+    "data de lancamento": "lancamento",
+    "release": "lancamento",
+    "release date": "lancamento",
+    "trk id": "trk_id",
+    "track id": "trk_id",
+    "faixa apple music": "faixa_apple",
+    "faixa na apple music": "faixa_apple",
+    "track apple music": "faixa_apple",
+    "track on apple music": "faixa_apple",
+    "apple music track": "faixa_apple",
+    "album apple music": "album_apple",
+    "album na apple music": "album_apple",
+    "album on apple music": "album_apple",
+    "apple music album": "album_apple",
+    "capa embutida": "capa_embutida",
+    "capa incorporada": "capa_embutida",
+    "embedded cover": "capa_embutida",
+    "cover": "capa_embutida",  # legado do --covers-only (06.1)
+    "capa": "capa",
+    "fonte da capa": "capa",
+    "cover source": "capa",
+    "letra": "letra",
+    "lyrics": "letra",
+    "lyric": "letra",
+}
+_PREFIXOS_SERVICO = (
+    ("max. no ", "maximo_servico", 2),
+    ("max no ", "maximo_servico", 2),
+    ("maximo no ", "maximo_servico", 2),
+    ("maximum on ", "maximo_servico", 2),
+    ("maximum in ", "maximo_servico", 2),
+    ("faixa ", "faixa_servico", 1),
+    ("album ", "album_servico", 1),
+    ("artista ", "artista_servico", 1),
+    ("track ", "faixa_servico", 1),
+    ("artist ", "artista_servico", 1),
+)
+_ROTULOS_LINK_PELADOS = {
+    "faixa": "faixa_servico",
+    "track": "faixa_servico",
+    "album": "album_servico",
+    "artista": "artista_servico",
+    "artist": "artista_servico",
+}
+_ROTULOS_LEGADO = (
+    r"(?:Fonte|Source|Qualidade|Quality|M[áa]x\.?\s+no\s+[^:|/]{1,24}?|"
+    r"Hi-?res|Dura[çc][ãa]o|Duration|Tipo|Type|Lan[çc]amento|Release|"
+    r"Trk ID|Track ID|Faixa\s+[^:|/]{1,30}?|[ÁA]lbum\s+[^:|/]{1,30}?|"
+    r"Artista\s+[^:|/]{1,30}?|Track\s+[^:|/]{1,30}?|Album\s+[^:|/]{1,30}?|"
+    r"Artist\s+[^:|/]{1,30}?|Capa(?:\s+embutida)?|Cover(?:\s+source)?|"
+    r"Letra|Lyrics)"
+)
+_RE_CORTE_LEGADO = re.compile(rf"\s+\|\s+(?={_ROTULOS_LEGADO}:)", re.IGNORECASE)
+_RE_LINHA_ROTULADA = re.compile(r"^([^:/|]{1,48}?):(?:\s+(.*))?$", re.DOTALL)
+_RE_NOTA_APOS_LINK = re.compile(r"^([^:/|]{1,48}?):\s+(https?://\S+)\s+\|\s+(.+)$", re.DOTALL)
+_RE_NOTA_APOS_CAMPO = re.compile(r"^([^:/|]{1,48}?):\s+([^|]+?)\s+\|\s+(.+)$", re.DOTALL)
+
+
+@dataclass(frozen=True)
+class _Linha:
+    slot: str
+    categoria: str
+    endereco: str
+    rotulo: str
+    valor: str
+    texto: str
+    indice: int = 0
+    servico_detectado: str = ""
+
+    @property
+    def tecnica(self) -> bool:
+        return self.slot != "notas"
+
+
+@dataclass(frozen=True)
+class _Grupo:
+    cabecalho: str
+    linhas: tuple
+
+
+@dataclass(frozen=True)
+class _Diferenca:
+    slot: str
+    endereco: str
+    antigo: Any
+    novo: Any
+
+
+def _normalizar(rotulo: str) -> str:
+    texto = unicodedata.normalize("NFKD", str(rotulo or ""))
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return " ".join(texto.casefold().split()).strip(" :")
+
+
+def _classificar(rotulo: str, valor: str = "") -> tuple[str, str]:
+    """(slot, serviço detectado); nota parecida não vira slot técnico."""
+    normalizado = _normalizar(rotulo)
+    if not normalizado or normalizado in ("http", "https"):
+        return "notas", ""
+    exato = _ROTULOS_EXATOS.get(normalizado)
+    if exato:
+        return exato, ""
+    for prefixo, slot, palavras in _PREFIXOS_SERVICO:
+        if normalizado.startswith(prefixo) and len(normalizado) > len(prefixo):
+            sufixo = " ".join(str(rotulo).split()[palavras:]).strip()
+            if _normalizar(sufixo).split(" ")[0] in ("na", "no", "on", "in"):
+                return "notas", ""
+            conhecido = _normalizar(sufixo) in _SERVICOS
+            if slot == "maximo_servico":
+                qualidade = any(
+                    marca in _normalizar(valor)
+                    for marca in ("flac", "mp3", "aac", "khz", "kbps", "-bit", "bit /")
+                )
+                if not (conhecido or qualidade):
+                    return "notas", ""
+            elif not (conhecido or str(valor).strip().startswith(("http://", "https://"))):
+                return "notas", ""
+            return slot, sufixo
+    pelado = _ROTULOS_LINK_PELADOS.get(normalizado)
+    if pelado and str(valor).strip().startswith(("http://", "https://")):
+        return pelado, ""
+    return "notas", ""
+
+
+def _valores(comentario: Any) -> list[str]:
+    if comentario is None:
+        return []
+    if isinstance(comentario, bytes):
+        return [comentario.decode("utf-8", "replace")]
+    if isinstance(comentario, str):
+        return [comentario]
+    if isinstance(comentario, Iterable):
+        return [str(v) for v in comentario if v is not None]
+    return [str(comentario)]
+
+
+def _segmentos(texto: str) -> list[str]:
+    linhas = [
+        linha.strip()
+        for linha in texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    ]
+    linhas = [linha for linha in linhas if linha]
+    if len(linhas) <= 1:
+        bruto = linhas[0] if linhas else ""
+        trechos = _RE_CORTE_LEGADO.split(bruto) if bruto else []
+    else:
+        trechos = linhas
+    segmentos: list[str] = []
+    for trecho in trechos:
+        segmentos.extend(_partir_nota(trecho.strip()))
+    return [segmento for segmento in segmentos if segmento]
+
+
+def _partir_nota(trecho: str) -> list[str]:
+    """``Faixa Tidal: https://... | nota`` -> link + nota (nunca engolida)."""
+    casamento = _RE_NOTA_APOS_LINK.match(trecho)
+    if casamento:
+        rotulo, url, resto = casamento.group(1).strip(), casamento.group(2), casamento.group(3).strip()
+        chave, _servico = _classificar(rotulo, url)
+        if chave in ("faixa_servico", "album_servico", "artista_servico", "faixa_apple", "album_apple"):
+            return [f"{rotulo}: {url}", *_segmentos(resto)]
+        return [trecho]
+    casamento = _RE_NOTA_APOS_CAMPO.match(trecho)
+    if not casamento:
+        return [trecho]
+    rotulo, valor, resto = (casamento.group(i).strip() for i in (1, 2, 3))
+    chave, _servico = _classificar(rotulo, valor)
+    if chave == "letra" or (chave == "fonte" and _normalizar(valor) in _SERVICOS):
+        return [f"{rotulo}: {valor}", *_segmentos(resto)]
+    return [trecho]
+
+
+def _linha(segmento: str, indice: int, *, primeiro: bool = False) -> _Linha:
+    solto = _SERVICOS.get(_normalizar(segmento))
+    if primeiro and solto and ":" not in segmento:
+        return _Linha("fonte", "origem", "01.1", "", segmento, segmento, indice, solto)
+    casamento = _RE_LINHA_ROTULADA.match(segmento)
+    rotulo = casamento.group(1).strip() if casamento else ""
+    if casamento and len(rotulo.split()) <= 6:
+        valor = (casamento.group(2) or "").strip()
+        chave, servico = _classificar(rotulo, valor)
+        return _Linha(
+            chave,
+            _CATEGORIA[chave],
+            _ENDERECO[chave],
+            rotulo,
+            valor,
+            segmento,
+            indice,
+            servico,
+        )
+    return _Linha("notas", "notas", "08", "", segmento, segmento, indice)
+
+
+def _reserva_analisar(comentario: Any) -> list:
+    linhas: list = []
+    for valor in _valores(comentario):
+        segmentos = _segmentos(valor)
+        for indice_segmento, segmento in enumerate(segmentos):
+            legado_pipe = "\n" not in valor.strip() and " | " in valor
+            primeiro = not linhas or (indice_segmento == 0 and len(segmentos) > 1 and legado_pipe)
+            linhas.append(_linha(segmento, len(linhas), primeiro=primeiro))
+    return linhas
+
+
+def _primeiras(linhas: Iterable) -> dict:
+    primeiras: dict = {}
+    for linha in linhas:
+        if linha.tecnica and linha.valor and linha.slot not in primeiras:
+            primeiras[linha.slot] = linha
+    return primeiras
+
+
+def _notas(linhas: Iterable) -> list[str]:
+    return [linha.texto for linha in linhas if not linha.tecnica]
+
+
+def _rotulo_canonico(chave: str, servico: str | None) -> str:
+    modelo = next(slot[3] for slot in _SLOTS if slot[0] == chave)
+    if "{servico}" not in modelo:
+        return modelo
+    nome = str(servico or "").strip()
+    if nome:
+        return modelo.replace("{servico}", nome)
+    return re.sub(r"\s+(?:no\s+)?\{servico\}", "", modelo).strip()
+
+
+def _servico_detectado(servico: Any, *conjuntos: Iterable, valores: Any = None) -> str | None:
+    if servico and str(servico).strip():
+        return str(servico).strip()
+    if valores:
+        fonte = _SERVICOS.get(_normalizar(valores.get("fonte", "")))
+        if fonte:
+            return fonte
+    for linhas in conjuntos:
+        for linha in linhas:
+            if linha.servico_detectado:
+                return linha.servico_detectado
+            if linha.slot == "fonte":
+                conhecido = _SERVICOS.get(_normalizar(linha.valor))
+                if conhecido:
+                    return conhecido
+    return None
+
+
+def _limpar_valor(slot: str, valor: Any) -> str:
+    if valor is None:
+        return ""
+    texto = " ".join(str(valor).splitlines()).strip()
+    if not texto:
+        return ""
+    linha = _linha(texto, 0)
+    return linha.valor if linha.slot == slot and linha.rotulo else texto
+
+
+def _explicitos(novo: Any) -> tuple[dict, list, list]:
+    if novo is None:
+        return {}, [], []
+    if isinstance(novo, Mapping):
+        desconhecidas = [str(chave) for chave in novo if str(chave) not in _ORDEM]
+        if desconhecidas:
+            raise ValueError(
+                f"slot(s) de COMMENT desconhecido(s): {', '.join(desconhecidas)} "
+                f"(válidos: {', '.join(_CHAVES)})"
+            )
+        valores = {}
+        for chave, bruto in novo.items():
+            if str(chave) == "notas":
+                continue
+            valor = _limpar_valor(str(chave), bruto)
+            if valor:
+                valores[str(chave)] = valor
+        bruto_notas = novo.get("notas")
+        if bruto_notas is None:
+            notas: list[str] = []
+        elif isinstance(bruto_notas, str):
+            notas = [linha.strip() for linha in bruto_notas.splitlines() if linha.strip()]
+        else:
+            notas = [str(nota).strip() for nota in bruto_notas if str(nota).strip()]
+        return valores, notas, []
+    linhas = _reserva_analisar(novo)
+    return (
+        {chave: linha.valor for chave, linha in _primeiras(linhas).items()},
+        _notas(linhas),
+        linhas,
+    )
+
+
+def _reserva_montar(valores: Any = None, *, servico: str | None = None, notas: Any = ()) -> str:
+    explicitos, notas_novas, linhas = _explicitos(valores)
+    nome = _servico_detectado(servico, linhas, valores=explicitos)
+    saida = [
+        f"{_rotulo_canonico(chave, nome)}: {explicitos[chave]}"
+        for chave in _CHAVES
+        if chave in explicitos
+    ]
+    extras = (
+        [linha.strip() for linha in str(notas).splitlines() if linha.strip()]
+        if isinstance(notas, str)
+        else [str(nota).strip() for nota in notas if str(nota).strip()]
+    )
+    return "\n".join([*saida, *notas_novas, *extras])
+
+
+def _reserva_mesclar(antigo: Any, novo: Any = None, *, servico: str | None = None) -> str:
+    linhas_antigas = _reserva_analisar(antigo)
+    antigas = _primeiras(linhas_antigas)
+    explicitos, notas_novas, linhas_novas = _explicitos(novo)
+    nome = _servico_detectado(servico, linhas_novas, linhas_antigas, valores=explicitos)
+    # Álbum Apple trocou sem faixa Apple nova: a faixa antiga apontaria
+    # para o álbum errado e sai junto (regra do apple.links).
+    album_novo = explicitos.get("album_apple")
+    if (
+        album_novo
+        and "faixa_apple" not in explicitos
+        and "album_apple" in antigas
+        and antigas["album_apple"].valor != album_novo
+    ):
+        antigas.pop("faixa_apple", None)
+    saida = []
+    for chave in _CHAVES:
+        if chave in explicitos:
+            saida.append(f"{_rotulo_canonico(chave, nome)}: {explicitos[chave]}")
+        elif chave in antigas:
+            saida.append(antigas[chave].texto)
+    notas = _notas(linhas_antigas)
+    for nota in notas_novas:
+        if nota not in notas:
+            notas.append(nota)
+    return "\n".join([*saida, *notas])
+
+
+def _reserva_atualizar(antigo: Any, *, servico: str | None = None, **valores: Any) -> str:
+    return _reserva_mesclar(antigo, valores, servico=servico)
+
+
+def _reserva_ordenar(comentario: Any) -> str:
+    linhas = _reserva_analisar(comentario)
+    primeiras = _primeiras(linhas)
+    ordenadas = [primeiras[chave].texto for chave in _CHAVES if chave in primeiras]
+    ordenadas.extend(_notas(linhas))
+    valores = _valores(comentario)
+    tem_nota = any(not linha.tecnica for linha in linhas)
+    if not tem_nota and len(valores) == 1 and "\n" not in valores[0] and " | " in valores[0]:
+        return " | ".join(ordenadas)
+    return "\n".join(ordenadas)
+
+
+def _reserva_agrupar(comentario: Any) -> list:
+    linhas = [
+        linha for linha in _reserva_analisar(comentario) if not linha.tecnica or linha.valor
+    ]
+    linhas.sort(key=lambda linha: (_ORDEM[linha.slot], linha.indice))
+    grupos = []
+    for categoria, cabecalho in _CABECALHOS:
+        do_grupo = tuple(linha for linha in linhas if linha.categoria == categoria)
+        if do_grupo:
+            grupos.append(_Grupo(cabecalho=cabecalho, linhas=do_grupo))
+    return grupos
+
+
+def _mapa(comentario: Any) -> tuple[dict, tuple]:
+    linhas = _reserva_analisar(comentario)
+    return (
+        {chave: linha.valor for chave, linha in _primeiras(linhas).items()},
+        tuple(_notas(linhas)),
+    )
+
+
+def _reserva_comparar(antigo: Any, novo: Any) -> tuple:
+    valores_antigos, notas_antigas = _mapa(antigo)
+    valores_novos, notas_novas = _mapa(novo)
+    diferencas = [
+        _Diferenca(chave, _ENDERECO[chave], valores_antigos.get(chave), valores_novos.get(chave))
+        for chave in _CHAVES
+        if chave != "notas" and valores_antigos.get(chave) != valores_novos.get(chave)
+    ]
+    if notas_antigas != notas_novas:
+        diferencas.append(
+            _Diferenca(
+                "notas",
+                "08",
+                "\n".join(notas_antigas) if notas_antigas else None,
+                "\n".join(notas_novas) if notas_novas else None,
+            )
+        )
+    return tuple(diferencas)
+
+
+def _reserva_equivalentes(antigo: Any, novo: Any) -> bool:
+    return not _reserva_comparar(antigo, novo)
+
+
+def _texto_atual(comentario: Any) -> str:
+    linhas = _reserva_analisar(comentario)
+    valores = _valores(comentario)
+    tem_nota = any(not linha.tecnica for linha in linhas)
+    if not tem_nota and len(valores) == 1 and "\n" not in valores[0] and " | " in valores[0]:
+        return " | ".join(linha.texto for linha in linhas)
+    fisicas: list[str] = []
+    for valor in valores:
+        fisicas.extend(
+            linha.strip()
+            for linha in valor.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+            if linha.strip()
+        )
+    return "\n".join(fisicas)
+
+
+def _reserva_forcar(comentario: Any) -> str:
+    return _reserva_ordenar(comentario)
+
+
+def _reserva_precisa_canonicalizar(comentario: Any) -> bool:
+    return _reserva_forcar(comentario) != _texto_atual(comentario)
+
+
+def _reserva_valor_do_slot(comentario: Any, slot: str) -> str | None:
+    chave = str(slot).strip()
+    if chave not in _ORDEM:
+        raise ValueError(
+            f"slot de COMMENT desconhecido: {slot!r} (válidos: {', '.join(_CHAVES)})"
+        )
+    if chave == "notas":
+        notas = _notas(_reserva_analisar(comentario))
+        return "\n".join(notas) if notas else None
+    linha = _primeiras(_reserva_analisar(comentario)).get(chave)
+    return linha.valor if linha else None
+
+
+def _reserva_largura_rotulo(servico: str | None = None) -> int:
+    candidatos = [servico] if servico else ["Qobuz", "Tidal"]
+    return max(
+        len(_rotulo_canonico(chave, nome))
+        for nome in candidatos
+        for chave in _CHAVES
+        if chave != "notas"
+    )
+
+
+# Núcleo novo (PR #45) quando presente; senão, a reserva local acima.
+try:
+    from ultra_core.comentario import (  # noqa: PLC0415
+        agrupar_comentario as _nucleo_agrupar,
+    )
+    from ultra_core.comentario import (
+        analisar_comentario as _nucleo_analisar,
+    )
+    from ultra_core.comentario import (
+        atualizar_comentario as _nucleo_atualizar,
+    )
+    from ultra_core.comentario import (
+        comentarios_equivalentes as _nucleo_equivalentes,
+    )
+    from ultra_core.comentario import (
+        comparar_comentarios as _nucleo_comparar,
+    )
+    from ultra_core.comentario import (
+        forcar_ordem_canonica_comentario as _nucleo_forcar,
+    )
+    from ultra_core.comentario import (
+        largura_rotulo_comentario as _nucleo_largura,
+    )
+    from ultra_core.comentario import (
+        mesclar_comentario as _nucleo_mesclar,
+    )
+    from ultra_core.comentario import (
+        montar_comentario as _nucleo_montar,
+    )
+    from ultra_core.comentario import (
+        ordenar_comentario as _nucleo_ordenar,
+    )
+    from ultra_core.comentario import (
+        precisa_canonicalizar_comentario as _nucleo_precisa,
+    )
+    from ultra_core.comentario import (
+        valor_do_slot_comentario as _nucleo_valor,
+    )
+
+    USANDO_NUCLEO = True
+except ImportError:  # ultra-core 0.9.4 (PyPI) ainda sem o registro
+    USANDO_NUCLEO = False
+
+if USANDO_NUCLEO:
+    analisar_comentario = _nucleo_analisar
+    agrupar_comentario = _nucleo_agrupar
+    atualizar_comentario = _nucleo_atualizar
+    comentarios_equivalentes = _nucleo_equivalentes
+    comparar_comentarios = _nucleo_comparar
+    forcar_ordem_canonica_comentario = _nucleo_forcar
+    largura_rotulo_comentario = _nucleo_largura
+    mesclar_comentario = _nucleo_mesclar
+    montar_comentario = _nucleo_montar
+    ordenar_comentario = _nucleo_ordenar
+    precisa_canonicalizar_comentario = _nucleo_precisa
+    valor_do_slot_comentario = _nucleo_valor
+else:
+    analisar_comentario = _reserva_analisar
+    agrupar_comentario = _reserva_agrupar
+    atualizar_comentario = _reserva_atualizar
+    comentarios_equivalentes = _reserva_equivalentes
+    comparar_comentarios = _reserva_comparar
+    forcar_ordem_canonica_comentario = _reserva_forcar
+    largura_rotulo_comentario = _reserva_largura_rotulo
+    mesclar_comentario = _reserva_mesclar
+    montar_comentario = _reserva_montar
+    ordenar_comentario = _reserva_ordenar
+    precisa_canonicalizar_comentario = _reserva_precisa_canonicalizar
+    valor_do_slot_comentario = _reserva_valor_do_slot

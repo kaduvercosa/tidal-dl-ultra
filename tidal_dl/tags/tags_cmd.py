@@ -63,10 +63,22 @@ e o valor velho sai do arquivo (ver ``_campos_desligados``). O
 ``--no-multi-tags`` por execução, por cima do config, igual ao qobuz):
 ligado, artista e gêneros viram valores múltiplos no próprio campo;
 desligado, texto único ``"A, B"`` -- inclusive na normalização local,
-que antes dividia sempre. O COMMENT técnico
-existente é preservado (ele registra a qualidade ENTREGUE no download,
-que o retroativo não conhece), só ganhando as linhas de link que
-faltarem; sem COMMENT, um é montado sem alegar qualidade entregue.
+que antes dividia sempre. O COMMENT tem
+endereço fixo por categoria/slot (``tidal_dl.tags.comentario``:
+cabeçalho só no painel, slot vazio colapsa, notas na categoria 08): o
+existente é preservado por slot (ele registra a qualidade ENTREGUE no
+download, que o retroativo não conhece), só ganhando nos slots 04 os
+links do serviço que faltarem e trocando 05/06 quando capa/links Apple
+novos entram; sem COMMENT, um é montado sem alegar qualidade entregue
+(fragmento parcial antigo ganha a espinha que faltar, no lugar certo).
+Decisão do Eduardo (2026-12-23): este modo retroativo ``tags`` FORÇA a
+ordem canônica mesmo quando a única mudança é reordenar -- COMMENT
+fora de ordem, sem nenhum valor novo, regrava canônico (nota vai para
+08, duplicata de slot fica a primeira, slot vazio colapsa, texto
+legado preservado); a segunda execução, já canônica, não muda nada.
+Vale no caminho pela API e na normalização local/offline/sem ID. O
+``--covers-only`` continua sem regravar metadado: só troca 05/06 no
+lugar quando há capa/links Apple novos, sem regravar só p/ reordenar.
 
 Sem login, com ``--offline`` ou sem ID identificável, o arquivo cai na
 normalização local da fatia mínima anterior (sem rede: multivalorado,
@@ -443,6 +455,17 @@ def _dicionario_normalizacao(antes: dict[str, list[str]], settings: Any = None) 
     for chave, valores in antes.items():
         if chave not in CAMPOS_NORMALIZADOS:
             continue
+        if chave == "COMMENT":
+            # Offline/sem ID também é o ``tags`` retroativo: força a
+            # ordem canônica dos endereços fixos mesmo só reordenando
+            # (decisão 2026-12-23); já canônico, o diff é vazio e a
+            # segunda execução não regrava.
+            from tidal_dl.tags.comentario import forcar_ordem_canonica_comentario
+
+            canonico = forcar_ordem_canonica_comentario(valores)
+            if canonico:
+                dicionario[chave] = canonico
+            continue
         if chave == "GENRE":
             generos = generos_validos(valores)
             if not generos:
@@ -670,8 +693,16 @@ def _diffs(
     return [
         DiffCampo(
             chave,
-            antigos=[_resumo([v]) for v in antes.get(chave) or []],
-            novos=[_resumo([v]) for v in esperado.get(chave) or []],
+            # COMMENT vai cru (não o resumo truncado com repr): o diff
+            # destrincha e agrupa por categoria/slot, coluna fixa, com
+            # link clicável inteiro -- resumo cortado escondia a parte
+            # que mudou e impedia o agrupamento.
+            antigos=list(antes.get(chave) or [])
+            if chave == "COMMENT"
+            else [_resumo([v]) for v in antes.get(chave) or []],
+            novos=list(esperado.get(chave) or [])
+            if chave == "COMMENT"
+            else [_resumo([v]) for v in esperado.get(chave) or []],
         )
         for chave in chaves
         if antes.get(chave) != esperado.get(chave)
@@ -742,32 +773,43 @@ def processar_arquivo(
     return resultado
 
 
+def _slots_apple(linhas_apple: Any) -> dict[str, str]:
+    """Slots 05 (``faixa_apple``/``album_apple``) das linhas Apple novas."""
+    from tidal_dl.tags.comentario import valor_do_slot_comentario
+
+    slots: dict[str, str] = {}
+    for slot in ("faixa_apple", "album_apple"):
+        valor = valor_do_slot_comentario(list(linhas_apple or ()), slot)
+        if valor:
+            slots[slot] = valor
+    return slots
+
+
 def _comentario_com_capa(
     comentario: str,
     capa_fonte: str,
     capa_bytes: bytes,
     linhas_apple: Any = (),
 ) -> str:
-    """COMMENT com as linhas de capa/links Apple atualizadas (resto intacto).
+    """COMMENT com capa/links Apple trocados nos slots 05/06, no lugar.
 
-    Espelha o ``replace_cover_only`` do qobuz: saem as linhas de capa
-    antigas, entram ``Capa embutida: <tamanho>`` e ``Capa: <fonte>``;
-    linhas Apple novas substituem as antigas (sem novas, as antigas
-    ficam).
+    Endereço fixo: links Apple novos trocam 05.1/05.2 e a capa nova
+    troca 06.1/06.2 (``Capa embutida: <tamanho>``/``Capa: <fonte>``),
+    sem descer para o fim nem arrastar o resto; sem linhas Apple novas,
+    as antigas ficam; nota continua na categoria 08. Fragmento antigo
+    (só capa/letra) continua fragmento aqui -- quem preenche a espinha
+    é o caminho completo.
     """
-    from tidal_dl.apple import links as apple_links  # noqa: PLC0415
-    from tidal_dl.tags.metadata import _tamanho_legivel  # noqa: PLC0415
+    from tidal_dl.tags.comentario import atualizar_comentario
+    from tidal_dl.tags.metadata import _tamanho_legivel
 
-    linhas = [
-        linha
-        for linha in comentario.splitlines()
-        if not linha.strip().startswith(("Capa:", "Capa embutida:"))
-        and not (linhas_apple and linha.strip().startswith(apple_links.PREFIXOS))
-    ]
-    linhas.extend(linhas_apple)
-    linhas.append(f"Capa embutida: {_tamanho_legivel(len(capa_bytes))}")
-    linhas.append(f"Capa: {capa_fonte}")
-    return "\n".join(linhas)
+    return atualizar_comentario(
+        comentario,
+        servico="Tidal",
+        capa_embutida=_tamanho_legivel(len(capa_bytes)),
+        capa=capa_fonte,
+        **_slots_apple(linhas_apple),
+    )
 
 
 def _dicionario_da_api(
@@ -849,40 +891,48 @@ def _dicionario_da_api(
         tags.pop("GENRE", None)
     for chave in _campos_desligados(settings):
         tags.pop(chave, None)
-    comentario_antigo = "\n".join(antes.get("COMMENT", [])).strip()
-    if comentario_antigo:
-        linhas = comentario_antigo.splitlines()
-        for linha in tags.get("COMMENT", "").splitlines():
-            rotulo = linha.split(":", 1)[0] + ":"
-            if getattr(settings, "no_link_tags", False):
-                continue  # não acrescenta linha de link nova
-            if rotulo == "Álbum Tidal:" and getattr(settings, "no_album_url_tag", False):
-                continue
-            if rotulo in ("Faixa Tidal:", "Álbum Tidal:", "Artista Tidal:") and not any(
-                existente.startswith(rotulo) for existente in linhas
-            ):
-                linhas.append(linha)
-        comentario = "\n".join(linhas)
-        if capa:
-            comentario = _comentario_com_capa(comentario, capa_fonte or "Apple/iTunes", capa, linhas_apple)
-        elif linhas_apple:
-            from tidal_dl.apple import links as apple_links  # noqa: PLC0415
+    # COMMENT por endereço fixo: o existente fica slot a slot (a
+    # qualidade ENTREGUE, capa/letra/Apple/nota inclusive), o caminho
+    # completo preenche o que falta no lugar certo e capa/links Apple
+    # novos trocam 05/06. Qualidade/máx./hi-res do montado sintético
+    # NÃO entram: sem manifesto de playback não há qualidade entregue
+    # p/ alegar nem p/ preencher fragmento. E o resultado sai sempre na
+    # ordem canônica: o ``tags`` retroativo força a ordem mesmo quando
+    # nenhum valor novo entrou e só reordenou (decisão 2026-12-23) --
+    # o diff textual abaixo é quem decide regravar, e a segunda
+    # execução, já canônica, não muda nada.
+    from tidal_dl.tags.comentario import atualizar_comentario, valor_do_slot_comentario
 
-            base = [
-                linha
-                for linha in comentario.splitlines()
-                if not linha.strip().startswith(apple_links.PREFIXOS)
-            ]
-            comentario = "\n".join(base + list(linhas_apple))
-        tags["COMMENT"] = comentario
-    elif capa or linhas_apple:
-        # Sem COMMENT antigo: o montado já traz capa; links Apple entram
-        # se a busca os achou e o build_tags não os registrou.
-        comentario = tags.get("COMMENT", "")
-        for linha in linhas_apple:
-            if linha not in comentario:
-                comentario = f"{comentario}\n{linha}" if comentario else linha
-        tags["COMMENT"] = comentario
+    comentario_antigo = antes.get("COMMENT") or []
+    montado = tags.get("COMMENT", "")
+    if any(str(valor).strip() for valor in comentario_antigo):
+        novos: dict[str, str] = {}
+        for slot in ("fonte", "duracao", "tipo", "lancamento", "trk_id"):
+            if valor_do_slot_comentario(comentario_antigo, slot) is None:
+                valor = valor_do_slot_comentario(montado, slot)
+                if valor and valor != "?":
+                    novos[slot] = valor
+        if not getattr(settings, "no_link_tags", False):
+            for slot in ("faixa_servico", "album_servico", "artista_servico"):
+                if slot == "album_servico" and getattr(settings, "no_album_url_tag", False):
+                    continue
+                if valor_do_slot_comentario(comentario_antigo, slot) is None:
+                    valor = valor_do_slot_comentario(montado, slot)
+                    if valor:
+                        novos[slot] = valor
+        if capa:
+            from tidal_dl.tags.metadata import _tamanho_legivel
+
+            novos["capa_embutida"] = _tamanho_legivel(len(capa))
+            novos["capa"] = capa_fonte or "Apple/iTunes"
+        novos.update(_slots_apple(linhas_apple))
+        tags["COMMENT"] = atualizar_comentario(comentario_antigo, servico="Tidal", **novos)
+    elif linhas_apple:
+        # Sem COMMENT antigo: o montado já traz capa (se houve); links
+        # Apple entram nos slots 05, antes da capa -- não no fim.
+        tags["COMMENT"] = atualizar_comentario(
+            montado, servico="Tidal", **_slots_apple(linhas_apple)
+        )
     # Campo factual ausente/vazio na API preserva o valor do arquivo
     # (BPM, ISRC, LABEL, DATE, totais, sorts, IDs...): só valor novo
     # substitui. Remoção automática só nos booleanos explícito/coletânea
@@ -1326,23 +1376,32 @@ async def _processar_com_api(
 
     if modo == "covers":
         # Nenhuma tag de metadado é regravada: só a imagem, o
-        # COVER_SOURCE e as linhas de capa/links Apple do COMMENT.
+        # COVER_SOURCE e os slots 05/06 do COMMENT, trocados no lugar.
+        # Sem capa/links Apple novos não regrava nem só p/ reordenar
+        # (forçar a ordem canônica é do ``tags`` completo/offline).
         dicionario: dict[str, Any] = {}
-        comentario = "\n".join(antes.get("COMMENT", [])).strip()
+        comentario = antes.get("COMMENT") or []
         if trocar:
             dicionario["COVER_SOURCE"] = capa_fonte
-            dicionario["COMMENT"] = _comentario_com_capa(comentario, capa_fonte, capa_bytes, linhas_apple)
+            dicionario["COMMENT"] = _comentario_com_capa(
+                "\n".join(comentario), capa_fonte, capa_bytes, linhas_apple
+            )
         elif linhas_apple:
-            from tidal_dl.apple import links as apple_links  # noqa: PLC0415
+            from tidal_dl.tags.comentario import (
+                atualizar_comentario,
+                valor_do_slot_comentario,
+            )
 
-            base = [
-                linha
-                for linha in comentario.splitlines()
-                if not linha.strip().startswith(apple_links.PREFIXOS)
-            ]
-            novo = "\n".join(base + linhas_apple)
-            if novo != comentario:
-                dicionario["COMMENT"] = novo
+            slots_apple = _slots_apple(linhas_apple)
+            # linhas_apple já vem mesclada com o que o arquivo tinha:
+            # só é mudança se algum valor de slot 05 é novo de verdade.
+            if any(
+                valor_do_slot_comentario(comentario, slot) != valor
+                for slot, valor in slots_apple.items()
+            ):
+                dicionario["COMMENT"] = atualizar_comentario(
+                    comentario, servico="Tidal", **slots_apple
+                )
         remover: frozenset = frozenset()
         gravado = bool(dicionario or trocar)
         replaygain_detalhe = ""

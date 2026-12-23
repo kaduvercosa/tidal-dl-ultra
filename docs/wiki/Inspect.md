@@ -18,12 +18,19 @@ O relatório sai em painéis, todos na mesma largura:
   qualquer pedaço abre o endereço completo. Vale também para a URL de
   login e para o link do `inspect --abrir`.
 - **OUTRAS TAGS** — tudo o que não entrou nos grupos acima.
-- **COMMENT** — o comentário técnico destrinchado em painel próprio: cada
-  parte (`Fonte:`, `Qualidade:`, `Hi-res:`, `Duração:`, `Tipo:`,
-  `Lançamento:`, `Trk ID:`, capa, letra) na sua linha, rótulo em
-  `accent_color` e valor na cor padrão; os links (`Faixa Tidal:`,
-  `Faixa Apple Music:`...) em linhas próprias, clicáveis como no painel
-  LINKS. COMMENT antigo colapsado numa linha só também é destrinchado
+- **COMMENT** — o comentário técnico destrinchado em painel próprio,
+  agrupado por categoria do endereço fixo (`01 ORIGEM`, `02 QUALIDADE`,
+  `03 FAIXA`, `04 LINKS DO SERVIÇO`, `05 LINKS EXTERNOS`, `06 CAPA`,
+  `07 LETRA`, `08 NOTAS`; cabeçalho só no painel, nunca gravado na
+  tag), na ordem dos slots mesmo se o arquivo gravou fora de ordem
+  (inspect não grava nada): cada parte (`Fonte:`, `Qualidade:`,
+  `Hi-res:`, `Duração:`, `Tipo:`, `Lançamento:`, `Trk ID:`, capa,
+  letra) na sua linha, rótulo em `accent_color` e valor na cor padrão
+  alinhado na coluna fixa do maior rótulo canônico (sem `Máx. no
+  Tidal:`, a coluna não anda; slot vazio colapsa); nota sua fecha em
+  `08 NOTAS`. Os links (`Faixa Tidal:`, `Faixa Apple Music:`...) em
+  linhas próprias, clicáveis como no painel LINKS. COMMENT antigo
+  colapsado numa linha só também é destrinchado
   pelos rótulos conhecidos — inclusive o legado de MP3, com as partes
   juntadas por ` | ` em vez de quebra de linha (e a linha da letra
   depois dos links): cada parte sai na sua linha e o link continua um
@@ -38,7 +45,9 @@ quebra, copiar a versão segmentada pegaria só um pedaço).
 
 > Estado: COMMENT destrinchado e links segmentados foram publicados na
 > **0.5.9** (2026-12-21; PR #111); o COMMENT legado de MP3 destrinchado
-> está na `master` ainda sem publicação (PR #119). A confirmação do
+> (PR #119) e o agrupamento por categoria com coluna fixa (desenho
+> aprovado em 2026-12-23) estão na `master` ainda sem publicação. A
+> confirmação do
 > toque em cada segmento no iPhone/a-Shell real continua pendente.
 
 ## Opções
