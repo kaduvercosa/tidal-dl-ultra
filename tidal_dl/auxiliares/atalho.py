@@ -1315,6 +1315,9 @@ class Atalho:
         resumo = lanc.resumo
         falhas = max(len(lanc.falhas), int(resumo.get("falhas") or 0))
         puladas = int(resumo.get("puladas") or 0) or terminais.count("pulada")
+        # Álbum descartado por filtro não tem arquivo pronto: as puladas
+        # dele não contam como prontas (parcial da fila/resumo).
+        puladas = max(puladas - int(resumo.get("descartadas") or 0), 0)
         if lanc.completo is None:
             novas = terminais.count("concluido")
         else:

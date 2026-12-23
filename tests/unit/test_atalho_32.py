@@ -394,3 +394,26 @@ def test_discografia_parcial_conta_como_parcial_na_fila():
     texto_b, dados_b = b.resumo(ok=False)
     assert "Fila: 1 link · 1 parcial" in texto_b
     assert dados_b["fila"]["parciais"] == 1
+
+
+def test_album_descartado_por_filtro_nao_conta_como_pronto():
+    a = _novo()
+    a.definir_link(1, 1, 0)
+    events.lancamento_iniciado("/m/Um", "album", "Um", "Art", "1", 1)
+    events.lancamento_concluido(
+        "/m/Um", True, tipo="album", titulo="Um", artista="Art",
+        resumo={"total": 1, "concluidas": 1, "puladas": 1, "descartadas": 1, "falhas": 0},
+        faixas_novas=0,
+    )
+    events.lancamento_iniciado("/m/Dois", "album", "Dois", "Art", "2", 1)
+    events.faixa("/m/Dois", 1, "t2", "Dois", "Art", "falha", "indisponível na região")
+    events.lancamento_concluido(
+        "/m/Dois", False, tipo="album", titulo="Dois", artista="Art",
+        resumo={"total": 1, "concluidas": 0, "puladas": 0, "falhas": 1},
+        faixas_novas=0,
+    )
+    a.registrar_link_falho("https://tidal.com/artist/9", "tidal")
+    texto, dados = a.resumo(ok=False)
+    assert "Fila: 1 link · 1 não baixou" in texto
+    assert dados["fila"] == {"links": 1, "falharam": 1, "parciais": 0}
+    assert dados["prontas"] == 0

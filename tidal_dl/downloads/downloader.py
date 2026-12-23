@@ -4415,6 +4415,9 @@ class Downloader:
                         "total": total,
                         "concluidas": total,
                         "puladas": total,
+                        # Descarte por filtro não é arquivo pronto: quem
+                        # classifica parcial (fila/Atalho) desconta daqui.
+                        "descartadas": total,
                         "falhas": 0,
                         "pendentes": 0,
                     },
