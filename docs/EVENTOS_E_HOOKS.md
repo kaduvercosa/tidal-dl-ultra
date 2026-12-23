@@ -42,6 +42,14 @@ significado com um `v` novo. É esse objeto que o webhook recebe no corpo.
 - `tipo`: `album`, `track`, `playlist` ou `video`; `tipo_lancamento`: `Album`,
   `EP`, `Single`, `Playlist` ou `Video`.
 - `situacao` da faixa: `concluido`, `pulada`, `falha`.
+- Evento interno `faixa_fase` (`pasta`, `numero`, `id`, `titulo`, `fase`,
+  `detalhe`; fases `baixando`, `letra`, `tags`, `esperando`...): só os
+  assinantes internos recebem (alimenta o banner de 32 caracteres do
+  Atalho com a faixa em voo e a fase dela); não vai ao NDJSON de
+  `--events` nem aos hooks. O JSON interno do Atalho
+  (`--atalho-json`, canal entre programas) traz por item nome, X/Y
+  (`prontas`/`total`), `faltaram` (número, título, motivo curto em
+  pt-BR) e `parcial`.
 - `nova` é `true` só para faixa baixada **agora**. Faixa que já estava no disco
   (`motivo` "Arquivo já existente") é `concluido` com `nova: false`.
 - `resumo`: `total`, `concluidas`, `puladas`, `falhas`, `pendentes`.

@@ -68,6 +68,15 @@ def em_andamento() -> int:
         return len(_faixas)
 
 
+def fracao_maior() -> float:
+    """Fração da faixa que está mais adiantada (0 se nenhuma).
+
+    É o ``%`` da tela sequencial do Atalho: com 1 faixa em voo, é a
+    fração dela; no paralelo o banner não mostra ``%`` de faixa alguma."""
+    with _trava:
+        return max((_fracao(b, t) for b, t in _faixas.values()), default=0.0)
+
+
 def reiniciar() -> None:
     """Esquece tudo (início de uma sessão e testes)."""
     with _trava:
