@@ -304,8 +304,9 @@ def extrair_ids(tags: dict[str, list[str]]) -> tuple[Optional[int], Optional[int
 
     def _id(chave: str, padrao: re.Pattern) -> Optional[int]:
         for valor in tags.get(chave, []):
-            if str(valor).strip().isdigit():
-                return int(str(valor).strip())
+            texto = str(valor).strip()
+            if texto.isascii() and texto.isdigit():
+                return int(texto)
         for fonte in ("TIDAL_TRACK_URL", "TIDAL_ALBUM_URL", "COMMENT"):
             for valor in tags.get(fonte, []):
                 achado = padrao.search(str(valor))
@@ -334,7 +335,7 @@ def _int_tag(antes: dict[str, list[str]], chave: str) -> Optional[int]:
     valores = antes.get(chave) or []
     if valores:
         numero = str(valores[0]).split("/")[0].strip()
-        if numero.isdigit():
+        if numero.isascii() and numero.isdigit():
             return int(numero)
     return None
 
@@ -917,12 +918,7 @@ def _casar_faixa(faixas: list, antes: dict[str, list[str]]) -> Optional[Any]:
     """Faixa do álbum que casa com as tags locais (número/disco ou título)."""
 
     def _int(chave: str) -> Optional[int]:
-        valores = antes.get(chave) or []
-        if valores:
-            numero = str(valores[0]).split("/")[0].strip()
-            if numero.isdigit():
-                return int(numero)
-        return None
+        return _int_tag(antes, chave)
 
     numero, disco = _int("TRACKNUMBER"), _int("DISCNUMBER") or 1
     if numero:
@@ -2025,8 +2021,11 @@ async def cmd_tags(
     # Agrupamento por álbum (desenho aprovado): pré-varredura dos IDs,
     # pool paralelo sobre a ordem de exibição e blocos bufferizados até
     # fechar cada álbum -- painel ÁLBUM uma vez, sem intercalar. Sem
-    # API (--offline/sem login) não há painel nem busca, mas a ordem
-    # agrupada e o buffer valem igual.
+    # API (--offline/sem login) não há painel nem busca; a ordem
+    # agrupada vale igual, mas a emissão é item a item (prefixo pronto
+    # em ordem): bufferizar o grupo inteiro gravaria tudo antes de
+    # imprimir e um pipe fechado (BrokenPipe) só seria detectado no
+    # fim, depois de regravar a pasta toda sem leitor.
     from tidal_dl.downloads.downloader import run_limited  # noqa: PLC0415
 
     try:
@@ -2037,18 +2036,28 @@ async def cmd_tags(
     itens_exibicao = [item for grupo in grupos for item in grupo.itens]
     trava_emissao = asyncio.Lock()
     proximo_grupo = 0
+    proximo_item = 0
 
     async def emitir_grupos_prontos() -> None:
-        """Emite, em ordem, os álbuns já fechados (painel + blocos)."""
-        nonlocal proximo_grupo
+        """Emite em ordem: com API, álbuns fechados (painel + blocos);
+        sem API, o prefixo de itens já prontos, um a um."""
+        nonlocal proximo_grupo, proximo_item
         async with trava_emissao:
+            if not usar_api:
+                while (
+                    proximo_item < len(itens_exibicao) and itens_exibicao[proximo_item].resultado is not None
+                ):
+                    item = itens_exibicao[proximo_item]
+                    proximo_item += 1
+                    ui.blank()
+                    ap.emitir(item.bloco)
+                return
             while proximo_grupo < len(grupos) and grupos[proximo_grupo].completo:
                 grupo = grupos[proximo_grupo]
                 grupo.emitido = True
                 proximo_grupo += 1
-                if usar_api:
-                    ui.blank()
-                    ap.emitir(_painel_grupo(ap, grupo, modo))
+                ui.blank()
+                ap.emitir(_painel_grupo(ap, grupo, modo))
                 for item in grupo.itens:
                     ui.blank()
                     ap.emitir(item.bloco)

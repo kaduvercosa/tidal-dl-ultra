@@ -160,23 +160,29 @@ class GenreLookup:
         sem repetir, na ordem da fonte. ``apple=False`` para na cadeia
         Tidal (o modo padrão consulta a Apple só depois da capa).
         """
+        # A faixa inteira (modelo v1 e relação v2) vem antes do álbum:
+        # o gênero de álbum cacheado de uma faixa anterior nunca pode
+        # vencer o gênero próprio da faixa seguinte. E nada aqui muta
+        # os modelos compartilhados (álbum/faixa do cache do
+        # retroativo): mutar faria a próxima faixa ler o fallback como
+        # se fosse metadado original -- e um gênero Apple viraria
+        # "Tidal" na repetição da mesma faixa.
         nomes = generos_validos(getattr(track, "genres", []))
+        if nomes:
+            return nomes, "Tidal"
+        nomes = await self._track_v2(track)
         if nomes:
             return nomes, "Tidal"
         nomes = generos_validos(getattr(album, "genres", []))
         if nomes:
             return nomes, "Tidal"
-        nomes = await self._track_v2(track)
+        nomes = await self._album_v2_nomes(album)
         if nomes:
-            track.genres = list(nomes)
             return nomes, "Tidal"
-        nomes = await self._album_v2(album, track=track)
-        if nomes:
-            return generos_validos(nomes), "Tidal"
         if not apple:
             return [], ""
-        nomes = await self._apple_fallback(album, track=track, faixas=faixas)
-        return (generos_validos(nomes), "Apple") if nomes else ([], "")
+        nomes = await self._apple_nomes(album, track=track, faixas=faixas)
+        return (nomes, "Apple") if nomes else ([], "")
 
     async def enrich(
         self,
@@ -203,16 +209,11 @@ class GenreLookup:
         album_id = getattr(album, "id", None)
         return album_id if album_id not in (None, 0, "") else id(album)
 
-    async def _album_v2(self, album: Any, *, track: Any = None) -> list[str]:
-        existing = _generos_modelos(track, album)
-        if existing:
-            return existing
+    async def _album_v2_nomes(self, album: Any) -> list[str]:
+        """Gêneros v2 do álbum (cache por álbum), sem mutar o modelo."""
         album_id: Any = getattr(album, "id", None)
         lock_key = self._album_key(album)
         async with self._album_locks.setdefault(lock_key, asyncio.Lock()):
-            existing = _generos_modelos(track, album)
-            if existing:
-                return existing
             if lock_key not in self._album_v2_checked:
                 names: list[str] = []
                 if album_id not in (None, 0, ""):
@@ -222,20 +223,21 @@ class GenreLookup:
                         logger.debug("Gênero TIDAL v2 indisponível para o álbum %s", album_id, exc_info=True)
                 self._album_v2_genres[lock_key] = names
                 self._album_v2_checked.add(lock_key)
-            names = self._album_v2_genres.get(lock_key, [])
-            if names and not generos_validos(getattr(album, "genres", [])):
-                album.genres = list(names)
-            return _generos_modelos(track, album)
+            return list(self._album_v2_genres.get(lock_key, []))
 
-    async def _apple_fallback(self, album: Any, *, track: Any = None, faixas: Any = None) -> list[str]:
+    async def _album_v2(self, album: Any, *, track: Any = None) -> list[str]:
         existing = _generos_modelos(track, album)
         if existing:
             return existing
+        names = await self._album_v2_nomes(album)
+        if names and not generos_validos(getattr(album, "genres", [])):
+            album.genres = list(names)
+        return _generos_modelos(track, album)
+
+    async def _apple_nomes(self, album: Any, *, track: Any = None, faixas: Any = None) -> list[str]:
+        """Gêneros Apple do álbum (cache por álbum), sem mutar modelos."""
         lock_key = self._album_key(album)
         async with self._album_locks.setdefault(lock_key, asyncio.Lock()):
-            existing = _generos_modelos(track, album)
-            if existing:
-                return existing
             if lock_key not in self._album_apple_checked:
                 try:
                     names = await _genero_apple(self.api, album, track, faixas)
@@ -244,14 +246,20 @@ class GenreLookup:
                         "Gênero Apple indisponível para o álbum %s", getattr(album, "id", "?"), exc_info=True
                     )
                     names = []
-                self._album_apple_genres[lock_key] = names
+                self._album_apple_genres[lock_key] = generos_validos(names)
                 self._album_apple_checked.add(lock_key)
-            names = self._album_apple_genres.get(lock_key, [])
-            if names:
-                if track is not None and not generos_validos(getattr(track, "genres", [])):
-                    # Apple é aplicado à faixa consultada; não espalha o
-                    # primeiro gênero encontrado para todas as faixas do álbum.
-                    track.genres = list(names)
-                elif not generos_validos(getattr(album, "genres", [])):
-                    album.genres = list(names)
-            return _generos_modelos(track, album)
+            return list(self._album_apple_genres.get(lock_key, []))
+
+    async def _apple_fallback(self, album: Any, *, track: Any = None, faixas: Any = None) -> list[str]:
+        existing = _generos_modelos(track, album)
+        if existing:
+            return existing
+        names = await self._apple_nomes(album, track=track, faixas=faixas)
+        if names:
+            if track is not None and not generos_validos(getattr(track, "genres", [])):
+                # Apple é aplicado à faixa consultada; não espalha o
+                # primeiro gênero encontrado para todas as faixas do álbum.
+                track.genres = list(names)
+            elif not generos_validos(getattr(album, "genres", [])):
+                album.genres = list(names)
+        return _generos_modelos(track, album)

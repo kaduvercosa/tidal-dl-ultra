@@ -547,3 +547,95 @@ def test_resolver_cadeia_e_fonte(monkeypatch):
     assert asyncio.run(lookup.resolver(track, album)) == (["Jazz"], "Tidal")
     album.genres = []
     assert asyncio.run(lookup.resolver(track, album, apple=False)) == ([], "")
+
+
+# --------------------------------------------------------------- devin PR #138
+def test_genero_album_cacheado_nao_vence_genero_da_faixa_seguinte(tmp_path, capsys, monkeypatch):
+    # Faixa 1 sem gênero próprio usa o fallback do álbum (v2); a faixa 2
+    # tem gênero próprio na v2 e não pode herdar o Rock cacheado.
+    async def v2_faixa(self, ident):
+        return ["Rap"] if int(ident) == 102 else []
+
+    async def v2_album(self, ident):
+        return ["Rock"]
+
+    monkeypatch.setattr(TidalAPIV2, "get_track_genres", v2_faixa)
+    monkeypatch.setattr(TidalAPIV2, "get_album_genres", v2_album)
+    album = _album(999)
+    tracks = [_track(101, 999, track_number=1), _track(102, 999, track_number=2)]
+    f1 = _semear(flac_minimo(tmp_path / "1.flac"), 101, 999)
+    f2 = _semear(flac_minimo(tmp_path / "2.flac"), 102, 999)
+    rc = _rodar(tmp_path, ApiFalsa([album], tracks), max_workers=1)
+    assert rc == 0
+    assert ler_tags(f1)["GENRE"] == ["Rock"]
+    assert ler_tags(f2)["GENRE"] == ["Rap"]
+    assert album.genres == []  # resolver não muta o modelo compartilhado
+
+
+def test_genero_apple_repetido_continua_apple(tmp_path, capsys, monkeypatch):
+    # Mesma faixa em dois arquivos: a fonte continua Apple nas duas
+    # (mutar o modelo faria a segunda contar como Tidal).
+    async def com_apple(api, album, track, faixas):
+        return ["Jazz"]
+
+    monkeypatch.setattr(genre_lookup, "_genero_apple", com_apple)
+    album = _album(999)
+    track = _track(101, 999, track_number=1)
+    _semear(flac_minimo(tmp_path / "a.flac"), 101, 999, GENRE="Pop")
+    _semear(flac_minimo(tmp_path / "b.flac"), 101, 999, GENRE="Pop")
+    rc = _rodar(tmp_path, ApiFalsa([album], [track]), max_workers=1)
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "0 Tidal, 2 Apple" in out
+
+
+def test_tracknumber_unicode_invalido_nao_aborta_lote(tmp_path, capsys):
+    # "²" passa em isdigit() mas int() recusa: não aborta a pré-varredura.
+    ruim = flac_minimo(tmp_path / "ruim.flac")
+    gravar_tags(
+        ruim,
+        {"TITLE": "Ruim", "TRACKNUMBER": "²", "TIDALTRACKID": "²", "GENRE": "Rock, Pop"},
+        opcoes=SEM_QUEBRA,
+    )
+    bom = flac_minimo(tmp_path / "bom.flac")
+    gravar_tags(bom, {"TITLE": "Bom", "GENRE": "Jazz, Fusion"}, opcoes=SEM_QUEBRA)
+    rc = _rodar(tmp_path, None, TidalDLSettings(multi_value_tags=True), offline=True, tags_only=False)
+    assert rc == 0
+    assert ler_tags(bom)["GENRE"] == ["Jazz", "Fusion"]
+
+
+def test_offline_pipe_fechado_para_cedo(tmp_path, monkeypatch):
+    # Sem API a emissão é item a item: pipe fechado no primeiro bloco
+    # interrompe antes de regravar o restante da pasta.
+    arquivos = []
+    for nome in ("a.flac", "b.flac", "c.flac"):
+        path = flac_minimo(tmp_path / nome)
+        gravar_tags(path, {"TITLE": nome, "GENRE": "Rock, Pop"}, opcoes=SEM_QUEBRA)
+        arquivos.append(path)
+    real = ui.apresentacao()
+
+    class SemLeitor:
+        def __init__(self):
+            self.chamadas = 0
+
+        def __getattr__(self, nome):
+            return getattr(real, nome)
+
+        def emitir(self, texto, *args, **kwargs):
+            self.chamadas += 1
+            if self.chamadas > 1:  # cabeçalho sai; primeiro bloco, pipe fechado
+                raise BrokenPipeError
+            real.emitir(texto, *args, **kwargs)
+
+    monkeypatch.setattr(ui, "apresentacao", SemLeitor)
+    with pytest.raises(BrokenPipeError):
+        _rodar(
+            tmp_path,
+            None,
+            TidalDLSettings(multi_value_tags=True),
+            offline=True,
+            tags_only=False,
+            max_workers=1,
+        )
+    convertidos = [p for p in arquivos if ler_tags(p)["GENRE"] == ["Rock", "Pop"]]
+    assert len(convertidos) == 1  # só o primeiro; o resto nem foi tocado
