@@ -471,7 +471,9 @@ def test_orcamento_base_quase_no_limite_nao_trava():
     # Base de 237 chars + nome longo .flac: sobram 22 p/ a folha; o
     # laço tem que encurtar até caber (antes girava no piso de 24).
     base = "C:\\" + "p" * 235
-    final = ponte.ajustar_caminho_total(base, "Nome Longo " * 10 + ".flac", sistema="win32")
+    final = ponte.ajustar_caminho_total(
+        base, "Nome Longo " * 10 + ".flac", sistema="win32", ultimo_e_arquivo=True
+    )
     assert len(final) <= 260 and final.endswith(".flac")
     # Sem espaço nenhum: erro claro, nunca laço infinito.
     with pytest.raises(ValueError, match="não cabe|longa demais"):
@@ -732,7 +734,7 @@ def test_retomada_acha_faixa_com_sufixo(tmp_path):
     from tidal_dl.downloads.downloader import Downloader
 
     base = "01. " + "Nome Muito Longo " * 20
-    ajustado = ponte.ajustar_caminho_total(str(tmp_path), base + ".flac")
+    ajustado = ponte.ajustar_caminho_total(str(tmp_path), base + ".flac", ultimo_e_arquivo=True)
     com_sufixo = ponte.resolver_colisao(ajustado, [ajustado])
     with open(com_sufixo, "wb") as arquivo:
         arquivo.write(b"audio mp4 sem tag")
@@ -740,7 +742,9 @@ def test_retomada_acha_faixa_com_sufixo(tmp_path):
     # MP4 sem TIDALTRACKID: o nome encurtado com sufixo é a retomada.
     assert downloader._existing(str(tmp_path), base, track_id=999) is None  # flac exige prova
     base_mp4 = base
-    ajustado_mp4 = ponte.ajustar_caminho_total(str(tmp_path), base_mp4 + ".mp4")
+    ajustado_mp4 = ponte.ajustar_caminho_total(
+        str(tmp_path), base_mp4 + ".mp4", ultimo_e_arquivo=True
+    )
     com_sufixo_mp4 = ponte.resolver_colisao(ajustado_mp4, [ajustado_mp4])
     with open(com_sufixo_mp4, "wb") as arquivo:
         arquivo.write(b"audio mp4 sem tag")
