@@ -8,8 +8,10 @@ nem aumenta o painel (correção da foto do qobuz PR #76): quebra
 visualmente dentro da caixa, bordas intactas, e continua um link só --
 cada segmento visual com OSC 8 para a URI inteira, todos com o mesmo
 ``id``, clicar qualquer pedaço abre o endereço completo. O COMMENT sai
-de OUTRAS TAGS destrinchado em painel próprio: cada parte na sua linha,
-rótulo em accent, links em linhas próprias com a mesma quebra. Login e
+de OUTRAS TAGS destrinchado em painel próprio, agrupado por categoria
+(``01 ORIGEM`` ... ``08 NOTAS``, cabeçalho só no painel) com coluna de
+valores fixa: cada parte na sua linha, rótulo em accent, links em
+linhas próprias com a mesma quebra. Login e
 erro do ``--abrir`` sem URL solta; painéis de config/doctor alinhados ao
 qobuz. Sem cor/TTY (``NO_COLOR``) ou no espelho do Atalho, cada URL do
 LINKS sai inteira numa linha só, fora do retângulo, pronta para copiar
@@ -521,8 +523,9 @@ def test_inspect_comment_legado_mp3_link_clicavel(capsys, largura):
     bruto = capsys.readouterr().out
     out = _sem_ansi(bruto)
     assert "╭─ COMMENT " in out
-    assert "│ Fonte: Tidal" in out
-    assert any(linha.startswith("│ Letra:") for linha in out.splitlines())
+    assert "│ 01 ORIGEM" in out and "│ 07 LETRA" in out
+    assert "│ Fonte            : Tidal" in out  # coluna fixa (17)
+    assert any(linha.startswith("│ Letra            :") for linha in out.splitlines())
     # Link do COMMENT legado clicável como um só, sem o " |" grudado:
     # segmentos concatenam na URL exata (painel LINKS + painel COMMENT).
     assert _trechos_clicaveis(bruto, URL_TIDAL) == URL_TIDAL + URL_TIDAL
@@ -545,12 +548,25 @@ def test_inspect_comment_destrinchado_painel_proprio(capsys, largura):
     topo_comment = next(linha for linha in linhas if "─ COMMENT " in linha)
     topo_links = next(linha for linha in linhas if "─ LINKS " in linha)
     assert len(topo_comment) == len(topo_links)
-    # Cada parte na própria linha, começando na margem do painel (não
-    # agarrada na coluna do valor de um kv), rótulo em accent_color.
-    for rotulo in ("Fonte:", "Qualidade:", "Hi-res:", "Duração:", "Tipo:", "Capa:", "Letra:"):
-        assert any(linha.startswith(f"│ {rotulo}") for linha in linhas), rotulo
-        assert f"{ui.padrao.accent.escape}{rotulo}" in bruto
-    assert "│ Fonte: Tidal" in out
+    # Agrupado por categoria (cabeçalho só no painel), cada parte na
+    # própria linha com o valor na coluna fixa do maior rótulo canônico
+    # (17: sem "Máx. no Tidal", a coluna não anda), rótulo em accent.
+    for cabecalho in (
+        "01 ORIGEM",
+        "02 QUALIDADE",
+        "03 FAIXA",
+        "04 LINKS DO SERVIÇO",
+        "05 LINKS EXTERNOS",
+        "06 CAPA",
+        "07 LETRA",
+    ):
+        assert any(linha.startswith(f"│ {cabecalho}") for linha in linhas), cabecalho
+        assert f"{ui.padrao.accent.escape}{cabecalho}" in bruto
+    for rotulo in ("Fonte", "Qualidade", "Hi-res", "Duração", "Tipo", "Capa", "Letra"):
+        preenchido = rotulo + " " * (17 - len(rotulo)) + ":"
+        assert any(linha.startswith(f"│ {preenchido}") for linha in linhas), rotulo
+        assert f"{ui.padrao.accent.escape}{preenchido}" in bruto
+    assert "│ Fonte            : Tidal" in out
     # Links em linhas próprias: rótulo na anterior, URL recuada
     # quebrando visualmente dentro do retângulo, bordas intactas.
     assert any(linha.startswith("│ Faixa Apple Music:") for linha in linhas)
@@ -576,7 +592,7 @@ def test_inspect_comment_sem_cor_url_inteira(capsys, largura):
     assert "─ COMMENT " in bruto
     assert any(URL_APPLE in linha for linha in bruto.splitlines())  # LINKS, copiável
     assert any(URL_TIDAL in linha for linha in bruto.splitlines())
-    assert "Fonte: Tidal" in bruto
+    assert "01 ORIGEM" in bruto and "Fonte            : Tidal" in bruto
     for linha in bruto.splitlines():
         if linha[:1] in "╭│╰+-|":
             assert len(linha) <= largura, linha

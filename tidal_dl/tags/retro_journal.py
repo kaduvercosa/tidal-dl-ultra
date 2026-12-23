@@ -423,6 +423,11 @@ def _restaurar(entrada: dict[str, Any]) -> None:
         ),
         vocabulario=vocabulario_tidal(),
     )
+    from tidal_dl.tags.comentario import restaurar_excedentes
+
+    restaurar_excedentes(
+        path, (entrada.get("tags") or {}).get("COMMENT"), aplicar_link_tags=False
+    )
     lrc = entrada.get("lrc")
     if lrc is not None:
         lrc_path = os.path.splitext(path)[0] + ".lrc"

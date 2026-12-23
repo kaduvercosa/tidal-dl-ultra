@@ -42,6 +42,23 @@ gravado só é convertido conforme o `multi_tags` (quebra `"Rock, Pop"`
 em valores com a opção ligada, junta os valores com ela desligada) e
 não há painel nem busca.
 
+## COMMENT com endereço fixo
+
+Cada parte do COMMENT mora num slot que nunca muda (01 ORIGEM,
+02 QUALIDADE, 03 FAIXA, 04 LINKS DO SERVIÇO, 05 LINKS EXTERNOS,
+06 CAPA, 07 LETRA, 08 NOTAS): cabeçalho de categoria só aparece no
+painel, slot vazio colapsa sem placeholder e nota sua fica sempre na
+categoria 08, no fim. No `tags`, o COMMENT existente é preservado por
+slot (a qualidade entregue no download não é realegada), links que
+faltam entram em 04/05 no lugar certo e fragmento parcial antigo
+(só capa/letra) ganha a espinha que faltar. O modo retroativo **força
+a ordem canônica mesmo quando a única mudança é reordenar**: COMMENT
+fora de ordem, sem nenhum valor novo, regrava canônico (duplicata de
+slot fica a primeira, texto legado preservado) e a segunda execução,
+já canônica, não muda nada — vale também offline/sem ID.
+`--covers-only` não regrava metadado nem só para reordenar: só troca
+capa/links Apple nos slots 05/06 quando há valor novo.
+
 ## Modos e salvaguardas
 
 - Padrão (`--both`): tags + capa Apple validada de resolução maior
@@ -55,8 +72,9 @@ não há painel nem busca.
   `--undo`/`--undo-list` continuam valendo. Arquivo já correto não é
   regravado ("já normalizado").
 
-> Estado: agrupamento por álbum e gênero posto entraram depois da
-> **0.5.11** (desenho aprovado em 2026-12-23), sem lançamento nesta
+> Estado: agrupamento por álbum, gênero posto e COMMENT com endereço
+> fixo entraram depois da **0.5.11** (desenhos aprovados em
+> 2026-12-23), sem lançamento nesta
 > fatia; validação em conta real e no iPhone/a-Shell pendente. Esta
 > página é a fonte em `docs/wiki/`; a publicação na wiki segue o fluxo
 > próprio (branch de staging + workflow), não automática.

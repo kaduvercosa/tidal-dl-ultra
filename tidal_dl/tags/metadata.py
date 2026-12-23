@@ -27,8 +27,13 @@ não apaga o valor existente: ausência preserva, só valor novo substitui
 é o valor, e no ``YEAR`` quando há ``DATE``).
 O COMMENT
 técnico segue o mesmo formato do qobuz (``Fonte:``/``Qualidade:``/...),
-com o vocabulário do Tidal; as link tags ``TIDAL_*_URL`` derivam dele no
-núcleo.
+com o vocabulário do Tidal e endereço fixo por categoria/slot
+(``tidal_dl.tags.comentario``: cabeçalho de categoria só no painel,
+slot vazio colapsa, notas na categoria 08); as link tags
+``TIDAL_*_URL`` derivam do COMMENT final no núcleo. Num re-download
+sobre arquivo existente, slot sem valor novo nesta execução (capa,
+letra, links Apple, nota) é preservado no endereço dele -- vazio nunca
+apaga (paridade com o qobuz).
 """
 
 from __future__ import annotations
@@ -233,12 +238,15 @@ def comentario_tecnico(
 ) -> str:
     """COMMENT técnico no mesmo formato do qobuz-dl-ultra, vocabulário Tidal.
 
-    Uma linha por item: fonte, qualidade entregue, máximo no serviço (só
-    quando o catálogo oferece tier acima do entregue), hi-res, duração,
-    tipo, lançamento, ID e URLs da faixa/álbum/artista (das quais o núcleo
-    deriva as link tags), capa embutida e letra. O que o modelo não tem
-    não é inventado: sem capa nova não há linha de capa, sem letra não há
-    linha de letra.
+    Uma linha por item, cada parte no slot do endereço fixo dela
+    (``montar_comentario``): fonte (01), qualidade entregue/máximo no
+    serviço (só quando o catálogo oferece tier acima do entregue)/hi-res
+    (02), duração/tipo/lançamento/ID (03), URLs da faixa/álbum/artista
+    (04, das quais o núcleo deriva as link tags), links Apple (05),
+    capa embutida/fonte (06) e letra (07). O que o modelo não tem não é
+    inventado: sem capa nova não há valor novo de capa, sem letra não há
+    valor novo de letra -- slot vazio colapsa aqui e, na gravação sobre
+    arquivo existente, o valor antigo do slot fica (ver ``tag_flac``).
 
     A linha ``Qualidade:`` é a qualidade REAL da faixa
     (``qualidade_real`` do probe/remux/playback, ``rotulo_longo`` do
@@ -264,7 +272,9 @@ def comentario_tecnico(
         linha_qualidade = real.rotulo_longo  # "qualidade desconhecida"
         hires = False
 
-    linhas = ["Fonte: Tidal", f"Qualidade: {linha_qualidade}"]
+    from tidal_dl.tags.comentario import montar_comentario, valor_do_slot_comentario
+
+    valores: dict[str, Any] = {"fonte": "Tidal", "qualidade": linha_qualidade}
     rank_entregue = QUALITY_BY_NAME.get(qualidade)
     ranks_max = [
         r
@@ -272,52 +282,56 @@ def comentario_tecnico(
         if r is not None
     ]
     if not atmos and rank_entregue is not None and ranks_max and max(ranks_max) > rank_entregue:
-        linhas.append(f"Máx. no Tidal: {QUALITY_NAMES[max(ranks_max)]}")
+        valores["maximo_servico"] = QUALITY_NAMES[max(ranks_max)]
     dur = int(track.duration or 0)
     rel = album.release_date or ""
     if len(rel) >= 10 and rel[4] == "-" and rel[7] == "-":
         rel = f"{rel[8:10]}/{rel[5:7]}/{rel[:4]}"
-    linhas.extend(
-        [
-            f"Hi-res: {'Sim' if hires else 'Não'}",
-            f"Duração: {dur // 60}:{dur % 60:02d}" if dur else "Duração: ?",
-            f"Tipo: {album.release_type}",
-            f"Lançamento: {rel or '?'}",
-            f"Trk ID: {track.id or '?'}",
-        ]
+    valores.update(
+        {
+            "hi_res": "Sim" if hires else "Não",
+            "duracao": f"{dur // 60}:{dur % 60:02d}" if dur else "?",
+            "tipo": album.release_type,
+            "lancamento": rel or "?",
+            "trk_id": track.id or "?",
+        }
     )
     artista_id = album.artist.id or track.artist.id
-    for rotulo, url in (
-        ("Faixa Tidal", _url_tidal(track.url, "track", track.id)),
-        ("Álbum Tidal", _url_tidal(album.url, "album", album.id)),
-        ("Artista Tidal", _url_tidal("", "artist", artista_id)),
+    for slot, url in (
+        ("faixa_servico", _url_tidal(track.url, "track", track.id)),
+        ("album_servico", _url_tidal(album.url, "album", album.id)),
+        ("artista_servico", _url_tidal("", "artist", artista_id)),
     ):
         if url:
-            linhas.append(f"{rotulo}: {url}")
-    # Links Apple Music achados junto com a capa (lote 5): logo abaixo dos
-    # links do Tidal, como no qobuz. Bônus: nunca derruba a gravação.
-    linhas.extend(_linhas_links_apple(track, album))
+            valores[slot] = url
+    # Links Apple Music achados junto com a capa (lote 5): slots 05,
+    # logo abaixo dos links do Tidal, como no qobuz. Bônus: nunca
+    # derruba a gravação; sem registro novo, o slot antigo fica na
+    # mescla da gravação (re-download).
+    linhas_apple = _linhas_links_apple(track, album)
+    for slot in ("faixa_apple", "album_apple"):
+        valor_apple = valor_do_slot_comentario(linhas_apple, slot)
+        if valor_apple:
+            valores[slot] = valor_apple
     if cover:
-        capa = f"Capa embutida: {_tamanho_legivel(len(cover))}"
+        capa = _tamanho_legivel(len(cover))
         if cover_size:
             # "org" (default unificado) sai como no qobuz; número vira NxN.
             solicitada = f"{cover_size}x{cover_size}" if str(cover_size).isdigit() else str(cover_size)
             capa += f" | Solicitada: {solicitada}"
-        linhas.append(capa)
-        linhas.append(f"Capa: {cover_source or COVER_SOURCE_TIDAL}")
+        valores["capa_embutida"] = capa
+        valores["capa"] = cover_source or COVER_SOURCE_TIDAL
     if lyrics_source and (lyrics_synced or lyrics):
         from tidal_dl.letras.lyrics import linha_comentario_letra  # noqa: PLC0415
 
-        linhas.append(
-            linha_comentario_letra(
-                lyrics_source,
-                synced=bool(lyrics_synced),
-                language=lyrics_language,
-                bilingual=lyrics_bilingual,
-                traducao_automatica=lyrics_auto_translation,
-            )
+        valores["letra"] = linha_comentario_letra(
+            lyrics_source,
+            synced=bool(lyrics_synced),
+            language=lyrics_language,
+            bilingual=lyrics_bilingual,
+            traducao_automatica=lyrics_auto_translation,
         )
-    return "\n".join(linhas)
+    return montar_comentario(valores, servico="Tidal")
 
 
 def _item_apple(track: Track) -> dict:
@@ -337,7 +351,8 @@ def _linhas_links_apple(track: Track, album: Album) -> list:
 
     Usa o que a busca da capa achou nesta execução; sem registro (capa do
     Tidal, og_cover desligado), nenhuma linha nova -- as que o arquivo já
-    tinha são preservadas pela gravação do núcleo.
+    tinha ficam nos slots 05 na mescla da gravação (``tag_flac``), sem
+    sumir no re-download.
     """
     try:
         from tidal_dl.apple import links as apple_links
@@ -668,12 +683,52 @@ def capas_embutidas(path: str) -> list[bytes]:
     return []
 
 
+def _tags_com_comentario_mesclado(path: str, tags: dict[str, Any]) -> dict[str, Any]:
+    """Dicionário com o COMMENT novo mesclado slot a slot sobre o do arquivo.
+
+    Re-download sobre arquivo existente (paridade com o qobuz): slot sem
+    valor novo nesta execução -- capa (06), letra (07), links Apple
+    (05), nota (08) -- fica no endereço dele, em vez de o COMMENT novo
+    substituir o antigo inteiro e as linhas sumirem mesmo com
+    capa/letra no arquivo. Valor novo troca só o slot dele; vazio nunca
+    apaga. Sem COMMENT novo no dicionário (``--tag-only``), nada muda:
+    o existente é preservado como está pelo núcleo (só o ``tags``
+    retroativo força a ordem canônica). Arquivo novo/ilegível: vale o
+    COMMENT montado, sem inventar preservação.
+    """
+    novo = tags.get("COMMENT")
+    if not novo:
+        return tags
+    try:
+        from ultra_core.tags import ler_tags  # noqa: PLC0415
+
+        existente = ler_tags(path, vocabulario_tidal()).get("COMMENT") or []
+    except Exception:
+        logger.debug("Sem COMMENT existente legível em %s", path, exc_info=True)
+        return tags
+    if not any(str(valor).strip() for valor in existente):
+        return tags
+    from tidal_dl.tags.comentario import mesclar_comentario  # noqa: PLC0415
+
+    mesclado = dict(tags)
+    mesclado["COMMENT"] = mesclar_comentario(existente, novo, servico="Tidal")
+    return mesclado
+
+
 def tag_flac(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None) -> None:
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
-    # Preservação (igual ao qobuz): sem capa nova, a embutida existente fica.
+    # Preservação (igual ao qobuz): sem capa nova, a embutida existente
+    # fica; sem capa/letra/Apple novos, os slots do COMMENT existente
+    # ficam nos endereços deles (re-download não apaga linha).
+    tags = _tags_com_comentario_mesclado(path, tags)
     gravar_tags(
         path, tags, capa=cover, opcoes=_opcoes_download(tags, settings), vocabulario=vocabulario_tidal()
+    )
+    from tidal_dl.tags.comentario import restaurar_excedentes
+
+    restaurar_excedentes(
+        path, tags.get("COMMENT"), remover_link_tags=campos_desligados(settings)
     )
 
 
@@ -683,9 +738,17 @@ def tag_m4a(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, sett
     # Disco ausente NÃO é inventado (padrão único com o qobuz): sem
     # DISCNUMBER/DISCTOTAL no dicionário, o M4A fica sem o átomo de disco,
     # em vez de ganhar um (1, 1) que a API não informou. Com a preservação
-    # igual ao qobuz, tag/capa existentes fora do dicionário sobrevivem.
+    # igual ao qobuz, tag/capa existentes fora do dicionário sobrevivem;
+    # COMMENT novo mescla por slot sobre o ©cmt existente (re-download
+    # sem capa/letra/Apple novos preserva 05/06/07/08).
+    tags = _tags_com_comentario_mesclado(path, tags)
     gravar_tags(
         path, tags, capa=cover, opcoes=_opcoes_download(tags, settings), vocabulario=vocabulario_tidal()
+    )
+    from tidal_dl.tags.comentario import restaurar_excedentes
+
+    restaurar_excedentes(
+        path, tags.get("COMMENT"), remover_link_tags=campos_desligados(settings)
     )
 
 

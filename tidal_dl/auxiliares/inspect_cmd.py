@@ -1041,56 +1041,108 @@ def _mostrar_links(links: list) -> None:
     ui.painel_links(separados)
 
 
-def _rotulo_accent(rotulo: str) -> str:
-    """``Rótulo:`` em accent_color (o resto da linha fica na cor padrão)."""
+def _accent(texto: str) -> str:
+    """Texto em accent_color (o resto da linha fica na cor padrão)."""
     from ultra_core.ui.cor import RESET
 
     reset = ui.c(RESET)
     if not reset:
-        return f"{rotulo}:"
-    return f"{ui.padrao.accent.escape}{rotulo}:{reset}"
+        return texto
+    return f"{ui.padrao.accent.escape}{texto}{reset}"
+
+
+def _rotulo_accent(rotulo: str) -> str:
+    """``Rótulo:`` em accent_color (o resto da linha fica na cor padrão)."""
+    return _accent(f"{rotulo}:")
 
 
 def _mostrar_comment(valor: Any) -> None:
-    """Painel COMMENT destrinchado: cada parte na sua linha, rótulo accent.
+    """Painel COMMENT destrinchado e agrupado por categoria, coluna fixa.
 
-    Desenho aprovado (foto do dono, 2026-12-21): o COMMENT não é mais um
-    valor único agarrado em OUTRAS TAGS. Cada parte do COMMENT técnico
-    (``Fonte:``, ``Qualidade:``, ``Hi-res:``, ``Duração:``...) sai na
-    própria linha com o rótulo em ``accent_color`` e o valor na cor
-    padrão (quebrando com recuo quando não cabe); link (``Faixa Tidal:``,
+    Desenho aprovado (foto do dono, 2026-12-21; categorias/endereço
+    fixo, 2026-12-23): o COMMENT não é um valor único agarrado em
+    OUTRAS TAGS. Cada parte sai na própria linha sob o cabeçalho da
+    categoria dela (``01 ORIGEM`` ... ``08 NOTAS`` -- cabeçalho só no
+    painel, nunca gravado na tag), na ordem dos endereços fixos mesmo
+    se o arquivo gravou fora de ordem (inspect não grava nada), com o
+    rótulo em ``accent_color`` preenchido até a coluna fixa do maior
+    rótulo canônico (``largura_rotulo_comentario``: sem ``Máx.``, a
+    coluna não anda; slot vazio colapsa) e o valor na cor padrão
+    quebrando alinhado sob a coluna. Link (``Faixa Tidal:``,
     ``Faixa Apple Music:``...) tem o rótulo na linha anterior e a URL
     recuada quebrando visualmente dentro do retângulo (bordas
     intactas, nada vaza), um link só com cada segmento OSC 8 para a
     URI inteira e mesmo ``id``, como no painel LINKS e na mesma largura
-    dos painéis vizinhos. Sem cor/TTY, a URL sai inteira na linha dela
-    quando cabe e segmentada dentro da caixa quando não cabe.
+    dos painéis vizinhos. Nota do usuário/desconhecida fecha em
+    ``08 NOTAS``, na ordem relativa dela. Sem slot técnico nenhum
+    (só recado), sai como antes, sem cabeçalho inventado. Sem cor/TTY,
+    a URL sai inteira na linha dela quando cabe e segmentada dentro da
+    caixa quando não cabe.
     """
     from ultra_core.ui.texto import largura_celulas, quebrar_linhas
 
+    from tidal_dl.tags.comentario import (
+        agrupar_comentario,
+        analisar_comentario,
+        largura_rotulo_comentario,
+    )
+
     interno = ui.largura_interna_caixa()
-    internas: list = []
-    for rotulo, parte in inspect_data.destrinchar_comentario(valor):
-        if not rotulo and not parte:
-            internas.append("")
-        elif _eh_url(parte):
-            # Link com rótulo (Faixa Tidal:) ou URL solta numa linha do
-            # COMMENT: um link só dentro do retângulo, nunca texto comum
-            # partido sem clique.
-            if rotulo:
-                internas.append(_rotulo_accent(rotulo))
-            internas.append(ui.UrlInteira(parte))
-        elif rotulo:
-            prefixo = f"{rotulo}: "
-            if largura_celulas(prefixo) <= interno - 12:
-                pedacos = quebrar_linhas(parte, interno - largura_celulas(prefixo))
-                internas.append(f"{_rotulo_accent(rotulo)} {pedacos[0]}")
-                internas.extend(" " * largura_celulas(prefixo) + p for p in pedacos[1:])
+    partes = inspect_data.destrinchar_comentario(valor)
+    # Destrinchar primeiro separa o colapsado/legado " | "; agrupar
+    # depois classifica por slot (legado inclusive) e ordena p/ exibir.
+    reconstruido = "\n".join(
+        f"{rotulo}: {parte}" if rotulo else parte for rotulo, parte in partes if rotulo or parte
+    )
+    if not any(linha.tecnica for linha in analisar_comentario(reconstruido)):
+        internas: list = []
+        for rotulo, parte in partes:
+            if not rotulo and not parte:
+                internas.append("")
+            elif _eh_url(parte):
+                if rotulo:
+                    internas.append(_rotulo_accent(rotulo))
+                internas.append(ui.UrlInteira(parte))
+            elif rotulo:
+                prefixo = f"{rotulo}: "
+                if largura_celulas(prefixo) <= interno - 12:
+                    pedacos = quebrar_linhas(parte, interno - largura_celulas(prefixo))
+                    internas.append(f"{_rotulo_accent(rotulo)} {pedacos[0]}")
+                    internas.extend(" " * largura_celulas(prefixo) + p for p in pedacos[1:])
+                else:
+                    internas.append(_rotulo_accent(rotulo))
+                    internas.extend("  " + p for p in quebrar_linhas(parte, interno - 2))
             else:
-                internas.append(_rotulo_accent(rotulo))
-                internas.extend("  " + p for p in quebrar_linhas(parte, interno - 2))
-        else:
-            internas.extend(quebrar_linhas(parte, interno))
+                internas.extend(quebrar_linhas(parte, interno))
+        if internas:
+            ui.emitir_caixa_com_links("COMMENT", internas)
+        return
+    largura_rotulo = largura_rotulo_comentario("Tidal")
+    internas = []
+    for grupo in agrupar_comentario(reconstruido):
+        internas.append(_accent(grupo.cabecalho))
+        for linha in grupo.linhas:
+            if _eh_url(linha.valor) and linha.rotulo:
+                # Link com rótulo: um link só dentro do retângulo,
+                # nunca texto comum partido sem clique.
+                internas.append(_rotulo_accent(linha.rotulo))
+                internas.append(ui.UrlInteira(linha.valor))
+            elif linha.tecnica and linha.rotulo:
+                rotulo_txt = linha.rotulo + " " * max(
+                    0, largura_rotulo - largura_celulas(linha.rotulo)
+                )
+                prefixo = f"{rotulo_txt}: "
+                if largura_celulas(prefixo) <= interno - 8:
+                    pedacos = quebrar_linhas(linha.valor, interno - largura_celulas(prefixo))
+                    internas.append(f"{_accent(prefixo.rstrip())} {pedacos[0]}")
+                    internas.extend(" " * largura_celulas(prefixo) + p for p in pedacos[1:])
+                else:
+                    internas.append(_rotulo_accent(linha.rotulo))
+                    internas.extend("  " + p for p in quebrar_linhas(linha.valor, interno - 2))
+            elif _eh_url(linha.texto):
+                internas.append(ui.UrlInteira(linha.texto))
+            else:
+                internas.extend(quebrar_linhas(linha.texto, interno))
     if internas:
         ui.emitir_caixa_com_links("COMMENT", internas)
 
