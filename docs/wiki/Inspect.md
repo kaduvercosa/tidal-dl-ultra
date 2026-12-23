@@ -61,7 +61,10 @@ quebra, copiar a versão segmentada pegaria só um pedaço).
   (integridade) e mede volume/pico com o ffmpeg, quando disponível.
 - `inspect ARQUIVO --sem-espectro` — pula a análise espectral (extra
   `analyze`/numpy; sem ele, o relatório sai sem o veredito de
-  autenticidade, com aviso).
+  autenticidade, com aviso). Se o numpy/ffmpeg estiver presente mas
+  falhar no cálculo (ex.: no a-Shell), a análise opcional degrada do
+  mesmo jeito — motivo no painel/JSON (`disponivel=false`/`ok=null`),
+  sem derrubar o relatório nem marcar o áudio como corrompido.
 - `inspect ARQUIVO --comparar` — compara com o Tidal (com login) e simula
   o comando `tags` numa cópia; nada é gravado.
 - `inspect ARQUIVO --abrir DESTINO` — abre o link gravado no arquivo

@@ -90,7 +90,7 @@ Dicas para o a-Shell:
 * Deixe a tela ligada durante downloads longos (o iOS suspende apps em segundo plano).
 * Em rede móvel ruim use `--concurrency 1`.
 * `python -m tidal_dl doctor` mostra o que falta, sem mexer em nada.
-* Sem ffmpeg tudo funciona: o remux FLAC é interno (o `inspect --completo`/espectral só degrada com aviso). A análise espectral do `inspect` usa o extra opcional `analyze` (numpy, compilado): `pip install "tidal-dl-ultra[analyze]"`; sem ele, o relatório sai sem o veredito de autenticidade. O fingerprint de áudio do `--find-duplicates` usa o extra opcional `duplicates` (pyacoustid) e o programa `fpcalc`; sem eles, a flag degrada para MD5/ID/metadados com aviso.
+* Sem ffmpeg tudo funciona: o remux FLAC é interno (o `inspect --completo`/espectral só degrada com aviso). A análise espectral do `inspect` usa o extra opcional `analyze` (numpy, compilado): `pip install "tidal-dl-ultra[analyze]"`; sem ele — ou se ele falhar no cálculo, como no a-Shell —, o relatório sai sem o veredito de autenticidade, com o motivo. O fingerprint de áudio do `--find-duplicates` usa o extra opcional `duplicates` (pyacoustid) e o programa `fpcalc`; sem eles, a flag degrada para MD5/ID/metadados com aviso.
 
 ### 💻 Desktop / servidor
 
