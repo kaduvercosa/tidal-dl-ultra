@@ -573,3 +573,22 @@ def test_cofre_ignora_link_do_arquivo_de_credenciais(tmp_path, monkeypatch):
     assert not link.exists()  # link removido, sessão no cofre da pasta
     assert CredentialStore(str(link), use_keyring=True).load().access_token == "bruno"
     assert _json.loads(alvo.read_text(encoding="utf-8")) == {}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="link simbólico exige privilégio no Windows")
+def test_cofre_link_seguido_de_dois_pontos(tmp_path):
+    # CONFIG_DIR com link seguido de ..: a pasta física é outra e a
+    # chave do cofre não pode colidir com a da configuração vizinha.
+    testes = tmp_path / "testes"
+    subpasta = testes / "subpasta"
+    subpasta.mkdir(parents=True)
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "atalho").symlink_to(subpasta, target_is_directory=True)
+    via_link = CredentialStore(
+        str(config / "atalho" / ".." / "tidal-dl" / "credentials.json"), use_keyring=True
+    )
+    vizinha = CredentialStore(str(config / "tidal-dl" / "credentials.json"), use_keyring=True)
+    fisica = CredentialStore(str(testes / "tidal-dl" / "credentials.json"), use_keyring=True)
+    assert via_link.servico_keyring == fisica.servico_keyring
+    assert via_link.servico_keyring != vizinha.servico_keyring
