@@ -26,10 +26,25 @@ não é pesquisada (sem o álbum da API não há prova de identidade; o
 qobuz exige login no ``tags`` inteiro -- aqui a degradação local de
 sempre continua valendo para as tags). Vocabulário alheio (Qobuz/
 desconhecidas) é preservado pelo núcleo; letras existentes ficam
-(quem mexe em letra é o ``lyrics``); gênero vem da API v1/v2 quando
-disponível, ou da Apple Music como fallback validado; se
-nenhuma fonte o confirma, o gênero válido existente fica e sentinelas
-como ``None`` são removidas, salvo ``no_genre_tag``; ReplayGain de álbum
+(quem mexe em letra é o ``lyrics``). A exibição é agrupada por álbum
+(desenho aprovado, como o painel ÁLBUM do qobuz, sem intercalar): uma
+pré-varredura leve lê os IDs gravados, ordena a exibição por álbum
+(ordem de primeira aparição; dentro, disco/faixa) e o pool paralelo
+bufferiza os blocos até fechar cada álbum -- painel ÁLBUM uma vez por
+álbum (Título/Artista/Tipo/Faixas N de M/Gênero com a fonte/Capa
+reaproveitada com aviso único; tela estreita, painel curto) e grupo
+final ``SEM ID DO TIDAL`` para quem não tem ID. ``--offline``/sem login
+não mostra painel nem busca nada, só converte o existente. O gênero é
+posto de verdade nos modos padrão e ``--tags-only``: fonte faixa Tidal
+-> álbum Tidal -> Apple (vários, sem repetir, ordem da fonte),
+substituindo o existente; ``multi_tags`` ligado grava valores separados
+(FLAC ``GENRE`` repetido, MP3 ``TCON`` multivalorado ID3 v2.4, M4A
+``©gen`` multivalorado) e desligado o texto único ``"Rock, Pop"``. Se
+nenhuma fonte traz gênero, o válido existente fica (vazio nunca apaga;
+offline/sem ID ele só é convertido conforme o ``multi_tags``) e
+sentinelas como ``None`` são removidas, salvo ``no_genre_tag`` (remove)
+e ``--covers-only`` (não toca no gênero, painel aparece mesmo assim).
+ReplayGain de álbum
 existente fica (só o manifesto de playback o traz, e retaguear não baixa
 áudio). ReplayGain/peak zero da API v1 contam como ausência no retag.
 Campo factual que a API devolve vazio/ausente (BPM, ISRC,
@@ -250,6 +265,20 @@ class ResultadoArquivo:
     capa_trocada: bool = False
     replaygain_detalhe: str = ""
     gravado: bool = True  # False = sem mudança real: arquivo intacto
+    # Painel ÁLBUM do agrupamento por álbum (desenho aprovado): dados do
+    # álbum resolvido (API) ou das tags locais, posição [01/12]/[CD1
+    # 01/10] e o gênero com a fonte dele (Tidal/Apple/arquivo).
+    album_id: Optional[int] = None
+    album_titulo: str = ""
+    album_artista: str = ""
+    album_tipo: str = ""
+    album_total_faixas: int = 0
+    posicao: str = ""
+    generos: list[str] = field(default_factory=list)
+    genero_fonte: str = ""  # Tidal | Apple | arquivo | removido | ""
+    genero_posto: bool = False  # gênero da fonte entrou (diff de GENRE)
+    genero_sem_fonte: bool = False  # nenhuma fonte: existente mantido
+    erro: str = ""  # falha do arquivo (bloco vermelho dentro do álbum)
 
 
 def iter_tag_files(root: str):
@@ -275,8 +304,9 @@ def extrair_ids(tags: dict[str, list[str]]) -> tuple[Optional[int], Optional[int
 
     def _id(chave: str, padrao: re.Pattern) -> Optional[int]:
         for valor in tags.get(chave, []):
-            if str(valor).strip().isdigit():
-                return int(str(valor).strip())
+            texto = str(valor).strip()
+            if texto.isdecimal():
+                return int(texto)
         for fonte in ("TIDAL_TRACK_URL", "TIDAL_ALBUM_URL", "COMMENT"):
             for valor in tags.get(fonte, []):
                 achado = padrao.search(str(valor))
@@ -287,13 +317,125 @@ def extrair_ids(tags: dict[str, list[str]]) -> tuple[Optional[int], Optional[int
     return _id("TIDALTRACKID", _RE_TRACK_URL), _id("TIDALALBUMID", _RE_ALBUM_URL)
 
 
-def _dicionario_normalizacao(antes: dict[str, list[str]]) -> dict[str, Any]:
+async def _aguardar_sem_perder(coro: Any) -> Any:
+    """Espera a operação terminar mesmo sob cancelamento do worker.
+
+    A gravação roda numa thread que o cancelamento não interrompe:
+    sem isto, um BrokenPipe/Ctrl+C cancelando o worker entre gravar e
+    registrar no diário deixava o arquivo alterado fora do ``--undo``.
+    A operação já iniciada (snapshot + gravação + registro) termina e
+    só então o cancelamento é relançado; itens ainda na fila seguem
+    cancelados pelo pool.
+    """
+    tarefa = asyncio.ensure_future(coro)
+    cancelado = False
+    while not tarefa.done():
+        try:
+            await asyncio.shield(tarefa)
+        except asyncio.CancelledError:
+            cancelado = True
+    if cancelado:
+        # Consome o resultado/erro da operação concluída e relança o
+        # cancelamento: quem chamou não segue como se nada tivesse sido.
+        if not tarefa.cancelled():
+            tarefa.exception()  # marca como recuperada, sem mascarar o cancelamento
+        raise asyncio.CancelledError
+    return tarefa.result()
+
+
+def _genero_para_gravar(generos: list[str], settings: Any = None) -> Any:
+    """Valor do ``GENRE`` conforme o ``multi_tags``.
+
+    Ligado e vários gêneros: lista de valores separados (FLAC repete a
+    chave, MP3 ``TCON`` multivalorado ID3 v2.4, M4A ``©gen``
+    multivalorado -- quem traduz é o núcleo). Desligado, ou gênero
+    único: texto único ``"Rock, Pop"``.
+    """
+    if getattr(settings, "multi_value_tags", False) and len(generos) > 1:
+        return list(generos)
+    return ", ".join(generos)
+
+
+def _int_tag(antes: dict[str, list[str]], chave: str) -> Optional[int]:
+    """Inteiro de uma tag numérica (``"3/10"`` -> 3); ``None`` sem número."""
+    valores = antes.get(chave) or []
+    if valores:
+        numero = str(valores[0]).split("/")[0].strip()
+        if numero.isdecimal():
+            return int(numero)
+    return None
+
+
+def _posicao_rotulo(
+    numero: Optional[int],
+    total: Optional[int] = None,
+    disco: Optional[int] = None,
+    total_discos: Optional[int] = None,
+    total_disco: Optional[int] = None,
+) -> str:
+    """Posição da faixa no bloco: ``[01/12]`` ou ``[CD1 01/10]`` no multi.
+
+    Total desconhecido não é inventado: sai só ``[01]``/``[CD1 01]``.
+    """
+    if not numero:
+        return ""
+    if (total_discos or 1) > 1 or (disco or 1) > 1:
+        base = f"CD{disco or 1} {numero:02d}"
+        return f"[{base}/{total_disco:02d}]" if total_disco else f"[{base}]"
+    return f"[{numero:02d}/{total:02d}]" if total else f"[{numero:02d}]"
+
+
+_TIPOS_ROTULO = {
+    "album": "álbum",
+    "single": "single",
+    "ep": "EP",
+    "compilation": "compilação",
+    "live": "ao vivo",
+    "soundtrack": "trilha sonora",
+}
+
+
+def _tipo_rotulo(valor: Any) -> str:
+    """Tipo do álbum em pt-BR p/ o painel (``album`` -> ``álbum``)."""
+    texto = str(valor or "").strip()
+    return _TIPOS_ROTULO.get(texto.casefold(), texto)
+
+
+def _preencher_info_local(resultado: ResultadoArquivo, antes: dict[str, list[str]]) -> None:
+    """Painel/posição/gênero a partir das tags do arquivo (sem API)."""
+    _, album_id = extrair_ids(antes)
+    resultado.album_id = album_id
+    resultado.album_titulo = (antes.get("ALBUM") or [""])[0]
+    resultado.album_artista = (antes.get("ALBUMARTIST") or antes.get("ARTIST") or [""])[0]
+    resultado.album_tipo = _tipo_rotulo((antes.get("RELEASETYPE") or [""])[0])
+    resultado.album_total_faixas = _int_tag(antes, "TRACKTOTAL") or 0
+    resultado.posicao = _posicao_rotulo(
+        _int_tag(antes, "TRACKNUMBER"),
+        _int_tag(antes, "TRACKTOTAL"),
+        _int_tag(antes, "DISCNUMBER"),
+        _int_tag(antes, "DISCTOTAL"),
+        _int_tag(antes, "TRACKTOTAL"),
+    )
+    resultado.generos = generos_validos(antes.get("GENRE"))
+    resultado.genero_fonte = "arquivo" if resultado.generos else ""
+
+
+def _dicionario_normalizacao(antes: dict[str, list[str]], settings: Any = None) -> dict[str, Any]:
     """Dicionário a regravar: só campos conhecidos, prontos p/ normalizar.
 
     Campo multivalorado com UM valor vai como texto (``"A, B"``), não como
     lista: o núcleo grava sequência como está, e é o texto que ele quebra em
     valores múltiplos protegendo nomes com vírgula. Com vários valores, a
     lista vai como está (já é multivalorado de verdade).
+
+    O ``GENRE`` é convertido de verdade conforme o ``multi_tags`` (é o
+    desenho aprovado p/ offline/sem ID: nenhum gênero inventado, o
+    existente muda de forma): ligado, ``["Rock, Pop"]`` e
+    ``["Rock, Pop", "Jazz"]`` viram valores separados; desligado,
+    valores separados juntam no texto único ``"Rock, Pop"``. Antes a
+    lista atravessava como estava nos dois sentidos (o bug do
+    ``GENRE=["Rock, Pop"]`` com multi ligado). Sentinela sai; vazio
+    nunca apaga gênero válido.
     """
     from ultra_core.tags import CAMPOS_MULTI_VALOR_PADRAO  # noqa: PLC0415
 
@@ -302,13 +444,11 @@ def _dicionario_normalizacao(antes: dict[str, list[str]]) -> dict[str, Any]:
         if chave not in CAMPOS_NORMALIZADOS:
             continue
         if chave == "GENRE":
-            valores = [
-                valor
-                for valor in valores
-                if str(valor or "").strip().casefold() not in {"", "none", "null", "undefined", "n/a"}
-            ]
-            if not valores:
+            generos = generos_validos(valores)
+            if not generos:
                 continue
+            dicionario[chave] = _genero_para_gravar(generos, settings)
+            continue
         if chave in CAMPOS_MULTI_VALOR_PADRAO and len(valores) == 1:
             dicionario[chave] = valores[0]
         else:
@@ -565,9 +705,17 @@ def processar_arquivo(
     vocabulario = vocabulario_tidal()
     antes = ler_tags(path, vocabulario)
     ext = os.path.splitext(path)[1].lower()
-    dicionario = _dicionario_normalizacao(antes)
+    dicionario = _dicionario_normalizacao(antes, settings)
     for chave in _campos_desligados(settings):
         dicionario.pop(chave, None)
+    # Sentinela de gênero (None/Unknown/...) sai também offline; gênero
+    # válido existente só é convertido conforme o multi_tags, nunca
+    # apagado por vazio.
+    remover = (
+        frozenset({"GENRE"})
+        if antes.get("GENRE") and not generos_validos(antes.get("GENRE"))
+        else frozenset()
+    )
     _, replaygain_detalhe = _completar_replaygain_local(
         path,
         antes,
@@ -576,18 +724,21 @@ def processar_arquivo(
         habilitado=calcular_replaygain,
         recuperar_erros=replaygain_tolerante,
     )
-    mudancas = _mudancas(antes, dicionario, ext, settings=settings)
+    mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings)
     resultado = ResultadoArquivo(
         path=path,
         rotulo=_rotulo(antes, path),
         mudancas=mudancas,
-        diffs=_diffs(antes, dicionario, ext, settings=settings),
+        diffs=_diffs(antes, dicionario, ext, remover, settings=settings),
         fonte="local",
         replaygain_detalhe=replaygain_detalhe,
         gravado=bool(mudancas),
     )
+    _preencher_info_local(resultado, antes)
+    if getattr(settings, "no_genre_tag", False):
+        resultado.generos, resultado.genero_fonte = [], "removido"
     if not dry_run and mudancas:
-        gravar_tags(path, dicionario, capa=None, opcoes=_opcoes(settings), vocabulario=vocabulario)
+        gravar_tags(path, dicionario, capa=None, opcoes=_opcoes(settings, remover), vocabulario=vocabulario)
     return resultado
 
 
@@ -629,15 +780,24 @@ def _dicionario_da_api(
     capa: Any = None,
     capa_fonte: Any = None,
     linhas_apple: Any = (),
+    generos: Any = None,
 ) -> tuple[dict[str, Any], frozenset]:
     """Dicionário remontado da API + chaves velhas a remover.
 
     Ver o topo do módulo: COMMENT existente preservado (+ links que
     faltam, salvo se os toggles de link estiverem desligados),
-    letra/gênero/ReplayGain de álbum fora do dicionário (ficam, salvo
-    toggle ``no_*_tag`` ligado). ``settings`` vai ao ``build_tags``,
-    como no download: toggle desligado omite o campo e a remoção tira
-    o valor velho.
+    letra/ReplayGain de álbum fora do dicionário (ficam, salvo toggle
+    ``no_*_tag`` ligado). ``settings`` vai ao ``build_tags``, como no
+    download: toggle desligado omite o campo e a remoção tira o valor
+    velho.
+
+    Gênero posto de verdade: ``generos`` é o resultado da cadeia faixa
+    Tidal -> álbum Tidal -> Apple (``GenreLookup.resolver``); sem ele,
+    vale a cadeia dos modelos (faixa, senão álbum). Gênero da fonte
+    substitui o existente, na forma do ``multi_tags``; sem gênero em
+    nenhuma fonte, o existente válido fica, convertido conforme o
+    ``multi_tags`` (vazio nunca apaga); sentinela sai e
+    ``no_genre_tag`` remove.
     """
     from tidal_dl.api.models import Stream  # noqa: PLC0415
     from tidal_dl.tags.metadata import build_tags  # noqa: PLC0415
@@ -668,17 +828,25 @@ def _dicionario_da_api(
         cover=capa,
         cover_source=capa_fonte,
     )
-    generos_anteriores = [
-        str(valor).strip()
-        for valor in antes.get("GENRE", [])
-        if str(valor or "").strip().casefold() not in {"", "none", "null", "undefined", "n/a"}
-    ]
-    limpar_genero_vazio = bool(antes.get("GENRE")) and not generos_anteriores
-    if generos_anteriores:
-        # Um gênero já preenchido no arquivo não é substituído por outra
-        # fonte no retag; a consulta v2/Apple só completa campos vazios.
-        unicos = list(dict.fromkeys(generos_anteriores))
-        tags["GENRE"] = unicos if getattr(settings, "multi_value_tags", False) else ", ".join(unicos)
+    generos_anteriores = generos_validos(antes.get("GENRE"))
+    if generos is None:
+        generos_fonte = generos_validos(getattr(track, "genres", [])) or generos_validos(
+            getattr(album, "genres", [])
+        )
+    else:
+        generos_fonte = generos_validos(generos)
+    limpar_genero_vazio = bool(antes.get("GENRE")) and not generos_anteriores and not generos_fonte
+    if generos_fonte:
+        # O gênero da fonte substitui o existente (é o "pôr o gênero"
+        # do desenho aprovado), vários sem repetir, na forma do
+        # multi_tags -- inclusive quebrando "Rock, Pop" em valores.
+        tags["GENRE"] = _genero_para_gravar(generos_fonte, settings)
+    elif generos_anteriores:
+        # Nenhuma fonte trouxe gênero: o válido existente fica, só
+        # convertido conforme o multi_tags (vazio nunca apaga).
+        tags["GENRE"] = _genero_para_gravar(generos_anteriores, settings)
+    else:
+        tags.pop("GENRE", None)
     for chave in _campos_desligados(settings):
         tags.pop(chave, None)
     comentario_antigo = "\n".join(antes.get("COMMENT", [])).strip()
@@ -737,37 +905,46 @@ def _dicionario_da_api(
 
 
 class _CacheAlbuns:
-    """Álbum/faixas por ID, compartilhado entre workers (uma consulta só)."""
+    """Álbum/faixas/faixa por ID, compartilhado entre workers.
+
+    Trava por chave: o mesmo ID consulta uma vez só (dedup em voo),
+    IDs diferentes seguem em paralelo no pool -- a trava única antiga
+    serializava álbuns distintos. Falha não entra no cache: quem
+    processa o arquivo tenta de novo e o erro vira bloco da faixa.
+    A faixa cacheada é a que a pré-varredura resolveu p/ agrupar por
+    álbum, reaproveitada no processamento sem segunda consulta.
+    """
 
     def __init__(self, api: Any):
         self.api = api
         self._albuns: dict[int, Any] = {}
         self._faixas: dict[int, list] = {}
-        self._lock = asyncio.Lock()
+        self._tracks: dict[int, Any] = {}
+        self._locks: dict[tuple[str, int], asyncio.Lock] = {}
+
+    async def _obter(self, tipo: str, ident: int, cache: dict, buscar: Any) -> Any:
+        if ident in cache:
+            return cache[ident]
+        async with self._locks.setdefault((tipo, ident), asyncio.Lock()):
+            if ident not in cache:
+                cache[ident] = await buscar(ident)
+            return cache[ident]
 
     async def album(self, album_id: int) -> Any:
-        async with self._lock:
-            if album_id not in self._albuns:
-                self._albuns[album_id] = await self.api.get_album(album_id)
-            return self._albuns[album_id]
+        return await self._obter("album", album_id, self._albuns, self.api.get_album)
 
     async def faixas(self, album_id: int) -> list:
-        async with self._lock:
-            if album_id not in self._faixas:
-                self._faixas[album_id] = await self.api.get_album_tracks(album_id)
-            return self._faixas[album_id]
+        return await self._obter("faixas", album_id, self._faixas, self.api.get_album_tracks)
+
+    async def track(self, track_id: int) -> Any:
+        return await self._obter("track", track_id, self._tracks, self.api.get_track)
 
 
 def _casar_faixa(faixas: list, antes: dict[str, list[str]]) -> Optional[Any]:
     """Faixa do álbum que casa com as tags locais (número/disco ou título)."""
 
     def _int(chave: str) -> Optional[int]:
-        valores = antes.get(chave) or []
-        if valores:
-            numero = str(valores[0]).split("/")[0].strip()
-            if numero.isdigit():
-                return int(numero)
-        return None
+        return _int_tag(antes, chave)
 
     numero, disco = _int("TRACKNUMBER"), _int("DISCNUMBER") or 1
     if numero:
@@ -999,7 +1176,7 @@ async def _processar_com_api(
     track_id, album_id = extrair_ids(antes)
     track = None
     if track_id:
-        track = await api.get_track(track_id)
+        track = await cache.track(track_id)
         album_id = track.album_id or album_id
     elif album_id:
         track = _casar_faixa(await cache.faixas(album_id), antes)
@@ -1007,7 +1184,7 @@ async def _processar_com_api(
         if modo == "covers":
             # Só capas sem ID: nada a validar na Apple e nenhuma tag é
             # regravada (o qobuz pula o arquivo sem ID inteiro).
-            return ResultadoArquivo(
+            resultado_sem_id = ResultadoArquivo(
                 path=path,
                 rotulo=_rotulo(antes, path),
                 fonte="local",
@@ -1016,22 +1193,29 @@ async def _processar_com_api(
                 capa_detalhe="sem ID do Tidal nas tags: capa não pesquisada",
                 gravado=False,
             )
-        snap = (
-            await executores.rodar("pos", diario.snapshot, path)
-            if diario is not None and not dry_run
-            else None
-        )
-        resultado = await executores.rodar(
-            "pos",
-            processar_arquivo,
-            path,
-            dry_run=dry_run,
-            settings=settings,
-            calcular_replaygain=calcular_replaygain,
-            replaygain_tolerante=replaygain_tolerante,
-        )
-        if diario is not None and not dry_run:
-            await executores.rodar("pos", diario.record, snap)
+            _preencher_info_local(resultado_sem_id, antes)
+            return resultado_sem_id
+
+        async def _gravar_local() -> ResultadoArquivo:
+            snap = (
+                await executores.rodar("pos", diario.snapshot, path)
+                if diario is not None and not dry_run
+                else None
+            )
+            resultado_local = await executores.rodar(
+                "pos",
+                processar_arquivo,
+                path,
+                dry_run=dry_run,
+                settings=settings,
+                calcular_replaygain=calcular_replaygain,
+                replaygain_tolerante=replaygain_tolerante,
+            )
+            if diario is not None and not dry_run:
+                await executores.rodar("pos", diario.record, snap)
+            return resultado_local
+
+        resultado = await _aguardar_sem_perder(_gravar_local())
         resultado.status = "sem_id"
         if modo == "both":
             resultado.capa_detalhe = "sem ID do Tidal nas tags: capa não pesquisada"
@@ -1070,33 +1254,37 @@ async def _processar_com_api(
     linhas_apple: list = []
     outcome, detalhe, trocar = "not_searched", "", False
     generos_anteriores = generos_validos(antes.get("GENRE"))
-    if (
-        modo == "both"
+    # Gênero posto de verdade (padrão e --tags-only): a cadeia faixa
+    # Tidal -> álbum Tidal -> Apple roda mesmo com gênero já gravado --
+    # o da fonte substitui o existente. --covers-only não consulta nem
+    # toca no gênero; no_genre_tag remove sem consultar.
+    generos_fonte: list[str] = []
+    fonte_genero = ""
+    quer_genero = (
+        modo in ("both", "tags")
         and cache_generos is not None
-        and not generos_anteriores
         and not getattr(settings, "no_genre_tag", False)
-    ):
+    )
+    if modo == "both" and quer_genero:
         try:
-            # A relação TIDAL v2 tem prioridade; a busca de capa Apple abaixo
-            # continua sendo o fallback sem alterar uma tag já preenchida.
-            await cache_generos.fill_tidal(track, album, faixas)
+            # Cadeia Tidal antes da capa; a Apple de gênero só entra
+            # depois dela, se nenhuma fonte Tidal trouxer gênero.
+            generos_fonte, fonte_genero = await cache_generos.resolver(track, album, faixas, apple=False)
         except Exception:
-            logger.debug("Gênero TIDAL v2 indisponível no retag", exc_info=True)
+            logger.debug("Gênero TIDAL indisponível no retag", exc_info=True)
     if modo == "tags":
         detalhe = "capa não pesquisada nem alterada"
-        if generos_anteriores:
-            detalhe = "capa intacta; gênero válido existente preservado"
-        elif cache_generos is not None and not getattr(settings, "no_genre_tag", False):
+        if quer_genero:
             try:
-                genero = await cache_generos.enrich(track, album, faixas)
+                generos_fonte, fonte_genero = await cache_generos.resolver(track, album, faixas)
                 detalhe = (
-                    "capa intacta; gênero TIDAL v2/Apple validado"
-                    if genero
-                    else "capa intacta; nenhuma fonte validou o gênero"
+                    f"capa intacta; gênero posto da fonte {fonte_genero}"
+                    if generos_fonte
+                    else "capa intacta; nenhuma fonte trouxe gênero, existente mantido"
                 )
             except Exception:
-                logger.debug("Gênero Apple indisponível no retag", exc_info=True)
-                detalhe = "capa intacta; consulta de gênero falhou"
+                logger.debug("Gênero indisponível no retag", exc_info=True)
+                detalhe = "capa intacta; consulta de gênero falhou, existente mantido"
     elif cache_capas is None:
         detalhe = "não pesquisada (sem login/API)"
     else:
@@ -1120,20 +1308,21 @@ async def _processar_com_api(
         except Exception:
             linhas_apple = []
 
-    if (
-        modo == "both"
-        and cache_generos is not None
-        and not generos_anteriores
-        and not generos_validos(getattr(album, "genres", []))
-        and not generos_validos(getattr(track, "genres", []))
-        and not getattr(settings, "no_genre_tag", False)
-    ):
+    if modo == "both" and quer_genero and not generos_fonte:
         try:
-            # Se nenhuma fonte TIDAL trouxe gênero, usa Apple sem baixar
-            # outra imagem; o fallback fica associado à faixa consultada.
-            await cache_generos.enrich(track, album, faixas)
+            # Se nenhuma fonte Tidal trouxe gênero, usa a Apple sem
+            # baixar outra imagem; o fallback é cacheado por álbum.
+            generos_fonte, fonte_genero = await cache_generos.resolver(track, album, faixas)
         except Exception:
             logger.debug("Fallback Apple de gênero indisponível no retag", exc_info=True)
+
+    if modo != "covers" and not quer_genero and not getattr(settings, "no_genre_tag", False):
+        # Sem cache de gêneros (chamada direta sem GenreLookup): vale a
+        # cadeia dos modelos v1, faixa senão álbum.
+        generos_fonte = generos_validos(getattr(track, "genres", [])) or generos_validos(
+            getattr(album, "genres", [])
+        )
+        fonte_genero = "Tidal" if generos_fonte else ""
 
     if modo == "covers":
         # Nenhuma tag de metadado é regravada: só a imagem, o
@@ -1168,6 +1357,7 @@ async def _processar_com_api(
             capa=capa_bytes,
             capa_fonte=capa_fonte,
             linhas_apple=linhas_apple if modo == "both" else (),
+            generos=generos_fonte,
         )
         remover, replaygain_detalhe = _completar_replaygain_local(
             path,
@@ -1202,19 +1392,68 @@ async def _processar_com_api(
         replaygain_detalhe=replaygain_detalhe,
         gravado=gravado,
     )
+    # Painel ÁLBUM + posição + gênero/fonte do agrupamento.
+    from tidal_dl.tags.metadata import classificar_release_type  # noqa: PLC0415
+
+    tipo = classificar_release_type(
+        title=album.title,
+        version=album.version,
+        track_count=album.number_of_tracks,
+        duration_seconds=album.duration,
+        api_release_type=album.type,
+    )
+    resultado.album_id = album_id
+    resultado.album_titulo = album.full_title
+    resultado.album_artista = album.album_artist
+    resultado.album_tipo = (
+        "compilação"
+        if str(album.type or "").strip().upper() == "COMPILATION"
+        else _tipo_rotulo(tipo if tipo != "unknown" else album.type)
+    )
+    resultado.album_total_faixas = int(album.number_of_tracks or 0)
+    total_disco = (
+        sum(1 for faixa in faixas if (faixa.volume_number or 1) == (track.volume_number or 1))
+        if faixas
+        else _int_tag(antes, "TRACKTOTAL")
+    )
+    resultado.posicao = _posicao_rotulo(
+        track.track_number or _int_tag(antes, "TRACKNUMBER"),
+        album.number_of_tracks or None,
+        track.volume_number or _int_tag(antes, "DISCNUMBER"),
+        album.number_of_volumes,
+        total_disco or None,
+    )
+    if modo == "covers":
+        # Só capas: gênero intocado, painel mostra o do arquivo.
+        resultado.generos = generos_anteriores
+        resultado.genero_fonte = "arquivo" if generos_anteriores else ""
+    elif getattr(settings, "no_genre_tag", False):
+        resultado.generos, resultado.genero_fonte = [], "removido"
+    elif generos_fonte:
+        resultado.generos = list(generos_fonte)
+        resultado.genero_fonte = fonte_genero
+        resultado.genero_posto = any(diff.campo == "GENRE" for diff in diffs)
+    else:
+        resultado.generos = generos_anteriores
+        resultado.genero_fonte = "arquivo" if generos_anteriores else ""
+        resultado.genero_sem_fonte = quer_genero
     if not dry_run and gravado:
-        snap = await executores.rodar("pos", diario.snapshot, path) if diario is not None else None
-        await executores.rodar(
-            "pos",
-            gravar_tags,
-            path,
-            dicionario,
-            capa=capa_bytes,
-            opcoes=_opcoes(settings, remover),
-            vocabulario=vocabulario,
-        )
-        if diario is not None:
-            await executores.rodar("pos", diario.record, snap)
+
+        async def _gravar_api() -> None:
+            snap = await executores.rodar("pos", diario.snapshot, path) if diario is not None else None
+            await executores.rodar(
+                "pos",
+                gravar_tags,
+                path,
+                dicionario,
+                capa=capa_bytes,
+                opcoes=_opcoes(settings, remover),
+                vocabulario=vocabulario,
+            )
+            if diario is not None:
+                await executores.rodar("pos", diario.record, snap)
+
+        await _aguardar_sem_perder(_gravar_api())
     return resultado
 
 
@@ -1396,6 +1635,229 @@ def _sem_marcador_no_indice(linhas: list[str]) -> list[str]:
     return [primeira, *linhas[1:]]
 
 
+@dataclass
+class _ItemRetro:
+    """Arquivo na ordem de exibição agrupada por álbum."""
+
+    path: str
+    ordem: int  # posição na varredura original (desempate estável)
+    tags: dict = field(default_factory=dict)  # tags da pré-varredura
+    track_id: Optional[int] = None
+    album_id: Optional[int] = None
+    disco: int = 999
+    numero: int = 9999
+    indice: int = 0  # [i/N] na ordem de exibição
+    resultado: Any = None
+    bloco: list = field(default_factory=list)
+
+
+@dataclass
+class _GrupoRetro:
+    """Álbum (chave = ID do álbum) ou o grupo final sem ID."""
+
+    album_id: Optional[int]
+    itens: list = field(default_factory=list)
+    emitido: bool = False
+
+    @property
+    def completo(self) -> bool:
+        return all(item.resultado is not None for item in self.itens)
+
+
+async def _pre_varredura(files: list[str], cache: Any, workers: int, run_limited: Any) -> list[_GrupoRetro]:
+    """Agrupa a exibição por álbum a partir dos IDs gravados.
+
+    Pré-varredura leve: lê as tags de cada arquivo (pool de scan) e,
+    com API, resolve a faixa pelo ``TIDALTRACKID`` (cache reaproveitado
+    no processamento, sem segunda consulta) para a chave ser sempre o
+    ID do álbum resolvido -- homônimos/edições não se misturam e o
+    mesmo álbum em pastas diferentes é um grupo só. Sem ID do álbum
+    (ou resolução falhando sem ID gravado), o arquivo vai ao grupo
+    final sem ID; erro de leitura também, e o processamento repete a
+    leitura e mostra o erro no bloco da faixa. Grupos na ordem de
+    primeira aparição; dentro do álbum, disco/faixa (da API quando
+    resolvida, senão das tags) e a ordem original como desempate.
+    ``--limit``/resume já cortaram ``files`` antes daqui, então o
+    painel diz quantas faixas entraram de verdade.
+    """
+    from ultra_core.tags import ler_tags  # noqa: PLC0415
+
+    vocabulario = vocabulario_tidal()
+
+    async def sondar(ordem: int, path: str) -> _ItemRetro:
+        item = _ItemRetro(path=path, ordem=ordem)
+        try:
+            item.tags = await executores.rodar("scan", ler_tags, path, vocabulario)
+        except Exception:
+            item.tags = {}
+            return item
+        item.track_id, item.album_id = extrair_ids(item.tags)
+        item.disco = _int_tag(item.tags, "DISCNUMBER") or 1  # sem tag = disco 1
+        item.numero = _int_tag(item.tags, "TRACKNUMBER") or 9999
+        if cache is not None and item.track_id:
+            try:
+                track = await cache.track(item.track_id)
+            except Exception:
+                track = None  # o processamento tenta de novo e reporta
+            if track is not None:
+                item.album_id = track.album_id or item.album_id
+                item.disco = track.volume_number or item.disco
+                item.numero = track.track_number or item.numero
+        return item
+
+    itens = await run_limited(files, sondar, workers)
+    grupos: list[_GrupoRetro] = []
+    por_album: dict[int, _GrupoRetro] = {}
+    sem_id = _GrupoRetro(album_id=None)
+    for item in itens:
+        if item.album_id:
+            grupo = por_album.get(item.album_id)
+            if grupo is None:
+                grupo = _GrupoRetro(album_id=item.album_id)
+                por_album[item.album_id] = grupo
+                grupos.append(grupo)
+            grupo.itens.append(item)
+        else:
+            sem_id.itens.append(item)
+    if sem_id.itens:
+        grupos.append(sem_id)
+    indice = 0
+    for grupo in grupos:
+        grupo.itens.sort(key=lambda item: (item.disco, item.numero, item.ordem))
+        for item in grupo.itens:
+            indice += 1
+            item.indice = indice
+    return grupos
+
+
+def _genero_painel(resultados: list, modo: str) -> str:
+    """Linha Gênero do painel: gêneros uma vez, com a fonte."""
+    if modo == "covers":
+        generos: list[str] = []
+        for resultado in resultados:
+            for genero in resultado.generos:
+                if genero.casefold() not in {g.casefold() for g in generos}:
+                    generos.append(genero)
+        if generos:
+            return " · ".join(generos) + " (arquivo; --covers-only não toca)"
+        return "não consultado (--covers-only não toca)"
+    if any(resultado.genero_fonte == "removido" for resultado in resultados):
+        return "removido (no_genre_tag)"
+    generos = []
+    fontes: list[str] = []
+    conjuntos = set()
+    for resultado in resultados:
+        if resultado.generos:
+            conjuntos.add(tuple(g.casefold() for g in resultado.generos))
+        for genero in resultado.generos:
+            if genero.casefold() not in {g.casefold() for g in generos}:
+                generos.append(genero)
+        if resultado.genero_fonte and resultado.genero_fonte not in fontes:
+            fontes.append(resultado.genero_fonte)
+    if not generos:
+        return "sem gênero em nenhuma fonte (existente mantido)"
+    texto = " · ".join(generos)
+    rotulos = {"Tidal": "Tidal", "Apple": "Apple", "arquivo": "arquivo"}
+    sufixo = " + ".join(rotulos.get(fonte, fonte) for fonte in fontes)
+    if len(conjuntos) > 1:
+        sufixo = f"{sufixo}; varia por faixa" if sufixo else "varia por faixa"
+    return f"{texto} ({sufixo})" if sufixo else texto
+
+
+def _capa_painel(resultados: list, modo: str) -> str:
+    """Linha Capa do painel: busca única reaproveitada, aviso uma vez."""
+    total = len(resultados)
+    if modo == "tags":
+        return "não pesquisada nem alterada (--tags-only)"
+    trocadas = sum(1 for resultado in resultados if resultado.capa_trocada)
+    if trocadas:
+        if total > 1:
+            texto = f"Apple única, reaproveitada nas {total} faixas"
+            if trocadas < total:
+                texto += f" ({trocadas} trocada(s), decisão por faixa)"
+            return texto
+        return "Apple (faixa única do álbum)"
+    pesquisadas = [r for r in resultados if r.capa_outcome != "not_searched"]
+    if pesquisadas:
+        linha = _linha_capa(pesquisadas[0])
+        if total > 1:
+            return f"busca única reaproveitada nas {total} faixas; {linha}"
+        return linha
+    return "não pesquisada"
+
+
+def _painel_grupo(ap: Any, grupo: _GrupoRetro, modo: str) -> list:
+    """Painel ÁLBUM (ou SEM ID DO TIDAL) do grupo, uma vez só.
+
+    Tela estreita (iPhone/a-Shell): painel curto -- título, artista ·
+    N de M faixas, gênero e capa, sem espremer. Larga: Título, Artista,
+    Tipo, Faixas N de M, Gênero com a fonte e Capa reaproveitada.
+    """
+    resultados = [item.resultado for item in grupo.itens if item.resultado is not None]
+    total = len(grupo.itens)
+    estreito = ap.largura < 60
+    if grupo.album_id is None:
+        if modo == "covers":
+            linhas = [
+                f"{total} arquivo(s): só capas, sem ID p/ validar na Apple",
+                "gênero intocado, nenhuma tag regravada",
+            ]
+            pares = [
+                ("Faixas", f"{total} sem ID do Tidal"),
+                ("Modo", "só capas; sem ID, nada é regravado"),
+                ("Gênero", "intocado (--covers-only)"),
+                ("Capa", "não pesquisada (sem ID do Tidal)"),
+            ]
+        else:
+            linhas = [
+                f"{total} arquivo(s): só normalização local",
+                "gênero existente convertido, nenhum inventado",
+            ]
+            pares = [
+                ("Faixas", f"{total} sem ID do Tidal"),
+                ("Modo", "só normalização local"),
+                ("Gênero", "existente convertido conforme o multi-tags; nenhum inventado"),
+                ("Capa", "não pesquisada (sem ID do Tidal)"),
+            ]
+        if estreito:
+            return ap.painel("SEM ID DO TIDAL", linhas=linhas)
+        return ap.painel("SEM ID DO TIDAL", pares=pares)
+    referencia = next(
+        (r for r in resultados if r.album_titulo),
+        resultados[0] if resultados else None,
+    )
+    titulo = (referencia.album_titulo if referencia else "") or f"Álbum {grupo.album_id}"
+    artista = referencia.album_artista if referencia else ""
+    tipo = referencia.album_tipo if referencia else ""
+    total_album = max((r.album_total_faixas for r in resultados), default=0)
+    if total_album >= total and total_album:
+        faixas_texto = f"{total} de {total_album} encontradas"
+        faixas_curto = f"{total} de {total_album} faixas"
+    elif total_album:
+        faixas_texto = f"{total} encontradas (álbum com {total_album})"
+        faixas_curto = f"{total} faixas (álbum com {total_album})"
+    else:
+        faixas_texto = f"{total} encontrada(s)"
+        faixas_curto = f"{total} faixa(s)"
+    genero = _genero_painel(resultados, modo)
+    capa = _capa_painel(resultados, modo)
+    if estreito:
+        linhas = [titulo]
+        linhas.append(f"{artista} · {faixas_curto}" if artista else faixas_curto)
+        linhas.append(f"Gênero: {genero}")
+        linhas.append(f"Capa: {capa}")
+        return ap.painel("ÁLBUM", linhas=linhas)
+    pares = [("Título", titulo)]
+    if artista:
+        pares.append(("Artista", artista))
+    if tipo:
+        pares.append(("Tipo", tipo))
+    pares.append(("Faixas", faixas_texto))
+    pares.append(("Gênero", genero))
+    pares.append(("Capa", capa))
+    return ap.painel("ÁLBUM", pares=pares)
+
+
 async def cmd_tags(
     args: Any,
     *,
@@ -1490,6 +1952,9 @@ async def cmd_tags(
         "sem_mudancas": 0,
         "sem_id": 0,
         "falhas": 0,
+        "genero_tidal": 0,
+        "genero_apple": 0,
+        "genero_sem_fonte": 0,
     }
     capas: dict[str, int] = {}
     campos_alterados: dict[str, int] = {}
@@ -1588,7 +2053,53 @@ async def cmd_tags(
     if modo in ("tags", "both") and usar_api:
         cache_generos = GenreLookup(api)
 
-    async def processar(index: int, path: str) -> None:
+    # Agrupamento por álbum (desenho aprovado): pré-varredura dos IDs,
+    # pool paralelo sobre a ordem de exibição e blocos bufferizados até
+    # fechar cada álbum -- painel ÁLBUM uma vez, sem intercalar. Sem
+    # API (--offline/sem login) não há painel nem busca; a ordem
+    # agrupada vale igual, mas a emissão é item a item (prefixo pronto
+    # em ordem): bufferizar o grupo inteiro gravaria tudo antes de
+    # imprimir e um pipe fechado (BrokenPipe) só seria detectado no
+    # fim, depois de regravar a pasta toda sem leitor.
+    from tidal_dl.downloads.downloader import run_limited  # noqa: PLC0415
+
+    try:
+        grupos = await _pre_varredura(files, cache, workers, run_limited)
+    except KeyboardInterrupt:
+        ui.warn("Interrompido. Rode de novo com --resume para continuar.")
+        return 130
+    itens_exibicao = [item for grupo in grupos for item in grupo.itens]
+    trava_emissao = asyncio.Lock()
+    proximo_grupo = 0
+    proximo_item = 0
+
+    async def emitir_grupos_prontos() -> None:
+        """Emite em ordem: com API, álbuns fechados (painel + blocos);
+        sem API, o prefixo de itens já prontos, um a um."""
+        nonlocal proximo_grupo, proximo_item
+        async with trava_emissao:
+            if not usar_api:
+                while (
+                    proximo_item < len(itens_exibicao) and itens_exibicao[proximo_item].resultado is not None
+                ):
+                    item = itens_exibicao[proximo_item]
+                    proximo_item += 1
+                    ui.blank()
+                    ap.emitir(item.bloco)
+                return
+            while proximo_grupo < len(grupos) and grupos[proximo_grupo].completo:
+                grupo = grupos[proximo_grupo]
+                grupo.emitido = True
+                proximo_grupo += 1
+                ui.blank()
+                ap.emitir(_painel_grupo(ap, grupo, modo))
+                for item in grupo.itens:
+                    ui.blank()
+                    ap.emitir(item.bloco)
+
+    async def processar(item: _ItemRetro) -> None:
+        path = item.path
+        index = item.indice
         try:
             if usar_api and cache is not None:
                 resultado = await _processar_com_api(
@@ -1619,46 +2130,65 @@ async def cmd_tags(
                     capa_detalhe="sem login/API: capa não pesquisada",
                     gravado=False,
                 )
+                _preencher_info_local(resultado, antes)
             else:
-                snap = (
-                    await executores.rodar("pos", diario.snapshot, path)
-                    if diario is not None and not dry
-                    else None
-                )
-                resultado = await executores.rodar(
-                    "pos",
-                    processar_arquivo,
-                    path,
-                    dry_run=dry,
-                    settings=settings,
-                    calcular_replaygain=calcular_replaygain,
-                    replaygain_tolerante=replaygain_tolerante,
-                )
-                if diario is not None and not dry:
-                    await executores.rodar("pos", diario.record, snap)
+
+                async def _gravar_offline() -> ResultadoArquivo:
+                    snap = (
+                        await executores.rodar("pos", diario.snapshot, path)
+                        if diario is not None and not dry
+                        else None
+                    )
+                    resultado_local = await executores.rodar(
+                        "pos",
+                        processar_arquivo,
+                        path,
+                        dry_run=dry,
+                        settings=settings,
+                        calcular_replaygain=calcular_replaygain,
+                        replaygain_tolerante=replaygain_tolerante,
+                    )
+                    if diario is not None and not dry:
+                        await executores.rodar("pos", diario.record, snap)
+                    return resultado_local
+
+                resultado = await _aguardar_sem_perder(_gravar_offline())
                 if modo == "both":
                     resultado.capa_detalhe = "sem login/API: capa não pesquisada"
         except Exception as exc:
+            # Erro numa faixa: bloco vermelho dentro do álbum dela, o
+            # resto do álbum (e da biblioteca) continua.
             stats["falhas"] += 1
-            ui.blank()
-            ap.emitir(
-                _sem_marcador_no_indice(
-                    ap.bloco_item(
-                        ui.BlocoItem(
-                            os.path.basename(path),
-                            status="erro",
-                            indice=(index, len(files)),
-                            detalhes=[("Erro", str(exc)), ("Arquivo", path)],
-                        )
+            resultado = ResultadoArquivo(
+                path=path,
+                rotulo=os.path.basename(path),
+                status="falha",
+                erro=str(exc),
+                gravado=False,
+            )
+            _preencher_info_local(resultado, item.tags)
+            item.resultado = resultado
+            item.bloco = _sem_marcador_no_indice(
+                ap.bloco_item(
+                    ui.BlocoItem(
+                        os.path.basename(path),
+                        status="erro",
+                        indice=(index, len(files)),
+                        detalhes=[("Erro", str(exc)), ("Arquivo", path)],
                     )
                 )
             )
             if progresso is not None:
                 progresso.record(path, "falha")
+            await emitir_grupos_prontos()
             return
         stats[resultado.fonte] += 1
         if resultado.status == "sem_id":
             stats["sem_id"] += 1
+        if resultado.genero_posto and resultado.genero_fonte in ("Tidal", "Apple"):
+            stats[f"genero_{resultado.genero_fonte.lower()}"] += 1
+        if resultado.genero_sem_fonte:
+            stats["genero_sem_fonte"] += 1
         if modo != "tags":
             capas[resultado.capa_outcome] = capas.get(resultado.capa_outcome, 0) + 1
         for diff in resultado.diffs:
@@ -1693,17 +2223,18 @@ async def cmd_tags(
                 detalhes.append(("Detalhe da capa", resultado.capa_detalhe))
         if resultado.replaygain_detalhe:
             detalhes.append(("ReplayGain", resultado.replaygain_detalhe))
-        ui.blank()
-        ap.emitir(
-            _sem_marcador_no_indice(
-                ap.bloco_item(
-                    ui.BlocoItem(
-                        resultado.rotulo or os.path.basename(path),
-                        status="alterado" if alterado else "inalterado",
-                        indice=(index, len(files)),
-                        detalhes=detalhes,
-                        diffs=resultado.diffs,
-                    )
+        titulo_bloco = resultado.rotulo or os.path.basename(path)
+        if resultado.posicao:
+            titulo_bloco = f"{resultado.posicao} {titulo_bloco}"
+        item.resultado = resultado
+        item.bloco = _sem_marcador_no_indice(
+            ap.bloco_item(
+                ui.BlocoItem(
+                    titulo_bloco,
+                    status="alterado" if alterado else "inalterado",
+                    indice=(index, len(files)),
+                    detalhes=detalhes,
+                    diffs=resultado.diffs,
                 )
             )
         )
@@ -1711,9 +2242,10 @@ async def cmd_tags(
             stats["regravados"] += 1
         if progresso is not None:
             progresso.record(path, resultado.status)
+        await emitir_grupos_prontos()
 
-    async def executar(indice: int, path: str) -> None:
-        await processar(indice + 1, path)
+    async def executar(indice: int, item: _ItemRetro) -> None:
+        await processar(item)
 
     try:
         # Pool com backpressure via run_limited (workers fixos + fila
@@ -1724,11 +2256,8 @@ async def cmd_tags(
         # ultra-core 0.9.1: cancela os arquivos ainda
         # na fila em vez de continuar gravando sem conseguir imprimir,
         # e sobe aqui. Ctrl+C idem, como KeyboardInterrupt (130).
-        # Import tardio: o downloader é pesado e o CLI já importa os
-        # retroativos sob demanda.
-        from tidal_dl.downloads.downloader import run_limited  # noqa: PLC0415
-
-        await run_limited(files, executar, workers)
+        await run_limited(itens_exibicao, executar, workers)
+        await emitir_grupos_prontos()
     except KeyboardInterrupt:
         ui.warn("Interrompido. Rode de novo com --resume para continuar.")
         return 130
@@ -1736,8 +2265,16 @@ async def cmd_tags(
         diario.fechar()
     if progresso is not None:
         progresso.finish()
+    total_albuns = sum(1 for grupo in grupos if grupo.album_id is not None)
     linhas_resumo: list = [
         ui.LinhaResumo("Arquivos analisados", len(files), "faixas encontradas na pasta"),
+        ui.LinhaResumo(
+            "Álbuns",
+            total_albuns,
+            "agrupados pelo ID do álbum, painel uma vez por álbum"
+            if usar_api
+            else "pelo ID do álbum gravado",
+        ),
         ui.LinhaResumo(
             "Seriam atualizados" if dry else "Atualizados",
             stats["com_mudancas"],
@@ -1764,6 +2301,25 @@ async def cmd_tags(
         linhas_resumo.insert(
             2, ui.LinhaResumo("Regravados", stats["regravados"], "arquivos gravados de fato")
         )
+    if usar_api and modo != "covers":
+        posto = stats["genero_tidal"] + stats["genero_apple"]
+        linhas_resumo.append(
+            ui.LinhaResumo(
+                "Gênero que seria posto" if dry else "Gênero posto",
+                f"{posto} faixas",
+                f"{stats['genero_tidal']} Tidal, {stats['genero_apple']} Apple",
+                tom="verde" if posto else "cinza",
+            )
+        )
+        if stats["genero_sem_fonte"]:
+            linhas_resumo.append(
+                ui.LinhaResumo(
+                    "Sem gênero na fonte",
+                    stats["genero_sem_fonte"],
+                    "existente mantido (vazio nunca apaga)",
+                    tom="amarelo",
+                )
+            )
     if campos_alterados:
         mais = sorted(campos_alterados.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
         linhas_resumo.append(

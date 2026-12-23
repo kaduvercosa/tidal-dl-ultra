@@ -178,7 +178,10 @@ def test_parser_tags_modos_mutuamente_exclusivos():
             parser.parse_args(["tags", *combo])
 
 
-def test_retag_preserva_genero_valido_e_remove_sentinela():
+def test_retag_genero_da_fonte_substitui_e_remove_sentinela():
+    # Desenho aprovado 2026-12-23: o gênero da fonte é posto de verdade
+    # e substitui o existente (antes só completava vazio); sem fonte, o
+    # existente válido fica; sentinela sai.
     settings = TidalDLSettings(multi_value_tags=False)
     album = _album(genres=["New genre"])
     track = _track(genres=["New genre"])
@@ -186,7 +189,13 @@ def test_retag_preserva_genero_valido_e_remove_sentinela():
     tags, remover = _dicionario_da_api(
         {"GENRE": ["Existing genre"]}, track, album, ".flac", settings=settings
     )
-    assert tags["GENRE"] == "Existing genre"
+    assert tags["GENRE"] == "New genre"
+    assert "GENRE" not in remover
+
+    tags, remover = _dicionario_da_api(
+        {"GENRE": ["Existing genre"]}, _track(), _album(), ".flac", settings=settings
+    )
+    assert tags["GENRE"] == "Existing genre"  # vazio nunca apaga
     assert "GENRE" not in remover
 
     tags, remover = _dicionario_da_api({"GENRE": ["None"]}, _track(), _album(), ".flac", settings=settings)
