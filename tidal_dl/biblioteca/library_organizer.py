@@ -1099,6 +1099,17 @@ def _plan_moves(
                     }
                 )
 
+    # Índices de origens uma vez só (devin PR #142: reconstruir por
+    # destino ocupado era quadrático em renomeação em lote), guardando
+    # o álbum de cada origem para descartar as de álbuns bloqueados.
+    origens_exatas: dict[str, list[str]] = {}
+    origens_dobradas: dict[str, list[dict[str, str]]] = {}
+    for item in planned:
+        origens_exatas.setdefault(os.path.abspath(item["source"]), []).append(
+            item["_root"]
+        )
+        origens_dobradas.setdefault(key(item["source"]).casefold(), []).append(item)
+
     def destino_liberado(destino: str) -> bool:
         """Destino ocupado só é livre se quem ocupa sai no plano.
 
@@ -1108,18 +1119,35 @@ def _plan_moves(
         destino de verdade e não sai do lugar — confundir as duas
         fazia a execução abortar e reverter todos os álbuns (devin
         PR #142). Só libera se a entrada exata do destino é origem
-        planejada de álbum não bloqueado, ou se a grafia do destino
-        nem aparece na listagem do pai (volume que ignora
-        caixa/acento: o destino resolve para a própria origem
-        planejada, renomeação só de caixa).
+        planejada de álbum não bloqueado, se é a mesma entrada com a
+        pasta-pai em outra grafia (``alb``/``Alb`` no APFS, mesmo
+        nome de arquivo), ou se a grafia do destino nem aparece na
+        listagem do pai (volume que ignora caixa/acento: o destino
+        resolve para a própria origem planejada, renomeação só de
+        caixa).
         """
-        fontes = [item for item in planned if item["_root"] not in blocked_roots]
-        if os.path.abspath(destino) in {os.path.abspath(i["source"]) for i in fontes}:
+        if any(
+            root not in blocked_roots
+            for root in origens_exatas.get(os.path.abspath(destino), [])
+        ):
             return True
-        if key(destino).casefold() not in {
-            key(i["source"]).casefold() for i in fontes
-        }:
+        candidatas = [
+            item
+            for item in origens_dobradas.get(key(destino).casefold(), [])
+            if item["_root"] not in blocked_roots
+        ]
+        if not candidatas:
             return False
+        for item in candidatas:
+            if os.path.basename(item["source"]) != os.path.basename(destino):
+                continue
+            try:
+                if os.path.samefile(
+                    os.path.dirname(item["source"]), os.path.dirname(destino)
+                ):
+                    return True
+            except OSError:
+                continue
         try:
             nomes = os.listdir(os.path.dirname(destino))
         except OSError:

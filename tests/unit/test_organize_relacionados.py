@@ -906,3 +906,22 @@ def test_letras_caixa_distinta_bloqueia_so_o_album(tmp_path):
     assert any("destino já existe" in e["reason"] for e in resultado["error_details"])
     # ...e o outro álbum organizado normalmente.
     assert (raiz / "Art" / "Outro" / "01. Outra.flac").is_file()
+
+
+def test_capa_pasta_so_muda_caixa_apfs_nao_bloqueia(tmp_path):
+    # Devin PR #142 rodada 2: no APFS que ignora caixa, "alb" e "Alb"
+    # são a mesma pasta; a capa com o mesmo nome é a própria entrada
+    # planejada, não um destino ocupado por terceiro.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "Art" / "alb"
+    _flac(pasta / "velha.flac", _tags("Um", "1"))
+    (pasta / "cover.jpg").write_bytes(b"capa")
+    try:
+        # Alias da mesma pasta, como alb/Alb no APFS que ignora caixa.
+        os.symlink(pasta, raiz / "Art" / "Alb", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title}")
+    assert resultado["errors"] == 0
+    assert (raiz / "Art" / "Alb" / "01. Um.flac").is_file()
+    assert (raiz / "Art" / "Alb" / "cover.jpg").read_bytes() == b"capa"
