@@ -275,9 +275,7 @@ def abrir_audio(caminho: str, *, vocabulario: Any = None) -> ArquivoAudio:
             except Exception:
                 cabecalho = id3.ID3()
             tags, capas, fonte = _tags_id3(cabecalho, vocabulario)
-            return ArquivoAudio(
-                caminho=destino, tags=tags, capas=capas, letra_fonte_uslt=fonte
-            )
+            return ArquivoAudio(caminho=destino, tags=tags, capas=capas, letra_fonte_uslt=fonte)
         tags, capas, fonte = _tags_id3(audio.tags or id3.ID3(), vocabulario)
         return ArquivoAudio(
             caminho=destino,
@@ -320,16 +318,13 @@ def atualizar_tags(aberto: ArquivoAudio, *, vocabulario: Any = None) -> ArquivoA
     audio = aberto.audio
     if ext == ".flac":
         aberto.tags = {
-            chave.upper(): [str(v) for v in valores]
-            for chave, valores in (audio.tags or {}).items()
+            chave.upper(): [str(v) for v in valores] for chave, valores in (audio.tags or {}).items()
         }
         aberto.capas = [bytes(pic.data) for pic in audio.pictures if pic.data]
     elif ext == ".mp3":
         import mutagen.id3 as id3  # noqa: PLC0415
 
-        aberto.tags, aberto.capas, aberto.letra_fonte_uslt = _tags_id3(
-            audio.tags or id3.ID3(), vocabulario
-        )
+        aberto.tags, aberto.capas, aberto.letra_fonte_uslt = _tags_id3(audio.tags or id3.ID3(), vocabulario)
     elif ext in (".m4a", ".mp4"):
         aberto.tags, aberto.capas = _tags_m4a(audio)
     return aberto

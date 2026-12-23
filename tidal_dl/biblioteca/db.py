@@ -154,9 +154,7 @@ def caminhos_baixados(path: str, item_ids: Any, media_type: str = "track") -> di
     ids = [str(i) for i in dict.fromkeys(item_ids)]
     if not ids or not os.path.isfile(path):
         return {}
-    funcao_nucleo = getattr(_dedup, "caminhos_baixados", None) or getattr(
-        _dedup, "is_downloaded_lote", None
-    )
+    funcao_nucleo = getattr(_dedup, "caminhos_baixados", None) or getattr(_dedup, "is_downloaded_lote", None)
     if funcao_nucleo is not None:
         return dict(funcao_nucleo(path, ids, media_type))
     _garantir_schema(path)
@@ -178,9 +176,7 @@ def caminhos_baixados(path: str, item_ids: Any, media_type: str = "track") -> di
             if salvo and not os.path.exists(salvo)
         ]
         if sumidos:
-            conn.executemany(
-                "DELETE FROM downloads WHERE id=? AND media_type=? AND quality=?", sumidos
-            )
+            conn.executemany("DELETE FROM downloads WHERE id=? AND media_type=? AND quality=?", sumidos)
             for item_id, _tipo, _qualidade in sumidos:
                 achados.pop(item_id, None)
     return {item_id: salvo for item_id, (_q, salvo) in achados.items()}

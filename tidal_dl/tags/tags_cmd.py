@@ -775,9 +775,7 @@ def processar_arquivo(
         gravar_tags(path, dicionario, capa=None, opcoes=_opcoes(settings, remover), vocabulario=vocabulario)
         from tidal_dl.tags.comentario import restaurar_excedentes
 
-        restaurar_excedentes(
-            path, dicionario.get("COMMENT"), remover_link_tags=_campos_desligados(settings)
-        )
+        restaurar_excedentes(path, dicionario.get("COMMENT"), remover_link_tags=_campos_desligados(settings))
     return resultado
 
 
@@ -926,9 +924,7 @@ def _dicionario_da_api(
             servicos_antigos: dict[str, set[str]] = {}
             for linha in analisar_comentario(comentario_antigo):
                 if linha.tecnica and linha.valor:
-                    servicos_antigos.setdefault(linha.slot, set()).add(
-                        servico_da_linha(linha).casefold()
-                    )
+                    servicos_antigos.setdefault(linha.slot, set()).add(servico_da_linha(linha).casefold())
             for slot in ("faixa_servico", "album_servico", "artista_servico"):
                 if slot == "album_servico" and getattr(settings, "no_album_url_tag", False):
                     continue
@@ -953,9 +949,7 @@ def _dicionario_da_api(
     elif linhas_apple:
         # Sem COMMENT antigo: o montado já traz capa (se houve); links
         # Apple entram nos slots 05, antes da capa -- não no fim.
-        tags["COMMENT"] = atualizar_comentario(
-            montado, servico="Tidal", **_slots_apple(linhas_apple)
-        )
+        tags["COMMENT"] = atualizar_comentario(montado, servico="Tidal", **_slots_apple(linhas_apple))
     # Campo factual ausente/vazio na API preserva o valor do arquivo
     # (BPM, ISRC, LABEL, DATE, totais, sorts, IDs...): só valor novo
     # substitui. Remoção automática só nos booleanos explícito/coletânea
@@ -1090,7 +1084,9 @@ def _linha_capa(resultado: ResultadoArquivo) -> str:
     return _CAPA_LINHAS.get(resultado.capa_outcome, "não pesquisada")
 
 
-def _decidir_capa(path: str, candidata: bytes, force: bool, dimensoes_existentes: list | None = None) -> tuple:
+def _decidir_capa(
+    path: str, candidata: bytes, force: bool, dimensoes_existentes: list | None = None
+) -> tuple:
     """(trocar, outcome, detalhe): política conservadora do qobuz.
 
     Sem capa atual, a candidata entra. Com capa atual, só troca se tiver
@@ -1463,12 +1459,9 @@ async def _processar_com_api(
             # linhas_apple já vem mesclada com o que o arquivo tinha:
             # só é mudança se algum valor de slot 05 é novo de verdade.
             if any(
-                valor_do_slot_comentario(comentario, slot) != valor
-                for slot, valor in slots_apple.items()
+                valor_do_slot_comentario(comentario, slot) != valor for slot, valor in slots_apple.items()
             ):
-                dicionario["COMMENT"] = atualizar_comentario(
-                    comentario, servico="Tidal", **slots_apple
-                )
+                dicionario["COMMENT"] = atualizar_comentario(comentario, servico="Tidal", **slots_apple)
         remover: frozenset = frozenset()
         gravado = bool(dicionario or trocar)
         replaygain_detalhe = ""
@@ -1566,11 +1559,7 @@ async def _processar_com_api(
     if not dry_run and gravado:
 
         async def _gravar_api() -> None:
-            snap = (
-                await executores.rodar("pos", diario.snapshot, path, antes)
-                if diario is not None
-                else None
-            )
+            snap = await executores.rodar("pos", diario.snapshot, path, antes) if diario is not None else None
             await executores.rodar(
                 "pos",
                 gravar_tags,

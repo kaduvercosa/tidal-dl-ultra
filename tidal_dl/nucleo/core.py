@@ -1018,9 +1018,7 @@ class TidalDL:
             tags_anteriores = tags_conhecidas
         else:
             try:
-                tags_anteriores = await asyncio.to_thread(
-                    ler_tags, caminho, metadata.vocabulario_tidal()
-                )
+                tags_anteriores = await asyncio.to_thread(ler_tags, caminho, metadata.vocabulario_tidal())
             except Exception:
                 tags_anteriores = {}
         genero_existente = generos_validos(tags_anteriores.get("GENRE"))

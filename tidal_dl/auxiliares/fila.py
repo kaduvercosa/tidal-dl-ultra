@@ -553,9 +553,7 @@ class Fila:
                 dados = json.load(arquivo)
         except (OSError, ValueError):
             dados = {}
-        self._nomes_cache = (
-            {str(k): str(v) for k, v in dados.items()} if isinstance(dados, dict) else {}
-        )
+        self._nomes_cache = {str(k): str(v) for k, v in dados.items()} if isinstance(dados, dict) else {}
         self._nomes_assinatura = assinatura
         return dict(self._nomes_cache, **self._nomes_pendentes)
 

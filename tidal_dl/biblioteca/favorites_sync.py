@@ -106,10 +106,7 @@ async def refresh_library(lib: LibraryDB, api: Any, *, source: str = SOURCE, dry
         # álbum, cada um com conexão própria. Bloco pequeno p/ o
         # cancelamento não registrar favorito demais sem processar
         # (ele sumiria do próximo --download-new).
-        existentes = {
-            str(a["source_album_id"])
-            for a in lib.get_albums(source, include_removed=True)
-        }
+        existentes = {str(a["source_album_id"]) for a in lib.get_albums(source, include_removed=True)}
         novos = [item for item in parsed if item["source_album_id"] not in existentes]
         if dry_run:
             return novos
@@ -125,13 +122,9 @@ async def refresh_library(lib: LibraryDB, api: Any, *, source: str = SOURCE, dry
                     if parar.is_set():
                         break
                     fields = {
-                        k: v
-                        for k, v in item.items()
-                        if k not in ("source_album_id", "title", "artist")
+                        k: v for k, v in item.items() if k not in ("source_album_id", "title", "artist")
                     }
-                    lib.upsert_album(
-                        source, item["source_album_id"], item["title"], item["artist"], **fields
-                    )
+                    lib.upsert_album(source, item["source_album_id"], item["title"], item["artist"], **fields)
         return novos
 
     try:

@@ -41,9 +41,7 @@ class Inventario:
             if not pular.intersection(os.path.relpath(caminho, self.raiz).split(os.sep)[:-1])
         ]
 
-    def temporarios(
-        self, padroes: tuple[str, ...], *, max_age_seconds: float = 24 * 3600
-    ) -> list[str]:
+    def temporarios(self, padroes: tuple[str, ...], *, max_age_seconds: float = 24 * 3600) -> list[str]:
         """Temporários parados há mais de ``max_age_seconds`` (sem apagar)."""
         cutoff = time.time() - max_age_seconds
         achados: list[str] = []

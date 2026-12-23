@@ -683,7 +683,9 @@ def capas_embutidas(path: str) -> list[bytes]:
     return []
 
 
-def _tags_com_comentario_mesclado(path: str, tags: dict[str, Any], existente: list | None = None) -> dict[str, Any]:
+def _tags_com_comentario_mesclado(
+    path: str, tags: dict[str, Any], existente: list | None = None
+) -> dict[str, Any]:
     """Dicionário com o COMMENT novo mesclado slot a slot sobre o do arquivo.
 
     Re-download sobre arquivo existente (paridade com o qobuz): slot sem
@@ -716,7 +718,13 @@ def _tags_com_comentario_mesclado(path: str, tags: dict[str, Any], existente: li
     return mesclado
 
 
-def tag_flac(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None, comentario_existente: list | None = None) -> None:
+def tag_flac(
+    path: str,
+    tags: dict[str, Any],
+    cover: Optional[bytes] = None,
+    settings: Any = None,
+    comentario_existente: list | None = None,
+) -> None:
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
     # Preservação (igual ao qobuz): sem capa nova, a embutida existente
@@ -728,12 +736,16 @@ def tag_flac(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, set
     )
     from tidal_dl.tags.comentario import restaurar_excedentes
 
-    restaurar_excedentes(
-        path, tags.get("COMMENT"), remover_link_tags=campos_desligados(settings)
-    )
+    restaurar_excedentes(path, tags.get("COMMENT"), remover_link_tags=campos_desligados(settings))
 
 
-def tag_m4a(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None, comentario_existente: list | None = None) -> None:
+def tag_m4a(
+    path: str,
+    tags: dict[str, Any],
+    cover: Optional[bytes] = None,
+    settings: Any = None,
+    comentario_existente: list | None = None,
+) -> None:
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
     # Disco ausente NÃO é inventado (padrão único com o qobuz): sem
@@ -748,12 +760,16 @@ def tag_m4a(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, sett
     )
     from tidal_dl.tags.comentario import restaurar_excedentes
 
-    restaurar_excedentes(
-        path, tags.get("COMMENT"), remover_link_tags=campos_desligados(settings)
-    )
+    restaurar_excedentes(path, tags.get("COMMENT"), remover_link_tags=campos_desligados(settings))
 
 
-def tag_file(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None, comentario_existente: list | None = None) -> None:
+def tag_file(
+    path: str,
+    tags: dict[str, Any],
+    cover: Optional[bytes] = None,
+    settings: Any = None,
+    comentario_existente: list | None = None,
+) -> None:
     """Grava tags conforme a extensão. Levanta em erro (quem chama decide).
 
     Só FLAC/M4A (e ``.mp4`` de áudio), como sempre: MP3 não é formato de

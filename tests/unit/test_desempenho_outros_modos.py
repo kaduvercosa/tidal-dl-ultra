@@ -240,7 +240,9 @@ def test_duplicatas_diario_sobrevive_crash(tmp_path):
     assert (tmp_path / "_duplicatas" / "sobra.flac").exists()
     # Intenção órfã de um crash antes de mover não quebra o undo.
     with open(tmp_path / "_duplicatas" / ".movidos.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"origem": str(fica), "destino": str(tmp_path / "_duplicatas" / "nada.flac")}) + "\n")
+        fh.write(
+            json.dumps({"origem": str(fica), "destino": str(tmp_path / "_duplicatas" / "nada.flac")}) + "\n"
+        )
         fh.write('{"rasgado')
     assert len(_ler_diario(str(tmp_path))) == 2
     devolvidos, avisos = desfazer_movimentos(str(tmp_path))
@@ -365,12 +367,15 @@ def test_lote_sqlite_preserva_ordem_da_mesma_faixa(tmp_path):
     dbm.mark_downloaded_lote(
         banco,
         [
-            {"item_id": "7", "media_type": "track", "quality": 3,
-             "saved_path": str(tmp_path / "A.flac")},
-            {"item_id": "7", "media_type": "track", "quality": 3,
-             "saved_path": str(tmp_path / "B.flac"), "title": "Título"},
-            {"item_id": "7", "media_type": "track", "quality": 3,
-             "saved_path": str(tmp_path / "C.flac")},
+            {"item_id": "7", "media_type": "track", "quality": 3, "saved_path": str(tmp_path / "A.flac")},
+            {
+                "item_id": "7",
+                "media_type": "track",
+                "quality": 3,
+                "saved_path": str(tmp_path / "B.flac"),
+                "title": "Título",
+            },
+            {"item_id": "7", "media_type": "track", "quality": 3, "saved_path": str(tmp_path / "C.flac")},
         ],
     )
     achados = dbm.caminhos_baixados(banco, ["7"])

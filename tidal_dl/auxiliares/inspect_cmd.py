@@ -1128,9 +1128,7 @@ def _mostrar_comment(valor: Any) -> None:
                 internas.append(_rotulo_accent(linha.rotulo))
                 internas.append(ui.UrlInteira(linha.valor))
             elif linha.tecnica and linha.rotulo:
-                rotulo_txt = linha.rotulo + " " * max(
-                    0, largura_rotulo - largura_celulas(linha.rotulo)
-                )
+                rotulo_txt = linha.rotulo + " " * max(0, largura_rotulo - largura_celulas(linha.rotulo))
                 prefixo = f"{rotulo_txt}: "
                 if largura_celulas(prefixo) <= interno - 8:
                     pedacos = quebrar_linhas(linha.valor, interno - largura_celulas(prefixo))
@@ -1376,6 +1374,7 @@ def _inspecionar_pasta(
     arquivos = inspect_data.listar_audios(pasta)
     if limit and limit > 0:
         arquivos = arquivos[:limit]
+
     def _linha(caminho: str) -> dict:
         try:
             row = inspect_audio(caminho)

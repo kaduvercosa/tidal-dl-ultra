@@ -99,9 +99,7 @@ def _read_local_tags(file_path: str) -> dict:
     }
 
 
-def _qualidade_inferida(
-    file_path: str, bit_depth: Optional[int], bitrate_kbps: Optional[int] = None
-) -> int:
+def _qualidade_inferida(file_path: str, bit_depth: Optional[int], bitrate_kbps: Optional[int] = None) -> int:
     """Tier do dedup (0-4) a partir do arquivo: o que ele é, não o teto."""
     if file_path.lower().endswith(".flac"):
         return 4 if (bit_depth or 0) > 16 else 2
@@ -141,10 +139,7 @@ def _gravar_marcas(db_path: str, marcas: list) -> None:
     """
     dbm.mark_downloaded_lote(
         db_path,
-        [
-            {"item_id": item_id, "media_type": media_type, **kwargs}
-            for item_id, media_type, kwargs in marcas
-        ],
+        [{"item_id": item_id, "media_type": media_type, **kwargs} for item_id, media_type, kwargs in marcas],
     )
 
 
@@ -217,9 +212,7 @@ async def sync_database(
                         if chave_isrc in cache_isrc:
                             achado = cache_isrc[chave_isrc]
                         else:
-                            ui.info(
-                                f"ID local ausente. Buscando via API (ISRC: {dados['isrc']})..."
-                            )
+                            ui.info(f"ID local ausente. Buscando via API (ISRC: {dados['isrc']})...")
                             achado = await _buscar_por_isrc(api, dados["isrc"])
                             cache_isrc[chave_isrc] = achado
                             # Intervalo entre chamadas reais, igual ao qobuz.

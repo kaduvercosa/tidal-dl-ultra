@@ -208,14 +208,11 @@ def test_registro_slots_colapsa_e_notas_no_fim(
     # letra novos mantém os slots do fragmento, cada um no endereço.
     fragmento = "Capa: Tidal\nLetra: LRCLIB"
     sem_capa_letra = "\n".join(
-        linha
-        for linha in CANONICO.splitlines()
-        if not linha.startswith(("Capa", "Letra:"))
+        linha for linha in CANONICO.splitlines() if not linha.startswith(("Capa", "Letra:"))
     )
     completo = mesclar(fragmento, sem_capa_letra, servico="Tidal")
     assert completo == CANONICO.replace(
-        "Capa embutida: 1.2 MiB | Solicitada: org\nCapa: Apple/iTunes\n"
-        "Letra: LRCLIB (sincronizada)",
+        "Capa embutida: 1.2 MiB | Solicitada: org\nCapa: Apple/iTunes\nLetra: LRCLIB (sincronizada)",
         "Capa: Tidal\nLetra: LRCLIB",
     )
 
@@ -449,9 +446,7 @@ def test_lyrics_sem_comment_cria_fragmento_que_depois_preenche(tmp_path):
     write_lyrics(path, "plana", "[00:01.00] verso", source="Genius")
     fragmento = ler_tags(path, vocabulario_tidal())["COMMENT"][0]
     assert fragmento.startswith("Letra: Genius") and "\n" not in fragmento
-    sem_letra = "\n".join(
-        linha for linha in CANONICO.splitlines() if not linha.startswith("Letra:")
-    )
+    sem_letra = "\n".join(linha for linha in CANONICO.splitlines() if not linha.startswith("Letra:"))
     completo = ponte.mesclar_comentario(fragmento, sem_letra, servico="Tidal")
     assert completo.splitlines()[-2].startswith("Letra: Genius")
 
@@ -504,9 +499,7 @@ def test_misto_qobuz_tidal_offline_preserva_os_dois_links_e_link_tag(tmp_path):
 
     audio = FLAC(path)
     audio["COMMENT"] = [
-        "Faixa Qobuz: https://www.qobuz.com/track/11\n"
-        "Fonte: Qobuz\n"
-        "Faixa Tidal: https://tidal.com/track/123"
+        "Faixa Qobuz: https://www.qobuz.com/track/11\nFonte: Qobuz\nFaixa Tidal: https://tidal.com/track/123"
     ]
     audio.save()
     assert processar_arquivo(path).gravado
@@ -569,9 +562,7 @@ def test_mp3_comentario_auxiliar_preservado_no_misto(tmp_path):
     tags.add(id3.COMM(encoding=3, lang="eng", desc="iTunNORM", text=["0000 0000"]))
     tags.save(path)
     assert processar_arquivo(path).gravado
-    descricoes = {
-        str(frame.desc): list(frame.text) for frame in id3.ID3(path).getall("COMM")
-    }
+    descricoes = {str(frame.desc): list(frame.text) for frame in id3.ID3(path).getall("COMM")}
     assert descricoes["iTunNORM"] == ["0000 0000"]
     principal = descricoes[""][0]
     assert "Faixa Qobuz: https://www.qobuz.com/track/11" in principal
@@ -624,9 +615,7 @@ def test_misto_api_nao_troca_link_tidal_existente_em_nenhuma_ordem():
     tidal = "Faixa Tidal: https://listen.tidal.com/track/123"
     qobuz = "Faixa Qobuz: https://www.qobuz.com/track/11"
     for antigo in (f"{tidal}\n{qobuz}", f"{qobuz}\n{tidal}"):
-        tags, _remover = _dicionario_da_api(
-            {"COMMENT": [antigo]}, _track(), _album(), ".flac"
-        )
+        tags, _remover = _dicionario_da_api({"COMMENT": [antigo]}, _track(), _album(), ".flac")
         assert "https://listen.tidal.com/track/123" in tags["COMMENT"], antigo
         assert "https://www.qobuz.com/track/11" in tags["COMMENT"], antigo
 
@@ -694,10 +683,7 @@ def test_lyrics_pipe_rotulo_tecnico_ingles_nao_deixa_fonte_antiga(tmp_path, anti
 def test_lyrics_pipe_faixa_no_tidal_nao_deixa_fonte_antiga(tmp_path):
     """Devin rodada 4: 'Faixa no Tidal: url | Letra:' separa e troca."""
     path = mp3_minimo(tmp_path / "a.mp3")
-    antigo = (
-        "Faixa no Tidal: https://tidal.com/track/123"
-        " | Letra: LRCLIB (tradução automática)"
-    )
+    antigo = "Faixa no Tidal: https://tidal.com/track/123 | Letra: LRCLIB (tradução automática)"
     gravar_tags(path, {"TITLE": "Faixa", "COMMENT": antigo}, vocabulario=vocabulario_tidal())
     write_lyrics(path, "plana", "[00:01.00] verso", source="Genius")
     comentario = ler_tags(path, vocabulario_tidal())["COMMENT"][0]

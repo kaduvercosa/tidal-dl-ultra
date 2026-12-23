@@ -270,9 +270,7 @@ def _destino_livre(pasta: str, nome: str, ocupados: Optional[set[str]] = None) -
     return os.path.join(pasta, candidato_nome)
 
 
-def _mover_para_removidas(
-    folder: str, path: str, ocupados: Optional[set[str]] = None
-) -> bool:
+def _mover_para_removidas(folder: str, path: str, ocupados: Optional[set[str]] = None) -> bool:
     """Move o órfão (e o .lrc ao lado) para ``_removidas/``; nada é apagado."""
     destino_dir = os.path.join(folder, PASTA_REMOVIDAS)
     ok = True

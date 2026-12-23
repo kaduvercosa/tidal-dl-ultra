@@ -356,9 +356,7 @@ def test_tela_estreita_painel_curto(tmp_path, capsys):
     assert "Gênero: Rock · Alternative (Tidal)" in out
     # Sem cor, a URL do diff do COMMENT sai íntegra numa linha lógica
     # copiável (desenho do núcleo); todo o resto cabe nas 40 colunas.
-    assert all(
-        len(linha) <= 40 or "https://" in linha for linha in out.splitlines()
-    )
+    assert all(len(linha) <= 40 or "https://" in linha for linha in out.splitlines())
 
 
 # -------------------------------------------------------------------- gênero

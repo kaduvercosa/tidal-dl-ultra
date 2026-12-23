@@ -968,15 +968,15 @@ def test_troca_caixa_windows_undo_sem_conflito(tmp_path, monkeypatch):
     origem = str(pasta / "01. um.flac")
     lexists_real = os.path.lexists
     samefile_real = os.path.samefile
-    monkeypatch.setattr(
-        os.path, "lexists", lambda p: True if str(p) == origem else lexists_real(p)
-    )
+    monkeypatch.setattr(os.path, "lexists", lambda p: True if str(p) == origem else lexists_real(p))
     monkeypatch.setattr(
         os.path,
         "samefile",
-        lambda a, b: True
-        if {os.path.basename(a), os.path.basename(b)} == {"01. um.flac", "01. Um.flac"}
-        else samefile_real(a, b),
+        lambda a, b: (
+            True
+            if {os.path.basename(a), os.path.basename(b)} == {"01. um.flac", "01. Um.flac"}
+            else samefile_real(a, b)
+        ),
     )
     previa = undo_run(str(tmp_path / "config"), "last", dry_run=True)
     assert previa is not None

@@ -69,13 +69,7 @@ def _fingerprint_de(leitura: Any) -> Optional[str]:
         return None
 
     def norm(texto: str) -> str:
-        return (
-            unicodedata.normalize("NFKD", texto)
-            .encode("ASCII", "ignore")
-            .decode("utf-8")
-            .lower()
-            .strip()
-        )
+        return unicodedata.normalize("NFKD", texto).encode("ASCII", "ignore").decode("utf-8").lower().strip()
 
     duracao = int(leitura.duracao_s or 0)
     return f"meta_hash:{norm(leitura.artista)}|{norm(leitura.album)}|{norm(leitura.titulo)}|{duracao}"
@@ -90,9 +84,7 @@ def _fingerprint(caminho: str) -> Optional[str]:
         return None
 
 
-async def find_duplicate_tracks(
-    directory: str, arquivos: list[str] | None = None
-) -> dict[str, list[str]]:
+async def find_duplicate_tracks(directory: str, arquivos: list[str] | None = None) -> dict[str, list[str]]:
     """Grupos de arquivos com a mesma assinatura (só os com 2+ arquivos)."""
     if arquivos is None:
         arquivos = await executores.rodar("scan", identidade.listar_audio, directory)
@@ -352,7 +344,9 @@ def _ler_diario(diretorio: str) -> list[dict[str, str]]:
         with open(os.path.join(diretorio, PASTA_SOBRAS, DIARIO_APPEND), "rb") as arquivo:
             # Binário pelo mesmo motivo do progresso: UTF-8 rasgado
             # no crash não pode derrubar a leitura do diário.
-            for linha in arquivo.read().decode("utf-8", "replace").split("\n"):  # splitlines cortaria U+2028/U+2029 do caminho
+            for linha in (
+                arquivo.read().decode("utf-8", "replace").split("\n")
+            ):  # splitlines cortaria U+2028/U+2029 do caminho
                 try:
                     item = json.loads(linha)
                 except ValueError:

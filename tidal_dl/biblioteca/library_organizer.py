@@ -1053,14 +1053,12 @@ def _plan_moves(
                     # entrada distinta da origem (hardlinks que só
                     # diferem na caixa/acento — devin qobuz PR #96).
                     # No APFS a listagem só traz a grafia guardada.
-                    if not os.path.samefile(
-                        os.path.dirname(alvo), os.path.dirname(origem)
-                    ):
+                    if not os.path.samefile(os.path.dirname(alvo), os.path.dirname(origem)):
                         continue
                     nome_alvo = os.path.basename(alvo)
-                    if nome_alvo != os.path.basename(
-                        origem
-                    ) and nome_alvo in os.listdir(os.path.dirname(origem)):
+                    if nome_alvo != os.path.basename(origem) and nome_alvo in os.listdir(
+                        os.path.dirname(origem)
+                    ):
                         continue
                     if os.path.samefile(link, item["source"]):
                         referenciada = item
@@ -1105,9 +1103,7 @@ def _plan_moves(
     origens_exatas: dict[str, list[str]] = {}
     origens_dobradas: dict[str, list[dict[str, str]]] = {}
     for item in planned:
-        origens_exatas.setdefault(os.path.abspath(item["source"]), []).append(
-            item["_root"]
-        )
+        origens_exatas.setdefault(os.path.abspath(item["source"]), []).append(item["_root"])
         origens_dobradas.setdefault(key(item["source"]).casefold(), []).append(item)
 
     def destino_liberado(destino: str) -> bool:
@@ -1126,10 +1122,7 @@ def _plan_moves(
         resolve para a própria origem planejada, renomeação só de
         caixa).
         """
-        if any(
-            root not in blocked_roots
-            for root in origens_exatas.get(os.path.abspath(destino), [])
-        ):
+        if any(root not in blocked_roots for root in origens_exatas.get(os.path.abspath(destino), [])):
             return True
         candidatas = [
             item
@@ -1142,9 +1135,7 @@ def _plan_moves(
             if os.path.basename(item["source"]) != os.path.basename(destino):
                 continue
             try:
-                if os.path.samefile(
-                    os.path.dirname(item["source"]), os.path.dirname(destino)
-                ):
+                if os.path.samefile(os.path.dirname(item["source"]), os.path.dirname(destino)):
                     return True
             except OSError:
                 continue
@@ -1160,8 +1151,7 @@ def _plan_moves(
         novos_bloqueios = False
         for items in by_destination.values():
             conflict = len(items) > 1 or (
-                os.path.lexists(items[0]["destination"])
-                and not destino_liberado(items[0]["destination"])
+                os.path.lexists(items[0]["destination"]) and not destino_liberado(items[0]["destination"])
             )
             if not conflict:
                 continue
@@ -1409,9 +1399,7 @@ def _rollback_moves(run_dir: str | None, journal: dict[str, Any], *, dry_run: bo
                 return True
             if os.path.basename(current) == os.path.basename(source):
                 try:
-                    if os.path.samefile(
-                        os.path.dirname(current), os.path.dirname(source)
-                    ):
+                    if os.path.samefile(os.path.dirname(current), os.path.dirname(source)):
                         return True
                 except OSError:
                     continue
@@ -1422,9 +1410,7 @@ def _rollback_moves(run_dir: str | None, journal: dict[str, Any], *, dry_run: bo
             # arquivo — hardlinks distintos de caixa diferente têm as
             # duas grafias na listagem e não liberam (devin PR #142).
             try:
-                if os.path.basename(source) in os.listdir(
-                    os.path.dirname(source)
-                ):
+                if os.path.basename(source) in os.listdir(os.path.dirname(source)):
                     continue
                 if os.path.samefile(current, source):
                     return True

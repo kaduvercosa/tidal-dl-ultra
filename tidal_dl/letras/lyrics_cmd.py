@@ -244,8 +244,7 @@ def write_lyrics(
                     (
                         f
                         for f in tags.getall("COMM")
-                        if not str(f.desc or "").strip()
-                        and any(str(t).strip() for t in (f.text or []))
+                        if not str(f.desc or "").strip() and any(str(t).strip() for t in (f.text or []))
                     ),
                     None,
                 )
@@ -679,9 +678,7 @@ async def cmd_lyrics(
             plain = lyrics.plain_lyrics(resposta)
             idioma = info.lyrics_lang or "unknown"
             if embed:
-                await asyncio.to_thread(
-                    _gravar_sessao, info, path, plain, refeita, "Tidal", idioma, False
-                )
+                await asyncio.to_thread(_gravar_sessao, info, path, plain, refeita, "Tidal", idioma, False)
             if save_lrc:
                 lrc_path = os.path.splitext(path)[0] + ".lrc"
                 await asyncio.to_thread(

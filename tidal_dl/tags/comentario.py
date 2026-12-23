@@ -296,8 +296,7 @@ def _dividir_pipe(linha: str) -> list[str]:
     casamento = _RE_LINHA_ROTULADA.match(primeiro)
     tecnico = bool(
         casamento
-        and _classificar(casamento.group(1).strip(), (casamento.group(2) or "").strip())[0]
-        != "notas"
+        and _classificar(casamento.group(1).strip(), (casamento.group(2) or "").strip())[0] != "notas"
     )
     if tecnico or _normalizar(primeiro) in _SERVICOS:
         return _RE_CORTE_LEGADO.split(texto)
@@ -305,10 +304,7 @@ def _dividir_pipe(linha: str) -> list[str]:
 
 
 def _segmentos(texto: str) -> list[str]:
-    linhas = [
-        linha.strip()
-        for linha in texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    ]
+    linhas = [linha.strip() for linha in texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
     linhas = [linha for linha in linhas if linha]
     trechos = [trecho for linha in linhas for trecho in _dividir_pipe(linha)]
     segmentos: list[str] = []
@@ -456,9 +452,7 @@ def _reserva_montar(valores: Any = None, *, servico: str | None = None, notas: A
     explicitos, notas_novas, linhas = _explicitos(valores)
     nome = _servico_detectado(servico, linhas, valores=explicitos)
     saida = [
-        f"{_rotulo_canonico(chave, nome)}: {explicitos[chave]}"
-        for chave in _CHAVES
-        if chave in explicitos
+        f"{_rotulo_canonico(chave, nome)}: {explicitos[chave]}" for chave in _CHAVES if chave in explicitos
     ]
     extras = (
         [linha.strip() for linha in str(notas).splitlines() if linha.strip()]
@@ -513,9 +507,7 @@ def _reserva_ordenar(comentario: Any) -> str:
 
 
 def _reserva_agrupar(comentario: Any) -> list:
-    linhas = [
-        linha for linha in _reserva_analisar(comentario) if not linha.tecnica or linha.valor
-    ]
+    linhas = [linha for linha in _reserva_analisar(comentario) if not linha.tecnica or linha.valor]
     linhas.sort(key=lambda linha: (_ORDEM[linha.slot], linha.indice))
     grupos = []
     for categoria, cabecalho in _CABECALHOS:
@@ -584,9 +576,7 @@ def _reserva_precisa_canonicalizar(comentario: Any) -> bool:
 def _reserva_valor_do_slot(comentario: Any, slot: str) -> str | None:
     chave = str(slot).strip()
     if chave not in _ORDEM:
-        raise ValueError(
-            f"slot de COMMENT desconhecido: {slot!r} (válidos: {', '.join(_CHAVES)})"
-        )
+        raise ValueError(f"slot de COMMENT desconhecido: {slot!r} (válidos: {', '.join(_CHAVES)})")
     if chave == "notas":
         notas = _notas(_reserva_analisar(comentario))
         return "\n".join(notas) if notas else None
@@ -597,10 +587,7 @@ def _reserva_valor_do_slot(comentario: Any, slot: str) -> str | None:
 def _reserva_largura_rotulo(servico: str | None = None) -> int:
     candidatos = [servico] if servico else ["Qobuz", "Tidal"]
     return max(
-        len(_rotulo_canonico(chave, nome))
-        for nome in candidatos
-        for chave in _CHAVES
-        if chave != "notas"
+        len(_rotulo_canonico(chave, nome)) for nome in candidatos for chave in _CHAVES if chave != "notas"
     )
 
 
@@ -689,9 +676,7 @@ valor_do_slot_comentario = _valor
 # a troca de letra deixava duas indicações (devin-ai PR #141). A ponte
 # normaliza o legado antes de mesclar/forçar -- vale p/ o núcleo novo
 # e p/ a reserva --, inclusive o misto de quebras com " | " numa linha.
-_RE_ROTULO_COMPACTO = re.compile(
-    rf"^({_ROTULOS_LEGADO}):(?=[^\s/])", re.IGNORECASE
-)
+_RE_ROTULO_COMPACTO = re.compile(rf"^({_ROTULOS_LEGADO}):(?=[^\s/])", re.IGNORECASE)
 
 
 def _normalizar_legado(comentario: Any) -> Any:
@@ -784,8 +769,7 @@ def restaurar_excedentes(
         and primeiras.get(linha.slot) is not linha
         and servico_da_linha(linha)
         and servico_da_linha(primeiras[linha.slot])
-        and servico_da_linha(linha).casefold()
-        != servico_da_linha(primeiras[linha.slot]).casefold()
+        and servico_da_linha(linha).casefold() != servico_da_linha(primeiras[linha.slot]).casefold()
         for linha in linhas
         if linha.slot in primeiras
     )

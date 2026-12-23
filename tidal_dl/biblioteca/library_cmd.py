@@ -317,9 +317,7 @@ async def _library_review(
     from tidal_dl.biblioteca.inventario import levantar
 
     inventario = await asyncio.to_thread(levantar, root)
-    records = await asyncio.to_thread(
-        library_report.scan_directory, root, None, inventario.audios
-    )
+    records = await asyncio.to_thread(library_report.scan_directory, root, None, inventario.audios)
     if not records:
         ui.warn("Nenhum arquivo .flac/.mp3/.m4a encontrado na pasta.")
         return 1

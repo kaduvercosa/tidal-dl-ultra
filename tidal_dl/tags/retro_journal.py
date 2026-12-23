@@ -121,7 +121,9 @@ class ProgressoRetro:
             # o modo texto levantaria UnicodeDecodeError antes do
             # tratamento de linha inválida.
             with open(self._diario_path, "rb") as handle:
-                linhas = handle.read().decode("utf-8", "replace").split("\n")  # splitlines cortaria U+2028/U+2029 do caminho
+                linhas = (
+                    handle.read().decode("utf-8", "replace").split("\n")
+                )  # splitlines cortaria U+2028/U+2029 do caminho
         except OSError:
             return
         for linha in linhas:
@@ -223,9 +225,7 @@ class ProgressoRetro:
         chave = self._key(path)
         with self._lock:
             self.files[chave] = {"sig": assinatura, "status": status}
-            self._anexar(
-                {"root": self.root, "key": chave, "sig": assinatura, "status": status}
-            )
+            self._anexar({"root": self.root, "key": chave, "sig": assinatura, "status": status})
 
     def finish(self) -> None:
         with self._lock:
@@ -329,9 +329,7 @@ def _estado_de_aberto(aberto: Any, incluir_lrc: bool) -> dict[str, Any]:
     return estado
 
 
-def _estado(
-    path: str, incluir_lrc: bool, tags_conhecidas: Optional[dict] = None
-) -> dict[str, Any]:
+def _estado(path: str, incluir_lrc: bool, tags_conhecidas: Optional[dict] = None) -> dict[str, Any]:
     """Tags + capa (+ .lrc) atuais, num parse só (sessão local).
 
     ``tags_conhecidas`` (pré-varredura) evita confiar num segundo
@@ -417,9 +415,7 @@ class DiarioRetro:
         if self.recorded == 0:
             shutil.rmtree(self.run_dir, ignore_errors=True)
 
-    def snapshot(
-        self, path: str, tags_conhecidas: Optional[dict] = None
-    ) -> Optional[dict[str, Any]]:
+    def snapshot(self, path: str, tags_conhecidas: Optional[dict] = None) -> Optional[dict[str, Any]]:
         """Estado ANTES de gravar; None se não deu para ler (não registrar)."""
         try:
             return _estado(path, self.incluir_lrc, tags_conhecidas)
@@ -439,9 +435,7 @@ class DiarioRetro:
             logger.debug("Sem snapshot de %s: %s", aberto.caminho, exc)
             return None
 
-    def record(
-        self, snap: Optional[dict[str, Any]], depois: Optional[dict[str, Any]] = None
-    ) -> bool:
+    def record(self, snap: Optional[dict[str, Any]], depois: Optional[dict[str, Any]] = None) -> bool:
         """Depois de gravar: registra se algo mudou. True se registrou.
 
         ``depois`` é o estado pós-gravação já conhecido do chamador
@@ -540,9 +534,7 @@ def _restaurar(entrada: dict[str, Any]) -> None:
     )
     from tidal_dl.tags.comentario import restaurar_excedentes
 
-    restaurar_excedentes(
-        path, (entrada.get("tags") or {}).get("COMMENT"), aplicar_link_tags=False
-    )
+    restaurar_excedentes(path, (entrada.get("tags") or {}).get("COMMENT"), aplicar_link_tags=False)
     lrc = entrada.get("lrc")
     if lrc is not None:
         lrc_path = os.path.splitext(path)[0] + ".lrc"
