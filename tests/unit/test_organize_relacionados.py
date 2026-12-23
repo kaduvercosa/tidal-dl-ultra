@@ -876,3 +876,33 @@ def test_hardlink_caixa_distinta_volume_sensivel_nao_bloqueia(tmp_path):
     assert (pasta / "01. Um.FLAC").is_file()  # entrada do atalho, intacta
     assert os.path.islink(pasta / "favorita.flac")
     assert os.path.exists(pasta / "favorita.flac")  # atalho continua válido
+
+
+def test_letras_caixa_distinta_bloqueia_so_o_album(tmp_path):
+    # Devin PR #142: liberada a renomeação do hardlink, duas letras que
+    # só diferem na caixa não podem ser confundidas — o destino
+    # "01. Um.lrc" está ocupado por entrada distinta que não sai do
+    # lugar, então o álbum bloqueia no plano (sem abortar/reverter os
+    # outros álbuns na execução).
+    raiz = tmp_path / "musica"
+    pasta = raiz / "Art" / "Alb"
+    _flac(pasta / "01. Um.FLAC", _tags("Um", "1"))
+    try:
+        os.link(pasta / "01. Um.FLAC", pasta / "01. um.flac")
+        os.symlink("01. Um.FLAC", pasta / "favorita.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem hardlink/symlink neste sistema")
+    if not {"01. Um.FLAC", "01. um.flac"} <= set(os.listdir(pasta)):
+        pytest.skip("volume ignora caixa: entradas distintas não coexistem")
+    (pasta / "01. um.lrc").write_text("letra que moveria", encoding="utf-8")
+    (pasta / "01. Um.lrc").write_text("letra que fica", encoding="utf-8")
+    outro = raiz / "velho" / "outro"
+    _flac(outro / "velha.flac", _tags("Outra", "1", ALBUM="Outro"))
+
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title}")
+    # Álbum do conflito intacto, com erro de destino ocupado...
+    assert (pasta / "01. um.flac").is_file()
+    assert (pasta / "01. Um.lrc").read_text(encoding="utf-8") == "letra que fica"
+    assert any("destino já existe" in e["reason"] for e in resultado["error_details"])
+    # ...e o outro álbum organizado normalmente.
+    assert (raiz / "Art" / "Outro" / "01. Outra.flac").is_file()

@@ -1082,7 +1082,6 @@ def _plan_moves(
     # Conflitos: dois arquivos para o mesmo destino (caixa-insensível, p/
     # Windows/APFS), destino ocupado por quem não está no plano, ou a
     # mesma origem planejada duas vezes. Bloqueia o álbum inteiro.
-    source_keys = {key(item["source"]).casefold() for item in planned}
     by_destination: dict[str, list[dict[str, str]]] = {}
     for item in planned:
         by_destination.setdefault(key(item["destination"]).casefold(), []).append(item)
@@ -1099,20 +1098,58 @@ def _plan_moves(
                         "reason": "o mesmo arquivo acompanharia mais de uma faixa; álbum bloqueado",
                     }
                 )
-    for dest_key, items in by_destination.items():
-        conflict = len(items) > 1 or (
-            os.path.lexists(items[0]["destination"]) and dest_key not in source_keys
-        )
-        if not conflict:
-            continue
-        for item in items:
-            blocked_roots.add(item["_root"])
-            reason = (
-                f"mais de um arquivo teria o destino '{item['destination']}'"
-                if len(items) > 1
-                else f"destino já existe: '{item['destination']}'"
+
+    def destino_liberado(destino: str) -> bool:
+        """Destino ocupado só é livre se quem ocupa sai no plano.
+
+        A grafia dobrada não basta: em volume sensível à caixa, uma
+        entrada distinta que só difere na caixa da origem planejada
+        (ex.: duas letras ``01. um.lrc``/``01. Um.lrc``) ocupa o
+        destino de verdade e não sai do lugar — confundir as duas
+        fazia a execução abortar e reverter todos os álbuns (devin
+        PR #142). Só libera se a entrada exata do destino é origem
+        planejada de álbum não bloqueado, ou se a grafia do destino
+        nem aparece na listagem do pai (volume que ignora
+        caixa/acento: o destino resolve para a própria origem
+        planejada, renomeação só de caixa).
+        """
+        fontes = [item for item in planned if item["_root"] not in blocked_roots]
+        if os.path.abspath(destino) in {os.path.abspath(i["source"]) for i in fontes}:
+            return True
+        if key(destino).casefold() not in {
+            key(i["source"]).casefold() for i in fontes
+        }:
+            return False
+        try:
+            nomes = os.listdir(os.path.dirname(destino))
+        except OSError:
+            return False
+        return os.path.basename(destino) not in nomes
+
+    # Em cascata: álbum bloqueado por conflito não libera o destino
+    # que ocupa, o que pode bloquear o próximo álbum.
+    while True:
+        novos_bloqueios = False
+        for items in by_destination.values():
+            conflict = len(items) > 1 or (
+                os.path.lexists(items[0]["destination"])
+                and not destino_liberado(items[0]["destination"])
             )
-            errors.append({"source": item["source"], "reason": reason})
+            if not conflict:
+                continue
+            for item in items:
+                if item["_root"] in blocked_roots:
+                    continue
+                blocked_roots.add(item["_root"])
+                novos_bloqueios = True
+                reason = (
+                    f"mais de um arquivo teria o destino '{item['destination']}'"
+                    if len(items) > 1
+                    else f"destino já existe: '{item['destination']}'"
+                )
+                errors.append({"source": item["source"], "reason": reason})
+        if not novos_bloqueios:
+            break
 
     safe = [
         {k: v for k, v in item.items() if not k.startswith("_")}
