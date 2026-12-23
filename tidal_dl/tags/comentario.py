@@ -245,20 +245,31 @@ def _valores(comentario: Any) -> list[str]:
     return [str(comentario)]
 
 
+_RE_INICIO_TECNICO = re.compile(rf"^(?:{_ROTULOS_LEGADO}):", re.IGNORECASE)
+
+
+def _dividir_pipe(linha: str) -> list[str]:
+    """Pipe legado só separa linha que já começa técnica (devin PR #141).
+
+    Nota livre com ``" | Letra: ..."`` no meio é nota inteira, nunca
+    campo técnico disfarçado; linha técnica mista (quebras + pipe) e o
+    legado de linha única começando por rótulo/serviço solto separam
+    diante de rótulo técnico, sem partir o ``| Solicitada:`` da capa.
+    """
+    texto = linha.strip()
+    primeiro = texto.split(" | ", 1)[0].strip()
+    if _RE_INICIO_TECNICO.match(texto) or _normalizar(primeiro) in _SERVICOS:
+        return _RE_CORTE_LEGADO.split(texto)
+    return [texto] if texto else []
+
+
 def _segmentos(texto: str) -> list[str]:
     linhas = [
         linha.strip()
         for linha in texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     ]
     linhas = [linha for linha in linhas if linha]
-    if len(linhas) <= 1:
-        bruto = linhas[0] if linhas else ""
-        trechos = _RE_CORTE_LEGADO.split(bruto) if bruto else []
-    else:
-        # Misto (quebras + " | " legado numa linha): o pipe também
-        # separa diante de rótulo técnico, sem partir nota livre nem o
-        # "| Solicitada:" da capa embutida.
-        trechos = [trecho for linha in linhas for trecho in _RE_CORTE_LEGADO.split(linha)]
+    trechos = [trecho for linha in linhas for trecho in _dividir_pipe(linha)]
     segmentos: list[str] = []
     for trecho in trechos:
         segmentos.extend(_partir_nota(trecho.strip()))
@@ -649,7 +660,7 @@ def _normalizar_legado(comentario: Any) -> Any:
     segmentos: list[str] = []
     for valor in _valores(comentario):
         for linha in valor.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-            for trecho in _RE_CORTE_LEGADO.split(linha.strip()):
+            for trecho in _dividir_pipe(linha):
                 trecho = trecho.strip()
                 if trecho:
                     segmentos.append(_RE_ROTULO_COMPACTO.sub(r"\1: ", trecho))
@@ -720,7 +731,8 @@ def restaurar_excedentes(
     mutagen (FLAC ``COMMENT``, MP3 ``COMM``, M4A ``©cmt``), depois da
     gravação normal -- link tags já derivadas do COMMENT final.
     """
-    texto = "\n".join(_valores(comentario)).strip()
+    valores = [valor for valor in _valores(comentario) if valor.strip()]
+    texto = "\n".join(valores).strip()
     if not texto:
         return False
     linhas = _analisar(texto)
@@ -761,7 +773,7 @@ def restaurar_excedentes(
         from mutagen.flac import FLAC
 
         audio_flac = FLAC(path)
-        audio_flac["COMMENT"] = [texto]
+        audio_flac["COMMENT"] = valores
         for campo, url in urls.items():
             audio_flac[campo] = [url]
         audio_flac.save()
@@ -769,7 +781,7 @@ def restaurar_excedentes(
         from mutagen.mp4 import MP4, MP4FreeForm
 
         audio_mp4 = MP4(path)
-        audio_mp4["\xa9cmt"] = [texto]
+        audio_mp4["\xa9cmt"] = valores
         for campo, url in urls.items():
             audio_mp4[f"----:com.apple.iTunes:{campo}"] = [MP4FreeForm(url.encode("utf-8"))]
         audio_mp4.save()
@@ -780,13 +792,16 @@ def restaurar_excedentes(
             tags = ID3(path)
         except ID3NoHeaderError:
             tags = ID3()
-        existentes = tags.getall("COMM")
-        if existentes:
-            existentes[0].text = [texto]
-            for extra in existentes[1:]:
-                tags.delall(f"COMM:{extra.desc}:{extra.lang}")
+        # Só o COMM sem descrição é o COMMENT; frame auxiliar com
+        # descrição (iTunNORM etc.) é de outro programa e fica intacto.
+        principal = next(
+            (frame for frame in tags.getall("COMM") if not str(frame.desc or "").strip()),
+            None,
+        )
+        if principal is not None:
+            principal.text = valores
         else:
-            tags.add(COMM(encoding=3, lang="eng", desc="", text=[texto]))
+            tags.add(COMM(encoding=3, lang="eng", desc="", text=valores))
         for campo, url in urls.items():
             descricao = descricoes.get(campo, campo)
             tags.delall(f"WXXX:{descricao}")

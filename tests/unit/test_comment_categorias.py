@@ -548,3 +548,84 @@ def test_lyrics_legado_compacto_e_misto_nao_deixa_fonte_antiga(tmp_path, antigo)
     comentario = ler_tags(path, vocabulario_tidal())["COMMENT"][0]
     assert comentario.count("Letra:") == 1
     assert "Letra: Genius" in comentario and "LRCLIB" not in comentario
+
+
+def test_mp3_comentario_auxiliar_preservado_no_misto(tmp_path):
+    """Devin rodada 2: restaurar não apaga COMM com descrição (iTunNORM)."""
+    path = mp3_minimo(tmp_path / "a.mp3")
+    gravar_tags(path, {"TITLE": "Faixa"}, vocabulario=vocabulario_tidal())
+    tags = id3.ID3(path)
+    tags.add(
+        id3.COMM(
+            encoding=3,
+            lang="eng",
+            desc="",
+            text=[
+                "Faixa Qobuz: https://www.qobuz.com/track/11\n"
+                "Fonte: Qobuz\nFaixa Tidal: https://tidal.com/track/123"
+            ],
+        )
+    )
+    tags.add(id3.COMM(encoding=3, lang="eng", desc="iTunNORM", text=["0000 0000"]))
+    tags.save(path)
+    assert processar_arquivo(path).gravado
+    descricoes = {
+        str(frame.desc): list(frame.text) for frame in id3.ID3(path).getall("COMM")
+    }
+    assert descricoes["iTunNORM"] == ["0000 0000"]
+    principal = descricoes[""][0]
+    assert "Faixa Qobuz: https://www.qobuz.com/track/11" in principal
+    assert "Faixa Tidal: https://tidal.com/track/123" in principal
+
+
+def test_lyrics_nota_livre_com_pipe_letra_nao_e_cortada(tmp_path):
+    """Devin rodada 2: nota livre com ' | Letra:' fica inteira."""
+    path = mp3_minimo(tmp_path / "a.mp3")
+    gravar_tags(
+        path,
+        {"TITLE": "Faixa", "COMMENT": "Letra: LRCLIB\nGravação ao vivo | Letra: anotação pessoal"},
+        vocabulario=vocabulario_tidal(),
+    )
+    write_lyrics(path, "plana", "[00:01.00] verso", source="Genius")
+    comentario = ler_tags(path, vocabulario_tidal())["COMMENT"][0]
+    assert "Letra: Genius" in comentario
+    assert "Gravação ao vivo | Letra: anotação pessoal" in comentario
+    assert "LRCLIB" not in comentario
+
+
+def test_undo_recupera_valores_separados_de_comment(tmp_path):
+    """Devin rodada 2: undo devolve a lista original de COMMENT."""
+    from mutagen.flac import FLAC
+
+    from tidal_dl.tags.retro_journal import DiarioRetro, undo
+
+    path = flac_minimo(tmp_path / "a.flac")
+    gravar_tags(path, {"TITLE": "Faixa"}, vocabulario=vocabulario_tidal())
+    audio = FLAC(path)
+    audio["COMMENT"] = [
+        "Faixa Qobuz: https://www.qobuz.com/track/11",
+        "Faixa Tidal: https://tidal.com/track/123",
+    ]
+    audio.save()
+    diario = DiarioRetro.create(str(tmp_path), "tags", str(tmp_path))
+    snap = diario.snapshot(path)
+    assert processar_arquivo(path).gravado
+    assert diario.record(snap)
+    resultado = undo(str(tmp_path), "tags")
+    assert resultado and resultado["restored"] == 1
+    assert list(FLAC(path).get("COMMENT") or []) == [
+        "Faixa Qobuz: https://www.qobuz.com/track/11",
+        "Faixa Tidal: https://tidal.com/track/123",
+    ]
+
+
+def test_misto_api_nao_troca_link_tidal_existente_em_nenhuma_ordem():
+    """Devin rodada 2: Tidal presente (antes ou depois) não é trocado."""
+    tidal = "Faixa Tidal: https://listen.tidal.com/track/123"
+    qobuz = "Faixa Qobuz: https://www.qobuz.com/track/11"
+    for antigo in (f"{tidal}\n{qobuz}", f"{qobuz}\n{tidal}"):
+        tags, _remover = _dicionario_da_api(
+            {"COMMENT": [antigo]}, _track(), _album(), ".flac"
+        )
+        assert "https://listen.tidal.com/track/123" in tags["COMMENT"], antigo
+        assert "https://www.qobuz.com/track/11" in tags["COMMENT"], antigo

@@ -274,7 +274,12 @@ def write_lyrics(
             )
             if linha:
                 comm = next(
-                    (f for f in tags.getall("COMM") if any(str(t).strip() for t in (f.text or []))),
+                    (
+                        f
+                        for f in tags.getall("COMM")
+                        if not str(f.desc or "").strip()
+                        and any(str(t).strip() for t in (f.text or []))
+                    ),
                     None,
                 )
                 if comm is not None:

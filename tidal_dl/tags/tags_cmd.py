@@ -920,20 +920,22 @@ def _dicionario_da_api(
         if not getattr(settings, "no_link_tags", False):
             from tidal_dl.tags.comentario import analisar_comentario
 
-            servicos_antigos = {
-                linha.slot: str(linha.servico_detectado or "").strip().casefold()
-                for linha in analisar_comentario(comentario_antigo)
-                if linha.tecnica and linha.valor
-            }
+            servicos_antigos: dict[str, set[str]] = {}
+            for linha in analisar_comentario(comentario_antigo):
+                if linha.tecnica and linha.valor:
+                    servicos_antigos.setdefault(linha.slot, set()).add(
+                        str(linha.servico_detectado or "").strip().casefold()
+                    )
             for slot in ("faixa_servico", "album_servico", "artista_servico"):
                 if slot == "album_servico" and getattr(settings, "no_album_url_tag", False):
                     continue
-                # Slot ocupado por link de OUTRO serviço (biblioteca
-                # mista) não é link do Tidal presente: o do Tidal entra
-                # no slot e o outro é preservado como excedente (08).
-                if servicos_antigos.get(slot) in (None, "", "tidal") and (
-                    valor_do_slot_comentario(comentario_antigo, slot) is not None
-                ):
+                # Link do Tidal já presente (em qualquer posição, mesmo
+                # com excedente de outro serviço depois) não é trocado:
+                # só link que falta entra. Slot só com outro serviço
+                # (biblioteca mista) ganha o do Tidal e o outro fica
+                # preservado como excedente (08).
+                presentes = servicos_antigos.get(slot, set())
+                if "tidal" in presentes or "" in presentes:
                     continue
                 valor = valor_do_slot_comentario(montado, slot)
                 if valor:
