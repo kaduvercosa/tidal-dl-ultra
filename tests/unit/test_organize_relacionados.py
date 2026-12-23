@@ -423,3 +423,27 @@ def test_mp4_bruto_do_indice_acompanha_album_video_desconhecido_fica(tmp_path):
     assert os.path.isfile(os.path.join(destino, ".tidal-faixas.json"))
     assert (pasta / "video-solto.mp4").is_file()
     assert any("video-solto.mp4" in a["source"] for a in resultado["avisos"])
+
+
+def test_mp4_bruto_leva_letra_e_album_aninhado_so_mp4_fica(tmp_path):
+    # devin PR #137 rodada 2: .lrc do MP4 indexado acompanha; álbum
+    # aninhado só com MP4 indexado não é levado junto com o álbum-pai.
+    raiz, pasta = _biblioteca(tmp_path)
+    (pasta / ".tidal-faixas.json").write_text(json.dumps({"123": "03. Bruta.mp4"}), encoding="utf-8")
+    (pasta / "03. Bruta.mp4").write_bytes(b"audio mp4")
+    (pasta / "03. Bruta.lrc").write_text("letra", encoding="utf-8")
+    aninhado = pasta / "Outro álbum"
+    aninhado.mkdir()
+    (aninhado / ".tidal-faixas.json").write_text(json.dumps({"456": "Duas.mp4"}), encoding="utf-8")
+    (aninhado / "Duas.mp4").write_bytes(b"outro album")
+    (aninhado / "cover.jpg").write_bytes(b"capa do outro")
+
+    resultado = _organize(raiz, tmp_path)
+    destino = _destino(resultado)
+    assert os.path.isfile(os.path.join(destino, "03. Bruta.mp4"))
+    assert os.path.isfile(os.path.join(destino, "03. Bruta.lrc"))
+    assert (aninhado / "Duas.mp4").is_file()
+    assert (aninhado / "cover.jpg").is_file()
+    assert (aninhado / ".tidal-faixas.json").is_file()
+    assert not os.path.exists(os.path.join(destino, "Outro álbum"))
+    assert any("aninhado" in a["reason"] for a in resultado["avisos"])

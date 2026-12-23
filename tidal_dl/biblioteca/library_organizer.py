@@ -601,6 +601,22 @@ def _pastas_criadas_previstas(root: str, moves: list[dict[str, str]]) -> list[st
     return sorted(criadas, key=lambda p: p.count(os.sep), reverse=True)
 
 
+def _mp4s_do_indice(pasta: str) -> set[str]:
+    """MP4 brutos (áudio) registrados no ``.tidal-faixas.json`` da pasta."""
+    try:
+        with open(os.path.join(pasta, ".tidal-faixas.json"), encoding="utf-8") as fh:
+            indice = json.load(fh)
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(indice, dict):
+        return set()
+    return {
+        os.path.abspath(os.path.join(pasta, nome))
+        for nome in indice.values()
+        if isinstance(nome, str) and os.path.basename(nome) == nome and nome.casefold().endswith(".mp4")
+    }
+
+
 def _plan_moves(
     root: str,
     folder_format: str,
@@ -731,15 +747,22 @@ def _plan_moves(
     planned_sources = {key(item["source"]) for item in planned}
     faixas_planejadas = {key(item["source"]) for item in planned if item["tipo"] == "faixa"}
     # Pastas (e ancestrais) que contêm áudio: detecta álbum aninhado.
+    # MP4 bruto indexado conta como áudio (álbum só-MP4 aninhado fica).
     pastas_com_audio: set[str] = set()
-    for source in audio:
-        pasta = os.path.dirname(source)
+
+    def _marcar_com_audio(pasta: str) -> None:
         while True:
             pastas_com_audio.add(key(pasta))
             pai = os.path.dirname(pasta)
             if pai == pasta:
                 break
             pasta = pai
+
+    for source in audio:
+        _marcar_com_audio(os.path.dirname(source))
+    for atual, _dirs, arquivos in os.walk(root):
+        if ".tidal-faixas.json" in arquivos and any(os.path.isfile(mp4) for mp4 in _mp4s_do_indice(atual)):
+            _marcar_com_audio(atual)
     roots = {item["_root"]: item["_album_dir"] for item in planned if item["tipo"] == "faixa"}
     for root_key, album_dir in roots.items():
         if root_key in blocked_roots:
@@ -794,22 +817,15 @@ def _plan_moves(
         # MP4 bruto é áudio do álbum (índice .tidal-faixas.json ID->arquivo),
         # não vídeo desconhecido: acompanha com nome/caminho preservados.
         mp4s_do_indice: set[str] = set()
+        stems_mp4: set[tuple[str, str]] = set()
         for atual_indice, _dirs_indice, arquivos_indice in os.walk(album_root):
             if ".tidal-faixas.json" not in arquivos_indice:
                 continue
-            try:
-                with open(os.path.join(atual_indice, ".tidal-faixas.json"), encoding="utf-8") as fh:
-                    indice = json.load(fh)
-            except (OSError, ValueError):
-                continue
-            if isinstance(indice, dict):
-                for nome_indice in indice.values():
-                    if (
-                        isinstance(nome_indice, str)
-                        and os.path.basename(nome_indice) == nome_indice
-                        and nome_indice.casefold().endswith(".mp4")
-                    ):
-                        mp4s_do_indice.add(key(os.path.join(atual_indice, nome_indice)))
+            for mp4 in _mp4s_do_indice(atual_indice):
+                mp4s_do_indice.add(key(mp4))
+                stems_mp4.add(
+                    (key(os.path.dirname(mp4)), os.path.splitext(os.path.basename(mp4))[0].casefold())
+                )
         for current, dirs, files in os.walk(album_root):
             mantidas_dirs = []
             for nome_dir in sorted(dirs):
@@ -868,7 +884,19 @@ def _plan_moves(
                     )
                     continue
                 relative = os.path.relpath(asset, album_root)
-                if not _eh_relacionado_album(name, relative) and key(asset) not in mp4s_do_indice:
+                # Acompanhante do MP4 indexado (letra .lrc etc., mesmo stem):
+                # acompanha com o nome preservado, como o da faixa comum.
+                acompanhante_mp4 = any(
+                    len(name) > len(sufixo)
+                    and name.casefold().endswith(sufixo)
+                    and (key(current), name[: len(name) - len(sufixo)].casefold()) in stems_mp4
+                    for sufixo in SIDECAR_SUFFIXES
+                )
+                if (
+                    not _eh_relacionado_album(name, relative)
+                    and key(asset) not in mp4s_do_indice
+                    and not acompanhante_mp4
+                ):
                     avisos.append(
                         {
                             "source": asset,
@@ -884,7 +912,7 @@ def _plan_moves(
                     {
                         "source": asset,
                         "destination": destination,
-                        "tipo": "relacionado_album",
+                        "tipo": "relacionado_faixa" if acompanhante_mp4 else "relacionado_album",
                         "_root": root_key,
                         "_album_dir": album_dir,
                     }
