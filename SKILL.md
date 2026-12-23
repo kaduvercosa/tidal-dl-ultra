@@ -510,7 +510,7 @@ Versão do pacote: `0.5.11` (`tidal_dl/__init__.py`).
   serviços —, marca `ativo` compartilhada de 30 s, `andamento.json` ao
   vivo, `nomes.json` com chave `programa:tipo:id`); conteúdo = link +
   `campo: valor` (programa/perfil/tentativas/flags JSON/motivo). Ações
-  `adicionar|listar|nome|repetir|limpar|remover` sem login via
+  `adicionar|listar|nome|repetir|retry --simular|limpar|remover` sem login via
   `fila.executar` (antes do assistente/config), aceitando link dos dois
   serviços; `baixar` = `dl [LINK...] @fila` via `cli._baixar_fontes`
   (nativo Tidal no perfil ativo; Qobuz e Tidal de outro perfil delegados
@@ -519,6 +519,22 @@ Versão do pacote: `0.5.11` (`tidal_dl/__init__.py`).
   `.falhou` com instrução e segue; devolve `fila.Resultado` com `itens`;
   sai 1 se algum falhou ou ocupada); o mesmo pelo
   `python3 -m tidal_dl.fila` (argparse próprio, `--dir`, `--perfil`).
+  Retry (aprovado 2026-12-23, empilhado no Atalho-32): `tidal-dl retry`
+  / `fila retry` / `python3 -m tidal_dl.fila retry` baixam só os
+  `.falhou` (ordem original, um por vez, dono/perfil/flags do item,
+  pendentes intocados, prontas puladas; `retry N`, `--simular` só
+  leitura, `--atalho` texto puro, sem falha `Nenhuma falha para
+  repetir.` código 0; login/dono ausente fica falho com instrução e
+  segue, ocupada avisa sem mexer, Ctrl+C devolve a falho sem tentativa,
+  órfão de retry volta a falho via `origem_andamento`); consumidor
+  `fila.consumir_falhos` + `cli._retry_fila`/`_contexto_fila`
+  compartilhado com o baixar, delegação capturando JSON parcial mesmo
+  com código 1 e completo 13/13 vencendo código/contador, parcial
+  gravado no item (`parcial:`/JSON do núcleo preservado), banner
+  `Retry i/N · nome`/`Retry · falta N` ≤32 (sessão externa
+  `ULTRA_DL_FILA_MODO=retry`), resumo `✓ Retry · 13/13 faixas`
+  nome/novas/já estavam; baixar indica `tidal-dl retry`, `repetir`
+  continua sem baixar, `retry PASTA`/sem falho mantém a sentinela.
   Migração das filas antigas do Tidal (padrão+perfis) na leitura, sem
   consumidor ativo: idempotente, backup com
   `migrada-para-fila-unica.json`, importação posterior, andamento órfão
@@ -639,6 +655,7 @@ ReplayGain local no consumidor TIDAL desta fatia.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-23 | **Modo retry da fila (desenho aprovado pelo Eduardo, sem lançamento, empilhado no Atalho-32):** `tidal-dl retry`/`fila retry`/`python3 -m tidal_dl.fila retry` baixam só os `.falhou` da fila única (ordem original, um por vez, nativo/delegado dono+perfil+flags, pendentes intocados, prontas puladas, completou sai, faltou continua falho com falta/motivo real e tentativas+1, uma passada); `retry N`, `--simular` só leitura, `--atalho` texto puro, sem falha `Nenhuma falha para repetir.` código 0, login/dono ausente com instrução e segue, ocupada sem mexer, Ctrl+C devolve a falho sem tentativa e órfão de retry volta a falho; banner `Retry i/N · nome`/`Retry · falta 1 faixa` ≤32 sem `Retry 1/1` (delegado com `ULTRA_DL_FILA_MODO=retry`), resumo `✓ Retry · 13/13 faixas` nome/novas/já estavam, JSON parcial mesmo com código 1 e 13/13 completo nunca vira falha; baixar indica `tidal-dl retry`, `repetir` continua sem baixar, `retry PASTA`/sem falho mantém sentinela; ponte/reserva com ultra-core 0.9.4 publicado (pin intacto), item JSON do núcleo preservado; testes novos `test_retry.py`; sem tag/release/PyPI, validação no aparelho pendente | `tidal_dl/auxiliares/fila.py`, `tidal_dl/auxiliares/atalho.py`, `tidal_dl/cli/__init__.py`, `tidal_dl/cli/commands.py`, `tidal_dl/ui/welcome.py`, `tests/unit/test_retry.py`, `docs/IOS_ATALHO.md`, `docs/wiki/Fila-única.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-23 | **Atalho em 32 caracteres (desenho aprovado pelo Eduardo, sem lançamento):** banner ≤32 Unicode, rotação 2,5 s com progresso como tela-casa, sem `Fila 1/1`/`Álbum 1/1`, nome com corte no meio, etapa de mapa curto (nunca linha crua), sequencial faixa atual + % e paralelo agregado/em voo por fase/última pronta/falhas via evento interno `faixa_fase` (só assinantes, sem NDJSON/hooks), espera/retry e travamento preemptando; parcial X/Y com nome/faixa/motivo curto no resumo e no JSON interno (`prontas`/`total`/`faltaram`/`parcial`), delegado agregado mesmo com código 1, nome aprendido gravado no item (campo `nome`, depois do motivo p/ leitor antigo) e no cache, `.falhou` + `repetir` só o que faltou; resultado só texto puro fechando os 10 vazamentos da suíte anterior (query no `link_curto`, `FORCE_COLOR` sem TTY, stderr do delegado no processo, `--progress-json`/`--events -` desligados no modo Atalho); ponte/reserva local compatível com ultra-core 0.9.4 publicado (pin intacto), paridade com o qobuz na mesma fatia; testes novos `test_atalho_32.py`; sem tag/release/PyPI, validação no iPhone/a-Shell real pendente | `tidal_dl/auxiliares/atalho.py`, `tidal_dl/auxiliares/fila.py`, `tidal_dl/auxiliares/events.py`, `tidal_dl/cli/__init__.py`, `tidal_dl/downloads/downloader.py`, `tidal_dl/ui/progresso_bytes.py`, `tests/unit/test_atalho_32.py`, `docs/IOS_ATALHO.md`, `docs/EVENTOS_E_HOOKS.md`, `docs/wiki/Fila-única.md`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-23 | **Testes do Atalho em texto puro (sem mudar produção, sem bump, sem publicar):** pedido do Eduardo (tudo que volta como resultado pro Atalho tem que vir em texto; testar antes de mudar), mesma fatia do ultra-core PR #51 vista do tidal -- novo `tests/unit/test_atalho_texto.py` com 47 testes (37 passando + 10 xfail strict de vazamento conhecido) caracterizando porta leve `python3 -m tidal_dl.fila adicionar|listar|nome|repetir|limpar|remover`, `tidal-dl fila ...` (incl. `baixar` vazia/ocupada), `dl --atalho @fila`, `dl LINK @fila`, `dl --atalho LINK`, delegação Qobuz capturada sem ecoar JSON do filho, sessão externa `ULTRA_DL_FILA_SESSAO`/`POSICAO`, `--atalho-json` interno só p/ o pai capturar (`--atalho` sozinho nem pede JSON ao dono; resumo final em texto), banner/andamento, home/`--version`/erros e códigos -- sem JSON cru, ANSI, caixa, traceback ou token/query no resultado; os 10 xfail nomeiam query via `link_curto` (adicionar/nome inválido, links que falharam, delegado sem nome), `FORCE_COLOR` colorindo a porta leve, stderr do dono na delegação no processo (rota a-Shell), `--progress-json`/`progress_json` do config e `--events -`/`events_file=-` do config imprimindo JSON/NDJSON junto do `--atalho`, evidência p/ a correção que o Eduardo decidir; produção intacta; sem tag/release/PyPI | `tests/unit/test_atalho_texto.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-23 | **Inspect: numpy presente mas falhando não derruba mais (bug a-Shell, sem lançamento):** reproduzido com numpy falso levantando o `TypeError` exato do dispatcher — escapava de `_checar_genuinidade` (só ausência degradava) e o comando saía "Não foi possível ler esse arquivo". Wrapper degrada qualquer exceção do cálculo p/ `disponivel=False` + motivo pt-BR; auditoria da mesma classe guardou também `--completo` do arquivo (`completar`) e da pasta (`verificar_integridade` por faixa): falha inesperada vira `ok=None` sem marcar corrompido, relatório/resumo/JSON saem. 2 testes novos (espectral quebrado painel+JSON; completo quebrado arquivo+pasta+JSON); sem config/dependência nova, sem tag/release/PyPI, validação no iPhone/a-Shell real pendente | `tidal_dl/auxiliares/inspect_cmd.py`, `tests/unit/test_inspect_completo.py`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/wiki/Inspect.md` |

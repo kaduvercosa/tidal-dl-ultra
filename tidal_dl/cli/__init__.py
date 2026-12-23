@@ -1022,6 +1022,205 @@ def _api_v2_download_source_error(
     return None
 
 
+def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False):
+    """``(baixar_item, total_problemas, detalhes, duracoes)`` da fila.
+
+    Compartilhado pelo baixar (`@fila`) e pelo retry: nativo só Tidal
+    no perfil ativo (login preguiçoso, só quando um item nativo
+    aparece; falha de login vira falha do item com instrução), o
+    resto delega ao dono com o perfil/flags do item. No retry a
+    delegação captura sempre o JSON interno (parcial mesmo com
+    código 1, resumo nome/novas/já estavam) em sessão externa com
+    modo retry (banner `Retry i/N`)."""
+    import time as _time
+
+    from tidal_dl.auxiliares import fila as _fila
+
+    problemas = [0]
+    perfil_ativo = perfil.nome_ativo() or ""
+    extra: list[str] = []
+    if getattr(getattr(tidal, "settings", None), "dry_run", False):
+        extra.append("--dry-run")
+    if getattr(getattr(tidal, "settings", None), "tag_only", False):
+        extra.append("--tag-only")
+    inicializado = [getattr(tidal, "api", None) is not None]
+    detalhes: dict[int, dict] = {}
+    duracoes: dict[int, float] = {}
+
+    async def baixar(links: list[str]) -> None:
+        if not inicializado[0]:
+            try:
+                await tidal.initialize()
+            except AuthenticationError as exc:
+                raise RuntimeError(
+                    f"login expirado/ausente no Tidal ({exc}): "
+                    "rode `tidal-dl login` e depois `tidal-dl retry`"
+                ) from exc
+            inicializado[0] = True
+        summary = await tidal.download_urls(links, include_eps=include_eps)
+        problemas[0] += summary["failed"]
+
+    async def baixar_item(link, item, indice: int, total: int, *, retry: bool = False) -> None:
+        comeco = _time.monotonic()
+        programa = item.dono if item is not None else (_fila.programa_do_link(link) or "tidal")
+        perfil_item = item.perfil if item is not None else perfil_ativo
+        nome_conhecido = (
+            (item.nome_aprendido if item is not None else "")
+            or fila_obj.nome_do_link(link, rede=False)
+        )
+        flags_item = list(item.flags) if item is not None else []
+        if retry:
+            bloqueada = next(
+                (f for f in flags_item if f in ("--help", "-h", "--version", "-V")), None
+            )
+            if bloqueada:
+                raise RuntimeError(
+                    f"flag {bloqueada} do item não baixa: remova a flag e rode `tidal-dl retry` de novo"
+                )
+            sem_baixar = next((f for f in flags_item if f in ("--dry-run", "--tag-only")), None)
+            if sem_baixar:
+                raise RuntimeError(
+                    f"flag {sem_baixar} do item não conclui sem baixar: "
+                    "remova a flag e rode `tidal-dl retry` de novo"
+                )
+        try:
+            if programa == "tidal" and perfil_item == perfil_ativo:
+                try:
+                    await baixar([link])
+                finally:
+                    # Nome/detalhe aprendidos ficam no item/cache: resumo
+                    # e `listar` seguintes não caem no ID, e o parcial
+                    # gravado diz o que falta p/ o retry.
+                    detalhe = modo.detalhe_link() if modo is not None else {}
+                    aprendido = modo.ultimo_nome() if modo is not None else ""
+                    if aprendido and not detalhe.get("nome"):
+                        detalhe["nome"] = aprendido
+                    if item is not None:
+                        if detalhe:
+                            fila_obj.guardar_detalhe(item, detalhe)
+                        detalhes[id(item)] = detalhe
+                return
+            if modo is not None:
+                modo.delegando = True
+            extra_delegado = list(dict.fromkeys([*extra, *flags_item]))
+            try:
+                if _fila.sem_subprocesso():
+                    resultado = await _fila.delegar_no_processo(
+                        link, programa, perfil=perfil_item,
+                        posicao=f"{indice}/{total}",
+                        atalho=modo is not None or retry,
+                        diretorio=fila_obj.dir, extra=extra_delegado,
+                        modo=_fila.MODO_RETRY if retry else "",
+                    )
+                else:
+                    resultado = await asyncio.to_thread(
+                        _fila.delegar,
+                        link, programa, perfil=perfil_item,
+                        posicao=f"{indice}/{total}",
+                        atalho=modo is not None or retry,
+                        diretorio=fila_obj.dir, extra=extra_delegado,
+                        modo=_fila.MODO_RETRY if retry else "",
+                    )
+            finally:
+                if modo is not None:
+                    modo.delegando = False
+            detalhe = resultado.get("detalhe") or {}
+            nome_dono = str(detalhe.get("nome") or "").strip()
+            if nome_dono and not nome_dono.isdigit():
+                nome_conhecido = nome_dono
+            if item is not None:
+                if detalhe:
+                    fila_obj.guardar_detalhe(item, detalhe)
+                detalhes[id(item)] = detalhe
+            if modo is not None:
+                modo.registrar_delegado(
+                    programa, link, resultado["dados"], resultado["ok"], nome_conhecido
+                )
+            if not resultado["ok"]:
+                raise RuntimeError(resultado["motivo"] or "delegação falhou")
+        finally:
+            if item is not None:
+                duracoes[id(item)] = _time.monotonic() - comeco
+
+    def total_problemas() -> int:
+        return problemas[0] + (modo.problemas() if modo is not None else 0)
+
+    return baixar_item, total_problemas, detalhes, duracoes
+
+
+async def _retry_fila(tidal: TidalDL, somente: int | None = None) -> int:
+    """`tidal-dl retry`/`fila retry`: baixa só o que faltou/falhou.
+
+    Mesma fila única do `udl retry`: só `.falhou`, ordem original, um
+    por vez, nativo/delegado com perfil do item; pendentes intocados.
+    Sem falha: texto `Nenhuma falha para repetir.` e código 0. Outro
+    consumidor ativo avisa sem mexer. Resumo texto puro (Atalho pelo
+    atalho.py; terminal aqui), nome/novas/já estavam."""
+    from tidal_dl.auxiliares import atalho as _atalho
+    from tidal_dl.auxiliares import fila as _fila
+
+    fila_obj = _fila.Fila()
+    modo = _atalho.ativo()
+    _selecionados, total_falhos = _fila.selecionar_falhos(fila_obj, somente, simular=True)
+    if not total_falhos:
+        if modo is not None:
+            modo.sem_resumo = True
+        ui.emit_always(_fila.SEM_FALHA)
+        return 0
+    baixar_item, total_problemas, detalhes, duracoes = _contexto_fila(tidal, fila_obj, modo)
+
+    async def baixar_falho(item, posicao: int, total: int) -> None:
+        await baixar_item(item.link, item, posicao, total, retry=True)
+
+    def ao_link(item, posicao: int, total: int) -> None:
+        nome = fila_obj.nome_do_item(item)
+        falta = _fila.falta_conhecida(item)
+        if modo is not None:
+            modo.definir_link(
+                posicao, total, total - posicao, retry=True, nome=nome, falta=falta
+            )
+            return
+        titulo = _fila.titulo_retry(posicao, total, nome)
+        fila_obj.gravar_andamento(
+            titulo, _fila.titulo_falta(falta) if falta else nome,
+            modo=_fila.MODO_RETRY, programa=item.dono, posicao=f"{posicao}/{total}",
+        )
+        ui.info(titulo)
+        if falta:
+            ui.info(_fila.titulo_falta(falta))
+
+    try:
+        resultado = await _fila.consumir_falhos(
+            baixar_falho, fila_obj, somente=somente, ao_link=ao_link,
+            problemas=total_problemas,
+            detalhe_de=lambda item: detalhes.get(id(item), {}),
+        )
+    except _fila.FilaOcupada as exc:
+        if modo is not None:
+            modo.sem_resumo = True
+            ui.emit_always(str(exc))
+        else:
+            ui.warn(str(exc))
+        return 1
+    except ValueError as exc:
+        if modo is not None:
+            modo.sem_resumo = True
+            ui.emit_always(str(exc))
+        else:
+            ui.warn(str(exc))
+        return 2
+    if modo is not None:
+        # Falho sem lançamento/delegado (login, dono ausente) entra no
+        # bloco com nome e motivo; parcial já aparece no bloco dele.
+        for item in resultado.falhos:
+            modo.registrar_link_falho(
+                item.link, item.dono, fila_obj.nome_do_item(item), item.motivo
+            )
+    else:
+        ui.info(_fila.resumo_retry_texto(resultado, fila_obj, detalhes, duracoes))
+    return resultado.codigo
+
+
 async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, include_eps: bool = False):
     """Baixa as fontes; com ``@fila``, esvazia a fila única compartilhada.
 
@@ -1038,109 +1237,15 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
     if _fila.TOKEN not in fontes:
         return await tidal.download_urls(fontes, include_eps=include_eps)
     fila_obj = _fila.Fila()
-    problemas = [0]
     modo = _atalho.ativo()  # modo Atalho: banner ganha a tela da fila
-    perfil_ativo = perfil.nome_ativo() or ""
-    # Opções da rodada compatíveis com o dono vão junto na delegação:
-    # simulação nunca vira download real no filho, tag-only idem.
-    extra: list[str] = []
-    if getattr(getattr(tidal, "settings", None), "dry_run", False):
-        extra.append("--dry-run")
-    if getattr(getattr(tidal, "settings", None), "tag_only", False):
-        extra.append("--tag-only")
-    inicializado = [getattr(tidal, "api", None) is not None]
+    baixar_item, total_problemas, detalhes, _duracoes = _contexto_fila(
+        tidal, fila_obj, modo, include_eps=include_eps
+    )
 
     async def baixar(links: list[str]) -> None:
-        if not inicializado[0]:
-            # Login só quando um item nativo aparece: fila só do outro
-            # programa (ou de outro perfil) não exige login aqui, e a
-            # falha de autenticação vira falha DESTE item, sem travar
-            # a delegação dos demais.
-            try:
-                await tidal.initialize()
-            except AuthenticationError as exc:
-                raise RuntimeError(str(exc)) from exc
-            inicializado[0] = True
-        summary = await tidal.download_urls(links, include_eps=include_eps)
-        problemas[0] += summary["failed"]
-
-    async def baixar_item(link, item, indice: int, total: int) -> None:
-        programa = item.dono if item is not None else (_fila.programa_do_link(link) or "tidal")
-        perfil_item = item.perfil if item is not None else perfil_ativo
-        # Nativo só quando é Tidal no perfil ativo; o resto delega ao dono
-        # (Qobuz sempre; Tidal de outro perfil, a si mesmo com --perfil).
-        nome_conhecido = (item.nome_aprendido if item is not None else "") or fila_obj.nome_do_link(
-            link, rede=False
-        )
-        if programa == "tidal" and perfil_item == perfil_ativo:
-            try:
-                await baixar([link])
-            finally:
-                # Nome aprendido durante o download fica no item/cache:
-                # o resumo e o `listar` seguintes não caem no ID.
-                aprendido = modo.ultimo_nome() if modo is not None else ""
-                if aprendido:
-                    if item is not None:
-                        item.nome_aprendido = aprendido
-                    geral = _fila.chave_geral(link)
-                    if geral is not None:
-                        fila_obj.guardar_nome(
-                            f"{geral[0]}:{geral[1]}:{geral[2]}", aprendido
-                        )
-            return
-        if modo is not None:
-            modo.delegando = True
-        try:
-            if _fila.sem_subprocesso():
-                # iOS/a-Shell não abre subprocesso (pode encerrar o app):
-                # o dono roda neste processo, em sessão externa.
-                resultado = await _fila.delegar_no_processo(
-                    link,
-                    programa,
-                    perfil=perfil_item,
-                    posicao=f"{indice}/{total}",
-                    atalho=modo is not None,
-                    diretorio=fila_obj.dir,
-                    extra=extra,
-                )
-            else:
-                # Fora do event loop: o batimento da marca `ativo` e o
-                # banner continuam vivos enquanto o delegado baixa.
-                resultado = await asyncio.to_thread(
-                    _fila.delegar,
-                    link,
-                    programa,
-                    perfil=perfil_item,
-                    posicao=f"{indice}/{total}",
-                    atalho=modo is not None,
-                    diretorio=fila_obj.dir,
-                    extra=extra,
-                )
-        finally:
-            if modo is not None:
-                modo.delegando = False
-        # Nome aprendido do JSON do dono grava no item/cache (parcial
-        # incluído: `repetir` e o `listar` mostram nome, não ID).
-        dados = resultado.get("dados") or {}
-        itens_dados = dados.get("itens") if isinstance(dados, dict) else None
-        nome_dono = ""
-        if isinstance(itens_dados, list) and len(itens_dados) == 1:
-            primeiro = itens_dados[0]
-            if isinstance(primeiro, dict):
-                nome_dono = str(primeiro.get("nome") or "").strip()
-        if nome_dono and not nome_dono.isdigit():
-            if item is not None:
-                item.nome_aprendido = nome_dono
-            geral = _fila.chave_geral(link)
-            if geral is not None:
-                fila_obj.guardar_nome(f"{geral[0]}:{geral[1]}:{geral[2]}", nome_dono)
-            nome_conhecido = nome_dono
-        if modo is not None:
-            modo.registrar_delegado(
-                programa, link, resultado["dados"], resultado["ok"], nome_conhecido
-            )
-        if not resultado["ok"]:
-            raise RuntimeError(resultado["motivo"] or "delegação falhou")
+        # Sem baixar_item (não usado aqui): mantém a assinatura do consumir.
+        for link in links:
+            await baixar_item(link, None, 1, 1)
 
     def ao_link(indice: int, total: int, esperando: int) -> None:
         if modo is not None:
@@ -1150,9 +1255,6 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
         if esperando:
             titulo += f" · {esperando} esperando"
         _fila.publicar_andamento(titulo, fila=fila_obj)
-
-    def total_problemas() -> int:
-        return problemas[0] + (modo.problemas() if modo is not None else 0)
 
     try:
         resultado = await _fila.consumir(
@@ -1175,6 +1277,7 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
             ),
             baixar_item=baixar_item,
             simular=bool(getattr(getattr(tidal, "settings", None), "dry_run", False)),
+            detalhe_de=lambda item: detalhes.get(id(item), {}) if item is not None else {},
         )
     except _fila.FilaOcupada as exc:
         ui.warn(str(exc))
@@ -1189,12 +1292,43 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
         linhas = [f"Fila: {resultado.links} link(s) processado(s)"]
         for registro in resultado.itens:
             marca = "⚠" if not registro["ok"] else "✓"
+            nome_reg = str((registro.get("detalhe") or {}).get("nome") or "")
             linhas.append(
                 f"{marca} [{registro['programa'].upper()}] "
-                f"{_fila.rotulo_com_nome(registro['link'])}"
+                f"{_fila.rotulo_com_nome(registro['link'], nome_reg)}"
             )
+            if not registro["ok"] and registro.get("motivo"):
+                linhas.append(f"  motivo: {registro['motivo']}")
+        if resultado.falharam:
+            linhas.append("rode `tidal-dl retry` para baixar o que faltou.")
         ui.info("\n".join(linhas))
     return resultado
+
+
+def _retry_e_da_fila(command: str, args) -> bool:
+    """`retry` é da fila única ou da sentinela dos álbuns?
+
+    Da fila: `fila retry`, `retry N`, `retry --atalho/--simular` e
+    `retry` sem pasta com falho na fila. Da sentinela: `retry PASTA`
+    e `retry` sem falho (comportamento antigo preservado)."""
+    if command == "fila":
+        return getattr(args, "action", "") == "retry"
+    if command != "retry":
+        return False
+    alvo = getattr(args, "DIR", None)
+    if alvo and str(alvo).isdigit():
+        return True
+    if alvo:
+        return False
+    if getattr(args, "atalho", False) or getattr(args, "simular", False):
+        return True
+    try:
+        from tidal_dl.auxiliares import fila as _fila
+
+        _sel, total = _fila.selecionar_falhos(_fila.Fila(), simular=True)
+        return total > 0
+    except Exception:
+        return False
 
 
 async def run_online(command: str, args, settings: TidalDLSettings, paths: dict) -> int:
@@ -1208,7 +1342,7 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
 
     fluxo_fila = command == "fila" or (
         command == "dl" and _fila_mod.TOKEN in _expand_sources(getattr(args, "SOURCE", []))
-    )
+    ) or _retry_e_da_fila(command, args)
     if not fluxo_fila:
         try:
             _partida.fase("entrando na conta")  # banner da partida (modo Atalho)
@@ -1254,9 +1388,15 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
                 return 1 if resultado is None or resultado.falharam else 0
             summary = await tidal.download_urls(fontes, include_eps=args.eps)
             return 1 if summary["failed"] else 0
-        if command == "fila":  # só `baixar` chega aqui (o resto é offline)
+        if command == "fila":  # só `baixar`/`retry` chegam aqui (resto é offline)
             from tidal_dl.auxiliares import fila as _fila
 
+            if getattr(args, "action", "listar") == "retry":
+                itens = [str(i) for i in getattr(args, "items", [])]
+                if len(itens) > 1 or (itens and not itens[0].isdigit()):
+                    ui.warn("Uso: tidal-dl fila retry [N] [--atalho] [--simular]")
+                    return 2
+                return await _retry_fila(tidal, int(itens[0]) if itens else None)
             # Links dados depois de `baixar` vão antes da fila (como `dl LINK @fila`).
             resultado = await _baixar_fontes(tidal, [*getattr(args, "items", []), _fila.TOKEN], paths)
             if resultado is None:
@@ -1266,7 +1406,7 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
             if resultado.falharam:
                 ui.warn(
                     f"{len(resultado.falharam)} link(s) não baixaram; "
-                    "veja com: tidal-dl fila listar (e devolva com: tidal-dl fila repetir)."
+                    "veja com: tidal-dl fila listar (e baixe o que faltou com: tidal-dl retry)."
                 )
                 return 1
             return 0
@@ -1298,6 +1438,11 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
 
             return await cmd_sync_favorites(args, tidal)
         if command == "retry":
+            if _retry_e_da_fila(command, args):
+                alvo = getattr(args, "DIR", None)
+                return await _retry_fila(
+                    tidal, int(alvo) if alvo and str(alvo).isdigit() else None
+                )
             from tidal_dl.biblioteca.retry_missing import run_retry
 
             retry_root = getattr(args, "DIR", None) or settings.directory
@@ -1417,7 +1562,10 @@ def _atalho_pedido(argv: list[str]) -> bool:
     from tidal_dl.auxiliares import atalho as _atalho
 
     pedido = _atalho.ligado(argparse.Namespace(atalho="--atalho" in argv))
-    return pedido and _find_command(argv) in _atalho.COMANDOS_DE_DOWNLOAD
+    comando = _find_command(argv)
+    if comando == "fila":
+        return pedido and any(a in ("baixar", "retry") for a in argv)
+    return pedido and comando in _atalho.COMANDOS_DE_DOWNLOAD
 
 
 def _partida_antecipada(argv: list[str]) -> None:
@@ -1531,7 +1679,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # perfil, sem login, sem assistente de primeira execução e sem ler o
     # config.ini (o Atalho rápido tem que funcionar mesmo com config
     # quebrado ou perfil novo ainda sem config).
-    if command == "fila" and getattr(args, "action", "listar") != "baixar":
+    if command == "fila" and getattr(args, "action", "listar") not in ("baixar", "retry"):
         from tidal_dl.auxiliares import fila as _fila
 
         return _fila.executar(
@@ -1539,6 +1687,22 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             getattr(args, "items", []),
             _fila.Fila(),
         )
+    if getattr(args, "simular", False) and (
+        command == "retry"
+        or (command == "fila" and getattr(args, "action", "") == "retry")
+    ):
+        # Simulação é só leitura da fila: sem login, sem config, sem mexer.
+        from tidal_dl.auxiliares import fila as _fila
+
+        if command == "retry":
+            alvo = getattr(args, "DIR", None)
+            if alvo and not str(alvo).isdigit():
+                ui.warn("Uso: tidal-dl retry [N] [--atalho] [--simular] (PASTA é da sentinela)")
+                return 2
+            itens = [str(alvo)] if alvo else []
+        else:
+            itens = [str(i) for i in getattr(args, "items", [])]
+        return _fila.executar("retry", [*itens, "--simular"], _fila.Fila())
     if command in ("config", "cfg") and getattr(args, "acao", None) == "perfis":
         return _listar_perfis(paths["config_file"], bool(getattr(args, "json", False)))
 
@@ -1581,7 +1745,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     fluxo_fila = command == "fila" or (
         command == "dl"
         and _fila_assistente.TOKEN in _expand_sources(getattr(args, "SOURCE", []))
-    )
+    ) or _retry_e_da_fila(command, args)
     if (
         fluxo_fila
         and first_run

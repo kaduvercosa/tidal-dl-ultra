@@ -816,8 +816,7 @@ def test_video_incompleto_avisa_no_banner() -> None:
     events.desassinar(a.ao_evento)
 
 
-def test_flags_atalho_nos_comandos_que_baixam_e_nao_no_fila() -> None:
-    import pytest
+def test_flags_atalho_nos_comandos_que_baixam_e_no_fila_retry() -> None:
     from tidal_dl.commands import build_parser
 
     parser = build_parser()
@@ -831,10 +830,11 @@ def test_flags_atalho_nos_comandos_que_baixam_e_nao_no_fila() -> None:
         ["--perfil", "casa", "dl", "--atalho", "@fila"],
     ):
         assert parser.parse_args(argv).atalho is True, argv
-    # `fila baixar` não recebe --atalho (como no qobuz): o Long Command é
-    # `dl --atalho @fila`.
-    with pytest.raises(SystemExit):
-        parser.parse_args(["fila", "baixar", "--atalho"])
+    # `fila baixar`/`fila retry` também são Long Commands do Atalho.
+    for argv in (["fila", "baixar", "--atalho"], ["fila", "retry", "--atalho"],
+                 ["retry", "--atalho"], ["retry", "2", "--simular"]):
+        args = parser.parse_args(argv)
+        assert getattr(args, "atalho", False) or getattr(args, "simular", False), argv
 
 
 def test_snapshot_do_resumo_igual_ao_do_qobuz() -> None:
@@ -939,7 +939,7 @@ def test_cli_dl_atalho_arroba_fila_resumo_e_codigo_zero_com_falha(monkeypatch, t
     assert "Fila: 2 links · 1 não baixou" in saida  # link 0/1 não é parcial
     # Parcial já está no bloco do álbum (nome/X/Y/motivo): sem duplicar ID.
     assert "[ LINKS QUE FALHARAM ]" not in saida
-    assert "repetir baixa só a que faltou" in saida
+    assert "rode `tidal-dl retry`: baixa só a que faltou" in saida
     dados = json.loads(saida.strip().splitlines()[-1])
     assert dados["ok"] is False and dados["programa"] == "tidal"
     assert (dados["albuns"], dados["novas"], dados["falhas"]) == (2, 1, 1)

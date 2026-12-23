@@ -11,6 +11,13 @@
 #     adicionar (rápido):  python3 -m tidal_dl.fila adicionar "LINK"
 #     baixar (Long):       tidal-dl dl --atalho @fila
 #     baixar (no a-Shell): tidal-dl fila baixar      (ou: tidal-dl dl @fila)
+#     retry (Long):        tidal-dl retry --atalho   (ou: tidal-dl fila retry)
+#
+#   `retry` baixa de novo só o que faltou/falhou (itens `.falhou`, na
+#   ordem original, um por vez, delegando ao dono/perfil do item);
+#   pendentes intocados, prontas puladas pelo já-existe do dono,
+#   completou sai da fila, faltou continua falho com falta/motivo real
+#   e tentativas+1. `repetir` continua só devolvendo p/ pendente.
 #
 #   `@fila` pode vir junto de links normais: `dl --atalho LINK1 @fila`.
 #
@@ -108,8 +115,12 @@ PROGRAMAS = (PROGRAMA_TIDAL, PROGRAMA_QOBUZ)
 ENV_FILA_DIR = "ULTRA_DL_FILA_DIR"  # muda o lugar da fila única p/ os três
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"  # "1": chamado como delegado da fila
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"  # "i/N": posição na rodada da fila
+ENV_MODO = "ULTRA_DL_FILA_MODO"  # "retry": posição é entre os falhos
+MODO_RETRY = "retry"
+SEM_FALHA = "Nenhuma falha para repetir."  # retry sem falho: texto, código 0
+TITULO_MAX = 32  # banner do iOS: toda tela do retry cabe em 32
 ARQUIVO_MIGRADA = "migrada-para-fila-unica.json"  # marca na pasta antiga
-_CAMPOS_ITEM = ("programa", "perfil", "tentativas", "flags", "motivo", "nome")
+_CAMPOS_ITEM = ("programa", "perfil", "tentativas", "flags", "motivo", "nome", "parcial", "origem_andamento")
 
 SUFIXO_PENDENTE = ".link"
 SUFIXO_ANDAMENTO = ".andamento"
@@ -254,6 +265,157 @@ def rotulo_com_nome(link: str, nome: str = "") -> str:
     if geral is None:
         return link_curto(link)
     return f"{etiqueta_do_tipo(geral[1], geral[0])} {nome or geral[2]}"
+
+
+def _corte_meio(texto: str, limite: int) -> str:
+    """Corta no meio com reticências (começo e fim sobrevivem)."""
+    texto = " ".join(str(texto).split())
+    if len(texto) <= limite:
+        return texto
+    if limite < 5:
+        return texto[: max(limite - 1, 0)] + "…" if limite > 0 else ""
+    resto = limite - 1
+    esquerda = (resto + 1) // 2
+    return texto[:esquerda].rstrip() + "…" + texto[-(resto - esquerda):].lstrip()
+
+
+def encurtar_nome(nome: str, limite: int = TITULO_MAX) -> str:
+    """``Artista — Título`` dentro de ``limite``, orçamento dividido."""
+    texto = " ".join(str(nome or "").split())
+    if len(texto) <= limite:
+        return texto
+    artista, sep, titulo = texto.partition(" — ")
+    if not sep:
+        artista, sep, titulo = texto.partition(" - ")
+    if not sep or not artista or not titulo:
+        return _corte_meio(texto, limite)
+    sobra = limite - len(" — ")
+    if sobra < 2:
+        return _corte_meio(texto, limite)
+    limite_titulo = min(len(titulo), max((sobra * 3 + 4) // 5, sobra - len(artista)))
+    limite_artista = sobra - limite_titulo
+    if limite_artista > len(artista):
+        limite_titulo += limite_artista - len(artista)
+        limite_artista = len(artista)
+    return f"{_corte_meio(artista, limite_artista)} — {_corte_meio(titulo, limite_titulo)}"
+
+
+def titulo_retry(indice: int, total: int, nome: str = "") -> str:
+    """Tela do banner: ``Retry 1/3 · KATSEYE — WILD`` (≤ 32).
+
+    Posição entre os falhos só com mais de 1 (sem ``Retry 1/1``); sem
+    nome conhecido, só a posição (nunca o ID sozinho na tela)."""
+    base = f"Retry {indice}/{total}" if total > 1 else "Retry"
+    limpo = " ".join(str(nome or "").split())
+    if not limpo:
+        return base[:TITULO_MAX]
+    prefixo = f"{base} · "
+    return prefixo + encurtar_nome(limpo, TITULO_MAX - len(prefixo))
+
+
+def titulo_falta(quantidade: int) -> str:
+    """Tela do que falta: ``Retry · falta 1 faixa`` (≤ 32)."""
+    if quantidade <= 1:
+        return "Retry · falta 1 faixa"
+    return f"Retry · faltam {quantidade} faixas"[:TITULO_MAX]
+
+
+def _inteiro_detalhe(dados: Any, chave: str) -> int:
+    valor = dados.get(chave) if isinstance(dados, dict) else None
+    return valor if isinstance(valor, int) and not isinstance(valor, bool) else 0
+
+
+def detalhe_do_json(dados: Any) -> dict[str, Any]:
+    """Detalhe de um item a partir do JSON interno do dono.
+
+    Lido mesmo com código de saída 1 (parcial): nome, novas, já
+    estavam (puladas), prontas/total, faltaram com motivo e o
+    ``completo`` real -- 13/13 prontas sem falha é completo mesmo se
+    o processo saiu 1 (o sucesso não vira falha no retry/resumo)."""
+    detalhe: dict[str, Any] = {
+        "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0, "prontas": 0,
+        "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
+        "completo": False, "login_expirado": False,
+    }
+    if not isinstance(dados, dict):
+        return detalhe
+    itens = [i for i in dados.get("itens") or [] if isinstance(i, dict)] if isinstance(dados.get("itens"), list) else []
+    fonte = itens[0] if len(itens) == 1 else dados
+    if len(itens) > 1:  # discografia/playlist de álbuns: soma, nome do 1º
+        detalhe["nome"] = str(itens[0].get("nome") or "")
+        for item in itens:
+            for chave in ("novas", "prontas", "total", "falhas"):
+                detalhe[chave] += _inteiro_detalhe(item, chave)
+            detalhe["ja_estavam"] += _inteiro_detalhe(item, "puladas") or _inteiro_detalhe(item, "ja_estavam")
+            if isinstance(item.get("faltaram"), list):
+                detalhe["faltaram"].extend(f for f in item["faltaram"] if isinstance(f, dict))
+            if not detalhe["motivo"]:
+                detalhe["motivo"] = str(item.get("motivo") or "")
+    else:
+        detalhe["nome"] = str(fonte.get("nome") or "")
+        detalhe["tipo"] = str(fonte.get("tipo") or "")
+        for chave in ("novas", "prontas", "total", "falhas"):
+            detalhe[chave] = _inteiro_detalhe(fonte, chave)
+        detalhe["ja_estavam"] = _inteiro_detalhe(fonte, "puladas") or _inteiro_detalhe(fonte, "ja_estavam")
+        if isinstance(fonte.get("faltaram"), list):
+            detalhe["faltaram"] = [f for f in fonte["faltaram"] if isinstance(f, dict)]
+        detalhe["motivo"] = str(fonte.get("motivo") or "")
+    if not detalhe["prontas"]:
+        detalhe["prontas"] = detalhe["novas"] + detalhe["ja_estavam"]
+    if not detalhe["total"] and detalhe["prontas"] and detalhe["faltaram"]:
+        detalhe["total"] = detalhe["prontas"] + len(detalhe["faltaram"])
+    if not detalhe["falhas"] and detalhe["faltaram"]:
+        detalhe["falhas"] = len(detalhe["faltaram"])
+    detalhe["completo"] = bool(
+        not detalhe["falhas"]
+        and not detalhe["faltaram"]
+        and detalhe["total"]
+        and detalhe["prontas"] >= detalhe["total"]
+    ) or bool(dados.get("ok") and not detalhe["falhas"] and not detalhe["faltaram"] and (itens or detalhe["total"]))
+    motivo_min = detalhe["motivo"].lower()
+    detalhe["login_expirado"] = any(
+        marca in motivo_min
+        for marca in ("login expirado", "sessão expirada", "sessao expirada", "autenticação expirada", "login ausente")
+    )
+    return detalhe
+
+
+def motivo_do_detalhe(detalhe: dict[str, Any], programa: str = "") -> str:
+    """Motivo real em pt-BR p/ o ``.falhou`` (nunca só ID/código 1)."""
+    faltaram = detalhe.get("faltaram") or []
+    prontas, total = int(detalhe.get("prontas") or 0), int(detalhe.get("total") or 0)
+    motivo = " ".join(str(detalhe.get("motivo") or "").split())
+    nome_programa = _ROTULO_PROGRAMA.get(programa, programa.upper()) if programa else ""
+    if detalhe.get("login_expirado"):
+        base = motivo or "login expirado"
+        if programa == PROGRAMA_TIDAL:
+            return f"{base}: rode `tidal-dl login` e depois `tidal-dl retry`"
+        if programa == PROGRAMA_QOBUZ:
+            return f"{base}: rode `qobuz-dl login` e depois `tidal-dl retry`"
+        return f"{base}: entre de novo no programa dono e rode `tidal-dl retry`"
+    if faltaram:
+        partes = []
+        if total and prontas:
+            partes.append(f"parcial: {prontas}/{total} faixas prontas")
+        elif prontas:
+            partes.append(f"parcial: {prontas} faixa(s) pronta(s)")
+        primeira = faltaram[0] if isinstance(faltaram[0], dict) else {}
+        numero = str(primeira.get("numero") or "").strip()
+        titulo_faixa = str(primeira.get("titulo") or primeira.get("nome") or "").strip()
+        rotulo = f"{numero.zfill(2)} {titulo_faixa}".strip() if numero else titulo_faixa
+        motivo_faixa = " ".join(str(primeira.get("motivo") or "").split()) or motivo
+        falta = f"falta {len(faltaram)} faixa" if len(faltaram) == 1 else f"faltam {len(faltaram)} faixas"
+        if rotulo:
+            falta += f" ({rotulo})"
+        if motivo_faixa:
+            falta += f": {motivo_faixa}"
+        partes.append(falta)
+        return "; ".join(partes)
+    if motivo:
+        return motivo
+    if nome_programa:
+        return f"{nome_programa} não baixou e não informou o motivo"
+    return "não baixou e o programa dono não informou o motivo"
 
 
 def _rede_ligada() -> bool:
@@ -672,6 +834,9 @@ class Item:
     tentativas: int = 0
     flags: list[str] = field(default_factory=list)
     nome_aprendido: str = ""  # nome aprendido (resumo/listar sem depender só do ID)
+    parcial: dict[str, Any] = field(default_factory=dict)  # falta/motivo do parcial
+    origem_andamento: str = ""  # "retry" | "baixar": p/ onde o órfão volta
+    dados: dict[str, Any] = field(default_factory=dict)  # JSON do ultra-core, preservado
 
     @property
     def dono(self) -> str:
@@ -696,6 +861,10 @@ class Resultado:
     # Um registro por link processado, na ordem: {"link", "programa",
     # "ok", "motivo"} -- é o que o resumo final único mostra por item.
     itens: list[dict[str, Any]] = field(default_factory=list)
+    concluidos: list[Item] = field(default_factory=list)  # retry: completaram
+    falhos: list[Item] = field(default_factory=list)  # retry: continuam falhos
+    cancelado: bool = False
+    codigo: int = 0
 
 
 class Fila:
@@ -760,6 +929,15 @@ class Fila:
                     item.motivo = valor
                 elif campo == "nome":
                     item.nome_aprendido = valor
+                elif campo == "parcial":
+                    try:
+                        dados_parcial = json.loads(valor)
+                    except ValueError:
+                        dados_parcial = {}
+                    if isinstance(dados_parcial, dict):
+                        item.parcial = dados_parcial
+                elif campo == "origem_andamento":
+                    item.origem_andamento = valor
             elif not item.motivo:
                 item.motivo = texto  # motivo solto do formato antigo
         return item
@@ -768,14 +946,63 @@ class Fila:
         caminho = os.path.join(pasta or self.dir, nome)
         try:
             with open(caminho, encoding="utf-8") as arquivo:
-                linhas = [linha.rstrip("\n") for linha in arquivo]
+                texto = arquivo.read()
         except OSError:
             return None  # sumiu entre o `listdir` e a leitura
-        return self._item_de_linhas(nome, caminho, estado, linhas)
+        bruto = texto.strip()
+        if bruto.startswith("{"):
+            # Item gravado pelo ultra-core novo (JSON): mesma fila, e os
+            # campos dele são preservados na regravação (ponte/reserva).
+            try:
+                dados = json.loads(bruto)
+            except ValueError:
+                dados = None
+            if isinstance(dados, dict) and str(dados.get("link") or "").strip():
+                item = Item(nome, caminho, str(dados["link"]).strip(), estado)
+                item.programa = str(dados.get("programa") or "").lower()
+                if item.programa not in PROGRAMAS:
+                    item.programa = ""
+                item.perfil = str(dados.get("perfil") or "")
+                item.tentativas = max(0, _inteiro_detalhe(dados, "tentativas"))
+                flags = dados.get("flags")
+                item.flags = [str(f) for f in flags] if isinstance(flags, list) else []
+                item.motivo = str(dados.get("erro") or dados.get("motivo") or "")
+                item.nome_aprendido = str(dados.get("nome") or "")
+                parcial = dados.get("parcial")
+                item.parcial = dict(parcial) if isinstance(parcial, dict) else {}
+                item.origem_andamento = str(dados.get("origem_andamento") or "")
+                item.dados = dict(dados)
+                return item
+        return self._item_de_linhas(nome, caminho, estado, texto.splitlines())
 
     @staticmethod
     def _conteudo(item: Item) -> str:
-        """Texto do arquivo do item (formato igual nos três programas)."""
+        """Texto do arquivo do item (formato igual nos três programas).
+
+        Item vindo do JSON do ultra-core volta em JSON, com os campos
+        dele preservados; os demais seguem nas linhas `campo: valor`
+        da ponte/reserva (o núcleo publicado ainda não tem a fila)."""
+        if item.dados:
+            dados = dict(item.dados)
+            dados.update({
+                "link": item.link,
+                "programa": item.dono,
+                "perfil": item.perfil,
+                "tentativas": item.tentativas,
+                "flags": list(item.flags),
+                "erro": item.motivo,
+            })
+            if item.nome_aprendido:
+                dados["nome"] = item.nome_aprendido
+            if item.parcial:
+                dados["parcial"] = item.parcial
+            else:
+                dados.pop("parcial", None)
+            if item.origem_andamento:
+                dados["origem_andamento"] = item.origem_andamento
+            else:
+                dados.pop("origem_andamento", None)
+            return json.dumps(dados, ensure_ascii=False) + "\n"
         linhas = [item.link]
         dono = item.programa or programa_do_link(item.link)
         if dono:
@@ -792,6 +1019,10 @@ class Fila:
             # Depois do motivo: leitor antigo ignora a linha desconhecida
             # em vez de tomá-la como motivo solto.
             linhas.append("nome: " + " ".join(item.nome_aprendido.split())[:200])
+        if item.parcial:
+            linhas.append("parcial: " + json.dumps(item.parcial, ensure_ascii=False))
+        if item.origem_andamento:
+            linhas.append(f"origem_andamento: {item.origem_andamento}")
         return "\n".join(linhas) + "\n"
 
     def _gravar(self, caminho: str, item: Item) -> None:
@@ -829,13 +1060,18 @@ class Fila:
     # No iPad o banner do Atalho só mostra o botão de parar e o anel (o título
     # não aparece). Quem baixa grava aqui o que o banner diria, e o `listar`
     # (um Execute Command, que roda ao lado do Long Command) mostra na hora.
-    def gravar_andamento(self, titulo: str, nome: str = "") -> None:
+    def gravar_andamento(
+        self, titulo: str, nome: str = "", *, modo: str = "", programa: str = "", posicao: str = ""
+    ) -> None:
         try:
             self._garantir()
             temporario = os.path.join(self.dir, f".tmp-andamento-{uuid.uuid4().hex[:6]}")
             with open(temporario, "w", encoding="utf-8") as arquivo:
                 json.dump(
-                    {"titulo": titulo, "nome": nome, "ts": time.time()},
+                    {
+                        "titulo": titulo, "nome": nome, "ts": time.time(),
+                        "modo": modo, "programa": programa, "posicao": posicao,
+                    },
                     arquivo,
                     ensure_ascii=False,
                 )
@@ -853,6 +1089,9 @@ class Fila:
             return {
                 "titulo": str(dados.get("titulo", "")),
                 "nome": str(dados.get("nome", "")),
+                "modo": str(dados.get("modo", "")),
+                "programa": str(dados.get("programa", "")),
+                "posicao": str(dados.get("posicao", "")),
             }
         except (OSError, ValueError, AttributeError):
             return None  # sem arquivo ou ilegível: não há andamento a mostrar
@@ -960,6 +1199,39 @@ class Fila:
             # Sem nome da API, o trecho legível do próprio link (não inventa).
             return nome_do_slug_qobuz(link)
         return ""
+
+    def nome_do_item(self, item: Item) -> str:
+        """Nome conhecido do item sem rede: aprendido, cache ou slug."""
+        if item.nome_aprendido and not item.nome_aprendido.isdigit():
+            return item.nome_aprendido
+        nome_parcial = str(item.parcial.get("nome") or "")
+        if nome_parcial and not nome_parcial.isdigit():
+            return nome_parcial
+        return self.nome_do_link(item.link, rede=False)
+
+    def guardar_detalhe(self, item: Item, detalhe: dict[str, Any]) -> None:
+        """Grava nome/parcial aprendidos no item (vazio nunca apaga)."""
+        mudou = False
+        nome = " ".join(str(detalhe.get("nome") or "").split())
+        if nome and not nome.isdigit() and nome != item.nome_aprendido:
+            item.nome_aprendido = nome
+            mudou = True
+            geral = chave_geral(item.link)
+            if geral is not None:
+                self.guardar_nome(f"{geral[0]}:{geral[1]}:{geral[2]}", nome)
+        parcial = {
+            chave: detalhe[chave]
+            for chave in ("nome", "tipo", "novas", "ja_estavam", "falhas", "prontas", "total", "faltaram", "motivo")
+            if detalhe.get(chave)
+        }
+        if parcial and parcial != item.parcial:
+            item.parcial = parcial
+            mudou = True
+        if mudou and item.caminho and os.path.exists(item.caminho):
+            try:
+                self._gravar(item.caminho, item)
+            except OSError:
+                pass  # detalhe é enfeite p/ resumo/listar; a fila segue
 
     def _base_nova(self) -> str:
         """Nome ordenável estritamente depois dos que já estão na fila.
@@ -1084,8 +1356,36 @@ class Fila:
                 continue  # outro consumidor foi mais rápido
             item.caminho, item.estado = destino, "andamento"
             item.nome = os.path.basename(destino)
+            item.origem_andamento = "baixar"
+            try:
+                self._gravar(item.caminho, item)
+            except OSError:
+                pass
             return item
         return None
+
+    def reivindicar_falho(self, item: Item) -> Item | None:
+        """Pega um `.falhou` específico p/ o retry (vira `.andamento`).
+
+        Posição original preservada; pendentes nunca são tocados. Se o
+        sistema matar o retry, o órfão volta a `.falhou` (origem
+        gravada), não a pendente."""
+        if item.estado != "falhou":
+            return None
+        destino = item.caminho[: -len(SUFIXO_FALHOU)] + SUFIXO_ANDAMENTO
+        try:
+            os.rename(item.caminho, destino)
+        except OSError:
+            return None  # sumiu ou outra porta pegou: segue p/ o próximo
+        reivindicado = self._ler(os.path.basename(destino), "andamento") or item
+        reivindicado.caminho, reivindicado.estado = destino, "andamento"
+        reivindicado.nome = os.path.basename(destino)
+        reivindicado.origem_andamento = MODO_RETRY
+        try:
+            self._gravar(reivindicado.caminho, reivindicado)
+        except OSError:
+            pass
+        return reivindicado
 
     def _mover(self, item: Item, sufixo_novo: str, estado: str) -> None:
         raiz, _ = os.path.splitext(item.caminho)
@@ -1102,21 +1402,28 @@ class Fila:
 
     def devolver(self, item: Item) -> None:
         """Volta à fila (comando interrompido no meio do link)."""
+        item.origem_andamento = ""
         try:
+            self._gravar(item.caminho, item)
             self._mover(item, SUFIXO_PENDENTE, "pendente")
         except OSError:
             pass  # o arquivo já foi movido ou apagado por outro comando: a fila já está certa
 
-    def falhar(self, item: Item, motivo: str = "") -> None:
+    def falhar(self, item: Item, motivo: str = "", *, quantidade: int = 1) -> None:
         try:
-            item.motivo = " ".join(motivo.split())[:200] or item.motivo
-            item.tentativas += 1
+            item.motivo = " ".join(motivo.split())[:300] or item.motivo
+            item.tentativas += max(0, quantidade)
+            item.origem_andamento = ""
             if not item.programa:
                 item.programa = item.dono
             self._gravar(item.caminho, item)
             self._mover(item, SUFIXO_FALHOU, "falhou")
         except OSError:
             pass  # o arquivo sumiu: o link já não está na fila, não há o que marcar
+
+    def devolver_falho(self, item: Item, motivo: str = "") -> None:
+        """Volta a `.falhou` sem somar tentativa (Ctrl+C no retry)."""
+        self.falhar(item, motivo, quantidade=0)
 
     def registrar_falho(self, link: str, motivo: str = "", perfil: str = "") -> None:
         """Link dado na linha de comando que falhou: `repetir` também o traz."""
@@ -1174,10 +1481,13 @@ class Fila:
         return None
 
     def recuperar_andamento(self) -> int:
-        """Links que ficaram `.andamento` de um comando morto voltam à fila."""
+        """`.andamento` órfão volta à origem: baixar→pendente, retry→falho."""
         total = 0
         for item in self.em_andamento():
-            self.devolver(item)
+            if item.origem_andamento == MODO_RETRY:
+                self.devolver_falho(item)
+            else:
+                self.devolver(item)
             total += 1
         return total
 
@@ -1186,6 +1496,8 @@ class Fila:
         total = 0
         for item in self.falhos():
             try:
+                item.origem_andamento = ""
+                self._gravar(item.caminho, item)
                 self._mover(item, SUFIXO_PENDENTE, "pendente")
                 total += 1
             except OSError:
@@ -1445,7 +1757,7 @@ def instrucao_instalacao(programa: str) -> str:
     info = _INFO_PROGRAMA[programa]
     return (
         f"{info['nome']} não instalado; instale com: "
-        f"pip install {info['pacote']} (depois: repetir)"
+        f"pip install {info['pacote']} (depois: tidal-dl retry)"
     )
 
 
@@ -1473,7 +1785,7 @@ def sem_subprocesso() -> bool:
 
 
 def _ambiente_delegado(
-    perfil: str, posicao: str, atalho: bool, diretorio: str
+    perfil: str, posicao: str, atalho: bool, diretorio: str, modo: str = ""
 ) -> dict[str, str]:
     """Ambiente do delegado: sessão externa só no modo Atalho (no terminal
     ela ligaria o modo Atalho no filho e o código de saída deixaria de
@@ -1486,9 +1798,14 @@ def _ambiente_delegado(
         ambiente[ENV_SESSAO] = "1"
         if posicao:
             ambiente[ENV_POSICAO] = posicao
+        if modo:
+            ambiente[ENV_MODO] = modo
+        else:
+            ambiente.pop(ENV_MODO, None)
     else:
         ambiente.pop(ENV_SESSAO, None)
         ambiente.pop(ENV_POSICAO, None)
+        ambiente.pop(ENV_MODO, None)
     if diretorio:
         ambiente[ENV_FILA_DIR] = diretorio
     return ambiente
@@ -1516,25 +1833,32 @@ def _resultado_delegacao(
     e falhas é parcial (volta p/ `.falhou`, `repetir` baixa só o que
     faltou), nunca descarte nem "saiu com código 1" no resumo. O código
     fica só no campo interno `codigo`."""
-    ok = codigo == 0 and (dados is None or bool(dados.get("ok", True)))
-    prontas = int((dados or {}).get("prontas") or 0)
-    total = int((dados or {}).get("total") or 0)
-    falhas = int((dados or {}).get("falhas") or 0)
+    detalhe = detalhe_do_json(dados)
+    # JSON completo (13/13, sem falha) vence código 1: sucesso completo
+    # não vira falha nem some com o motivo (caso real do Atalho).
+    ok = bool(detalhe["completo"]) or (
+        codigo == 0 and (dados is None or bool(dados.get("ok", True)))
+    )
+    prontas = int((dados or {}).get("prontas") or 0) or int(detalhe["prontas"])
+    total = int((dados or {}).get("total") or 0) or int(detalhe["total"])
+    falhas = int((dados or {}).get("falhas") or 0) or int(detalhe["falhas"])
     parcial = bool(not ok and prontas and (falhas or (total and total > prontas)))
     motivo = ""
     if not ok:
         nome_programa = _INFO_PROGRAMA[programa]["nome"]
-        detalhe = str((dados or {}).get("motivo") or "").strip()
-        if parcial and total:
+        detalhe_txt = str((dados or {}).get("motivo") or "").strip() or str(detalhe["motivo"])
+        if detalhe["faltaram"] or detalhe["login_expirado"]:
+            motivo = motivo_do_detalhe(detalhe, programa)
+        elif parcial and total:
             motivo = f"parcial: {prontas}/{total} prontas"
-            if detalhe:
-                motivo += f" · {detalhe}"
+            if detalhe_txt:
+                motivo += f" · {detalhe_txt}"
         elif falhas:
             motivo = f"{nome_programa}: {falhas} falha(s)"
-            if detalhe:
-                motivo += f" · {detalhe}"
-        elif detalhe:
-            motivo = f"{nome_programa}: {detalhe}"
+            if detalhe_txt:
+                motivo += f" · {detalhe_txt}"
+        elif detalhe_txt:
+            motivo = f"{nome_programa}: {detalhe_txt}"
         else:
             motivo = f"{nome_programa}: não concluiu"
     return {
@@ -1543,6 +1867,7 @@ def _resultado_delegacao(
         "dados": dados,
         "motivo": motivo,
         "parcial": parcial,
+        "detalhe": detalhe,
     }
 
 
@@ -1555,6 +1880,7 @@ def delegar(
     atalho: bool = False,
     diretorio: str = "",
     extra: Iterable[str] = (),
+    modo: str = "",
     executar: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """Chama o programa dono e devolve o resultado da delegação.
@@ -1575,7 +1901,7 @@ def delegar(
     if comando is None:
         raise ProgramaAusente(instrucao_instalacao(programa))
     argv = [*comando, *_argv_delegado(link, perfil, atalho, extra)]
-    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio)
+    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio, modo)
     rodar = executar or subprocess.run
     try:
         if atalho:
@@ -1603,6 +1929,7 @@ async def delegar_no_processo(
     atalho: bool = False,
     diretorio: str = "",
     extra: Iterable[str] = (),
+    modo: str = "",
 ) -> dict[str, Any]:
     """Delegação sem subprocesso (iOS/a-Shell): o dono roda neste processo.
 
@@ -1621,7 +1948,7 @@ async def delegar_no_processo(
     if importlib.util.find_spec(modulo) is None:
         raise ProgramaAusente(instrucao_instalacao(programa))
     argv = _argv_delegado(link, perfil, atalho, extra)
-    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio)
+    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio, modo)
     env_antigo = dict(os.environ)
     argv_antigo = list(sys.argv)
     foto: dict[str, Any] = {}
@@ -1720,6 +2047,7 @@ async def consumir(
     batimento: float = BATIMENTO_S,
     baixar_item: Callable[[str, Item | None, int, int], Awaitable[Any]] | None = None,
     simular: bool = False,
+    detalhe_de: Callable[[Item | None], dict[str, Any]] | None = None,
 ) -> Resultado:
     """Baixa os links dados e depois esvazia a fila única, um link por vez.
 
@@ -1794,10 +2122,20 @@ async def consumir(
             except Exception as exc:
                 motivo = f"{type(exc).__name__}: {exc}"
                 logger.warning("Falha ao baixar %s: %s", link_curto(link), exc)
-            if not motivo and problemas is not None and problemas() > antes:
-                motivo = "faixas com falha ou álbum incompleto"
+            detalhe = detalhe_de(item) if detalhe_de is not None else {}
+            if detalhe.get("completo"):
+                motivo = ""  # 13/13 pronto não vira falha por código/contador
+            elif not motivo and problemas is not None and problemas() > antes:
+                motivo = (
+                    motivo_do_detalhe(detalhe, programa)
+                    if detalhe.get("faltaram") or detalhe.get("motivo")
+                    else "faixas com falha ou álbum incompleto"
+                )
             resultado.itens.append(
-                {"link": link, "programa": programa, "ok": not motivo, "motivo": motivo}
+                {
+                    "link": link, "programa": programa, "ok": not motivo,
+                    "motivo": motivo, "detalhe": detalhe,
+                }
             )
             if motivo:
                 resultado.falharam.append(link)
@@ -1823,8 +2161,245 @@ async def consumir(
     return resultado
 
 
+def selecionar_falhos(
+    fila: Fila, somente: int | None = None, *, simular: bool = False
+) -> tuple[list[tuple[int, Item]], int]:
+    """``[(posição entre os falhos, item)]`` e total de falhos.
+
+    Simular é só leitura: órfão de retry morto conta como falho sem
+    mover nada (com consumidor ativo, `.andamento` é download em
+    curso e não entra). Fora da simulação, quem chama recupera o
+    órfão antes (sob a marca `ativo`)."""
+    if simular:
+        orfaos = (
+            []
+            if fila.esta_ativo()
+            else [i for i in fila.em_andamento() if i.origem_andamento == MODO_RETRY]
+        )
+        falhos = sorted([*fila.falhos(), *orfaos], key=lambda i: i.nome)
+    else:
+        falhos = fila.falhos()
+    total = len(falhos)
+    if somente is None:
+        return list(enumerate(falhos, start=1)), total
+    if 1 <= somente <= total:
+        return [(somente, falhos[somente - 1])], total
+    return [], total
+
+
+def falta_conhecida(item: Item) -> int:
+    """Quantas faixas faltavam no parcial gravado (0 = desconhecido)."""
+    faltaram = item.parcial.get("faltaram")
+    if isinstance(faltaram, list) and faltaram:
+        return len(faltaram)
+    total, prontas = _inteiro_detalhe(item.parcial, "total"), _inteiro_detalhe(item.parcial, "prontas")
+    return total - prontas if total > prontas else 0
+
+
+async def consumir_falhos(
+    baixar_item: Callable[[Item, int, int], Awaitable[Any]],
+    fila: Fila | None = None,
+    *,
+    somente: int | None = None,
+    ao_link: Callable[[Item, int, int], None] | None = None,
+    problemas: Callable[[], int] | None = None,
+    detalhe_de: Callable[[Item], dict[str, Any]] | None = None,
+    batimento: float = BATIMENTO_S,
+) -> Resultado:
+    """Retry: baixa de novo só os `.falhou`, um por vez, ordem original.
+
+    Pendentes intocados; uma passada por item. Completou (inclusive
+    JSON completo mesmo com código/problemas), sai da fila; faltou,
+    continua `.falhou` com falta/motivo real e tentativas+1; login/
+    dono ausente fica falho com instrução e os demais seguem; Ctrl+C
+    devolve o atual a falho sem somar tentativa. Levanta
+    `FilaOcupada` com outro consumidor ativo (avisa sem mexer) e
+    `ValueError` se `somente` não apontar p/ um falho existente."""
+    f = fila or Fila()
+    f.migrar_antigas()
+    if f.esta_ativo():
+        raise FilaOcupada(
+            "Outro download da fila já está rodando "
+            f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
+        )
+    selecionados, total = selecionar_falhos(f, somente)
+    # Órfão de retry só aparece depois de recuperar; selecionar de novo
+    # se a recuperação trouxe falho que a 1ª leitura não viu.
+    if f.recuperar_andamento():
+        selecionados, total = selecionar_falhos(f, somente)
+    if somente is not None and total and not selecionados:
+        raise ValueError(
+            f"retry {somente} não existe: a fila tem {total} falha(s) "
+            f"(use tidal-dl retry 1..{total} ou tidal-dl retry para todas)"
+        )
+    f.marcar_ativo()
+
+    async def _bater() -> None:
+        while True:
+            await asyncio.sleep(batimento)
+            f.marcar_ativo()
+
+    coracao = asyncio.get_running_loop().create_task(_bater())
+    resultado = Resultado()
+    try:
+        for posicao, original in selecionados:
+            item = f.reivindicar_falho(original)
+            if item is None:
+                continue  # sumiu/foi pego por outra porta: segue
+            resultado.links += 1
+            if ao_link is not None:
+                ao_link(item, posicao, total)
+            antes = problemas() if problemas is not None else 0
+            motivo = ""
+            try:
+                await baixar_item(item, posicao, total)
+            except (asyncio.CancelledError, KeyboardInterrupt):
+                f.devolver_falho(item)
+                resultado.cancelado = True
+                resultado.codigo = 130
+                resultado.falhos.append(item)
+                raise
+            except Exception as exc:
+                motivo = str(exc) or f"{type(exc).__name__}: {exc}"
+                logger.warning("Retry falhou em %s: %s", link_curto(item.link), exc)
+            detalhe = detalhe_de(item) if detalhe_de is not None else {}
+            completo = bool(detalhe.get("completo"))
+            if completo:
+                motivo = ""  # sucesso completo não vira falha
+            elif not motivo and problemas is not None and problemas() > antes:
+                motivo = (
+                    motivo_do_detalhe(detalhe, item.dono)
+                    if detalhe.get("faltaram") or detalhe.get("motivo")
+                    else "faixas com falha ou álbum incompleto"
+                )
+            registro = {
+                "link": item.link, "programa": item.dono,
+                "ok": not motivo, "motivo": motivo, "detalhe": detalhe,
+            }
+            resultado.itens.append(registro)
+            if motivo:
+                f.falhar(item, motivo)
+                resultado.falharam.append(item.link)
+                resultado.falhos.append(item)
+                if not resultado.codigo:
+                    resultado.codigo = 1
+            else:
+                item.parcial = {}
+                f.concluir(item)
+                resultado.concluidos.append(item)
+    finally:
+        coracao.cancel()
+        f.limpar_ativo()
+        f.limpar_andamento()
+    return resultado
+
+
+def _duracao_texto(segundos: float) -> str:
+    total = int(segundos)
+    if total < 1:
+        return ""
+    if total < 60:
+        return f"{total} s"
+    return f"{total // 60} min {total % 60:02d} s"
+
+
+def resumo_retry_texto(
+    resultado: Resultado,
+    fila: Fila,
+    detalhes: dict[int, dict[str, Any]] | None = None,
+    duracoes: dict[int, float] | None = None,
+) -> str:
+    """Resumo final do retry, só texto puro (terminal e Atalho).
+
+    ``✓ Retry · 13/13 faixas``, bloco por item com programa/tipo/
+    nome e novas/já estavam; se faltar, faixa e motivo reais e a
+    indicação de rodar `tidal-dl retry` de novo depois."""
+    detalhes = detalhes or {}
+    duracoes = duracoes or {}
+    concluidos, falhos = resultado.concluidos, resultado.falhos
+
+    def det(item: Item) -> dict[str, Any]:
+        return detalhes.get(id(item), {})
+
+    prontas = sum(int(det(i).get("prontas") or 0) for i in concluidos + falhos)
+    total_faixas = sum(int(det(i).get("total") or 0) for i in concluidos + falhos)
+    if resultado.cancelado:
+        primeira = "⚠ Retry interrompido"
+        if concluidos:
+            primeira += f": {len(concluidos)} link(s) completos"
+    elif not falhos and total_faixas and prontas >= total_faixas:
+        primeira = f"✓ Retry · {total_faixas}/{total_faixas} faixas"
+    elif not falhos:
+        primeira = f"✓ Retry · {len(concluidos)} link(s) completos"
+    elif concluidos or prontas:
+        primeira = "⚠ Retry parcial"
+        primeira += (
+            f" · {prontas}/{total_faixas} faixas" if total_faixas
+            else f": {len(concluidos)} de {resultado.links} link(s) completos"
+        )
+    else:
+        primeira = f"⚠ Retry · 0 de {resultado.links} link(s) completos"
+    linhas = [primeira, ""]
+    for completo, itens in ((True, concluidos), (False, falhos)):
+        for item in itens:
+            detalhe = det(item)
+            nome = str(detalhe.get("nome") or "") or fila.nome_do_item(item)
+            rotulo = rotulo_com_nome(item.link, nome if nome and not nome.isdigit() else "")
+            etiqueta, _, resto = rotulo.partition("] ")
+            sinal = "✓" if completo else "⚠"
+            cabeca = f"{etiqueta}] {sinal} {resto}" if resto else f"{sinal} {rotulo}"
+            partes: list[str] = []
+            novas, ja = int(detalhe.get("novas") or 0), int(detalhe.get("ja_estavam") or 0)
+            if completo:
+                if novas:
+                    partes.append(f"{novas} nova" if novas == 1 else f"{novas} novas")
+                if ja:
+                    partes.append(f"{ja} já estava" if ja == 1 else f"{ja} já estavam")
+                if not partes and detalhe.get("total"):
+                    partes.append(f"{detalhe['total']}/{detalhe['total']} faixas")
+            else:
+                if detalhe.get("total") and detalhe.get("prontas"):
+                    partes.append(f"{detalhe['prontas']}/{detalhe['total']} faixas")
+                faltaram = detalhe.get("faltaram") or []
+                if faltaram:
+                    partes.append(
+                        f"falta {len(faltaram)} faixa" if len(faltaram) == 1
+                        else f"faltam {len(faltaram)} faixas"
+                    )
+                if novas:
+                    partes.append(f"{novas} nova" if novas == 1 else f"{novas} novas")
+                if ja:
+                    partes.append(f"{ja} já estava" if ja == 1 else f"{ja} já estavam")
+                if not faltaram and item.motivo:
+                    partes.append(item.motivo)
+            tempo = _duracao_texto(duracoes.get(id(item), 0.0))
+            if tempo:
+                partes.append(tempo)
+            linhas.append(cabeca)
+            if partes:
+                linhas.append("  " + " · ".join(partes))
+            for falta in (detalhe.get("faltaram") or [])[:10]:
+                if not isinstance(falta, dict):
+                    continue
+                numero = str(falta.get("numero") or "").strip()
+                titulo_faixa = str(falta.get("titulo") or falta.get("nome") or "").strip()
+                rotulo_faixa = f"{numero.zfill(2)} {titulo_faixa}".strip() if numero else titulo_faixa
+                motivo_faixa = str(falta.get("motivo") or "").strip()
+                texto = "  falhou"
+                if rotulo_faixa:
+                    texto += f": {rotulo_faixa}"
+                if motivo_faixa:
+                    texto += f" — {motivo_faixa}"
+                linhas.append(texto)
+    if falhos and not resultado.cancelado:
+        linhas += ["", "rode `tidal-dl retry` de novo depois para tentar o que faltou."]
+    elif resultado.cancelado:
+        linhas += ["", "O item interrompido continua falho: rode `tidal-dl retry` para tentar de novo."]
+    return "\n".join(linhas)
+
+
 # ----------------------------------------------------------------------------
-# Linha de comando:  python3 -m tidal_dl.fila adicionar|listar|nome|repetir|limpar|remover
+# Linha de comando:  python3 -m tidal_dl.fila adicionar|listar|nome|repetir|retry|limpar|remover
 # ----------------------------------------------------------------------------
 def _texto_adicao(adicao: Adicao, nome: str = "") -> str:
     rotulo = rotulo_com_nome(adicao.link, nome)
@@ -1900,7 +2475,11 @@ def _comando_listar(fila: Fila) -> int:
         estado = "Nenhum download rodando."
     linhas = [f"{_rotulo_accent('Fila')}: {' · '.join(partes)}", estado]
     if ao_vivo:
-        linhas.append(f"Agora: {ao_vivo['nome'] or ao_vivo['titulo']}")
+        posicao = ao_vivo.get("posicao") or ""
+        total_pos = posicao.partition("/")[2]
+        rotulo_modo = "Retry" if ao_vivo.get("modo") == MODO_RETRY else "Fila"
+        prefixo = f"{rotulo_modo} {posicao} · " if posicao and total_pos not in ("", "1") else ""
+        linhas.append(f"Agora: {prefixo}{ao_vivo['nome'] or ao_vivo['titulo']}")
         if ao_vivo["nome"] and ao_vivo["titulo"]:
             linhas.append(f"       {ao_vivo['titulo']}")
     fim_da_rede = time.monotonic() + LISTAR_ORCAMENTO_S
@@ -1945,7 +2524,7 @@ def _comando_nome(fila: Fila, links: list[str]) -> int:
     return 0
 
 
-ACOES = ("adicionar", "listar", "nome", "repetir", "limpar", "remover")
+ACOES = ("adicionar", "listar", "nome", "repetir", "retry", "limpar", "remover")
 LIMPAR_OPCOES = ("tudo", "falhos", "pendentes")
 
 
@@ -1953,6 +2532,88 @@ def _comando_repetir(fila: Fila) -> int:
     total = fila.repetir()
     print(f"{total} link(s) voltaram para a fila.")
     return 0
+
+
+def _parse_retry(argumentos: list[str]) -> tuple[int | None, bool, bool, bool] | None:
+    """``retry [N] [--atalho] [--atalho-json] [--simular]`` ou None (uso)."""
+    somente: int | None = None
+    atalho = atalho_json = simular = False
+    for arg in argumentos:
+        if arg == "--atalho":
+            atalho = True
+        elif arg == "--atalho-json":
+            atalho = atalho_json = True
+        elif arg == "--simular":
+            simular = True
+        elif arg.isdigit() and somente is None and int(arg) >= 1:
+            somente = int(arg)
+        else:
+            return None
+    return somente, atalho, atalho_json, simular
+
+
+def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
+    """`retry --simular`: lista o que tentaria, sem baixar nem mexer.
+
+    Só leitura (vale mesmo com outro consumidor ativo); sem falha, o
+    mesmo texto do retry de verdade."""
+    selecionados, total = selecionar_falhos(fila, somente, simular=True)
+    if not total:
+        print(SEM_FALHA)
+        return 0
+    if somente is not None and not selecionados:
+        print(
+            f"retry {somente} não existe: a fila tem {total} falha(s) "
+            f"(use tidal-dl retry 1..{total} ou tidal-dl retry para todas)",
+            file=sys.stderr,
+        )
+        return 2
+    ativo = perfil_ativo()
+    for posicao, item in selecionados:
+        titulo = titulo_retry(posicao, total, fila.nome_do_item(item))
+        falta = falta_conhecida(item)
+        detalhe_falta = f" · {titulo_falta(falta).removeprefix('Retry · ')}" if falta else ""
+        if item.dono == PROGRAMA_TIDAL and item.perfil == ativo:
+            destino = "baixaria aqui (Tidal)"
+        elif comando_do_programa(item.dono) is None:
+            destino = f"{_INFO_PROGRAMA[item.dono]['nome']} não instalado (continuaria falho)"
+        else:
+            destino = f"delegaria ao {_INFO_PROGRAMA[item.dono]['nome']}"
+        if item.perfil:
+            destino += f" (perfil {item.perfil})"
+        print(f"{titulo}{detalhe_falta} · {destino}")
+    return 0
+
+
+def _comando_retry(fila: Fila, argumentos: list[str]) -> int:
+    """`python3 -m tidal_dl.fila retry`: mesma fila, pelo programa.
+
+    A porta leve só lista na simulação; baixar (nativo/delegado, com
+    login do perfil do item) é do `tidal-dl fila retry`, importado
+    tardiamente p/ o `adicionar` continuar leve."""
+    parse = _parse_retry(argumentos)
+    if parse is None:
+        return _uso("Uso: tidal-dl fila retry [N] [--atalho] [--simular]")
+    somente, _atalho, _json, simular = parse
+    if simular:
+        return _comando_retry_simular(fila, somente)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:  # já dentro do programa: quem chama roteia p/ o fluxo online
+        return _uso("Uso: tidal-dl fila retry [N] [--atalho] [--simular]")
+    anterior = os.environ.get(ENV_FILA_DIR)
+    os.environ[ENV_FILA_DIR] = fila.dir
+    try:
+        from tidal_dl.cli import async_main
+
+        return asyncio.run(async_main(["fila", "retry", *argumentos]))
+    finally:
+        if anterior is None:
+            os.environ.pop(ENV_FILA_DIR, None)
+        else:
+            os.environ[ENV_FILA_DIR] = anterior
 
 
 def _comando_remover(fila: Fila, alvo: str) -> int:
@@ -2027,6 +2688,8 @@ def executar(
         if len(itens) > 1 or o_que not in LIMPAR_OPCOES:
             return _uso(f"Uso: tidal-dl fila limpar [{' | '.join(LIMPAR_OPCOES)}]")
         return _comando_limpar(f, o_que)
+    if acao == "retry":
+        return _comando_retry(f, itens)
     if acao in ("listar", "repetir"):
         if itens:
             return _uso(f"Uso: tidal-dl fila {acao} (sem argumentos)")
@@ -2058,6 +2721,11 @@ def main(argv: list[str] | None = None) -> int:
     nm = sub.add_parser("nome", help="mostra o tipo, o artista e o título de um link")
     nm.add_argument("LINK", nargs="+")
     sub.add_parser("repetir", help="devolve à fila os links que falharam")
+    ret = sub.add_parser("retry", help="baixa de novo só o que faltou/falhou na fila")
+    ret.add_argument("N", nargs="?", help="só o N-ésimo falho da lista")
+    ret.add_argument("--atalho", action="store_true", help="modo Atalho do iOS (texto puro)")
+    ret.add_argument("--atalho-json", action="store_true", help="resumo com linha JSON interna")
+    ret.add_argument("--simular", action="store_true", help="lista o que tentaria, sem baixar")
     lim = sub.add_parser("limpar", help="apaga links da fila")
     lim.add_argument(
         "o_que",
@@ -2078,6 +2746,15 @@ def main(argv: list[str] | None = None) -> int:
         return executar("limpar", [args.o_que], fila)
     if args.acao == "remover":
         return executar("remover", [args.alvo], fila)
+    if args.acao == "retry":
+        extras = [args.N] if args.N else []
+        if args.atalho:
+            extras.append("--atalho")
+        if args.atalho_json:
+            extras.append("--atalho-json")
+        if args.simular:
+            extras.append("--simular")
+        return executar("retry", extras, fila)
     return executar(args.acao, (), fila)
 
 

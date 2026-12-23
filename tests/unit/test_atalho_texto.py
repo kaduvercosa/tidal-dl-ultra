@@ -569,9 +569,9 @@ def test_cli_fila_erros_texto_e_codigos(capsys):
         assert saida.out == "", argumentos
         assert_texto_puro(saida.err)
         assert saida.err.strip(), argumentos
-    # Ação desconhecida e --atalho no fila: argparse, stderr, código 2
-    # (o banner do Atalho é só do dl --atalho @fila, como documentado).
-    for argumentos in (["fila", "inventada"], ["fila", "baixar", "--atalho"]):
+    # Ação desconhecida: argparse, stderr, código 2. (`fila baixar
+    # --atalho` e `fila retry --atalho` são Long Commands válidos.)
+    for argumentos in (["fila", "inventada"],):
         with pytest.raises(SystemExit) as erro:
             asyncio.run(cli.async_main(argumentos))
         assert erro.value.code == 2, argumentos
@@ -664,7 +664,7 @@ def test_cli_dl_atalho_fila_falha_resumo_texto_codigo_zero(tidal_falso, capsys):
     assert "⚠ Art — Disco" in saida.out
     assert "motivo:" in saida.out
     assert "[ LINKS QUE FALHARAM ]" not in saida.out
-    assert 'volta à fila com "repetir"' in saida.out
+    assert "rode `tidal-dl retry` para baixar o que faltou." in saida.out
     assert [i.link for i in f.falhos()] == [T1]
 
 
