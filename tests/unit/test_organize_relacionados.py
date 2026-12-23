@@ -850,3 +850,135 @@ def test_link_alvo_unicode_decomposto_bloqueia(tmp_path, monkeypatch):
     assert resultado["moved"] == 0
     assert (pasta / "Café.flac").is_file()
     assert any("não quebrar o link" in e["reason"] for e in resultado["error_details"])
+
+
+def test_hardlink_caixa_distinta_volume_sensivel_nao_bloqueia(tmp_path):
+    # Paridade com o qobuz PR #96 (devin): em volume sensível à caixa,
+    # duas entradas hardlink que só diferem na caixa são entradas
+    # distintas — atalho para a que já está no nome correto continua
+    # válido quando a outra renomeia, mesmo com samefile confirmando o
+    # mesmo arquivo.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "Art" / "Alb"
+    _flac(pasta / "01. Um.FLAC", _tags("Um", "1"))
+    try:
+        os.link(pasta / "01. Um.FLAC", pasta / "01. um.flac")
+        os.symlink("01. Um.FLAC", pasta / "favorita.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem hardlink/symlink neste sistema")
+    if not {"01. Um.FLAC", "01. um.flac"} <= set(os.listdir(pasta)):
+        pytest.skip("volume ignora caixa: entradas distintas não coexistem")
+
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title}")
+    assert resultado["errors"] == 0
+    assert resultado["moved"] == 1
+    assert (pasta / "01. Um.flac").is_file()  # renomeada (extensão preservada)
+    assert (pasta / "01. Um.FLAC").is_file()  # entrada do atalho, intacta
+    assert os.path.islink(pasta / "favorita.flac")
+    assert os.path.exists(pasta / "favorita.flac")  # atalho continua válido
+
+
+def test_letras_caixa_distinta_bloqueia_so_o_album(tmp_path):
+    # Devin PR #142: liberada a renomeação do hardlink, duas letras que
+    # só diferem na caixa não podem ser confundidas — o destino
+    # "01. Um.lrc" está ocupado por entrada distinta que não sai do
+    # lugar, então o álbum bloqueia no plano (sem abortar/reverter os
+    # outros álbuns na execução).
+    raiz = tmp_path / "musica"
+    pasta = raiz / "Art" / "Alb"
+    _flac(pasta / "01. Um.FLAC", _tags("Um", "1"))
+    try:
+        os.link(pasta / "01. Um.FLAC", pasta / "01. um.flac")
+        os.symlink("01. Um.FLAC", pasta / "favorita.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem hardlink/symlink neste sistema")
+    if not {"01. Um.FLAC", "01. um.flac"} <= set(os.listdir(pasta)):
+        pytest.skip("volume ignora caixa: entradas distintas não coexistem")
+    (pasta / "01. um.lrc").write_text("letra que moveria", encoding="utf-8")
+    (pasta / "01. Um.lrc").write_text("letra que fica", encoding="utf-8")
+    outro = raiz / "velho" / "outro"
+    _flac(outro / "velha.flac", _tags("Outra", "1", ALBUM="Outro"))
+
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title}")
+    # Álbum do conflito intacto, com erro de destino ocupado...
+    assert (pasta / "01. um.flac").is_file()
+    assert (pasta / "01. Um.lrc").read_text(encoding="utf-8") == "letra que fica"
+    assert any("destino já existe" in e["reason"] for e in resultado["error_details"])
+    # ...e o outro álbum organizado normalmente.
+    assert (raiz / "Art" / "Outro" / "01. Outra.flac").is_file()
+
+
+def test_capa_pasta_so_muda_caixa_apfs_nao_bloqueia(tmp_path):
+    # Devin PR #142 rodada 2: no APFS que ignora caixa, "alb" e "Alb"
+    # são a mesma pasta; a capa com o mesmo nome é a própria entrada
+    # planejada, não um destino ocupado por terceiro.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "Art" / "alb"
+    _flac(pasta / "velha.flac", _tags("Um", "1"))
+    (pasta / "cover.jpg").write_bytes(b"capa")
+    try:
+        # Alias da mesma pasta, como alb/Alb no APFS que ignora caixa.
+        os.symlink(pasta, raiz / "Art" / "Alb", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title}")
+    assert resultado["errors"] == 0
+    assert (raiz / "Art" / "Alb" / "01. Um.flac").is_file()
+    assert (raiz / "Art" / "Alb" / "cover.jpg").read_bytes() == b"capa"
+
+
+def test_troca_pasta_so_caixa_apfs_desfaz(tmp_path):
+    # Devin PR #142 rodada 3: troca de nomes em alb com destinos em
+    # Alb (mesma pasta no APFS) organiza, e o undo tem que reconhecer
+    # que quem ocupa cada origem é a outra faixa, que sai na primeira
+    # fase — sem acusar conflito nas duas.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "Art" / "alb"
+    _flac(pasta / "01. Um.flac", _tags("Dois", "2"))
+    _flac(pasta / "02. Dois.flac", _tags("Um", "1"))
+    try:
+        os.symlink(pasta, raiz / "Art" / "Alb", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title}")
+    assert resultado["errors"] == 0
+    assert resultado["moved"] == 2
+    desfeito = undo_run(str(tmp_path / "config"), "last")
+    assert desfeito is not None
+    assert desfeito.get("conflict", 0) == 0
+    assert desfeito["restored"] == 2
+    assert (pasta / "01. Um.flac").is_file()
+    assert (pasta / "02. Dois.flac").is_file()
+
+
+def test_troca_caixa_windows_undo_sem_conflito(tmp_path, monkeypatch):
+    # Devin PR #142 rodada 4: no NTFS que ignora caixa, a origem
+    # "01. um.flac" resolve para a entrada "01. Um.flac" da outra
+    # faixa da troca; o undo reconhece a mesma entrada (grafia da
+    # origem ausente na listagem + samefile) em vez de acusar
+    # conflito nas duas. Simulado sobre volume sensível com dry-run.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "Art" / "Alb"
+    _flac(pasta / "01. um.flac", _tags("Dois", "2"))
+    _flac(pasta / "02. Dois.flac", _tags("Um", "1"))
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title}")
+    assert resultado["errors"] == 0
+    assert (pasta / "01. Um.flac").is_file()
+    origem = str(pasta / "01. um.flac")
+    lexists_real = os.path.lexists
+    samefile_real = os.path.samefile
+    monkeypatch.setattr(
+        os.path, "lexists", lambda p: True if str(p) == origem else lexists_real(p)
+    )
+    monkeypatch.setattr(
+        os.path,
+        "samefile",
+        lambda a, b: True
+        if {os.path.basename(a), os.path.basename(b)} == {"01. um.flac", "01. Um.flac"}
+        else samefile_real(a, b),
+    )
+    previa = undo_run(str(tmp_path / "config"), "last", dry_run=True)
+    assert previa is not None
+    assert previa.get("conflict", 0) == 0
+    assert previa["would_restore"] == 2

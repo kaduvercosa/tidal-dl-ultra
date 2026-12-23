@@ -1047,6 +1047,21 @@ def _plan_moves(
                 if grafia(os.path.basename(origem)) != grafia(os.path.basename(alvo)):
                     continue
                 try:
+                    # Mesma entrada, não só mesmo arquivo: pai tem que
+                    # ser o mesmo diretório e, em volume sensível à
+                    # caixa, o nome do alvo não pode existir como
+                    # entrada distinta da origem (hardlinks que só
+                    # diferem na caixa/acento — devin qobuz PR #96).
+                    # No APFS a listagem só traz a grafia guardada.
+                    if not os.path.samefile(
+                        os.path.dirname(alvo), os.path.dirname(origem)
+                    ):
+                        continue
+                    nome_alvo = os.path.basename(alvo)
+                    if nome_alvo != os.path.basename(
+                        origem
+                    ) and nome_alvo in os.listdir(os.path.dirname(origem)):
+                        continue
                     if os.path.samefile(link, item["source"]):
                         referenciada = item
                         break
@@ -1067,7 +1082,6 @@ def _plan_moves(
     # Conflitos: dois arquivos para o mesmo destino (caixa-insensível, p/
     # Windows/APFS), destino ocupado por quem não está no plano, ou a
     # mesma origem planejada duas vezes. Bloqueia o álbum inteiro.
-    source_keys = {key(item["source"]).casefold() for item in planned}
     by_destination: dict[str, list[dict[str, str]]] = {}
     for item in planned:
         by_destination.setdefault(key(item["destination"]).casefold(), []).append(item)
@@ -1084,20 +1098,86 @@ def _plan_moves(
                         "reason": "o mesmo arquivo acompanharia mais de uma faixa; álbum bloqueado",
                     }
                 )
-    for dest_key, items in by_destination.items():
-        conflict = len(items) > 1 or (
-            os.path.lexists(items[0]["destination"]) and dest_key not in source_keys
+
+    # Índices de origens uma vez só (devin PR #142: reconstruir por
+    # destino ocupado era quadrático em renomeação em lote), guardando
+    # o álbum de cada origem para descartar as de álbuns bloqueados.
+    origens_exatas: dict[str, list[str]] = {}
+    origens_dobradas: dict[str, list[dict[str, str]]] = {}
+    for item in planned:
+        origens_exatas.setdefault(os.path.abspath(item["source"]), []).append(
+            item["_root"]
         )
-        if not conflict:
-            continue
-        for item in items:
-            blocked_roots.add(item["_root"])
-            reason = (
-                f"mais de um arquivo teria o destino '{item['destination']}'"
-                if len(items) > 1
-                else f"destino já existe: '{item['destination']}'"
+        origens_dobradas.setdefault(key(item["source"]).casefold(), []).append(item)
+
+    def destino_liberado(destino: str) -> bool:
+        """Destino ocupado só é livre se quem ocupa sai no plano.
+
+        A grafia dobrada não basta: em volume sensível à caixa, uma
+        entrada distinta que só difere na caixa da origem planejada
+        (ex.: duas letras ``01. um.lrc``/``01. Um.lrc``) ocupa o
+        destino de verdade e não sai do lugar — confundir as duas
+        fazia a execução abortar e reverter todos os álbuns (devin
+        PR #142). Só libera se a entrada exata do destino é origem
+        planejada de álbum não bloqueado, se é a mesma entrada com a
+        pasta-pai em outra grafia (``alb``/``Alb`` no APFS, mesmo
+        nome de arquivo), ou se a grafia do destino nem aparece na
+        listagem do pai (volume que ignora caixa/acento: o destino
+        resolve para a própria origem planejada, renomeação só de
+        caixa).
+        """
+        if any(
+            root not in blocked_roots
+            for root in origens_exatas.get(os.path.abspath(destino), [])
+        ):
+            return True
+        candidatas = [
+            item
+            for item in origens_dobradas.get(key(destino).casefold(), [])
+            if item["_root"] not in blocked_roots
+        ]
+        if not candidatas:
+            return False
+        for item in candidatas:
+            if os.path.basename(item["source"]) != os.path.basename(destino):
+                continue
+            try:
+                if os.path.samefile(
+                    os.path.dirname(item["source"]), os.path.dirname(destino)
+                ):
+                    return True
+            except OSError:
+                continue
+        try:
+            nomes = os.listdir(os.path.dirname(destino))
+        except OSError:
+            return False
+        return os.path.basename(destino) not in nomes
+
+    # Em cascata: álbum bloqueado por conflito não libera o destino
+    # que ocupa, o que pode bloquear o próximo álbum.
+    while True:
+        novos_bloqueios = False
+        for items in by_destination.values():
+            conflict = len(items) > 1 or (
+                os.path.lexists(items[0]["destination"])
+                and not destino_liberado(items[0]["destination"])
             )
-            errors.append({"source": item["source"], "reason": reason})
+            if not conflict:
+                continue
+            for item in items:
+                if item["_root"] in blocked_roots:
+                    continue
+                blocked_roots.add(item["_root"])
+                novos_bloqueios = True
+                reason = (
+                    f"mais de um arquivo teria o destino '{item['destination']}'"
+                    if len(items) > 1
+                    else f"destino já existe: '{item['destination']}'"
+                )
+                errors.append({"source": item["source"], "reason": reason})
+        if not novos_bloqueios:
+            break
 
     safe = [
         {k: v for k, v in item.items() if not k.startswith("_")}
@@ -1307,14 +1387,65 @@ def _rollback_moves(run_dir: str | None, journal: dict[str, Any], *, dry_run: bo
         else:
             active.append((entry, current))
 
-    current_paths = {os.path.normcase(os.path.abspath(current)) for _, current in active}
-    safe: list[tuple[dict[str, Any], str]] = []
-    for entry, current in active:
-        source_key = os.path.normcase(os.path.abspath(entry["source"]))
-        if os.path.lexists(entry["source"]) and source_key not in current_paths:
-            counts["conflict"] += 1
-            continue
-        safe.append((entry, current))
+    # Origem ocupada só é conflito se quem ocupa não sai na primeira
+    # fase. A comparação literal não basta: com a pasta só mudando de
+    # caixa (alb/Alb no APFS), quem ocupa a origem é a outra faixa da
+    # troca, grafada pelo destino — mesma entrada é mesmo nome com
+    # pais equivalentes (samefile), sem confundir entradas distintas
+    # que só diferem na caixa (devin PR #142). Em cascata: entrada
+    # barrada por conflito não libera a origem que ocupa.
+    atuais_dobrados: dict[str, list[int]] = {}
+    for indice, (_entry, current) in enumerate(active):
+        chave = os.path.normcase(os.path.abspath(current)).casefold()
+        atuais_dobrados.setdefault(chave, []).append(indice)
+
+    def origem_liberada(source: str, seguros: set[int]) -> bool:
+        chave = os.path.normcase(os.path.abspath(source)).casefold()
+        for indice in atuais_dobrados.get(chave, []):
+            if indice not in seguros:
+                continue
+            current = active[indice][1]
+            if os.path.abspath(current) == os.path.abspath(source):
+                return True
+            if os.path.basename(current) == os.path.basename(source):
+                try:
+                    if os.path.samefile(
+                        os.path.dirname(current), os.path.dirname(source)
+                    ):
+                        return True
+                except OSError:
+                    continue
+                continue
+            # Nome em outra caixa no mesmo pai (NTFS/APFS): mesma
+            # entrada só se a grafia da origem não existe como entrada
+            # distinta na listagem e os caminhos resolvem para o mesmo
+            # arquivo — hardlinks distintos de caixa diferente têm as
+            # duas grafias na listagem e não liberam (devin PR #142).
+            try:
+                if os.path.basename(source) in os.listdir(
+                    os.path.dirname(source)
+                ):
+                    continue
+                if os.path.samefile(current, source):
+                    return True
+            except OSError:
+                continue
+        return False
+
+    seguros = set(range(len(active)))
+    while True:
+        barrados = {
+            indice
+            for indice, (entry, _current) in enumerate(active)
+            if indice in seguros
+            and os.path.lexists(entry["source"])
+            and not origem_liberada(entry["source"], seguros)
+        }
+        if not barrados:
+            break
+        seguros -= barrados
+        counts["conflict"] += len(barrados)
+    safe = [active[indice] for indice in sorted(seguros)]
     if dry_run:
         counts["would_restore"] = len(safe)
         counts["pastas_recriadas_seriam"] = len(journal.get("pastas_removidas") or [])
