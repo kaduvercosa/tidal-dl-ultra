@@ -142,6 +142,12 @@ class CredentialStore:
         return perfil.servico_keyring(KEYRING_SERVICE)
 
     def _keyring(self, *, forcar: bool = False):
+        # A chave do cofre só identifica o perfil, não a pasta: com
+        # CONFIG_DIR/TIDAL_DL_IOS_HOME apontando para outra configuração,
+        # o cofre é o da configuração principal e não pode ser lido,
+        # gravado nem apagado a partir daqui.
+        if os.environ.get("CONFIG_DIR") or os.environ.get("TIDAL_DL_IOS_HOME"):
+            return None
         if not self.use_keyring and not forcar:
             return None
         try:
@@ -182,9 +188,11 @@ class CredentialStore:
             os.chmod(self.path, 0o600)
         except OSError:
             pass
-        # Sessão nova em arquivo substitui a antiga também no cofre:
-        # sem apagar, religar o keyring ressuscitaria a conta anterior
-        # (o assistente confirmaria uma conta e o download usaria outra).
+        # Na configuração padrão, sessão nova em arquivo substitui a
+        # antiga também no cofre: sem apagar, religar o keyring
+        # ressuscitaria a conta anterior (confirmaria uma conta e o
+        # download usaria outra). Com CONFIG_DIR separado, _keyring()
+        # devolve None e a sessão principal fica intacta.
         kr_antigo = self._keyring(forcar=True)
         if kr_antigo is not None:
             try:

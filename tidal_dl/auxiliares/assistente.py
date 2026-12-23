@@ -18,8 +18,11 @@ from __future__ import annotations
 
 import asyncio
 import configparser
+import contextvars
 import os
+import signal
 import sys
+import threading
 from typing import Optional
 
 from tidal_dl import ui
@@ -57,6 +60,13 @@ class _Interrompido(Exception):
 
 class VoltarMenuLogin(Exception):
     """Voltar/cancelar um método de login sem sair do menu do perfil."""
+
+
+# True enquanto um prompt do login espera digitação: aí o Ctrl+C vira
+# KeyboardInterrupt no próprio prompt; fora dele, cancela só a tentativa.
+_PROMPT_LOGIN_ATIVO: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "prompt_login_ativo", default=False
+)
 
 
 # ---------------------------------------------------------------------------
@@ -175,6 +185,7 @@ def _perguntar(*linhas: str, voltar_no_ctrl_c: bool = False) -> str:
     """
     for linha in linhas:
         ui.emit_always(linha)
+    token = _PROMPT_LOGIN_ATIVO.set(True) if voltar_no_ctrl_c else None
     try:
         return input(f"{ui.padrao.accent.escape}- {ui.c(ui_reset())}").strip()
     except KeyboardInterrupt as exc:
@@ -183,6 +194,9 @@ def _perguntar(*linhas: str, voltar_no_ctrl_c: bool = False) -> str:
         raise _Interrompido from exc
     except EOFError as exc:
         raise _Interrompido from exc
+    finally:
+        if token is not None:
+            _PROMPT_LOGIN_ATIVO.reset(token)
 
 
 def _escolha(pergunta: list[str], opcoes: dict[str, str], padrao: str) -> str:
@@ -378,7 +392,7 @@ def _perguntar_abertura_navegador() -> str:
         ui.emit_always("")
 
 
-async def fazer_login(
+async def _fazer_login_inner(
     settings: TidalDLSettings,
     paths: dict,
     metodo: str,
@@ -507,10 +521,7 @@ async def fazer_login(
             )
     except VoltarMenuLogin:
         raise
-    except (KeyboardInterrupt, asyncio.CancelledError) as exc:
-        # Ctrl+C sob asyncio.run cancela a tarefa (não entrega
-        # KeyboardInterrupt dentro do método): vira voltar ao menu,
-        # depois da limpeza abaixo liberar servidor/esperas.
+    except KeyboardInterrupt as exc:
         raise VoltarMenuLogin from exc
     except EOFError as exc:
         raise _Interrompido from exc
@@ -521,6 +532,52 @@ async def fazer_login(
             pass
     where = store.save(creds)
     return creds, where
+
+
+async def fazer_login(
+    settings: TidalDLSettings,
+    paths: dict,
+    metodo: str,
+    http=None,
+) -> tuple[Credentials, str]:
+    """Login com Ctrl+C voltando ao menu, sem confundir com encerramento.
+
+    Durante a autorização interativa, um tratador de SIGINT próprio
+    cancela só esta tentativa (a espera do servidor/QR é liberada na
+    limpeza) e o cancelamento vira :class:`VoltarMenuLogin`. SIGTERM e
+    cancelamento externo da tarefa principal propagam como
+    ``CancelledError``, sem reabrir o menu durante o encerramento --
+    inclusive no Python 3.10, onde o Ctrl+C fora da tarefa viraria
+    ``KeyboardInterrupt`` no ``asyncio.run``.
+    """
+    if not interativo() or threading.current_thread() is not threading.main_thread():
+        return await _fazer_login_inner(settings, paths, metodo, http=http)
+    tarefa = asyncio.ensure_future(_fazer_login_inner(settings, paths, metodo, http=http))
+    ctrl_c = False
+
+    def _ao_ctrl_c(numero: int, _quadro: object) -> None:
+        nonlocal ctrl_c
+        if _PROMPT_LOGIN_ATIVO.get():
+            raise KeyboardInterrupt
+        ctrl_c = True
+        tarefa.cancel()
+
+    anterior = signal.getsignal(signal.SIGINT)
+    try:
+        signal.signal(signal.SIGINT, _ao_ctrl_c)
+    except (ValueError, OSError):
+        return await tarefa
+    try:
+        return await tarefa
+    except asyncio.CancelledError as exc:
+        if ctrl_c:
+            raise VoltarMenuLogin from exc
+        raise
+    finally:
+        try:
+            signal.signal(signal.SIGINT, anterior)
+        except (ValueError, OSError):
+            pass
 
 
 def _login_existente(settings: TidalDLSettings, paths: dict) -> Optional[Credentials]:

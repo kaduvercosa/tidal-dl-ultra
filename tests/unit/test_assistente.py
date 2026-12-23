@@ -304,6 +304,8 @@ def test_login_existente_prefere_arquivo_quando_keyring_desligado(tmp_path, monk
     # a que o download usa; manter migra e apaga a cópia antiga do cofre.
     import json as _json
 
+    monkeypatch.delenv("CONFIG_DIR", raising=False)
+    monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
     paths = _paths(tmp_path)
     gravados = {
         ("tidal-dl-ultra", "credentials"): _json.dumps(
@@ -346,9 +348,13 @@ def test_login_existente_prefere_arquivo_quando_keyring_desligado(tmp_path, monk
 
 
 def test_cancelamento_da_autorizacao_volta_ao_menu(tmp_path, monkeypatch):
-    # Ctrl+C durante QR/navegador cancela a tarefa do asyncio.run; o
-    # método converte em VoltarMenuLogin em vez de encerrar o comando.
+    # SIGINT real durante a autorização cancela só a tentativa e volta
+    # ao menu; cancelamento externo (SIGTERM/encerramento) propaga sem
+    # reabrir o menu.
+    import signal as _signal
+
     paths = _paths(tmp_path)
+    monkeypatch.setattr(assistente, "interativo", lambda: True)
 
     async def login_device_lento(http, *, show_code, sleep):
         await asyncio.sleep(300)
@@ -359,7 +365,20 @@ def test_cancelamento_da_autorizacao_volta_ao_menu(tmp_path, monkeypatch):
         async def aclose(self):
             return None
 
-    async def cenario():
+    async def cenario_sigint():
+        tarefa = asyncio.create_task(
+            assistente.fazer_login(
+                TidalDLSettings(disable_keyring=True), paths, "device_code", http=HttpFalso()
+            )
+        )
+        await asyncio.sleep(0.05)
+        os.kill(os.getpid(), _signal.SIGINT)
+        with pytest.raises(assistente.VoltarMenuLogin):
+            await tarefa
+
+    asyncio.run(cenario_sigint())
+
+    async def cenario_externo():
         tarefa = asyncio.create_task(
             assistente.fazer_login(
                 TidalDLSettings(disable_keyring=True), paths, "device_code", http=HttpFalso()
@@ -367,7 +386,20 @@ def test_cancelamento_da_autorizacao_volta_ao_menu(tmp_path, monkeypatch):
         )
         await asyncio.sleep(0.05)
         tarefa.cancel()
-        with pytest.raises(assistente.VoltarMenuLogin):
+        with pytest.raises(asyncio.CancelledError):
             await tarefa
 
-    asyncio.run(cenario())
+    asyncio.run(cenario_externo())
+
+
+def test_config_dir_separado_nao_toca_cofre_principal(tmp_path, monkeypatch):
+    # Devin PR #136: CONFIG_DIR de teste + keyring desligado não pode
+    # apagar a sessão principal do cofre (a chave ignora a pasta).
+    paths = _paths(tmp_path)
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    store = CredentialStore(paths["credentials_file"], use_keyring=True)
+    # Nesta configuração o cofre nem é alcançado: ler/gravar/apagar
+    # ficam só no arquivo desta pasta.
+    assert store._keyring(forcar=True) is None
+    CredentialStore(paths["credentials_file"]).save(Credentials("bruno", "r", 0, "2", "BR", "pkce"))
+    assert CredentialStore(paths["credentials_file"]).load().access_token == "bruno"

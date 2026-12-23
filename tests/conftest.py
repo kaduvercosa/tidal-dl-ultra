@@ -40,6 +40,8 @@ os.environ["TIDAL_DL_NO_IOS_AUTODETECT"] = "1"
 os.environ["NO_COLOR"] = "1"
 os.environ["TIDAL_DL_NO_UPDATE_CHECK"] = "1"
 os.environ["TIDAL_DL_DISABLE_KEYRING"] = "1"
+# Nunca o cofre real do sistema, mesmo se um teste religar o keyring.
+os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
 
 # Modo Atalho nos testes: sem vigia (nunca mata o processo de teste), anel
 # contando só faixas e sem batida -- igual ao conftest do qobuz-dl-ultra.
