@@ -705,3 +705,18 @@ def test_lyrics_pipe_faixa_no_tidal_nao_deixa_fonte_antiga(tmp_path):
     assert "Letra: Genius" in comentario
     assert "LRCLIB" not in comentario and "tradução automática" not in comentario
     assert "https://tidal.com/track/123" in comentario
+
+
+def test_lyrics_nota_com_link_preposicao_nao_e_descartada(tmp_path):
+    """Devin rodada 5: URL + texto livre após preposição é nota (08)."""
+    path = mp3_minimo(tmp_path / "a.mp3")
+    antigo = (
+        "Faixa Tidal: https://tidal.com/track/123\n"
+        "Faixa no Tidal: https://tidal.com/track/456 — versão ao vivo que prefiro"
+    )
+    gravar_tags(path, {"TITLE": "Faixa", "COMMENT": antigo}, vocabulario=vocabulario_tidal())
+    write_lyrics(path, "plana", "[00:01.00] verso", source="Genius")
+    comentario = ler_tags(path, vocabulario_tidal())["COMMENT"][0]
+    assert "versão ao vivo que prefiro" in comentario
+    assert "https://tidal.com/track/123" in comentario
+    assert "Letra: Genius" in comentario

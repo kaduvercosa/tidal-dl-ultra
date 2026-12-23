@@ -223,7 +223,7 @@ def _classificar(rotulo: str, valor: str = "") -> tuple[str, str]:
                 if (
                     slot != "maximo_servico"
                     and _normalizar(resto) in _SERVICOS
-                    and str(valor).strip().startswith(("http://", "https://"))
+                    and re.fullmatch(r"https?://\S+", str(valor).strip())
                 ):
                     return slot, resto
                 return "notas", ""
@@ -239,7 +239,7 @@ def _classificar(rotulo: str, valor: str = "") -> tuple[str, str]:
                 return "notas", ""
             return slot, sufixo
     pelado = _ROTULOS_LINK_PELADOS.get(normalizado)
-    if pelado and str(valor).strip().startswith(("http://", "https://")):
+    if pelado and re.fullmatch(r"https?://\S+", str(valor).strip()):
         # Rótulo genérico ("Faixa:"): o serviço vem da URL, senão a
         # mescla trata o slot como preenchido por serviço desconhecido
         # e apaga o link do outro serviço (devin PR #141 rodada 3).
