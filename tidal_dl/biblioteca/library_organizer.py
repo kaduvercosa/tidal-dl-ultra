@@ -1016,16 +1016,29 @@ def _plan_moves(
     faixas_por_origem = {
         key(os.path.realpath(item["source"])): item for item in planned if item["tipo"] == "faixa"
     }
-    faixas_planejadas_itens = [item for item in planned if item["tipo"] == "faixa"]
+    # Índice por grafia dobrada: só candidatos com o mesmo caminho a
+    # menos da caixa são conferidos, sem varrer todas as faixas por
+    # atalho (devin PR #139).
+    faixas_por_grafia: dict[str, list[dict[str, str]]] = {}
+    for item in planned:
+        if item["tipo"] == "faixa":
+            faixas_por_grafia.setdefault(key(os.path.realpath(item["source"])).casefold(), []).append(item)
     for link in links_audio:
-        referenciada = faixas_por_origem.get(key(os.path.realpath(link)))
+        alvo = os.path.realpath(link)
+        referenciada = faixas_por_origem.get(key(alvo))
         if referenciada is None:
             # APFS que ignora caixa: o alvo pode ter grafia diferente da
-            # faixa e o realpath mantém a grafia do link; a identidade
-            # da entrada confirma sem casefold indiscriminado (em volume
-            # sensível, grafias distintas são arquivos distintos)
-            # (devin PR #139).
-            for item in faixas_planejadas_itens:
+            # faixa e o realpath mantém a grafia do link. Só a mesma
+            # entrada (mesma pasta, nome a menos da caixa) confirmada
+            # pela identidade bloqueia — hardlink em outra pasta/nome é
+            # outra entrada e continua válido se esta mover (devin
+            # PR #139).
+            for item in faixas_por_grafia.get(key(alvo).casefold(), []):
+                origem = os.path.realpath(item["source"])
+                if os.path.dirname(origem).casefold() != os.path.dirname(alvo).casefold():
+                    continue
+                if os.path.basename(origem).casefold() != os.path.basename(alvo).casefold():
+                    continue
                 try:
                     if os.path.samefile(link, item["source"]):
                         referenciada = item

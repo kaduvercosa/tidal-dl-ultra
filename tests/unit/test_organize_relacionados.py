@@ -746,7 +746,9 @@ def test_entre_volumes_link_legado_continua_link(tmp_path, monkeypatch):
         destino = tmp_path / "outro-volume" / nome
         organizer._move_no_replace(str(origem), str(destino))
         assert os.path.islink(destino)
-        assert os.readlink(destino) == alvo
+        # Windows pode devolver o alvo com prefixo de caminho estendido.
+        lido = os.readlink(destino).removeprefix("\\\\?\\")
+        assert os.path.normpath(lido) == os.path.normpath(alvo)
         assert not os.path.lexists(origem)
     assert referencia.read_bytes() == b"audio de referencia"
     assert rename_real is not None
@@ -795,3 +797,29 @@ def test_ativo_disco_ambiguo_fica_com_aviso(tmp_path):
     assert not os.path.exists(os.path.join(album, "CD 01", "cover.jpg"))
     assert not os.path.exists(os.path.join(album, "CD 02", "cover.jpg"))
     assert any("vários discos" in a["reason"] for a in resultado["avisos"])
+
+
+def test_hardlink_de_faixa_organizada_nao_bloqueia_outro_album(tmp_path):
+    # devin PR #139: samefile compara o arquivo, não a entrada — atalho
+    # para faixa já organizada não bloqueia o hardlink dela em outro
+    # álbum, que continua válido pelo nome que fica.
+    raiz = tmp_path / "musica"
+    pasta_a = raiz / "Art" / "Alb"
+    _flac(pasta_a / "01. Um.flac", _tags("Um", "1"))
+    pasta_b = raiz / "album-velho"
+    pasta_b.mkdir(parents=True)
+    try:
+        os.link(pasta_a / "01. Um.flac", pasta_b / "original.flac")
+        os.symlink(pasta_a / "01. Um.flac", pasta_a / "atalho.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem hardlink/symlink neste sistema")
+
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title}")
+    # O hardlink tem as mesmas tags: o destino dele é o arquivo já
+    # organizado, então bloqueia por destino ocupado — nunca pela regra
+    # do link, que aponta para a entrada que fica.
+    assert resultado["moved"] == 0
+    assert not any("não quebrar o link" in e["reason"] for e in resultado["error_details"])
+    assert any("destino já existe" in e["reason"] for e in resultado["error_details"])
+    assert (pasta_a / "01. Um.flac").is_file()
+    assert os.path.islink(pasta_a / "atalho.flac")
