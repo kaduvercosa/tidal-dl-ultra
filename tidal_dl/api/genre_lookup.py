@@ -10,11 +10,19 @@ from tidal_dl.api.api_v2 import TidalAPIV2
 
 logger = logging.getLogger(__name__)
 
-_AUSENCIAS = {"", "none", "null", "undefined", "n/a"}
+_AUSENCIAS = {"", "none", "null", "undefined", "n/a", "unknown"}
 
 
 def generos_validos(values: Any) -> list[str]:
-    """Normaliza valores de gênero e remove sentinelas/vazios."""
+    """Normaliza valores de gênero e remove sentinelas/vazios.
+
+    Um valor único juntado por vírgula (``"Rock, Pop"`` -- como o gênero
+    fica gravado com ``multi_tags`` desligado, ou como algumas fontes o
+    devolvem) é quebrado nos gêneros individuais: sem isso,
+    ``GENRE=["Rock, Pop"]`` atravessava o caminho multivalorado como um
+    valor só com vírgula dentro. Ordem da fonte, sem repetir
+    (caixa-insensível).
+    """
     if isinstance(values, str):
         valores = [values]
     else:
@@ -25,11 +33,12 @@ def generos_validos(values: Any) -> list[str]:
     resultado: list[str] = []
     vistos: set[str] = set()
     for value in valores:
-        texto = str(value or "").strip()
-        chave = texto.casefold()
-        if texto and chave not in _AUSENCIAS and chave not in vistos:
-            resultado.append(texto)
-            vistos.add(chave)
+        for parte in str(value or "").split(","):
+            texto = parte.strip()
+            chave = texto.casefold()
+            if texto and chave not in _AUSENCIAS and chave not in vistos:
+                resultado.append(texto)
+                vistos.add(chave)
     return resultado
 
 
@@ -101,31 +110,73 @@ class GenreLookup:
         self._track_v2_genres: dict[Any, list[str]] = {}
         self._track_locks: dict[Any, asyncio.Lock] = {}
 
+    async def _track_v2(self, track: Any) -> list[str]:
+        """Gêneros v2 da faixa, com dedup/cache por ID (uma consulta só)."""
+        track_id = getattr(track, "id", None)
+        if not track_id:
+            return []
+        # Dedup por faixa: mesma faixa repetida na playlist (ou em
+        # jobs simultâneos) consulta a v2 uma vez só.
+        async with self._track_locks.setdefault(track_id, asyncio.Lock()):
+            if track_id not in self._track_v2_genres:
+                try:
+                    self._track_v2_genres[track_id] = generos_validos(
+                        await self.v2.get_track_genres(track_id)
+                    )
+                except Exception:
+                    logger.debug("Gênero TIDAL v2 indisponível para a faixa %s", track_id, exc_info=True)
+                    self._track_v2_genres[track_id] = []
+            return list(self._track_v2_genres[track_id])
+
     async def fill_tidal(self, track: Any, album: Any, faixas: Any = None) -> list[str]:
         """Preenche com v1/v2 apenas, sem consultar Apple."""
         existing = _generos_modelos(track, album)
         if existing:
             return existing
 
-        track_id = getattr(track, "id", None)
-        if track_id:
-            # Dedup por faixa: mesma faixa repetida na playlist (ou em
-            # jobs simultâneos) consulta a v2 uma vez só.
-            async with self._track_locks.setdefault(track_id, asyncio.Lock()):
-                if track_id not in self._track_v2_genres:
-                    try:
-                        self._track_v2_genres[track_id] = generos_validos(
-                            await self.v2.get_track_genres(track_id)
-                        )
-                    except Exception:
-                        logger.debug("Gênero TIDAL v2 indisponível para a faixa %s", track_id, exc_info=True)
-                        self._track_v2_genres[track_id] = []
-                names = self._track_v2_genres[track_id]
-            if names:
-                track.genres = list(names)
-                return _generos_modelos(track, album)
+        names = await self._track_v2(track)
+        if names:
+            track.genres = list(names)
+            return _generos_modelos(track, album)
 
         return await self._album_v2(album, track=track)
+
+    async def resolver(
+        self,
+        track: Any,
+        album: Any,
+        faixas: Any = None,
+        *,
+        apple: bool = True,
+    ) -> tuple[list[str], str]:
+        """Gêneros da fonte na cadeia faixa Tidal -> álbum Tidal -> Apple.
+
+        Devolve ``(gêneros, fonte)`` com a fonte nomeada (``"Tidal"`` ou
+        ``"Apple"``; ``""`` sem gênero em nenhuma fonte) para o
+        retroativo mostrar de onde o gênero veio e contar por fonte no
+        resumo. Diferente de ``fill_tidal``/``enrich`` (download, que
+        unem faixa+álbum no modelo), aqui a primeira fonte com gênero
+        vence inteira: é o gênero posto de verdade no arquivo, vários
+        sem repetir, na ordem da fonte. ``apple=False`` para na cadeia
+        Tidal (o modo padrão consulta a Apple só depois da capa).
+        """
+        nomes = generos_validos(getattr(track, "genres", []))
+        if nomes:
+            return nomes, "Tidal"
+        nomes = generos_validos(getattr(album, "genres", []))
+        if nomes:
+            return nomes, "Tidal"
+        nomes = await self._track_v2(track)
+        if nomes:
+            track.genres = list(nomes)
+            return nomes, "Tidal"
+        nomes = await self._album_v2(album, track=track)
+        if nomes:
+            return generos_validos(nomes), "Tidal"
+        if not apple:
+            return [], ""
+        nomes = await self._apple_fallback(album, track=track, faixas=faixas)
+        return (generos_validos(nomes), "Apple") if nomes else ([], "")
 
     async def enrich(
         self,

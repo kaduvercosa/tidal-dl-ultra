@@ -1784,7 +1784,7 @@ def tags_args(sub):
         dest="tags_only",
         action="store_true",
         default=False,
-        help="só regrava as tags; a imagem fica intacta, mas a Apple pode ser consultada apenas para preencher o gênero",
+        help="só regrava as tags; a imagem fica intacta, mas a Apple pode ser consultada apenas para pôr o gênero",
     )
     what.add_argument(
         "--covers-only",

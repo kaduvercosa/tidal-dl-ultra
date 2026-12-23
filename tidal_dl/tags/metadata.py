@@ -417,10 +417,14 @@ def build_tags(
     for origem in (getattr(track, "genres", []), getattr(album, "genres", [])):
         valores = [origem] if isinstance(origem, str) else list(origem or [])
         for valor in valores:
-            texto = str(valor or "").strip()
-            if texto and texto.casefold() not in {"none", "null", "undefined", "n/a"}:
-                if texto not in generos:
-                    generos.append(texto)
+            # Valor juntado por vírgula ("Rock, Pop") é mais de um gênero:
+            # sem quebrar, o multi-tags gravava GENRE=["Rock, Pop"] como
+            # um valor só. Sem repetir, ordem da fonte.
+            for parte in str(valor or "").split(","):
+                texto = parte.strip()
+                if texto and texto.casefold() not in {"none", "null", "undefined", "n/a", "unknown"}:
+                    if texto.casefold() not in {g.casefold() for g in generos}:
+                        generos.append(texto)
     copyright_ = (track.copyright or album.copyright or "").strip()
     if copyright_.lower() == "n/a":
         copyright_ = ""  # sem copyright é ausência, nunca o literal "n/a"
