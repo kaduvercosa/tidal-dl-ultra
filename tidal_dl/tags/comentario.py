@@ -214,7 +214,18 @@ def _classificar(rotulo: str, valor: str = "") -> tuple[str, str]:
     for prefixo, slot, palavras in _PREFIXOS_SERVICO:
         if normalizado.startswith(prefixo) and len(normalizado) > len(prefixo):
             sufixo = " ".join(str(rotulo).split()[palavras:]).strip()
-            if _normalizar(sufixo).split(" ")[0] in ("na", "no", "on", "in"):
+            partes = _normalizar(sufixo).split(" ")
+            if partes[0] in ("na", "no", "on", "in"):
+                # Legado com preposição ("Faixa no Tidal: <url>"): só
+                # vira slot com serviço conhecido E valor URL -- nota
+                # "Faixa no carro: ..." continua nota (devin rodada 4).
+                resto = " ".join(sufixo.split()[1:]).strip()
+                if (
+                    slot != "maximo_servico"
+                    and _normalizar(resto) in _SERVICOS
+                    and str(valor).strip().startswith(("http://", "https://"))
+                ):
+                    return slot, resto
                 return "notas", ""
             conhecido = _normalizar(sufixo) in _SERVICOS
             if slot == "maximo_servico":

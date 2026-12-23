@@ -689,3 +689,19 @@ def test_lyrics_pipe_rotulo_tecnico_ingles_nao_deixa_fonte_antiga(tmp_path, anti
     comentario = ler_tags(path, vocabulario_tidal())["COMMENT"][0]
     assert comentario.count("Letra:") == 1
     assert "Letra: Genius" in comentario and "LRCLIB" not in comentario
+
+
+def test_lyrics_pipe_faixa_no_tidal_nao_deixa_fonte_antiga(tmp_path):
+    """Devin rodada 4: 'Faixa no Tidal: url | Letra:' separa e troca."""
+    path = mp3_minimo(tmp_path / "a.mp3")
+    antigo = (
+        "Faixa no Tidal: https://tidal.com/track/123"
+        " | Letra: LRCLIB (tradução automática)"
+    )
+    gravar_tags(path, {"TITLE": "Faixa", "COMMENT": antigo}, vocabulario=vocabulario_tidal())
+    write_lyrics(path, "plana", "[00:01.00] verso", source="Genius")
+    comentario = ler_tags(path, vocabulario_tidal())["COMMENT"][0]
+    assert comentario.count("Letra:") == 1
+    assert "Letra: Genius" in comentario
+    assert "LRCLIB" not in comentario and "tradução automática" not in comentario
+    assert "https://tidal.com/track/123" in comentario
