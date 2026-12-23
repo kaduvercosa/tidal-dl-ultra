@@ -354,3 +354,43 @@ def test_delegado_antigo_sem_total_nao_esconde_parcial():
     assert texto.splitlines()[0] == "⚠ Parcial · 5/6 faixas"
     assert dados["parcial"] is True
     assert dados["prontas"] == 5 and dados["total"] == 6
+
+
+def test_discografia_parcial_conta_como_parcial_na_fila():
+    # Delegado: 1º álbum 0/1, 2º 1/1 -> link parcial, não falha total.
+    a = _novo()
+    a.definir_link(1, 1, 0)
+    a.registrar_delegado(
+        "tidal",
+        "https://tidal.com/artist/9",
+        {"ok": False, "itens": [
+            {"programa": "tidal", "tipo": "Álbum", "nome": "Art — Um",
+             "novas": 0, "prontas": 0, "total": 1, "falhas": 1, "ok": False},
+            {"programa": "tidal", "tipo": "Álbum", "nome": "Art — Dois",
+             "novas": 1, "prontas": 1, "total": 1, "falhas": 0, "ok": True}]},
+        False,
+    )
+    a.registrar_link_falho("https://tidal.com/artist/9", "tidal")
+    texto, dados = a.resumo(ok=False)
+    assert "Fila: 1 link · 1 parcial" in texto
+    assert dados["fila"] == {"links": 1, "falharam": 0, "parciais": 1}
+    # Nativo: álbum pulado por já estar no disco conta como pronto.
+    b = _novo()
+    b.definir_link(1, 1, 0)
+    events.lancamento_iniciado("/m/Um", "album", "Um", "Art", "1", 1)
+    events.faixa("/m/Um", 1, "t1", "Um", "Art", "falha", "timeout")
+    events.lancamento_concluido(
+        "/m/Um", False, tipo="album", titulo="Um", artista="Art",
+        resumo={"total": 1, "concluidas": 0, "puladas": 0, "falhas": 1},
+        faixas_novas=0,
+    )
+    events.lancamento_iniciado("/m/Dois", "album", "Dois", "Art", "2", 2)
+    events.lancamento_concluido(
+        "/m/Dois", True, tipo="album", titulo="Dois", artista="Art",
+        resumo={"total": 2, "concluidas": 0, "puladas": 2, "falhas": 0},
+        faixas_novas=0,
+    )
+    b.registrar_link_falho("https://tidal.com/artist/9", "tidal")
+    texto_b, dados_b = b.resumo(ok=False)
+    assert "Fila: 1 link · 1 parcial" in texto_b
+    assert dados_b["fila"]["parciais"] == 1

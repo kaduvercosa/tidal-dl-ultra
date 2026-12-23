@@ -755,19 +755,27 @@ class Atalho:
         with self._trava:
             self.fila_ativa = True
             registro_programa = programa or programa_do_link(link) or "tidal"
-            for delegado in self._delegados:
-                if delegado.get("_link") == link and (
-                    delegado["falhas"] or not delegado["ok"]
-                ):
-                    if delegado.get("prontas"):
-                        self._fila_parciais += 1
-                    else:
-                        self._fila_falhas_completas += 1
-                    return
+            # Classifica o LINK inteiro (discografia = vários álbuns):
+            # parcial se algo ficou pronto e algo faltou, venha de onde vier.
+            delegados_do_link = [d for d in self._delegados if d.get("_link") == link]
+            if any(d["falhas"] or not d["ok"] for d in delegados_do_link):
+                if sum(int(d.get("prontas") or 0) for d in delegados_do_link):
+                    self._fila_parciais += 1
+                else:
+                    self._fila_falhas_completas += 1
+                return
             todos = list(self._lancs.values())
             do_link = todos[self._fila_link_inicio :] if self.fila_ativa else todos
             if any(lanc.falhas or lanc.completo is False for lanc in do_link):
-                if any(lanc.prontas for lanc in do_link):
+                prontas_link = sum(
+                    max(
+                        lanc.prontas,
+                        self._estatisticas(lanc)["novas"]
+                        + self._estatisticas(lanc)["puladas"],
+                    )
+                    for lanc in do_link
+                )
+                if prontas_link:
                     self._fila_parciais += 1
                 else:
                     self._fila_falhas_completas += 1
