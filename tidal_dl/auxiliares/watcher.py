@@ -9,8 +9,10 @@ A diferença é o mecanismo, que a plataforma impõe: o qobuz usa o extra
 ``watchdog`` (observer nativo do SO, com polling de reserva no iOS).
 Aqui é **polling com a biblioteca padrão** -- nenhuma dependência nova,
 compilada ou não, para o a-Shell. Incremental: a foto inicial é completa,
-depois cada poll só faz ``stat`` das pastas conhecidas (mtime mudou ->
-lista aquela pasta), dos arquivos "quentes" (novos/alterados, até
+depois cada poll só lista os NOMES das pastas conhecidas (sem stat
+dos arquivos: o mtime da pasta no Windows pode não mudar no mesmo
+tick da criação da subpasta), faz ``stat`` dos arquivos "quentes"
+(novos/alterados, até
 estabilizar -- cópia em andamento segura o debounce) e de uma fatia
 rotativa dos frios (alteração no local é detectada em prazo limitado
 sem stat da biblioteca inteira a cada 2 s). O retro-tagging roda só nos
@@ -62,6 +64,7 @@ class _Vigia:
     def __init__(self, directory: str):
         self.raiz = directory
         self.pastas: dict[str, int] = {}
+        self._nomes_pastas: dict[str, frozenset] = {}
         self.arquivos: dict[str, tuple[int, int]] = {}
         self.quentes: set[str] = set()
         self._cursor = 0
@@ -74,8 +77,10 @@ class _Vigia:
     def _registrar_pasta(self, pasta: str) -> None:
         try:
             self.pastas[pasta] = os.stat(pasta).st_mtime_ns
+            self._nomes_pastas[pasta] = frozenset(os.listdir(pasta))
         except OSError:
             self.pastas.pop(pasta, None)
+            self._nomes_pastas.pop(pasta, None)
 
     def _registrar_arquivo(self, caminho: str) -> tuple[int, int] | None:
         try:
@@ -123,14 +128,17 @@ class _Vigia:
     def poll(self) -> set[str]:
         """Caminhos novos/alterados desde o poll anterior."""
         alterados: set[str] = set()
-        # Pastas: stat de cada conhecida; só relista a que mudou.
+        # Pastas: só os nomes de cada conhecida (listdir sem stat de
+        # arquivo); relista a que ganhou/perdeu entrada. Mtime sozinho
+        # não basta: no Windows ele pode ficar no mesmo tick.
         for pasta in list(self.pastas):
             try:
-                mtime = os.stat(pasta).st_mtime_ns
+                nomes = frozenset(os.listdir(pasta))
             except OSError:
                 del self.pastas[pasta]
+                self._nomes_pastas.pop(pasta, None)
                 continue
-            if mtime != self.pastas[pasta]:
+            if nomes != self._nomes_pastas.get(pasta):
                 self._listar_pasta(pasta, alterados)
         # Quentes: stat todo poll até estabilizar (cópia em andamento).
         for caminho in list(self.quentes):
