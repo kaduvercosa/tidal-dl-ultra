@@ -507,26 +507,56 @@ async def fazer_login(
             )
     except VoltarMenuLogin:
         raise
-    except KeyboardInterrupt as exc:
+    except (KeyboardInterrupt, asyncio.CancelledError) as exc:
+        # Ctrl+C sob asyncio.run cancela a tarefa (não entrega
+        # KeyboardInterrupt dentro do método): vira voltar ao menu,
+        # depois da limpeza abaixo liberar servidor/esperas.
         raise VoltarMenuLogin from exc
     except EOFError as exc:
         raise _Interrompido from exc
     finally:
-        await http.aclose()
+        try:
+            await asyncio.shield(http.aclose())
+        except asyncio.CancelledError:
+            pass
     where = store.save(creds)
     return creds, where
 
+
 def _login_existente(settings: TidalDLSettings, paths: dict) -> Optional[Credentials]:
-    """Login já salvo (keyring ou arquivo), mesmo se o INI desliga o keyring."""
-    store = CredentialStore(
-        paths["credentials_file"],
-        use_keyring=not settings.disable_keyring or not is_ios(),
-    )
+    """Login que o download realmente usará, com recuperação do cofre.
+
+    Com keyring desligado, o arquivo vence: consultar o cofre primeiro
+    mostraria a conta antiga para confirmar enquanto o download usaria a
+    nova do arquivo. Só sem sessão no armazenamento efetivo é que o
+    cofre desativado entra, para oferecer manter/recuperar essa conta --
+    e manter regrava no armazenamento escolhido (ver
+    :func:`registrar_login_existente`).
+    """
+    efetivo = CredentialStore(paths["credentials_file"], use_keyring=not settings.disable_keyring)
     try:
-        return store.load()
+        creds = efetivo.load()
+    except Exception:
+        creds = None
+    if creds is not None or not settings.disable_keyring or is_ios():
+        return creds
+    cofre = CredentialStore(paths["credentials_file"], use_keyring=True)
+    try:
+        return cofre.load()
     except Exception:
         return None
 
+
+def registrar_login_existente(
+    settings: TidalDLSettings, paths: dict, creds: Credentials
+) -> str:
+    """Regrava a sessão mantida no armazenamento efetivo, sem duplicar.
+
+    Se ela só existia no cofre desativado, migra para o arquivo e apaga
+    a cópia do cofre; se já estava no lugar certo, regrava o mesmo valor.
+    """
+    store = CredentialStore(paths["credentials_file"], use_keyring=not settings.disable_keyring)
+    return store.save(creds)
 
 # Mesmo miolo para o comando `login` saber se já há sessão no perfil.
 login_existente = _login_existente
@@ -590,6 +620,8 @@ async def _etapa_login(
     conta = "deslogado"
     if existente is not None:
         if confirmar_manter_login(existente):
+            _perguntar_armazenamento(st, paths["config_file"], ja_definido=armazenamento_definido)
+            registrar_login_existente(st, paths, existente)
             return existente, existente.auth_method
         ui.emit_always("")
         conta = "trocar o login atual"

@@ -170,8 +170,7 @@ class CredentialStore:
                 kr.set_password(self.servico_keyring, "credentials", blob)
                 # Registra a pasta do perfil mesmo com o token só no
                 # cofre: sem ela `config perfis` omite o perfil recém-
-                # autenticado. Sem config.ini de propósito -- a ausência
-                # dele ainda dispara o assistente no próximo comando.
+                # autenticado.
                 os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
                 if os.path.exists(self.path):
                     os.remove(self.path)  # não deixa segredo duplicado em disco
@@ -183,6 +182,16 @@ class CredentialStore:
             os.chmod(self.path, 0o600)
         except OSError:
             pass
+        # Sessão nova em arquivo substitui a antiga também no cofre:
+        # sem apagar, religar o keyring ressuscitaria a conta anterior
+        # (o assistente confirmaria uma conta e o download usaria outra).
+        kr_antigo = self._keyring(forcar=True)
+        if kr_antigo is not None:
+            try:
+                if kr_antigo.get_password(self.servico_keyring, "credentials"):
+                    kr_antigo.delete_password(self.servico_keyring, "credentials")
+            except Exception as exc:
+                logger.debug("não consegui apagar a sessão antiga do cofre (%s)", exc)
         return self.path
 
     def load(self) -> Optional[Credentials]:
@@ -388,6 +397,33 @@ def extract_code_from_redirect(redirect_url: str, *, expected_state: Optional[st
     return codes[0]
 
 
+class _ServidorLocalLimitado(ThreadingHTTPServer):
+    """Loopback com teto de conexões simultâneas e prazo de leitura.
+
+    Sem limite, qualquer processo local segurando conexões abertas
+    esgotaria threads e impediria o login pelo navegador.
+    """
+
+    daemon_threads = True
+    _max_conexoes = 8
+
+    def __init__(self, endereco, handler):
+        self._semaforo = threading.BoundedSemaphore(self._max_conexoes)
+        super().__init__(endereco, handler)
+
+    def process_request(self, request, client_address):  # noqa: N802 - API da stdlib
+        if not self._semaforo.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):  # noqa: N802 - API da stdlib
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._semaforo.release()
+
+
 class _LocalOAuthCallback:
     """Recebe um callback OAuth loopback sem registrar query strings ou códigos."""
 
@@ -415,6 +451,10 @@ class _LocalOAuthCallback:
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
+            def setup(self) -> None:
+                super().setup()
+                self.connection.settimeout(5)
+
             def do_GET(self) -> None:  # noqa: N802 - API da stdlib
                 request = urlsplit(self.path)
                 if request.path != owner.path:
@@ -456,7 +496,7 @@ class _LocalOAuthCallback:
                 # O caminho de retorno contém o código OAuth; nunca o registrar.
                 return
 
-        self.server = ThreadingHTTPServer((self.host, self.port), Handler)
+        self.server = _ServidorLocalLimitado((self.host, self.port), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.started = False
 
@@ -468,6 +508,7 @@ class _LocalOAuthCallback:
         return self.received.wait(timeout)
 
     def close(self) -> None:
+        self.received.set()  # libera wait() em thread (Ctrl+C não trava)
         if self.started:
             self.server.shutdown()
         self.server.server_close()
@@ -501,6 +542,10 @@ class _ServidorAjudaLogin:
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
+            def setup(self) -> None:
+                super().setup()
+                self.connection.settimeout(5)
+
             def do_GET(self) -> None:  # noqa: N802 - API da stdlib
                 if urlsplit(self.path).path != "/":
                     self._reply(404, owner._pagina("Página não encontrada."))
@@ -560,7 +605,7 @@ class _ServidorAjudaLogin:
                 # A página e o retorno carregam dados do login; nunca registrar.
                 return
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.server = _ServidorLocalLimitado(("127.0.0.1", port), Handler)
         self.port = int(self.server.server_address[1])
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.started = False
@@ -603,6 +648,7 @@ class _ServidorAjudaLogin:
         return self.received.wait(timeout)
 
     def close(self) -> None:
+        self.received.set()  # libera wait() em thread (Ctrl+C não trava)
         if self.started:
             self.server.shutdown()
         self.server.server_close()
@@ -701,7 +747,7 @@ async def login_pkce(
                         "Não recebi o retorno automático; você ainda pode colar a URL final do navegador."
                     )
             finally:
-                await asyncio.to_thread(callback.close)
+                await asyncio.shield(asyncio.to_thread(callback.close))
     elif servidor_local:
         servidor: Optional[_ServidorAjudaLogin] = None
         candidate_ajuda: Optional[_ServidorAjudaLogin] = None
@@ -732,7 +778,7 @@ async def login_pkce(
                         "Não consegui abrir o navegador; abra o link acima e cole a URL final aqui."
                     )
             finally:
-                await asyncio.to_thread(servidor.close)
+                await asyncio.shield(asyncio.to_thread(servidor.close))
     else:
         if on_servidor:
             on_servidor(None, False)

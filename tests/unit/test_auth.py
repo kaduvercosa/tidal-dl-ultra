@@ -579,3 +579,58 @@ def test_login_custom_u_so_mostra_link_sem_abrir_navegador(monkeypatch):
         )
     )
     assert creds.access_token == "A"
+
+
+def test_cancelar_espera_do_servidor_local_nao_trava():
+    # Ctrl+C sob asyncio.run cancela a tarefa: a espera de 300s na thread
+    # precisa ser liberada pelo fechamento, não segurar o processo.
+    import time as _time
+
+    client, _ = make_client(lambda *a: jresp({"access_token": "A", "expires_in": 9}))
+
+    async def ask():
+        return "https://tidal.com/android/login/auth?code=manual"
+
+    async def cenario():
+        tarefa = asyncio.create_task(
+            auth.login_pkce(
+                client,
+                show_url=lambda _: None,
+                ask_redirect=ask,
+                servidor_local=True,
+                open_browser=lambda _: True,
+                callback_timeout_s=300,
+                porta_servidor_local=0,
+            )
+        )
+        await asyncio.sleep(0.2)
+        inicio = _time.monotonic()
+        tarefa.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tarefa
+        return _time.monotonic() - inicio
+
+    assert run(cenario()) < 5
+
+
+def test_servidor_local_limita_conexoes_simultaneas():
+    import socket
+
+    servidor = auth._ServidorAjudaLogin("https://login.tidal.com/authorize?x=1", port=0)
+    servidor.start()
+    presas = []
+    try:
+        for _ in range(auth._ServidorLocalLimitado._max_conexoes):
+            conexao = socket.create_connection(("127.0.0.1", servidor.port), timeout=5)
+            conexao.sendall(b"GET / HTTP/1.1\r\n")  # requisição incompleta, segura a thread
+            presas.append(conexao)
+        # Acima do teto: conexão recusada/fechada, sem nova thread.
+        extra = socket.create_connection(("127.0.0.1", servidor.port), timeout=5)
+        extra.sendall(b"GET / HTTP/1.0\r\n\r\n")
+        extra.settimeout(5)
+        assert extra.recv(4096) == b""
+        extra.close()
+    finally:
+        for conexao in presas:
+            conexao.close()
+        servidor.close()

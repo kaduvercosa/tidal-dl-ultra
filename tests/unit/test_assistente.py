@@ -296,3 +296,78 @@ def test_etapa_login_menu_servidor_qr_e_falha_volta_ao_menu(tmp_path, monkeypatc
     assert "Perfil: padrão" in out and "Conta: deslogado" in out
     assert "Login falhou: recusado" in out
     assert "por QR/dispositivo (só AAC 320 kbps)" in out
+
+
+def test_login_existente_prefere_arquivo_quando_keyring_desligado(tmp_path, monkeypatch):
+    # Devin PR #136: contas distintas no cofre (Ana) e no arquivo (Bruno)
+    # com keyring desligado -- confirmar tem que ser a do arquivo, que é
+    # a que o download usa; manter migra e apaga a cópia antiga do cofre.
+    import json as _json
+
+    paths = _paths(tmp_path)
+    gravados = {
+        ("tidal-dl-ultra", "credentials"): _json.dumps(
+            Credentials("ana", "r", 0, "1", "BR", "pkce").to_dict()
+        )
+    }
+
+    class KeyringFalso:
+        def set_password(self, servico, usuario, segredo):
+            gravados[(servico, usuario)] = segredo
+
+        def get_password(self, servico, usuario):
+            return gravados.get((servico, usuario))
+
+        def delete_password(self, servico, usuario):
+            gravados.pop((servico, usuario), None)
+
+    monkeypatch.setattr(
+        CredentialStore,
+        "_keyring",
+        lambda self, forcar=False: KeyringFalso() if (self.use_keyring or forcar) else None,
+    )
+    CredentialStore(paths["credentials_file"]).save(Credentials("bruno", "r", 0, "2", "BR", "pkce"))
+    # Salvar em arquivo já apaga a sessão antiga do cofre.
+    assert gravados == {}
+    st = TidalDLSettings(disable_keyring=True)
+    existente = assistente.login_existente(st, paths)
+    assert existente is not None and existente.access_token == "bruno"
+
+    # Só no cofre: oferece recuperar e manter migra para o arquivo.
+    gravados[("tidal-dl-ultra", "credentials")] = _json.dumps(
+        Credentials("ana", "r", 0, "1", "BR", "pkce").to_dict()
+    )
+    os.remove(paths["credentials_file"])
+    existente = assistente.login_existente(st, paths)
+    assert existente is not None and existente.access_token == "ana"
+    assistente.registrar_login_existente(st, paths, existente)
+    assert CredentialStore(paths["credentials_file"]).load().access_token == "ana"
+    assert gravados == {}
+
+
+def test_cancelamento_da_autorizacao_volta_ao_menu(tmp_path, monkeypatch):
+    # Ctrl+C durante QR/navegador cancela a tarefa do asyncio.run; o
+    # método converte em VoltarMenuLogin em vez de encerrar o comando.
+    paths = _paths(tmp_path)
+
+    async def login_device_lento(http, *, show_code, sleep):
+        await asyncio.sleep(300)
+
+    monkeypatch.setattr(assistente, "login_device", login_device_lento)
+
+    class HttpFalso:
+        async def aclose(self):
+            return None
+
+    async def cenario():
+        tarefa = asyncio.create_task(
+            assistente.fazer_login(
+                TidalDLSettings(disable_keyring=True), paths, "device_code", http=HttpFalso()
+            )
+        )
+        await asyncio.sleep(0.05)
+        tarefa.cancel()
+        with pytest.raises(assistente.VoltarMenuLogin):
+            await tarefa
+
+    asyncio.run(cenario())

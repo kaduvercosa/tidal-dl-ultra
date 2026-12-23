@@ -179,6 +179,7 @@ async def cmd_login(args, settings: TidalDLSettings, paths: dict, http=None) -> 
     try:
         if existente is not None and explicito is None and interativo:
             if assistente.confirmar_manter_login(existente):
+                assistente.registrar_login_existente(settings, paths, existente)
                 return 0
             ui.emit_always("")
             conta = "trocar o login atual"
