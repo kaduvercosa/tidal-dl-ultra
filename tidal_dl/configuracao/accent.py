@@ -96,9 +96,7 @@ def _chave_nome(texto: str) -> str:
     """Nome de cor -> chave da tabela (sem caixa/acento/separador)."""
     sem_acento = unicodedata.normalize("NFKD", texto.strip().lower())
     return "".join(
-        caractere
-        for caractere in sem_acento
-        if not unicodedata.combining(caractere) and caractere.isalnum()
+        caractere for caractere in sem_acento if not unicodedata.combining(caractere) and caractere.isalnum()
     )
 
 

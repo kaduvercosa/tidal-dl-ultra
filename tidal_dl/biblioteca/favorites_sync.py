@@ -108,9 +108,7 @@ async def refresh_library(lib: LibraryDB, api: Any, *, source: str = SOURCE, dry
             if lib.get_album_by_source_id(source, item["source_album_id"]) is None:
                 novos.append(item)
             if not dry_run:
-                fields = {
-                    k: v for k, v in item.items() if k not in ("source_album_id", "title", "artist")
-                }
+                fields = {k: v for k, v in item.items() if k not in ("source_album_id", "title", "artist")}
                 lib.upsert_album(source, item["source_album_id"], item["title"], item["artist"], **fields)
         return novos
 
@@ -197,6 +195,7 @@ async def download_albums(
 ) -> dict:
     done = failed = 0
     failures: list[dict] = []
+
     def _enfileirar() -> None:
         for album in albums:
             lib.update_status(album["id"], STATUS_QUEUED)

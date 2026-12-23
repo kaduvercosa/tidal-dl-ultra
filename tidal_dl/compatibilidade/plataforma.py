@@ -54,7 +54,9 @@ def nucleo_tem_plataforma() -> bool:
 LIMITE_CAMINHO_WINDOWS = 260
 LIMITE_COMPONENTE_BYTES = 255
 # Extensões que o corte de caminho nunca pode perder (mídia/auxiliares).
-_EXTENSOES_MIDIA = frozenset({".flac", ".mp3", ".m4a", ".mp4", ".jpg", ".jpeg", ".png", ".lrc", ".txt", ".json", ".html"})
+_EXTENSOES_MIDIA = frozenset(
+    {".flac", ".mp3", ".m4a", ".mp4", ".jpg", ".jpeg", ".png", ".lrc", ".txt", ".json", ".html"}
+)
 
 _ROTULOS = {
     "ios": "iOS/a-Shell",
@@ -593,9 +595,7 @@ def ajustar_caminho_total(
             # abaixo do teto, com espaço p/ o prefixo [IN PROGRESS]
             # e p/ o nome da faixa; consumir os 260 na pasta impede
             # salvar qualquer faixa (devin-ai no PR #134).
-            por_bytes = truncar_componente_bytes(
-                atual, max(4, _bytes(atual) * alvo_chars // len(atual))
-            )
+            por_bytes = truncar_componente_bytes(atual, max(4, _bytes(atual) * alvo_chars // len(atual)))
             alvo_pasta = min(alvo_chars, len(por_bytes)) if len(por_bytes) >= 4 else alvo_chars
             if alvo_pasta >= 7:
                 inicio = (alvo_pasta - 3 + 1) // 2
@@ -702,9 +702,7 @@ def caminho_final(
     # demais chamadores montam destino de arquivo.
     if ultimo_e_arquivo is None:
         ultimo_e_arquivo = not reutilizar_sufixo
-    ajustado = ajustar_caminho_total(
-        base, relativo, sistema=sistema, ultimo_e_arquivo=ultimo_e_arquivo
-    )
+    ajustado = ajustar_caminho_total(base, relativo, sistema=sistema, ultimo_e_arquivo=ultimo_e_arquivo)
     pasta = os.path.dirname(os.path.abspath(ajustado))
     try:
         nomes = os.listdir(pasta)
@@ -728,9 +726,7 @@ def caminho_final(
             # procura pelo nome que o resolvedor realmente gerou.
             gerado = os.path.basename(resolver_colisao(ajustado, [ajustado]))
             for nome in nomes:
-                if chave_colisao(nome) == chave_colisao(gerado) and os.path.isdir(
-                    os.path.join(pasta, nome)
-                ):
+                if chave_colisao(nome) == chave_colisao(gerado) and os.path.isdir(os.path.join(pasta, nome)):
                     return os.path.join(pasta, nome)
         return _resolver_dentro_do_orcamento(ajustado, nomes, sistema)
     return ajustado
@@ -843,9 +839,7 @@ def comando_notificacao(
             "$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent("
             "[Windows.UI.Notifications.ToastTemplateType]::ToastText02); "
             "$textos = $xml.GetElementsByTagName('text'); "
-            "$textos.Item(0).AppendChild($xml.CreateTextNode('"
-            + titulo.replace("'", "''")
-            + "')) > $null; "
+            "$textos.Item(0).AppendChild($xml.CreateTextNode('" + titulo.replace("'", "''") + "')) > $null; "
             "$textos.Item(1).AppendChild($xml.CreateTextNode('"
             + mensagem.replace("'", "''")
             + "')) > $null; "
@@ -937,8 +931,7 @@ def exemplos_hooks() -> str:
             "interpolação na linha de comando.",
             "",
             "PowerShell (Windows), no config.ini:",
-            "  on_finish = powershell -NoProfile -Command "
-            '"Add-Content $HOME\\tidal.log $env:TIDAL_DL_PASTA"',
+            '  on_finish = powershell -NoProfile -Command "Add-Content $HOME\\tidal.log $env:TIDAL_DL_PASTA"',
             "",
             "CMD (Windows), no config.ini:",
             '  on_finish = cmd /c echo %TIDAL_DL_PASTA% >> "%USERPROFILE%\\tidal.log"',
@@ -965,9 +958,7 @@ _RE_SENSIVEL = re.compile(
 )
 # Destinos secretos dos hooks do tidal: a URL do webhook e o tópico
 # ntfy são credencial na prática (quem tem, posta no canal).
-_CHAVES_SECRETAS = frozenset(
-    {"proxy", "webhook_url", "ntfy", "ntfy_token", "plex_token", "jellyfin_api_key"}
-)
+_CHAVES_SECRETAS = frozenset({"proxy", "webhook_url", "ntfy", "ntfy_token", "plex_token", "jellyfin_api_key"})
 _RE_LINHA_CHAVE = re.compile(r"^(?P<recuo>\s*)(?P<chave>[^=:\[#][^=:]*?)(?P<sep>\s*[=:]\s*)(?P<valor>.*)$")
 
 

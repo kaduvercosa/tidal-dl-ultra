@@ -53,17 +53,13 @@ class _HttpLatencia:
 
 
 def _playlist(n=12):
-    return hls.MediaPlaylist(
-        segments=[hls.Segment(f"https://cdn/seg{i:02d}.ts", i) for i in range(n)]
-    )
+    return hls.MediaPlaylist(segments=[hls.Segment(f"https://cdn/seg{i:02d}.ts", i) for i in range(n)])
 
 
 def test_hls_janela_paralela_grava_em_ordem(tmp_path):
     http = _HttpLatencia()
     dest = str(tmp_path / "v.ts")
-    stats = run(
-        hls.download_hls(http, "https://cdn/m.m3u8", dest, playlist=_playlist(), segment_workers=6)
-    )
+    stats = run(hls.download_hls(http, "https://cdn/m.m3u8", dest, playlist=_playlist(), segment_workers=6))
     esperado = b"".join(f"https://cdn/seg{i:02d}.ts".encode() for i in range(12))
     assert open(dest, "rb").read() == esperado
     assert stats["segments"] == 12

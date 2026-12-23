@@ -369,8 +369,7 @@ def mostrar_login_feito(creds: Credentials, where: str) -> None:
         else "por QR/dispositivo (só AAC 320 kbps)"
     )
     ui.emit_always(
-        "    "
-        + _rotulo(f"Conta: usuário {creds.user_id} · país {creds.country_code} · {metodo_txt}")
+        "    " + _rotulo(f"Conta: usuário {creds.user_id} · país {creds.country_code} · {metodo_txt}")
     )
     ui.emit_always("    " + _rotulo(f"Token salvo em: {_onde_token(where)}"))
 
@@ -607,9 +606,7 @@ def _login_existente(settings: TidalDLSettings, paths: dict) -> Optional[Credent
         return None
 
 
-def registrar_login_existente(
-    settings: TidalDLSettings, paths: dict, creds: Credentials
-) -> str:
+def registrar_login_existente(settings: TidalDLSettings, paths: dict, creds: Credentials) -> str:
     """Regrava a sessão mantida no armazenamento efetivo, sem duplicar.
 
     Se ela só existia no cofre desativado, migra para o arquivo e apaga
@@ -617,6 +614,7 @@ def registrar_login_existente(
     """
     store = CredentialStore(paths["credentials_file"], use_keyring=not settings.disable_keyring)
     return store.save(creds)
+
 
 # Mesmo miolo para o comando `login` saber se já há sessão no perfil.
 login_existente = _login_existente

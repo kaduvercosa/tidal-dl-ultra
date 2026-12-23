@@ -391,9 +391,7 @@ def test_falha_no_destino_de_video_nao_bloqueia_audio_do_album(tmp_path, monkeyp
 
     def _dentro(path, root):
         try:
-            return os.path.commonpath((os.path.abspath(path), os.path.abspath(root))) == os.path.abspath(
-                root
-            )
+            return os.path.commonpath((os.path.abspath(path), os.path.abspath(root))) == os.path.abspath(root)
         except ValueError:
             return False  # unidades/raízes diferentes (Windows): fora
 
@@ -411,7 +409,9 @@ def test_falha_no_destino_de_video_nao_bloqueia_audio_do_album(tmp_path, monkeyp
         return SimpleNamespace(path=str(preferred), fallback_used=False, reason=None)
 
     monkeypatch.setattr(downloader_module, "prepare_download_directory", prepare)
-    monkeypatch.setattr(downloader_module, "DownloadDirectoryUnavailableError", DownloadDirectoryUnavailableError)
+    monkeypatch.setattr(
+        downloader_module, "DownloadDirectoryUnavailableError", DownloadDirectoryUnavailableError
+    )
     monkeypatch.setattr(downloader_module, "default_video_folder", lambda: str(fallback))
     monkeypatch.setattr(downloader_module.ui, "error", lambda message: errors.append(str(message)))
     result = run(sc.downloader().download_album(10))

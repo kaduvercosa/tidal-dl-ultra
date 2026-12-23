@@ -183,9 +183,7 @@ class CredentialStore:
         if not os.environ.get("CONFIG_DIR") and not os.environ.get("TIDAL_DL_IOS_HOME"):
             return True
         guardados = {
-            nome: os.environ.pop(nome)
-            for nome in ("CONFIG_DIR", "TIDAL_DL_IOS_HOME")
-            if nome in os.environ
+            nome: os.environ.pop(nome) for nome in ("CONFIG_DIR", "TIDAL_DL_IOS_HOME") if nome in os.environ
         }
         try:
             from tidal_dl.auxiliares.utils import get_config_paths
@@ -844,13 +842,10 @@ async def login_pkce(
                         return await exchange_pkce_code(http, servidor.code, verifier, unique_key)
                     if on_error:
                         on_error(
-                            "O servidor local não recebeu o retorno; "
-                            "você ainda pode colar a URL final aqui."
+                            "O servidor local não recebeu o retorno; você ainda pode colar a URL final aqui."
                         )
                 elif on_error:
-                    on_error(
-                        "Não consegui abrir o navegador; abra o link acima e cole a URL final aqui."
-                    )
+                    on_error("Não consegui abrir o navegador; abra o link acima e cole a URL final aqui.")
             finally:
                 await asyncio.shield(asyncio.to_thread(servidor.close))
     else:
@@ -872,6 +867,7 @@ async def login_pkce(
         return await exchange_pkce_code(http, code, verifier, unique_key)
     assert last is not None
     raise last
+
 
 # ---------------------------------------------------------------------------
 # Device code

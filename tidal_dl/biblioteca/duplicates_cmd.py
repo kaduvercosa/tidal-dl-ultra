@@ -105,9 +105,7 @@ async def find_duplicate_tracks(directory: str) -> dict[str, list[str]]:
     arquivos = await executores.rodar("scan", identidade.listar_audio, directory)
     assinaturas: dict[str, list[str]] = {}
     # Fingerprint em janela paralela no executor de scan (ordem igual).
-    for caminho, fp in zip(
-        arquivos, await executores.mapear_scan(_fingerprint, arquivos), strict=False
-    ):
+    for caminho, fp in zip(arquivos, await executores.mapear_scan(_fingerprint, arquivos), strict=False):
         if fp:
             assinaturas.setdefault(fp, []).append(caminho)
     return {fp: paths for fp, paths in assinaturas.items() if len(paths) > 1}

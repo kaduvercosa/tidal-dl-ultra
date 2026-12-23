@@ -420,8 +420,7 @@ def destrinchar_comentario(texto: Any) -> list:
     (clicável), sem o ``" |"`` do separador grudado.
     """
     brutas = [
-        linha.strip()
-        for linha in str(texto or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        linha.strip() for linha in str(texto or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     ]
     # COMMENT inteiro numa linha só: separa mesmo começando com texto
     # livre antes da primeira parte técnica (comportamento anterior).

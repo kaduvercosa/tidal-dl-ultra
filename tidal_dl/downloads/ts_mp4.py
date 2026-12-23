@@ -409,8 +409,7 @@ def _stsd_audio(trilha: _Trilha) -> bytes:
         b"\x00\x00\x00"
         + _descritor(
             0x04,
-            bytes([0x40, 0x15]) + b"\x00\x00\x00" + struct.pack(">II", 0, 0)
-            + _descritor(0x05, asc),
+            bytes([0x40, 0x15]) + b"\x00\x00\x00" + struct.pack(">II", 0, 0) + _descritor(0x05, asc),
         )
         + _descritor(0x06, b"\x02"),
     )
@@ -446,9 +445,7 @@ def _trak(trilha: _Trilha, numero: int, deslocamentos: list[int], origem: int) -
         + struct.pack(">9I", 0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000)
         + struct.pack(">II", (trilha.largura << 16) if video else 0, (trilha.altura << 16) if video else 0),
     )
-    mdhd = _caixa_full(
-        b"mdhd", 0, 0, struct.pack(">IIIIHH", 0, 0, escala, duracao_trilha, 0x55C4, 0)
-    )
+    mdhd = _caixa_full(b"mdhd", 0, 0, struct.pack(">IIIIHH", 0, 0, escala, duracao_trilha, 0x55C4, 0))
     hdlr = _caixa_full(
         b"hdlr",
         0,
@@ -465,9 +462,7 @@ def _trak(trilha: _Trilha, numero: int, deslocamentos: list[int], origem: int) -
     )
     dinf = _caixa(
         b"dinf",
-        _caixa_full(
-            b"dref", 0, 0, struct.pack(">I", 1) + _caixa_full(b"url ", 0, 1, b"")
-        ),
+        _caixa_full(b"dref", 0, 0, struct.pack(">I", 1) + _caixa_full(b"url ", 0, 1, b"")),
     )
     stsc = _caixa_full(b"stsc", 0, 0, struct.pack(">IIII", 1, 1, 1, 1))
     stsz = _caixa_full(
@@ -479,21 +474,27 @@ def _trak(trilha: _Trilha, numero: int, deslocamentos: list[int], origem: int) -
     )
     if deslocamentos and deslocamentos[-1] > 0xFFFFFFFF:
         stco = _caixa_full(
-            b"co64", 0, 0, struct.pack(">I", len(deslocamentos))
-            + b"".join(struct.pack(">Q", o) for o in deslocamentos),
+            b"co64",
+            0,
+            0,
+            struct.pack(">I", len(deslocamentos)) + b"".join(struct.pack(">Q", o) for o in deslocamentos),
         )
     else:
         stco = _caixa_full(
-            b"stco", 0, 0, struct.pack(">I", len(deslocamentos))
-            + b"".join(struct.pack(">I", o) for o in deslocamentos),
+            b"stco",
+            0,
+            0,
+            struct.pack(">I", len(deslocamentos)) + b"".join(struct.pack(">I", o) for o in deslocamentos),
         )
     stss = b""
     if video:
         chaves = [i + 1 for i, a in enumerate(trilha.amostras) if a.chave]
         if chaves and len(chaves) < len(trilha.amostras):
             stss = _caixa_full(
-                b"stss", 0, 0, struct.pack(">I", len(chaves))
-                + b"".join(struct.pack(">I", n) for n in chaves),
+                b"stss",
+                0,
+                0,
+                struct.pack(">I", len(chaves)) + b"".join(struct.pack(">I", n) for n in chaves),
             )
     stbl = _caixa(
         b"stbl",
@@ -513,8 +514,13 @@ def _trak(trilha: _Trilha, numero: int, deslocamentos: list[int], origem: int) -
         atraso_ms = round(inicio * 1000 / escala)
         edts = _caixa(
             b"edts",
-            _caixa_full(b"elst", 0, 0, struct.pack(">IIIhH", 2, atraso_ms, 0xFFFFFFFF, 0, 0)
-                        + struct.pack(">IIhH", duracao_filme - atraso_ms, 0, 1, 0)),
+            _caixa_full(
+                b"elst",
+                0,
+                0,
+                struct.pack(">IIIhH", 2, atraso_ms, 0xFFFFFFFF, 0, 0)
+                + struct.pack(">IIhH", duracao_filme - atraso_ms, 0, 1, 0),
+            ),
         )
     return _caixa(b"trak", tkhd + edts + mdia)
 
@@ -573,9 +579,7 @@ def remux_ts_mp4(src: str, dst: str) -> None:
     for trilha in trilhas:
         escala = 90000 if trilha.tipo == "video" else trilha.taxa
         duracoes = _duracoes(trilha.amostras, escala, 3600 if trilha.tipo == "video" else 1024)
-        fim = round((trilha.amostras[0].dts - origem) * 1000 / 90000) + round(
-            sum(duracoes) * 1000 / escala
-        )
+        fim = round((trilha.amostras[0].dts - origem) * 1000 / 90000) + round(sum(duracoes) * 1000 / escala)
         duracao_ms = max(duracao_ms, fim)
     mvhd = _caixa_full(
         b"mvhd",

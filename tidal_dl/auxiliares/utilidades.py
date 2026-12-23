@@ -193,9 +193,7 @@ class TravaArquivo:
                     break
                 except OSError:
                     if limite is not None and time.monotonic() >= limite:
-                        raise TimeoutError(
-                            f"trava de arquivo ocupada: {self.caminho}"
-                        ) from None
+                        raise TimeoutError(f"trava de arquivo ocupada: {self.caminho}") from None
                     time.sleep(0.05)
         except BaseException:
             arquivo.close()

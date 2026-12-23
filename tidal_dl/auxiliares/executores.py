@@ -63,9 +63,7 @@ async def rodar(nome: str, funcao: Callable[..., Any], /, *args: Any, **kwargs: 
     return await loop.run_in_executor(executor(nome), chamada)
 
 
-async def mapear_scan(
-    funcao: Callable[[Any], Any], itens: list, *, limite: int = 4
-) -> list:
+async def mapear_scan(funcao: Callable[[Any], Any], itens: list, *, limite: int = 4) -> list:
     """Aplica ``funcao`` (bloqueante) aos itens no pool de scan, em ordem.
 
     No máximo ``limite`` leituras ao mesmo tempo (o teto do pool) e sem

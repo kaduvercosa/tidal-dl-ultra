@@ -184,9 +184,7 @@ async def cmd_login(args, settings: TidalDLSettings, paths: dict, http=None) -> 
             ui.emit_always("")
             conta = "trocar o login atual"
         elif existente is not None:
-            assistente.cabecalho_login(
-                f"usuário {existente.user_id} · país {existente.country_code}"
-            )
+            assistente.cabecalho_login(f"usuário {existente.user_id} · país {existente.country_code}")
             ui.warn("Este login substitui a sessão deste perfil se for concluído.")
             ui.emit_always("")
             conta = "trocar o login atual"
@@ -231,6 +229,7 @@ async def cmd_login(args, settings: TidalDLSettings, paths: dict, http=None) -> 
         ui.emit_always("")
         ui.warn("Login cancelado.")
         return 130
+
 
 async def cmd_user(tidal: TidalDL, como_json: bool = False) -> int:
     api = tidal.api
@@ -855,9 +854,7 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
             return 0
         destino = getattr(args, "chave", None)  # `config backup [DESTINO]`
         try:
-            gravado = backup_sem_segredos(
-                cfg_file, os.path.expanduser(destino) if destino else None
-            )
+            gravado = backup_sem_segredos(cfg_file, os.path.expanduser(destino) if destino else None)
         except (OSError, ValueError) as exc:
             ui.error(str(exc))
             return 2
@@ -939,9 +936,9 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
             # Igual ao qobuz: painel OPÇÃO ALTERADA (Opção/Antes/Agora em
             # accent_color), sem a linha verde solta de antes.
             antes = "(nova)" if antigo is None else (antigo if antigo != "" else "(vazio)")
-            ui.painel("OPÇÃO ALTERADA").kv("Opção", f"[{SECTION}] {chave.lower()}").kv(
-                "Antes", antes
-            ).kv("Agora", valor if valor != "" else "(vazio)").emit()
+            ui.painel("OPÇÃO ALTERADA").kv("Opção", f"[{SECTION}] {chave.lower()}").kv("Antes", antes).kv(
+                "Agora", valor if valor != "" else "(vazio)"
+            ).emit()
             return 0
         if acao == "completar":
             # Canônico (igual ao qobuz): painel/JSON com o que entrou,

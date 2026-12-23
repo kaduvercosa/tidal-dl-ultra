@@ -120,9 +120,7 @@ def test_painel_links_sem_cor_url_inteira_fora_do_retangulo(largura):
     # cada URL sai inteira numa linha só, fora do retângulo, igual
     # ao qobuz -- mesmo a que caberia na caixa em 80 colunas.
     _terminal(largura, cor=False)
-    linhas = linhas_painel_links(
-        [("Faixa no Tidal", URL_TIDAL), ("Faixa na Apple Music", URL_APPLE)]
-    )
+    linhas = linhas_painel_links([("Faixa no Tidal", URL_TIDAL), ("Faixa na Apple Music", URL_APPLE)])
     assert linhas == [
         "Faixa no Tidal:",
         URL_TIDAL,
@@ -227,9 +225,7 @@ def test_config_perfis_painel_do_qobuz(tmp_path, capsys, largura):
 @pytest.mark.parametrize("largura", [40, 72, 80])
 def test_inspect_mostrar_links_dentro_do_retangulo(capsys, largura):
     _terminal(largura)
-    inspect_cmd._mostrar_links(
-        [("Faixa no Tidal", URL_TIDAL), ("Faixa na Apple Music", URL_APPLE)]
-    )
+    inspect_cmd._mostrar_links([("Faixa no Tidal", URL_TIDAL), ("Faixa na Apple Music", URL_APPLE)])
     bruto = capsys.readouterr().out
     out = _sem_ansi(bruto)
     assert "╭─ LINKS " in out
@@ -243,9 +239,7 @@ def test_inspect_mostrar_links_dentro_do_retangulo(capsys, largura):
 @pytest.mark.parametrize("largura", [40, 72, 80])
 def test_inspect_mostrar_links_sem_cor_url_inteira_copiavel(capsys, largura):
     _terminal(largura, cor=False)
-    inspect_cmd._mostrar_links(
-        [("Faixa no Tidal", URL_TIDAL), ("Faixa na Apple Music", URL_APPLE)]
-    )
+    inspect_cmd._mostrar_links([("Faixa no Tidal", URL_TIDAL), ("Faixa na Apple Music", URL_APPLE)])
     out = capsys.readouterr().out
     assert "\x1b]8" not in out and "╭─ LINKS" not in out
     assert URL_TIDAL in out.splitlines()
@@ -295,8 +289,19 @@ def test_login_pkce_url_no_painel_links(tmp_path, monkeypatch, capsys, largura):
 
     url_login = "https://login.tidal.com/authorize?response_type=code&client_id=exemplo&code_challenge=abc123"
 
-    async def login_falso(http, *, show_url, ask_redirect, on_error, on_servidor=None, servidor_local=False, abrir_navegador=True):
-        assert servidor_local is False and abrir_navegador is False  # sem TTY: não abre servidor/navegador sozinho
+    async def login_falso(
+        http,
+        *,
+        show_url,
+        ask_redirect,
+        on_error,
+        on_servidor=None,
+        servidor_local=False,
+        abrir_navegador=True,
+    ):
+        assert (
+            servidor_local is False and abrir_navegador is False
+        )  # sem TTY: não abre servidor/navegador sozinho
         if on_servidor:
             on_servidor(None, False)
         show_url(url_login)
@@ -362,8 +367,19 @@ def test_login_sem_cor_url_integral_copiavel(tmp_path, monkeypatch, capsys, larg
 
     url_login = "https://login.tidal.com/authorize?response_type=code&client_id=exemplo"
 
-    async def login_falso(http, *, show_url, ask_redirect, on_error, on_servidor=None, servidor_local=False, abrir_navegador=True):
-        assert servidor_local is False and abrir_navegador is False  # sem TTY: não abre servidor/navegador sozinho
+    async def login_falso(
+        http,
+        *,
+        show_url,
+        ask_redirect,
+        on_error,
+        on_servidor=None,
+        servidor_local=False,
+        abrir_navegador=True,
+    ):
+        assert (
+            servidor_local is False and abrir_navegador is False
+        )  # sem TTY: não abre servidor/navegador sozinho
         if on_servidor:
             on_servidor(None, False)
         show_url(url_login)

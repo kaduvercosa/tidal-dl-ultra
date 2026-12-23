@@ -1016,7 +1016,11 @@ async def _processar_com_api(
                 capa_detalhe="sem ID do Tidal nas tags: capa não pesquisada",
                 gravado=False,
             )
-        snap = await executores.rodar("pos", diario.snapshot, path) if diario is not None and not dry_run else None
+        snap = (
+            await executores.rodar("pos", diario.snapshot, path)
+            if diario is not None and not dry_run
+            else None
+        )
         resultado = await executores.rodar(
             "pos",
             processar_arquivo,
@@ -1622,7 +1626,7 @@ async def cmd_tags(
                     else None
                 )
                 resultado = await executores.rodar(
-            "pos",
+                    "pos",
                     processar_arquivo,
                     path,
                     dry_run=dry,

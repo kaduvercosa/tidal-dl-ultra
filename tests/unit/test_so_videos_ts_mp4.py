@@ -192,12 +192,8 @@ def test_flag_so_videos_parseia_e_aplica(tmp_path):
 
     from tidal_dl.cli.commands import build_parser
 
-    args = build_parser().parse_args(
-        ["dl", "https://tidal.com/browse/album/10", "--so-videos"]
-    )
+    args = build_parser().parse_args(["dl", "https://tidal.com/browse/album/10", "--so-videos"])
     assert args.so_videos is True
-    settings = TidalDLSettings(
-        directory=str(tmp_path / "musicas"), video_directory=str(tmp_path / "videos")
-    )
+    settings = TidalDLSettings(directory=str(tmp_path / "musicas"), video_directory=str(tmp_path / "videos"))
     settings.apply_args(args)
     assert settings.so_videos is True

@@ -175,9 +175,7 @@ def test_pasta_legada_e_retomada_sem_duplicar(tmp_path):
     legada = tmp_path / "Album" / "[INCOMPLETE] Ana, Bia - Disco (2026) [FLAC 16／44.1]"
     legada.mkdir(parents=True)
     (legada / "01. Um.flac").write_bytes(b"audio")
-    sentinel.write_sentinel(
-        legada, sentinel.build_payload("tidal", "10", "Disco", "Ana, Bia", 10)
-    )
+    sentinel.write_sentinel(legada, sentinel.build_payload("tidal", "10", "Disco", "Ana, Bia", 10))
     achada = dl._pasta_album_existente(album, dl.album_folder(album))
     assert achada == str(legada)
 
@@ -219,7 +217,6 @@ def test_corrigir_pasta_preserva_colchete_do_titulo(tmp_path):
     assert final == str(pasta)
 
 
-
 def test_mp4_bruto_retomada_pelo_indice_da_pasta(tmp_path):
     # MP4 bruto (--remux none) não carrega TIDALTRACKID: a identidade
     # vem do índice ID->arquivo da pasta. Mesmo ID retoma; outro ID
@@ -234,8 +231,6 @@ def test_mp4_bruto_retomada_pelo_indice_da_pasta(tmp_path):
     arquivo.write_bytes(b"mp4 bruto sem tag de id")
     assert dl._existing(str(pasta), "Ana - Encontro", track_id=999) is None
     asyncio.run(dl._registrar_faixa_pasta(str(pasta), 999, str(arquivo)))
-    assert json.loads((pasta / ".tidal-faixas.json").read_text()) == {
-        "999": "Ana - Encontro.mp4"
-    }
+    assert json.loads((pasta / ".tidal-faixas.json").read_text()) == {"999": "Ana - Encontro.mp4"}
     assert dl._existing(str(pasta), "Ana - Encontro", track_id=999) == str(arquivo)
     assert dl._existing(str(pasta), "Ana - Encontro", track_id=111) is None

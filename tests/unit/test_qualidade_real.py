@@ -326,9 +326,7 @@ def test_falha_publicar_audio_preserva_lrc_preexistente(tmp_path, monkeypatch):
         raise OSError("falha simulada ao publicar áudio")
 
     monkeypatch.setattr(downloader_module, "_publish_no_replace", falha_publicacao)
-    resultado = run(
-        sc.downloader().download_album(10, force_album_dir=inicial.folder, only_track_ids={"1"})
-    )
+    resultado = run(sc.downloader().download_album(10, force_album_dir=inicial.folder, only_track_ids={"1"}))
 
     assert not resultado.ok
     lrcs = []

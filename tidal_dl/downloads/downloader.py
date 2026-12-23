@@ -769,9 +769,7 @@ async def run_limited(
     """
     teto = max(1, limit)
     if not adaptive:
-        return await run_pool(
-            items, worker, workers=teto, is_fatal=_excecao_do_worker_eh_fatal
-        )
+        return await run_pool(items, worker, workers=teto, is_fatal=_excecao_do_worker_eh_fatal)
 
     inicio = min(2, teto) if inicio_adaptativo is None else max(1, min(int(inicio_adaptativo), teto))
     estado = {"atual": inicio, "rodando": 0, "bons": 0}
@@ -800,9 +798,7 @@ async def run_limited(
             cond.notify_all()
         return resultado
 
-    return await run_pool(
-        items, executar, workers=teto, is_fatal=_excecao_do_worker_eh_fatal
-    )
+    return await run_pool(items, executar, workers=teto, is_fatal=_excecao_do_worker_eh_fatal)
 
 
 async def _executar_job(indice: int, job: Callable[[], Awaitable[Any]]) -> Any:
@@ -1289,9 +1285,7 @@ class Downloader:
             self._sem_aux = asyncio.Semaphore(max(1, workers))
         return label
 
-    async def _rodar_jobs(
-        self, items: list, worker: Callable[[int, Any], Awaitable[Any]]
-    ) -> list:
+    async def _rodar_jobs(self, items: list, worker: Callable[[int, Any], Awaitable[Any]]) -> list:
         """Roda os itens da rodada com pipeline/adaptive conforme settings.
 
         ``items`` + ``worker(indice, item)`` vão para o pool com
@@ -1434,9 +1428,7 @@ class Downloader:
 
             async def uma_parte(inicio: int, fim: int) -> None:
                 esperado = fim - inicio + 1
-                async with self.api.http.stream(
-                    url, headers={"Range": f"bytes={inicio}-{fim}"}
-                ) as response:
+                async with self.api.http.stream(url, headers={"Range": f"bytes={inicio}-{fim}"}) as response:
                     if response.status not in (200, 206):
                         raise DownloadError(f"HTTP {response.status} ao baixar o áudio")
                     recebidos = 0
@@ -1611,9 +1603,7 @@ class Downloader:
                     # Escritora separada da janela: state["seg"]/bytes só
                     # avançam no prefixo contíguo já gravado, então a
                     # retomada continua por contagem, como no sequencial.
-                    await executores.rodar(
-                        "escrita", _gravar_pedacos, out, [data], state["bytes"]
-                    )
+                    await executores.rodar("escrita", _gravar_pedacos, out, [data], state["bytes"])
                     state["seg"] = index + 1
                     state["bytes"] += len(data)
                     bar.update(1)
@@ -1787,9 +1777,7 @@ class Downloader:
         baixado, em streaming com aborto no teto — sem baixar o corpo
         inteiro dos tamanhos grandes para descartar em série.
         """
-        return await baixar_capa_apple_cascata(
-            self._http_apple, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES
-        )
+        return await baixar_capa_apple_cascata(self._http_apple, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES)
 
     async def _capa_com_origem(
         self, album: Album, tamanho: Any = None, track: Optional[Track] = None, faixas: Optional[list] = None
@@ -1889,7 +1877,6 @@ class Downloader:
                 return False
             return True
 
-
     async def _canvas_bytes(self, album: Album) -> Optional[bytes]:
         """Bytes do canvas do álbum, deduplicados só enquanto baixam.
 
@@ -1919,7 +1906,6 @@ class Downloader:
             if tarefa.done() and self._canvas_tasks.get(album.id) is tarefa:
                 del self._canvas_tasks[album.id]
 
-
     def _raiz_album_do_arquivo(self, caminho: str, album: Album) -> Optional[str]:
         """Raiz real do álbum a partir do arquivo que o banco registrou.
 
@@ -1945,6 +1931,7 @@ class Downloader:
             ):
                 return pasta
             return None
+
         # Sem sentinela, só a estrutura relativa completa distingue
         # álbum de playlist comum de mesmo nome (``Playlist/Art - Alb``
         # x ``Album/Art - Alb``); a raiz pode ser outro --directory.
@@ -1958,21 +1945,17 @@ class Downloader:
                 self.album_folder(album, agregado=agregado),
                 self.settings.directory,
             )
-            return [
-                parte for parte in esperada.split(os.sep) if parte not in ("", ".", "..")
-            ]
+            return [parte for parte in esperada.split(os.sep) if parte not in ("", ".", "..")]
 
         referencia = partes_relativas(
             agregar_qualidades([QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)])
         )
-        contraste = partes_relativas(
-            agregar_qualidades([QualidadeReal(formato="AAC", bitrate_kbps=320)])
-        )
+        contraste = partes_relativas(agregar_qualidades([QualidadeReal(formato="AAC", bitrate_kbps=320)]))
         sem_rotulo = partes_relativas(agregar_qualidades([]))
         atuais = pasta.split(os.sep)
         if len(referencia) < 2 or len(atuais) < len(referencia):
             return None
-        candidatas = atuais[-len(referencia):]
+        candidatas = atuais[-len(referencia) :]
         candidatas[-1] = _sem_marcador_pasta(candidatas[-1])
         if candidatas == sem_rotulo:
             return pasta
@@ -1984,10 +1967,7 @@ class Downloader:
                     return None
                 continue
             prefixo = 0
-            while (
-                prefixo < min(len(esperado), len(outro))
-                and esperado[prefixo] == outro[prefixo]
-            ):
+            while prefixo < min(len(esperado), len(outro)) and esperado[prefixo] == outro[prefixo]:
                 prefixo += 1
             sufixo = 0
             while (
@@ -1997,17 +1977,9 @@ class Downloader:
                 sufixo += 1
             # Não cortar valor de campo no meio: FLAC x AAC compartilham
             # o sufixo AC, mas o token inteiro é o campo {format}.
-            while (
-                prefixo > 0
-                and esperado[prefixo - 1].isalnum()
-                and esperado[prefixo].isalnum()
-            ):
+            while prefixo > 0 and esperado[prefixo - 1].isalnum() and esperado[prefixo].isalnum():
                 prefixo -= 1
-            while (
-                sufixo > 0
-                and esperado[-sufixo].isalnum()
-                and esperado[-sufixo - 1].isalnum()
-            ):
+            while sufixo > 0 and esperado[-sufixo].isalnum() and esperado[-sufixo - 1].isalnum():
                 sufixo -= 1
             fim = len(esperado) - sufixo if sufixo else len(esperado)
             # Só tokens que o renderizador emite p/ qualidade, com os
@@ -2019,7 +1991,9 @@ class Downloader:
             padrao = (
                 re.escape(esperado[:prefixo])
                 + token
-                + r"(?:[ ·／\[\]()_-]+" + token + r")*"
+                + r"(?:[ ·／\[\]()_-]+"
+                + token
+                + r")*"
                 + re.escape(esperado[fim:])
             )
             if not re.fullmatch(padrao, atual):
@@ -2634,11 +2608,7 @@ class Downloader:
             m.group(2).strip(),
         ):
             base = m.group(1)
-            folha = (
-                f"{base} [{agregado.quality_tag.replace('/', '／')}]"
-                if agregado.quality_tag
-                else base
-            )
+            folha = f"{base} [{agregado.quality_tag.replace('/', '／')}]" if agregado.quality_tag else base
         return os.path.join(pai, folha)
 
     def _corrigir_pasta(
@@ -2757,9 +2727,7 @@ class Downloader:
             candidatos = [os.path.join(folder, f"{base}.{ext}")]
             # Homônima publicada com sufixo (outro ID ocupava o nome
             # exato): a retomada procura os sufixos e exige prova de ID.
-            candidatos.extend(
-                os.path.join(folder, f"{base} ({numero}).{ext}") for numero in range(2, 6)
-            )
+            candidatos.extend(os.path.join(folder, f"{base} ({numero}).{ext}") for numero in range(2, 6))
             ajustado = ""
             try:
                 from tidal_dl.compatibilidade.plataforma import (
@@ -3400,9 +3368,7 @@ class Downloader:
                         )
                     except ImportError:
                         sem_mutagen = True
-                        falhas.append(
-                            "falha ao gravar tags (mutagen não instalado; pip install mutagen)"
-                        )
+                        falhas.append("falha ao gravar tags (mutagen não instalado; pip install mutagen)")
                     except Exception as exc:
                         falhas.append(f"falha ao gravar tags ({exc})")
                 if staged_lrc:
@@ -3432,7 +3398,9 @@ class Downloader:
             if self.settings.verify_after_download and not await self._verificar_audio(staged_audio, label):
                 raise DownloadError("verificação de áudio falhou")
             if falhas_pos:
-                raise DownloadError("; ".join(falhas_pos) + " (staging descartado; rode de novo para retomar)")
+                raise DownloadError(
+                    "; ".join(falhas_pos) + " (staging descartado; rode de novo para retomar)"
+                )
 
             audio_publicado = False
             try:
@@ -3463,7 +3431,7 @@ class Downloader:
             if renomear_qualidade:
                 result.path = self._renomear_faixa_qualidade(track, album, final, qualidade_real)
                 final = result.path
-            if final.lower().endswith('.mp4'):
+            if final.lower().endswith(".mp4"):
                 await self._registrar_faixa_pasta(folder, track.id, final)
             actual_rank = QUALITY_BY_NAME.get((stream.quality or "").upper())
             fallback_detail = next((why for _frm, _to, why in result.fallback_steps if why), "")
@@ -3759,8 +3727,12 @@ class Downloader:
         so_videos = bool(result.tracks) and all(track.item_kind == "vídeo" for track in result.tracks)
         if separar_videos_album:
             faixas_album = [track for track in result.tracks if track.item_kind == "faixa"]
-            itens_faixas = [item for track, item in zip(result.tracks, itens, strict=False) if track.item_kind == "faixa"]
-            itens_videos = [item for track, item in zip(result.tracks, itens, strict=False) if track.item_kind == "vídeo"]
+            itens_faixas = [
+                item for track, item in zip(result.tracks, itens, strict=False) if track.item_kind == "faixa"
+            ]
+            itens_videos = [
+                item for track, item in zip(result.tracks, itens, strict=False) if track.item_kind == "vídeo"
+            ]
             if faixas_album:
                 baixadas_faixas = sum(track.success and not track.skipped for track in faixas_album)
                 puladas_faixas = sum(track.skipped for track in faixas_album)
@@ -3993,9 +3965,7 @@ class Downloader:
             len(videos),
         )
         if not suppress_header:
-            base_videos = os.path.dirname(
-                os.path.abspath(os.path.expanduser(self.settings.directory))
-            )
+            base_videos = os.path.dirname(os.path.abspath(os.path.expanduser(self.settings.directory)))
             header_rows = [
                 ("Título", album.full_title),
                 ("Artista", album.album_artist),
@@ -4082,8 +4052,7 @@ class Downloader:
             )
         if not ok and not suppress_summary:
             ui.warn(
-                f"{result.failed} vídeo(s) falharam. Rode o mesmo comando "
-                "de novo para retomar só os vídeos."
+                f"{result.failed} vídeo(s) falharam. Rode o mesmo comando de novo para retomar só os vídeos."
             )
         _emitir_concluido(
             result,
@@ -4393,9 +4362,7 @@ class Downloader:
             # e discos na linha de faixas. Sem gênero: o modelo não o
             # captura (não inventar campo de API).
             faixas_label = (
-                "0 · ignoradas (--so-videos)"
-                if so_videos
-                else str(len(tracks) or album.number_of_tracks)
+                "0 · ignoradas (--so-videos)" if so_videos else str(len(tracks) or album.number_of_tracks)
             )
             if album.number_of_volumes > 1:
                 faixas_label += f" · {album.number_of_volumes} discos"
@@ -4514,11 +4481,9 @@ class Downloader:
             not tudo_existe
             or bool(videos_selecionados)
             or self.settings.verify_after_download
-            or (
-                self.settings.save_cover_file
-                and not os.path.exists(os.path.join(work, "cover.jpg"))
-            )
+            or (self.settings.save_cover_file and not os.path.exists(os.path.join(work, "cover.jpg")))
         )
+
         # Gênero e capa são independentes: em paralelo, a primeira faixa
         # não espera as duas buscas em série antes de baixar. Capa do
         # álbum é buscada 1x e reutilizada em todas as faixas/vídeos.
@@ -4737,9 +4702,7 @@ class Downloader:
         # Seleção parcial (--so-videos/--sem-videos com itens ignorados)
         # nunca marca o álbum completo no banco: um download completo
         # depois não pode ser pulado com itens faltando (devin-ai #117).
-        await self._record_album(
-            album, result, final, complete=ok and not so_videos and not videos_ignorados
-        )
+        await self._record_album(album, result, final, complete=ok and not so_videos and not videos_ignorados)
         if not ok and not suppress_summary:
             ui.warn(
                 f"{result.failed} faixa(s) falharam: pasta marcada como [INCOMPLETE]. "
@@ -4983,9 +4946,7 @@ class Downloader:
                     self._pasta_album_existente(
                         album,
                         self.album_folder(album),
-                        self.track_basename(
-                            track, album, multi_disc=album.number_of_volumes > 1
-                        ),
+                        self.track_basename(track, album, multi_disc=album.number_of_volumes > 1),
                     )
                 )
                 if pasta_album and os.path.isdir(pasta_album):
@@ -5103,11 +5064,9 @@ class Downloader:
         precisa_capa = (
             not existente
             or self.settings.verify_after_download
-            or (
-                self.settings.save_cover_file
-                and not os.path.exists(os.path.join(folder, "cover.jpg"))
-            )
+            or (self.settings.save_cover_file and not os.path.exists(os.path.join(folder, "cover.jpg")))
         )
+
         # Gênero, capa e numeração são independentes: em paralelo.
         async def genero_faixa() -> None:
             if not getattr(self.settings, "no_genre_tag", False):
@@ -5561,9 +5520,7 @@ class Downloader:
                 agregado_album = self._agregado_pasta(pasta_item, resultados)
                 pasta_final = pasta_item
                 if any(r.success for r in resultados):
-                    pasta_final = self._corrigir_pasta(
-                        album_item, pasta_item, agregado_album, resultados
-                    )
+                    pasta_final = self._corrigir_pasta(album_item, pasta_item, agregado_album, resultados)
                     # Canvas uma vez por álbum, só depois das faixas do
                     # lote publicadas (não ocupa o espaço das seguintes).
                     # Playlist comum não grava: nome colidiria entre álbuns.
@@ -5591,7 +5548,9 @@ class Downloader:
         )
         if write_m3u and not self.settings.no_m3u:
             baixados = {
-                item.id: res.path for item, res in zip(tracks, result.tracks, strict=False) if res.success and res.path
+                item.id: res.path
+                for item, res in zip(tracks, result.tracks, strict=False)
+                if res.success and res.path
             }
             existentes = caminhos_existentes or {}
             entradas = []
@@ -5640,9 +5599,7 @@ class Downloader:
         """``--so-videos`` em playlist: só os vídeos, músicas ignoradas."""
         _tracks, videos = await self.api.get_playlist_items(uuid)
         result = AlbumResult(uuid, playlist.title, playlist.creator)
-        folder = os.path.join(
-            self._video_root(), "Playlists", sanitize_component(playlist.title)
-        )
+        folder = os.path.join(self._video_root(), "Playlists", sanitize_component(playlist.title))
         result.folder = folder
         if not videos:
             ui.warn("Playlist sem vídeos disponíveis (--so-videos).")
@@ -5676,9 +5633,7 @@ class Downloader:
         with progress.sigint_guard():
             feitos = await self._rodar_jobs(jobs, _executar_job)
         result.tracks = self._replicar_resultados_videos(videos, feitos, posicao)
-        self._print_summary(
-            "PLAYLIST", playlist.title, result, elapsed=time.monotonic() - inicio
-        )
+        self._print_summary("PLAYLIST", playlist.title, result, elapsed=time.monotonic() - inicio)
         return result
 
     async def _ffmpeg_remux_generic(self, src: str, dst: str, *, extra: list[str] = ()) -> bool:
@@ -5875,7 +5830,9 @@ class Downloader:
             falhas_pos: list[str] = []
             if final.endswith(".mp4"):
                 try:
-                    await executores.rodar("pos", metadata.tag_video_file, final, video, album=album, cover=cover)
+                    await executores.rodar(
+                        "pos", metadata.tag_video_file, final, video, album=album, cover=cover
+                    )
                 except Exception as exc:
                     falhas_pos.append(f"falha ao gravar tags do vídeo ({exc})")
             else:
@@ -6017,9 +5974,7 @@ class Downloader:
         # operação anterior no mesmo processo (fila) e instala o
         # handler de Ctrl+C, como álbum/faixa/playlist já faziam.
         with progress.sigint_guard():
-            track_result = await self._download_video_one(
-                video, video_dir, indice=ui.format_index(1, 1)
-            )
+            track_result = await self._download_video_one(video, video_dir, indice=ui.format_index(1, 1))
         result.tracks = [track_result]
         result.skipped = track_result.skipped
         track_result.item_kind, track_result.item_index, track_result.item_total = "vídeo", 1, 1

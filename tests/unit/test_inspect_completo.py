@@ -250,7 +250,9 @@ def _numpy_falso(corte_frac):
 
     modulo.fft = SimpleNamespace(rfft=rfft)
     modulo.abs = lambda a: _FakeArray(abs(x) for x in a)
-    modulo.mean = lambda arrays, axis=0: _FakeArray(sum(coluna) / len(coluna) for coluna in zip(*arrays, strict=False))
+    modulo.mean = lambda arrays, axis=0: _FakeArray(
+        sum(coluna) / len(coluna) for coluna in zip(*arrays, strict=False)
+    )
     modulo.log10 = lambda a: _FakeArray(math.log10(x) for x in a)
     modulo.linspace = lambda ini, fim, n: _FakeArray(ini + (fim - ini) * i / (n - 1) for i in range(n))
     modulo.max = lambda a: max(a)

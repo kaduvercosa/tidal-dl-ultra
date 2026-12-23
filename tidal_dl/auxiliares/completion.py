@@ -118,7 +118,7 @@ def gerar_completion(parser: argparse.ArgumentParser, shell: str) -> str:
             "    } else {\n"
             "        $candidatos = $globais\n"
             "    }\n"
-            "    $candidatos | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n"
+            '    $candidatos | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {\n'
             "        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n"
             "    }\n"
             "}\n"

@@ -25,9 +25,7 @@ def run(c):
 # Os dois caminhos de orquestração do núcleo: TaskGroup (3.11+) e
 # manual (3.10, forçado trocando ``_TaskGroup`` por None). O contrato
 # fatal/cancelamento tem de ser o mesmo nos dois.
-ambos_caminhos = pytest.mark.parametrize(
-    "manual", [False, True], ids=["taskgroup", "manual-3.10"]
-)
+ambos_caminhos = pytest.mark.parametrize("manual", [False, True], ids=["taskgroup", "manual-3.10"])
 
 
 def forcar_caminho(manual, monkeypatch):
@@ -125,6 +123,7 @@ def test_excecao_fatal_cancela_restantes_e_sobe_a_original(manual, monkeypatch):
 @ambos_caminhos
 def test_cancelamento_externo_propaga_sem_orfas(manual, monkeypatch):
     forcar_caminho(manual, monkeypatch)
+
     async def cenario():
         iniciados = []
         encerrados = []
@@ -246,6 +245,7 @@ def test_erro_de_saida_fatal_nao_processa_arquivos_na_fila(manual, monkeypatch):
 @ambos_caminhos
 def test_cancelled_error_espontaneo_do_worker_continua_cancelamento(manual, monkeypatch):
     forcar_caminho(manual, monkeypatch)
+
     # CancelledError levantado pelo próprio worker é fatal do núcleo
     # e não vira outro tipo: chega ao await como cancelamento e os
     # itens em voo são encerrados, sem órfãs.

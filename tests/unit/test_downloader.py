@@ -477,8 +477,10 @@ def test_retomada_dash_continua_no_segmento_que_faltava(tmp_path):
     sc.backend.cut["https://cdn/1/seg2.m4s"] = 3
     res = run(sc.downloader().download_album(10))
     assert res.ok and open(res.tracks[0].path, "rb").read()[:4] == b"fLaC"
+
     def hits(name):
         return sum(1 for c in sc.backend.calls if c[0] == "STREAM" and c[1].endswith(name))
+
     assert hits("init.mp4") == 1 and hits("seg1.m4s") == 1 and hits("seg2.m4s") == 2
 
 
@@ -626,9 +628,7 @@ def test_api_destinos_faz_fallback_sem_alterar_raiz_configurada(tmp_path, monkey
     assert "Destino de áudio indisponível" in capsys.readouterr().out
 
 
-def test_audio_indisponivel_usa_default_so_na_operacao_e_guarda_artefatos(
-    tmp_path, monkeypatch, capsys
-):
+def test_audio_indisponivel_usa_default_so_na_operacao_e_guarda_artefatos(tmp_path, monkeypatch, capsys):
     from tidal_dl.downloads import downloader as downloader_module
 
     sc = Scenario(tmp_path, tracks=1)
@@ -662,9 +662,7 @@ def test_audio_indisponivel_usa_default_so_na_operacao_e_guarda_artefatos(
     assert str(fallback) in output
 
 
-def test_video_indisponivel_usa_default_video_e_salva_sidecar_no_fallback(
-    tmp_path, monkeypatch, capsys
-):
+def test_video_indisponivel_usa_default_video_e_salva_sidecar_no_fallback(tmp_path, monkeypatch, capsys):
     from fakes import b64, jresp, make_client, make_ts
     from tidal_dl.downloader import Downloader as CompatDownloader
 
@@ -674,14 +672,20 @@ def test_video_indisponivel_usa_default_video_e_salva_sidecar_no_fallback(
 
     def handler(method, url, params, data, headers):
         if "playbackinfopostpaywall" in url:
-            return jresp({"assetPresentation": "FULL", "manifestMimeType": "application/vnd.tidal.emu",
-                          "manifest": b64('{"urls": ["https://cdn/media.m3u8"]}')})
+            return jresp(
+                {
+                    "assetPresentation": "FULL",
+                    "manifestMimeType": "application/vnd.tidal.emu",
+                    "manifest": b64('{"urls": ["https://cdn/media.m3u8"]}'),
+                }
+            )
         if "/videos/99" in url:
             return jresp({"id": 99, "title": "Music Video", "artist": {"name": "Artist"}})
         return jresp({}, 404)
 
     client, backend = make_client(handler)
     from tidal_dl.api.auth import Credentials
+
     api = TidalAPI(client, Credentials("t", "r", 9e12, "7", "BR"))
     backend.files["https://cdn/media.m3u8"] = b"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\nseg0.ts\n#EXT-X-ENDLIST\n"
     backend.files["https://cdn/seg0.ts"] = make_ts()
@@ -804,6 +808,11 @@ def test_duas_chamadas_concorrentes_do_mesmo_downloader_isolam_raizes(tmp_path, 
 
     assert run(concurrent()) == [str(tmp_path / "raiz-a"), str(tmp_path / "raiz-b")]
     assert sorted(vistos) == sorted(
-        [str(tmp_path / "raiz-a"), str(tmp_path / "raiz-a"), str(tmp_path / "raiz-b"), str(tmp_path / "raiz-b")]
+        [
+            str(tmp_path / "raiz-a"),
+            str(tmp_path / "raiz-a"),
+            str(tmp_path / "raiz-b"),
+            str(tmp_path / "raiz-b"),
+        ]
     )
     assert dl.settings.directory == original_root

@@ -201,7 +201,9 @@ def _rebase_target(path: str, old_root: str, new_root: str) -> str:
     if rebased != path:
         return rebased
     try:
-        if os.path.commonpath((os.path.abspath(path), os.path.abspath(new_root))) == os.path.abspath(new_root):
+        if os.path.commonpath((os.path.abspath(path), os.path.abspath(new_root))) == os.path.abspath(
+            new_root
+        ):
             return path
     except ValueError:
         pass
@@ -311,9 +313,7 @@ async def sync_playlist(
     try:
         # Sem escrita no destino não se pode inferir que arquivos locais
         # devam ser removidos; o preflight vem antes do scan e do resumo.
-        effective_root = tidal.downloader._effective_download_root(
-            old_root, "áudio", write_path=target
-        )
+        effective_root = tidal.downloader._effective_download_root(old_root, "áudio", write_path=target)
     except DownloadError as exc:
         ui.error(str(exc))
         return False
@@ -324,7 +324,9 @@ async def sync_playlist(
             # subpasta final antes de escanear ou tomar decisões destrutivas.
             tidal.downloader._preflight_download_root(target)
         except OSError as exc:
-            ui.error(f"O destino efetivo de sync-playlist não está gravável ({target}): {exc}. Nada foi removido.")
+            ui.error(
+                f"O destino efetivo de sync-playlist não está gravável ({target}): {exc}. Nada foi removido."
+            )
             return False
     ap.emitir(ap.pares([("Pasta", target)]))
     try:
@@ -386,8 +388,7 @@ async def sync_playlist(
             existentes[int(tid)] = reconhecidos[tid]
     if effective_root != old_root:
         existentes = {
-            tid: _rebase_if_under_root(path, old_root, effective_root)
-            for tid, path in existentes.items()
+            tid: _rebase_if_under_root(path, old_root, effective_root) for tid, path in existentes.items()
         }
     ordem = list(remote.values())
 

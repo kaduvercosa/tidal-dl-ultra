@@ -119,9 +119,7 @@ def _handler_ok(metodo, url, params, data, headers):
     if "/search/albums" in url:
         return _resposta({"items": [_ALBUM], "totalNumberOfItems": 1, "limit": 5, "offset": 0})
     if url.endswith("/albums/123/items"):
-        return _resposta(
-            {"items": [{"item": _FAIXA, "type": "track"}], "totalNumberOfItems": 1}
-        )
+        return _resposta({"items": [{"item": _FAIXA, "type": "track"}], "totalNumberOfItems": 1})
     if url.endswith("/albums/123"):
         return _resposta(_ALBUM)
     if "/playbackinfopostpaywall" in url:

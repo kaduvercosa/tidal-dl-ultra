@@ -423,9 +423,7 @@ class TidalV2Playlists:
     async def get(self, playlist_id: str | int) -> JsonApiDocument:
         return await self._api._get_document(f"playlists/{_path_id(playlist_id)}")
 
-    async def get_items(
-        self, playlist_id: str | int, cursor: str | None = None
-    ) -> JsonApiDocument:
+    async def get_items(self, playlist_id: str | int, cursor: str | None = None) -> JsonApiDocument:
         params: dict[str, Any] = {"include": "items"}
         if cursor:
             params["page[cursor]"] = cursor

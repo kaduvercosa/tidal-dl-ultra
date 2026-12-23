@@ -367,9 +367,7 @@ async def _baixar_com_teto(http: Any, url: str, teto: int) -> bytes | None:
     return dados or None
 
 
-async def baixar_capa_apple_cascata(
-    http: Any, url: str, tamanhos: Any, teto: int
-) -> bytes | None:
+async def baixar_capa_apple_cascata(http: Any, url: str, tamanhos: Any, teto: int) -> bytes | None:
     """Maior capa Apple que couber no teto, sem descartar corpos em série.
 
     Antes cada tamanho era baixado inteiro (``resp.content``) do maior
@@ -393,9 +391,7 @@ async def baixar_capa_apple_cascata(
             resp = await http.head(candidata, timeout=30)
         except Exception:
             return 0, None
-        return int(getattr(resp, "status_code", 0) or 0), _content_length(
-            getattr(resp, "headers", {})
-        )
+        return int(getattr(resp, "status_code", 0) or 0), _content_length(getattr(resp, "headers", {}))
 
     sondagens = await _asyncio.gather(*(sondar(c) for c in candidatos))
     conhecidos = [

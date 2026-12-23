@@ -560,9 +560,7 @@ def test_login_custom_u_so_mostra_link_sem_abrir_navegador(monkeypatch):
     monkeypatch.setattr(auth, "_CLIENT_ID_PKCE_CONFIGURED", "configured-client-id")
     monkeypatch.setattr(auth, "PKCE_REDIRECT_URI", "http://localhost:11112/callback")
     mostradas = []
-    client, _ = make_client(
-        lambda *a: jresp({"access_token": "A", "expires_in": 9, "user": {"userId": 1}})
-    )
+    client, _ = make_client(lambda *a: jresp({"access_token": "A", "expires_in": 9, "user": {"userId": 1}}))
 
     async def ask():
         state = parse_qs(urlsplit(mostradas[0]).query)["state"][0]

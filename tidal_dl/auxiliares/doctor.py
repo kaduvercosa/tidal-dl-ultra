@@ -29,7 +29,16 @@ from typing import Optional
 
 PASS, WARN, FAIL = "PASS", "WARN", "FAIL"
 
-REQUIRED_MODULES = ["ultra_core", "httpx", "mutagen", "colorama", "prompt_toolkit", "tqdm", "segno", "packaging"]
+REQUIRED_MODULES = [
+    "ultra_core",
+    "httpx",
+    "mutagen",
+    "colorama",
+    "prompt_toolkit",
+    "tqdm",
+    "segno",
+    "packaging",
+]
 OPTIONAL_MODULES = {
     "keyring": "guardar o token no cofre do sistema (não existe no a-Shell)",
     "platformdirs": "pasta de config padrão do sistema",

@@ -75,7 +75,9 @@ class DownloaderFalso:
             result.tracks.append(TrackResult(item.id, item.full_title, success=True, path=path))
         if kw.get("write_m3u", True):
             baixados = {
-                item.id: res.path for item, res in zip(tracks, result.tracks, strict=False) if res.success and res.path
+                item.id: res.path
+                for item, res in zip(tracks, result.tracks, strict=False)
+                if res.success and res.path
             }
             existentes = kw.get("caminhos_existentes") or {}
             entradas = [
@@ -719,7 +721,14 @@ def test_sync_default_indisponivel_nao_escaneia_nem_remove(tmp_path, monkeypatch
 
     tidal.downloader._effective_download_root = no_root
     monkeypatch.setattr(sp, "_scan_local_tracks", lambda _path: pytest.fail("não deve escanear"))
-    assert run(sp.sync_playlist(tidal, "https://tidal.com/browse/playlist/abc", pasta_destino=path, auto_confirm=True)) is False
+    assert (
+        run(
+            sp.sync_playlist(
+                tidal, "https://tidal.com/browse/playlist/abc", pasta_destino=path, auto_confirm=True
+            )
+        )
+        is False
+    )
     assert os.path.isfile(orphan)
     assert tidal.downloader.chamadas == []
 

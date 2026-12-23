@@ -112,10 +112,7 @@ async def baixar_janela(
             while (
                 proximo_buscar < total
                 and len(tarefas) < janela
-                and (
-                    bytes_prontos + len(tarefas) * media < orcamento
-                    or proximo_buscar == proximo_gravar
-                )
+                and (bytes_prontos + len(tarefas) * media < orcamento or proximo_buscar == proximo_gravar)
             ):
                 tarefas[proximo_buscar] = asyncio.ensure_future(buscar_e_guardar(proximo_buscar))
                 proximo_buscar += 1
@@ -144,7 +141,5 @@ async def baixar_janela(
             cond.notify_all()
         for tarefa in tarefas.values():
             tarefa.cancel()
-        await asyncio.gather(
-            asyncio.shield(tarefa_escritora), *tarefas.values(), return_exceptions=True
-        )
+        await asyncio.gather(asyncio.shield(tarefa_escritora), *tarefas.values(), return_exceptions=True)
         raise

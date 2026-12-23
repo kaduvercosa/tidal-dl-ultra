@@ -68,9 +68,7 @@ def test_caminho_portatil_container_antigo_so_sufixo_documents(ios):
 def test_normalizar_remapeia_container_antigo_com_documents(ios):
     # Em memória (dry-run/config somente-leitura) o destino já é o atual.
     docs = str(ios / "Documents")
-    assert utils.normalizar_pasta_download(f"{ANTIGO}/TidalDownloads") == os.path.join(
-        docs, "TidalDownloads"
-    )
+    assert utils.normalizar_pasta_download(f"{ANTIGO}/TidalDownloads") == os.path.join(docs, "TidalDownloads")
     assert utils.normalizar_pasta_download(ANTIGO) == docs
     # Externo continua intacto na normalização.
     assert utils.normalizar_pasta_download(EXTERNO) == EXTERNO
@@ -161,9 +159,7 @@ def test_load_settings_dry_run_nao_regrava(ios, tmp_path):
 
 
 def test_doctor_sem_aviso_apos_autocorrecao(ios, tmp_path):
-    caminho = _gravar_config(
-        tmp_path / "cfg", f"[tidal]\ndirectory = {ANTIGO}/TidalDownloads\n"
-    )
+    caminho = _gravar_config(tmp_path / "cfg", f"[tidal]\ndirectory = {ANTIGO}/TidalDownloads\n")
     settings = TidalDLSettings.from_config(str(caminho))
     checks = doctor.check_directory(settings.directory)
     assert checks[0].level == doctor.PASS
@@ -186,10 +182,7 @@ def test_falha_ao_gravar_nao_bloqueia(ios, tmp_path, monkeypatch):
 def test_opcoes_irmas_recuadas_preservadas(ios, tmp_path):
     caminho = _gravar_config(
         tmp_path / "cfg",
-        "[tidal]\n"
-        f"    directory = {ANTIGO}/TidalDownloads\n"
-        "    quality = 2\n"
-        "    check_storage = false\n",
+        f"[tidal]\n    directory = {ANTIGO}/TidalDownloads\n    quality = 2\n    check_storage = false\n",
     )
     TidalDLSettings.from_config(str(caminho))
     texto = caminho.read_text(encoding="utf-8")
@@ -214,8 +207,7 @@ def test_default_herdado_corrigido_na_origem(ios, tmp_path):
 def test_explicito_sobrescreve_default_sem_tocar_nele(ios, tmp_path):
     caminho = _gravar_config(
         tmp_path / "cfg",
-        f"[DEFAULT]\ndirectory = {ANTIGO}/Outra Pasta\n"
-        f"[tidal]\ndirectory = {ANTIGO}/TidalDownloads\n",
+        f"[DEFAULT]\ndirectory = {ANTIGO}/Outra Pasta\n[tidal]\ndirectory = {ANTIGO}/TidalDownloads\n",
     )
     TidalDLSettings.from_config(str(caminho))
     texto = caminho.read_text(encoding="utf-8")
@@ -254,9 +246,7 @@ def test_continuacao_com_colchete_nao_e_cabecalho(ios, tmp_path):
 def test_valor_multilinha_regrava_com_continuacao_recuada(ios, tmp_path):
     # devin-ai PR #103: continuação sem recuo corrompia o config.ini e a
     # releitura rejeitava o arquivo inteiro.
-    caminho = _gravar_config(
-        tmp_path / "cfg", f"[tidal]\ndirectory = {ANTIGO}/Musica\n    Colecao\n"
-    )
+    caminho = _gravar_config(tmp_path / "cfg", f"[tidal]\ndirectory = {ANTIGO}/Musica\n    Colecao\n")
     settings = TidalDLSettings.from_config(str(caminho))
     texto = caminho.read_text(encoding="utf-8")
     assert "directory = ~/Documents/Musica\n    Colecao\n" in texto
@@ -272,17 +262,11 @@ def test_valor_multilinha_regrava_com_continuacao_recuada(ios, tmp_path):
 def test_resolve_directory_normaliza_container_antigo(ios, tmp_path):
     # devin-ai PR #103: no --dry-run offline o config não é regravado e a
     # leitura crua do ramo offline encontrava o UUID antigo.
-    caminho = _gravar_config(
-        tmp_path / "cfg", f"[tidal]\ndirectory = {ANTIGO}/TidalDownloads\n"
-    )
+    caminho = _gravar_config(tmp_path / "cfg", f"[tidal]\ndirectory = {ANTIGO}/TidalDownloads\n")
     assert doctor.resolve_directory(str(caminho)) == str(ios / "Documents" / "TidalDownloads")
     # Sem [tidal], o [DEFAULT] herdado também resolve normalizado.
-    caminho_default = _gravar_config(
-        tmp_path / "cfg2", f"[DEFAULT]\ndirectory = {ANTIGO}/TidalDownloads\n"
-    )
-    assert doctor.resolve_directory(str(caminho_default)) == str(
-        ios / "Documents" / "TidalDownloads"
-    )
+    caminho_default = _gravar_config(tmp_path / "cfg2", f"[DEFAULT]\ndirectory = {ANTIGO}/TidalDownloads\n")
+    assert doctor.resolve_directory(str(caminho_default)) == str(ios / "Documents" / "TidalDownloads")
 
 
 def test_ios_home_subpasta_nao_confunde_container_atual(ios, tmp_path, monkeypatch):
@@ -299,9 +283,7 @@ def test_ios_home_subpasta_nao_confunde_container_atual(ios, tmp_path, monkeypat
     assert caminho.read_text(encoding="utf-8") == original
     assert settings.directory == atual
     # O antigo, esse sim, continua autocorrigido p/ a base configurada.
-    caminho_antigo = _gravar_config(
-        tmp_path / "cfg2", f"[tidal]\ndirectory = {ANTIGO}/Musica\n"
-    )
+    caminho_antigo = _gravar_config(tmp_path / "cfg2", f"[tidal]\ndirectory = {ANTIGO}/Musica\n")
     settings_antigo = TidalDLSettings.from_config(str(caminho_antigo))
     assert "directory = ~/Documents/Musica" in caminho_antigo.read_text(encoding="utf-8")
     assert settings_antigo.directory == str(ios / "Documents" / "DadosTidal" / "Musica")

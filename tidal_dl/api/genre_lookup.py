@@ -118,9 +118,7 @@ class GenreLookup:
                             await self.v2.get_track_genres(track_id)
                         )
                     except Exception:
-                        logger.debug(
-                            "Gênero TIDAL v2 indisponível para a faixa %s", track_id, exc_info=True
-                        )
+                        logger.debug("Gênero TIDAL v2 indisponível para a faixa %s", track_id, exc_info=True)
                         self._track_v2_genres[track_id] = []
                 names = self._track_v2_genres[track_id]
             if names:

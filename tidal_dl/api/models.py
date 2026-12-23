@@ -88,9 +88,7 @@ def artista_principal(artists: list[Artist], fallback: str = "Unknown") -> str:
     compilação continua ``Various Artists``. Tags, créditos, relatório
     e nome do arquivo seguem com todos (``join_artists``).
     """
-    validos = [
-        a for a in artists if a.name and a.name.strip().casefold() not in {"unknown", "none", "null"}
-    ]
+    validos = [a for a in artists if a.name and a.name.strip().casefold() not in {"unknown", "none", "null"}]
     principais = [a for a in validos if (a.type or "").strip().upper() == "MAIN"]
     escolhidos = principais or validos
     if escolhidos:

@@ -672,9 +672,7 @@ async def cmd_lyrics(
                     # não é tradução humana e pode ser trocada por uma.
                     stats["skipped"] += 1
                     status = "ja_tinha"
-                    bloco(
-                        titulo, index, "inalterado", "já tem letra embutida (use --force para substituir)"
-                    )
+                    bloco(titulo, index, "inalterado", "já tem letra embutida (use --force para substituir)")
                 else:
                     resposta = None
                     if api is not None and info.track_id:
@@ -784,9 +782,7 @@ async def cmd_lyrics(
                             )
                         else:
                             snap = (
-                                await asyncio.to_thread(diario.snapshot, path)
-                                if diario is not None
-                                else None
+                                await asyncio.to_thread(diario.snapshot, path) if diario is not None else None
                             )
                             if escreve_embed:
                                 await asyncio.to_thread(

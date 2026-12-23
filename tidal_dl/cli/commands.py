@@ -825,6 +825,7 @@ def login_args(sub):
     )
     return p
 
+
 def logout_args(sub):
     return sub.add_parser("logout", help="apaga o token salvo neste aparelho")
 

@@ -77,9 +77,7 @@ def _eh_web(url: str) -> bool:
     return url.lower().startswith(("http://", "https://"))
 
 
-def link_clicavel(
-    texto: Any, url: Any, *, ativo: bool = True, id_link: str | None = None
-) -> str:
+def link_clicavel(texto: Any, url: Any, *, ativo: bool = True, id_link: str | None = None) -> str:
     """``texto`` clicável via OSC 8 para ``url`` (ou texto puro, sem ``ativo``).
 
     ``id_link`` vira o parâmetro ``id=`` do OSC 8: segmentos visuais do
@@ -102,6 +100,7 @@ def link_clicavel(
         from ultra_core.ui import hiperlink as _hiperlink_nucleo
 
         hiperlink: Any = _hiperlink_nucleo
+
         # ``ativo`` já é a decisão de quem chama (painel com cor/TTY e
         # fora do espelho): o terminal-shim só impede o hiperlink de
         # desfazer a decisão relendo o estado global.
@@ -190,10 +189,7 @@ def linhas_caixa_com_links(
     reset = term.c(RESET)
     titulo_txt = f" {truncar(titulo, max(1, total - 6))} "
     falta = max(0, total - 3 - largura_celulas(titulo_txt))
-    topo = (
-        f"{borda}{tl}{h}{reset}{borda}{term.c(NEGRITO)}"
-        f"{titulo_txt}{reset}{borda}{h * falta}{tr}{reset}"
-    )
+    topo = f"{borda}{tl}{h}{reset}{borda}{term.c(NEGRITO)}{titulo_txt}{reset}{borda}{h * falta}{tr}{reset}"
     saida = [topo]
     numero_link = 0
     for item in internas:

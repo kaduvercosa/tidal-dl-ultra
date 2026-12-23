@@ -826,15 +826,11 @@ class TidalDL:
             for indice, a in enumerate(albums):
                 atual, proximo = proximo, None
                 if indice + 1 < len(albums):
-                    proximo = asyncio.ensure_future(
-                        api.get_album_with_items(albums[indice + 1].id)
-                    )
+                    proximo = asyncio.ensure_future(api.get_album_with_items(albums[indice + 1].id))
                     # Erro fica guardado na tarefa p/ a vez do álbum;
                     # o callback só evita "exception never retrieved"
                     # se o lote abortar antes.
-                    proximo.add_done_callback(
-                        lambda t: None if t.cancelled() else t.exception()
-                    )
+                    proximo.add_done_callback(lambda t: None if t.cancelled() else t.exception())
                 try:
                     ok = (await dl.download_album(a.id, prefetched_items=atual)).ok and ok
                 except AuthenticationError:
@@ -1146,19 +1142,13 @@ class TidalDL:
                     except Exception:
                         parsed_next = None  # malformada: erro dela, na vez dela
                     if parsed_next and parsed_next[0] == "album":
-                        proximo = asyncio.ensure_future(
-                            self.api.get_album_with_items(parsed_next[1])
-                        )
-                        proximo.add_done_callback(
-                            lambda t: None if t.cancelled() else t.exception()
-                        )
+                        proximo = asyncio.ensure_future(self.api.get_album_with_items(parsed_next[1]))
+                        proximo.add_done_callback(lambda t: None if t.cancelled() else t.exception())
                 try:
                     if atual is None:
                         good = await self.handle_url(u, include_eps=include_eps)
                     else:
-                        good = await self.handle_url(
-                            u, include_eps=include_eps, prefetched_items=atual
-                        )
+                        good = await self.handle_url(u, include_eps=include_eps, prefetched_items=atual)
                 except AuthenticationError:
                     raise
                 except TidalDLException as exc:

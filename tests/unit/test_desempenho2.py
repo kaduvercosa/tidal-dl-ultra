@@ -32,9 +32,7 @@ def test_executores_pools_distintos_e_contexto():
         var.set("arvore")
         nomes = {}
         for nome in ("escrita", "pos", "scan"):
-            nomes[nome] = await executores.rodar(
-                nome, lambda: (threading.current_thread().name, var.get())
-            )
+            nomes[nome] = await executores.rodar(nome, lambda: (threading.current_thread().name, var.get()))
         return nomes
 
     nomes = rodar(main())
@@ -210,9 +208,7 @@ def test_capa_escolhe_maior_que_cabe_e_baixa_um_so():
         }
     )
     dados = rodar(
-        baixar_capa_apple_cascata(
-            http, URL, ["3000x3000bb", "2000x2000bb", "1000x1000bb"], 16 * 1024 * 1024
-        )
+        baixar_capa_apple_cascata(http, URL, ["3000x3000bb", "2000x2000bb", "1000x1000bb"], 16 * 1024 * 1024)
     )
     assert dados == b"m" * 500
     assert len(http.heads) == 3
@@ -237,10 +233,7 @@ def test_capa_sem_content_length_aborta_no_teto():
 
 def test_historico_registrar_lote(tmp_path):
     db = str(tmp_path / "h.db")
-    registros = [
-        (i, f"ISRC{i}", f"Faixa {i}", "Artista", "FLAC", "24", "96", "/tmp")
-        for i in range(200)
-    ]
+    registros = [(i, f"ISRC{i}", f"Faixa {i}", "Artista", "FLAC", "24", "96", "/tmp") for i in range(200)]
     assert historico.registrar_lote(db, registros) == 200
     with sqlite3.connect(db) as conn:
         total = conn.execute("SELECT COUNT(*) FROM track_history").fetchone()[0]
@@ -311,9 +304,7 @@ def test_prefetch_proximo_album_lote():
             directory = "/tmp"
 
         app.settings = S()
-        return await app.download_urls(
-            ["https://tidal.com/album/1", "https://tidal.com/album/2"]
-        )
+        return await app.download_urls(["https://tidal.com/album/1", "https://tidal.com/album/2"])
 
     resultado = rodar(main())
     assert resultado == {"ok": 2, "failed": 0}

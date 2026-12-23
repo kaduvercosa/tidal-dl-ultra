@@ -101,8 +101,7 @@ def problemas_pkce() -> list[str]:
     for nome, valor in esperados.items():
         if params.get(nome) != [valor]:
             problemas.append(
-                f"URL PKCE sem '{nome}={valor}' -- parâmetros recebidos: "
-                f"{sorted(params.keys())}"
+                f"URL PKCE sem '{nome}={valor}' -- parâmetros recebidos: {sorted(params.keys())}"
             )
     if not params.get("redirect_uri"):
         problemas.append("URL PKCE sem 'redirect_uri'.")
@@ -121,8 +120,7 @@ async def checar(http: Optional[Any] = None) -> list[str]:
             info = await auth_mod.request_device_code(http)
         except Exception as e:  # noqa: BLE001 - canário reporta, não propaga
             problemas.append(
-                "device_authorization falhou -- cliente recusado ou "
-                f"endpoint mudou: {type(e).__name__}: {e}"
+                f"device_authorization falhou -- cliente recusado ou endpoint mudou: {type(e).__name__}: {e}"
             )
             return problemas
         problemas.extend(problemas_device(info))

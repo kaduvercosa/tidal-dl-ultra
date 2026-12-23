@@ -75,13 +75,15 @@ def _pacote_ts(pid: int, carga: bytes, *, inicio: bool = False) -> bytes:
 
 def _pes(stream_id: int, pts: int, carga: bytes) -> bytes:
     def tempo(prefixo: int, valor: int) -> bytes:
-        return bytes([
-            (prefixo << 4) | (((valor >> 30) & 7) << 1) | 1,
-            (valor >> 22) & 0xFF,
-            (((valor >> 15) & 0x7F) << 1) | 1,
-            (valor >> 7) & 0xFF,
-            ((valor & 0x7F) << 1) | 1,
-        ])
+        return bytes(
+            [
+                (prefixo << 4) | (((valor >> 30) & 7) << 1) | 1,
+                (valor >> 22) & 0xFF,
+                (((valor >> 15) & 0x7F) << 1) | 1,
+                (valor >> 7) & 0xFF,
+                ((valor & 0x7F) << 1) | 1,
+            ]
+        )
 
     cab = b"\x00\x00\x01" + bytes([stream_id]) + b"\x00\x00" + bytes([0x80, 0x80, 5])
     return cab + tempo(2, pts) + carga
@@ -90,12 +92,36 @@ def _pes(stream_id: int, pts: int, carga: bytes) -> bytes:
 def make_ts() -> bytes:
     """MPEG-TS mínimo H.264 (320x240) + AAC, p/ o remux Python puro."""
     pat = bytes([0, 0xB0, 13, 0, 1, 0xC1, 0, 0, 0, 1, 0xF0, 0x00, 0, 0, 0, 0])
-    pmt = bytes([
-        2, 0xB0, 23, 0, 1, 0xC1, 0, 0, 0xE1, 0x00, 0xF0, 0,
-        0x1B, 0xE1, 0x00, 0xF0, 0,
-        0x0F, 0xE1, 0x01, 0xF0, 0,
-        0, 0, 0, 0,
-    ])
+    pmt = bytes(
+        [
+            2,
+            0xB0,
+            23,
+            0,
+            1,
+            0xC1,
+            0,
+            0,
+            0xE1,
+            0x00,
+            0xF0,
+            0,
+            0x1B,
+            0xE1,
+            0x00,
+            0xF0,
+            0,
+            0x0F,
+            0xE1,
+            0x01,
+            0xF0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ]
+    )
     sps = bytes.fromhex("6764000dacd94141fb011000000300100000030320f1429960")
     pps = bytes.fromhex("68ebe3cb22c0")
     idr = b"\x65" + b"\x88" * 40
@@ -104,14 +130,16 @@ def make_ts() -> bytes:
     video2 = b"\x00\x00\x00\x01" + quadro
     # ADTS AAC-LC 44,1 kHz estéreo, quadro de 20 bytes.
     adts = bytes([0xFF, 0xF1, 0x50, 0x80, 0x02, 0x9F, 0xFC]) + b"\x11" * 13
-    return b"".join([
-        _pacote_ts(0, b"\x00" + pat, inicio=True),
-        _pacote_ts(0x1000, b"\x00" + pmt, inicio=True),
-        _pacote_ts(0x100, _pes(0xE0, 90000, video1), inicio=True),
-        _pacote_ts(0x101, _pes(0xC0, 90000, adts * 2), inicio=True),
-        _pacote_ts(0x100, _pes(0xE0, 93600, video2), inicio=True),
-        _pacote_ts(0x101, _pes(0xC0, 94176, adts), inicio=True),
-    ])
+    return b"".join(
+        [
+            _pacote_ts(0, b"\x00" + pat, inicio=True),
+            _pacote_ts(0x1000, b"\x00" + pmt, inicio=True),
+            _pacote_ts(0x100, _pes(0xE0, 90000, video1), inicio=True),
+            _pacote_ts(0x101, _pes(0xC0, 90000, adts * 2), inicio=True),
+            _pacote_ts(0x100, _pes(0xE0, 93600, video2), inicio=True),
+            _pacote_ts(0x101, _pes(0xC0, 94176, adts), inicio=True),
+        ]
+    )
 
 
 def b64(s) -> str:

@@ -42,16 +42,17 @@ def test_detectar_dispositivo_simulacao():
         == "termux"
     )
     assert (
-        ponte.detectar_dispositivo(
-            {}, "darwin", "/private/var/mobile/Containers/Data/Application/UUID"
-        )
+        ponte.detectar_dispositivo({}, "darwin", "/private/var/mobile/Containers/Data/Application/UUID")
         == "ios"
     )
 
 
 def test_pastas_nativas_simulacao():
     win = ponte.pasta_config_nativa(
-        "tidal-dl", env={"APPDATA": "C:\\Users\\Eduardo\\AppData\\Roaming"}, sistema="win32", casa="C:\\Users\\Eduardo"
+        "tidal-dl",
+        env={"APPDATA": "C:\\Users\\Eduardo\\AppData\\Roaming"},
+        sistema="win32",
+        casa="C:\\Users\\Eduardo",
     )
     assert win.endswith(os.path.join("Roaming", "tidal-dl"))
     mac = ponte.pasta_config_nativa("tidal-dl", env={}, sistema="darwin", casa="/Users/eduardo")
@@ -74,9 +75,7 @@ def test_termux_destino_padrao_simulacao(tmp_path):
     casa.mkdir()
     env = {"TERMUX_VERSION": "0.118"}
     # Sem termux-setup-storage: dentro da casa do app.
-    assert ponte.pasta_downloads_padrao(env=env, sistema="linux", casa=str(casa)) == str(
-        casa / "Downloads"
-    )
+    assert ponte.pasta_downloads_padrao(env=env, sistema="linux", casa=str(casa)) == str(casa / "Downloads")
     # Com ~/storage: Download compartilhado, visível nos outros apps.
     (casa / "storage").mkdir()
     assert ponte.pasta_downloads_padrao(env=env, sistema="linux", casa=str(casa)) == str(
@@ -412,9 +411,7 @@ def test_flags_parseiam_e_aplicam(tmp_path):
     args = build_parser().parse_args(
         ["dl", "https://tidal.com/browse/album/10", "--sem-videos", "--abrir-pasta", "--notificar"]
     )
-    settings = TidalDLSettings(
-        directory=str(tmp_path / "musicas"), video_directory=str(tmp_path / "videos")
-    )
+    settings = TidalDLSettings(directory=str(tmp_path / "musicas"), video_directory=str(tmp_path / "videos"))
     settings.apply_args(args)
     assert settings.sem_videos and settings.abrir_pasta and settings.notificar
 
@@ -428,9 +425,7 @@ def test_so_videos_e_sem_videos_conflitam(tmp_path):
     args = build_parser().parse_args(
         ["dl", "https://tidal.com/browse/album/10", "--so-videos", "--sem-videos"]
     )
-    settings = TidalDLSettings(
-        directory=str(tmp_path / "musicas"), video_directory=str(tmp_path / "videos")
-    )
+    settings = TidalDLSettings(directory=str(tmp_path / "musicas"), video_directory=str(tmp_path / "videos"))
     with pytest.raises(ConfigError, match="se anulam"):
         settings.apply_args(args)
 
@@ -444,10 +439,7 @@ def test_album_sem_videos_baixa_so_musicas(tmp_path, capsys):
     assert all(t.item_kind != "vídeo" and t.success for t in res.tracks)
     assert "ignorados" in out and "(--sem-videos)" in out
     videos = [
-        nome
-        for _raiz, _pastas, arquivos in os.walk(tmp_path)
-        for nome in arquivos
-        if nome.endswith(".mp4")
+        nome for _raiz, _pastas, arquivos in os.walk(tmp_path) for nome in arquivos if nome.endswith(".mp4")
     ]
     assert videos == []
 
@@ -611,9 +603,7 @@ def test_ajustar_caminho_preserva_extensao_flac_no_limite():
     # corte derrubava o .flac (reticências opcionais, extensão não);
     # o temporário herdava o sufixo errado e as tags rejeitavam.
     base = "C:\\" + "x" * 248
-    caminho = ponte.ajustar_caminho_total(
-        base, "01. 夜に駆ける.flac", sistema="win32", ultimo_e_arquivo=True
-    )
+    caminho = ponte.ajustar_caminho_total(base, "01. 夜に駆ける.flac", sistema="win32", ultimo_e_arquivo=True)
     assert len(caminho) <= 260
     assert caminho.endswith(".flac")
 
@@ -626,12 +616,8 @@ def test_ajustar_caminho_pasta_mp3_e_titulos_distintivos():
     caminho = ponte.ajustar_caminho_total(base, "Playlist/夜に駆ける.mp3", sistema="win32")
     assert len(caminho) <= 260
     raiz = "C:\\" + "x" * 232
-    um = ponte.ajustar_caminho_total(
-        raiz, "Playlist/Test night.完全生産限定盤", sistema="win32"
-    )
-    outro = ponte.ajustar_caminho_total(
-        raiz, "Playlist/Test night.完全生産通常盤", sistema="win32"
-    )
+    um = ponte.ajustar_caminho_total(raiz, "Playlist/Test night.完全生産限定盤", sistema="win32")
+    outro = ponte.ajustar_caminho_total(raiz, "Playlist/Test night.完全生産通常盤", sistema="win32")
     assert len(um) <= 260 and len(outro) <= 260
     assert um != outro
 
@@ -646,9 +632,7 @@ def test_pasta_abreviada_deixa_espaco_para_faixa():
     assert len(pasta) <= 260 - 25
     pai, folha = pasta.rsplit("\\", 1)
     trabalho = pai + "\\[IN PROGRESS] " + folha
-    faixa = ponte.ajustar_caminho_total(
-        trabalho, "01. a.flac", sistema="win32", ultimo_e_arquivo=True
-    )
+    faixa = ponte.ajustar_caminho_total(trabalho, "01. a.flac", sistema="win32", ultimo_e_arquivo=True)
     assert len(faixa) <= 260 and faixa.endswith(".flac")
 
 
@@ -758,18 +742,14 @@ def test_retomada_acha_faixa_com_sufixo(tmp_path):
     # MP4 sem TIDALTRACKID: o nome encurtado com sufixo é a retomada.
     assert downloader._existing(str(tmp_path), base, track_id=999) is None  # flac exige prova
     base_mp4 = base
-    ajustado_mp4 = ponte.ajustar_caminho_total(
-        str(tmp_path), base_mp4 + ".mp4", ultimo_e_arquivo=True
-    )
+    ajustado_mp4 = ponte.ajustar_caminho_total(str(tmp_path), base_mp4 + ".mp4", ultimo_e_arquivo=True)
     com_sufixo_mp4 = ponte.resolver_colisao(ajustado_mp4, [ajustado_mp4])
     with open(com_sufixo_mp4, "wb") as arquivo:
         arquivo.write(b"audio mp4 sem tag")
     # MP4 bruto: identidade pelo índice da pasta (ID->arquivo).
     import json as _json
 
-    (tmp_path / ".tidal-faixas.json").write_text(
-        _json.dumps({"999": os.path.basename(com_sufixo_mp4)})
-    )
+    (tmp_path / ".tidal-faixas.json").write_text(_json.dumps({"999": os.path.basename(com_sufixo_mp4)}))
     achado = downloader._existing(str(tmp_path), base_mp4, track_id=999)
     assert achado == com_sufixo_mp4
 

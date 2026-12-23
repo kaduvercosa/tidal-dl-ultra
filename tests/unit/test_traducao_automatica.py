@@ -370,9 +370,7 @@ def test_write_lyrics_automatica_marca_comment(tmp_path):
 def test_retro_so_lrc_nunca_rebaixa_e_humana_atualiza(tmp_path, monkeypatch):
     path = _semear_automatica(tmp_path)
     lrc = tmp_path / "a.lrc"
-    lrc.write_text(
-        "[by:LRCLIB (tradução automática)]\n[la:en+pt]\n" + LETRA_AUTO + "\n", encoding="utf-8"
-    )
+    lrc.write_text("[by:LRCLIB (tradução automática)]\n[la:en+pt]\n" + LETRA_AUTO + "\n", encoding="utf-8")
     settings = TidalDLSettings(max_workers=1, embed_lyrics=False)
     sem_traducao = ly.ResultadoLetra("hello", "[00:01.00] hello", "LRCLIB", language="en")
     monkeypatch.setattr(lyrics_cmd.lyrics, "BuscadorLetras", _BuscadorFixo)
@@ -451,9 +449,7 @@ def test_plana_bilingue_deriva_da_candidata():
             pass
 
     buscador = ly.BuscadorLetras(engine=Engine())
-    resultado = asyncio.run(
-        buscador.buscar(resposta_tidal={"lyrics": "hello"}, artist="A", title="T")
-    )
+    resultado = asyncio.run(buscador.buscar(resposta_tidal={"lyrics": "hello"}, artist="A", title="T"))
     assert resultado.plain == "hello\n(olá)"
 
 
@@ -470,11 +466,10 @@ def test_watch_passa_flag_e_settings(tmp_path, monkeypatch):
 
     monkeypatch.setattr(lyrics_cmd, "cmd_lyrics", cmd_lyrics_falso)
     settings = TidalDLSettings()
-    asyncio.run(
-        watcher._processar_letras(str(tmp_path), settings=settings, lyrics_auto_translation=True)
-    )
+    asyncio.run(watcher._processar_letras(str(tmp_path), settings=settings, lyrics_auto_translation=True))
     assert capturado["args"].lyrics_auto_translation is True
     assert capturado["settings"] is settings
+
     # E o cmd_watch monta o processamento com a flag do parser.
     async def watch_falso(root, processar=None):
         await processar(root)
@@ -505,10 +500,7 @@ def test_dry_run_comando_sugerido_preserva_flag(tmp_path, monkeypatch, capsys):
         bilingual=True,
         traducao_automatica=True,
     )
-    assert (
-        _rodar_retro(tmp_path, monkeypatch, automatica, dry_run=True, lyrics_auto_translation=True)
-        == 0
-    )
+    assert _rodar_retro(tmp_path, monkeypatch, automatica, dry_run=True, lyrics_auto_translation=True) == 0
     out = capsys.readouterr().out
     assert "tidal-dl lyrics --lyrics-auto-translation" in out
 
@@ -626,9 +618,7 @@ def test_api_retro_falha_de_rede_degrada_sem_api(tmp_path, monkeypatch):
             raise NetworkError("sem rede")
 
     monkeypatch.setattr(cli, "create_client", lambda **kwargs: HttpFalso())
-    monkeypatch.setattr(
-        cli.CredentialStore, "load", lambda self: SimpleNamespace(user_id="1")
-    )
+    monkeypatch.setattr(cli.CredentialStore, "load", lambda self: SimpleNamespace(user_id="1"))
     import tidal_dl.api as api_mod
 
     monkeypatch.setattr(api_mod, "TidalAPI", ApiFalsa)

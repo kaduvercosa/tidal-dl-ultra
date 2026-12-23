@@ -285,9 +285,7 @@ def test_etapa_login_menu_servidor_qr_e_falha_volta_ao_menu(tmp_path, monkeypatc
 
     monkeypatch.setattr(assistente, "fazer_login", fazer_login_falso)
     st = TidalDLSettings(disable_keyring=True)
-    creds, metodo = asyncio.run(
-        assistente._etapa_login(st, paths, armazenamento_definido=True)
-    )
+    creds, metodo = asyncio.run(assistente._etapa_login(st, paths, armazenamento_definido=True))
     assert metodos == ["pkce", "device_code"]
     assert creds.user_id == "7" and metodo == "device_code"
     out = capsys.readouterr().out
@@ -401,9 +399,7 @@ def test_cancelamento_da_autorizacao_volta_ao_menu(tmp_path, monkeypatch):
 
     async def cenario_thread():
         tarefa = asyncio.create_task(
-            assistente.fazer_login(
-                TidalDLSettings(disable_keyring=True), paths, "pkce", http=HttpFalso()
-            )
+            assistente.fazer_login(TidalDLSettings(disable_keyring=True), paths, "pkce", http=HttpFalso())
         )
         await asyncio.sleep(0.1)
         inicio = _time.monotonic()
@@ -465,6 +461,7 @@ def test_config_dir_separado_nao_toca_cofre_principal(tmp_path, monkeypatch):
     assert CredentialStore(paths["credentials_file"]).load().access_token == "bruno"
     assert ("tidal-dl-ultra", "credentials") in gravados  # legada intacta
 
+
 def test_config_dir_igual_ao_padrao_preserva_cofre(tmp_path, monkeypatch):
     # CONFIG_DIR com o caminho padrão é a mesma configuração: o cofre
     # continua valendo; pasta diferente isola (teste anterior).
@@ -479,9 +476,7 @@ def test_config_dir_igual_ao_padrao_preserva_cofre(tmp_path, monkeypatch):
     store = CredentialStore(caminho, use_keyring=True)
     assert store._cofre_e_desta_config() is True
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path / "outra"))
-    outra = CredentialStore(
-        str(tmp_path / "outra" / "tidal-dl" / "credentials.json"), use_keyring=True
-    )
+    outra = CredentialStore(str(tmp_path / "outra" / "tidal-dl" / "credentials.json"), use_keyring=True)
     assert outra._cofre_e_desta_config() is False
 
 

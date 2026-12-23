@@ -50,7 +50,9 @@ _TERMO_BUSCA = "The Beatles"
 _QUALIDADE_PLAYBACK = "LOSSLESS"  # tier que playback_info já pede no programa
 
 
-def credenciais_do_ambiente(env: Optional[Mapping[str, str]] = None) -> tuple[Optional[auth_mod.Credentials], list[str]]:
+def credenciais_do_ambiente(
+    env: Optional[Mapping[str, str]] = None,
+) -> tuple[Optional[auth_mod.Credentials], list[str]]:
     valores: Mapping[str, str] = os.environ if env is None else env
     access = (valores.get("TIDAL_ACCESS_TOKEN") or "").strip()
     refresh = (valores.get("TIDAL_REFRESH_TOKEN") or "").strip()
@@ -75,10 +77,7 @@ def _faltando(prefixo: str, campos: dict) -> list[str]:
     faltam = [nome for nome, valor in campos.items() if not valor]
     if not faltam:
         return []
-    return [
-        f"{prefixo} veio sem os campos {faltam} -- o Tidal pode ter "
-        "mudado o formato da resposta."
-    ]
+    return [f"{prefixo} veio sem os campos {faltam} -- o Tidal pode ter mudado o formato da resposta."]
 
 
 async def checar(api: Optional[Any] = None, env: Optional[Mapping[str, str]] = None) -> list[str]:
@@ -140,8 +139,7 @@ async def checar(api: Optional[Any] = None, env: Optional[Mapping[str, str]] = N
         album_id = primeiro.get("id")
         if not album_id:
             problemas.append(
-                "Item de álbum da busca sem campo 'id'. Chaves recebidas: "
-                f"{sorted(primeiro.keys())}"
+                f"Item de álbum da busca sem campo 'id'. Chaves recebidas: {sorted(primeiro.keys())}"
             )
             return problemas
 
@@ -191,9 +189,7 @@ async def checar(api: Optional[Any] = None, env: Optional[Mapping[str, str]] = N
         try:
             playback = await api.playback_info(faixa.id, _QUALIDADE_PLAYBACK)
         except Exception as e:  # noqa: BLE001
-            problemas.append(
-                f"playbackinfopostpaywall lançou {type(e).__name__}: {e}"
-            )
+            problemas.append(f"playbackinfopostpaywall lançou {type(e).__name__}: {e}")
             return problemas
         problemas.extend(
             _faltando(

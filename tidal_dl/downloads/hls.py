@@ -174,9 +174,7 @@ async def _get_text(api_http: Any, url: str) -> str:
     return response.content.decode("utf-8", errors="replace")
 
 
-async def _get_bytes(
-    api_http: Any, url: str, on_activity: Optional[Callable[[], None]] = None
-) -> bytes:
+async def _get_bytes(api_http: Any, url: str, on_activity: Optional[Callable[[], None]] = None) -> bytes:
     async with api_http.stream(url) as response:
         if response.status in (401, 403, 404, 451):
             raise PermanentDownloadError(f"HTTP {response.status} em segmento HLS")

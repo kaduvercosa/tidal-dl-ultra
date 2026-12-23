@@ -206,9 +206,7 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
         "quality_tag": qualidade.rotulo_pasta,
         "quality": tier_da_qualidade(qualidade),
         # Pasta só com o 1º artista principal; arquivo/tags com todos.
-        "_artista_pasta": _artista_principal_da_tag(tags, protegidos)
-        or album_artist
-        or track_artist,
+        "_artista_pasta": _artista_principal_da_tag(tags, protegidos) or album_artist or track_artist,
         "_qualidade": qualidade,
         "media_type": release_type,
         "release_type": release_type,
