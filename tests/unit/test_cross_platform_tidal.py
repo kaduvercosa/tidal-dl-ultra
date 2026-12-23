@@ -609,9 +609,29 @@ def test_ajustar_caminho_preserva_extensao_flac_no_limite():
     # corte derrubava o .flac (reticências opcionais, extensão não);
     # o temporário herdava o sufixo errado e as tags rejeitavam.
     base = "C:\\" + "x" * 248
-    caminho = ponte.ajustar_caminho_total(base, "01. 夜に駆ける.flac", sistema="win32")
+    caminho = ponte.ajustar_caminho_total(
+        base, "01. 夜に駆ける.flac", sistema="win32", ultimo_e_arquivo=True
+    )
     assert len(caminho) <= 260
     assert caminho.endswith(".flac")
+
+
+def test_ajustar_caminho_pasta_mp3_e_titulos_distintivos():
+    # devin-ai no PR #134: pasta de playlist terminada em .mp3 pode
+    # abreviar (extensão obrigatória é só de arquivo) e títulos que só
+    # diferem no sufixo multibyte não colidem na mesma pasta.
+    base = "C:\\" + "x" * 243
+    caminho = ponte.ajustar_caminho_total(base, "Playlist/夜に駆ける.mp3", sistema="win32")
+    assert len(caminho) <= 260
+    raiz = "C:\\" + "x" * 232
+    um = ponte.ajustar_caminho_total(
+        raiz, "Playlist/Test night.完全生産限定盤", sistema="win32"
+    )
+    outro = ponte.ajustar_caminho_total(
+        raiz, "Playlist/Test night.完全生産通常盤", sistema="win32"
+    )
+    assert len(um) <= 260 and len(outro) <= 260
+    assert um != outro
 
 
 def test_backup_nome_do_contrato_e_sufixo_sem_sobrescrever(tmp_path):

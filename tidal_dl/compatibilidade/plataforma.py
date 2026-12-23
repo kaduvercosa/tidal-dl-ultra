@@ -519,6 +519,7 @@ def ajustar_caminho_total(
     limite_total: int | None = None,
     sistema: str | None = None,
     limite_componente: int = LIMITE_COMPONENTE_BYTES,
+    ultimo_e_arquivo: bool = False,
 ) -> str:
     """``base/relativo`` dentro do orçamento do sistema.
 
@@ -526,7 +527,10 @@ def ajustar_caminho_total(
     (ou com ``limite_total``) o total cabe em 260 caracteres,
     truncando o componente relativo mais longo. Base sozinha maior
     que o orçamento é ``ValueError`` claro -- truncar a base mandaria
-    o download para outra pasta sem avisar.
+    o download para outra pasta sem avisar. ``ultimo_e_arquivo``
+    distingue arquivo de pasta (devin-ai no PR #134): só no arquivo a
+    extensão é obrigatória; pasta corta preservando começo e fim
+    distintivos do título, mesmo se ele termina em ``.mp3``.
     """
     # Local sempre, sem delegar ao núcleo 0.9.3: lá o corte forçado
     # multibyte não garante progresso e o laço vira infinito (ver topo
@@ -580,6 +584,18 @@ def ajustar_caminho_total(
                     "escolha uma pasta base mais curta"
                 )
         atual = partes[indice]
+        if not (ultimo_e_arquivo and indice == len(partes) - 1):
+            # Pasta (ou componente do meio): começo + fim, p/ títulos
+            # que só diferem no sufixo não colidirem na mesma pasta
+            # (a sincronização moveria faixas da playlist errada).
+            if alvo_chars >= 7:
+                inicio = (alvo_chars - 3 + 1) // 2
+                fim = alvo_chars - 3 - inicio
+                novo = f"{atual[:inicio]}...{atual[-fim:]}"
+            else:
+                novo = f"{atual[: alvo_chars - 3]}..."
+            partes[indice] = novo
+            continue
         novo = truncar_componente_bytes(atual, max(4, _bytes(atual) * alvo_chars // len(atual)))
         if len(novo) >= len(atual) or len(novo) > alvo_chars:
             raiz, ext = os.path.splitext(atual)
@@ -600,9 +616,14 @@ def ajustar_caminho_total(
                 )
             else:
                 # "Extensão" longa demais p/ o alvo (ponto no meio de
-                # título multibyte): corta o componente inteiro, sem
-                # preservar o sufixo -- senão o corte não encolhe.
-                novo = f"{atual[: alvo_chars - 3]}..." if alvo_chars >= 4 else atual[:alvo_chars]
+                # título multibyte): começo + fim, sem tratar o
+                # sufixo como extensão -- senão o corte não encolhe.
+                if alvo_chars >= 7:
+                    inicio = (alvo_chars - 3 + 1) // 2
+                    fim = alvo_chars - 3 - inicio
+                    novo = f"{atual[:inicio]}...{atual[-fim:]}"
+                else:
+                    novo = f"{atual[: alvo_chars - 3]}..."
         if len(novo) >= len(atual):  # progresso garantido, sem laço infinito
             raise ValueError(
                 f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}; "
@@ -653,6 +674,7 @@ def caminho_final(
     *,
     sistema: str | None = None,
     reutilizar_sufixo: bool = False,
+    ultimo_e_arquivo: bool | None = None,
 ) -> str:
     """Caminho de destino pronto: orçamento + colisão resolvida.
 
@@ -667,7 +689,13 @@ def caminho_final(
     sufixo já criada é reutilizada em vez de ganhar outro sufixo a
     cada sincronização.
     """
-    ajustado = ajustar_caminho_total(base, relativo, sistema=sistema)
+    # Pasta de álbum/playlist (reutilizar_sufixo) não é arquivo; os
+    # demais chamadores montam destino de arquivo.
+    if ultimo_e_arquivo is None:
+        ultimo_e_arquivo = not reutilizar_sufixo
+    ajustado = ajustar_caminho_total(
+        base, relativo, sistema=sistema, ultimo_e_arquivo=ultimo_e_arquivo
+    )
     pasta = os.path.dirname(os.path.abspath(ajustado))
     try:
         nomes = os.listdir(pasta)
