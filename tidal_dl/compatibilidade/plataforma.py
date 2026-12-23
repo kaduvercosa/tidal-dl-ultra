@@ -1,17 +1,22 @@
-"""Ponte cross-platform até o ultra-core publicar a fatia do PR #34.
+"""Ponte cross-platform para ``ultra_core.plataforma`` (PR #34 do núcleo).
 
-O núcleo já mergeou ``ultra_core.plataforma`` (parse Windows, orçamento
-de caminho, pastas nativas, Termux, UTF-8/VT, notificação opt-in,
-sinais, exemplos de hooks), ``backup_sem_segredos`` e o OSC 8 completo,
-mas a versão publicada no PyPI (0.9.2, a que o pin
-``ultra-core>=0.9.1,<0.10`` instala) ainda não traz essas APIs -- e
-publicar o núcleo não faz parte desta fatia.
+O ultra-core 0.9.3 publicado já traz ``ultra_core.plataforma`` (parse
+Windows, orçamento de caminho, pastas nativas, Termux, UTF-8/VT,
+notificação opt-in, sinais, exemplos de hooks): quando o núcleo
+instalado tem a API, ela é usada como veio (fonte única da regra); com
+núcleo anterior (pin ``ultra-core>=0.9.1,<0.10``), vale a implementação
+local equivalente daqui, sem quebrar quem instala do PyPI.
 
-Esta ponte resolve isso sem quebrar quem instala do PyPI: se o núcleo
-instalado tem a API nova, ela é usada como veio (fonte única da regra);
-se não tem, vale a implementação local equivalente daqui. Quando o
-núcleo publicar, nada muda no comportamento -- só a origem. Apague os
-fallbacks quando o piso do pin passar da versão que traz a plataforma.
+Exceções deliberadas, sempre na reserva local mesmo com o 0.9.3:
+``ajustar_caminho_total`` (no núcleo, o corte forçado de componente
+multibyte com ponto preserva a "extensão" longa e nunca encolhe o
+componente -- laço infinito que travou a suíte do qobuz no PR #92) e
+``backup_sem_segredos``/``texto_sem_segredos`` (o equivalente do núcleo
+usa outro nome de arquivo, ``config-backup-<carimbo>.ini``, e outra
+redação; o contrato daqui, igual ao do qobuz, é
+``config.ini.backup.ini`` com sufixo sem sobrescrever e redação de
+proxy/webhook/ntfy e de continuação multilinha). Quando o núcleo
+corrigir os dois, a delegação volta sem mudar chamador nenhum.
 
 Tudo aqui é biblioteca padrão e roda no a-Shell/Termux: detecção e
 pastas aceitam ``env``/``sistema``/``casa`` para simulação em teste,
@@ -21,7 +26,6 @@ sem depender de aparelho Windows/macOS/Android real.
 from __future__ import annotations
 
 import contextlib
-import datetime
 import os
 import re
 import shlex
@@ -49,6 +53,8 @@ def nucleo_tem_plataforma() -> bool:
 
 LIMITE_CAMINHO_WINDOWS = 260
 LIMITE_COMPONENTE_BYTES = 255
+# Extensões que o corte de caminho nunca pode perder (mídia/auxiliares).
+_EXTENSOES_MIDIA = frozenset({".flac", ".mp3", ".m4a", ".mp4", ".jpg", ".jpeg", ".png", ".lrc", ".txt", ".json", ".html"})
 
 _ROTULOS = {
     "ios": "iOS/a-Shell",
@@ -513,6 +519,7 @@ def ajustar_caminho_total(
     limite_total: int | None = None,
     sistema: str | None = None,
     limite_componente: int = LIMITE_COMPONENTE_BYTES,
+    ultimo_e_arquivo: bool = False,
 ) -> str:
     """``base/relativo`` dentro do orçamento do sistema.
 
@@ -520,11 +527,17 @@ def ajustar_caminho_total(
     (ou com ``limite_total``) o total cabe em 260 caracteres,
     truncando o componente relativo mais longo. Base sozinha maior
     que o orçamento é ``ValueError`` claro -- truncar a base mandaria
-    o download para outra pasta sem avisar.
+    o download para outra pasta sem avisar. ``ultimo_e_arquivo``
+    distingue arquivo de pasta (devin-ai no PR #134): só no arquivo a
+    extensão é obrigatória; pasta corta preservando começo e fim
+    distintivos do título, mesmo se ele termina em ``.mp3``.
     """
-    # Local sempre (mesmo com o núcleo novo): o laço daqui distribui o
-    # corte entre os componentes em vez de esmagar um só até perder a
-    # extensão quando base+álbum+faixa estouram muito o orçamento.
+    # Local sempre, sem delegar ao núcleo 0.9.3: lá o corte forçado
+    # multibyte não garante progresso e o laço vira infinito (ver topo
+    # do módulo). O laço daqui distribui o corte entre os componentes
+    # em vez de esmagar um só até perder a extensão quando
+    # base+álbum+faixa estouram muito o orçamento, e cada iteração
+    # reduz o total estritamente.
     win = eh_windows(sistema)
     teto = limite_total if limite_total is not None else (LIMITE_CAMINHO_WINDOWS if win else None)
     base_limpa = str(base).rstrip("/\\") or str(base)
@@ -552,9 +565,12 @@ def ajustar_caminho_total(
         # Corta o componente mais longo, mas um passo só nunca derruba
         # um componente abaixo de 24 caracteres enquanto outro ainda
         # pode ceder (distribui o corte e preserva a extensão). Sem
-        # componente acima de 24, o piso cai: o alvo é o que falta, e
-        # abaixo de 12 caracteres o erro é claro -- cada iteração
-        # reduz o total, nunca gira no mesmo corte (devin-ai #117).
+        # componente acima de 24, o piso cai: o alvo é o que falta
+        # (mínimo 4 caracteres; abaixo disso o erro é claro) -- cada
+        # iteração reduz o total, nunca gira no mesmo corte
+        # (devin-ai #117). O piso antigo de 12 levantava ValueError
+        # num componente multibyte curto que cabia truncado (caso do
+        # qobuz PR #93: base de 249 + "夜に駆ける.完全生産限定盤").
         longos = [i for i, parte in enumerate(partes) if len(parte) > 24]
         if longos:
             indice = max(longos, key=lambda i: len(partes[i]))
@@ -562,17 +578,61 @@ def ajustar_caminho_total(
         else:
             indice = max(range(len(partes)), key=lambda i: len(partes[i]))
             alvo_chars = len(partes[indice]) - excesso
-            if alvo_chars < 12:
+            if alvo_chars < 4:
                 raise ValueError(
                     f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}; "
                     "escolha uma pasta base mais curta"
                 )
         atual = partes[indice]
-        novo = truncar_componente_bytes(atual, max(12, _bytes(atual) * alvo_chars // len(atual)))
+        if not (ultimo_e_arquivo and indice == len(partes) - 1):
+            # Pasta (ou componente do meio): começo + fim, p/ títulos
+            # que só diferem no sufixo não colidirem na mesma pasta
+            # (a sincronização moveria faixas da playlist errada). O
+            # comprimento não passa do corte por bytes de antes: em
+            # título misto ASCII/multibyte ele deixava a pasta bem
+            # abaixo do teto, com espaço p/ o prefixo [IN PROGRESS]
+            # e p/ o nome da faixa; consumir os 260 na pasta impede
+            # salvar qualquer faixa (devin-ai no PR #134).
+            por_bytes = truncar_componente_bytes(
+                atual, max(4, _bytes(atual) * alvo_chars // len(atual))
+            )
+            alvo_pasta = min(alvo_chars, len(por_bytes)) if len(por_bytes) >= 4 else alvo_chars
+            if alvo_pasta >= 7:
+                inicio = (alvo_pasta - 3 + 1) // 2
+                fim = alvo_pasta - 3 - inicio
+                novo = f"{atual[:inicio]}...{atual[-fim:]}"
+            else:
+                novo = f"{atual[: alvo_pasta - 3]}..."
+            partes[indice] = novo
+            continue
+        novo = truncar_componente_bytes(atual, max(4, _bytes(atual) * alvo_chars // len(atual)))
         if len(novo) >= len(atual) or len(novo) > alvo_chars:
             raiz, ext = os.path.splitext(atual)
-            corte = max(4, alvo_chars - len(ext) - 3)
-            novo = f"{raiz[:corte]}...{ext}" if ext else f"{atual[: max(4, alvo_chars - 3)]}..."
+            if ext and _bytes(ext) <= 16 and alvo_chars > len(ext):
+                # Extensão de verdade (curta) nunca cai: reticências
+                # são opcionais, a extensão de mídia não é -- sem ela
+                # o temporário herda o sufixo errado e a gravação de
+                # tags rejeita a faixa (devin-ai no PR #134). Com
+                # pouco espaço, corta a raiz sem reticências.
+                if alvo_chars >= len(ext) + 4:
+                    novo = f"{raiz[: alvo_chars - len(ext) - 3]}...{ext}"
+                else:
+                    novo = raiz[: alvo_chars - len(ext)].rstrip(" .") + ext
+            elif ext and ext.lower() in _EXTENSOES_MIDIA:
+                raise ValueError(
+                    f"caminho não cabe em {teto} caracteres preservando a extensão "
+                    f"{ext}: {montar()!r}; escolha uma pasta base mais curta"
+                )
+            else:
+                # "Extensão" longa demais p/ o alvo (ponto no meio de
+                # título multibyte): começo + fim, sem tratar o
+                # sufixo como extensão -- senão o corte não encolhe.
+                if alvo_chars >= 7:
+                    inicio = (alvo_chars - 3 + 1) // 2
+                    fim = alvo_chars - 3 - inicio
+                    novo = f"{atual[:inicio]}...{atual[-fim:]}"
+                else:
+                    novo = f"{atual[: alvo_chars - 3]}..."
         if len(novo) >= len(atual):  # progresso garantido, sem laço infinito
             raise ValueError(
                 f"caminho não cabe em {teto} caracteres mesmo truncando: {montar()!r}; "
@@ -623,6 +683,7 @@ def caminho_final(
     *,
     sistema: str | None = None,
     reutilizar_sufixo: bool = False,
+    ultimo_e_arquivo: bool | None = None,
 ) -> str:
     """Caminho de destino pronto: orçamento + colisão resolvida.
 
@@ -637,7 +698,13 @@ def caminho_final(
     sufixo já criada é reutilizada em vez de ganhar outro sufixo a
     cada sincronização.
     """
-    ajustado = ajustar_caminho_total(base, relativo, sistema=sistema)
+    # Pasta de álbum/playlist (reutilizar_sufixo) não é arquivo; os
+    # demais chamadores montam destino de arquivo.
+    if ultimo_e_arquivo is None:
+        ultimo_e_arquivo = not reutilizar_sufixo
+    ajustado = ajustar_caminho_total(
+        base, relativo, sistema=sistema, ultimo_e_arquivo=ultimo_e_arquivo
+    )
     pasta = os.path.dirname(os.path.abspath(ajustado))
     try:
         nomes = os.listdir(pasta)
@@ -893,10 +960,14 @@ def exemplos_hooks() -> str:
 # Backup/export do config sem segredos
 # ---------------------------------------------------------------------------
 
-_RE_SENSIVEL = re.compile(r"(token|password|senha|secret|cookie|auth|credential|api[_-]?key)", re.IGNORECASE)
+_RE_SENSIVEL = re.compile(
+    r"(token|password|senha|secret|cookie|auth|credential|api[_-]?key|proxy)", re.IGNORECASE
+)
 # Destinos secretos dos hooks do tidal: a URL do webhook e o tópico
 # ntfy são credencial na prática (quem tem, posta no canal).
-_CHAVES_SECRETAS = frozenset({"webhook_url", "ntfy", "ntfy_token", "plex_token", "jellyfin_api_key"})
+_CHAVES_SECRETAS = frozenset(
+    {"proxy", "webhook_url", "ntfy", "ntfy_token", "plex_token", "jellyfin_api_key"}
+)
 _RE_LINHA_CHAVE = re.compile(r"^(?P<recuo>\s*)(?P<chave>[^=:\[#][^=:]*?)(?P<sep>\s*[=:]\s*)(?P<valor>.*)$")
 
 
@@ -905,10 +976,13 @@ def texto_sem_segredos(texto: str) -> str:
 
     Vale qualquer chave cujo nome pareça credencial (``*_token``,
     ``*_secret``...), incluindo continuação recuada do valor: backup
-    é para compartilhar/restaurar preferência, nunca sessão.
+    é para compartilhar/restaurar preferência, nunca sessão. O
+    ``proxy`` sai com valor vazio, não ``<redacted>``: restaurado, o
+    marcador viraria um endereço de proxy inválido e bloquearia os
+    downloads (devin-ai no PR #134); vazio volta ao proxy do ambiente.
     """
     # Sempre local: a tabela do núcleo não conhece os destinos
-    # secretos dos hooks do tidal (webhook_url/ntfy).
+    # secretos do tidal (proxy com credencial, webhook_url/ntfy).
     linhas: list[str] = []
     redigindo = False
     recuo_chave = 0
@@ -926,10 +1000,11 @@ def texto_sem_segredos(texto: str) -> str:
                 redigindo = True
                 recuo_chave = len(casamento.group("recuo"))
                 if casamento.group("valor").strip():
+                    marcador = "" if chave == "proxy" or chave.endswith("_proxy") else "<redacted>"
                     linha = (
                         f"{casamento.group('recuo')}{casamento.group('chave')}"
-                        f"{casamento.group('sep')}<redacted>"
-                    )
+                        f"{casamento.group('sep')}{marcador}"
+                    ).rstrip()
                 linhas.append(linha)
                 continue
         linhas.append(linha)
@@ -939,21 +1014,21 @@ def texto_sem_segredos(texto: str) -> str:
 def backup_sem_segredos(caminho: str, destino: str | None = None) -> str:
     """Backup do config sem segredos, atômico e privado; devolve o destino.
 
-    Sem ``destino``, grava ao lado como
-    ``config-backup-AAAAMMDD-HHMMSS.ini`` (colisão ganha sufixo).
+    Sem ``destino``, grava ao lado como ``config.ini.backup.ini``
+    (mesmo contrato do qobuz; colisão ganha sufixo `` (2)``).
     Destino explícito que já existe -- inclusive o próprio config
     ativo -- é ``FileExistsError``: backup nunca sobrescreve.
     """
-    # Sempre local, pelo mesmo motivo de texto_sem_segredos.
+    # Sempre local, sem delegar ao núcleo 0.9.3 (nome de arquivo e
+    # redação diferentes; ver topo do módulo).
     with open(caminho, encoding="utf-8") as arquivo:
         texto = arquivo.read()
     if destino is None:
-        carimbo = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        pasta = os.path.dirname(os.path.abspath(caminho))
-        destino = os.path.join(pasta, f"config-backup-{carimbo}.ini")
+        destino = f"{caminho}.backup.ini"
+        raiz, ext = os.path.splitext(destino)
         numero = 2
         while os.path.exists(destino):
-            destino = os.path.join(pasta, f"config-backup-{carimbo}-{numero}.ini")
+            destino = f"{raiz} ({numero}){ext}"
             numero += 1
     if os.path.exists(destino):
         raise FileExistsError(f"o destino do backup já existe: {destino}")

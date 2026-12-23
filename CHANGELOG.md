@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Corrigido
+- **Paridade cross-platform com o ultra-core 0.9.3 (espelho do qobuz PR #93, sem lançamento):** a ponte já não delegava `ajustar_caminho_total` nem `backup_sem_segredos` ao núcleo (o corte multibyte do núcleo entra em laço infinito e o backup dele muda nome/redação), mas o backup daqui ainda usava o nome do núcleo (`config-backup-<carimbo>.ini`) e não redigia `proxy`. Agora vale o mesmo contrato do qobuz: `config.ini.backup.ini` ao lado do config, colisão com sufixo ` (2)` sem sobrescrever (destino explícito ocupado continua `FileExistsError`), redação de proxy (valor vazio, para o backup restaurado não bloquear downloads com proxy inválido — devin-ai), webhook/ntfy, de continuação multilinha com recuo maior que o da chave e de segredo com separador `:`; o teste espelhado do componente multibyte que travava a suíte do qobuz reproduziu erro aqui também (o piso de 12 caracteres levantava `ValueError` num componente curto que cabia truncado) e o corte agora desce até 4 caracteres sem preservar "extensão" longa demais. Cabeçalho vencido da ponte (dizia que o 0.9.2 publicado não trazia a plataforma) atualizado para o 0.9.3. Sem bump/tag/release/PyPI; versão segue 0.5.10.
+
 ## [0.5.10] - 2026-12-22
 
 ### Adicionado

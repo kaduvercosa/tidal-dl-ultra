@@ -78,7 +78,9 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
 - `tidal-dl dl URL --notificar` ou `notificar = true` no config —
   notificação do sistema ao fim, só com opt-in explícito.
 - `tidal-dl config backup [DESTINO]` — cópia do `config.ini` sem
-  segredos (`<redacted>`), atômica, nunca sobrescreve.
+  segredos (`<redacted>`, incl. proxy/webhook/ntfy), atômica, nunca
+  sobrescreve; sem destino grava `config.ini.backup.ini` ao lado
+  (colisão ganha sufixo ` (2)`), mesmo contrato do qobuz.
 - `tidal-dl config exportar` — imprime o config sem segredos, para
   compartilhar/restaurar preferência.
 - `tidal-dl doctor --completo [--json]` — dispositivo, pastas

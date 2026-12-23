@@ -299,7 +299,7 @@ tidal-dl config completar         # acrescenta as chaves que faltam com o padrã
 tidal-dl config preferencias      # edita escolhas comuns em um menu guiado
 tidal-dl config reset             # assistente de novo (atalho global: -r)
 tidal-dl config perfis            # perfis de conta e o que está em uso (--json)
-tidal-dl config backup            # cópia do config.ini sem segredos (nunca sobrescreve)
+tidal-dl config backup            # config.ini.backup.ini sem segredos (nunca sobrescreve)
 tidal-dl config exportar          # imprime o config sem segredos, p/ compartilhar
 ```
 

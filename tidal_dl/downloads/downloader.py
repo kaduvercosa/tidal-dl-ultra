@@ -2767,7 +2767,7 @@ class Downloader:
                     resolver_colisao,
                 )
 
-                ajustado = ajustar_caminho_total(folder, f"{base}.{ext}")
+                ajustado = ajustar_caminho_total(folder, f"{base}.{ext}", ultimo_e_arquivo=True)
                 if ajustado not in candidatos:
                     candidatos.append(ajustado)
                 resolvido = caminho_final(folder, f"{base}.{ext}")
