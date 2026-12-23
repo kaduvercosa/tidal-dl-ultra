@@ -573,6 +573,54 @@ def test_cli_fila_so_qobuz_sem_config_ini_nem_assistente(monkeypatch, capsys):
     assert f.pendentes() == []
 
 
+@pytest.mark.parametrize(
+    ("argv", "ambiente", "abre_assistente"),
+    [
+        (["fila", "baixar"], {}, True),
+        (["dl", "@fila"], {"TIDAL_DL_ATALHO": "1"}, False),
+        (["dl", "--dry-run", "@fila"], {}, False),
+    ],
+)
+def test_primeira_fila_nativa_assistente_so_interativo_sem_atalho_nem_simulacao(
+    monkeypatch, argv, ambiente, abre_assistente
+):
+    # Perfil novo com item Tidal do próprio perfil: terminal interativo
+    # oferece o assistente (login) antes de o item virar falho; modo
+    # Atalho por ambiente e simulação nunca param no assistente (a
+    # simulação também não pode gravar config.ini por ele).
+    import sys
+
+    from tidal_dl.utils import get_config_paths
+
+    class TTYInput(io.StringIO):
+        def isatty(self):
+            return True
+
+    for nome, valor in ambiente.items():
+        monkeypatch.setenv(nome, valor)
+    monkeypatch.setattr(sys, "stdin", TTYInput())
+    chamadas = []
+
+    async def cmd_config_falso(ns, paths):
+        chamadas.append(ns.acao)
+        return 130
+
+    async def run_online_falso(command, args, settings, paths):
+        return 0
+
+    monkeypatch.setattr(cli, "cmd_config", cmd_config_falso)
+    monkeypatch.setattr(cli, "run_online", run_online_falso)
+    f = fila.Fila()
+    f.adicionar(TIDAL_ALBUM)
+    assert not os.path.exists(get_config_paths()["config_file"])
+    esperado = 130 if abre_assistente else 0
+    assert asyncio.run(cli.async_main(argv)) == esperado
+    assert chamadas == (["reset"] if abre_assistente else [])
+    assert len(f.pendentes()) == 1
+    if "--dry-run" in argv:
+        assert not os.path.exists(get_config_paths()["config_file"])
+
+
 def test_resumo_sem_download_dry_run_tag_only_nao_e_falha():
     a = atalho_mod.Atalho(executar=lambda c: 0, sem_download=True)
     _texto, dados = a.resumo(ok=True)

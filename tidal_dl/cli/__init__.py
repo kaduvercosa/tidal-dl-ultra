@@ -1537,9 +1537,17 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         command == "dl"
         and _fila_assistente.TOKEN in _expand_sources(getattr(args, "SOURCE", []))
     )
-    if fluxo_fila and first_run and sys.stdin.isatty() and not getattr(args, "atalho", False):
+    if (
+        fluxo_fila
+        and first_run
+        and sys.stdin.isatty()
+        and not modo_atalho
+        and not getattr(args, "dry_run", False)
+    ):
         # Mas fila com item nativo deste perfil, em terminal interativo,
         # merece o assistente (login) antes de marcar o item como falho.
+        # Atalho (flag, TIDAL_DL_ATALHO ou sessão externa) nunca espera
+        # respostas, e simulação não grava config.ini pelo assistente.
         fontes = _expand_sources(getattr(args, "SOURCE", []) or getattr(args, "items", []))
         perfil_ativo = perfil.nome_ativo() or ""
         precisa_local = any(
