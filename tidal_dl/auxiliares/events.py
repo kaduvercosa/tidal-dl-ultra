@@ -13,6 +13,10 @@
 #   sessao_iniciada     comando, versao
 #   lancamento_iniciado pasta, tipo, titulo, artista, id, faixas
 #   faixa               pasta, numero, id, titulo, artista, situacao, motivo, nova
+#   faixa_fase          pasta, numero, id, titulo, fase, detalhe
+#                       (interno, só assinantes: alimenta o banner do Atalho
+#                       com a faixa em voo e a fase dela; não vai ao NDJSON
+#                       nem aos hooks)
 #   lancamento_concluido pasta, tipo, tipo_lancamento, titulo, artista, id,
 #                        url, completo, resumo, faixas_novas, qualidade
 #   sessao_concluida    ok, interrompida, duracao_s, lancamentos,
@@ -178,7 +182,7 @@ def desassinar(funcao: Callable[[dict[str, Any]], None]) -> None:
             _estado.assinantes.remove(funcao)
 
 
-def emitir(evento: str, **campos: Any) -> dict[str, Any]:
+def emitir(evento: str, gravar: bool = True, **campos: Any) -> dict[str, Any]:
     """Monta o evento, grava uma linha (se ``--events``) e avisa os
     assinantes. Nunca levanta erro."""
     vigia.pulso()  # todo evento é sinal de vida para o vigia do modo Atalho
@@ -188,7 +192,7 @@ def emitir(evento: str, **campos: Any) -> dict[str, Any]:
         with _estado.trava:
             arquivo = _estado.arquivo
             assinantes = list(_estado.assinantes)
-            if arquivo is not None:
+            if arquivo is not None and gravar:
                 linha = json.dumps(carga, ensure_ascii=False, separators=(",", ":"), default=str)
                 try:
                     arquivo.write(linha + "\n")
@@ -266,6 +270,31 @@ def faixa(
         situacao=estado,
         motivo=motivo or "",
         nova=nova,
+    )
+
+
+def faixa_fase(
+    pasta: str,
+    numero: Any,
+    item_id: Any,
+    titulo: str,
+    fase: str,
+    detalhe: str = "",
+) -> None:
+    """Fase de uma faixa em voo (baixando/letra/capa/tags/esperando).
+
+    Interno: só os assinantes recebem (o banner do Atalho conta em voo
+    por fase e mostra a faixa atual no sequencial). Não grava no NDJSON
+    de ``--events`` nem dispara hooks."""
+    emitir(
+        "faixa_fase",
+        gravar=False,
+        pasta=pasta,
+        numero=numero,
+        id=item_id,
+        titulo=titulo,
+        fase=fase,
+        detalhe=detalhe,
     )
 
 

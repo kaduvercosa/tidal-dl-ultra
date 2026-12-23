@@ -199,7 +199,7 @@ def test_faixas_esperadas_dao_o_total_desde_o_inicio() -> None:
     events.lancamento_iniciado("/m/A", "track", "Um", "X", "1", 1)
     events.faixa("/m/A", 1, "t1", "Um", "X", "concluido")
     assert a._totais() == (1, 4)
-    assert a.titulo().startswith("[ FAIXA ] 2/4")
+    assert a.titulo() == "Faixa 1/4 · X"  # prontas/total, sem 1/1
     events.desassinar(a.ao_evento)
 
 
@@ -219,29 +219,31 @@ def test_titulo_gira_entre_andamento_etapa_e_nome() -> None:
     events.lancamento_iniciado("/m/A", "album", "Disco", "Artista", "1", 12)
     events.faixa("/m/A", 1, "t1", "Um", "Artista", "concluido")
     a.espelhar("  ├─ Gravando tags e capa")
-    assert a.titulo() == "[ ÁLBUM ] 1/3 · faixa 2/12"
-    agora[0] += atalho.ROTACAO_S
-    assert a.titulo() == "Gravando tags e capa"
+    # Rotação 2,5 s: progresso (casa) → nome → etapa → progresso.
+    assert atalho.ROTACAO_S == 2.5
+    assert a.titulo() == "Álbum 1/3 · 1/12 · Artista"
     agora[0] += atalho.ROTACAO_S
     assert a.titulo() == "Artista — Disco"
     agora[0] += atalho.ROTACAO_S
-    assert a.titulo() == "[ ÁLBUM ] 1/3 · faixa 2/12"  # volta ao início
+    assert a.titulo() == "Gravando tags"  # mapa curto, não a linha crua
+    agora[0] += atalho.ROTACAO_S
+    assert a.titulo() == "Álbum 1/3 · 1/12 · Artista"  # tela-casa de novo
     events.desassinar(a.ao_evento)
 
 
 def test_titulo_sem_total_quando_o_numero_de_albuns_e_desconhecido() -> None:
     a = _novo(executar=_Gravador(), esperados=0)
     events.lancamento_iniciado("/m/A", "album", "A", "X", "1", 5)
-    assert a.titulo() == "[ ÁLBUM ] 1 · faixa 1/5"
+    assert a.titulo() == "Álbum 0/5 · X"  # sem Álbum 1/1
     events.desassinar(a.ao_evento)
 
 
 def test_titulo_de_playlist_e_faixa_avulsa() -> None:
     a = _novo(executar=_Gravador())
     events.lancamento_iniciado("/m/P", "playlist", "P", "", "1", 8)
-    assert a.titulo() == "[ PLAYLIST ] 1 · faixa 1/8"
+    assert a.titulo() == "Playlist 0/8"
     events.lancamento_iniciado("/m/F", "track", "F", "X", "2", 1)
-    assert a.titulo() == "[ FAIXA ] 2"
+    assert a.titulo() == "Faixa · X"  # sem Faixa 1/1 nem índice seco
     events.desassinar(a.ao_evento)
 
 
@@ -250,9 +252,9 @@ def test_falha_para_o_rodizio_e_depois_o_banner_volta() -> None:
     a = _novo(executar=_Gravador(), relogio=relogio)
     events.lancamento_iniciado("/m/A", "album", "A", "X", "1", 4)
     events.faixa("/m/A", 3, "t3", "Três", "X", "falha", "erro")
-    assert a.titulo() == "⚠ Faixa 3 falhou · segue"
+    assert a.titulo() == "⚠ 03 falhou · segue p/ 04"
     agora[0] += atalho.ROTACAO_S + 0.1  # o rodízio não mexe no aviso
-    assert a.titulo() == "⚠ Faixa 3 falhou · segue"
+    assert a.titulo() == "⚠ 03 falhou · segue p/ 04"
     agora[0] += atalho.AVISO_S
     assert not a.titulo().startswith("⚠")
     events.desassinar(a.ao_evento)
@@ -292,7 +294,7 @@ def test_envia_so_o_que_mudou() -> None:
     events.lancamento_iniciado("/m/A", "album", "A", "X", "1", 2)
     a._enviar()
     assert gravador.comandos == [
-        "progress --title '[ ÁLBUM ] 1 · faixa 1/2'",
+        "progress --title 'Álbum 0/2 · X'",
         "progress 0/2",
     ]
     gravador.comandos.clear()
@@ -436,8 +438,8 @@ def test_resumo_comeca_pelo_status_e_agrupa_por_tipo() -> None:
     texto, dados = a.resumo(ok=True)
     events.desassinar(a.ao_evento)
     linhas = texto.splitlines()
-    assert linhas[0].startswith("Concluído com 2 falhas")
-    assert linhas[1].endswith("novas · 1 pulada · 2 falhas")
+    assert linhas[0] == "⚠ Parcial · 8/10 faixas"
+    assert "novas · 1 pulada · 2 falhas" in linhas[1]
     assert linhas.index("[ ÁLBUM ]") < linhas.index("[ PLAYLIST ]") < linhas.index("[ FAIXAS AVULSAS ]")
     assert "✓ Art A — Disco A" in linhas
     assert any(linha.startswith("  2 faixas") for linha in linhas)
@@ -460,7 +462,7 @@ def test_resumo_sem_json_por_padrao_e_com_json_quando_pedido() -> None:
     texto, dados = b.resumo(ok=True)
     events.desassinar(b.ao_evento)
     assert json.loads(texto.splitlines()[-1]) == dados
-    assert set(dados) == {"ok", "programa", "albuns", "novas", "falhas", "itens"}
+    assert set(dados) == {"ok", "programa", "albuns", "novas", "puladas", "prontas", "total", "falhas", "parcial", "motivo", "itens"}
 
 
 def test_resumo_plural_dos_titulos_dos_blocos() -> None:
@@ -527,7 +529,12 @@ def test_resumo_sem_albuns_nao_e_sucesso() -> None:
         "programa": "tidal",
         "albuns": 0,
         "novas": 0,
+        "puladas": 0,
+        "prontas": 0,
+        "total": 0,
         "falhas": 0,
+        "parcial": False,
+        "motivo": "",
         "itens": [],
     }
 
@@ -672,11 +679,13 @@ def test_com_fila_o_titulo_antes_do_1o_lancamento_alterna_fila_e_etapa() -> None
     relogio = [0.0]
     a = _novo(executar=_Gravador(), relogio=lambda: relogio[0], rotacao=3.0)
     a.definir_link(1, 1, 0)
-    assert a.titulo() == "Fila 1/1 · lendo o link"
+    assert a.titulo() == "Tidal · lendo o link · 0 s"  # sem Fila 1/1
+    a.definir_link(2, 5, 3)
+    assert a.titulo() == "Fila 2/5 · 3 esperando"
     relogio[0] = 3.5
-    assert a.titulo().startswith("Fila 1/1 · Tidal · lendo o link")
+    assert a.titulo().startswith("Fila 2/5 · lendo o link")
     relogio[0] = 6.5
-    assert a.titulo() == "Fila 1/1 · lendo o link"
+    assert a.titulo() == "Fila 2/5 · 3 esperando"
     events.desassinar(a.ao_evento)
 
 
@@ -759,7 +768,7 @@ def test_enviar_publica_o_andamento_com_o_nome_do_album_mesmo_sem_progress(monke
         events.desassinar(a.ao_evento)
     titulo, nome = publicados[-1]
     assert nome == "Lady Gaga — Chromatica"
-    assert titulo.startswith("[ ÁLBUM ] 1")
+    assert titulo == "Álbum 0/12 · Lady Gaga"
 
 
 def test_finalizar_apaga_o_andamento(monkeypatch) -> None:
@@ -783,7 +792,7 @@ def test_finalizar_apaga_o_andamento(monkeypatch) -> None:
 def test_video_tem_bloco_e_banner_proprios() -> None:
     a = _novo(executar=_Gravador())
     events.lancamento_iniciado("/v/Clip.mp4", "video", "Clip", "Art", "9", 1)
-    assert a.titulo() == "[ VÍDEO ] 1"
+    assert a.titulo() == "Vídeo · Art"
     events.faixa("/v/Clip.mp4", 1, "9", "Clip", "Art", "concluido")
     events.lancamento_concluido(
         "/v/Clip.mp4", True, **_relatorio(1, titulo="Clip", artista="Art", tipo="video")
@@ -837,7 +846,7 @@ def test_snapshot_do_resumo_igual_ao_do_qobuz() -> None:
 
     linhas = [re.sub(r" · \d+ s$", "", linha) for linha in texto.splitlines()]
     assert linhas == [
-        "Concluído com 1 falha",
+        "⚠ Parcial · 12/13 faixas",
         "12 novas · 1 falha",
         "",
         "[ ÁLBUM ]",
@@ -848,6 +857,7 @@ def test_snapshot_do_resumo_igual_ao_do_qobuz() -> None:
         "⚠ Minha playlist",
         "  5 novas · 1 falha",
         "    falhou: 04 Minha playlist 4",
+        "    motivo: tempo esgotado (rede)",
         "",
         "[ FAIXAS AVULSAS ]",
         "✓ 2 faixas",
@@ -925,13 +935,15 @@ def test_cli_dl_atalho_arroba_fila_resumo_e_codigo_zero_com_falha(monkeypatch, t
     saida = capsys.readouterr().out
     # Como no qobuz: rodou e terminou (com 1 falha) -> 0; o JSON diz o resto.
     assert codigo == 0
-    assert "Concluído com 1 falha" in saida
-    assert "Fila: 2 links · 1 não baixou" in saida
-    assert "[ LINKS QUE FALHARAM ]" in saida
+    assert "⚠ Parcial · 1/2 faixas" in saida
+    assert "Fila: 2 links · 1 parcial" in saida
+    # Parcial já está no bloco do álbum (nome/X/Y/motivo): sem duplicar ID.
+    assert "[ LINKS QUE FALHARAM ]" not in saida
+    assert "repetir baixa só a que faltou" in saida
     dados = json.loads(saida.strip().splitlines()[-1])
     assert dados["ok"] is False and dados["programa"] == "tidal"
     assert (dados["albuns"], dados["novas"], dados["falhas"]) == (2, 1, 1)
-    assert dados["fila"] == {"links": 2, "falharam": 1}
+    assert dados["fila"] == {"links": 2, "falharam": 0, "parciais": 1}
     assert len(dados["itens"]) == 2
     assert "[ TIDAL · ÁLBUNS ]" in saida  # resumo único com o programa
     assert [i.link for i in f.falhos()] == ["https://tidal.com/browse/album/123"]

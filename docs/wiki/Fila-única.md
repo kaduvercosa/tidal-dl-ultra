@@ -35,24 +35,29 @@ tidal-dl fila baixar             # idem qobuz-dl / udl fila baixar
   por qualquer porta, entra na mesma rodada.
 - Link do próprio programa baixa nativamente; link do outro é delegado
   ao dono em sessão externa (`ULTRA_DL_FILA_SESSAO=1`,
-  `ULTRA_DL_FILA_POSICAO=i/N`): banner com prefixo `Fila i/N`, resumo
-  do link suprimido e JSON (`--atalho-json`) devolvido para agregar.
+  `ULTRA_DL_FILA_POSICAO=i/N`): banner com prefixo `Fila i/N` (só com
+  mais de um link; telas de até 32 caracteres), resumo do link
+  suprimido e JSON interno (`--atalho-json`) devolvido para agregar —
+  lido mesmo com código de saída 1: X/Y prontas com falhas é parcial,
+  com nome, faixa que faltou e motivo curto, nunca só o ID.
 - Um consumidor só por vez, com a marca `ativo` compartilhada: se outro
   programa está esvaziando a fila, o comando avisa
   `Outro download da fila já está rodando` e sai.
 - Programa dono não instalado: o item vai para falhos com a instrução
   de instalação, os demais seguem; `repetir` depois de instalar resolve.
 - Ctrl+C devolve o item à fila; falha volta com `repetir`.
-- Resumo final único de quem consumiu, com o programa em cada bloco
-  (`[ TIDAL · ÁLBUM ]`, `[ QOBUZ · PLAYLIST ]`,
-  `[ LINKS QUE FALHARAM ]`), anel por link e `Fila i/N` no banner.
+- Resumo final único de quem consumiu, só em texto puro, com o
+  programa em cada bloco (`[ TIDAL · ÁLBUM ]`, `[ QOBUZ · PLAYLIST ]`),
+  parcial como `⚠ Parcial · 12/13 faixas` e `repetir` baixando só o
+  que faltou (as prontas são puladas); anel por link.
 
 ## Armazenamento e perfis
 
 - A fila mora na pasta compartilhada do ultra-core
   (`<config ultra-dl>/fila`; no a-Shell, `Documents/.ultra-dl/fila`),
-  um arquivo por item (`.link`/`.andamento`/`.falhou`), marca `ativo`
-  e cache `nomes.json` compartilhado (chave com o programa).
+  um arquivo por item (`.link`/`.andamento`/`.falhou`, com o nome
+  aprendido gravado no item), marca `ativo` e cache `nomes.json`
+  compartilhado (chave com o programa).
 - `ULTRA_DL_FILA_DIR` muda o lugar para os três de uma vez; as
   variáveis antigas por programa apontam para o mesmo lugar.
 - Perfil não cria fila separada: quem adiciona com `--perfil NOME`

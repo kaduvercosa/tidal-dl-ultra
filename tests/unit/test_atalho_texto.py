@@ -21,11 +21,10 @@ interno só aparece quando o pai pede ``--atalho --atalho-json`` para
 capturar -- nunca no ``--atalho`` sozinho, que é o comando do
 Atalho (Long Command).
 
-Onde o código atual ainda vaza, o teste do contrato desejado fica
-como ``xfail(strict=True)`` nomeando o vazamento: é a evidência para
-o Eduardo decidir a correção depois, sem mergear vermelho e sem
-mudar produção nesta fatia. Quando a correção entrar, o strict
-avisa para tirar o xfail.
+Os vazamentos que esta suíte encontrou (query no link curto,
+FORCE_COLOR sem TTY, --progress-json/--events - no modo Atalho e
+stderr do delegado no processo) foram corrigidos na fatia Atalho 32
+caracteres: os testes rodam sem xfail.
 
 Nenhum teste toca rede nem baixa nada: o Tidal é um falso que emite
 os eventos do downloader e o Qobuz delegado é um script falso
@@ -307,11 +306,6 @@ def test_leve_adicionar_invalido_texto_no_stdout_codigo_2(tmp_path, capsys):
     assert f.pendentes() == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: link_curto não corta a query; adicionar inválido "
-    "devolve ?code=SEGREDO123 no stdout do Atalho",
-)
 def test_leve_adicionar_invalido_nao_vaza_query(tmp_path, capsys):
     f = fila.Fila(str(tmp_path / "fila"))
     assert fila.executar("adicionar", [INVALIDO_QUERY], f) == 2
@@ -333,11 +327,6 @@ def test_leve_nome_valido_e_invalido_texto(tmp_path, capsys):
     assert "Link não reconhecido:" in saida.out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: nome inválido usa link_curto e devolve a query "
-    "(?code=SEGREDO123) no stdout do Atalho",
-)
 def test_leve_nome_invalido_nao_vaza_query(tmp_path, capsys):
     f = fila.Fila(str(tmp_path / "fila"))
     fila.executar("nome", [INVALIDO_QUERY], f)
@@ -426,11 +415,6 @@ def test_leve_uso_errado_stderr_texto_stdout_vazio_codigo_2(tmp_path, capsys):
     assert "Nada removido:" in saida.out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: FORCE_COLOR herdado colore o rótulo da porta leve "
-    "mesmo sem TTY; o resultado do Atalho sai com ANSI",
-)
 def test_leve_adicionar_force_color_nao_colore_resultado(tmp_path):
     # Processo de verdade: a decisão de cor do accent é na importação.
     raiz = Path(__file__).resolve().parents[2]
@@ -675,17 +659,15 @@ def test_cli_dl_atalho_fila_falha_resumo_texto_codigo_zero(tidal_falso, capsys):
     assert asyncio.run(cli.async_main(["dl", "--atalho", "@fila"])) == 0
     saida = capsys.readouterr()
     assert_texto_puro(saida.out, sem_url=True)
-    assert "Concluído com 1 falha" in saida.out
-    assert "[ LINKS QUE FALHARAM ]" in saida.out
+    assert "⚠ Falhou · 0/1 faixas" in saida.out
+    # Nome e motivo no bloco do álbum; sem duplicar o ID em outro bloco.
+    assert "⚠ Art — Disco" in saida.out
+    assert "motivo:" in saida.out
+    assert "[ LINKS QUE FALHARAM ]" not in saida.out
     assert 'volta à fila com "repetir"' in saida.out
     assert [i.link for i in f.falhos()] == [T1]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: [ LINKS QUE FALHARAM ] usa link_curto e devolve "
-    "a query ?code=SEGREDO123 no resumo do Atalho",
-)
 def test_cli_dl_atalho_fila_falha_nao_vaza_query(tidal_falso, capsys):
     _TidalFalso.falhar = {T_QUERY}
     fila.Fila().adicionar(T_QUERY)
@@ -820,11 +802,6 @@ def test_resumo_atalho_sozinho_texto_puro_sem_json(capsys):
     assert a.resumo(ok=False)[1]["programa"] == "tidal"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: registrar_delegado sem nome no item usa link_curto "
-    "e o resumo devolve a query ?code=SEGREDO123",
-)
 def test_resumo_delegado_sem_nome_nao_vaza_query():
     a = atalho_mod.Atalho(executar=lambda comando: 0)
     a.definir_link(1, 1, 0)
@@ -922,11 +899,6 @@ def test_delegar_no_processo_atalho_captura_stdout(monkeypatch, capsys):
     assert "ULTRA_DL_FILA_SESSAO" not in os.environ  # ambiente restaurado
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: delegar_no_processo (rota do a-Shell) só captura o "
-    "stdout; o stderr do dono atravessa cru (ANSI/traceback) pro resultado",
-)
 def test_delegar_no_processo_atalho_stderr_tambem_texto_puro(monkeypatch, capsys):
     _qobuz_no_processo(monkeypatch)
     asyncio.run(fila.delegar_no_processo(Q1, "qobuz", posicao="1/2", atalho=True))
@@ -936,32 +908,17 @@ def test_delegar_no_processo_atalho_stderr_tambem_texto_puro(monkeypatch, capsys
 # --- vazamentos por flag/config ligados junto do Atalho ---------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: --progress-json junto do --atalho imprime uma linha "
-    "JSON por evento no stdout do resultado (sem guarda no modo Atalho)",
-)
 def test_dl_atalho_progress_json_nao_devolve_json(tidal_falso, capsys):
     assert asyncio.run(cli.async_main(["dl", "--atalho", "--progress-json", T1])) == 0
     assert_texto_puro(capsys.readouterr().out, sem_url=True)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: progress_json=true no config.ini continua ligado no "
-    "dl --atalho e imprime JSON por evento no resultado",
-)
 def test_dl_atalho_progress_json_do_config_nao_devolve_json(tidal_falso, tmp_path, capsys):
     _config(tmp_path, extra="progress_json = true\n")
     assert asyncio.run(cli.async_main(["dl", "--atalho", T1])) == 0
     assert_texto_puro(capsys.readouterr().out, sem_url=True)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: --events - junto do --atalho grava NDJSON no stderr, "
-    "que o Long Command devolve junto do resultado",
-)
 def test_dl_atalho_events_stderr_nao_devolve_ndjson(tidal_falso, capsys):
     assert asyncio.run(cli.async_main(["dl", "--atalho", "--events", "-", T1])) == 0
     saida = capsys.readouterr()
@@ -969,11 +926,6 @@ def test_dl_atalho_events_stderr_nao_devolve_ndjson(tidal_falso, capsys):
     assert_texto_puro(saida.err)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="vazamento: events_file=- no config.ini continua ligado no "
-    "dl --atalho e grava NDJSON no stderr do resultado",
-)
 def test_dl_atalho_events_do_config_nao_devolve_ndjson(tidal_falso, tmp_path, capsys):
     _config(tmp_path, extra="events_file = -\n")
     assert asyncio.run(cli.async_main(["dl", "--atalho", T1])) == 0

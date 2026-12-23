@@ -109,7 +109,7 @@ ENV_FILA_DIR = "ULTRA_DL_FILA_DIR"  # muda o lugar da fila única p/ os três
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"  # "1": chamado como delegado da fila
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"  # "i/N": posição na rodada da fila
 ARQUIVO_MIGRADA = "migrada-para-fila-unica.json"  # marca na pasta antiga
-_CAMPOS_ITEM = ("programa", "perfil", "tentativas", "flags", "motivo")
+_CAMPOS_ITEM = ("programa", "perfil", "tentativas", "flags", "motivo", "nome")
 
 SUFIXO_PENDENTE = ".link"
 SUFIXO_ANDAMENTO = ".andamento"
@@ -202,8 +202,12 @@ def programa_do_link(link: str) -> str | None:
 
 
 def link_curto(link: str, limite: int = 40) -> str:
-    """`tidal.com/browse/album/123` (sem esquema, cortado)."""
+    """`tidal.com/browse/album/123` (sem esquema, sem query, cortado).
+
+    A query pode carregar token/código: nunca vai para o resultado do
+    Atalho (texto puro) nem para o resumo."""
     texto = re.sub(r"^https?://", "", str(link).strip())
+    texto = texto.split("?", 1)[0].split("#", 1)[0]
     return texto if len(texto) <= limite else texto[: limite - 1] + "…"
 
 
@@ -667,6 +671,7 @@ class Item:
     perfil: str = ""  # perfil gravado no item ("" = padrão do programa)
     tentativas: int = 0
     flags: list[str] = field(default_factory=list)
+    nome_aprendido: str = ""  # nome aprendido (resumo/listar sem depender só do ID)
 
     @property
     def dono(self) -> str:
@@ -753,6 +758,8 @@ class Fila:
                         item.flags = [str(f) for f in dados]
                 elif campo == "motivo":
                     item.motivo = valor
+                elif campo == "nome":
+                    item.nome_aprendido = valor
             elif not item.motivo:
                 item.motivo = texto  # motivo solto do formato antigo
         return item
@@ -781,6 +788,10 @@ class Fila:
             linhas.append("flags: " + json.dumps(item.flags, ensure_ascii=False))
         if item.motivo:
             linhas.append("motivo: " + " ".join(item.motivo.split())[:200])
+        if item.nome_aprendido:
+            # Depois do motivo: leitor antigo ignora a linha desconhecida
+            # em vez de tomá-la como motivo solto.
+            linhas.append("nome: " + " ".join(item.nome_aprendido.split())[:200])
         return "\n".join(linhas) + "\n"
 
     def _gravar(self, caminho: str, item: Item) -> None:
@@ -1499,14 +1510,40 @@ def _argv_delegado(
 def _resultado_delegacao(
     programa: str, codigo: int, dados: dict[str, Any] | None
 ) -> dict[str, Any]:
+    """Resultado da delegação, com parcial como estado próprio.
+
+    O JSON interno é agregado mesmo com código 1: itens com X/Y prontas
+    e falhas é parcial (volta p/ `.falhou`, `repetir` baixa só o que
+    faltou), nunca descarte nem "saiu com código 1" no resumo. O código
+    fica só no campo interno `codigo`."""
     ok = codigo == 0 and (dados is None or bool(dados.get("ok", True)))
+    prontas = int((dados or {}).get("prontas") or 0)
+    total = int((dados or {}).get("total") or 0)
+    falhas = int((dados or {}).get("falhas") or 0)
+    parcial = bool(not ok and prontas and (falhas or (total and total > prontas)))
     motivo = ""
     if not ok:
-        if dados is not None and dados.get("falhas"):
-            motivo = f"{_INFO_PROGRAMA[programa]['nome']}: {dados['falhas']} falha(s)"
+        nome_programa = _INFO_PROGRAMA[programa]["nome"]
+        detalhe = str((dados or {}).get("motivo") or "").strip()
+        if parcial and total:
+            motivo = f"parcial: {prontas}/{total} prontas"
+            if detalhe:
+                motivo += f" · {detalhe}"
+        elif falhas:
+            motivo = f"{nome_programa}: {falhas} falha(s)"
+            if detalhe:
+                motivo += f" · {detalhe}"
+        elif detalhe:
+            motivo = f"{nome_programa}: {detalhe}"
         else:
-            motivo = f"{_INFO_PROGRAMA[programa]['nome']} saiu com código {codigo}"
-    return {"ok": ok, "codigo": codigo, "dados": dados, "motivo": motivo}
+            motivo = f"{nome_programa}: não concluiu"
+    return {
+        "ok": ok,
+        "codigo": codigo,
+        "dados": dados,
+        "motivo": motivo,
+        "parcial": parcial,
+    }
 
 
 def delegar(
@@ -1620,6 +1657,7 @@ async def delegar_no_processo(
         except Exception:
             foto = {}
     saida = io.StringIO()
+    erros = io.StringIO()
     codigo = 1
     try:
         os.environ.clear()
@@ -1627,9 +1665,13 @@ async def delegar_no_processo(
         sys.argv = [f"{programa}-dl", *argv]
         cli_modulo = importlib.import_module(f"{modulo}.cli")
         async_main = getattr(cli_modulo, "async_main", None)
-        contexto = (
-            contextlib.redirect_stdout(saida) if atalho else contextlib.nullcontext()
-        )
+        # No Atalho, stdout E stderr do dono são canal interno: o JSON é
+        # lido do stdout e o stderr (ANSI/traceback) não atravessa para o
+        # resultado em texto puro.
+        contexto = contextlib.ExitStack()
+        if atalho:
+            contexto.enter_context(contextlib.redirect_stdout(saida))
+            contexto.enter_context(contextlib.redirect_stderr(erros))
         with contexto:
             if callable(async_main):
                 parametros = inspect.signature(async_main).parameters
@@ -1674,7 +1716,7 @@ async def consumir(
     fila: Fila | None = None,
     ao_link: Callable[[int, int, int], None] | None = None,
     problemas: Callable[[], int] | None = None,
-    ao_falhar: Callable[[str, str], None] | None = None,
+    ao_falhar: Callable[..., None] | None = None,
     batimento: float = BATIMENTO_S,
     baixar_item: Callable[[str, Item | None, int, int], Awaitable[Any]] | None = None,
     simular: bool = False,
@@ -1760,7 +1802,10 @@ async def consumir(
             if motivo:
                 resultado.falharam.append(link)
                 if ao_falhar is not None:
-                    ao_falhar(link, programa)
+                    try:
+                        ao_falhar(link, programa, motivo)
+                    except TypeError:
+                        ao_falhar(link, programa)
             if simular:
                 if item is not None:
                     f.devolver(item)  # simulação não confirma nem remove
@@ -1803,9 +1848,9 @@ def _rotulo_accent(texto: str) -> str:
     """Rótulo antes de ``:`` em accent, só quando há cor de verdade.
 
     A saída da fila é consumida pelo Atalho do iOS (texto puro): sem TTY
-    e sem FORCE_COLOR, ou com NO_COLOR, nada de ANSI -- igual ao qobuz.
+    (mesmo com FORCE_COLOR herdado), ou com NO_COLOR, nada de ANSI.
     """
-    if os.environ.get("NO_COLOR") or not (sys.stdout.isatty() or os.environ.get("FORCE_COLOR")):
+    if os.environ.get("NO_COLOR") or not sys.stdout.isatty():
         return texto
     try:
         from tidal_dl.ui.color import ACCENT

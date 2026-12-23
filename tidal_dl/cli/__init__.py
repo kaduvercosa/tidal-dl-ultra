@@ -1069,8 +1069,24 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
         perfil_item = item.perfil if item is not None else perfil_ativo
         # Nativo só quando é Tidal no perfil ativo; o resto delega ao dono
         # (Qobuz sempre; Tidal de outro perfil, a si mesmo com --perfil).
+        nome_conhecido = (item.nome_aprendido if item is not None else "") or fila_obj.nome_do_link(
+            link, rede=False
+        )
         if programa == "tidal" and perfil_item == perfil_ativo:
-            await baixar([link])
+            try:
+                await baixar([link])
+            finally:
+                # Nome aprendido durante o download fica no item/cache:
+                # o resumo e o `listar` seguintes não caem no ID.
+                aprendido = modo.ultimo_nome() if modo is not None else ""
+                if aprendido:
+                    if item is not None:
+                        item.nome_aprendido = aprendido
+                    geral = _fila.chave_geral(link)
+                    if geral is not None:
+                        fila_obj.guardar_nome(
+                            f"{geral[0]}:{geral[1]}:{geral[2]}", aprendido
+                        )
             return
         if modo is not None:
             modo.delegando = True
@@ -1103,8 +1119,26 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
         finally:
             if modo is not None:
                 modo.delegando = False
+        # Nome aprendido do JSON do dono grava no item/cache (parcial
+        # incluído: `repetir` e o `listar` mostram nome, não ID).
+        dados = resultado.get("dados") or {}
+        itens_dados = dados.get("itens") if isinstance(dados, dict) else None
+        nome_dono = ""
+        if isinstance(itens_dados, list) and itens_dados:
+            primeiro = itens_dados[0]
+            if isinstance(primeiro, dict):
+                nome_dono = str(primeiro.get("nome") or "").strip()
+        if nome_dono and not nome_dono.isdigit():
+            if item is not None:
+                item.nome_aprendido = nome_dono
+            geral = _fila.chave_geral(link)
+            if geral is not None:
+                fila_obj.guardar_nome(f"{geral[0]}:{geral[1]}:{geral[2]}", nome_dono)
+            nome_conhecido = nome_dono
         if modo is not None:
-            modo.registrar_delegado(programa, link, resultado["dados"], resultado["ok"])
+            modo.registrar_delegado(
+                programa, link, resultado["dados"], resultado["ok"], nome_conhecido
+            )
         if not resultado["ok"]:
             raise RuntimeError(resultado["motivo"] or "delegação falhou")
 
@@ -1127,7 +1161,18 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
             fila=fila_obj,
             ao_link=ao_link,
             problemas=total_problemas,
-            ao_falhar=modo.registrar_link_falho if modo is not None else None,
+            ao_falhar=(
+                (
+                    lambda link, programa, motivo="": modo.registrar_link_falho(
+                        link,
+                        programa,
+                        fila_obj.nome_do_link(link, rede=False),
+                        motivo,
+                    )
+                )
+                if modo is not None
+                else None
+            ),
             baixar_item=baixar_item,
             simular=bool(getattr(getattr(tidal, "settings", None), "dry_run", False)),
         )
@@ -1902,6 +1947,17 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             cfg_hooks = configparser.ConfigParser(interpolation=None)
             cfg_hooks.read(paths["config_file"], encoding="utf-8")
             secao_hooks = SECTION if cfg_hooks.has_section(SECTION) else "DEFAULT"
+            if modo_atalho:
+                # Resultado do Atalho é só texto puro: JSON de progresso e
+                # NDJSON no stderr (flag ou config) ficam desligados nesta
+                # rodada; o JSON interno do delegado é canal capturado.
+                settings.progress_json = False
+                if getattr(args, "events_file", None) == "-":
+                    args.events_file = None
+                if cfg_hooks.has_option(secao_hooks, "events_file") and (
+                    cfg_hooks.get(secao_hooks, "events_file", fallback="").strip() == "-"
+                ):
+                    cfg_hooks.set(secao_hooks, "events_file", "")
             automacao = _hooks.preparar(args, cfg_hooks, secao_hooks, _versao_pacote)
             # Modo Atalho do iOS (--atalho): banner de progresso + resumo
             # em texto puro (None, e custo zero, quando desligado).
@@ -1909,6 +1965,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             from tidal_dl.auxiliares import atalho as _atalho
 
             modo = _atalho.preparar(args, _versao_pacote, automacao_ativa=automacao is not None)
+            if modo is not None:
+                modo.concorrencia = max(1, int(getattr(settings, "max_workers", 1) or 1))
             _partida.parar()  # o modo completo assume o banner (ou não há banner)
             sessao_ok = False
             interrompida = False

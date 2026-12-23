@@ -3152,6 +3152,7 @@ class Downloader:
         indice = indice or indice_da_faixa(track, album, total_tracks)
         token_vista = ui.begin_track_view(parallel=self._parallel)
         token_indice = ui.set_track_index(indice)
+        events.faixa_fase(folder, indice, track.id, track.full_title, "baixando")
         if self.settings.progress_json:
             emitir_progresso(
                 "faixa_iniciada",
@@ -3455,6 +3456,7 @@ class Downloader:
             lyrics_language, lyrics_bilingual = "unknown", False
             lyrics_auto_translation = False
             if self.settings.lyrics:
+                events.faixa_fase(folder, indice_da_faixa(track, album, total_tracks), track.id, track.full_title, "letra")
                 ui.search(f"Procurando letras: {label}")
                 # Resultado do prefetch lançado junto com o download;
                 # as linhas da árvore saem aqui, na mesma ordem de antes.
@@ -3626,6 +3628,13 @@ class Downloader:
                         falhas.append(f"falha ao gravar .lrc ({exc})")
                 return qualidade, falhas, sem_mutagen
 
+            events.faixa_fase(
+                folder,
+                indice_da_faixa(track, album, total_tracks),
+                track.id,
+                track.full_title,
+                "tags",
+            )
             qualidade_real, falhas_pos, sem_mutagen = await executores.rodar("pos", _pos_unico)
             if sem_mutagen and not self._warned_tags:
                 ui.warn("mutagen não instalado: arquivos ficarão SEM tags (pip install mutagen)")
@@ -5937,6 +5946,7 @@ class Downloader:
             label = f"[VIDEO] {label}"
         token_vista = ui.begin_track_view(parallel=self._parallel)
         token_indice = ui.set_track_index(indice)
+        events.faixa_fase(dest_dir, indice, video.id, video.full_title, "baixando")
         try:
             trava = self._video_locks.setdefault((os.path.abspath(dest_dir), str(video.id)), asyncio.Lock())
             async with trava:
