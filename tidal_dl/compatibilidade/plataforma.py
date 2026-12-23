@@ -53,6 +53,8 @@ def nucleo_tem_plataforma() -> bool:
 
 LIMITE_CAMINHO_WINDOWS = 260
 LIMITE_COMPONENTE_BYTES = 255
+# Extensões que o corte de caminho nunca pode perder (mídia/auxiliares).
+_EXTENSOES_MIDIA = frozenset({".flac", ".mp3", ".m4a", ".mp4", ".jpg", ".jpeg", ".png", ".lrc", ".txt", ".json", ".html"})
 
 _ROTULOS = {
     "ios": "iOS/a-Shell",
@@ -581,8 +583,21 @@ def ajustar_caminho_total(
         novo = truncar_componente_bytes(atual, max(4, _bytes(atual) * alvo_chars // len(atual)))
         if len(novo) >= len(atual) or len(novo) > alvo_chars:
             raiz, ext = os.path.splitext(atual)
-            if ext and len(ext) + 4 <= alvo_chars:
-                novo = f"{raiz[: alvo_chars - len(ext) - 3]}...{ext}"
+            if ext and _bytes(ext) <= 16 and alvo_chars > len(ext):
+                # Extensão de verdade (curta) nunca cai: reticências
+                # são opcionais, a extensão de mídia não é -- sem ela
+                # o temporário herda o sufixo errado e a gravação de
+                # tags rejeita a faixa (devin-ai no PR #134). Com
+                # pouco espaço, corta a raiz sem reticências.
+                if alvo_chars >= len(ext) + 4:
+                    novo = f"{raiz[: alvo_chars - len(ext) - 3]}...{ext}"
+                else:
+                    novo = raiz[: alvo_chars - len(ext)].rstrip(" .") + ext
+            elif ext and ext.lower() in _EXTENSOES_MIDIA:
+                raise ValueError(
+                    f"caminho não cabe em {teto} caracteres preservando a extensão "
+                    f"{ext}: {montar()!r}; escolha uma pasta base mais curta"
+                )
             else:
                 # "Extensão" longa demais p/ o alvo (ponto no meio de
                 # título multibyte): corta o componente inteiro, sem

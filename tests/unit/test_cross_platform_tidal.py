@@ -604,6 +604,16 @@ def test_ajustar_caminho_multibyte_nao_trava():
     assert len(caminho) <= 260
 
 
+def test_ajustar_caminho_preserva_extensao_flac_no_limite():
+    # devin-ai no PR #134: com 8 caracteres livres p/ o arquivo, o
+    # corte derrubava o .flac (reticências opcionais, extensão não);
+    # o temporário herdava o sufixo errado e as tags rejeitavam.
+    base = "C:\\" + "x" * 248
+    caminho = ponte.ajustar_caminho_total(base, "01. 夜に駆ける.flac", sistema="win32")
+    assert len(caminho) <= 260
+    assert caminho.endswith(".flac")
+
+
 def test_backup_nome_do_contrato_e_sufixo_sem_sobrescrever(tmp_path):
     # Contrato igual ao do qobuz, mesmo com o núcleo 0.9.3 presente:
     # config.ini.backup.ini ao lado (o backup do núcleo usa
