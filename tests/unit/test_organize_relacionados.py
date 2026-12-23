@@ -925,3 +925,28 @@ def test_capa_pasta_so_muda_caixa_apfs_nao_bloqueia(tmp_path):
     assert resultado["errors"] == 0
     assert (raiz / "Art" / "Alb" / "01. Um.flac").is_file()
     assert (raiz / "Art" / "Alb" / "cover.jpg").read_bytes() == b"capa"
+
+
+def test_troca_pasta_so_caixa_apfs_desfaz(tmp_path):
+    # Devin PR #142 rodada 3: troca de nomes em alb com destinos em
+    # Alb (mesma pasta no APFS) organiza, e o undo tem que reconhecer
+    # que quem ocupa cada origem é a outra faixa, que sai na primeira
+    # fase — sem acusar conflito nas duas.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "Art" / "alb"
+    _flac(pasta / "01. Um.flac", _tags("Dois", "2"))
+    _flac(pasta / "02. Dois.flac", _tags("Um", "1"))
+    try:
+        os.symlink(pasta, raiz / "Art" / "Alb", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title}")
+    assert resultado["errors"] == 0
+    assert resultado["moved"] == 2
+    desfeito = undo_run(str(tmp_path / "config"), "last")
+    assert desfeito is not None
+    assert desfeito.get("conflict", 0) == 0
+    assert desfeito["restored"] == 2
+    assert (pasta / "01. Um.flac").is_file()
+    assert (pasta / "02. Dois.flac").is_file()

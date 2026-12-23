@@ -1387,14 +1387,51 @@ def _rollback_moves(run_dir: str | None, journal: dict[str, Any], *, dry_run: bo
         else:
             active.append((entry, current))
 
-    current_paths = {os.path.normcase(os.path.abspath(current)) for _, current in active}
-    safe: list[tuple[dict[str, Any], str]] = []
-    for entry, current in active:
-        source_key = os.path.normcase(os.path.abspath(entry["source"]))
-        if os.path.lexists(entry["source"]) and source_key not in current_paths:
-            counts["conflict"] += 1
-            continue
-        safe.append((entry, current))
+    # Origem ocupada só é conflito se quem ocupa não sai na primeira
+    # fase. A comparação literal não basta: com a pasta só mudando de
+    # caixa (alb/Alb no APFS), quem ocupa a origem é a outra faixa da
+    # troca, grafada pelo destino — mesma entrada é mesmo nome com
+    # pais equivalentes (samefile), sem confundir entradas distintas
+    # que só diferem na caixa (devin PR #142). Em cascata: entrada
+    # barrada por conflito não libera a origem que ocupa.
+    atuais_dobrados: dict[str, list[int]] = {}
+    for indice, (_entry, current) in enumerate(active):
+        chave = os.path.normcase(os.path.abspath(current)).casefold()
+        atuais_dobrados.setdefault(chave, []).append(indice)
+
+    def origem_liberada(source: str, seguros: set[int]) -> bool:
+        chave = os.path.normcase(os.path.abspath(source)).casefold()
+        for indice in atuais_dobrados.get(chave, []):
+            if indice not in seguros:
+                continue
+            current = active[indice][1]
+            if os.path.abspath(current) == os.path.abspath(source):
+                return True
+            if os.path.basename(current) != os.path.basename(source):
+                continue
+            try:
+                if os.path.samefile(
+                    os.path.dirname(current), os.path.dirname(source)
+                ):
+                    return True
+            except OSError:
+                continue
+        return False
+
+    seguros = set(range(len(active)))
+    while True:
+        barrados = {
+            indice
+            for indice, (entry, _current) in enumerate(active)
+            if indice in seguros
+            and os.path.lexists(entry["source"])
+            and not origem_liberada(entry["source"], seguros)
+        }
+        if not barrados:
+            break
+        seguros -= barrados
+        counts["conflict"] += len(barrados)
+    safe = [active[indice] for indice in sorted(seguros)]
     if dry_run:
         counts["would_restore"] = len(safe)
         counts["pastas_recriadas_seriam"] = len(journal.get("pastas_removidas") or [])
