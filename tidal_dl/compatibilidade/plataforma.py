@@ -1,17 +1,22 @@
-"""Ponte cross-platform até o ultra-core publicar a fatia do PR #34.
+"""Ponte cross-platform para ``ultra_core.plataforma`` (PR #34 do núcleo).
 
-O núcleo já mergeou ``ultra_core.plataforma`` (parse Windows, orçamento
-de caminho, pastas nativas, Termux, UTF-8/VT, notificação opt-in,
-sinais, exemplos de hooks), ``backup_sem_segredos`` e o OSC 8 completo,
-mas a versão publicada no PyPI (0.9.2, a que o pin
-``ultra-core>=0.9.1,<0.10`` instala) ainda não traz essas APIs -- e
-publicar o núcleo não faz parte desta fatia.
+O ultra-core 0.9.3 publicado já traz ``ultra_core.plataforma`` (parse
+Windows, orçamento de caminho, pastas nativas, Termux, UTF-8/VT,
+notificação opt-in, sinais, exemplos de hooks): quando o núcleo
+instalado tem a API, ela é usada como veio (fonte única da regra); com
+núcleo anterior (pin ``ultra-core>=0.9.1,<0.10``), vale a implementação
+local equivalente daqui, sem quebrar quem instala do PyPI.
 
-Esta ponte resolve isso sem quebrar quem instala do PyPI: se o núcleo
-instalado tem a API nova, ela é usada como veio (fonte única da regra);
-se não tem, vale a implementação local equivalente daqui. Quando o
-núcleo publicar, nada muda no comportamento -- só a origem. Apague os
-fallbacks quando o piso do pin passar da versão que traz a plataforma.
+Exceções deliberadas, sempre na reserva local mesmo com o 0.9.3:
+``ajustar_caminho_total`` (no núcleo, o corte forçado de componente
+multibyte com ponto preserva a "extensão" longa e nunca encolhe o
+componente -- laço infinito que travou a suíte do qobuz no PR #92) e
+``backup_sem_segredos``/``texto_sem_segredos`` (o equivalente do núcleo
+usa outro nome de arquivo, ``config-backup-<carimbo>.ini``, e outra
+redação; o contrato daqui, igual ao do qobuz, é
+``config.ini.backup.ini`` com sufixo sem sobrescrever e redação de
+proxy/webhook/ntfy e de continuação multilinha). Quando o núcleo
+corrigir os dois, a delegação volta sem mudar chamador nenhum.
 
 Tudo aqui é biblioteca padrão e roda no a-Shell/Termux: detecção e
 pastas aceitam ``env``/``sistema``/``casa`` para simulação em teste,
@@ -21,7 +26,6 @@ sem depender de aparelho Windows/macOS/Android real.
 from __future__ import annotations
 
 import contextlib
-import datetime
 import os
 import re
 import shlex
@@ -522,9 +526,12 @@ def ajustar_caminho_total(
     que o orçamento é ``ValueError`` claro -- truncar a base mandaria
     o download para outra pasta sem avisar.
     """
-    # Local sempre (mesmo com o núcleo novo): o laço daqui distribui o
-    # corte entre os componentes em vez de esmagar um só até perder a
-    # extensão quando base+álbum+faixa estouram muito o orçamento.
+    # Local sempre, sem delegar ao núcleo 0.9.3: lá o corte forçado
+    # multibyte não garante progresso e o laço vira infinito (ver topo
+    # do módulo). O laço daqui distribui o corte entre os componentes
+    # em vez de esmagar um só até perder a extensão quando
+    # base+álbum+faixa estouram muito o orçamento, e cada iteração
+    # reduz o total estritamente.
     win = eh_windows(sistema)
     teto = limite_total if limite_total is not None else (LIMITE_CAMINHO_WINDOWS if win else None)
     base_limpa = str(base).rstrip("/\\") or str(base)
@@ -893,10 +900,14 @@ def exemplos_hooks() -> str:
 # Backup/export do config sem segredos
 # ---------------------------------------------------------------------------
 
-_RE_SENSIVEL = re.compile(r"(token|password|senha|secret|cookie|auth|credential|api[_-]?key)", re.IGNORECASE)
+_RE_SENSIVEL = re.compile(
+    r"(token|password|senha|secret|cookie|auth|credential|api[_-]?key|proxy)", re.IGNORECASE
+)
 # Destinos secretos dos hooks do tidal: a URL do webhook e o tópico
 # ntfy são credencial na prática (quem tem, posta no canal).
-_CHAVES_SECRETAS = frozenset({"webhook_url", "ntfy", "ntfy_token", "plex_token", "jellyfin_api_key"})
+_CHAVES_SECRETAS = frozenset(
+    {"proxy", "webhook_url", "ntfy", "ntfy_token", "plex_token", "jellyfin_api_key"}
+)
 _RE_LINHA_CHAVE = re.compile(r"^(?P<recuo>\s*)(?P<chave>[^=:\[#][^=:]*?)(?P<sep>\s*[=:]\s*)(?P<valor>.*)$")
 
 
@@ -908,7 +919,7 @@ def texto_sem_segredos(texto: str) -> str:
     é para compartilhar/restaurar preferência, nunca sessão.
     """
     # Sempre local: a tabela do núcleo não conhece os destinos
-    # secretos dos hooks do tidal (webhook_url/ntfy).
+    # secretos do tidal (proxy com credencial, webhook_url/ntfy).
     linhas: list[str] = []
     redigindo = False
     recuo_chave = 0
@@ -939,21 +950,21 @@ def texto_sem_segredos(texto: str) -> str:
 def backup_sem_segredos(caminho: str, destino: str | None = None) -> str:
     """Backup do config sem segredos, atômico e privado; devolve o destino.
 
-    Sem ``destino``, grava ao lado como
-    ``config-backup-AAAAMMDD-HHMMSS.ini`` (colisão ganha sufixo).
+    Sem ``destino``, grava ao lado como ``config.ini.backup.ini``
+    (mesmo contrato do qobuz; colisão ganha sufixo `` (2)``).
     Destino explícito que já existe -- inclusive o próprio config
     ativo -- é ``FileExistsError``: backup nunca sobrescreve.
     """
-    # Sempre local, pelo mesmo motivo de texto_sem_segredos.
+    # Sempre local, sem delegar ao núcleo 0.9.3 (nome de arquivo e
+    # redação diferentes; ver topo do módulo).
     with open(caminho, encoding="utf-8") as arquivo:
         texto = arquivo.read()
     if destino is None:
-        carimbo = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        pasta = os.path.dirname(os.path.abspath(caminho))
-        destino = os.path.join(pasta, f"config-backup-{carimbo}.ini")
+        destino = f"{caminho}.backup.ini"
+        raiz, ext = os.path.splitext(destino)
         numero = 2
         while os.path.exists(destino):
-            destino = os.path.join(pasta, f"config-backup-{carimbo}-{numero}.ini")
+            destino = f"{raiz} ({numero}){ext}"
             numero += 1
     if os.path.exists(destino):
         raise FileExistsError(f"o destino do backup já existe: {destino}")

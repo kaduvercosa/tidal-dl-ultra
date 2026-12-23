@@ -354,7 +354,7 @@ def test_config_backup_e_exportar_cli(tmp_path, monkeypatch, capsys):
     saida = capsys.readouterr().out
     assert "quality = 2" in saida and "segredo" not in saida and "<redacted>" in saida
     assert run(async_main(["config", "backup"])) == 0
-    backups = list((cfg_dir / "tidal-dl").glob("config-backup-*.ini"))
+    backups = list((cfg_dir / "tidal-dl").glob("config.ini.backup.ini"))
     assert len(backups) == 1 and "segredo" not in backups[0].read_text(encoding="utf-8")
 
 
@@ -592,6 +592,84 @@ def test_backup_preferencia_alinhada_apos_segredo():
     saida = ponte.texto_sem_segredos(texto)
     assert "topico-secreto" not in saida
     assert "quality = 2" in saida and "directory = ~/Music" in saida
+
+
+def test_ajustar_caminho_multibyte_nao_trava():
+    # Espelho do qobuz (PR #93): base longa + componente multibyte com
+    # ponto. Delegando ao ultra-core 0.9.3 isto entrava em laço
+    # infinito (o corte preserva a "extensão" longa e não encolhe);
+    # a ponte usa sempre a reserva local, com redução estrita.
+    base = "C:\\" + "x" * 246
+    caminho = ponte.ajustar_caminho_total(base, "夜に駆ける.完全生産限定盤", sistema="win32")
+    assert len(caminho) <= 260
+
+
+def test_backup_nome_do_contrato_e_sufixo_sem_sobrescrever(tmp_path):
+    # Contrato igual ao do qobuz, mesmo com o núcleo 0.9.3 presente:
+    # config.ini.backup.ini ao lado (o backup do núcleo usa
+    # config-backup-<carimbo>.ini); ocupado ganha sufixo, sem tocar
+    # no anterior.
+    cfg = tmp_path / "config.ini"
+    cfg.write_text("[tidal]\nquality = 2\naccess_token = segredo\n", encoding="utf-8")
+    primeiro = ponte.backup_sem_segredos(str(cfg))
+    assert primeiro.endswith("config.ini.backup.ini")
+    segundo = ponte.backup_sem_segredos(str(cfg))
+    assert segundo.endswith("config.ini.backup (2).ini")
+    assert "segredo" not in open(primeiro, encoding="utf-8").read()
+    assert "segredo" not in open(segundo, encoding="utf-8").read()
+
+
+def test_backup_redige_proxy_webhook_ntfy_e_continuacao(tmp_path):
+    cfg = tmp_path / "config.ini"
+    cfg.write_text(
+        "[tidal]\n"
+        "proxy = http://usuario:senha-proxy@exemplo.com:8080\n"
+        "webhook_url = https://exemplo.com/segredo-webhook\n"
+        "ntfy = topico-secreto\n"
+        "quality = 2\n",
+        encoding="utf-8",
+    )
+    destino = ponte.backup_sem_segredos(str(cfg))
+    texto = open(destino, encoding="utf-8").read()
+    assert "senha-proxy" not in texto
+    assert "segredo-webhook" not in texto
+    assert "topico-secreto" not in texto
+    assert "quality = 2" in texto
+
+
+def test_backup_continuacao_chave_recuada_continua_legivel(tmp_path):
+    # Espelho do devin-ai no qobuz PR #93: chave sensível recuada 4
+    # espaços + continuação multilinha com recuo maior; o backup
+    # precisa continuar um INI legível e a preferência seguinte, no
+    # mesmo recuo da chave, não é engolida.
+    import configparser
+
+    cfg = tmp_path / "config.ini"
+    cfg.write_text(
+        "[tidal]\n    access_token = parte1\n        parte2-secreta\n    quality = 2\n",
+        encoding="utf-8",
+    )
+    destino = ponte.backup_sem_segredos(str(cfg))
+    texto = open(destino, encoding="utf-8").read()
+    assert "parte1" not in texto and "parte2-secreta" not in texto
+    leitor = configparser.ConfigParser()
+    leitor.read(destino, encoding="utf-8")
+    assert leitor.get("tidal", "quality") == "2"
+
+
+def test_backup_redige_segredo_com_dois_pontos(tmp_path):
+    # Espelho do devin-ai no qobuz PR #93: INI aceita ":" como
+    # separador; preferência com ":" fica intacta.
+    cfg = tmp_path / "config.ini"
+    cfg.write_text(
+        "[tidal]\naccess_token: segredo\nproxy: http://u:senha@exemplo.com\nquality: 2\n",
+        encoding="utf-8",
+    )
+    destino = ponte.backup_sem_segredos(str(cfg))
+    texto = open(destino, encoding="utf-8").read()
+    assert "segredo" not in texto and "senha" not in texto
+    assert "<redacted>" in texto
+    assert "quality: 2" in texto
 
 
 def test_existente_encurtado_de_outra_faixa_nao_pula(tmp_path):

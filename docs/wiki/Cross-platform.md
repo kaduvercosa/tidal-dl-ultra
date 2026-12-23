@@ -82,7 +82,7 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
 - `--abrir-pasta`: abre o destino ao terminar (no iOS avisa que não
   há rota e mostra o caminho).
 - `--notificar` / `notificar = true`: notificação opt-in ao fim.
-- `config backup` / `config exportar`: config sem segredos.
+- `config backup` / `config exportar`: config sem segredos (incl. proxy/webhook/ntfy); backup sem destino grava `config.ini.backup.ini` ao lado, com sufixo sem sobrescrever.
 - `doctor --completo [--json]`: dispositivo, pastas nativas,
   terminal, fila e se a regra cross-platform já vem do núcleo ou da
   ponte local.
