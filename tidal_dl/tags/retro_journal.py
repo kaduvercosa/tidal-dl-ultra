@@ -121,7 +121,7 @@ class ProgressoRetro:
             # o modo texto levantaria UnicodeDecodeError antes do
             # tratamento de linha inválida.
             with open(self._diario_path, "rb") as handle:
-                linhas = handle.read().decode("utf-8", "replace").splitlines()
+                linhas = handle.read().decode("utf-8", "replace").split("\n")  # splitlines cortaria U+2028/U+2029 do caminho
         except OSError:
             return
         for linha in linhas:

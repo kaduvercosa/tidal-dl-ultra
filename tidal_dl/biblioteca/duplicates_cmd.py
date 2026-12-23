@@ -301,25 +301,25 @@ def planejar(grupos: dict[str, list[str]]) -> list[tuple[str, list[str]]]:
 
 # ---------------------------------------------------------------- movimentação
 def _destino_livre(pasta: str, nome: str, ocupados: set[str] | None = None) -> str:
-    """Destino livre; com ``ocupados`` (nomes já na pasta) sem stat por candidato."""
+    """Destino livre; com ``ocupados`` (chaves de colisão já na pasta) sem stat por candidato."""
     base, ext = os.path.splitext(nome)
     candidato_nome = nome
     n = 2
-    # Ocupados por chave de colisão (caixa/NFC-NFD): em volume que
-    # ignora caixa, "Demo.flac" arquivado bloqueia "demo.flac" --
-    # conjunto com grafia literal sobrescreveria o arquivado.
+    # ``ocupados`` já vem como CHAVES de colisão (caixa/NFC-NFD),
+    # construídas uma vez pelo chamador: em volume que ignora caixa,
+    # "Demo.flac" arquivado bloqueia "demo.flac" (grafia literal
+    # sobrescreveria), sem renormalizar o destino a cada faixa.
     from tidal_dl.compatibilidade.plataforma import chave_colisao
 
-    chaves_ocupadas = {chave_colisao(nome) for nome in ocupados} if ocupados is not None else None
     while (
-        chave_colisao(candidato_nome) in chaves_ocupadas
-        if chaves_ocupadas is not None
+        chave_colisao(candidato_nome) in ocupados
+        if ocupados is not None
         else os.path.exists(os.path.join(pasta, candidato_nome))
     ):
         candidato_nome = f"{base} ({n}){ext}"
         n += 1
     if ocupados is not None:
-        ocupados.add(candidato_nome)
+        ocupados.add(chave_colisao(candidato_nome))
     return os.path.join(pasta, candidato_nome)
 
 
@@ -352,7 +352,7 @@ def _ler_diario(diretorio: str) -> list[dict[str, str]]:
         with open(os.path.join(diretorio, PASTA_SOBRAS, DIARIO_APPEND), "rb") as arquivo:
             # Binário pelo mesmo motivo do progresso: UTF-8 rasgado
             # no crash não pode derrubar a leitura do diário.
-            for linha in arquivo.read().decode("utf-8", "replace").splitlines():
+            for linha in arquivo.read().decode("utf-8", "replace").split("\n"):  # splitlines cortaria U+2028/U+2029 do caminho
                 try:
                     item = json.loads(linha)
                 except ValueError:
@@ -394,7 +394,9 @@ def mover_sobras(diretorio: str, plano: list[tuple[str, list[str]]]) -> tuple[in
     pasta = os.path.join(diretorio, PASTA_SOBRAS)
     os.makedirs(pasta, exist_ok=True)
     diario = _ler_diario(diretorio)
-    ocupados = set(os.listdir(pasta))
+    from tidal_dl.compatibilidade.plataforma import chave_colisao
+
+    ocupados = {chave_colisao(nome) for nome in os.listdir(pasta)}
     movidos = 0
     erros: list[str] = []
     append = open(os.path.join(pasta, DIARIO_APPEND), "a", encoding="utf-8")

@@ -248,25 +248,25 @@ def _rebase_target(path: str, old_root: str, new_root: str) -> str:
 
 # ------------------------------------------------------------------ remoção
 def _destino_livre(pasta: str, nome: str, ocupados: Optional[set[str]] = None) -> str:
-    """Nome livre em ``pasta``; com ``ocupados`` (nomes já lá), sem stat por candidato."""
+    """Nome livre em ``pasta``; com ``ocupados`` (chaves de colisão já lá), sem stat por candidato."""
     base, ext = os.path.splitext(nome)
     candidato_nome = nome
     n = 2
-    # Ocupados por chave de colisão (caixa/NFC-NFD): em volume que
-    # ignora caixa, "Demo.flac" arquivado bloqueia "demo.flac" --
-    # conjunto com grafia literal sobrescreveria o arquivado.
+    # ``ocupados`` já vem como CHAVES de colisão (caixa/NFC-NFD),
+    # construídas uma vez pelo chamador: em volume que ignora caixa,
+    # "Demo.flac" arquivado bloqueia "demo.flac" (grafia literal
+    # sobrescreveria), sem renormalizar o destino a cada faixa.
     from tidal_dl.compatibilidade.plataforma import chave_colisao
 
-    chaves_ocupadas = {chave_colisao(nome) for nome in ocupados} if ocupados is not None else None
     while (
-        chave_colisao(candidato_nome) in chaves_ocupadas
-        if chaves_ocupadas is not None
+        chave_colisao(candidato_nome) in ocupados
+        if ocupados is not None
         else os.path.exists(os.path.join(pasta, candidato_nome))
     ):
         candidato_nome = f"{base} ({n}){ext}"
         n += 1
     if ocupados is not None:
-        ocupados.add(candidato_nome)
+        ocupados.add(chave_colisao(candidato_nome))
     return os.path.join(pasta, candidato_nome)
 
 
@@ -276,13 +276,40 @@ def _mover_para_removidas(
     """Move o órfão (e o .lrc ao lado) para ``_removidas/``; nada é apagado."""
     destino_dir = os.path.join(folder, PASTA_REMOVIDAS)
     ok = True
-    for origem in (path, os.path.splitext(path)[0] + ".lrc"):
-        if not os.path.isfile(origem):
-            continue
+    # Um nome-base livre p/ o PAR áudio+.lrc: escolher separado
+    # arquivava "demo (2).flac" com "demo.lrc" e a letra se perdia
+    # do áudio (a leitura procura pelo nome-base do áudio).
+    origens = [o for o in (path, os.path.splitext(path)[0] + ".lrc") if os.path.isfile(o)]
+    if not origens:
+        return ok
+    try:
+        os.makedirs(destino_dir, exist_ok=True)
+    except OSError as exc:
+        ui.error(f"Falha ao mover {path}: {exc}")
+        return False
+    from tidal_dl.compatibilidade.plataforma import chave_colisao
+
+    base_audio, ext_audio = os.path.splitext(os.path.basename(path))
+    candidato_base = base_audio
+    n = 2
+    while True:
+        nomes = [candidato_base + ext_audio]
+        if len(origens) > 1:
+            nomes.append(candidato_base + ".lrc")
+        if ocupados is not None:
+            livre = all(chave_colisao(nome) not in ocupados for nome in nomes)
+        else:
+            livre = all(not os.path.exists(os.path.join(destino_dir, nome)) for nome in nomes)
+        if livre:
+            break
+        candidato_base = f"{base_audio} ({n})"
+        n += 1
+    if ocupados is not None:
+        for nome in nomes:
+            ocupados.add(chave_colisao(nome))
+    for origem, nome in zip(origens, nomes, strict=True):
         try:
-            os.makedirs(destino_dir, exist_ok=True)
-            destino = _destino_livre(destino_dir, os.path.basename(origem), ocupados)
-            shutil.move(origem, destino)
+            shutil.move(origem, os.path.join(destino_dir, nome))
             ui.detail(f"[-] Movido para {PASTA_REMOVIDAS}/: {os.path.basename(origem)}")
         except OSError as exc:
             ui.error(f"Falha ao mover {origem}: {exc}")
@@ -546,8 +573,10 @@ async def sync_playlist(
         ui.warn("Remoções canceladas porque nem todas as faixas novas foram baixadas com sucesso.")
     else:
         destino_dir = os.path.join(target, PASTA_REMOVIDAS)
+        from tidal_dl.compatibilidade.plataforma import chave_colisao
+
         try:
-            ocupados = set(os.listdir(destino_dir))
+            ocupados = {chave_colisao(nome) for nome in os.listdir(destino_dir)}
         except OSError:
             ocupados = set()
         for path in orphan_files:

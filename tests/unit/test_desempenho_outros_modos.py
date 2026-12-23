@@ -294,11 +294,12 @@ def test_watch_vigia_incremental(tmp_path):
 def test_destino_livre_respeita_caixa_do_volume(tmp_path):
     """Devin #143: "Demo.flac" arquivado bloqueia "demo.flac"."""
     from tidal_dl.biblioteca.duplicates_cmd import _destino_livre as destino_dup
+    from tidal_dl.compatibilidade.plataforma import chave_colisao
     from tidal_dl.playlists.sync_playlist import _destino_livre as destino_sync
 
-    ocupados = {"Demo.flac"}
+    ocupados = {chave_colisao("Demo.flac")}
     assert destino_dup(str(tmp_path), "demo.flac", ocupados).endswith("demo (2).flac")
-    ocupados = {"Demo.flac"}
+    ocupados = {chave_colisao("Demo.flac")}
     assert destino_sync(str(tmp_path), "demo.flac", ocupados).endswith("demo (2).flac")
 
 
@@ -374,3 +375,35 @@ def test_lote_sqlite_preserva_ordem_da_mesma_faixa(tmp_path):
     )
     achados = dbm.caminhos_baixados(banco, ["7"])
     assert achados["7"].endswith("C.flac")
+
+
+def test_removidas_audio_e_lrc_mesmo_nome_base(tmp_path):
+    """Devin #143: o par arquiva junto, sem separar a letra."""
+    from tidal_dl.compatibilidade.plataforma import chave_colisao
+    from tidal_dl.playlists.sync_playlist import _mover_para_removidas
+
+    removidas = tmp_path / "_removidas"
+    removidas.mkdir()
+    (removidas / "Demo.flac").write_bytes(b"arquivada")
+    (tmp_path / "demo.flac").write_bytes(b"nova")
+    (tmp_path / "demo.lrc").write_text("[00:01.00] letra", encoding="utf-8")
+    ocupados = {chave_colisao(nome) for nome in os.listdir(removidas)}
+    assert _mover_para_removidas(str(tmp_path), str(tmp_path / "demo.flac"), ocupados)
+    assert (removidas / "demo (2).flac").exists()
+    assert (removidas / "demo (2).lrc").exists()
+    assert (removidas / "Demo.flac").read_bytes() == b"arquivada"
+
+
+def test_diario_caminho_com_separador_unicode(tmp_path):
+    """Devin #143: U+2028 no caminho não corta o registro do diário."""
+    from tidal_dl.biblioteca.duplicates_cmd import _ler_diario, mover_sobras
+
+    nome = "Demo\u2028Live.flac"
+    origem = tmp_path / nome
+    origem.write_bytes(b"x")
+    fica = tmp_path / "fica.flac"
+    fica.write_bytes(b"y")
+    movidos, erros = mover_sobras(str(tmp_path), [(str(fica), [str(origem)])])
+    assert (movidos, erros) == (1, [])
+    diario = _ler_diario(str(tmp_path))
+    assert diario and diario[0]["origem"] == str(origem)

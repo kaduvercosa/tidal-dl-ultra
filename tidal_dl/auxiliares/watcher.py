@@ -68,16 +68,21 @@ class _Vigia:
         self.arquivos: dict[str, tuple[int, int]] = {}
         self.quentes: set[str] = set()
         self._cursor = 0
-        for root, _dirs, files in os.walk(directory):
-            self._registrar_pasta(root)
+        for root, dirs, files in os.walk(directory):
+            self._registrar_pasta(root, [*dirs, *files])
             for name in files:
                 if name.lower().endswith(AUDIO_EXTENSIONS):
                     self._registrar_arquivo(os.path.join(root, name))
 
-    def _registrar_pasta(self, pasta: str) -> None:
+    def _registrar_pasta(self, pasta: str, nomes: Any = None) -> None:
+        # ``nomes`` reaproveita a listagem já feita: listar de novo
+        # guardava no cache uma faixa que chegou entre as duas
+        # listagens sem registrá-la p/ processamento.
         try:
             self.pastas[pasta] = os.stat(pasta).st_mtime_ns
-            self._nomes_pastas[pasta] = frozenset(os.listdir(pasta))
+            self._nomes_pastas[pasta] = (
+                frozenset(nomes) if nomes is not None else frozenset(os.listdir(pasta))
+            )
         except OSError:
             self.pastas.pop(pasta, None)
             self._nomes_pastas.pop(pasta, None)
@@ -97,15 +102,15 @@ class _Vigia:
             nomes = os.listdir(pasta)
         except OSError:
             return
-        self._registrar_pasta(pasta)
+        self._registrar_pasta(pasta, nomes)
         vistos: set[str] = set()
         for nome in nomes:
             caminho = os.path.join(pasta, nome)
             if os.path.isdir(caminho) and not os.path.islink(caminho):
                 if caminho not in self.pastas:
                     # Pasta nova: registra a subárvore inteira.
-                    for root, _dirs, files in os.walk(caminho):
-                        self._registrar_pasta(root)
+                    for root, dirs, files in os.walk(caminho):
+                        self._registrar_pasta(root, [*dirs, *files])
                         for arquivo in files:
                             if arquivo.lower().endswith(AUDIO_EXTENSIONS):
                                 alvo = os.path.join(root, arquivo)
@@ -131,8 +136,8 @@ class _Vigia:
         Compara com a última foto: conhecido e igual não é chegada;
         novo ou alterado entra como alterado/quente.
         """
-        for root, _dirs, files in os.walk(self.raiz):
-            self._registrar_pasta(root)
+        for root, dirs, files in os.walk(self.raiz):
+            self._registrar_pasta(root, [*dirs, *files])
             for name in files:
                 if not name.lower().endswith(AUDIO_EXTENSIONS):
                     continue
