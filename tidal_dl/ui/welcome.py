@@ -37,8 +37,9 @@ _BLOCK = "\u2588"
 
 COMMAND_DESCRIPTIONS_PT = {
     "login": (
-        "Entra na sua conta Tidal (PKCE: Lossless/Hi-Res; app próprio pode capturar "
-        "o retorno). Use --device sem navegador (AAC)."
+        "Entra na sua conta Tidal: deslogado, menu navegador com servidor local "
+        "(Lossless/Hi-Res) ou QR/dispositivo (AAC), em qualquer perfil. "
+        "--navegador e --qr/--device vão direto."
     ),
     "logout": "Apaga o login salvo neste aparelho (keyring e credentials.json), sem apagar preferências.",
     "user": "Mostra a conta e a assinatura (país, plano, qualidade máxima; --json traz o bruto). Também responde por auth, account, profile, me e info.",
@@ -73,7 +74,7 @@ COMMAND_DESCRIPTIONS_PT = {
 
 # Uso/exemplo por comando p/ a tabela da home (sem o nome do programa).
 COMMAND_USAGE = {
-    "login": ("login", "login"),
+    "login": ("login [--navegador|--qr]", "login"),
     "logout": ("logout", ""),
     "user": ("user [--json]", ""),
     "dl": ("dl [opções] ITEM...", "dl https://tidal.com/browse/album/123456"),

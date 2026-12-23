@@ -292,6 +292,7 @@ def _blob():
 def test_doctor_enxerga_login_so_no_keyring(tmp_path, monkeypatch):
     kr = KeyringFalso({("tidal-dl-ultra", "credentials"): _blob()})
     monkeypatch.setitem(sys.modules, "keyring", kr)
+    monkeypatch.delenv("CONFIG_DIR", raising=False)  # cofre é da config padrão
     monkeypatch.delenv("TIDAL_DL_PROFILE", raising=False)
     res = doctor.check_credentials(str(tmp_path / "credentials.json"), use_keyring=True)
     assert res[-1].level == doctor.PASS and "pkce" in res[-1].detail
@@ -314,6 +315,7 @@ def test_doctor_enxerga_login_so_no_keyring(tmp_path, monkeypatch):
 def test_doctor_keyring_do_perfil(tmp_path, monkeypatch):
     kr = KeyringFalso({("tidal-dl-ultra:casa", "credentials"): _blob()})
     monkeypatch.setitem(sys.modules, "keyring", kr)
+    monkeypatch.delenv("CONFIG_DIR", raising=False)  # cofre é da config padrão
     monkeypatch.setenv("TIDAL_DL_PROFILE", "casa")
     res = doctor.check_credentials(str(tmp_path / "credentials.json"), use_keyring=True)
     assert res[-1].level == doctor.PASS
@@ -322,6 +324,7 @@ def test_doctor_keyring_do_perfil(tmp_path, monkeypatch):
 def test_logout_nao_mente_quando_keyring_falha(tmp_path, monkeypatch, capsys):
     kr = KeyringFalso({("tidal-dl-ultra", "credentials"): _blob()}, falhar_delete=True)
     monkeypatch.setitem(sys.modules, "keyring", kr)
+    monkeypatch.delenv("CONFIG_DIR", raising=False)  # cofre é da config padrão
     monkeypatch.delenv("TIDAL_DL_PROFILE", raising=False)
     caminho = tmp_path / "credentials.json"
     caminho.write_text(_blob(), encoding="utf-8")
@@ -338,6 +341,7 @@ def test_logout_nao_mente_quando_keyring_falha(tmp_path, monkeypatch, capsys):
 def test_delete_devolve_false_quando_keyring_falha(tmp_path, monkeypatch):
     kr = KeyringFalso({("tidal-dl-ultra", "credentials"): _blob()}, falhar_delete=True)
     monkeypatch.setitem(sys.modules, "keyring", kr)
+    monkeypatch.delenv("CONFIG_DIR", raising=False)  # cofre é da config padrão
     monkeypatch.delenv("TIDAL_DL_PROFILE", raising=False)
     store = auth.CredentialStore(str(tmp_path / "credentials.json"))
     assert store.delete() is False

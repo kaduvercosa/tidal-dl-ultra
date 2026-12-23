@@ -156,31 +156,81 @@ def _load_settings(paths: dict, args) -> TidalDLSettings:
 
 
 async def cmd_login(args, settings: TidalDLSettings, paths: dict, http=None) -> int:
-    metodo = METHOD_DEVICE if getattr(args, "device", False) else METHOD_PKCE
-    if metodo == METHOD_DEVICE:
-        ui.warn("Login por dispositivo: limitado a AAC 320 kbps. Prefira `tidal-dl login`.")
-        ui.emit_always("")
+    """Login em qualquer perfil: menu servidor × QR, ou flag direta.
+
+    Deslogado e interativo sem flag, mostra o mesmo menu do assistente.
+    ``--navegador`` vai direto ao servidor local; ``--device``/``--qr`` ao
+    QR/dispositivo -- inclusive em perfil novo, sem o assistente
+    interceptar. Falha ou cancelamento de um método volta ao menu (só
+    interativo); já logado sem flag pergunta manter/trocar, e flag
+    explícita avisa que substitui a sessão deste perfil se concluir.
+    """
+    explicito = None
+    if getattr(args, "navegador", False):
+        explicito = METHOD_PKCE
+    elif getattr(args, "device", False) or getattr(args, "qr", False):
+        explicito = METHOD_DEVICE
+    interativo = assistente.interativo()
+    existente = assistente.login_existente(settings, paths)
+    conta = "deslogado"
+    # Sem TTY não há menu: mantém o comportamento scriptável de sempre
+    # (navegador/PKCE pedindo a URL de retorno, sem abrir nada sozinho).
+    metodo = explicito or (None if interativo else METHOD_PKCE)
     try:
-        creds, where = await assistente.fazer_login(settings, paths, metodo, http=http)
+        if existente is not None and explicito is None and interativo:
+            if assistente.confirmar_manter_login(existente):
+                assistente.registrar_login_existente(settings, paths, existente)
+                return 0
+            ui.emit_always("")
+            conta = "trocar o login atual"
+        elif existente is not None:
+            assistente.cabecalho_login(
+                f"usuário {existente.user_id} · país {existente.country_code}"
+            )
+            ui.warn("Este login substitui a sessão deste perfil se for concluído.")
+            ui.emit_always("")
+            conta = "trocar o login atual"
+        elif explicito is not None or not interativo:
+            assistente.cabecalho_login(conta)
+        while True:
+            if metodo is None:
+                metodo = assistente.menu_login(conta=conta)
+            try:
+                creds, where = await assistente.fazer_login(settings, paths, metodo, http=http)
+            except assistente.VoltarMenuLogin:
+                if not interativo:
+                    ui.emit_always("")
+                    ui.warn("Login cancelado.")
+                    return 130
+                ui.emit_always("")
+                ui.warn("Login cancelado. Escolha outro método.")
+                ui.emit_always("")
+                metodo = None
+                continue
+            except (AuthenticationError, ValueError) as exc:
+                if not interativo:
+                    ui.error(f"Login falhou: {exc}")
+                    return 1
+                ui.emit_always("")
+                ui.error(f"Login falhou: {exc}")
+                ui.emit_always("")
+                metodo = None
+                continue
+            assistente.mostrar_login_feito(creds, where)
+            try:
+                if assistente.marcar_apos_login_explicito(settings, paths):
+                    ui.emit_always("")
+                    ui.emit_always(
+                        "Este perfil ainda não terminou a configuração: o próximo "
+                        "comando continua da etapa 3, sem repetir o login."
+                    )
+            except OSError as exc:
+                ui.warn(f"Login salvo, mas não consegui marcar a configuração pendente: {exc}")
+            return 0
     except assistente._Interrompido:
         ui.emit_always("")
         ui.warn("Login cancelado.")
         return 130
-    except (AuthenticationError, ValueError) as exc:
-        ui.error(f"Login falhou: {exc}")
-        return 1
-    ui.emit_always("")
-    ui.ok("Login feito.")
-    metodo_txt = (
-        "pelo navegador (Hi-Res liberado)" if creds.auth_method == METHOD_PKCE else "por dispositivo (só AAC)"
-    )
-    ui.emit_always(
-        "    "
-        + assistente._rotulo(f"Conta: usuário {creds.user_id} · país {creds.country_code} · {metodo_txt}")
-    )
-    ui.emit_always("    " + assistente._rotulo(f"Token salvo em: {assistente._onde_token(where)}"))
-    return 0
-
 
 async def cmd_user(tidal: TidalDL, como_json: bool = False) -> int:
     api = tidal.api
@@ -1386,6 +1436,12 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # funcionar (e ser scriptáveis) antes de existir config.ini.
     # `logout` também: apagar o login tem que funcionar sem config (e com
     # ele quebrado), como no qobuz-dl-ultra.
+    # `login` idem: ele já é a etapa 2 do assistente. Sem a isenção, um
+    # perfil novo com `login --device` caía no assistente (Enter = PKCE,
+    # ignorando o --device) e, ao fim dele, o login rodava de novo por
+    # cima. Explícito vai direto ao método pedido; sem flag, o menu
+    # servidor × QR aparece aqui mesmo. Perfil novo que só logou fica
+    # marcado para retomar o assistente da etapa 3, sem repetir login.
     sem_assistente = command in (
         "config",
         "cfg",
@@ -1395,6 +1451,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         "upgrade",
         "doctor",
         "check",
+        "login",
         "logout",
     )
     if getattr(args, "reset", False) or (
@@ -1456,15 +1513,15 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
 
     try:
         if command in OFFLINE or command == "login":
-            settings = (
-                # Simulação/diagnóstico/leitura não gravam nada, nem a
-                # autocorreção de container iOS antigo (ver
-                # _persistir_offline); ela vale só em memória nesses.
-                TidalDLSettings.from_config(
-                    paths["config_file"], persistir=_persistir_offline(command, args)
-                )
-                if os.path.exists(paths["config_file"])
-                else TidalDLSettings()
+            # from_config mesmo sem config.ini (perfil/instalação nova):
+            # ele devolve os padrões já com o ambiente aplicado -- sem
+            # isso o login ignorava TIDAL_DL_DISABLE_KEYRING=1, salvava
+            # no cofre e o download pós-assistente não achava a sessão.
+            # Simulação/diagnóstico/leitura não gravam nada, nem a
+            # autocorreção de container iOS antigo (ver
+            # _persistir_offline); ela vale só em memória nesses.
+            settings = TidalDLSettings.from_config(
+                paths["config_file"], persistir=_persistir_offline(command, args)
             )
             # Sem validate(): comando offline (doctor!) roda mesmo com
             # config quebrado -- só o que afeta a tela é aplicado aqui.

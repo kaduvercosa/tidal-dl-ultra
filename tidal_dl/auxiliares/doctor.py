@@ -258,6 +258,10 @@ def check_credentials(credentials_file: str, *, use_keyring: bool = False) -> li
         if kr is not None:
             try:
                 blob = kr.get_password(store.servico_keyring, "credentials")
+                if not blob and not os.path.isfile(credentials_file) and store._cofre_e_desta_config():
+                    # Migração: chave legada só por perfil, sem arquivo
+                    # mais novo vencendo (mesma ordem do load()).
+                    blob = kr.get_password(store.servico_keyring_legado, "credentials")
             except Exception as exc:
                 avisos.append(Check(WARN, "Login", f"keyring indisponível ({exc}); conferindo só o arquivo"))
         if blob:

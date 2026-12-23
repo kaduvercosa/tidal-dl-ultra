@@ -798,16 +798,32 @@ def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> Non
 def login_args(sub):
     p = sub.add_parser(
         "login",
-        usage="tidal-dl login [--device]",
+        usage="tidal-dl login [--navegador | --device | --qr]",
         help="entra na sua conta Tidal",
-        description="Login PKCE (Lossless/Hi-Res). Use --device só se não puder "
-        "colar uma URL (limitado a AAC).",
+        description="Sem flag, deslogado, mostra o menu: navegador com servidor "
+        "local (Lossless/Hi-Res conforme o plano) ou QR code/dispositivo "
+        "(AAC 320 kbps). Vale no perfil padrão e em qualquer --perfil.",
     )
-    p.add_argument(
-        "--device", action="store_true", default=False, help="login por código de dispositivo (AAC apenas)"
+    grupo = p.add_mutually_exclusive_group()
+    grupo.add_argument(
+        "--navegador",
+        action="store_true",
+        default=False,
+        help="login pelo navegador com servidor local (Lossless/Hi-Res)",
+    )
+    grupo.add_argument(
+        "--device",
+        action="store_true",
+        default=False,
+        help="login por código de dispositivo (AAC apenas)",
+    )
+    grupo.add_argument(
+        "--qr",
+        action="store_true",
+        default=False,
+        help="login por QR code/dispositivo (AAC apenas; mesmo que --device)",
     )
     return p
-
 
 def logout_args(sub):
     return sub.add_parser("logout", help="apaga o token salvo neste aparelho")

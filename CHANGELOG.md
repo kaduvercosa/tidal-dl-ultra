@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Adicionado
+- **Login deslogado com menu servidor no navegador ou QR, em qualquer perfil (desenho aprovado, sem lançamento):** `tidal-dl login` sem sessão mostra o mesmo menu no perfil padrão, nomeado ou novo — 1) navegador com servidor local (Lossless/Hi-Res conforme o plano) ou 2) QR code/código de dispositivo (AAC 320 kbps) — com cabeçalho `Perfil:`/`Conta:`; a etapa 2 do assistente usa o mesmo menu + pular. Flags diretas `--navegador` e `--qr` (alias de `--device`, mutuamente exclusivas) vão ao método sem o assistente interceptar, inclusive em perfil novo; já logado sem flag pergunta manter/trocar e flag explícita avisa que substitui a sessão daquele perfil. O navegador sobe servidor só em `127.0.0.1:11112` (ao lado da 11111 do qobuz): com redirect loopback registrado captura o retorno sozinho; no cliente embutido, sem prometer automático, abre página local com botão de autorizar e campo para colar a URL final na mesma sessão PKCE (token anti-injeção no formulário, sem logar código), e porta ocupada/navegador que não abre/timeout de 5 min caem para a colagem no terminal sem recomeçar. Enter abre, `u` só mostra o link, `v` volta ao menu; headless não abre nada sozinho. Falha/Ctrl+C volta ao menu do mesmo perfil; sucesso mostra conta, método, qualidade real liberada e onde o token foi salvo; perfil novo que só logou fica marcado para retomar o assistente da etapa 3 sem repetir o login. Sem dependência nova; validação em conta real/iPhone/a-Shell pendente.
+
+### Corrigido
+- **`login` explícito em perfil novo não abre mais o assistente:** sem `config.ini` (perfil novo ou instalação nova), `tidal-dl --perfil teste-qr login --device` caía no assistente de primeira configuração, cuja etapa 2 tem Enter = navegador/PKCE — o `--device` era ignorado e, ao fim do assistente, o login rodaria de novo por cima. Agora `login` vai direto ao método pedido (ou ao menu servidor × QR, sem flag), como o `logout` já fazia; perfil novo que só logou retoma o assistente da etapa 3 no próximo comando comum, sem repetir o login. De quebra, dois furos apontados pelo devin-ai no PR: sem `config.ini` o login respeita `TIDAL_DL_DISABLE_KEYRING=1` (antes salvava no cofre e o download pós-assistente não achava a sessão) e o login com token só no cofre registra a pasta do perfil novo para ele aparecer em `config perfis`. Sem lançamento nesta fatia.
+
 ## [0.5.11] - 2026-12-22
 
 ### Corrigido

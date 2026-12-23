@@ -2,13 +2,17 @@
 
 FLUXOS
 ------
-* **PKCE** (padrão): abre uma URL no navegador e, no fluxo legado, você cola
-  a URL final de retorno. Com um app próprio e ``TIDAL_DL_PKCE_REDIRECT_URI``
-  configurado para loopback, abre o navegador e captura o retorno
-  automaticamente; a colagem manual continua como fallback. Libera LOSSLESS /
-  HI_RES / HI_RES_LOSSLESS conforme o plano.
-* **Device-code** (``--device``): mostra um código para digitar em
-  link.tidal.com. Mais simples, mas o cliente é limitado a AAC ~320 kbps.
+* **PKCE/navegador** (padrão): sobe um servidor local em
+  ``http://localhost:11112/`` com o botão para autorizar no Tidal e um campo
+  para colar a URL final de retorno na mesma sessão. O cliente embutido usa
+  o redirect Android, que não está registrado para loopback, então esse
+  retorno não é prometido como automático. Com um app próprio e
+  ``TIDAL_DL_PKCE_REDIRECT_URI`` loopback registrado, o servidor captura o
+  retorno automaticamente; a colagem manual continua como fallback. Libera
+  LOSSLESS / HI_RES / HI_RES_LOSSLESS conforme o plano.
+* **Device-code/QR** (``--device``/``--qr``): mostra QR (tela larga) ou
+  endereço + código para confirmar em link.tidal.com. Mais simples, mas o
+  cliente é limitado a AAC ~320 kbps.
 
 As credenciais de cliente abaixo são públicas na comunidade de ferramentas
 Tidal (vêm dos apps oficiais). Podem ser trocadas por variáveis de ambiente
@@ -32,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import html
 import json
 import logging
 import os
@@ -42,7 +47,7 @@ import threading
 import time
 import webbrowser
 from dataclasses import asdict, dataclass, field
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Awaitable, Callable, Optional
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -61,6 +66,8 @@ _CUSTOM_PKCE_FLOW = bool(_CONFIGURED_PKCE_REDIRECT_URI)
 SCOPE = "r_usr+w_usr+w_sub"
 PKCE_SCOPE = (os.environ.get("TIDAL_DL_PKCE_SCOPE") or "").strip() or None
 KEYRING_SERVICE = "tidal-dl-ultra"  # base; com --perfil NOME vira "tidal-dl-ultra:NOME"
+# Ao lado da 11111 do qobuz-dl-ultra, sem colidir se os dois logarem juntos.
+PORTA_SERVIDOR_LOGIN = 11112
 
 
 def _b64(s: str) -> str:
@@ -128,13 +135,30 @@ class CredentialStore:
         self.use_keyring = use_keyring
 
     @property
-    def servico_keyring(self) -> str:
-        """Um item do keyring por perfil de conta (ver perfil.py)."""
+    def servico_keyring_legado(self) -> str:
+        """Chave antiga do keyring: só o perfil, sem a pasta de config."""
         from tidal_dl.configuracao import perfil
 
         return perfil.servico_keyring(KEYRING_SERVICE)
 
+    @property
+    def servico_keyring(self) -> str:
+        """Item do keyring vinculado à pasta de config e ao perfil.
+
+        A chave antiga (só perfil) misturava instalações: login numa
+        pasta nativa nova voltava à conta da instalação legada. A nova
+        inclui um resumo da pasta das credenciais; a antiga só é lida
+        como migração, quando esta é a configuração que o resolvedor
+        sem override escolheria, e nunca vence uma sessão em arquivo.
+        """
+        pasta = self._pasta_canonica(self.path)
+        resumo = hashlib.sha256(pasta.encode("utf-8")).hexdigest()[:16]
+        return f"{self.servico_keyring_legado}:{resumo}"
+
     def _keyring(self, *, forcar: bool = False):
+        # A chave nova é vinculada à pasta: outra configuração usa
+        # outro item e nunca toca o da principal. Só a chave legada
+        # (só perfil) exige conferir a quem ela pertence.
         if not self.use_keyring and not forcar:
             return None
         try:
@@ -154,6 +178,35 @@ class CredentialStore:
         except Exception:
             return None
 
+    def _cofre_e_desta_config(self) -> bool:
+        """A chave legada do cofre (só perfil) pertence a esta config?"""
+        if not os.environ.get("CONFIG_DIR") and not os.environ.get("TIDAL_DL_IOS_HOME"):
+            return True
+        guardados = {
+            nome: os.environ.pop(nome)
+            for nome in ("CONFIG_DIR", "TIDAL_DL_IOS_HOME")
+            if nome in os.environ
+        }
+        try:
+            from tidal_dl.auxiliares.utils import get_config_paths
+
+            padrao = get_config_paths()["credentials_file"]
+        except Exception:
+            return False
+        finally:
+            os.environ.update(guardados)
+        return self._pasta_canonica(padrao) == self._pasta_canonica(self.path)
+
+    @staticmethod
+    def _pasta_canonica(caminho: str) -> str:
+        """Identidade física da pasta das credenciais.
+
+        ``realpath`` direto na pasta (sem ``abspath`` antes): resolve
+        links e ``..`` na ordem do sistema de arquivos, sem seguir um
+        eventual link no próprio ``credentials.json``.
+        """
+        return os.path.normcase(os.path.realpath(os.path.dirname(caminho)))
+
     def save(self, creds: Credentials) -> str:
         """Devolve onde gravou: ``"keyring"`` ou o caminho do arquivo."""
         blob = json.dumps(creds.to_dict(), ensure_ascii=False)
@@ -161,8 +214,13 @@ class CredentialStore:
         if kr is not None:
             try:
                 kr.set_password(self.servico_keyring, "credentials", blob)
+                # Registra a pasta do perfil mesmo com o token só no
+                # cofre: sem ela `config perfis` omite o perfil recém-
+                # autenticado.
+                os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
                 if os.path.exists(self.path):
                     os.remove(self.path)  # não deixa segredo duplicado em disco
+                self._apagar_legado(kr)
                 return "keyring"
             except Exception as exc:
                 logger.debug("keyring indisponível (%s); usando arquivo", exc)
@@ -171,7 +229,29 @@ class CredentialStore:
             os.chmod(self.path, 0o600)
         except OSError:
             pass
+        # Sessão nova em arquivo substitui a antiga também no cofre
+        # vinculado a esta pasta: sem apagar, religar o keyring
+        # ressuscitaria a conta anterior. A chave legada só sai se ela
+        # pertencer a esta configuração; a de outra instalação fica.
+        kr_antigo = self._keyring(forcar=True)
+        if kr_antigo is not None:
+            try:
+                if kr_antigo.get_password(self.servico_keyring, "credentials"):
+                    kr_antigo.delete_password(self.servico_keyring, "credentials")
+            except Exception as exc:
+                logger.debug("não consegui apagar a sessão antiga do cofre (%s)", exc)
+            self._apagar_legado(kr_antigo)
         return self.path
+
+    def _apagar_legado(self, kr) -> None:
+        """Apaga a chave legada só se ela for desta configuração."""
+        if not self._cofre_e_desta_config():
+            return
+        try:
+            if kr.get_password(self.servico_keyring_legado, "credentials"):
+                kr.delete_password(self.servico_keyring_legado, "credentials")
+        except Exception as exc:
+            logger.debug("não consegui apagar a chave legada do cofre (%s)", exc)
 
     def load(self) -> Optional[Credentials]:
         kr = self._keyring()
@@ -186,9 +266,20 @@ class CredentialStore:
             with open(self.path, encoding="utf-8") as fh:
                 data = json.load(fh)
         except (OSError, ValueError):
-            return None
+            data = None
         creds = Credentials.from_dict(data) if isinstance(data, dict) else None
-        return creds if creds and creds.access_token else None
+        if creds and creds.access_token:
+            return creds
+        # Migração da chave legada (só perfil): só quando ela pertence
+        # a esta configuração e não há sessão em arquivo mais nova.
+        if kr is not None and self._cofre_e_desta_config():
+            try:
+                blob = kr.get_password(self.servico_keyring_legado, "credentials")
+                if blob:
+                    return Credentials.from_dict(json.loads(blob))
+            except Exception:
+                pass
+        return None
 
     def delete_detalhado(self) -> tuple[bool, list[str]]:
         """Apaga o login de TODOS os lugares; devolve ``(apagou_algo, falhas)``.
@@ -204,20 +295,24 @@ class CredentialStore:
         falhas: list[str] = []
         kr = self._keyring(forcar=True)
         if kr is not None:
-            try:
-                presente = kr.get_password(self.servico_keyring, "credentials")
-            except Exception as exc:
-                presente = None
-                falhas.append(f"keyring ilegível ({exc})")
-            if presente:
+            servicos = [self.servico_keyring]
+            if self._cofre_e_desta_config():
+                servicos.append(self.servico_keyring_legado)
+            for servico in servicos:
                 try:
-                    kr.delete_password(self.servico_keyring, "credentials")
-                    if kr.get_password(self.servico_keyring, "credentials"):
-                        falhas.append("o token continua no keyring após apagar")
-                    else:
-                        removed = True
+                    presente = kr.get_password(servico, "credentials")
                 except Exception as exc:
-                    falhas.append(f"não foi possível apagar do keyring ({exc})")
+                    presente = None
+                    falhas.append(f"keyring ilegível ({exc})")
+                if presente:
+                    try:
+                        kr.delete_password(servico, "credentials")
+                        if kr.get_password(servico, "credentials"):
+                            falhas.append("o token continua no keyring após apagar")
+                        else:
+                            removed = True
+                    except Exception as exc:
+                        falhas.append(f"não foi possível apagar do keyring ({exc})")
         if os.path.exists(self.path):
             try:
                 os.remove(self.path)
@@ -376,6 +471,33 @@ def extract_code_from_redirect(redirect_url: str, *, expected_state: Optional[st
     return codes[0]
 
 
+class _ServidorLocalLimitado(ThreadingHTTPServer):
+    """Loopback com teto de conexões simultâneas e prazo de leitura.
+
+    Sem limite, qualquer processo local segurando conexões abertas
+    esgotaria threads e impediria o login pelo navegador.
+    """
+
+    daemon_threads = True
+    _max_conexoes = 8
+
+    def __init__(self, endereco, handler):
+        self._semaforo = threading.BoundedSemaphore(self._max_conexoes)
+        super().__init__(endereco, handler)
+
+    def process_request(self, request, client_address):  # noqa: N802 - API da stdlib
+        if not self._semaforo.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):  # noqa: N802 - API da stdlib
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._semaforo.release()
+
+
 class _LocalOAuthCallback:
     """Recebe um callback OAuth loopback sem registrar query strings ou códigos."""
 
@@ -403,6 +525,10 @@ class _LocalOAuthCallback:
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
+            def setup(self) -> None:
+                super().setup()
+                self.connection.settimeout(5)
+
             def do_GET(self) -> None:  # noqa: N802 - API da stdlib
                 request = urlsplit(self.path)
                 if request.path != owner.path:
@@ -444,7 +570,7 @@ class _LocalOAuthCallback:
                 # O caminho de retorno contém o código OAuth; nunca o registrar.
                 return
 
-        self.server = HTTPServer((self.host, self.port), Handler)
+        self.server = _ServidorLocalLimitado((self.host, self.port), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.started = False
 
@@ -456,6 +582,147 @@ class _LocalOAuthCallback:
         return self.received.wait(timeout)
 
     def close(self) -> None:
+        self.received.set()  # libera wait() em thread (Ctrl+C não trava)
+        if self.started:
+            self.server.shutdown()
+        self.server.server_close()
+        if self.thread.is_alive():
+            self.thread.join(timeout=1)
+
+
+class _ServidorAjudaLogin:
+    """Página local do login pelo navegador quando não há redirect loopback.
+
+    O cliente embutido só tem o redirect Android registrado, então o Tidal
+    não volta sozinho para ``localhost``. Em vez de prometer automático, o
+    servidor (só ``127.0.0.1``) abre uma página com o botão de autorizar e
+    um campo para colar a URL final de retorno -- na mesma sessão PKCE, sem
+    recomeçar. O formulário exige um token aleatório que só existe na
+    página servida, para outro programa local não injetar um código. Nada
+    da query/formulário é registrado em log.
+    """
+
+    def __init__(
+        self,
+        authorize_url: str,
+        port: int = PORTA_SERVIDOR_LOGIN,
+        expected_state: Optional[str] = None,
+    ):
+        self.authorize_url = authorize_url
+        self.expected_state = expected_state
+        self.token = secrets.token_urlsafe(24)
+        self.code: Optional[str] = None
+        self.received = threading.Event()
+        owner = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def setup(self) -> None:
+                super().setup()
+                self.connection.settimeout(5)
+
+            def do_GET(self) -> None:  # noqa: N802 - API da stdlib
+                if urlsplit(self.path).path != "/":
+                    self._reply(404, owner._pagina("Página não encontrada."))
+                    return
+                self._reply(200, owner._pagina())
+
+            def do_POST(self) -> None:  # noqa: N802 - API da stdlib
+                if urlsplit(self.path).path != "/retorno":
+                    self._reply(404, owner._pagina("Página não encontrada."))
+                    return
+                try:
+                    tamanho = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    tamanho = 0
+                if tamanho <= 0 or tamanho > 8192:
+                    self._reply(400, owner._pagina("Retorno vazio ou grande demais. Tente de novo."))
+                    return
+                campos = parse_qs(self.rfile.read(tamanho).decode("utf-8", "replace"))
+                tokens = campos.get("token") or []
+                if not tokens or not secrets.compare_digest(tokens[0], owner.token):
+                    self._reply(400, owner._pagina("Sessão local inválida. Volte ao terminal."))
+                    return
+                retornos = campos.get("retorno") or []
+                try:
+                    owner.code = extract_code_from_redirect(
+                        retornos[0] if retornos else "", expected_state=owner.expected_state
+                    )
+                except ValueError as exc:
+                    self._reply(400, owner._pagina(str(exc)))
+                    return
+                owner.received.set()
+                self._reply(
+                    200,
+                    "<!doctype html><html lang='pt-BR'><meta charset='utf-8'>"
+                    "<title>TIDAL-DL-ULTRA</title><body>"
+                    "<h1>Login recebido</h1>"
+                    "<p>Você pode voltar ao TIDAL-DL-ULTRA e fechar esta página.</p>"
+                    "</body></html>",
+                )
+
+            def _reply(self, status: int, pagina: str) -> None:
+                body = pagina.encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header(
+                    "Content-Security-Policy",
+                    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'",
+                )
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:
+                # A página e o retorno carregam dados do login; nunca registrar.
+                return
+
+        self.server = _ServidorLocalLimitado(("127.0.0.1", port), Handler)
+        self.port = int(self.server.server_address[1])
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.started = False
+
+    @property
+    def url(self) -> str:
+        return f"http://localhost:{self.port}/"
+
+    def _pagina(self, erro: str = "") -> str:
+        aviso = f"<p role='alert'><strong>{html.escape(erro)}</strong></p>" if erro else ""
+        return (
+            "<!doctype html><html lang='pt-BR'><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+            "<title>Login TIDAL-DL-ULTRA</title>"
+            "<style>body{font-family:system-ui,sans-serif;margin:2rem auto;max-width:42rem;"
+            "padding:0 1rem;line-height:1.5}textarea{box-sizing:border-box;width:100%}"
+            "a.botao{display:inline-block;padding:.7rem 1rem;border:1px solid currentColor;"
+            "border-radius:.5rem}</style><body>"
+            "<h1>Entrar no Tidal</h1>"
+            f"{aviso}"
+            "<p>1. Abra a autorização, entre na sua conta e autorize.</p>"
+            f"<p><a class='botao' href='{html.escape(self.authorize_url, quote=True)}'>"
+            "Autorizar no Tidal</a></p>"
+            "<p>2. A página final pode dar erro ou ficar em branco: é normal. "
+            "Copie a URL completa da barra de endereço e cole aqui.</p>"
+            "<form method='post' action='/retorno'>"
+            f"<input type='hidden' name='token' value='{html.escape(self.token, quote=True)}'>"
+            "<label for='retorno'>URL final de retorno</label><br>"
+            "<textarea id='retorno' name='retorno' rows='4' required></textarea><br>"
+            "<button type='submit'>Concluir login</button></form>"
+            "<p>Esta página roda só neste aparelho e fecha ao concluir.</p>"
+            "</body></html>"
+        )
+
+    def start(self) -> None:
+        self.thread.start()
+        self.started = True
+
+    def wait(self, timeout: float) -> bool:
+        return self.received.wait(timeout)
+
+    def close(self) -> None:
+        self.received.set()  # libera wait() em thread (Ctrl+C não trava)
         if self.started:
             self.server.shutdown()
         self.server.server_close()
@@ -495,59 +762,103 @@ async def login_pkce(
     show_url: Callable[[str], None],
     ask_redirect: Callable[[], Awaitable[str]],
     on_error: Optional[Callable[[str], None]] = None,
+    on_servidor: Optional[Callable[[Optional[str], bool], None]] = None,
+    servidor_local: bool = False,
+    abrir_navegador: bool = True,
     attempts: int = 3,
     open_browser: Optional[Callable[[str], bool]] = None,
     callback_timeout_s: float = 300.0,
+    porta_servidor_local: int = PORTA_SERVIDOR_LOGIN,
 ) -> Credentials:
-    """PKCE compatível com callback local e, como fallback, colagem manual.
+    """PKCE com servidor local no navegador e colagem manual de fallback.
 
-    Se a URL colada estiver errada, avisa (``on_error``) e pergunta de novo até
-    ``attempts`` vezes SEM gerar outro par PKCE: o link já aberto no navegador
-    continua válido, então o usuário não precisa refazer o login do zero.
+    Com redirect loopback registrado, o retorno é capturado sozinho. Sem
+    registro (cliente embutido), ``servidor_local`` sobe a página de ajuda
+    em ``localhost:11112`` para autorizar e colar a URL final nela. Porta
+    ocupada, navegador que não abre ou timeout caem para colar a URL no
+    terminal SEM gerar outro par PKCE: o link já aberto continua válido.
+    ``on_servidor(url_ou_None, automatico)`` avisa a tela antes de
+    ``show_url`` para ela não prometer o que o servidor não vai fazer.
     """
     if _CUSTOM_PKCE_FLOW and not _CLIENT_ID_PKCE_CONFIGURED:
         raise AuthenticationError("Configure TIDAL_DL_CLIENT_ID_PKCE junto com TIDAL_DL_PKCE_REDIRECT_URI.")
     verifier, challenge, unique_key = generate_pkce_pair()
     state = secrets.token_urlsafe(24) if _CUSTOM_PKCE_FLOW else None
     url = build_pkce_authorize_url(challenge, unique_key, state=state)
-    show_url(url)
+    opener = open_browser or _open_authorization_url
 
-    if _CUSTOM_PKCE_FLOW:
-        opener = open_browser or _open_authorization_url
-        if uses_local_pkce_callback():
-            callback: Optional[_LocalOAuthCallback] = None
-            candidate: Optional[_LocalOAuthCallback] = None
+    async def abrir(endereco: str) -> bool:
+        try:
+            return bool(await asyncio.to_thread(opener, endereco))
+        except Exception:
+            return False
+
+    if _CUSTOM_PKCE_FLOW and uses_local_pkce_callback() and abrir_navegador:
+        callback: Optional[_LocalOAuthCallback] = None
+        candidate: Optional[_LocalOAuthCallback] = None
+        try:
+            candidate = _LocalOAuthCallback(PKCE_REDIRECT_URI, state or "")
+            candidate.start()
+            callback = candidate
+        except (OSError, RuntimeError) as exc:
+            if candidate is not None:
+                candidate.close()
+            if on_error:
+                on_error(f"Não consegui abrir o servidor local ({exc}); use o retorno manual.")
+        if on_servidor:
+            partes = urlsplit(PKCE_REDIRECT_URI)
+            on_servidor(f"http://localhost:{partes.port}/" if callback else None, True)
+        show_url(url)
+        if callback is not None:
             try:
-                candidate = _LocalOAuthCallback(PKCE_REDIRECT_URI, state or "")
-                candidate.start()
-                callback = candidate
-            except (OSError, RuntimeError) as exc:
-                if candidate is not None:
-                    candidate.close()
+                if await abrir(url) and await asyncio.to_thread(callback.wait, callback_timeout_s):
+                    if callback.error:
+                        raise AuthenticationError("O login TIDAL foi cancelado ou retornou sem código.")
+                    if callback.code:
+                        return await exchange_pkce_code(http, callback.code, verifier, unique_key)
                 if on_error:
-                    on_error(f"Não consegui abrir o callback local ({exc}); use o retorno manual.")
-            if callback is not None:
-                try:
-                    try:
-                        opened = await asyncio.to_thread(opener, url)
-                    except Exception:
-                        opened = False
-                    if opened and await asyncio.to_thread(callback.wait, callback_timeout_s):
-                        if callback.error:
-                            raise AuthenticationError("O login TIDAL foi cancelado ou retornou sem código.")
-                        if callback.code:
-                            return await exchange_pkce_code(http, callback.code, verifier, unique_key)
+                    on_error(
+                        "Não recebi o retorno automático; você ainda pode colar a URL final do navegador."
+                    )
+            finally:
+                await asyncio.shield(asyncio.to_thread(callback.close))
+    elif servidor_local:
+        servidor: Optional[_ServidorAjudaLogin] = None
+        candidate_ajuda: Optional[_ServidorAjudaLogin] = None
+        try:
+            candidate_ajuda = _ServidorAjudaLogin(url, port=porta_servidor_local, expected_state=state)
+            candidate_ajuda.start()
+            servidor = candidate_ajuda
+        except (OSError, RuntimeError) as exc:
+            if candidate_ajuda is not None:
+                candidate_ajuda.close()
+            if on_error:
+                on_error(f"Não consegui abrir o servidor local ({exc}); use o retorno manual.")
+        if on_servidor:
+            on_servidor(servidor.url if servidor else None, False)
+        show_url(url)
+        if servidor is not None:
+            try:
+                if await abrir(servidor.url):
+                    if await asyncio.to_thread(servidor.wait, callback_timeout_s) and servidor.code:
+                        return await exchange_pkce_code(http, servidor.code, verifier, unique_key)
                     if on_error:
                         on_error(
-                            "Não recebi o retorno automático; você ainda pode colar a URL final do navegador."
+                            "O servidor local não recebeu o retorno; "
+                            "você ainda pode colar a URL final aqui."
                         )
-                finally:
-                    await asyncio.to_thread(callback.close)
-        else:
-            try:
-                await asyncio.to_thread(opener, url)
-            except Exception:
-                pass
+                elif on_error:
+                    on_error(
+                        "Não consegui abrir o navegador; abra o link acima e cole a URL final aqui."
+                    )
+            finally:
+                await asyncio.shield(asyncio.to_thread(servidor.close))
+    else:
+        if on_servidor:
+            on_servidor(None, False)
+        show_url(url)
+        if _CUSTOM_PKCE_FLOW and abrir_navegador:
+            await abrir(url)
 
     last: Optional[ValueError] = None
     for attempt in range(max(1, attempts)):
@@ -561,7 +872,6 @@ async def login_pkce(
         return await exchange_pkce_code(http, code, verifier, unique_key)
     assert last is not None
     raise last
-
 
 # ---------------------------------------------------------------------------
 # Device code

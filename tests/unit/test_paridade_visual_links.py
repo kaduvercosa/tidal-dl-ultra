@@ -295,7 +295,10 @@ def test_login_pkce_url_no_painel_links(tmp_path, monkeypatch, capsys, largura):
 
     url_login = "https://login.tidal.com/authorize?response_type=code&client_id=exemplo&code_challenge=abc123"
 
-    async def login_falso(http, *, show_url, ask_redirect, on_error):
+    async def login_falso(http, *, show_url, ask_redirect, on_error, on_servidor=None, servidor_local=False, abrir_navegador=True):
+        assert servidor_local is False and abrir_navegador is False  # sem TTY: não abre servidor/navegador sozinho
+        if on_servidor:
+            on_servidor(None, False)
         show_url(url_login)
         return Credentials(access_token="A", refresh_token="R", user_id="1", country_code="BR")
 
@@ -359,7 +362,10 @@ def test_login_sem_cor_url_integral_copiavel(tmp_path, monkeypatch, capsys, larg
 
     url_login = "https://login.tidal.com/authorize?response_type=code&client_id=exemplo"
 
-    async def login_falso(http, *, show_url, ask_redirect, on_error):
+    async def login_falso(http, *, show_url, ask_redirect, on_error, on_servidor=None, servidor_local=False, abrir_navegador=True):
+        assert servidor_local is False and abrir_navegador is False  # sem TTY: não abre servidor/navegador sozinho
+        if on_servidor:
+            on_servidor(None, False)
         show_url(url_login)
         return Credentials(access_token="A", refresh_token="R", user_id="1", country_code="BR")
 

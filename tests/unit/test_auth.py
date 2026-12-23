@@ -416,3 +416,224 @@ def test_login_pkce_desiste_apos_tentativas():
 
     with pytest.raises(ValueError):
         run(auth.login_pkce(client, show_url=lambda u: None, ask_redirect=ask, attempts=2))
+
+
+def _http_local(url, metodo="GET", corpo=None):
+    import http.client
+
+    partes = urlsplit(url)
+    conexao = http.client.HTTPConnection(partes.hostname, partes.port, timeout=5)
+    conexao.request(
+        metodo,
+        partes.path or "/",
+        body=corpo,
+        headers={"Content-Type": "application/x-www-form-urlencoded"} if corpo else {},
+    )
+    resposta = conexao.getresponse()
+    texto = resposta.read().decode("utf-8")
+    conexao.close()
+    return resposta.status, texto
+
+
+def test_login_navegador_servidor_local_recebe_retorno_colado_na_pagina():
+    # Cliente embutido: sem redirect loopback registrado, a página local
+    # (localhost:11112 em produção; porta 0 aqui) recebe a URL final colada
+    # na mesma sessão PKCE -- sem prometer retorno automático.
+    vistos = {}
+
+    def handler(method, url, params, data, headers):
+        vistos.update(data)
+        return jresp(
+            {
+                "access_token": "A",
+                "refresh_token": "R",
+                "expires_in": 3600,
+                "user": {"userId": 9, "countryCode": "BR"},
+            }
+        )
+
+    client, _ = make_client(handler)
+    servidores = []
+
+    def open_browser(url_local):
+        assert url_local.startswith("http://localhost:")
+        status, pagina = _http_local(url_local)
+        assert status == 200
+        assert "Autorizar no Tidal" in pagina and "login.tidal.com/authorize" in pagina
+        import re
+
+        token = re.search(r"name='token' value='([^']+)'", pagina).group(1)
+        # Token errado e retorno sem código não concluem nem derrubam a página.
+        status, _ = _http_local(
+            url_local + "retorno", "POST", "token=errado&retorno=https://tidal.com/x?code=abc"
+        )
+        assert status == 400
+        status, pagina = _http_local(
+            url_local + "retorno", "POST", f"token={token}&retorno=https://tidal.com/sem-codigo"
+        )
+        assert status == 400 and "code=" in pagina
+        status, pagina = _http_local(
+            url_local + "retorno",
+            "POST",
+            f"token={token}&retorno=https://tidal.com/android/login/auth?code=da-pagina",
+        )
+        assert status == 200 and "Login recebido" in pagina
+        return True
+
+    async def nao_perguntar():
+        raise AssertionError("o retorno da página local deveria concluir o login")
+
+    creds = run(
+        auth.login_pkce(
+            client,
+            show_url=lambda _: None,
+            ask_redirect=nao_perguntar,
+            on_servidor=lambda url, automatico: servidores.append((url, automatico)),
+            servidor_local=True,
+            open_browser=open_browser,
+            callback_timeout_s=5,
+            porta_servidor_local=0,
+        )
+    )
+    assert creds.access_token == "A"
+    assert vistos["code"] == "da-pagina" and vistos["code_verifier"]
+    assert servidores and servidores[0][0].startswith("http://localhost:")
+    assert servidores[0][1] is False  # embutido: nada de automático prometido
+
+
+def test_login_navegador_servidor_timeout_e_porta_ocupada_caem_para_colagem():
+    import socket
+
+    def handler(method, url, params, data, headers):
+        return jresp({"access_token": "A", "expires_in": 9, "user": {"userId": 1}})
+
+    client, _ = make_client(handler)
+    avisos = []
+
+    async def ask():
+        return "https://tidal.com/android/login/auth?code=manual"
+
+    # Timeout da página local: mesma sessão, colagem no terminal.
+    creds = run(
+        auth.login_pkce(
+            client,
+            show_url=lambda _: None,
+            ask_redirect=ask,
+            on_error=avisos.append,
+            servidor_local=True,
+            open_browser=lambda _: True,
+            callback_timeout_s=0.01,
+            porta_servidor_local=0,
+        )
+    )
+    assert creds.access_token == "A"
+    assert any("não recebeu o retorno" in aviso for aviso in avisos)
+
+    # Porta ocupada: avisa e cai para a colagem, sem erro fatal.
+    ocupada = socket.socket()
+    ocupada.bind(("127.0.0.1", 0))
+    ocupada.listen(1)
+    try:
+        servidores = []
+        creds = run(
+            auth.login_pkce(
+                client,
+                show_url=lambda _: None,
+                ask_redirect=ask,
+                on_error=avisos.append,
+                on_servidor=lambda url, automatico: servidores.append((url, automatico)),
+                servidor_local=True,
+                open_browser=lambda _: True,
+                callback_timeout_s=0.01,
+                porta_servidor_local=ocupada.getsockname()[1],
+            )
+        )
+    finally:
+        ocupada.close()
+    assert creds.access_token == "A"
+    assert servidores == [(None, False)]
+    assert any("Não consegui abrir o servidor local" in aviso for aviso in avisos)
+
+
+def test_login_custom_u_so_mostra_link_sem_abrir_navegador(monkeypatch):
+    monkeypatch.setattr(auth, "_CUSTOM_PKCE_FLOW", True)
+    monkeypatch.setattr(auth, "_CLIENT_ID_PKCE_CONFIGURED", "configured-client-id")
+    monkeypatch.setattr(auth, "PKCE_REDIRECT_URI", "http://localhost:11112/callback")
+    mostradas = []
+    client, _ = make_client(
+        lambda *a: jresp({"access_token": "A", "expires_in": 9, "user": {"userId": 1}})
+    )
+
+    async def ask():
+        state = parse_qs(urlsplit(mostradas[0]).query)["state"][0]
+        return f"http://localhost:11112/callback?code=manual&state={state}"
+
+    creds = run(
+        auth.login_pkce(
+            client,
+            show_url=mostradas.append,
+            ask_redirect=ask,
+            servidor_local=False,
+            abrir_navegador=False,
+            open_browser=lambda _: pytest.fail("u não pode abrir o navegador"),
+        )
+    )
+    assert creds.access_token == "A"
+
+
+def test_cancelar_espera_do_servidor_local_nao_trava():
+    # Ctrl+C sob asyncio.run cancela a tarefa: a espera de 300s na thread
+    # precisa ser liberada pelo fechamento, não segurar o processo.
+    import time as _time
+
+    client, _ = make_client(lambda *a: jresp({"access_token": "A", "expires_in": 9}))
+
+    async def ask():
+        return "https://tidal.com/android/login/auth?code=manual"
+
+    async def cenario():
+        tarefa = asyncio.create_task(
+            auth.login_pkce(
+                client,
+                show_url=lambda _: None,
+                ask_redirect=ask,
+                servidor_local=True,
+                open_browser=lambda _: True,
+                callback_timeout_s=300,
+                porta_servidor_local=0,
+            )
+        )
+        await asyncio.sleep(0.2)
+        inicio = _time.monotonic()
+        tarefa.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tarefa
+        return _time.monotonic() - inicio
+
+    assert run(cenario()) < 5
+
+
+def test_servidor_local_limita_conexoes_simultaneas():
+    import socket
+
+    servidor = auth._ServidorAjudaLogin("https://login.tidal.com/authorize?x=1", port=0)
+    servidor.start()
+    presas = []
+    try:
+        for _ in range(auth._ServidorLocalLimitado._max_conexoes):
+            conexao = socket.create_connection(("127.0.0.1", servidor.port), timeout=5)
+            conexao.sendall(b"GET / HTTP/1.1\r\n")  # requisição incompleta, segura a thread
+            presas.append(conexao)
+        # Acima do teto: conexão recusada/fechada, sem nova thread.
+        extra = socket.create_connection(("127.0.0.1", servidor.port), timeout=5)
+        extra.sendall(b"GET / HTTP/1.0\r\n\r\n")
+        extra.settimeout(5)
+        try:
+            assert extra.recv(4096) == b""
+        except (ConnectionResetError, ConnectionAbortedError):
+            pass  # Windows aborta a conexão recusada em vez de fechar limpo
+        extra.close()
+    finally:
+        for conexao in presas:
+            conexao.close()
+        servidor.close()

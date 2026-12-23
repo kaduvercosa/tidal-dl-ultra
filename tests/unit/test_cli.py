@@ -231,6 +231,59 @@ def test_primeira_execucao_roda_assistente_automaticamente(monkeypatch, tmp_path
     assert os.path.isfile(get_config_paths()["config_file"])
 
 
+@pytest.mark.parametrize(
+    "argv,device",
+    [
+        (["--perfil", "teste-qr", "login", "--device"], True),
+        (["login", "--device"], True),
+        (["login"], False),
+    ],
+)
+def test_login_explicito_sem_config_nao_abre_assistente(monkeypatch, argv, device):
+    # Foto do Eduardo (2026-12-23): perfil novo + `login --device` caía no
+    # assistente de primeira configuração, cuja etapa 2 tem Enter = PKCE;
+    # o --device era ignorado e, ao fim do assistente, o login rodaria de
+    # novo. Login explícito é a própria etapa 2: vai direto, sem assistente.
+    from tidal_dl.utils import get_config_paths
+
+    if "--perfil" not in argv:
+        os.remove(get_config_paths()["config_file"])
+    chamadas = []
+
+    async def cmd_config_falso(ns, paths):
+        chamadas.append(("assistente", ns.acao))
+        return 0
+
+    async def cmd_login_falso(args, settings, paths, http=None):
+        chamadas.append(("login", bool(args.device)))
+        return 0
+
+    monkeypatch.setattr(cli, "cmd_config", cmd_config_falso)
+    monkeypatch.setattr(cli, "cmd_login", cmd_login_falso)
+    assert run(argv) == 0
+    assert chamadas == [("login", device)]
+
+
+def test_login_sem_config_respeita_disable_keyring_do_ambiente(monkeypatch):
+    # Devin no PR #136: sem config.ini o despacho usava TidalDLSettings()
+    # cru e ignorava TIDAL_DL_DISABLE_KEYRING=1 -- o token ia pro cofre e,
+    # depois do assistente (que grava disable_keyring), o download não o
+    # encontrava. from_config aceita INI ausente e aplica o ambiente.
+    from tidal_dl.utils import get_config_paths
+
+    os.remove(get_config_paths()["config_file"])
+    monkeypatch.setenv("TIDAL_DL_DISABLE_KEYRING", "1")
+    vistos = []
+
+    async def cmd_login_falso(args, settings, paths, http=None):
+        vistos.append(settings.disable_keyring)
+        return 0
+
+    monkeypatch.setattr(cli, "cmd_login", cmd_login_falso)
+    assert run(["login", "--device"]) == 0
+    assert vistos == [True]
+
+
 def test_config_invalido_retorna_2(tmp_path):
     from tidal_dl.utils import get_config_paths
 
@@ -391,3 +444,124 @@ def test_inspect_e_lyrics_sem_pasta_nao_quebram(tmp_path, monkeypatch):
     monkeypatch.setattr("tidal_dl.lyrics_cmd.cmd_lyrics", falso_cmd_lyrics)
     assert run(["lyrics", str(tmp_path), "--dry-run"]) == 0
     assert recebido["directory"]
+
+
+def test_parser_login_navegador_qr_e_conflito():
+    assert build_parser().parse_args(["login", "--navegador"]).navegador is True
+    assert build_parser().parse_args(["login", "--qr"]).qr is True
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["login", "--navegador", "--qr"])
+
+
+def test_login_deslogado_interativo_mostra_menu_servidor_ou_qr(monkeypatch, capsys):
+    # Qualquer perfil: sem flag e deslogado, o menu aprovado aparece com
+    # cabeçalho do perfil; escolher 2 vai ao QR/dispositivo.
+    import builtins
+
+    from fakes import jresp, make_client
+    from tidal_dl.settings import TidalDLSettings
+
+    from tidal_dl.auxiliares import assistente
+
+    def h(method, url, params, data, headers):
+        if url.endswith("device_authorization"):
+            return jresp({"deviceCode": "dc", "userCode": "ABCD", "interval": 1, "expiresIn": 60})
+        return jresp({"access_token": "A", "expires_in": 5, "user": {"userId": 1}})
+
+    client, _ = make_client(h)
+    monkeypatch.setattr(assistente, "interativo", lambda: True)
+    monkeypatch.setenv("TIDAL_DL_PROFILE", "casa")
+    monkeypatch.setattr(builtins, "input", lambda prompt="": "2")
+    ns = build_parser().parse_args(["login"])
+    assert asyncio.run(cli.cmd_login(ns, TidalDLSettings(disable_keyring=True), _paths(), http=client)) == 0
+    out = capsys.readouterr().out
+    assert "Perfil: casa" in out and "Conta: deslogado" in out
+    assert "Navegador com servidor local (recomendado)" in out
+    assert "QR code / código de dispositivo" in out
+    assert CredentialStore(_paths()["credentials_file"]).load().auth_method == "device_code"
+
+
+def test_login_falha_e_cancelamento_voltam_ao_menu(monkeypatch, capsys):
+    import builtins
+
+    from tidal_dl.exceptions import AuthenticationError
+    from tidal_dl.settings import TidalDLSettings
+
+    from tidal_dl.auxiliares import assistente
+
+    monkeypatch.setattr(assistente, "interativo", lambda: True)
+    respostas = iter(["1", "2", "1"])
+    monkeypatch.setattr(builtins, "input", lambda prompt="": next(respostas))
+    metodos = []
+
+    async def fazer_login_falso(settings, paths, metodo, http=None):
+        metodos.append(metodo)
+        if len(metodos) == 1:
+            raise AuthenticationError("recusado")
+        if len(metodos) == 2:
+            raise assistente.VoltarMenuLogin
+        return Credentials("A", "R", 0, "7", "BR", metodo), paths["credentials_file"]
+
+    monkeypatch.setattr(assistente, "fazer_login", fazer_login_falso)
+    ns = build_parser().parse_args(["login"])
+    assert asyncio.run(cli.cmd_login(ns, TidalDLSettings(disable_keyring=True), _paths())) == 0
+    assert metodos == ["pkce", "device_code", "pkce"]
+    out = capsys.readouterr().out
+    assert out.count("Como você quer entrar") == 3
+    assert "Login falhou: recusado" in out and "Login cancelado" in out
+
+
+def test_login_qr_perfil_novo_marca_retomada_etapa_3(monkeypatch, tmp_path, capsys):
+    from fakes import jresp, make_client
+    from tidal_dl.settings import TidalDLSettings
+
+    from tidal_dl.auxiliares import assistente
+
+    def h(method, url, params, data, headers):
+        if url.endswith("device_authorization"):
+            return jresp({"deviceCode": "dc", "userCode": "ABCD", "interval": 1, "expiresIn": 60})
+        return jresp({"access_token": "A", "expires_in": 5, "user": {"userId": 1}})
+
+    client, _ = make_client(h)
+    base = tmp_path / "perfil-novo"
+    paths = {
+        "config_file": str(base / "config.ini"),
+        "credentials_file": str(base / "credentials.json"),
+    }
+    ns = build_parser().parse_args(["login", "--qr"])
+    assert asyncio.run(cli.cmd_login(ns, TidalDLSettings(disable_keyring=True), paths, http=client)) == 0
+    assert assistente.etapa_pendente(paths["config_file"]) == 3
+    assert "continua da etapa 3, sem repetir o login" in capsys.readouterr().out
+
+
+def test_login_ja_logado_manter_e_flag_avisa_substituicao(monkeypatch, capsys):
+    import builtins
+    import time
+
+    from fakes import jresp, make_client
+    from tidal_dl.settings import TidalDLSettings
+
+    from tidal_dl.auxiliares import assistente
+
+    CredentialStore(_paths()["credentials_file"]).save(
+        Credentials("velho", "r", time.time() + 7200, "7", "BR", "pkce")
+    )
+    monkeypatch.setattr(assistente, "interativo", lambda: True)
+    monkeypatch.setattr(builtins, "input", lambda prompt="": "")
+    ns = build_parser().parse_args(["login"])
+    assert asyncio.run(cli.cmd_login(ns, TidalDLSettings(disable_keyring=True), _paths())) == 0
+    out = capsys.readouterr().out
+    assert "Você já está logado" in out and "Manter este login?" in out
+    assert CredentialStore(_paths()["credentials_file"]).load().access_token == "velho"
+
+    def h(method, url, params, data, headers):
+        if url.endswith("device_authorization"):
+            return jresp({"deviceCode": "dc", "userCode": "ABCD", "interval": 1, "expiresIn": 60})
+        return jresp({"access_token": "novo", "expires_in": 5, "user": {"userId": 8}})
+
+    client, _ = make_client(h)
+    ns = build_parser().parse_args(["login", "--qr"])
+    assert asyncio.run(cli.cmd_login(ns, TidalDLSettings(disable_keyring=True), _paths(), http=client)) == 0
+    out = capsys.readouterr().out
+    assert "substitui a sessão deste perfil" in out
+    assert CredentialStore(_paths()["credentials_file"]).load().access_token == "novo"

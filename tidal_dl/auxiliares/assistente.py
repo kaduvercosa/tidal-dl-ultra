@@ -18,14 +18,17 @@ from __future__ import annotations
 
 import asyncio
 import configparser
+import contextvars
 import os
+import signal
+import sys
+import threading
 from typing import Optional
 
 from tidal_dl import ui
 from tidal_dl.api.auth import (
     METHOD_DEVICE,
     METHOD_PKCE,
-    PKCE_REDIRECT_URI,
     Credentials,
     CredentialStore,
     login_device,
@@ -53,6 +56,17 @@ CHAVE_INCOMPLETO = "assistente_incompleto"
 
 class _Interrompido(Exception):
     """Ctrl+C/EOF/recusa no assistente: saída limpa, código 130."""
+
+
+class VoltarMenuLogin(Exception):
+    """Voltar/cancelar um método de login sem sair do menu do perfil."""
+
+
+# True enquanto um prompt do login espera digitação: aí o Ctrl+C vira
+# KeyboardInterrupt no próprio prompt; fora dele, cancela só a tentativa.
+_PROMPT_LOGIN_ATIVO: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "prompt_login_ativo", default=False
+)
 
 
 # ---------------------------------------------------------------------------
@@ -164,17 +178,25 @@ def _caixa(titulo: str, linhas: list[str]) -> None:
         ui.emit_always(linha)
 
 
-def _perguntar(*linhas: str) -> str:
+def _perguntar(*linhas: str, voltar_no_ctrl_c: bool = False) -> str:
     """Um bloco de pergunta: texto, linha em branco não, prompt ``- ``.
 
     EOF/Ctrl+C viram :class:`_Interrompido` (sem traceback).
     """
     for linha in linhas:
         ui.emit_always(linha)
+    token = _PROMPT_LOGIN_ATIVO.set(True) if voltar_no_ctrl_c else None
     try:
         return input(f"{ui.padrao.accent.escape}- {ui.c(ui_reset())}").strip()
-    except (EOFError, KeyboardInterrupt) as exc:
+    except KeyboardInterrupt as exc:
+        if voltar_no_ctrl_c:
+            raise VoltarMenuLogin from exc
         raise _Interrompido from exc
+    except EOFError as exc:
+        raise _Interrompido from exc
+    finally:
+        if token is not None:
+            _PROMPT_LOGIN_ATIVO.reset(token)
 
 
 def _escolha(pergunta: list[str], opcoes: dict[str, str], padrao: str) -> str:
@@ -264,17 +286,124 @@ def _onde_token(where: str) -> str:
     return "cofre de senhas do sistema" if where == "keyring" else where
 
 
-async def fazer_login(
+def interativo() -> bool:
+    """Terminal de verdade (a-Shell/desktop), não script/headless."""
+    return bool(sys.stdin.isatty() and sys.stdout.isatty())
+
+
+def cabecalho_login(conta: str = "deslogado") -> None:
+    """Perfil e estado antes de qualquer método, para não logar no lugar errado."""
+    ui.emit_always(_rotulo(f"Perfil: {perfil.nome_ativo() or 'padrão'}"))
+    ui.emit_always(_rotulo(f"Conta: {conta}"))
+    ui.emit_always("")
+
+
+def menu_login(*, incluir_pular: bool = False, conta: str = "deslogado") -> str:
+    """Menu único servidor no navegador × QR, em qualquer perfil.
+
+    Devolve ``METHOD_PKCE``, ``METHOD_DEVICE`` ou ``"pular"`` (só no
+    assistente). É o mesmo desenho aprovado para o comando ``login`` e
+    para a etapa 2; falha/cancelamento de um método volta para cá.
+    """
+    cabecalho_login(conta)
+    linhas = [
+        "Como você quer entrar na sua conta Tidal?",
+        "",
+        "  1  Navegador com servidor local (recomendado)",
+        "     Lossless e Hi-Res, conforme o plano.",
+        "     Abre o navegador e aguarda o retorno.",
+        "  2  QR code / código de dispositivo",
+        "     Aponte a câmera ou confirme o código.",
+        "     Limita a AAC 320 kbps.",
+    ]
+    opcoes = {"1": METHOD_PKCE, "2": METHOD_DEVICE}
+    if incluir_pular:
+        linhas += [
+            "  3  Pular por enquanto",
+            "     Você configura o resto e entra depois com: " + _accent("tidal-dl login"),
+        ]
+        opcoes["3"] = "pular"
+    linhas += ["", f"Escolha (1-{len(opcoes)}) [Enter = 1]"]
+    escolha = _escolha(linhas, opcoes, "1")
+    ui.emit_always("")
+    return opcoes[escolha]
+
+
+def confirmar_manter_login(existente: Credentials) -> bool:
+    """Cabeçalho do perfil + manter/trocar, igual no comando e no assistente."""
+    metodo_txt = (
+        "pelo navegador (Lossless/Hi-Res conforme o plano)"
+        if existente.auth_method == METHOD_PKCE
+        else "por QR/dispositivo (só AAC 320 kbps)"
+    )
+    cabecalho_login(f"usuário {existente.user_id} · país {existente.country_code}")
+    ui.emit_always(f"Você já está logado ({metodo_txt}).")
+    ui.emit_always("")
+    return _sim_nao("Manter este login? [Enter = sim, n = trocar]")
+
+
+def marcar_apos_login_explicito(settings: TidalDLSettings, paths: dict) -> bool:
+    """Perfil novo que só logou retoma o assistente da etapa 3.
+
+    Sem config (ou parado na etapa 2), grava o parcial com a marca da
+    etapa 3: o próximo comando comum continua a configuração sem repetir
+    o login. Devolve True quando a configuração ainda está pendente.
+    """
+    config_file = paths["config_file"]
+    pendente = etapa_pendente(config_file)
+    if pendente == 3:
+        return True
+    if pendente == 2 or not os.path.isfile(config_file):
+        _gravar_parcial(settings, config_file, proxima_etapa=3)
+        return True
+    return False
+
+
+def mostrar_login_feito(creds: Credentials, where: str) -> None:
+    """Sucesso com conta, método, qualidade real liberada e destino do token."""
+    ui.emit_always("")
+    ui.ok("Login feito.")
+    metodo_txt = (
+        "pelo navegador (Lossless/Hi-Res conforme o plano)"
+        if creds.auth_method == METHOD_PKCE
+        else "por QR/dispositivo (só AAC 320 kbps)"
+    )
+    ui.emit_always(
+        "    "
+        + _rotulo(f"Conta: usuário {creds.user_id} · país {creds.country_code} · {metodo_txt}")
+    )
+    ui.emit_always("    " + _rotulo(f"Token salvo em: {_onde_token(where)}"))
+
+
+def _perguntar_abertura_navegador() -> str:
+    """Enter abre o servidor local, ``u`` só mostra o link, ``v`` volta ao menu."""
+    while True:
+        resposta = _perguntar(
+            "Enter abre o servidor local no navegador.",
+            "u só mostra o link · v volta ao menu",
+            voltar_no_ctrl_c=True,
+        ).lower()
+        if not resposta:
+            return "abrir"
+        if resposta in ("u", "v"):
+            return "link" if resposta == "u" else "voltar"
+        ui.emit_always("")
+        ui.warn("Digite Enter, u ou v.")
+        ui.emit_always("")
+
+
+async def _fazer_login_inner(
     settings: TidalDLSettings,
     paths: dict,
     metodo: str,
     http=None,
 ) -> tuple[Credentials, str]:
-    """Login PKCE ou por dispositivo, com a tela em caixa das etapas.
+    """Login pelo navegador (servidor local) ou QR/dispositivo.
 
     Devolve ``(credenciais, onde_gravou)``. Levanta
-    :class:`AuthenticationError`/:class:`ValueError` em falha e
-    :class:`_Interrompido` em Ctrl+C/EOF.
+    :class:`AuthenticationError`/:class:`ValueError` em falha,
+    :class:`VoltarMenuLogin` ao voltar/cancelar o método e
+    :class:`_Interrompido` em EOF.
     """
     store = CredentialStore(paths["credentials_file"], use_keyring=not settings.disable_keyring)
     http = http or create_client(proxy=proxy_efetivo(settings))
@@ -283,10 +412,11 @@ async def fazer_login(
 
             def show_code(url: str, code: str) -> None:
                 _caixa(
-                    "LOGIN POR CÓDIGO DE DISPOSITIVO",
+                    "LOGIN POR QR CODE / DISPOSITIVO",
                     [
-                        "Abra o link abaixo, entre na conta e confirme",
-                        "o código:",
+                        "Aponte a câmera para o QR ou abra o link,",
+                        "entre na conta e confirme o código.",
+                        "Este método limita a AAC 320 kbps.",
                     ],
                 )
                 # Link no retângulo LINKS, na mesma largura das caixas
@@ -300,20 +430,43 @@ async def fazer_login(
                 ui.painel_links([("Confirmar o código no Tidal", url)], cols=48, sempre=True)
                 ui.emit_always(f"  {_rotulo(f'Código: {code}')}")
                 ui.emit_always("")
-                ui.emit_always("Aguardando autorização...")
+                ui.emit_always("Aguardando autorização... (Ctrl+C volta ao menu)")
 
             creds = await login_device(http, show_code=show_code, sleep=asyncio.sleep)
         else:
+            acao = _perguntar_abertura_navegador() if interativo() else "link"
+            if acao == "voltar":
+                raise VoltarMenuLogin
+            servidor_url: Optional[str] = None
+            automatico = False
+
+            def on_servidor(url_servidor: Optional[str], retorno_automatico: bool) -> None:
+                nonlocal servidor_url, automatico
+                servidor_url = url_servidor
+                automatico = retorno_automatico
 
             def show_url(url: str) -> None:
-                if uses_local_pkce_callback():
+                if automatico and servidor_url:
                     instrucoes = [
-                        "1  O navegador abrirá para você entrar e autorizar.",
-                        "2  O retorno será capturado automaticamente.",
-                        "   Se o callback local não funcionar, haverá",
-                        "   opção de colar a URL manualmente.",
-                        "Redirect registrado no app:",
-                        f"   {PKCE_REDIRECT_URI}",
+                        "1  O navegador abrirá para entrar e autorizar.",
+                        "2  O servidor local captura o retorno sozinho.",
+                        "3  Se não voltar, cole a URL final aqui,",
+                        "   sem recomeçar.",
+                    ]
+                elif servidor_url:
+                    instrucoes = [
+                        "1  O navegador abrirá a página local.",
+                        "2  Autorize no Tidal pelo botão dela.",
+                        "3  Cole a URL final na página local.",
+                        "   O Tidal não volta sozinho para cá:",
+                        "   o retorno é colado, sem recomeçar.",
+                    ]
+                elif acao == "abrir":
+                    instrucoes = [
+                        "1  O navegador abrirá para entrar e autorizar.",
+                        "2  A página final dá erro ou fica em branco:",
+                        "   é normal. Copie a URL da barra de endereço",
+                        "   e cole aqui, sem recomeçar.",
                     ]
                 else:
                     instrucoes = [
@@ -324,52 +477,149 @@ async def fazer_login(
                         "   ela começa com",
                         "   tidal.com/android/login/auth?code=",
                     ]
-                _caixa(
-                    "LOGIN PELO NAVEGADOR",
-                    instrucoes,
-                )
-                # Link no retângulo LINKS, na mesma largura das caixas
+                _caixa("LOGIN PELO NAVEGADOR", instrucoes)
+                # Links no retângulo LINKS, na mesma largura das caixas
                 # do assistente, quebrando visualmente dentro dele
-                # (bordas intactas, nada vaza) e um link só: cada
-                # segmento OSC 8 para a URI inteira, mesmo id. Sem
+                # (bordas intactas, nada vaza) e um link só por endereço:
+                # cada segmento OSC 8 para a URI inteira, mesmo id. Sem
                 # cor/TTY ou no espelho do Atalho, sai inteiro fora da
                 # caixa, copiável (fallback igual ao do qobuz).
-                ui.painel_links([("Entrar no Tidal pelo navegador", url)], cols=48, sempre=True)
-                if not uses_local_pkce_callback():
+                links = []
+                if servidor_url and not automatico:
+                    links.append(("Servidor local de login", servidor_url))
+                links.append(("Entrar no Tidal pelo navegador", url))
+                ui.painel_links(links, cols=48, sempre=True)
+                if servidor_url:
+                    ui.emit_always(_rotulo(f"Servidor local: {servidor_url}"))
+                    ui.emit_always("Aguardando autorização... (até 5 min)")
+                    ui.emit_always("Ctrl+C cancela e volta ao menu.")
+                    ui.emit_always("")
+                elif not uses_local_pkce_callback():
                     ui.emit_always("Se o app do Tidal abrir sozinho,")
                     ui.emit_always("abra o link em outro navegador")
                     ui.emit_always("ou em aba anônima.")
                     ui.emit_always("")
 
             def on_error(mensagem: str) -> None:
-                # Erro de colagem em bloco próprio, sem colar no prompt;
-                # a pergunta se repete sem refazer o login.
+                # Erro em bloco próprio, sem colar no prompt; a pergunta
+                # se repete sem refazer o login.
                 ui.emit_always("")
                 ui.warn(mensagem)
                 ui.emit_always("")
 
             async def ask() -> str:
-                return _perguntar("Se necessário, cole a URL completa do retorno")
+                return _perguntar("Se necessário, cole a URL completa do retorno", voltar_no_ctrl_c=True)
 
-            creds = await login_pkce(http, show_url=show_url, ask_redirect=ask, on_error=on_error)
-    except (EOFError, KeyboardInterrupt) as exc:
+            creds = await login_pkce(
+                http,
+                show_url=show_url,
+                ask_redirect=ask,
+                on_error=on_error,
+                on_servidor=on_servidor,
+                servidor_local=acao == "abrir",
+                abrir_navegador=acao == "abrir",
+            )
+    except VoltarMenuLogin:
+        raise
+    except KeyboardInterrupt as exc:
+        raise VoltarMenuLogin from exc
+    except EOFError as exc:
         raise _Interrompido from exc
     finally:
-        await http.aclose()
+        try:
+            await asyncio.shield(http.aclose())
+        except asyncio.CancelledError:
+            pass
     where = store.save(creds)
     return creds, where
 
 
-def _login_existente(settings: TidalDLSettings, paths: dict) -> Optional[Credentials]:
-    """Login já salvo (keyring ou arquivo), mesmo se o INI desliga o keyring."""
-    store = CredentialStore(
-        paths["credentials_file"],
-        use_keyring=not settings.disable_keyring or not is_ios(),
-    )
+async def fazer_login(
+    settings: TidalDLSettings,
+    paths: dict,
+    metodo: str,
+    http=None,
+) -> tuple[Credentials, str]:
+    """Login com Ctrl+C voltando ao menu, sem confundir com encerramento.
+
+    Durante a autorização interativa, um tratador de SIGINT próprio
+    cancela só esta tentativa (a espera do servidor/QR é liberada na
+    limpeza) e o cancelamento vira :class:`VoltarMenuLogin`. SIGTERM e
+    cancelamento externo da tarefa principal propagam como
+    ``CancelledError``, sem reabrir o menu durante o encerramento --
+    inclusive no Python 3.10, onde o Ctrl+C fora da tarefa viraria
+    ``KeyboardInterrupt`` no ``asyncio.run``.
+    """
+    if not interativo() or threading.current_thread() is not threading.main_thread():
+        return await _fazer_login_inner(settings, paths, metodo, http=http)
+    tarefa = asyncio.ensure_future(_fazer_login_inner(settings, paths, metodo, http=http))
+    loop = asyncio.get_running_loop()
+    ctrl_c = False
+
+    def _ao_ctrl_c(numero: int, _quadro: object) -> None:
+        nonlocal ctrl_c
+        if _PROMPT_LOGIN_ATIVO.get():
+            raise KeyboardInterrupt
+        ctrl_c = True
+        # Acorda o seletor: cancelar direto deixaria o loop dormindo
+        # até a espera do servidor (thread) terminar, até 5 min.
+        loop.call_soon_threadsafe(tarefa.cancel)
+
+    anterior = signal.getsignal(signal.SIGINT)
     try:
-        return store.load()
+        signal.signal(signal.SIGINT, _ao_ctrl_c)
+    except (ValueError, OSError):
+        return await tarefa
+    try:
+        return await tarefa
+    except asyncio.CancelledError as exc:
+        if ctrl_c:
+            raise VoltarMenuLogin from exc
+        raise
+    finally:
+        try:
+            signal.signal(signal.SIGINT, anterior)
+        except (ValueError, OSError):
+            pass
+
+
+def _login_existente(settings: TidalDLSettings, paths: dict) -> Optional[Credentials]:
+    """Login que o download realmente usará, com recuperação do cofre.
+
+    Com keyring desligado, o arquivo vence: consultar o cofre primeiro
+    mostraria a conta antiga para confirmar enquanto o download usaria a
+    nova do arquivo. Só sem sessão no armazenamento efetivo é que o
+    cofre desativado entra, para oferecer manter/recuperar essa conta --
+    e manter regrava no armazenamento escolhido (ver
+    :func:`registrar_login_existente`).
+    """
+    efetivo = CredentialStore(paths["credentials_file"], use_keyring=not settings.disable_keyring)
+    try:
+        creds = efetivo.load()
+    except Exception:
+        creds = None
+    if creds is not None or not settings.disable_keyring or is_ios():
+        return creds
+    cofre = CredentialStore(paths["credentials_file"], use_keyring=True)
+    try:
+        return cofre.load()
     except Exception:
         return None
+
+
+def registrar_login_existente(
+    settings: TidalDLSettings, paths: dict, creds: Credentials
+) -> str:
+    """Regrava a sessão mantida no armazenamento efetivo, sem duplicar.
+
+    Se ela só existia no cofre desativado, migra para o arquivo e apaga
+    a cópia do cofre; se já estava no lugar certo, regrava o mesmo valor.
+    """
+    store = CredentialStore(paths["credentials_file"], use_keyring=not settings.disable_keyring)
+    return store.save(creds)
+
+# Mesmo miolo para o comando `login` saber se já há sessão no perfil.
+login_existente = _login_existente
 
 
 def _armazenamento_definido(config_file: str) -> bool:
@@ -427,63 +677,36 @@ async def _etapa_login(
     """Etapa 2 inteira. Devolve (credenciais ou None se pulou, método)."""
     _titulo_etapa(2, "LOGIN")
     existente = _login_existente(st, paths)
+    conta = "deslogado"
     if existente is not None:
-        metodo_txt = (
-            "pelo navegador (Hi-Res liberado)"
-            if existente.auth_method == METHOD_PKCE
-            else "por dispositivo (só AAC)"
-        )
-        ui.emit_always(
-            f"Você já está logado (usuário {existente.user_id}, país {existente.country_code}, {metodo_txt})."
-        )
-        ui.emit_always("")
-        if _sim_nao("Manter este login? [Enter = sim, n = trocar]"):
+        if confirmar_manter_login(existente):
+            _perguntar_armazenamento(st, paths["config_file"], ja_definido=armazenamento_definido)
+            registrar_login_existente(st, paths, existente)
             return existente, existente.auth_method
         ui.emit_always("")
+        conta = "trocar o login atual"
+    armazenamento_pronto = False
     while True:
-        escolha = _escolha(
-            [
-                "Como você quer entrar na sua conta Tidal?",
-                "",
-                "  1  Pelo navegador (recomendado)",
-                "     Libera Lossless e Hi-Res.",
-                "  2  Por código de dispositivo",
-                "     Mais simples, mas limita a AAC 320 kbps.",
-                "  3  Pular por enquanto",
-                "     Você configura o resto e entra depois com: " + _accent("tidal-dl login"),
-                "",
-                "Escolha (1-3) [Enter = 1]",
-            ],
-            {"1": METHOD_PKCE, "2": METHOD_DEVICE, "3": "pular"},
-            "1",
-        )
-        ui.emit_always("")
-        if escolha == "3":
+        metodo = menu_login(incluir_pular=True, conta=conta)
+        if metodo == "pular":
             ui.emit_always("Sem login por enquanto. Para entrar depois: " + _accent("tidal-dl login"))
             return None, ""
-        metodo = METHOD_PKCE if escolha == "1" else METHOD_DEVICE
-        _perguntar_armazenamento(st, paths["config_file"], ja_definido=armazenamento_definido)
+        if not armazenamento_pronto:
+            _perguntar_armazenamento(st, paths["config_file"], ja_definido=armazenamento_definido)
+            armazenamento_pronto = True
         try:
             creds, where = await fazer_login(st, paths, metodo, http=http)
+        except VoltarMenuLogin:
+            ui.emit_always("")
+            ui.warn("Login cancelado. Escolha outro método ou pule.")
+            ui.emit_always("")
+            continue
         except (AuthenticationError, ValueError) as exc:
             ui.emit_always("")
             ui.error(f"Login falhou: {exc}")
             ui.emit_always("")
-            if _sim_nao("Tentar de novo? [Enter = sim, n = pular]"):
-                ui.emit_always("")
-                continue
-            return None, ""
-        ui.emit_always("")
-        ui.ok("Login feito.")
-        metodo_txt = (
-            "pelo navegador (Hi-Res liberado)"
-            if creds.auth_method == METHOD_PKCE
-            else "por dispositivo (só AAC)"
-        )
-        ui.emit_always(
-            "    " + _rotulo(f"Conta: usuário {creds.user_id} · país {creds.country_code} · {metodo_txt}")
-        )
-        ui.emit_always("    " + _rotulo(f"Token salvo em: {_onde_token(where)}"))
+            continue
+        mostrar_login_feito(creds, where)
         return creds, creds.auth_method
 
 

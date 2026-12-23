@@ -195,18 +195,47 @@ def test_keyring_do_store_e_por_perfil(config_dir, monkeypatch):
     monkeypatch.setattr(CredentialStore, "_keyring", lambda self, **_kw: falso)
     padrao = CredentialStore(get_config_paths()["credentials_file"], use_keyring=True)
     assert padrao.save(Credentials("tok-padrao")) == "keyring"
+    servico_padrao = padrao.servico_keyring
     monkeypatch.setenv(perfil.ENV, "casa")
     casa = CredentialStore(get_config_paths()["credentials_file"], use_keyring=True)
     # O perfil novo não enxerga o token do padrão no keyring.
     assert casa.load() is None
     casa.save(Credentials("tok-casa"))
+    # Chave vinculada à pasta+perfil (a legada era só perfil).
     assert set(gravados) == {
-        ("tidal-dl-ultra", "credentials"),
-        ("tidal-dl-ultra:casa", "credentials"),
+        (servico_padrao, "credentials"),
+        (casa.servico_keyring, "credentials"),
     }
+    assert servico_padrao.startswith("tidal-dl-ultra:")
+    assert casa.servico_keyring.startswith("tidal-dl-ultra:casa:")
     casa.delete()
     monkeypatch.delenv(perfil.ENV)  # volta ao processo do perfil padrão
     assert padrao.load().access_token == "tok-padrao"
+
+
+def test_login_no_cofre_registra_pasta_do_perfil_novo(config_dir, monkeypatch):
+    # Devin no PR #136: login explícito em perfil inédito com token só no
+    # cofre não criava a pasta do perfil, e `config perfis` o omitia.
+    # A pasta nasce, mas sem config.ini (o assistente ainda roda depois).
+    gravados = {}
+
+    class KeyringFalso:
+        def set_password(self, servico, usuario, segredo):
+            gravados[(servico, usuario)] = segredo
+
+        def get_password(self, servico, usuario):
+            return gravados.get((servico, usuario))
+
+        def delete_password(self, servico, usuario):
+            gravados.pop((servico, usuario), None)
+
+    monkeypatch.setattr(CredentialStore, "_keyring", lambda self, **_kw: KeyringFalso())
+    monkeypatch.setenv(perfil.ENV, "trabalho")
+    paths = get_config_paths()
+    store = CredentialStore(paths["credentials_file"], use_keyring=True)
+    assert store.save(Credentials("tok")) == "keyring"
+    assert perfil.listar_de(paths["config_file"]) == ["trabalho"]
+    assert not os.path.exists(paths["config_file"])
 
 
 def test_cor_le_o_config_do_perfil(config_dir, monkeypatch):

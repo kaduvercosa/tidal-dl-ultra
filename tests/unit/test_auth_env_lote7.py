@@ -36,6 +36,7 @@ def test_logout_apaga_keyring_mesmo_com_disable_keyring(tmp_path, monkeypatch):
     caminho = tmp_path / "credentials.json"
     caminho.write_text('{"access_token": "x"}', encoding="utf-8")
     monkeypatch.setitem(__import__("sys").modules, "keyring", kr)
+    monkeypatch.delenv("CONFIG_DIR", raising=False)  # cofre é da config padrão
     store = auth.CredentialStore(str(caminho), use_keyring=False)
     assert store.delete() is True
     assert not caminho.exists() and kr.dados == {}
