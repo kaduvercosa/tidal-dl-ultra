@@ -540,3 +540,40 @@ def test_cli_fila_so_qobuz_sem_login_tidal(monkeypatch, tmp_path, capsys):
     f.adicionar(QOBUZ_ALBUM)
     assert asyncio.run(cli.async_main(["fila", "baixar"])) == 0
     assert f.pendentes() == []
+
+
+def test_cli_fila_so_qobuz_sem_config_ini_nem_assistente(monkeypatch, capsys):
+    # Perfil novo sem config.ini: fila só do Qobuz não para no assistente
+    # do Tidal nem exige login (Atalho sem entrada interativa).
+    class TidalDeslogado:
+        def __init__(self, settings, paths=None):
+            self.settings = settings
+            self.api = None
+
+        async def initialize(self):  # pragma: no cover - não pode chamar
+            raise AssertionError("login não pode ser exigido")
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(cli, "TidalDL", TidalDeslogado)
+    monkeypatch.setattr(
+        fila,
+        "delegar",
+        lambda link, programa, **kw: {
+            "ok": True,
+            "codigo": 0,
+            "dados": None,
+            "motivo": "",
+        },
+    )
+    f = fila.Fila()
+    f.adicionar(QOBUZ_ALBUM)
+    assert asyncio.run(cli.async_main(["dl", "--atalho", "@fila"])) == 0
+    assert f.pendentes() == []
+
+
+def test_resumo_sem_download_dry_run_tag_only_nao_e_falha():
+    a = atalho_mod.Atalho(executar=lambda c: 0, sem_download=True)
+    _texto, dados = a.resumo(ok=True)
+    assert dados["ok"] is True and dados["albuns"] == 0

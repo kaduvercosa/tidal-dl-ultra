@@ -1595,11 +1595,28 @@ async def delegar_no_processo(
             from tidal_dl.auxiliares import atalho as _atalho_mod
             from tidal_dl.auxiliares import events as _events
 
+            estado = _events._estado
             foto = {
                 "ativo": _atalho_mod._ATIVO,
                 "espelho": _ui.padrao.espelho,
-                "assinantes": list(_events._estado.assinantes),
+                # Estado de eventos inteiro do consumidor: o filho reinicia
+                # a sessão (fecha destino, zera contadores) e nada disso
+                # pode vazar p/ a rodada. O arquivo do consumidor fica
+                # estacionado (o `fechar` do filho não o fecha).
+                "eventos": {
+                    "arquivo": estado.arquivo,
+                    "fecha_arquivo": estado.fecha_arquivo,
+                    "destino": estado.destino,
+                    "assinantes": list(estado.assinantes),
+                    "anunciados": set(estado.anunciados),
+                    "ultimo_fim": dict(estado.ultimo_fim),
+                    "faixas": dict(estado.faixas),
+                    "lancamentos": list(estado.lancamentos),
+                    "inicio": estado.inicio,
+                },
             }
+            estado.arquivo = None
+            estado.fecha_arquivo = False
         except Exception:
             foto = {}
     saida = io.StringIO()
@@ -1635,7 +1652,15 @@ async def delegar_no_processo(
 
             _atalho_mod._ATIVO = foto["ativo"]
             _ui.padrao.espelho = foto["espelho"]
-            _events._estado.assinantes = foto["assinantes"]
+            estado = _events._estado
+            arquivo_filho = estado.arquivo
+            if arquivo_filho is not None and arquivo_filho is not foto["eventos"]["arquivo"]:
+                try:
+                    arquivo_filho.close()
+                except Exception:
+                    pass
+            for campo, valor in foto["eventos"].items():
+                setattr(estado, campo, valor)
     dados = _json_da_saida(saida.getvalue()) if atalho else None
     return _resultado_delegacao(programa, codigo, dados)
 

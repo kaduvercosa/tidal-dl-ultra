@@ -1528,7 +1528,16 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # cima. Explícito vai direto ao método pedido; sem flag, o menu
     # servidor × QR aparece aqui mesmo. Perfil novo que só logou fica
     # marcado para retomar o assistente da etapa 3, sem repetir login.
-    sem_assistente = command in (
+    # Fila única idem: `fila baixar`/`dl @fila` chega ao consumidor com os
+    # padrões do perfil -- fila só do outro programa não pode parar no
+    # assistente do Tidal (Atalho sem entrada interativa).
+    from tidal_dl.auxiliares import fila as _fila_assistente
+
+    fluxo_fila = command == "fila" or (
+        command == "dl"
+        and _fila_assistente.TOKEN in _expand_sources(getattr(args, "SOURCE", []))
+    )
+    sem_assistente = fluxo_fila or command in (
         "config",
         "cfg",
         "completion",

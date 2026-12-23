@@ -375,6 +375,7 @@ class Atalho:
         batida: float | None = None,
         sessao_externa_fila: bool = False,
         posicao_fila: str = "",
+        sem_download: bool = False,
     ) -> None:
         self.esperados = max(0, int(esperados))  # lançamentos prometidos pelos links
         self.faixas_esperadas = max(0, int(faixas_esperadas))
@@ -425,6 +426,8 @@ class Atalho:
         self.delegando = False  # delegado cuidando do banner agora
         # Sessão externa: este processo é o delegado de um link da fila.
         self.sessao_externa = sessao_externa_fila
+        # --dry-run/--tag-only: sucesso sem eventos de download não é falha.
+        self.sem_download = sem_download
         if sessao_externa_fila:
             self.fila_ativa = True
             if "/" in posicao_fila:
@@ -1019,7 +1022,12 @@ class Atalho:
             for lanc in lancs
         ] + delegados
         dados: dict[str, Any] = {
-            "ok": bool(ok and (lancs or delegados) and todos_ok and not interrompida),
+            "ok": bool(
+                ok
+                and (lancs or delegados or self.sem_download)
+                and todos_ok
+                and not interrompida
+            ),
             "programa": "tidal",
             "albuns": len(lancs) + len(delegados),
             "novas": novas,
@@ -1116,6 +1124,10 @@ def preparar(
         com_json=bool(getattr(arguments, "atalho_json", False)),
         sessao_externa_fila=externa,
         posicao_fila=posicao,
+        sem_download=bool(
+            getattr(arguments, "dry_run", False)
+            or getattr(arguments, "tag_only", False)
+        ),
     )
     if not automacao_ativa:
         events.reiniciar()
