@@ -1407,12 +1407,26 @@ def _rollback_moves(run_dir: str | None, journal: dict[str, Any], *, dry_run: bo
             current = active[indice][1]
             if os.path.abspath(current) == os.path.abspath(source):
                 return True
-            if os.path.basename(current) != os.path.basename(source):
+            if os.path.basename(current) == os.path.basename(source):
+                try:
+                    if os.path.samefile(
+                        os.path.dirname(current), os.path.dirname(source)
+                    ):
+                        return True
+                except OSError:
+                    continue
                 continue
+            # Nome em outra caixa no mesmo pai (NTFS/APFS): mesma
+            # entrada só se a grafia da origem não existe como entrada
+            # distinta na listagem e os caminhos resolvem para o mesmo
+            # arquivo — hardlinks distintos de caixa diferente têm as
+            # duas grafias na listagem e não liberam (devin PR #142).
             try:
-                if os.path.samefile(
-                    os.path.dirname(current), os.path.dirname(source)
+                if os.path.basename(source) in os.listdir(
+                    os.path.dirname(source)
                 ):
+                    continue
+                if os.path.samefile(current, source):
                     return True
             except OSError:
                 continue

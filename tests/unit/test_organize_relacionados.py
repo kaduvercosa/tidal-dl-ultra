@@ -950,3 +950,35 @@ def test_troca_pasta_so_caixa_apfs_desfaz(tmp_path):
     assert desfeito["restored"] == 2
     assert (pasta / "01. Um.flac").is_file()
     assert (pasta / "02. Dois.flac").is_file()
+
+
+def test_troca_caixa_windows_undo_sem_conflito(tmp_path, monkeypatch):
+    # Devin PR #142 rodada 4: no NTFS que ignora caixa, a origem
+    # "01. um.flac" resolve para a entrada "01. Um.flac" da outra
+    # faixa da troca; o undo reconhece a mesma entrada (grafia da
+    # origem ausente na listagem + samefile) em vez de acusar
+    # conflito nas duas. Simulado sobre volume sensível com dry-run.
+    raiz = tmp_path / "musica"
+    pasta = raiz / "Art" / "Alb"
+    _flac(pasta / "01. um.flac", _tags("Dois", "2"))
+    _flac(pasta / "02. Dois.flac", _tags("Um", "1"))
+    resultado = _organize(raiz, tmp_path, folder_format="{album_artist}/{album_title}")
+    assert resultado["errors"] == 0
+    assert (pasta / "01. Um.flac").is_file()
+    origem = str(pasta / "01. um.flac")
+    lexists_real = os.path.lexists
+    samefile_real = os.path.samefile
+    monkeypatch.setattr(
+        os.path, "lexists", lambda p: True if str(p) == origem else lexists_real(p)
+    )
+    monkeypatch.setattr(
+        os.path,
+        "samefile",
+        lambda a, b: True
+        if {os.path.basename(a), os.path.basename(b)} == {"01. um.flac", "01. Um.flac"}
+        else samefile_real(a, b),
+    )
+    previa = undo_run(str(tmp_path / "config"), "last", dry_run=True)
+    assert previa is not None
+    assert previa.get("conflict", 0) == 0
+    assert previa["would_restore"] == 2
