@@ -417,3 +417,19 @@ def test_album_descartado_por_filtro_nao_conta_como_pronto():
     assert "Fila: 1 link · 1 não baixou" in texto
     assert dados["fila"] == {"links": 1, "falharam": 1, "parciais": 0}
     assert dados["prontas"] == 0
+
+
+def test_descartadas_nao_inflam_total_do_parcial():
+    a = _novo()
+    events.lancamento_iniciado("/m/Fora", "album", "Fora", "Art", "1", 10)
+    events.lancamento_concluido(
+        "/m/Fora", True, tipo="album", titulo="Fora", artista="Art",
+        resumo={"total": 10, "concluidas": 10, "puladas": 10, "descartadas": 10, "falhas": 0},
+        faixas_novas=0,
+    )
+    events.lancamento_iniciado("/m/Dentro", "album", "Dentro", "Art", "2", 2)
+    events.faixa("/m/Dentro", 1, "t1", "Um", "Art", "concluido")
+    events.faixa("/m/Dentro", 2, "t2", "Dois", "Art", "falha", "timeout")
+    texto, dados = a.resumo(ok=False)
+    assert texto.splitlines()[0] == "⚠ Parcial · 1/2 faixas"
+    assert dados["total"] == 2 and dados["prontas"] == 1

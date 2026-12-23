@@ -1323,6 +1323,9 @@ class Atalho:
         else:
             novas = lanc.novas
         total = int(resumo.get("total") or 0) or max(lanc.faixas, len(lanc.terminais))
+        # Descartadas pelo filtro também saem do total do parcial: só as
+        # faixas selecionadas contam no X/Y.
+        total = max(total - int(resumo.get("descartadas") or 0), 0)
         avulsa_ok = lanc.rotulo in ("Faixa", "Vídeo") and lanc.completo is None and bool(terminais)
         bom = falhas == 0 and (lanc.completo is True or avulsa_ok)
         return {
