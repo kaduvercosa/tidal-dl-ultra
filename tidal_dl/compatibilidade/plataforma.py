@@ -684,6 +684,7 @@ def caminho_final(
     sistema: str | None = None,
     reutilizar_sufixo: bool = False,
     ultimo_e_arquivo: bool | None = None,
+    nomes_existentes: Iterable[str] | None = None,
 ) -> str:
     """Caminho de destino pronto: orçamento + colisão resolvida.
 
@@ -704,10 +705,15 @@ def caminho_final(
         ultimo_e_arquivo = not reutilizar_sufixo
     ajustado = ajustar_caminho_total(base, relativo, sistema=sistema, ultimo_e_arquivo=ultimo_e_arquivo)
     pasta = os.path.dirname(os.path.abspath(ajustado))
-    try:
-        nomes = os.listdir(pasta)
-    except OSError:
-        return ajustado
+    if nomes_existentes is not None:
+        # Quem chama já listou a pasta (índice do downloader): não
+        # listar de novo por candidato/extensão.
+        nomes = list(nomes_existentes)
+    else:
+        try:
+            nomes = os.listdir(pasta)
+        except OSError:
+            return ajustado
     folha = os.path.basename(ajustado)
     alvo = chave_colisao(folha)
     pedido = os.path.basename(str(relativo).replace("\\", "/").rstrip("/"))

@@ -168,9 +168,8 @@ def _has_lrc_sidecar(path: str) -> bool:
 
 def inspect_file(path: str) -> dict:
     """Lê um arquivo e devolve seus campos e a lista de problemas (códigos)."""
-    from ultra_core.tags import ler_tags  # noqa: PLC0415
-
-    from tidal_dl.tags.metadata import capas_embutidas, vocabulario_tidal  # noqa: PLC0415
+    from tidal_dl.tags.metadata import vocabulario_tidal  # noqa: PLC0415
+    from tidal_dl.tags.sessao import abrir_audio  # noqa: PLC0415
     from tidal_dl.tags.tags_cmd import extrair_ids  # noqa: PLC0415
 
     folder = os.path.dirname(path)
@@ -187,8 +186,10 @@ def inspect_file(path: str) -> dict:
         "issues": [],
     }
     try:
-        tags = ler_tags(path, vocabulario_tidal())
-        covers = capas_embutidas(path)
+        # Um parse: tags + capas da mesma sessão (antes 2 aberturas).
+        aberto = abrir_audio(path, vocabulario=vocabulario_tidal())
+        tags = aberto.tags
+        covers = aberto.capas
     except Exception as exc:  # noqa: BLE001 -- um arquivo ruim não derruba o relatório
         logger.debug("Não foi possível ler %s: %s", path, exc)
         record["issues"].append("unreadable")
@@ -234,16 +235,36 @@ def inspect_file(path: str) -> dict:
     return record
 
 
-def scan_directory(directory: str, progress: Optional[Callable[[int, int], None]] = None) -> list:
-    """``inspect_file`` em todos os FLAC/MP3/M4A da pasta."""
+def scan_directory(
+    directory: str,
+    progress: Optional[Callable[[int, int], None]] = None,
+    files: list[str] | None = None,
+) -> list:
+    """``inspect_file`` em todos os FLAC/MP3/M4A da pasta (paralelo limitado).
+
+    ``files`` é o inventário já levantado por quem chama (library
+    review): sem novo walk. Ordem e progresso preservados.
+    """
     from tidal_dl.tags.tags_cmd import iter_tag_files  # noqa: PLC0415
 
-    files = list(iter_tag_files(directory))
-    records = []
-    for index, path in enumerate(files, 1):
-        records.append(inspect_file(path))
-        if progress and (index % 100 == 0 or index == len(files)):
-            progress(index, len(files))
+    if files is None:
+        files = list(iter_tag_files(directory))
+    if len(files) <= 1:
+        records = [inspect_file(path) for path in files]
+        if progress and files:
+            progress(len(files), len(files))
+        return records
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    records = [None] * len(files)  # type: ignore[list-item]
+    prontos = 0
+    with ThreadPoolExecutor(max_workers=min(4, len(files))) as pool:
+        futuros = {pool.submit(inspect_file, path): i for i, path in enumerate(files)}
+        for futuro in as_completed(futuros):
+            records[futuros[futuro]] = futuro.result()
+            prontos += 1
+            if progress and (prontos % 100 == 0 or prontos == len(files)):
+                progress(prontos, len(files))
     return records
 
 

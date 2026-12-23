@@ -8,12 +8,14 @@ letras só nas subpastas onde apareceu arquivo novo.
 A diferença é o mecanismo, que a plataforma impõe: o qobuz usa o extra
 ``watchdog`` (observer nativo do SO, com polling de reserva no iOS).
 Aqui é **polling com a biblioteca padrão** -- nenhuma dependência nova,
-compilada ou não, para o a-Shell: a cada ``poll_seconds`` compara
-``(mtime, tamanho)`` dos áudios com a foto anterior. Arquivo ainda sendo
-copiado muda a cada olhada e segura o debounce sozinho; a escrita da
-letra embutida não se confunde com arquivo novo (só caminho novo durante
-o processamento entra na rodada seguinte). Arquivos que já estavam na
-pasta ao ligar não são processados.
+compilada ou não, para o a-Shell. Incremental: a foto inicial é completa,
+depois cada poll só faz ``stat`` das pastas conhecidas (mtime mudou ->
+lista aquela pasta), dos arquivos "quentes" (novos/alterados, até
+estabilizar -- cópia em andamento segura o debounce) e de uma fatia
+rotativa dos frios (alteração no local é detectada em prazo limitado
+sem stat da biblioteca inteira a cada 2 s). O retro-tagging roda só nos
+arquivos novos/alterados, não na pasta inteira. Arquivos que já estavam
+na pasta ao ligar não são processados.
 """
 
 from __future__ import annotations
@@ -54,8 +56,120 @@ def _pastas_alteradas(antes: dict[str, tuple[int, int]], depois: dict[str, tuple
     return {os.path.dirname(path) for path, assinatura in depois.items() if antes.get(path) != assinatura}
 
 
+class _Vigia:
+    """Estado incremental do watch (ver docstring do módulo)."""
+
+    def __init__(self, directory: str):
+        self.raiz = directory
+        self.pastas: dict[str, int] = {}
+        self.arquivos: dict[str, tuple[int, int]] = {}
+        self.quentes: set[str] = set()
+        self._cursor = 0
+        for root, _dirs, files in os.walk(directory):
+            self._registrar_pasta(root)
+            for name in files:
+                if name.lower().endswith(AUDIO_EXTENSIONS):
+                    self._registrar_arquivo(os.path.join(root, name))
+
+    def _registrar_pasta(self, pasta: str) -> None:
+        try:
+            self.pastas[pasta] = os.stat(pasta).st_mtime_ns
+        except OSError:
+            self.pastas.pop(pasta, None)
+
+    def _registrar_arquivo(self, caminho: str) -> tuple[int, int] | None:
+        try:
+            stat = os.stat(caminho)
+        except OSError:
+            return None
+        assinatura = (stat.st_mtime_ns, stat.st_size)
+        self.arquivos[caminho] = assinatura
+        return assinatura
+
+    def _listar_pasta(self, pasta: str, alterados: set[str]) -> None:
+        """Relista uma pasta cujo mtime mudou: novos somem/entram aqui."""
+        try:
+            nomes = os.listdir(pasta)
+        except OSError:
+            return
+        self._registrar_pasta(pasta)
+        vistos: set[str] = set()
+        for nome in nomes:
+            caminho = os.path.join(pasta, nome)
+            if os.path.isdir(caminho) and not os.path.islink(caminho):
+                if caminho not in self.pastas:
+                    # Pasta nova: registra a subárvore inteira.
+                    for root, _dirs, files in os.walk(caminho):
+                        self._registrar_pasta(root)
+                        for arquivo in files:
+                            if arquivo.lower().endswith(AUDIO_EXTENSIONS):
+                                alvo = os.path.join(root, arquivo)
+                                if self._registrar_arquivo(alvo) is not None:
+                                    alterados.add(alvo)
+                                    self.quentes.add(alvo)
+                continue
+            if not nome.lower().endswith(AUDIO_EXTENSIONS):
+                continue
+            vistos.add(caminho)
+            if caminho not in self.arquivos:
+                if self._registrar_arquivo(caminho) is not None:
+                    alterados.add(caminho)
+                    self.quentes.add(caminho)
+        for caminho in [c for c in self.arquivos if os.path.dirname(c) == pasta]:
+            if caminho not in vistos and not os.path.exists(caminho):
+                del self.arquivos[caminho]
+                self.quentes.discard(caminho)
+
+    def poll(self) -> set[str]:
+        """Caminhos novos/alterados desde o poll anterior."""
+        alterados: set[str] = set()
+        # Pastas: stat de cada conhecida; só relista a que mudou.
+        for pasta in list(self.pastas):
+            try:
+                mtime = os.stat(pasta).st_mtime_ns
+            except OSError:
+                del self.pastas[pasta]
+                continue
+            if mtime != self.pastas[pasta]:
+                self._listar_pasta(pasta, alterados)
+        # Quentes: stat todo poll até estabilizar (cópia em andamento).
+        for caminho in list(self.quentes):
+            anterior = self.arquivos.get(caminho)
+            atual = self._registrar_arquivo(caminho)
+            if atual is None:
+                self.quentes.discard(caminho)
+                self.arquivos.pop(caminho, None)
+            elif atual != anterior:
+                alterados.add(caminho)
+            else:
+                self.quentes.discard(caminho)
+        # Frios: fatia rotativa p/ alteração no local sem stat em tudo.
+        frios = [c for c in self.arquivos if c not in self.quentes]
+        if frios:
+            fatia = max(50, len(frios) // 30)
+            for indice in range(fatia):
+                caminho = frios[(self._cursor + indice) % len(frios)]
+                anterior = self.arquivos.get(caminho)
+                atual = self._registrar_arquivo(caminho)
+                if atual is not None and anterior is not None and atual != anterior:
+                    alterados.add(caminho)
+                    self.quentes.add(caminho)
+            self._cursor = (self._cursor + fatia) % len(frios)
+        return alterados
+
+    def absorver(self, caminhos: list[str]) -> None:
+        """Atualiza as assinaturas após processar (letra gravada não é novidade)."""
+        for caminho in caminhos:
+            self._registrar_arquivo(caminho)
+            self.quentes.discard(caminho)
+        # mtime da pasta NÃO é absorvido: arquivo que chegou durante o
+        # processamento mudou a pasta e o próximo poll precisa relistar
+        # p/ descobri-lo (o .lrc novo também muda, mas não é áudio).
+
+
 async def _processar_letras(
     target_dir: str,
+    arquivos: list[str] | None = None,
     settings: Any = None,
     lyrics_auto_translation: bool = False,
     api: Any = None,
@@ -84,7 +198,11 @@ async def _processar_letras(
         settings=settings,
         api=api,
         http=http,
+        arquivos_alvo=arquivos,
     )
+
+
+_processar_letras.aceita_arquivos = True  # type: ignore[attr-defined]
 
 
 async def watch_directory(
@@ -106,38 +224,42 @@ async def watch_directory(
         raise NotADirectoryError(f"Pasta não encontrada: {directory}")
     processar = processar or _processar_letras
 
-    foto = await asyncio.to_thread(_snapshot, directory)
+    vigia = await asyncio.to_thread(_Vigia, directory)
     ui.ok(f"Observando '{directory}' -- retro-tagging automático ativado. Ctrl+C para parar.")
-    pendentes: set[str] = set()
+    pendentes: dict[str, set[str]] = {}
     ultima_mudanca = relogio()
     ciclos = 0
     while max_ciclos is None or ciclos < max_ciclos:
         ciclos += 1
         await sleep(poll_seconds)
-        nova_foto = await asyncio.to_thread(_snapshot, directory)
-        alteradas = _pastas_alteradas(foto, nova_foto)
-        foto = nova_foto
-        if alteradas:
-            pendentes |= alteradas
+        alterados = await asyncio.to_thread(vigia.poll)
+        if alterados:
+            for caminho in alterados:
+                pendentes.setdefault(os.path.dirname(caminho), set()).add(caminho)
             ultima_mudanca = relogio()
             continue
         if pendentes and relogio() - ultima_mudanca >= debounce_seconds:
             ui.info(f"Atividade detectada em {len(pendentes)} pasta(s) -- rodando retro-tagging...")
-            for target_dir in sorted(pendentes):
+            rodada = {pasta: sorted(arquivos) for pasta, arquivos in pendentes.items()}
+            pendentes = {}
+            for target_dir in sorted(rodada):
                 try:
-                    await processar(target_dir)
+                    if getattr(processar, "aceita_arquivos", False):
+                        await processar(target_dir, rodada[target_dir])  # type: ignore[call-arg]
+                    else:
+                        await processar(target_dir)
                 except Exception as exc:
                     ui.warn(f"Falha no retro-tagging automático de '{target_dir}': {exc}")
-            pendentes.clear()
-            # A escrita das letras muda o mtime dos arquivos processados:
-            # isso não é arquivo novo. Mas um arquivo que CHEGOU durante o
-            # processamento (caminho que não estava na foto) entra na
-            # próxima rodada, como o evento enfileirado do watchdog.
-            foto_pos = await asyncio.to_thread(_snapshot, directory)
-            pendentes = {os.path.dirname(path) for path in foto_pos if path not in foto}
+            # A escrita das letras muda o mtime dos processados: absorve
+            # as assinaturas novas. Arquivo que CHEGOU durante o
+            # processamento entra na próxima rodada.
+            processados = [caminho for arquivos in rodada.values() for caminho in arquivos]
+            await asyncio.to_thread(vigia.absorver, processados)
+            chegados = await asyncio.to_thread(vigia.poll)
+            for caminho in chegados:
+                pendentes.setdefault(os.path.dirname(caminho), set()).add(caminho)
             if pendentes:
                 ultima_mudanca = relogio()
-            foto = foto_pos
 
 
 async def cmd_watch(
@@ -164,14 +286,17 @@ async def cmd_watch(
                 "o lyrics_fallback)."
             )
 
-        async def processar(pasta: str) -> None:
+        async def processar(pasta: str, arquivos: list[str] | None = None) -> None:
             await _processar_letras(
                 pasta,
+                arquivos,
                 settings=settings,
                 lyrics_auto_translation=automatica,
                 api=api,
                 http=http,
             )
+
+        processar.aceita_arquivos = True  # type: ignore[attr-defined]
 
     try:
         await watch_directory(root, processar=processar)

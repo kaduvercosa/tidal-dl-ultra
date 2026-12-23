@@ -231,6 +231,10 @@ def test_mp4_bruto_retomada_pelo_indice_da_pasta(tmp_path):
     arquivo.write_bytes(b"mp4 bruto sem tag de id")
     assert dl._existing(str(pasta), "Ana - Encontro", track_id=999) is None
     asyncio.run(dl._registrar_faixa_pasta(str(pasta), 999, str(arquivo)))
+    # Índice em memória com flush em lote/fim: já vale p/ retomada na
+    # mesma execução; o arquivo sai no descarregar.
+    assert dl._existing(str(pasta), "Ana - Encontro", track_id=999) == str(arquivo)
+    asyncio.run(dl._descarregar_indice())
     assert json.loads((pasta / ".tidal-faixas.json").read_text()) == {"999": "Ana - Encontro.mp4"}
     assert dl._existing(str(pasta), "Ana - Encontro", track_id=999) == str(arquivo)
     assert dl._existing(str(pasta), "Ana - Encontro", track_id=111) is None

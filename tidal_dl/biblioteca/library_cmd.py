@@ -311,13 +311,21 @@ async def _library_review(
 
     from tidal_dl.biblioteca import library_cleanup, library_report
 
-    records = await asyncio.to_thread(library_report.scan_directory, root)
+    # Inventário único: relatório, temporários, pastas vazias e
+    # duplicatas saem do mesmo walk (antes até 4 walks locais; o
+    # catálogo do núcleo mantém o dele, sem API p/ injetar).
+    from tidal_dl.biblioteca.inventario import levantar
+
+    inventario = await asyncio.to_thread(levantar, root)
+    records = await asyncio.to_thread(
+        library_report.scan_directory, root, None, inventario.audios
+    )
     if not records:
         ui.warn("Nenhum arquivo .flac/.mp3/.m4a encontrado na pasta.")
         return 1
 
-    stale = await asyncio.to_thread(library_cleanup.temporarios_abandonados, root, dry_run=True)
-    empty = await asyncio.to_thread(library_cleanup.pastas_vazias, root, frozenset(stale))
+    stale = library_cleanup.temporarios_abandonados(root, dry_run=True, inventario=inventario)
+    empty = library_cleanup.pastas_vazias(root, frozenset(stale), inventario=inventario)
     extras: dict[str, Any] = {
         "temporarios_abandonados": [os.path.relpath(p, root) for p in stale],
         "pastas_vazias": [os.path.relpath(p, root) for p in empty],
@@ -326,7 +334,7 @@ async def _library_review(
     if getattr(args, "duplicates", False):
         from tidal_dl.biblioteca.duplicates_cmd import find_duplicate_tracks
 
-        groups = await find_duplicate_tracks(root)
+        groups = await find_duplicate_tracks(root, arquivos=inventario.audios_sem())
         extras["duplicatas"] = [[os.path.relpath(path, root) for path in paths] for paths in groups.values()]
 
     if getattr(args, "catalog", False):

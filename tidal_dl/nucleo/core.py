@@ -917,44 +917,86 @@ class TidalDL:
             return False
         raise TidalDLException(f"tipo de item desconhecido: {kind}")
 
-    def _arquivo_da_faixa(self, track: Track, album: Album) -> Optional[str]:
-        """Arquivo local da faixa p/ o --tag-only, ou None.
+    def _contexto_tag_only(self, tracks: Any) -> dict:
+        """Contexto compartilhado do ``--tag-only`` em lote.
 
-        Primeiro o banco de dedup (caminho salvo do download), depois a
-        pasta do álbum (com subpastas de disco) conferindo o
-        TIDALTRACKID de cada FLAC/M4A. Sem varrer a biblioteca inteira:
-        quem baixou fora do layout atual recebe "não encontrado".
+        Dedup de todas as faixas numa consulta e índice
+        ``track_id -> (caminho, tags)`` por álbum construído uma vez:
+        antes cada faixa consultava o banco, resolvia a pasta do
+        álbum e varria a pasta inteira lendo tags até achar o ID --
+        O(N²) em álbum/playlist/artista.
         """
+        caminhos_db: dict[str, str] = {}
         if self.downloads_db:
+            from tidal_dl.biblioteca import db as dbm
+
+            try:
+                caminhos_db = dbm.caminhos_baixados(
+                    self.downloads_db, [track.id for track in tracks], "track"
+                )
+            except Exception:
+                caminhos_db = {}
+        return {"caminhos_db": caminhos_db, "indices": {}}
+
+    def _indice_pasta_album(self, album: Album, contexto: dict) -> dict[str, tuple[str, dict]]:
+        indices = contexto.setdefault("indices", {})
+        if album.id in indices:
+            return indices[album.id]
+        _api, dl = self._need()
+        provisoria = dl.album_folder(album)
+        pasta = dl._pasta_album_existente(album, provisoria) or provisoria
+        indice: dict[str, tuple[str, dict]] = {}
+        if os.path.isdir(pasta):
+            from tidal_dl.tags import metadata
+            from tidal_dl.tags.sessao import abrir_audio
+
+            for root, _dirs, files in os.walk(pasta):
+                for nome in sorted(files):
+                    if not nome.lower().endswith((".flac", ".m4a")):
+                        continue
+                    caminho = os.path.join(root, nome)
+                    try:
+                        tags = abrir_audio(caminho, vocabulario=metadata.vocabulario_tidal()).tags
+                    except Exception:
+                        continue
+                    valores = tags.get("TIDALTRACKID") or []
+                    if valores:
+                        indice.setdefault(str(valores[0]), (caminho, tags))
+        indices[album.id] = indice
+        return indice
+
+    def _arquivo_e_tags_da_faixa(
+        self, track: Track, album: Album, contexto: dict | None = None
+    ) -> tuple[Optional[str], dict | None]:
+        """(arquivo, tags já lidas ou None) p/ o ``--tag-only``.
+
+        Primeiro o banco de dedup (caminho salvo do download), depois
+        o índice da pasta do álbum conferindo o TIDALTRACKID. Sem
+        varrer a biblioteca inteira: quem baixou fora do layout atual
+        recebe "não encontrado".
+        """
+        if contexto is not None:
+            caminho = contexto.get("caminhos_db", {}).get(str(track.id))
+            if caminho and os.path.isfile(caminho):
+                return caminho, None
+        elif self.downloads_db:
             from tidal_dl.biblioteca import db as dbm
 
             caminho = dbm.is_downloaded(self.downloads_db, track.id, "track")
             if caminho and os.path.isfile(caminho):
-                return caminho
-        _api, dl = self._need()
-        # A pasta real é corrigida p/ a qualidade entregue; a
-        # provisória ([FLAC]) não encontra o álbum já baixado.
-        provisoria = dl.album_folder(album)
-        pasta = dl._pasta_album_existente(album, provisoria) or provisoria
-        if not os.path.isdir(pasta):
-            return None
-        from ultra_core.tags import ler_tags
+                return caminho, None
+        contexto = contexto if contexto is not None else {"caminhos_db": {}, "indices": {}}
+        achado = self._indice_pasta_album(album, contexto).get(str(track.id))
+        if achado is not None:
+            return achado
+        return None, None
 
-        for root, _dirs, files in os.walk(pasta):
-            for nome in sorted(files):
-                if not nome.lower().endswith((".flac", ".m4a")):
-                    continue
-                caminho = os.path.join(root, nome)
-                try:
-                    tags = ler_tags(caminho)
-                except Exception:
-                    continue
-                valores = tags.get("TIDALTRACKID") or []
-                if valores and str(valores[0]) == str(track.id):
-                    return caminho
-        return None
+    def _arquivo_da_faixa(self, track: Track, album: Album) -> Optional[str]:
+        return self._arquivo_e_tags_da_faixa(track, album)[0]
 
-    async def _retag(self, track: Track, album: Album, faixas: Any = None) -> bool:
+    async def _retag(
+        self, track: Track, album: Album, faixas: Any = None, contexto: dict | None = None
+    ) -> bool:
         """Reaplica as tags numa faixa existente (--tag-only).
 
         ``faixas`` é a lista do álbum quando quem chama já a tem
@@ -962,7 +1004,7 @@ class TidalDL:
         a lista p/ o ``TRACKTOTAL`` por disco -- antes todo caminho do
         ``--tag-only`` gravava o total do álbum.
         """
-        caminho = self._arquivo_da_faixa(track, album)
+        caminho, tags_conhecidas = self._arquivo_e_tags_da_faixa(track, album, contexto)
         if not caminho:
             ui.warn(f"Não encontrado no disco: {track.full_title} (pulando)")
             return False
@@ -971,10 +1013,16 @@ class TidalDL:
         from tidal_dl.api.genre_lookup import generos_validos
         from tidal_dl.tags import metadata
 
-        try:
-            tags_anteriores = await asyncio.to_thread(ler_tags, caminho, metadata.vocabulario_tidal())
-        except Exception:
-            tags_anteriores = {}
+        if tags_conhecidas is not None:
+            # A busca no índice já leu as tags: não reler o arquivo.
+            tags_anteriores = tags_conhecidas
+        else:
+            try:
+                tags_anteriores = await asyncio.to_thread(
+                    ler_tags, caminho, metadata.vocabulario_tidal()
+                )
+            except Exception:
+                tags_anteriores = {}
         genero_existente = generos_validos(tags_anteriores.get("GENRE"))
         if not genero_existente and not getattr(self.settings, "no_genre_tag", False):
             _api, dl = self._need()
@@ -1035,9 +1083,10 @@ class TidalDL:
         try:
             if kind == "album":
                 album, tracks, _videos = await api.get_album_with_items(item_id)
+                contexto = self._contexto_tag_only(tracks)
                 ok = True
                 for track in tracks:
-                    ok = await self._retag(track, album, tracks) and ok
+                    ok = await self._retag(track, album, tracks, contexto) and ok
                 return ok
             if kind == "track":
                 track = await api.get_track(item_id)
@@ -1057,10 +1106,11 @@ class TidalDL:
                 return ok
             if kind == "playlist":
                 tracks = await api.get_playlist_tracks(str(item_id))
+                contexto = self._contexto_tag_only(tracks)
                 ok = True
                 for track in tracks:
                     album = await _dl._album_for(track)
-                    ok = await self._retag(track, album) and ok
+                    ok = await self._retag(track, album, contexto=contexto) and ok
                 return ok
             if kind == "video":
                 ui.warn("--tag-only não se aplica a vídeo (tags de vídeo vão no download).")

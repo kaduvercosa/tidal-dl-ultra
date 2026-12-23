@@ -51,58 +51,51 @@ logger = logging.getLogger(__name__)
 
 PASTA_SOBRAS = "_duplicatas"
 DIARIO = ".movidos.json"
+DIARIO_APPEND = ".movidos.jsonl"
 _LISTA_MAX = 10
 
 
 # ---------------------------------------------------------------- detecção
+def _fingerprint_de(leitura: Any) -> Optional[str]:
+    """Assinatura a partir da leitura já feita (sem reler o arquivo)."""
+    if leitura.md5_flac:
+        return f"flac_audio_md5:{leitura.md5_flac}"
+    if leitura.track_id:
+        return f"tidal_id:{leitura.track_id}"
+    isrc = identidade.normalizar_isrc(leitura.isrc)
+    if isrc:
+        return f"isrc:{isrc}"
+    if not (leitura.titulo and leitura.artista):
+        return None
+
+    def norm(texto: str) -> str:
+        return (
+            unicodedata.normalize("NFKD", texto)
+            .encode("ASCII", "ignore")
+            .decode("utf-8")
+            .lower()
+            .strip()
+        )
+
+    duracao = int(leitura.duracao_s or 0)
+    return f"meta_hash:{norm(leitura.artista)}|{norm(leitura.album)}|{norm(leitura.titulo)}|{duracao}"
+
+
 def _fingerprint(caminho: str) -> Optional[str]:
-    """Assinatura da faixa: MD5 do áudio FLAC, ID/ISRC ou metadados."""
+    """Assinatura da faixa: MD5 do áudio FLAC, ID/ISRC ou metadados (um parse)."""
     try:
-        from ultra_core.tags import ler_tags
-
-        if caminho.lower().endswith(".flac"):
-            from mutagen.flac import FLAC
-
-            audio = FLAC(caminho)
-            md5 = getattr(audio.info, "md5_signature", 0)
-            if md5:
-                return f"flac_audio_md5:{md5}"
-        tags = ler_tags(caminho)
-
-        def _campo(nome: str) -> str:
-            valores = tags.get(nome) or []
-            return str(valores[0]).strip() if valores else ""
-
-        track_id = _campo("TIDALTRACKID")
-        if track_id:
-            return f"tidal_id:{track_id}"
-        isrc = identidade.normalizar_isrc(_campo("ISRC"))
-        if isrc:
-            return f"isrc:{isrc}"
-        titulo, artista, album = _campo("TITLE"), _campo("ARTIST"), _campo("ALBUM")
-        if not (titulo and artista):
-            return None
-        duracao = 0
-        try:
-            from mutagen import File
-
-            audio = File(caminho)
-            duracao = int(getattr(getattr(audio, "info", None), "length", 0) or 0)
-        except Exception:
-            duracao = 0
-
-        def norm(s: str) -> str:
-            return unicodedata.normalize("NFKD", s).encode("ASCII", "ignore").decode("utf-8").lower().strip()
-
-        return f"meta_hash:{norm(artista)}|{norm(album)}|{norm(titulo)}|{duracao}"
+        return _fingerprint_de(identidade.ler_faixa(caminho))
     except Exception as exc:
         logger.debug("Falha ao ler %s para duplicatas: %s", caminho, exc)
         return None
 
 
-async def find_duplicate_tracks(directory: str) -> dict[str, list[str]]:
+async def find_duplicate_tracks(
+    directory: str, arquivos: list[str] | None = None
+) -> dict[str, list[str]]:
     """Grupos de arquivos com a mesma assinatura (só os com 2+ arquivos)."""
-    arquivos = await executores.rodar("scan", identidade.listar_audio, directory)
+    if arquivos is None:
+        arquivos = await executores.rodar("scan", identidade.listar_audio, directory)
     assinaturas: dict[str, list[str]] = {}
     # Fingerprint em janela paralela no executor de scan (ordem igual).
     for caminho, fp in zip(arquivos, await executores.mapear_scan(_fingerprint, arquivos), strict=False):
@@ -307,14 +300,21 @@ def planejar(grupos: dict[str, list[str]]) -> list[tuple[str, list[str]]]:
 
 
 # ---------------------------------------------------------------- movimentação
-def _destino_livre(pasta: str, nome: str) -> str:
+def _destino_livre(pasta: str, nome: str, ocupados: set[str] | None = None) -> str:
+    """Destino livre; com ``ocupados`` (nomes já na pasta) sem stat por candidato."""
     base, ext = os.path.splitext(nome)
-    candidato = os.path.join(pasta, nome)
+    candidato_nome = nome
     n = 2
-    while os.path.exists(candidato):
-        candidato = os.path.join(pasta, f"{base} ({n}){ext}")
+    while (
+        candidato_nome in ocupados
+        if ocupados is not None
+        else os.path.exists(os.path.join(pasta, candidato_nome))
+    ):
+        candidato_nome = f"{base} ({n}){ext}"
         n += 1
-    return candidato
+    if ocupados is not None:
+        ocupados.add(candidato_nome)
+    return os.path.join(pasta, candidato_nome)
 
 
 def _caminho_diario(diretorio: str) -> str:
@@ -322,27 +322,65 @@ def _caminho_diario(diretorio: str) -> str:
 
 
 def _ler_diario(diretorio: str) -> list[dict[str, str]]:
+    """Diário compactado (.movidos.json) + intenções append-only (.jsonl).
+
+    A intenção é gravada ANTES de mover (flush por linha): crash no
+    meio dos movimentos não perde o registro de undo. Linha rasgada
+    do crash é ignorada; duplicata (compactado + append) entra uma vez.
+    """
+    itens: list[dict[str, str]] = []
+    vistos: set[tuple[str, str]] = set()
     try:
         with open(_caminho_diario(diretorio), encoding="utf-8") as arquivo:
             dados = json.load(arquivo)
+        if isinstance(dados, list):
+            for item in dados:
+                if isinstance(item, dict):
+                    chave = (str(item.get("origem", "")), str(item.get("destino", "")))
+                    if chave not in vistos:
+                        vistos.add(chave)
+                        itens.append(item)
     except (OSError, ValueError):
-        return []
-    return dados if isinstance(dados, list) else []
+        pass
+    try:
+        with open(
+            os.path.join(diretorio, PASTA_SOBRAS, DIARIO_APPEND), encoding="utf-8"
+        ) as arquivo:
+            for linha in arquivo:
+                try:
+                    item = json.loads(linha)
+                except ValueError:
+                    continue  # linha rasgada do crash
+                if isinstance(item, dict):
+                    chave = (str(item.get("origem", "")), str(item.get("destino", "")))
+                    if chave not in vistos:
+                        vistos.add(chave)
+                        itens.append(item)
+    except OSError:
+        pass
+    return itens
 
 
 def _gravar_diario(diretorio: str, itens: list[dict[str, str]]) -> None:
+    """Compacta: grava o .movidos.json e apaga o append-only."""
     caminho = _caminho_diario(diretorio)
+    append = os.path.join(diretorio, PASTA_SOBRAS, DIARIO_APPEND)
     if not itens:
-        try:
-            os.unlink(caminho)
-        except FileNotFoundError:
-            pass  # já não existe: é o estado que queríamos
+        for alvo in (caminho, append):
+            try:
+                os.unlink(alvo)
+            except FileNotFoundError:
+                pass  # já não existe: é o estado que queríamos
         return
     os.makedirs(os.path.dirname(caminho), exist_ok=True)
     temporario = caminho + ".tmp"
     with open(temporario, "w", encoding="utf-8") as arquivo:
         json.dump(itens, arquivo, ensure_ascii=False, indent=2)
     os.replace(temporario, caminho)
+    try:
+        os.unlink(append)
+    except OSError:
+        pass
 
 
 def mover_sobras(diretorio: str, plano: list[tuple[str, list[str]]]) -> tuple[int, list[str]]:
@@ -350,21 +388,32 @@ def mover_sobras(diretorio: str, plano: list[tuple[str, list[str]]]) -> tuple[in
     pasta = os.path.join(diretorio, PASTA_SOBRAS)
     os.makedirs(pasta, exist_ok=True)
     diario = _ler_diario(diretorio)
+    ocupados = set(os.listdir(pasta))
     movidos = 0
     erros: list[str] = []
+    append = open(os.path.join(pasta, DIARIO_APPEND), "a", encoding="utf-8")
     try:
         for fica, sobras in plano:
             for origem in sobras:
-                destino = _destino_livre(pasta, os.path.basename(origem))
+                destino = _destino_livre(pasta, os.path.basename(origem), ocupados)
+                item = {"origem": origem, "destino": destino, "fica": fica}
+                # Intenção ANTES de mover, com flush: crash durante os
+                # movimentos mantém o undo possível (antes o diário só
+                # era gravado no finally -- crash do processo perdia).
+                append.write(json.dumps(item, ensure_ascii=False) + "\n")
+                append.flush()
                 try:
                     shutil.move(origem, destino)
                 except OSError as erro:
                     erros.append(f"{origem}: {erro}")
                     continue
-                diario.append({"origem": origem, "destino": destino, "fica": fica})
+                diario.append(item)
                 movidos += 1
     finally:
-        # Grava mesmo se algo estourar no meio: o que já saiu precisa ser desfazível.
+        append.close()
+        # Compacta mesmo se algo estourar no meio: o que já saiu
+        # precisa ser desfazível. Intenção de movimento que falhou
+        # fica fora do compactado (origem continua no lugar).
         _gravar_diario(diretorio, diario)
     return movidos, erros
 
@@ -378,6 +427,8 @@ def desfazer_movimentos(diretorio: str) -> tuple[int, list[str]]:
     for item in diario:
         origem, destino = item.get("origem", ""), item.get("destino", "")
         if not os.path.exists(destino):
+            if os.path.exists(origem):
+                continue  # intenção sem movimento (crash antes/falha): nada a desfazer
             avisos.append(f"já não está em _duplicatas: {os.path.basename(destino)}")
             continue
         if os.path.exists(origem):
@@ -457,10 +508,26 @@ async def _buscar_grupos(
     buscar: Callable[[str], Awaitable[dict[str, list[str]]]],
     leitor: Optional[Callable[[str], Any]],
 ) -> dict[str, list[str]]:
-    """Grupos de duplicatas; com --por-isrc junta também os de mesmo ISRC."""
-    grupos = await buscar(diretorio)
+    """Grupos de duplicatas; com --por-isrc junta também os de mesmo ISRC.
+
+    Caminho padrão: um walk e um parse por arquivo servem aos dois
+    agrupamentos (antes find_duplicate_tracks + ler_pasta eram dois
+    walks e até ~5 parses por arquivo). Busca/leitor injetados
+    (testes) seguem o caminho antigo.
+    """
     if not getattr(args, "por_isrc", False):
-        return grupos
+        return await buscar(diretorio)
+    if leitor is None and buscar is find_duplicate_tracks:
+        arquivos = await executores.rodar("scan", identidade.listar_audio, diretorio)
+        leituras = await executores.mapear_scan(identidade.ler_faixa, arquivos)
+        assinaturas: dict[str, list[str]] = {}
+        for leitura in leituras:
+            fp = _fingerprint_de(leitura)
+            if fp:
+                assinaturas.setdefault(fp, []).append(leitura.caminho)
+        grupos = {fp: paths for fp, paths in assinaturas.items() if len(paths) > 1}
+        return identidade.unir_grupos(grupos, identidade.agrupar_por_isrc(leituras))
+    grupos = await buscar(diretorio)
     leituras = await identidade.ler_pasta(diretorio, leitor or identidade.ler_faixa)
     return identidade.unir_grupos(grupos, identidade.agrupar_por_isrc(leituras))
 

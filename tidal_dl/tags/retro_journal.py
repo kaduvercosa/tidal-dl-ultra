@@ -4,12 +4,21 @@ Mesmo desenho do qobuz-dl-ultra (``tags_progress``/``lyrics_progress`` +
 ``tags_journal``/``lyrics_journal``), num módulo só porque os dois comandos
 do tidal compartilham a mecânica:
 
-* **Progresso** (``<config>/<comando>_progress.json``): assinatura
-  (mtime+tamanho) e resultado de cada arquivo já processado, por pasta.
-  ``--resume`` continua uma execução interrompida pulando o que terminou e
-  refazendo o que falhou; ``--incremental`` só pega arquivo novo ou
-  alterado desde a última execução. Estado corrompido/ausente não quebra
-  nada: tudo é processado de novo.
+* **Progresso** (``<config>/<comando>_progress.json`` + diário
+  append-only ``<comando>_progress_<hash>.jsonl`` por pasta):
+  assinatura (mtime+tamanho) e resultado de cada arquivo já
+  processado. Cada resultado é UMA linha anexada (flush, sem fsync:
+  crash do processo não perde; queda de energia pode perder as
+  últimas, que o ``--resume`` refaz) em vez de reler/reescrever o
+  JSON inteiro a cada lote -- era O(N²). ``start``/``finish``
+  compactam: gravam o snapshot JSON (formato de sempre, versão
+  antiga lê e só refaz o que estava no diário) e esvaziam o diário
+  daquela pasta. Linha rasgada no fim do diário (crash no meio da
+  escrita) é ignorada na leitura. ``--resume`` continua uma execução
+  interrompida pulando o que terminou e refazendo o que falhou;
+  ``--incremental`` só pega arquivo novo ou alterado desde a última
+  execução. Estado corrompido/ausente não quebra nada: tudo é
+  processado de novo.
 * **Diário de undo** (``<config>/<comando>_undo/<AAAAMMDD_HHMMSS>/``):
   antes de gravar, guarda as tags lidas pelo núcleo, a capa embutida e
   (no ``lyrics``) o ``.lrc`` irmão; ``--undo`` restaura esse estado,
@@ -86,12 +95,8 @@ class ProgressoRetro:
         self.known = False
         self._skip = False
         self._lock = threading.Lock()
-        # Gravar o JSON inteiro a cada arquivo é O(N²) num lote grande
-        # (relê + reescreve tudo): record só persiste a cada 25 arquivos
-        # ou 1 s; start/finish sempre. Interrupção perde no máximo os
-        # últimos <25 registros, que o --resume simplesmente refaz.
-        self._desde_save = 0
-        self._ultimo_save = 0.0
+        self._base_dir = base_dir
+        self._diario_handle: Any = None
 
     @classmethod
     def open(cls, base_dir: str, comando: str, root: str) -> "ProgressoRetro":
@@ -101,7 +106,54 @@ class ProgressoRetro:
             progresso.files = {k: v for k, v in entry["files"].items() if isinstance(v, dict)}
             progresso.complete = bool(entry.get("complete", False))
             progresso.known = True
+        progresso._replay_diario()
         return progresso
+
+    @property
+    def _diario_path(self) -> str:
+        marca = hashlib.sha256(self.root.encode("utf-8")).hexdigest()[:16]
+        return os.path.join(self._base_dir, f"{self.comando}_progress_{marca}.jsonl")
+
+    def _replay_diario(self) -> None:
+        """Aplica as linhas anexadas depois do último snapshot."""
+        try:
+            with open(self._diario_path, encoding="utf-8") as handle:
+                linhas = handle.readlines()
+        except OSError:
+            return
+        for linha in linhas:
+            try:
+                item = json.loads(linha)
+            except ValueError:
+                continue  # linha rasgada de um crash: o arquivo é refeito
+            if not isinstance(item, dict) or item.get("root") != self.root:
+                continue
+            if item.get("complete") is not None:
+                self.complete = bool(item["complete"])
+                self.known = True
+            chave = item.get("key")
+            if isinstance(chave, str) and isinstance(item.get("sig"), list):
+                self.files[chave] = {"sig": item["sig"], "status": item.get("status", "ok")}
+                self.known = True
+
+    def _anexar(self, item: dict[str, Any]) -> None:
+        """Uma linha no diário, com flush (sem fsync: ver topo)."""
+        try:
+            if self._diario_handle is None:
+                os.makedirs(self._base_dir, exist_ok=True)
+                self._diario_handle = open(self._diario_path, "a", encoding="utf-8")
+            self._diario_handle.write(json.dumps(item, ensure_ascii=False) + "\n")
+            self._diario_handle.flush()
+        except OSError as exc:
+            logger.warning("Não foi possível anexar ao progresso: %s", exc)
+
+    def _fechar_diario(self) -> None:
+        if self._diario_handle is not None:
+            try:
+                self._diario_handle.close()
+            except OSError:
+                pass
+            self._diario_handle = None
 
     def _load(self) -> dict:
         try:
@@ -156,16 +208,21 @@ class ProgressoRetro:
         self.save()
 
     def record(self, path: str, status: str) -> None:
-        """Anota o resultado (chame DEPOIS de gravar o arquivo)."""
+        """Anota o resultado (chame DEPOIS de gravar o arquivo).
+
+        Append-only: uma linha no diário, sem reler/reescrever o
+        estado inteiro. A compactação (snapshot + diário vazio) é do
+        ``start``/``finish``.
+        """
         assinatura = _assinatura(path)
         if assinatura is None:
             return
+        chave = self._key(path)
         with self._lock:
-            self.files[self._key(path)] = {"sig": assinatura, "status": status}
-            self._desde_save += 1
-            deve_salvar = self._desde_save >= 25 or (time.monotonic() - self._ultimo_save) >= 1.0
-        if deve_salvar:
-            self.save()
+            self.files[chave] = {"sig": assinatura, "status": status}
+            self._anexar(
+                {"root": self.root, "key": chave, "sig": assinatura, "status": status}
+            )
 
     def finish(self) -> None:
         with self._lock:
@@ -173,9 +230,7 @@ class ProgressoRetro:
         self.save()
 
     def save(self) -> None:
-        with self._lock:
-            self._desde_save = 0
-            self._ultimo_save = time.monotonic()
+        """Compacta: snapshot JSON de sempre e diário desta pasta vazio."""
         data = self._load() or {"version": 1, "roots": {}}
         with self._lock:
             data.setdefault("roots", {})[self.root] = {
@@ -183,10 +238,18 @@ class ProgressoRetro:
                 "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "files": dict(self.files),
             }
-        try:
-            _atomic_write(self.state_path, json.dumps(data, ensure_ascii=False))
-        except OSError as exc:
-            logger.warning("Não foi possível salvar o progresso: %s", exc)
+            try:
+                _atomic_write(self.state_path, json.dumps(data, ensure_ascii=False))
+            except OSError as exc:
+                logger.warning("Não foi possível salvar o progresso: %s", exc)
+                return
+            # Snapshot gravado: o diário já está dentro dele. Só o
+            # desta pasta sai; o de outra raiz (outro processo) fica.
+            self._fechar_diario()
+            try:
+                os.remove(self._diario_path)
+            except OSError:
+                pass
 
 
 def abrir_progresso(
@@ -245,25 +308,40 @@ def _unpack(text: Optional[str]) -> Optional[bytes]:
     return zlib.decompress(base64.b64decode(text))
 
 
-def _estado(path: str, incluir_lrc: bool) -> dict[str, Any]:
-    """Tags + capa (+ .lrc) atuais de um arquivo, prontos p/ JSON."""
-    from ultra_core.tags import ler_capa, ler_tags  # noqa: PLC0415
-
-    from tidal_dl.tags.metadata import vocabulario_tidal  # noqa: PLC0415
-
+def _estado_de_aberto(aberto: Any, incluir_lrc: bool) -> dict[str, Any]:
+    """Estado de undo a partir de um parse já feito (sessão)."""
     estado: dict[str, Any] = {
-        "path": os.path.abspath(path),
-        "tags": ler_tags(path, vocabulario_tidal()),
-        "capa": _pack(ler_capa(path)),
+        "path": os.path.abspath(aberto.caminho),
+        "tags": {k: list(v) for k, v in aberto.tags.items()},
+        "capa": _pack(aberto.capa),
         "lrc": None,
     }
     if incluir_lrc:
-        lrc_path = os.path.splitext(path)[0] + ".lrc"
+        lrc_path = os.path.splitext(aberto.caminho)[0] + ".lrc"
         try:
             with open(lrc_path, "rb") as handle:
                 estado["lrc"] = {"existe": True, "conteudo": _pack(handle.read())}
         except FileNotFoundError:
             estado["lrc"] = {"existe": False, "conteudo": None}
+    return estado
+
+
+def _estado(
+    path: str, incluir_lrc: bool, tags_conhecidas: Optional[dict] = None
+) -> dict[str, Any]:
+    """Tags + capa (+ .lrc) atuais, num parse só (sessão local).
+
+    ``tags_conhecidas`` (pré-varredura) evita confiar num segundo
+    dicionário: as tags vêm dela e o parse só busca a capa -- mas
+    continua sendo um parse, então o ganho é não abrir duas vezes
+    (antes ``ler_tags`` + ``ler_capa``).
+    """
+    from tidal_dl.tags.sessao import abrir_audio  # noqa: PLC0415
+
+    aberto = abrir_audio(path)
+    estado = _estado_de_aberto(aberto, incluir_lrc)
+    if tags_conhecidas is not None:
+        estado["tags"] = {k: list(v) for k, v in tags_conhecidas.items()}
     return estado
 
 
@@ -285,6 +363,7 @@ class DiarioRetro:
         self.incluir_lrc = incluir_lrc
         self.recorded = 0
         self._lock = threading.Lock()
+        self._journal_handle: Any = None
 
     @property
     def run_id(self) -> str:
@@ -326,23 +405,50 @@ class DiarioRetro:
 
     def fechar(self) -> None:
         """Execução sem nenhum arquivo alterado não vira alvo de --undo."""
+        if self._journal_handle is not None:
+            try:
+                self._journal_handle.close()
+            except OSError:
+                pass
+            self._journal_handle = None
         if self.recorded == 0:
             shutil.rmtree(self.run_dir, ignore_errors=True)
 
-    def snapshot(self, path: str) -> Optional[dict[str, Any]]:
+    def snapshot(
+        self, path: str, tags_conhecidas: Optional[dict] = None
+    ) -> Optional[dict[str, Any]]:
         """Estado ANTES de gravar; None se não deu para ler (não registrar)."""
         try:
-            return _estado(path, self.incluir_lrc)
+            return _estado(path, self.incluir_lrc, tags_conhecidas)
         except Exception as exc:  # diário não pode derrubar o comando
             logger.debug("Sem snapshot de %s: %s", path, exc)
             return None
 
-    def record(self, snap: Optional[dict[str, Any]]) -> bool:
-        """Depois de gravar: registra se algo mudou. True se registrou."""
+    def estado_de_aberto(self, aberto: Any) -> Optional[dict[str, Any]]:
+        """Estado atual de um parse/sessão já feito (p/ o ``depois``)."""
+        return self.snapshot_de_aberto(aberto)
+
+    def snapshot_de_aberto(self, aberto: Any) -> Optional[dict[str, Any]]:
+        """Snapshot de um parse que o chamador já fez (sem reler)."""
+        try:
+            return _estado_de_aberto(aberto, self.incluir_lrc)
+        except Exception as exc:
+            logger.debug("Sem snapshot de %s: %s", aberto.caminho, exc)
+            return None
+
+    def record(
+        self, snap: Optional[dict[str, Any]], depois: Optional[dict[str, Any]] = None
+    ) -> bool:
+        """Depois de gravar: registra se algo mudou. True se registrou.
+
+        ``depois`` é o estado pós-gravação já conhecido do chamador
+        (mesma sessão que gravou); sem ele, relê num parse só.
+        """
         if snap is None:
             return False
         try:
-            depois = _estado(snap["path"], self.incluir_lrc)
+            if depois is None:
+                depois = _estado(snap["path"], self.incluir_lrc)
         except Exception as exc:
             logger.debug("Sem estado pós-gravação de %s: %s", snap["path"], exc)
             return False
@@ -350,8 +456,14 @@ class DiarioRetro:
             return False
         entrada = dict(snap, depois_hash=_hash_estado(depois))
         with self._lock:
-            with open(os.path.join(self.run_dir, "journal.jsonl"), "a", encoding="utf-8") as handle:
-                handle.write(json.dumps(entrada, ensure_ascii=False) + "\n")
+            # Append-only com handle mantido + flush por entrada: crash
+            # perde no máximo a linha em escrita, nunca as anteriores.
+            if self._journal_handle is None:
+                self._journal_handle = open(
+                    os.path.join(self.run_dir, "journal.jsonl"), "a", encoding="utf-8"
+                )
+            self._journal_handle.write(json.dumps(entrada, ensure_ascii=False) + "\n")
+            self._journal_handle.flush()
             self.recorded += 1
         return True
 

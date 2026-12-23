@@ -19,8 +19,12 @@ def test_sem_letra_embutida_ou_externa_e_reportado(tmp_path, monkeypatch):
         "TIDALTRACKID": ["123"],
         "TIDALALBUMID": ["456"],
     }
-    monkeypatch.setattr("ultra_core.tags.ler_tags", lambda *_: tags)
-    monkeypatch.setattr("tidal_dl.metadata.capas_embutidas", lambda *_: [])
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        "tidal_dl.tags.sessao.abrir_audio",
+        lambda *_, **__: SimpleNamespace(tags=tags, capas=[]),
+    )
     monkeypatch.setattr("tidal_dl.tags_cmd.extrair_ids", lambda *_: (None, None))
 
     assert "no_lyrics" in lr.inspect_file(str(audio))["issues"]

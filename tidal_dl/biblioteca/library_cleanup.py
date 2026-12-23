@@ -18,9 +18,7 @@ Links simbólicos nunca são seguidos nem apagados.
 
 from __future__ import annotations
 
-import fnmatch
 import os
-import time
 from typing import Any
 
 from tidal_dl import ui
@@ -40,27 +38,23 @@ STALE_PATTERNS = (
 
 
 def temporarios_abandonados(
-    raiz: str, *, max_age_seconds: float = 24 * 3600, dry_run: bool = True
+    raiz: str,
+    *,
+    max_age_seconds: float = 24 * 3600,
+    dry_run: bool = True,
+    inventario: Any = None,
 ) -> list[str]:
     """Temporários parados há mais de ``max_age_seconds`` sob ``raiz``.
 
     ``dry_run=True`` (padrão) apenas lista; com False, apaga e devolve os
-    caminhos removidos. Symlinks são ignorados.
+    caminhos removidos. Symlinks são ignorados. ``inventario`` é a
+    foto já levantada por quem chama (sem novo walk).
     """
-    cutoff = time.time() - max_age_seconds
-    found: list[str] = []
-    for dirpath, _dirnames, filenames in os.walk(raiz):
-        for name in filenames:
-            if not any(fnmatch.fnmatchcase(name, pat) for pat in STALE_PATTERNS):
-                continue
-            full = os.path.join(dirpath, name)
-            try:
-                if os.path.islink(full) or os.stat(full).st_mtime > cutoff:
-                    continue
-            except OSError:
-                continue
-            found.append(full)
-    found.sort()
+    if inventario is None:
+        from tidal_dl.biblioteca.inventario import levantar
+
+        inventario = levantar(raiz)
+    found = inventario.temporarios(STALE_PATTERNS, max_age_seconds=max_age_seconds)
     if dry_run:
         return found
     removidos: list[str] = []
@@ -73,7 +67,7 @@ def temporarios_abandonados(
     return removidos
 
 
-def pastas_vazias(raiz: str, ignorar: frozenset = frozenset()) -> list[str]:
+def pastas_vazias(raiz: str, ignorar: frozenset = frozenset(), inventario: Any = None) -> list[str]:
     """Pastas sob ``raiz`` sem nenhum arquivo, nem em subpastas.
 
     ``ignorar`` são arquivos que serão apagados antes (os temporários):
@@ -81,19 +75,11 @@ def pastas_vazias(raiz: str, ignorar: frozenset = frozenset()) -> list[str]:
     contam. A própria ``raiz`` nunca entra. A ordem é de baixo para cima,
     então apagar na sequência esvazia os pais.
     """
-    vazias: set[str] = set()
-    resultado: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(raiz, topdown=False):
-        if os.path.abspath(dirpath) == os.path.abspath(raiz):
-            continue
-        if os.path.islink(dirpath):
-            continue
-        tem_arquivo = any(os.path.join(dirpath, nome) not in ignorar for nome in filenames)
-        subpastas_ok = all(os.path.join(dirpath, d) in vazias for d in dirnames)
-        if not tem_arquivo and subpastas_ok:
-            vazias.add(dirpath)
-            resultado.append(dirpath)
-    return resultado
+    if inventario is None:
+        from tidal_dl.biblioteca.inventario import levantar
+
+        inventario = levantar(raiz)
+    return inventario.pastas_vazias(ignorar)
 
 
 def _remover_pastas(pastas: list[str]) -> list[str]:
@@ -118,11 +104,24 @@ async def cmd_cleanup(args: Any, *, directory: str) -> int:
     horas = getattr(args, "idade", None)
     horas = IDADE_PADRAO_HORAS if horas is None else float(horas)
 
-    temporarios = temporarios_abandonados(raiz, max_age_seconds=horas * 3600, dry_run=not apagar)
-    # Em simulação os temporários ainda existem: conte-os como já removidos.
-    vazias = pastas_vazias(raiz, ignorar=frozenset(temporarios))
-    if apagar:
-        vazias = _remover_pastas(vazias)
+    # Um walk só (inventário) e fora do event loop: antes eram dois
+    # walks síncronos travando o laço.
+    import asyncio
+
+    def _limpar() -> tuple[list[str], list[str]]:
+        from tidal_dl.biblioteca.inventario import levantar
+
+        inventario = levantar(raiz)
+        temporarios = temporarios_abandonados(
+            raiz, max_age_seconds=horas * 3600, dry_run=not apagar, inventario=inventario
+        )
+        # Em simulação os temporários ainda existem: conte-os como já removidos.
+        vazias = pastas_vazias(raiz, ignorar=frozenset(temporarios), inventario=inventario)
+        if apagar:
+            vazias = _remover_pastas(vazias)
+        return temporarios, vazias
+
+    temporarios, vazias = await asyncio.to_thread(_limpar)
 
     titulo = "LIMPEZA" if apagar else "LIMPEZA (simulação)"
     verbo = "Removidos" if apagar else "A remover"

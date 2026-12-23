@@ -683,7 +683,7 @@ def capas_embutidas(path: str) -> list[bytes]:
     return []
 
 
-def _tags_com_comentario_mesclado(path: str, tags: dict[str, Any]) -> dict[str, Any]:
+def _tags_com_comentario_mesclado(path: str, tags: dict[str, Any], existente: list | None = None) -> dict[str, Any]:
     """Dicionário com o COMMENT novo mesclado slot a slot sobre o do arquivo.
 
     Re-download sobre arquivo existente (paridade com o qobuz): slot sem
@@ -699,13 +699,14 @@ def _tags_com_comentario_mesclado(path: str, tags: dict[str, Any]) -> dict[str, 
     novo = tags.get("COMMENT")
     if not novo:
         return tags
-    try:
-        from ultra_core.tags import ler_tags  # noqa: PLC0415
+    if existente is None:
+        try:
+            from ultra_core.tags import ler_tags  # noqa: PLC0415
 
-        existente = ler_tags(path, vocabulario_tidal()).get("COMMENT") or []
-    except Exception:
-        logger.debug("Sem COMMENT existente legível em %s", path, exc_info=True)
-        return tags
+            existente = ler_tags(path, vocabulario_tidal()).get("COMMENT") or []
+        except Exception:
+            logger.debug("Sem COMMENT existente legível em %s", path, exc_info=True)
+            return tags
     if not any(str(valor).strip() for valor in existente):
         return tags
     from tidal_dl.tags.comentario import mesclar_comentario  # noqa: PLC0415
@@ -715,13 +716,13 @@ def _tags_com_comentario_mesclado(path: str, tags: dict[str, Any]) -> dict[str, 
     return mesclado
 
 
-def tag_flac(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None) -> None:
+def tag_flac(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None, comentario_existente: list | None = None) -> None:
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
     # Preservação (igual ao qobuz): sem capa nova, a embutida existente
     # fica; sem capa/letra/Apple novos, os slots do COMMENT existente
     # ficam nos endereços deles (re-download não apaga linha).
-    tags = _tags_com_comentario_mesclado(path, tags)
+    tags = _tags_com_comentario_mesclado(path, tags, comentario_existente)
     gravar_tags(
         path, tags, capa=cover, opcoes=_opcoes_download(tags, settings), vocabulario=vocabulario_tidal()
     )
@@ -732,7 +733,7 @@ def tag_flac(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, set
     )
 
 
-def tag_m4a(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None) -> None:
+def tag_m4a(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None, comentario_existente: list | None = None) -> None:
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
     # Disco ausente NÃO é inventado (padrão único com o qobuz): sem
@@ -741,7 +742,7 @@ def tag_m4a(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, sett
     # igual ao qobuz, tag/capa existentes fora do dicionário sobrevivem;
     # COMMENT novo mescla por slot sobre o ©cmt existente (re-download
     # sem capa/letra/Apple novos preserva 05/06/07/08).
-    tags = _tags_com_comentario_mesclado(path, tags)
+    tags = _tags_com_comentario_mesclado(path, tags, comentario_existente)
     gravar_tags(
         path, tags, capa=cover, opcoes=_opcoes_download(tags, settings), vocabulario=vocabulario_tidal()
     )
@@ -752,7 +753,7 @@ def tag_m4a(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, sett
     )
 
 
-def tag_file(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None) -> None:
+def tag_file(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, settings: Any = None, comentario_existente: list | None = None) -> None:
     """Grava tags conforme a extensão. Levanta em erro (quem chama decide).
 
     Só FLAC/M4A (e ``.mp4`` de áudio), como sempre: MP3 não é formato de
@@ -761,9 +762,9 @@ def tag_file(path: str, tags: dict[str, Any], cover: Optional[bytes] = None, set
     """
     ext = os.path.splitext(path)[1].lower()
     if ext == ".flac":
-        tag_flac(path, tags, cover, settings=settings)
+        tag_flac(path, tags, cover, settings=settings, comentario_existente=comentario_existente)
     elif ext in (".m4a", ".mp4"):
-        tag_m4a(path, tags, cover, settings=settings)
+        tag_m4a(path, tags, cover, settings=settings, comentario_existente=comentario_existente)
     else:
         raise ValueError(f"extensão sem suporte a tags: {ext}")
 
