@@ -1259,40 +1259,47 @@ def inspect_audio(path: str) -> dict:
 
     Formato histórico do tidal (chaves em inglês, `problemas` como textos),
     agora sobre o `inspect_data.ler_arquivo` completo; o relatório em
-    painéis/JSON do arquivo usa os `detalhes` inteiros.
+    painéis/JSON do arquivo usa os `detalhes` inteiros. Um parse só:
+    a sessão entrega tags e o objeto mutagen p/ o ler_arquivo (antes
+    eram read_audio_info + ler_arquivo + ler_tags = 3 parses).
     """
-    from tidal_dl.letras.lyrics_cmd import read_audio_info
+    from tidal_dl.tags.sessao import abrir_audio
 
-    info = read_audio_info(path)
     result: dict[str, Any] = {
         "path": path,
-        "artist": info.artist,
-        "title": info.title,
-        "album": info.album,
-        "has_lyrics": info.has_lyrics,
+        "artist": "",
+        "title": "",
+        "album": "",
+        "has_lyrics": False,
         "format": os.path.splitext(path)[1].lower().lstrip("."),
         "size": os.path.getsize(path) if os.path.isfile(path) else 0,
     }
     try:
-        detalhes = inspect_data.ler_arquivo(path)
+        aberto = abrir_audio(path)
+    except Exception:
+        aberto = None
+    if aberto is not None:
+        result["artist"] = aberto.primeiro("ARTIST")
+        result["title"] = aberto.primeiro("TITLE")
+        result["album"] = aberto.primeiro("ALBUM")
+        result["has_lyrics"] = bool(aberto.primeiro("LYRICS", "UNSYNCEDLYRICS"))
+    try:
+        detalhes = inspect_data.ler_arquivo(path, audio=aberto.audio if aberto else None)
     except Exception as exc:  # noqa: BLE001 -- linha de erro, não exceção
         result["error"] = str(exc)
         return result
     campos = detalhes["campos"]
-    result["artist"] = campos.get("artista", "") or info.artist
-    result["title"] = campos.get("titulo", "") or info.title
-    result["album"] = campos.get("album", "") or info.album
+    result["artist"] = campos.get("artista", "") or result["artist"]
+    result["title"] = campos.get("titulo", "") or result["title"]
+    result["album"] = campos.get("album", "") or result["album"]
     result["codec"] = detalhes["tecnico"].get("Codec", "")
     result["sample_rate"] = detalhes.get("_sample_rate")
     result["bit_depth"] = detalhes.get("_bits")
     result["bitrate"] = detalhes.get("_bitrate")
     result["duration"] = detalhes.get("_duracao_s")
-    try:
-        from ultra_core.tags import ler_tags
-
-        tags = ler_tags(path)
-        result["tags"] = {k: list(v) for k, v in sorted(tags.items())}
-    except Exception:  # noqa: BLE001 -- cai para as tags brutas do relatório
+    if aberto is not None:
+        result["tags"] = {k: list(v) for k, v in sorted(aberto.tags.items())}
+    else:
         result["tags"] = {k: v.split(" / ") for k, v in sorted(detalhes["tags"].items())}
     result["has_lyrics"] = bool(detalhes["letras"]["embutida"])
     result["cover_bytes"] = sum(c["bytes"] for c in detalhes["capas"])
@@ -1369,15 +1376,24 @@ def _inspecionar_pasta(
     arquivos = inspect_data.listar_audios(pasta)
     if limit and limit > 0:
         arquivos = arquivos[:limit]
-    rows: list = []
-    for caminho in arquivos:
+    def _linha(caminho: str) -> dict:
         try:
             row = inspect_audio(caminho)
         except Exception as exc:  # noqa: BLE001 -- um arquivo ruim não derruba
             row = {"path": caminho, "error": str(exc)}
         if completo and not row.get("error"):
             row["integridade"] = inspect_data.verificar_integridade(caminho)
-        rows.append(row)
+        return row
+
+    # Paralelismo limitado (ordem preservada): parse é I/O+CPU leve;
+    # com ffmpeg decodificando, menos workers p/ não saturar o aparelho.
+    if len(arquivos) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=min(2 if completo else 4, len(arquivos))) as pool:
+            rows = list(pool.map(_linha, arquivos))
+    else:
+        rows = [_linha(caminho) for caminho in arquivos]
 
     auditoria = _auditar_pasta(pasta, rows) if auditar else None
     legiveis = [r for r in rows if not r.get("error")]

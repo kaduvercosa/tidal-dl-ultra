@@ -40,7 +40,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from tidal_dl import ui
@@ -64,6 +64,7 @@ class AudioInfo:
     lyrics_lang: str = ""
     lyrics_bilingual: bool = False
     comment: str = ""  # COMMENT gravado (marca de tradução automática)
+    aberto: Any = field(default=None, repr=False, compare=False)  # sessão do parse
 
 
 def _value(tags: Any, *keys: str) -> str:
@@ -80,81 +81,38 @@ def _value(tags: Any, *keys: str) -> str:
 
 
 def read_audio_info(path: str) -> AudioInfo:
-    """Lê tags sem alterar o arquivo. Importa mutagen somente quando usado."""
-    from mutagen import File  # noqa: PLC0415
+    """Lê tags sem alterar o arquivo, num parse só (sessão local).
 
+    A sessão fica em ``info.aberto`` p/ snapshot/gravação/estado
+    depois reusarem o mesmo objeto mutagen em vez de reabrir o
+    arquivo 3-4 vezes por faixa.
+    """
+    from tidal_dl.tags.sessao import abrir_audio  # noqa: PLC0415
     from tidal_dl.tags.tags_cmd import extrair_ids  # noqa: PLC0415
 
-    audio = File(path, easy=False)
-    if audio is None:
+    try:
+        aberto = abrir_audio(path)
+    except Exception:
+        # Arquivo ilegível/extensão estranha: info vazia, como antes
+        # (mutagen File devolvia None) -- o bloco da faixa reporta.
         return AudioInfo(path)
-    tags = audio.tags or {}
-    suffix = os.path.splitext(path)[1].lower()
-    if suffix == ".flac":
-        artist = _value(tags, "ARTIST", "artist")
-        title = _value(tags, "TITLE", "title")
-        album = _value(tags, "ALBUM", "album")
-        existing = _value(tags, "LYRICS", "UNSYNCEDLYRICS", "lyrics")
-        isrc = _value(tags, "ISRC", "isrc")
-        brutas = {
-            str(k).upper(): [str(v) for v in (v if isinstance(v, list) else [v])]
-            for k, v in dict(tags).items()
-        }
-    elif suffix in (".m4a", ".mp4"):
-        artist = _value(tags, "\xa9ART", "artist", "ARTIST")
-        title = _value(tags, "\xa9nam", "title", "TITLE")
-        album = _value(tags, "\xa9alb", "album", "ALBUM")
-        existing = _value(tags, "\xa9lyr", "UNSYNCEDLYRICS", "lyrics")
-        isrc = _value(tags, "----:com.apple.iTunes:ISRC")
-        brutas = {}
-        for chave, valores in dict(tags).items():
-            nome = str(chave).rsplit(":", 1)[-1].upper()
-            brutas[nome] = [
-                v.decode("utf-8", "replace") if isinstance(v, bytes) else str(v)
-                for v in (valores if isinstance(valores, list) else [valores])
-            ]
-    else:
-        artist = _value(tags, "TPE1", "artist")
-        title = _value(tags, "TIT2", "title")
-        album = _value(tags, "TALB", "album")
-        uslt = tags.getall("USLT") if hasattr(tags, "getall") else []
-        existing = str(uslt[0].text) if uslt and uslt[0].text else ""
-        if not existing and hasattr(tags, "getall"):
-            # Plana guardada à parte (TXXX:UNSYNCEDLYRICS) também é letra.
-            for frame in tags.getall("TXXX"):
-                if str(frame.desc).upper() == "UNSYNCEDLYRICS" and frame.text:
-                    existing = str(frame.text[0])
-                    break
-        isrc = _value(tags, "TSRC")
-        brutas = {}
-        if hasattr(tags, "getall"):
-            for frame in tags.getall("TXXX"):
-                brutas[str(frame.desc).upper()] = [str(v) for v in frame.text]
-            for frame in tags.getall("WXXX"):
-                brutas[str(frame.desc).upper()] = [str(frame.url)]
-            comm = tags.getall("COMM")
-            if comm:
-                principal = next(
-                    (f for f in comm if not str(f.desc or "").strip()), comm[0]
-                )
-                brutas["COMMENT"] = [str(t) for t in (principal.text or [])]
-            if uslt and getattr(uslt[0], "desc", ""):
-                # No MP3 a fonte é a descrição do USLT (ver write_lyrics).
-                brutas.setdefault("LYRICS_SOURCE", [str(uslt[0].desc)])
-    track_id, _album_id = extrair_ids(brutas)
+    tags = aberto.tags
+    existing = _value(tags, "LYRICS") or _value(tags, "UNSYNCEDLYRICS")
+    track_id, _album_id = extrair_ids(tags)
     return AudioInfo(
         path,
-        artist,
-        title,
-        album,
+        _value(tags, "ARTIST"),
+        _value(tags, "TITLE"),
+        _value(tags, "ALBUM"),
         bool(existing),
         track_id,
-        isrc,
+        _value(tags, "ISRC"),
         lyrics_text=str(existing or ""),
-        lyrics_source=_value(brutas, "LYRICS_SOURCE"),
-        lyrics_lang=_value(brutas, "LYRICS_LANG"),
-        lyrics_bilingual=_value(brutas, "LYRICS_BILINGUAL") in ("1", "true", "True"),
-        comment=_value(brutas, "COMMENT", "©CMT"),
+        lyrics_source=_value(tags, "LYRICS_SOURCE") or aberto.letra_fonte_uslt,
+        lyrics_lang=_value(tags, "LYRICS_LANG"),
+        lyrics_bilingual=_value(tags, "LYRICS_BILINGUAL") in ("1", "true", "True"),
+        comment=_value(tags, "COMMENT"),
+        aberto=aberto,
     )
 
 
@@ -166,6 +124,7 @@ def write_lyrics(
     language: str = "unknown",
     bilingual: bool = False,
     traducao_automatica: bool = False,
+    audio: Any = None,
 ) -> None:
     """Atualiza os campos de letra e preserva os demais metadados.
 
@@ -203,7 +162,7 @@ def write_lyrics(
     if suffix == ".flac":
         from mutagen.flac import FLAC  # noqa: PLC0415
 
-        audio = FLAC(path)
+        audio = audio if audio is not None else FLAC(path)
         if synced:
             audio["LYRICS"] = [synced]
         if plain:
@@ -220,7 +179,7 @@ def write_lyrics(
     if suffix in (".m4a", ".mp4"):
         from mutagen.mp4 import MP4, MP4FreeForm  # noqa: PLC0415
 
-        audio = MP4(path)
+        audio = audio if audio is not None else MP4(path)
         audio["\xa9lyr"] = [synced or plain]
         if plain:
             audio["----:com.apple.iTunes:UNSYNCEDLYRICS"] = [MP4FreeForm(plain.encode("utf-8"))]
@@ -238,10 +197,15 @@ def write_lyrics(
         from mutagen.id3 import COMM, ID3, TXXX, USLT, ID3NoHeaderError  # noqa: PLC0415
         from ultra_core.letras.idiomas import uslt_lang  # noqa: PLC0415
 
-        try:
-            tags = ID3(path)
-        except ID3NoHeaderError:
-            tags = ID3()
+        if audio is not None and getattr(audio, "tags", None) is not None:
+            tags = audio.tags
+        else:
+            try:
+                tags = ID3(path)
+            except ID3NoHeaderError:
+                tags = ID3()
+            if audio is not None:
+                audio.tags = tags
         tags.delall("USLT")
         tags.add(
             USLT(
@@ -413,6 +377,7 @@ async def cmd_lyrics(
     journal_base: Optional[str] = None,
     http: Any = None,
     sleep=asyncio.sleep,
+    arquivos_alvo: list[str] | None = None,
 ) -> int:
     from tidal_dl.tags.retro_journal import DiarioRetro, abrir_progresso, cmd_undo  # noqa: PLC0415
 
@@ -491,7 +456,9 @@ async def cmd_lyrics(
             )
             return 1
     try:
-        files = list(iter_audio_files(root))
+        # arquivos_alvo (watch incremental): só os novos/alterados,
+        # sem varrer a biblioteca inteira; raiz/progresso são os mesmos.
+        files = list(arquivos_alvo) if arquivos_alvo is not None else list(iter_audio_files(root))
         pulados = 0
         if progresso is not None:
             files, pulados = progresso.filter_pending(files)
@@ -579,6 +546,73 @@ async def cmd_lyrics(
                 )
             )
 
+        # Dedup de rede da mesma faixa (cópias/qualidades na pasta):
+        # resposta do Tidal por track_id e cascata por faixa/metadados,
+        # incluindo resultado negativo. Exceção não fica cacheada p/
+        # tentativa sequencial posterior poder repetir; quem espera em
+        # voo compartilha o desfecho. Provedores/ordem não mudam.
+        _cache_resposta: dict[Any, asyncio.Task] = {}
+        _cache_busca: dict[tuple, asyncio.Task] = {}
+
+        async def _resposta_tidal(track_id: Any) -> Any:
+            tarefa = _cache_resposta.get(track_id)
+            if tarefa is None:
+                tarefa = asyncio.ensure_future(api.get_lyrics(track_id))
+                _cache_resposta[track_id] = tarefa
+            try:
+                return await tarefa
+            except BaseException:
+                if _cache_resposta.get(track_id) is tarefa:
+                    _cache_resposta.pop(track_id, None)
+                raise
+
+        async def _buscar_letra(info: Any, resposta: Any) -> Any:
+            chave = (
+                info.track_id,
+                info.artist.casefold(),
+                info.title.casefold(),
+                info.album.casefold(),
+                info.isrc.casefold(),
+                fallback,
+            )
+            tarefa = _cache_busca.get(chave)
+            if tarefa is None:
+                tarefa = asyncio.ensure_future(
+                    buscador.buscar(
+                        resposta_tidal=resposta,
+                        artist=info.artist,
+                        title=info.title,
+                        album=info.album,
+                        isrc=info.isrc,
+                        fallback=fallback,
+                    )
+                )
+                _cache_busca[chave] = tarefa
+            try:
+                return await tarefa
+            except BaseException:
+                if _cache_busca.get(chave) is tarefa:
+                    _cache_busca.pop(chave, None)
+                raise
+
+        def _snapshot(info: Any, path: str) -> Any:
+            if diario is None:
+                return None
+            if getattr(info, "aberto", None) is not None:
+                return diario.snapshot_de_aberto(info.aberto)
+            return diario.snapshot(path)
+
+        def _gravar_sessao(info: Any, path: str, *args: Any) -> None:
+            write_lyrics(path, *args, audio=info.aberto.audio if info.aberto else None)
+
+        def _estado_depois(info: Any) -> Any:
+            """Estado depois (tags da sessão + .lrc já gravado), sem reler o áudio."""
+            if diario is not None and info.aberto is not None:
+                from tidal_dl.tags.sessao import atualizar_tags  # noqa: PLC0415
+
+                return diario.estado_de_aberto(atualizar_tags(info.aberto))
+            return None
+
         async def processar_refazer(titulo: str, indice: int, path: str, info: Any) -> str:
             """``--refazer-pausas`` de um arquivo; devolve o status."""
             from ultra_core.letras.engine import pause_marks  # noqa: PLC0415
@@ -614,7 +648,7 @@ async def cmd_lyrics(
                 stats["unchanged_pausas"] += 1
                 bloco(titulo, indice, "atencao", "sem TIDALTRACKID gravado ou sem login: nada alterado")
                 return "sem_id"
-            resposta = await api.get_lyrics(info.track_id)
+            resposta = await _resposta_tidal(info.track_id)
             synced = lyrics.synced_lyrics(resposta)
             if not synced:
                 stats["unchanged_pausas"] += 1
@@ -641,18 +675,12 @@ async def cmd_lyrics(
                     f"Pausas ♪ ♪ ♪ seriam refeitas: {len(pausas_atuais)} → {len(novas)}",
                 )
                 return "pausas_refeitas"
-            snap = await asyncio.to_thread(diario.snapshot, path) if diario is not None else None
+            snap = await asyncio.to_thread(_snapshot, info, path)
             plain = lyrics.plain_lyrics(resposta)
             idioma = info.lyrics_lang or "unknown"
             if embed:
                 await asyncio.to_thread(
-                    write_lyrics,
-                    path,
-                    plain,
-                    refeita,
-                    "Tidal",
-                    idioma,
-                    False,
+                    _gravar_sessao, info, path, plain, refeita, "Tidal", idioma, False
                 )
             if save_lrc:
                 lrc_path = os.path.splitext(path)[0] + ".lrc"
@@ -664,7 +692,8 @@ async def cmd_lyrics(
                     idioma,
                 )
             if diario is not None:
-                await asyncio.to_thread(diario.record, snap)
+                depois = await asyncio.to_thread(_estado_depois, info)
+                await asyncio.to_thread(diario.record, snap, depois)
             bloco(titulo, indice, "alterado", f"Pausas ♪ ♪ ♪ refeitas: {len(pausas_atuais)} → {len(novas)}")
             return "pausas_refeitas"
 
@@ -696,7 +725,7 @@ async def cmd_lyrics(
                 else:
                     resposta = None
                     if api is not None and info.track_id:
-                        resposta = await api.get_lyrics(info.track_id)
+                        resposta = await _resposta_tidal(info.track_id)
                     resultado = await buscador.buscar(
                         resposta_tidal=resposta,
                         artist=info.artist,
@@ -801,12 +830,11 @@ async def cmd_lyrics(
                                 [("Fonte", resultado.source)],
                             )
                         else:
-                            snap = (
-                                await asyncio.to_thread(diario.snapshot, path) if diario is not None else None
-                            )
+                            snap = await asyncio.to_thread(_snapshot, info, path)
                             if escreve_embed:
                                 await asyncio.to_thread(
-                                    write_lyrics,
+                                    _gravar_sessao,
+                                    info,
                                     path,
                                     plain,
                                     synced,
@@ -826,7 +854,8 @@ async def cmd_lyrics(
                                     bool(getattr(resultado, "traducao_automatica", False)),
                                 )
                             if diario is not None:
-                                await asyncio.to_thread(diario.record, snap)
+                                depois = await asyncio.to_thread(_estado_depois, info)
+                                await asyncio.to_thread(diario.record, snap, depois)
                             stats["updated"] += 1
                             bloco(
                                 titulo,

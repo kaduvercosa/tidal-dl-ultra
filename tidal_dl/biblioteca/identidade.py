@@ -62,6 +62,10 @@ class LeituraFaixa:
     titulo: str = ""
     artista: str = ""
     duracao_s: float = 0.0
+    # Extras do mesmo parse (fingerprint de duplicatas sem reler).
+    track_id: str = ""
+    album: str = ""
+    md5_flac: int = 0
 
 
 # ---------------------------------------------------------------- normalização
@@ -120,30 +124,23 @@ def _primeiro_artista(artista: Any) -> str:
 
 # -------------------------------------------------------------------- leitura
 def ler_faixa(caminho: str) -> LeituraFaixa:
-    """Lê ISRC, título, artista e duração; arquivo ilegível devolve só o caminho."""
+    """Lê ISRC, título, artista e duração num parse só (sessão local).
+
+    Arquivo ilegível devolve só o caminho.
+    """
     try:
-        from ultra_core.tags import ler_tags
+        from tidal_dl.tags.sessao import abrir_audio
 
-        tags = ler_tags(caminho)
-
-        def _campo(nome: str) -> str:
-            valores = tags.get(nome) or []
-            return str(valores[0]) if valores else ""
-
-        duracao = 0.0
-        try:
-            from mutagen import File
-
-            audio = File(caminho)
-            duracao = float(getattr(getattr(audio, "info", None), "length", 0) or 0)
-        except Exception:
-            duracao = 0.0
+        aberto = abrir_audio(caminho)
         return LeituraFaixa(
             caminho,
-            _campo("ISRC"),
-            _campo("TITLE"),
-            _campo("ARTIST"),
-            duracao,
+            aberto.primeiro("ISRC"),
+            aberto.primeiro("TITLE"),
+            aberto.primeiro("ARTIST"),
+            aberto.duracao_s,
+            track_id=aberto.primeiro("TIDALTRACKID"),
+            album=aberto.primeiro("ALBUM"),
+            md5_flac=aberto.md5_flac,
         )
     except Exception:
         return LeituraFaixa(caminho)

@@ -28,6 +28,7 @@ import logging
 import os
 import re
 import tempfile
+import threading
 import time
 from collections.abc import Awaitable, Iterable
 from dataclasses import dataclass, field
@@ -896,9 +897,9 @@ def _arquivo_e_da_faixa(caminho: str, track_id: Any) -> bool:
     em vez de pular a faixa errada.
     """
     try:
-        from ultra_core.tags import ler_tags
+        from tidal_dl.tags.sessao import abrir_audio
 
-        valores = ler_tags(caminho).get("TIDALTRACKID") or []
+        valores = abrir_audio(caminho).tags.get("TIDALTRACKID") or []
     except Exception:
         return False
     return any(str(valor) == str(track_id) for valor in valores)
@@ -949,6 +950,21 @@ class Downloader:
         self._apple_cache: dict[Any, Optional[tuple]] = {}
         self._apple_locks: dict[Any, asyncio.Lock] = {}
         self._indice_locks: dict[str, asyncio.Lock] = {}
+        # Caches de pasta/índice (desempenho): listdir por pasta com
+        # assinatura (mtime da pasta), candidatas de álbum por
+        # album_id, sentinela e identidade TIDALTRACKID por arquivo
+        # (mtime+tamanho) e o .tidal-faixas.json em memória com flush
+        # em lote/fim. Invalidação: assinatura mudou -> relê; escrita
+        # nossa invalida a pasta afetada. Trava curta só p/ os dicts
+        # (nunca durante I/O), p/ workers não serializarem nela.
+        self._cache_lock = threading.Lock()
+        self._listdir_cache: dict[str, tuple[int, tuple[str, ...]]] = {}
+        self._pasta_album_cache: dict[tuple, tuple[tuple, tuple[str, ...]]] = {}
+        self._sentinela_cache: dict[str, tuple[tuple[int, int] | None, Any]] = {}
+        self._identidade_cache: dict[str, tuple[tuple[int, int], str]] = {}
+        self._indice_cache: dict[str, dict[str, str]] = {}
+        self._indice_assinatura: dict[str, tuple[int, int] | None] = {}
+        self._indice_sujo: dict[str, int] = {}
         self._http_apple = ClienteHttpTidal(getattr(api, "http", None))
         self._genre_lookup = GenreLookup(api)
         self._warned_tags = False
@@ -976,7 +992,7 @@ class Downloader:
         # arquivos inteiros (O(N²) no álbum/playlist grande); acumula e
         # descarrega a cada 10 faixas ou 2 s, e sempre antes de fechar.
         self._report_pendente: list[tuple] = []
-        self._report_ultimo_flush = 0.0
+        self._report_ultimo_flush = time.monotonic()
 
     @property
     def settings(self) -> TidalDLSettings:
@@ -1330,6 +1346,7 @@ class Downloader:
             self._sem_aux = None
             await self._descarregar_historico()
             await self._descarregar_report()
+            await self._descarregar_indice()
 
     async def _com_aux(self, coro: Any) -> Any:
         """Roda busca auxiliar (letra/gênero/MB/capa) dentro do orçamento."""
@@ -2231,11 +2248,18 @@ class Downloader:
         pendentes = list(self._report_pendente)
         self._report_pendente.clear()
         self._report_ultimo_flush = time.monotonic()
-        for pasta, kwargs in pendentes:
-            try:
-                await postprocess.update_track_status(pasta, **kwargs)
-            except Exception:
-                logger.debug("Falha ao atualizar o relatório", exc_info=True)
+        # Coalescência REAL: as atualizações vão concorrentes e o
+        # núcleo agrupa as da mesma pasta numa leitura/gravação só
+        # (com fsync do lote). Await um a um, como antes, fazia cada
+        # faixa virar um lote de um: regravava .report.json+html por
+        # faixa apesar do acúmulo. Ordem de chegada = ordem da lista.
+        resultados = await asyncio.gather(
+            *(postprocess.update_track_status(pasta, **kwargs) for pasta, kwargs in pendentes),
+            return_exceptions=True,
+        )
+        for resultado in resultados:
+            if isinstance(resultado, Exception):
+                logger.debug("Falha ao atualizar o relatório", exc_info=resultado)
 
     async def _album_for(self, track: Track) -> Album:
         if track.album_id in self._album_cache:
@@ -2464,6 +2488,101 @@ class Downloader:
                 return nome
         return track.artist_names
 
+    # -- caches de pasta/arquivo (assinatura antes de confiar) --------------
+    def _garantir_caches(self) -> None:
+        """Caches preguiçosos: instância montada sem __init__ não quebra."""
+        if not hasattr(self, "_cache_lock"):
+            self._cache_lock = threading.Lock()
+            self._listdir_cache = {}
+            self._pasta_album_cache = {}
+            self._sentinela_cache = {}
+            self._identidade_cache = {}
+            self._indice_cache = {}
+            self._indice_assinatura = {}
+            self._indice_sujo = {}
+            self._indice_locks = {}
+
+    def _nomes_pasta(self, pasta: str) -> tuple[str, ...]:
+        """``listdir`` cacheado pela assinatura (mtime) da pasta.
+
+        Entrada criada/removida/renomeada muda o mtime da pasta; a
+        nossa própria escrita invalida explicitamente
+        (``_invalidar_pasta``). Pasta inexistente devolve ``()`` sem
+        cachear (ela pode nascer na próxima chamada).
+        """
+        self._garantir_caches()
+        chave = os.path.abspath(pasta)
+        try:
+            assinatura = os.stat(pasta).st_mtime_ns
+        except OSError:
+            return ()
+        with self._cache_lock:
+            guardado = self._listdir_cache.get(chave)
+        if guardado is not None and guardado[0] == assinatura:
+            return guardado[1]
+        try:
+            nomes = tuple(os.listdir(pasta))
+        except OSError:
+            return ()
+        with self._cache_lock:
+            self._listdir_cache[chave] = (assinatura, nomes)
+        return nomes
+
+    def _invalidar_pasta(self, pasta: str) -> None:
+        """Esquece listdir/candidatas sob ``pasta`` (escrita nossa)."""
+        self._garantir_caches()
+        chave = os.path.abspath(pasta)
+        with self._cache_lock:
+            self._listdir_cache.pop(chave, None)
+            pai = os.path.dirname(chave)
+            self._listdir_cache.pop(pai, None)
+            for chave_cache in list(self._pasta_album_cache):
+                if os.path.dirname(os.path.abspath(str(chave_cache[1]))) == pai:
+                    del self._pasta_album_cache[chave_cache]
+
+    def _sentinela(self, pasta: str) -> Any:
+        """Sentinela da pasta, cacheada por (mtime, tamanho) do arquivo."""
+        self._garantir_caches()
+        caminho = os.path.join(pasta, sentinel.SENTINEL_FILENAME)
+        try:
+            info = os.stat(caminho)
+            assinatura: tuple[int, int] | None = (info.st_mtime_ns, info.st_size)
+        except OSError:
+            assinatura = None
+        chave = os.path.abspath(pasta)
+        with self._cache_lock:
+            guardado = self._sentinela_cache.get(chave)
+        if guardado is not None and guardado[0] == assinatura:
+            return guardado[1]
+        payload = sentinel.read_sentinel(pasta) if assinatura is not None else None
+        with self._cache_lock:
+            self._sentinela_cache[chave] = (assinatura, payload)
+        return payload
+
+    def _identidade(self, caminho: str) -> str:
+        """TIDALTRACKID gravado, cacheado por (mtime, tamanho); '' sem prova."""
+        self._garantir_caches()
+        try:
+            info = os.stat(caminho)
+            assinatura = (info.st_mtime_ns, info.st_size)
+        except OSError:
+            return ""
+        chave = os.path.abspath(caminho)
+        with self._cache_lock:
+            guardado = self._identidade_cache.get(chave)
+        if guardado is not None and guardado[0] == assinatura:
+            return guardado[1]
+        try:
+            from tidal_dl.tags.sessao import abrir_audio
+
+            valores = abrir_audio(caminho).tags.get("TIDALTRACKID") or []
+            identidade = str(valores[0]) if valores else ""
+        except Exception:
+            identidade = ""
+        with self._cache_lock:
+            self._identidade_cache[chave] = (assinatura, identidade)
+        return identidade
+
     def _pasta_album_existente(
         self, album: Album, pasta_provisoria: str, base_faixa: str = ""
     ) -> Optional[str]:
@@ -2486,6 +2605,48 @@ class Downloader:
             legada = self.album_folder(album, artista=album.album_artist)
             if legada != pasta_provisoria:
                 provisorias.append(legada)
+        # Candidatas por album_id: playlist-as-albums/favoritos chamam
+        # isto por faixa/álbum do mesmo artista -- sem cache era
+        # listdir do pai + sentinela de cada irmã, toda vez. A
+        # assinatura é o mtime de cada pai (pasta criada/renomeada
+        # muda o pai); a prioridade por faixa é calculada fora.
+        assinatura_pais = tuple(
+            (pai, os.stat(pai).st_mtime_ns if os.path.isdir(pai) else None)
+            for pai in {os.path.split(p.rstrip("/\\"))[0] for p in provisorias}
+        )
+        self._garantir_caches()
+        chave_cache = (album.id, pasta_provisoria, tuple(provisorias))
+        with self._cache_lock:
+            guardado = self._pasta_album_cache.get(chave_cache)
+        if guardado is not None and guardado[0] == assinatura_pais:
+            candidatas = list(guardado[1])
+        else:
+            candidatas = self._candidatas_album(album, provisorias)
+            with self._cache_lock:
+                self._pasta_album_cache[chave_cache] = (assinatura_pais, tuple(candidatas))
+
+        def prioridade(caminho: str) -> tuple:
+            nome = os.path.basename(caminho)
+            tem_faixa = bool(
+                base_faixa
+                and (
+                    self._existing(caminho, base_faixa)
+                    or any(
+                        self._existing(os.path.join(caminho, sub), base_faixa)
+                        for sub in self._nomes_pasta(caminho)
+                        if os.path.isdir(os.path.join(caminho, sub))
+                    )
+                )
+            )
+            marcador = (
+                0 if nome.startswith(MARK_INCOMPLETE) else 1 if nome.startswith(MARK_IN_PROGRESS) else 2
+            )
+            return (0 if tem_faixa else 1, marcador, nome)
+
+        candidatas.sort(key=prioridade)
+        return candidatas[0] if candidatas else None
+
+    def _candidatas_album(self, album: Album, provisorias: list[str]) -> list[str]:
         candidatas: list[str] = []
         for provisoria in provisorias:
             pai, folha = os.path.split(provisoria.rstrip("/\\"))
@@ -2493,18 +2654,14 @@ class Downloader:
             base_nome = re.sub(r" \[[^\]]*\]$", "", folha_limpa)
             if not os.path.isdir(pai):
                 continue
-            try:
-                nomes = sorted(os.listdir(pai))
-            except OSError:
-                continue
-            for nome in nomes:
+            for nome in sorted(self._nomes_pasta(pai)):
                 caminho = os.path.join(pai, nome)
                 if not os.path.isdir(caminho) or caminho in candidatas:
                     continue
                 limpo = _sem_marcador_pasta(nome)
                 if limpo not in (folha_limpa, base_nome) and not limpo.startswith(base_nome + " ["):
                     continue
-                payload = sentinel.read_sentinel(caminho)
+                payload = self._sentinela(caminho)
                 if payload:
                     if payload.get("source") != "tidal":
                         continue
@@ -2519,27 +2676,7 @@ class Downloader:
                     # não é deste álbum: não adotar (nem sobrescrever).
                     continue
                 candidatas.append(caminho)
-
-        def prioridade(caminho: str) -> tuple:
-            nome = os.path.basename(caminho)
-            tem_faixa = bool(
-                base_faixa
-                and (
-                    self._existing(caminho, base_faixa)
-                    or any(
-                        self._existing(os.path.join(caminho, sub), base_faixa)
-                        for sub in (os.listdir(caminho) if os.path.isdir(caminho) else [])
-                        if os.path.isdir(os.path.join(caminho, sub))
-                    )
-                )
-            )
-            marcador = (
-                0 if nome.startswith(MARK_INCOMPLETE) else 1 if nome.startswith(MARK_IN_PROGRESS) else 2
-            )
-            return (0 if tem_faixa else 1, marcador, nome)
-
-        candidatas.sort(key=prioridade)
-        return candidatas[0] if candidatas else None
+        return candidatas
 
     @staticmethod
     def _renomear_pasta(origem: str, destino: str) -> bool:
@@ -2717,6 +2854,19 @@ class Downloader:
         return os.path.join(base_dir, pasta_disco(track.volume_number, prefixo))
 
     def _existing(self, folder: str, base: str, track_id: Any = None) -> Optional[str]:
+        # Um listdir indexado por pasta (cacheado pela assinatura):
+        # candidato fora do índice nem stat recebe. Antes cada
+        # extensão fazia caminho_final (listdir) + stat por candidato
+        # + parse de identidade, e _existing roda 2x por faixa
+        # (pré-checagem e dentro do download).
+        nomes = self._nomes_pasta(folder)
+        # Variantes de caixa coexistem em volume sensível: guarda
+        # todas por chave e devolve a grafia REAL do disco (devolver
+        # a pedida apontava playlist/retomada p/ arquivo inexistente).
+        presentes: dict[str, list[str]] = {}
+        for nome in nomes:
+            presentes.setdefault(nome.casefold(), []).append(nome)
+        indice_mp4: dict[str, str] | None = None
         for ext in ("flac", "m4a", "mp4"):
             # O nome gravado pode ter sido encurtado pelo orçamento de
             # caminho/colisão: procura também o nome final resolvido e
@@ -2738,7 +2888,7 @@ class Downloader:
                 ajustado = ajustar_caminho_total(folder, f"{base}.{ext}", ultimo_e_arquivo=True)
                 if ajustado not in candidatos:
                     candidatos.append(ajustado)
-                resolvido = caminho_final(folder, f"{base}.{ext}")
+                resolvido = caminho_final(folder, f"{base}.{ext}", nomes_existentes=nomes)
             except ValueError:
                 resolvido = ""  # esta extensão não cabe; a próxima pode caber
             if resolvido and resolvido not in candidatos:
@@ -2756,35 +2906,43 @@ class Downloader:
                     if candidato not in candidatos:
                         candidatos.append(candidato)
             for path in candidatos:
-                if not (os.path.isfile(path) and os.path.getsize(path) > 0):
-                    continue
-                if track_id is None:
-                    return path
-                # Nome exato também exige prova de identidade: dois
-                # lançamentos homônimos do mesmo artista principal
-                # (parceiros diferentes) compartilham a pasta nova, e
-                # aceitar o arquivo do outro pulava a faixa pedida.
-                if _arquivo_e_da_faixa(path, track_id):
-                    return path
-                if (
-                    ext == "mp4"
-                    and path == candidatos[0]
-                    and str(track_id) not in self._indice_faixas(folder)
-                ):
-                    # MP4 bruto anterior ao índice (sem registro): não dá
-                    # p/ provar que é desta faixa; avisa e baixa com
-                    # sufixo em vez de reutilizar áudio possivelmente
-                    # de outra faixa homônima.
-                    ui.warn(
-                        f"MP4 existente sem registro de identidade: {os.path.basename(path)}; "
-                        "baixando esta faixa com sufixo (apague a cópia antiga se for a mesma)"
-                    )
-                if ext == "mp4" and self._indice_faixas(folder).get(str(track_id)) == os.path.basename(path):
-                    # MP4 bruto (--remux none) não carrega TIDALTRACKID:
-                    # a identidade vem do índice da pasta (ID->arquivo
-                    # gravado na publicação). Sem registro p/ este ID,
-                    # o MP4 pode ser de outra faixa homônima: não pula.
-                    return path
+                pedido = os.path.basename(path)
+                variantes = presentes.get(pedido.casefold(), [])
+                # Grafia exata primeiro; depois as variantes em ordem.
+                for nome_real in sorted(variantes, key=lambda nome: (nome != pedido, nome)):
+                    caminho_real = os.path.join(folder, nome_real)
+                    try:
+                        if os.path.getsize(caminho_real) <= 0:
+                            continue
+                    except OSError:
+                        continue
+                    if track_id is None:
+                        return caminho_real
+                    # Nome exato também exige prova de identidade: dois
+                    # lançamentos homônimos do mesmo artista principal
+                    # (parceiros diferentes) compartilham a pasta nova, e
+                    # aceitar o arquivo do outro pulava a faixa pedida.
+                    if self._identidade(caminho_real) == str(track_id):
+                        return caminho_real
+                    if ext == "mp4":
+                        if indice_mp4 is None:
+                            indice_mp4 = self._indice_memoria(folder)
+                        if path == candidatos[0] and str(track_id) not in indice_mp4:
+                            # MP4 bruto anterior ao índice (sem registro):
+                            # não dá p/ provar que é desta faixa; avisa e
+                            # baixa com sufixo em vez de reutilizar áudio
+                            # possivelmente de outra faixa homônima.
+                            ui.warn(
+                                f"MP4 existente sem registro de identidade: {os.path.basename(path)}; "
+                                "baixando esta faixa com sufixo (apague a cópia antiga se for a mesma)"
+                            )
+                        if indice_mp4.get(str(track_id)) == nome_real:
+                            # MP4 bruto (--remux none) não carrega
+                            # TIDALTRACKID: a identidade vem do índice da
+                            # pasta (ID->arquivo gravado na publicação).
+                            # Sem registro p/ este ID, o MP4 pode ser de
+                            # outra faixa homônima: não pula.
+                            return caminho_real
         return None
 
     @staticmethod
@@ -2796,21 +2954,90 @@ class Downloader:
         except (OSError, ValueError):
             return {}
 
+    def _indice_memoria(self, folder: str) -> dict[str, str]:
+        """Índice MP4 em memória; relê do disco só se o arquivo mudou.
+
+        Registro ainda não descarregado (flush em lote/fim) já vale
+        aqui dentro -- a retomada na MESMA execução enxerga a faixa
+        recém-publicada sem esperar o disco.
+        """
+        self._garantir_caches()
+        chave = os.path.abspath(folder)
+        destino = os.path.join(folder, ".tidal-faixas.json")
+        try:
+            info = os.stat(destino)
+            assinatura: tuple[int, int] | None = (info.st_mtime_ns, info.st_size)
+        except OSError:
+            assinatura = None
+        with self._cache_lock:
+            if chave in self._indice_cache and (
+                self._indice_sujo.get(chave) or self._indice_assinatura.get(chave) == assinatura
+            ):
+                return dict(self._indice_cache[chave])
+        indice = self._indice_faixas(folder)
+        with self._cache_lock:
+            self._indice_cache[chave] = dict(indice)
+            self._indice_assinatura[chave] = assinatura
+        return indice
+
     async def _registrar_faixa_pasta(self, folder: str, track_id: Any, caminho: str) -> None:
-        """Associa ID->arquivo no índice da pasta (retomada do MP4 bruto)."""
-        trava = self._indice_locks.setdefault(os.path.abspath(folder), asyncio.Lock())
-        async with trava:
-            indice = self._indice_faixas(folder)
-            indice[str(track_id)] = os.path.basename(caminho)
-            destino = os.path.join(folder, ".tidal-faixas.json")
-            temporario = destino + ".tmp"
-            try:
-                with open(temporario, "w", encoding="utf-8") as fh:
-                    json.dump(indice, fh, ensure_ascii=False, sort_keys=True)
-                os.replace(temporario, destino)
-            except OSError:
-                with contextlib.suppress(OSError):
-                    os.unlink(temporario)
+        """Associa ID->arquivo no índice da pasta (retomada do MP4 bruto).
+
+        Memória + flush em lote (a cada 8 registros da pasta) e no fim
+        da rodada (``_descarregar_indice``): antes era load+save do
+        JSON inteiro por faixa, sob trava serializando os workers.
+        Crash antes do flush perde só os registros recentes: o MP4
+        fica sem prova e a retomada avisa/baixa com sufixo -- nunca
+        reutiliza áudio sem identidade.
+        """
+        chave = os.path.abspath(folder)
+        self._indice_memoria(folder)
+        with self._cache_lock:
+            self._indice_cache.setdefault(chave, {})[str(track_id)] = os.path.basename(caminho)
+            sujo = self._indice_sujo.get(chave, 0) + 1
+            self._indice_sujo[chave] = sujo
+        self._invalidar_pasta(folder)
+        if sujo >= 8:
+            await self._descarregar_indice(folder)
+
+    async def _descarregar_indice(self, folder: str | None = None) -> None:
+        """Grava o(s) índice(s) sujo(s) uma vez (tmp + replace, como antes)."""
+        with self._cache_lock:
+            pastas = [
+                chave
+                for chave, sujo in self._indice_sujo.items()
+                if sujo and (folder is None or chave == os.path.abspath(folder))
+            ]
+            lotes = []
+            for chave in pastas:
+                lotes.append((chave, dict(self._indice_cache.get(chave, {}))))
+                self._indice_sujo[chave] = 0
+        for chave, indice in lotes:
+            trava = self._indice_locks.setdefault(chave, asyncio.Lock())
+            async with trava:
+
+                def gravar(chave=chave, indice=indice) -> tuple[int, int] | None:
+                    destino = os.path.join(chave, ".tidal-faixas.json")
+                    temporario = destino + ".tmp"
+                    try:
+                        with open(temporario, "w", encoding="utf-8") as fh:
+                            json.dump(indice, fh, ensure_ascii=False, sort_keys=True)
+                        os.replace(temporario, destino)
+                        info = os.stat(destino)
+                        return (info.st_mtime_ns, info.st_size)
+                    except OSError:
+                        with contextlib.suppress(OSError):
+                            os.unlink(temporario)
+                        return None
+
+                assinatura = await executores.rodar("pos", gravar)
+                with self._cache_lock:
+                    if assinatura is not None:
+                        self._indice_assinatura[chave] = assinatura
+                    elif not self._indice_sujo.get(chave):
+                        # Gravação falhou: volta a ficar sujo p/ tentar
+                        # no próximo flush, sem perder o registro.
+                        self._indice_sujo[chave] = 1
 
     def _renomear_faixa_qualidade(
         self,
@@ -3328,7 +3555,20 @@ class Downloader:
             settings_pos = self.settings
 
             def _pos_unico() -> tuple:
-                sondada = sondar_qualidade(staged_audio)
+                # Uma abertura só: qualidade real + COMMENT existente
+                # do staging saem do mesmo parse (antes: probe, leitura
+                # do COMMENT dentro do tag_file e probe final -- 3
+                # aberturas; tag não muda codec/bits/taxa/bitrate do
+                # stream, então o probe final era redundante).
+                comentario_existente: list | None = None
+                try:
+                    from tidal_dl.tags.sessao import abrir_audio
+
+                    aberto = abrir_audio(staged_audio)
+                    sondada = aberto.qualidade
+                    comentario_existente = list(aberto.tags.get("COMMENT") or [])
+                except Exception:
+                    sondada = sondar_qualidade(staged_audio)
                 qualidade = combinar_qualidades(sondada, qualidade_playback)
                 falhas: list[str] = []
                 sem_mutagen = False
@@ -3365,6 +3605,7 @@ class Downloader:
                             tags,
                             cover if settings_pos.embed_art else None,
                             settings=settings_pos,
+                            comentario_existente=comentario_existente,
                         )
                     except ImportError:
                         sem_mutagen = True
@@ -3383,10 +3624,6 @@ class Downloader:
                             )
                     except OSError as exc:
                         falhas.append(f"falha ao gravar .lrc ({exc})")
-                # Probe final (mutagen, sem ffprobe): confirma a real no
-                # staging já tagueado, ainda fora do nome final.
-                sondada_final = sondar_qualidade(staged_audio)
-                qualidade = combinar_qualidades(sondada_final, qualidade)
                 return qualidade, falhas, sem_mutagen
 
             qualidade_real, falhas_pos, sem_mutagen = await executores.rodar("pos", _pos_unico)
@@ -4666,6 +4903,7 @@ class Downloader:
         self._anexar_letras_tracklist(album, final)
         try:
             await self._descarregar_report()
+            await self._descarregar_indice()
             await postprocess.finalize_report(final, completo=ok)
             postprocess.atualizar_qualidade_report(
                 final,
@@ -5134,6 +5372,7 @@ class Downloader:
         # Report pendente grava ANTES da renomeação, p/ acompanhar a
         # pasta (flush depois recriaria a pasta antiga).
         await self._descarregar_report()
+        await self._descarregar_indice()
         if single.success:
             # Sem qualidade conhecida, _corrigir_pasta tira a tag
             # provisória [FLAC] em vez de deixá-la órfã.
@@ -5516,6 +5755,7 @@ class Downloader:
                     grupos[chave] = (album_item, pasta_item, [])
                 grupos[chave][2].append(track_result)
             await self._descarregar_report()
+            await self._descarregar_indice()
             for album_item, pasta_item, resultados in grupos.values():
                 agregado_album = self._agregado_pasta(pasta_item, resultados)
                 pasta_final = pasta_item
@@ -5527,6 +5767,7 @@ class Downloader:
                     await self._salvar_canvas(pasta_final, album_item)
         try:
             await self._descarregar_report()
+            await self._descarregar_indice()
             await postprocess.finalize_report(folder, completo=result.ok)
             agregado_playlist = agregado_resultado(result)
             postprocess.atualizar_qualidade_report(

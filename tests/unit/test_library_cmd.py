@@ -112,7 +112,7 @@ def test_library_review_json_e_somente_leitura(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(
         library_report,
         "scan_directory",
-        lambda root: [
+        lambda root, *_a, **_k: [
             {
                 "path": str(music),
                 "folder": str(tmp_path),
@@ -178,7 +178,7 @@ def test_library_review_compara_catalogo_sem_aplicar(tmp_path, monkeypatch, caps
     monkeypatch.setattr(
         library_report,
         "scan_directory",
-        lambda _: [
+        lambda *_a, **_k: [
             {
                 "path": str(audio),
                 "folder": str(tmp_path),

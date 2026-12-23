@@ -717,12 +717,17 @@ def _diagnostico(campos: dict, capas: list, letras: dict) -> list:
 # --------------------------------------------------------------------------
 # Leitura completa de um arquivo
 # --------------------------------------------------------------------------
-def ler_arquivo(caminho: str) -> dict:
-    """Lê TUDO de um arquivo de áudio. Levanta a exceção original se ele é ilegível."""
+def ler_arquivo(caminho: str, audio: Any = None) -> dict:
+    """Lê TUDO de um arquivo de áudio. Levanta a exceção original se ele é ilegível.
+
+    ``audio`` é o objeto mutagen de um parse já feito (sessão do
+    inspect_audio): reaproveitar em vez de parsear de novo.
+    """
     from mutagen import File as MutagenFile
 
     ext = os.path.splitext(caminho)[1].lower()
-    audio = MutagenFile(caminho)
+    if audio is None:
+        audio = MutagenFile(caminho)
     if audio is None or getattr(audio, "info", None) is None:
         raise ValueError("Formato de áudio não reconhecido pelo mutagen.")
 
@@ -817,22 +822,48 @@ def listar_audios(pasta: str) -> list:
 # --------------------------------------------------------------------------
 # ffmpeg (opcional): integridade e volume (--completo)
 # --------------------------------------------------------------------------
-def verificar_integridade(caminho: str, timeout: int = 180) -> dict:
-    """Decodifica o arquivo inteiro. ok=None quando o ffmpeg não está disponível."""
+# Cache da passada combinada (integridade+volume numa decodificação):
+# completar() chama verificar_integridade e depois medir_volume; a
+# segunda reaproveita a passada da primeira em vez de decodificar o
+# arquivo inteiro outra vez. Chave = assinatura do arquivo.
+_cache_ffmpeg: dict[tuple, tuple[dict, Optional[dict]]] = {}
+
+
+def _assinatura_arquivo(caminho: str) -> tuple:
+    try:
+        info = os.stat(caminho)
+        return (os.path.abspath(caminho), info.st_mtime_ns, info.st_size)
+    except OSError:
+        return (os.path.abspath(caminho), None, None)
+
+
+def _passada_combinada(caminho: str, timeout: int) -> tuple[dict, Optional[dict], bool]:
+    """(integridade, volume, cacheável) numa decodificação só (ebur128).
+
+    ``-loglevel +level+info`` prefixa cada linha com o nível: erro de
+    decodificação vem como ``[error]``/``[fatal]``, o resumo do
+    ebur128 como ``[info]`` -- dá p/ julgar integridade e medir
+    volume da mesma passada. Timeout não cacheia (medir_volume pode
+    tentar com o prazo maior dele).
+    """
     from tidal_dl.auxiliares.utils import encontrar_binario
 
     ffmpeg = encontrar_binario("ffmpeg")
     if not ffmpeg:
-        return {"ok": None, "mensagem": "ffmpeg não encontrado"}
+        return {"ok": None, "mensagem": "ffmpeg não encontrado"}, None, True
     try:
         resultado = subprocess.run(
             [
                 ffmpeg,
                 "-nostdin",
-                "-v",
-                "error",
+                "-hide_banner",
+                "-nostats",
+                "-loglevel",
+                "+level+info",
                 "-i",
                 caminho,
+                "-filter_complex",
+                "ebur128=peak=true",
                 "-f",
                 "null",
                 "-",
@@ -843,14 +874,40 @@ def verificar_integridade(caminho: str, timeout: int = 180) -> dict:
             timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"ok": None, "mensagem": f"ffmpeg não respondeu: {exc}"}
-    if resultado.returncode == 0 and not (resultado.stderr or "").strip():
-        return {"ok": True, "mensagem": ""}
-    detalhe = (resultado.stderr or "").strip().splitlines()
-    return {
-        "ok": False,
-        "mensagem": detalhe[0] if detalhe else f"ffmpeg saiu com {resultado.returncode}",
-    }
+        return {"ok": None, "mensagem": f"ffmpeg não respondeu: {exc}"}, None, False
+    saida = resultado.stderr or ""
+    erros = [
+        linha.split("] ", 1)[-1].strip()
+        for linha in saida.splitlines()
+        if "[error]" in linha or "[fatal]" in linha
+    ]
+    if resultado.returncode == 0 and not erros:
+        integridade = {"ok": True, "mensagem": ""}
+    else:
+        integridade = {
+            "ok": False,
+            "mensagem": erros[0] if erros else f"ffmpeg saiu com {resultado.returncode}",
+        }
+    resumo = saida.rsplit("Summary:", 1)[-1] if "Summary:" in saida else ""
+    medidas: dict = {}
+    for chave, regex in _REGEXES_VOLUME.items():
+        achou = regex.search(resumo)
+        if achou:
+            texto = achou.group(1)
+            medidas[chave] = None if texto == "-inf" else float(texto)
+    return integridade, (medidas or None), True
+
+
+def verificar_integridade(caminho: str, timeout: int = 180) -> dict:
+    """Decodifica o arquivo inteiro. ok=None quando o ffmpeg não está disponível."""
+    chave = _assinatura_arquivo(caminho)
+    guardado = _cache_ffmpeg.get(chave)
+    if guardado is not None:
+        return dict(guardado[0])
+    integridade, volume, cacheavel = _passada_combinada(caminho, timeout)
+    if cacheavel:
+        _cache_ffmpeg[chave] = (integridade, volume)
+    return integridade
 
 
 _NUM = r"(-?\d+(?:\.\d+)?|-inf)"
@@ -865,44 +922,17 @@ def medir_volume(caminho: str, timeout: int = 300) -> Optional[dict]:
     """Loudness integrado (LUFS), faixa dinâmica (LU) e pico (dBFS) via ffmpeg ebur128.
 
     None se o ffmpeg não existe, deu erro ou não devolveu o resumo.
+    Reaproveita a passada de ``verificar_integridade`` quando ela já
+    decodificou este arquivo (``--completo`` decodifica uma vez só).
     """
-    from tidal_dl.auxiliares.utils import encontrar_binario
-
-    ffmpeg = encontrar_binario("ffmpeg")
-    if not ffmpeg:
-        return None
-    try:
-        resultado = subprocess.run(
-            [
-                ffmpeg,
-                "-nostdin",
-                "-hide_banner",
-                "-nostats",
-                "-i",
-                caminho,
-                "-filter_complex",
-                "ebur128=peak=true",
-                "-f",
-                "null",
-                "-",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=timeout,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    saida = resultado.stderr or ""
-    # só o bloco "Summary" (o resto são medições a cada 100 ms)
-    resumo = saida.rsplit("Summary:", 1)[-1] if "Summary:" in saida else ""
-    medidas: dict = {}
-    for chave, regex in _REGEXES_VOLUME.items():
-        achou = regex.search(resumo)
-        if achou:
-            texto = achou.group(1)
-            medidas[chave] = None if texto == "-inf" else float(texto)
-    return medidas or None
+    chave = _assinatura_arquivo(caminho)
+    guardado = _cache_ffmpeg.get(chave)
+    if guardado is not None:
+        return dict(guardado[1]) if guardado[1] is not None else None
+    integridade, volume, cacheavel = _passada_combinada(caminho, timeout)
+    if cacheavel:
+        _cache_ffmpeg[chave] = (integridade, volume)
+    return volume
 
 
 def completar(dados: dict) -> dict:

@@ -15,6 +15,8 @@ registro cujo caminho sumiu do disco é descartado sozinho.
 from __future__ import annotations
 
 import os
+import sqlite3
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from ultra_core.biblioteca import dedup as _dedup
@@ -120,10 +122,137 @@ async def a_mark_downloaded(path: str, item_id: Any, media_type: str, **kw: Any)
     await _dedup.a_mark_downloaded(path, item_id, media_type, **kw)
 
 
+# -- lote (ponte local p/ o ultra-core 0.9.4, que não expõe lote) ----------
+# Se um núcleo futuro expuser a API, ela é usada; a reserva local mantém
+# EXATAMENTE a semântica do 0.9.4: upsert estreito (None nunca apaga),
+# downloaded_at omitido vira agora, registro com caminho sumido é
+# descartado, maior qualidade gravada vence na leitura.
+
+_CAMPOS_MARCA = (
+    "file_format",
+    "quality_met",
+    "bit_depth",
+    "sampling_rate",
+    "saved_path",
+    "status",
+    "url",
+    "artist",
+    "album",
+    "title",
+    "release_date",
+    "downloaded_at",
+)
+
+
+def caminhos_baixados(path: str, item_ids: Any, media_type: str = "track") -> dict[str, str]:
+    """``{id: saved_path}`` de vários itens numa consulta só.
+
+    Equivale a ``is_downloaded(path, id, media_type)`` por item
+    (qualidade 0): maior qualidade gravada, caminho sumido descarta o
+    registro e fica de fora.
+    """
+    ids = [str(i) for i in dict.fromkeys(item_ids)]
+    if not ids or not os.path.isfile(path):
+        return {}
+    funcao_nucleo = getattr(_dedup, "caminhos_baixados", None) or getattr(
+        _dedup, "is_downloaded_lote", None
+    )
+    if funcao_nucleo is not None:
+        return dict(funcao_nucleo(path, ids, media_type))
+    _garantir_schema(path)
+    achados: dict[str, tuple[int, str]] = {}
+    with sqlite3.connect(path) as conn:
+        for inicio in range(0, len(ids), 500):
+            bloco = ids[inicio : inicio + 500]
+            marcas = ", ".join("?" for _ in bloco)
+            linhas = conn.execute(
+                f"SELECT id, quality, saved_path FROM downloads "
+                f"WHERE media_type=? AND id IN ({marcas}) ORDER BY quality DESC",
+                [media_type, *bloco],
+            ).fetchall()
+            for item_id, qualidade, salvo in linhas:
+                achados.setdefault(str(item_id), (int(qualidade or 0), salvo or ""))
+        sumidos = [
+            (item_id, media_type, qualidade)
+            for item_id, (qualidade, salvo) in achados.items()
+            if salvo and not os.path.exists(salvo)
+        ]
+        if sumidos:
+            conn.executemany(
+                "DELETE FROM downloads WHERE id=? AND media_type=? AND quality=?", sumidos
+            )
+            for item_id, _tipo, _qualidade in sumidos:
+                achados.pop(item_id, None)
+    return {item_id: salvo for item_id, (_q, salvo) in achados.items()}
+
+
+def mark_downloaded_lote(path: str, registros: list[dict[str, Any]]) -> None:
+    """Grava vários registros numa conexão/transação (``executemany``).
+
+    Cada registro: ``item_id`` (ou ``id``), ``media_type``, ``quality``
+    e os campos opcionais de :func:`mark_downloaded`. Agrupa por
+    conjunto de colunas presentes p/ o upsert estreito continuar
+    exato: campo ``None``/ausente nunca apaga o gravado.
+    """
+    if not registros:
+        return
+    funcao_nucleo = getattr(_dedup, "mark_downloaded_lote", None)
+    if funcao_nucleo is not None:
+        funcao_nucleo(path, registros, vocabulario=VOCABULARIO_BIBLIOTECA)
+        return
+    agora = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    # Só sequências CONSECUTIVAS com o mesmo conjunto de colunas:
+    # agrupar o lote inteiro reordenava gravações da mesma faixa e a
+    # cópia errada vencia no caminho gravado.
+    grupos: list[tuple[tuple[str, ...], list[list[Any]]]] = []
+    for registro in registros:
+        valores: dict[str, Any] = {}
+        for campo in _CAMPOS_MARCA:
+            valor = registro.get(campo)
+            if campo == "downloaded_at" and valor is None:
+                valor = agora
+            if valor is not None:
+                valores[campo] = valor
+        colunas = tuple(valores)
+        parametros = [
+            str(registro.get("item_id", registro.get("id"))),
+            str(registro.get("media_type") or "album"),
+            int(registro.get("quality") or 0),
+            *valores.values(),
+        ]
+        if grupos and grupos[-1][0] == colunas:
+            grupos[-1][1].append(parametros)
+        else:
+            grupos.append((colunas, [parametros]))
+
+    def gravar() -> None:
+        with sqlite3.connect(path) as conn:
+            for colunas, parametros in grupos:
+                todas = ["id", "media_type", "quality", *colunas]
+                marcas = ", ".join("?" for _ in todas)
+                atualizacoes = ", ".join(f"{c}=excluded.{c}" for c in colunas)
+                conn.executemany(
+                    f"INSERT INTO downloads ({', '.join(todas)}) VALUES ({marcas}) "
+                    f"ON CONFLICT(id, media_type, quality) DO UPDATE SET {atualizacoes}",
+                    parametros,
+                )
+
+    init_db(path)
+    try:
+        gravar()
+    except sqlite3.Error:
+        # Mesmo contrato do núcleo: inicializa de verdade e tenta uma
+        # vez mais; erro persistente propaga.
+        init_db(path)
+        gravar()
+
+
 __all__ = [
     "DEDUP_SCHEMA_VERSION",
     "a_is_downloaded",
     "a_mark_downloaded",
+    "caminhos_baixados",
+    "mark_downloaded_lote",
     "create_db",
     "get_record",
     "get_stats",

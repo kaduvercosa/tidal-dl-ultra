@@ -73,13 +73,18 @@ def _info_audio(file_path: str) -> tuple[Optional[int], Optional[float]]:
 
 
 def _read_local_tags(file_path: str) -> dict:
-    """IDs e metadados do arquivo usados na reconstrução (roda em thread)."""
-    from ultra_core.tags import ler_tags
+    """IDs e metadados do arquivo usados na reconstrução (roda em thread).
 
+    Um parse só (sessão local): tags + qualidade/bitrate juntos --
+    antes eram ler_tags + sondar_qualidade e, p/ não-FLAC, um segundo
+    probe em série no laço principal (_qualidade_inferida).
+    """
     from tidal_dl.tags.metadata import vocabulario_tidal
+    from tidal_dl.tags.sessao import abrir_audio
 
-    tags = ler_tags(file_path, vocabulario_tidal())
-    bit_depth, sampling_rate = _info_audio(file_path)
+    aberto = abrir_audio(file_path, vocabulario=vocabulario_tidal())
+    tags = aberto.tags
+    qualidade = aberto.qualidade
     return {
         "track_id": _primeiro(tags, "TIDALTRACKID") or None,
         "album_id": _primeiro(tags, "TIDALALBUMID") or None,
@@ -88,19 +93,24 @@ def _read_local_tags(file_path: str) -> dict:
         "album": _primeiro(tags, "ALBUM"),
         "title": _primeiro(tags, "TITLE"),
         "release_date": _primeiro(tags, "DATE", "YEAR"),
-        "bit_depth": bit_depth,
-        "sampling_rate": sampling_rate,
+        "bit_depth": qualidade.bits if qualidade else None,
+        "sampling_rate": (qualidade.taxa_hz / 1000.0) if qualidade and qualidade.taxa_hz else None,
+        "bitrate_kbps": qualidade.bitrate_kbps if qualidade else None,
     }
 
 
-def _qualidade_inferida(file_path: str, bit_depth: Optional[int]) -> int:
+def _qualidade_inferida(
+    file_path: str, bit_depth: Optional[int], bitrate_kbps: Optional[int] = None
+) -> int:
     """Tier do dedup (0-4) a partir do arquivo: o que ele é, não o teto."""
     if file_path.lower().endswith(".flac"):
         return 4 if (bit_depth or 0) > 16 else 2
-    from tidal_dl.tags.qualidade import sondar_qualidade
+    if bitrate_kbps is None:
+        from tidal_dl.tags.qualidade import sondar_qualidade
 
-    qualidade = sondar_qualidade(file_path)
-    if qualidade is not None and qualidade.bitrate_kbps is not None and qualidade.bitrate_kbps <= 96:
+        qualidade = sondar_qualidade(file_path)
+        bitrate_kbps = qualidade.bitrate_kbps if qualidade is not None else None
+    if bitrate_kbps is not None and bitrate_kbps <= 96:
         return 0
     return 1  # AAC/MP3 acima de 96 kbps: tier HIGH do dedup
 
@@ -125,9 +135,17 @@ async def _buscar_por_isrc(api: Any, isrc: str) -> Optional[dict]:
 
 
 def _gravar_marcas(db_path: str, marcas: list) -> None:
-    """Grava os registros do dedup em lote, numa thread só (sem hop/arquivo)."""
-    for item_id, media_type, kwargs in marcas:
-        dbm.mark_downloaded(db_path, item_id, media_type, **kwargs)
+    """Grava os registros do dedup em lote: uma conexão/transação.
+
+    Antes cada marca abria conexão/transação própria no núcleo.
+    """
+    dbm.mark_downloaded_lote(
+        db_path,
+        [
+            {"item_id": item_id, "media_type": media_type, **kwargs}
+            for item_id, media_type, kwargs in marcas
+        ],
+    )
 
 
 def _ler_tags_seguro(file_path: str) -> tuple:
@@ -173,6 +191,9 @@ async def sync_database(
 
     added_albums: set[str] = set()
     api_indisponivel = False
+    # ISRC repetido (mesma faixa em pastas/qualidades) não busca de
+    # novo nem dorme de novo; resultado negativo também fica.
+    cache_isrc: dict[str, Optional[dict]] = {}
 
     try:
         for file_path, (dados, erro_leitura) in zip(all_files, leituras, strict=False):
@@ -192,22 +213,29 @@ async def sync_database(
                                 f"Sem login no Tidal para buscar por ISRC ({exc}); restaurando só pelas tags."
                             )
                     if api is not None:
-                        ui.info(f"ID local ausente. Buscando via API (ISRC: {dados['isrc']})...")
-                        achado = await _buscar_por_isrc(api, dados["isrc"])
+                        chave_isrc = dados["isrc"].casefold()
+                        if chave_isrc in cache_isrc:
+                            achado = cache_isrc[chave_isrc]
+                        else:
+                            ui.info(
+                                f"ID local ausente. Buscando via API (ISRC: {dados['isrc']})..."
+                            )
+                            achado = await _buscar_por_isrc(api, dados["isrc"])
+                            cache_isrc[chave_isrc] = achado
+                            # Intervalo entre chamadas reais, igual ao qobuz.
+                            await sleep(0.2)
                         if achado:
                             track_id = achado["track_id"]
                             album_id = album_id or achado["album_id"]
                             dados["artist"] = dados["artist"] or achado["artist"]
                             dados["album"] = dados["album"] or achado["album"]
                             dados["title"] = dados["title"] or achado["title"]
-                        # Intervalo entre chamadas, igual ao qobuz.
-                        await sleep(0.2)
 
                 if not track_id and not album_id:
                     resumo["sem_id"] += 1
                     continue
 
-                quality = _qualidade_inferida(file_path, dados["bit_depth"])
+                quality = _qualidade_inferida(file_path, dados["bit_depth"], dados.get("bitrate_kbps"))
                 file_format = os.path.splitext(file_path)[1].lstrip(".").upper()
                 if track_id:
                     marcas.append(

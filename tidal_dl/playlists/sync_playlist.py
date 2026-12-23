@@ -54,9 +54,9 @@ _PASTAS_IGNORADAS = {PASTA_REMOVIDAS, "_duplicatas"}
 def _ler_tags(path: str) -> dict[str, str]:
     """ID/ISRC/título/artista do arquivo (vazios se não der para ler)."""
     try:
-        from ultra_core.tags import ler_tags
+        from tidal_dl.tags.sessao import abrir_audio
 
-        tags = ler_tags(path)
+        tags = abrir_audio(path).tags
     except Exception as exc:
         logger.debug("Falha ao ler tags de %s: %s", path, exc)
         return {"id": "", "isrc": "", "title": "", "artist": ""}
@@ -73,22 +73,30 @@ def _ler_tags(path: str) -> dict[str, str]:
     }
 
 
-def _scan_local_tracks(directory: str) -> tuple[dict[str, list[str]], list[str]]:
-    """``({id_tidal: [caminhos]}, [sem_tag])`` varrendo a pasta recursivo."""
+def _scan_local_tracks(
+    directory: str,
+) -> tuple[dict[str, list[str]], list[str], dict[str, dict[str, str]]]:
+    """``({id: [caminhos]}, [sem_tag], {sem_tag: info})`` numa varredura só.
+
+    A info dos sem-tag (ISRC/título/artista) já sai deste parse: o
+    casamento sem tag não relê o arquivo uma segunda vez.
+    """
     local: dict[str, list[str]] = {}
     sem_tag: list[str] = []
+    infos: dict[str, dict[str, str]] = {}
     for root, dirs, files in os.walk(directory):
         dirs[:] = [d for d in dirs if d not in _PASTAS_IGNORADAS]
         for fname in sorted(files):
             if not fname.lower().endswith(EXTENSOES):
                 continue
             fpath = os.path.join(root, fname)
-            track_id = _ler_tags(fpath)["id"]
-            if track_id.isdigit():
-                local.setdefault(track_id, []).append(fpath)
+            info = _ler_tags(fpath)
+            if info["id"].isdigit():
+                local.setdefault(info["id"], []).append(fpath)
             else:
                 sem_tag.append(fpath)
-    return local, sem_tag
+                infos[fpath] = info
+    return local, sem_tag, infos
 
 
 # ------------------------------------------------- reconhecimento sem tag
@@ -111,37 +119,59 @@ def _artista_confere(artista_local: str, aceitos: set[str]) -> bool:
     return any(chave_texto(parte) in aceitos for parte in partes)
 
 
-def _casar_sem_tag(arquivos: list[str], pendentes: dict[str, Track]) -> dict[str, str]:
+def _casar_sem_tag(
+    arquivos: list[str],
+    pendentes: dict[str, Track],
+    infos: Optional[dict[str, dict[str, str]]] = None,
+) -> dict[str, str]:
     """``{id_remoto: caminho}`` dos sem-tag que já são faixas pendentes.
 
     1) ISRC igual (identifica a gravação). 2) Título E artista iguais
     depois de normalizar: título sozinho não basta. Um arquivo só
-    serve para uma faixa.
+    serve para uma faixa. Índices por ISRC e por título normalizado:
+    o casamento é linear, não pendentes x arquivos com normalização
+    repetida a cada par. A ordem de desempate é a de antes (arquivos
+    ordenados, ISRC antes de título/artista, pendentes na ordem dada).
     """
-    infos = {caminho: _ler_tags(caminho) for caminho in sorted(arquivos)}
+    if infos is None:
+        infos = {caminho: _ler_tags(caminho) for caminho in sorted(arquivos)}
+    por_isrc: dict[str, list[str]] = {}
+    por_titulo: dict[str, list[str]] = {}
+    for caminho in sorted(arquivos):
+        info = infos.get(caminho) or {}
+        isrc = normalizar_isrc(info.get("isrc"))
+        if isrc:
+            por_isrc.setdefault(isrc, []).append(caminho)
+        titulo = chave_texto(info.get("title"))
+        if titulo:
+            por_titulo.setdefault(titulo, []).append(caminho)
     usados: set[str] = set()
     casados: dict[str, str] = {}
     for tid, item in pendentes.items():
-        caminho = _arquivo_da_faixa(item, infos, usados)
-        if caminho:
-            casados[tid] = caminho
-            usados.add(caminho)
+        escolhido: str | None = None
+        isrc = normalizar_isrc(item.isrc)
+        if isrc:
+            escolhido = next((c for c in por_isrc.get(isrc, []) if c not in usados), None)
+        if escolhido is None:
+            artistas = _artistas_aceitos(item)
+            candidatos: list[str] = []
+            vistos: set[str] = set()
+            for titulo in _titulos_aceitos(item):
+                for candidato in por_titulo.get(titulo, []):
+                    if candidato not in vistos:
+                        vistos.add(candidato)
+                        candidatos.append(candidato)
+            # Desempate igual ao de antes: primeiro arquivo ordenado.
+            for candidato in sorted(candidatos):
+                if candidato in usados:
+                    continue
+                if _artista_confere((infos.get(candidato) or {}).get("artist", ""), artistas):
+                    escolhido = candidato
+                    break
+        if escolhido:
+            casados[tid] = escolhido
+            usados.add(escolhido)
     return casados
-
-
-def _arquivo_da_faixa(item: Track, infos: dict[str, dict[str, str]], usados: set[str]) -> Optional[str]:
-    isrc = normalizar_isrc(item.isrc)
-    if isrc:
-        for caminho, info in infos.items():
-            if caminho not in usados and normalizar_isrc(info["isrc"]) == isrc:
-                return caminho
-    titulos, artistas = _titulos_aceitos(item), _artistas_aceitos(item)
-    for caminho, info in infos.items():
-        if caminho in usados:
-            continue
-        if chave_texto(info["title"]) in titulos and _artista_confere(info["artist"], artistas):
-            return caminho
-    return None
 
 
 # --------------------------------------------------------------------- links
@@ -165,9 +195,11 @@ def _valid_links(folder: str) -> dict[str, str]:
     return out
 
 
-def _remove_link(folder: str, track_id: str) -> None:
+def _remove_links(folder: str, track_ids: Any) -> None:
+    """Remove vários links com UMA leitura e UMA gravação do JSON."""
     links = _load_links(folder)
-    if links.pop(str(track_id), None) is None:
+    removidos = [links.pop(str(track_id), None) for track_id in track_ids]
+    if all(valor is None for valor in removidos):
         return
     path = os.path.join(folder, LINKS_FILENAME)
     if not links:
@@ -181,6 +213,10 @@ def _remove_link(folder: str, track_id: str) -> None:
         json.dump({"links": links}, f, ensure_ascii=False, indent=2)
         f.write("\n")
     os.replace(tmp, path)
+
+
+def _remove_link(folder: str, track_id: str) -> None:
+    _remove_links(folder, [track_id])
 
 
 def _rebase_if_under_root(path: str, old_root: str, new_root: str) -> str:
@@ -211,27 +247,71 @@ def _rebase_target(path: str, old_root: str, new_root: str) -> str:
 
 
 # ------------------------------------------------------------------ remoção
-def _destino_livre(pasta: str, nome: str) -> str:
+def _destino_livre(pasta: str, nome: str, ocupados: Optional[set[str]] = None) -> str:
+    """Nome livre em ``pasta``; com ``ocupados`` (chaves de colisão já lá), sem stat por candidato."""
     base, ext = os.path.splitext(nome)
-    candidato = os.path.join(pasta, nome)
+    candidato_nome = nome
     n = 2
-    while os.path.exists(candidato):
-        candidato = os.path.join(pasta, f"{base} ({n}){ext}")
+    # ``ocupados`` já vem como CHAVES de colisão (caixa/NFC-NFD),
+    # construídas uma vez pelo chamador: em volume que ignora caixa,
+    # "Demo.flac" arquivado bloqueia "demo.flac" (grafia literal
+    # sobrescreveria), sem renormalizar o destino a cada faixa.
+    from tidal_dl.compatibilidade.plataforma import chave_colisao
+
+    while (
+        chave_colisao(candidato_nome) in ocupados
+        if ocupados is not None
+        else os.path.exists(os.path.join(pasta, candidato_nome))
+    ):
+        candidato_nome = f"{base} ({n}){ext}"
         n += 1
-    return candidato
+    if ocupados is not None:
+        ocupados.add(chave_colisao(candidato_nome))
+    return os.path.join(pasta, candidato_nome)
 
 
-def _mover_para_removidas(folder: str, path: str) -> bool:
+def _mover_para_removidas(
+    folder: str, path: str, ocupados: Optional[set[str]] = None
+) -> bool:
     """Move o órfão (e o .lrc ao lado) para ``_removidas/``; nada é apagado."""
     destino_dir = os.path.join(folder, PASTA_REMOVIDAS)
     ok = True
-    for origem in (path, os.path.splitext(path)[0] + ".lrc"):
-        if not os.path.isfile(origem):
-            continue
+    # Um nome-base livre p/ o PAR áudio+.lrc: escolher separado
+    # arquivava "demo (2).flac" com "demo.lrc" e a letra se perdia
+    # do áudio (a leitura procura pelo nome-base do áudio).
+    origens = [o for o in (path, os.path.splitext(path)[0] + ".lrc") if os.path.isfile(o)]
+    if not origens:
+        return ok
+    try:
+        os.makedirs(destino_dir, exist_ok=True)
+    except OSError as exc:
+        ui.error(f"Falha ao mover {path}: {exc}")
+        return False
+    from tidal_dl.compatibilidade.plataforma import chave_colisao
+
+    base_audio = os.path.splitext(os.path.basename(path))[0]
+    # Cada origem guarda a própria extensão: se o áudio já saiu
+    # (ex.: symlink quebrado após arquivar o alvo) e só resta o
+    # .lrc, a letra arquiva como .lrc, nunca com extensão de áudio.
+    extensoes = [os.path.splitext(origem)[1] for origem in origens]
+    candidato_base = base_audio
+    n = 2
+    while True:
+        nomes = [candidato_base + ext for ext in extensoes]
+        if ocupados is not None:
+            livre = all(chave_colisao(nome) not in ocupados for nome in nomes)
+        else:
+            livre = all(not os.path.exists(os.path.join(destino_dir, nome)) for nome in nomes)
+        if livre:
+            break
+        candidato_base = f"{base_audio} ({n})"
+        n += 1
+    if ocupados is not None:
+        for nome in nomes:
+            ocupados.add(chave_colisao(nome))
+    for origem, nome in zip(origens, nomes, strict=True):
         try:
-            os.makedirs(destino_dir, exist_ok=True)
-            destino = _destino_livre(destino_dir, os.path.basename(origem))
-            shutil.move(origem, destino)
+            shutil.move(origem, os.path.join(destino_dir, nome))
             ui.detail(f"[-] Movido para {PASTA_REMOVIDAS}/: {os.path.basename(origem)}")
         except OSError as exc:
             ui.error(f"Falha ao mover {origem}: {exc}")
@@ -240,18 +320,33 @@ def _mover_para_removidas(folder: str, path: str) -> bool:
 
 
 def _clean_empty_dirs(base: str) -> None:
-    """Remove subpastas vazias deixadas pela sincronização."""
-    for root, dirs, _files in os.walk(base, topdown=False):
+    """Remove subpastas vazias deixadas pela sincronização.
+
+    A foto do walk já diz quem tem arquivo/subpasta: sem ``listdir``
+    por pasta. De baixo para cima, pasta cuja subpasta acabou de sair
+    também sai se não tiver arquivo.
+    """
+    entradas = list(os.walk(base, topdown=False))
+    por_pasta = {root: (dirs, files) for root, dirs, files in entradas}
+    removidas: set[str] = set()
+    for root, dirs, _files in entradas:
         for d in dirs:
             if d in _PASTAS_IGNORADAS:
                 continue
             dir_path = os.path.join(root, d)
+            # Vazia = sem arquivos e toda subpasta dela já removida.
+            sub = por_pasta.get(dir_path)
+            if sub is not None and (
+                sub[1] or any(os.path.join(dir_path, s) not in removidas for s in sub[0])
+            ):
+                continue
             try:
-                if not os.listdir(dir_path):
-                    os.rmdir(dir_path)
-                    ui.detail(f"[-] Diretório vazio removido: {os.path.relpath(dir_path, base)}")
+                os.rmdir(dir_path)
             except OSError:
                 logger.debug("Não limpou o diretório %s", dir_path, exc_info=True)
+                continue
+            removidas.add(dir_path)
+            ui.detail(f"[-] Diretório vazio removido: {os.path.relpath(dir_path, base)}")
 
 
 # --------------------------------------------------------------------- fluxo
@@ -336,7 +431,9 @@ async def sync_playlist(
         return False
 
     ui.step("[2/4] Escaneando pasta local...")
-    local_tracks, sem_tag = await asyncio.to_thread(_scan_local_tracks, target)
+    _scan = await asyncio.to_thread(_scan_local_tracks, target)
+    local_tracks, sem_tag = _scan[0], _scan[1]
+    infos_sem_tag = _scan[2] if len(_scan) > 2 else None
     ui.detail(
         f"Encontradas {sum(len(v) for v in local_tracks.values())} faixas com tag TIDALTRACKID localmente."
     )
@@ -355,7 +452,7 @@ async def sync_playlist(
     reconhecidos: dict[str, str] = {}
     if sem_tag and to_download_ids:
         pendentes = {tid: remote[tid] for tid in sorted(to_download_ids)}
-        reconhecidos = await asyncio.to_thread(_casar_sem_tag, sem_tag, pendentes)
+        reconhecidos = await asyncio.to_thread(_casar_sem_tag, sem_tag, pendentes, infos_sem_tag)
         if reconhecidos:
             ui.detail(
                 f"{len(reconhecidos)} arquivo(s) sem tag reconhecido(s) por "
@@ -393,8 +490,7 @@ async def sync_playlist(
     ordem = list(remote.values())
 
     if not to_download_ids and not orphan_files:
-        for tid in orphan_links:
-            _remove_link(target, tid)
+        _remove_links(target, orphan_links)
         if not tidal.settings.no_m3u:
             tidal.downloader.escrever_m3u8(
                 target,
@@ -478,13 +574,19 @@ async def sync_playlist(
     if not downloads_ok:
         ui.warn("Remoções canceladas porque nem todas as faixas novas foram baixadas com sucesso.")
     else:
+        destino_dir = os.path.join(target, PASTA_REMOVIDAS)
+        from tidal_dl.compatibilidade.plataforma import chave_colisao
+
+        try:
+            ocupados = {chave_colisao(nome) for nome in os.listdir(destino_dir)}
+        except OSError:
+            ocupados = set()
         for path in orphan_files:
-            if _mover_para_removidas(target, path):
+            if _mover_para_removidas(target, path, ocupados):
                 removed += 1
             else:
                 removals_ok = False
-        for tid in orphan_links:
-            _remove_link(target, tid)
+        _remove_links(target, orphan_links)
         await asyncio.to_thread(_clean_empty_dirs, target)
 
     ap.emitir(

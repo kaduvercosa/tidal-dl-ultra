@@ -67,3 +67,5 @@ quebra, copiar a versão segmentada pegaria só um pedaço).
 - `inspect ARQUIVO --abrir DESTINO` — abre o link gravado no arquivo
   (`tidal`, `album`, `artista`, `qobuz`, `apple`, `apple-album`); se não
   conseguir abrir, mostra o link no painel LINKS para tocar/copiar.
+
+> Desempenho (2026-12-23, sem lançamento): leitura em sessão única (um parse por arquivo), progresso append-only com resume após crash e varreduras em lote/inventário único — mesmo comportamento e mesma saída, menos releituras em bibliotecas grandes.

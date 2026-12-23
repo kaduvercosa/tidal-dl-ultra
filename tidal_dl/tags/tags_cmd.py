@@ -722,6 +722,7 @@ def processar_arquivo(
     settings: Any = None,
     calcular_replaygain: bool = False,
     replaygain_tolerante: bool = False,
+    antes_conhecido: dict | None = None,
 ) -> ResultadoArquivo:
     """Normalização local (sem rede) de um arquivo: lê, diffa e regrava.
 
@@ -734,7 +735,9 @@ def processar_arquivo(
     from ultra_core.tags import gravar_tags, ler_tags  # noqa: PLC0415
 
     vocabulario = vocabulario_tidal()
-    antes = ler_tags(path, vocabulario)
+    # Pré-varredura já leu (assinatura conferida por quem chama):
+    # não reler o arquivo só p/ normalizar.
+    antes = antes_conhecido if antes_conhecido is not None else ler_tags(path, vocabulario)
     ext = os.path.splitext(path)[1].lower()
     dicionario = _dicionario_normalizacao(antes, settings)
     for chave in _campos_desligados(settings):
@@ -990,6 +993,7 @@ class _CacheAlbuns:
         self._albuns: dict[int, Any] = {}
         self._faixas: dict[int, list] = {}
         self._tracks: dict[int, Any] = {}
+        self._indices_faixas: dict[int, tuple[dict, dict]] = {}
         self._locks: dict[tuple[str, int], asyncio.Lock] = {}
 
     async def _obter(self, tipo: str, ident: int, cache: dict, buscar: Any) -> Any:
@@ -1009,19 +1013,43 @@ class _CacheAlbuns:
     async def track(self, track_id: int) -> Any:
         return await self._obter("track", track_id, self._tracks, self.api.get_track)
 
+    def indice_faixas(self, album_id: int, faixas: list) -> tuple[dict, dict]:
+        """Índice (disco,número)/título das faixas, montado uma vez por álbum.
 
-def _casar_faixa(faixas: list, antes: dict[str, list[str]]) -> Optional[Any]:
+        ``_casar_faixa`` varria a lista inteira por arquivo sem ID.
+        Primeira ocorrência vence, como na varredura linear.
+        """
+        guardado = self._indices_faixas.get(album_id)
+        if guardado is not None:
+            return guardado
+        por_posicao: dict[tuple[int, int], Any] = {}
+        por_titulo: dict[str, Any] = {}
+        for faixa in faixas:
+            if faixa.track_number:
+                por_posicao.setdefault((faixa.volume_number or 1, faixa.track_number), faixa)
+            titulo = faixa.full_title.strip().casefold()
+            if titulo:
+                por_titulo.setdefault(titulo, faixa)
+        indice = (por_posicao, por_titulo)
+        self._indices_faixas[album_id] = indice
+        return indice
+
+
+def _casar_faixa(
+    faixas: list, antes: dict[str, list[str]], indice: tuple[dict, dict] | None = None
+) -> Optional[Any]:
     """Faixa do álbum que casa com as tags locais (número/disco ou título)."""
-
-    def _int(chave: str) -> Optional[int]:
-        return _int_tag(antes, chave)
-
-    numero, disco = _int("TRACKNUMBER"), _int("DISCNUMBER") or 1
+    numero, disco = _int_tag(antes, "TRACKNUMBER"), _int_tag(antes, "DISCNUMBER") or 1
+    titulo = ((antes.get("TITLE") or [""])[0]).strip().casefold()
+    if indice is not None:
+        por_posicao, por_titulo = indice
+        if numero and (disco, numero) in por_posicao:
+            return por_posicao[(disco, numero)]
+        return por_titulo.get(titulo) if titulo else None
     if numero:
         for faixa in faixas:
             if faixa.track_number == numero and (faixa.volume_number or 1) == disco:
                 return faixa
-    titulo = ((antes.get("TITLE") or [""])[0]).strip().casefold()
     if titulo:
         for faixa in faixas:
             if faixa.full_title.strip().casefold() == titulo:
@@ -1062,7 +1090,7 @@ def _linha_capa(resultado: ResultadoArquivo) -> str:
     return _CAPA_LINHAS.get(resultado.capa_outcome, "não pesquisada")
 
 
-def _decidir_capa(path: str, candidata: bytes, force: bool) -> tuple:
+def _decidir_capa(path: str, candidata: bytes, force: bool, dimensoes_existentes: list | None = None) -> tuple:
     """(trocar, outcome, detalhe): política conservadora do qobuz.
 
     Sem capa atual, a candidata entra. Com capa atual, só troca se tiver
@@ -1086,13 +1114,20 @@ def _decidir_capa(path: str, candidata: bytes, force: bool) -> tuple:
         )
     if force:
         return True, "replaced", "troca forçada (sem comparar com a atual)"
-    existentes = capas_embutidas(path)
-    if not existentes:
-        return True, "replaced", ""
+    if dimensoes_existentes is not None:
+        # Dimensões da pré-varredura (bytes descartados): não reler o
+        # arquivo só p/ comparar a capa. [] = sem capa embutida.
+        if not dimensoes_existentes:
+            return True, "replaced", ""
+        existentes_dims = dimensoes_existentes
+    else:
+        existentes = capas_embutidas(path)
+        if not existentes:
+            return True, "replaced", ""
+        existentes_dims = [dimensoes_imagem(dados) for dados in existentes]
     areas = []
     existente_quadrada = False
-    for dados in existentes:
-        dims = dimensoes_imagem(dados)
+    for dims in existentes_dims:
         if not dims:
             return (
                 False,
@@ -1237,19 +1272,28 @@ async def _processar_com_api(
     cache_generos: Any = None,
     calcular_replaygain: bool = False,
     replaygain_tolerante: bool = False,
+    antes_conhecido: dict | None = None,
+    dimensoes_capas: list | None = None,
 ) -> ResultadoArquivo:
     """Retagueia um arquivo pela API; sem ID identificável, normaliza local."""
     from ultra_core.tags import gravar_tags, ler_tags  # noqa: PLC0415
 
     vocabulario = vocabulario_tidal()
-    antes = await executores.rodar("pos", ler_tags, path, vocabulario)
+    # Tags da pré-varredura (assinatura conferida por quem chama):
+    # o processamento não relê o que a varredura acabou de ler.
+    antes = (
+        antes_conhecido
+        if antes_conhecido is not None
+        else await executores.rodar("pos", ler_tags, path, vocabulario)
+    )
     track_id, album_id = extrair_ids(antes)
     track = None
     if track_id:
         track = await cache.track(track_id)
         album_id = track.album_id or album_id
     elif album_id:
-        track = _casar_faixa(await cache.faixas(album_id), antes)
+        faixas_album = await cache.faixas(album_id)
+        track = _casar_faixa(faixas_album, antes, cache.indice_faixas(album_id, faixas_album))
     if track is None or not album_id:
         if modo == "covers":
             # Só capas sem ID: nada a validar na Apple e nenhuma tag é
@@ -1268,7 +1312,7 @@ async def _processar_com_api(
 
         async def _gravar_local() -> ResultadoArquivo:
             snap = (
-                await executores.rodar("pos", diario.snapshot, path)
+                await executores.rodar("pos", diario.snapshot, path, antes)
                 if diario is not None and not dry_run
                 else None
             )
@@ -1280,6 +1324,7 @@ async def _processar_com_api(
                 settings=settings,
                 calcular_replaygain=calcular_replaygain,
                 replaygain_tolerante=replaygain_tolerante,
+                antes_conhecido=antes,
             )
             if diario is not None and not dry_run:
                 await executores.rodar("pos", diario.record, snap)
@@ -1363,7 +1408,9 @@ async def _processar_com_api(
         except Exception as exc:  # noqa: BLE001 -- capa é bônus, não derruba
             dados, fonte, motivo, falha = None, None, f"{type(exc).__name__}: {exc}", "error"
         if dados:
-            trocar, outcome, detalhe = await executores.rodar("pos", _decidir_capa, path, dados, force_covers)
+            trocar, outcome, detalhe = await executores.rodar(
+                "pos", _decidir_capa, path, dados, force_covers, dimensoes_capas
+            )
             if trocar:
                 capa_bytes, capa_fonte = dados, fonte or "Apple/iTunes"
         else:
@@ -1519,7 +1566,11 @@ async def _processar_com_api(
     if not dry_run and gravado:
 
         async def _gravar_api() -> None:
-            snap = await executores.rodar("pos", diario.snapshot, path) if diario is not None else None
+            snap = (
+                await executores.rodar("pos", diario.snapshot, path, antes)
+                if diario is not None
+                else None
+            )
             await executores.rodar(
                 "pos",
                 gravar_tags,
@@ -1730,6 +1781,8 @@ class _ItemRetro:
     path: str
     ordem: int  # posição na varredura original (desempate estável)
     tags: dict = field(default_factory=dict)  # tags da pré-varredura
+    assinatura: tuple | None = None  # (mtime_ns, tamanho) da pré-varredura
+    dimensoes_capas: list | None = None  # dimensões das capas (bytes fora)
     track_id: Optional[int] = None
     album_id: Optional[int] = None
     disco: int = 999
@@ -1768,14 +1821,26 @@ async def _pre_varredura(files: list[str], cache: Any, workers: int, run_limited
     ``--limit``/resume já cortaram ``files`` antes daqui, então o
     painel diz quantas faixas entraram de verdade.
     """
-    from ultra_core.tags import ler_tags  # noqa: PLC0415
-
     vocabulario = vocabulario_tidal()
+
+    def _sondar_sync(path: str) -> tuple[dict, tuple | None, list]:
+        # Um parse: tags + dimensões das capas (bytes descartados p/
+        # não reter a capa de todos os arquivos em memória).
+        from ultra_core.tags import dimensoes_imagem  # noqa: PLC0415
+
+        from tidal_dl.tags.sessao import abrir_audio  # noqa: PLC0415
+
+        info = os.stat(path)
+        aberto = abrir_audio(path, vocabulario=vocabulario)
+        dimensoes = [dimensoes_imagem(capa) for capa in aberto.capas]
+        return aberto.tags, (info.st_mtime_ns, info.st_size), dimensoes
 
     async def sondar(ordem: int, path: str) -> _ItemRetro:
         item = _ItemRetro(path=path, ordem=ordem)
         try:
-            item.tags = await executores.rodar("scan", ler_tags, path, vocabulario)
+            item.tags, item.assinatura, item.dimensoes_capas = await executores.rodar(
+                "scan", _sondar_sync, path
+            )
         except Exception:
             item.tags = {}
             return item
@@ -2188,6 +2253,18 @@ async def cmd_tags(
     async def processar(item: _ItemRetro) -> None:
         path = item.path
         index = item.indice
+        # Tags/dimensões da pré-varredura só valem se o arquivo não
+        # mudou desde lá (mtime+tamanho); mudou, o processamento relê.
+        antes_conhecido: dict | None = None
+        dimensoes_capas: list | None = None
+        if item.assinatura is not None:
+            try:
+                info = os.stat(path)
+                if (info.st_mtime_ns, info.st_size) == item.assinatura:
+                    antes_conhecido = item.tags
+                    dimensoes_capas = item.dimensoes_capas
+            except OSError:
+                pass
         try:
             if usar_api and cache is not None:
                 resultado = await _processar_com_api(
@@ -2203,13 +2280,19 @@ async def cmd_tags(
                     cache_generos=cache_generos,
                     calcular_replaygain=calcular_replaygain,
                     replaygain_tolerante=replaygain_tolerante,
+                    antes_conhecido=antes_conhecido,
+                    dimensoes_capas=dimensoes_capas,
                 )
             elif modo == "covers":
                 # Só capas sem API: nenhuma tag é regravada e a capa
                 # não é pesquisada (sem prova de identidade).
                 from ultra_core.tags import ler_tags  # noqa: PLC0415
 
-                antes = await executores.rodar("pos", ler_tags, path, vocabulario_tidal())
+                antes = (
+                    antes_conhecido
+                    if antes_conhecido is not None
+                    else await executores.rodar("pos", ler_tags, path, vocabulario_tidal())
+                )
                 resultado = ResultadoArquivo(
                     path=path,
                     rotulo=_rotulo(antes, path),
@@ -2223,7 +2306,7 @@ async def cmd_tags(
 
                 async def _gravar_offline() -> ResultadoArquivo:
                     snap = (
-                        await executores.rodar("pos", diario.snapshot, path)
+                        await executores.rodar("pos", diario.snapshot, path, antes_conhecido)
                         if diario is not None and not dry
                         else None
                     )
@@ -2235,6 +2318,7 @@ async def cmd_tags(
                         settings=settings,
                         calcular_replaygain=calcular_replaygain,
                         replaygain_tolerante=replaygain_tolerante,
+                        antes_conhecido=antes_conhecido,
                     )
                     if diario is not None and not dry:
                         await executores.rodar("pos", diario.record, snap)

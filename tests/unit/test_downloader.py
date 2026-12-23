@@ -97,7 +97,7 @@ def test_tags_sao_gravadas_no_arquivo_final_e_nao_no_temporario(tmp_path, monkey
     sc = Scenario(tmp_path, tracks=1, quality="LOSSLESS", lyrics=False)
     tagged = []
 
-    def fake_tag_file(path, tags, cover=None, settings=None):
+    def fake_tag_file(path, tags, cover=None, settings=None, **_kw):
         tagged.append(path)
 
     monkeypatch.setattr("tidal_dl.metadata.tag_file", fake_tag_file)

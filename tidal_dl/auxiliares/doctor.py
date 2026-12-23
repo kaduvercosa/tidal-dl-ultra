@@ -25,7 +25,7 @@ import sqlite3
 import stat
 import sys
 from dataclasses import asdict, dataclass
-from typing import Optional
+from typing import Any, Optional
 
 PASS, WARN, FAIL = "PASS", "WARN", "FAIL"
 
@@ -334,7 +334,7 @@ def _pasta_normalizada(directory: str) -> str:
         return os.path.expanduser(directory)
 
 
-def check_directory(directory: Optional[str]) -> list[Check]:
+def check_directory(directory: Optional[str], inventario: Any = None) -> list[Check]:
     if not directory:
         return [Check(WARN, "Pasta de downloads", "não definida")]
     directory = _pasta_normalizada(directory)
@@ -343,10 +343,11 @@ def check_directory(directory: Optional[str]) -> list[Check]:
     out = [Check(PASS, "Pasta de downloads", directory)]
     if not os.access(directory, os.W_OK):
         out.append(Check(FAIL, "Escrita na pasta", "sem permissão de escrita"))
-    leftovers = stuck = 0
-    for _, dirs, files in os.walk(directory):
-        leftovers += sum(1 for f in files if f.startswith("~tmp_"))
-        stuck += sum(1 for d in dirs if d.startswith("[IN PROGRESS]"))
+    if inventario is None:
+        from tidal_dl.biblioteca.inventario import levantar
+
+        inventario = levantar(directory)
+    leftovers, stuck = inventario.contagens_doctor()
     if leftovers:
         out.append(Check(WARN, "Temporários", f"{leftovers} arquivo(s) ~tmp_ de downloads interrompidos"))
     if stuck:
@@ -519,7 +520,12 @@ def run_checks(
     results += check_config(config_file)
     if credentials_file:
         results += check_credentials(credentials_file, use_keyring=use_keyring)
-    results += check_directory(directory)
+    inventario = None
+    if directory and os.path.isdir(_pasta_normalizada(directory)):
+        from tidal_dl.biblioteca.inventario import levantar
+
+        inventario = levantar(_pasta_normalizada(directory))
+    results += check_directory(directory, inventario)
     results += check_downloads_db(downloads_db)
     results += check_library_db(library_db)
     results += check_sentinels(directory)

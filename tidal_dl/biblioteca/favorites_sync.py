@@ -101,15 +101,37 @@ async def refresh_library(lib: LibraryDB, api: Any, *, source: str = SOURCE, dry
     parar = threading.Event()
 
     def _aplicar() -> list[dict]:
-        novos = []
-        for item in parsed:
+        # Existentes numa consulta só e upsert em blocos de 50 (uma
+        # transação por bloco no núcleo): antes era get+upsert por
+        # álbum, cada um com conexão própria. Bloco pequeno p/ o
+        # cancelamento não registrar favorito demais sem processar
+        # (ele sumiria do próximo --download-new).
+        existentes = {
+            str(a["source_album_id"])
+            for a in lib.get_albums(source, include_removed=True)
+        }
+        novos = [item for item in parsed if item["source_album_id"] not in existentes]
+        if dry_run:
+            return novos
+        upsert_lote = getattr(lib, "upsert_albums", None)
+        for inicio in range(0, len(parsed), 50):
             if parar.is_set():
                 break
-            if lib.get_album_by_source_id(source, item["source_album_id"]) is None:
-                novos.append(item)
-            if not dry_run:
-                fields = {k: v for k, v in item.items() if k not in ("source_album_id", "title", "artist")}
-                lib.upsert_album(source, item["source_album_id"], item["title"], item["artist"], **fields)
+            bloco = parsed[inicio : inicio + 50]
+            if upsert_lote is not None:
+                upsert_lote(source, bloco)
+            else:  # núcleo antigo sem lote: um a um, como antes
+                for item in bloco:
+                    if parar.is_set():
+                        break
+                    fields = {
+                        k: v
+                        for k, v in item.items()
+                        if k not in ("source_album_id", "title", "artist")
+                    }
+                    lib.upsert_album(
+                        source, item["source_album_id"], item["title"], item["artist"], **fields
+                    )
         return novos
 
     try:
