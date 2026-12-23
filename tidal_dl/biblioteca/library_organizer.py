@@ -1047,6 +1047,21 @@ def _plan_moves(
                 if grafia(os.path.basename(origem)) != grafia(os.path.basename(alvo)):
                     continue
                 try:
+                    # Mesma entrada, não só mesmo arquivo: pai tem que
+                    # ser o mesmo diretório e, em volume sensível à
+                    # caixa, o nome do alvo não pode existir como
+                    # entrada distinta da origem (hardlinks que só
+                    # diferem na caixa/acento — devin qobuz PR #96).
+                    # No APFS a listagem só traz a grafia guardada.
+                    if not os.path.samefile(
+                        os.path.dirname(alvo), os.path.dirname(origem)
+                    ):
+                        continue
+                    nome_alvo = os.path.basename(alvo)
+                    if nome_alvo != os.path.basename(
+                        origem
+                    ) and nome_alvo in os.listdir(os.path.dirname(origem)):
+                        continue
                     if os.path.samefile(link, item["source"]):
                         referenciada = item
                         break
