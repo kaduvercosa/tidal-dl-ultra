@@ -1444,6 +1444,9 @@ def _inspecionar_pasta(
     problemas = Counter(c for r in legiveis for c in r.get("problemas_codigos", []))
     formatos = Counter(f"{r.get('codec') or r.get('format', '')} {_qualidade(r)}".strip() for r in legiveis)
     corrompidos = [r for r in rows if (r.get("integridade") or {}).get("ok") is False]
+    # ok=None: ffmpeg ausente/falhando -- não verificada, nunca "íntegra"
+    # nem corrompida; o resumo precisa dizer isso (não só o JSON).
+    nao_verificados = [r for r in rows if completo and (r.get("integridade") or {}).get("ok") is None]
     totais: dict = {
         "arquivos": len(arquivos),
         "legiveis": len(legiveis),
@@ -1455,6 +1458,7 @@ def _inspecionar_pasta(
     }
     if completo:
         totais["corrompidos"] = len(corrompidos)
+        totais["integridade_nao_verificada"] = len(nao_verificados)
 
     erros = any(r.get("error") for r in rows) or bool(corrompidos)
     if auditoria and any(a["problemas"] for a in auditoria):
@@ -1522,6 +1526,14 @@ def _inspecionar_pasta(
                     f"CORROMPIDO: {str(integridade.get('mensagem'))[:120]}",
                 )
             )
+        elif completo and integridade.get("ok") is None:
+            status = "atencao"
+            detalhes.append(
+                (
+                    "Integridade",
+                    f"NÃO VERIFICADA: {str(integridade.get('mensagem'))[:120]}",
+                )
+            )
         problemas_faixa = row.get("problemas") or []
         if problemas_faixa and status == "inalterado":
             status = "atencao"
@@ -1544,6 +1556,7 @@ def _inspecionar_pasta(
     ]
     if completo:
         pares_totais.append(("Áudio corrompido", len(corrompidos)))
+        pares_totais.append(("Integridade não verificada", len(nao_verificados)))
     linhas_totais = [] if problemas else ["Nenhum problema encontrado nas tags desta pasta."]
     blocos.append(ap.painel("TOTAIS", pares=pares_totais, linhas=linhas_totais))
     if problemas:

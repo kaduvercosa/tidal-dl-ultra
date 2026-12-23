@@ -373,12 +373,15 @@ def test_completo_falhando_degrada_arquivo_e_pasta(arquivo, tmp_path, monkeypatc
     assert run(cmd_inspect(args_inspect(str(pasta), resumo=True, completo=True), directory="/tmp")) == 0
     out = capsys.readouterr().out
     assert "RESUMO DA PASTA" in out and "CORROMPIDO" not in out
+    assert "NÃO VERIFICADA" in out and "ffmpeg explodiu" in out
+    assert "Integridade não verificada" in out
 
     args = args_inspect(str(pasta), resumo=True, completo=True, json=True)
     assert run(cmd_inspect(args, directory="/tmp")) == 0
     dados = json.loads(capsys.readouterr().out)
     assert dados["arquivos"][0]["integridade"]["ok"] is None
     assert dados["totais"]["corrompidos"] == 0
+    assert dados["totais"]["integridade_nao_verificada"] == 1
 
 
 # ------------------------------------------------------------------ comparar
