@@ -564,9 +564,10 @@ def test_devin_simular_nao_importa_fila_antiga(tmp_path, capsys):
     antiga.mkdir()
     (antiga / "item.falhou").write_text(f"link: {T1}\n", encoding="utf-8")
     compartilhada = tmp_path / "compartilhada"
-    f = fila.Fila(str(compartilhada), antigas=[str(antiga)])
+    f = fila.Fila(str(compartilhada), antigas=[(str(antiga), "")])
     assert fila.executar("retry", ["--simular"], f) == 0
-    assert "Nenhuma falha para repetir." in capsys.readouterr().out
+    saida = capsys.readouterr().out
+    assert "baixaria aqui" in saida  # projeta o falho antigo sem gravar
     assert not list(compartilhada.glob("*.falhou"))
     assert (antiga / "item.falhou").exists()
 
@@ -591,3 +592,65 @@ def test_devin_retry_aplica_so_videos_gravado_no_item(
     capsys.readouterr()
     assert codigo == 0
     assert visto["so_videos"] is True
+
+
+def test_devin_simular_posicao_igual_ao_real_com_fila_antiga(tmp_path, capsys):
+    """Falho antigo anterior numera igual na simulação e no retry real."""
+    antiga = tmp_path / "antiga"
+    antiga.mkdir()
+    (antiga / "00000000000000000001-a.falhou").write_text(
+        f"link: {T1}\n", encoding="utf-8"
+    )
+    compartilhada = tmp_path / "compartilhada"
+    _falho(fila.Fila(str(compartilhada), antigas=[]), T2)
+    f = fila.Fila(str(compartilhada), antigas=[(str(antiga), "")])
+    assert fila.executar("retry", ["1", "--simular"], f) == 0
+    assert "Retry 1/2" in capsys.readouterr().out
+    assert not list(compartilhada.glob("*a.falhou"))  # nada gravado
+
+
+def test_devin_discografia_problema_vence_completo(tmp_path):
+    """Problema subiu (álbum sem anunciar): completo não conclui."""
+    f = fila.Fila(str(tmp_path / "fila"))
+    _falho(f, T1)
+    problemas = [0]
+
+    async def baixar(item, posicao, total):
+        problemas[0] = 1
+
+    resultado = asyncio.run(
+        fila.consumir_falhos(
+            baixar,
+            f,
+            problemas=lambda: problemas[0],
+            detalhe_de=lambda item: {"completo": True, "total": 10, "prontas": 10},
+        )
+    )
+    assert not resultado.concluidos and len(f.falhos()) == 1
+
+
+def test_devin_coletor_terminal_nao_duplica_pasta_trabalho_final(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    """Faixa na pasta de trabalho + conclusão na final: conta uma vez."""
+    f = fila.Fila()
+    _falho(f, T1)
+
+    async def baixar(self, urls, include_eps=False):
+        events.lancamento_iniciado("/m/trabalho", "album", "WILD", "KATSEYE", "1", 3)
+        events.faixa("/m/trabalho", 1, "t1", "Faixa 1", "KATSEYE", "concluido")
+        events.faixa("/m/trabalho/CD1", 2, "t2", "Faixa 2", "KATSEYE", "concluido")
+        events.faixa("/m/trabalho", 3, "t3", "Faixa 3", "KATSEYE", "falha", "rede")
+        events.lancamento_concluido(
+            "/m/final", False, tipo="album", titulo="WILD", artista="KATSEYE",
+            resumo={"total": 3, "concluidas": 2, "puladas": 0, "falhas": 1, "pendentes": 0},
+            faixas_novas=2,
+        )
+        return {"ok": 0, "failed": 1}
+
+    monkeypatch.setattr(_TidalFalso, "download_urls", baixar)
+    codigo = asyncio.run(cli.async_main(["retry"]))
+    saida = capsys.readouterr().out
+    assert codigo == 1
+    assert "2/3" in saida and "4/" not in saida
+    assert len(fila.Fila().falhos()) == 1

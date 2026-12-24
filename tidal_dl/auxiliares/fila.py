@@ -367,7 +367,8 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
     if not detalhe["falhas"] and detalhe["faltaram"]:
         detalhe["falhas"] = len(detalhe["faltaram"])
     detalhe["completo"] = bool(
-        not detalhe["falhas"]
+        (len(itens) <= 1 or all(i.get("ok") for i in itens))
+        and not detalhe["falhas"]
         and not detalhe["faltaram"]
         and detalhe["total"]
         and detalhe["prontas"] >= detalhe["total"]
@@ -1625,6 +1626,60 @@ class Fila:
                 self._gravar_marca(pasta, marca)
         return importados_total
 
+    def falhos_projetados(self) -> list[Item]:
+        """Falhos das filas antigas como a migração os importaria, sem gravar.
+
+        P/ a simulação numerar igual ao retry real (que migra antes):
+        mesma deduplicação por link, mesma ordem/nome de destino.
+        """
+        destino = os.path.abspath(self.dir)
+        pendentes, andamento, falhos = self._listar_tudo_sem_migrar()
+        chaves = {
+            chave
+            for item in [*pendentes, *andamento, *falhos]
+            if (chave := chave_geral(item.link)) is not None
+        }
+        nomes_usados = {i.nome for i in [*pendentes, *andamento, *falhos]}
+        projetados: list[Item] = []
+        for pasta, perfil_pasta in self._antigas:
+            if os.path.abspath(pasta) == destino or not os.path.isdir(pasta):
+                continue
+            marca = self._ler_marca(pasta)
+            ja_importados = {
+                str(n) for n in (marca.get("arquivos") or marca.get("importados") or [])
+            }
+            try:
+                nomes = sorted(os.listdir(pasta))
+            except OSError:
+                continue
+            for nome in nomes:
+                if not nome.endswith(SUFIXO_FALHOU) or nome in ja_importados:
+                    continue
+                item = self._ler(nome, "falhou", pasta=pasta)
+                if item is None:
+                    continue
+                chave = chave_geral(item.link)
+                if chave is not None and chave in chaves:
+                    continue
+                if chave is not None:
+                    chaves.add(chave)
+                item.programa = item.programa or (chave[0] if chave else PROGRAMA_TIDAL)
+                item.perfil = item.perfil or perfil_pasta
+                base = nome[: -len(SUFIXO_FALHOU)]
+                nome_destino = base + SUFIXO_FALHOU
+                prefixo, _, resto = base.partition("-")
+                while nome_destino in nomes_usados:
+                    if len(prefixo) == 20 and prefixo.isdecimal():
+                        prefixo = f"{int(prefixo) + 1:020d}"
+                        base = f"{prefixo}-{resto}" if resto else prefixo
+                    else:
+                        base = base + "-migrado"
+                    nome_destino = base + SUFIXO_FALHOU
+                nomes_usados.add(nome_destino)
+                item.nome = nome_destino
+                projetados.append(item)
+        return projetados
+
     def _listar_tudo_sem_migrar(self) -> tuple[list[Item], list[Item], list[Item]]:
         try:
             nomes = sorted(os.listdir(self.dir))
@@ -2114,7 +2169,6 @@ async def consumir(
                 ao_link(resultado.links, total, esperando)
             antes = problemas() if problemas is not None else 0
             motivo = ""
-            excecao = False
             programa = item.dono if item is not None else (programa_do_link(link) or PROGRAMA_TIDAL)
             try:
                 if baixar_item is not None:
@@ -2127,12 +2181,11 @@ async def consumir(
                 raise
             except Exception as exc:
                 motivo = str(exc) or f"{type(exc).__name__}: {exc}"
-                excecao = True
                 logger.warning("Falha ao baixar %s: %s", link_curto(link), exc)
             detalhe = detalhe_de(item) if detalhe_de is not None else {}
-            if detalhe.get("completo") and not excecao:
-                motivo = ""  # 13/13 pronto não vira falha por código/contador
-            elif not motivo and problemas is not None and problemas() > antes:
+            # Completo NÃO apaga problema/exceção: discografia com álbum
+            # que falhou sem anunciar fecha a conta dos anunciados.
+            if not motivo and problemas is not None and problemas() > antes:
                 motivo = (
                     motivo_do_detalhe(detalhe, programa)
                     if detalhe.get("faltaram") or detalhe.get("motivo")
@@ -2181,12 +2234,15 @@ def selecionar_falhos(
     curso e não entra). Fora da simulação, quem chama recupera o
     órfão antes (sob a marca `ativo`)."""
     if simular:
+        fila.sem_migracao = True  # só leitura, nem via falhos()
         orfaos = (
             []
             if fila.esta_ativo()
             else [i for i in fila.em_andamento() if i.origem_andamento == MODO_RETRY]
         )
-        falhos = sorted([*fila.falhos(), *orfaos], key=lambda i: i.nome)
+        falhos = sorted(
+            [*fila.falhos(), *orfaos, *fila.falhos_projetados()], key=lambda i: i.nome
+        )
     else:
         falhos = fila.falhos()
     total = len(falhos)
@@ -2261,7 +2317,6 @@ async def consumir_falhos(
                 ao_link(item, posicao, total)
             antes = problemas() if problemas is not None else 0
             motivo = ""
-            excecao = False
             try:
                 await baixar_item(item, posicao, total)
             except (asyncio.CancelledError, KeyboardInterrupt):
@@ -2272,13 +2327,10 @@ async def consumir_falhos(
                 raise
             except Exception as exc:
                 motivo = str(exc) or f"{type(exc).__name__}: {exc}"
-                excecao = True
                 logger.warning("Retry falhou em %s: %s", link_curto(item.link), exc)
             detalhe = detalhe_de(item) if detalhe_de is not None else {}
-            completo = bool(detalhe.get("completo")) and not excecao
-            if completo:
-                motivo = ""  # sucesso completo não vira falha (exceção vence)
-            elif not motivo and problemas is not None and problemas() > antes:
+            # Completo NÃO apaga problema/exceção (discografia parcial).
+            if not motivo and problemas is not None and problemas() > antes:
                 motivo = (
                     motivo_do_detalhe(detalhe, item.dono)
                     if detalhe.get("faltaram") or detalhe.get("motivo")

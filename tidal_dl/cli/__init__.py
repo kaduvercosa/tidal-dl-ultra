@@ -1065,7 +1065,25 @@ def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False)
         pasta = str(ev.get("pasta") or "")
         if not pasta:
             return
-        lanc = coletor.setdefault(pasta, {
+        # Faixas vêm na pasta de trabalho (ou subpasta de disco) e a
+        # conclusão na pasta final: correlaciona p/ não somar duas vezes.
+        nome_ev = " — ".join(
+            x for x in (str(ev.get("artista") or ""), str(ev.get("titulo") or "")) if x
+        )
+        chave_pasta = pasta
+        if pasta not in coletor:
+            for existente, registro in coletor.items():
+                if pasta.startswith(existente + os.sep) or existente.startswith(pasta + os.sep):
+                    chave_pasta = existente
+                    break
+                if (
+                    ev.get("evento") == "lancamento_concluido"
+                    and nome_ev
+                    and registro.get("nome") == nome_ev
+                ):
+                    chave_pasta = existente
+                    break
+        lanc = coletor.setdefault(chave_pasta, {
             "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0,
             "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
             "terminais": {}, "descartadas": 0,
