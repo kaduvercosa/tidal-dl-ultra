@@ -522,7 +522,6 @@ def test_cli_retry_terminal_resumo_nome_novas_ja_estavam(tidal_falso, capsys):
     assert "1 nova · 12 já estavam" in saida
 
 
-
 def test_devin_delegado_completo_nao_remove_nativo_deslogado(
     tidal_falso, tmp_path, monkeypatch, capsys
 ):

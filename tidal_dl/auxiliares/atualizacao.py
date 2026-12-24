@@ -161,7 +161,10 @@ def _perguntar(texto: str) -> bool:
 
 def _rodar(comando: list[str]) -> int:
     try:
-        return subprocess.run(comando, check=False).returncode  # noqa: S603
+        ambiente = dict(os.environ, PYTHONIOENCODING="utf-8")
+        return subprocess.run(  # noqa: S603
+            comando, check=False, env=ambiente
+        ).returncode
     except OSError as erro:
         ui.error(f"Não consegui rodar {comando[0]}: {erro}")
         return 1

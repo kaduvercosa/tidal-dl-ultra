@@ -871,6 +871,8 @@ def _passada_combinada(caminho: str, timeout: int) -> tuple[dict, Optional[dict]
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:

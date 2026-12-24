@@ -52,7 +52,10 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
 ## Windows e PowerShell
 
 - Terminal UTF-8 + VT (cores/OSC 8) ligados na partida; o CMD em
-  cp1252 não derruba o comando no primeiro acento.
+  cp1252 não derruba o comando no primeiro acento. Subprocesso com
+  saída em texto lê UTF-8 (`errors="replace"`) e o filho Python
+  recebe `PYTHONIOENCODING=utf-8`, sem mojibake em nome com
+  acento/emoji.
 - Comando em texto (hooks, exemplos) segue a regra do
   `CommandLineToArgvW`; executável `.exe`/`.bat`/`.cmd` encontrado
   no PATH (PATHEXT seguro).

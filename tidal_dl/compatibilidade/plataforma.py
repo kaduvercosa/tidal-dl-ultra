@@ -879,7 +879,15 @@ def notificar(
         return False
     executar = runner or subprocess.run
     try:
-        resultado = executar(comando, capture_output=True, text=True, timeout=15, check=False)
+        resultado = executar(
+            comando,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return False
     return getattr(resultado, "returncode", 1) == 0

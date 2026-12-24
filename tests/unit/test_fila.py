@@ -158,7 +158,6 @@ def test_andamento_ao_vivo(f):
     assert f.ler_andamento() is None
 
 
-
 def _fila_esperada(tmp_path):
     """`<config ultra-dl>/fila` nativo da plataforma (APPDATA/XDG/...)."""
     import sys
@@ -168,6 +167,7 @@ def _fila_esperada(tmp_path):
     if sys.platform == "darwin":
         return str(tmp_path / "Library" / "Application Support" / "ultra-dl" / "fila")
     return str(tmp_path / ".config" / "ultra-dl" / "fila")
+
 
 def test_diretorio_padrao_e_a_fila_unica_compartilhada(monkeypatch, tmp_path):
     # <config ultra-dl>/fila, igual nos três; perfil NÃO muda a pasta.

@@ -2398,6 +2398,9 @@ def _ambiente_delegado(
     dizer a falha) e perfil do item sem herdar o do consumidor (item sem
     perfil é o padrão do dono, nunca a conta de quem consome)."""
     ambiente = dict(os.environ)
+    # Filho fala UTF-8 sempre: no Windows cp1252, acento/emoji do
+    # nome não pode virar erro nem mojibake no JSON do Atalho.
+    ambiente["PYTHONIOENCODING"] = "utf-8"
     for nome in _ENVS_PERFIL:
         ambiente.pop(nome, None)
     if atalho:
@@ -2512,7 +2515,13 @@ def delegar(
     try:
         if atalho:
             resultado = rodar(
-                argv, capture_output=True, text=True, env=ambiente, check=False
+                argv,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=ambiente,
+                check=False,
             )
         else:
             resultado = rodar(argv, env=ambiente, check=False)
