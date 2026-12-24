@@ -228,6 +228,11 @@ class AlbumResult:
     folder: str = ""
     skipped: bool = False
     tracks: list[TrackResult] = field(default_factory=list)
+    # Destinos efetivos além da principal, já na pasta FINAL (ex.:
+    # pastas dos álbuns no ``--playlist-as-albums``, depois da
+    # correção de qualidade do nome): ``pastas_destino`` os inclui e
+    # a subpasta de disco de cada faixa colapsa neles.
+    pastas_extras: list[str] = field(default_factory=list)
 
     @property
     def successful(self) -> int:
@@ -247,28 +252,47 @@ class AlbumResult:
 
         A principal é ``folder`` (álbum/faixa/playlist na raiz de áudio;
         vídeo direto e ``--so-videos`` na raiz de vídeo já efetiva, com
-        remap/fallback aplicados). Álbum misto grava os clipes fora dela:
-        a pasta dos vídeos prontos entra como segundo destino -- abrir só
-        a de músicas (ou só a raiz configurada) escondia metade do que
-        baixou. Vídeo que falhou não cria destino.
+        remap/fallback aplicados). Conteúdo pronto fora dela entra
+        também: clipes do álbum misto (raiz de vídeo) e, no
+        ``--playlist-as-albums``, as pastas dos álbuns onde o áudio
+        ficou (``pastas_extras``, já finais; a subpasta de disco de
+        cada faixa colapsa na pasta do álbum) -- abrir só a principal
+        (ou só a raiz configurada) escondia metade do que baixou.
+        Faixa/vídeo que falhou não cria destino.
         """
         pastas: list[str] = []
-        principal = str(self.folder or "")
-        if principal and os.path.isfile(principal):
-            principal = os.path.dirname(principal)
-        if principal:
-            pastas.append(principal)
-        for track in self.tracks:
-            if track.item_kind != "vídeo" or not track.success or not track.path:
-                continue
-            pasta_video = os.path.dirname(str(track.path))
-            if not pasta_video or pasta_video in pastas:
-                continue
-            if principal and os.path.abspath(pasta_video).startswith(
-                os.path.abspath(principal) + os.sep
+
+        def _incluir(bruta: Any) -> None:
+            pasta = str(bruta or "")
+            if pasta and os.path.isfile(pasta):
+                pasta = os.path.dirname(pasta)
+            if not pasta or pasta in pastas:
+                return
+            chave = os.path.normcase(os.path.realpath(pasta))
+            if any(
+                chave == os.path.normcase(os.path.realpath(outra))
+                or chave.startswith(
+                    os.path.normcase(os.path.realpath(outra)) + os.sep
+                )
+                for outra in pastas
             ):
-                continue  # já está dentro do destino principal
-            pastas.append(pasta_video)
+                return  # já está dentro de um destino listado
+            pastas[:] = [
+                outra
+                for outra in pastas
+                if not os.path.normcase(os.path.realpath(outra)).startswith(
+                    chave + os.sep
+                )
+            ]
+            pastas.append(pasta)
+
+        _incluir(self.folder)
+        for extra in self.pastas_extras:
+            _incluir(extra)
+        for track in self.tracks:
+            if not track.success or not track.path:
+                continue
+            _incluir(os.path.dirname(str(track.path)))
         return pastas
 
 
@@ -5888,6 +5912,11 @@ class Downloader:
                 pasta_final = pasta_item
                 if any(r.success for r in resultados):
                     pasta_final = self._corrigir_pasta(album_item, pasta_item, agregado_album, resultados)
+                    # Destino efetivo do áudio p/ o ``--abrir-pasta``:
+                    # além da pasta da playlist, a pasta FINAL de cada
+                    # álbum com faixa pronta (devin-ai #158).
+                    if pasta_final not in result.pastas_extras:
+                        result.pastas_extras.append(pasta_final)
                     # Canvas uma vez por álbum, só depois das faixas do
                     # lote publicadas (não ocupa o espaço das seguintes).
                     # Playlist comum não grava: nome colidiria entre álbuns.

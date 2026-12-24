@@ -262,8 +262,18 @@ def tidal_falso(monkeypatch, tmp_path):
     return _TidalFalso
 
 
-def _qobuz_falso(tmp_path, monkeypatch, *, parcial=False, sem_json=False) -> None:
-    """Delegado que despeja barra/banner/JSON no stdout e no stderr."""
+def _qobuz_falso(
+    tmp_path, monkeypatch, *, parcial=False, sem_json=False,
+    pastas=None, sinal_abrir=False, programa="qobuz",
+) -> None:
+    """Delegado que despeja barra/banner/JSON no stdout e no stderr.
+
+    ``pastas``: lista de destinos efetivos do JSON, ou dict
+    ``{sufixo_do_link: [pastas]}`` p/ vários itens delegados.
+    ``sinal_abrir``: JSON informa ``abrir_pasta`` (config do perfil
+    do dono). ``programa='tidal'`` instala o falso como dono Tidal
+    (item de outro perfil) via ``ULTRA_DL_TIDAL_CMD``.
+    """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     itens = (
@@ -277,6 +287,7 @@ def _qobuz_falso(tmp_path, monkeypatch, *, parcial=False, sem_json=False) -> Non
         "'novas': 1, 'puladas': 0, 'prontas': 1, 'total': 1, 'falhas': 0, "
         "'parcial': False, 'ok': True, 'motivo': '', 'faltaram': []}]"
     )
+    itens = itens.replace("'qobuz'", repr(programa))
     corpo = (
         "import json, sys\n"
         "print('banner do dono')\n"
@@ -293,23 +304,35 @@ def _qobuz_falso(tmp_path, monkeypatch, *, parcial=False, sem_json=False) -> Non
         )
     else:
         corpo += (
-            f"print(json.dumps({{'ok': {not parcial}, 'programa': 'qobuz', "
-            f"'novas': 1, 'falhas': {1 if parcial else 0}, 'itens': {itens}}}))\n"
+            f"_pastas = {pastas!r}\n"
+            "if isinstance(_pastas, dict):\n"
+            "    _pastas = _pastas.get(sys.argv[-1].rsplit('/', 1)[-1], [])\n"
+            f"_itens = {itens}\n"
+            "for _item in _itens:\n"
+            "    _item['pastas'] = list(_pastas or [])\n"
+            f"print(json.dumps({{'ok': {not parcial}, 'programa': {programa!r}, "
+            f"'novas': 1, 'falhas': {1 if parcial else 0}, 'itens': _itens, "
+            f"'pastas': list(_pastas or []), 'abrir_pasta': {bool(sinal_abrir)!r}}}))\n"
             f"sys.exit({1 if parcial else 0})\n"
         )
+    nome_script = "qdl" if programa == "qobuz" else "tdl-falso"
     if sys.platform == "win32":
-        (bin_dir / "qdl.py").write_text(corpo, encoding="utf-8")
-        script = bin_dir / "qdl.bat"
+        (bin_dir / f"{nome_script}.py").write_text(corpo, encoding="utf-8")
+        script = bin_dir / f"{nome_script}.bat"
         script.write_text(
-            f'@echo off\r\n"{sys.executable}" "%~dp0qdl.py" %*\r\nexit /b %ERRORLEVEL%\r\n',
+            f'@echo off\r\n"{sys.executable}" "%~dp0{nome_script}.py" %*\r\n'
+            "exit /b %ERRORLEVEL%\r\n",
             encoding="utf-8",
             newline="",
         )
     else:
-        script = bin_dir / "qdl"
+        script = bin_dir / nome_script
         script.write_text("#!/usr/bin/env python3\n" + corpo, encoding="utf-8")
         script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    if programa == "qobuz":
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    else:
+        monkeypatch.setenv("ULTRA_DL_TIDAL_CMD", str(script))
 
 
 # --- unidade: limpeza/recolha de avisos --------------------------------------
@@ -874,3 +897,359 @@ def test_dl_atalho_erro_inesperado_resumo_com_motivo(tidal_falso, capsys):
     saida = capsys.readouterr()
     assert_so_resumo(saida.out)
     assert saida.out.count("Erro inesperado: boom inesperado") == 1
+
+
+# --- devin-ai #158 (2ª rodada): escopo do --abrir-pasta por item ------------
+
+Q2 = "https://play.qobuz.com/album/def456"
+
+
+def _falhar_na_fila(link, **kwargs):
+    f = fila.Fila()
+    f.adicionar(link, **kwargs)
+    item = f.reivindicar()
+    assert item is not None
+    f.falhar(item, "tempo esgotado (rede)")
+
+
+def test_terminal_fila_abrir_pasta_delegado_devolve_pastas_ao_pai(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    # Terminal (sem Atalho): `dl @fila --abrir-pasta` com item do Qobuz
+    # captura o JSON interno do delegado e o pai abre o destino
+    # efetivo dele uma vez -- antes o delegado não recebia a opção nem
+    # devolvia caminhos (JSON só no Atalho) e o pai abria a raiz.
+    destino = tmp_path / "qobuz" / "Art - Solta"
+    destino.mkdir(parents=True)
+    _qobuz_falso(tmp_path, monkeypatch, pastas=[str(destino)])
+    destinos = _preparar_abrir(monkeypatch)
+    fila.Fila().adicionar(Q1)
+    assert asyncio.run(cli.async_main(["dl", "@fila", "--abrir-pasta"])) == 0
+    assert destinos == [str(destino)]
+    saida = capsys.readouterr()
+    # Banner/barra/JSON do dono não vazam p/ o terminal do pai.
+    assert "banner do dono" not in saida.out + saida.err
+    assert "%|" not in saida.out + saida.err
+    assert '"pastas"' not in saida.out
+    assert "Artista — Solta" in saida.out  # resumo da fila com nome
+
+
+def test_terminal_fila_baixar_abrir_pasta_nativo_e_delegado_dedup_subpasta(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    # Rodada pede abrir: nativo + delegado, com dedup e colapso de
+    # subpasta (CD dentro do álbum não abre de novo).
+    album_q = tmp_path / "qobuz" / "Art - Disco"
+    (album_q / "CD 1").mkdir(parents=True)
+    videos_q = tmp_path / "videos-q" / "Art - Disco"
+    videos_q.mkdir(parents=True)
+    album_t = tmp_path / "downloads" / "Art - Disco"
+    album_t.mkdir(parents=True)
+    _qobuz_falso(
+        tmp_path, monkeypatch,
+        pastas=[str(album_q), str(album_q / "CD 1"), str(videos_q), str(album_q)],
+    )
+    _TidalFalso.cenarios = {T_ALBUM: ("album", "Disco", 2, 0)}
+    _TidalFalso.pastas_por_url = {T_ALBUM: [str(album_t)]}
+    destinos = _preparar_abrir(monkeypatch)
+    f = fila.Fila()
+    f.adicionar(Q1)
+    f.adicionar(T_ALBUM)
+    assert asyncio.run(
+        cli.async_main(["fila", "baixar", "--abrir-pasta"])
+    ) == 0
+    assert sorted(destinos) == sorted(
+        [str(album_q), str(videos_q), str(album_t)]
+    )
+    capsys.readouterr()
+
+
+def test_abrir_pasta_flag_do_item_escopo_so_dele_fila_e_retry(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    # Flag guardada num item delegado abre SÓ as pastas dele: outro
+    # delegado sem flag e o nativo da mesma rodada não abrem (antes o
+    # indicador único abria as pastas de todos os itens do retry).
+    pasta_q1 = tmp_path / "qobuz" / "Um"
+    pasta_q2 = tmp_path / "qobuz" / "Dois"
+    pasta_t = tmp_path / "downloads" / "Art - Disco"
+    for pasta in (pasta_q1, pasta_q2, pasta_t):
+        pasta.mkdir(parents=True)
+    _qobuz_falso(
+        tmp_path, monkeypatch,
+        pastas={"abc123": [str(pasta_q1)], "def456": [str(pasta_q2)]},
+    )
+    _TidalFalso.cenarios = {T_ALBUM: ("album", "Disco", 2, 0)}
+    _TidalFalso.pastas_por_url = {T_ALBUM: [str(pasta_t)]}
+    destinos = _preparar_abrir(monkeypatch)
+    f = fila.Fila()
+    f.adicionar(Q1, flags=["--abrir-pasta"])
+    f.adicionar(Q2)
+    f.adicionar(T_ALBUM)
+    assert asyncio.run(cli.async_main(["dl", "--atalho", "@fila"])) == 0
+    assert destinos == [str(pasta_q1)]
+    saida = capsys.readouterr()
+    assert_so_resumo(saida.out)
+    # Retry: mesma regra entre os falhos.
+    destinos.clear()
+    _falhar_na_fila(Q1, flags=["--abrir-pasta"])
+    _falhar_na_fila(Q2)
+    _falhar_na_fila(T_ALBUM)
+    assert asyncio.run(cli.async_main(["retry", "--atalho"])) == 0
+    assert destinos == [str(pasta_q1)]
+    saida = capsys.readouterr()
+    assert_so_resumo(saida.out)
+
+
+def test_abrir_pasta_sinal_do_dono_escopo_so_dele(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    # Config do perfil do dono (`abrir_pasta = true` lá): o JSON do
+    # delegado sinaliza o pedido e o pai abre só as pastas dele,
+    # mesmo sem flag na rodada nem no item.
+    pasta_q = tmp_path / "qobuz" / "Art - Solta"
+    pasta_t = tmp_path / "downloads" / "Art - Disco"
+    pasta_q.mkdir(parents=True)
+    pasta_t.mkdir(parents=True)
+    _qobuz_falso(tmp_path, monkeypatch, pastas=[str(pasta_q)], sinal_abrir=True)
+    _TidalFalso.cenarios = {T_ALBUM: ("album", "Disco", 2, 0)}
+    _TidalFalso.pastas_por_url = {T_ALBUM: [str(pasta_t)]}
+    destinos = _preparar_abrir(monkeypatch)
+    f = fila.Fila()
+    f.adicionar(Q1)
+    f.adicionar(T_ALBUM)
+    assert asyncio.run(cli.async_main(["dl", "--atalho", "@fila"])) == 0
+    assert destinos == [str(pasta_q)]
+    assert_so_resumo(capsys.readouterr().out)
+
+
+def test_terminal_abrir_pasta_outro_perfil_e_no_processo(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    # Outro perfil (subprocesso): destino efetivo do perfil do item.
+    pasta_perfil = tmp_path / "casa" / "Art - Disco"
+    pasta_perfil.mkdir(parents=True)
+    _qobuz_falso(
+        tmp_path, monkeypatch, pastas=[str(pasta_perfil)], programa="tidal"
+    )
+    destinos = _preparar_abrir(monkeypatch)
+    fila.Fila().adicionar(T_ALBUM, perfil="casa")
+    assert asyncio.run(cli.async_main(["dl", "@fila", "--abrir-pasta"])) == 0
+    assert destinos == [str(pasta_perfil)]
+    assert "banner do dono" not in capsys.readouterr().out
+
+    # No mesmo processo (iOS/a-Shell sem subprocesso): idem, sem vazar
+    # banner/JSON do delegado p/ o terminal do pai.
+    import types
+
+    pasta_processo = tmp_path / "qobuz" / "Art - Solta"
+    pasta_processo.mkdir(parents=True)
+    modulo = types.ModuleType("qobuz_dl")
+    cli_modulo = types.ModuleType("qobuz_dl.cli")
+
+    async def async_main(argv):
+        print("banner do dono")
+        print(json.dumps({
+            "ok": True, "programa": "qobuz", "novas": 1, "falhas": 0,
+            "pastas": [str(pasta_processo)],
+            "itens": [{
+                "programa": "qobuz", "tipo": "Faixa",
+                "nome": "Artista — Solta", "novas": 1, "puladas": 0,
+                "prontas": 1, "total": 1, "falhas": 0, "ok": True,
+                "pastas": [str(pasta_processo)],
+            }],
+        }))
+        return 0
+
+    cli_modulo.async_main = async_main
+    modulo.cli = cli_modulo
+    monkeypatch.setitem(sys.modules, "qobuz_dl", modulo)
+    monkeypatch.setitem(sys.modules, "qobuz_dl.cli", cli_modulo)
+    monkeypatch.setattr(fila.importlib.util, "find_spec", lambda nome: object())
+    monkeypatch.setattr(fila, "sem_subprocesso", lambda: True)
+    destinos.clear()
+    fila.Fila().adicionar(Q1)
+    assert asyncio.run(cli.async_main(["dl", "@fila", "--abrir-pasta"])) == 0
+    assert destinos == [str(pasta_processo)]
+    assert "banner do dono" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["retry", "--abrir-pasta"],
+        ["retry", "--atalho", "--abrir-pasta"],
+        ["fila", "retry", "--abrir-pasta"],
+        ["fila", "retry", "--atalho", "--abrir-pasta"],
+    ],
+)
+def test_retry_sem_falhos_abrir_pasta_nao_abre_raiz(
+    tidal_falso, tmp_path, monkeypatch, capsys, argv
+):
+    # Sem falho p/ repetir, nada baixou: não abre a raiz configurada.
+    (tmp_path / "downloads").mkdir(parents=True, exist_ok=True)
+    destinos = _preparar_abrir(monkeypatch)
+    assert asyncio.run(cli.async_main(argv)) == 0
+    assert destinos == []
+    saida = capsys.readouterr()
+    # `retry` puro sem falho cai no retry da sentinela (comportamento
+    # antigo); as outras portas dizem o texto da fila. Nenhuma abre.
+    assert (
+        fila.SEM_FALHA in saida.out
+        or "Nenhuma faixa pendente" in saida.out
+    )
+    assert saida.err == ""
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["dl", "@fila", "--abrir-pasta"],
+        ["dl", "--atalho", "@fila", "--abrir-pasta"],
+        ["fila", "baixar", "--abrir-pasta"],
+        ["fila", "baixar", "--atalho", "--abrir-pasta"],
+    ],
+)
+def test_fila_vazia_abrir_pasta_nao_abre_raiz(
+    tidal_falso, tmp_path, monkeypatch, capsys, argv
+):
+    (tmp_path / "downloads").mkdir(parents=True, exist_ok=True)
+    destinos = _preparar_abrir(monkeypatch)
+    assert asyncio.run(cli.async_main(argv)) == 0
+    assert destinos == []
+    capsys.readouterr()
+
+
+def test_delegado_sem_pastas_avisa_mesmo_abrindo_outros(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    # Rodada pede abrir, nativo abre, delegado (dono antigo, sem
+    # ``pastas`` no JSON) não some em silêncio: aviso dobrado no
+    # resumo, sem abrir a raiz como se fosse o destino dele.
+    pasta_t = tmp_path / "downloads" / "Art - Disco"
+    pasta_t.mkdir(parents=True)
+    _qobuz_falso(tmp_path, monkeypatch)  # sem pastas no JSON
+    _TidalFalso.cenarios = {T_ALBUM: ("album", "Disco", 2, 0)}
+    _TidalFalso.pastas_por_url = {T_ALBUM: [str(pasta_t)]}
+    destinos = _preparar_abrir(monkeypatch)
+    f = fila.Fila()
+    f.adicionar(Q1)
+    f.adicionar(T_ALBUM)
+    assert asyncio.run(
+        cli.async_main(["dl", "--atalho", "@fila", "--abrir-pasta"])
+    ) == 0
+    assert destinos == [str(pasta_t)]
+    saida = capsys.readouterr()
+    assert_so_resumo(saida.out)
+    assert saida.out.count("Não consegui abrir a pasta do item delegado") == 1
+    assert "item delegado" in saida.out.splitlines()[-1]
+
+
+def test_destinos_abrir_pasta_dedup_subpasta_e_fallback(tmp_path):
+    from tidal_dl.configuracao.settings import TidalDLSettings
+
+    album = tmp_path / "downloads" / "Art - Disco"
+    (album / "CD 1").mkdir(parents=True)
+    arquivo = album / "01.flac"
+    arquivo.write_bytes(b"x")
+    settings = TidalDLSettings(
+        directory=str(tmp_path / "downloads"),
+        video_directory=str(tmp_path / "videos"),
+    )
+    destinos = cli._destinos_abrir_pasta(
+        [str(album / "CD 1"), str(arquivo), str(tmp_path / "nao-existe")],
+        [str(album)],
+        settings,
+        sessao_ok=True,
+        pedido_rodada=True,
+    )
+    assert destinos == [str(album)]  # subpasta colapsa no álbum
+    # Sem destino conhecido e sem tag-only: não inventa a raiz.
+    assert cli._destinos_abrir_pasta(
+        [], [], settings, sessao_ok=True, pedido_rodada=True
+    ) == []
+    # Tag-only (não emite lançamento): raiz da rodada é o destino.
+    assert cli._destinos_abrir_pasta(
+        [], [], settings, sessao_ok=True, pedido_rodada=True,
+        permitir_fallback=True,
+    ) == [str(tmp_path / "downloads")]
+
+
+def test_pede_abrir_pasta_flag_guardada_e_detalhe_json(tmp_path):
+    assert fila.pede_abrir_pasta(["--abrir-pasta"])
+    assert fila.pede_abrir_pasta(["--qualidade=alta", "--abrir-p"])
+    assert not fila.pede_abrir_pasta(["--sem-videos", "--ab"])
+    assert not fila.pede_abrir_pasta([])
+    detalhe = fila.detalhe_do_json({
+        "ok": True, "abrir_pasta": True,
+        "pastas": [str(tmp_path / "a")],
+        "itens": [{"nome": "Art — Disco", "pastas": [str(tmp_path / "a")]}],
+    })
+    assert detalhe["abrir_pasta"] is True
+    assert detalhe["pastas"] == [str(tmp_path / "a")]
+
+
+def test_terminal_abrir_pasta_item_proprio_no_processo_escopo(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    # Item Tidal com flag guardada delega a si mesmo; no processo
+    # (a-Shell) o filho em sessão externa não abre nem limpa o
+    # registro do pai, que abre só a pasta dele no fim.
+    pasta_t = tmp_path / "downloads" / "Art - Disco"
+    pasta_outra = tmp_path / "downloads" / "Art - Outro"
+    pasta_t.mkdir(parents=True)
+    pasta_outra.mkdir(parents=True)
+    _TidalFalso.cenarios = {
+        T_ALBUM: ("album", "Disco", 2, 0),
+        "https://tidal.com/album/999": ("album", "Outro", 1, 0),
+    }
+    _TidalFalso.pastas_por_url = {
+        T_ALBUM: [str(pasta_t)],
+        "https://tidal.com/album/999": [str(pasta_outra)],
+    }
+    monkeypatch.setattr(fila, "sem_subprocesso", lambda: True)
+    destinos = _preparar_abrir(monkeypatch)
+    f = fila.Fila()
+    f.adicionar(T_ALBUM, flags=["--abrir-pasta"])
+    f.adicionar("https://tidal.com/album/999")
+    assert asyncio.run(cli.async_main(["dl", "@fila"])) == 0
+    assert destinos == [str(pasta_t)]
+    capsys.readouterr()
+
+
+def test_json_tag_only_leva_raiz_e_sinal_abrir(tmp_path):
+    # Delegado --tag-only não emite lançamento: o JSON interno leva a
+    # raiz do perfil do dono + o pedido efetivo, p/ o pai abrir só ela.
+    raiz = tmp_path / "downloads"
+    raiz.mkdir()
+    atalho = atalho_mod.Atalho(com_json=True, sem_download=True)
+    atalho.pedido_abrir_pasta = True
+    atalho.pastas_sem_lancamento = [str(raiz)]
+    _texto, dados = atalho.resumo(ok=True)
+    assert dados["pastas"] == [str(raiz)]
+    assert dados["abrir_pasta"] is True
+    detalhe = fila.detalhe_do_json(dados)
+    assert detalhe["pastas"] == [str(raiz)] and detalhe["abrir_pasta"] is True
+
+
+def test_registro_destinos_externos_escopo_e_sem_pasta(tmp_path):
+    atalho_mod.limpar_destinos_externos()
+    try:
+        atalho_mod.registrar_destinos_externos([str(tmp_path / "a")])
+        atalho_mod.registrar_destinos_externos(
+            [str(tmp_path / "b")], abrir=True
+        )
+        # Falhou sem baixar: sem pasta não vira aviso.
+        atalho_mod.registrar_destinos_externos([], abrir=True, esperado=False)
+        todos, so_abrir, sem_pasta, sem_pasta_abrir = (
+            atalho_mod.destinos_externos()
+        )
+        assert todos == [str(tmp_path / "a"), str(tmp_path / "b")]
+        assert so_abrir == [str(tmp_path / "b")]
+        assert sem_pasta is False and sem_pasta_abrir is False
+        # Baixou sem informar pasta, pedindo abrir: aviso no escopo dele.
+        atalho_mod.registrar_destinos_externos([], abrir=True)
+        _t, _a, sem_pasta, sem_pasta_abrir = atalho_mod.destinos_externos()
+        assert sem_pasta is True and sem_pasta_abrir is True
+    finally:
+        atalho_mod.limpar_destinos_externos()

@@ -462,7 +462,7 @@ def test_resumo_sem_json_por_padrao_e_com_json_quando_pedido() -> None:
     texto, dados = b.resumo(ok=True)
     events.desassinar(b.ao_evento)
     assert json.loads(texto.splitlines()[-1]) == dados
-    assert set(dados) == {"ok", "programa", "albuns", "novas", "puladas", "prontas", "total", "falhas", "parcial", "motivo", "itens"}
+    assert set(dados) == {"ok", "programa", "albuns", "novas", "puladas", "prontas", "total", "falhas", "parcial", "motivo", "itens", "pastas", "abrir_pasta"}
 
 
 def test_resumo_plural_dos_titulos_dos_blocos() -> None:
@@ -536,6 +536,8 @@ def test_resumo_sem_albuns_nao_e_sucesso() -> None:
         "parcial": False,
         "motivo": "",
         "itens": [],
+        "pastas": [],
+        "abrir_pasta": False,
     }
 
 

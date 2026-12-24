@@ -400,6 +400,7 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
         "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0, "prontas": 0,
         "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
         "completo": False, "login_expirado": False, "pastas": [],
+        "abrir_pasta": False,
     }
     if not isinstance(dados, dict):
         return detalhe
@@ -416,6 +417,13 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
                 ).strip()
                 if texto and texto not in detalhe["pastas"]:
                     detalhe["pastas"].append(texto)
+    # Pedido de abrir vindo do dono (flag guardada no item ou
+    # ``abrir_pasta = true`` no config do perfil dele): em sessão
+    # externa o delegado não abre, quem abre é o pai -- só as pastas
+    # DESTE item, nunca as dos outros da rodada.
+    detalhe["abrir_pasta"] = bool(dados.get("abrir_pasta")) or any(
+        bool(item.get("abrir_pasta")) for item in itens
+    )
     fonte = itens[0] if len(itens) == 1 else dados
     if len(itens) > 1:  # discografia/playlist de álbuns: soma, nome do 1º
         detalhe["nome"] = _texto_puro(itens[0].get("nome"))
@@ -3320,6 +3328,23 @@ def flag_que_nao_baixa(flags: Iterable[str]) -> str:
         if re.fullmatch(r"-[vVh]+", texto) and ("h" in texto or "V" in texto):
             return texto
     return ""
+
+
+def pede_abrir_pasta(flags: Iterable[str]) -> bool:
+    """O item guardou ``--abrir-pasta`` (aceita abreviação do argparse)?
+
+    O `dl` do dono aceita prefixo inequívoco (`--abrir-p`); o pai
+    precisa reconhecer o mesmo pedido p/ capturar o JSON do delegado
+    e abrir só as pastas deste item. Prefixo curto demais (`--ab`)
+    não conta: no dono ele pode ser ambíguo com outra opção.
+    """
+    for flag in flags:
+        nome = str(flag).partition("=")[0]
+        if nome == "--abrir-pasta" or (
+            len(nome) >= len("--abrir") and "--abrir-pasta".startswith(nome)
+        ):
+            return True
+    return False
 
 
 def tem_destino_guardado(flags: Iterable[str], *nomes: str) -> bool:

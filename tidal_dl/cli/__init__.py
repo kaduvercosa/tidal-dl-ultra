@@ -1032,8 +1032,10 @@ def _opcoes_rodada(args) -> list[str]:
     campos do `dl` que diferem do padrão do parser, na ordem dele;
     as flags do item vão depois e vencem. Fora: fontes/perfil/Atalho
     (a delegação já monta), simulação/seleção (vão no `extra` do
-    contexto), hooks/notificação/abrir pasta (são da rodada inteira,
-    não de cada item) e `--api-v2-download` (só faixa direta).
+    contexto), hooks/notificação (são da rodada inteira, não de cada
+    item), abrir pasta (o pai captura o JSON do delegado e abre os
+    destinos efetivos uma vez no fim; a flag guardada no item vai nas
+    flags dele) e `--api-v2-download` (só faixa direta).
     """
     import argparse as _argparse
 
@@ -1360,12 +1362,25 @@ def _contexto_fila(
             if programa == "tidal" and perfil_item == perfil_ativo and flags_item:
                 herdadas = _sem_herdadas_conflitantes(herdadas, flags_item)
             extra_delegado = [*herdadas, *flags_item]
+            # ``--abrir-pasta`` (rodada ou flag guardada no item) no
+            # terminal também captura o JSON interno do delegado:
+            # sem ele o delegado não recebe a opção da rodada nem
+            # devolve os caminhos ao pai (o JSON só vinha no Atalho/
+            # retry) e o pai abria a raiz dele, não o destino efetivo
+            # do item (outro programa/perfil/pasta própria/vídeo).
+            # Quem abre é o pai, uma vez no fim, deduplicado e com o
+            # escopo do pedido; o delegado em sessão externa não abre.
+            pedido_item = _fila.pede_abrir_pasta(flags_item)
+            pedido_rodada = bool(
+                getattr(getattr(tidal, "settings", None), "abrir_pasta", False)
+            )
+            capturar = modo is not None or retry or pedido_item or pedido_rodada
             try:
                 if _fila.sem_subprocesso():
                     resultado = await _fila.delegar_no_processo(
                         link, programa, perfil=perfil_item,
                         posicao=f"{indice}/{total}",
-                        atalho=modo is not None or retry,
+                        atalho=capturar,
                         diretorio=fila_obj.dir, extra=extra_delegado,
                         modo=_fila.MODO_RETRY if retry else "",
                     )
@@ -1374,7 +1389,7 @@ def _contexto_fila(
                         _fila.delegar,
                         link, programa, perfil=perfil_item,
                         posicao=f"{indice}/{total}",
-                        atalho=modo is not None or retry,
+                        atalho=capturar,
                         diretorio=fila_obj.dir, extra=extra_delegado,
                         modo=_fila.MODO_RETRY if retry else "",
                     )
@@ -1382,14 +1397,16 @@ def _contexto_fila(
                 if modo is not None:
                     modo.delegando = False
             detalhe = resultado.get("detalhe") or {}
-            # Destinos efetivos do delegado p/ o ``--abrir-pasta`` da
-            # rodada (os eventos dele não chegam aqui); flag guardada
-            # no item também pede abrir, e quem abre é o pai no fim.
+            # Destinos efetivos do delegado (os eventos dele não
+            # chegam aqui), com o escopo DESTE item: flag guardada ou
+            # sinal do dono (config do perfil dele) abre só as pastas
+            # dele; pedido da rodada abre as de todos no fim.
             from tidal_dl.auxiliares import atalho as _atalho_destinos
 
             _atalho_destinos.registrar_destinos_externos(
                 detalhe.get("pastas"),
-                abrir="--abrir-pasta" in flags_item,
+                abrir=pedido_item or bool(detalhe.get("abrir_pasta")),
+                esperado=bool(resultado.get("ok") or detalhe.get("prontas")),
             )
             nome_dono = " ".join(str(detalhe.get("nome") or "").split())
             chave_link = _fila.chave_geral(link)
@@ -2137,22 +2154,30 @@ def _destinos_abrir_pasta(
     *,
     sessao_ok: bool,
     pedido_rodada: bool,
-    permitir_fallback: bool = True,
+    permitir_fallback: bool = False,
 ) -> list[str]:
     """Pastas que o ``--abrir-pasta`` abre ao fim da rodada.
 
     Destino EFETIVO de cada lançamento concluído (``AlbumResult.folder``
     via evento ``pastas``; delegado via JSON interno), nunca a raiz
     configurada escolhida pela flag ``--so-videos``: vídeo direto sem a
-    flag mora na raiz de vídeo, álbum misto tem duas pastas, item de
-    fila/retry pode ter pasta própria -- abrir ``settings.directory``
-    nesses casos abria a pasta de músicas errada (devin-ai #158).
+    flag mora na raiz de vídeo, álbum misto tem duas pastas,
+    playlist-as-albums abre playlist e álbuns, item de fila/retry pode
+    ter pasta própria -- abrir ``settings.directory`` nesses casos
+    abria a pasta de músicas errada (devin-ai #158). Quem chama já
+    entrega ``coletados``/``externos`` no escopo do pedido (rodada:
+    todos; flag guardada/config do dono: só os daquele item).
     Deduplica, colapsa pasta dentro de outra já listada e pula pasta
     que não existe (filtro/sem vídeos: nada foi gravado ali). Sem
-    destino conhecido e sessão ok (ex.: ``--tag-only``, que não emite
-    lançamento), vale a raiz da rodada como antes; sessão que falhou
-    antes de baixar não abre raiz nenhuma.
+    destino conhecido NÃO inventa a raiz: retry sem falhos, fila
+    vazia e sessão que não baixou nada não abrem pasta nenhuma. A
+    única exceção é ``permitir_fallback`` (``--tag-only`` da rodada,
+    que processa sem emitir lançamento): aí vale a raiz da rodada.
     """
+    def _chave(pasta: str) -> str:
+        # Mesmo destino por symlink/caixa (Windows/macOS) abre uma vez.
+        return os.path.normcase(os.path.realpath(pasta))
+
     destinos: list[str] = []
     for bruto in [*coletados, *externos]:
         pasta = str(bruto or "").strip()
@@ -2160,17 +2185,16 @@ def _destinos_abrir_pasta(
             pasta = os.path.dirname(pasta)
         if not pasta or not os.path.isdir(pasta):
             continue
-        absoluto = os.path.abspath(pasta)
+        chave = _chave(pasta)
         if any(
-            absoluto == os.path.abspath(outra)
-            or absoluto.startswith(os.path.abspath(outra) + os.sep)
+            chave == _chave(outra) or chave.startswith(_chave(outra) + os.sep)
             for outra in destinos
         ):
             continue
         destinos = [
             outra
             for outra in destinos
-            if not os.path.abspath(outra).startswith(absoluto + os.sep)
+            if not _chave(outra).startswith(chave + os.sep)
         ]
         destinos.append(pasta)
     if destinos or not (sessao_ok and pedido_rodada and permitir_fallback):
@@ -2843,6 +2867,23 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             modo = _atalho.preparar(args, _versao_pacote, automacao_ativa=automacao is not None)
             if modo is not None:
                 modo.concorrencia = max(1, int(getattr(settings, "max_workers", 1) or 1))
+                # Pedido efetivo de abrir (flag ou config deste
+                # perfil) atravessa no JSON interno: delegado em
+                # sessão externa não abre, o pai abre só este item.
+                modo.pedido_abrir_pasta = bool(
+                    getattr(settings, "abrir_pasta", False)
+                )
+                if getattr(settings, "tag_only", False) and not getattr(
+                    settings, "dry_run", False
+                ):
+                    # Tag-only não emite lançamento: a raiz deste
+                    # perfil é o destino que o pai deve abrir.
+                    raiz_tag = (
+                        settings.video_directory
+                        if getattr(settings, "so_videos", False)
+                        else settings.directory
+                    )
+                    modo.pastas_sem_lancamento = [raiz_tag] if raiz_tag else []
             _partida.parar()  # o modo completo assume o banner (ou não há banner)
             # Destinos efetivos da rodada p/ o ``--abrir-pasta``: coletor
             # leve dos concluídos nativos (``pastas`` do evento); item
@@ -2923,25 +2964,53 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     # depois do resumo (devin-ai #158). Abre o destino
                     # EFETIVO de cada lançamento (vídeo direto sem
                     # --so-videos mora na raiz de vídeo; misto abre as
-                    # duas pastas; fila/retry idem, nativo e delegado),
+                    # duas pastas; playlist-as-albums abre playlist e
+                    # álbuns; fila/retry idem, nativo e delegado),
                     # nunca a raiz escolhida pela flag. Delegado em
-                    # sessão externa não abre: o pai abre no fim.
-                    _externos, _abrir_item, _delegado_sem_pasta = (
-                        _atalho.destinos_externos()
-                    )
+                    # sessão externa não abre: o pai abre no fim, uma
+                    # vez e deduplicado. Escopo do pedido: rodada
+                    # (flag/config deste perfil) abre todos os itens;
+                    # flag guardada/config do dono abre SÓ as pastas
+                    # daquele item -- nativo e outros delegados da
+                    # mesma fila/retry não abrem junto. Sem destino
+                    # conhecido (retry sem falhos, fila vazia) não
+                    # abre raiz nenhuma; só o --tag-only da rodada,
+                    # que processa sem emitir lançamento, usa a raiz.
+                    (
+                        _externos,
+                        _externos_abrir,
+                        _sem_pasta,
+                        _sem_pasta_abrir,
+                    ) = _atalho.destinos_externos()
                     _pedido_rodada = bool(getattr(settings, "abrir_pasta", False))
-                    if (_pedido_rodada or _abrir_item) and not (
+                    _pedido_item = bool(_externos_abrir or _sem_pasta_abrir)
+                    if (_pedido_rodada or _pedido_item) and not (
                         modo is not None and modo.sessao_externa
                     ):
+                        _coletados_escopo = (
+                            _destinos_coletados if _pedido_rodada else []
+                        )
+                        _externos_escopo = (
+                            _externos if _pedido_rodada else _externos_abrir
+                        )
+                        _delegado_sem_pasta = (
+                            _sem_pasta if _pedido_rodada else _sem_pasta_abrir
+                        )
                         _destinos = _destinos_abrir_pasta(
-                            _destinos_coletados,
-                            _externos,
+                            _coletados_escopo,
+                            _externos_escopo,
                             settings,
                             sessao_ok=sessao_ok,
                             pedido_rodada=_pedido_rodada,
-                            permitir_fallback=not _delegado_sem_pasta,
+                            permitir_fallback=bool(
+                                getattr(settings, "tag_only", False)
+                            )
+                            and not _delegado_sem_pasta,
                         )
-                        if not _destinos and _delegado_sem_pasta and sessao_ok:
+                        if _delegado_sem_pasta and sessao_ok:
+                            # Mesmo abrindo outros destinos: o item
+                            # delegado que baixou sem informar a pasta
+                            # não some em silêncio nem vira a raiz.
                             ui.warn(
                                 "Não consegui abrir a pasta do item delegado neste "
                                 "dispositivo; o programa dono não informou o destino."

@@ -83,8 +83,11 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
   `--so-videos`; os dois juntos é erro claro).
 - `--abrir-pasta`: abre o destino efetivo ao terminar (vídeo direto
   abre a pasta de vídeos mesmo sem `--so-videos`; álbum misto abre
-  músicas e vídeos; fila/retry idem; no iOS avisa que não há rota e
-  mostra o caminho).
+  músicas e vídeos; `--playlist-as-albums` abre playlist e álbuns;
+  fila/retry idem, nativo ou delegado, com escopo por item: rodada
+  abre todos, flag guardada abre só o item; retry sem falhos/fila
+  vazia não abre raiz; no iOS avisa que não há rota e mostra o
+  caminho).
 - `--notificar` / `notificar = true`: notificação opt-in ao fim.
 - `config backup` / `config exportar`: config sem segredos (incl. proxy/webhook/ntfy); backup sem destino grava `config.ini.backup.ini` ao lado, com sufixo sem sobrescrever.
 - `doctor --completo [--json]`: dispositivo, pastas nativas,

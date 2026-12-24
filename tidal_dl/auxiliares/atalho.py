@@ -670,6 +670,13 @@ class Atalho:
         self.delegando = False  # delegado cuidando do banner agora
         # Sessão externa: este processo é o delegado de um link da fila.
         self.sessao_externa = sessao_externa_fila
+        # ``--abrir-pasta`` efetivo desta rodada (flag ou config do
+        # perfil; o cli informa): atravessa no JSON interno p/ o pai
+        # abrir as pastas deste item quando o delegado não abre.
+        self.pedido_abrir_pasta = False
+        # Destino sem lançamento (``--tag-only`` delegado: raiz do
+        # perfil do dono), p/ o JSON levar a pasta certa ao pai.
+        self.pastas_sem_lancamento: list[str] = []
         # --dry-run/--tag-only: sucesso sem eventos de download não é falha.
         self.sem_download = sem_download
         if sessao_externa_fila:
@@ -1048,6 +1055,10 @@ class Atalho:
                             else (faltaram[0]["motivo"] if faltaram else ""),
                             "parcial": bool(item.get("parcial")),
                             "pastas": pastas_do_json(item.get("pastas")),
+                            "abrir_pasta": bool(
+                                item.get("abrir_pasta")
+                                or (dados or {}).get("abrir_pasta")
+                            ),
                             "ok": bool(item.get("ok", ok)) or bool(
                                 not int(item.get("falhas") or 0)
                                 and not faltaram
@@ -1079,6 +1090,7 @@ class Atalho:
                         else "",
                         "parcial": bool((dados or {}).get("parcial")),
                         "pastas": pastas_do_json((dados or {}).get("pastas")),
+                        "abrir_pasta": bool((dados or {}).get("abrir_pasta")),
                         "ok": ok or bool(
                             not int((dados or {}).get("falhas") or 0)
                             and int((dados or {}).get("total") or 0)
@@ -1893,6 +1905,15 @@ class Atalho:
                 or (avisos[0] if avisos and (falhas or (not lancs and not delegados)) else ""),
             ),
             "itens": itens_json,
+            # Destinos efetivos + pedido de abrir desta rodada: o pai
+            # (fila única/udl) abre só as pastas deste item quando o
+            # pedido veio da flag guardada/config do perfil do dono.
+            # Sem lançamento (``--tag-only``), a raiz do perfil entra.
+            "pastas": pastas_do_json(
+                [p for item in itens_json for p in item.get("pastas") or []]
+                + (self.pastas_sem_lancamento if not itens_json else [])
+            ),
+            "abrir_pasta": bool(self.pedido_abrir_pasta),
         }
         if self.fila_ativa:
             dados["fila"] = {
@@ -2031,39 +2052,66 @@ _PENDENTES: list[str] = []
 _RESUMO_EMITIDO = False
 _EMITINDO_FINAL = 0
 # Destinos efetivos de itens delegados da rodada (subprocesso ou no
-# processo: os eventos deles não chegam ao coletor do cli) e o pedido
-# de abrir vindo de flag guardada no item. O cli limpa no início da
-# rodada externa e lê no fim, antes do resumo; o delegado em sessão
-# externa não limpa nem abre (quem abre é o pai, uma vez).
+# processo: os eventos deles não chegam ao coletor do cli), com o
+# escopo do pedido de abrir POR ITEM: ``_DESTINOS_EXTERNOS`` guarda
+# as pastas de todos os delegados (pedido da rodada abre todas) e
+# ``_DESTINOS_EXTERNOS_ABRIR`` só as dos itens que pediram por si
+# (flag guardada no item ou config do perfil do dono) -- um item com
+# ``--abrir-pasta`` guardada não abre as pastas dos outros itens da
+# fila/retry. O cli limpa no início da rodada externa e lê no fim,
+# antes do resumo; o delegado em sessão externa não limpa nem abre
+# (quem abre é o pai, uma vez, deduplicado).
 _DESTINOS_EXTERNOS: list[str] = []
-_ABRIR_EXTERNO = False
+_DESTINOS_EXTERNOS_ABRIR: list[str] = []
 _DELEGADO_SEM_PASTA = False
+_DELEGADO_SEM_PASTA_ABRIR = False
 
 
 def limpar_destinos_externos() -> None:
-    global _ABRIR_EXTERNO, _DELEGADO_SEM_PASTA
+    global _DELEGADO_SEM_PASTA, _DELEGADO_SEM_PASTA_ABRIR
     _DESTINOS_EXTERNOS.clear()
-    _ABRIR_EXTERNO = False
+    _DESTINOS_EXTERNOS_ABRIR.clear()
     _DELEGADO_SEM_PASTA = False
+    _DELEGADO_SEM_PASTA_ABRIR = False
 
 
-def registrar_destinos_externos(pastas: Any, *, abrir: bool = False) -> None:
-    global _ABRIR_EXTERNO, _DELEGADO_SEM_PASTA
+def registrar_destinos_externos(
+    pastas: Any, *, abrir: bool = False, esperado: bool = True
+) -> None:
+    """Registra as pastas de UM item delegado, com o escopo dele.
+
+    ``abrir``: o pedido veio do próprio item (flag guardada/config
+    do dono), então só as pastas dele abrem sem pedido da rodada.
+    ``esperado``: o item baixou algo (ok ou parcial com prontas) e
+    devia informar ``pastas``; sem pasta nesse caso o pai avisa em
+    vez de inventar a raiz dele como destino do delegado. Item que
+    falhou sem baixar nada não gera aviso de pasta.
+    """
+    global _DELEGADO_SEM_PASTA, _DELEGADO_SEM_PASTA_ABRIR
     destinos = pastas_do_json(pastas)
-    if not destinos:
-        # Dono que ainda não informa ``pastas`` no JSON: o pai não
-        # inventa a raiz dele como destino do item delegado.
+    if not destinos and esperado:
         _DELEGADO_SEM_PASTA = True
+        if abrir:
+            _DELEGADO_SEM_PASTA_ABRIR = True
     for pasta in destinos:
         if pasta not in _DESTINOS_EXTERNOS:
             _DESTINOS_EXTERNOS.append(pasta)
-    if abrir:
-        _ABRIR_EXTERNO = True
+        if abrir and pasta not in _DESTINOS_EXTERNOS_ABRIR:
+            _DESTINOS_EXTERNOS_ABRIR.append(pasta)
 
 
-def destinos_externos() -> tuple[list[str], bool, bool]:
-    """``(pastas dos delegados, item pediu abrir, delegado sem pasta)``."""
-    return list(_DESTINOS_EXTERNOS), _ABRIR_EXTERNO, _DELEGADO_SEM_PASTA
+def destinos_externos() -> tuple[list[str], list[str], bool, bool]:
+    """Destinos dos delegados, com escopo por item.
+
+    ``(pastas de todos, pastas só dos que pediram abrir, algum
+    delegado sem pasta, delegado que pediu abrir sem pasta)``.
+    """
+    return (
+        list(_DESTINOS_EXTERNOS),
+        list(_DESTINOS_EXTERNOS_ABRIR),
+        _DELEGADO_SEM_PASTA,
+        _DELEGADO_SEM_PASTA_ABRIR,
+    )
 
 
 def ativo() -> Atalho | None:

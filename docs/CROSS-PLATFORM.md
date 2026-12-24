@@ -80,9 +80,18 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
   lançamento no gerenciador de arquivos ao terminar
   (Explorer/`open`/`xdg-open`/`termux-open`; no iOS avisa que não há
   rota e mostra o caminho): vídeo direto abre a pasta de vídeos mesmo
-  sem `--so-videos`, álbum misto abre músicas e vídeos, e fila/retry
-  (`dl @fila`, `fila baixar --abrir-pasta`, `retry --abrir-pasta`)
-  abrem onde cada item caiu, nativo ou delegado.
+  sem `--so-videos`, álbum misto abre músicas e vídeos,
+  `--playlist-as-albums` abre a playlist e as pastas finais dos
+  álbuns, e fila/retry (`dl @fila`, `fila baixar --abrir-pasta`,
+  `retry --abrir-pasta`) abrem onde cada item caiu, nativo ou
+  delegado (subprocesso, no mesmo processo, outro programa/perfil:
+  o pai captura o JSON interno do delegado também no terminal e
+  abre uma vez, deduplicado e colapsando subpastas). Escopo do
+  pedido: flag/config da rodada abre todos os itens; flag guardada
+  num item (ou `abrir_pasta = true` no config do dono) abre só as
+  pastas daquele item. Retry sem falhos, fila vazia e rodada que
+  não baixou nada não abrem a raiz configurada (só o `--tag-only`
+  usa a raiz, por processar sem emitir lançamento).
 - `tidal-dl dl URL --notificar` ou `notificar = true` no config —
   notificação do sistema ao fim, só com opt-in explícito.
 - `tidal-dl config backup [DESTINO]` — cópia do `config.ini` sem
