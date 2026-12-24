@@ -439,6 +439,34 @@ def test_opcoes_rodada_valor_com_hifen_e_conflitos_do_item(monkeypatch):
     ]
 
 
+def test_qobuz_delegado_preserva_destino_explicito_da_sessao(monkeypatch):
+    # Decisão do Eduardo (2026-12-24): -d explícito da rodada vale p/
+    # o item Qobuz delegado; sem ele, cai na pasta do config do Tidal.
+    f = fila.Fila()
+    f.adicionar(QOBUZ)
+    (item,) = f.pendentes()
+    chamadas = _baixar_item(monkeypatch, item, opcoes_rodada=["--directory=/sessao/explicita"])
+    link, programa, kw = chamadas[0]
+    assert (link, programa) == (QOBUZ, "qobuz")
+    assert kw["extra"] == ["-d", "/sessao/explicita"]
+
+
+def test_qobuz_delegado_sem_destino_explicito_usa_config_tidal(monkeypatch):
+    f = fila.Fila()
+    f.adicionar(QOBUZ)
+    (item,) = f.pendentes()
+    chamadas = _baixar_item(monkeypatch, item)
+    assert chamadas[0][2]["extra"] == ["-d", "/musicas/sessao"]
+
+
+def test_qobuz_delegado_destino_do_item_vence_sessao_e_config(monkeypatch):
+    f = fila.Fila()
+    f.adicionar(QOBUZ, flags=["-d", "/musicas/item"])
+    (item,) = f.pendentes()
+    chamadas = _baixar_item(monkeypatch, item, opcoes_rodada=["--directory=/sessao/explicita"])
+    assert chamadas[0][2]["extra"] == ["-d", "/musicas/item"]
+
+
 def test_destino_audio_nao_esconde_destino_video_da_sessao(monkeypatch):
     assert not fila.tem_destino_guardado(["-d", "/musicas/item"], "--video-directory")
     f = fila.Fila()

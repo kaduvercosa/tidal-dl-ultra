@@ -58,6 +58,7 @@ from ultra_core.biblioteca.scan import is_disc_folder
 from ultra_core.tags import NOMES_COM_VIRGULA_PADRAO, dividir_multi
 
 from tidal_dl import ui
+from tidal_dl.auxiliares.utils import sanitize_component
 from tidal_dl.tags.qualidade import (
     QualidadeReal,
     agregar_qualidades,
@@ -647,6 +648,85 @@ def _mp4s_do_indice(pasta: str) -> set[str]:
     }
 
 
+def _tags_video_mp4(path: str) -> dict[str, str] | None:
+    """Tags de um vídeo Tidal conhecido (``TIDALVIDEOID``), ou ``None``.
+
+    ``None`` = não é vídeo nosso (desconhecido, canvas, MP4 de áudio):
+    o organize nunca move o que não reconhece. Lê só o átomo de tags
+    via mutagen; arquivo ilegível também devolve ``None``.
+    """
+    try:
+        from mutagen.mp4 import MP4
+
+        tags = MP4(path).tags
+    except Exception:
+        return None
+    if not tags:
+        return None
+
+    def texto(*chaves: str) -> str:
+        for chave in chaves:
+            valor = tags.get(chave)
+            if isinstance(valor, (list, tuple)):
+                valor = valor[0] if valor else None
+            if isinstance(valor, bytes):
+                valor = valor.decode("utf-8", "replace")
+            if valor is not None and str(valor).strip():
+                return str(valor).strip()
+        return ""
+
+    video_id = texto("----:com.apple.iTunes:TIDALVIDEOID")
+    if not video_id:
+        return None
+    return {
+        "TIDALVIDEOID": video_id,
+        "TITLE": texto("\xa9nam"),
+        "ARTIST": texto("\xa9ART"),
+        "ALBUMARTIST": texto("aART"),
+        "ALBUM": texto("\xa9alb"),
+        "DATE": texto("\xa9day"),
+    }
+
+
+def _mp4_candidatos(root: str) -> list[str]:
+    """MP4s que podem ser vídeo (fora canvas e MP4-índice de áudio)."""
+    encontrados: list[str] = []
+    for current, dirs, files in os.walk(root):
+        dirs[:] = sorted(
+            d for d in dirs if not d.startswith(".") and d not in (JOURNAL_DIRNAME, "_duplicatas")
+        )
+        indexados = {os.path.normcase(p) for p in _mp4s_do_indice(current)} if files else set()
+        for name in files:
+            if not name.casefold().endswith(".mp4") or name.casefold() == "canvas.mp4":
+                continue
+            caminho = os.path.abspath(os.path.join(current, name))
+            if os.path.normcase(caminho) in indexados:
+                continue
+            encontrados.append(caminho)
+    return sorted(encontrados)
+
+
+def _destino_video_organize(root: str, source: str, tags: dict[str, str], protegidos: Any = ()) -> str:
+    """Destino retroativo do vídeo: álbum conhecido ou pasta do artista.
+
+    Mesmo desenho do download direto: ``Albums/<principal> - <álbum>
+    (<ano>)`` com álbum na tag, senão ``Artists/<principal>``. Nome do
+    arquivo preservado. Artista/ano caem p/ o nome do arquivo
+    (``Artista - Título (ano) [TIDAL ID n].mp4``) quando a tag falta.
+    """
+    nome = os.path.basename(source)
+    artista_arquivo = nome.split(" - ", 1)[0].strip() if " - " in nome else ""
+    ano_arquivo = re.search(r"\((\d{4})\)\s*\[TIDAL ID", nome)
+    principal = _artista_principal_da_tag(tags, protegidos) or artista_arquivo or "Unknown"
+    album = (tags.get("ALBUM") or "").strip()
+    if album:
+        data = (tags.get("DATE") or "").strip()
+        ano = data[:4] if data[:4].isdigit() else (ano_arquivo.group(1) if ano_arquivo else "0000")
+        pasta = sanitize_component(f"{principal} - {album} ({ano})")
+        return os.path.join(root, "Albums", pasta, nome)
+    return os.path.join(root, "Artists", sanitize_component(principal), nome)
+
+
 def _plan_moves(
     root: str,
     folder_format: str,
@@ -654,12 +734,18 @@ def _plan_moves(
     *,
     include_playlists: bool,
     artists_with_comma: Any = (),
+    organizar_videos: bool | None = None,
 ) -> dict[str, Any]:
     """Plano seguro: conflito/erro numa pasta bloqueia o álbum inteiro.
 
-    Cada movimento sai classificado em ``tipo``: ``faixa``,
-    ``relacionado_faixa`` ou ``relacionado_album``. Desconhecido/lixo de
-    SO não entra no plano: vira ``avisos`` e mantém a pasta.
+    Cada movimento sai classificado em ``tipo``: ``faixa``, ``video``,
+    ``relacionado_faixa``, ``relacionado_video`` ou
+    ``relacionado_album``. Desconhecido/lixo de SO não entra no plano:
+    vira ``avisos`` e mantém a pasta. Vídeo Tidal conhecido
+    (``TIDALVIDEOID``) solto vai p/ ``Albums/`` (álbum na tag) ou
+    ``Artists/``; ``organizar_videos=None`` autodetecta raiz de vídeos
+    (vídeo conhecido na raiz ou em ``Albums``/``Artists``/``Playlists``)
+    p/ a biblioteca de áudio não arrastar vídeo embutido em álbum.
     """
     audio = _audio_files(root, include_playlists)
     planned: list[dict[str, str]] = []
@@ -811,6 +897,120 @@ def _plan_moves(
                 "reason": str(exc),
             }
             errors.append({"source": source, "reason": str(exc)})
+
+    # Vídeos Tidal conhecidos: retroativo do destino direto (álbum
+    # conhecido -> Albums/, senão Artists/). Antes dos relacionados do
+    # álbum p/ o vídeo planejado não virar "desconhecido" da pasta de
+    # áudio. Conflito bloqueia só o próprio vídeo (raiz = ele mesmo).
+    if organizar_videos is not False:
+        candidatos = _mp4_candidatos(root)
+        tags_video: dict[str, dict[str, str]] = {}
+        if organizar_videos:
+            sondar = candidatos
+        else:
+            sondar = []
+            for caminho in candidatos:
+                relativo = os.path.relpath(caminho, root)
+                partes = relativo.split(os.sep)
+                if len(partes) == 1 or partes[0].casefold() in ("albums", "artists", "playlists"):
+                    sondar.append(caminho)
+        for caminho in sondar:
+            if os.path.islink(caminho):
+                continue
+            tags = _tags_video_mp4(caminho)
+            if tags is not None:
+                tags_video[caminho] = tags
+        if organizar_videos or tags_video:
+            for caminho in candidatos:
+                if caminho not in tags_video and not os.path.islink(caminho):
+                    tags = _tags_video_mp4(caminho)
+                    if tags is not None:
+                        tags_video[caminho] = tags
+            for source in sorted(tags_video):
+                relativo = os.path.relpath(source, root)
+                primeira = relativo.split(os.sep, 1)[0].casefold()
+                if primeira in _PASTAS_PLAYLIST:
+                    continue  # vídeo de playlist fica onde a playlist pôs
+                if primeira in ("artists", "albums"):
+                    # Já organizado: a tag unida não guarda o papel MAIN,
+                    # então recalcular pelo 1º nome tiraria o clipe da
+                    # pasta certa quando um convidado vem primeiro
+                    # (devin PR #163). Migração é só p/ solto/fora.
+                    audit[key(source)] = {
+                        "source": source,
+                        "destination": source,
+                        "source_dir": os.path.dirname(source),
+                        "status": "unchanged",
+                        "tipo_item": "video",
+                        "_root": key(source),
+                    }
+                    continue
+                video_root_key = key(source)
+                destination = os.path.abspath(
+                    _destino_video_organize(root, source, tags_video[source], artists_with_comma)
+                )
+                changed = key(source) != key(destination)
+                audit[key(source)] = {
+                    "source": source,
+                    "destination": destination,
+                    "source_dir": os.path.dirname(source),
+                    "status": "changed" if changed else "unchanged",
+                    "tipo_item": "video",
+                    "_root": video_root_key,
+                }
+                if not changed:
+                    continue
+                planned.append(
+                    {
+                        "source": source,
+                        "destination": destination,
+                        "tipo": "video",
+                        "video_id": tags_video[source].get("TIDALVIDEOID", ""),
+                        "_root": video_root_key,
+                        "_album_dir": os.path.dirname(destination),
+                    }
+                )
+                sidecars, ficam = _relacionados_da_faixa(source, destination, listagens)
+                sidecar_json = source + ".json"
+                if os.path.isfile(sidecar_json) and not os.path.islink(sidecar_json):
+                    sidecars.append((sidecar_json, destination + ".json"))
+                elif os.path.lexists(sidecar_json):
+                    ficam.append(sidecar_json)
+                for sidecar, sidecar_destino in sidecars:
+                    planned.append(
+                        {
+                            "source": sidecar,
+                            "destination": sidecar_destino,
+                            "tipo": "relacionado_video",
+                            "_root": video_root_key,
+                            "_album_dir": os.path.dirname(destination),
+                        }
+                    )
+                for sidecar in ficam:
+                    avisos.append(
+                        {
+                            "source": sidecar,
+                            "reason": "relacionado do vídeo é link simbólico/pasta; ficou no lugar",
+                            "_root": video_root_key,
+                        }
+                    )
+            # Vídeo conhecido que é link simbólico: nunca move, avisa.
+            for caminho in candidatos:
+                if os.path.islink(caminho) and key(caminho) not in audit:
+                    destino_link = os.path.realpath(caminho)
+                    if destino_link.casefold().endswith(".mp4") and _tags_video_mp4(destino_link):
+                        motivo = "vídeo é link simbólico; ficou no lugar (nunca é movido nem apagado)"
+                        avisos.append({"source": caminho, "reason": motivo, "_root": key(caminho)})
+                        audit[key(caminho)] = {
+                            "source": caminho,
+                            "destination": None,
+                            "source_dir": os.path.dirname(caminho),
+                            "status": "skipped",
+                            "reason": motivo,
+                            "sem_erro": True,
+                            "tipo_item": "video",
+                            "_root": key(caminho),
+                        }
 
     # Relacionados do álbum: só acompanham se a pasta inteira muda para um
     # destino único. Desconhecido/lixo de SO/symlink/álbum aninhado ficam,
@@ -1077,6 +1277,33 @@ def _plan_moves(
             }
         )
 
+    # Link simbólico apontando p/ vídeo que seria movido quebraria
+    # (mesma proteção das faixas, devin PR #163): bloqueia só o vídeo.
+    videos_planejados = {
+        key(os.path.realpath(item["source"])): item for item in planned if item["tipo"] == "video"
+    }
+    if videos_planejados:
+        for atual, dirs, arquivos in os.walk(root):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d != JOURNAL_DIRNAME]
+            for nome in arquivos:
+                caminho_link = os.path.join(atual, nome)
+                if not os.path.islink(caminho_link):
+                    continue
+                alvo_video = videos_planejados.get(key(os.path.realpath(caminho_link)))
+                if alvo_video is None or alvo_video["_root"] in blocked_roots:
+                    continue
+                if _so_muda_caixa(alvo_video["source"], alvo_video["destination"]):
+                    continue
+                blocked_roots.add(alvo_video["_root"])
+                errors.append(
+                    {
+                        "source": caminho_link,
+                        "reason": "link simbólico aponta para vídeo que seria "
+                        f"movido ({os.path.basename(alvo_video['source'])}); "
+                        "vídeo bloqueado para não quebrar o link",
+                    }
+                )
+
     # Conflitos: dois arquivos para o mesmo destino (caixa-insensível, p/
     # Windows/APFS), destino ocupado por quem não está no plano, ou a
     # mesma origem planejada duas vezes. Bloqueia o álbum inteiro.
@@ -1180,7 +1407,8 @@ def _plan_moves(
         if aviso["_root"] not in blocked_roots
     ]
     for record in audit.values():
-        if key(_album_root(record["source"])) in blocked_roots and record["status"] != "skipped":
+        raiz_registro = record.get("_root") or key(_album_root(record["source"]))
+        if raiz_registro in blocked_roots and record["status"] != "skipped":
             record["status"] = "skipped"
             record.setdefault("reason", "a pasta do álbum foi bloqueada para evitar movimentação parcial")
     known = {key(e["source"]) for e in errors}
@@ -1200,7 +1428,7 @@ def _plan_moves(
     return {
         "moves": safe,
         "errors": errors,
-        "audit": list(audit.values()),
+        "audit": [{k: v for k, v in record.items() if not k.startswith("_")} for record in audit.values()],
         "avisos": avisos_limpos,
         "pastas_seriam_removidas": seriam_removidas,
         "pastas_mantidas": pastas_mantidas,
@@ -1506,7 +1734,32 @@ def undo_run(base_dir: str, run_id: str | None = None, *, dry_run: bool = False)
             journal = json.load(handle)
     except (OSError, ValueError):
         return None
+    estados_antes = {id(entry): entry.get("undo_state") for entry in (journal.get("moves") or [])}
     counts = _rollback_moves(run_dir, journal, dry_run=dry_run)
+    db_path = journal.get("db_path")
+    if not dry_run and isinstance(db_path, str) and db_path:
+        # Vídeo restaurado: o registro volta a apontar p/ a origem
+        # (só o que apontava p/ o destino do organize, devin PR #163).
+        from tidal_dl.biblioteca import db as _db
+
+        for entry in journal.get("moves") or []:
+            if entry.get("tipo") != "video" or not entry.get("video_id"):
+                continue
+            if entry.get("undo_state") != "undone" or estados_antes.get(id(entry)) == "undone":
+                # Já desfeito numa chamada anterior: repetir o undo
+                # antigo não pode invalidar registro de reorganização
+                # posterior (devin PR #163).
+                continue
+            try:
+                _db.atualizar_caminho(
+                    db_path,
+                    entry["video_id"],
+                    "video",
+                    str(entry["destination"]),
+                    str(entry["source"]),
+                )
+            except Exception:
+                logger.debug("undo: banco não atualizado p/ %s", entry.get("source"), exc_info=True)
     return {"run": selected, **counts}
 
 
@@ -1525,16 +1778,19 @@ def _print_moves(
     pastas_seriam_removidas: list[str] | None = None,
     pastas_mantidas: list[dict[str, Any]] | None = None,
 ) -> None:
-    tracks = [m for m in moves if m.get("tipo") == "faixa"]
+    tracks = [m for m in moves if m.get("tipo") in ("faixa", "video")]
     da_faixa = [m for m in moves if m.get("tipo") == "relacionado_faixa"]
+    do_video = [m for m in moves if m.get("tipo") == "relacionado_video"]
     do_album = [m for m in moves if m.get("tipo") == "relacionado_album"]
     ap = ui.apresentacao()
     blocos: list = [
         ap.resumo(
             "Prévia",
             [
-                ui.LinhaResumo("Faixas envolvidas", len(tracks)),
+                ui.LinhaResumo("Faixas envolvidas", sum(m.get("tipo") == "faixa" for m in moves)),
+                ui.LinhaResumo("Vídeos envolvidos", sum(m.get("tipo") == "video" for m in moves)),
                 ui.LinhaResumo("Relacionados da faixa", len(da_faixa)),
+                ui.LinhaResumo("Relacionados do vídeo", len(do_video)),
                 ui.LinhaResumo("Relacionados do álbum", len(do_album)),
                 ui.LinhaResumo(
                     "Pastas vazias que seriam removidas",
@@ -1560,7 +1816,7 @@ def _print_moves(
                 ui.BlocoItem(
                     source_dir,
                     status="inalterado",
-                    detalhes=[("Resultado", f"pasta mantida ({n} faixa(s))")],
+                    detalhes=[("Resultado", f"pasta mantida ({n} item(ns))")],
                 )
             )
         else:
@@ -1570,7 +1826,7 @@ def _print_moves(
                     status="alterado",
                     detalhes=[
                         ("Destino", destination_dir),
-                        ("Faixas", n),
+                        ("Itens", n),
                     ],
                 )
             )
@@ -1627,6 +1883,8 @@ def organize_directory(
     include_playlists: bool = False,
     show_files: bool = False,
     artists_with_comma: Any = (),
+    organizar_videos: bool | None = None,
+    db_path: str | None = None,
 ) -> dict[str, Any]:
     root = os.path.abspath(os.path.expanduser(root))
     if not os.path.isdir(root):
@@ -1637,24 +1895,34 @@ def organize_directory(
         track_format,
         include_playlists=include_playlists,
         artists_with_comma=artists_with_comma,
+        organizar_videos=organizar_videos,
     )
     moves: list[dict[str, str]] = plano["moves"]
     errors: list[dict[str, str]] = plano["errors"]
     audit: list[dict[str, Any]] = plano["audit"]
     track_count = sum(m.get("tipo") == "faixa" for m in moves)
+    video_count = sum(m.get("tipo") == "video" for m in moves)
     sidecars_faixa = sum(m.get("tipo") == "relacionado_faixa" for m in moves)
+    sidecars_video = sum(m.get("tipo") == "relacionado_video" for m in moves)
     sidecars_album = sum(m.get("tipo") == "relacionado_album" for m in moves)
+    audit_faixas = [a for a in audit if a.get("tipo_item") != "video"]
+    audit_videos = [a for a in audit if a.get("tipo_item") == "video"]
     unchanged = [a for a in audit if a["status"] == "unchanged"]
     skipped = [a for a in audit if a["status"] == "skipped"]
     report: dict[str, Any] = {
         "planned": len(moves),
         "tracks": track_count,
-        "sidecars": sidecars_faixa + sidecars_album,
+        "videos": video_count,
+        "sidecars": sidecars_faixa + sidecars_video + sidecars_album,
         "sidecars_faixa": sidecars_faixa,
+        "sidecars_video": sidecars_video,
         "sidecars_album": sidecars_album,
-        "total_tracks": len(audit),
-        "unchanged_tracks": len(unchanged),
-        "skipped_tracks": len(skipped),
+        "total_tracks": len(audit_faixas),
+        "total_videos": len(audit_videos),
+        "unchanged_tracks": sum(a["status"] == "unchanged" for a in audit_faixas),
+        "skipped_tracks": sum(a["status"] == "skipped" for a in audit_faixas),
+        "unchanged_videos": sum(a["status"] == "unchanged" for a in audit_videos),
+        "skipped_videos": sum(a["status"] == "skipped" for a in audit_videos),
         "unchanged": unchanged,
         "skipped": skipped,
         "changes": moves,
@@ -1680,7 +1948,10 @@ def organize_directory(
     if not moves:
         return report
 
-    ui.step(f"Aplicando {track_count} faixa(s) e {report['sidecars']} arquivo(s) acompanhante(s)...")
+    ui.step(
+        f"Aplicando {track_count} faixa(s), {video_count} vídeo(s) e "
+        f"{report['sidecars']} arquivo(s) acompanhante(s)..."
+    )
     run_id: str | None = None
     run_dir: str | None = None
     if not no_undo:
@@ -1700,6 +1971,7 @@ def organize_directory(
     ]
     journal = {
         "root": root,
+        "db_path": db_path or "",
         "started": time.time(),
         "status": "em_andamento",
         "moves": entries,
@@ -1712,6 +1984,7 @@ def organize_directory(
     }
     _save_journal(run_dir, journal)
     moved = 0
+    banco_atualizado: list[dict[str, Any]] = []
     try:
         # Encena todas as origens em temporários antes de ocupar os destinos:
         # ciclos de renomeação ficam seguros, sem sobrescrever nada.
@@ -1736,11 +2009,51 @@ def organize_directory(
         journal["pastas_mantidas"] = report["pastas_mantidas"]
         journal["status"] = "concluida"
         _save_journal(run_dir, journal)
+        if db_path:
+            # Registro do vídeo acompanha o arquivo movido; sem isto o
+            # próximo download procurava o caminho antigo e sobrescrevia
+            # o MP4 já organizado (devin PR #163).
+            from tidal_dl.biblioteca import db as _db
+
+            for entry in entries:
+                if entry.get("tipo") != "video" or not entry.get("video_id"):
+                    continue
+                try:
+                    if _db.atualizar_caminho(
+                        db_path,
+                        entry["video_id"],
+                        "video",
+                        str(entry["source"]),
+                        str(entry["destination"]),
+                    ):
+                        banco_atualizado.append(entry)
+                except Exception:
+                    logger.debug("organize: banco não atualizado p/ %s", entry.get("source"), exc_info=True)
     except BaseException:
         temp_journal = journal if run_dir else {**journal, "status": "interrompida"}
         for entry in entries:
             entry["undo_state"] = None
         _rollback_moves(run_dir, temp_journal)
+        if db_path and banco_atualizado:
+            # Arquivos restaurados: caminhos já gravados no banco
+            # voltam p/ a origem (devin PR #163).
+            from tidal_dl.biblioteca import db as _db
+
+            for entry in banco_atualizado:
+                try:
+                    _db.atualizar_caminho(
+                        db_path,
+                        entry["video_id"],
+                        "video",
+                        str(entry["destination"]),
+                        str(entry["source"]),
+                    )
+                except Exception:
+                    logger.debug(
+                        "organize interrompido: banco não revertido p/ %s",
+                        entry.get("source"),
+                        exc_info=True,
+                    )
         raise
 
     if run_dir:
@@ -1767,35 +2080,58 @@ def _emit_summary(root: str, result: dict[str, Any], *, dry_run: bool) -> None:
     avisos = result.get("avisos") or []
     mantidas = result.get("pastas_mantidas") or []
     ap = ui.apresentacao()
+    linhas_resumo = [
+        ui.LinhaResumo("Faixas analisadas", result["total_tracks"]),
+        ui.LinhaResumo(f"Faixas {verb}", result["tracks"], tom="verde" if result["tracks"] else "cinza"),
+    ]
+    if result.get("total_videos") or result.get("videos"):
+        verb_video = "seriam movidos" if dry_run else "movidos"
+        linhas_resumo += [
+            ui.LinhaResumo("Vídeos analisados", result.get("total_videos", 0)),
+            ui.LinhaResumo(
+                f"Vídeos {verb_video}",
+                result.get("videos", 0),
+                tom="verde" if result.get("videos") else "cinza",
+            ),
+            ui.LinhaResumo(f"Relacionados do vídeo {companion_verb}", result.get("sidecars_video", 0)),
+        ]
+    linhas_resumo += [
+        ui.LinhaResumo(f"Relacionados da faixa {companion_verb}", result.get("sidecars_faixa", 0)),
+        ui.LinhaResumo(f"Relacionados do álbum {companion_verb}", result.get("sidecars_album", 0)),
+        ui.LinhaResumo(pastas_rotulo, pastas_n, tom="verde" if pastas_n else "cinza"),
+        ui.LinhaResumo(
+            "Pastas mantidas com sobra",
+            len(mantidas),
+            tom="amarelo" if mantidas else "cinza",
+        ),
+        ui.LinhaResumo("Avisos (ficam no lugar)", len(avisos), tom="amarelo" if avisos else "cinza"),
+        ui.LinhaResumo("Faixas sem alterações", result["unchanged_tracks"], tom="cinza"),
+        ui.LinhaResumo(
+            "Faixas puladas",
+            result["skipped_tracks"],
+            tom="amarelo" if result["skipped_tracks"] else "cinza",
+        ),
+    ]
+    if result.get("total_videos") or result.get("videos"):
+        linhas_resumo += [
+            ui.LinhaResumo("Vídeos sem alterações", result.get("unchanged_videos", 0), tom="cinza"),
+            ui.LinhaResumo(
+                "Vídeos pulados",
+                result.get("skipped_videos", 0),
+                tom="amarelo" if result.get("skipped_videos") else "cinza",
+            ),
+        ]
+    linhas_resumo.append(
+        ui.LinhaResumo(
+            "Ocorrências de erro/conflito",
+            result["errors"],
+            tom="vermelho" if result["errors"] else "cinza",
+        )
+    )
     blocos: list = [
         ap.resumo(
             "Resumo da organização",
-            [
-                ui.LinhaResumo("Faixas analisadas", result["total_tracks"]),
-                ui.LinhaResumo(
-                    f"Faixas {verb}", result["tracks"], tom="verde" if result["tracks"] else "cinza"
-                ),
-                ui.LinhaResumo(f"Relacionados da faixa {companion_verb}", result.get("sidecars_faixa", 0)),
-                ui.LinhaResumo(f"Relacionados do álbum {companion_verb}", result.get("sidecars_album", 0)),
-                ui.LinhaResumo(pastas_rotulo, pastas_n, tom="verde" if pastas_n else "cinza"),
-                ui.LinhaResumo(
-                    "Pastas mantidas com sobra",
-                    len(mantidas),
-                    tom="amarelo" if mantidas else "cinza",
-                ),
-                ui.LinhaResumo("Avisos (ficam no lugar)", len(avisos), tom="amarelo" if avisos else "cinza"),
-                ui.LinhaResumo("Faixas sem alterações", result["unchanged_tracks"], tom="cinza"),
-                ui.LinhaResumo(
-                    "Faixas puladas",
-                    result["skipped_tracks"],
-                    tom="amarelo" if result["skipped_tracks"] else "cinza",
-                ),
-                ui.LinhaResumo(
-                    "Ocorrências de erro/conflito",
-                    result["errors"],
-                    tom="vermelho" if result["errors"] else "cinza",
-                ),
-            ],
+            linhas_resumo,
             conclusao=conclusao,
             status_conclusao="erro" if result["errors"] else "alterado",
         )
@@ -1858,6 +2194,8 @@ async def cmd_organize(
     folder_format: str,
     track_format: str,
     artists_with_comma: Any = (),
+    video_directory: str | None = None,
+    db_path: str | None = None,
 ) -> int:
     if getattr(arguments, "undo_list", False):
         runs = list_runs(journal_base)
@@ -1928,10 +2266,36 @@ async def cmd_organize(
         return 1 if result.get("conflict", 0) or result.get("errors", 0) else 0
 
     target = getattr(arguments, "DIR", None) or directory
+    target_abs = os.path.abspath(os.path.expanduser(target))
+    # Sem pasta explícita, o organize também arruma a raiz de vídeos
+    # do config (vídeo direto antigo solto -> Albums/Artists), numa
+    # segunda passada com journal próprio. Pasta explícita manda só
+    # nela; se ela é a própria raiz de vídeos, vídeos entram na mesma
+    # passada. video_directory == directory vira <directory>/Videos,
+    # igual ao download.
+    video_root: str | None = None
+    if video_directory:
+        video_root = os.path.abspath(os.path.expanduser(video_directory))
+        directory_abs = os.path.abspath(os.path.expanduser(directory))
+        if os.path.normcase(video_root) == os.path.normcase(directory_abs):
+            video_root = os.path.join(directory_abs, "Videos")
+    target_e_video = bool(video_root and os.path.normcase(target_abs) == os.path.normcase(video_root))
+    segunda_raiz = (
+        video_root
+        if (
+            video_root
+            and not getattr(arguments, "DIR", None)
+            and not target_e_video
+            and os.path.isdir(video_root)
+        )
+        else None
+    )
     ap = ui.apresentacao()
     pares_cabecalho: list = [
-        ("Pasta", os.path.abspath(os.path.expanduser(target))),
+        ("Pasta", target_abs),
     ]
+    if segunda_raiz:
+        pares_cabecalho.append(("Pasta de vídeos", segunda_raiz))
     if getattr(arguments, "dry_run", False):
         pares_cabecalho.append(
             ui.Par(
@@ -1945,34 +2309,48 @@ async def cmd_organize(
         ("Formato de faixa", track_format),
     ]
     ap.emitir(ap.painel("ORGANIZE", pares=pares_cabecalho))
-    try:
-        result = organize_directory(
-            target,
-            folder_format=folder_format,
-            track_format=track_format,
-            journal_base=journal_base,
-            dry_run=bool(getattr(arguments, "dry_run", False)),
-            no_undo=bool(getattr(arguments, "no_undo", False)),
-            include_playlists=bool(getattr(arguments, "include_playlists", False)),
-            show_files=bool(getattr(arguments, "show_files", False)),
-            artists_with_comma=artists_with_comma,
-        )
-    except (OSError, ValueError) as exc:
-        if isinstance(exc, (FileNotFoundError, NotADirectoryError)):
-            ui.error(
-                "A pasta da biblioteca não existe ou não está acessível. "
-                "Confira 'directory' no config.ini ou informe uma pasta no comando."
-            )
-        else:
-            ui.error(f"Não foi possível organizar a biblioteca: {exc}")
-        return 1
     dry_run = bool(getattr(arguments, "dry_run", False))
-    _emit_summary(os.path.abspath(os.path.expanduser(target)), result, dry_run=dry_run)
-    if not dry_run and result.get("run_id"):
-        ap.emitir(
-            ap.comando_sugerido(
-                f"tidal-dl organize --undo {result['run_id']}",
-                rotulo="Para desfazer",
+    raizes: list[tuple[str, bool | None]] = [(target, True if target_e_video else None)]
+    if segunda_raiz:
+        raizes.append((segunda_raiz, True))
+    if segunda_raiz and not os.path.isdir(target_abs):
+        # Biblioteca só de vídeos: raiz de áudio ainda não criada não
+        # impede arrumar a de vídeos (devin PR #163). Pasta explícita
+        # inválida continua erro (segunda_raiz só existe sem DIR).
+        ui.warn(f"Pasta de músicas ainda não existe ({target_abs}); organizando só os vídeos.")
+        raizes = [(segunda_raiz, True)]
+    erros_total = 0
+    for raiz, organizar_videos in raizes:
+        try:
+            result = organize_directory(
+                raiz,
+                folder_format=folder_format,
+                track_format=track_format,
+                journal_base=journal_base,
+                dry_run=dry_run,
+                no_undo=bool(getattr(arguments, "no_undo", False)),
+                include_playlists=bool(getattr(arguments, "include_playlists", False)),
+                show_files=bool(getattr(arguments, "show_files", False)),
+                artists_with_comma=artists_with_comma,
+                organizar_videos=organizar_videos,
+                db_path=db_path,
             )
-        )
-    return 1 if result["errors"] else 0
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+                ui.error(
+                    "A pasta da biblioteca não existe ou não está acessível. "
+                    "Confira 'directory' no config.ini ou informe uma pasta no comando."
+                )
+            else:
+                ui.error(f"Não foi possível organizar a biblioteca: {exc}")
+            return 1
+        _emit_summary(os.path.abspath(os.path.expanduser(raiz)), result, dry_run=dry_run)
+        if not dry_run and result.get("run_id"):
+            ap.emitir(
+                ap.comando_sugerido(
+                    f"tidal-dl organize --undo {result['run_id']}",
+                    rotulo="Para desfazer",
+                )
+            )
+        erros_total += int(result["errors"] or 0)
+    return 1 if erros_total else 0

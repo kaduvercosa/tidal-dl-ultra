@@ -79,7 +79,7 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
 - `tidal-dl dl URL --abrir-pasta` — abre o destino **efetivo** de cada
   lançamento no gerenciador de arquivos ao terminar
   (Explorer/`open`/`xdg-open`/`termux-open`; no iOS avisa que não há
-  rota e mostra o caminho): vídeo direto abre a pasta de vídeos mesmo
+  rota e mostra o caminho): vídeo direto abre a pasta organizada dele (`Albums/...`/`Artists/...`) mesmo
   sem `--so-videos`, álbum misto abre músicas e vídeos,
   `--playlist-as-albums` abre a playlist e as pastas finais dos
   álbuns, e fila/retry (`dl @fila`, `fila baixar --abrir-pasta`,

@@ -1113,6 +1113,25 @@ def _opcoes_rodada(args) -> list[str]:
     return opcoes
 
 
+def _destino_explicito_rodada(opcoes: list[str] | None) -> str:
+    """``-d/--directory`` explícito da rodada (último vence, como argparse).
+
+    ``_opcoes_rodada`` serializa ``--directory=<valor>``; as outras
+    grafias cobrem chamada direta/teste. Sem destino explícito, "".
+    """
+    destino = ""
+    lista = list(opcoes or [])
+    for indice, opcao in enumerate(lista):
+        texto = str(opcao)
+        if texto.startswith("--directory="):
+            destino = texto.partition("=")[2]
+        elif texto in ("-d", "--directory") and indice + 1 < len(lista):
+            destino = str(lista[indice + 1])
+        elif texto.startswith("-d") and len(texto) > 2:
+            destino = texto[2:].lstrip("=")
+    return destino
+
+
 def _sem_herdadas_conflitantes(herdadas: list[str], flags_item: list[str]) -> list[str]:
     """Tira da rodada o que o item redefine sem o argparse resolver.
 
@@ -1406,6 +1425,18 @@ def _contexto_fila(
                     and not _fila.tem_destino_guardado(extra_sessao, "--video-directory")
                 ):
                     extra_sessao += ["--video-directory", destino_video]
+            elif programa == "qobuz" and not _fila.tem_destino_guardado(flags_item):
+                # Decisão do Eduardo (2026-12-24): item Qobuz delegado
+                # preserva o destino explícito da sessão (-d da rodada)
+                # quando houver; sem ele, cai na pasta do config do
+                # Tidal — a fila consumida por esta porta grava na mesma
+                # biblioteca, não na pasta separada do config do Qobuz.
+                # Destino guardado no item vence os dois (acima).
+                destino_qobuz = _destino_explicito_rodada(opcoes_rodada) or str(
+                    getattr(getattr(tidal, "settings", None), "directory", "") or ""
+                )
+                if destino_qobuz:
+                    extra_sessao += ["-d", destino_qobuz]
             herdadas = [*extra, *extra_sessao]
             if programa == "tidal" and perfil_item == perfil_ativo and flags_item:
                 herdadas = _sem_herdadas_conflitantes(herdadas, flags_item)
@@ -2786,6 +2817,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     folder_format=getattr(args, "folder_format", None) or settings.folder_format,
                     track_format=getattr(args, "track_format", None) or settings.track_format,
                     artists_with_comma=nomes_com_virgula(settings),
+                    video_directory=settings.video_directory,
+                    db_path=paths["tidal_db"],
                 )
             if kind in ("artists", "sync-db", "watch"):
                 # API sob demanda: só cria TidalDL (e exige login) se o
