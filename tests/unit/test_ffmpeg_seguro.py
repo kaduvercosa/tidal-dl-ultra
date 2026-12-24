@@ -881,3 +881,119 @@ def test_real_sonda_verify_e_remux(tmp_path, monkeypatch):
     ok, motivo = run(dl._ffmpeg_remux_generic(str(ts), str(mp4)))
     assert ok, motivo
     assert mp4.stat().st_size > 0
+
+
+def test_help_ffmpeg_location_nao_quebra_parser(capsys):
+    # %VAR% no help é formato do argparse (3.13+ valida na criação):
+    # tem que ir escapado como %%VAR%% e renderizar %VAR%.
+    from tidal_dl.cli.commands import build_parser
+
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["dl", "--help"])
+    ajuda = capsys.readouterr().out
+    assert "--ffmpeg-location" in ajuda and "%VAR%" in ajuda
+    sub = build_parser().parse_args(["dl", "https://tidal.com/album/1", "--ffmpeg-location", "/opt"])
+    assert sub.ffmpeg_location == "/opt"
+
+
+def test_explicito_relativo_vira_absoluto(tmp_path, monkeypatch):
+    binario = _binario(tmp_path, "ffmpeg")
+    monkeypatch.chdir(tmp_path)
+    info = descobrir_ffmpeg("ffmpeg", env={"PATH": "/usr/bin"}, windows=False, usar_cache=False)
+    assert info.caminho == str(binario)
+    assert os.path.isabs(info.caminho)
+
+
+def test_primeiro_erro_retido_fora_do_teto():
+    from tidal_dl.auxiliares.ffmpeg import _BufferLimitado
+
+    buf = _BufferLimitado(1024)
+    buf.alimentar(b"[info] inicio\n" + b"x" * 2000 + b"\n")
+    buf.alimentar(b"[error] quadro danificado no meio\n")
+    buf.alimentar(b"[info] fim\n" + b"y" * 2000 + b"\n")
+    assert buf.truncado
+    assert "quadro danificado" in buf.primeiro_erro
+    assert "quadro danificado" not in buf.texto()
+
+
+def test_inspect_erro_no_meio_nao_declara_integro(tmp_path, monkeypatch):
+    from tidal_dl.auxiliares import ffmpeg as mod_ffmpeg
+    from tidal_dl.auxiliares import inspect_data
+
+    arquivo = tmp_path / "01. Um.flac"
+    arquivo.write_bytes(b"fLaC")
+    monkeypatch.setattr(mod_ffmpeg, "descobrir_ffmpeg", lambda loc="": InfoFFmpeg(caminho="/usr/bin/ffmpeg"))
+    monkeypatch.setattr(
+        mod_ffmpeg,
+        "sondar_ffmpeg",
+        lambda info: SondaFFmpeg(
+            caminho=info.caminho, muxers=frozenset({"null"}), filtros=frozenset({"ebur128"})
+        ),
+    )
+    monkeypatch.setattr(
+        mod_ffmpeg,
+        "executar_sync",
+        lambda *a, **kw: ResultadoExecucao(
+            returncode=0,
+            stderr="[info] Summary:\n",
+            stderr_truncado=True,
+            primeiro_erro="[error] quadro danificado no meio",
+        ),
+    )
+    integridade, _volume, _cacheavel = inspect_data._passada_combinada(str(arquivo), 10)
+    assert integridade["ok"] is False
+    assert "quadro danificado" in integridade["mensagem"]
+
+
+def test_batch_windows_linha_unica_sem_escape_de_aspas():
+    from tidal_dl.auxiliares.ffmpeg import linha_cmd_windows
+
+    linha = linha_cmd_windows(
+        [r"C:\Program Files\ffmpeg.bat", "-i", r"C:\Musicas\a b.flac"],
+        env={"COMSPEC": r"C:\Windows\System32\cmd.exe"},
+    )
+    assert linha.startswith(r'C:\Windows\System32\cmd.exe /d /s /c "')
+    assert r'"C:\Program Files\ffmpeg.bat"' in linha
+    assert '\\"' not in linha
+    assert "-nostdin" in linha
+
+
+def test_batch_sync_entrega_string_ao_popen():
+    recebidos = []
+
+    class ProcFalso:
+        returncode = 0
+        stdout = None
+        stderr = None
+        pid = 123
+
+        def wait(self, timeout=None):
+            return 0
+
+        def poll(self):
+            return 0
+
+    def popen_falso(alvo, **kw):
+        recebidos.append(alvo)
+        return ProcFalso()
+
+    resultado = executar_sync(
+        [r"C:\Program Files\ffmpeg.cmd", "-version"],
+        timeout=5,
+        windows=True,
+        env={"COMSPEC": "cmd.exe"},
+        popen=popen_falso,
+    )
+    assert resultado.ok
+    assert isinstance(recebidos[0], str)
+    assert recebidos[0].startswith('cmd.exe /d /s /c "')
+
+
+def test_decoder_por_extensao_so_inequivoca():
+    from tidal_dl.auxiliares.ffmpeg import DECODER_POR_EXTENSAO
+
+    assert DECODER_POR_EXTENSAO[".flac"] == "flac"
+    # Contêiner não deduz codec: FLAC em MP4/Dolby em M4A verificam.
+    assert ".mp4" not in DECODER_POR_EXTENSAO
+    assert ".m4a" not in DECODER_POR_EXTENSAO
+    assert ".ogg" not in DECODER_POR_EXTENSAO

@@ -898,6 +898,9 @@ def _passada_combinada(
         for linha in saida.splitlines()
         if "[error]" in linha or "[fatal]" in linha
     ]
+    if not erros and ("[error]" in resultado.primeiro_erro or "[fatal]" in resultado.primeiro_erro):
+        # Erro no meio de log maior que o teto: retido pelo helper.
+        erros = [resultado.primeiro_erro.split("] ", 1)[-1].strip()]
     if resultado.returncode == 0 and not erros:
         integridade = {"ok": True, "mensagem": ""}
     else:

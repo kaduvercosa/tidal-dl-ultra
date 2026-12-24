@@ -443,7 +443,7 @@ def _add_ffmpeg_location_arg(p) -> None:  # parser ou grupo de argumentos
         metavar="PASTA_OU_ARQUIVO",
         default=None,
         help="pasta que contém o ffmpeg ou o arquivo do binário "
-        "(expande ~, %VAR% e $VAR; ffprobe é procurado ao lado). "
+        "(expande ~, %%VAR%% e $VAR; ffprobe é procurado ao lado). "
         "Sem a opção vale ffmpeg_location do config.ini, "
         "TIDAL_DL_FFMPEG_LOCATION ou o PATH/$APPDIR/bin",
     )

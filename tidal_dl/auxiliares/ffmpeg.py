@@ -50,11 +50,12 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from tidal_dl.auxiliares.executores import thread_isolada
+from tidal_dl.auxiliares.executores import rodar, thread_isolada
 from tidal_dl.compatibilidade.plataforma import eh_windows, expandir_caminho
 
 try:  # núcleo futuro pode trazer a API; hoje o publicado não traz
@@ -374,7 +375,9 @@ def _descobrir_explicito(
     windows: bool,
     casa: str,
 ) -> InfoFFmpeg:
-    bruto = expandir_caminho(explicito.strip().strip('"'), env=env, casa=casa)
+    # Absoluto sempre: nome relativo validado aqui seria procurado
+    # no PATH pelo subprocesso, executando outra instalação.
+    bruto = os.path.abspath(expandir_caminho(explicito.strip().strip('"'), env=env, casa=casa))
     if os.path.splitext(bruto)[1].lower() in _EXTENSOES_RECUSADAS:
         return InfoFFmpeg(
             origem=origem,
@@ -485,7 +488,11 @@ class ResultadoExecucao:
     stdout_truncado: bool = False
     stderr_truncado: bool = False
     timeout: bool = False
+    cancelado: bool = False
     erro_spawn: str = ""
+    # Primeira linha de erro/feature do stderr, retida mesmo quando
+    # o meio do log é descartado pelo teto (inspect --completo).
+    primeiro_erro: str = ""
 
     @property
     def ok(self) -> bool:
@@ -501,21 +508,35 @@ class ResultadoExecucao:
         for linha in linhas:
             if eh_erro_de_feature(linha):
                 return linha[:limite]
+        if self.primeiro_erro and eh_erro_de_feature(self.primeiro_erro):
+            return self.primeiro_erro[:limite]
         return linhas[-1][:limite] if linhas else f"saiu com código {self.returncode}"
 
 
+_RE_LINHA_ERRO = re.compile(r"\[(error|fatal)\]|error|invalid|corrupt", re.IGNORECASE)
+
+
 class _BufferLimitado:
-    """Guarda início + fim até o teto; o meio é descartado e marcado."""
+    """Guarda início + fim até o teto; o meio é descartado e marcado.
+
+    A primeira linha de erro é retida à parte: erro de decodificação
+    no meio de um log maior que o teto não pode sumir e virar
+    "íntegro" no inspect (o ffmpeg pode sair com código zero).
+    """
 
     def __init__(self, limite: int) -> None:
         self.limite = max(0, limite)
         self._inicio = bytearray()
         self._fim = bytearray()
         self.truncado = False
+        self.primeiro_erro = ""
+        self._parcial = b""
 
     def alimentar(self, dados: bytes) -> None:
         if not dados:
             return
+        if not self.primeiro_erro:
+            self._procurar_erro(dados)
         teto_inicio = self.limite // 2
         if len(self._inicio) < teto_inicio:
             falta = teto_inicio - len(self._inicio)
@@ -528,6 +549,17 @@ class _BufferLimitado:
         if len(self._fim) > teto_fim:
             del self._fim[: len(self._fim) - teto_fim]
             self.truncado = True
+
+    def _procurar_erro(self, dados: bytes) -> None:
+        bruto = self._parcial + dados
+        linhas = bruto.split(b"\n")
+        self._parcial = linhas.pop()[-4096:]
+        for linha in linhas:
+            texto = linha.decode("utf-8", "replace").strip()
+            if texto and (_RE_LINHA_ERRO.search(texto) or eh_erro_de_feature(texto)):
+                self.primeiro_erro = texto[:500]
+                self._parcial = b""
+                return
 
     def bytes(self) -> bytes:
         if not self.truncado:
@@ -603,6 +635,25 @@ def _juntar_cmd(partes: Sequence[str]) -> str:
     return " ".join(citadas)
 
 
+def linha_cmd_windows(
+    argv: Sequence[str],
+    *,
+    env: Optional[Mapping[str, str]] = None,
+    nostdin: Optional[bool] = None,
+) -> str:
+    """Linha única ``cmd.exe /d /s /c "..."`` para batch no Windows.
+
+    Passar a lista ao subprocesso faria o ``list2cmdline`` escapar as
+    aspas internas com barra invertida, que o CMD não entende --
+    caminho com espaço quebraria. A linha vai como string ao
+    ``Popen`` (``shell=False``), que a entrega intacta ao CMD.
+    """
+    ambiente: Mapping[str, str] = os.environ if env is None else env
+    comando = comando_executavel(argv, windows=False, env=env, nostdin=nostdin)
+    comspec = ambiente.get("COMSPEC") or "cmd.exe"
+    return f'{comspec} /d /s /c "{_juntar_cmd(comando)}"'
+
+
 def _eh_batch(comando: Sequence[str]) -> bool:
     return bool(comando) and re.split(r"[/\\]", comando[0])[-1].lower() in (
         "cmd.exe",
@@ -622,17 +673,22 @@ def executar_sync(
     nostdin: Optional[bool] = None,
     prazo_encerrar: float = _PRAZO_ENCERRAR_PADRAO,
     popen: Optional[Callable[..., Any]] = None,
+    cancelar: Optional[threading.Event] = None,
 ) -> ResultadoExecucao:
     """Roda o filho sem shell, com teto de saída e morte no timeout.
 
     ``KeyboardInterrupt`` encerra o filho (terminate -> kill) antes
     de subir: Ctrl+C não deixa ffmpeg órfão segurando o arquivo.
     """
+    win = eh_windows() if windows is None else windows
     comando = comando_executavel(argv, windows=windows, env=env, nostdin=nostdin)
+    # Batch no Windows: linha string ao Popen (a lista escaparia as
+    # aspas internas com barra invertida e o CMD não entenderia).
+    alvo: Any = linha_cmd_windows(argv, env=env, nostdin=nostdin) if win and _eh_batch(comando) else comando
     fabrica = popen or subprocess.Popen
     try:
         proc = fabrica(
-            comando,
+            alvo,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE if capturar_stdout else subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -647,8 +703,28 @@ def executar_sync(
     if proc.stderr is not None:
         fios.append(_fio_leitura(proc.stderr, buf_erro.alimentar))
     estourou = False
+    cancelado = False
     try:
-        proc.wait(timeout=timeout)
+        if cancelar is None:
+            proc.wait(timeout=timeout)
+        else:
+            # Espera vigiada: o cancelamento assíncrono (batch) pede
+            # a morte pelo evento e esta thread encerra a árvore.
+            restante = timeout
+            while True:
+                try:
+                    proc.wait(timeout=min(0.05, max(restante, 0.0)))
+                    break
+                except subprocess.TimeoutExpired:
+                    restante -= 0.05
+                    if cancelar.is_set():
+                        cancelado = True
+                        _encerrar_sync(proc, comando, prazo_encerrar)
+                        break
+                    if restante <= 0:
+                        estourou = True
+                        _encerrar_sync(proc, comando, prazo_encerrar)
+                        break
     except subprocess.TimeoutExpired:
         estourou = True
         _encerrar_sync(proc, comando, prazo_encerrar)
@@ -666,6 +742,8 @@ def executar_sync(
         stdout_truncado=buf_saida.truncado,
         stderr_truncado=buf_erro.truncado,
         timeout=estourou,
+        cancelado=cancelado,
+        primeiro_erro=buf_erro.primeiro_erro,
     )
 
 
@@ -684,18 +762,15 @@ def _fio_leitura(fluxo: Any, alimentar: Callable[[bytes], None]) -> Any:
 
 
 def _encerrar_sync(proc: Any, comando: Sequence[str], prazo: float) -> None:
-    """terminate -> prazo curto -> kill (batch: árvore via taskkill)."""
+    """terminate -> prazo curto -> kill (batch: árvore via taskkill).
+
+    No batch o ``taskkill /T`` roda com o CMD ainda vivo: encerrar o
+    CMD primeiro não mata o ffmpeg que o batch chamou, e depois que
+    o pai sai a árvore não é mais achável pelo PID dele.
+    """
     if proc.poll() is not None:
         return
-    with contextlib.suppress(OSError, ProcessLookupError):
-        proc.terminate()
-    try:
-        proc.wait(timeout=prazo)
-        return
-    except subprocess.TimeoutExpired:
-        pass
     if sys.platform.startswith("win") and _eh_batch(comando):
-        # Matar o cmd.exe não mata o ffmpeg que o batch chamou.
         with contextlib.suppress(OSError):
             subprocess.run(
                 ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
@@ -705,6 +780,13 @@ def _encerrar_sync(proc: Any, comando: Sequence[str], prazo: float) -> None:
                 timeout=10,
                 check=False,
             )
+    with contextlib.suppress(OSError, ProcessLookupError):
+        proc.terminate()
+    try:
+        proc.wait(timeout=prazo)
+        return
+    except subprocess.TimeoutExpired:
+        pass
     with contextlib.suppress(OSError, ProcessLookupError):
         proc.kill()
     with contextlib.suppress(Exception):
@@ -730,7 +812,37 @@ async def executar_async(
     rodando órfão: terminate -> prazo curto -> kill, e o
     ``CancelledError`` sobe depois da morte confirmada.
     """
+    win = eh_windows() if windows is None else windows
     comando = comando_executavel(argv, windows=windows, env=env, nostdin=nostdin)
+    if win and _eh_batch(comando) and criar_processo is None:
+        # create_subprocess_exec só aceita lista (list2cmdline escapa
+        # as aspas do batch); o caminho síncrono entrega a linha
+        # intacta ao CMD. Cancelar sinaliza o evento e espera a
+        # morte da árvore antes de relançar.
+        evento = threading.Event()
+        tarefa = asyncio.ensure_future(
+            rodar(
+                "pos",
+                executar_sync,
+                argv,
+                timeout=timeout,
+                capturar_stdout=capturar_stdout,
+                limite_stdout=limite_stdout,
+                limite_stderr=limite_stderr,
+                windows=windows,
+                env=env,
+                nostdin=nostdin,
+                prazo_encerrar=prazo_encerrar,
+                cancelar=evento,
+            )
+        )
+        try:
+            return await asyncio.shield(tarefa)
+        except asyncio.CancelledError:
+            evento.set()
+            with contextlib.suppress(Exception):
+                await asyncio.shield(tarefa)
+            raise
     fabrica = criar_processo or asyncio.create_subprocess_exec
     try:
         proc = await fabrica(
@@ -771,6 +883,7 @@ async def executar_async(
         stdout_truncado=buf_saida.truncado,
         stderr_truncado=buf_erro.truncado,
         timeout=estourou,
+        primeiro_erro=buf_erro.primeiro_erro,
     )
 
 
@@ -786,14 +899,8 @@ async def _ler_fluxo(fluxo: Any, alimentar: Callable[[bytes], None]) -> None:
 async def _encerrar_async(proc: Any, comando: Sequence[str], prazo: float) -> None:
     if proc.returncode is not None:
         return
-    with contextlib.suppress(OSError, ProcessLookupError):
-        proc.terminate()
-    try:
-        await asyncio.wait_for(proc.wait(), timeout=prazo)
-        return
-    except asyncio.TimeoutError:
-        pass
     if sys.platform.startswith("win") and _eh_batch(comando):
+        # Árvore com o CMD ainda vivo (ver _encerrar_sync).
         with contextlib.suppress(OSError, NotImplementedError):
             matador = await asyncio.create_subprocess_exec(
                 "taskkill",
@@ -806,6 +913,13 @@ async def _encerrar_async(proc: Any, comando: Sequence[str], prazo: float) -> No
                 stderr=asyncio.subprocess.DEVNULL,
             )
             await asyncio.wait_for(matador.wait(), timeout=10)
+    with contextlib.suppress(OSError, ProcessLookupError):
+        proc.terminate()
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=prazo)
+        return
+    except asyncio.TimeoutError:
+        pass
     with contextlib.suppress(OSError, ProcessLookupError):
         proc.kill()
     with contextlib.suppress(Exception):
@@ -841,7 +955,7 @@ def motivo_feature_ausente(resultado: ResultadoExecucao, contexto: str) -> Optio
     """Motivo de indisponibilidade se o erro foi feature ausente."""
     if resultado.erro_spawn:
         return f"ffmpeg indisponível para {contexto}: {resultado.erro_spawn}"
-    if eh_erro_de_feature(resultado.stderr):
+    if eh_erro_de_feature(resultado.stderr) or eh_erro_de_feature(resultado.primeiro_erro):
         return (
             f"ffmpeg indisponível para {contexto}: esta build não tem a "
             f"feature necessária ({resultado.motivo_curto()})"
@@ -1028,15 +1142,15 @@ def _sondar(info: InfoFFmpeg, *, timeout: float, rodar: Callable[..., ResultadoE
 
 # Decoder esperado por extensão, p/ a sonda do --verify-download não
 # chamar de corrompido o que a build nem sabe decodificar.
+# Só extensão inequívoca: .mp4/.m4a/.ogg são contêiner (FLAC em MP4
+# com --remux none, Dolby em M4A) e deduzir AAC/vorbis pularia a
+# verificação de quem tem o decoder certo. Fora do mapa, quem
+# decide é o stderr da execução (feature ausente mantém o arquivo).
 DECODER_POR_EXTENSAO = {
     ".flac": "flac",
     ".mp3": "mp3",
-    ".m4a": "aac",
-    ".mp4": "aac",
     ".aac": "aac",
-    ".ogg": "vorbis",
     ".opus": "opus",
-    ".wav": "pcm_s16le",
 }
 
 
@@ -1052,6 +1166,7 @@ __all__ = [
     "eh_erro_de_feature",
     "executar_async",
     "executar_sync",
+    "linha_cmd_windows",
     "limpar_caches",
     "motivo_feature_ausente",
     "nucleo_tem_ffmpeg",
