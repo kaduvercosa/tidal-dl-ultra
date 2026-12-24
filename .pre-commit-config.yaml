@@ -1,0 +1,10 @@
+# Hooks locais do Ruff (paridade com o qobuz-dl-ultra): a rev fica
+# alinhada ao piso `ruff>=0.17.8` do extra `dev-full` e do README;
+# ao subir a rev, suba o piso junto (teste de contrato confere).
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format

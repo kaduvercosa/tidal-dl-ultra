@@ -143,3 +143,20 @@ def test_ruff_unificado_conferir_e_corrigir():
     assert "steps.commit.outputs.changes_detected" in modelo
     assert "gh workflow run ruff.yml" in modelo
     assert "-f corrigir=false" in modelo
+
+
+def test_pre_commit_ruff_rev_hooks_e_piso_alinhados():
+    """Pre-commit do Ruff na rev provada, piso igual no dev-full/README."""
+    config = _ler(".pre-commit-config.yaml")
+    assert "repo: https://github.com/astral-sh/ruff-pre-commit" in config
+    assert "rev: v0.17.8" in config
+    assert "- id: ruff-check" in config
+    assert "args: [--fix]" in config
+    assert "- id: ruff-format" in config
+    # Piso do desenvolvimento alinhado à rev (sem o piso antigo 0.6).
+    pyproject = _ler("pyproject.toml")
+    assert '"ruff>=0.17.8"' in pyproject
+    assert "ruff>=0.6" not in pyproject
+    readme = _ler("README.md")
+    assert '"ruff>=0.17.8"' in readme
+    assert ".pre-commit-config.yaml" in readme

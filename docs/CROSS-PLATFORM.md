@@ -122,5 +122,10 @@ retenção de 7 dias) e o modelo em
 [`docs/ci-colavel/tests-crossplatform.yml`](ci-colavel/tests-crossplatform.yml)
 é idêntico byte a byte ao ativo, cabeçalho incluído (teste de
 sincronia reprova divergência; ver `docs/ci-colavel/README.md`).
+O Ruff do CI (`ruff.yml` único: `ruff check .` +
+`ruff format --check .` em push/PR; correção só manual) instala a
+versão mais recente, sem pin; localmente, `.pre-commit-config.yaml`
+traz `ruff-check --fix` + `ruff-format` na rev `v0.17.8`, alinhada
+ao piso `ruff>=0.17.8` do extra `dev-full` e do README.
 Aparelho Windows/macOS real continua pendente — o CI é runner, não
 aparelho.

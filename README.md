@@ -406,7 +406,7 @@ O artefato JUnit do cross-platform sobe só na falha, com retenção de
 ## 🧪 Desenvolvimento
 
 ```sh
-pip install -e ".[dev,video,keyring]" mypy "vulture>=2.11" "ruff>=0.6"
+pip install -e ".[dev,video,keyring]" mypy "vulture>=2.11" "ruff>=0.17.8"
 pytest -q -p no:randomly
 pytest --cov=tidal_dl  # piso de cobertura do pyproject.toml: fail_under 80
 ruff check .
@@ -414,6 +414,12 @@ ruff format --check .  # portão do CI (ruff.yml único; corrigir manual valida 
 mypy tidal_dl
 vulture
 ```
+
+Hooks locais opcionais em `.pre-commit-config.yaml` (paridade com o
+qobuz-dl-ultra): `ruff-check --fix` + `ruff-format`, na rev `v0.17.8`
+do `ruff-pre-commit` — mesma versão do piso `ruff>=0.17.8` acima e do
+extra `dev-full` do `pyproject.toml`; ao subir a rev, suba o piso
+junto. O CI (`ruff.yml`) instala o Ruff mais recente, sem pin.
 
 Python suportado: 3.10–3.15 (CI Linux 3.10–3.15; Windows 3.10/3.13 em PR/push; macOS 3.10/3.13 só semanal/manual; canários semanais/manuais 3.15t/3.16-dev). Os 12 workflows ativos moram em `.github/workflows/` e os modelos idênticos byte a byte em [`docs/ci-colavel/`](docs/ci-colavel/README.md) (teste de sincronia reprova divergência). Cobertura: upload só na perna Linux + Python 3.12 do `tests.yml`, com `fail_ci_if_error: false` no Codecov; o piso que reprova é o `fail_under = 80` do `pyproject.toml` quando a suíte roda com `--cov`. A fonte das páginas da wiki que vivem neste repositório fica em `docs/wiki/`; a publicação segue o workflow `publicar-wiki.yml`.
 

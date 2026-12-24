@@ -86,7 +86,12 @@ Ruff"); havendo commit, dispara este mesmo workflow sem corrigir
 na branch, porque push com `GITHUB_TOKEN` não dispara push/PR e
 `workflow_dispatch` dispara — o SHA corrigido não fica sem
 checagem. Substitui o antigo
-`ruff-autofix.yml`, que foi removido (ativo e modelo).
+`ruff-autofix.yml`, que foi removido (ativo e modelo). O workflow
+instala o Ruff mais recente, sem pin; o desenvolvimento local usa
+`.pre-commit-config.yaml` (`ruff-check --fix` + `ruff-format`, rev
+`v0.17.8`) e o piso `ruff>=0.17.8` do extra `dev-full`/README,
+alinhados à versão provada — ao subir a rev, subir o piso junto
+(teste de contrato em `tests/unit/test_ci_colavel.py`).
 
 ## Inventário (12 workflows ativos)
 
