@@ -1382,6 +1382,15 @@ def _contexto_fila(
                 if modo is not None:
                     modo.delegando = False
             detalhe = resultado.get("detalhe") or {}
+            # Destinos efetivos do delegado p/ o ``--abrir-pasta`` da
+            # rodada (os eventos dele não chegam aqui); flag guardada
+            # no item também pede abrir, e quem abre é o pai no fim.
+            from tidal_dl.auxiliares import atalho as _atalho_destinos
+
+            _atalho_destinos.registrar_destinos_externos(
+                detalhe.get("pastas"),
+                abrir="--abrir-pasta" in flags_item,
+            )
             nome_dono = " ".join(str(detalhe.get("nome") or "").split())
             chave_link = _fila.chave_geral(link)
             if nome_dono and nome_dono != (chave_link[2] if chave_link else ""):
@@ -2121,6 +2130,59 @@ def _configurar_demora_da_cli(argv: list[str]) -> Any:
     )
 
 
+def _destinos_abrir_pasta(
+    coletados: list[str],
+    externos: list[str],
+    settings: TidalDLSettings,
+    *,
+    sessao_ok: bool,
+    pedido_rodada: bool,
+    permitir_fallback: bool = True,
+) -> list[str]:
+    """Pastas que o ``--abrir-pasta`` abre ao fim da rodada.
+
+    Destino EFETIVO de cada lançamento concluído (``AlbumResult.folder``
+    via evento ``pastas``; delegado via JSON interno), nunca a raiz
+    configurada escolhida pela flag ``--so-videos``: vídeo direto sem a
+    flag mora na raiz de vídeo, álbum misto tem duas pastas, item de
+    fila/retry pode ter pasta própria -- abrir ``settings.directory``
+    nesses casos abria a pasta de músicas errada (devin-ai #158).
+    Deduplica, colapsa pasta dentro de outra já listada e pula pasta
+    que não existe (filtro/sem vídeos: nada foi gravado ali). Sem
+    destino conhecido e sessão ok (ex.: ``--tag-only``, que não emite
+    lançamento), vale a raiz da rodada como antes; sessão que falhou
+    antes de baixar não abre raiz nenhuma.
+    """
+    destinos: list[str] = []
+    for bruto in [*coletados, *externos]:
+        pasta = str(bruto or "").strip()
+        if pasta and os.path.isfile(pasta):
+            pasta = os.path.dirname(pasta)
+        if not pasta or not os.path.isdir(pasta):
+            continue
+        absoluto = os.path.abspath(pasta)
+        if any(
+            absoluto == os.path.abspath(outra)
+            or absoluto.startswith(os.path.abspath(outra) + os.sep)
+            for outra in destinos
+        ):
+            continue
+        destinos = [
+            outra
+            for outra in destinos
+            if not os.path.abspath(outra).startswith(absoluto + os.sep)
+        ]
+        destinos.append(pasta)
+    if destinos or not (sessao_ok and pedido_rodada and permitir_fallback):
+        return destinos
+    raiz = (
+        settings.video_directory
+        if getattr(settings, "so_videos", False)
+        else settings.directory
+    )
+    return [raiz] if raiz else []
+
+
 async def async_main(argv: Optional[list[str]] = None) -> int:
     # O perfil vale para ESTA execução: restaura a variável ao sair, para
     # uma chamada seguinte no mesmo processo (testes, uso como biblioteca)
@@ -2782,6 +2844,29 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             if modo is not None:
                 modo.concorrencia = max(1, int(getattr(settings, "max_workers", 1) or 1))
             _partida.parar()  # o modo completo assume o banner (ou não há banner)
+            # Destinos efetivos da rodada p/ o ``--abrir-pasta``: coletor
+            # leve dos concluídos nativos (``pastas`` do evento); item
+            # delegado registra os dele via JSON interno. Delegado não
+            # limpa o registro do pai; em sessão externa do Atalho quem
+            # abre é o pai (uma vez, antes do resumo final).
+            from tidal_dl.auxiliares import events as _events_destinos
+            from tidal_dl.auxiliares.fila import ENV_DELEGADO as _ENV_DELEGADO
+
+            _delegado_fila = os.environ.get(_ENV_DELEGADO) == "1"
+            if not _delegado_fila:
+                _atalho.limpar_destinos_externos()
+            _destinos_coletados: list[str] = []
+
+            def _coletar_destino(ev: dict) -> None:
+                if ev.get("evento") != "lancamento_concluido":
+                    return
+                pastas = ev.get("pastas")
+                if isinstance(pastas, (list, tuple)) and pastas:
+                    _destinos_coletados.extend(str(p) for p in pastas if p)
+                elif ev.get("pasta"):
+                    _destinos_coletados.append(str(ev["pasta"]))
+
+            _events_destinos.assinar(_coletar_destino)
             sessao_ok = False
             interrompida = False
             try:
@@ -2835,18 +2920,49 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     )
                     # --abrir-pasta vale também no Atalho, e ANTES do
                     # resumo: a falha dobra nele como aviso e nada sai
-                    # depois do resumo (devin-ai #158).
-                    if getattr(settings, "abrir_pasta", False):
-                        destino = (
-                            settings.video_directory
-                            if getattr(settings, "so_videos", False)
-                            else settings.directory
+                    # depois do resumo (devin-ai #158). Abre o destino
+                    # EFETIVO de cada lançamento (vídeo direto sem
+                    # --so-videos mora na raiz de vídeo; misto abre as
+                    # duas pastas; fila/retry idem, nativo e delegado),
+                    # nunca a raiz escolhida pela flag. Delegado em
+                    # sessão externa não abre: o pai abre no fim.
+                    _externos, _abrir_item, _delegado_sem_pasta = (
+                        _atalho.destinos_externos()
+                    )
+                    _pedido_rodada = bool(getattr(settings, "abrir_pasta", False))
+                    if (_pedido_rodada or _abrir_item) and not (
+                        modo is not None and modo.sessao_externa
+                    ):
+                        _destinos = _destinos_abrir_pasta(
+                            _destinos_coletados,
+                            _externos,
+                            settings,
+                            sessao_ok=sessao_ok,
+                            pedido_rodada=_pedido_rodada,
+                            permitir_fallback=not _delegado_sem_pasta,
                         )
-                        if not _ponte.abrir_pasta(destino):
+                        if not _destinos and _delegado_sem_pasta and sessao_ok:
                             ui.warn(
-                                f"Não consegui abrir a pasta {destino} neste dispositivo; "
+                                "Não consegui abrir a pasta do item delegado neste "
+                                "dispositivo; o programa dono não informou o destino."
+                            )
+                        _falharam = [
+                            destino
+                            for destino in _destinos
+                            if not _ponte.abrir_pasta(destino)
+                        ]
+                        if len(_falharam) == 1:
+                            ui.warn(
+                                f"Não consegui abrir a pasta {_falharam[0]} neste dispositivo; "
                                 "ela continua no caminho acima."
                             )
+                        elif _falharam:
+                            ui.warn(
+                                "Não consegui abrir as pastas "
+                                + "; ".join(_falharam)
+                                + " neste dispositivo; elas continuam nos caminhos acima."
+                            )
+                _events_destinos.desassinar(_coletar_destino)
                 await _atalho.encerrar(modo, sessao_ok, interrompida)
     except ConfigError as exc:
         ui.error(f"Configuração inválida: {exc}")

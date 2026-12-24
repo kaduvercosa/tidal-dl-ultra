@@ -76,9 +76,13 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
   álbum/playlist/artista e baixa só as músicas (espelho do
   `--so-videos`; os dois juntos é erro claro). Vídeo direto com
   `--sem-videos` avisa e não baixa.
-- `tidal-dl dl URL --abrir-pasta` — abre o destino no gerenciador de
-  arquivos ao terminar (Explorer/`open`/`xdg-open`/`termux-open`; no
-  iOS avisa que não há rota e mostra o caminho).
+- `tidal-dl dl URL --abrir-pasta` — abre o destino **efetivo** de cada
+  lançamento no gerenciador de arquivos ao terminar
+  (Explorer/`open`/`xdg-open`/`termux-open`; no iOS avisa que não há
+  rota e mostra o caminho): vídeo direto abre a pasta de vídeos mesmo
+  sem `--so-videos`, álbum misto abre músicas e vídeos, e fila/retry
+  (`dl @fila`, `fila baixar --abrir-pasta`, `retry --abrir-pasta`)
+  abrem onde cada item caiu, nativo ou delegado.
 - `tidal-dl dl URL --notificar` ou `notificar = true` no config —
   notificação do sistema ao fim, só com opt-in explícito.
 - `tidal-dl config backup [DESTINO]` — cópia do `config.ini` sem

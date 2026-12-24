@@ -21,8 +21,10 @@
 #                       (interno, só assinantes: espera conhecida/retry
 #                       sem identidade de faixa; o banner do Atalho mostra
 #                       a contagem em <= 32 caracteres, sem faixa fantasma)
-#   lancamento_concluido pasta, tipo, tipo_lancamento, titulo, artista, id,
-#                        url, completo, resumo, faixas_novas, qualidade
+#   lancamento_concluido pasta, pastas (destinos efetivos: a principal e,
+#                        no álbum misto, a dos vídeos), tipo,
+#                        tipo_lancamento, titulo, artista, id, url,
+#                        completo, resumo, faixas_novas, qualidade
 #   sessao_concluida    ok, interrompida, duracao_s, lancamentos,
 #                        lancamentos_incompletos, faixas_novas, faixas_falhas,
 #                        faixas_puladas
@@ -341,6 +343,7 @@ def lancamento_concluido(
     pasta: str,
     completo: bool,
     *,
+    pastas: list[str] | None = None,
     tipo: str = "",
     tipo_lancamento: str = "",
     titulo: str = "",
@@ -362,8 +365,16 @@ def lancamento_concluido(
     """
     resumo = dict(resumo or {})
     qualidade = dict(qualidade or {})
+    destinos = [str(p) for p in (pastas or []) if str(p or "").strip()]
+    if not destinos and pasta:
+        destinos = [pasta]
     chave = _chave_pasta(pasta)
-    assinatura = (bool(completo), tuple(sorted(resumo.items())), str(item_id))
+    assinatura = (
+        bool(completo),
+        tuple(sorted(resumo.items())),
+        str(item_id),
+        tuple(destinos),
+    )
     with _estado.trava:
         # Chamar de novo para a mesma pasta, com o mesmo resultado, não
         # repete o evento (faixa avulsa dentro de lote, retomada...).
@@ -373,6 +384,7 @@ def lancamento_concluido(
         _estado.lancamentos.append(
             {
                 "pasta": pasta,
+                "pastas": list(destinos),
                 "titulo": titulo,
                 "artista": artista,
                 "completo": bool(completo),
@@ -382,6 +394,7 @@ def lancamento_concluido(
     emitir(
         "lancamento_concluido",
         pasta=pasta,
+        pastas=destinos,
         tipo=tipo,
         tipo_lancamento=tipo_lancamento,
         titulo=titulo,

@@ -170,6 +170,21 @@ def _verdadeiro(valor: Any) -> bool:
     return str(valor or "").strip().lower() in _VERDADEIRO
 
 
+def pastas_do_json(valor: Any) -> list[str]:
+    """Destinos efetivos vindos do JSON interno do delegado, saneados.
+
+    Caminho é dado, não texto de tela: só tira controle/ANSI e vazios,
+    sem encurtar (encurtar abriria a pasta errada)."""
+    if not isinstance(valor, (list, tuple)):
+        return []
+    pastas: list[str] = []
+    for item in valor:
+        texto = _CONTROLE.sub("", _ANSI.sub("", str(item or ""))).strip()
+        if texto and texto not in pastas:
+            pastas.append(texto)
+    return pastas
+
+
 def sessao_externa(
     ambiente: Mapping[str, str] | None = None,
 ) -> tuple[bool, str]:
@@ -542,6 +557,9 @@ class _Lancamento:
     chave: str
     pasta: str
     indice: int
+    # Destinos efetivos do concluído (principal + vídeos do misto);
+    # atravessam no JSON interno p/ o pai abrir a pasta certa.
+    pastas: list[str] = field(default_factory=list)
     tipo: str = ""
     titulo: str = ""
     artista: str = ""
@@ -855,6 +873,11 @@ class Atalho:
 
     def _lancamento_concluido(self, ev: Mapping[str, Any]) -> None:
         lanc = self._obter(str(ev.get("pasta") or ""))
+        destinos = ev.get("pastas")
+        if isinstance(destinos, (list, tuple)):
+            lanc.pastas = [str(p) for p in destinos if str(p or "").strip()]
+        elif ev.get("pasta"):
+            lanc.pastas = [str(ev["pasta"])]
         lanc.titulo = str(ev.get("titulo") or lanc.titulo)
         lanc.artista = str(ev.get("artista") or lanc.artista)
         lanc.tipo = str(ev.get("tipo") or lanc.tipo)
@@ -1024,6 +1047,7 @@ class Atalho:
                             if item.get("motivo")
                             else (faltaram[0]["motivo"] if faltaram else ""),
                             "parcial": bool(item.get("parcial")),
+                            "pastas": pastas_do_json(item.get("pastas")),
                             "ok": bool(item.get("ok", ok)) or bool(
                                 not int(item.get("falhas") or 0)
                                 and not faltaram
@@ -1054,6 +1078,7 @@ class Atalho:
                         if (dados or {}).get("motivo")
                         else "",
                         "parcial": bool((dados or {}).get("parcial")),
+                        "pastas": pastas_do_json((dados or {}).get("pastas")),
                         "ok": ok or bool(
                             not int((dados or {}).get("falhas") or 0)
                             and int((dados or {}).get("total") or 0)
@@ -1825,6 +1850,9 @@ class Atalho:
                     estat[id(lanc)]["falhas"]
                     and estat[id(lanc)]["novas"] + estat[id(lanc)]["puladas"]
                 ),
+                # Destinos efetivos p/ o pai abrir a pasta certa
+                # (``--abrir-pasta`` da rodada; o delegado não abre).
+                "pastas": list(lanc.pastas),
                 "ok": bool(estat[id(lanc)]["bom"]),
             }
             for lanc in lancs
@@ -2002,6 +2030,40 @@ _COLETA_PROFUNDIDADE = 0
 _PENDENTES: list[str] = []
 _RESUMO_EMITIDO = False
 _EMITINDO_FINAL = 0
+# Destinos efetivos de itens delegados da rodada (subprocesso ou no
+# processo: os eventos deles não chegam ao coletor do cli) e o pedido
+# de abrir vindo de flag guardada no item. O cli limpa no início da
+# rodada externa e lê no fim, antes do resumo; o delegado em sessão
+# externa não limpa nem abre (quem abre é o pai, uma vez).
+_DESTINOS_EXTERNOS: list[str] = []
+_ABRIR_EXTERNO = False
+_DELEGADO_SEM_PASTA = False
+
+
+def limpar_destinos_externos() -> None:
+    global _ABRIR_EXTERNO, _DELEGADO_SEM_PASTA
+    _DESTINOS_EXTERNOS.clear()
+    _ABRIR_EXTERNO = False
+    _DELEGADO_SEM_PASTA = False
+
+
+def registrar_destinos_externos(pastas: Any, *, abrir: bool = False) -> None:
+    global _ABRIR_EXTERNO, _DELEGADO_SEM_PASTA
+    destinos = pastas_do_json(pastas)
+    if not destinos:
+        # Dono que ainda não informa ``pastas`` no JSON: o pai não
+        # inventa a raiz dele como destino do item delegado.
+        _DELEGADO_SEM_PASTA = True
+    for pasta in destinos:
+        if pasta not in _DESTINOS_EXTERNOS:
+            _DESTINOS_EXTERNOS.append(pasta)
+    if abrir:
+        _ABRIR_EXTERNO = True
+
+
+def destinos_externos() -> tuple[list[str], bool, bool]:
+    """``(pastas dos delegados, item pediu abrir, delegado sem pasta)``."""
+    return list(_DESTINOS_EXTERNOS), _ABRIR_EXTERNO, _DELEGADO_SEM_PASTA
 
 
 def ativo() -> Atalho | None:

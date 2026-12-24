@@ -539,7 +539,7 @@ def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> Non
         dest="abrir_pasta",
         action="store_true",
         default=False,
-        help="abre a pasta de destino no gerenciador de arquivos ao terminar",
+        help="abre a pasta de destino efetiva no gerenciador de arquivos ao terminar",
     )
     selecao.add_argument(
         "--notificar",
@@ -1108,6 +1108,13 @@ def retry_args(sub):
         action="store_true",
         default=False,
         help="lista os falhos que o retry tentaria, sem baixar nem mexer na fila",
+    )
+    p.add_argument(
+        "--abrir-pasta",
+        dest="abrir_pasta",
+        action="store_true",
+        default=False,
+        help="abre a pasta de destino efetiva no gerenciador de arquivos ao terminar",
     )
     from tidal_dl.auxiliares.atalho import adicionar_args as _adicionar_args_atalho
 
@@ -2022,6 +2029,13 @@ def fila_args(sub):
         action="store_true",
         default=False,
         help="com 'adicionar': mostra o que entraria, sem gravar nem consultar o nome; com 'retry': lista o que tentaria, sem baixar nem mexer na fila",
+    )
+    p.add_argument(
+        "--abrir-pasta",
+        dest="abrir_pasta",
+        action="store_true",
+        default=False,
+        help="com 'baixar'/'retry': abre a pasta de destino efetiva ao terminar",
     )
     from tidal_dl.auxiliares.atalho import adicionar_args as _adicionar_args_atalho
 

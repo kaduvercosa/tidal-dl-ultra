@@ -107,6 +107,7 @@ def _ambiente(monkeypatch, tmp_path):
     fila._ultimo_erro.clear()
     yield
     events.reiniciar()
+    atalho_mod.limpar_destinos_externos()
     atalho_mod._ATIVO = None
     atalho_mod._COLETA_PROFUNDIDADE = 0
     atalho_mod._PENDENTES.clear()
@@ -181,6 +182,8 @@ class _TidalFalso:
     erro_inesperado = False
     paralelo = False
     baixados: list = []
+    # url -> destinos efetivos do concluído (``pastas`` do evento)
+    pastas_por_url: dict = {}
 
     def __init__(self, settings, paths=None):
         self.settings = settings
@@ -205,7 +208,10 @@ class _TidalFalso:
             tipo, titulo, total, falhas = _TidalFalso.cenarios.get(
                 url, ("album", "Disco", 1, 0)
             )
-            pasta = f"/m/{url.rsplit('/', 1)[-1]}"
+            pastas = _TidalFalso.pastas_por_url.get(url) or [
+                f"/m/{url.rsplit('/', 1)[-1]}"
+            ]
+            pasta = pastas[0]
             _barulho()
             events.lancamento_iniciado(pasta, tipo, titulo, "Art", "1", total)
             if _TidalFalso.paralelo:
@@ -228,6 +234,7 @@ class _TidalFalso:
             events.lancamento_concluido(
                 pasta,
                 falhas == 0,
+                pastas=list(pastas),
                 tipo=tipo,
                 titulo=titulo,
                 artista="Art",
@@ -249,6 +256,7 @@ def tidal_falso(monkeypatch, tmp_path):
     _TidalFalso.erro_inesperado = False
     _TidalFalso.paralelo = False
     _TidalFalso.baixados = []
+    _TidalFalso.pastas_por_url = {}
     monkeypatch.setattr(cli, "TidalDL", _TidalFalso)
     _config(tmp_path)
     return _TidalFalso
@@ -698,22 +706,32 @@ def test_sessao_externa_auth_no_download_urls_json_com_motivo(
     assert "Sessão expirada ao buscar o link" in dados["motivo"]
 
 
-@pytest.mark.parametrize("abriu", [True, False])
-def test_dl_atalho_abrir_pasta_preserva_e_dobra_aviso(
-    tidal_falso, monkeypatch, capsys, abriu
-):
+def _preparar_abrir(monkeypatch, abriu=True):
     from tidal_dl.compatibilidade import plataforma
 
-    _TidalFalso.cenarios = {T_FAIXA: ("track", "Solta", 1, 0)}
     destinos = []
     monkeypatch.setattr(
         plataforma, "abrir_pasta", lambda destino: destinos.append(destino) or abriu
     )
+    return destinos
+
+
+@pytest.mark.parametrize("abriu", [True, False])
+def test_dl_atalho_abrir_pasta_preserva_e_dobra_aviso(
+    tidal_falso, tmp_path, monkeypatch, capsys, abriu
+):
+    # Pastas distintas (downloads x videos): faixa abre a pasta efetiva
+    # do álbum dela, não a raiz configurada.
+    destino = tmp_path / "downloads" / "Art - Solta"
+    destino.mkdir(parents=True)
+    _TidalFalso.cenarios = {T_FAIXA: ("track", "Solta", 1, 0)}
+    _TidalFalso.pastas_por_url = {T_FAIXA: [str(destino)]}
+    destinos = _preparar_abrir(monkeypatch, abriu)
     codigo = asyncio.run(
         cli.async_main(["dl", "--atalho", "--abrir-pasta", T_FAIXA])
     )
     assert codigo == 0
-    assert len(destinos) == 1 and destinos[0].endswith("downloads")
+    assert destinos == [str(destino)]
     saida = capsys.readouterr()
     assert saida.err == ""
     assert_so_resumo(saida.out)
@@ -723,6 +741,130 @@ def test_dl_atalho_abrir_pasta_preserva_e_dobra_aviso(
         # Aviso dobrado no resumo, uma vez, sem saída depois dele.
         assert saida.out.count("Não consegui abrir a pasta") == 1
         assert "Não consegui abrir a pasta" in saida.out.splitlines()[-1]
+
+
+@pytest.mark.parametrize(
+    ("url", "cenario", "flags", "relativos"),
+    [
+        # Álbum/faixa/playlist: pasta efetiva sob a raiz de músicas.
+        (T_ALBUM, ("album", "Disco", 2, 0), [], ["downloads/Art - Disco"]),
+        (T_PLAYLIST, ("playlist", "Lista", 2, 0), [], ["downloads/Lista"]),
+        # Vídeo direto SEM --so-videos: mora na raiz de vídeos (o bug).
+        (T_VIDEO, ("video", "Clipe", 1, 0), [], ["videos"]),
+        # --so-videos álbum/playlist: pasta de vídeos do lançamento.
+        (
+            T_ALBUM,
+            ("album", "Disco", 1, 0),
+            ["--so-videos"],
+            ["videos/Albums/Art - Disco"],
+        ),
+        (
+            T_PLAYLIST,
+            ("playlist", "Lista", 1, 0),
+            ["--so-videos"],
+            ["videos/Playlists/Lista"],
+        ),
+        # Álbum misto: músicas e vídeos em pastas distintas, abre as duas.
+        (
+            T_ALBUM,
+            ("album", "Disco", 3, 0),
+            [],
+            ["downloads/Art - Disco", "videos/Albums/Art - Disco"],
+        ),
+    ],
+)
+def test_dl_atalho_abrir_pasta_destino_efetivo_matriz(
+    tidal_falso, tmp_path, monkeypatch, capsys, url, cenario, flags, relativos
+):
+    esperados = []
+    for relativo in relativos:
+        pasta = tmp_path / relativo
+        pasta.mkdir(parents=True)
+        esperados.append(str(pasta))
+    _TidalFalso.cenarios = {url: cenario}
+    _TidalFalso.pastas_por_url = {url: esperados}
+    destinos = _preparar_abrir(monkeypatch, abriu=False)
+    codigo = asyncio.run(
+        cli.async_main(["dl", "--atalho", "--abrir-pasta", *flags, url])
+    )
+    assert codigo == 0
+    assert destinos == esperados
+    saida = capsys.readouterr()
+    assert saida.err == ""
+    assert_so_resumo(saida.out)
+    # Falha (iOS sem rota) dobra num aviso só, última linha do resumo.
+    assert saida.out.count("Não consegui abrir") == 1
+    assert "Não consegui abrir" in saida.out.splitlines()[-1]
+
+
+def test_dl_atalho_abrir_pasta_fila_video_e_retry_video(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    # Fila nativa e retry: item de vídeo abre a raiz de vídeos efetiva,
+    # mesmo sem --so-videos na rodada.
+    destino = tmp_path / "videos"
+    destino.mkdir(parents=True)
+    _TidalFalso.cenarios = {T_VIDEO: ("video", "Clipe", 1, 0)}
+    _TidalFalso.pastas_por_url = {T_VIDEO: [str(destino)]}
+    destinos = _preparar_abrir(monkeypatch)
+    fila.Fila().adicionar(T_VIDEO)
+    assert asyncio.run(cli.async_main(["dl", "--atalho", "--abrir-pasta", "@fila"])) == 0
+    assert destinos == [str(destino)]
+    capsys.readouterr()
+    destinos.clear()
+    f = fila.Fila()
+    f.adicionar(T_VIDEO)
+    item = f.reivindicar()
+    assert item is not None
+    f.falhar(item, "tempo esgotado (rede)")
+    assert (
+        asyncio.run(cli.async_main(["retry", "--atalho", "--abrir-pasta"])) == 0
+    )
+    assert destinos == [str(destino)]
+    saida = capsys.readouterr()
+    assert saida.err == ""
+    assert_so_resumo(saida.out)
+
+
+def test_dl_atalho_abrir_pasta_delegado_sem_pastas_nao_inventa_raiz(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    # Dono que ainda não informa ``pastas`` no JSON: não abre a raiz do
+    # Tidal como se fosse o destino do item delegado; aviso dobrado.
+    _qobuz_falso(tmp_path, monkeypatch)
+    destinos = _preparar_abrir(monkeypatch)
+    fila.Fila().adicionar(Q1)
+    assert asyncio.run(cli.async_main(["dl", "--atalho", "--abrir-pasta", "@fila"])) == 0
+    assert destinos == []
+    saida = capsys.readouterr()
+    assert saida.err == ""
+    assert_so_resumo(saida.out)
+    assert saida.out.count("Não consegui abrir a pasta do item delegado") == 1
+    assert "item delegado" in saida.out.splitlines()[-1]
+
+
+def test_sessao_externa_nao_abre_e_json_leva_pastas(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    # Delegado não abre (o pai abre no fim); o JSON interno leva os
+    # destinos efetivos p/ ele abrir a pasta certa.
+    destino = tmp_path / "videos"
+    destino.mkdir(parents=True)
+    _TidalFalso.cenarios = {T_VIDEO: ("video", "Clipe", 1, 0)}
+    _TidalFalso.pastas_por_url = {T_VIDEO: [str(destino)]}
+    destinos = _preparar_abrir(monkeypatch)
+    monkeypatch.setenv("ULTRA_DL_FILA_SESSAO", "1")
+    monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "1/1")
+    codigo = asyncio.run(
+        cli.async_main(
+            ["dl", "--atalho", "--atalho-json", "--abrir-pasta", T_VIDEO]
+        )
+    )
+    assert codigo == 0
+    assert destinos == []
+    linhas = [linha for linha in capsys.readouterr().out.splitlines() if linha.strip()]
+    dados = json.loads(linhas[-1])
+    assert dados["itens"][0]["pastas"] == [str(destino)]
 
 
 def test_dl_atalho_erro_inesperado_resumo_com_motivo(tidal_falso, capsys):

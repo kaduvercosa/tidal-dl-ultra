@@ -36,7 +36,7 @@ significado com um `v` novo. É esse objeto que o webhook recebe no corpo.
 | `sessao_iniciada` | começo | `comando`, `versao` |
 | `lancamento_iniciado` | primeira vez que um lançamento entra (uma por pasta e por execução) | `pasta`, `tipo`, `titulo`, `artista`, `id`, `faixas` |
 | `faixa` | cada faixa/vídeo termina | `pasta`, `numero`, `id`, `titulo`, `artista`, `situacao`, `motivo`, `nova` |
-| `lancamento_concluido` | fim de um álbum, faixa avulsa, playlist ou vídeo | `pasta`, `tipo`, `tipo_lancamento`, `titulo`, `artista`, `id`, `url`, `completo`, `resumo`, `faixas_novas`, `qualidade` |
+| `lancamento_concluido` | fim de um álbum, faixa avulsa, playlist ou vídeo | `pasta`, `pastas` (destinos efetivos: principal e, no álbum misto, a dos vídeos), `tipo`, `tipo_lancamento`, `titulo`, `artista`, `id`, `url`, `completo`, `resumo`, `faixas_novas`, `qualidade` |
 | `sessao_concluida` | fim | `ok`, `interrompida`, `duracao_s`, `lancamentos`, `lancamentos_incompletos`, `faixas_novas`, `faixas_falhas`, `faixas_puladas` |
 
 - `tipo`: `album`, `track`, `playlist` ou `video`; `tipo_lancamento`: `Album`,

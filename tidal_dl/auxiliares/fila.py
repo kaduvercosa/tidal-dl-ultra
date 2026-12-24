@@ -399,11 +399,23 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
     detalhe: dict[str, Any] = {
         "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0, "prontas": 0,
         "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
-        "completo": False, "login_expirado": False,
+        "completo": False, "login_expirado": False, "pastas": [],
     }
     if not isinstance(dados, dict):
         return detalhe
     itens = [i for i in dados.get("itens") or [] if isinstance(i, dict)] if isinstance(dados.get("itens"), list) else []
+    # Destinos efetivos do delegado (``--abrir-pasta`` da rodada): sem
+    # eles o pai abriria a raiz configurada dele, não onde o item caiu
+    # (vídeo direto mora na raiz de vídeo mesmo sem ``--so-videos``).
+    for fonte_pastas in [*itens, dados]:
+        bruto = fonte_pastas.get("pastas")
+        if isinstance(bruto, list):
+            for pasta in bruto:
+                texto = "".join(
+                    c for c in str(pasta or "") if c >= " " and c != "\x7f"
+                ).strip()
+                if texto and texto not in detalhe["pastas"]:
+                    detalhe["pastas"].append(texto)
     fonte = itens[0] if len(itens) == 1 else dados
     if len(itens) > 1:  # discografia/playlist de álbuns: soma, nome do 1º
         detalhe["nome"] = _texto_puro(itens[0].get("nome"))

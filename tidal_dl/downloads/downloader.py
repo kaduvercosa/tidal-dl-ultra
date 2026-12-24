@@ -241,6 +241,36 @@ class AlbumResult:
     def ok(self) -> bool:
         return self.skipped or (bool(self.tracks) and self.failed == 0)
 
+    @property
+    def pastas_destino(self) -> list[str]:
+        """Pastas efetivas onde o conteúdo ficou (``--abrir-pasta``).
+
+        A principal é ``folder`` (álbum/faixa/playlist na raiz de áudio;
+        vídeo direto e ``--so-videos`` na raiz de vídeo já efetiva, com
+        remap/fallback aplicados). Álbum misto grava os clipes fora dela:
+        a pasta dos vídeos prontos entra como segundo destino -- abrir só
+        a de músicas (ou só a raiz configurada) escondia metade do que
+        baixou. Vídeo que falhou não cria destino.
+        """
+        pastas: list[str] = []
+        principal = str(self.folder or "")
+        if principal and os.path.isfile(principal):
+            principal = os.path.dirname(principal)
+        if principal:
+            pastas.append(principal)
+        for track in self.tracks:
+            if track.item_kind != "vídeo" or not track.success or not track.path:
+                continue
+            pasta_video = os.path.dirname(str(track.path))
+            if not pasta_video or pasta_video in pastas:
+                continue
+            if principal and os.path.abspath(pasta_video).startswith(
+                os.path.abspath(principal) + os.sep
+            ):
+                continue  # já está dentro do destino principal
+            pastas.append(pasta_video)
+        return pastas
+
 
 # ----------------------------------------------------------------------------
 # Eventos p/ os hooks (events.py/hooks.py): mesmos campos do qobuz-dl-ultra.
@@ -336,9 +366,17 @@ def _emitir_concluido(
     completo: bool,
     resumo: dict | None = None,
 ) -> None:
+    # Destino(s) efetivo(s) do resultado (``AlbumResult.folder`` + pasta
+    # dos vídeos no álbum misto): é o que o ``--abrir-pasta`` abre, nunca
+    # a raiz configurada escolhida pela flag ``--so-videos`` -- vídeo
+    # direto sem a flag também mora na raiz de vídeo (devin-ai #158).
+    pastas = result.pastas_destino
+    if not pastas and pasta:
+        pastas = [os.path.dirname(pasta) if os.path.isfile(pasta) else pasta]
     events.lancamento_concluido(
         pasta,
         completo,
+        pastas=pastas,
         tipo=tipo,
         tipo_lancamento=tipo_lancamento,
         titulo=titulo,
@@ -5931,8 +5969,23 @@ class Downloader:
         result = AlbumResult(uuid, playlist.title, playlist.creator)
         folder = os.path.join(self._video_root(), "Playlists", sanitize_component(playlist.title))
         result.folder = folder
+        # Mesmo anúncio dos outros tipos: sem iniciado/concluído o
+        # Atalho/hooks não sabiam tipo/nome/destino efetivo da playlist
+        # só-vídeos (o lançamento nascia da 1ª faixa, sem metadados).
+        events.lancamento_iniciado(folder, "playlist", playlist.title, playlist.creator, uuid, len(videos))
         if not videos:
             ui.warn("Playlist sem vídeos disponíveis (--so-videos).")
+            _emitir_concluido(
+                result,
+                pasta=folder,
+                tipo="playlist",
+                tipo_lancamento="Playlist",
+                titulo=playlist.title,
+                artista=playlist.creator,
+                item_id=uuid,
+                url=_url_tidal("playlist", uuid),
+                completo=False,
+            )
             return result
         mode = self._configure_mode(len(videos))
         cabecalho_download(
@@ -5964,6 +6017,17 @@ class Downloader:
             feitos = await self._rodar_jobs(jobs, _executar_job)
         result.tracks = self._replicar_resultados_videos(videos, feitos, posicao)
         self._print_summary("PLAYLIST", playlist.title, result, elapsed=time.monotonic() - inicio)
+        _emitir_concluido(
+            result,
+            pasta=folder,
+            tipo="playlist",
+            tipo_lancamento="Playlist",
+            titulo=playlist.title,
+            artista=playlist.creator,
+            item_id=uuid,
+            url=_url_tidal("playlist", uuid),
+            completo=result.ok,
+        )
         return result
 
     async def _ffmpeg_remux_generic(self, src: str, dst: str, *, extra: list[str] = ()) -> bool:
