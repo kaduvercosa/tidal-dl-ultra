@@ -1103,7 +1103,7 @@ def _sem_herdadas_conflitantes(herdadas: list[str], flags_item: list[str]) -> li
             return "provedor"
         if nome == "--no-credits" or nome.startswith("--wi"):
             return "creditos"
-        if nome.startswith(("--multi-t", "--no-multi-t")):
+        if nome.startswith(("--multi-", "--no-mu")):
             return "multi-tags"
         if nome.startswith(("--so", "--sem")):
             return "videos"

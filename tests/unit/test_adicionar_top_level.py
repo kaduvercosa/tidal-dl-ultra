@@ -533,5 +533,7 @@ def test_conflito_multi_tags_preserva_musicbrainz_e_varios_discos():
         "--multi-tags",
     ]
     assert cli._sem_herdadas_conflitantes(herdadas, ["--no-multi-tags"]) == herdadas[:3]
+    assert cli._sem_herdadas_conflitantes(herdadas, ["--multi-"]) == herdadas[:3]
+    assert cli._sem_herdadas_conflitantes(herdadas, ["--no-mu"]) == herdadas[:3]
     assert cli._sem_herdadas_conflitantes(herdadas, ["--musicbrainz"]) == herdadas
     assert cli._sem_herdadas_conflitantes(herdadas, ["--multiple-disc-one-dir"]) == herdadas
