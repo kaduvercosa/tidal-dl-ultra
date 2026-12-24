@@ -74,6 +74,8 @@ def test_apis_removidas_ausentes():
         os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     )
     proibidas = (
+        "commonprefix",
+        "get_event_loop_policy",
         "set_event_loop_policy",
         "EventLoopPolicy",
         "iscoroutinefunction",

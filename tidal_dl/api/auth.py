@@ -51,6 +51,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Awaitable, Callable, Optional
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from tidal_dl.auxiliares.executores import thread_isolada
 from tidal_dl.auxiliares.utils import atomic_write_text
 from tidal_dl.configuracao.constants import AUTH_URL
 from tidal_dl.nucleo.exceptions import AuthenticationError
@@ -595,7 +596,7 @@ class _LocalOAuthCallback:
                 return
 
         self.server = _ServidorLocalLimitado((self.host, self.port), Handler)
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = thread_isolada(self.server.serve_forever)
         self.started = False
 
     def start(self) -> None:
@@ -713,7 +714,7 @@ class _ServidorAjudaLogin:
 
         self.server = _ServidorLocalLimitado(("127.0.0.1", port), Handler)
         self.port = int(self.server.server_address[1])
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = thread_isolada(self.server.serve_forever)
         self.started = False
 
     @property

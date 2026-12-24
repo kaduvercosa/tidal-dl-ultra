@@ -104,7 +104,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import threading
 import time
 import urllib.error
 import urllib.parse
@@ -640,8 +639,11 @@ def _com_prazo(
             resultado.append((None, f"{type(exc).__name__}: {exc}"))
 
     try:
-        fio = threading.Thread(target=alvo, daemon=True)
-        fio.start()
+        # Isolada: orçamento/settings de quem chama não vazam p/ a
+        # thread do prazo no build free-threaded (ver executores).
+        from tidal_dl.auxiliares.executores import iniciar_isolada
+
+        fio = iniciar_isolada(alvo)
     except Exception:
         alvo()
         nome, erro = resultado[0]
