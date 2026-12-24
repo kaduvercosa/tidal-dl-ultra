@@ -793,8 +793,9 @@ def test_proxy_herdado_do_sistema_vale_para_item_sem_proxy(monkeypatch):
     for variavel in ("HTTP_PROXY", "ALL_PROXY", "TIDAL_DL_PROXY"):
         monkeypatch.delenv(variavel, raising=False)
         monkeypatch.delenv(variavel.lower(), raising=False)
+    # Sem delenv da forma minúscula depois: no Windows o ambiente
+    # ignora caixa e apagaria o HTTPS_PROXY recém-posto.
     monkeypatch.setenv("HTTPS_PROXY", "http://sistema:3128")
-    monkeypatch.delenv("https_proxy", raising=False)
     for nome in (
         "_proxy_aplicado", "_proxy_explicito", "_proxy_aplicado_valor",
         "_proxy_origem", "_proxy_herdado",
