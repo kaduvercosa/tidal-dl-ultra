@@ -14,7 +14,7 @@ jobs:
       # Só a pasta das páginas: o resto da branch temporária não é
       # usado por este workflow. O clone da wiki abaixo continua
       # completo de propósito (o push precisa do histórico dela).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: wiki-publicacao-temp
           sparse-checkout: wiki-temp
