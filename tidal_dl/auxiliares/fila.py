@@ -557,6 +557,10 @@ def _opener_local(proxy_ini: str = "", perfil_explicito: bool = False) -> Any:
         return _com_proxy(proxy_env)
     ini = proxy_ini.strip()
     sem_proxy = ini.lower() in ("", *sem_proxy_valores)
+    if aplicado and perfil_explicito and ini and sem_proxy:
+        # proxy = off no perfil do item é direto explícito: nem o
+        # herdado do sistema entra.
+        return direto
     if aplicado and perfil_explicito and sem_proxy:
         # Item sem proxy: vale o herdado do sistema (origem sistema
         # já está no ambiente; perfil ativo sobrescreveu, usa o
