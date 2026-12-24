@@ -45,10 +45,17 @@ def _ambiente(monkeypatch, tmp_path):
     monkeypatch.setenv("TIDAL_DL_FILA_REDE", "0")
     monkeypatch.setenv("NO_COLOR", "1")
     for variavel in (
-        "TIDAL_DL_IOS_HOME", "TIDAL_DL_PROFILE", "TIDAL_DL_ATALHO",
-        "ULTRA_DL_FILA_SESSAO", "ULTRA_DL_FILA_POSICAO", "ULTRA_DL_FILA_MODO",
-        "TIDAL_DL_FILA_DIR", "QOBUZ_DL_FILA_DIR",
-        "ULTRA_DL_QOBUZ_CMD", "ULTRA_DL_TIDAL_CMD", "FORCE_COLOR",
+        "TIDAL_DL_IOS_HOME",
+        "TIDAL_DL_PROFILE",
+        "TIDAL_DL_ATALHO",
+        "ULTRA_DL_FILA_SESSAO",
+        "ULTRA_DL_FILA_POSICAO",
+        "ULTRA_DL_FILA_MODO",
+        "TIDAL_DL_FILA_DIR",
+        "QOBUZ_DL_FILA_DIR",
+        "ULTRA_DL_QOBUZ_CMD",
+        "ULTRA_DL_TIDAL_CMD",
+        "FORCE_COLOR",
     ):
         monkeypatch.delenv(variavel, raising=False)
     fila._ultimo_erro.clear()
@@ -62,8 +69,7 @@ def _config(tmp_path) -> None:
     paths = get_config_paths()
     os.makedirs(paths["config_path"], exist_ok=True)
     Path(paths["config_file"]).write_text(
-        f"[tidal]\ndirectory = {tmp_path / 'downloads'}\n"
-        f"video_directory = {tmp_path / 'videos'}\n",
+        f"[tidal]\ndirectory = {tmp_path / 'downloads'}\nvideo_directory = {tmp_path / 'videos'}\n",
         encoding="utf-8",
     )
 
@@ -106,9 +112,18 @@ class _TidalFalso:
                 falhas_total += 1
                 events.faixa(pasta, numero, f"t{numero}", titulo_faixa, "KATSEYE", "falha", motivo)
             events.lancamento_concluido(
-                pasta, not falhas, tipo="album", titulo="WILD", artista="KATSEYE",
-                resumo={"total": total, "concluidas": novas, "puladas": puladas,
-                        "falhas": len(falhas), "pendentes": 0},
+                pasta,
+                not falhas,
+                tipo="album",
+                titulo="WILD",
+                artista="KATSEYE",
+                resumo={
+                    "total": total,
+                    "concluidas": novas,
+                    "puladas": puladas,
+                    "falhas": len(falhas),
+                    "pendentes": 0,
+                },
                 faixas_novas=novas,
             )
         return {"ok": len(urls), "failed": falhas_total}
@@ -166,7 +181,8 @@ def _qobuz_falso(tmp_path, monkeypatch) -> Path:
         script = bin_dir / "qdl.bat"
         script.write_text(
             f'@echo off\r\n"{sys.executable}" "%~dp0qdl.py" %*\r\nexit /b %ERRORLEVEL%\r\n',
-            encoding="utf-8", newline="",
+            encoding="utf-8",
+            newline="",
         )
     else:
         script = bin_dir / "qdl"
@@ -206,9 +222,7 @@ def test_banner_retry_telas_ate_32_e_sessao_externa(monkeypatch):
     monkeypatch.setenv("ULTRA_DL_FILA_MODO", "retry")
     assert atalho_mod.modo_sessao_externa() == "retry"
     relogio = [0.0]
-    a = atalho_mod.Atalho(
-        executar=lambda c: 0, relogio=lambda: relogio[0], modo_retry=True
-    )
+    a = atalho_mod.Atalho(executar=lambda c: 0, relogio=lambda: relogio[0], modo_retry=True)
     a.fila_ativa = True
     a.definir_link(1, 3, 2, retry=True, nome="KATSEYE — WILD", falta=1)
     assert a.titulo() == "Retry 1/3 · KATSEYE — WILD"
@@ -279,8 +293,7 @@ def test_consumir_falhos_n_ocupada_e_ctrlc(tmp_path):
 def test_orfao_de_retry_volta_a_falho_e_simular_lista(tmp_path, capsys):
     f = fila.Fila(str(tmp_path / "fila"))
     item = _falho(f, T1)
-    item.parcial = {"prontas": 12, "total": 13,
-                    "faltaram": [{"numero": "07", "titulo": "Hootie Frutti"}]}
+    item.parcial = {"prontas": 12, "total": 13, "faltaram": [{"numero": "07", "titulo": "Hootie Frutti"}]}
     f._gravar(item.caminho, item)
     reivindicado = f.reivindicar_falho(f.falhos()[0])
     assert reivindicado is not None and reivindicado.estado == "andamento"
@@ -303,13 +316,24 @@ def test_item_json_do_ultra_core_preservado(tmp_path):
     f = fila.Fila(str(tmp_path / "fila"))
     os.makedirs(f.dir, exist_ok=True)
     caminho = os.path.join(f.dir, "00000000000000000001-abc.falhou")
-    Path(caminho).write_text(json.dumps({
-        "id": "abc", "link": T1, "programa": "tidal", "perfil": "casa",
-        "flags": ["--quality", "high"], "tentativas": 2, "erro": "parcial",
-        "nome": "KATSEYE — WILD",
-        "parcial": {"prontas": 12, "total": 13, "faltaram": [{"numero": "07"}]},
-        "origem_andamento": "retry", "criado_em": 123,
-    }), encoding="utf-8")
+    Path(caminho).write_text(
+        json.dumps(
+            {
+                "id": "abc",
+                "link": T1,
+                "programa": "tidal",
+                "perfil": "casa",
+                "flags": ["--quality", "high"],
+                "tentativas": 2,
+                "erro": "parcial",
+                "nome": "KATSEYE — WILD",
+                "parcial": {"prontas": 12, "total": 13, "faltaram": [{"numero": "07"}]},
+                "origem_andamento": "retry",
+                "criado_em": 123,
+            }
+        ),
+        encoding="utf-8",
+    )
     item = f.falhos()[0]
     assert (item.perfil, item.tentativas, item.nome_aprendido) == ("casa", 2, "KATSEYE — WILD")
     assert fila.falta_conhecida(item) == 1
@@ -320,20 +344,46 @@ def test_item_json_do_ultra_core_preservado(tmp_path):
 
 
 def test_detalhe_completo_13_de_13_vence_codigo_1():
-    dados = {"ok": False, "prontas": 13, "total": 13, "falhas": 0,
-             "itens": [{"nome": "KATSEYE — WILD", "novas": 1, "puladas": 12,
-                        "prontas": 13, "total": 13, "falhas": 0, "faltaram": [], "ok": False}]}
+    dados = {
+        "ok": False,
+        "prontas": 13,
+        "total": 13,
+        "falhas": 0,
+        "itens": [
+            {
+                "nome": "KATSEYE — WILD",
+                "novas": 1,
+                "puladas": 12,
+                "prontas": 13,
+                "total": 13,
+                "falhas": 0,
+                "faltaram": [],
+                "ok": False,
+            }
+        ],
+    }
     detalhe = fila.detalhe_do_json(dados)
     assert detalhe["completo"] is True
     assert (detalhe["novas"], detalhe["ja_estavam"]) == (1, 12)
     resultado = fila._resultado_delegacao("tidal", 1, dados)
     assert resultado["ok"] is True and resultado["motivo"] == ""
-    parcial = fila.detalhe_do_json({"itens": [{
-        "nome": "KATSEYE — WILD", "novas": 0, "puladas": 12, "prontas": 12,
-        "total": 13, "falhas": 1,
-        "faltaram": [{"numero": "07", "titulo": "Hootie Frutti",
-                      "motivo": "tempo esgotado (rede)"}],
-    }]})
+    parcial = fila.detalhe_do_json(
+        {
+            "itens": [
+                {
+                    "nome": "KATSEYE — WILD",
+                    "novas": 0,
+                    "puladas": 12,
+                    "prontas": 12,
+                    "total": 13,
+                    "falhas": 1,
+                    "faltaram": [
+                        {"numero": "07", "titulo": "Hootie Frutti", "motivo": "tempo esgotado (rede)"}
+                    ],
+                }
+            ]
+        }
+    )
     motivo = fila.motivo_do_detalhe(parcial, "tidal")
     assert "12/13" in motivo and "07 Hootie Frutti" in motivo
     assert "código 1" not in motivo and "111" not in motivo
@@ -365,7 +415,10 @@ def test_porta_leve_retry_simular_subprocesso(tmp_path):
     _falho(f, T1)
     proc = subprocess.run(
         [sys.executable, "-m", "tidal_dl.fila", "retry", "--simular"],
-        capture_output=True, text=True, env=env, check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
     )
     assert proc.returncode == 0, proc.stderr
     assert "Retry" in proc.stdout and "baixaria aqui" in proc.stdout
@@ -413,9 +466,7 @@ def test_cli_retry_falta_de_novo_continua_falho_com_motivo(tidal_falso, capsys):
     assert falhos[0].parcial.get("prontas") == 12
 
 
-def test_cli_retry_delega_qobuz_completo_codigo_1_e_perfil(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_cli_retry_delega_qobuz_completo_codigo_1_e_perfil(tidal_falso, tmp_path, monkeypatch, capsys):
     registro = _qobuz_falso(tmp_path, monkeypatch)
     f = fila.Fila()
     _falho(f, Q_OK, perfil="casa")
@@ -522,9 +573,7 @@ def test_cli_retry_terminal_resumo_nome_novas_ja_estavam(tidal_falso, capsys):
     assert "1 nova · 12 já estavam" in saida
 
 
-def test_devin_delegado_completo_nao_remove_nativo_deslogado(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_devin_delegado_completo_nao_remove_nativo_deslogado(tidal_falso, tmp_path, monkeypatch, capsys):
     """Qobuz 13/13 delegado, depois Tidal deslogado: Tidal fica falho."""
     _qobuz_falso(tmp_path, monkeypatch)
     f = fila.Fila()
@@ -571,9 +620,7 @@ def test_devin_simular_nao_importa_fila_antiga(tmp_path, capsys):
     assert (antiga / "item.falhou").exists()
 
 
-def test_devin_retry_aplica_so_videos_gravado_no_item(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_devin_retry_aplica_so_videos_gravado_no_item(tidal_falso, tmp_path, monkeypatch, capsys):
     """Item falho com --so-videos: retry nativo baixa só vídeos."""
     f = fila.Fila()
     item = _falho(f, T1)
@@ -597,9 +644,7 @@ def test_devin_simular_posicao_igual_ao_real_com_fila_antiga(tmp_path, capsys):
     """Falho antigo anterior numera igual na simulação e no retry real."""
     antiga = tmp_path / "antiga"
     antiga.mkdir()
-    (antiga / "00000000000000000001-a.falhou").write_text(
-        f"{T1}\n", encoding="utf-8"
-    )
+    (antiga / "00000000000000000001-a.falhou").write_text(f"{T1}\n", encoding="utf-8")
     compartilhada = tmp_path / "compartilhada"
     _falho(fila.Fila(str(compartilhada), antigas=[]), T2)
     f = fila.Fila(str(compartilhada), antigas=[(str(antiga), "")])
@@ -630,9 +675,7 @@ def test_devin_discografia_problema_vence_completo(tmp_path):
     assert not resultado.concluidos and len(f.falhos()) == 1
 
 
-def test_devin_coletor_terminal_nao_duplica_pasta_trabalho_final(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_devin_coletor_terminal_nao_duplica_pasta_trabalho_final(tidal_falso, tmp_path, monkeypatch, capsys):
     """Faixa na pasta de trabalho + conclusão na final: conta uma vez."""
     f = fila.Fila()
     _falho(f, T1)
@@ -643,7 +686,11 @@ def test_devin_coletor_terminal_nao_duplica_pasta_trabalho_final(
         events.faixa("/m/trabalho/CD1", 2, "t2", "Faixa 2", "KATSEYE", "concluido")
         events.faixa("/m/trabalho", 3, "t3", "Faixa 3", "KATSEYE", "falha", "rede")
         events.lancamento_concluido(
-            "/m/final", False, tipo="album", titulo="WILD", artista="KATSEYE",
+            "/m/final",
+            False,
+            tipo="album",
+            titulo="WILD",
+            artista="KATSEYE",
             resumo={"total": 3, "concluidas": 2, "puladas": 0, "falhas": 1, "pendentes": 0},
             faixas_novas=2,
         )
@@ -661,9 +708,7 @@ def test_devin_retry_real_importa_falho_so_da_fila_antiga(tmp_path):
     """Consulta simulada não desliga a migração do retry real seguinte."""
     antiga = tmp_path / "antiga"
     antiga.mkdir()
-    (antiga / "00000000000000000001-a.falhou").write_text(
-        f"{T1}\n", encoding="utf-8"
-    )
+    (antiga / "00000000000000000001-a.falhou").write_text(f"{T1}\n", encoding="utf-8")
     f = fila.Fila(str(tmp_path / "compartilhada"), antigas=[(str(antiga), "")])
     _sel, total = fila.selecionar_falhos(f, simular=True)
     assert total == 1

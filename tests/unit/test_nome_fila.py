@@ -91,12 +91,8 @@ def test_buscar_nome_prazo_total_inclui_renovacao_e_segunda_tentativa(monkeypatc
         chamadas.append(timeout)
         time.sleep(0.2)
         if len(chamadas) == 1:
-            raise urllib.error.HTTPError(
-                pedido.full_url, 401, "x", {}, io.BytesIO(b"{}")
-            )
-        return _Resposta(
-            json.dumps({"title": "Disco", "artist": {"name": "Artista"}}).encode()
-        )
+            raise urllib.error.HTTPError(pedido.full_url, 401, "x", {}, io.BytesIO(b"{}"))
+        return _Resposta(json.dumps({"title": "Disco", "artist": {"name": "Artista"}}).encode())
 
     def renovar():
         time.sleep(0.2)
@@ -128,9 +124,7 @@ def test_buscar_nome_sanitiza_nome_e_motivo(monkeypatch):
     _com_login(monkeypatch)
     nome = fila.buscar_nome(
         ALBUM,
-        abrir=_abrir_com(
-            {"title": "Disco\n\x1b[31mX\x1b[0m", "artist": {"name": "Artista"}}
-        ),
+        abrir=_abrir_com({"title": "Disco\n\x1b[31mX\x1b[0m", "artist": {"name": "Artista"}}),
     )
     assert nome == "Artista — Disco X"
 
@@ -151,9 +145,7 @@ def test_buscar_nome_http_mensagem_sanitizada(monkeypatch):
     _com_login(monkeypatch)
 
     def abrir(pedido, timeout=None):
-        corpo = json.dumps(
-            {"userMessage": "recusado token=segredo https://x.test/a?b=1"}
-        ).encode()
+        corpo = json.dumps({"userMessage": "recusado token=segredo https://x.test/a?b=1"}).encode()
         raise urllib.error.HTTPError(pedido.full_url, 403, "x", {}, io.BytesIO(corpo))
 
     assert fila.buscar_nome(ALBUM, abrir=abrir) is None
@@ -197,9 +189,7 @@ def test_buscar_nome_qobuz_prazo_e_sanitizacao(monkeypatch):
     nome = fila.buscar_nome_qobuz(
         QOBUZ,
         timeout=99,
-        abrir=_abrir_com(
-            {"title": "Disco\nX", "artist": {"name": "Artista"}}, pedidos
-        ),
+        abrir=_abrir_com({"title": "Disco\nX", "artist": {"name": "Artista"}}, pedidos),
     )
     assert nome == "Artista — Disco X"
     assert pedidos[0][1] <= fila.BUSCA_TIMEOUT_S
@@ -241,11 +231,7 @@ def test_proxy_da_consulta_nao_reconfigura_ambiente(monkeypatch):
     # `proxy = off` é ausência de proxy, não um host chamado "off".
     monkeypatch.delenv("TIDAL_DL_PROXY")
     abrir_off = fila._opener_local("off")
-    manipuladores = (
-        getattr(abrir_off.__self__, "handlers", [])
-        if hasattr(abrir_off, "__self__")
-        else []
-    )
+    manipuladores = getattr(abrir_off.__self__, "handlers", []) if hasattr(abrir_off, "__self__") else []
     assert not any(type(h).__name__ == "ProxyHandler" for h in manipuladores)
     # Com o proxy já aplicado pelo CLI (--proxy), urlopen comum: a
     # consulta nunca reconfigura a rede do download em andamento.
@@ -286,29 +272,31 @@ def test_slug_e_so_exibicao_e_legado_so_qobuz(f):
     # Cache legado sem programa é do Qobuz (ultra-core/qobuz): link do
     # Tidal com o mesmo id nunca herda esse nome.
     f.guardar_nome("album:123", "Nome do Qobuz")
-    assert f.nome_do_link("https://play.qobuz.com/album/123", rede=False) == (
-        "Nome do Qobuz"
-    )
+    assert f.nome_do_link("https://play.qobuz.com/album/123", rede=False) == ("Nome do Qobuz")
     assert f.nome_do_link(ALBUM, rede=False) == ""
 
 
 def test_nome_do_item_aprendido_numerico_e_slug_nao_bloqueia(f, monkeypatch):
     monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
     item = fila.Item(
-        "x.link", os.path.join(f.dir, "x.link"), PLAYLIST, "falhou",
+        "x.link",
+        os.path.join(f.dir, "x.link"),
+        PLAYLIST,
+        "falhou",
         nome_aprendido="2026",
     )
     assert f.nome_do_item(item) == "2026"
     # Slug gravado por versão antiga não bloqueia o nome real nem vai
     # para o cache como nome confirmado.
     item_q = fila.Item(
-        "y.link", os.path.join(f.dir, "y.link"), QOBUZ_SLUG, "falhou",
+        "y.link",
+        os.path.join(f.dir, "y.link"),
+        QOBUZ_SLUG,
+        "falhou",
         nome_aprendido="Artista Disco",
     )
     assert f.nome_do_item(item_q) == "Artista Disco"
-    nome = f.nome_do_item(
-        item_q, rede=True, buscar=lambda link, timeout: "Artista — Disco Real"
-    )
+    nome = f.nome_do_item(item_q, rede=True, buscar=lambda link, timeout: "Artista — Disco Real")
     assert nome == "Artista — Disco Real"
     assert f.nome_no_cache(QOBUZ_SLUG) == "Artista — Disco Real"
 
@@ -371,9 +359,7 @@ def test_comando_nome_sem_login_degrada_texto_puro(f, capsys):
     assert "\x1b" not in saida and "{" not in saida
 
 
-def test_adicionar_e_listar_nomeiam_e_aprendido_alimenta_cache(
-    f, monkeypatch, capsys
-):
+def test_adicionar_e_listar_nomeiam_e_aprendido_alimenta_cache(f, monkeypatch, capsys):
     _dono_falso(monkeypatch)
     assert fila.executar("adicionar", [ALBUM], f) == 0
     assert "[ TIDAL · ÁLBUM ] Artista — Disco" in capsys.readouterr().out
@@ -441,9 +427,7 @@ def test_detalhe_e_resumo_sanitizam_e_numerico_vale(f):
         {
             "nome": "2026\n\x1b[31m",
             "motivo": "falha https://x.test/a?token=segredo",
-            "faltaram": [
-                {"numero": "3", "titulo": "Faixa\nX", "motivo": "rede {\"a\":1}"}
-            ],
+            "faltaram": [{"numero": "3", "titulo": "Faixa\nX", "motivo": 'rede {"a":1}'}],
             "prontas": 12,
             "total": 13,
         }
@@ -596,9 +580,7 @@ def test_consumir_falhos_ao_link_assincrono_renova_marca(f, monkeypatch):
     async def baixar(item, posicao, total):
         raise RuntimeError("Qobuz não instalado")
 
-    resultado = asyncio.run(
-        fila.consumir_falhos(baixar, f, ao_link=ao_link, batimento=0.01)
-    )
+    resultado = asyncio.run(fila.consumir_falhos(baixar, f, ao_link=ao_link, batimento=0.01))
     assert resultado.links == 6
     assert len(resultado.falharam) == 6
     # Marca inicial + renovações durante as consultas lentas.
@@ -756,9 +738,7 @@ def test_proxy_do_perfil_do_item_vence_aplicado_sem_override(monkeypatch):
     monkeypatch.setattr(rede_net, "_proxy_aplicado_valor", "", raising=False)
     abrir = fila._opener_local("127.0.0.1:8080", perfil_explicito=True)
     manipuladores = getattr(abrir.__self__, "handlers", [])
-    proxies = [
-        h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"
-    ]
+    proxies = [h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"]
     assert proxies and "127.0.0.1:8080" in str(proxies)
     assert "HTTPS_PROXY" not in os.environ
     # Override explícito aplicado: urlopen comum, sem opener local.
@@ -768,16 +748,12 @@ def test_proxy_do_perfil_do_item_vence_aplicado_sem_override(monkeypatch):
     # Item sem proxy com proxy do perfil ativo aplicado no ambiente:
     # consulta direta, não pelo proxy do outro perfil.
     monkeypatch.setattr(rede_net, "_proxy_explicito", False)
-    monkeypatch.setattr(
-        rede_net, "_proxy_aplicado_valor", "http://ativo:3128"
-    )
+    monkeypatch.setattr(rede_net, "_proxy_aplicado_valor", "http://ativo:3128")
     monkeypatch.setattr(rede_net, "_proxy_origem", "perfil", raising=False)
     monkeypatch.setattr(rede_net, "_proxy_herdado", "", raising=False)
     abrir_direto = fila._opener_local("", perfil_explicito=True)
     manipuladores = getattr(abrir_direto.__self__, "handlers", [])
-    proxies = [
-        h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"
-    ]
+    proxies = [h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"]
     assert proxies == []  # sem ProxyHandler: direto, sem o proxy do ambiente
 
 
@@ -797,29 +773,29 @@ def test_proxy_herdado_do_sistema_vale_para_item_sem_proxy(monkeypatch):
     # ignora caixa e apagaria o HTTPS_PROXY recém-posto.
     monkeypatch.setenv("HTTPS_PROXY", "http://sistema:3128")
     for nome in (
-        "_proxy_aplicado", "_proxy_explicito", "_proxy_aplicado_valor",
-        "_proxy_origem", "_proxy_herdado",
+        "_proxy_aplicado",
+        "_proxy_explicito",
+        "_proxy_aplicado_valor",
+        "_proxy_origem",
+        "_proxy_herdado",
     ):
         monkeypatch.setattr(rede_net, nome, getattr(rede_net, nome))
-    assert rede_net.aplicar_proxy_ambiente(
-        SimpleNamespace(proxy="", proxy_cli="")
-    ) == "http://sistema:3128"
+    assert rede_net.aplicar_proxy_ambiente(SimpleNamespace(proxy="", proxy_cli="")) == "http://sistema:3128"
     assert rede_net.proxy_origem() == "sistema"
     abrir = fila._opener_local("", perfil_explicito=True)
     assert not hasattr(abrir, "__self__")  # urlopen comum, com o herdado
     # Perfil ativo com proxy próprio sobrescreve o ambiente, mas o
     # herdado fica guardado p/ item sem proxy de outro perfil.
     monkeypatch.setenv("HTTPS_PROXY", "http://sistema:3128")
-    assert rede_net.aplicar_proxy_ambiente(
-        SimpleNamespace(proxy="ativo:8080", proxy_cli="")
-    ) == "http://ativo:8080"
+    assert (
+        rede_net.aplicar_proxy_ambiente(SimpleNamespace(proxy="ativo:8080", proxy_cli=""))
+        == "http://ativo:8080"
+    )
     assert rede_net.proxy_origem() == "perfil"
     assert rede_net.proxy_herdado() == "http://sistema:3128"
     abrir_herdado = fila._opener_local("", perfil_explicito=True)
     manipuladores = getattr(abrir_herdado.__self__, "handlers", [])
-    proxies = [
-        h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"
-    ]
+    proxies = [h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"]
     assert proxies and "sistema:3128" in str(proxies)
 
 
@@ -834,9 +810,7 @@ def test_tidal_dl_proxy_off_e_direto_na_porta_leve(monkeypatch):
     monkeypatch.setenv("HTTPS_PROXY", "http://sistema:3128")
     abrir = fila._opener_local("casa:8080", perfil_explicito=True)
     manipuladores = getattr(abrir.__self__, "handlers", [])
-    proxies = [
-        h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"
-    ]
+    proxies = [h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"]
     assert proxies == []  # direto: sem ProxyHandler do ambiente/config
 
 
@@ -855,7 +829,5 @@ def test_proxy_off_do_item_e_direto_mesmo_com_herdado(monkeypatch):
     monkeypatch.setattr(rede_net, "_proxy_herdado", "http://sistema:3128", raising=False)
     abrir = fila._opener_local("off", perfil_explicito=True)
     manipuladores = getattr(abrir.__self__, "handlers", [])
-    proxies = [
-        h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"
-    ]
+    proxies = [h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"]
     assert proxies == []

@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main, master]
   workflow_dispatch:
+    inputs:
+      corrigir:
+        description: "Corrigir e commitar (imports, autofix e formatação) em vez de só conferir"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -19,8 +25,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
+  conferir:
     name: Static checks
+    # No disparo manual com corrigir=true, quem roda é o job corrigir;
+    # conferir o código ainda não corrigido só duplicaria a falha.
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.corrigir) }}
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -41,8 +52,71 @@ jobs:
         run: python -m compileall -q tidal_dl tests
 
       # Política declarada no pyproject.toml ([tool.ruff.lint]:
-      # E,W,F,B,I, ignorando só E501), varrendo o repositório inteiro.
-      # Sem `ruff format --check` por enquanto (churn grande); a
-      # formatação continua no workflow manual ruff-autofix.
+      # E,W,F,B,I,PLW1514, ignorando só E501), varrendo o
+      # repositório inteiro. A formatação também é portão:
+      # `ruff format --check .` reprova arquivo fora do formato
+      # (o Eduardo roda `ruff format .` no a-Shell).
       - name: Lint whole repository
         run: ruff check .
+
+      - name: Check formatting
+        run: ruff format --check .
+
+  corrigir:
+    name: Corrigir com Ruff
+    # Só no disparo manual com corrigir=true: substitui o antigo
+    # workflow ruff-autofix.yml, sem arquivo separado.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.corrigir }}
+    permissions:
+      contents: write
+      # Disparar a conferência do SHA corrigido (workflow_dispatch é
+      # a exceção que o GITHUB_TOKEN pode disparar).
+      actions: write
+    # Dois corrigir nunca juntos (corrida de commit); o segundo espera.
+    concurrency:
+      group: ruff-corrigir
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Ruff
+        run: python -m pip install ruff
+
+      # Imports primeiro (pedido do Eduardo), depois o autofix geral
+      # da política inteira e por fim a formatação.
+      - name: Corrigir imports, lint e formatação
+        run: |
+          ruff check --select I --fix
+          ruff check . --fix
+          ruff format .
+
+      # Valida a árvore exata que será commitada: autofix quebrado
+      # não é publicado.
+      - name: Validar correções
+        run: |
+          python -m compileall -q tidal_dl tests
+          ruff check .
+          ruff format --check .
+
+      - name: Commit fixes
+        id: commit
+        uses: stefanzweifel/git-auto-commit-action@v7
+        with:
+          commit_message: "style: correções automáticas do Ruff"
+
+      # Push com GITHUB_TOKEN não dispara push/PR; workflow_dispatch
+      # dispara. Sem isto, o SHA corrigido ficaria sem checagem.
+      - name: Conferir SHA corrigido
+        if: steps.commit.outputs.changes_detected == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ruff.yml --ref "$GITHUB_REF_NAME" -f corrigir=false

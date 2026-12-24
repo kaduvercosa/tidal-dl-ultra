@@ -269,11 +269,7 @@ class AlbumResult:
             [
                 self.folder,
                 *self.pastas_extras,
-                *(
-                    os.path.dirname(str(track.path))
-                    for track in self.tracks
-                    if track.success and track.path
-                ),
+                *(os.path.dirname(str(track.path)) for track in self.tracks if track.success and track.path),
             ]
         )
 
@@ -1628,9 +1624,7 @@ class Downloader:
                 nonlocal buffer, buffer_bytes
                 if not buffer:
                     return
-                gravados = await executores.rodar(
-                    "escrita", _gravar_pedacos, out, buffer, state["bytes"]
-                )
+                gravados = await executores.rodar("escrita", _gravar_pedacos, out, buffer, state["bytes"])
                 buffer = []
                 buffer_bytes = 0
                 # Retomada só conta o já gravado: buffer perdido
@@ -1848,9 +1842,7 @@ class Downloader:
             titulo_apple, faixas_apple, total_faixas_apple = preparar_album_apple(
                 album.full_title, faixas, album.number_of_tracks
             )
-            async with vigiar_async(
-                "buscando capa", servico="Apple", item=str(album.full_title or "")
-            ):
+            async with vigiar_async("buscando capa", servico="Apple", item=str(album.full_title or "")):
                 url, _fonte, _motivo = await get_apple_hq_cover(
                     session=self._http_apple,
                     upc=album.upc or None,
@@ -3517,7 +3509,9 @@ class Downloader:
             if not getattr(self.settings, "no_genre_tag", False) and not (
                 stream.is_dash and stream.is_flac and self.settings.remux == "none"
             ):
-                genero_task = asyncio.ensure_future(self._com_aux(self._genero_vigiado(self._genre_lookup.enrich(track, album), track.title)))
+                genero_task = asyncio.ensure_future(
+                    self._com_aux(self._genero_vigiado(self._genre_lookup.enrich(track, album), track.title))
+                )
             inicio = time.monotonic()
             size = await self._download_stream(
                 stream,
@@ -3563,7 +3557,9 @@ class Downloader:
             lyrics_language, lyrics_bilingual = "unknown", False
             lyrics_auto_translation = False
             if self.settings.lyrics:
-                events.faixa_fase(folder, indice_da_faixa(track, album, total_tracks), track.id, track.full_title, "letra")
+                events.faixa_fase(
+                    folder, indice_da_faixa(track, album, total_tracks), track.id, track.full_title, "letra"
+                )
                 ui.search(f"Procurando letras: {label}")
                 # Resultado do prefetch lançado junto com o download;
                 # as linhas da árvore saem aqui, na mesma ordem de antes.
@@ -3895,9 +3891,7 @@ class Downloader:
                     espera_conhecida=float(self.settings.delay),
                 ) as espera_demora:
                     if self._sleep is asyncio.sleep:
-                        await vigia_padrao().dormir_async(
-                            float(self.settings.delay), espera_demora
-                        )
+                        await vigia_padrao().dormir_async(float(self.settings.delay), espera_demora)
                     else:
                         await self._sleep(self.settings.delay)
         return result
@@ -4860,7 +4854,9 @@ class Downloader:
         async def genero_album() -> None:
             if tracks and not getattr(self.settings, "no_genre_tag", False):
                 # V1 do modelo tem prioridade; a relação v2 completa o que falta.
-                await self._genero_vigiado(self._genre_lookup.fill_tidal(None, album, faixas=tracks), album.title)
+                await self._genero_vigiado(
+                    self._genre_lookup.fill_tidal(None, album, faixas=tracks), album.title
+                )
 
         if precisa_capa:
             _genero, (cover, cover_source) = await asyncio.gather(

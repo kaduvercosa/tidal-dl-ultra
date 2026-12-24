@@ -462,7 +462,21 @@ def test_resumo_sem_json_por_padrao_e_com_json_quando_pedido() -> None:
     texto, dados = b.resumo(ok=True)
     events.desassinar(b.ao_evento)
     assert json.loads(texto.splitlines()[-1]) == dados
-    assert set(dados) == {"ok", "programa", "albuns", "novas", "puladas", "prontas", "total", "falhas", "parcial", "motivo", "itens", "pastas", "abrir_pasta"}
+    assert set(dados) == {
+        "ok",
+        "programa",
+        "albuns",
+        "novas",
+        "puladas",
+        "prontas",
+        "total",
+        "falhas",
+        "parcial",
+        "motivo",
+        "itens",
+        "pastas",
+        "abrir_pasta",
+    }
 
 
 def test_resumo_plural_dos_titulos_dos_blocos() -> None:
@@ -833,8 +847,12 @@ def test_flags_atalho_nos_comandos_que_baixam_e_no_fila_retry() -> None:
     ):
         assert parser.parse_args(argv).atalho is True, argv
     # `fila baixar`/`fila retry` também são Long Commands do Atalho.
-    for argv in (["fila", "baixar", "--atalho"], ["fila", "retry", "--atalho"],
-                 ["retry", "--atalho"], ["retry", "2", "--simular"]):
+    for argv in (
+        ["fila", "baixar", "--atalho"],
+        ["fila", "retry", "--atalho"],
+        ["retry", "--atalho"],
+        ["retry", "2", "--simular"],
+    ):
         args = parser.parse_args(argv)
         assert getattr(args, "atalho", False) or getattr(args, "simular", False), argv
 

@@ -1,6 +1,6 @@
 # Workflows coláveis
 
-Os 13 workflows de `.github/workflows/` estão **ativos**; esta pasta
+Os 12 workflows de `.github/workflows/` estão **ativos**; esta pasta
 guarda o modelo de cada um, idêntico byte a byte ao ativo (o modelo,
 sozinho, não roda — quem roda é a cópia em `.github/workflows/`).
 Divergência entre modelo e ativo é defeito de documentação, e o
@@ -69,12 +69,31 @@ cp1252 do Windows).
 **Estado:** ativo em `.github/workflows/tests-python-novo.yml`;
 este modelo é idêntico byte a byte ao ativo.
 
-## Inventário (13 workflows ativos)
+## `ruff.yml` (único, sem `ruff-autofix.yml`)
+
+Um só arquivo para conferir e corrigir (2026-12-24, sem lançamento;
+PyPI segue 0.5.11). Em push/PR para `main`/`master` e no disparo
+manual sem corrigir, o job `conferir` (check **Static checks**,
+`contents: read`) roda `compileall`, `ruff check .` e
+`ruff format --check .` — formatação é portão, não só lint. No
+disparo manual com `corrigir=true`, o job `corrigir`
+(`contents: write`, concurrency `ruff-corrigir` sem cancelar) roda
+`ruff check --select I --fix`, `ruff check . --fix` e
+`ruff format .`, valida a árvore corrigida (`compileall`,
+`ruff check .`, `ruff format --check .`) e commita com
+`git-auto-commit-action@v7` ("style: correções automáticas do
+Ruff"); havendo commit, dispara este mesmo workflow sem corrigir
+na branch, porque push com `GITHUB_TOKEN` não dispara push/PR e
+`workflow_dispatch` dispara — o SHA corrigido não fica sem
+checagem. Substitui o antigo
+`ruff-autofix.yml`, que foi removido (ativo e modelo).
+
+## Inventário (12 workflows ativos)
 
 Todos os workflows ativos têm modelo nesta pasta, idêntico byte a
-byte (o teste de sincronia confere os 13): `build.yml`,
+byte (o teste de sincronia confere os 12): `build.yml`,
 `canary.yaml`, `changelog.yml`, `dependabot-auto-merge.yml`,
 `docker.yml`, `publicar-wiki.yml`, `pypi.yml`, `qualidade.yml`,
-`ruff-autofix.yml`, `ruff.yml`, `tests-crossplatform.yml`,
+`ruff.yml`, `tests-crossplatform.yml`,
 `tests-python-novo.yml` e `tests.yml`. Atualizar um workflow é
 atualizar ativo e modelo juntos, no mesmo PR/commit.

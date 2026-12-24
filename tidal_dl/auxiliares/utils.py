@@ -49,9 +49,7 @@ def _caminho_absoluto(texto: str) -> bool:
     return os.path.isabs(texto) or texto.startswith("/")
 
 
-def deduplicar_pastas(
-    pastas: Iterable[Any], *, exigir_existente: bool = False
-) -> list[str]:
+def deduplicar_pastas(pastas: Iterable[Any], *, exigir_existente: bool = False) -> list[str]:
     """Pastas distintas, sem descendente de outra já listada.
 
     Arquivo vira a pasta dele. Cada caminho distinto é resolvido no
@@ -186,9 +184,7 @@ def get_config_paths(perfil: str | None = None) -> dict:
 
     raiz_nativa = os.path.join(config_dir, "tidal-dl")
     config_path = (
-        _perfil.subpasta(raiz_nativa)
-        if perfil is None
-        else _perfil.subpasta_de(raiz_nativa, perfil)
+        _perfil.subpasta(raiz_nativa) if perfil is None else _perfil.subpasta_de(raiz_nativa, perfil)
     )
     if not os.environ.get("CONFIG_DIR") and not ios_home and not is_ios():
         # Instalação anterior na pasta legada e nada na nativa: a árvore
@@ -206,9 +202,7 @@ def get_config_paths(perfil: str | None = None) -> dict:
                 # não perde acesso na atualização.
                 tem_legado = os.path.isfile(os.path.join(legada, "config.ini")) or os.path.isfile(
                     os.path.join(
-                        _perfil.subpasta(legada)
-                        if perfil is None
-                        else _perfil.subpasta_de(legada, perfil),
+                        _perfil.subpasta(legada) if perfil is None else _perfil.subpasta_de(legada, perfil),
                         "config.ini",
                     )
                 )
@@ -224,9 +218,7 @@ def get_config_paths(perfil: str | None = None) -> dict:
                 if os.path.abspath(legada) != os.path.abspath(raiz_nativa) and tem_legado:
                     config_dir = os.path.dirname(legada)
                     config_path = (
-                        _perfil.subpasta(legada)
-                        if perfil is None
-                        else _perfil.subpasta_de(legada, perfil)
+                        _perfil.subpasta(legada) if perfil is None else _perfil.subpasta_de(legada, perfil)
                     )
                     break
     return {
@@ -679,9 +671,7 @@ async def retry_async(
             # pausa; DEMORA=off cala na origem do evento).
             from tidal_dl.auxiliares import events as _events
 
-            _events.espera_demora(
-                servico="Tidal", tentativa=attempt + 1, tentativas=attempts, espera_s=delay
-            )
+            _events.espera_demora(servico="Tidal", tentativa=attempt + 1, tentativas=attempts, espera_s=delay)
             from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
 
             async with vigiar_async(

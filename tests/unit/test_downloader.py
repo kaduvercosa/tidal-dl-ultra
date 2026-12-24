@@ -453,9 +453,7 @@ def test_delay_20_emite_pausa_p_banner_atalho(tmp_path):
         events.desassinar(recebidos.append)
     assert res.ok and waited == [20, 20]
     pausas = [e for e in recebidos if e.get("evento") == "espera_demora"]
-    assert pausas and all(
-        e["motivo"] == "pausa" and e["espera_s"] == 20.0 for e in pausas
-    )
+    assert pausas and all(e["motivo"] == "pausa" and e["espera_s"] == 20.0 for e in pausas)
 
 
 def test_no_progress_desliga_a_barra(tmp_path, monkeypatch):

@@ -39,9 +39,7 @@ def test_hooks_host_e_ntfy_porta_invalida(monkeypatch):
     from tidal_dl.auxiliares import hooks
 
     monkeypatch.setattr(hooks, "urlparse", _levanta)
-    assert hooks._host("https://exemplo.com:99999/hook?token=segredo") == (
-        "host inválido"
-    )
+    assert hooks._host("https://exemplo.com:99999/hook?token=segredo") == ("host inválido")
     servidor, topico = hooks.separar_ntfy("https://n.exemplo.com:99999/meu")
     assert topico == ""
     assert servidor == hooks._NTFY_PADRAO
@@ -52,9 +50,7 @@ def test_extract_code_porta_invalida_erro_tratado(monkeypatch):
 
     monkeypatch.setattr(auth, "urlsplit", _levanta)
     with pytest.raises(ValueError, match="URL colada é inválida"):
-        auth.extract_code_from_redirect(
-            "https://tidal.com:99999/android/login/auth?code=abc"
-        )
+        auth.extract_code_from_redirect("https://tidal.com:99999/android/login/auth?code=abc")
 
 
 def test_callback_local_porta_invalida_erro_tratado():
@@ -70,9 +66,7 @@ def test_apis_removidas_ausentes():
     # Grep da fatia: nenhuma API removida/depreciada em produção.
     import os
 
-    raiz = os.path.dirname(
-        os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    )
+    raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     proibidas = (
         "commonprefix",
         "get_event_loop_policy",

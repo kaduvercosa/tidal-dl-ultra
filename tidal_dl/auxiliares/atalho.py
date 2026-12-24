@@ -509,9 +509,7 @@ _TRANSIENTE_AVISO = re.compile(
     r"sem dados há|aguardando (?:autorização|tentativa)|esperando \d+\s*s)\b"
 )
 # Duplicata do que o resumo já diz (instrução de retry da fila).
-_DUPLICADO_AVISO = re.compile(
-    r"(?i)link\(s\) não baixaram|veja com:\s*`?tidal-dl fila listar"
-)
+_DUPLICADO_AVISO = re.compile(r"(?i)link\(s\) não baixaram|veja com:\s*`?tidal-dl fila listar")
 AVISOS_MAX = 8  # recolhidos; o resumo mostra os primeiros e conta o resto
 AVISOS_NO_RESUMO = 3
 
@@ -751,9 +749,7 @@ class Atalho:
 
     def definir_texto_final(self, texto: Any) -> None:
         """Texto final único (retry sem falha/ocupada), sem resumo depois."""
-        linhas = limpar_aviso(texto) or [
-            " ".join(_ANSI.sub("", str(texto or "")).split())
-        ]
+        linhas = limpar_aviso(texto) or [" ".join(_ANSI.sub("", str(texto or "")).split())]
         self.texto_final = "\n".join(linha for linha in linhas if linha)
         self.sem_resumo = True
 
@@ -788,8 +784,7 @@ class Atalho:
             candidatos = [
                 item
                 for item in self._lancs.values()
-                if chave.startswith(item.chave + os.sep)
-                or item.chave.startswith(chave + os.sep)
+                if chave.startswith(item.chave + os.sep) or item.chave.startswith(chave + os.sep)
             ]
             if candidatos:
                 lanc = max(candidatos, key=lambda item: len(item.chave))
@@ -889,9 +884,7 @@ class Atalho:
             proxima = ""
             if numero.isdigit() and lanc.faixas and int(numero) < lanc.faixas:
                 proxima = f" · segue p/ {int(numero) + 1:02d}"
-            self._avisar(
-                f"⚠ {numero.zfill(2)} falhou{proxima}" if numero else "⚠ Faixa falhou"
-            )
+            self._avisar(f"⚠ {numero.zfill(2)} falhou{proxima}" if numero else "⚠ Faixa falhou")
         else:
             lanc.falhas.pop(faixa_id, None)
             lanc.motivos.pop(faixa_id, None)
@@ -929,8 +922,14 @@ class Atalho:
 
     # -- fila de links -----------------------------------------------------
     def definir_link(
-        self, indice: int, total: int, espera: int, *, retry: bool = False,
-        nome: str = "", falta: int = 0,
+        self,
+        indice: int,
+        total: int,
+        espera: int,
+        *,
+        retry: bool = False,
+        nome: str = "",
+        falta: int = 0,
     ) -> None:
         """O consumidor da fila vai começar o link `indice` de `total`.
 
@@ -965,9 +964,7 @@ class Atalho:
             self._ultima_pronta = None
             self._aviso = ""
 
-    def registrar_link_falho(
-        self, link: str, programa: str = "", nome: str = "", motivo: str = ""
-    ) -> None:
+    def registrar_link_falho(self, link: str, programa: str = "", nome: str = "", motivo: str = "") -> None:
         """Link da rodada que não baixou inteiro.
 
         Parcial (delegado com itens, ou nativo com faixas prontas/falhas)
@@ -989,17 +986,12 @@ class Atalho:
                 return
             todos = list(self._lancs.values())
             do_link = todos[self._fila_link_inicio :] if self.fila_ativa else todos
-            sem_evento = self._falhas_sem_evento[
-                self._fila_falhas_sem_evento_inicio :
-            ]
-            if sem_evento or any(
-                lanc.falhas or lanc.completo is False for lanc in do_link
-            ):
+            sem_evento = self._falhas_sem_evento[self._fila_falhas_sem_evento_inicio :]
+            if sem_evento or any(lanc.falhas or lanc.completo is False for lanc in do_link):
                 prontas_link = sum(
                     max(
                         lanc.prontas,
-                        self._estatisticas(lanc)["novas"]
-                        + self._estatisticas(lanc)["puladas"],
+                        self._estatisticas(lanc)["novas"] + self._estatisticas(lanc)["puladas"],
                     )
                     for lanc in do_link
                 )
@@ -1062,9 +1054,7 @@ class Atalho:
                     # conhecido; nome numérico de verdade (playlist
                     # `2026`) vale.
                     chave_link = chave_geral(link)
-                    if conhecido and (
-                        not nome or nome == (chave_link[2] if chave_link else "")
-                    ):
+                    if conhecido and (not nome or nome == (chave_link[2] if chave_link else "")):
                         nome = conhecido
                     faltaram = []
                     if isinstance(item.get("faltaram"), list):
@@ -1096,11 +1086,9 @@ class Atalho:
                             else (faltaram[0]["motivo"] if faltaram else ""),
                             "parcial": bool(item.get("parcial")),
                             "pastas": pastas_do_json(item.get("pastas")),
-                            "abrir_pasta": bool(
-                                item.get("abrir_pasta")
-                                or (dados or {}).get("abrir_pasta")
-                            ),
-                            "ok": bool(item.get("ok", ok)) or bool(
+                            "abrir_pasta": bool(item.get("abrir_pasta") or (dados or {}).get("abrir_pasta")),
+                            "ok": bool(item.get("ok", ok))
+                            or bool(
                                 not int(item.get("falhas") or 0)
                                 and not faltaram
                                 and int(item.get("total") or 0)
@@ -1127,11 +1115,11 @@ class Atalho:
                         "parcial": bool((dados or {}).get("parcial")),
                         "pastas": pastas_do_json((dados or {}).get("pastas")),
                         "abrir_pasta": bool((dados or {}).get("abrir_pasta")),
-                        "ok": ok or bool(
+                        "ok": ok
+                        or bool(
                             not int((dados or {}).get("falhas") or 0)
                             and int((dados or {}).get("total") or 0)
-                            and int((dados or {}).get("prontas") or 0)
-                            >= int((dados or {}).get("total") or 0)
+                            and int((dados or {}).get("prontas") or 0) >= int((dados or {}).get("total") or 0)
                         ),
                         "_link": link,
                     }
@@ -1162,14 +1150,20 @@ class Atalho:
             lancs = self._lancs_do_link()
             # Só os delegados DESTE link: conclusão anterior não vaza
             # p/ item nativo que falhou antes de anunciar faixas.
-            delegados = list(self._delegados[self._fila_delegados_inicio:])
-            sem_evento = list(
-                self._falhas_sem_evento[self._fila_falhas_sem_evento_inicio :]
-            )
+            delegados = list(self._delegados[self._fila_delegados_inicio :])
+            sem_evento = list(self._falhas_sem_evento[self._fila_falhas_sem_evento_inicio :])
         detalhe: dict[str, Any] = {
-            "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0, "prontas": 0,
-            "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
-            "completo": False, "login_expirado": False,
+            "nome": "",
+            "tipo": "",
+            "novas": 0,
+            "ja_estavam": 0,
+            "prontas": 0,
+            "total": 0,
+            "falhas": 0,
+            "faltaram": [],
+            "motivo": "",
+            "completo": False,
+            "login_expirado": False,
         }
         for lanc in lancs:
             est = self._estatisticas(lanc)
@@ -1183,10 +1177,13 @@ class Atalho:
                 detalhe["tipo"] = lanc.rotulo
             for faixa_id, nome_faixa in lanc.falhas.items():
                 numero, _, titulo_faixa = nome_faixa.partition(" ")
-                detalhe["faltaram"].append({
-                    "numero": numero, "titulo": titulo_faixa or nome_faixa,
-                    "motivo": lanc.motivos.get(faixa_id, "falha no download"),
-                })
+                detalhe["faltaram"].append(
+                    {
+                        "numero": numero,
+                        "titulo": titulo_faixa or nome_faixa,
+                        "motivo": lanc.motivos.get(faixa_id, "falha no download"),
+                    }
+                )
             if not detalhe["motivo"] and lanc.motivos:
                 detalhe["motivo"] = next(iter(lanc.motivos.values()))
         for delegado in delegados:
@@ -1459,11 +1456,7 @@ class Atalho:
             baixando = progresso_bytes.em_andamento()
             if baixando:
                 contagem = {"baixando": baixando}
-        partes = [
-            f"{contagem[fase]} {FASES[fase][1]}"
-            for fase in _ORDEM_FASES
-            if contagem.get(fase)
-        ]
+        partes = [f"{contagem[fase]} {FASES[fase][1]}" for fase in _ORDEM_FASES if contagem.get(fase)]
         tela = ""
         for parte in partes:
             candidato = f"{tela} · {parte}" if tela else parte
@@ -1713,7 +1706,8 @@ class Atalho:
             if est["puladas"]:
                 if self.modo_retry:
                     partes.append(
-                        f"{est['puladas']} já estava" if est["puladas"] == 1
+                        f"{est['puladas']} já estava"
+                        if est["puladas"] == 1
                         else f"{est['puladas']} já estavam"
                     )
                 else:
@@ -1769,16 +1763,12 @@ class Atalho:
         estat = {id(lanc): self._estatisticas(lanc) for lanc in lancs}
 
         faixas = sum(e["total"] for e in estat.values())
-        novas = sum(e["novas"] for e in estat.values()) + sum(
-            d["novas"] for d in delegados
-        )
+        novas = sum(e["novas"] for e in estat.values()) + sum(d["novas"] for d in delegados)
         puladas = sum(e["puladas"] for e in estat.values()) + sum(
             int(d.get("puladas") or 0) for d in delegados
         )
         falhas = (
-            sum(e["falhas"] for e in estat.values())
-            + sum(d["falhas"] for d in delegados)
-            + len(sem_evento)
+            sum(e["falhas"] for e in estat.values()) + sum(d["falhas"] for d in delegados) + len(sem_evento)
         )
         # Resultado real ``ok=False`` sem falha contada (lançamento que
         # falhou fora dos eventos e sem registro próprio): conta uma,
@@ -1850,9 +1840,7 @@ class Atalho:
                     linhas.append(f"{marca} {_curto(lanc.nome, NOME_MAX)}")
                     linhas.append(RECUO + self._detalhe(lanc, est))
                     linhas.extend(
-                        self._linhas_falhas(
-                            list(lanc.falhas.values()), list(lanc.motivos.values())
-                        )
+                        self._linhas_falhas(list(lanc.falhas.values()), list(lanc.motivos.values()))
                     )
             blocos.append("\n".join(linhas))
 
@@ -1870,14 +1858,13 @@ class Atalho:
                 linhas.append(f"{marca} {_curto(delegado['nome'], NOME_MAX)}")
                 partes_d: list[str] = []
                 if delegado.get("total"):
-                    partes_d.append(
-                        f"{delegado.get('prontas', 0)}/{delegado['total']} prontas"
-                    )
+                    partes_d.append(f"{delegado.get('prontas', 0)}/{delegado['total']} prontas")
                 partes_d.append(_plural(delegado["novas"], "nova", "novas"))
                 if delegado.get("puladas"):
                     if self.modo_retry:
                         partes_d.append(
-                            f"{delegado['puladas']} já estava" if delegado["puladas"] == 1
+                            f"{delegado['puladas']} já estava"
+                            if delegado["puladas"] == 1
                             else f"{delegado['puladas']} já estavam"
                         )
                     else:
@@ -1887,8 +1874,7 @@ class Atalho:
                 linhas.append(RECUO + " · ".join(partes_d))
                 faltaram = delegado.get("faltaram") or []
                 nomes_f = [
-                    f"{str(f.get('numero') or '').zfill(2)} {f.get('titulo') or ''}".strip()
-                    for f in faltaram
+                    f"{str(f.get('numero') or '').zfill(2)} {f.get('titulo') or ''}".strip() for f in faltaram
                 ]
                 motivos_f = [str(f.get("motivo") or "") for f in faltaram]
                 linhas.extend(self._linhas_falhas(nomes_f, motivos_f))
@@ -1920,54 +1906,53 @@ class Atalho:
                 for faixa_id, nome in lanc.falhas.items()
             ]
 
-        itens_json = [
-            {
-                "programa": "tidal",
-                "tipo": lanc.rotulo,
-                "nome": lanc.nome,
-                "novas": estat[id(lanc)]["novas"],
-                "puladas": estat[id(lanc)]["puladas"],
-                "prontas": estat[id(lanc)]["novas"] + estat[id(lanc)]["puladas"],
-                "total": estat[id(lanc)]["total"],
-                "falhas": estat[id(lanc)]["falhas"],
-                "faltaram": _faltaram(lanc),
-                "motivo": next(iter(lanc.motivos.values()), ""),
-                "parcial": bool(
-                    estat[id(lanc)]["falhas"]
-                    and estat[id(lanc)]["novas"] + estat[id(lanc)]["puladas"]
-                ),
-                # Destinos efetivos p/ o pai abrir a pasta certa
-                # (``--abrir-pasta`` da rodada; o delegado não abre).
-                "pastas": list(lanc.pastas),
-                "ok": bool(estat[id(lanc)]["bom"]),
-            }
-            for lanc in lancs
-        ] + [
-            {chave: valor for chave, valor in delegado.items() if not chave.startswith("_")}
-            for delegado in delegados
-        ] + [
-            {
-                "programa": "tidal",
-                "tipo": "Álbum",
-                "nome": nome,
-                "novas": 0,
-                "puladas": 0,
-                "prontas": 0,
-                "total": 0,
-                "falhas": 1,
-                "faltaram": [
-                    {"numero": "", "titulo": nome, "motivo": motivo or "falha no download"}
-                ],
-                "motivo": motivo,
-                "parcial": False,
-                "pastas": [],
-                "ok": False,
-            }
-            for nome, motivo in sem_evento
-        ]
-        prontas_geral = sum(
-            int(item.get("prontas") or 0) for item in itens_json
+        itens_json = (
+            [
+                {
+                    "programa": "tidal",
+                    "tipo": lanc.rotulo,
+                    "nome": lanc.nome,
+                    "novas": estat[id(lanc)]["novas"],
+                    "puladas": estat[id(lanc)]["puladas"],
+                    "prontas": estat[id(lanc)]["novas"] + estat[id(lanc)]["puladas"],
+                    "total": estat[id(lanc)]["total"],
+                    "falhas": estat[id(lanc)]["falhas"],
+                    "faltaram": _faltaram(lanc),
+                    "motivo": next(iter(lanc.motivos.values()), ""),
+                    "parcial": bool(
+                        estat[id(lanc)]["falhas"] and estat[id(lanc)]["novas"] + estat[id(lanc)]["puladas"]
+                    ),
+                    # Destinos efetivos p/ o pai abrir a pasta certa
+                    # (``--abrir-pasta`` da rodada; o delegado não abre).
+                    "pastas": list(lanc.pastas),
+                    "ok": bool(estat[id(lanc)]["bom"]),
+                }
+                for lanc in lancs
+            ]
+            + [
+                {chave: valor for chave, valor in delegado.items() if not chave.startswith("_")}
+                for delegado in delegados
+            ]
+            + [
+                {
+                    "programa": "tidal",
+                    "tipo": "Álbum",
+                    "nome": nome,
+                    "novas": 0,
+                    "puladas": 0,
+                    "prontas": 0,
+                    "total": 0,
+                    "falhas": 1,
+                    "faltaram": [{"numero": "", "titulo": nome, "motivo": motivo or "falha no download"}],
+                    "motivo": motivo,
+                    "parcial": False,
+                    "pastas": [],
+                    "ok": False,
+                }
+                for nome, motivo in sem_evento
+            ]
         )
+        prontas_geral = sum(int(item.get("prontas") or 0) for item in itens_json)
         total_geral = sum(int(item.get("total") or 0) for item in itens_json)
         parcial_geral = bool(
             falhas
@@ -2041,7 +2026,11 @@ class Atalho:
             elif self.modo_retry and parcial_geral:
                 status = f"{MARCA_ATENCAO} Retry parcial · {prontas_geral}/{total_geral} faixas"
             elif self.modo_retry and falhas:
-                status = f"{MARCA_ATENCAO} Retry · {prontas_geral}/{total_geral} faixas" if total_geral else f"{MARCA_ATENCAO} Retry com falhas"
+                status = (
+                    f"{MARCA_ATENCAO} Retry · {prontas_geral}/{total_geral} faixas"
+                    if total_geral
+                    else f"{MARCA_ATENCAO} Retry com falhas"
+                )
             elif parcial_geral:
                 # Parcial é estado próprio, curto na 1ª linha (notificação).
                 status = f"{MARCA_ATENCAO} Parcial · {prontas_geral}/{total_geral} faixas"
@@ -2057,7 +2046,8 @@ class Atalho:
             if puladas:
                 totais.append(
                     (f"{puladas} já estava" if puladas == 1 else f"{puladas} já estavam")
-                    if self.modo_retry else _plural(puladas, "pulada", "puladas")
+                    if self.modo_retry
+                    else _plural(puladas, "pulada", "puladas")
                 )
             if falhas:
                 totais.append(_plural(falhas, "falha", "falhas"))
@@ -2070,47 +2060,41 @@ class Atalho:
         if self.fila_ativa:
             texto_fila = _plural(self._fila_indice, "link", "links")
             if self._fila_parciais:
-                texto_fila += " · " + _plural(
-                    self._fila_parciais, "parcial", "parciais"
-                )
+                texto_fila += " · " + _plural(self._fila_parciais, "parcial", "parciais")
             nao_baixaram = len(falharam) + self._fila_falhas_completas
             if nao_baixaram:
                 verbo = "não baixou" if nao_baixaram == 1 else "não baixaram"
                 texto_fila += f" · {nao_baixaram} {verbo}"
             cabeca.insert(
                 2 if (lancs or delegados) else len(cabeca),
-                f"{'Retry' if self.modo_retry else 'Fila'}: {texto_fila}"
+                f"{'Retry' if self.modo_retry else 'Fila'}: {texto_fila}",
             )
         if avisos:
             # Aviso que só repete a faixa/motivo já no bloco do item (ou o
             # nome/motivo do link falho) não duplica no resumo.
-            titulos_falha = [
-                nome.partition(" ")[2] or nome
-                for lanc in lancs
-                for nome in lanc.falhas.values()
-            ] + [nome for _link, _prog, nome, _motivo in falharam if nome] + [
-                nome for nome, _motivo in sem_evento if nome
-            ]
-            motivos_falha = [
-                motivo.partition("(")[0].strip().lower()
-                for lanc in lancs
-                for motivo in lanc.motivos.values()
-            ] + [motivo.lower() for _l, _p, _n, motivo in falharam if motivo] + [
-                motivo.lower() for _nome, motivo in sem_evento if motivo
-            ]
+            titulos_falha = (
+                [nome.partition(" ")[2] or nome for lanc in lancs for nome in lanc.falhas.values()]
+                + [nome for _link, _prog, nome, _motivo in falharam if nome]
+                + [nome for nome, _motivo in sem_evento if nome]
+            )
+            motivos_falha = (
+                [
+                    motivo.partition("(")[0].strip().lower()
+                    for lanc in lancs
+                    for motivo in lanc.motivos.values()
+                ]
+                + [motivo.lower() for _l, _p, _n, motivo in falharam if motivo]
+                + [motivo.lower() for _nome, motivo in sem_evento if motivo]
+            )
             mostrar = [
                 aviso
                 for aviso in avisos
                 if not any(titulo and titulo in aviso for titulo in titulos_falha)
-                and not any(
-                    motivo and motivo in aviso.lower() for motivo in motivos_falha
-                )
+                and not any(motivo and motivo in aviso.lower() for motivo in motivos_falha)
             ]
             if mostrar:
                 bloco_avisos = [etiqueta("Avisos")]
-                bloco_avisos.extend(
-                    f"{MARCA_ATENCAO} {aviso}" for aviso in mostrar[:AVISOS_NO_RESUMO]
-                )
+                bloco_avisos.extend(f"{MARCA_ATENCAO} {aviso}" for aviso in mostrar[:AVISOS_NO_RESUMO])
                 restantes = len(mostrar) - AVISOS_NO_RESUMO + avisos_extra
                 if restantes > 0:
                     bloco_avisos.append(f"{RECUO}… e mais {restantes}")
@@ -2137,7 +2121,8 @@ class Atalho:
         elif self.fila_ativa and falhas and not falharam:
             blocos.append(
                 "rode `tidal-dl retry` de novo depois para tentar o que faltou."
-                if self.modo_retry else "rode `tidal-dl retry` para baixar o que faltou."
+                if self.modo_retry
+                else "rode `tidal-dl retry` para baixar o que faltou."
             )
         if interrompida and self.modo_retry:
             blocos.append("O item interrompido continua falho: rode `tidal-dl retry` para tentar de novo.")
@@ -2182,9 +2167,7 @@ def limpar_destinos_externos() -> None:
     _DELEGADO_SEM_PASTA_ABRIR = False
 
 
-def registrar_destinos_externos(
-    pastas: Any, *, abrir: bool = False, esperado: bool = True
-) -> None:
+def registrar_destinos_externos(pastas: Any, *, abrir: bool = False, esperado: bool = True) -> None:
     """Registra as pastas de UM item delegado, com o escopo dele.
 
     ``abrir``: o pedido veio do próprio item (flag guardada/config
@@ -2344,10 +2327,7 @@ def preparar(
                 and getattr(arguments, "action", None) == "retry"
             )
         ),
-        sem_download=bool(
-            getattr(arguments, "dry_run", False)
-            or getattr(arguments, "tag_only", False)
-        ),
+        sem_download=bool(getattr(arguments, "dry_run", False) or getattr(arguments, "tag_only", False)),
     )
     for linha in list(_PENDENTES):
         atalho.registrar_aviso(linha)

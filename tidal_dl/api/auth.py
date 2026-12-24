@@ -131,9 +131,7 @@ class Credentials:
 class CredentialStore:
     """Guarda/lê ``Credentials`` (keyring opcional + arquivo 0600)."""
 
-    def __init__(
-        self, path: str, *, use_keyring: bool = False, perfil: str | None = None
-    ):
+    def __init__(self, path: str, *, use_keyring: bool = False, perfil: str | None = None):
         self.path = path
         self.use_keyring = use_keyring
         # Perfil explícito ("" = padrão) p/ consultar a credencial de
@@ -855,9 +853,7 @@ async def login_pkce(
                     aguardando_usuario=True,
                     validade=callback_timeout_s,
                 ):
-                    recebido = await abrir(url) and await asyncio.to_thread(
-                        callback.wait, callback_timeout_s
-                    )
+                    recebido = await abrir(url) and await asyncio.to_thread(callback.wait, callback_timeout_s)
                 if recebido:
                     if callback.error:
                         raise AuthenticationError("O login TIDAL foi cancelado ou retornou sem código.")

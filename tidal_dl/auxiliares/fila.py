@@ -285,9 +285,7 @@ def _motivo_curto(valor: object) -> str:
     texto = _texto_puro(valor, 500)
     texto = _URL.sub(lambda achado: achado.group(0).split("?")[0].split("#")[0], texto)
     texto = _SEGREDO.sub(r"\1=…", texto)
-    texto = " ".join(
-        texto.replace("{", " ").replace("}", " ").replace('"', " ").split()
-    )
+    texto = " ".join(texto.replace("{", " ").replace("}", " ").replace('"', " ").split())
     return texto if len(texto) <= 140 else texto[:139].rstrip() + "…"
 
 
@@ -323,7 +321,7 @@ def _corte_meio(texto: str, limite: int) -> str:
         return texto[: max(limite - 1, 0)] + "…" if limite > 0 else ""
     resto = limite - 1
     esquerda = (resto + 1) // 2
-    return texto[:esquerda].rstrip() + "…" + texto[-(resto - esquerda):].lstrip()
+    return texto[:esquerda].rstrip() + "…" + texto[-(resto - esquerda) :].lstrip()
 
 
 def encurtar_nome(nome: str, limite: int = TITULO_MAX) -> str:
@@ -396,14 +394,27 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
     ``completo`` real -- 13/13 prontas sem falha é completo mesmo se
     o processo saiu 1 (o sucesso não vira falha no retry/resumo)."""
     detalhe: dict[str, Any] = {
-        "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0, "prontas": 0,
-        "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
-        "completo": False, "login_expirado": False, "pastas": [],
+        "nome": "",
+        "tipo": "",
+        "novas": 0,
+        "ja_estavam": 0,
+        "prontas": 0,
+        "total": 0,
+        "falhas": 0,
+        "faltaram": [],
+        "motivo": "",
+        "completo": False,
+        "login_expirado": False,
+        "pastas": [],
         "abrir_pasta": False,
     }
     if not isinstance(dados, dict):
         return detalhe
-    itens = [i for i in dados.get("itens") or [] if isinstance(i, dict)] if isinstance(dados.get("itens"), list) else []
+    itens = (
+        [i for i in dados.get("itens") or [] if isinstance(i, dict)]
+        if isinstance(dados.get("itens"), list)
+        else []
+    )
     # Destinos efetivos do delegado (``--abrir-pasta`` da rodada): sem
     # eles o pai abriria a raiz configurada dele, não onde o item caiu
     # (vídeo direto mora na raiz de vídeo mesmo sem ``--so-videos``).
@@ -411,9 +422,7 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
         bruto = fonte_pastas.get("pastas")
         if isinstance(bruto, list):
             for pasta in bruto:
-                texto = "".join(
-                    c for c in str(pasta or "") if c >= " " and c != "\x7f"
-                ).strip()
+                texto = "".join(c for c in str(pasta or "") if c >= " " and c != "\x7f").strip()
                 if texto and texto not in detalhe["pastas"]:
                     detalhe["pastas"].append(texto)
     # Pedido de abrir vindo do dono (flag guardada no item ou
@@ -446,16 +455,8 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
     # Zero explícito é preservado (álbum sem metadados: total=0 e a
     # falha é do álbum, não uma faixa -- somá-la inflava o total,
     # devin-ai #158); só campo omitido/None infere prontas+faltaram.
-    total_omitido = any(
-        fonte_total.get("total") is None
-        for fonte_total in (itens if itens else [dados])
-    )
-    if (
-        total_omitido
-        and not detalhe["total"]
-        and detalhe["prontas"]
-        and detalhe["faltaram"]
-    ):
+    total_omitido = any(fonte_total.get("total") is None for fonte_total in (itens if itens else [dados]))
+    if total_omitido and not detalhe["total"] and detalhe["prontas"] and detalhe["faltaram"]:
         detalhe["total"] = detalhe["prontas"] + len(detalhe["faltaram"])
     if not detalhe["falhas"] and detalhe["faltaram"]:
         detalhe["falhas"] = len(detalhe["faltaram"])
@@ -468,12 +469,7 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
     # discografia incompleta e o retry perdia o que faltou). Um item
     # só 13/13 continua completo mesmo com ok false (falso erro do
     # código de saída, caso real do Atalho).
-    if (
-        dados.get("ok") is False
-        and len(itens) > 1
-        and not detalhe["falhas"]
-        and not detalhe["faltaram"]
-    ):
+    if dados.get("ok") is False and len(itens) > 1 and not detalhe["falhas"] and not detalhe["faltaram"]:
         detalhe["falhas"] = 1
         if not detalhe["motivo"]:
             detalhe["motivo"] = _motivo_curto(dados.get("motivo") or "")
@@ -483,11 +479,19 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
         and not detalhe["faltaram"]
         and detalhe["total"]
         and detalhe["prontas"] >= detalhe["total"]
-    ) or bool(dados.get("ok") and not detalhe["falhas"] and not detalhe["faltaram"] and (itens or detalhe["total"]))
+    ) or bool(
+        dados.get("ok") and not detalhe["falhas"] and not detalhe["faltaram"] and (itens or detalhe["total"])
+    )
     motivo_min = detalhe["motivo"].lower()
     detalhe["login_expirado"] = any(
         marca in motivo_min
-        for marca in ("login expirado", "sessão expirada", "sessao expirada", "autenticação expirada", "login ausente")
+        for marca in (
+            "login expirado",
+            "sessão expirada",
+            "sessao expirada",
+            "autenticação expirada",
+            "login ausente",
+        )
     )
     return detalhe
 
@@ -591,9 +595,7 @@ def _opener_local(proxy_ini: str = "", perfil_explicito: bool = False) -> Any:
             proxy = f"http://{proxy}"
         if not proxy.lower().startswith(("http://", "https://")):
             return comum  # socks não é do urllib: consulta direta
-        manipulador = urllib.request.ProxyHandler(
-            {"http": proxy, "https": proxy}
-        )
+        manipulador = urllib.request.ProxyHandler({"http": proxy, "https": proxy})
         return urllib.request.build_opener(manipulador).open
 
     aplicado = bool(_da_rede("proxy_aplicado", False))
@@ -646,9 +648,7 @@ def _ler_credenciais(perfil: str | None = None) -> tuple[str, str]:
         # persistir=False: consultar nome (simulação incluída) nunca
         # regrava o config.ini do perfil -- nem a autocorreção de
         # container antigo do a-Shell.
-        settings = TidalDLSettings.from_config(
-            caminhos["config_file"], persistir=False
-        )
+        settings = TidalDLSettings.from_config(caminhos["config_file"], persistir=False)
         store = CredentialStore(
             caminhos["credentials_file"],
             use_keyring=not settings.disable_keyring,
@@ -674,9 +674,7 @@ def _registrar_erro(texto: str) -> None:
     _ultimo_erro.append(_motivo_curto(texto))
 
 
-def _com_prazo(
-    funcao: Callable[[], tuple[str | None, str]], prazo: float, motivo_timeout: str
-) -> str | None:
+def _com_prazo(funcao: Callable[[], tuple[str | None, str]], prazo: float, motivo_timeout: str) -> str | None:
     """Roda `funcao` com deadline de ponta a ponta p/ quem chama.
 
     O timeout de socket do urllib é por operação bloqueante (conectar,
@@ -740,9 +738,7 @@ def _renovar_token(perfil: str | None = None) -> tuple[str, str]:
     )
 
     caminhos = get_config_paths(perfil=perfil)
-    settings = TidalDLSettings.from_config(
-        caminhos["config_file"], persistir=False
-    )
+    settings = TidalDLSettings.from_config(caminhos["config_file"], persistir=False)
     store = CredentialStore(
         caminhos["credentials_file"],
         use_keyring=not settings.disable_keyring,
@@ -767,9 +763,7 @@ def _renovar_token(perfil: str | None = None) -> tuple[str, str]:
     elif perfil is not None and proxy_aplicado():
         # Item sem proxy com a rede do ativo aplicada: só o herdado
         # do sistema vale, nunca o proxy do perfil ativo no ambiente.
-        proxy_renovacao = (
-            proxy_herdado() if proxy_origem() in ("sistema", "perfil") else ""
-        )
+        proxy_renovacao = proxy_herdado() if proxy_origem() in ("sistema", "perfil") else ""
     else:
         proxy_renovacao = proxy_efetivo(settings)
     http = create_client(
@@ -823,11 +817,7 @@ def _nome_da_resposta(tipo: str, dados: Any) -> str:
         titulo = _texto_puro(f"{titulo} ({versao})")
     if tipo == "playlist":
         criador_bruto = dados.get("creator")
-        criador = (
-            _texto_puro(criador_bruto.get("name"))
-            if isinstance(criador_bruto, dict)
-            else ""
-        )
+        criador = _texto_puro(criador_bruto.get("name")) if isinstance(criador_bruto, dict) else ""
         if criador and titulo and criador.lower() != titulo.lower():
             return _texto_puro(f"{criador} — {titulo}")
         return titulo or criador
@@ -869,9 +859,7 @@ def buscar_nome(
         return None
     prazo = min(float(timeout), BUSCA_TIMEOUT_S)
     return _com_prazo(
-        lambda: _buscar_nome_api(
-            chave, prazo, abrir, renovar, perfil, permitir_renovar
-        ),
+        lambda: _buscar_nome_api(chave, prazo, abrir, renovar, perfil, permitir_renovar),
         prazo,
         "tempo esgotado ao consultar o Tidal",
     )
@@ -890,9 +878,7 @@ def _buscar_nome_api(
     token, pais = _ler_credenciais(perfil)
     if not token and abrir is None:
         return None, "sem login neste perfil (rode: tidal-dl login)"
-    abrir_req = abrir or _opener_local(
-        _proxy_do_ini(perfil), perfil_explicito=perfil is not None
-    )
+    abrir_req = abrir or _opener_local(_proxy_do_ini(perfil), perfil_explicito=perfil is not None)
     fim = time.monotonic() + prazo
 
     def restante() -> float:
@@ -932,9 +918,7 @@ def _buscar_nome_api(
             # Simulação: renovar gravaria a credencial -- só o motivo.
             return None, "token expirado; rode tidal-dl login"
         try:
-            renovar_fn = renovar or (
-                (lambda: _renovar_token(perfil)) if abrir is None else None
-            )
+            renovar_fn = renovar or ((lambda: _renovar_token(perfil)) if abrir is None else None)
             token_novo, pais_novo = renovar_fn() if renovar_fn else ("", pais)
         except Exception:
             token_novo, pais_novo = "", pais
@@ -949,9 +933,7 @@ def _buscar_nome_api(
                 return None, "token expirado; rode tidal-dl login"
             return None, motivo_http(retry_exc)
         except Exception as retry_exc:
-            if isinstance(retry_exc, TimeoutError) or "timed out" in str(
-                retry_exc
-            ).lower():
+            if isinstance(retry_exc, TimeoutError) or "timed out" in str(retry_exc).lower():
                 return None, "tempo esgotado ao consultar o Tidal"
             return None, f"{type(retry_exc).__name__}: {retry_exc}"
     except Exception as exc:  # sem rede, tempo esgotado, JSON ruim
@@ -977,9 +959,7 @@ _PARAMETRO_ID_QOBUZ = {
     "playlist": "playlist_id",
     "label": "label_id",
 }
-_SLUG_QOBUZ = re.compile(
-    r"/(?:album|artist|track|playlist|label)/([-\w]+)/\w+", re.IGNORECASE
-)
+_SLUG_QOBUZ = re.compile(r"/(?:album|artist|track|playlist|label)/([-\w]+)/\w+", re.IGNORECASE)
 
 
 def nome_do_slug_qobuz(link: str) -> str:
@@ -987,9 +967,7 @@ def nome_do_slug_qobuz(link: str) -> str:
     achado = _SLUG_QOBUZ.search(str(link).split("?")[0].split("#")[0])
     if achado is None:
         return ""
-    return _texto_puro(
-        " ".join(parte.capitalize() for parte in achado.group(1).split("-") if parte)
-    )
+    return _texto_puro(" ".join(parte.capitalize() for parte in achado.group(1).split("-") if parte))
 
 
 def _nome_da_resposta_qobuz(tipo: str, dados: Any) -> str:
@@ -1016,9 +994,7 @@ def _nome_da_resposta_qobuz(tipo: str, dados: Any) -> str:
     return _texto_puro(dados.get("name"))
 
 
-def buscar_nome_qobuz(
-    link: str, timeout: float = BUSCA_TIMEOUT_S, abrir: Any = None
-) -> str | None:
+def buscar_nome_qobuz(link: str, timeout: float = BUSCA_TIMEOUT_S, abrir: Any = None) -> str | None:
     """Pergunta o nome à API pública do Qobuz (sem login). None se não deu.
 
     Mesmo contrato de prazo/texto puro do `buscar_nome` do Tidal:
@@ -1039,23 +1015,17 @@ def buscar_nome_qobuz(
     )
 
 
-def _buscar_nome_qobuz_api(
-    chave: tuple[str, str], prazo: float, abrir: Any = None
-) -> tuple[str | None, str]:
+def _buscar_nome_qobuz_api(chave: tuple[str, str], prazo: float, abrir: Any = None) -> tuple[str | None, str]:
     """Consulta pública em si: (nome, motivo). Deadline de quem chama."""
     tipo, ident = chave
-    consulta = urllib.parse.urlencode(
-        {_PARAMETRO_ID_QOBUZ[tipo]: ident, "app_id": APP_ID_QOBUZ_PADRAO}
-    )
+    consulta = urllib.parse.urlencode({_PARAMETRO_ID_QOBUZ[tipo]: ident, "app_id": APP_ID_QOBUZ_PADRAO})
     url = f"{API_BASE_QOBUZ}/{tipo}/get?{consulta}"
     pedido = urllib.request.Request(
         url,
         headers={"X-App-Id": APP_ID_QOBUZ_PADRAO, "User-Agent": "Mozilla/5.0"},
     )
     try:
-        with (abrir or _opener_local(_proxy_do_ini()))(
-            pedido, timeout=prazo
-        ) as resposta:
+        with (abrir or _opener_local(_proxy_do_ini()))(pedido, timeout=prazo) as resposta:
             corpo = resposta.read(1_000_001)
             if len(corpo) > 1_000_000:
                 return None, "resposta do Qobuz grande demais"
@@ -1112,9 +1082,7 @@ def _buscar_nome_do_dono(
             elif geral is not None and geral[0] == PROGRAMA_QOBUZ:
                 achado = buscar_nome_qobuz(link, prazo)
             elif geral is not None:
-                achado = buscar_nome(
-                    link, prazo, perfil=perfil, permitir_renovar=permitir_renovar
-                )
+                achado = buscar_nome(link, prazo, perfil=perfil, permitir_renovar=permitir_renovar)
             else:
                 return None, ""
         except Exception as exc:  # dono quebrado: degrada, não trava
@@ -1408,14 +1376,16 @@ class Fila:
         da ponte/reserva (o núcleo publicado ainda não tem a fila)."""
         if item.dados:
             dados = dict(item.dados)
-            dados.update({
-                "link": item.link,
-                "programa": item.dono,
-                "perfil": item.perfil,
-                "tentativas": item.tentativas,
-                "flags": list(item.flags),
-                "erro": _motivo_curto(item.motivo),
-            })
+            dados.update(
+                {
+                    "link": item.link,
+                    "programa": item.dono,
+                    "perfil": item.perfil,
+                    "tentativas": item.tentativas,
+                    "flags": list(item.flags),
+                    "erro": _motivo_curto(item.motivo),
+                }
+            )
             if _texto_puro(item.nome_aprendido):
                 dados["nome"] = _texto_puro(item.nome_aprendido)
             if item.parcial:
@@ -1450,9 +1420,7 @@ class Fila:
         return "\n".join(linhas) + "\n"
 
     def _gravar(self, caminho: str, item: Item) -> None:
-        temporario = os.path.join(
-            os.path.dirname(caminho) or ".", f".tmp-{uuid.uuid4().hex[:8]}"
-        )
+        temporario = os.path.join(os.path.dirname(caminho) or ".", f".tmp-{uuid.uuid4().hex[:8]}")
         with open(temporario, "w", encoding="utf-8") as arquivo:
             arquivo.write(self._conteudo(item))
         # Flags guardadas podem trazer proxy/webhook com credencial:
@@ -1499,8 +1467,10 @@ class Fila:
             with open(temporario, "w", encoding="utf-8") as arquivo:
                 json.dump(
                     {
-                        "titulo": _texto_puro(titulo), "nome": _texto_puro(nome),
-                        "ts": time.time(), "modo": _texto_puro(modo, 40),
+                        "titulo": _texto_puro(titulo),
+                        "nome": _texto_puro(nome),
+                        "ts": time.time(),
+                        "modo": _texto_puro(modo, 40),
                         "programa": _texto_puro(programa, 40),
                         "posicao": _texto_puro(posicao, 40),
                     },
@@ -1555,11 +1525,7 @@ class Fila:
         except (OSError, ValueError):
             dados = {}
         self._nomes_cache = (
-            {
-                str(k): limpo
-                for k, v in dados.items()
-                if (limpo := _texto_puro(v))
-            }
+            {str(k): limpo for k, v in dados.items() if (limpo := _texto_puro(v))}
             if isinstance(dados, dict)
             else {}
         )
@@ -1577,8 +1543,7 @@ class Fila:
         limpos = {
             str(chave): limpo
             for chave, nome in novos.items()
-            if (limpo := _texto_puro(nome))
-            and limpo != str(chave).rpartition(":")[2]
+            if (limpo := _texto_puro(nome)) and limpo != str(chave).rpartition(":")[2]
         }
         if not limpos:
             return
@@ -1626,9 +1591,7 @@ class Fila:
     def _indice_nome(chave: tuple[str, str, str]) -> str:
         return f"{chave[0]}:{chave[1]}:{chave[2]}"
 
-    def _nome_no_cache(
-        self, cache: dict[str, str], chave: tuple[str, str, str]
-    ) -> str:
+    def _nome_no_cache(self, cache: dict[str, str], chave: tuple[str, str, str]) -> str:
         guardado = _texto_puro(cache.get(self._indice_nome(chave), ""))
         if guardado and guardado != chave[2]:
             return guardado
@@ -1678,7 +1641,10 @@ class Fila:
             return guardado
         if rede:
             achado = _buscar_nome_do_dono(
-                link, timeout, buscar, perfil=perfil,
+                link,
+                timeout,
+                buscar,
+                perfil=perfil,
                 permitir_renovar=permitir_renovar,
             )
             if achado:
@@ -1746,7 +1712,10 @@ class Fila:
                 if restante > 0:
                     nome = (
                         _buscar_nome_do_dono(
-                            link, restante, buscar, perfil=perfil,
+                            link,
+                            restante,
+                            buscar,
+                            perfil=perfil,
                             permitir_renovar=permitir_renovar,
                         )
                         or ""
@@ -1791,11 +1760,7 @@ class Fila:
         """
         chave = chave_geral(item.link)
         ident = chave[2] if chave else ""
-        slug = (
-            nome_do_slug_qobuz(item.link)
-            if chave and chave[0] == PROGRAMA_QOBUZ
-            else ""
-        )
+        slug = nome_do_slug_qobuz(item.link) if chave and chave[0] == PROGRAMA_QOBUZ else ""
         exibicao = ""
         for candidato in (item.nome_aprendido, str(item.parcial.get("nome") or "")):
             limpo = _texto_puro(candidato)
@@ -1806,8 +1771,12 @@ class Fila:
                 continue
             return limpo
         nome = self.nome_do_link(
-            item.link, rede=rede, timeout=timeout, buscar=buscar,
-            usar_slug=usar_slug, perfil=item.perfil,
+            item.link,
+            rede=rede,
+            timeout=timeout,
+            buscar=buscar,
+            usar_slug=usar_slug,
+            perfil=item.perfil,
             permitir_renovar=permitir_renovar,
         )
         return nome or (exibicao if usar_slug else "")
@@ -1821,17 +1790,23 @@ class Fila:
         mudou = False
         nome = _texto_puro(detalhe.get("nome"))
         chave_item = chave_geral(item.link)
-        if (
-            nome
-            and nome != (chave_item[2] if chave_item else "")
-            and nome != item.nome_aprendido
-        ):
+        if nome and nome != (chave_item[2] if chave_item else "") and nome != item.nome_aprendido:
             item.nome_aprendido = nome
             mudou = True
             self.guardar_nome_do_link(item.link, nome)
         parcial = {
             chave: detalhe[chave]
-            for chave in ("nome", "tipo", "novas", "ja_estavam", "falhas", "prontas", "total", "faltaram", "motivo")
+            for chave in (
+                "nome",
+                "tipo",
+                "novas",
+                "ja_estavam",
+                "falhas",
+                "prontas",
+                "total",
+                "faltaram",
+                "motivo",
+            )
             if detalhe.get(chave)
         }
         if parcial.get("nome"):
@@ -1956,9 +1931,7 @@ class Fila:
             self._gravar(novo.caminho, novo)
             total_pendentes += 1
             adicao = Adicao(link, "novo", total_pendentes, rodando)
-            indice[(chave, perfil_item)] = Adicao(
-                link, "repetido", total_pendentes, rodando
-            )
+            indice[(chave, perfil_item)] = Adicao(link, "repetido", total_pendentes, rodando)
             saida.append(adicao)
         return saida
 
@@ -2193,9 +2166,7 @@ class Fila:
             if os.path.abspath(pasta) == destino or not os.path.isdir(pasta):
                 continue
             marca = self._ler_marca(pasta)
-            ja_importados = {
-                str(n) for n in (marca.get("arquivos") or marca.get("importados") or [])
-            }
+            ja_importados = {str(n) for n in (marca.get("arquivos") or marca.get("importados") or [])}
             novos: list[str] = []
             try:
                 nomes = sorted(os.listdir(pasta))
@@ -2203,11 +2174,7 @@ class Fila:
                 continue
             for nome in nomes:
                 sufixo = next(
-                    (
-                        s
-                        for s in (SUFIXO_PENDENTE, SUFIXO_ANDAMENTO, SUFIXO_FALHOU)
-                        if nome.endswith(s)
-                    ),
+                    (s for s in (SUFIXO_PENDENTE, SUFIXO_ANDAMENTO, SUFIXO_FALHOU) if nome.endswith(s)),
                     None,
                 )
                 if sufixo is None or nome in ja_importados:
@@ -2275,9 +2242,7 @@ class Fila:
             if os.path.abspath(pasta) == destino or not os.path.isdir(pasta):
                 continue
             marca = self._ler_marca(pasta)
-            ja_importados = {
-                str(n) for n in (marca.get("arquivos") or marca.get("importados") or [])
-            }
+            ja_importados = {str(n) for n in (marca.get("arquivos") or marca.get("importados") or [])}
             try:
                 nomes = sorted(os.listdir(pasta))
             except OSError:
@@ -2462,10 +2427,7 @@ def comando_do_programa(programa: str) -> list[str] | None:
 def instrucao_instalacao(programa: str) -> str:
     """O que fazer quando o programa dono não está instalado."""
     info = _INFO_PROGRAMA[programa]
-    return (
-        f"{info['nome']} não instalado; instale com: "
-        f"pip install {info['pacote']} (depois: tidal-dl retry)"
-    )
+    return f"{info['nome']} não instalado; instale com: pip install {info['pacote']} (depois: tidal-dl retry)"
 
 
 def _json_da_saida(saida: str) -> dict[str, Any] | None:
@@ -2524,9 +2486,7 @@ def _ambiente_delegado(
     return ambiente
 
 
-def _argv_delegado(
-    link: str, perfil: str, atalho: bool, extra: Iterable[str]
-) -> list[str]:
+def _argv_delegado(link: str, perfil: str, atalho: bool, extra: Iterable[str]) -> list[str]:
     argv = ["dl"]
     if atalho:
         argv += ["--atalho", "--atalho-json"]
@@ -2574,9 +2534,7 @@ def _resultado_delegacao(
     detalhe = detalhe_do_json(dados)
     # JSON completo (13/13, sem falha) vence código 1: sucesso completo
     # não vira falha nem some com o motivo (caso real do Atalho).
-    ok = bool(detalhe["completo"]) or (
-        codigo == 0 and (dados is None or bool(dados.get("ok", True)))
-    )
+    ok = bool(detalhe["completo"]) or (codigo == 0 and (dados is None or bool(dados.get("ok", True))))
     prontas = int((dados or {}).get("prontas") or 0) or int(detalhe["prontas"])
     total = int((dados or {}).get("total") or 0) or int(detalhe["total"])
     falhas = int((dados or {}).get("falhas") or 0) or int(detalhe["falhas"])
@@ -2584,11 +2542,7 @@ def _resultado_delegacao(
     motivo = ""
     if not ok:
         nome_programa = _INFO_PROGRAMA[programa]["nome"]
-        detalhe_txt = (
-            str((dados or {}).get("motivo") or "").strip()
-            or str(detalhe["motivo"])
-            or motivo_saida
-        )
+        detalhe_txt = str((dados or {}).get("motivo") or "").strip() or str(detalhe["motivo"]) or motivo_saida
         if detalhe["faltaram"] or detalhe["login_expirado"]:
             motivo = motivo_do_detalhe(detalhe, programa)
         elif parcial and total:
@@ -2674,9 +2628,19 @@ def delegar(
 
 
 _CAMPOS_UI = (
-    "quiet", "verbose", "_cor_forcada", "_unicode_forcado", "espelho",
-    "ui_mode", "layout_interativo", "estilo_caixa", "teto_caixa",
-    "_largura", "_accent_base", "_pending_status", "_ultima_linha_vazia",
+    "quiet",
+    "verbose",
+    "_cor_forcada",
+    "_unicode_forcado",
+    "espelho",
+    "ui_mode",
+    "layout_interativo",
+    "estilo_caixa",
+    "teto_caixa",
+    "_largura",
+    "_accent_base",
+    "_pending_status",
+    "_ultima_linha_vazia",
 )
 
 
@@ -2850,9 +2814,7 @@ async def delegar_no_processo(
         with contexto:
             if callable(async_main):
                 parametros = inspect.signature(async_main).parameters
-                resultado = (
-                    await async_main(argv) if parametros else await async_main()
-                )
+                resultado = await async_main(argv) if parametros else await async_main()
             else:
                 resultado = await asyncio.to_thread(cli_modulo.main)
         codigo = int(resultado) if isinstance(resultado, int) else 0
@@ -3003,8 +2965,11 @@ async def consumir(
                 )
             resultado.itens.append(
                 {
-                    "link": link, "programa": programa, "ok": not motivo,
-                    "motivo": motivo, "detalhe": detalhe,
+                    "link": link,
+                    "programa": programa,
+                    "ok": not motivo,
+                    "motivo": motivo,
+                    "detalhe": detalhe,
                 }
             )
             if motivo:
@@ -3047,14 +3012,8 @@ def selecionar_falhos(
         # Só leitura sem desligar a migração da instância: o retry real
         # com a mesma fila ainda importa as antigas antes de baixar.
         _pendentes, andamento, falhos_locais = fila._listar_tudo_sem_migrar()
-        orfaos = (
-            []
-            if fila.esta_ativo()
-            else [i for i in andamento if i.origem_andamento == MODO_RETRY]
-        )
-        falhos = sorted(
-            [*falhos_locais, *orfaos, *fila.falhos_projetados()], key=lambda i: i.nome
-        )
+        orfaos = [] if fila.esta_ativo() else [i for i in andamento if i.origem_andamento == MODO_RETRY]
+        falhos = sorted([*falhos_locais, *orfaos, *fila.falhos_projetados()], key=lambda i: i.nome)
     else:
         falhos = fila.falhos()
     total = len(falhos)
@@ -3138,9 +3097,7 @@ async def consumir_falhos(
                     # banner: volta a falho sem somar tentativa (não
                     # fica em andamento recusando `remover`).
                     f.devolver_falho(item)
-                    if isinstance(
-                        exc, (asyncio.CancelledError, KeyboardInterrupt)
-                    ):
+                    if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt)):
                         resultado.cancelado = True
                         resultado.codigo = 130
                         resultado.falhos.append(item)
@@ -3167,8 +3124,11 @@ async def consumir_falhos(
                     else "faixas com falha ou álbum incompleto"
                 )
             registro = {
-                "link": item.link, "programa": item.dono,
-                "ok": not motivo, "motivo": motivo, "detalhe": detalhe,
+                "link": item.link,
+                "programa": item.dono,
+                "ok": not motivo,
+                "motivo": motivo,
+                "detalhe": detalhe,
             }
             resultado.itens.append(registro)
             if motivo:
@@ -3228,7 +3188,8 @@ def resumo_retry_texto(
     elif concluidos or prontas:
         primeira = "⚠ Retry parcial"
         primeira += (
-            f" · {prontas}/{total_faixas} faixas" if total_faixas
+            f" · {prontas}/{total_faixas} faixas"
+            if total_faixas
             else f": {len(concluidos)} de {resultado.links} link(s) completos"
         )
     else:
@@ -3261,7 +3222,8 @@ def resumo_retry_texto(
                 faltaram = detalhe.get("faltaram") or []
                 if faltaram:
                     partes.append(
-                        f"falta {len(faltaram)} faixa" if len(faltaram) == 1
+                        f"falta {len(faltaram)} faixa"
+                        if len(faltaram) == 1
                         else f"faltam {len(faltaram)} faixas"
                     )
                 if novas:
@@ -3368,8 +3330,10 @@ def flag_que_nao_baixa(flags: Iterable[str]) -> str:
         nome = texto.partition("=")[0]
         if texto in FLAGS_QUE_NAO_BAIXAM or nome in FLAGS_QUE_NAO_BAIXAM:
             return texto
-        if nome.startswith("--") and len(nome) > 2 and any(
-            alvo.startswith(nome) for alvo in ("--help", "--dry-run", "--tag-only")
+        if (
+            nome.startswith("--")
+            and len(nome) > 2
+            and any(alvo.startswith(nome) for alvo in ("--help", "--dry-run", "--tag-only"))
         ):
             return texto
         if re.fullmatch(r"-[vVh]+", texto) and ("h" in texto or "V" in texto):
@@ -3387,9 +3351,7 @@ def pede_abrir_pasta(flags: Iterable[str]) -> bool:
     """
     for flag in flags:
         nome = str(flag).partition("=")[0]
-        if nome == "--abrir-pasta" or (
-            len(nome) >= len("--abrir") and "--abrir-pasta".startswith(nome)
-        ):
+        if nome == "--abrir-pasta" or (len(nome) >= len("--abrir") and "--abrir-pasta".startswith(nome)):
             return True
     return False
 
@@ -3406,8 +3368,10 @@ def tem_destino_guardado(flags: Iterable[str], *nomes: str) -> bool:
         texto = str(flag)
         if not nomes and texto.startswith("-d") and texto != "-d":
             return True
-        if texto in procuradas or (not nomes and texto == "-d") or any(
-            texto.startswith(f"{nome}=") for nome in procuradas
+        if (
+            texto in procuradas
+            or (not nomes and texto == "-d")
+            or any(texto.startswith(f"{nome}=") for nome in procuradas)
         ):
             return True
     return False
@@ -3494,9 +3458,7 @@ def separar_adicionar(
                 links.extend(resto)
             break
         nome = arg.partition("=")[0]
-        if arg in _OPCOES_ADICIONAR_SEM_VALOR or (
-            nome in _OPCOES_ADICIONAR_COM_VALOR and "=" in arg
-        ):
+        if arg in _OPCOES_ADICIONAR_SEM_VALOR or (nome in _OPCOES_ADICIONAR_COM_VALOR and "=" in arg):
             opcoes.append(arg)
             i += 1
         elif arg in _OPCOES_ADICIONAR_COM_VALOR:
@@ -3656,9 +3618,7 @@ def _comando_listar(fila: Fila) -> int:
             if item.flags:
                 # Sem os valores: flag pode trazer caminho/proxy.
                 extra += " (flags guardadas)"
-            linhas.append(
-                f"{numero}. {rotulo_com_nome(item.link, nome_de[id(item)])}{extra}"
-            )
+            linhas.append(f"{numero}. {rotulo_com_nome(item.link, nome_de[id(item)])}{extra}")
     print("\n".join(linhas) + _aviso_sem_nome())
     return 0
 

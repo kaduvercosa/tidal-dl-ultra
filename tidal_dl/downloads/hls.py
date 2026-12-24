@@ -313,9 +313,19 @@ async def download_hls(
     # segmento inicial deixava o vigia da barra ativo (devin-ai #158).
     try:
         return await _baixar_hls_aberto(
-            api_http, dest_path, playlist, segmentos, janela, bar,
-            abort_check, on_progress, on_activity, orcamento_bytes,
-            ultimo_byte, buscar, total_bytes,
+            api_http,
+            dest_path,
+            playlist,
+            segmentos,
+            janela,
+            bar,
+            abort_check,
+            on_progress,
+            on_activity,
+            orcamento_bytes,
+            ultimo_byte,
+            buscar,
+            total_bytes,
         )
     finally:
         if tarefa_barra is not None:

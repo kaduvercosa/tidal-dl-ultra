@@ -88,8 +88,9 @@ target-version = "py310"
 # repositório inteiro (`ruff check .`), na direção da política do
 # qobuz-dl-ultra (E,W,F,B,C,T). E501 fica fora: as linhas acima de 110
 # são textos de interface/strings longas, e quebrá-las é churn visual sem
-# ganho (o qobuz também ignora E501). Sem `ruff format --check` por
-# enquanto; ver SKILL.md, seção 4.
+# ganho (o qobuz também ignora E501). `ruff format --check .` é
+# portão no CI desde 2026-12-24 (ruff.yml único, com job manual
+# corrigir); ver SKILL.md, seção 4.
 # PLW1514 (open em texto sem encoding) é regra preview do Ruff:
 # preview ligado só p/ ela valer de verdade (baseline zero em
 # 2026-12-24); sem preview a seleção seria ignorada com aviso.

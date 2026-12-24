@@ -25,8 +25,8 @@
 - [ ] Ampliar a política do Ruff além de `E,W,F,B,I,PLW1514` (degrau de
   2026-12-20 a partir de `E9,F`, ignorando só `E501`; próximos
   candidatos medidos então: `C4`/`PIE`/`RET`/`FURB` pequenos, `UP`/`SIM`
-  médios; `ruff format --check .` continua churn grande — adotar aos
-  poucos, sem churn de uma vez).
+  médios). `ruff format --check .` virou portão em 2026-12-24
+  (ruff.yml único, 24 arquivos formatados na fatia).
 
 ## Concluído recentemente
 
