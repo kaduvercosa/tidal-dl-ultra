@@ -605,7 +605,9 @@ def test_devin_simular_posicao_igual_ao_real_com_fila_antiga(tmp_path, capsys):
     f = fila.Fila(str(compartilhada), antigas=[(str(antiga), "")])
     assert fila.executar("retry", ["1", "--simular"], f) == 0
     assert "Retry 1/2" in capsys.readouterr().out
-    assert not list(compartilhada.glob("*a.falhou"))  # nada gravado
+    # Nada gravado: o item antigo não foi importado (nome exato — glob
+    # "*a.falhou" casaria o hex aleatório do item T2 terminando em "a").
+    assert not (compartilhada / "00000000000000000001-a.falhou").exists()
 
 
 def test_devin_discografia_problema_vence_completo(tmp_path):
