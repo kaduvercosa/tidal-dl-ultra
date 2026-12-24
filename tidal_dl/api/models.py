@@ -288,10 +288,21 @@ class Video:
     track_number: Optional[int] = None
     stream_ready: bool = True
     allow_streaming: bool = True
+    # Álbum do vídeo, quando a API o traz (aninhado ou plano). Sem
+    # inventar: ausente fica 0/"" e o destino cai p/ a pasta do artista.
+    album_id: int = 0
+    album_title: str = ""
+    album_version: str = ""
+    album_artist: Artist = field(default_factory=Artist)
+    album_artists: list[Artist] = field(default_factory=list)
+    album_release_date: str = ""
+    album_cover: Optional[str] = None
+    album_copyright: str = ""
 
     @classmethod
     def from_dict(cls, d: dict) -> "Video":
         d = d or {}
+        album = d.get("album") if isinstance(d.get("album"), dict) else {}
         return cls(
             id=_int(d.get("id")),
             title=str(d.get("title") or "Unknown Video"),
@@ -306,6 +317,14 @@ class Video:
             track_number=_optional_positive_int(d.get("trackNumber")),
             stream_ready=d.get("streamReady", True) is not False,
             allow_streaming=d.get("allowStreaming", True) is not False,
+            album_id=_int(album.get("id") or d.get("albumId") or d.get("album_id")),
+            album_title=str(album.get("title") or d.get("albumTitle") or d.get("album_title") or ""),
+            album_version=str(album.get("version") or ""),
+            album_artist=Artist.from_dict(album.get("artist")),
+            album_artists=[Artist.from_dict(a) for a in (album.get("artists") or [])],
+            album_release_date=str(album.get("releaseDate") or album.get("streamStartDate") or "")[:10],
+            album_cover=album.get("cover") if isinstance(album.get("cover"), str) else None,
+            album_copyright=str(album.get("copyright") or ""),
         )
 
     @property
@@ -315,6 +334,31 @@ class Video:
     @property
     def artist_names(self) -> str:
         return join_artists(self.artists, self.artist.name)
+
+    @property
+    def artista_principal_pasta(self) -> str:
+        """Artista da pasta: só o 1º principal (tags/arquivo com todos)."""
+        return artista_principal(self.artists, self.artist.name)
+
+    def album_conhecido(self) -> Optional[Album]:
+        """Álbum montado do que a resposta do vídeo já trouxe, se basta.
+
+        Com título conhecido não precisa de outra chamada; só o ID
+        pede ``get_album`` (quem chama decide buscar). Sem título,
+        devolve ``None`` em vez de inventar pasta de álbum.
+        """
+        if not self.album_title.strip():
+            return None
+        return Album(
+            id=self.album_id,
+            title=self.album_title,
+            version=self.album_version,
+            artist=self.album_artist,
+            artists=list(self.album_artists),
+            cover=self.album_cover,
+            release_date=self.album_release_date,
+            copyright=self.album_copyright,
+        )
 
     @property
     def year(self) -> str:

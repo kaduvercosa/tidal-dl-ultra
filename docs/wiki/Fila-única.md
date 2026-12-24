@@ -5,7 +5,7 @@
 >
 > Estado: a versão publicada no PyPI é a **0.5.11**; a `master` tem
 > fatias posteriores ainda não lançadas (incl. o resumo do Atalho
-> sempre com `Artista — Título`, mesmo com nome longo/já existia, e Vídeo direto aparece uma vez só no resumo, contando como vídeo (`Concluído · 1 vídeo`, `1 novo`, `[ VÍDEO ] Teyana Taylor — Request`), nunca `2 faixas · 2 novas` repetido: a correlação dos eventos é por identidade (tipo+ID), então pasta renomeada pela qualidade real, arquivo de vídeo com/sem `.mp4` e vídeo de álbum/playlist em outra raiz não duplicam nome nem contagem, e faixa e vídeo de mesmo ID não se misturam. Correção na `master`, ainda não lançada no PyPI 0.5.11.
+> sempre com `Artista — Título`, mesmo com nome longo/já existia, e Vídeo direto aparece uma vez só no resumo, contando como vídeo (`Concluído · 1 vídeo`, `1 novo`, `[ VÍDEO ] Teyana Taylor — Request`), nunca `2 faixas · 2 novas` repetido: a correlação dos eventos é por identidade (tipo+ID), então pasta renomeada pela qualidade real, arquivo de vídeo com/sem `.mp4` e vídeo de álbum/playlist em outra raiz não duplicam nome nem contagem, e faixa e vídeo de mesmo ID não se misturam. Vídeo direto também não fica solto na raiz de vídeos: vai p/ `Albums/...` com álbum conhecido, senão `Artists/<artista principal>/` (direto, fila, retry e delegado), e o `organize` move os antigos conhecidos. Item Qobuz delegado preserva o `-d` explícito da rodada; sem ele, usa a pasta do config do Tidal. Correção na `master`, ainda não lançada no PyPI 0.5.11.
 > o aviso de demora:
 > espera longa da fila/retry avisa o motivo, e no Atalho a tela de
 > espera segue texto puro de até 32 caracteres).

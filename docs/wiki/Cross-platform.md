@@ -82,7 +82,8 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
 - `--sem-videos`: só as músicas, ignora os vídeos (espelho do
   `--so-videos`; os dois juntos é erro claro).
 - `--abrir-pasta`: abre o destino efetivo ao terminar (vídeo direto
-  abre a pasta de vídeos mesmo sem `--so-videos`; álbum misto abre
+  abre a pasta organizada dele — `Albums/...` com álbum conhecido,
+  senão `Artists/<artista principal>/` — mesmo sem `--so-videos`; álbum misto abre
   músicas e vídeos; `--playlist-as-albums` abre playlist e álbuns;
   fila/retry idem, nativo ou delegado, com escopo por item: rodada
   abre todos, flag guardada abre só o item; retry sem falhos/fila

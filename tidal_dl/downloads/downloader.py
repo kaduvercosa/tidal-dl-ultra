@@ -1303,6 +1303,35 @@ class Downloader:
         name = sanitize_component(f"{album.artista_principal_pasta} - {album.full_title} ({album.year})")
         return os.path.join(self._video_root(), "Albums", name)
 
+    def artist_video_folder(self, video: Video) -> str:
+        """Destino do vídeo direto sem álbum conhecido: pasta do artista.
+
+        Mesmo desenho de ``Albums/``/``Playlists/``: nada solto na raiz
+        de vídeos; a pasta é só o 1º artista principal (arquivo/tags
+        continuam com todos).
+        """
+        return os.path.join(self._video_root(), "Artists", sanitize_component(video.artista_principal_pasta))
+
+    async def _album_do_video(self, video: Video) -> Optional[Album]:
+        """Álbum do vídeo direto: o que a resposta trouxe ou ``get_album``.
+
+        Só busca quando há ID sem título; falha de rede/catálogo degrada
+        p/ a pasta do artista com aviso (não derruba o download), mas
+        login expirado e cancelamento sobem — mascarar os dois viraria
+        pasta errada silenciosa.
+        """
+        conhecido = video.album_conhecido()
+        if conhecido is not None or not video.album_id:
+            return conhecido
+        try:
+            return await self.api.get_album(video.album_id)
+        except (AuthenticationError, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            ui.warn(f"Não consegui confirmar o álbum do vídeo ({exc}); ele vai para a pasta do artista.")
+            logger.debug("get_album do vídeo %s falhou", video.id, exc_info=True)
+            return None
+
     async def _fetch_bytes(self, url: str) -> Optional[bytes]:
         """Capa do Tidal em streaming, com o mesmo teto da capa Apple.
 
@@ -6414,7 +6443,12 @@ class Downloader:
             ui.warn(f"Vídeo ignorado (--sem-videos): {video.full_title}")
             return AlbumResult(video.id, video.full_title, video.artist_names)
         result = AlbumResult(video.id, video.full_title, video.artist_names)
-        video_dir = self._video_root()
+        # Destino igual ao do álbum quando conhecido; sem álbum, pasta
+        # do artista principal. Nunca solto na raiz de vídeos (decisão
+        # do Eduardo, 2026-12-24) — vale direto, fila, retry e delegado,
+        # pois todos caem aqui.
+        album = await self._album_do_video(video)
+        video_dir = self.album_video_folder(album) if album else self.artist_video_folder(video)
         result.folder = video_dir
         try:
             # Pasta antes do cabeçalho; erro nomeando o caminho (EPERM
@@ -6447,17 +6481,25 @@ class Downloader:
                 completo=False,
             )
             return result
+        cover = None
+        if album is not None:
+            cover, cover_source = await self._capa_com_origem(album, self.settings.embedded_art_size)
+            if await self._salvar_cover_sol(video_dir, album, cover, cover_source):
+                ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
         mode = self._configure_mode(1)
-        ui.header(
-            "VÍDEO",
-            [
-                ("Título", video.full_title),
-                ("Artista", video.artist_names),
-                ("Ano", str(video.year or "?")),
-                ("Qualidade", self.settings.video_quality),
-                ("Modo", mode),
-            ],
-        )
+        linhas_cabecalho = [
+            ("Título", video.full_title),
+            ("Artista", video.artist_names),
+        ]
+        if album is not None:
+            linhas_cabecalho.append(("Álbum", album.full_title))
+        linhas_cabecalho += [
+            ("Ano", str(video.year or "?")),
+            ("Qualidade", self.settings.video_quality),
+            ("Modo", mode),
+            ("Destino", video_dir),
+        ]
+        ui.header("VÍDEO", linhas_cabecalho)
         events.lancamento_iniciado(
             os.path.join(video_dir, self.video_filename(video)),
             "video",
@@ -6471,9 +6513,22 @@ class Downloader:
         # operação anterior no mesmo processo (fila) e instala o
         # handler de Ctrl+C, como álbum/faixa/playlist já faziam.
         with progress.sigint_guard():
-            track_result = await self._download_video_one(video, video_dir, indice=ui.format_index(1, 1))
+            track_result = await self._download_video_one(
+                video,
+                video_dir,
+                album=album,
+                cover=cover,
+                indice=ui.format_index(1, 1),
+                lancamento=("video", video.id),
+            )
         result.tracks = [track_result]
         result.skipped = track_result.skipped
+        if track_result.path:
+            # Já existia (ex.: solto de antes desta organização): a
+            # pasta efetiva é a do arquivo, p/ resumo/abrir-pasta não
+            # apontarem p/ um destino onde nada foi gravado. Mover o
+            # antigo é do organize retroativo.
+            result.folder = os.path.dirname(track_result.path)
         track_result.item_kind, track_result.item_index, track_result.item_total = "vídeo", 1, 1
         self._print_summary(
             "VÍDEO",
