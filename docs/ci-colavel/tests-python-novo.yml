@@ -65,10 +65,14 @@ jobs:
           python -m pip install --only-binary=:all: -e .
           "pytest>=8" "pytest-randomly>=3.15"
 
+      # filterwarnings do pytest (ini) trata o módulo como regex;
+      # PYTHONWARNINGS/-W tratam como literal e não casariam
+      # tidal_dl.cli. Só o pacote vira erro, dependência não.
       - name: Testes (DeprecationWarning do pacote é erro)
-        env:
-          PYTHONWARNINGS: "error::DeprecationWarning:tidal_dl.*"
-        run: python -m pytest -q -ra --tb=short --junitxml=test-results.xml
+        run: >-
+          python -m pytest -q -ra --tb=short
+          -o 'filterwarnings=error::DeprecationWarning:tidal_dl.*'
+          --junitxml=test-results.xml
 
       - name: Sobe o relatório JUnit XML como artefato
         if: ${{ failure() && hashFiles('test-results.xml') != '' }}
