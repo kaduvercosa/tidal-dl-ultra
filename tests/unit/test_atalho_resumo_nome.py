@@ -601,3 +601,52 @@ def test_slug_legado_do_qobuz_nao_fixa_como_nome(tmp_path) -> None:
     assert fila._nome_aprendido(item) == ""
     f = fila.Fila(str(tmp_path / "fila"))
     assert f.nome_do_item(item).startswith("Palavra")  # só exibição, sem rede
+
+
+def test_playlists_homonimas_uuid_nao_fundem_e_mesmo_album_dois_pedidos() -> None:
+    events.reiniciar()
+    a = atalho.Atalho(executar=lambda comando: 0)
+    events.assinar(a.ao_evento)
+    for uuid, total in (("uuid-a", 3), ("uuid-b", 5)):
+        pasta = f"/m/Playlists/Favoritas-{uuid}"
+        events.lancamento_iniciado(pasta, "playlist", "Favoritas", "", uuid, total)
+        events.lancamento_concluido(
+            pasta,
+            True,
+            tipo="playlist",
+            item_id=uuid,
+            titulo="Favoritas",
+            artista="",
+            resumo={
+                "total": total,
+                "concluidas": total,
+                "puladas": 0,
+                "falhas": 0,
+                "pendentes": 0,
+            },
+            faixas_novas=total,
+        )
+    # Mesmo álbum pedido de novo (áudio, depois --so-videos): dois registros.
+    for pasta, total, novas in (("/m/Artista - Disco", 10, 10), ("/m/Videos/Albums/Disco", 2, 0)):
+        events.lancamento_iniciado(pasta, "album", "Disco", "Artista", "7", total)
+        events.lancamento_concluido(
+            pasta,
+            True,
+            tipo="album",
+            item_id="7",
+            titulo="Disco",
+            artista="Artista",
+            resumo={
+                "total": total,
+                "concluidas": total,
+                "puladas": total - novas,
+                "falhas": 0,
+                "pendentes": 0,
+            },
+            faixas_novas=novas,
+        )
+    texto, dados = a.resumo(ok=True)
+    events.desassinar(a.ao_evento)
+    assert len(dados["itens"]) == 4, texto
+    assert texto.count("Favoritas") == 2
+    assert "Concluído · 20 faixas" in texto

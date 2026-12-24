@@ -805,7 +805,9 @@ class Atalho:
         except Exception as exc:
             logger.debug("atalho: evento ignorado (%s)", exc, exc_info=True)
 
-    def _obter(self, pasta: str, tipo: str = "", item_id: Any = "") -> _Lancamento:
+    def _obter(
+        self, pasta: str, tipo: str = "", item_id: Any = "", *, novo_pedido: bool = False
+    ) -> _Lancamento:
         """Lançamento do evento: identidade (tipo, id) manda na pasta.
 
         A pasta muda no caminho (provisória ``[FLAC]`` renomeada p/ a
@@ -820,11 +822,34 @@ class Atalho:
         tipo = str(tipo or "").strip().lower()
         ident = str(item_id or "").strip()
         if tipo and ident:
-            for existente in self._lancs.values():
-                if existente.tipo.strip().lower() == tipo and existente.item_id == ident:
-                    self._atual = existente.chave
-                    return existente
+            # Mesmo lançamento pedido de novo na rodada (álbum áudio e
+            # depois --so-videos na fila): registro já concluído não é
+            # reusado, senão o 2º pedido sobrescreve o 1º no resumo.
+            candidatos_id = [
+                existente
+                for existente in self._lancs.values()
+                if existente.tipo.strip().lower() == tipo and existente.item_id == ident
+            ]
+            abertos = [c for c in candidatos_id if c.fim is None]
+            if abertos:
+                self._atual = abertos[-1].chave
+                return abertos[-1]
+            if candidatos_id and not novo_pedido:
+                self._atual = candidatos_id[-1].chave
+                return candidatos_id[-1]
         chave = events._chave_pasta(pasta)
+        if (
+            novo_pedido
+            and tipo
+            and ident
+            and any(
+                existente.tipo.strip().lower() == tipo
+                and existente.item_id == ident
+                and existente.fim is not None
+                for existente in self._lancs.values()
+            )
+        ):
+            chave = f"{chave}#{tipo}:{ident}#{len(self._lancs) + 1}"
         lanc: _Lancamento | None = self._lancs.get(chave)
         if (
             lanc is not None
@@ -874,7 +899,12 @@ class Atalho:
         return lanc
 
     def _lancamento_iniciado(self, ev: Mapping[str, Any]) -> None:
-        lanc = self._obter(str(ev.get("pasta") or ""), str(ev.get("tipo") or ""), ev.get("id"))
+        lanc = self._obter(
+            str(ev.get("pasta") or ""),
+            str(ev.get("tipo") or ""),
+            ev.get("id"),
+            novo_pedido=True,
+        )
         lanc.tipo = str(ev.get("tipo") or lanc.tipo)
         lanc.titulo = str(ev.get("titulo") or lanc.titulo)
         lanc.artista = str(ev.get("artista") or lanc.artista)

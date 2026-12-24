@@ -1249,6 +1249,7 @@ class Downloader:
         aplicar_filtros: bool = False,
         como_albuns: Optional[bool] = None,
         effective_root: Optional[str] = None,
+        playlist_id: str = "",
     ) -> AlbumResult:
         local_settings, token = self._settings_operation()
         try:
@@ -1271,6 +1272,7 @@ class Downloader:
                 write_m3u=write_m3u,
                 aplicar_filtros=aplicar_filtros,
                 como_albuns=como_albuns,
+                playlist_id=playlist_id,
             )
         finally:
             self._settings_context.reset(token)
@@ -5632,6 +5634,7 @@ class Downloader:
         write_m3u: bool = True,
         aplicar_filtros: bool = False,
         como_albuns: Optional[bool] = None,
+        playlist_id: str = "",
     ) -> AlbumResult:
         """Baixa ``tracks`` para a pasta da playlist (núcleo comum).
 
@@ -5742,7 +5745,10 @@ class Downloader:
                 ),
             ],
         )
-        events.lancamento_iniciado(folder, "playlist", title, creator, title, len(tracks))
+        # Identidade da playlist é o UUID (homônimas não fundem no
+        # resumo); coleção local sem UUID usa título+pasta.
+        identidade_playlist = playlist_id or f"{title}@{folder}"
+        events.lancamento_iniciado(folder, "playlist", title, creator, identidade_playlist, len(tracks))
         posicoes = indices or list(range(1, len(tracks) + 1))
         total = total_indice or len(tracks)
         # --playlist-as-albums: álbum/pasta de cada faixa p/ corrigir
@@ -5868,6 +5874,7 @@ class Downloader:
                 numero=index,
                 tipo_default="playlist",
                 titulo_default=title,
+                id_default=identidade_playlist,
                 renomear_qualidade=bool(como_albuns),
             )
 
@@ -5973,7 +5980,7 @@ class Downloader:
             tipo_lancamento="Playlist",
             titulo=title,
             artista=creator,
-            item_id=title,
+            item_id=identidade_playlist,
             url="",
             completo=result.ok,
         )
@@ -5997,6 +6004,7 @@ class Downloader:
             folder,
             creator=playlist.creator,
             aplicar_filtros=True,
+            playlist_id=uuid,
         )
         result.album_id = uuid
         return result

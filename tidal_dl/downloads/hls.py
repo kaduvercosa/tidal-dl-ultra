@@ -151,7 +151,16 @@ def _ordem_qualidade(variant: Variant) -> tuple:
 
 
 def pick_variant(variants: list[Variant], quality: str = "HIGH") -> Variant:
-    ordered = sorted(variants, key=_ordem_qualidade)
+    # Áudio em rendition separada não é baixado/muxado aqui: escolher
+    # essa variante gravaria MP4 mudo como sucesso. Só variantes com
+    # áudio na própria playlist; sem nenhuma, erro claro.
+    utilizaveis = [v for v in variants if not v.audio_group]
+    if not utilizaveis:
+        raise DownloadError(
+            "vídeo só com áudio em rendition separada (HLS), que ainda "
+            "não é muxado; não vou gravar um MP4 mudo como concluído"
+        )
+    ordered = sorted(utilizaveis, key=_ordem_qualidade)
     rank = _QUALITY_RANK.get((quality or "HIGH").upper(), 2)
     if rank == 0:
         return ordered[0]

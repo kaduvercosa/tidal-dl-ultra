@@ -298,6 +298,9 @@ async def resolve_video_playback(
         if str(info.get("assetPresentation") or "FULL").upper() != "FULL":
             ultimo = PreviewOnly("Apenas prévia (PREVIEW) disponível para este vídeo.")
             continue
+        if not str(info.get("manifest") or "").strip():
+            ultimo = NonStreamable("resposta de vídeo sem manifest")
+            continue
         raw = _decode_b64(info.get("manifest") or "")
         try:
             manifest = json.loads(raw.decode("utf-8"))

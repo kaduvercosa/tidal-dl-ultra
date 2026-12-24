@@ -252,3 +252,27 @@ def test_download_video_sem_fallback_nao_desce(tmp_path):
     dl, _ = make(tmp_path, handler=handler, allow_quality_fallback=False)
     res = run(dl.download_video(99))
     assert not res.ok and pedidos == ["HIGH"]
+
+
+def test_download_video_manifest_vazio_desce_qualidade(tmp_path):
+    pedidos = []
+
+    def handler(method, url, params, data, headers):
+        if "playbackinfopostpaywall" in url:
+            pedidos.append(params["videoquality"])
+            if params["videoquality"] == "HIGH":
+                return jresp({"assetPresentation": "FULL", "manifest": None})
+            return jresp(
+                {
+                    "assetPresentation": "FULL",
+                    "manifestMimeType": "application/vnd.tidal.emu",
+                    "manifest": b64('{"urls": ["https://cdn/media.m3u8"]}'),
+                }
+            )
+        if "videos/99" in url:
+            return jresp({"id": 99, "title": "X", "artist": {"name": "A"}})
+        return jresp({}, 404)
+
+    dl, _ = make(tmp_path, handler=handler)
+    res = run(dl.download_video(99))
+    assert res.ok and pedidos == ["HIGH", "MEDIUM"]
