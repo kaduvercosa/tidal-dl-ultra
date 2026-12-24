@@ -64,6 +64,7 @@ COMMAND_DESCRIPTIONS_PT = {
     "stats": "Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.",
     "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam), perfis e backup/exportar sem segredos. Credenciais ficam ocultas.",
     "fila": "Fila única compartilhada (udl, Qobuz e Tidal): adicionar, listar, nome, repetir, retry, limpar, remover e baixar (o mesmo que dl @fila).",
+    "adicionar": "atalho p/ fila adicionar: coloca links do Tidal/Qobuz na fila única e confirma com o nome (Artista — Título), sem login; --simular não grava.",
     "completion": "Gera o script de autocompletar do shell (bash/zsh/fish/powershell).",
     "hooks": "Exemplos de hooks por shell (PowerShell, CMD, bash/zsh, Termux), com os dados em TIDAL_DL_*.",
     "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
@@ -101,6 +102,10 @@ COMMAND_USAGE = {
     "stats": ("stats [--artistas] [--json]", "stats --artistas"),
     "config": ("config [show|path|get|set|completar|reset|perfis|backup]", "config get quality"),
     "fila": ("fila [adicionar|listar|nome|repetir|retry|limpar|remover|baixar] [LINK ...]", "fila retry"),
+    "adicionar": (
+        "adicionar LINK [LINK ...] [--simular] [flags]",
+        "adicionar https://tidal.com/album/123456",
+    ),
     "completion": ("completion bash|zsh|fish|powershell", "completion zsh"),
     "hooks": ("hooks exemplos", "hooks exemplos"),
     "update": ("update [--check] [-y]", "update --check"),

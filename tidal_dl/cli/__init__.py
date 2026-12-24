@@ -42,6 +42,7 @@ from tidal_dl.rede.net import (
     aplicar_proxy_ambiente,
     create_client,
     proxy_efetivo,
+    validar_proxy,
 )
 
 from .commands import build_parser
@@ -1022,13 +1023,115 @@ def _api_v2_download_source_error(
     return None
 
 
-def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False):
+def _opcoes_rodada(args) -> list[str]:
+    """Opções explícitas da rodada (`dl --eps --limit-rate ... @fila`).
+
+    Item próprio com flags guardadas delega a si mesmo: sem isto a
+    delegação perderia as opções da rodada que o download nativo
+    aplicaria (`--eps`, `--limit-rate`, `--no-db`...). Serializa os
+    campos do `dl` que diferem do padrão do parser, na ordem dele;
+    as flags do item vão depois e vencem. Fora: fontes/perfil/Atalho
+    (a delegação já monta), simulação/seleção (vão no `extra` do
+    contexto), hooks/notificação/abrir pasta (são da rodada inteira,
+    não de cada item) e `--api-v2-download` (só faixa direta).
+    """
+    import argparse as _argparse
+
+    from tidal_dl.cli.commands import build_parser
+
+    fora = {
+        "help", "SOURCE", "command", "perfil", "atalho", "atalho_json",
+        "dry_run", "tag_only", "so_videos", "sem_videos", "albums_only",
+        "api_v2_download", "events_file", "on_complete", "on_error",
+        "on_finish", "webhook", "ntfy", "rescan", "abrir_pasta", "notificar",
+    }
+    parser = build_parser()
+    dl = None
+    for acao in parser._actions:
+        if isinstance(getattr(acao, "choices", None), dict) and "dl" in acao.choices:
+            dl = acao.choices["dl"]
+            break
+    if dl is None:  # pragma: no cover - parser sem dl não existe
+        return []
+    opcoes: list[str] = []
+    vistos: set[str] = set()
+    for acao in dl._actions:
+        dest = acao.dest
+        if dest in fora or dest in vistos or not acao.option_strings:
+            continue
+        valor = getattr(args, dest, _argparse.SUPPRESS)
+        if valor is _argparse.SUPPRESS or valor is None:
+            continue
+        nome = next(
+            (o for o in acao.option_strings if o.startswith("--")),
+            acao.option_strings[0],
+        )
+        if isinstance(acao, _argparse._StoreTrueAction):
+            if valor:
+                opcoes.append(nome)
+                vistos.add(dest)
+        elif isinstance(acao, _argparse._StoreFalseAction):
+            if not valor:
+                opcoes.append(nome)
+                vistos.add(dest)
+        elif isinstance(acao, _argparse._ExtendAction):
+            grupos = valor if isinstance(valor, list) else [valor]
+            for grupo in grupos:
+                valores = grupo if isinstance(grupo, (list, tuple)) else [grupo]
+                for item in valores:
+                    # `=` junto: valor começando por hífen (formato de
+                    # nome) não vira opção no argparse do delegado.
+                    opcoes.append(f"{nome}={item}")
+            vistos.add(dest)
+        elif valor != acao.default:
+            opcoes.append(f"{nome}={valor}")
+            vistos.add(dest)
+    return opcoes
+
+
+def _sem_herdadas_conflitantes(herdadas: list[str], flags_item: list[str]) -> list[str]:
+    """Tira da rodada o que o item redefine sem o argparse resolver.
+
+    Opção simples: a do item, depois, vence. Mas `--provedor`
+    acumula, e os pares créditos/tags múltiplas/vídeos têm prioridade
+    fixa no `apply_args` (ou se anulam): se o item define o ajuste,
+    a ocorrência herdada da rodada sai e só vale a do item.
+    """
+
+    def grupo(nome: str) -> str:
+        if nome.startswith(("--prov", "--lyrics-p")):
+            return "provedor"
+        if nome == "--no-credits" or nome.startswith("--wi"):
+            return "creditos"
+        if nome.startswith(("--multi-", "--no-mu")):
+            return "multi-tags"
+        if nome.startswith(("--so", "--sem")):
+            return "videos"
+        return ""
+
+    definidos = {grupo(str(flag).partition("=")[0]) for flag in flags_item} - {""}
+    if not definidos:
+        return herdadas
+    return [
+        opcao for opcao in herdadas
+        if grupo(opcao.partition("=")[0]) not in definidos
+    ]
+
+
+def _contexto_fila(
+    tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False,
+    opcoes_rodada: list[str] | None = None,
+):
     """``(baixar_item, total_problemas, detalhes, duracoes)`` da fila.
 
     Compartilhado pelo baixar (`@fila`) e pelo retry: nativo só Tidal
-    no perfil ativo (login preguiçoso, só quando um item nativo
-    aparece; falha de login vira falha do item com instrução), o
-    resto delega ao dono com o perfil/flags do item. No retry a
+    no perfil ativo sem flags guardadas além da seleção (login
+    preguiçoso, só quando um item nativo aparece; falha de login vira
+    falha do item com instrução), o resto delega ao dono com o
+    perfil/flags do item (item próprio com flags delega a si mesmo p/
+    aplicar o pedido).
+    Flag que não baixa (`--help`, `--dry-run`...) falha o item com
+    instrução, nunca sucesso sem baixar. No retry a
     delegação captura sempre o JSON interno (parcial mesmo com
     código 1, resumo nome/novas/já estavam) em sessão externa com
     modo retry (banner `Retry i/N`)."""
@@ -1187,33 +1290,32 @@ def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False)
             else fila_obj.nome_do_link(link, rede=False)
         )
         flags_item = list(item.flags) if item is not None else []
-        if retry:
-            bloqueada = next(
-                (f for f in flags_item if f in ("--help", "-h", "--version", "-V")), None
+        bloqueada = _fila.flag_que_nao_baixa(flags_item)
+        if bloqueada:
+            raise RuntimeError(
+                f"flag {bloqueada} do item não baixa: remova a flag e rode `tidal-dl retry` de novo"
             )
-            if bloqueada:
-                raise RuntimeError(
-                    f"flag {bloqueada} do item não baixa: remova a flag e rode `tidal-dl retry` de novo"
-                )
-            sem_baixar = next((f for f in flags_item if f in ("--dry-run", "--tag-only")), None)
-            if sem_baixar:
-                raise RuntimeError(
-                    f"flag {sem_baixar} do item não conclui sem baixar: "
-                    "remova a flag e rode `tidal-dl retry` de novo"
-                )
+        # Seleção gravada no item (--so-videos etc.) a sessão nativa
+        # reaplica sozinha; qualquer outra flag guardada delega ao dono
+        # (mesmo perfil), porque a sessão não reaplica qualidade/pasta/
+        # opções do item.
+        selecao_item = {"--so-videos", "--sem-videos", "--albums-only"}
         try:
-            if programa == "tidal" and perfil_item == perfil_ativo:
+            if (
+                programa == "tidal"
+                and perfil_item == perfil_ativo
+                and set(flags_item) <= selecao_item
+            ):
                 coletor.clear()
                 ajustes = {}
-                if retry:
-                    for flag, attr in (
-                        ("--so-videos", "so_videos"),
-                        ("--sem-videos", "sem_videos"),
-                        ("--albums-only", "albums_only"),
-                    ):
-                        if flag in flags_item and hasattr(tidal.settings, attr):
-                            ajustes[attr] = getattr(tidal.settings, attr)
-                            setattr(tidal.settings, attr, True)
+                for flag, attr in (
+                    ("--so-videos", "so_videos"),
+                    ("--sem-videos", "sem_videos"),
+                    ("--albums-only", "albums_only"),
+                ):
+                    if flag in flags_item and hasattr(tidal.settings, attr):
+                        ajustes[attr] = getattr(tidal.settings, attr)
+                        setattr(tidal.settings, attr, True)
                 try:
                     await baixar([link])
                 finally:
@@ -1233,7 +1335,31 @@ def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False)
                 return
             if modo is not None:
                 modo.delegando = True
-            extra_delegado = list(dict.fromkeys([*extra, *flags_item]))
+            # Mesmo perfil delegado só pelas flags: opções da rodada
+            # como base (o nativo aplicaria) e destino da sessão se o
+            # item não pediu pasta própria; a flag do item, depois,
+            # vence no argparse do dono.
+            extra_sessao: list[str] = []
+            if programa == "tidal" and perfil_item == perfil_ativo and flags_item:
+                extra_sessao += list(opcoes_rodada or [])
+                destino_sessao = str(getattr(tidal.settings, "directory", "") or "")
+                if (
+                    destino_sessao
+                    and not _fila.tem_destino_guardado(flags_item)
+                    and not _fila.tem_destino_guardado(extra_sessao)
+                ):
+                    extra_sessao += ["-d", destino_sessao]
+                destino_video = str(getattr(tidal.settings, "video_directory", "") or "")
+                if (
+                    destino_video
+                    and not _fila.tem_destino_guardado(flags_item, "--video-directory")
+                    and not _fila.tem_destino_guardado(extra_sessao, "--video-directory")
+                ):
+                    extra_sessao += ["--video-directory", destino_video]
+            herdadas = [*extra, *extra_sessao]
+            if programa == "tidal" and perfil_item == perfil_ativo and flags_item:
+                herdadas = _sem_herdadas_conflitantes(herdadas, flags_item)
+            extra_delegado = [*herdadas, *flags_item]
             try:
                 if _fila.sem_subprocesso():
                     resultado = await _fila.delegar_no_processo(
@@ -1280,7 +1406,10 @@ def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False)
     return baixar_item, total_problemas, detalhes, duracoes, fechar, selecao
 
 
-async def _retry_fila(tidal: TidalDL, somente: int | None = None) -> int:
+async def _retry_fila(
+    tidal: TidalDL, somente: int | None = None,
+    *, opcoes_rodada: list[str] | None = None,
+) -> int:
     """`tidal-dl retry`/`fila retry`: baixa só o que faltou/falhou.
 
     Mesma fila única do `udl retry`: só `.falhou`, ordem original, um
@@ -1300,7 +1429,9 @@ async def _retry_fila(tidal: TidalDL, somente: int | None = None) -> int:
             modo.sem_resumo = True
         ui.emit_always(_fila.SEM_FALHA)
         return 0
-    baixar_item, total_problemas, detalhes, duracoes, fechar, _selecao = _contexto_fila(tidal, fila_obj, modo)
+    baixar_item, total_problemas, detalhes, duracoes, fechar, _selecao = _contexto_fila(
+        tidal, fila_obj, modo, opcoes_rodada=opcoes_rodada
+    )
 
     async def baixar_falho(item, posicao: int, total: int) -> None:
         await baixar_item(item.link, item, posicao, total, retry=True)
@@ -1369,7 +1500,10 @@ async def _retry_fila(tidal: TidalDL, somente: int | None = None) -> int:
     return resultado.codigo
 
 
-async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, include_eps: bool = False):
+async def _baixar_fontes(
+    tidal: TidalDL, fontes: list[str], paths: dict, *, include_eps: bool = False,
+    opcoes_rodada: list[str] | None = None,
+):
     """Baixa as fontes; com ``@fila``, esvazia a fila única compartilhada.
 
     Link do Tidal baixa nativamente; link do Qobuz (e link do Tidal com
@@ -1387,7 +1521,7 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
     fila_obj = _fila.Fila()
     modo = _atalho.ativo()  # modo Atalho: banner ganha a tela da fila
     baixar_item, total_problemas, detalhes, _duracoes, fechar, selecao = _contexto_fila(
-        tidal, fila_obj, modo, include_eps=include_eps
+        tidal, fila_obj, modo, include_eps=include_eps, opcoes_rodada=opcoes_rodada
     )
 
     async def baixar(links: list[str]) -> None:
@@ -1539,7 +1673,10 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
                 ui.warn("Download v2 experimental: somente esta faixa; o padrão v1 permanece inalterado.")
 
             if _fila.TOKEN in fontes:
-                resultado = await _baixar_fontes(tidal, fontes, paths, include_eps=args.eps)
+                resultado = await _baixar_fontes(
+                    tidal, fontes, paths, include_eps=args.eps,
+                    opcoes_rodada=_opcoes_rodada(args),
+                )
                 return 1 if resultado is None or resultado.falharam else 0
             summary = await tidal.download_urls(fontes, include_eps=args.eps)
             return 1 if summary["failed"] else 0
@@ -1551,9 +1688,15 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
                 if len(itens) > 1 or (itens and not itens[0].isdigit()):
                     ui.warn("Uso: tidal-dl fila retry [N] [--atalho] [--simular]")
                     return 2
-                return await _retry_fila(tidal, int(itens[0]) if itens else None)
+                return await _retry_fila(
+                    tidal, int(itens[0]) if itens else None,
+                    opcoes_rodada=_opcoes_rodada(args),
+                )
             # Links dados depois de `baixar` vão antes da fila (como `dl LINK @fila`).
-            resultado = await _baixar_fontes(tidal, [*getattr(args, "items", []), _fila.TOKEN], paths)
+            resultado = await _baixar_fontes(
+                tidal, [*getattr(args, "items", []), _fila.TOKEN], paths,
+                opcoes_rodada=_opcoes_rodada(args),
+            )
             if resultado is None:
                 # Fila ocupada por outro download (o aviso já foi mostrado):
                 # nada foi baixado, e um script não pode tomar isso por sucesso.
@@ -1596,7 +1739,8 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
             if _retry_e_da_fila(command, args):
                 alvo = getattr(args, "DIR", None)
                 return await _retry_fila(
-                    tidal, int(alvo) if alvo and str(alvo).isdigit() else None
+                    tidal, int(alvo) if alvo and str(alvo).isdigit() else None,
+                    opcoes_rodada=_opcoes_rodada(args),
                 )
             from tidal_dl.biblioteca.retry_missing import run_retry
 
@@ -1713,6 +1857,100 @@ def _find_command(argv: list) -> str | None:
     return None
 
 
+# Flags de download guardadas no item pelo `adicionar`/`fila adicionar`
+# da rodada atual (separadas do argv antes do argparse, que as recusaria).
+_FLAGS_GUARDADAS_ADICIONAR: list[str] = []
+
+_OPCOES_ANTES_DA_ACAO_COM_VALOR = frozenset(
+    {
+        "--perfil",
+        "--profile",
+        "--proxy",
+        "--ui",
+        "--layout",
+        "--interactive-layout",
+        "--log-level",
+        "--max-workers",
+        "--concurrency",
+        "--segment-workers",
+        "--download-parts",
+        "--limit-rate",
+    }
+)
+_OPCOES_ANTES_DA_ACAO_SEM_VALOR = frozenset(
+    {"--quiet", "--no-color", "-v", "--verbose", "--simular", "--atalho", "--atalho-json"}
+)
+
+
+def _indice_comando(argv: list[str], comando: str) -> int:
+    """Posição do comando, pulando valor de flag global (perfil pode se
+    chamar como o comando)."""
+    pula = False
+    for i, arg in enumerate(argv):
+        if pula:
+            pula = False
+            continue
+        if arg in _FLAGS_COM_VALOR_GLOBAIS:
+            pula = True
+            continue
+        if arg == comando:
+            return i
+    return 0
+
+
+def _normalizar_adicionar(argv: list[str]) -> list[str]:
+    """Tira as flags guardadas do `adicionar`/`fila adicionar` do argv.
+
+    Devolve o argv limpo (comando + links + opções do próprio comando,
+    links antes das opções p/ o argparse não perder link depois de
+    `--simular`) e guarda as flags de download em
+    `_FLAGS_GUARDADAS_ADICIONAR`, p/ o handler offline gravar no item.
+    Sem `adicionar` na linha, devolve o argv intacto. `--help` antes do
+    link continua no argv (ajuda, sem adicionar); depois do link vira
+    flag guardada, como no ultra-core/qobuz.
+    """
+    global _FLAGS_GUARDADAS_ADICIONAR
+    _FLAGS_GUARDADAS_ADICIONAR = []
+    comando = _find_command(argv)
+    if comando not in ("adicionar", "add", "fila"):
+        return argv
+    indice = _indice_comando(argv, comando)
+    resto = argv[indice + 1 :]
+    if comando == "fila":
+        # Opções do comando podem vir entre `fila` e a ação
+        # (`fila --perfil casa adicionar LINK`); `--help`/desconhecida
+        # antes da ação fica p/ o argparse (ajuda/uso errado).
+        opcoes_antes: list[str] = []
+        i = 0
+        while i < len(resto):
+            arg = resto[i]
+            if arg in ("adicionar", "add"):
+                break
+            nome = arg.partition("=")[0]
+            if arg in _OPCOES_ANTES_DA_ACAO_SEM_VALOR or (
+                nome in _OPCOES_ANTES_DA_ACAO_COM_VALOR and "=" in arg
+            ):
+                opcoes_antes.append(arg)
+                i += 1
+            elif arg in _OPCOES_ANTES_DA_ACAO_COM_VALOR:
+                opcoes_antes.extend(resto[i : i + 2])
+                i += 2
+            else:
+                return argv
+        else:
+            return argv
+        prefixo = [*argv[: indice + 1], resto[i]]
+        resto = resto[i + 1 :]
+    else:
+        opcoes_antes = []
+        prefixo = argv[: indice + 1]
+    from tidal_dl.auxiliares import fila as _fila
+
+    links, opcoes, guardadas = _fila.separar_adicionar(resto)
+    _FLAGS_GUARDADAS_ADICIONAR = guardadas
+    return [*prefixo, *links, *opcoes_antes, *opcoes]
+
+
 def _atalho_pedido(argv: list[str]) -> bool:
     """O modo Atalho foi pedido (flag ou ambiente) para um comando que baixa?"""
     from tidal_dl.auxiliares import atalho as _atalho
@@ -1720,7 +1958,21 @@ def _atalho_pedido(argv: list[str]) -> bool:
     pedido = _atalho.ligado(argparse.Namespace(atalho="--atalho" in argv))
     comando = _find_command(argv)
     if comando == "fila":
-        return pedido and any(a in ("baixar", "retry") for a in argv)
+        # A ação é o primeiro posicional depois de `fila` (valor de flag
+        # guardada chamado "baixar" não liga o banner do adicionar).
+        indice = _indice_comando(argv, "fila")
+        pula = False
+        for arg in argv[indice + 1 :]:
+            if pula:
+                pula = False
+                continue
+            if arg in _OPCOES_ANTES_DA_ACAO_COM_VALOR:
+                pula = True
+                continue
+            if arg.startswith("-"):
+                continue
+            return pedido and arg in ("baixar", "retry")
+        return False
     return pedido and comando in _atalho.COMANDOS_DE_DOWNLOAD
 
 
@@ -1796,9 +2048,14 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     except perfil.PerfilErro as exc:
         ui.error(f"Erro: {exc}")
         return 2
+    # `adicionar`/`fila adicionar`: flags de download depois do link são
+    # guardadas no item, não erro do argparse (ver _normalizar_adicionar).
+    argv_lista = _normalizar_adicionar(argv_lista)
+    if argv is None:
+        sys.argv = [sys.argv[0], *argv_lista]
     _partida_antecipada(argv_lista)
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(argv_lista)
     from tidal_dl.auxiliares import atalho as _atalho
 
     modo_atalho = _atalho.aplicavel(args)  # --atalho ou TIDAL_DL_ATALHO=1
@@ -1834,14 +2091,56 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # Fila sem baixar e `config perfis`: só mexem na pasta da fila/do
     # perfil, sem login, sem assistente de primeira execução e sem ler o
     # config.ini (o Atalho rápido tem que funcionar mesmo com config
-    # quebrado ou perfil novo ainda sem config).
-    if command == "fila" and getattr(args, "action", "listar") not in ("baixar", "retry"):
+    # quebrado ou perfil novo ainda sem config). A porta top-level
+    # `adicionar` é o `fila adicionar` (mesma fila, mesma confirmação).
+    if command in ("adicionar", "add") or (
+        command == "fila" and getattr(args, "action", "listar") not in ("baixar", "retry")
+    ):
         from tidal_dl.auxiliares import fila as _fila
 
+        acao_fila = (
+            "adicionar"
+            if command in ("adicionar", "add")
+            else getattr(args, "action", "listar")
+        )
+        simular_adicionar = acao_fila in ("adicionar", "add") and bool(
+            getattr(args, "simular", False)
+        )
+        proxy_explicito = getattr(args, "proxy", None)
+        if proxy_explicito and not simular_adicionar:
+            # O nome do link consulta a API: --proxy explícito vale aqui
+            # (sem ele, o proxy do perfil do item vale no opener local da
+            # fila). Inválido é uso errado, sem adicionar. O ambiente é
+            # restaurado no fim (chamada seguinte no mesmo processo não
+            # herda o proxy desta).
+            try:
+                proxy_limpo = validar_proxy(proxy_explicito)
+            except NetworkError as exc:
+                ui.error(f"Erro: {exc}")
+                return 2
+            anterior_proxy = os.environ.get("TIDAL_DL_PROXY")
+            os.environ["TIDAL_DL_PROXY"] = proxy_limpo or "off"
+            try:
+                return _fila.executar(
+                    acao_fila,
+                    getattr(args, "items", []),
+                    _fila.Fila(),
+                    perfil=getattr(args, "perfil", None),
+                    flags=_FLAGS_GUARDADAS_ADICIONAR,
+                    simular=simular_adicionar,
+                )
+            finally:
+                if anterior_proxy is None:
+                    os.environ.pop("TIDAL_DL_PROXY", None)
+                else:
+                    os.environ["TIDAL_DL_PROXY"] = anterior_proxy
         return _fila.executar(
-            getattr(args, "action", "listar"),
+            acao_fila,
             getattr(args, "items", []),
             _fila.Fila(),
+            perfil=getattr(args, "perfil", None),
+            flags=_FLAGS_GUARDADAS_ADICIONAR,
+            simular=simular_adicionar,
         )
     if getattr(args, "simular", False) and (
         command == "retry"
@@ -1901,12 +2200,19 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # assistente do Tidal (Atalho sem entrada interativa).
     from tidal_dl.auxiliares import fila as _fila_assistente
 
+    # Delegado de um item (flags guardadas/perfil): quem consome já
+    # decidiu baixar; configuração pendente na etapa 3 não pode abrir
+    # o assistente interativo no meio da fila/Atalho.
+    delegado_fila = os.environ.get(_fila_assistente.ENV_DELEGADO) == "1" or bool(
+        os.environ.get(_fila_assistente.ENV_SESSAO)
+    )
     fluxo_fila = command == "fila" or (
         command == "dl"
         and _fila_assistente.TOKEN in _expand_sources(getattr(args, "SOURCE", []))
     ) or _retry_e_da_fila(command, args)
     if (
         fluxo_fila
+        and not delegado_fila
         and first_run
         and sys.stdin.isatty()
         and not modo_atalho
@@ -1942,7 +2248,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 for item in _fila_assistente.Fila().pendentes()
             )
         fluxo_fila = not precisa_local
-    sem_assistente = fluxo_fila or command in (
+    sem_assistente = delegado_fila or fluxo_fila or command in (
         "config",
         "cfg",
         "completion",

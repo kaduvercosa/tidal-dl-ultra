@@ -56,9 +56,11 @@ def test_adicionar_aceita_qobuz_igual_e_grava_programa_e_perfil(f):
     assert f.adicionar(TIDAL_ALBUM).resultado == "novo"
     itens = f.pendentes()
     assert [(i.dono, i.perfil) for i in itens] == [("qobuz", "casa"), ("tidal", "")]
-    # Repetido é por programa+tipo+id: mesmo id em outro serviço não colide.
+    # Repetido é por programa+tipo+id+perfil: mesmo id em outro serviço
+    # não colide, e o mesmo link p/ outro perfil é outro pedido.
     assert f.adicionar("https://open.qobuz.com/album/123").resultado == "novo"
-    assert f.adicionar(QOBUZ_ALBUM).resultado == "repetido"
+    assert f.adicionar(QOBUZ_ALBUM, perfil="casa").resultado == "repetido"
+    assert f.adicionar(QOBUZ_ALBUM).resultado == "novo"
 
 
 def test_listar_mostra_programa_perfil_e_numeracao_global(f, capsys):

@@ -1925,9 +1925,9 @@ def fila_args(sub):
 
     Só o ``baixar`` entra na conta (é o ``dl [LINK...] @fila`` com a saída
     normal do terminal); as demais ações mexem só na pasta da fila, sem
-    login. Sem opções de download além das de rede: qualidade, pasta etc.
-    entram por ``dl [opções] @fila`` (e o banner do Atalho, por
-    ``dl --atalho @fila``).
+    login. No ``adicionar``, flags de download depois do link ficam
+    guardadas no item; qualidade/pasta da rodada entram por
+    ``dl [opções] @fila`` (e o banner do Atalho, por ``dl --atalho @fila``).
     """
     p = sub.add_parser(
         "fila",
@@ -1950,9 +1950,14 @@ def fila_args(sub):
             "as demais ações não pedem login. A fila é uma só para todos os "
             "perfis: com --perfil NOME ao adicionar, o perfil fica gravado no "
             "item e a delegação usa esse perfil no programa dono. "
+            "No 'adicionar', flags de download depois do link (ex.: -q 4) "
+            "ficam guardadas no item p/ o dono baixar com elas, e "
+            "'--simular' mostra o que entraria sem gravar nem consultar o "
+            "nome; o atalho 'tidal-dl adicionar LINK...' faz exatamente o "
+            "mesmo que 'fila adicionar'. "
             "O 'baixar' usa as opções do config.ini e aceita as de rede "
             "(--max-workers, --segment-workers, --download-parts, --limit-rate); "
-            "para qualidade, pasta e outras opções de download, "
+            "para qualidade, pasta e outras opções de download da rodada, "
             "use: tidal-dl dl [opções] @fila."
         ),
         help="fila única compartilhada: adicionar, listar, repetir, retry, limpar, remover e baixar",
@@ -1961,7 +1966,7 @@ def fila_args(sub):
         "action",
         nargs="?",
         default="listar",
-        choices=["adicionar", "listar", "nome", "repetir", "retry", "limpar", "remover", "baixar"],
+        choices=["adicionar", "add", "listar", "nome", "repetir", "retry", "limpar", "remover", "baixar"],
         help="o que fazer (padrão: listar)",
     )
     p.add_argument(
@@ -2006,7 +2011,75 @@ def fila_args(sub):
         "--simular",
         action="store_true",
         default=False,
-        help="com 'retry': lista o que tentaria, sem baixar nem mexer na fila",
+        help="com 'adicionar': mostra o que entraria, sem gravar nem consultar o nome; com 'retry': lista o que tentaria, sem baixar nem mexer na fila",
+    )
+    from tidal_dl.auxiliares.atalho import adicionar_args as _adicionar_args_atalho
+
+    _adicionar_args_atalho(p)
+    return p
+
+
+def adicionar_args(sub):
+    """Atalho top-level ``adicionar`` (= ``fila adicionar``), como no ultra-core/qobuz."""
+    p = sub.add_parser(
+        "adicionar",
+        aliases=["add"],
+        usage="tidal-dl adicionar LINK [LINK ...] [--simular] [flags de download]",
+        description=(
+            "Atalho p/ 'tidal-dl fila adicionar': coloca links do Tidal ou "
+            "do Qobuz na fila única compartilhada (a mesma do qobuz-dl e do "
+            "udl), sem pedir login, e confirma em texto puro com o nome "
+            "('[ TIDAL · ÁLBUM ] Artista — Título'; sem nome, o id e o "
+            "motivo curto). Com --perfil NOME o perfil fica gravado no "
+            "item. Flags de download depois do link (ex.: -q 4) ficam "
+            "guardadas no item p/ o programa dono baixar com elas. "
+            "'--simular' mostra o que entraria, sem gravar nem consultar "
+            "o nome. Para baixar a fila: tidal-dl fila baixar (ou dl @fila)."
+        ),
+        help="atalho p/ fila adicionar: coloca links do Tidal/Qobuz na fila única e confirma com o nome",
+    )
+    p.add_argument(
+        "items",
+        nargs="*",
+        metavar="LINK",
+        help="links do Tidal/Qobuz p/ a fila única",
+    )
+    rede = p.add_argument_group("opções de rede")
+    rede.add_argument(
+        "--max-workers",
+        "--concurrency",
+        dest="max_workers",
+        type=int,
+        metavar="N",
+        default=None,
+        help="downloads paralelos (antes do link; depois do link fica guardado no item)",
+    )
+    rede.add_argument(
+        "--segment-workers",
+        type=int,
+        metavar="N",
+        default=None,
+        help="segmentos DASH em paralelo por faixa (antes do link; depois fica guardado)",
+    )
+    rede.add_argument(
+        "--download-parts",
+        type=int,
+        metavar="N",
+        default=None,
+        help="conexões por arquivo BTS inteiro (antes do link; depois fica guardado)",
+    )
+    rede.add_argument(
+        "--limit-rate",
+        dest="limit_rate",
+        metavar="TAXA",
+        default=None,
+        help="limita a velocidade total (antes do link; depois fica guardado no item)",
+    )
+    p.add_argument(
+        "--simular",
+        action="store_true",
+        default=False,
+        help="mostra o que entraria, sem gravar nem consultar o nome",
     )
     from tidal_dl.auxiliares.atalho import adicionar_args as _adicionar_args_atalho
 
@@ -2280,6 +2353,7 @@ def build_parser() -> argparse.ArgumentParser:
         duplicates_args,
         cleanup_args,
         fila_args,
+        adicionar_args,
         sync_db_args,
         watch_args,
         update_args,
