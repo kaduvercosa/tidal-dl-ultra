@@ -602,3 +602,99 @@ def test_consumir_falhos_ao_link_assincrono_renova_marca(f, monkeypatch):
     assert len(resultado.falharam) == 6
     # Marca inicial + renovações durante as consultas lentas.
     assert len(marcas) >= 5
+
+
+def test_cancelar_na_consulta_do_banner_devolve_item_a_falho(f):
+    # Ctrl+C enquanto o banner do retry consulta o nome: item volta
+    # a `.falhou` (tentativas intactas), não fica em `.andamento`
+    # recusando `remover` depois que o comando saiu.
+    import asyncio
+
+    f.registrar_falho(ALBUM, "rede caiu")
+
+    async def ao_link(item, posicao, total):
+        raise asyncio.CancelledError
+
+    async def baixar(item, posicao, total):  # não chega aqui
+        raise AssertionError("download não deveria começar")
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(fila.consumir_falhos(baixar, f, ao_link=ao_link))
+    falhos = f.falhos()
+    assert len(falhos) == 1
+    assert falhos[0].tentativas == 1
+    assert not [n for n in os.listdir(f.dir) if n.endswith(".andamento")]
+
+
+def test_cancelar_no_banner_do_consumidor_devolve_item(f):
+    import asyncio
+
+    f.adicionar(ALBUM)
+
+    async def ao_link(indice, total, esperando):
+        raise asyncio.CancelledError
+
+    async def baixar(links):
+        raise AssertionError("download não deveria começar")
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(fila.consumir(baixar, fila=f, ao_link=ao_link))
+    assert len(f.pendentes()) == 1
+
+
+def test_consulta_de_nome_nao_regrava_config_do_perfil(monkeypatch, tmp_path):
+    # Simulação (e qualquer consulta de nome) lê o config do perfil
+    # do item sem persistir: a autocorreção de container antigo do
+    # a-Shell não regrava o config.ini de outro perfil.
+    from tidal_dl.configuracao.settings import TidalDLSettings
+
+    chamadas = []
+    original = TidalDLSettings.from_config.__func__
+
+    def from_config(cls, config_file, *, persistir=True):
+        chamadas.append(persistir)
+        return original(cls, config_file, persistir=persistir)
+
+    monkeypatch.setattr(
+        TidalDLSettings, "from_config", classmethod(from_config)
+    )
+    fila._ler_credenciais("casa")
+    assert chamadas == [False]
+
+
+def test_proxy_do_perfil_do_item_vence_aplicado_sem_override(monkeypatch):
+    # CLI já aplicou a rede do perfil ativo (sem proxy), mas o item é
+    # do perfil `casa`, que tem o proxy obrigatório p/ a API: a
+    # consulta usa o proxy do item num opener local, sem tocar no
+    # ambiente. Override explícito (--proxy/TIDAL_DL_PROXY) continua
+    # vencendo, via urlopen comum.
+    from tidal_dl.rede import net as rede_net
+
+    for variavel in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "TIDAL_DL_PROXY"):
+        monkeypatch.delenv(variavel, raising=False)
+    monkeypatch.setattr(rede_net, "_proxy_aplicado", True)
+    monkeypatch.setattr(rede_net, "_proxy_explicito", False, raising=False)
+    monkeypatch.setattr(rede_net, "_proxy_aplicado_valor", "", raising=False)
+    abrir = fila._opener_local("127.0.0.1:8080", perfil_explicito=True)
+    manipuladores = getattr(abrir.__self__, "handlers", [])
+    proxies = [
+        h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"
+    ]
+    assert proxies and "127.0.0.1:8080" in str(proxies)
+    assert "HTTPS_PROXY" not in os.environ
+    # Override explícito aplicado: urlopen comum, sem opener local.
+    monkeypatch.setattr(rede_net, "_proxy_explicito", True)
+    abrir_override = fila._opener_local("127.0.0.1:8080", perfil_explicito=True)
+    assert not hasattr(abrir_override, "__self__")
+    # Item sem proxy com proxy do perfil ativo aplicado no ambiente:
+    # consulta direta, não pelo proxy do outro perfil.
+    monkeypatch.setattr(rede_net, "_proxy_explicito", False)
+    monkeypatch.setattr(
+        rede_net, "_proxy_aplicado_valor", "http://ativo:3128"
+    )
+    abrir_direto = fila._opener_local("", perfil_explicito=True)
+    manipuladores = getattr(abrir_direto.__self__, "handlers", [])
+    proxies = [
+        h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"
+    ]
+    assert proxies == []  # sem ProxyHandler: direto, sem o proxy do ambiente

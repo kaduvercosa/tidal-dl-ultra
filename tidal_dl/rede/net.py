@@ -469,6 +469,8 @@ def proxy_efetivo(settings: Any) -> str:
 
 
 _proxy_aplicado = False  # o CLI já resolveu --proxy/config (não é só import)
+_proxy_explicito = False  # override --proxy/TIDAL_DL_PROXY (vence o perfil)
+_proxy_aplicado_valor = ""  # proxy que foi parar no ambiente ("" = nenhum)
 
 
 def proxy_aplicado() -> bool:
@@ -481,6 +483,22 @@ def proxy_aplicado() -> bool:
     return _proxy_aplicado
 
 
+def proxy_explicito() -> bool:
+    """O proxy aplicado veio de override (--proxy/TIDAL_DL_PROXY)?
+
+    Override explícito vence até o proxy do perfil gravado no item
+    da fila; sem ele, o aplicado é só o do perfil ativo e a consulta
+    de nome de um item de outro perfil usa o proxy dele (opener
+    local, sem tocar no ambiente do download).
+    """
+    return _proxy_explicito
+
+
+def proxy_aplicado_valor() -> str:
+    """Proxy que `aplicar_proxy_ambiente` pôs no ambiente ("" = nenhum)."""
+    return _proxy_aplicado_valor
+
+
 def aplicar_proxy_ambiente(settings: Any) -> str:
     """Põe o proxy efetivo em HTTP(S)_PROXY/ALL_PROXY p/ quem lê do ambiente.
 
@@ -488,11 +506,16 @@ def aplicar_proxy_ambiente(settings: Any) -> str:
     fila (urllib) -- o mesmo truque do qobuz (``rede.aplicar_proxy``).
     Devolve o proxy aplicado ("" se nenhum).
     """
-    global _proxy_aplicado
+    global _proxy_aplicado, _proxy_explicito, _proxy_aplicado_valor
     url = proxy_efetivo(settings)
     if url:
         for nome in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
             os.environ[nome] = url
             os.environ[nome.lower()] = url
     _proxy_aplicado = True
+    _proxy_explicito = bool(
+        getattr(settings, "proxy_cli", "")
+        or os.environ.get("TIDAL_DL_PROXY", "").strip()
+    )
+    _proxy_aplicado_valor = url
     return url

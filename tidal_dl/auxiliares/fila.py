@@ -503,30 +503,52 @@ def _proxy_do_ini(perfil: str | None = None) -> str:
         return ""
 
 
-def _opener_local(proxy_ini: str = "") -> Any:
+def _opener_local(proxy_ini: str = "", perfil_explicito: bool = False) -> Any:
     """`urlopen` com o proxy efetivo, sem tocar na configuração global.
 
-    Se o CLI já aplicou o proxy (`--proxy`/`--limit-rate` resolvidos,
-    `rede.net.proxy_aplicado()`), o `urlopen` comum já usa o proxy
-    efetivo do ambiente. Sem isso (porta leve `python3 -m
-    tidal_dl.fila`, retry --simular), a precedência TIDAL_DL_PROXY >
-    proxy do config.ini vale só neste opener: consultar o nome nunca
-    reconfigura a rede do download em andamento. `proxy = off` (e
-    equivalentes) é ausência de proxy explícito, como no validador do
-    programa; proxy socks não é do urllib: consulta direta, sem
-    reconfigurar nada. Só proxy explícito vira opener local; o
-    herdado do sistema o `urlopen` comum já respeita (com NO_PROXY).
+    Precedência: override explícito (--proxy/TIDAL_DL_PROXY, já
+    aplicado pelo CLI no ambiente) > proxy do perfil consultado
+    (`proxy_ini`; com ``perfil_explicito``, o gravado no item da
+    fila) > herdado do sistema. O CLI aplicar a rede do perfil
+    ATIVO não apaga o proxy do perfil do item: sem override, ele
+    vale só neste opener local (e item sem proxy não consulta pelo
+    proxy que o perfil ativo pôs no ambiente). Sem CLI (porta leve
+    `python3 -m tidal_dl.fila`, retry --simular), TIDAL_DL_PROXY >
+    config.ini, também só neste opener: consultar o nome nunca
+    reconfigura a rede do download em andamento nem o
+    `--limit-rate`. `proxy = off` (e equivalentes) é ausência de
+    proxy, como no validador do programa; proxy socks não é do
+    urllib: consulta direta. O herdado do sistema o `urlopen` comum
+    já respeita (com NO_PROXY).
     """
+    comum = lambda pedido, timeout: urllib.request.urlopen(pedido, timeout=timeout)  # noqa: E731
     modulo_rede = sys.modules.get("tidal_dl.rede.net")
-    if modulo_rede is not None and getattr(modulo_rede, "proxy_aplicado", lambda: False)():
-        return lambda pedido, timeout: urllib.request.urlopen(pedido, timeout=timeout)
-    proxy = os.environ.get("TIDAL_DL_PROXY", "").strip() or proxy_ini.strip()
-    if proxy.lower() in ("0", "off", "no", "none", "sem", "false"):
-        proxy = ""
+
+    def _da_rede(nome: str, padrao: Any) -> Any:
+        if modulo_rede is None:
+            return padrao
+        return getattr(modulo_rede, nome, lambda: padrao)()
+
+    aplicado = bool(_da_rede("proxy_aplicado", False))
+    explicito = bool(_da_rede("proxy_explicito", False))
+    proxy_env = os.environ.get("TIDAL_DL_PROXY", "").strip()
+    if aplicado and (explicito or proxy_env):
+        return comum  # override global já está no ambiente
+    ini = proxy_ini.strip()
+    sem_proxy = ini.lower() in ("", "0", "off", "no", "none", "sem", "false")
+    if aplicado and perfil_explicito and sem_proxy:
+        # Item sem proxy: não usar o que o perfil ativo pôs no
+        # ambiente; sem nada aplicado, o herdado do sistema vale.
+        if _da_rede("proxy_aplicado_valor", ""):
+            return urllib.request.build_opener(
+                urllib.request.ProxyHandler({})
+            ).open
+        return comum
+    proxy = proxy_env or ("" if sem_proxy else ini)
     if proxy and "://" not in proxy:
         proxy = f"http://{proxy}"
     if not proxy.lower().startswith(("http://", "https://")):
-        return lambda pedido, timeout: urllib.request.urlopen(pedido, timeout=timeout)
+        return comum
     manipulador = urllib.request.ProxyHandler({"http": proxy, "https": proxy})
     return urllib.request.build_opener(manipulador).open
 
@@ -543,7 +565,12 @@ def _ler_credenciais(perfil: str | None = None) -> tuple[str, str]:
         from tidal_dl.configuracao.settings import TidalDLSettings
 
         caminhos = get_config_paths(perfil=perfil)
-        settings = TidalDLSettings.from_config(caminhos["config_file"])
+        # persistir=False: consultar nome (simulação incluída) nunca
+        # regrava o config.ini do perfil -- nem a autocorreção de
+        # container antigo do a-Shell.
+        settings = TidalDLSettings.from_config(
+            caminhos["config_file"], persistir=False
+        )
         store = CredentialStore(
             caminhos["credentials_file"],
             use_keyring=not settings.disable_keyring,
@@ -623,7 +650,9 @@ def _renovar_token(perfil: str | None = None) -> tuple[str, str]:
     from tidal_dl.rede.net import create_client, proxy_efetivo
 
     caminhos = get_config_paths(perfil=perfil)
-    settings = TidalDLSettings.from_config(caminhos["config_file"])
+    settings = TidalDLSettings.from_config(
+        caminhos["config_file"], persistir=False
+    )
     store = CredentialStore(
         caminhos["credentials_file"],
         use_keyring=not settings.disable_keyring,
@@ -750,7 +779,9 @@ def _buscar_nome_api(
     token, pais = _ler_credenciais(perfil)
     if not token and abrir is None:
         return None, "sem login neste perfil (rode: tidal-dl login)"
-    abrir_req = abrir or _opener_local(_proxy_do_ini(perfil))
+    abrir_req = abrir or _opener_local(
+        _proxy_do_ini(perfil), perfil_explicito=perfil is not None
+    )
     fim = time.monotonic() + prazo
 
     def restante() -> float:
@@ -2635,9 +2666,14 @@ async def consumir(
             esperando = len(restantes) + f.contar_pendentes()
             total = resultado.links + esperando
             if ao_link is not None:
-                aviso = ao_link(resultado.links, total, esperando)
-                if inspect.isawaitable(aviso):
-                    await aviso
+                try:
+                    aviso = ao_link(resultado.links, total, esperando)
+                    if inspect.isawaitable(aviso):
+                        await aviso
+                except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+                    if item is not None:
+                        f.devolver(item)  # não foi baixado: continua na fila
+                    raise
             antes = problemas() if problemas is not None else 0
             motivo = ""
             programa = item.dono if item is not None else (programa_do_link(link) or PROGRAMA_TIDAL)
@@ -2790,9 +2826,19 @@ async def consumir_falhos(
                 continue  # sumiu/foi pego por outra porta: segue
             resultado.links += 1
             if ao_link is not None:
-                aviso = ao_link(item, posicao, total)
-                if inspect.isawaitable(aviso):
-                    await aviso
+                try:
+                    aviso = ao_link(item, posicao, total)
+                    if inspect.isawaitable(aviso):
+                        await aviso
+                except (asyncio.CancelledError, KeyboardInterrupt):
+                    # Ctrl+C na consulta de nome do banner: volta a
+                    # falho sem somar tentativa (não fica em
+                    # andamento recusando `remover`).
+                    f.devolver_falho(item)
+                    resultado.cancelado = True
+                    resultado.codigo = 130
+                    resultado.falhos.append(item)
+                    raise
             antes = problemas() if problemas is not None else 0
             motivo = ""
             try:
