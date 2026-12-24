@@ -2818,6 +2818,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     track_format=getattr(args, "track_format", None) or settings.track_format,
                     artists_with_comma=nomes_com_virgula(settings),
                     video_directory=settings.video_directory,
+                    db_path=paths["tidal_db"],
                 )
             if kind in ("artists", "sync-db", "watch"):
                 # API sob demanda: só cria TidalDL (e exige login) se o

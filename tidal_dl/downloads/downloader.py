@@ -6230,7 +6230,13 @@ class Downloader:
             # (resumo + [INCOMPLETE] no álbum), não a morte do álbum.
             os.makedirs(dest_dir, exist_ok=True)
             base = self.video_filename(video)
+            registro_sem_arquivo = False
             if self.db_path:
+                # Registro cru antes do is_downloaded (que descarta
+                # caminho sumido): ele prova que o vídeo já foi baixado
+                # e o arquivo pode ter sido movido pelo organize.
+                registro = await asyncio.to_thread(dbm.get_record, self.db_path, video.id, "video")
+                registro_sem_arquivo = bool(registro and registro.get("saved_path"))
                 saved = await dbm.a_is_downloaded(self.db_path, video.id, "video")
                 if saved and os.path.isfile(saved):
                     ui.skip(f"Pulando: {label} (já existe)")
@@ -6240,6 +6246,35 @@ class Downloader:
                         success=True,
                         skipped=True,
                         path=saved,
+                    )
+            # Defesa (devin PR #163): arquivo já no destino com o mesmo
+            # TIDALVIDEOID (ex.: organize moveu e o banco apontava p/ o
+            # caminho antigo) é reaproveitado, nunca sobrescrito.
+            esperado = os.path.join(dest_dir, f"{base}.mp4")
+            if registro_sem_arquivo and os.path.isfile(esperado) and not os.path.islink(esperado):
+                try:
+                    from mutagen.mp4 import MP4 as _MP4
+
+                    _tags = _MP4(esperado).tags or {}
+                    _valor = _tags.get("----:com.apple.iTunes:TIDALVIDEOID")
+                    if isinstance(_valor, (list, tuple)):
+                        _valor = _valor[0] if _valor else None
+                    if isinstance(_valor, bytes):
+                        _valor = _valor.decode("utf-8", "replace")
+                except Exception:
+                    _valor = None
+                if str(_valor or "").strip() == str(video.id):
+                    if self.db_path:
+                        await dbm.a_mark_downloaded(
+                            self.db_path, video.id, "video", quality=0, saved_path=esperado
+                        )
+                    ui.skip(f"Pulando: {label} (já existe)")
+                    return TrackResult(
+                        video.id,
+                        video.full_title,
+                        success=True,
+                        skipped=True,
+                        path=esperado,
                     )
             if not video.available:
                 raise NonStreamable("vídeo indisponível na sua região/conta")

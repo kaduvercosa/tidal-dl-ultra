@@ -931,6 +931,20 @@ def _plan_moves(
                 primeira = relativo.split(os.sep, 1)[0].casefold()
                 if primeira in _PASTAS_PLAYLIST:
                     continue  # vídeo de playlist fica onde a playlist pôs
+                if primeira in ("artists", "albums"):
+                    # Já organizado: a tag unida não guarda o papel MAIN,
+                    # então recalcular pelo 1º nome tiraria o clipe da
+                    # pasta certa quando um convidado vem primeiro
+                    # (devin PR #163). Migração é só p/ solto/fora.
+                    audit[key(source)] = {
+                        "source": source,
+                        "destination": source,
+                        "source_dir": os.path.dirname(source),
+                        "status": "unchanged",
+                        "tipo_item": "video",
+                        "_root": key(source),
+                    }
+                    continue
                 video_root_key = key(source)
                 destination = os.path.abspath(
                     _destino_video_organize(root, source, tags_video[source], artists_with_comma)
@@ -951,6 +965,7 @@ def _plan_moves(
                         "source": source,
                         "destination": destination,
                         "tipo": "video",
+                        "video_id": tags_video[source].get("TIDALVIDEOID", ""),
                         "_root": video_root_key,
                         "_album_dir": os.path.dirname(destination),
                     }
@@ -1261,6 +1276,33 @@ def _plan_moves(
                 "álbum bloqueado para não quebrar o link",
             }
         )
+
+    # Link simbólico apontando p/ vídeo que seria movido quebraria
+    # (mesma proteção das faixas, devin PR #163): bloqueia só o vídeo.
+    videos_planejados = {
+        key(os.path.realpath(item["source"])): item for item in planned if item["tipo"] == "video"
+    }
+    if videos_planejados:
+        for atual, dirs, arquivos in os.walk(root):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d != JOURNAL_DIRNAME]
+            for nome in arquivos:
+                caminho_link = os.path.join(atual, nome)
+                if not os.path.islink(caminho_link):
+                    continue
+                alvo_video = videos_planejados.get(key(os.path.realpath(caminho_link)))
+                if alvo_video is None or alvo_video["_root"] in blocked_roots:
+                    continue
+                if _so_muda_caixa(alvo_video["source"], alvo_video["destination"]):
+                    continue
+                blocked_roots.add(alvo_video["_root"])
+                errors.append(
+                    {
+                        "source": caminho_link,
+                        "reason": "link simbólico aponta para vídeo que seria "
+                        f"movido ({os.path.basename(alvo_video['source'])}); "
+                        "vídeo bloqueado para não quebrar o link",
+                    }
+                )
 
     # Conflitos: dois arquivos para o mesmo destino (caixa-insensível, p/
     # Windows/APFS), destino ocupado por quem não está no plano, ou a
@@ -1693,6 +1735,27 @@ def undo_run(base_dir: str, run_id: str | None = None, *, dry_run: bool = False)
     except (OSError, ValueError):
         return None
     counts = _rollback_moves(run_dir, journal, dry_run=dry_run)
+    db_path = journal.get("db_path")
+    if not dry_run and isinstance(db_path, str) and db_path:
+        # Vídeo restaurado: o registro volta a apontar p/ a origem
+        # (só o que apontava p/ o destino do organize, devin PR #163).
+        from tidal_dl.biblioteca import db as _db
+
+        for entry in journal.get("moves") or []:
+            if entry.get("tipo") != "video" or not entry.get("video_id"):
+                continue
+            if entry.get("undo_state") != "undone":
+                continue
+            try:
+                _db.atualizar_caminho(
+                    db_path,
+                    entry["video_id"],
+                    "video",
+                    str(entry["destination"]),
+                    str(entry["source"]),
+                )
+            except Exception:
+                logger.debug("undo: banco não atualizado p/ %s", entry.get("source"), exc_info=True)
     return {"run": selected, **counts}
 
 
@@ -1817,6 +1880,7 @@ def organize_directory(
     show_files: bool = False,
     artists_with_comma: Any = (),
     organizar_videos: bool | None = None,
+    db_path: str | None = None,
 ) -> dict[str, Any]:
     root = os.path.abspath(os.path.expanduser(root))
     if not os.path.isdir(root):
@@ -1903,6 +1967,7 @@ def organize_directory(
     ]
     journal = {
         "root": root,
+        "db_path": db_path or "",
         "started": time.time(),
         "status": "em_andamento",
         "moves": entries,
@@ -1939,6 +2004,25 @@ def organize_directory(
         journal["pastas_mantidas"] = report["pastas_mantidas"]
         journal["status"] = "concluida"
         _save_journal(run_dir, journal)
+        if db_path:
+            # Registro do vídeo acompanha o arquivo movido; sem isto o
+            # próximo download procurava o caminho antigo e sobrescrevia
+            # o MP4 já organizado (devin PR #163).
+            from tidal_dl.biblioteca import db as _db
+
+            for entry in entries:
+                if entry.get("tipo") != "video" or not entry.get("video_id"):
+                    continue
+                try:
+                    _db.atualizar_caminho(
+                        db_path,
+                        entry["video_id"],
+                        "video",
+                        str(entry["source"]),
+                        str(entry["destination"]),
+                    )
+                except Exception:
+                    logger.debug("organize: banco não atualizado p/ %s", entry.get("source"), exc_info=True)
     except BaseException:
         temp_journal = journal if run_dir else {**journal, "status": "interrompida"}
         for entry in entries:
@@ -2085,6 +2169,7 @@ async def cmd_organize(
     track_format: str,
     artists_with_comma: Any = (),
     video_directory: str | None = None,
+    db_path: str | None = None,
 ) -> int:
     if getattr(arguments, "undo_list", False):
         runs = list_runs(journal_base)
@@ -2202,6 +2287,12 @@ async def cmd_organize(
     raizes: list[tuple[str, bool | None]] = [(target, True if target_e_video else None)]
     if segunda_raiz:
         raizes.append((segunda_raiz, True))
+    if segunda_raiz and not os.path.isdir(target_abs):
+        # Biblioteca só de vídeos: raiz de áudio ainda não criada não
+        # impede arrumar a de vídeos (devin PR #163). Pasta explícita
+        # inválida continua erro (segunda_raiz só existe sem DIR).
+        ui.warn(f"Pasta de músicas ainda não existe ({target_abs}); organizando só os vídeos.")
+        raizes = [(segunda_raiz, True)]
     erros_total = 0
     for raiz, organizar_videos in raizes:
         try:
@@ -2216,6 +2307,7 @@ async def cmd_organize(
                 show_files=bool(getattr(arguments, "show_files", False)),
                 artists_with_comma=artists_with_comma,
                 organizar_videos=organizar_videos,
+                db_path=db_path,
             )
         except (OSError, ValueError) as exc:
             if isinstance(exc, (FileNotFoundError, NotADirectoryError)):

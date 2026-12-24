@@ -71,6 +71,26 @@ def remove_record(
     return _dedup.remove_record(path, item_id, media_type, quality)
 
 
+def atualizar_caminho(
+    path: str, item_id: Any, media_type: str, caminho_antigo: str, caminho_novo: str
+) -> int:
+    """Atualiza ``saved_path`` só do registro que apontava p/ o antigo.
+
+    Usado pelo organize ao mover vídeo conhecido (e no undo, ao
+    restaurar): registro de outra cópia do mesmo ID não é tocado.
+    Devolve quantos registros mudaram.
+    """
+    if not os.path.isfile(path):
+        return 0
+    _garantir_schema(path)
+    with sqlite3.connect(path) as conn:
+        cursor = conn.execute(
+            "UPDATE downloads SET saved_path=? WHERE id=? AND media_type=? AND saved_path=?",
+            (caminho_novo, str(item_id), media_type, caminho_antigo),
+        )
+        return int(cursor.rowcount or 0)
+
+
 def purge(path: str) -> int:
     _garantir_schema(path)
     return _dedup.purge(path)

@@ -287,3 +287,94 @@ def test_cmd_organize_padrao_arruma_raiz_de_videos(tmp_path):
     assert codigo == 0
     assert (videos / "Artists" / "Artist" / solto.name).is_file()
     assert not solto.exists()
+
+
+def test_organize_atualiza_banco_e_undo_restaura(tmp_path):
+    from tidal_dl import db
+
+    root = tmp_path / "Videos"
+    solto = _video_tagged(root / "Artist - Music Video (2023) [TIDAL ID 99].mp4")
+    db_path = str(tmp_path / "t.db")
+    db.mark_downloaded(db_path, 99, "video", quality=0, saved_path=str(solto))
+    resultado = _organize(root, tmp_path, db_path=db_path)
+    destino = root / "Artists" / "Artist" / solto.name
+    assert destino.is_file()
+    assert db.is_downloaded(db_path, 99, "video") == str(destino)
+    undo_run(str(tmp_path / "config"), resultado["run_id"])
+    assert solto.is_file()
+    assert db.is_downloaded(db_path, 99, "video") == str(solto)
+
+
+def test_cmd_organize_so_videos_sem_pasta_de_musicas(tmp_path):
+    videos = tmp_path / "Videos"
+    solto = _video_tagged(videos / "Artist - Music Video (2023) [TIDAL ID 99].mp4")
+    args = SimpleNamespace(
+        DIR=None,
+        dry_run=False,
+        no_undo=False,
+        include_playlists=False,
+        show_files=False,
+        undo=None,
+        undo_list=False,
+    )
+    codigo = run(
+        cmd_organize(
+            args,
+            directory=str(tmp_path / "Musicas"),  # ainda não existe
+            journal_base=str(tmp_path / "config"),
+            folder_format="{album_artist} - {album_title} ({year})",
+            track_format="{track_title}",
+            video_directory=str(videos),
+        )
+    )
+    assert codigo == 0
+    assert (videos / "Artists" / "Artist" / solto.name).is_file()
+
+
+def test_organize_nao_reclassifica_video_ja_em_artists(tmp_path):
+    root = tmp_path / "Videos"
+    # Tag unida com convidado primeiro; pasta certa é a do principal.
+    certo = _video_tagged(
+        root / "Artists" / "Artist" / "Artist - Music Video (2023) [TIDAL ID 99].mp4",
+        artist="Guest, Artist",
+    )
+    resultado = _organize(root, tmp_path)
+    assert resultado["videos"] == 0 and resultado["errors"] == 0
+    assert certo.is_file()
+    assert not (root / "Artists" / "Guest").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symlink sem privilégio no Windows")
+def test_organize_nao_quebra_link_para_video(tmp_path):
+    root = tmp_path / "Videos"
+    solto = _video_tagged(root / "Artist - Music Video (2023) [TIDAL ID 99].mp4")
+    link = root / "Favorito.mp4"
+    link.symlink_to(solto.name)
+    resultado = _organize(root, tmp_path)
+    assert resultado["videos"] == 0 and resultado["errors"] >= 1
+    assert any("link simbólico" in e["reason"] for e in resultado["error_details"])
+    assert solto.is_file() and link.resolve() == solto.resolve()
+
+
+def test_video_direto_reaproveita_arquivo_no_destino_sem_sobrescrever(tmp_path):
+    dl, _ = make(tmp_path, handler=_handler(VIDEO_BASE))
+    res1 = run(dl.download_video(99))
+    destino = res1.tracks[0].path
+    conteudo = open(destino, "rb").read()
+    # Banco passa a apontar p/ caminho antigo inexistente (organize
+    # antigo): o arquivo no destino não pode ser sobrescrito.
+    from tidal_dl import db
+
+    db.mark_downloaded(
+        str(tmp_path / "t.db"),
+        99,
+        "video",
+        quality=0,
+        saved_path=str(tmp_path / "Videos" / os.path.basename(destino)),
+    )
+    dl2, _ = make(tmp_path, handler=_handler(VIDEO_BASE))
+    dl2.db_path = dl.db_path
+    res2 = run(dl2.download_video(99))
+    assert res2.skipped and res2.tracks[0].path == destino
+    assert open(destino, "rb").read() == conteudo
+    assert db.is_downloaded(str(tmp_path / "t.db"), 99, "video") == destino
