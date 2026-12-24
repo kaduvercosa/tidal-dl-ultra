@@ -103,23 +103,68 @@ def check_modules() -> list[Check]:
     return out
 
 
-def check_binaries() -> list[Check]:
+def check_binaries(ffmpeg_location: str = "") -> list[Check]:
+    from tidal_dl.auxiliares.ffmpeg import descobrir_ffmpeg, sondar_ffmpeg
     from tidal_dl.auxiliares.utils import encontrar_binario
 
     checks = []
-    path = encontrar_binario("ffmpeg")
-    if path:
-        checks.append(
-            Check(PASS, "ffmpeg", path + " (opcional: plano B do remux e inspect --completo/espectral)")
-        )
+    info = descobrir_ffmpeg(ffmpeg_location)
+    if info.caminho:
+        sonda = sondar_ffmpeg(info)
+        if sonda.motivo:
+            checks.append(Check(WARN, "ffmpeg", f"{info.caminho}: {sonda.motivo}"))
+        else:
+            faltam = sonda.faltantes(
+                muxers=["flac", "mp4", "null", "f32le"],
+                demuxers=["mov", "mpegts"],
+                filtros=["ebur128"],
+                decodificadores=["flac", "aac", "mp3"],
+                codificadores=["pcm_f32le"],
+            )
+            detalhe = (
+                f"{info.caminho} (origem: {info.origem or 'PATH'}; "
+                f"versão {sonda.versao or 'desconhecida'}; opcional: plano B "
+                "do remux, --verify-download e inspect --completo/espectral)"
+            )
+            if faltam:
+                checks.append(
+                    Check(
+                        WARN,
+                        "ffmpeg",
+                        detalhe + f"; esta build não tem {', '.join(faltam)} -- "
+                        "o recurso afetado degrada como indisponível, sem "
+                        "marcar áudio como corrompido",
+                    )
+                )
+            else:
+                checks.append(Check(PASS, "ffmpeg", detalhe))
+        if info.ffprobe:
+            versao_probe = f"versão {sonda.ffprobe_versao}; " if sonda.ffprobe_versao else ""
+            checks.append(Check(PASS, "ffprobe", f"{info.ffprobe} ({versao_probe}ao lado do ffmpeg)"))
+        else:
+            checks.append(
+                Check(
+                    WARN,
+                    "ffprobe",
+                    "não encontrado ao lado do ffmpeg, no PATH nem em "
+                    "$APPDIR/bin (só diagnóstico; o programa não exige)",
+                )
+            )
     else:
+        # Explícito inválido ou só-wasm é WARN (o usuário apontou algo
+        # que não serve); ausência simples continua PASS, é opcional.
+        nivel = WARN if (ffmpeg_location or info.wasm) else PASS
         checks.append(
             Check(
-                PASS,
+                nivel,
                 "ffmpeg",
-                "ausente (ok: remux FLAC e vídeo TS->MP4 em Python puro; inspect --completo/espectral degradam com aviso)",
+                f"{info.motivo_indisponivel()} (ok: remux FLAC e vídeo "
+                "TS->MP4 em Python puro; --verify-download e inspect "
+                "--completo/espectral degradam com aviso)",
             )
         )
+    if info.aviso_wasm and info.caminho:
+        checks.append(Check(WARN, "ffmpeg.wasm", info.aviso_wasm))
     # fpcalc (Chromaprint): só o --find-duplicates usa, e degrada sem ele
     # -- WARN como no doctor do qobuz, nunca FAIL.
     fpcalc = encontrar_binario("fpcalc")
@@ -510,13 +555,14 @@ def run_checks(
     use_keyring: bool = False,
     completo: bool = False,
     fila_dir: Optional[str] = None,
+    ffmpeg_location: str = "",
 ) -> list[Check]:
     results: list[Check] = [check_python()]
     results += check_platform()
     if completo:
         results += check_crossplatform(fila_dir)
     results += check_modules()
-    results += check_binaries()
+    results += check_binaries(ffmpeg_location)
     results += check_config(config_file)
     if credentials_file:
         results += check_credentials(credentials_file, use_keyring=use_keyring)

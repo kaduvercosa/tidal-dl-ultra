@@ -2681,6 +2681,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     raise
             if getattr(args, "interactive_layout", None):
                 settings.interactive_layout = args.interactive_layout
+            if getattr(args, "ffmpeg_location", None):
+                settings.ffmpeg_location = args.ffmpeg_location
             if settings.accent_color:
                 ui.configure(accent=settings.accent_color)
             ui.configure(layout_interativo=settings.interactive_layout)
@@ -2770,12 +2772,16 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     try:
                         await tidal.initialize()
                     except AuthenticationError:
-                        return await cmd_inspect(args, directory=directory)
+                        return await cmd_inspect(
+                            args, directory=directory, ffmpeg_location=settings.ffmpeg_location
+                        )
                     try:
-                        return await cmd_inspect(args, directory=directory, api=tidal.api)
+                        return await cmd_inspect(
+                            args, directory=directory, api=tidal.api, ffmpeg_location=settings.ffmpeg_location
+                        )
                     finally:
                         await tidal.aclose()
-                return await cmd_inspect(args, directory=directory)
+                return await cmd_inspect(args, directory=directory, ffmpeg_location=settings.ffmpeg_location)
             if kind == "tags":
                 from tidal_dl.tags.tags_cmd import cmd_tags
 
@@ -2883,6 +2889,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     use_keyring=not settings.disable_keyring,
                     completo=bool(getattr(args, "completo", False)),
                     fila_dir=paths.get("fila_dir"),
+                    ffmpeg_location=settings.ffmpeg_location,
                 )
                 if getattr(args, "json", False):
                     saida = doctor.to_json(results)

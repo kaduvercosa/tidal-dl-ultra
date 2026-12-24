@@ -30,7 +30,7 @@ import re
 import tempfile
 import threading
 import time
-from collections.abc import Awaitable, Iterable
+from collections.abc import Awaitable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Callable, Optional
@@ -66,13 +66,20 @@ from tidal_dl.apple.cover import (
 )
 from tidal_dl.auxiliares import events, executores, postprocess, vigia
 from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
+from tidal_dl.auxiliares.ffmpeg import (
+    DECODER_POR_EXTENSAO,
+    InfoFFmpeg,
+    descobrir_ffmpeg,
+    executar_async,
+    motivo_feature_ausente,
+    sondar_ffmpeg,
+)
 from tidal_dl.auxiliares.utils import (
     animated_cover_url,
     cover_url,
     deduplicar_pastas,
     default_download_folder,
     default_video_folder,
-    encontrar_binario,
     human_size,
     normalizar_pasta_download,
     remove_quiet,
@@ -1021,6 +1028,7 @@ class Downloader:
         # config; a precedência flag>config já veio das settings).
         rede.configurar_limite(settings.limit_rate)
         self._warned_verify = False
+        self._warned_ffmpeg_wasm = False
         # Pipeline: semáforos de rede/pós-processamento da rodada atual.
         self._sem_rede: Optional[asyncio.Semaphore] = None
         self._sem_pos: Optional[asyncio.Semaphore] = None
@@ -1790,59 +1798,85 @@ class Downloader:
             raise DownloadError("download vazio")
         return state["bytes"]
 
-    async def _ffmpeg_remux(self, src: str, dst: str) -> bool:
-        exe = encontrar_binario("ffmpeg")
-        if not exe:
-            return False
-        proc = None
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                exe,
-                "-loglevel",
-                "error",
-                "-y",
-                "-i",
-                src,
-                "-c:a",
-                "copy",
-                "-vn",
-                "-f",
-                "flac",
-                dst,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
+    def _info_ffmpeg(self) -> InfoFFmpeg:
+        """Descoberta do ffmpeg da sessão + aviso wasm×nativo (1×).
+
+        O aviso só sai quando o ffmpeg é de fato acionado (remux/
+        verify), não em todo download que nem precisou dele.
+        """
+        info = descobrir_ffmpeg(getattr(self.settings, "ffmpeg_location", "") or "")
+        if info.aviso_wasm and info.caminho and not self._warned_ffmpeg_wasm:
+            ui.warn(info.aviso_wasm)
+            self._warned_ffmpeg_wasm = True
+        return info
+
+    async def _sonda_ffmpeg(self, info: InfoFFmpeg):
+        # Sonda é subprocesso síncrono cacheado: fora do laço p/ a
+        # vigia de demora e a rede não travarem na primeira chamada.
+        return await executores.rodar("pos", sondar_ffmpeg, info)
+
+    async def _ffmpeg_remux(self, src: str, dst: str) -> tuple[bool, str]:
+        """Remux DASH->FLAC via ffmpeg; (ok, motivo quando não)."""
+        info = self._info_ffmpeg()
+        if not info.caminho:
+            return False, info.motivo_indisponivel()
+        sonda = await self._sonda_ffmpeg(info)
+        motivo = sonda.motivo_faltantes("o remux para FLAC", muxers=["flac"], demuxers=["mov"])
+        if motivo:
+            logger.debug("%s", motivo)
+            return False, motivo
+        async with vigiar_async("convertendo áudio", motivo="processando"):
+            resultado = await executar_async(
+                [
+                    info.caminho,
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-i",
+                    src,
+                    "-c:a",
+                    "copy",
+                    "-vn",
+                    "-f",
+                    "flac",
+                    dst,
+                ],
+                timeout=FFMPEG_TIMEOUT,
+                nostdin=True,
             )
-            async with vigiar_async("convertendo áudio", motivo="processando"):
-                await asyncio.wait_for(proc.wait(), timeout=FFMPEG_TIMEOUT)
-        except asyncio.TimeoutError:
+        if resultado.timeout:
             logger.debug("ffmpeg travou por mais de %ss; abortado", FFMPEG_TIMEOUT)
-            if proc is not None:
-                with contextlib.suppress(ProcessLookupError):
-                    proc.kill()
-                with contextlib.suppress(Exception):
-                    await proc.wait()
             remove_quiet(dst)
-            return False
-        except (OSError, NotImplementedError) as exc:
-            logger.debug("ffmpeg indisponível: %s", exc)
-            return False
-        if proc.returncode != 0 or not os.path.exists(dst) or os.path.getsize(dst) == 0:
-            logger.debug("ffmpeg falhou no remux de áudio (código %s)", proc.returncode)
+            return False, f"ffmpeg passou do prazo de {FFMPEG_TIMEOUT}s no remux e foi encerrado"
+        if not resultado.ok or not os.path.exists(dst) or os.path.getsize(dst) == 0:
+            motivo = (
+                motivo_feature_ausente(resultado, "o remux para FLAC")
+                or f"ffmpeg falhou no remux de áudio: {resultado.motivo_curto()}"
+            )
+            logger.debug("%s (código %s)", motivo, resultado.returncode)
             remove_quiet(dst)
-            return False
-        return True
+            return False, motivo
+        return True, ""
 
     async def _remux_flac(self, src: str, dst: str) -> dict:
         mode = self.settings.remux
+        erro_python = ""
         if mode in ("auto", "python"):
             try:
                 return await executores.rodar("pos", fmp4.remux_fmp4_flac, src, dst)
             except DownloadError as exc:
                 if mode == "python":
                     raise
+                erro_python = str(exc)
                 logger.debug("remux Python falhou (%s); tentando ffmpeg", exc)
-        if mode in ("auto", "ffmpeg") and await self._ffmpeg_remux(src, dst):
-            return {}
+        if mode in ("auto", "ffmpeg"):
+            ok, motivo_ffmpeg = await self._ffmpeg_remux(src, dst)
+            if ok:
+                return {}
+            detalhe = f"ffmpeg: {motivo_ffmpeg}"
+            if erro_python:
+                detalhe = f"remux Python: {erro_python}; {detalhe}"
+            raise DownloadError(f"não foi possível converter o stream para FLAC ({detalhe})")
         raise DownloadError("não foi possível converter o stream para FLAC (remux Python e ffmpeg falharam)")
 
     async def _capa_apple(
@@ -3379,50 +3413,61 @@ class Downloader:
     async def _verificar_audio(self, caminho: str, label: str) -> bool:
         """``--verify-download``: decodifica o arquivo inteiro com ffmpeg.
 
-        Sem ffmpeg: avisa uma vez e mantém o arquivo (verificação é
-        opcional, não pode virar falha). Com ffmpeg e erro de decode:
-        False — quem chama renomeia para ``.corrupt`` e trata como falha.
+        Sem ffmpeg (ou build sem o decoder/muxer necessário): avisa uma
+        vez com o motivo e mantém o arquivo -- verificação é opcional
+        e feature ausente nunca vira "áudio corrompido". Com ffmpeg e
+        erro de decode (``-xerror``: o primeiro erro já derruba):
+        False — quem chama trata como falha. Timeout/cancelamento
+        mata o filho (terminate -> kill, no helper).
         """
-        exe = encontrar_binario("ffmpeg")
-        if not exe:
+        info = self._info_ffmpeg()
+        if not info.caminho:
             if not self._warned_verify:
-                ui.warn("--verify-download: ffmpeg não encontrado; arquivos mantidos sem verificação.")
+                ui.warn(
+                    "--verify-download indisponível: "
+                    f"{info.motivo_indisponivel()}; arquivos mantidos sem verificação."
+                )
                 self._warned_verify = True
             return True
-        proc = None
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                exe,
-                "-v",
-                "error",
-                "-i",
-                caminho,
-                "-f",
-                "null",
-                "-",
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.PIPE,
+        sonda = await self._sonda_ffmpeg(info)
+        decoder = DECODER_POR_EXTENSAO.get(os.path.splitext(caminho)[1].lower())
+        motivo = sonda.motivo_faltantes(
+            "a verificação",
+            muxers=["null"],
+            decodificadores=[decoder] if decoder else [],
+        )
+        if motivo:
+            if not self._warned_verify:
+                ui.warn(f"--verify-download: {motivo}; arquivos mantidos sem verificação.")
+                self._warned_verify = True
+            return True
+        async with vigiar_async("verificando áudio", motivo="processando"):
+            resultado = await executar_async(
+                [
+                    info.caminho,
+                    "-v",
+                    "error",
+                    "-xerror",
+                    "-i",
+                    caminho,
+                    "-f",
+                    "null",
+                    "-",
+                ],
+                timeout=FFMPEG_TIMEOUT,
+                nostdin=True,
             )
-            async with vigiar_async("verificando áudio", motivo="processando"):
-                _saida, erro = await asyncio.wait_for(proc.communicate(), timeout=FFMPEG_TIMEOUT)
-        except asyncio.TimeoutError:
-            if proc is not None:
-                with contextlib.suppress(ProcessLookupError):
-                    proc.kill()
-                with contextlib.suppress(Exception):
-                    await proc.wait()
+        if resultado.timeout:
             ui.warn(f"{label}: verificação passou do prazo; arquivo mantido")
             return True
-        except (OSError, NotImplementedError) as exc:
-            if not self._warned_verify:
-                ui.warn(f"--verify-download indisponível aqui ({exc}); mantendo arquivos.")
-                self._warned_verify = True
-            return True
-        if proc.returncode != 0:
-            detalhe = erro.decode("utf-8", "replace").strip().splitlines()
-            ui.error(
-                f"{label}: áudio corrompido na verificação" + (f" ({detalhe[-1][:120]})" if detalhe else "")
-            )
+        if resultado.returncode != 0:
+            motivo = motivo_feature_ausente(resultado, "a verificação")
+            if motivo:
+                if not self._warned_verify:
+                    ui.warn(f"--verify-download: {motivo}; arquivos mantidos sem verificação.")
+                    self._warned_verify = True
+                return True
+            ui.error(f"{label}: áudio corrompido na verificação ({resultado.motivo_curto(120)})")
             return False
         return True
 
@@ -6108,46 +6153,48 @@ class Downloader:
         )
         return result
 
-    async def _ffmpeg_remux_generic(self, src: str, dst: str, *, extra: list[str] = ()) -> bool:
-        exe = encontrar_binario("ffmpeg")
-        if not exe:
-            return False
-        proc = None
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                exe,
-                "-loglevel",
-                "error",
-                "-y",
-                "-i",
-                src,
-                "-c",
-                "copy",
-                *extra,
-                dst,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
+    async def _ffmpeg_remux_generic(
+        self, src: str, dst: str, *, extra: Sequence[str] = ()
+    ) -> tuple[bool, str]:
+        """Remux genérico (TS->MP4) via ffmpeg; (ok, motivo quando não)."""
+        info = self._info_ffmpeg()
+        if not info.caminho:
+            return False, info.motivo_indisponivel()
+        sonda = await self._sonda_ffmpeg(info)
+        motivo = sonda.motivo_faltantes("o remux de vídeo", muxers=["mp4"], demuxers=["mpegts"])
+        if motivo:
+            logger.debug("%s", motivo)
+            return False, motivo
+        async with vigiar_async("convertendo vídeo", motivo="processando"):
+            resultado = await executar_async(
+                [
+                    info.caminho,
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-i",
+                    src,
+                    "-c",
+                    "copy",
+                    *extra,
+                    dst,
+                ],
+                timeout=FFMPEG_TIMEOUT,
+                nostdin=True,
             )
-            async with vigiar_async("convertendo áudio", motivo="processando"):
-                await asyncio.wait_for(proc.wait(), timeout=FFMPEG_TIMEOUT)
-        except asyncio.TimeoutError:
+        if resultado.timeout:
             logger.debug("ffmpeg (vídeo) travou por mais de %ss no remux; abortado", FFMPEG_TIMEOUT)
-            if proc is not None:
-                with contextlib.suppress(ProcessLookupError):
-                    proc.kill()
-                with contextlib.suppress(Exception):
-                    await proc.wait()
             remove_quiet(dst)
-            return False
-        except (OSError, NotImplementedError) as exc:
-            logger.debug("ffmpeg indisponível para remux de vídeo: %s", exc)
+            return False, f"ffmpeg passou do prazo de {FFMPEG_TIMEOUT}s no remux e foi encerrado"
+        if not resultado.ok or not os.path.exists(dst) or os.path.getsize(dst) == 0:
+            motivo = (
+                motivo_feature_ausente(resultado, "o remux de vídeo")
+                or f"ffmpeg falhou no remux de vídeo: {resultado.motivo_curto()}"
+            )
+            logger.debug("%s (código %s)", motivo, resultado.returncode)
             remove_quiet(dst)
-            return False
-        if proc.returncode != 0 or not os.path.exists(dst) or os.path.getsize(dst) == 0:
-            logger.debug("ffmpeg (vídeo) falhou no remux (código %s)", proc.returncode)
-            remove_quiet(dst)
-            return False
-        return True
+            return False, motivo
+        return True, ""
 
     def video_filename(self, video: Video) -> str:
         year = f" ({video.year})" if video.release_date else ""
@@ -6371,10 +6418,11 @@ class Downloader:
                 except Exception as exc:
                     erro_python = str(exc)
                     remove_quiet(remuxed)
-                    if not await self._ffmpeg_remux_generic(tmp, remuxed):
+                    ok_ffmpeg, motivo_ffmpeg = await self._ffmpeg_remux_generic(tmp, remuxed)
+                    if not ok_ffmpeg:
                         raise DownloadError(
                             "não foi possível converter o vídeo TS para MP4 "
-                            f"(Python puro: {erro_python}; ffmpeg indisponível ou falhou)"
+                            f"(Python puro: {erro_python}; ffmpeg: {motivo_ffmpeg})"
                         ) from exc
                 os.replace(remuxed, final)
                 remove_quiet(tmp)

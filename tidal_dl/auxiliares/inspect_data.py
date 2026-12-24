@@ -29,7 +29,6 @@ import logging
 import os
 import re
 import struct
-import subprocess
 import time
 from typing import Any, Optional
 
@@ -837,52 +836,71 @@ def _assinatura_arquivo(caminho: str) -> tuple:
         return (os.path.abspath(caminho), None, None)
 
 
-def _passada_combinada(caminho: str, timeout: int) -> tuple[dict, Optional[dict], bool]:
+def _passada_combinada(
+    caminho: str, timeout: int, ffmpeg_location: str = ""
+) -> tuple[dict, Optional[dict], bool]:
     """(integridade, volume, cacheável) numa decodificação só (ebur128).
 
     ``-loglevel +level+info`` prefixa cada linha com o nível: erro de
     decodificação vem como ``[error]``/``[fatal]``, o resumo do
     ebur128 como ``[info]`` -- dá p/ julgar integridade e medir
     volume da mesma passada. Timeout não cacheia (medir_volume pode
-    tentar com o prazo maior dele).
+    tentar com o prazo maior dele). Sem ffmpeg ou sem a feature
+    (filtro ebur128/muxer null) na build: ``ok=None`` com o motivo,
+    nunca áudio corrompido. Stderr com teto (início+fim) pelo helper.
     """
-    from tidal_dl.auxiliares.utils import encontrar_binario
+    from tidal_dl.auxiliares.ffmpeg import (
+        descobrir_ffmpeg,
+        executar_sync,
+        motivo_feature_ausente,
+        sondar_ffmpeg,
+    )
 
-    ffmpeg = encontrar_binario("ffmpeg")
-    if not ffmpeg:
-        return {"ok": None, "mensagem": "ffmpeg não encontrado"}, None, True
-    try:
-        resultado = subprocess.run(
-            [
-                ffmpeg,
-                "-nostdin",
-                "-hide_banner",
-                "-nostats",
-                "-loglevel",
-                "+level+info",
-                "-i",
-                caminho,
-                "-filter_complex",
-                "ebur128=peak=true",
-                "-f",
-                "null",
-                "-",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
+    info = descobrir_ffmpeg(ffmpeg_location)
+    if not info.caminho:
+        return {"ok": None, "mensagem": info.motivo_indisponivel()}, None, True
+    motivo = sondar_ffmpeg(info).motivo_faltantes(
+        "o inspect --completo", muxers=["null"], filtros=["ebur128"]
+    )
+    if motivo:
+        return {"ok": None, "mensagem": motivo}, None, True
+    resultado = executar_sync(
+        [
+            info.caminho,
+            "-hide_banner",
+            "-nostats",
+            "-loglevel",
+            "+level+info",
+            "-i",
+            caminho,
+            "-filter_complex",
+            "ebur128=peak=true",
+            "-f",
+            "null",
+            "-",
+        ],
+        timeout=timeout,
+        limite_stderr=256 * 1024,
+        nostdin=True,
+    )
+    if resultado.timeout:
+        return (
+            {"ok": None, "mensagem": f"ffmpeg passou do prazo de {timeout}s e foi encerrado"},
+            None,
+            False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"ok": None, "mensagem": f"ffmpeg não respondeu: {exc}"}, None, False
+    motivo = motivo_feature_ausente(resultado, "o inspect --completo")
+    if motivo:
+        return {"ok": None, "mensagem": motivo}, None, True
     saida = resultado.stderr or ""
     erros = [
         linha.split("] ", 1)[-1].strip()
         for linha in saida.splitlines()
         if "[error]" in linha or "[fatal]" in linha
     ]
+    if not erros and ("[error]" in resultado.primeiro_erro or "[fatal]" in resultado.primeiro_erro):
+        # Erro no meio de log maior que o teto: retido pelo helper.
+        erros = [resultado.primeiro_erro.split("] ", 1)[-1].strip()]
     if resultado.returncode == 0 and not erros:
         integridade = {"ok": True, "mensagem": ""}
     else:
@@ -900,13 +918,29 @@ def _passada_combinada(caminho: str, timeout: int) -> tuple[dict, Optional[dict]
     return integridade, (medidas or None), True
 
 
-def verificar_integridade(caminho: str, timeout: int = 180) -> dict:
+def _chave_cache(caminho: str, ffmpeg_location: str) -> tuple:
+    # Trocar o ffmpeg (location ou binário no disco) invalida a
+    # passada cacheada: integridade medida por outra build não vale.
+    from tidal_dl.auxiliares.ffmpeg import descobrir_ffmpeg
+
+    info = descobrir_ffmpeg(ffmpeg_location)
+    assinatura_binario: tuple = (info.caminho, None, None)
+    if info.caminho:
+        try:
+            stat = os.stat(info.caminho)
+            assinatura_binario = (info.caminho, stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            pass
+    return (_assinatura_arquivo(caminho), assinatura_binario)
+
+
+def verificar_integridade(caminho: str, timeout: int = 180, ffmpeg_location: str = "") -> dict:
     """Decodifica o arquivo inteiro. ok=None quando o ffmpeg não está disponível."""
-    chave = _assinatura_arquivo(caminho)
+    chave = _chave_cache(caminho, ffmpeg_location)
     guardado = _cache_ffmpeg.get(chave)
     if guardado is not None:
         return dict(guardado[0])
-    integridade, volume, cacheavel = _passada_combinada(caminho, timeout)
+    integridade, volume, cacheavel = _passada_combinada(caminho, timeout, ffmpeg_location)
     if cacheavel:
         _cache_ffmpeg[chave] = (integridade, volume)
     return integridade
@@ -920,28 +954,28 @@ _REGEXES_VOLUME = {
 }
 
 
-def medir_volume(caminho: str, timeout: int = 300) -> Optional[dict]:
+def medir_volume(caminho: str, timeout: int = 300, ffmpeg_location: str = "") -> Optional[dict]:
     """Loudness integrado (LUFS), faixa dinâmica (LU) e pico (dBFS) via ffmpeg ebur128.
 
     None se o ffmpeg não existe, deu erro ou não devolveu o resumo.
     Reaproveita a passada de ``verificar_integridade`` quando ela já
     decodificou este arquivo (``--completo`` decodifica uma vez só).
     """
-    chave = _assinatura_arquivo(caminho)
+    chave = _chave_cache(caminho, ffmpeg_location)
     guardado = _cache_ffmpeg.get(chave)
     if guardado is not None:
         return dict(guardado[1]) if guardado[1] is not None else None
-    integridade, volume, cacheavel = _passada_combinada(caminho, timeout)
+    integridade, volume, cacheavel = _passada_combinada(caminho, timeout, ffmpeg_location)
     if cacheavel:
         _cache_ffmpeg[chave] = (integridade, volume)
     return volume
 
 
-def completar(dados: dict) -> dict:
+def completar(dados: dict, ffmpeg_location: str = "") -> dict:
     """Acrescenta integridade e volume (ffmpeg) aos dados de `ler_arquivo`."""
     inicio = time.perf_counter()
-    dados["integridade"] = verificar_integridade(dados["caminho"])
-    dados["volume"] = medir_volume(dados["caminho"])
+    dados["integridade"] = verificar_integridade(dados["caminho"], ffmpeg_location=ffmpeg_location)
+    dados["volume"] = medir_volume(dados["caminho"], ffmpeg_location=ffmpeg_location)
     dados["_ffmpeg_s"] = round(time.perf_counter() - inicio, 1)
     return dados
 

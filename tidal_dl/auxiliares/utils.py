@@ -11,7 +11,6 @@ import logging
 import os
 import re
 import secrets
-import shutil
 from collections.abc import Iterable
 from typing import Any, Awaitable, Callable, Optional, TypeVar
 from urllib.parse import urlsplit
@@ -482,27 +481,24 @@ def legacy_default_video_folder() -> str:
 # Binários externos (opcionais)
 # ---------------------------------------------------------------------------
 
-_BINARIOS: dict[str, Optional[str]] = {}
 
+def encontrar_binario(nome: str, *, ffmpeg_location: str = "") -> Optional[str]:
+    """Procura um executável no PATH seguro e em ``$APPDIR/bin``.
 
-def encontrar_binario(nome: str) -> Optional[str]:
-    """Procura um executável no PATH e em ``$APPDIR/bin`` (a-Shell). Com cache.
-
-    No Windows a busca é a da ponte cross-platform (``.exe``/``.bat``/
-    ``.cmd`` do PATHEXT seguro, ``%VAR%`` expandido): procurar só o
-    nome pelado dizia "não instalado" para o ``ffmpeg.exe`` no PATH.
+    A regra é a de ``auxiliares/ffmpeg.py`` (com cache lá): PATH sem
+    entrada vazia/relativa (cwd implícito do Windows), PATHEXT seguro
+    no Windows, ``%VAR%``/``~`` expandidos e nada de ``shutil.which``
+    -- o fallback antigo furava a regra segura e achava binário
+    plantado na pasta atual. ``ffmpeg``/``ffprobe`` respeitam o
+    ``ffmpeg_location`` explícito (pasta ou arquivo); quem precisa do
+    motivo da ausência usa ``descobrir_ffmpeg`` direto.
     """
-    if nome in _BINARIOS:
-        return _BINARIOS[nome]
-    from tidal_dl.compatibilidade.plataforma import resolver_executavel
+    from tidal_dl.auxiliares.ffmpeg import descobrir_binario_seguro, descobrir_ffmpeg
 
-    caminho = resolver_executavel(nome) or shutil.which(nome)
-    if not caminho:
-        appdir = os.environ.get("APPDIR", "")
-        if appdir and os.path.isdir(os.path.join(appdir, "bin")):
-            caminho = shutil.which(nome, path=os.path.join(appdir, "bin"))
-    _BINARIOS[nome] = caminho
-    return caminho
+    if nome in ("ffmpeg", "ffprobe"):
+        info = descobrir_ffmpeg(ffmpeg_location)
+        return info.caminho if nome == "ffmpeg" else info.ffprobe
+    return descobrir_binario_seguro(nome)
 
 
 # ---------------------------------------------------------------------------

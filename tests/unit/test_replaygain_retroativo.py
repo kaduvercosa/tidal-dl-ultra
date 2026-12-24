@@ -19,6 +19,25 @@ from ultra_core.tags import gravar_tags, ler_tags
 pytestmark = pytest.mark.unit
 
 
+def _ffmpeg_falso(monkeypatch, caminho="/appdir/bin/ffmpeg"):
+    from tidal_dl.auxiliares import ffmpeg as ffmpeg_helper
+
+    info = ffmpeg_helper.InfoFFmpeg(
+        caminho=caminho,
+        origem="APPDIR" if caminho else "",
+        motivo="" if caminho else "ffmpeg não encontrado",
+    )
+    sonda = ffmpeg_helper.SondaFFmpeg(
+        caminho=caminho or "",
+        versao="7.0",
+        completa=True,
+        muxers=frozenset({"null"}),
+        filtros=frozenset({"ebur128"}),
+    )
+    monkeypatch.setattr(ffmpeg_helper, "descobrir_ffmpeg", lambda loc="": info)
+    monkeypatch.setattr(ffmpeg_helper, "sondar_ffmpeg", lambda info_: sonda)
+
+
 def _flac_minimo(caminho):
     info = (
         struct.pack(">HH", 4096, 4096)
@@ -137,7 +156,7 @@ def test_api_preenche_apenas_zeros_com_analise_local(tmp_path, monkeypatch):
 
     path = _flac_minimo(tmp_path / "faixa.flac")
     _tags(path)
-    monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda nome: "/appdir/bin/ffmpeg")
+    _ffmpeg_falso(monkeypatch)
 
     def analisar_com_ffmpeg_resolvido(caminho, *, ffmpeg):
         assert caminho == path
@@ -168,7 +187,7 @@ def test_dry_run_mostra_mas_nao_grava_replaygain(tmp_path, monkeypatch):
 
     path = _flac_minimo(tmp_path / "faixa.flac")
     _tags(path)
-    monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda _nome: "/appdir/bin/ffmpeg")
+    _ffmpeg_falso(monkeypatch)
     monkeypatch.setattr(replaygain, "analisar_replaygain", _medicao_falsa)
     settings = TidalDLSettings()
     settings.no_genre_tag = True
@@ -193,7 +212,7 @@ def test_api_preserva_zeros_se_analise_local_falhar(tmp_path, monkeypatch):
 
     path = _flac_minimo(tmp_path / "faixa.flac")
     _tags(path)
-    monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda _nome: "/appdir/bin/ffmpeg")
+    _ffmpeg_falso(monkeypatch)
     monkeypatch.setattr(replaygain, "analisar_replaygain", lambda *_a, **_k: None)
     settings = TidalDLSettings()
     settings.no_genre_tag = True
@@ -218,7 +237,7 @@ def test_falha_replaygain_exibe_diagnostico_do_ultra_core(tmp_path, monkeypatch)
     from ultra_core import replaygain
 
     path = _flac_minimo(tmp_path / "faixa.flac")
-    monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda _nome: "/appdir/bin/ffmpeg")
+    _ffmpeg_falso(monkeypatch)
     chamadas = []
 
     def analisar(_caminho, *, ffmpeg, on_error):
@@ -246,7 +265,7 @@ def test_recuperacao_tolerante_e_opt_in_e_identificada(tmp_path, monkeypatch):
     from ultra_core import replaygain
 
     path = _flac_minimo(tmp_path / "faixa.flac")
-    monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda _nome: "/appdir/bin/ffmpeg")
+    _ffmpeg_falso(monkeypatch)
     chamadas = []
 
     def analisar(_caminho, *, ffmpeg, on_error, recuperar_erros=False):
@@ -335,7 +354,7 @@ def test_ffmpeg_indisponivel_deixa_tags_intactas(tmp_path, monkeypatch):
     def nao_deveria_analisar(*_args, **_kwargs):
         raise AssertionError("não deve analisar quando o doctor não encontra FFmpeg")
 
-    monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda _nome: None)
+    _ffmpeg_falso(monkeypatch, caminho=None)
     monkeypatch.setattr(replaygain, "analisar_replaygain", nao_deveria_analisar)
     resultado = processar_arquivo(path, calcular_replaygain=True, settings=TidalDLSettings())
 

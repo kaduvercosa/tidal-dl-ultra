@@ -58,6 +58,7 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
 - Comando em texto (hooks, exemplos) segue a regra do
   `CommandLineToArgvW`; executável `.exe`/`.bat`/`.cmd` encontrado
   no PATH (PATHEXT seguro).
+- ffmpeg (opcional; remux Python puro é o caminho principal): `--ffmpeg-location PASTA_OU_ARQUIVO`/`ffmpeg_location` no config/`TIDAL_DL_FFMPEG_LOCATION` apontam a pasta ou o arquivo do binário (expansão de `~`/`%VAR%`/`$VAR`, `ffprobe` ao lado/PATH/`$APPDIR/bin`; explícito inválido é indisponível com motivo, sem cair p/ outro). Sem explícito: PATH sem entrada vazia/relativa (binário plantado na pasta atual nunca roda) e depois `$APPDIR/bin`; PATHEXT seguro no Windows (`.exe` preferido, `.bat`/`.cmd` via `cmd.exe`, `.ps1` nunca). Sonda de versão/features com cache: feature ausente na build é "indisponível" com motivo, nunca "áudio corrompido"; `-nostdin`, stderr com teto, verify com `-xerror` e cancelamento/timeout matando o filho. No a-Shell, `~/Documents/bin/ffmpeg.wasm` tem prioridade no terminal, mas o Python não executa `.wasm`: com o nativo do app ele é o usado (com aviso); só com o wasm o recurso degrada com esse motivo. `doctor` mostra caminho/origem/versão/features/ffprobe/wasm. (master, ainda não lançado no PyPI 0.5.11)
 - Autocompletar: `tidal-dl completion powershell >> $PROFILE` e
   reabra o terminal.
 - Hooks: `tidal-dl hooks exemplos` traz PowerShell, CMD, bash/zsh e
