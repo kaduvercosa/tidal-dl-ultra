@@ -20,11 +20,12 @@ num re-download sem eles. Fragmento parcial (só capa/letra) é lido por
 slot e o próximo caminho completo preenche o que falta no lugar certo.
 
 O registro único mora no ultra-core (``ultra_core.comentario``, PR #45,
-ainda não publicado no PyPI: o instalado 0.9.4 não tem a API). Quando o
-núcleo presente expõe a API, ela é consumida direto; sem ela, vale a
-reserva local mínima deste módulo (mesmas regras/slots, testada), para
-o tidal ser mergeável sem publicar o núcleo. Quando o núcleo novo for
-o instalado, a reserva sai -- nenhum chamador muda.
+publicado no ultra-core 0.10.0, pin ``ultra-core>=0.10.0,<0.11``): a API
+do núcleo é consumida direto. A reserva local mínima deste módulo
+(mesmas regras/slots, testada) só vale com núcleo anterior sem a API.
+Divergência conhecida do 0.10.0: o ``ordenar_comentario`` do núcleo
+preserva duplicata de slot como nota; aqui duplicata fica a primeira
+(desenho aprovado), então a ponte deduplica antes de delegar.
 """
 
 from __future__ import annotations
@@ -591,7 +592,7 @@ def _reserva_largura_rotulo(servico: str | None = None) -> int:
     )
 
 
-# Núcleo novo (PR #45) quando presente; senão, a reserva local acima.
+# Núcleo (PR #45, ultra-core >=0.10) quando presente; senão, a reserva.
 try:
     from ultra_core.comentario import (  # noqa: PLC0415
         agrupar_comentario as _nucleo_agrupar,
@@ -631,7 +632,7 @@ try:
     )
 
     USANDO_NUCLEO = True
-except ImportError:  # ultra-core 0.9.4 (PyPI) ainda sem o registro
+except ImportError:  # núcleo anterior ao 0.10, ainda sem o registro
     USANDO_NUCLEO = False
 
 if USANDO_NUCLEO:
@@ -667,7 +668,6 @@ comentarios_equivalentes = _equivalentes
 comparar_comentarios = _comparar
 largura_rotulo_comentario = _largura
 montar_comentario = _montar
-ordenar_comentario = _ordenar
 precisa_canonicalizar_comentario = _precisa
 valor_do_slot_comentario = _valor
 
@@ -691,6 +691,34 @@ def _normalizar_legado(comentario: Any) -> Any:
                 if trecho:
                     segmentos.append(_RE_ROTULO_COMPACTO.sub(r"\1: ", trecho))
     return "\n".join(segmentos)
+
+
+def ordenar_comentario(comentario: Any) -> str:
+    """Ordem canônica com duplicata de slot valendo a primeira.
+
+    O ``ordenar_comentario`` do ultra-core 0.10.0 preserva a duplicata
+    como nota no fim; o desenho aprovado aqui é duplicata fica a
+    primeira (a reserva local já fazia isso). A ponte tira as
+    duplicatas de slot antes de delegar a ordenação ao núcleo.
+    Excedente de outro serviço continua preservado em
+    :func:`mesclar_comentario`/:func:`forcar_ordem_canonica_comentario`.
+    """
+    normalizado = _normalizar_legado(comentario)
+    if not isinstance(normalizado, str):
+        return _ordenar(normalizado)
+    vistos: set[str] = set()
+    mantidas: list[str] = []
+    for linha in _reserva_analisar(normalizado):
+        if linha.tecnica and linha.valor:
+            if linha.slot in vistos:
+                continue
+            vistos.add(linha.slot)
+        mantidas.append(linha.texto)
+    valores = _valores(comentario)
+    if len(valores) == 1 and "\n" not in valores[0] and " | " in valores[0]:
+        # Legado MP3 de linha única com pipe continua em pipe.
+        return _ordenar(" | ".join(mantidas))
+    return _ordenar("\n".join(mantidas))
 
 
 def _preservar_excedentes(antigo: Any, resultado: str) -> str:

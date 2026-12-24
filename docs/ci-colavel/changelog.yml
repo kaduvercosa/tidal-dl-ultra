@@ -28,8 +28,9 @@ jobs:
     # Artifact: quem publica é o job reutilizável do qobuz, e o
     # artifact changelog-<tag> (só changelog.md dentro) aparece na
     # execução deste repositório. O pin abaixo é o commit do qobuz
-    # que adicionou o passo de artifact (2026-12-24).
-    uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@12f0d995e90639827349c72ce8e85412ba766201
+    # com artifact, `job.workflow_sha` no checkout do gerador e
+    # provedor muse primeiro na cadeia (2026-12-24).
+    uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@e83b2578e22fb0ec698b13e8c6ae37ce26176309
     with:
       tag: ${{ inputs.tag || github.ref_name }}
       projeto: ${{ github.repository }}

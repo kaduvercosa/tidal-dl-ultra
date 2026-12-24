@@ -1,10 +1,8 @@
 """Ponte de utilidades: limitador, trava de arquivo e largura de texto.
 
 As três utilidades (``aiolimiter``, ``filelock`` e ``wcwidth``) são
-Python puro e estão a caminho do núcleo compartilhado (``ultra-core``),
-mas o núcleo publicado (0.9.2, dentro do pin ``>=0.9.1,<0.10``) ainda
-não as traz -- e apertar o pin para uma versão que não existe no PyPI
-quebraria a instalação. Enquanto isso, esta ponte usa, nesta ordem:
+Python puro e moram no núcleo compartilhado (``ultra-core>=0.10.0``,
+``ultra_core.utilidades``). Esta ponte usa, nesta ordem:
 
 1. a primitiva do núcleo, quando ele a tiver
    (``ultra_core.utilidades``);
@@ -12,10 +10,9 @@ quebraria a instalação. Enquanto isso, esta ponte usa, nesta ordem:
    dependência do núcleo);
 3. uma reserva local equivalente, só com a biblioteca padrão.
 
-Assim o programa funciona igual com o núcleo publicado, sem exigir
-pacote nenhum a mais, e a reserva sai sem mudar chamador quando o
-núcleo publicar a fatia -- o mesmo desenho da ponte de plataforma
-(``auxiliares/plataforma.py``) e da ponte de links.
+Assim o programa funciona igual com núcleo anterior sem as
+primitivas, sem exigir pacote nenhum a mais -- o mesmo desenho da
+ponte de plataforma (``compatibilidade/plataforma.py``).
 
 Nada pesado é importado na importação deste módulo: as sondagens são
 preguiçosas e cacheadas, para a fila do Atalho continuar rápida.

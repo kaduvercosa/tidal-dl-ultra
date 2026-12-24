@@ -1,15 +1,15 @@
 """Sessão de leitura de um arquivo de áudio: um parse só por arquivo.
 
-Ponte local compatível com o ultra-core 0.9.4 publicado, que ainda não
-expõe sessão (``ler_tags``/``ler_capa``/``sondar_qualidade`` abrem o
-arquivo cada um): aqui o mutagen abre o arquivo UMA vez e daí saem
-tags (mesmo dicionário estilo Vorbis do ``ler_tags`` do núcleo, com o
-vocabulário do Tidal para os links WXXX), capas embutidas, duração,
-MD5 do FLAC e a qualidade real do probe. O objeto mutagen fica
-retido em ``ArquivoAudio.audio`` p/ quem grava na mesma sessão
-(lyrics) não reabrir o arquivo; quem só lê pode ignorá-lo.
+Ponte local de sessão: o ultra-core >=0.10 já expõe sessão
+(``SessaoArquivo``), mas esta ponte retém o objeto mutagen em
+``ArquivoAudio.audio`` p/ quem grava na mesma sessão (lyrics) não
+reabrir o arquivo; quem só lê pode ignorá-lo. Aqui o mutagen abre o
+arquivo UMA vez e daí saem tags (mesmo dicionário estilo Vorbis do
+``ler_tags`` do núcleo, com o vocabulário do Tidal para os links
+WXXX), capas embutidas, duração, MD5 do FLAC e a qualidade real do
+probe.
 
-O espelho de leitura (FLAC/ID3/M4A) segue o ``ultra_core.tags`` 0.9.4
+O espelho de leitura (FLAC/ID3/M4A) segue o ``ultra_core.tags``
 campo a campo; os testes de equivalência comparam o dicionário daqui
 com o do núcleo nos três formatos, para a ponte não divergir em
 silêncio. Nada aqui grava: escrita continua pelo núcleo

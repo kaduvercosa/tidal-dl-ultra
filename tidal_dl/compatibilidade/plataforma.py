@@ -1,13 +1,13 @@
 """Ponte cross-platform para ``ultra_core.plataforma`` (PR #34 do núcleo).
 
-O ultra-core 0.9.3 publicado já traz ``ultra_core.plataforma`` (parse
+O ultra-core já traz ``ultra_core.plataforma`` desde a 0.9.3 (parse
 Windows, orçamento de caminho, pastas nativas, Termux, UTF-8/VT,
-notificação opt-in, sinais, exemplos de hooks): quando o núcleo
-instalado tem a API, ela é usada como veio (fonte única da regra); com
-núcleo anterior (pin ``ultra-core>=0.9.1,<0.10``), vale a implementação
-local equivalente daqui, sem quebrar quem instala do PyPI.
+notificação opt-in, sinais, exemplos de hooks; pin atual
+``ultra-core>=0.10.0,<0.11``): quando o núcleo instalado tem a API,
+ela é usada como veio (fonte única da regra); com núcleo anterior,
+vale a implementação local equivalente daqui.
 
-Exceções deliberadas, sempre na reserva local mesmo com o 0.9.3:
+Exceções deliberadas, sempre na reserva local mesmo com o núcleo:
 ``ajustar_caminho_total`` (no núcleo, o corte forçado de componente
 multibyte com ponto preserva a "extensão" longa e nunca encolhe o
 componente -- laço infinito que travou a suíte do qobuz no PR #92) e

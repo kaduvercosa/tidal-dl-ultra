@@ -34,9 +34,10 @@
 ## Concluído recentemente
 
 - [x] 2026-12-24: aviso de demora em todos os modos relevantes
-  (ponte/reserva `auxiliares/demora.py` compatível com o ultra-core
-  publicado 0.9.4, pin inalterado), sem lançamento; validação em
-  iPhone/a-Shell e conta real continua pendente do Eduardo.
+  (ponte/reserva `auxiliares/demora.py`; na 0.6.0, sobre o
+  ultra-core 0.10.0, o vigia local segue como superfície e o do
+  núcleo fica silenciado até incorporar as correções locais);
+  validação em iPhone/a-Shell e conta real continua pendente.
 
 - [x] 2026-12-20: workflows da fatia dos portões colados pelo dono na master em
   2026-12-20 (qualidade bloqueante, Dependabot só após checks
