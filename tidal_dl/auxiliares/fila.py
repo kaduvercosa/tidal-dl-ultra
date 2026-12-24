@@ -647,7 +647,13 @@ def _renovar_token(perfil: str | None = None) -> tuple[str, str]:
     from tidal_dl.api.auth import CredentialStore
     from tidal_dl.auxiliares.utils import get_config_paths
     from tidal_dl.configuracao.settings import TidalDLSettings
-    from tidal_dl.rede.net import create_client, proxy_efetivo
+    from tidal_dl.rede.net import (
+        create_client,
+        proxy_aplicado_valor,
+        proxy_efetivo,
+        proxy_explicito,
+        validar_proxy,
+    )
 
     caminhos = get_config_paths(perfil=perfil)
     settings = TidalDLSettings.from_config(
@@ -661,10 +667,20 @@ def _renovar_token(perfil: str | None = None) -> tuple[str, str]:
     creds = store.load()
     if creds is None or not creds.refresh_token:
         return "", creds.country_code if creds else "US"
+    # Proxy da renovação segue a mesma precedência da consulta:
+    # override explícito aplicado pelo CLI vence; sem ele, perfil
+    # explícito (o do item) usa o proxy dele -- não o que o perfil
+    # ativo pôs no ambiente (proxy_efetivo cairia no HTTPS_PROXY).
+    if proxy_explicito():
+        proxy_renovacao = proxy_aplicado_valor()
+    elif perfil is not None:
+        proxy_renovacao = validar_proxy(getattr(settings, "proxy", ""))
+    else:
+        proxy_renovacao = proxy_efetivo(settings)
     http = create_client(
         requests_per_minute=settings.requests_per_minute,
         retries=settings.retries,
-        proxy=proxy_efetivo(settings),
+        proxy=proxy_renovacao,
     )
 
     def _salvar_credenciais(renovadas: Any) -> None:
@@ -2670,7 +2686,10 @@ async def consumir(
                     aviso = ao_link(resultado.links, total, esperando)
                     if inspect.isawaitable(aviso):
                         await aviso
-                except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+                except BaseException:
+                    # Ctrl+C (ou qualquer saída) na consulta de nome do
+                    # banner: item reivindicado volta à fila, nunca
+                    # fica em andamento recusando `remover`.
                     if item is not None:
                         f.devolver(item)  # não foi baixado: continua na fila
                     raise
@@ -2830,14 +2849,17 @@ async def consumir_falhos(
                     aviso = ao_link(item, posicao, total)
                     if inspect.isawaitable(aviso):
                         await aviso
-                except (asyncio.CancelledError, KeyboardInterrupt):
-                    # Ctrl+C na consulta de nome do banner: volta a
-                    # falho sem somar tentativa (não fica em
-                    # andamento recusando `remover`).
+                except BaseException as exc:
+                    # Ctrl+C (ou qualquer saída) na consulta de nome do
+                    # banner: volta a falho sem somar tentativa (não
+                    # fica em andamento recusando `remover`).
                     f.devolver_falho(item)
-                    resultado.cancelado = True
-                    resultado.codigo = 130
-                    resultado.falhos.append(item)
+                    if isinstance(
+                        exc, (asyncio.CancelledError, KeyboardInterrupt)
+                    ):
+                        resultado.cancelado = True
+                        resultado.codigo = 130
+                        resultado.falhos.append(item)
                     raise
             antes = problemas() if problemas is not None else 0
             motivo = ""

@@ -644,22 +644,90 @@ def test_cancelar_no_banner_do_consumidor_devolve_item(f):
 
 def test_consulta_de_nome_nao_regrava_config_do_perfil(monkeypatch, tmp_path):
     # Simulação (e qualquer consulta de nome) lê o config do perfil
-    # do item sem persistir: a autocorreção de container antigo do
-    # a-Shell não regrava o config.ini de outro perfil.
-    from tidal_dl.configuracao.settings import TidalDLSettings
+    # do item sem persistir: com directory de container antigo do
+    # a-Shell, o config.ini de outro perfil fica idêntico (a
+    # autocorreção vale só em memória).
+    from tidal_dl.auxiliares import utils
 
-    chamadas = []
-    original = TidalDLSettings.from_config.__func__
-
-    def from_config(cls, config_file, *, persistir=True):
-        chamadas.append(persistir)
-        return original(cls, config_file, persistir=persistir)
-
-    monkeypatch.setattr(
-        TidalDLSettings, "from_config", classmethod(from_config)
+    casa = tmp_path / "Containers" / "Data" / "Application" / "UUID-NOVO"
+    (casa / "Documents" / "TidalDownloads").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(casa))
+    monkeypatch.delenv("CONFIG_DIR", raising=False)
+    monkeypatch.delenv("TIDAL_DL_NO_IOS_AUTODETECT", raising=False)
+    assert utils.is_ios()
+    caminhos = utils.get_config_paths(perfil="casa")
+    os.makedirs(os.path.dirname(caminhos["config_file"]), exist_ok=True)
+    texto = (
+        "[tidal]\n"
+        "directory = /private/var/mobile/Containers/Data/Application/"
+        "UUID-ANTIGO/Documents/TidalDownloads\n"
     )
+    with open(caminhos["config_file"], "w", encoding="utf-8") as arquivo:
+        arquivo.write(texto)
     fila._ler_credenciais("casa")
-    assert chamadas == [False]
+    with open(caminhos["config_file"], encoding="utf-8") as arquivo:
+        assert arquivo.read() == texto
+
+
+def test_renovacao_usa_proxy_do_perfil_do_item_sem_override(monkeypatch):
+    # Renovação em HTTP 401 segue a precedência da consulta: sem
+    # override explícito, o proxy é o do perfil do item, não o que
+    # o perfil ativo pôs no ambiente.
+    from tidal_dl import api as api_mod
+    from tidal_dl.api import auth as auth_mod
+    from tidal_dl.auxiliares import utils
+    from tidal_dl.rede import net as rede_net
+
+    caminhos = utils.get_config_paths(perfil="casa")
+    os.makedirs(os.path.dirname(caminhos["config_file"]), exist_ok=True)
+    with open(caminhos["config_file"], "w", encoding="utf-8") as arquivo:
+        arquivo.write("[tidal]\nproxy = casa:8080\n")
+
+    class Creds:
+        access_token = "tok"
+        refresh_token = "refresh"
+        country_code = "BR"
+
+    class Store:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def load(self):
+            return Creds()
+
+        def save(self, creds):
+            pass
+
+    capturado = {}
+
+    class Cliente:
+        async def aclose(self):
+            pass
+
+    def create_client(**kwargs):
+        capturado.update(kwargs)
+        return Cliente()
+
+    class API:
+        def __init__(self, http, creds, on_refresh=None):
+            self.creds = creds
+
+        async def refresh(self):
+            self.creds.access_token = "tok2"
+
+    monkeypatch.setattr(auth_mod, "CredentialStore", Store)
+    monkeypatch.setattr(api_mod, "TidalAPI", API)
+    monkeypatch.setattr(rede_net, "create_client", create_client)
+    monkeypatch.setenv("HTTPS_PROXY", "http://ativo:3128")
+    monkeypatch.setattr(rede_net, "_proxy_aplicado", True)
+    monkeypatch.setattr(rede_net, "_proxy_explicito", False)
+    monkeypatch.setattr(rede_net, "_proxy_aplicado_valor", "http://ativo:3128")
+    assert fila._renovar_token("casa") == ("tok2", "BR")
+    assert capturado["proxy"] == "http://casa:8080"
+    # Override explícito aplicado vence o perfil do item.
+    monkeypatch.setattr(rede_net, "_proxy_explicito", True)
+    assert fila._renovar_token("casa") == ("tok2", "BR")
+    assert capturado["proxy"] == "http://ativo:3128"
 
 
 def test_proxy_do_perfil_do_item_vence_aplicado_sem_override(monkeypatch):
