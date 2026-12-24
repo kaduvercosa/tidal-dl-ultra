@@ -376,8 +376,11 @@ def _descobrir_explicito(
     casa: str,
 ) -> InfoFFmpeg:
     # Absoluto sempre: nome relativo validado aqui seria procurado
-    # no PATH pelo subprocesso, executando outra instalação.
-    bruto = os.path.abspath(expandir_caminho(explicito.strip().strip('"'), env=env, casa=casa))
+    # no PATH pelo subprocesso, executando outra instalação. Sem
+    # normalizar "..": depois de link simbólico quem resolve é o SO.
+    bruto = expandir_caminho(explicito.strip().strip('"'), env=env, casa=casa)
+    if not _absoluto(bruto):
+        bruto = os.path.join(os.getcwd(), bruto)
     if os.path.splitext(bruto)[1].lower() in _EXTENSOES_RECUSADAS:
         return InfoFFmpeg(
             origem=origem,
@@ -933,6 +936,7 @@ async def _encerrar_async(proc: Any, comando: Sequence[str], prazo: float) -> No
 _PADROES_FEATURE = (
     r"unknown (encoder|decoder|format|filter|muxer|demuxer|input format|output format)",
     r"(encoder|decoder|muxer|demuxer|filter).*not found",
+    r"no (decoder|encoder) found for",
     r"no such filter",
     r"filter .* not found",
     r"unrecognized option",

@@ -49,6 +49,9 @@ def run(coro):
 
 
 def _binario(pasta, nome="ffmpeg", *, executavel=True):
+    # No Windows real o executável precisa de extensão segura.
+    if sys.platform.startswith("win") and "." not in nome:
+        nome = f"{nome}.exe"
     pasta.mkdir(parents=True, exist_ok=True)
     caminho = pasta / nome
     caminho.write_text("binário falso", encoding="utf-8")
@@ -122,6 +125,7 @@ def test_explicito_ffprobe_acha_irmao(tmp_path):
     assert info.caminho == str(exe) and info.ffprobe == str(probe)
 
 
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="permissão de execução é POSIX")
 def test_explicito_sem_permissao_de_execucao(tmp_path):
     exe = _binario(tmp_path / "bin", executavel=False)
     exe.chmod(0o644)
@@ -225,11 +229,11 @@ def test_encontrar_binario_seguro_e_com_location(tmp_path, monkeypatch):
 
     pasta = tmp_path / "bin"
     exe = _binario(pasta)
-    _binario(pasta, "fpcalc")
+    fpcalc = _binario(pasta, "fpcalc")
     monkeypatch.setenv("PATH", str(pasta))
     monkeypatch.delenv("APPDIR", raising=False)
     assert encontrar_binario("ffmpeg") == str(exe)
-    assert encontrar_binario("fpcalc") == str(pasta / "fpcalc")
+    assert encontrar_binario("fpcalc") == str(fpcalc)
     assert encontrar_binario("ffmpeg", ffmpeg_location=str(tmp_path / "nada")) is None
 
 
@@ -899,7 +903,7 @@ def test_help_ffmpeg_location_nao_quebra_parser(capsys):
 def test_explicito_relativo_vira_absoluto(tmp_path, monkeypatch):
     binario = _binario(tmp_path, "ffmpeg")
     monkeypatch.chdir(tmp_path)
-    info = descobrir_ffmpeg("ffmpeg", env={"PATH": "/usr/bin"}, windows=False, usar_cache=False)
+    info = descobrir_ffmpeg(binario.name, env={"PATH": "/usr/bin"}, windows=False, usar_cache=False)
     assert info.caminho == str(binario)
     assert os.path.isabs(info.caminho)
 
@@ -997,3 +1001,28 @@ def test_decoder_por_extensao_so_inequivoca():
     assert ".mp4" not in DECODER_POR_EXTENSAO
     assert ".m4a" not in DECODER_POR_EXTENSAO
     assert ".ogg" not in DECODER_POR_EXTENSAO
+
+
+def test_feature_no_decoder_found_for():
+    # Frase real do ffmpeg 7.1 sem decoder AAC: indisponível, não
+    # áudio corrompido (a extensão .m4a não deduz o codec).
+    from tidal_dl.auxiliares.ffmpeg import eh_erro_de_feature, motivo_feature_ausente
+
+    assert eh_erro_de_feature("Decoding requested, but no decoder found for: aac")
+    resultado = ResultadoExecucao(returncode=1, stderr="Decoding requested, but no decoder found for: aac")
+    assert motivo_feature_ausente(resultado, "a verificação") is not None
+
+
+def test_explicito_com_link_e_ponto_ponto(tmp_path):
+    # ".." depois de link simbólico quem resolve é o SO: normalizar
+    # antes apontaria para outra pasta.
+    real = tmp_path / "opt" / "ffmpeg" / "bin"
+    exe = _binario(real)
+    link = tmp_path / "tools"
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("sem link simbólico neste ambiente")
+    caminho = str(link / ".." / "bin" / exe.name)
+    info = descobrir_ffmpeg(caminho, env=_env(tmp_path), windows=False, usar_cache=False)
+    assert info.caminho == caminho
