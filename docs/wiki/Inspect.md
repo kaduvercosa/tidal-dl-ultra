@@ -59,6 +59,7 @@ quebra, copiar a versão segmentada pegaria só um pedaço).
 - `inspect ... --json` — relatório em JSON, para scripts.
 - `inspect ... --completo` — também decodifica o áudio inteiro
   (integridade) e mede volume/pico com o ffmpeg, quando disponível.
+- `inspect ... --ffmpeg-location PASTA_OU_ARQUIVO` — onde está o ffmpeg (ou `ffmpeg_location` no config); sem ele vale o PATH/`$APPDIR/bin`. Build sem o filtro `ebur128`/muxer `null` (ou só com `ffmpeg.wasm` no a-Shell, que o Python não executa) degrada como indisponível com o motivo (`ok=null`), nunca como áudio corrompido. (master, ainda não lançado no PyPI 0.5.11)
 - `inspect ARQUIVO --sem-espectro` — pula a análise espectral (extra
   `analyze`/numpy; sem ele, o relatório sai sem o veredito de
   autenticidade, com aviso). Se o numpy/ffmpeg estiver presente mas

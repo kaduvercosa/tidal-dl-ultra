@@ -435,6 +435,20 @@ def _add_traducao_automatica_arg(p) -> None:  # parser ou grupo de argumentos
     )
 
 
+def _add_ffmpeg_location_arg(p) -> None:  # parser ou grupo de argumentos
+    """--ffmpeg-location PASTA_OU_ARQUIVO, estilo yt-dlp."""
+    p.add_argument(
+        "--ffmpeg-location",
+        dest="ffmpeg_location",
+        metavar="PASTA_OU_ARQUIVO",
+        default=None,
+        help="pasta que contém o ffmpeg ou o arquivo do binário "
+        "(expande ~, %VAR% e $VAR; ffprobe é procurado ao lado). "
+        "Sem a opção vale ffmpeg_location do config.ini, "
+        "TIDAL_DL_FFMPEG_LOCATION ou o PATH/$APPDIR/bin",
+    )
+
+
 def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> None:
     """Opções compartilhadas por todo comando que baixa, agrupadas por
     assunto na ajuda (mesmos grupos do qobuz-dl-ultra).
@@ -467,6 +481,7 @@ def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> Non
         default=None,
         help="como converter o DASH em FLAC (auto = Python puro, ffmpeg como plano B); vídeo TS sempre vira MP4",
     )
+    _add_ffmpeg_location_arg(qualidade)
     qualidade.add_argument("--no-db", action="store_true", default=False, help="ignora o banco de dedup")
     qualidade.add_argument(
         "--no-progress",
@@ -1347,6 +1362,7 @@ def doctor_args(sub):
         default=False,
         help="inclui sistema/dispositivo, pastas nativas, terminal (UTF-8/VT) e fila",
     )
+    _add_ffmpeg_location_arg(p)
     return p
 
 
@@ -1527,6 +1543,7 @@ def inspect_args(sub):
         default=False,
         help="também decodifica o áudio inteiro (integridade) e mede volume e pico com o ffmpeg",
     )
+    _add_ffmpeg_location_arg(p)
     p.add_argument(
         "--sem-espectro",
         dest="sem_espectro",
@@ -1783,6 +1800,7 @@ def tags_args(sub):
         help="com --calcular-replaygain, repete uma vez após erro de decodificação; "
         "pode ignorar frames danificados e gerar medição aproximada",
     )
+    _add_ffmpeg_location_arg(p)
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
     # Igual ao qobuz: liga/desliga por execução, por cima do
     # multi_value_tags do config.ini (apply_args: CLI > config).

@@ -110,7 +110,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -2460,8 +2459,12 @@ def comando_do_programa(programa: str) -> list[str] | None:
         if partes:
             return partes
     comandos = info["comandos"]
+    from tidal_dl.auxiliares.ffmpeg import descobrir_binario_seguro
+
     for comando in comandos if isinstance(comandos, tuple) else ():
-        achado = shutil.which(str(comando))
+        # Sem shutil.which: entrada vazia/relativa do PATH acharia um
+        # tdl.exe plantado na pasta atual (cwd implícito do Windows).
+        achado = descobrir_binario_seguro(str(comando))
         if achado:
             return [achado]
     if importlib.util.find_spec(str(info["modulo"])) is not None:
@@ -3446,6 +3449,8 @@ _OPCOES_DOWNLOAD_COM_VALOR = frozenset(
         "--segment-workers",
         "--download-parts",
         "--limit-rate",
+        "--remux",
+        "--ffmpeg-location",
         "--ui",
         "--layout",
         "--interactive-layout",

@@ -89,21 +89,37 @@ def test_notificar_le_saida_utf8(monkeypatch):
 
 
 def test_inspect_ffmpeg_le_stderr_utf8(monkeypatch):
-    from tidal_dl.auxiliares import inspect_data, utils
+    # O stderr do ffmpeg é lido em bytes e decodificado UTF-8 com
+    # replace pelo helper (auxiliares/ffmpeg.py), com teto de tamanho
+    # e -nostdin no argv final: acento/emoji no caminho não vira
+    # mojibake nem quebra a leitura no Windows cp1252.
+    from tidal_dl.auxiliares import ffmpeg as ffmpeg_helper
+    from tidal_dl.auxiliares import inspect_data
 
-    monkeypatch.setattr(utils, "encontrar_binario", lambda nome: "ffmpeg")
+    monkeypatch.setattr(
+        ffmpeg_helper,
+        "descobrir_ffmpeg",
+        lambda loc="": ffmpeg_helper.InfoFFmpeg(caminho="ffmpeg", origem="PATH"),
+    )
+    monkeypatch.setattr(
+        ffmpeg_helper,
+        "sondar_ffmpeg",
+        lambda info: ffmpeg_helper.SondaFFmpeg(
+            caminho="ffmpeg",
+            versao="7.0",
+            completa=True,
+            muxers=frozenset({"null"}),
+            filtros=frozenset({"ebur128"}),
+        ),
+    )
     chamadas = []
 
-    class Resultado:
-        returncode = 0
-        stderr = "[info] caminho/Canção 🎵.flac\n"
+    def executar(comando, **kwargs):
+        chamadas.append((comando, kwargs))
+        return ffmpeg_helper.ResultadoExecucao(returncode=0, stderr="[info] caminho/Canção 🎵.flac\n")
 
-    def run(comando, **kwargs):
-        chamadas.append(kwargs)
-        return Resultado()
-
-    monkeypatch.setattr(inspect_data.subprocess, "run", run)
+    monkeypatch.setattr(ffmpeg_helper, "executar_sync", executar)
     integridade, _volume, _cacheavel = inspect_data._passada_combinada("caminho/Canção 🎵.flac", 10)
     assert integridade["ok"] is True
-    assert chamadas[0]["encoding"] == "utf-8"
-    assert chamadas[0]["errors"] == "replace"
+    assert chamadas[0][1]["limite_stderr"] > 0
+    assert "-nostdin" in ffmpeg_helper.comando_executavel(chamadas[0][0])

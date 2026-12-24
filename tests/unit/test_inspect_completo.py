@@ -146,12 +146,12 @@ def test_completo_acrescenta_integridade_e_volume(arquivo, monkeypatch, capsys):
     monkeypatch.setattr(
         inspect_data,
         "verificar_integridade",
-        lambda caminho, timeout=180: {"ok": True, "mensagem": ""},
+        lambda caminho, timeout=180, **kw: {"ok": True, "mensagem": ""},
     )
     monkeypatch.setattr(
         inspect_data,
         "medir_volume",
-        lambda caminho, timeout=300: {
+        lambda caminho, timeout=300, **kw: {
             "integrado_lufs": -14.0,
             "faixa_dinamica_lu": 8.0,
             "pico_dbfs": -0.1,
@@ -179,7 +179,13 @@ def test_sem_completo_nao_roda_ffmpeg(arquivo, monkeypatch, capsys):
 
 
 def test_completo_sem_ffmpeg_degrada_com_aviso(arquivo, monkeypatch, capsys):
-    monkeypatch.setattr("tidal_dl.utils.encontrar_binario", lambda nome: None)
+    from tidal_dl.auxiliares import ffmpeg as ffmpeg_helper
+
+    monkeypatch.setattr(
+        ffmpeg_helper,
+        "descobrir_ffmpeg",
+        lambda loc="": ffmpeg_helper.InfoFFmpeg(motivo="ffmpeg não encontrado"),
+    )
     assert inspect_data.verificar_integridade(arquivo)["ok"] is None
     assert inspect_data.medir_volume(arquivo) is None
     assert run(cmd_inspect(args_inspect(arquivo, completo=True), directory="/tmp")) == 0
@@ -192,7 +198,7 @@ def test_resumo_completo_marca_corrompido(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(
         inspect_data,
         "verificar_integridade",
-        lambda caminho, timeout=180: {"ok": False, "mensagem": "frame inválido"},
+        lambda caminho, timeout=180, **kw: {"ok": False, "mensagem": "frame inválido"},
     )
     args = args_inspect(str(tmp_path), resumo=True, completo=True)
     assert run(cmd_inspect(args, directory="/tmp")) == 1
@@ -265,11 +271,28 @@ def _numpy_falso(corte_frac):
 
 
 def _ffmpeg_falso(monkeypatch):
-    monkeypatch.setattr(inspect_cmd, "encontrar_binario", lambda nome: "/bin/ffmpeg")
+    from tidal_dl.auxiliares import ffmpeg as ffmpeg_helper
+
     monkeypatch.setattr(
-        inspect_cmd.subprocess,
-        "run",
-        lambda *a, **kw: SimpleNamespace(returncode=0, stdout=b"\x00" * 32768),
+        inspect_cmd,
+        "descobrir_ffmpeg",
+        lambda loc="": ffmpeg_helper.InfoFFmpeg(caminho="/bin/ffmpeg", origem="PATH"),
+    )
+    monkeypatch.setattr(
+        inspect_cmd,
+        "sondar_ffmpeg",
+        lambda info: ffmpeg_helper.SondaFFmpeg(
+            caminho="/bin/ffmpeg",
+            versao="7.0",
+            completa=True,
+            muxers=frozenset({"f32le"}),
+            codificadores=frozenset({"pcm_f32le"}),
+        ),
+    )
+    monkeypatch.setattr(
+        inspect_cmd,
+        "executar_sync",
+        lambda *a, **kw: ffmpeg_helper.ResultadoExecucao(returncode=0, stdout=b"\x00" * 32768),
     )
 
 
@@ -302,10 +325,16 @@ def test_espectral_com_extra_suspeito(arquivo, monkeypatch):
 
 def test_espectral_sem_ffmpeg_e_faixa_curta(arquivo, monkeypatch):
     monkeypatch.setitem(sys.modules, "numpy", _numpy_falso(0.97))
-    monkeypatch.setattr(inspect_cmd, "encontrar_binario", lambda nome: None)
+    from tidal_dl.auxiliares import ffmpeg as ffmpeg_helper
+
+    monkeypatch.setattr(
+        inspect_cmd,
+        "descobrir_ffmpeg",
+        lambda loc="": ffmpeg_helper.InfoFFmpeg(motivo="ffmpeg não encontrado"),
+    )
     resultado = _checar_genuinidade(arquivo, 44100, 180.0)
     assert resultado["disponivel"] is False and "ffmpeg" in resultado["motivo"]
-    monkeypatch.setattr(inspect_cmd, "encontrar_binario", lambda nome: "/bin/ffmpeg")
+    _ffmpeg_falso(monkeypatch)
     resultado = _checar_genuinidade(arquivo, 44100, 2.0)
     assert resultado["disponivel"] is False and "curta" in resultado["motivo"]
 
@@ -348,7 +377,7 @@ def test_completo_falhando_degrada_arquivo_e_pasta(arquivo, tmp_path, monkeypatc
     # --completo é análise opcional: ffmpeg falhando de forma inesperada
     # degrada (ok=None) no arquivo, no JSON e no resumo da pasta, sem
     # derrubar o relatório nem marcar o áudio como corrompido.
-    def completar_quebrado(detalhes):
+    def completar_quebrado(detalhes, ffmpeg_location=""):
         raise RuntimeError("ffmpeg explodiu")
 
     monkeypatch.setattr(inspect_data, "completar", completar_quebrado)
@@ -366,7 +395,7 @@ def test_completo_falhando_degrada_arquivo_e_pasta(arquivo, tmp_path, monkeypatc
     pasta = tmp_path / "Pasta"
     flac_minimo(pasta / "01. Um.flac", dict(TAGS_COMPLETAS))
 
-    def integridade_quebrada(caminho, timeout=180):
+    def integridade_quebrada(caminho, timeout=180, **kw):
         raise RuntimeError("ffmpeg explodiu")
 
     monkeypatch.setattr(inspect_data, "verificar_integridade", integridade_quebrada)
@@ -542,13 +571,13 @@ def test_completo_bloqueante_nao_trava_o_laco(arquivo, tmp_path, monkeypatch):
     comecou = threading.Event()
     liberar = threading.Event()
 
-    def completar_bloqueante(detalhes):
+    def completar_bloqueante(detalhes, ffmpeg_location=""):
         comecou.set()
         assert liberar.wait(timeout=10)
         detalhes["integridade"] = {"ok": True, "mensagem": ""}
         detalhes["volume"] = None
 
-    def integridade_bloqueante(caminho, timeout=180):
+    def integridade_bloqueante(caminho, timeout=180, **kw):
         comecou.set()
         assert liberar.wait(timeout=10)
         return {"ok": True, "mensagem": ""}
