@@ -410,7 +410,7 @@ pip install -e ".[dev,video,keyring]" mypy "vulture>=2.11" "ruff>=0.6"
 pytest -q -p no:randomly
 pytest --cov=tidal_dl  # piso de cobertura do pyproject.toml: fail_under 80
 ruff check .
-ruff format --check .  # portão do CI (ruff.yml único; corrigir manual com corrigir=true)
+ruff format --check .  # portão do CI (ruff.yml único; corrigir manual valida e confere o SHA novo)
 mypy tidal_dl
 vulture
 ```

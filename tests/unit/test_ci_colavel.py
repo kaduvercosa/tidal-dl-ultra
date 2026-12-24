@@ -136,3 +136,10 @@ def test_ruff_unificado_conferir_e_corrigir():
     assert "ruff check . --fix" in modelo
     assert "ruff format ." in modelo
     assert "stefanzweifel/git-auto-commit-action@v7" in modelo
+    # Correção validada antes do commit e SHA novo conferido depois:
+    # push com GITHUB_TOKEN não dispara push/PR, só workflow_dispatch.
+    assert "actions: write" in modelo
+    assert "Validar correções" in modelo
+    assert "steps.commit.outputs.changes_detected" in modelo
+    assert "gh workflow run ruff.yml" in modelo
+    assert "-f corrigir=false" in modelo

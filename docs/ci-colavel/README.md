@@ -79,8 +79,13 @@ manual sem corrigir, o job `conferir` (check **Static checks**,
 disparo manual com `corrigir=true`, o job `corrigir`
 (`contents: write`, concurrency `ruff-corrigir` sem cancelar) roda
 `ruff check --select I --fix`, `ruff check . --fix` e
-`ruff format .` e commita com `git-auto-commit-action@v7`
-("style: correções automáticas do Ruff"), substituindo o antigo
+`ruff format .`, valida a árvore corrigida (`compileall`,
+`ruff check .`, `ruff format --check .`) e commita com
+`git-auto-commit-action@v7` ("style: correções automáticas do
+Ruff"); havendo commit, dispara este mesmo workflow sem corrigir
+na branch, porque push com `GITHUB_TOKEN` não dispara push/PR e
+`workflow_dispatch` dispara — o SHA corrigido não fica sem
+checagem. Substitui o antigo
 `ruff-autofix.yml`, que foi removido (ativo e modelo).
 
 ## Inventário (12 workflows ativos)

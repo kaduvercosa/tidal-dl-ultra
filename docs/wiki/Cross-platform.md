@@ -108,7 +108,9 @@ Ruff mora num só `ruff.yml`: em push/PR o job `conferir` (Static
 checks) roda `ruff check .` e `ruff format --check .`; no disparo
 manual com `corrigir=true`, o job `corrigir` roda
 `ruff check --select I --fix`, `ruff check . --fix` e
-`ruff format .`, sem workflow de autofix separado. Aparelho
+`ruff format .`, valida a árvore corrigida antes de commitar e
+dispara a conferência do SHA novo, sem workflow de autofix
+separado. Aparelho
 Windows/macOS/Termux real continua pendente de confirmação: o CI é
 runner, não aparelho.
 
