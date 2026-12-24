@@ -384,19 +384,59 @@ def test_opcoes_rodada_serializa_explicitas_e_item_vence(monkeypatch):
     )
     opcoes = cli._opcoes_rodada(args)
     assert "--eps" in opcoes
-    assert opcoes[opcoes.index("--limit-rate") + 1] == "500k"
+    assert "--limit-rate=500k" in opcoes
     assert "--no-db" in opcoes and "--no-check-storage" in opcoes
-    assert opcoes[opcoes.index("--provedor") + 1] == "lrclib"
-    assert "--webhook" not in opcoes  # hook é da rodada, não do item
+    assert "--provedor=lrclib" in opcoes
+    assert not any(o.startswith("--webhook") for o in opcoes)  # hook é da rodada
     f = fila.Fila()
     f.adicionar(ALBUM, flags=["-q", "4"])
     (item,) = f.pendentes()
     chamadas = _baixar_item(monkeypatch, item, opcoes_rodada=opcoes)
     extra = chamadas[0][2]["extra"]
     # Rodada como base, destino da sessão herdado, item por último.
-    assert extra.index("--eps") < extra.index("--quality")
+    assert extra.index("--eps") < extra.index("--quality=2")
     assert extra[-2:] == ["-q", "4"]
-    assert extra.count("--quality") == 1 and extra.count("-q") == 1
+
+
+def test_opcoes_rodada_valor_com_hifen_e_conflitos_do_item(monkeypatch):
+    from tidal_dl.cli.commands import build_parser
+
+    args = build_parser().parse_args(
+        [
+            "dl",
+            "--track-format=-{track_title}",
+            "--provedor",
+            "lrclib",
+            "--with-credits",
+            "--no-multi-tags",
+            "--so-videos",
+            "@fila",
+        ]
+    )
+    opcoes = cli._opcoes_rodada(args)
+    assert "--track-format=-{track_title}" in opcoes
+    f = fila.Fila()
+    f.adicionar(
+        ALBUM,
+        flags=["--provedor", "tidal", "--no-credits", "--multi-tags", "--sem-videos"],
+    )
+    (item,) = f.pendentes()
+    tidal = _TidalFalso()
+    tidal.settings.so_videos = True
+    chamadas = _baixar_item(monkeypatch, item, tidal=tidal, opcoes_rodada=opcoes)
+    extra = chamadas[0][2]["extra"]
+    # Item redefine provedor/créditos/tags/vídeos: herdadas saem.
+    assert "--provedor=lrclib" not in extra
+    assert "--with-credits" not in extra
+    assert "--no-multi-tags" not in extra
+    assert "--so-videos" not in extra
+    assert extra[-5:] == [
+        "--provedor",
+        "tidal",
+        "--no-credits",
+        "--multi-tags",
+        "--sem-videos",
+    ]
 
 
 def test_destino_audio_nao_esconde_destino_video_da_sessao(monkeypatch):

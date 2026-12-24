@@ -1079,12 +1079,43 @@ def _opcoes_rodada(args) -> list[str]:
             for grupo in grupos:
                 valores = grupo if isinstance(grupo, (list, tuple)) else [grupo]
                 for item in valores:
-                    opcoes += [nome, str(item)]
+                    # `=` junto: valor começando por hífen (formato de
+                    # nome) não vira opção no argparse do delegado.
+                    opcoes.append(f"{nome}={item}")
             vistos.add(dest)
         elif valor != acao.default:
-            opcoes += [nome, str(valor)]
+            opcoes.append(f"{nome}={valor}")
             vistos.add(dest)
     return opcoes
+
+
+def _sem_herdadas_conflitantes(herdadas: list[str], flags_item: list[str]) -> list[str]:
+    """Tira da rodada o que o item redefine sem o argparse resolver.
+
+    Opção simples: a do item, depois, vence. Mas `--provedor`
+    acumula, e os pares créditos/tags múltiplas/vídeos têm prioridade
+    fixa no `apply_args` (ou se anulam): se o item define o ajuste,
+    a ocorrência herdada da rodada sai e só vale a do item.
+    """
+
+    def grupo(nome: str) -> str:
+        if nome.startswith(("--prov", "--lyrics-p")):
+            return "provedor"
+        if nome == "--no-credits" or nome.startswith("--wi"):
+            return "creditos"
+        if nome.startswith(("--mu", "--no-mu")):
+            return "multi-tags"
+        if nome.startswith(("--so", "--sem")):
+            return "videos"
+        return ""
+
+    definidos = {grupo(str(flag).partition("=")[0]) for flag in flags_item} - {""}
+    if not definidos:
+        return herdadas
+    return [
+        opcao for opcao in herdadas
+        if grupo(opcao.partition("=")[0]) not in definidos
+    ]
 
 
 def _contexto_fila(
@@ -1325,7 +1356,10 @@ def _contexto_fila(
                     and not _fila.tem_destino_guardado(extra_sessao, "--video-directory")
                 ):
                     extra_sessao += ["--video-directory", destino_video]
-            extra_delegado = [*extra, *extra_sessao, *flags_item]
+            herdadas = [*extra, *extra_sessao]
+            if programa == "tidal" and perfil_item == perfil_ativo and flags_item:
+                herdadas = _sem_herdadas_conflitantes(herdadas, flags_item)
+            extra_delegado = [*herdadas, *flags_item]
             try:
                 if _fila.sem_subprocesso():
                     resultado = await _fila.delegar_no_processo(
