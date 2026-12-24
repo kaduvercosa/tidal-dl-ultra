@@ -861,6 +861,8 @@ def test_snapshot_do_resumo_igual_ao_do_qobuz() -> None:
         "",
         "[ FAIXAS AVULSAS ]",
         "✓ 2 faixas",
+        "  Artista C — Faixa solta 1",
+        "  Artista D — Faixa solta 2",
     ]
 
 

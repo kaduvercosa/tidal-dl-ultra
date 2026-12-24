@@ -45,11 +45,18 @@
 #   * Se `progress` não existir, o aviso some sozinho e o download segue.
 #   * Nada aqui levanta erro para o download: toda falha vira log de depuração.
 #
-# Saída: no modo atalho o terminal fica silencioso (como --quiet, sem cores);
-# avisos e erros continuam saindo. No fim sai UM resumo em texto puro: status e
-# totais na primeira linha (é o que a notificação mostra), depois blocos por
-# tipo entre colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ]). A linha
-# JSON só sai com `--atalho-json`.
+# Saída: no modo atalho o terminal fica silencioso (como --quiet, sem cores)
+# e NADA intermediário atravessa para o resultado devolvido ao Atalho:
+# barras tqdm/SimpleBar, progresso, caixas, JSON de progresso/eventos, logs
+# (mesmo com -v/--log-level) e avisos/erros do caminho são suprimidos na
+# fachada `ui`/`progress_tracker`/logging; o que é motivo relevante é
+# recolhido (`registrar_aviso`, limpo de ANSI/caixa/URL com query) e dobrado
+# no resumo. Durante a execução só o banner anda (comando `progress`, nunca
+# stdout). No fim sai UM resumo total da fila em texto puro: status e totais
+# na primeira linha (é o que a notificação mostra), depois blocos por tipo
+# entre colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ]), nome,
+# parcial/falha com motivo real e instrução de retry. A linha JSON só sai
+# com `--atalho-json` (canal interno capturado pelo programa pai).
 #
 # Equivalente ao `atalho.py` do qobuz-dl-ultra (mesma organização, mesmos
 # textos e formato JSON); diverge só o que a plataforma impõe: os tipos de
@@ -64,6 +71,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -468,6 +476,59 @@ def etiqueta(tipo: str) -> str:
     return f"[ {' '.join(str(tipo).split()).upper()} ]"
 
 
+# ----------------------------------------------------------------------------
+# Avisos recolhidos (nada intermediário no resultado do Atalho)
+# ----------------------------------------------------------------------------
+_URL_AVISO = re.compile(r"https?://[^\s]+")
+_SEGREDO_AVISO = re.compile(
+    r"(?i)[\"']?\b(user_auth_token|auth_token|access_token|token|app_id|"
+    r"api_key|password|senha|code)\b[\"']?\s*[:=]\s*[\"']?[^\s,;}\]\"']+"
+)
+# Linha de barra tqdm/SimpleBar: `⬇️: 42%|████ | 12.3MiB/29.1MiB [00:03<00:04]`.
+_BARRA_AVISO = re.compile(r"\d{1,3}\s*%\s*\|.*\||\|\s*[\d.,]+\s*[KMGT]?i?B\s*/")
+# Aviso passageiro de tentativa: o banner mostra a espera; o resumo final
+# não repete o que a tentativa seguinte resolveu (se falhar de vez, o
+# motivo real entra pelo evento da faixa/link).
+_TRANSIENTE_AVISO = re.compile(
+    r"(?i)\b(tentativa\s+\d+\s*/\s*\d+|reconectando|nova tentativa em|"
+    r"sem dados há|aguardando (?:autorização|tentativa)|esperando \d+\s*s)\b"
+)
+# Duplicata do que o resumo já diz (instrução de retry da fila).
+_DUPLICADO_AVISO = re.compile(
+    r"(?i)link\(s\) não baixaram|veja com:\s*`?tidal-dl fila listar"
+)
+AVISOS_MAX = 8  # recolhidos; o resumo mostra os primeiros e conta o resto
+AVISOS_NO_RESUMO = 3
+
+
+def limpar_aviso(texto: Any) -> list[str]:
+    """Linhas de um aviso/erro prontas p/ dobrar no resumo (ou lista vazia).
+
+    Tira ANSI/controle/moldura/tag `[!]`, URL (query pode carregar token),
+    segredo `chave=valor`, linha JSON e linha de barra tqdm; aviso
+    passageiro de tentativa e duplicata da instrução de retry não entram.
+    """
+    linhas: list[str] = []
+    for bruta in _ANSI.sub("", str(texto or "")).splitlines():
+        linha = _CONTROLE.sub(" ", bruta).strip()
+        linha = _PREFIXO_VISUAL.sub("", linha).strip()
+        linha = _PREFIXO_TAG.sub("", linha).strip()
+        linha = linha.strip(" │├└╭╮╰╯─━═║")
+        if not linha or _BARRA_AVISO.search(linha):
+            continue
+        if linha.startswith(("{", "[")) and linha.endswith(("}", "]")) and ":" in linha:
+            continue  # JSON/NDJSON intermediário nunca vira aviso
+        linha = _URL_AVISO.sub("link", linha)
+        linha = _SEGREDO_AVISO.sub(r"\1=…", linha)
+        linha = " ".join(linha.split())
+        if len(linha) < 3 or _TRANSIENTE_AVISO.search(linha):
+            continue
+        if _DUPLICADO_AVISO.search(linha):
+            continue
+        linhas.append(_curto(linha, 160))
+    return linhas
+
+
 def _executar_progress(comando: str) -> int:
     """Roda um comando nativo do a-Shell (o iOS não abre processos)."""
     return int(os.system(f"{comando} >/dev/null 2>&1") or 0)
@@ -600,6 +661,38 @@ class Atalho:
                 self._fila_indice = int(indice) if indice.isdigit() else 0
                 self._fila_total = int(total) if total.isdigit() else 0
         self.emite_sessao = False  # True quando nenhum hook abriu a sessão de eventos
+        # Avisos/erros intermediários recolhidos (nunca impressos no caminho):
+        # o resumo dobra os relevantes; motivo de falha sem lançamento
+        # (login, fila ocupada, link não reconhecido) sai daqui.
+        self.avisos: list[str] = []
+        self._avisos_vistos: set[str] = set()
+        self._avisos_extra = 0
+        # Texto final único quando não há resumo de download (retry sem
+        # falha/ocupada): sai só ele, no lugar do resumo.
+        self.texto_final = ""
+
+    def registrar_aviso(self, texto: Any) -> None:
+        """Recolhe um aviso/erro intermediário p/ o resumo (thread-safe)."""
+        linhas = limpar_aviso(texto)
+        if not linhas:
+            return
+        with self._trava:
+            for linha in linhas:
+                if linha in self._avisos_vistos:
+                    continue
+                self._avisos_vistos.add(linha)
+                if len(self.avisos) < AVISOS_MAX:
+                    self.avisos.append(linha)
+                else:
+                    self._avisos_extra += 1
+
+    def definir_texto_final(self, texto: Any) -> None:
+        """Texto final único (retry sem falha/ocupada), sem resumo depois."""
+        linhas = limpar_aviso(texto) or [
+            " ".join(_ANSI.sub("", str(texto or "")).split())
+        ]
+        self.texto_final = "\n".join(linha for linha in linhas if linha)
+        self.sem_resumo = True
 
     # -- eventos -----------------------------------------------------------
     def ao_evento(self, ev: Mapping[str, Any]) -> None:
@@ -613,6 +706,8 @@ class Atalho:
                     self._faixa(ev)
                 elif nome == "faixa_fase":
                     self._faixa_fase(ev)
+                elif nome == "espera_demora":
+                    self._espera_demora(ev)
                 elif nome == "lancamento_concluido":
                     self._lancamento_concluido(ev)
                 elif nome == "sessao_concluida":
@@ -683,6 +778,25 @@ class Atalho:
             detalhe = str(ev.get("detalhe") or "").strip()
             _fase, tela, _espera = classificar_etapa(detalhe) if detalhe else ("", "", False)
             self._avisar(tela or "⚠ Tidal lento")
+
+    def _espera_demora(self, ev: Mapping[str, Any]) -> None:
+        """Retry/429 sem faixa: contagem regressiva em <= 32 caracteres.
+
+        Texto puro, sem ANSI/JSON; não cria faixa em voo fantasma.
+        """
+        from tidal_dl.auxiliares.demora import tela_espera_atalho
+
+        espera = float(ev.get("espera_s") or 0.0)
+        if espera < 4.0:
+            return  # espera curta conhecida não preempta o banner
+        texto = tela_espera_atalho(
+            str(ev.get("servico") or "Tidal"),
+            proxima_em=espera,
+            tentativa=int(ev.get("tentativa") or 0),
+            total_tentativas=int(ev.get("tentativas") or 0),
+        )
+        self._aviso = texto[:32]
+        self._aviso_ate = self._relogio() + max(AVISO_S, espera)
 
     def _faixa(self, ev: Mapping[str, Any]) -> None:
         lanc = self._obter(str(ev.get("pasta") or ""))
@@ -1382,8 +1496,10 @@ class Atalho:
 
     # -- ciclo de vida -----------------------------------------------------
     def iniciar(self) -> None:
-        global _ATIVO
+        global _ATIVO, _RESUMO_EMITIDO
         _ATIVO = self
+        if not self.sessao_externa:
+            _RESUMO_EMITIDO = False
         ui.padrao.espelho = _espelhar
         try:
             self._tarefa = asyncio.get_running_loop().create_task(self._laco())
@@ -1416,9 +1532,21 @@ class Atalho:
         if self.sessao_externa:
             _texto, dados = self.resumo(ok and not interrompida, interrompida)
             if self.com_json:
-                ui.emit_always(json.dumps(dados, separators=(",", ":")))
+                with emissao_final():
+                    ui.emit_always(json.dumps(dados, separators=(",", ":")))
             return
         encerrar_andamento()
+        global _RESUMO_EMITIDO
+        _RESUMO_EMITIDO = True
+        if self.texto_final and not interrompida:
+            with emissao_final():
+                ui.emit_always(self.texto_final)
+            if self._executar is not None:
+                try:
+                    self._executar("progress --done")
+                except Exception as exc:
+                    logger.debug("atalho: progress --done falhou: %s", exc)
+            return
         if self.sem_resumo and not interrompida:
             if self._executar is not None:
                 try:
@@ -1427,7 +1555,8 @@ class Atalho:
                     logger.debug("atalho: progress --done falhou: %s", exc)
             return
         texto, _ = self.resumo(ok and not interrompida, interrompida)
-        ui.emit_always(texto)
+        with emissao_final():
+            ui.emit_always(texto)
         if self._executar is not None:
             try:
                 self._executar("progress --done")
@@ -1516,6 +1645,8 @@ class Atalho:
             sessao = dict(self._sessao)
             delegados = list(self._delegados)
             falharam = list(self._fila_falharam)
+            avisos = list(self.avisos)
+            avisos_extra = self._avisos_extra
         grupos: dict[str, list[_Lancamento]] = {
             "Álbum": [],
             "Playlist": [],
@@ -1575,6 +1706,11 @@ class Atalho:
                         partes.append(_plural(falhas_g, "falha", "falhas"))
                 marca = MARCA_OK if all(e["bom"] for e in est_g) else MARCA_ATENCAO
                 linhas.append(f"{marca} " + " · ".join(partes))
+                # Nome de cada faixa avulsa sob o agregado: o resumo é
+                # só ele, então o nome não pode ficar só no banner.
+                for lanc in itens:
+                    if lanc.nome:
+                        linhas.append(RECUO + _curto(lanc.nome, NOME_MAX))
                 motivos_g = [m for i in itens for m in i.motivos.values()]
                 linhas.extend(self._linhas_falhas(nomes, motivos_g))
             else:
@@ -1692,8 +1828,12 @@ class Atalho:
             "total": total_geral,
             "falhas": falhas,
             "parcial": parcial_geral,
+            # Sem item/motivo (login, link não reconhecido, fila ocupada):
+            # o motivo real recolhido atravessa no JSON interno p/ o
+            # consumidor não cair no genérico "não concluiu".
             "motivo": next(
-                (str(item.get("motivo")) for item in itens_json if item.get("motivo")), ""
+                (str(item.get("motivo")) for item in itens_json if item.get("motivo")),
+                avisos[0] if avisos and (falhas or (not lancs and not delegados)) else "",
             ),
             "itens": itens_json,
         }
@@ -1760,6 +1900,36 @@ class Atalho:
                 2 if (lancs or delegados) else len(cabeca),
                 f"{'Retry' if self.modo_retry else 'Fila'}: {texto_fila}"
             )
+        if avisos:
+            # Aviso que só repete a faixa/motivo já no bloco do item (ou o
+            # nome/motivo do link falho) não duplica no resumo.
+            titulos_falha = [
+                nome.partition(" ")[2] or nome
+                for lanc in lancs
+                for nome in lanc.falhas.values()
+            ] + [nome for _link, _prog, nome, _motivo in falharam if nome]
+            motivos_falha = [
+                motivo.partition("(")[0].strip().lower()
+                for lanc in lancs
+                for motivo in lanc.motivos.values()
+            ] + [motivo.lower() for _l, _p, _n, motivo in falharam if motivo]
+            mostrar = [
+                aviso
+                for aviso in avisos
+                if not any(titulo and titulo in aviso for titulo in titulos_falha)
+                and not any(
+                    motivo and motivo in aviso.lower() for motivo in motivos_falha
+                )
+            ]
+            if mostrar:
+                bloco_avisos = [etiqueta("Avisos")]
+                bloco_avisos.extend(
+                    f"{MARCA_ATENCAO} {aviso}" for aviso in mostrar[:AVISOS_NO_RESUMO]
+                )
+                restantes = len(mostrar) - AVISOS_NO_RESUMO + avisos_extra
+                if restantes > 0:
+                    bloco_avisos.append(f"{RECUO}… e mais {restantes}")
+                blocos.append("\n".join(bloco_avisos))
         if falharam:
             bloco = [etiqueta("Links que falharam")]
             for link, programa, nome, motivo in falharam[:FALHAS_POR_ALBUM]:
@@ -1796,10 +1966,84 @@ class Atalho:
 # `dataclasses.asdict`, que não pode copiar um objeto com thread e trava).
 _ATIVO: Atalho | None = None
 
+# Coleta de avisos desde a partida do comando (antes de `preparar` criar o
+# Atalho: config/login/blacklist já podem avisar). Profundidade porque o
+# delegado no mesmo processo chama o `async_main` do dono aninhado.
+_COLETA_PROFUNDIDADE = 0
+_PENDENTES: list[str] = []
+_RESUMO_EMITIDO = False
+_EMITINDO_FINAL = 0
+
 
 def ativo() -> Atalho | None:
     """O modo atalho em andamento (ou None). Usado pela cola com a fila."""
     return _ATIVO
+
+
+def coletando() -> bool:
+    """True durante um comando de download em modo Atalho (coleta ligada)."""
+    return _COLETA_PROFUNDIDADE > 0 or _ATIVO is not None
+
+
+def esquecer_resumo_emitido() -> None:
+    """Nova execução no mesmo processo: o resumo anterior não cala o erro."""
+    global _RESUMO_EMITIDO
+    _RESUMO_EMITIDO = False
+
+
+def resumo_emitido() -> bool:
+    """True se o resumo/texto final já saiu nesta rodada do Atalho."""
+    return _RESUMO_EMITIDO
+
+
+def emitindo_final() -> bool:
+    """True só enquanto o resumo/JSON/texto final está sendo emitido."""
+    return _EMITINDO_FINAL > 0
+
+
+@contextlib.contextmanager
+def emissao_final():
+    """Marca a emissão do resultado final (a fachada `ui` não suprime)."""
+    global _EMITINDO_FINAL
+    _EMITINDO_FINAL += 1
+    try:
+        yield
+    finally:
+        _EMITINDO_FINAL -= 1
+
+
+def iniciar_coleta() -> None:
+    """Liga a coleta de avisos da rodada (cli, ao reconhecer o Atalho)."""
+    global _COLETA_PROFUNDIDADE, _RESUMO_EMITIDO
+    if _COLETA_PROFUNDIDADE == 0:
+        _PENDENTES.clear()
+        _RESUMO_EMITIDO = False
+    _COLETA_PROFUNDIDADE += 1
+
+
+def encerrar_coleta() -> None:
+    """Desliga a coleta; sem resumo (erro antes de baixar), os avisos
+    recolhidos são o texto final único -- nunca linhas intermediárias
+    antes de um resumo que não veio."""
+    global _COLETA_PROFUNDIDADE
+    if _COLETA_PROFUNDIDADE > 0:
+        _COLETA_PROFUNDIDADE -= 1
+    if _COLETA_PROFUNDIDADE or _ATIVO is not None:
+        return
+    pendentes = list(_PENDENTES)
+    _PENDENTES.clear()
+    if pendentes and not _RESUMO_EMITIDO:
+        ui.emit_always("\n".join(pendentes))
+
+
+def registrar_pendente(texto: Any) -> None:
+    """Aviso/erro intermediário: vai p/ o Atalho ativo ou p/ a coleta."""
+    if _ATIVO is not None:
+        _ATIVO.registrar_aviso(texto)
+        return
+    for linha in limpar_aviso(texto):
+        if linha not in _PENDENTES and len(_PENDENTES) < AVISOS_MAX:
+            _PENDENTES.append(linha)
 
 
 def _espelhar(texto: Any) -> None:
@@ -1848,6 +2092,9 @@ def preparar(
             or getattr(arguments, "tag_only", False)
         ),
     )
+    for linha in list(_PENDENTES):
+        atalho.registrar_aviso(linha)
+    _PENDENTES.clear()
     if not automacao_ativa:
         events.reiniciar()
     progresso_bytes.reiniciar()

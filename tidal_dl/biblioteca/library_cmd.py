@@ -764,4 +764,17 @@ async def cmd_sync_favorites(
     ui.info(f"Modo contínuo (--every): sincronizando a cada {minutes} min. CTRL+C para sair.")
     while True:
         await once()
-        await sleep(minutes * 60)
+        # Espera conhecida do modo contínuo: avisa com contagem, sem
+        # permanente (esperar é o desenho do --every).
+        from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
+
+        async with vigiar_async(
+            "aguardando a próxima sincronização",
+            motivo="pausa",
+            espera_conhecida=float(minutes * 60),
+            aguardando_usuario=True,
+        ) as espera_demora:
+            if sleep is asyncio.sleep:
+                await vigia_padrao().dormir_async(float(minutes * 60), espera_demora)
+            else:
+                await sleep(minutes * 60)

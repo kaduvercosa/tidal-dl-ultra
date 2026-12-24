@@ -31,7 +31,10 @@ from tidal_dl.biblioteca.vocabulario import VOCABULARIO_BIBLIOTECA
 
 def init_db(path: str | os.PathLike) -> str:
     """Cria/migra o banco de dedup com o vocabulário do Tidal."""
-    return _dedup.init_db(path, VOCABULARIO_BIBLIOTECA)
+    from tidal_dl.auxiliares.demora import vigiar
+
+    with vigiar("acessando biblioteca", motivo="banco"):
+        return _dedup.init_db(path, VOCABULARIO_BIBLIOTECA)
 
 
 # Nome que o qobuz-dl-ultra usa para a mesma operação.
@@ -119,7 +122,10 @@ def mark_downloaded(
 async def a_mark_downloaded(path: str, item_id: Any, media_type: str, **kw: Any) -> None:
     """Versão assíncrona de :func:`mark_downloaded` (roda em thread)."""
     kw.setdefault("vocabulario", VOCABULARIO_BIBLIOTECA)
-    await _dedup.a_mark_downloaded(path, item_id, media_type, **kw)
+    from tidal_dl.auxiliares.demora import vigiar_async
+
+    async with vigiar_async("acessando biblioteca", motivo="banco"):
+        await _dedup.a_mark_downloaded(path, item_id, media_type, **kw)
 
 
 # -- lote (ponte local p/ o ultra-core 0.9.4, que não expõe lote) ----------

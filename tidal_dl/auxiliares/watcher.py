@@ -270,7 +270,19 @@ async def watch_directory(
     ciclos = 0
     while max_ciclos is None or ciclos < max_ciclos:
         ciclos += 1
-        await sleep(poll_seconds)
+        # Watch esperando mudança é o desenho do modo: linha viva sem
+        # permanente (aguardando_usuario), nunca demora incomum.
+        from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
+
+        async with vigiar_async(
+            "monitorando a pasta",
+            motivo="usuario",
+            aguardando_usuario=True,
+        ) as espera_demora:
+            if sleep is asyncio.sleep:
+                await vigia_padrao().dormir_async(float(poll_seconds), espera_demora)
+            else:
+                await sleep(poll_seconds)
         alterados = await asyncio.to_thread(vigia.poll)
         if alterados:
             for caminho in alterados:

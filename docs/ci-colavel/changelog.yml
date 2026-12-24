@@ -1,0 +1,39 @@
+name: Changelog automático
+
+on:
+  push:
+    tags:
+      - "**"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag para gerar ou regerar o changelog"
+        required: true
+        type: string
+
+jobs:
+  gerar-changelog:
+    permissions:
+      contents: write
+      models: read
+    # Reutilizável do qobuz-dl-ultra fixado por SHA, nunca @master:
+    # atualizar o SHA é decisão deliberada, depois de revisar o que
+    # mudou lá. `secrets: inherit` continua porque o reutilizável
+    # ainda não declara `workflow_call.secrets` (passar nomes sem
+    # declaração reprova o workflow na partida); com o SHA fixo, o
+    # código que recebe os secrets é o revisado. Quando o qobuz
+    # declarar os secrets, trocar inherit pela lista explícita
+    # (GEMINI/GROQ/OPENROUTER/MISTRAL/CEREBRAS_API_KEY).
+    #
+    # Artifact: quem publica é o job reutilizável do qobuz, e o
+    # artifact changelog-<tag> (só changelog.md dentro) aparece na
+    # execução deste repositório. O pin abaixo é o commit do qobuz
+    # que adicionou o passo de artifact (2026-12-24).
+    uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@12f0d995e90639827349c72ce8e85412ba766201
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      projeto: ${{ github.repository }}
+      provedores: ${{ vars.CHANGELOG_PROVEDORES }}
+      modelo: ${{ vars.CHANGELOG_MODELO }}
+      modelo_reserva: ${{ vars.CHANGELOG_MODELO_RESERVA }}
+    secrets: inherit

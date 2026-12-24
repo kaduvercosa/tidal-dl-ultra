@@ -1,11 +1,13 @@
 # Workflows coláveis
 
-O app do GitHub usado pela Muse **não grava** em `.github/workflows/`.
-Arquivo nesta pasta é o modelo pronto para colar: ele, sozinho, não
-roda nem aparece na aba Actions — quem roda é a cópia colada em
-`.github/workflows/`. Modelo e workflow ativo precisam ficar
-idênticos byte a byte; divergência entre os dois é defeito de
-documentação (e o teste de sincronia reprova).
+Os 13 workflows de `.github/workflows/` estão **ativos**; esta pasta
+guarda o modelo de cada um, idêntico byte a byte ao ativo (o modelo,
+sozinho, não roda — quem roda é a cópia em `.github/workflows/`).
+Divergência entre modelo e ativo é defeito de documentação, e o
+teste de sincronia (`tests/unit/test_ci_colavel.py`) reprova. Como o
+app do GitHub usado pela Muse não grava em `.github/workflows/`,
+mudança de workflow entra colando o modelo atualizado por cima do
+ativo (ou pelo token de workflows do Eduardo).
 
 ## `tests-crossplatform.yml`
 
@@ -52,7 +54,7 @@ Para atualizar no futuro, Eduardo:
 Se um job falhar, o relatório JUnit dele fica como artefato da
 execução (`junit-<os>-py<versão>`), por 7 dias.
 
-## `tests-python-novo.yml` (ainda NÃO ativo)
+## `tests-python-novo.yml` (ativo)
 
 Semanal/manual leve p/ Python que ainda não é gate de PR: 3.15t
 (free-threaded) como job normal e 3.16-dev experimental
@@ -64,13 +66,15 @@ compilar do fonte. `DeprecationWarning` do pacote (`tidal_dl`)
 vira erro; sem `PYTHONUTF8` forçado (máscara esconderia defeito
 cp1252 do Windows).
 
-**Estado:** modelo pronto, **não ativo** — o app não grava em
-`.github/workflows/`. Para ativar, Eduardo:
+**Estado:** ativo em `.github/workflows/tests-python-novo.yml`;
+este modelo é idêntico byte a byte ao ativo.
 
-1. No GitHub, **Add file → Create new file** com o caminho exato
-   `.github/workflows/tests-python-novo.yml`.
-2. Cole o conteúdo inteiro de `docs/ci-colavel/tests-python-novo.yml`.
-3. **Commit changes** direto na `master`.
-4. Aba **Actions → Tests Python novo → Run workflow** e confira:
-   3.15t verde vale como prova; 3.16-dev pode falhar sem reprovar
-   (experimental). Só depois disso o semanal passa a rodar sozinho.
+## Inventário (13 workflows ativos)
+
+Todos os workflows ativos têm modelo nesta pasta, idêntico byte a
+byte (o teste de sincronia confere os 13): `build.yml`,
+`canary.yaml`, `changelog.yml`, `dependabot-auto-merge.yml`,
+`docker.yml`, `publicar-wiki.yml`, `pypi.yml`, `qualidade.yml`,
+`ruff-autofix.yml`, `ruff.yml`, `tests-crossplatform.yml`,
+`tests-python-novo.yml` e `tests.yml`. Atualizar um workflow é
+atualizar ativo e modelo juntos, no mesmo PR/commit.

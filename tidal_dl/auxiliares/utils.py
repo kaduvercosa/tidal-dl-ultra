@@ -615,7 +615,19 @@ async def retry_async(
             delay = max(delay, float(retry_after))
             if on_retry:
                 on_retry(attempt, exc)
-            await sleep(delay)
+            from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
+
+            async with vigiar_async(
+                "aguardando nova tentativa",
+                motivo="limite" if retry_after else "reconectando",
+                tentativa=attempt + 1,
+                total_tentativas=attempts,
+                espera_conhecida=delay,
+            ) as espera_demora:
+                if sleep is asyncio.sleep:
+                    await vigia_padrao().dormir_async(delay, espera_demora)
+                else:
+                    await sleep(delay)
     assert last is not None
     raise last
 

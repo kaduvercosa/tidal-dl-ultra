@@ -12,8 +12,8 @@ from typing import Iterator
 from tidal_dl import ui
 
 abort_event = threading.Event()
-BAR_FORMAT_SEQ = "{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}]"
-BAR_FORMAT_UNKNOWN = "{desc}: {n_fmt}{unit} [{elapsed}]"
+BAR_FORMAT_SEQ = "{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}] {postfix}"
+BAR_FORMAT_UNKNOWN = "{desc}: {n_fmt}{unit} [{elapsed}] {postfix}"
 
 
 def _fmt_bytes(n: float) -> str:
@@ -117,7 +117,11 @@ def _load_tqdm():
 def track_bar(
     total: int, desc: str, *, unit: str = "B", enabled: bool = True, initial: int = 0, tqdm_cls=None
 ) -> Iterator[object]:
-    if not enabled or ui.is_quiet():
+    # No Atalho a barra nunca escreve (nem tqdm no stderr, nem SimpleBar
+    # no stdout): o progresso ao vivo é o banner `progress` e o resultado
+    # devolvido é só o resumo total. Vale mesmo se `quiet` tiver sido
+    # desligado por outra via (delegado no processo, estado temporário).
+    if not enabled or ui.is_quiet() or ui.atalho_ativo():
         bar = NullBar()
         try:
             yield bar
@@ -149,6 +153,33 @@ def track_bar(
         yield bar
     finally:
         bar.close()
+
+
+async def vigiar_sem_dados(bar: object, ultimo_byte: object) -> None:
+    """Redesenha o postfix ``sem dados há Xs`` 1x/s durante a pausa.
+
+    ``ultimo_byte`` é um callable que devolve o ``time.monotonic()``
+    do último byte/segmento (desde a criação da barra: barra que
+    nunca recebe byte também avisa). Sem isto o aviso só era
+    calculado quando chegavam mais bytes -- nunca durante a pausa
+    que ele deveria anunciar. Cancelar a tarefa encerra.
+    """
+    import asyncio
+
+    from tidal_dl.auxiliares.demora import postfix_sem_dados
+
+    atual = ""
+    while True:
+        await asyncio.sleep(1.0)
+        postfix = postfix_sem_dados(ultimo_byte())  # type: ignore[operator]
+        if postfix != atual:
+            atual = postfix
+            setter = getattr(bar, "set_postfix_str", None)
+            if setter is not None:
+                try:
+                    setter(postfix, refresh=True)
+                except TypeError:
+                    setter(postfix)
 
 
 @contextmanager

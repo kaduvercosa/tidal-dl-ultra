@@ -125,7 +125,12 @@ class LimitadorAssincrono:
                 self._fichas = 0.0
                 self._ultimo = agora + espera
         if espera > 0:
-            await asyncio.sleep(espera)
+            from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
+
+            async with vigiar_async(
+                "aguardando vaga", motivo="aguardando_vaga", espera_conhecida=espera
+            ) as espera_demora:
+                await vigia_padrao().dormir_async(espera, espera_demora)
 
     async def __aenter__(self) -> LimitadorAssincrono:
         await self.acquire()
@@ -186,6 +191,15 @@ class TravaArquivo:
         os.makedirs(pasta, exist_ok=True)
         arquivo = open(self.caminho, "a+b")  # noqa: SIM115 - fecha no release
         limite = None if self.timeout < 0 else time.monotonic() + self.timeout
+        from tidal_dl.auxiliares.demora import vigiar
+
+        # Sem thread nova: quem espera a trava dorme em fatias e ticka.
+        with vigiar("aguardando trava", motivo="trava"):
+            return self._acquire_vigiado(arquivo, limite)
+
+    def _acquire_vigiado(self, arquivo: Any, limite: float | None) -> TravaArquivo:
+        from tidal_dl.auxiliares.demora import vigia_padrao
+
         try:
             while True:
                 try:
@@ -194,7 +208,7 @@ class TravaArquivo:
                 except OSError:
                     if limite is not None and time.monotonic() >= limite:
                         raise TimeoutError(f"trava de arquivo ocupada: {self.caminho}") from None
-                    time.sleep(0.05)
+                    vigia_padrao().dormir_sync(0.05)
         except BaseException:
             arquivo.close()
             raise

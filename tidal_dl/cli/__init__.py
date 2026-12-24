@@ -1426,8 +1426,10 @@ async def _retry_fila(
     if not total_falhos:
         tidal._fila_sem_mexer = True  # não limpar temporários de outro download
         if modo is not None:
-            modo.sem_resumo = True
-        ui.emit_always(_fila.SEM_FALHA)
+            # Só este texto volta ao Atalho (sem resumo depois dele).
+            modo.definir_texto_final(_fila.SEM_FALHA)
+        else:
+            ui.emit_always(_fila.SEM_FALHA)
         return 0
     baixar_item, total_problemas, detalhes, duracoes, fechar, _selecao = _contexto_fila(
         tidal, fila_obj, modo, opcoes_rodada=opcoes_rodada
@@ -1470,8 +1472,7 @@ async def _retry_fila(
         fechar()
         tidal._fila_sem_mexer = True
         if modo is not None:
-            modo.sem_resumo = True
-            ui.emit_always(str(exc))
+            modo.definir_texto_final(str(exc))
         else:
             ui.warn(str(exc))
         return 1
@@ -1479,8 +1480,7 @@ async def _retry_fila(
         fechar()
         tidal._fila_sem_mexer = True
         if modo is not None:
-            modo.sem_resumo = True
-            ui.emit_always(str(exc))
+            modo.definir_texto_final(str(exc))
         else:
             ui.warn(str(exc))
         return 2
@@ -1998,15 +1998,144 @@ def _partida_antecipada(argv: list[str]) -> None:
     ui.configure(quiet=True, color=False)
 
 
+# ---------------------------------------------------------------------------
+# Aviso de demora: superfície + vigia do modo (todos os modos, uma vez)
+# ---------------------------------------------------------------------------
+
+_OPERACOES_DEMORA = {
+    "dl": "baixando",
+    "download": "baixando",
+    "interactive": "baixando",
+    "i": "baixando",
+    "fun": "baixando",
+    "lucky": "baixando",
+    "search": "buscando",
+    "fila": "processando a fila",
+    "adicionar": "adicionando à fila",
+    "add": "adicionando à fila",
+    "retry": "repetindo o que faltou",
+    "organize": "organizando a biblioteca",
+    "rename": "organizando a biblioteca",
+    "inspect": "inspecionando a biblioteca",
+    "duplicates": "procurando duplicatas",
+    "dups": "procurando duplicatas",
+    "cleanup": "limpando a biblioteca",
+    "clean": "limpando a biblioteca",
+    "doctor": "verificando o programa",
+    "check": "verificando o programa",
+    "scan": "varrendo a biblioteca",
+    "library-scan": "varrendo a biblioteca",
+    "library": "processando a biblioteca",
+    "lib": "processando a biblioteca",
+    "tags": "atualizando tags",
+    "lyrics": "buscando letras",
+    "sync-favorites": "sincronizando favoritos",
+    "sf": "sincronizando favoritos",
+    "sync-playlist": "sincronizando playlist",
+    "sp": "sincronizando playlist",
+    "import-playlist": "importando playlist",
+    "ip": "importando playlist",
+    "export-playlist": "exportando playlist",
+    "sync-db": "sincronizando o banco",
+    "watch": "monitorando a pasta",
+    "hooks": "executando hooks",
+    "login": "fazendo login",
+    "logout": "encerrando a sessão",
+    "user": "consultando a conta",
+    "me": "consultando a conta",
+    "auth": "consultando a conta",
+    "account": "consultando a conta",
+    "profile": "consultando a conta",
+    "info": "consultando a conta",
+    "update": "verificando atualização",
+    "upgrade": "verificando atualização",
+    "config": "processando a configuração",
+    "cfg": "processando a configuração",
+    "stats": "lendo estatísticas",
+    "artists": "revisando artistas",
+    "artist-review": "revisando artistas",
+    "completion": "gerando completions",
+}
+
+# Modos em que esperar é o desenho (usuário digitando, watch vigiando,
+# download/fila com waits internos instrumentados): linha viva sem
+# linha permanente de demora incomum pelo vigia do modo.
+_AGUARDA_USUARIO = {
+    "login",
+    "watch",
+    "config",
+    "cfg",
+    "interactive",
+    "i",
+    "fun",
+    "search",
+    "dl",
+    "download",
+    "lucky",
+    "fila",
+    "retry",
+    "adicionar",
+    "add",
+}
+
+
+def _configurar_demora_da_cli(argv: list[str]) -> Any:
+    """Traduz a superfície da CLI para o vigia de demora (uma vez).
+
+    ``--quiet`` cala até 60 s; JSON/``--progress-json`` não recebe texto
+    (só evento estruturado em stderr); Atalho não recebe linha nenhuma
+    (o batimento de 32 caracteres é a tela dele); ``--no-color``/
+    ``NO_COLOR`` tiram o ANSI. Rótulo em accent, resto padrão.
+    """
+    from tidal_dl.auxiliares.demora import configurar_demora
+
+    # Ambiente e flag se somam: TIDAL_DL_DEMORA=quiet|json vale mesmo
+    # sem flag (a CLI não sobrescreve o modo do ambiente com False).
+    modo_env = (
+        (os.environ.get("TIDAL_DL_DEMORA") or os.environ.get("ULTRA_CORE_DEMORA", ""))
+        .strip()
+        .lower()
+    )
+    # No Atalho nem o evento JSON da demora sai: o resultado é só o
+    # resumo total em texto puro (banner é o canal ao vivo).
+    json_modo = not _atalho_pedido(argv) and (modo_env == "json" or any(
+        arg in ("--json", "--progress-json", "--sincronizar-checklist")
+        or arg.startswith(("--json=", "--sincronizar-checklist="))
+        for arg in argv
+    ))
+
+    def _evento(dados: dict) -> None:
+        print(json.dumps(dados, ensure_ascii=False), file=sys.stderr)
+
+    return configurar_demora(
+        accent=getattr(ui.padrao, "accent", None),
+        quiet=modo_env == "quiet" or "--quiet" in argv,
+        json_modo=json_modo,
+        atalho=_atalho_pedido(argv),
+        cor=False if ("--no-color" in argv or "NO_COLOR" in os.environ) else None,
+        eventos=_evento if json_modo else None,
+    )
+
+
 async def async_main(argv: Optional[list[str]] = None) -> int:
     # O perfil vale para ESTA execução: restaura a variável ao sair, para
     # uma chamada seguinte no mesmo processo (testes, uso como biblioteca)
     # não herdar o --perfil da anterior. No terminal é um processo por
     # comando e nada muda.
     anterior = os.environ.get(perfil.ENV)
+    # Coleta de avisos do Atalho desde já (config/login já podem avisar
+    # antes de o modo completo nascer): nada intermediário atravessa
+    # p/ o resultado, o relevante dobra no resumo total.
+    from tidal_dl.auxiliares import atalho as _atalho_coleta
+
+    coletando = _atalho_pedido(list(argv) if argv is not None else sys.argv[1:])
+    if coletando:
+        _atalho_coleta.iniciar_coleta()
     try:
-        return await _async_main(argv)
+        return await _async_main_com_demora(argv)
     finally:
+        if coletando:
+            _atalho_coleta.encerrar_coleta()
         if anterior is None:
             os.environ.pop(perfil.ENV, None)
         else:
@@ -2033,6 +2162,41 @@ def _startup_timing(stage: str, started: Optional[float] = None) -> None:
         logging.getLogger(__name__).warning("[startup-timing] %s", stage)
     else:
         logging.getLogger(__name__).warning("[startup-timing] %s: %.3fs", stage, elapsed)
+
+
+async def _async_main_com_demora(argv: Optional[list[str]] = None) -> int:
+    """Entrada com aviso de demora em todos os modos relevantes.
+
+    O vigia do modo cobre o despacho inteiro (organize, inspect,
+    duplicates, cleanup, doctor, tags, lyrics, sync, watch, hooks,
+    login, fila, retry, download...); os waits conhecidos de dentro
+    (retry/429, letras, capa, MusicBrainz, travas) instrumentam os
+    próprios pontos e agregam no mesmo aviso. Resumo de esperas
+    >= 30 s sai no fim, mesmo com ``SystemExit`` do comando.
+    """
+    from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
+
+    argv_lista = list(argv) if argv is not None else list(sys.argv[1:])
+    _configurar_demora_da_cli(argv_lista)
+    comando = _find_command(argv_lista) or "dl"
+    operacao = _OPERACOES_DEMORA.get(comando, "processando")
+    # sync-favorites --every: a pausa entre rodadas é o desenho do
+    # modo; o vigia do comando não gera permanente por ela (a espera
+    # conhecida interna mostra a contagem).
+    aguardando = comando in _AGUARDA_USUARIO or (
+        comando in ("sync-favorites", "sf")
+        and any(arg == "--every" or arg.startswith("--every=") for arg in argv_lista)
+    )
+    try:
+        async with vigiar_async(
+            operacao,
+            servico="Tidal" if comando in ("dl", "download", "fun", "lucky") else "",
+            motivo="usuario" if aguardando else "processando",
+            aguardando_usuario=aguardando,
+        ):
+            return await _async_main(argv)
+    finally:
+        vigia_padrao().emitir_resumo()
 
 
 async def _async_main(argv: Optional[list[str]] = None) -> int:
@@ -2068,10 +2232,14 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         _partida.ligar()
         _partida.fase("preparando")
         _partida.iniciar_batimento()
+    # `adicionar`/`fila` leve com --atalho não liga o banner, mas o
+    # resultado continua sendo só a confirmação em texto puro: sem
+    # cor/progresso/log intermediário antes dela.
+    atalho_saida = modo_atalho or _atalho.ligado(args)
     ui.configure(
-        quiet=args.quiet or modo_atalho,
+        quiet=args.quiet or atalho_saida,
         verbose=args.verbose,
-        color=False if args.no_color or modo_atalho else None,
+        color=False if args.no_color or atalho_saida else None,
     )
     from tidal_dl.cli.commands import normalizar_ui
 
@@ -2082,7 +2250,9 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         ui.configure(layout_interativo=_layout)
         args.interactive_layout = _layout
     nivel_log = getattr(args, "log_level", None)
-    ui.install_logging(level=getattr(logging, nivel_log) if nivel_log else None)
+    ui.install_logging(
+        level=getattr(logging, nivel_log) if nivel_log else None, atalho=atalho_saida
+    )
 
     command = args.command
     paths = get_config_paths()
@@ -2248,7 +2418,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 for item in _fila_assistente.Fila().pendentes()
             )
         fluxo_fila = not precisa_local
-    sem_assistente = delegado_fila or fluxo_fila or command in (
+    sem_assistente = delegado_fila or fluxo_fila or modo_atalho or command in (
         "config",
         "cfg",
         "completion",
@@ -2637,7 +2807,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                         "Download concluído." if sessao_ok else "Download terminou com problemas.",
                         habilitado=bool(getattr(settings, "notificar", False)),
                     )
-                    if getattr(settings, "abrir_pasta", False):
+                    if getattr(settings, "abrir_pasta", False) and not modo_atalho:
                         destino = (
                             settings.video_directory
                             if getattr(settings, "so_videos", False)
@@ -2686,6 +2856,9 @@ def main() -> None:
     from tidal_dl.compatibilidade.plataforma import preparar_terminal, sinais_encerramento
 
     preparar_terminal()
+    from tidal_dl.auxiliares import atalho as _atalho_main
+
+    _atalho_main.esquecer_resumo_emitido()
     codigo = 0
     try:
         # SIGTERM (kill, systemd, fechar o Termux) encerra limpo com
@@ -2698,10 +2871,17 @@ def main() -> None:
         with sinais_encerramento(_ao_sinal, sinais=[_signal.SIGTERM]):
             codigo = asyncio.run(async_main())
     except _EncerramentoPorSinal:
-        ui.warn("\nEncerrado (SIGTERM). Rode o mesmo comando de novo para retomar.")
+        # Resumo do Atalho já saiu: nada depois dele no resultado.
+        from tidal_dl.auxiliares import atalho as _atalho_main
+
+        if not _atalho_main.resumo_emitido():
+            ui.warn("\nEncerrado (SIGTERM). Rode o mesmo comando de novo para retomar.")
         codigo = 143
     except KeyboardInterrupt:
-        ui.warn("\nInterrompido. Rode o mesmo comando de novo para retomar.")
+        from tidal_dl.auxiliares import atalho as _atalho_main
+
+        if not _atalho_main.resumo_emitido():
+            ui.warn("\nInterrompido. Rode o mesmo comando de novo para retomar.")
         # No modo Atalho, interromper sai 1 (como no qobuz); fora dele, 130.
         codigo = 1 if _atalho_pedido(sys.argv[1:]) else 130
     except asyncio.CancelledError:
@@ -2715,7 +2895,10 @@ def main() -> None:
         # nunca traceback cru no terminal (o detalhe vai p/ o log, que só
         # aparece com -v/--log-level DEBUG).
         logging.getLogger(__name__).debug("Erro inesperado", exc_info=True)
-        ui.error(f"Erro inesperado: {exc}")
+        from tidal_dl.auxiliares import atalho as _atalho_main
+
+        if not _atalho_main.resumo_emitido():
+            ui.error(f"Erro inesperado: {exc}")
         codigo = 1
     finally:
         _armar_saida_do_atalho(codigo)

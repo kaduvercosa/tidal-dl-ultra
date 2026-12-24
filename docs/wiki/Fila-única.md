@@ -2,6 +2,11 @@
 
 > Fonte da página [[Fila-única]] da wiki do GitHub. Conteúdo espelha
 > `docs/IOS_ATALHO.md` do repositório; ao mudar um, atualize o outro.
+>
+> Estado: a versão publicada no PyPI é a **0.5.11**; a `master` tem
+> fatias posteriores ainda não lançadas (incl. o aviso de demora:
+> espera longa da fila/retry avisa o motivo, e no Atalho a tela de
+> espera segue texto puro de até 32 caracteres).
 
 Uma fila só para `udl`, Qobuz e Tidal. Adicionar, listar, repetir,
 retry, limpar, remover e baixar enxergam exatamente os mesmos itens, não
@@ -60,7 +65,11 @@ tidal-dl fila baixar             # idem qobuz-dl / udl fila baixar
 - Programa dono não instalado: o item vai para falhos com a instrução
   de instalação, os demais seguem; `tidal-dl retry` depois de instalar resolve.
 - Ctrl+C devolve o item à fila; no retry, devolve o atual a falho.
-- Resumo final único de quem consumiu, só em texto puro, com o
+- Resumo final único de quem consumiu — é **só** ele que o Atalho
+  recebe de volta (sem barra tqdm/progresso, log, caixa, ANSI, JSON ou
+  aviso intermediário; aviso relevante vai dobrado no bloco
+  `[ AVISOS ]` do resumo, e durante a execução só o banner do Long
+  Command avisa), em texto puro, com o
   programa em cada bloco (`[ TIDAL · ÁLBUM ]`, `[ QOBUZ · PLAYLIST ]`),
   parcial como `⚠ Parcial · 12/13 faixas` indicando `tidal-dl retry`
   para baixar só o que faltou (as prontas são puladas); anel por link.

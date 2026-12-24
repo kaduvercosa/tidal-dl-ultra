@@ -1,0 +1,111 @@
+name: Tests
+
+on:
+  push:
+    branches:
+      - main
+      - master
+
+  pull_request:
+    branches:
+      - main
+      - master
+
+  workflow_dispatch:
+
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Push novo no mesmo PR cancela a matriz do head substituído
+    # (6 Pythons baixando/instalando por um commit que já não é o
+    # head); o grupo leva a versão do Python para as pernas da
+    # matriz não se cancelarem entre si. Push, dispatch e o
+    # workflow_call do pypi.yml nunca cancelam (grupo único por run).
+    concurrency:
+      group: ${{ github.workflow }}-tests-py${{ matrix.python-version }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - "3.10"
+          - "3.11"
+          - "3.12"
+          - "3.13"
+          - "3.14"
+          - "3.15"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install package and test dependencies
+        # Sem atualizar o pip a cada perna da matriz: o pip do
+        # setup-python basta. dev+video inteiros ficam (aqui há
+        # --cov, então pytest-cov é usado; video é o cryptography
+        # dos testes de HLS).
+        run: python -m pip install -e ".[dev,video]"
+
+      - name: Run unit tests
+        if: ${{ runner.os != 'Linux' || matrix.python-version != '3.12' }}
+        run: python -m pytest -q --cov=tidal_dl --junitxml=test-results/junit.xml
+
+      # Igual ao qobuz-dl-ultra: só a perna Ubuntu + Python 3.12
+      # gera o coverage.xml que sobe para o Codecov (este job já é
+      # só ubuntu-latest; o runner.os mantém isso se a matriz
+      # ganhar outro sistema um dia).
+      - name: Run unit tests with coverage XML
+        if: ${{ runner.os == 'Linux' && matrix.python-version == '3.12' }}
+        run: >-
+          python -m pytest -q --cov=tidal_dl
+          --cov-report=xml:coverage.xml
+          --cov-report=term-missing
+          --junitxml=test-results/junit.xml
+
+      # JUnit só quando falha (é para diagnóstico; o log já traz
+      # -ra/--tb=short do pyproject.toml) e por 7 dias, não 90.
+      - name: Upload JUnit XML
+        if: ${{ failure() && hashFiles('test-results/junit.xml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-xml-python-${{ matrix.python-version }}
+          path: test-results/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # codecov/test-results-action está deprecated; o envio de
+      # resultados de teste é o codecov-action com report_type
+      # (igual ao qobuz-dl-ultra, só muda o caminho do JUnit).
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.python-version == '3.12' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
+          files: ./test-results/junit.xml
+
+      # !cancelled() aqui também: no qobuz o pytest tem
+      # continue-on-error, então a cobertura sobe mesmo com teste
+      # falhando; sem isso, neste workflow o upload seria pulado
+      # justamente na falha (o if ganharia success() implícito).
+      - name: Envia cobertura para o Codecov
+        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.python-version == '3.12' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage.xml
+          fail_ci_if_error: false

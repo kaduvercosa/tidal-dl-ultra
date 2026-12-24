@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Callable, Optional
@@ -302,6 +303,12 @@ async def download_hls(
     janela = max(1, int(segment_workers or 1))
     segmentos = playlist.segments
     gravado = 0
+    ultimo_byte = [time.monotonic()]
+    tarefa_barra = None
+    if bar is not None:
+        from tidal_dl.ui.progress_tracker import vigiar_sem_dados
+
+        tarefa_barra = asyncio.ensure_future(vigiar_sem_dados(bar, lambda: ultimo_byte[0]))
     with open(dest_path, "wb") as output:
         if playlist.init_url:
             init = await _get_bytes(api_http, playlist.init_url, on_activity)
@@ -315,6 +322,7 @@ async def download_hls(
             await executores.rodar("escrita", _gravar, output, data, gravado)
             gravado += len(data)
             total_bytes += len(data)
+            ultimo_byte[0] = time.monotonic()
             if on_progress is not None:
                 on_progress(total_bytes, indice + 1, len(segmentos))
             if bar is not None:
@@ -323,14 +331,18 @@ async def download_hls(
                 if set_postfix:
                     set_postfix(human_size(total_bytes))
 
-        await baixar_janela(
-            lambda indice: buscar(segmentos[indice]),
-            gravar,
-            total=len(segmentos),
-            trabalhadores=janela,
-            orcamento_bytes=orcamento_bytes,
-            abort_check=abort_check,
-        )
+        try:
+            await baixar_janela(
+                lambda indice: buscar(segmentos[indice]),
+                gravar,
+                total=len(segmentos),
+                trabalhadores=janela,
+                orcamento_bytes=orcamento_bytes,
+                abort_check=abort_check,
+            )
+        finally:
+            if tarefa_barra is not None:
+                tarefa_barra.cancel()
 
     if total_bytes == 0:
         raise DownloadError("download de vídeo vazio")

@@ -69,6 +69,16 @@ class ColoredArgumentParser(argparse.ArgumentParser):
         )
 
     def error(self, message: str) -> NoReturn:  # noqa: D102 -- argparse chama e sai 2
+        # No Atalho o resultado é só texto puro: uso errado sem caixa.
+        mod = sys.modules.get("tidal_dl.auxiliares.atalho")
+        if mod is not None and mod.coletando():
+            uso = self.format_usage().strip()
+            for prefixo in ("usage: ", "Uso: "):
+                if uso.startswith(prefixo):
+                    uso = uso[len(prefixo) :]
+                    break
+            sys.stderr.write(f"Uso: {uso}\n{_traduzir_erro(message)}\n")
+            raise SystemExit(2)
         from tidal_dl import ui
 
         ap = ui.apresentacao()

@@ -2470,8 +2470,33 @@ def _argv_delegado(
     return argv
 
 
+def _motivo_da_saida(*textos: str) -> str:
+    """Motivo real da saída capturada do delegado (sem JSON p/ ler).
+
+    Barras tqdm, JSON, ANSI, caixa e traceback nunca atravessam: só a
+    última linha legível de erro/aviso, limpa de URL com query/token.
+    """
+    candidatas: list[str] = []
+    for texto in textos:
+        for bruta in _ANSI.sub("", str(texto or "")).splitlines():
+            linha = " ".join(_CONTROLE.sub(" ", bruta).split()).strip(" │├└╭╮╰╯─━═║")
+            if len(linha) < 3:
+                continue
+            if re.search(r"\d{1,3}\s*%\s*\|.*\|", linha):
+                continue  # barra tqdm/SimpleBar
+            if linha.startswith(("{", "[")) and linha.endswith(("}", "]")) and ":" in linha:
+                continue  # JSON interno
+            if linha.startswith(("Traceback", 'File "', "File '")):
+                continue
+            candidatas.append(linha)
+    for linha in reversed(candidatas):
+        if re.search(r"(?i)erro|falh|login|configura|não|nao|indispon|ocupad", linha):
+            return _motivo_curto(re.sub(r"^\[[!+*\-]\]\s*", "", linha))
+    return _motivo_curto(candidatas[-1]) if candidatas else ""
+
+
 def _resultado_delegacao(
-    programa: str, codigo: int, dados: dict[str, Any] | None
+    programa: str, codigo: int, dados: dict[str, Any] | None, motivo_saida: str = ""
 ) -> dict[str, Any]:
     """Resultado da delegação, com parcial como estado próprio.
 
@@ -2492,7 +2517,11 @@ def _resultado_delegacao(
     motivo = ""
     if not ok:
         nome_programa = _INFO_PROGRAMA[programa]["nome"]
-        detalhe_txt = str((dados or {}).get("motivo") or "").strip() or str(detalhe["motivo"])
+        detalhe_txt = (
+            str((dados or {}).get("motivo") or "").strip()
+            or str(detalhe["motivo"])
+            or motivo_saida
+        )
         if detalhe["faltaram"] or detalhe["login_expirado"]:
             motivo = motivo_do_detalhe(detalhe, programa)
         elif parcial and total:
@@ -2569,7 +2598,102 @@ def delegar(
         ) from exc
     codigo = int(getattr(resultado, "returncode", 1))
     dados = _json_da_saida(getattr(resultado, "stdout", "") or "") if atalho else None
-    return _resultado_delegacao(programa, codigo, dados)
+    motivo_saida = ""
+    if atalho and dados is None and codigo != 0:
+        motivo_saida = _motivo_da_saida(
+            getattr(resultado, "stderr", "") or "", getattr(resultado, "stdout", "") or ""
+        )
+    return _resultado_delegacao(programa, codigo, dados, motivo_saida)
+
+
+_CAMPOS_UI = (
+    "quiet", "verbose", "_cor_forcada", "_unicode_forcado", "espelho",
+    "ui_mode", "layout_interativo", "estilo_caixa", "teto_caixa",
+    "_largura", "_accent_base", "_pending_status", "_ultima_linha_vazia",
+)
+
+
+def _foto_saida() -> dict[str, Any]:
+    """Foto da saída do consumidor (UI/logging/demora/coleta do Atalho).
+
+    O delegado no mesmo processo reconfigura tudo isso (quiet, cor,
+    logging silenciado, superfície da demora, coleta): sem restaurar, o
+    resumo do consumidor some ou o próximo item herda o modo do filho.
+    """
+    foto: dict[str, Any] = {}
+    try:
+        from tidal_dl import ui as _ui
+
+        foto["ui"] = {campo: getattr(_ui.padrao, campo, None) for campo in _CAMPOS_UI}
+    except Exception:
+        foto["ui"] = {}
+    try:
+        raiz = logging.getLogger()
+        foto["logging"] = (list(raiz.handlers), raiz.level)
+    except Exception:
+        foto["logging"] = None
+    try:
+        from tidal_dl.auxiliares import demora as _demora
+
+        config = _demora.vigia_padrao().config
+        foto["demora"] = dict(vars(config))
+    except Exception:
+        foto["demora"] = None
+    try:
+        from tidal_dl.auxiliares import atalho as _atalho_mod
+
+        foto["coleta"] = (
+            _atalho_mod._COLETA_PROFUNDIDADE,
+            list(_atalho_mod._PENDENTES),
+            _atalho_mod._RESUMO_EMITIDO,
+            _atalho_mod._EMITINDO_FINAL,
+        )
+    except Exception:
+        foto["coleta"] = None
+    return foto
+
+
+def _restaurar_saida(foto: dict[str, Any]) -> None:
+    if not foto:
+        return
+    try:
+        from tidal_dl import ui as _ui
+
+        for campo, valor in (foto.get("ui") or {}).items():
+            setattr(_ui.padrao, campo, valor)
+    except Exception:
+        pass
+    if foto.get("logging") is not None:
+        try:
+            handlers, nivel = foto["logging"]
+            raiz = logging.getLogger()
+            for handler in list(raiz.handlers):
+                raiz.removeHandler(handler)
+            for handler in handlers:
+                raiz.addHandler(handler)
+            raiz.setLevel(nivel)
+        except Exception:
+            pass
+    if foto.get("demora") is not None:
+        try:
+            from tidal_dl.auxiliares import demora as _demora
+
+            config = _demora.vigia_padrao().config
+            for campo, valor in foto["demora"].items():
+                setattr(config, campo, valor)
+        except Exception:
+            pass
+    if foto.get("coleta") is not None:
+        try:
+            from tidal_dl.auxiliares import atalho as _atalho_mod
+
+            profundidade, pendentes, resumo, emitindo = foto["coleta"]
+            _atalho_mod._COLETA_PROFUNDIDADE = profundidade
+            _atalho_mod._PENDENTES[:] = pendentes
+            _atalho_mod._RESUMO_EMITIDO = resumo
+            _atalho_mod._EMITINDO_FINAL = emitindo
+        except Exception:
+            pass
 
 
 async def delegar_no_processo(
@@ -2604,6 +2728,7 @@ async def delegar_no_processo(
     env_antigo = dict(os.environ)
     argv_antigo = list(sys.argv)
     foto: dict[str, Any] = {}
+    foto_saida = _foto_saida()
     if programa == PROGRAMA_TIDAL:
         # Delegação a si mesmo: o filho mexe nos globais do consumidor.
         try:
@@ -2688,8 +2813,12 @@ async def delegar_no_processo(
                     pass
             for campo, valor in foto["eventos"].items():
                 setattr(estado, campo, valor)
+        _restaurar_saida(foto_saida)
     dados = _json_da_saida(saida.getvalue()) if atalho else None
-    return _resultado_delegacao(programa, codigo, dados)
+    motivo_saida = ""
+    if atalho and dados is None and codigo != 0:
+        motivo_saida = _motivo_da_saida(erros.getvalue(), saida.getvalue())
+    return _resultado_delegacao(programa, codigo, dados, motivo_saida)
 
 
 # ----------------------------------------------------------------------------

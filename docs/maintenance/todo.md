@@ -22,13 +22,18 @@
   `[[tool.mypy.overrides]]`. Fora da baseline o mypy está limpo
   (conferido em 2026-12-20; os antigos 3 erros em `tidal_dl/lyrics.py`
   sumiram com a reorganização por domínio).
-- [ ] Ampliar a política do Ruff além de `E,W,F,B,I` (degrau de
+- [ ] Ampliar a política do Ruff além de `E,W,F,B,I,PLW1514` (degrau de
   2026-12-20 a partir de `E9,F`, ignorando só `E501`; próximos
   candidatos medidos então: `C4`/`PIE`/`RET`/`FURB` pequenos, `UP`/`SIM`
   médios; `ruff format --check .` continua churn grande — adotar aos
   poucos, sem churn de uma vez).
 
 ## Concluído recentemente
+
+- [x] 2026-12-24: aviso de demora em todos os modos relevantes
+  (ponte/reserva `auxiliares/demora.py` compatível com o ultra-core
+  publicado 0.9.4, pin inalterado), sem lançamento; validação em
+  iPhone/a-Shell e conta real continua pendente do Eduardo.
 
 - [x] 2026-12-20: workflows da fatia dos portões colados pelo dono na master em
   2026-12-20 (qualidade bloqueante, Dependabot só após checks

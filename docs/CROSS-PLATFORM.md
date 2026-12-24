@@ -96,16 +96,12 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
 
 ## CI Windows/macOS
 
-O app do GitHub não grava em `.github/workflows/`, então o workflow
-nasceu como modelo colável em
+O workflow está ativo em `.github/workflows/tests-crossplatform.yml`
+desde 2026-12-21 (Windows em PR/push; macOS só semanal/manual,
+Python 3.10/3.13, `-ra --tb=short`, artefato JUnit só na falha com
+retenção de 7 dias) e o modelo em
 [`docs/ci-colavel/tests-crossplatform.yml`](ci-colavel/tests-crossplatform.yml)
-e foi colado/ativado em 2026-12-21 como
-`.github/workflows/tests-crossplatform.yml` (Windows + macOS arm64
-`macos-latest`, Python 3.10/3.13, `-ra --tb=short`, artefato JUnit
-com `always()`). Modelo e workflow ativo são idênticos no conteúdo
-que roda; só o cabeçalho de comentário do modelo foi corrigido
-(PR #122, 2026-12-22 — o antigo dizia "enquanto não colar, ele NÃO
-roda") e falta colar esse cabeçalho no workflow ativo para os dois
-voltarem a ficar byte a byte (passo do Eduardo, só comentário,
-nenhum job muda; ver `docs/ci-colavel/README.md`). Aparelho
-Windows/macOS real continua pendente — o CI é runner, não aparelho.
+é idêntico byte a byte ao ativo, cabeçalho incluído (teste de
+sincronia reprova divergência; ver `docs/ci-colavel/README.md`).
+Aparelho Windows/macOS real continua pendente — o CI é runner, não
+aparelho.

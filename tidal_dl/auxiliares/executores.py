@@ -97,7 +97,13 @@ async def rodar(nome: str, funcao: Callable[..., Any], /, *args: Any, **kwargs: 
     contexto = contextvars.copy_context()
     chamada = partial(contexto.run, partial(funcao, *args, **kwargs))
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(executor(nome), chamada)
+    # Trabalho bloqueante no executor existente é vigiado pela tarefa
+    # do laço principal (sem thread nova): scan/organize/inspect/tags
+    # lentos no aparelho avisam em vez de ficar mudos.
+    from tidal_dl.auxiliares.demora import vigiar_async
+
+    async with vigiar_async("processando no aparelho", motivo="processando"):
+        return await loop.run_in_executor(executor(nome), chamada)
 
 
 async def mapear_scan(funcao: Callable[[Any], Any], itens: list, *, limite: int = 4) -> list:

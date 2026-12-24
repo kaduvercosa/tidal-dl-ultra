@@ -17,6 +17,10 @@
 #                       (interno, só assinantes: alimenta o banner do Atalho
 #                       com a faixa em voo e a fase dela; não vai ao NDJSON
 #                       nem aos hooks)
+#   espera_demora       servico, tentativa, tentativas, espera_s
+#                       (interno, só assinantes: espera conhecida/retry
+#                       sem identidade de faixa; o banner do Atalho mostra
+#                       a contagem em <= 32 caracteres, sem faixa fantasma)
 #   lancamento_concluido pasta, tipo, tipo_lancamento, titulo, artista, id,
 #                        url, completo, resumo, faixas_novas, qualidade
 #   sessao_concluida    ok, interrompida, duracao_s, lancamentos,
@@ -295,6 +299,24 @@ def faixa_fase(
         titulo=titulo,
         fase=fase,
         detalhe=detalhe,
+    )
+
+
+def espera_demora(
+    *, servico: str = "", tentativa: int = 0, tentativas: int = 0, espera_s: float = 0.0
+) -> None:
+    """Espera conhecida (retry/429/cooldown) p/ o banner do Atalho.
+
+    Interno: só os assinantes recebem; não grava no NDJSON de
+    ``--events`` nem dispara hooks. Nunca leva URL/token/query.
+    """
+    emitir(
+        "espera_demora",
+        gravar=False,
+        servico=str(servico or ""),
+        tentativa=int(tentativa or 0),
+        tentativas=int(tentativas or 0),
+        espera_s=float(espera_s or 0.0),
     )
 
 

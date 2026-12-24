@@ -1,0 +1,52 @@
+name: Publicar wiki
+on: workflow_dispatch
+permissions:
+  contents: write
+# Duas publicações nunca juntas; a segunda espera, nunca cancela.
+concurrency:
+  group: publicar-wiki
+  cancel-in-progress: false
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Só a pasta das páginas: o resto da branch temporária não é
+      # usado por este workflow. O clone da wiki abaixo continua
+      # completo de propósito (o push precisa do histórico dela).
+      - uses: actions/checkout@v4
+        with:
+          ref: wiki-publicacao-temp
+          sparse-checkout: wiki-temp
+      - name: Publicar páginas na wiki
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Páginas finais são as acentuadas; remove duplicatas antigas sem
+          # acento que ficaram na branch temporária (qobuz e tidal).
+          rm -f wiki-temp/Canary-e-CI.md \
+                wiki-temp/Configuracao.md \
+                wiki-temp/Instalacao.md \
+                wiki-temp/Instalacao-por-dispositivo.md \
+                wiki-temp/Qualidade-e-video.md \
+                wiki-temp/Solucao-de-problemas.md
+          # Trava de segurança: nunca sincronizar uma pasta vazia ou sem
+          # Home, porque o rsync --delete apagaria a wiki inteira.
+          test -f wiki-temp/Home.md
+          test "$(find wiki-temp -name '*.md' | wc -l)" -ge 5
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git" wiki
+          rsync -a --delete --exclude .git wiki-temp/ wiki/
+          cd wiki
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "docs: wiki completa e atualizada"
+          git push
+      - name: Apagar branch temporária
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          curl -fsSL -X DELETE \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/refs/heads/wiki-publicacao-temp"
