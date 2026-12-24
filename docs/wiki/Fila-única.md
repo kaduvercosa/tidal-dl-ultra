@@ -4,7 +4,9 @@
 > `docs/IOS_ATALHO.md` do repositório; ao mudar um, atualize o outro.
 >
 > Estado: a versão publicada no PyPI é a **0.5.11**; a `master` tem
-> fatias posteriores ainda não lançadas (incl. o aviso de demora:
+> fatias posteriores ainda não lançadas (incl. o resumo do Atalho
+> sempre com `Artista — Título`, mesmo com nome longo/já existia, e
+> o aviso de demora:
 > espera longa da fila/retry avisa o motivo, e no Atalho a tela de
 > espera segue texto puro de até 32 caracteres).
 
@@ -73,6 +75,10 @@ tidal-dl fila baixar             # idem qobuz-dl / udl fila baixar
   programa em cada bloco (`[ TIDAL · ÁLBUM ]`, `[ QOBUZ · PLAYLIST ]`),
   parcial como `⚠ Parcial · 12/13 faixas` indicando `tidal-dl retry`
   para baixar só o que faltou (as prontas são puladas); anel por link.
+  Cada item mostra `Artista — Título` (faixa/álbum/playlist/vídeo,
+  sucesso/parcial/falha/já existia, nativo ou delegado); nome longo
+  divide o orçamento entre artista e título com corte no meio das
+  duas partes, nunca só o artista.
 - **Nome por qualquer porta:** adicionar/listar/nome/remover,
   `retry --simular` e banner/resumo mostram `Artista — Título`, não
   só o ID, mesmo com o cache vazio e link sem trecho legível: o
@@ -86,7 +92,9 @@ tidal-dl fila baixar             # idem qobuz-dl / udl fila baixar
   login/rede/dono, tipo+id com `Sem o nome: <motivo curto>` em texto
   puro, sem travar nem inventar. `ULTRA_DL_FILA_REDE=0` desliga.
   A consulta usa o perfil gravado no item, o slug é de cada variante
-  do link e o `retry --simular` nunca renova/grava credencial.
+  do link e o `retry --simular` nunca renova/grava credencial. Nome
+  muito longo não perde o título no cache/item/resumo (orçamento
+  dividido entre artista e título).
 - **Retry:** só os falhos, ordem original, um por vez, dono/perfil do
   item; pendentes intocados, completou sai, faltou continua falho com
   falta/motivo e tentativas+1, uma passada por comando. Banner

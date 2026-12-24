@@ -54,9 +54,12 @@
 # no resumo. Durante a execução só o banner anda (comando `progress`, nunca
 # stdout). No fim sai UM resumo total da fila em texto puro: status e totais
 # na primeira linha (é o que a notificação mostra), depois blocos por tipo
-# entre colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ]), nome,
-# parcial/falha com motivo real e instrução de retry. A linha JSON só sai
-# com `--atalho-json` (canal interno capturado pelo programa pai).
+# entre colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ]), nome
+# `Artista — Título` sempre (faixa/álbum/playlist/vídeo, sucesso, parcial,
+# falha e já existia; nome longo divide o orçamento entre artista e título
+# com corte no meio das duas partes, nunca só o artista), parcial/falha com
+# motivo real e instrução de retry. A linha JSON só sai com `--atalho-json`
+# (canal interno capturado pelo programa pai).
 #
 # Equivalente ao `atalho.py` do qobuz-dl-ultra (mesma organização, mesmos
 # textos e formato JSON); diverge só o que a plataforma impõe: os tipos de
@@ -382,6 +385,28 @@ def nome_curto(artista: str, titulo: str, limite: int = TITULO_MAX) -> str:
     return _corte_meio(artista or titulo, limite)
 
 
+def nome_resumo(artista: str, titulo: str = "", limite: int = NOME_MAX) -> str:
+    """Nome de um bloco do resumo final: ``Artista — Título`` legível.
+
+    Com artista e título separados (evento do lançamento), o orçamento
+    de ``limite`` é dividido entre as duas partes (``nome_curto``): o
+    corte só no fim fazia artista longo apagar o título inteiro do
+    resumo, em faixa/álbum/playlist/vídeo e em qualquer desfecho. Com
+    o nome já juntado (delegado, falha sem evento, link que falhou),
+    separa no ``—`` (ou ``-``) e divide igual; sem separador, corta
+    no meio, preservando começo e fim. Parte única conhecida (playlist
+    sem criador na API) sai só ela: artista nunca é inventado."""
+    artista = " ".join(str(artista or "").split())
+    titulo = " ".join(str(titulo or "").split())
+    if titulo:
+        return nome_curto(artista, titulo, limite)
+    for separador in (" — ", " - "):
+        esquerda, achado, direita = artista.partition(separador)
+        if achado and esquerda and direita:
+            return nome_curto(esquerda, direita, limite)
+    return _corte_meio(artista, limite)
+
+
 # Motivo curto em pt-BR por faixa que falhou: o erro cru (HTTP, exceção,
 # caminho, query) nunca vai para o banner nem para o resumo do Atalho.
 _MOTIVOS: tuple[tuple[str, str], ...] = (
@@ -538,7 +563,7 @@ def limpar_aviso(texto: Any) -> list[str]:
             continue
         if _DUPLICADO_AVISO.search(linha):
             continue
-        linhas.append(_curto(linha, 160))
+        linhas.append(_corte_meio(linha, 160))  # fim do aviso (motivo) sobrevive
     return linhas
 
 
@@ -583,6 +608,11 @@ class _Lancamento:
     def nome(self) -> str:
         partes = [p for p in (self.artista, self.titulo) if p]
         return " — ".join(partes) if partes else os.path.basename(self.pasta)
+
+    @property
+    def nome_exibicao(self) -> str:
+        """``Artista — Título`` do bloco do resumo (orçamento dividido)."""
+        return nome_resumo(self.artista, self.titulo) or nome_resumo(self.nome)
 
 
 class Atalho:
@@ -774,8 +804,29 @@ class Atalho:
         except Exception as exc:
             logger.debug("atalho: evento ignorado (%s)", exc, exc_info=True)
 
-    def _obter(self, pasta: str) -> _Lancamento:
+    @staticmethod
+    def _chave_lancamento(pasta: str) -> str:
+        """Chave do lançamento sem o colchete de qualidade da pasta.
+
+        A pasta provisória (`... [FLAC]`) é renomeada p/ a qualidade
+        real (`... [FLAC 24／96]`) no fim: iniciado/faixas vêm numa,
+        o concluído na outra. Sem normalizar, o resumo ganhava dois
+        lançamentos do mesmo item (nome e contagem duplicados). Só
+        colchete de qualidade sai; `[Deluxe]` é título e fica."""
         chave = events._chave_pasta(pasta)
+        partes = []
+        for parte in chave.split(os.sep):
+            achado = re.match(r"^(.*) \[([^\]]*)\]$", parte)
+            if achado and re.match(
+                r"(?i)(FLAC|AAC|ATMOS|MP3|M4A|EAC3|AC-?3|DTS|MIXED|HI_?RES)([ /／·].*)?$",
+                achado.group(2).strip(),
+            ):
+                parte = achado.group(1)
+            partes.append(parte)
+        return os.sep.join(partes)
+
+    def _obter(self, pasta: str) -> _Lancamento:
+        chave = self._chave_lancamento(pasta)
         lanc = self._lancs.get(chave)
         if lanc is None and self._lancs:
             # Faixa/vídeo grava em subpasta (disco, pasta de vídeos) ou o
@@ -1726,7 +1777,7 @@ class Atalho:
         recuo = RECUO * 2
         linhas: list[str] = []
         for indice, nome in enumerate(falhas[:FALHAS_POR_ALBUM]):
-            linhas.append(f"{recuo}falhou: {_curto(nome, NOME_MAX)}")
+            linhas.append(f"{recuo}falhou: {_corte_meio(nome, NOME_MAX)}")
             motivo = (motivos or [])[indice] if motivos and indice < len(motivos) else ""
             if motivo:
                 linhas.append(f"{recuo}motivo: {motivo}")
@@ -1830,14 +1881,14 @@ class Atalho:
                 # só ele, então o nome não pode ficar só no banner.
                 for lanc in itens:
                     if lanc.nome:
-                        linhas.append(RECUO + _curto(lanc.nome, NOME_MAX))
+                        linhas.append(RECUO + lanc.nome_exibicao)
                 motivos_g = [m for i in itens for m in i.motivos.values()]
                 linhas.extend(self._linhas_falhas(nomes, motivos_g))
             else:
                 for lanc in itens:
                     est = estat[id(lanc)]
                     marca = MARCA_OK if est["bom"] else MARCA_ATENCAO
-                    linhas.append(f"{marca} {_curto(lanc.nome, NOME_MAX)}")
+                    linhas.append(f"{marca} {lanc.nome_exibicao}")
                     linhas.append(RECUO + self._detalhe(lanc, est))
                     linhas.extend(
                         self._linhas_falhas(list(lanc.falhas.values()), list(lanc.motivos.values()))
@@ -1855,7 +1906,7 @@ class Atalho:
             linhas = [etiqueta_bloco(rotulo, programa)]
             for delegado in itens_d:
                 marca = MARCA_OK if delegado["ok"] else MARCA_ATENCAO
-                linhas.append(f"{marca} {_curto(delegado['nome'], NOME_MAX)}")
+                linhas.append(f"{marca} {nome_resumo(delegado['nome'])}")
                 partes_d: list[str] = []
                 if delegado.get("total"):
                     partes_d.append(f"{delegado.get('prontas', 0)}/{delegado['total']} prontas")
@@ -1885,7 +1936,7 @@ class Atalho:
         if sem_evento:
             linhas = [etiqueta_bloco("Álbuns" if len(sem_evento) > 1 else "Álbum")]
             for nome, motivo in sem_evento:
-                linhas.append(f"{MARCA_ATENCAO} {_curto(nome, NOME_MAX)}")
+                linhas.append(f"{MARCA_ATENCAO} {nome_resumo(nome)}")
                 linhas.append(RECUO + "não baixou")
                 if motivo:
                     linhas.append(f"{RECUO * 2}motivo: {motivo}")
@@ -2104,7 +2155,7 @@ class Atalho:
             for link, programa, nome, motivo in falharam[:FALHAS_POR_ALBUM]:
                 # Nome conhecido vence o ID; ID só sem nome nenhum, com motivo.
                 rotulo = nome or rotulo_com_nome(link)
-                bloco.append(f"{MARCA_ATENCAO} [{programa.upper()}] {_curto(rotulo, NOME_MAX)}")
+                bloco.append(f"{MARCA_ATENCAO} [{programa.upper()}] {nome_resumo(rotulo)}")
                 if motivo:
                     bloco.append(f"{RECUO}motivo: {motivo}")
             if len(falharam) > FALHAS_POR_ALBUM:
