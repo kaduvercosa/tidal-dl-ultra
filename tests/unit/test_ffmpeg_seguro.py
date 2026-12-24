@@ -87,7 +87,7 @@ def test_explicito_expande_til_e_variaveis(tmp_path):
     for bruto in ("~/bin", "$FERRAMENTAS/bin", "${FERRAMENTAS}/bin", "%FERRAMENTAS%/bin"):
         ff.limpar_caches()
         info = descobrir_ffmpeg(bruto, env=env, windows=False, casa=str(casa))
-        assert info.caminho == str(exe), bruto
+        assert os.path.normpath(info.caminho) == os.path.normpath(str(exe)), bruto
 
 
 def test_explicito_invalido_nao_cai_para_path(tmp_path):
