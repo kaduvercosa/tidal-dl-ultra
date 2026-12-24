@@ -890,7 +890,6 @@ class Fila:
         else:
             self._antigas = []
         self._migrando = False
-        self.sem_migracao = False  # simulação: só leitura, não importa antigas
 
     # -- arquivos ----------------------------------------------------------
     def _garantir(self) -> None:
@@ -1539,7 +1538,7 @@ class Fila:
         perfil gravado no item. O cache de nomes antigo entra com a chave
         prefixada (`tidal:...`), sem sobrescrever nome já compartilhado.
         """
-        if self._migrando or self.sem_migracao or not self._antigas or self.esta_ativo():
+        if self._migrando or not self._antigas or self.esta_ativo():
             return 0
         self._migrando = True
         try:
@@ -2234,14 +2233,16 @@ def selecionar_falhos(
     curso e não entra). Fora da simulação, quem chama recupera o
     órfão antes (sob a marca `ativo`)."""
     if simular:
-        fila.sem_migracao = True  # só leitura, nem via falhos()
+        # Só leitura sem desligar a migração da instância: o retry real
+        # com a mesma fila ainda importa as antigas antes de baixar.
+        _pendentes, andamento, falhos_locais = fila._listar_tudo_sem_migrar()
         orfaos = (
             []
             if fila.esta_ativo()
-            else [i for i in fila.em_andamento() if i.origem_andamento == MODO_RETRY]
+            else [i for i in andamento if i.origem_andamento == MODO_RETRY]
         )
         falhos = sorted(
-            [*fila.falhos(), *orfaos, *fila.falhos_projetados()], key=lambda i: i.nome
+            [*falhos_locais, *orfaos, *fila.falhos_projetados()], key=lambda i: i.nome
         )
     else:
         falhos = fila.falhos()
@@ -2621,7 +2622,6 @@ def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
 
     Só leitura (vale mesmo com outro consumidor ativo); sem falha, o
     mesmo texto do retry de verdade."""
-    fila.sem_migracao = True  # só leitura: nem importar fila antiga
     selecionados, total = selecionar_falhos(fila, somente, simular=True)
     if not total:
         print(SEM_FALHA)

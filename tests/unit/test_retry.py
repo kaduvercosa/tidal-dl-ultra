@@ -562,7 +562,7 @@ def test_devin_simular_nao_importa_fila_antiga(tmp_path, capsys):
     """Simulação é só leitura: item antigo não entra na compartilhada."""
     antiga = tmp_path / "antiga"
     antiga.mkdir()
-    (antiga / "item.falhou").write_text(f"link: {T1}\n", encoding="utf-8")
+    (antiga / "item.falhou").write_text(f"{T1}\n", encoding="utf-8")
     compartilhada = tmp_path / "compartilhada"
     f = fila.Fila(str(compartilhada), antigas=[(str(antiga), "")])
     assert fila.executar("retry", ["--simular"], f) == 0
@@ -599,7 +599,7 @@ def test_devin_simular_posicao_igual_ao_real_com_fila_antiga(tmp_path, capsys):
     antiga = tmp_path / "antiga"
     antiga.mkdir()
     (antiga / "00000000000000000001-a.falhou").write_text(
-        f"link: {T1}\n", encoding="utf-8"
+        f"{T1}\n", encoding="utf-8"
     )
     compartilhada = tmp_path / "compartilhada"
     _falho(fila.Fila(str(compartilhada), antigas=[]), T2)
@@ -654,3 +654,22 @@ def test_devin_coletor_terminal_nao_duplica_pasta_trabalho_final(
     assert codigo == 1
     assert "2/3" in saida and "4/" not in saida
     assert len(fila.Fila().falhos()) == 1
+
+
+def test_devin_retry_real_importa_falho_so_da_fila_antiga(tmp_path):
+    """Consulta simulada não desliga a migração do retry real seguinte."""
+    antiga = tmp_path / "antiga"
+    antiga.mkdir()
+    (antiga / "00000000000000000001-a.falhou").write_text(
+        f"{T1}\n", encoding="utf-8"
+    )
+    f = fila.Fila(str(tmp_path / "compartilhada"), antigas=[(str(antiga), "")])
+    _sel, total = fila.selecionar_falhos(f, simular=True)
+    assert total == 1
+    tentados = []
+
+    async def baixar(item, posicao, total):
+        tentados.append(item.link)
+
+    resultado = asyncio.run(fila.consumir_falhos(baixar, f))
+    assert tentados == [T1] and len(resultado.concluidos) == 1

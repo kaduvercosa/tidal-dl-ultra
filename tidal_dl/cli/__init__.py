@@ -1062,7 +1062,7 @@ def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False)
     coletor: dict[str, dict] = {}
 
     def _coletar(ev: dict) -> None:
-        pasta = str(ev.get("pasta") or "")
+        pasta = str(ev.get("pasta") or "").replace("\\", "/")
         if not pasta:
             return
         # Faixas vêm na pasta de trabalho (ou subpasta de disco) e a
@@ -1073,7 +1073,7 @@ def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False)
         chave_pasta = pasta
         if pasta not in coletor:
             for existente, registro in coletor.items():
-                if pasta.startswith(existente + os.sep) or existente.startswith(pasta + os.sep):
+                if pasta.startswith(existente + "/") or existente.startswith(pasta + "/"):
                     chave_pasta = existente
                     break
                 if (
