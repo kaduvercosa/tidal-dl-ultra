@@ -127,7 +127,8 @@ PROGRAMA_TIDAL = "tidal"
 PROGRAMA_QOBUZ = "qobuz"
 PROGRAMAS = (PROGRAMA_TIDAL, PROGRAMA_QOBUZ)
 ENV_FILA_DIR = "ULTRA_DL_FILA_DIR"  # muda o lugar da fila única p/ os três
-ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"  # "1": chamado como delegado da fila
+ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"  # "1": sessão externa do Atalho
+ENV_DELEGADO = "ULTRA_DL_FILA_DELEGADO"  # "1": dl de um item da fila (sem assistente)
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"  # "i/N": posição na rodada da fila
 ENV_MODO = "ULTRA_DL_FILA_MODO"  # "retry": posição é entre os falhos
 MODO_RETRY = "retry"
@@ -1405,6 +1406,12 @@ class Fila:
         )
         with open(temporario, "w", encoding="utf-8") as arquivo:
             arquivo.write(self._conteudo(item))
+        # Flags guardadas podem trazer proxy/webhook com credencial:
+        # o arquivo do item nasce só do dono (0600), como o config.ini.
+        try:
+            os.chmod(temporario, 0o600)
+        except OSError:
+            pass  # Windows/iOS: permissão POSIX pode não se aplicar
         os.replace(temporario, caminho)
 
     def _listar(self, sufixo: str, estado: str) -> list[Item]:
@@ -2428,6 +2435,9 @@ def _ambiente_delegado(
     # Filho fala UTF-8 sempre: no Windows cp1252, acento/emoji do
     # nome não pode virar erro nem mojibake no JSON do Atalho.
     ambiente["PYTHONIOENCODING"] = "utf-8"
+    # Item da fila nunca para no assistente de primeira configuração:
+    # quem consome já decidiu baixar (Atalho ou terminal).
+    ambiente[ENV_DELEGADO] = "1"
     for nome in _ENVS_PERFIL:
         ambiente.pop(nome, None)
     if atalho:
@@ -2597,6 +2607,7 @@ async def delegar_no_processo(
     if programa == PROGRAMA_TIDAL:
         # Delegação a si mesmo: o filho mexe nos globais do consumidor.
         try:
+            from tidal_dl import rede as _rede
             from tidal_dl import ui as _ui
             from tidal_dl.auxiliares import atalho as _atalho_mod
             from tidal_dl.auxiliares import events as _events
@@ -2605,6 +2616,9 @@ async def delegar_no_processo(
             foto = {
                 "ativo": _atalho_mod._ATIVO,
                 "espelho": _ui.padrao.espelho,
+                # Limitador global: o --limit-rate do item delegado não
+                # pode vazar p/ os próximos itens nativos da rodada.
+                "limitador": _rede._limitador,
                 # Estado de eventos inteiro do consumidor: o filho reinicia
                 # a sessão (fecha destino, zera contadores) e nada disso
                 # pode vazar p/ a rodada. O arquivo do consumidor fica
@@ -2657,12 +2671,14 @@ async def delegar_no_processo(
         os.environ.update(env_antigo)
         sys.argv = argv_antigo
         if foto:
+            from tidal_dl import rede as _rede
             from tidal_dl import ui as _ui
             from tidal_dl.auxiliares import atalho as _atalho_mod
             from tidal_dl.auxiliares import events as _events
 
             _atalho_mod._ATIVO = foto["ativo"]
             _ui.padrao.espelho = foto["espelho"]
+            _rede._limitador = foto["limitador"]
             estado = _events._estado
             arquivo_filho = estado.arquivo
             if arquivo_filho is not None and arquivo_filho is not foto["eventos"]["arquivo"]:
@@ -3144,10 +3160,24 @@ FLAGS_QUE_NAO_BAIXAM = ("--help", "-h", "--version", "-V", "--dry-run", "--tag-o
 
 
 def flag_que_nao_baixa(flags: Iterable[str]) -> str:
-    """Primeira flag guardada que não baixa, ou "" se não há."""
+    """Primeira flag guardada que não baixa, ou "" se não há.
+
+    O argparse aceita abreviação longa inequívoca (`--dry-r`,
+    `--ta`, `--h`) e cluster curto (`-vh`): as formas que o `dl`
+    interpretaria como ajuda/simulação/tags também são barradas,
+    senão a simulação sai com código 0 e o item some sem baixar.
+    """
     for flag in flags:
-        if str(flag) in FLAGS_QUE_NAO_BAIXAM:
-            return str(flag)
+        texto = str(flag)
+        nome = texto.partition("=")[0]
+        if texto in FLAGS_QUE_NAO_BAIXAM or nome in FLAGS_QUE_NAO_BAIXAM:
+            return texto
+        if nome.startswith("--") and len(nome) > 2 and any(
+            alvo.startswith(nome) for alvo in ("--help", "--dry-run", "--tag-only")
+        ):
+            return texto
+        if re.fullmatch(r"-[vVh]+", texto) and ("h" in texto or "V" in texto):
+            return texto
     return ""
 
 
@@ -3163,7 +3193,7 @@ def tem_destino_guardado(flags: Iterable[str], *nomes: str) -> bool:
         texto = str(flag)
         if not nomes and texto.startswith("-d") and texto != "-d":
             return True
-        if texto in ("-d", *procuradas) or any(
+        if texto in procuradas or (not nomes and texto == "-d") or any(
             texto.startswith(f"{nome}=") for nome in procuradas
         ):
             return True

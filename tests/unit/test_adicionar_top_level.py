@@ -36,6 +36,8 @@ def _ambiente(tmp_path, monkeypatch):
     monkeypatch.delenv(perfil.ENV, raising=False)
     monkeypatch.delenv("TIDAL_DL_PROXY", raising=False)
     monkeypatch.delenv("TIDAL_DL_ATALHO", raising=False)
+    monkeypatch.delenv(fila.ENV_DELEGADO, raising=False)
+    monkeypatch.delenv(fila.ENV_SESSAO, raising=False)
     monkeypatch.delenv("TIDAL_DL_IOS_HOME", raising=False)
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -290,7 +292,7 @@ class _TidalFalso:
         raise AssertionError("item com flags não baixa nativo")
 
 
-def _baixar_item(monkeypatch, item, *, tidal=None):
+def _baixar_item(monkeypatch, item, *, tidal=None, opcoes_rodada=None):
     chamadas = []
 
     def delegar(link, programa, **kw):
@@ -301,7 +303,7 @@ def _baixar_item(monkeypatch, item, *, tidal=None):
     monkeypatch.setattr(fila, "delegar", delegar)
     f = fila.Fila()
     baixar_item, _problemas, _detalhes, _duracoes, fechar, _selecao = cli._contexto_fila(
-        tidal or _TidalFalso(), f, None
+        tidal or _TidalFalso(), f, None, opcoes_rodada=opcoes_rodada
     )
     try:
         asyncio.run(baixar_item(item.link, item, 1, 1))
@@ -358,3 +360,126 @@ def test_consumir_flag_que_nao_baixa_falha_sem_delegar(monkeypatch, flag):
 def test_fila_dir_do_ambiente_e_o_mesmo():
     # A fixture aponta a fila única p/ tmp: nenhuma porta cria outra.
     assert fila.Fila().dir == os.environ["ULTRA_DL_FILA_DIR"]
+
+
+def test_opcoes_rodada_serializa_explicitas_e_item_vence(monkeypatch):
+    from tidal_dl.cli.commands import build_parser
+
+    args = build_parser().parse_args(
+        [
+            "dl",
+            "--eps",
+            "--limit-rate",
+            "500k",
+            "--no-db",
+            "--no-check-storage",
+            "--provedor",
+            "lrclib",
+            "-q",
+            "2",
+            "--webhook",
+            "https://exemplo.invalid/hook",
+            "@fila",
+        ]
+    )
+    opcoes = cli._opcoes_rodada(args)
+    assert "--eps" in opcoes
+    assert opcoes[opcoes.index("--limit-rate") + 1] == "500k"
+    assert "--no-db" in opcoes and "--no-check-storage" in opcoes
+    assert opcoes[opcoes.index("--provedor") + 1] == "lrclib"
+    assert "--webhook" not in opcoes  # hook é da rodada, não do item
+    f = fila.Fila()
+    f.adicionar(ALBUM, flags=["-q", "4"])
+    (item,) = f.pendentes()
+    chamadas = _baixar_item(monkeypatch, item, opcoes_rodada=opcoes)
+    extra = chamadas[0][2]["extra"]
+    # Rodada como base, destino da sessão herdado, item por último.
+    assert extra.index("--eps") < extra.index("--quality")
+    assert extra[-2:] == ["-q", "4"]
+    assert extra.count("--quality") == 1 and extra.count("-q") == 1
+
+
+def test_destino_audio_nao_esconde_destino_video_da_sessao(monkeypatch):
+    assert not fila.tem_destino_guardado(["-d", "/musicas/item"], "--video-directory")
+    f = fila.Fila()
+    f.adicionar(ALBUM, flags=["-d", "/musicas/item"])
+    (item,) = f.pendentes()
+    chamadas = _baixar_item(monkeypatch, item)
+    assert chamadas[0][2]["extra"] == [
+        "--video-directory",
+        "/videos/sessao",
+        "-d",
+        "/musicas/item",
+    ]
+
+
+@pytest.mark.parametrize("flag", ["--dry-r", "--ta", "--h", "-vh"])
+def test_flag_que_nao_baixa_abreviada(monkeypatch, flag):
+    assert fila.flag_que_nao_baixa([flag]) == flag
+    f = fila.Fila()
+    f.adicionar(ALBUM, flags=[flag])
+    (item,) = f.pendentes()
+    with pytest.raises(RuntimeError, match="não baixa"):
+        _baixar_item(monkeypatch, item)
+
+
+def test_item_gravado_so_do_dono():
+    import stat
+
+    f = fila.Fila()
+    f.adicionar(ALBUM, flags=["--proxy", "http://u:senha@host"])
+    (item,) = f.pendentes()
+    if os.name != "nt":
+        assert stat.S_IMODE(os.stat(item.caminho).st_mode) == 0o600
+
+
+def test_delegado_no_processo_restaura_limitador_e_marca_ambiente(monkeypatch):
+    import sys
+    import types
+
+    from tidal_dl import rede
+
+    chamadas = []
+    modulo = types.ModuleType("tidal_dl.cli")
+
+    async def async_main(argv):
+        chamadas.append(os.environ.get(fila.ENV_DELEGADO))
+        rede.definir_limite(500 * 1024)
+        return 0
+
+    modulo.async_main = async_main
+    monkeypatch.setitem(sys.modules, "tidal_dl.cli", modulo)
+    rede.definir_limite(1024 * 1024)
+    try:
+        resultado = asyncio.run(fila.delegar_no_processo(ALBUM, "tidal"))
+        assert resultado["ok"] is True
+        assert chamadas == ["1"]
+        assert rede.limite_atual() == 1024 * 1024
+        assert fila.ENV_DELEGADO not in os.environ
+    finally:
+        rede.definir_limite(None)
+
+
+def test_delegado_nao_abre_assistente_com_config_pendente(monkeypatch, tmp_path):
+    baixados = []
+
+    class TidalDelegado:
+        def __init__(self, settings, paths=None):
+            self.settings = settings
+            self.api = None
+
+        async def initialize(self):
+            self.api = object()
+
+        async def download_urls(self, urls, include_eps=False):
+            baixados.extend(urls)
+            return {"failed": 0}
+
+        async def aclose(self):
+            return None
+
+    monkeypatch.setattr(cli, "TidalDL", TidalDelegado)
+    monkeypatch.setenv(fila.ENV_DELEGADO, "1")
+    # Sem config.ini (assistente pendente): delegado baixa direto.
+    assert _rodar("dl", "-q", "4", ALBUM) == 0
+    assert baixados == [ALBUM]
