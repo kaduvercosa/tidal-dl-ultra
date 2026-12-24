@@ -131,6 +131,17 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
         opcoes=("auto", "python", "ffmpeg", "none"),
         descricao="como converter o DASH em FLAC",
     ),
+    # ffmpeg_location estilo yt-dlp: pasta que contém o binário ou o
+    # arquivo dele, com expansão de ~/%VAR%/$VAR; vazio = PATH seguro
+    # + $APPDIR/bin (auxiliares/ffmpeg.py). Explícito inválido é
+    # indisponível com motivo, nunca cai em silêncio p/ outro ffmpeg.
+    ChaveConfig(
+        "ffmpeg_location",
+        "texto",
+        "",
+        descricao="pasta ou arquivo do ffmpeg (ex.: ~/bin ou C:\\ffmpeg\\bin\\ffmpeg.exe); "
+        "vazio = PATH/$APPDIR/bin; --ffmpeg-location e TIDAL_DL_FFMPEG_LOCATION também valem",
+    ),
     ChaveConfig(
         "lyrics_fallback",
         "bool",
@@ -534,6 +545,7 @@ class TidalDLSettings:
     requests_per_minute: int = 240
     delay: float = 0.0  # pausa (s) entre faixas
     remux: str = "auto"  # auto | python | ffmpeg | none
+    ffmpeg_location: str = ""  # pasta/arquivo do ffmpeg; "" = PATH/$APPDIR/bin
     playlist_folder: str = DEFAULT_PLAYLIST_FOLDER  # "Playlist/{playlist_title}" (singular, igual ao qobuz)
     accent_color: str = ""
     proxy: str = ""  # do config.ini
@@ -797,6 +809,7 @@ class TidalDLSettings:
             "max_workers": "max_workers",
             "delay": "delay",
             "remux": "remux",
+            "ffmpeg_location": "ffmpeg_location",
             "proxy": "proxy_cli",
             "fallback_folder_format": "fallback_folder_format",
             "multiple_disc_prefix": "multiple_disc_prefix",

@@ -12,6 +12,7 @@ from tidal_dl.settings import TidalDLSettings
 
 from tidal_dl import auth, db, sentinel
 from tidal_dl.api import TidalAPI
+from tidal_dl.auxiliares.ffmpeg import InfoFFmpeg
 
 MEDIA = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\nseg0.ts\n#EXT-X-ENDLIST\n"
 
@@ -105,7 +106,10 @@ def test_download_video_inexistente(tmp_path):
 
 
 def test_download_video_com_ffmpeg_ausente_vira_mp4_python(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr("tidal_dl.downloader.encontrar_binario", lambda name: None)
+    monkeypatch.setattr(
+        "tidal_dl.downloader.descobrir_ffmpeg",
+        lambda loc="": InfoFFmpeg(motivo="ffmpeg não encontrado"),
+    )
     dl, _ = make(tmp_path)
     res = run(dl.download_video(99))
     assert res.tracks[0].path.endswith(".mp4") and res.tracks[0].file_format == "MP4"

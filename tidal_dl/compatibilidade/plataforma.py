@@ -29,7 +29,6 @@ import contextlib
 import os
 import re
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -277,10 +276,25 @@ def resolver_executavel(
     maiúscula -- em filesystem sem distinção de caixa (NTFS/APFS),
     tentar ``.EXE`` primeiro casa com o ``ffmpeg.exe`` existente e
     devolve o caminho com a caixa errada.
+
+    Entrada vazia, ``.`` ou relativa do PATH nunca entra: é a pasta
+    atual implícita do Windows (binário plantado no cwd). Nome com
+    separador é caminho explícito do usuário e continua valendo.
     """
     if _nucleo is not None:
         achado = _nucleo.resolver_executavel(nome, env=env, windows=windows, casa=casa)
-        return None if achado is None else str(achado)
+        if achado is None:
+            return None
+        texto = str(achado)
+        # O núcleo pode devolver caminho relativo vindo de entrada
+        # relativa do PATH; nome pelado só vale com caminho absoluto.
+        pelado = "/" not in str(nome) and "\\" not in str(nome)
+        absoluto = (
+            texto.startswith(("/", "\\"))
+            or re.match(r"^[A-Za-z]:[\\/]", texto) is not None
+            or os.path.isabs(texto)
+        )
+        return texto if absoluto or not pelado else None
     ambiente = os.environ if env is None else env
     win = eh_windows() if windows is None else windows
     bruto = expandir_caminho(str(nome).strip().strip('"'), env=ambiente, casa=casa)
@@ -307,15 +321,22 @@ def resolver_executavel(
         return None
     separador = ";" if win else os.pathsep
     for pasta in ambiente.get("PATH", "").split(separador):
-        if not pasta:
+        if not pasta.strip():
             continue
-        base = expandir_caminho(pasta, env=ambiente, casa=casa)
+        base = expandir_caminho(pasta.strip().strip('"'), env=ambiente, casa=casa)
+        absoluto = (
+            base.startswith(("/", "\\"))
+            or re.match(r"^[A-Za-z]:[\\/]", base) is not None
+            or os.path.isabs(base)
+        )
+        if not absoluto:
+            continue  # cwd implícito/relativo do PATH: nunca
         for ext in extensoes:
             candidato = os.path.join(base, bruto + ext)
             if os.path.isfile(candidato) and (win or os.access(candidato, os.X_OK)):
                 return candidato
-    if not win:
-        return shutil.which(bruto, path=ambiente.get("PATH") or None)
+    # Sem fallback shutil.which: ele reintroduzia o cwd pela entrada
+    # vazia/relativa do PATH que a regra acima acabou de recusar.
     return None
 
 

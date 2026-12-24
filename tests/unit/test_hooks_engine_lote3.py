@@ -18,6 +18,7 @@ from tidal_dl.exceptions import ConfigError
 from tidal_dl.settings import TidalDLSettings
 
 from tidal_dl import armazenamento, commands, events, hooks, rede
+from tidal_dl.auxiliares.ffmpeg import InfoFFmpeg
 
 
 def run(c):
@@ -334,7 +335,10 @@ def test_pipeline_paralelo_completa(tmp_path):
 
 def test_verify_download_sem_ffmpeg_mantem(tmp_path, monkeypatch):
     sc = Scenario(tmp_path, tracks=1, verify_after_download=True)
-    monkeypatch.setattr("tidal_dl.downloader.encontrar_binario", lambda nome: None)
+    monkeypatch.setattr(
+        "tidal_dl.downloader.descobrir_ffmpeg",
+        lambda loc="": InfoFFmpeg(motivo="ffmpeg não encontrado"),
+    )
     res = run(sc.downloader().download_album(10))
     assert res.ok and res.successful == 1
 

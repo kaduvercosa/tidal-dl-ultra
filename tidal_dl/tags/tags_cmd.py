@@ -543,9 +543,15 @@ def _completar_replaygain_local(
 
     from ultra_core.replaygain import analisar_replaygain  # noqa: PLC0415
 
-    from tidal_dl.auxiliares.utils import encontrar_binario  # noqa: PLC0415
+    from tidal_dl.auxiliares.ffmpeg import descobrir_ffmpeg, sondar_ffmpeg  # noqa: PLC0415
 
-    ffmpeg = encontrar_binario("ffmpeg")
+    info = descobrir_ffmpeg(getattr(settings, "ffmpeg_location", "") or "")
+    motivo_sonda = (
+        sondar_ffmpeg(info).motivo_faltantes("o ReplayGain", muxers=["null"], filtros=["ebur128"])
+        if info.caminho
+        else None
+    )
+    ffmpeg = info.caminho if info.caminho and not motivo_sonda else None
     if ffmpeg:
         motivos: list[str] = []
         parametros: Mapping[str, Any]
@@ -569,7 +575,8 @@ def _completar_replaygain_local(
         )
     else:
         analise = None
-        motivo_indisponivel = "FFmpeg não encontrado"
+        motivo = motivo_sonda or info.motivo_indisponivel()
+        motivo_indisponivel = "FFmpeg" + motivo[6:] if motivo.lower().startswith("ffmpeg") else motivo
     if analise is None:
         # A opção é aditiva: se a análise falha, nem zeros-placeholder
         # recebidos da API são apagados nesta execução.

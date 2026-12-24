@@ -38,14 +38,19 @@ import json
 import logging
 import os
 import re
-import subprocess
 import sys
 from collections import Counter
 from typing import Any, Optional, TypedDict
 
 from tidal_dl import ui
 from tidal_dl.auxiliares import inspect_data
-from tidal_dl.auxiliares.utils import encontrar_binario, human_size
+from tidal_dl.auxiliares.ffmpeg import (
+    descobrir_ffmpeg,
+    executar_sync,
+    motivo_feature_ausente,
+    sondar_ffmpeg,
+)
+from tidal_dl.auxiliares.utils import human_size
 from tidal_dl.biblioteca import sentinel
 from tidal_dl.biblioteca.library_scan import is_disc_folder
 
@@ -327,7 +332,7 @@ async def _navegar_arquivos(diretorio_inicial: Any) -> Any:
 # --------------------------------------------------------------------------
 # Análise espectral de autenticidade (extra opcional `analyze`: numpy)
 # --------------------------------------------------------------------------
-def _checar_genuinidade(caminho: Any, sample_rate: Any, duracao_s: Any) -> dict:
+def _checar_genuinidade(caminho: Any, sample_rate: Any, duracao_s: Any, ffmpeg_location: str = "") -> dict:
     """Heurística espectral com degradação total: nunca derruba o inspect.
 
     A análise é opcional (extra `analyze`/numpy compilado + ffmpeg): além
@@ -338,7 +343,7 @@ def _checar_genuinidade(caminho: Any, sample_rate: Any, duracao_s: Any) -> dict:
     igual, só sem o veredito de autenticidade.
     """
     try:
-        return _calcular_genuinidade(caminho, sample_rate, duracao_s)
+        return _calcular_genuinidade(caminho, sample_rate, duracao_s, ffmpeg_location)
     except Exception as exc:  # noqa: BLE001 -- análise opcional não derruba
         logger.debug("análise espectral falhou", exc_info=True)
         return {
@@ -352,7 +357,7 @@ def _checar_genuinidade(caminho: Any, sample_rate: Any, duracao_s: Any) -> dict:
         }
 
 
-def _calcular_genuinidade(caminho: Any, sample_rate: Any, duracao_s: Any) -> dict:
+def _calcular_genuinidade(caminho: Any, sample_rate: Any, duracao_s: Any, ffmpeg_location: str = "") -> dict:
     """Heurística "genuinamente lossless/hi-res ou upsample de fonte lossy?".
 
     Mesma do qobuz: decodifica janelas via ffmpeg, FFT em cada uma e mede
@@ -373,12 +378,20 @@ def _calcular_genuinidade(caminho: Any, sample_rate: Any, duracao_s: Any) -> dic
             ),
         }
 
-    ffmpeg = encontrar_binario("ffmpeg")
-    if not ffmpeg:
+    info = descobrir_ffmpeg(ffmpeg_location)
+    if not info.caminho:
         return {
             "disponivel": False,
-            "motivo": "ffmpeg não encontrado -- necessário pra decodificar o áudio antes da análise.",
+            "motivo": (
+                f"{info.motivo_indisponivel()} -- necessário pra decodificar o áudio antes da análise."
+            ),
         }
+    motivo = sondar_ffmpeg(info).motivo_faltantes(
+        "a análise espectral", muxers=["f32le"], codificadores=["pcm_f32le"]
+    )
+    if motivo:
+        return {"disponivel": False, "motivo": motivo}
+    ffmpeg = info.caminho
 
     if not sample_rate or not duracao_s or duracao_s < 3:
         return {
@@ -395,34 +408,39 @@ def _calcular_genuinidade(caminho: Any, sample_rate: Any, duracao_s: Any) -> dic
         inicio = duracao_s * proporcao_inicio
         if inicio + janela_s > duracao_s:
             continue
-        try:
-            resultado = subprocess.run(
-                [
-                    ffmpeg,
-                    "-nostdin",
-                    "-v",
-                    "error",
-                    "-ss",
-                    str(inicio),
-                    "-t",
-                    str(janela_s),
-                    "-i",
-                    caminho,
-                    "-ac",
-                    "1",
-                    "-f",
-                    "f32le",
-                    "-",
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=30,
-            )
-        except (subprocess.TimeoutExpired, OSError):
-            logger.debug("ffmpeg falhou na janela de %.1fs", inicio, exc_info=True)
+        resultado = executar_sync(
+            [
+                ffmpeg,
+                "-v",
+                "error",
+                "-ss",
+                str(inicio),
+                "-t",
+                str(janela_s),
+                "-i",
+                caminho,
+                "-ac",
+                "1",
+                "-f",
+                "f32le",
+                "-",
+            ],
+            timeout=30,
+            capturar_stdout=True,
+            limite_stdout=16 * 1024 * 1024,
+            nostdin=True,
+        )
+        motivo = motivo_feature_ausente(resultado, "a análise espectral")
+        if motivo:
+            return {"disponivel": False, "motivo": motivo}
+        if resultado.timeout or resultado.returncode != 0 or not resultado.stdout:
+            logger.debug("ffmpeg falhou na janela de %.1fs: %s", inicio, resultado.motivo_curto())
             continue
-        if resultado.returncode != 0 or not resultado.stdout:
-            continue
+        if resultado.stdout_truncado:
+            return {
+                "disponivel": False,
+                "motivo": "ffmpeg devolveu amostras demais para a análise espectral.",
+            }
 
         amostras = np.frombuffer(resultado.stdout, dtype=np.float32)
         if len(amostras) < 1024:
@@ -1241,7 +1259,9 @@ def _imprimir_json(dados: Any) -> None:
     print(json.dumps(dados, ensure_ascii=False, indent=2, default=str))
 
 
-def _analisar_arquivo(caminho: Any, completo: Any, espectro: Any, falar: bool = True) -> Any:
+def _analisar_arquivo(
+    caminho: Any, completo: Any, espectro: Any, falar: bool = True, ffmpeg_location: str = ""
+) -> Any:
     """(detalhes, genuinidade) de um arquivo; levanta se ele é ilegível.
 
     falar=False: sem mensagens de andamento (para a saída `--json` ficar limpa).
@@ -1251,7 +1271,7 @@ def _analisar_arquivo(caminho: Any, completo: Any, espectro: Any, falar: bool = 
         if falar:
             ui.step("Decodificando o áudio e medindo o volume (ffmpeg)...")
         try:
-            inspect_data.completar(detalhes)
+            inspect_data.completar(detalhes, ffmpeg_location)
         except Exception as exc:  # noqa: BLE001 -- --completo é opcional
             # ffmpeg presente mas falhando de forma inesperada degrada
             # como ffmpeg ausente (ok=None), sem derrubar o relatório.
@@ -1265,11 +1285,15 @@ def _analisar_arquivo(caminho: Any, completo: Any, espectro: Any, falar: bool = 
     if espectro:
         if falar:
             ui.step("Analisando o espectro de áudio (pode levar alguns segundos)...")
-        genuinidade = _checar_genuinidade(caminho, detalhes.get("_sample_rate"), detalhes.get("_duracao_s"))
+        genuinidade = _checar_genuinidade(
+            caminho, detalhes.get("_sample_rate"), detalhes.get("_duracao_s"), ffmpeg_location
+        )
     return detalhes, genuinidade
 
 
-async def _analisar_arquivo_async(caminho: Any, completo: Any, espectro: Any, falar: bool = True) -> Any:
+async def _analisar_arquivo_async(
+    caminho: Any, completo: Any, espectro: Any, falar: bool = True, ffmpeg_location: str = ""
+) -> Any:
     """``_analisar_arquivo`` sem bloquear o laço (vigia de demora livre).
 
     Leitura, decodificação do ``--completo`` (ffmpeg) e espectro
@@ -1284,7 +1308,7 @@ async def _analisar_arquivo_async(caminho: Any, completo: Any, espectro: Any, fa
         if falar:
             ui.step("Decodificando o áudio e medindo o volume (ffmpeg)...")
         try:
-            await executores.rodar("scan", inspect_data.completar, detalhes)
+            await executores.rodar("scan", inspect_data.completar, detalhes, ffmpeg_location)
         except Exception as exc:  # noqa: BLE001 -- --completo é opcional
             logger.debug("--completo falhou", exc_info=True)
             detalhes["integridade"] = {
@@ -1302,6 +1326,7 @@ async def _analisar_arquivo_async(caminho: Any, completo: Any, espectro: Any, fa
             caminho,
             detalhes.get("_sample_rate"),
             detalhes.get("_duracao_s"),
+            ffmpeg_location,
         )
     return detalhes, genuinidade
 
@@ -1436,6 +1461,7 @@ def _inspecionar_pasta(
     json_saida: Any,
     auditar: bool = False,
     limit: int = 0,
+    ffmpeg_location: str = "",
 ) -> int:
     """`inspect PASTA --resumo`: uma entrada por faixa e os totais da pasta.
 
@@ -1455,7 +1481,9 @@ def _inspecionar_pasta(
             row = {"path": caminho, "error": str(exc)}
         if completo and not row.get("error"):
             try:
-                row["integridade"] = inspect_data.verificar_integridade(caminho)
+                row["integridade"] = inspect_data.verificar_integridade(
+                    caminho, ffmpeg_location=ffmpeg_location
+                )
             except Exception as exc:  # noqa: BLE001 -- opcional não derruba
                 # Uma faixa com ffmpeg falhando não derruba o resumo da
                 # pasta nem marca o áudio como corrompido (ok=None).
@@ -1841,7 +1869,7 @@ async def comparar_com_tidal(caminho: Any, api: Any = None, como_json: bool = Fa
 # --------------------------------------------------------------------------
 # Despacho do comando
 # --------------------------------------------------------------------------
-async def cmd_inspect(args: Any, *, directory: str, api: Any = None) -> int:
+async def cmd_inspect(args: Any, *, directory: str, api: Any = None, ffmpeg_location: str = "") -> int:
     """Ponto de entrada do `tidal-dl inspect` (ver docstring do módulo)."""
     alvo_bruto = getattr(args, "caminho", None) or getattr(args, "DIR", None)
     alvo = os.path.expanduser(alvo_bruto or directory or _detectar_pasta_padrao())
@@ -1851,6 +1879,7 @@ async def cmd_inspect(args: Any, *, directory: str, api: Any = None) -> int:
     auditar = bool(getattr(args, "auditar", False))
     resumo = bool(getattr(args, "resumo", False))
     limit = int(getattr(args, "limit", None) or 0)
+    ffmpeg_location = ffmpeg_location or str(getattr(args, "ffmpeg_location", "") or "")
 
     abrir = getattr(args, "abrir", None)
     if abrir:
@@ -1868,7 +1897,7 @@ async def cmd_inspect(args: Any, *, directory: str, api: Any = None) -> int:
             from tidal_dl.auxiliares import executores
 
             return await executores.rodar(
-                "scan", _inspecionar_pasta, alvo, completo, como_json, auditar, limit
+                "scan", _inspecionar_pasta, alvo, completo, como_json, auditar, limit, ffmpeg_location
             )
         if Application is None or not _terminal_interativo():
             # Script/cron/sem prompt_toolkit: resumo com aviso, sem travar.
@@ -1879,7 +1908,7 @@ async def cmd_inspect(args: Any, *, directory: str, api: Any = None) -> int:
             from tidal_dl.auxiliares import executores
 
             return await executores.rodar(
-                "scan", _inspecionar_pasta, alvo, completo, como_json, auditar, limit
+                "scan", _inspecionar_pasta, alvo, completo, como_json, auditar, limit, ffmpeg_location
             )
         caminho = await _navegar_arquivos(alvo)
         if not caminho:
@@ -1893,7 +1922,7 @@ async def cmd_inspect(args: Any, *, directory: str, api: Any = None) -> int:
         ui.step(f"Lendo tags de {os.path.basename(caminho)}...")
     try:
         detalhes, genuinidade = await _analisar_arquivo_async(
-            caminho, completo, espectro, falar=not como_json
+            caminho, completo, espectro, falar=not como_json, ffmpeg_location=ffmpeg_location
         )
     except Exception as e:  # noqa: BLE001 -- arquivo ilegível: avisa e sai
         ui.error(f"Não foi possível ler esse arquivo: {e}")
