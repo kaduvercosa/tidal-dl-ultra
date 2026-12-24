@@ -615,6 +615,13 @@ async def retry_async(
             delay = max(delay, float(retry_after))
             if on_retry:
                 on_retry(attempt, exc)
+            # Banner do Atalho com tentativa/prazo (mesma classe da
+            # pausa; DEMORA=off cala na origem do evento).
+            from tidal_dl.auxiliares import events as _events
+
+            _events.espera_demora(
+                servico="Tidal", tentativa=attempt + 1, tentativas=attempts, espera_s=delay
+            )
             from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
 
             async with vigiar_async(

@@ -670,6 +670,10 @@ class Atalho:
         # Texto final único quando não há resumo de download (retry sem
         # falha/ocupada): sai só ele, no lugar do resumo.
         self.texto_final = ""
+        # Erro fatal do comando (auth/rede/API ao buscar o link): o
+        # motivo dobra no resumo/JSON e o ok vira False mesmo se um
+        # lançamento anterior concluiu (devin-ai #158).
+        self.erro_fatal = ""
 
     def registrar_aviso(self, texto: Any) -> None:
         """Recolhe um aviso/erro intermediário p/ o resumo (thread-safe)."""
@@ -685,6 +689,17 @@ class Atalho:
                     self.avisos.append(linha)
                 else:
                     self._avisos_extra += 1
+
+    def registrar_erro_fatal(self, texto: Any) -> None:
+        """Erro que encerra o comando: motivo no resumo e no JSON.
+
+        Registrado ANTES de fechar a sessão -- depois do resumo o
+        motivo não tem onde entrar (e nada pode sair após ele).
+        """
+        linhas = limpar_aviso(texto)
+        if linhas and not self.erro_fatal:
+            self.erro_fatal = linhas[0]
+        self.registrar_aviso(texto)
 
     def definir_texto_final(self, texto: Any) -> None:
         """Texto final único (retry sem falha/ocupada), sem resumo depois."""
@@ -789,6 +804,18 @@ class Atalho:
         espera = float(ev.get("espera_s") or 0.0)
         if espera < 4.0:
             return  # espera curta conhecida não preempta o banner
+        motivo = str(ev.get("motivo") or "")
+        rotulos = {
+            "pausa": f"Pausa · volta em {_duracao_texto(espera)}",
+            "banda": f"Limite de banda · {_duracao_texto(espera)}",
+            "aguardando_vaga": f"Aguardando vaga · {_duracao_texto(espera)}",
+        }
+        if motivo in rotulos:
+            # Motivo + retorno em <= 32 caracteres (pausa --delay 20
+            # ficava muda no banner; devin-ai #158).
+            self._aviso = rotulos[motivo][:32]
+            self._aviso_ate = self._relogio() + max(AVISO_S, espera)
+            return
         texto = tela_espera_atalho(
             str(ev.get("servico") or "Tidal"),
             proxima_em=espera,
@@ -1671,6 +1698,7 @@ class Atalho:
             all(e["bom"] for e in estat.values())
             and all(d["ok"] for d in delegados)
             and not falharam
+            and not self.erro_fatal
         )
         com_programa = self.fila_ativa or bool(delegados)
 
@@ -1833,7 +1861,8 @@ class Atalho:
             # consumidor não cair no genérico "não concluiu".
             "motivo": next(
                 (str(item.get("motivo")) for item in itens_json if item.get("motivo")),
-                avisos[0] if avisos and (falhas or (not lancs and not delegados)) else "",
+                self.erro_fatal
+                or (avisos[0] if avisos and (falhas or (not lancs and not delegados)) else ""),
             ),
             "itens": itens_json,
         }

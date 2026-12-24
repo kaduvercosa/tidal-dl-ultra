@@ -779,3 +779,147 @@ def test_login_usuario_sem_permanente():
     espera.concluir()
     assert saida == []  # espera do usuário não é demora incomum
     assert vigia.resumo() == []
+
+
+def _atalho_handler():
+    import threading
+    import time as _time
+
+    from tidal_dl.auxiliares import atalho as atalho_mod
+
+    atalho = atalho_mod.Atalho.__new__(atalho_mod.Atalho)
+    atalho._trava = threading.Lock()
+    atalho._aviso = ""
+    atalho._aviso_ate = 0.0
+    atalho._relogio = _time.monotonic
+    atalho._em_voo = {}
+    return atalho
+
+
+@pytest.mark.parametrize(
+    ("motivo", "esperado"),
+    [
+        ("pausa", "Pausa · volta em 20 s"),
+        ("banda", "Limite de banda · 20 s"),
+        ("aguardando_vaga", "Aguardando vaga · 20 s"),
+    ],
+)
+def test_atalho_espera_motivo_e_retorno_32(motivo, esperado):
+    atalho = _atalho_handler()
+    atalho.ao_evento(
+        {"evento": "espera_demora", "motivo": motivo, "espera_s": 20.0}
+    )
+    assert atalho._aviso == esperado
+    assert len(atalho._aviso) <= 32
+
+
+def test_demora_off_retry_nao_envia_evento_banner(monkeypatch):
+    """Devin-ai #158: TIDAL_DL_DEMORA=off cala retry/pausa no banner."""
+    from fakes import FakeBackend
+    from tidal_dl.net import HttpClient, Response
+
+    from tidal_dl.auxiliares import events
+    from tidal_dl.cli import _configurar_demora_da_cli
+
+    monkeypatch.setenv("TIDAL_DL_DEMORA", "off")
+    reiniciar_demora_para_testes()
+    recebidos = []
+    events.assinar(recebidos.append)
+    try:
+        vigia = _configurar_demora_da_cli(["dl", "--atalho", "URL"])
+        assert vigia.config.ativo is False
+        seq = [Response(429, {"Retry-After": "5"}, b"{}"), Response(200, {}, b"{}")]
+        waited = []
+
+        async def sleep(s):
+            waited.append(s)
+
+        client = HttpClient(
+            FakeBackend(lambda *a: seq.pop(0)),
+            requests_per_minute=0, sleep=sleep, base_delay=1.0,
+        )
+        assert asyncio.run(client.request("GET", "http://x")).status == 200
+        assert waited == [5.0]  # a espera acontece; só o aviso cala
+        events.espera_demora(motivo="pausa", espera_s=20)
+        assert [e for e in recebidos if e.get("evento") == "espera_demora"] == []
+        # Controle: religado, o mesmo evento atravessa.
+        configurar_demora(ativo=True)
+        events.espera_demora(motivo="pausa", espera_s=20)
+        assert [e for e in recebidos if e.get("evento") == "espera_demora"]
+    finally:
+        events.desassinar(recebidos.append)
+        reiniciar_demora_para_testes()
+
+
+def test_retry_async_emite_espera_banner():
+    from tidal_dl.auxiliares import events
+    from tidal_dl.auxiliares.utils import retry_async
+
+    recebidos = []
+    events.assinar(recebidos.append)
+    tentativas = []
+
+    async def fn():
+        tentativas.append(1)
+        if len(tentativas) == 1:
+            raise OSError("caiu")
+        return "ok"
+
+    async def sleep(_s):
+        pass
+
+    try:
+        assert asyncio.run(
+            retry_async(fn, attempts=3, base_delay=8.0, sleep=sleep)
+        ) == "ok"
+    finally:
+        events.desassinar(recebidos.append)
+    esperas = [e for e in recebidos if e.get("evento") == "espera_demora"]
+    assert len(esperas) == 1
+    assert esperas[0]["tentativa"] == 2 and esperas[0]["espera_s"] == 8.0
+
+
+def test_esperas_vaga_e_banda_emitem_banner(monkeypatch):
+    """Mesma classe da pausa: vaga/banda >= 4 s anunciam ao banner."""
+    from tidal_dl.net import RateLimiter
+
+    from tidal_dl import rede
+    from tidal_dl.auxiliares import events
+    from tidal_dl.auxiliares.utilidades import LimitadorAssincrono
+
+    dormidas = []
+
+    async def dormir_falso(self, segundos, espera=None):
+        dormidas.append(segundos)
+
+    monkeypatch.setattr(VigiaDemora, "dormir_async", dormir_falso)
+    recebidos = []
+    events.assinar(recebidos.append)
+
+    async def cenario():
+        limitador = LimitadorAssincrono(1, periodo=10.0)
+        await limitador.acquire()
+        await limitador.acquire()  # espera ~10 s pela ficha
+        relogio = [100.0]
+
+        async def sleep_falso(_s):
+            pass
+
+        vagas = RateLimiter(6, clock=lambda: relogio[0], sleep=sleep_falso)
+        await vagas.wait()
+        await vagas.wait()  # intervalo de 10 s
+        rede.definir_limite(1024)
+        try:
+            await rede.consumir(10240)  # reserva 10 s
+            await rede.consumir(1024)  # espera ~10 s
+        finally:
+            rede.definir_limite(None)
+
+    try:
+        asyncio.run(cenario())
+    finally:
+        events.desassinar(recebidos.append)
+    motivos = [
+        e["motivo"] for e in recebidos if e.get("evento") == "espera_demora"
+    ]
+    assert motivos == ["aguardando_vaga", "aguardando_vaga", "banda"]

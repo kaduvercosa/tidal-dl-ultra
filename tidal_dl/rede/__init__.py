@@ -126,8 +126,12 @@ async def consumir(n: int) -> None:
         return
     espera = limitador.reservar(n)
     if espera >= 4.0:
-        # Pausa conhecida longa do limite de banda: avisa de imediato.
+        # Pausa conhecida longa do limite de banda: avisa de imediato
+        # (terminal e banner do Atalho; DEMORA=off cala os dois).
+        from tidal_dl.auxiliares import events as _events
         from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
+
+        _events.espera_demora(motivo="banda", espera_s=espera)
 
         async with vigiar_async(
             "aguardando o limite de banda", motivo="pausa", espera_conhecida=espera

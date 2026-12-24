@@ -1269,6 +1269,40 @@ def _analisar_arquivo(caminho: Any, completo: Any, espectro: Any, falar: bool = 
     return detalhes, genuinidade
 
 
+async def _analisar_arquivo_async(caminho: Any, completo: Any, espectro: Any, falar: bool = True) -> Any:
+    """``_analisar_arquivo`` sem bloquear o laço (vigia de demora livre).
+
+    Leitura, decodificação do ``--completo`` (ffmpeg) e espectro
+    rodam no executor de scan; os passos de tela ficam no laço, na
+    mesma ordem de antes. Síncrono no laço, o ``--completo`` travava
+    a tarefa do vigia e a espera ficava muda (devin-ai #158).
+    """
+    from tidal_dl.auxiliares import executores
+
+    detalhes = await executores.rodar("scan", inspect_data.ler_arquivo, caminho)
+    if completo:
+        if falar:
+            ui.step("Decodificando o áudio e medindo o volume (ffmpeg)...")
+        try:
+            await executores.rodar("scan", inspect_data.completar, detalhes)
+        except Exception as exc:  # noqa: BLE001 -- --completo é opcional
+            logger.debug("--completo falhou", exc_info=True)
+            detalhes["integridade"] = {
+                "ok": None,
+                "mensagem": f"análise opcional do ffmpeg falhou: {exc}",
+            }
+            detalhes["volume"] = None
+    genuinidade = None
+    if espectro:
+        if falar:
+            ui.step("Analisando o espectro de áudio (pode levar alguns segundos)...")
+        genuinidade = await executores.rodar(
+            "scan", _checar_genuinidade, caminho,
+            detalhes.get("_sample_rate"), detalhes.get("_duracao_s"),
+        )
+    return detalhes, genuinidade
+
+
 # --------------------------------------------------------------------------
 # Compatibilidade: linha-resumo histórica do tidal (inspect_audio)
 # --------------------------------------------------------------------------
@@ -1678,9 +1712,10 @@ async def _comparar_com_api(api: Any, caminho: str) -> dict:
     from ultra_core.tags import ler_tags
 
     from tidal_dl.api.models import Stream
+    from tidal_dl.auxiliares import executores
     from tidal_dl.tags.metadata import build_tags, total_do_disco, vocabulario_tidal
 
-    locais = ler_tags(caminho, vocabulario_tidal())
+    locais = await executores.rodar("scan", ler_tags, caminho, vocabulario_tidal())
     track_id = _primeiro(locais, "TIDALTRACKID")
     if not track_id:
         return {"disponivel": False, "motivo": "arquivo sem TIDALTRACKID"}
@@ -1825,14 +1860,24 @@ async def cmd_inspect(args: Any, *, directory: str, api: Any = None) -> int:
         caminho = alvo
     elif os.path.isdir(alvo):
         if resumo or como_json or auditar or limit > 0:
-            return _inspecionar_pasta(alvo, completo, como_json, auditar, limit)
+            # Pasta (listar/ler/decodificar cada faixa) fora do laço:
+            # pool.map síncrono também travava o vigia de demora.
+            from tidal_dl.auxiliares import executores
+
+            return await executores.rodar(
+                "scan", _inspecionar_pasta, alvo, completo, como_json, auditar, limit
+            )
         if Application is None or not _terminal_interativo():
             # Script/cron/sem prompt_toolkit: resumo com aviso, sem travar.
             ui.warn(
                 "Sem terminal interativo para o navegador de arquivos; "
                 "mostrando o resumo da pasta (use --resumo para silenciar)."
             )
-            return _inspecionar_pasta(alvo, completo, como_json, auditar, limit)
+            from tidal_dl.auxiliares import executores
+
+            return await executores.rodar(
+                "scan", _inspecionar_pasta, alvo, completo, como_json, auditar, limit
+            )
         caminho = await _navegar_arquivos(alvo)
         if not caminho:
             ui.skip("Nenhum arquivo escolhido.")
@@ -1844,13 +1889,17 @@ async def cmd_inspect(args: Any, *, directory: str, api: Any = None) -> int:
     if not como_json:
         ui.step(f"Lendo tags de {os.path.basename(caminho)}...")
     try:
-        detalhes, genuinidade = _analisar_arquivo(caminho, completo, espectro, falar=not como_json)
+        detalhes, genuinidade = await _analisar_arquivo_async(
+            caminho, completo, espectro, falar=not como_json
+        )
     except Exception as e:  # noqa: BLE001 -- arquivo ilegível: avisa e sai
         ui.error(f"Não foi possível ler esse arquivo: {e}")
         return 1
 
     if como_json:
-        saida = inspect_audio(caminho)
+        from tidal_dl.auxiliares import executores
+
+        saida = await executores.rodar("scan", inspect_audio, caminho)
         saida.update(inspect_data.para_json(detalhes))
         saida["problemas_texto"] = _problemas_texto(detalhes)
         if espectro:

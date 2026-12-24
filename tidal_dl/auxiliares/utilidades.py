@@ -125,6 +125,10 @@ class LimitadorAssincrono:
                 self._fichas = 0.0
                 self._ultimo = agora + espera
         if espera > 0:
+            if espera >= 4.0:
+                from tidal_dl.auxiliares import events as _events
+
+                _events.espera_demora(motivo="aguardando_vaga", espera_s=espera)
             from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
 
             async with vigiar_async(

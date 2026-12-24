@@ -155,6 +155,22 @@ def track_bar(
         bar.close()
 
 
+async def cancelar_e_recolher(tarefa: object) -> None:
+    """Cancela a tarefa da barra e espera ela terminar de verdade.
+
+    Só ``cancel()`` deixava a tarefa viva após a falha (o postfix
+    continuava redesenhando sobre a barra fechada; devin-ai #158).
+    Com o cancelamento do chamador em curso, o ``shield`` deixa a
+    recolha terminar em segundo plano sem segurar a propagação.
+    """
+    import asyncio
+
+    if tarefa is None:
+        return
+    tarefa.cancel()  # type: ignore[attr-defined]
+    await asyncio.shield(asyncio.gather(tarefa, return_exceptions=True))  # type: ignore[arg-type]
+
+
 async def vigiar_sem_dados(bar: object, ultimo_byte: object) -> None:
     """Redesenha o postfix ``sem dados há Xs`` 1x/s durante a pausa.
 

@@ -237,6 +237,10 @@ class RateLimiter:
             now = self._clock()
             if now < self._next:
                 espera = self._next - now
+                if espera >= 4.0:
+                    from tidal_dl.auxiliares import events as _events
+
+                    _events.espera_demora(motivo="aguardando_vaga", espera_s=espera)
                 async with vigiar_async(
                     "aguardando vaga", motivo="aguardando_vaga", espera_conhecida=espera
                 ) as espera_demora:

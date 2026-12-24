@@ -302,13 +302,44 @@ async def download_hls(
 
     janela = max(1, int(segment_workers or 1))
     segmentos = playlist.segments
-    gravado = 0
     ultimo_byte = [time.monotonic()]
     tarefa_barra = None
     if bar is not None:
         from tidal_dl.ui.progress_tracker import vigiar_sem_dados
 
         tarefa_barra = asyncio.ensure_future(vigiar_sem_dados(bar, lambda: ultimo_byte[0]))
+    # A tarefa da barra nasce antes da abertura/init: o try cobre
+    # tudo a partir daqui, senão falha ao abrir o destino ou no
+    # segmento inicial deixava o vigia da barra ativo (devin-ai #158).
+    try:
+        return await _baixar_hls_aberto(
+            api_http, dest_path, playlist, segmentos, janela, bar,
+            abort_check, on_progress, on_activity, orcamento_bytes,
+            ultimo_byte, buscar, total_bytes,
+        )
+    finally:
+        if tarefa_barra is not None:
+            from tidal_dl.ui.progress_tracker import cancelar_e_recolher
+
+            await cancelar_e_recolher(tarefa_barra)
+
+
+async def _baixar_hls_aberto(
+    api_http: Any,
+    dest_path: str,
+    playlist: MediaPlaylist,
+    segmentos: list[Segment],
+    janela: int,
+    bar: Optional[Any],
+    abort_check: Optional[Callable[[], bool]],
+    on_progress: Optional[Callable[[int, int, int], None]],
+    on_activity: Optional[Callable[[], None]],
+    orcamento_bytes: int,
+    ultimo_byte: list[float],
+    buscar: Callable[[Segment], Any],
+    total_bytes: int,
+) -> dict:
+    gravado = 0
     with open(dest_path, "wb") as output:
         if playlist.init_url:
             init = await _get_bytes(api_http, playlist.init_url, on_activity)
@@ -331,18 +362,14 @@ async def download_hls(
                 if set_postfix:
                     set_postfix(human_size(total_bytes))
 
-        try:
-            await baixar_janela(
-                lambda indice: buscar(segmentos[indice]),
-                gravar,
-                total=len(segmentos),
-                trabalhadores=janela,
-                orcamento_bytes=orcamento_bytes,
-                abort_check=abort_check,
-            )
-        finally:
-            if tarefa_barra is not None:
-                tarefa_barra.cancel()
+        await baixar_janela(
+            lambda indice: buscar(segmentos[indice]),
+            gravar,
+            total=len(segmentos),
+            trabalhadores=janela,
+            orcamento_bytes=orcamento_bytes,
+            abort_check=abort_check,
+        )
 
     if total_bytes == 0:
         raise DownloadError("download de vídeo vazio")

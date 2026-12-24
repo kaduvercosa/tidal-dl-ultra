@@ -17,7 +17,7 @@
 #                       (interno, só assinantes: alimenta o banner do Atalho
 #                       com a faixa em voo e a fase dela; não vai ao NDJSON
 #                       nem aos hooks)
-#   espera_demora       servico, tentativa, tentativas, espera_s
+#   espera_demora       servico, tentativa, tentativas, espera_s, motivo
 #                       (interno, só assinantes: espera conhecida/retry
 #                       sem identidade de faixa; o banner do Atalho mostra
 #                       a contagem em <= 32 caracteres, sem faixa fantasma)
@@ -303,13 +303,29 @@ def faixa_fase(
 
 
 def espera_demora(
-    *, servico: str = "", tentativa: int = 0, tentativas: int = 0, espera_s: float = 0.0
+    *,
+    servico: str = "",
+    tentativa: int = 0,
+    tentativas: int = 0,
+    espera_s: float = 0.0,
+    motivo: str = "",
 ) -> None:
-    """Espera conhecida (retry/429/cooldown) p/ o banner do Atalho.
+    """Espera conhecida (retry/429/cooldown/pausa) p/ o banner do Atalho.
 
     Interno: só os assinantes recebem; não grava no NDJSON de
     ``--events`` nem dispara hooks. Nunca leva URL/token/query.
+    ``TIDAL_DL_DEMORA=off`` desliga também este evento: sem ele o
+    banner do Atalho anunciava a espera mesmo com o aviso desligado
+    (devin-ai #158). O gate fica aqui, na origem única, p/ todo
+    chamador (retry de rede/download, pausa, banda, vaga) obedecer.
     """
+    try:
+        from tidal_dl.auxiliares.demora import vigia_padrao
+
+        if not vigia_padrao().config.ativo:
+            return
+    except Exception:
+        pass  # sem vigia legível, o evento segue (nunca levanta)
     emitir(
         "espera_demora",
         gravar=False,
@@ -317,6 +333,7 @@ def espera_demora(
         tentativa=int(tentativa or 0),
         tentativas=int(tentativas or 0),
         espera_s=float(espera_s or 0.0),
+        motivo=str(motivo or ""),
     )
 
 

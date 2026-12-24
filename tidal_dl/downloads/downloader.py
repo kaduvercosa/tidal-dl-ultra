@@ -1505,7 +1505,7 @@ class Downloader:
                 raise
             finally:
                 if tarefa_barra is not None:
-                    tarefa_barra.cancel()
+                    await progress.cancelar_e_recolher(tarefa_barra)
         state["bytes"] = total
         return True
 
@@ -1569,7 +1569,7 @@ class Downloader:
                     await self._bts_corpo(response, tmp, mode, state, total, bar, ultimo_byte)
                 finally:
                     if tarefa_barra is not None:
-                        tarefa_barra.cancel()
+                        await progress.cancelar_e_recolher(tarefa_barra)
         if total and state["bytes"] < total:
             raise DownloadError("download incompleto")
 
@@ -1655,7 +1655,7 @@ class Downloader:
                 await self._dash_corpo(urls, tmp, state, bar, ultimo_byte, done, trabalhadores)
             finally:
                 if tarefa_barra is not None:
-                    tarefa_barra.cancel()
+                    await progress.cancelar_e_recolher(tarefa_barra)
 
     async def _dash_corpo(
         self, urls: list, tmp: str, state: dict, bar: Any, ultimo_byte: list, done: int, trabalhadores: int
@@ -3841,6 +3841,10 @@ class Downloader:
             if staged_lrc:
                 remove_quiet(staged_lrc)
             if self.settings.delay:
+                # Banner do Atalho: motivo + retorno em <= 32
+                # caracteres (a pausa --delay ficava muda lá;
+                # devin-ai #158). DEMORA=off cala na origem.
+                events.espera_demora(motivo="pausa", espera_s=float(self.settings.delay))
                 async with vigiar_async(
                     "pausa entre faixas",
                     motivo="pausa",

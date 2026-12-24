@@ -2108,6 +2108,10 @@ def _configurar_demora_da_cli(argv: list[str]) -> Any:
         print(json.dumps(dados, ensure_ascii=False), file=sys.stderr)
 
     return configurar_demora(
+        # off do ambiente vale mesmo se o vigia já nasceu ativo neste
+        # processo (delegado/testes): sem isto o banner anunciava a
+        # espera com TIDAL_DL_DEMORA=off (devin-ai #158).
+        ativo=modo_env not in {"off", "0", "nao", "não", "false"},
         accent=getattr(ui.padrao, "accent", None),
         quiet=modo_env == "quiet" or "--quiet" in argv,
         json_modo=json_modo,
@@ -2794,9 +2798,31 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             except (KeyboardInterrupt, asyncio.CancelledError):
                 interrompida = True
                 raise
+            except TidalDLException as exc:
+                # Auth/rede/API ao buscar o link (download_urls): o
+                # motivo entra no resumo/JSON ANTES de fechar a sessão
+                # -- antes ele só aparecia depois, suprimido pelo
+                # resumo já emitido, e o Atalho via falha sem motivo
+                # (devin-ai #158). Fora do Atalho, sobe como sempre.
+                if modo is None:
+                    raise
+                prefixo = "Falha de rede: " if isinstance(exc, NetworkError) else ""
+                modo.registrar_erro_fatal(f"{prefixo}{exc}")
+                sessao_ok = False
+                if isinstance(exc, ConfigError):
+                    raise  # código 2 de sempre, mas com motivo no resumo
+                # Rodou (ou é delegado da fila): sai 0 e o resumo/JSON
+                # diz o que falhou, como no codigo == 1 acima.
+                return 0 if modo.processou() else 1
+            except Exception as exc:
+                # Mesma classe: inesperado também não deixa o resumo
+                # sem motivo (a exceção sobe p/ a última rede do main).
+                if modo is not None:
+                    modo.registrar_erro_fatal(f"Erro inesperado: {exc}")
+                    sessao_ok = False
+                raise
             finally:
                 await _hooks.encerrar(automacao, sessao_ok, interrompida)
-                await _atalho.encerrar(modo, sessao_ok, interrompida)
                 if not interrompida and not getattr(settings, "dry_run", False):
                     from tidal_dl.compatibilidade import plataforma as _ponte
 
@@ -2807,7 +2833,10 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                         "Download concluído." if sessao_ok else "Download terminou com problemas.",
                         habilitado=bool(getattr(settings, "notificar", False)),
                     )
-                    if getattr(settings, "abrir_pasta", False) and not modo_atalho:
+                    # --abrir-pasta vale também no Atalho, e ANTES do
+                    # resumo: a falha dobra nele como aviso e nada sai
+                    # depois do resumo (devin-ai #158).
+                    if getattr(settings, "abrir_pasta", False):
                         destino = (
                             settings.video_directory
                             if getattr(settings, "so_videos", False)
@@ -2818,6 +2847,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                                 f"Não consegui abrir a pasta {destino} neste dispositivo; "
                                 "ela continua no caminho acima."
                             )
+                await _atalho.encerrar(modo, sessao_ok, interrompida)
     except ConfigError as exc:
         ui.error(f"Configuração inválida: {exc}")
         return 2

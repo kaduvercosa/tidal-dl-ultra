@@ -177,6 +177,8 @@ class _TidalFalso:
     # url -> (tipo, título, total, falhas)
     cenarios: dict = {}
     deslogado = False
+    erro_download = False
+    erro_inesperado = False
     paralelo = False
     baixados: list = []
 
@@ -192,6 +194,11 @@ class _TidalFalso:
         return self
 
     async def download_urls(self, urls, include_eps=False):
+        if _TidalFalso.erro_inesperado:
+            raise RuntimeError("boom inesperado")
+        if _TidalFalso.erro_download:
+            # Token expira ao buscar o link na API (initialize passou).
+            raise AuthenticationError("Sessão expirada ao buscar o link. Rode: tidal-dl login")
         falhas_total = 0
         for url in urls:
             _TidalFalso.baixados.append(url)
@@ -238,6 +245,8 @@ class _TidalFalso:
 def tidal_falso(monkeypatch, tmp_path):
     _TidalFalso.cenarios = {}
     _TidalFalso.deslogado = False
+    _TidalFalso.erro_download = False
+    _TidalFalso.erro_inesperado = False
     _TidalFalso.paralelo = False
     _TidalFalso.baixados = []
     monkeypatch.setattr(cli, "TidalDL", _TidalFalso)
@@ -655,3 +664,71 @@ def test_motivo_da_saida_ignora_barra_json_e_traceback():
     )
     assert motivo.startswith("Erro de rede")
     assert SEGREDO not in motivo and "MiB" not in motivo
+
+# --- devin-ai #158: erro fatal no download_urls e --abrir-pasta ------------
+
+
+def test_dl_atalho_auth_no_download_urls_resumo_com_motivo(tidal_falso, capsys):
+    _TidalFalso.erro_download = True
+    assert asyncio.run(cli.async_main(["dl", "--atalho", T_FAIXA])) == 1
+    saida = capsys.readouterr()
+    assert saida.err == ""
+    assert_so_resumo(saida.out)
+    assert "Nenhum álbum foi processado." in saida.out
+    assert saida.out.count("Sessão expirada ao buscar o link") == 1
+    assert saida.out.index("Nenhum álbum") < saida.out.index("Sessão expirada")
+
+
+def test_sessao_externa_auth_no_download_urls_json_com_motivo(
+    tidal_falso, monkeypatch, capsys
+):
+    _TidalFalso.erro_download = True
+    monkeypatch.setenv("ULTRA_DL_FILA_SESSAO", "1")
+    monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "1/1")
+    codigo = asyncio.run(
+        cli.async_main(["dl", "--atalho", "--atalho-json", T_FAIXA])
+    )
+    assert codigo == 0  # delegado: o pai lê o JSON (ok=false + motivo)
+    saida = capsys.readouterr()
+    assert saida.err == ""
+    linhas = [linha for linha in saida.out.splitlines() if linha.strip()]
+    assert len(linhas) == 1
+    dados = json.loads(linhas[0])
+    assert dados["ok"] is False
+    assert "Sessão expirada ao buscar o link" in dados["motivo"]
+
+
+@pytest.mark.parametrize("abriu", [True, False])
+def test_dl_atalho_abrir_pasta_preserva_e_dobra_aviso(
+    tidal_falso, monkeypatch, capsys, abriu
+):
+    from tidal_dl.compatibilidade import plataforma
+
+    _TidalFalso.cenarios = {T_FAIXA: ("track", "Solta", 1, 0)}
+    destinos = []
+    monkeypatch.setattr(
+        plataforma, "abrir_pasta", lambda destino: destinos.append(destino) or abriu
+    )
+    codigo = asyncio.run(
+        cli.async_main(["dl", "--atalho", "--abrir-pasta", T_FAIXA])
+    )
+    assert codigo == 0
+    assert len(destinos) == 1 and destinos[0].endswith("downloads")
+    saida = capsys.readouterr()
+    assert saida.err == ""
+    assert_so_resumo(saida.out)
+    if abriu:
+        assert "Não consegui abrir a pasta" not in saida.out
+    else:
+        # Aviso dobrado no resumo, uma vez, sem saída depois dele.
+        assert saida.out.count("Não consegui abrir a pasta") == 1
+        assert "Não consegui abrir a pasta" in saida.out.splitlines()[-1]
+
+
+def test_dl_atalho_erro_inesperado_resumo_com_motivo(tidal_falso, capsys):
+    _TidalFalso.erro_inesperado = True
+    with pytest.raises(RuntimeError, match="boom inesperado"):
+        asyncio.run(cli.async_main(["dl", "--atalho", T_FAIXA]))
+    saida = capsys.readouterr()
+    assert_so_resumo(saida.out)
+    assert saida.out.count("Erro inesperado: boom inesperado") == 1

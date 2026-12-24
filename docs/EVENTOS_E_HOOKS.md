@@ -47,7 +47,8 @@ significado com um `v` novo. É esse objeto que o webhook recebe no corpo.
   `numero`, `id`, `titulo`, `fase`, `detalhe` (fases `baixando`,
   `letra`, `tags`, `esperando`...); `espera_demora` avisa espera longa
   (motivo/serviço/tentativa/prazo, sem token nem URL com query) p/ a
-  tela de espera de até 32 caracteres. Só os assinantes internos
+  tela de espera de até 32 caracteres; `TIDAL_DL_DEMORA=off` não emite
+  nem este evento interno. Só os assinantes internos
   recebem (alimenta o banner de 32 caracteres do
   Atalho com a faixa em voo e a fase dela); não vai ao NDJSON de
   `--events` nem aos hooks. O JSON interno do Atalho
