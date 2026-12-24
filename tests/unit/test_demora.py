@@ -600,6 +600,22 @@ def test_ponte_reserva_sem_nucleo_e_env(monkeypatch):
         reiniciar_demora_para_testes()
 
 
+def test_silenciar_nucleo_que_levanta_nao_derruba(monkeypatch):
+    from tidal_dl.auxiliares import demora
+
+    class NucleoQuebrado:
+        @staticmethod
+        def configurar_demora(**kwargs):
+            raise RuntimeError("núcleo quebrado")
+
+    monkeypatch.setattr(demora, "_nucleo_demora", NucleoQuebrado)
+    reiniciar_demora_para_testes()
+    try:
+        assert configurar_demora(quiet=True).config.quiet is True
+    finally:
+        reiniciar_demora_para_testes()
+
+
 def test_tela_atalho_variantes():
     assert tela_espera_atalho("Tidal", decorrido=3) == "Tidal: aguardando"
     assert "há 2min" in tela_espera_atalho("Tidal", decorrido=120)

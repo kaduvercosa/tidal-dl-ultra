@@ -63,6 +63,42 @@ def test_adicionar_aceita_qobuz_igual_e_grava_programa_e_perfil(f):
     assert f.adicionar(QOBUZ_ALBUM).resultado == "novo"
 
 
+def test_item_gravado_em_json_e_lido_pelo_nucleo_com_perfil_e_flags(f):
+    """Devin PR #165: item em linhas perdia perfil/flags no udl.
+
+    O leitor do ultra-core 0.10 só entende JSON (e o legado
+    link+motivo); gravar em ``campo: valor`` fazia o ``udl fila
+    baixar`` delegar sem ``--perfil``/``-d`` salvos.
+    """
+    from ultra_core.fila import Fila as FilaNucleo
+
+    f.adicionar(TIDAL_ALBUM, perfil="casa", flags=["-d", "/musica"])
+    itens = FilaNucleo(f.dir).pendentes()
+    assert [(i.link, i.programa, i.perfil, i.flags, i.erro) for i in itens] == [
+        (TIDAL_ALBUM, "tidal", "casa", ["-d", "/musica"], "")
+    ]
+    # Item antigo em linhas continua legível aqui e vira JSON ao regravar.
+    antigo = f.dir + "/00000000000000000001-legado.link"
+    with open(antigo, "w", encoding="utf-8") as arquivo:
+        arquivo.write(TIDAL_FAIXA + '\nprograma: tidal\nperfil: casa\nflags: ["-d", "/m"]\n')
+    lidos = {i.link: i for i in f.pendentes()}
+    assert lidos[TIDAL_FAIXA].perfil == "casa"
+    assert lidos[TIDAL_FAIXA].flags == ["-d", "/m"]
+
+
+def test_diretorio_padrao_respeita_ios_home_em_subpasta(monkeypatch, tmp_path):
+    """Devin PR #165: IOS_HOME em subpasta de Documents não some.
+
+    Com o núcleo 0.10, o resolvedor compartilhado usava o Documents
+    padrão e os pendentes da subpasta sumiam da fila ao atualizar.
+    """
+    from tidal_dl.auxiliares import fila as fila_mod
+
+    base = tmp_path / "Documents" / "Biblioteca"
+    monkeypatch.setenv("TIDAL_DL_IOS_HOME", str(base))
+    assert fila_mod.diretorio_padrao() == str(base / ".ultra-dl" / "fila")
+
+
 def test_listar_mostra_programa_perfil_e_numeracao_global(f, capsys):
     f.adicionar(QOBUZ_ALBUM, perfil="casa")
     f.adicionar(TIDAL_FAIXA)

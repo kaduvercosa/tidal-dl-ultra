@@ -250,6 +250,17 @@ def test_registro_slots_colapsa_e_notas_no_fim(
     ]
 
 
+def test_ordenar_duplicata_pipe_e_lista():
+    # Legado MP3 em pipe continua em pipe, duplicata fica a primeira;
+    # COMMENT em lista de valores também deduplica pelo slot.
+    assert ponte.ordenar_comentario("Letra: LRCLIB | Fonte: Tidal | Fonte: Qobuz") == (
+        "Fonte: Tidal | Letra: LRCLIB"
+    )
+    assert ponte.ordenar_comentario(["Letra: LRCLIB", "Fonte: Tidal", "Fonte: Qobuz"]) == (
+        "Fonte: Tidal\nLetra: LRCLIB"
+    )
+
+
 def test_album_apple_novo_sem_faixa_nova_descarta_faixa_antiga():
     novo = ponte.atualizar_comentario(
         CANONICO, servico="Tidal", album_apple="https://music.apple.com/br/album/3"
