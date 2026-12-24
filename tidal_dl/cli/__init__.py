@@ -1332,18 +1332,18 @@ def _contexto_fila(
                         and problemas[0] == problemas_antes
                     ):
                         # --tag-only local não emite lançamento: a raiz
-                        # do perfil ativo é o destino dele. Sem este
-                        # registro, a pasta do delegado de outro perfil
-                        # bloqueava o fallback e só ela abria
-                        # (devin-ai #158). Escopo da rodada: sem pedido
-                        # da rodada, o registro não abre nada.
+                        # de ÁUDIO do perfil ativo é o destino dele
+                        # (tag-only só reaplica tags em música já
+                        # baixada; flag guardada --so-videos no item
+                        # não troca p/ a raiz de vídeos, devin-ai
+                        # #158). Sem este registro, a pasta do
+                        # delegado de outro perfil bloqueava o
+                        # fallback e só ela abria. Escopo da rodada:
+                        # sem pedido da rodada, o registro não abre
+                        # nada.
                         from tidal_dl.auxiliares import atalho as _atalho_tag
 
-                        raiz_tag = (
-                            ajustes_sessao.video_directory
-                            if getattr(ajustes_sessao, "so_videos", False)
-                            else ajustes_sessao.directory
-                        )
+                        raiz_tag = ajustes_sessao.directory
                         if raiz_tag:
                             _atalho_tag.registrar_destinos_externos(
                                 [raiz_tag], esperado=False
@@ -2200,7 +2200,9 @@ def _destinos_abrir_pasta(
     destino conhecido NÃO inventa a raiz: retry sem falhos, fila
     vazia e sessão que não baixou nada não abrem pasta nenhuma. A
     única exceção é ``permitir_fallback`` (``--tag-only`` da rodada,
-    que processa sem emitir lançamento): aí vale a raiz da rodada.
+    que processa sem emitir lançamento): aí vale a raiz de ÁUDIO
+    (tag-only só reaplica tags em música; ``--so-videos`` guardada
+    ou da rodada não troca p/ a raiz de vídeos, devin-ai #158).
     """
     # Mesmo destino por symlink/caixa (Windows/macOS) abre uma vez;
     # cada pasta distinta resolve uma vez só, sem custo quadrático
@@ -2210,11 +2212,7 @@ def _destinos_abrir_pasta(
     )
     if destinos or not (sessao_ok and pedido_rodada and permitir_fallback):
         return destinos
-    raiz = (
-        settings.video_directory
-        if getattr(settings, "so_videos", False)
-        else settings.directory
-    )
+    raiz = settings.directory
     return [raiz] if raiz else []
 
 
@@ -2887,13 +2885,11 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 if getattr(settings, "tag_only", False) and not getattr(
                     settings, "dry_run", False
                 ):
-                    # Tag-only não emite lançamento: a raiz deste
-                    # perfil é o destino que o pai deve abrir.
-                    raiz_tag = (
-                        settings.video_directory
-                        if getattr(settings, "so_videos", False)
-                        else settings.directory
-                    )
+                    # Tag-only não emite lançamento: a raiz de ÁUDIO
+                    # deste perfil é o destino que o pai deve abrir
+                    # (só reaplica tags em música já baixada;
+                    # --so-videos não troca p/ vídeos, devin-ai #158).
+                    raiz_tag = settings.directory
                     modo.pastas_sem_lancamento = [raiz_tag] if raiz_tag else []
             _partida.parar()  # o modo completo assume o banner (ou não há banner)
             # Destinos efetivos da rodada p/ o ``--abrir-pasta``: coletor

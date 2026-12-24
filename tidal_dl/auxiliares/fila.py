@@ -443,7 +443,19 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
         detalhe["motivo"] = _motivo_curto(fonte.get("motivo") or "")
     if not detalhe["prontas"]:
         detalhe["prontas"] = detalhe["novas"] + detalhe["ja_estavam"]
-    if not detalhe["total"] and detalhe["prontas"] and detalhe["faltaram"]:
+    # Zero explícito é preservado (álbum sem metadados: total=0 e a
+    # falha é do álbum, não uma faixa -- somá-la inflava o total,
+    # devin-ai #158); só campo omitido/None infere prontas+faltaram.
+    total_omitido = any(
+        fonte_total.get("total") is None
+        for fonte_total in (itens if itens else [dados])
+    )
+    if (
+        total_omitido
+        and not detalhe["total"]
+        and detalhe["prontas"]
+        and detalhe["faltaram"]
+    ):
         detalhe["total"] = detalhe["prontas"] + len(detalhe["faltaram"])
     if not detalhe["falhas"] and detalhe["faltaram"]:
         detalhe["falhas"] = len(detalhe["faltaram"])

@@ -1507,3 +1507,135 @@ def test_comando_manual_caminho_windows_intacto(monkeypatch):
     assert fila._dividir_comando_manual(
         "/usr/bin/tdl --perfil casa", windows=False
     ) == ["/usr/bin/tdl", "--perfil", "casa"]
+
+
+def test_tag_only_fila_mista_so_videos_guardado_abre_raiz_audio_e_delegado(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    # devin-ai #158: --tag-only só reaplica tags em áudio já baixado;
+    # flag guardada --so-videos no álbum local não troca o destino
+    # p/ a raiz de vídeos. Fila mista: raiz de áudio do item local e
+    # pasta do delegado abrem, cada uma a sua (raízes separadas).
+    raiz_audio = tmp_path / "downloads"
+    raiz_video = tmp_path / "videos"
+    raiz_audio.mkdir(parents=True, exist_ok=True)
+    raiz_video.mkdir(parents=True, exist_ok=True)
+    pasta_q = tmp_path / "qobuz" / "Art - Solta"
+    pasta_q.mkdir(parents=True)
+    _qobuz_falso(tmp_path, monkeypatch, pastas=[str(pasta_q)])
+    _TidalFalso.cenarios = {T_ALBUM: ("album", "Disco", 2, 0)}
+    destinos = _preparar_abrir(monkeypatch)
+    f = fila.Fila()
+    f.adicionar(T_ALBUM, flags=["--so-videos"])
+    f.adicionar(Q1)
+    assert asyncio.run(
+        cli.async_main(["dl", "@fila", "--tag-only", "--abrir-pasta"])
+    ) == 0
+    assert sorted(destinos) == sorted([str(raiz_audio), str(pasta_q)])
+    assert str(raiz_video) not in destinos
+    capsys.readouterr()
+
+
+def test_destinos_abrir_pasta_fallback_tag_only_e_raiz_audio(tmp_path):
+    # Mesma classe no fallback direto/delegado: permitir_fallback só
+    # existe p/ --tag-only, então a raiz é sempre a de áudio, mesmo
+    # com --so-videos na rodada/item.
+    import types
+
+    raiz_audio = tmp_path / "downloads"
+    raiz_video = tmp_path / "videos"
+    raiz_audio.mkdir()
+    raiz_video.mkdir()
+    settings = types.SimpleNamespace(
+        directory=str(raiz_audio),
+        video_directory=str(raiz_video),
+        so_videos=True,
+    )
+    assert cli._destinos_abrir_pasta(
+        [], [], settings,
+        sessao_ok=True, pedido_rodada=True, permitir_fallback=True,
+    ) == [str(raiz_audio)]
+
+
+def test_delegado_sem_metadados_total_zero_explicito_nao_infla_resumo():
+    # devin-ai #158: álbum delegado que falhou antes dos metadados
+    # vem com total=0 explícito e 1 falha (a falha é do álbum, não
+    # uma faixa): o resumo não soma a falha como faixa (4/4, nunca
+    # 4/5) e continua parcial.
+    a = atalho_mod.Atalho(com_json=True)
+    a.registrar_delegado(
+        "qobuz",
+        "https://play.qobuz.com/artist/999",
+        {
+            "ok": False,
+            "itens": [
+                {
+                    "programa": "qobuz", "tipo": "Álbum", "nome": "Art — Um",
+                    "novas": 4, "puladas": 0, "prontas": 4, "total": 4,
+                    "falhas": 0, "parcial": False, "ok": True,
+                    "motivo": "", "faltaram": [],
+                },
+                {
+                    "programa": "qobuz", "tipo": "Álbum", "nome": "Art — Dois",
+                    "novas": 0, "puladas": 0, "prontas": 0, "total": 0,
+                    "falhas": 1, "parcial": False, "ok": False,
+                    "motivo": "erro inesperado: indisponível",
+                    "faltaram": [{
+                        "numero": "", "titulo": "Art — Dois",
+                        "motivo": "erro inesperado: indisponível",
+                    }],
+                },
+            ],
+        },
+        False,
+    )
+    texto, dados = a.resumo(ok=False)
+    assert dados["prontas"] == 4 and dados["total"] == 4
+    assert dados["falhas"] == 1 and dados["parcial"] is True
+    assert texto.splitlines()[0].startswith("⚠ Parcial · 4/4 faixas")
+    assert "4/5" not in texto
+    assert [item["total"] for item in dados["itens"]] == [4, 0]
+
+
+def test_delegado_total_omitido_infere_e_zero_explicito_preserva():
+    # Inferência só p/ campo omitido (JSON antigo/sem o campo), nas
+    # duas formas do delegado (com itens e só o agregado) e no
+    # detalhe da fila; zero explícito nunca vira prontas+falhas.
+    a = atalho_mod.Atalho(com_json=True)
+    a.registrar_delegado(
+        "qobuz", Q1,
+        {"itens": [{
+            "programa": "qobuz", "tipo": "Álbum", "nome": "Art — Um",
+            "novas": 2, "puladas": 1, "prontas": 3,
+            "falhas": 1, "ok": False, "faltaram": [],
+        }]},
+        False,
+    )
+    a.registrar_delegado(
+        "qobuz", "https://play.qobuz.com/album/def456",
+        {"novas": 1, "puladas": 0, "prontas": 1, "falhas": 1, "ok": False},
+        False,
+    )
+    _texto, dados = a.resumo(ok=False)
+    assert [item["total"] for item in dados["itens"]] == [4, 2]
+
+    sem_metadados = {
+        "ok": False,
+        "itens": [{
+            "nome": "Art — Dois", "novas": 2, "puladas": 0, "prontas": 2,
+            "total": 0, "falhas": 1, "ok": False,
+            "faltaram": [{"numero": "", "titulo": "Art — Dois",
+                          "motivo": "indisponível"}],
+        }],
+    }
+    assert fila.detalhe_do_json(sem_metadados)["total"] == 0
+    omitido = {
+        "ok": False,
+        "itens": [{
+            "nome": "Art — Dois", "novas": 2, "puladas": 0, "prontas": 2,
+            "falhas": 1, "ok": False,
+            "faltaram": [{"numero": "03", "titulo": "Três",
+                          "motivo": "tempo esgotado"}],
+        }],
+    }
+    assert fila.detalhe_do_json(omitido)["total"] == 3

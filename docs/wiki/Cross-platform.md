@@ -86,8 +86,9 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
   músicas e vídeos; `--playlist-as-albums` abre playlist e álbuns;
   fila/retry idem, nativo ou delegado, com escopo por item: rodada
   abre todos, flag guardada abre só o item; retry sem falhos/fila
-  vazia não abre raiz; `--tag-only` na fila abre a raiz local junto
-  com a do delegado; no iOS avisa que não há rota e mostra o
+  vazia não abre raiz; `--tag-only` na fila abre a raiz de áudio
+  local junto com a do delegado, mesmo com `--so-videos` guardada
+  no item (tag-only só reaplica tags em música); no iOS avisa que não há rota e mostra o
   caminho).
 - `--notificar` / `notificar = true`: notificação opt-in ao fim.
 - `config backup` / `config exportar`: config sem segredos (incl. proxy/webhook/ntfy); backup sem destino grava `config.ini.backup.ini` ao lado, com sufixo sem sobrescrever.

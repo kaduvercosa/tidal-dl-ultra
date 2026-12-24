@@ -1017,6 +1017,23 @@ class Atalho:
             if registro not in self._fila_falharam:
                 self._fila_falharam.append(registro)
 
+    @staticmethod
+    def _total_delegado(fonte: Mapping[str, Any]) -> int:
+        """Total de faixas do delegado, sem inventar faixa da falha.
+
+        Zero explícito é preservado: álbum que falhou antes dos
+        metadados vem com ``total=0`` e ``falhas=1`` (a falha é do
+        álbum, não uma faixa) e somá-la inflava o resumo de 4/4 p/
+        4/5 (devin-ai #158). Só campo omitido/``None`` (JSON antigo
+        sem o campo) infere prontas + falhas.
+        """
+        if fonte.get("total") is not None:
+            return int(fonte.get("total") or 0)
+        prontas = int(fonte.get("prontas") or 0) or (
+            int(fonte.get("novas") or 0) + int(fonte.get("puladas") or 0)
+        )
+        return prontas + int(fonte.get("falhas") or 0)
+
     def registrar_delegado(
         self,
         programa: str,
@@ -1071,12 +1088,7 @@ class Atalho:
                                 item.get("prontas")
                                 or (int(item.get("novas") or 0) + int(item.get("puladas") or 0))
                             ),
-                            "total": int(item.get("total") or 0)
-                            or (
-                                int(item.get("novas") or 0)
-                                + int(item.get("puladas") or 0)
-                                + int(item.get("falhas") or 0)
-                            ),
+                            "total": self._total_delegado(item),
                             "falhas": int(item.get("falhas") or 0),
                             "faltaram": faltaram,
                             "motivo": motivo_curto(item.get("motivo"))
@@ -1106,12 +1118,7 @@ class Atalho:
                         "novas": int((dados or {}).get("novas") or 0),
                         "puladas": int((dados or {}).get("puladas") or 0),
                         "prontas": int((dados or {}).get("prontas") or 0),
-                        "total": int((dados or {}).get("total") or 0)
-                        or (
-                            int((dados or {}).get("novas") or 0)
-                            + int((dados or {}).get("puladas") or 0)
-                            + int((dados or {}).get("falhas") or 0)
-                        ),
+                        "total": self._total_delegado(dados or {}),
                         "falhas": int((dados or {}).get("falhas") or 0),
                         "faltaram": [],
                         "motivo": motivo_curto((dados or {}).get("motivo"))
@@ -1970,6 +1977,11 @@ class Atalho:
                 or sem_evento
                 or falha_nao_contada
                 or any(i.get("parcial") for i in itens_json)
+                # Item falho sem faixa contada (álbum delegado sem
+                # metadados, total=0 explícito): parcial sem somar
+                # a falha ao total -- 4/4 prontas, não 4/5
+                # (devin-ai #158).
+                or any(not i.get("ok") for i in itens_json)
             )
         )
         dados: dict[str, Any] = {
