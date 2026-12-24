@@ -101,6 +101,8 @@ from tidal_dl.letras import lyrics as lyr
 from tidal_dl.nucleo.exceptions import (
     AuthenticationError,
     DownloadError,
+    ForbiddenError,
+    ManifestError,
     NonStreamable,
     PermanentDownloadError,
     PreviewOnly,
@@ -1249,6 +1251,7 @@ class Downloader:
         aplicar_filtros: bool = False,
         como_albuns: Optional[bool] = None,
         effective_root: Optional[str] = None,
+        playlist_id: str = "",
     ) -> AlbumResult:
         local_settings, token = self._settings_operation()
         try:
@@ -1271,6 +1274,7 @@ class Downloader:
                 write_m3u=write_m3u,
                 aplicar_filtros=aplicar_filtros,
                 como_albuns=como_albuns,
+                playlist_id=playlist_id,
             )
         finally:
             self._settings_context.reset(token)
@@ -3198,6 +3202,16 @@ class Downloader:
         **kwargs: Any,
     ) -> TrackResult:
         """Baixa a faixa e registra o desfecho no .report.json da pasta."""
+        # Identidade do lançamento nos eventos: a pasta sozinha não
+        # identifica (playlist-como-álbuns grava na pasta do álbum,
+        # pasta provisória é renomeada pela qualidade real).
+        kwargs.setdefault(
+            "lancamento",
+            {
+                "faixa": ("track", track.id),
+                "playlist": ("playlist", id_default or titulo_default or ""),
+            }.get(tipo_default, ("album", id_default or album.id)),
+        )
         resultado = await self._download_one(track, album, *args, **kwargs)
         await self._report_faixa(
             report_pasta,
@@ -3233,6 +3247,7 @@ class Downloader:
         erro_stream: Optional[BaseException] = None,
         renomear_qualidade: bool = True,
         mostrar_capa: bool = True,
+        lancamento: tuple[str, Any] = ("", ""),
     ) -> TrackResult:
         """Uma faixa dentro da árvore do núcleo (índice + vista por tarefa).
 
@@ -3249,7 +3264,15 @@ class Downloader:
         indice = indice or indice_da_faixa(track, album, total_tracks)
         token_vista = ui.begin_track_view(parallel=self._parallel)
         token_indice = ui.set_track_index(indice)
-        events.faixa_fase(folder, indice, track.id, track.full_title, "baixando")
+        events.faixa_fase(
+            folder,
+            indice,
+            track.id,
+            track.full_title,
+            "baixando",
+            lancamento_tipo=lancamento[0],
+            lancamento_id=lancamento[1],
+        )
         if self.settings.progress_json:
             emitir_progresso(
                 "faixa_iniciada",
@@ -3277,6 +3300,7 @@ class Downloader:
                 erro_stream=erro_stream,
                 renomear_qualidade=renomear_qualidade,
                 mostrar_capa=mostrar_capa,
+                lancamento=lancamento,
             )
             # Linha de conclusão da árvore ganha a qualidade REAL da
             # faixa (sequencial e bloco paralelo), como métrica ao lado
@@ -3299,6 +3323,8 @@ class Downloader:
                 track.artist_names,
                 "concluido" if result.success else "falha",
                 events.MOTIVO_EXISTENTE if result.skipped else result.error,
+                lancamento_tipo=lancamento[0],
+                lancamento_id=lancamento[1],
             )
             if self.settings.progress_json:
                 emitir_progresso(
@@ -3391,6 +3417,7 @@ class Downloader:
         erro_stream: Optional[BaseException] = None,
         renomear_qualidade: bool = True,
         mostrar_capa: bool = True,
+        lancamento: tuple[str, Any] = ("", ""),
     ) -> TrackResult:
         requested_quality = (
             effective_quality(album, self.settings.quality)
@@ -3558,7 +3585,13 @@ class Downloader:
             lyrics_auto_translation = False
             if self.settings.lyrics:
                 events.faixa_fase(
-                    folder, indice_da_faixa(track, album, total_tracks), track.id, track.full_title, "letra"
+                    folder,
+                    indice_da_faixa(track, album, total_tracks),
+                    track.id,
+                    track.full_title,
+                    "letra",
+                    lancamento_tipo=lancamento[0],
+                    lancamento_id=lancamento[1],
                 )
                 ui.search(f"Procurando letras: {label}")
                 # Resultado do prefetch lançado junto com o download;
@@ -3737,6 +3770,8 @@ class Downloader:
                 track.id,
                 track.full_title,
                 "tags",
+                lancamento_tipo=lancamento[0],
+                lancamento_id=lancamento[1],
             )
             qualidade_real, falhas_pos, sem_mutagen = await executores.rodar("pos", _pos_unico)
             if sem_mutagen and not self._warned_tags:
@@ -5601,6 +5636,7 @@ class Downloader:
         write_m3u: bool = True,
         aplicar_filtros: bool = False,
         como_albuns: Optional[bool] = None,
+        playlist_id: str = "",
     ) -> AlbumResult:
         """Baixa ``tracks`` para a pasta da playlist (núcleo comum).
 
@@ -5711,7 +5747,10 @@ class Downloader:
                 ),
             ],
         )
-        events.lancamento_iniciado(folder, "playlist", title, creator, title, len(tracks))
+        # Identidade da playlist é o UUID (homônimas não fundem no
+        # resumo); coleção local sem UUID usa título+pasta.
+        identidade_playlist = playlist_id or f"{title}@{folder}"
+        events.lancamento_iniciado(folder, "playlist", title, creator, identidade_playlist, len(tracks))
         posicoes = indices or list(range(1, len(tracks) + 1))
         total = total_indice or len(tracks)
         # --playlist-as-albums: álbum/pasta de cada faixa p/ corrigir
@@ -5837,6 +5876,7 @@ class Downloader:
                 numero=index,
                 tipo_default="playlist",
                 titulo_default=title,
+                id_default=identidade_playlist,
                 renomear_qualidade=bool(como_albuns),
             )
 
@@ -5942,7 +5982,7 @@ class Downloader:
             tipo_lancamento="Playlist",
             titulo=title,
             artista=creator,
-            item_id=title,
+            item_id=identidade_playlist,
             url="",
             completo=result.ok,
         )
@@ -5966,6 +6006,7 @@ class Downloader:
             folder,
             creator=playlist.creator,
             aplicar_filtros=True,
+            playlist_id=uuid,
         )
         result.album_id = uuid
         return result
@@ -6017,6 +6058,7 @@ class Downloader:
                 folder,
                 label=video.full_title,
                 indice=ui.format_index(posicao[str(video.id)] + 1, len(videos)),
+                lancamento=("playlist", uuid),
             )
             for video in unicos
         ]
@@ -6092,13 +6134,26 @@ class Downloader:
         cover: Optional[bytes] = None,
         label: Optional[str] = None,
         indice: str = "",
+        lancamento: tuple[str, Any] = ("", ""),
     ) -> TrackResult:
+        # Sem identidade explícita: vídeo do álbum é do álbum; avulso
+        # é dele mesmo. Playlist só-vídeos passa ("playlist", uuid).
+        if not lancamento[0]:
+            lancamento = ("album", album.id) if album is not None else ("video", video.id)
         label = label or video.full_title
         if not label.startswith("[VIDEO] "):
             label = f"[VIDEO] {label}"
         token_vista = ui.begin_track_view(parallel=self._parallel)
         token_indice = ui.set_track_index(indice)
-        events.faixa_fase(dest_dir, indice, video.id, video.full_title, "baixando")
+        events.faixa_fase(
+            dest_dir,
+            indice,
+            video.id,
+            video.full_title,
+            "baixando",
+            lancamento_tipo=lancamento[0],
+            lancamento_id=lancamento[1],
+        )
         try:
             trava = self._video_locks.setdefault((os.path.abspath(dest_dir), str(video.id)), asyncio.Lock())
             async with trava:
@@ -6115,6 +6170,8 @@ class Downloader:
                 video.artist_names,
                 "concluido" if result.success else "falha",
                 events.MOTIVO_EXISTENTE if result.skipped else result.error,
+                lancamento_tipo=lancamento[0],
+                lancamento_id=lancamento[1],
             )
             return result
         finally:
@@ -6160,12 +6217,43 @@ class Downloader:
             if sem_rede is not None:
                 await sem_rede.acquire()
                 rede_presa = True
-            top_url = await resolve_video_playback(self.api, video.id, self.settings.video_quality)
+            # Teto configurado (padrão HIGH); fallback só p/ baixo,
+            # com allow_quality_fallback, nunca acima do config. A
+            # seleção da variante entra no laço: master do teto só com
+            # áudio separado desce p/ a qualidade com áudio embutido.
+            teto = self.settings.video_quality
+            candidatas = ["HIGH", "MEDIUM", "LOW"]
+            candidatas = candidatas[candidatas.index(teto) :]
+            if not self.settings.allow_quality_fallback:
+                candidatas = candidatas[:1]
+            top_url = ""
+            qualidade_pedida = teto
+            playlist = None
+            for indice_q, candidata in enumerate(candidatas):
+                try:
+                    top_url, qualidade_pedida = await resolve_video_playback(
+                        self.api, video.id, candidata, allow_fallback=False
+                    )
+                    playlist = await hls.resolve_media_playlist(self.api.http, top_url, qualidade_pedida)
+                    break
+                except ManifestError:
+                    raise  # manifesto ilegível não é qualidade indisponível
+                except (hls.SemAudioMuxado, ForbiddenError, NonStreamable, PreviewOnly):
+                    # Indisponível nesta qualidade (sem manifest, só
+                    # prévia ou só áudio separado): desce, se houver.
+                    if indice_q == len(candidatas) - 1:
+                        raise
+                    continue
+            assert playlist is not None
+            if qualidade_pedida != teto:
+                ui.warn(
+                    f"Vídeo indisponível em {teto}; "
+                    f"baixando em {qualidade_pedida} (melhor disponível no teto)."
+                )
 
             def warn_retry(number: int, exc: BaseException) -> None:
                 ui.warn(f"Falha de rede. Tentativa {number + 1}/{self.settings.retries} para {label} ({exc})")
 
-            playlist = await hls.resolve_media_playlist(self.api.http, top_url, self.settings.video_quality)
             ui.progress(ui.tail(f"Baixando: {label}", f"{len(playlist.segments)} segmentos"))
             inicio = time.monotonic()
             bar_on = self.settings.progress_bar and not self._parallel
@@ -6180,7 +6268,7 @@ class Downloader:
                         self.api.http,
                         top_url,
                         tmp,
-                        quality=self.settings.video_quality,
+                        quality=qualidade_pedida,
                         retries=self.settings.retries,
                         sleep=self._sleep,
                         bar=bar,
@@ -6263,7 +6351,12 @@ class Downloader:
                 raise DownloadError("; ".join(falhas_pos) + f" ({detalhe}; rode de novo para retomar)")
             result.success = True
             result.path = final
-            result.quality = self.settings.video_quality
+            # Qualidade REAL da variante baixada (resolução/banda do
+            # master), nunca o teto configurado como se fosse dela.
+            variante = playlist.variant
+            result.quality = (
+                variante.rotulo_qualidade if variante and variante.rotulo_qualidade else qualidade_pedida
+            )
             result.file_format = "MP4"
             result.size_bytes = int(stats["bytes"])
             result.elapsed = time.monotonic() - inicio
@@ -6273,6 +6366,7 @@ class Downloader:
                     ui.join_meta(
                         ui.stats_text(result.size_bytes, result.elapsed, result.size_bytes),
                         result.file_format,
+                        result.quality,
                     ),
                 )
             )

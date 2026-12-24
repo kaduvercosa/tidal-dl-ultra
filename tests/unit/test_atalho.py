@@ -904,16 +904,45 @@ class _TidalFalsoAtalho:
         for url in urls:
             _TidalFalsoAtalho.baixados.append(url)
             pasta = f"/m/{url.rsplit('/', 1)[-1]}"
-            events.lancamento_iniciado(pasta, "album", "Disco", "Art", "1", 1)
+            tipo = "track" if "/track/" in url else "album"
+            item_id = url.rsplit("/", 1)[-1]
+            events.lancamento_iniciado(pasta, tipo, "Disco", "Art", item_id, 1)
             if url in _TidalFalsoAtalho.falhar:
                 falhas += 1
-                events.faixa(pasta, 1, "t1", "Um", "Art", "falha", "erro")
+                events.faixa(
+                    pasta,
+                    1,
+                    "t1",
+                    "Um",
+                    "Art",
+                    "falha",
+                    "erro",
+                    lancamento_tipo=tipo,
+                    lancamento_id=item_id,
+                )
                 events.lancamento_concluido(
-                    pasta, False, **_relatorio(1, falhas=1, titulo="Disco", artista="Art")
+                    pasta,
+                    False,
+                    item_id=item_id,
+                    **_relatorio(1, falhas=1, titulo="Disco", artista="Art", tipo=tipo),
                 )
             else:
-                events.faixa(pasta, 1, "t1", "Um", "Art", "concluido")
-                events.lancamento_concluido(pasta, True, **_relatorio(1, titulo="Disco", artista="Art"))
+                events.faixa(
+                    pasta,
+                    1,
+                    "t1",
+                    "Um",
+                    "Art",
+                    "concluido",
+                    lancamento_tipo=tipo,
+                    lancamento_id=item_id,
+                )
+                events.lancamento_concluido(
+                    pasta,
+                    True,
+                    item_id=item_id,
+                    **_relatorio(1, titulo="Disco", artista="Art", tipo=tipo),
+                )
         return {"ok": len(urls) - falhas, "failed": falhas}
 
     async def aclose(self):
@@ -967,7 +996,8 @@ def test_cli_dl_atalho_arroba_fila_resumo_e_codigo_zero_com_falha(monkeypatch, t
     assert (dados["albuns"], dados["novas"], dados["falhas"]) == (2, 1, 1)
     assert dados["fila"] == {"links": 2, "falharam": 1, "parciais": 0}
     assert len(dados["itens"]) == 2
-    assert "[ TIDAL · ÁLBUNS ]" in saida  # resumo único com o programa
+    assert "[ TIDAL · ÁLBUM ]" in saida  # resumo único com o programa
+    assert "[ TIDAL · FAIXA ]" in saida
     assert [i.link for i in f.falhos()] == ["https://tidal.com/browse/album/123"]
     assert ui.padrao.espelho is None
 

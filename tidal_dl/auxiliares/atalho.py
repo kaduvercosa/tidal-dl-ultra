@@ -54,9 +54,12 @@
 # no resumo. Durante a execução só o banner anda (comando `progress`, nunca
 # stdout). No fim sai UM resumo total da fila em texto puro: status e totais
 # na primeira linha (é o que a notificação mostra), depois blocos por tipo
-# entre colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ]), nome,
-# parcial/falha com motivo real e instrução de retry. A linha JSON só sai
-# com `--atalho-json` (canal interno capturado pelo programa pai).
+# entre colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ]), nome
+# `Artista — Título` sempre (faixa/álbum/playlist/vídeo, sucesso, parcial,
+# falha e já existia; nome longo divide o orçamento entre artista e título
+# com corte no meio das duas partes, nunca só o artista), parcial/falha com
+# motivo real e instrução de retry. A linha JSON só sai com `--atalho-json`
+# (canal interno capturado pelo programa pai).
 #
 # Equivalente ao `atalho.py` do qobuz-dl-ultra (mesma organização, mesmos
 # textos e formato JSON); diverge só o que a plataforma impõe: os tipos de
@@ -382,6 +385,28 @@ def nome_curto(artista: str, titulo: str, limite: int = TITULO_MAX) -> str:
     return _corte_meio(artista or titulo, limite)
 
 
+def nome_resumo(artista: str, titulo: str = "", limite: int = NOME_MAX) -> str:
+    """Nome de um bloco do resumo final: ``Artista — Título`` legível.
+
+    Com artista e título separados (evento do lançamento), o orçamento
+    de ``limite`` é dividido entre as duas partes (``nome_curto``): o
+    corte só no fim fazia artista longo apagar o título inteiro do
+    resumo, em faixa/álbum/playlist/vídeo e em qualquer desfecho. Com
+    o nome já juntado (delegado, falha sem evento, link que falhou),
+    separa no ``—`` (ou ``-``) e divide igual; sem separador, corta
+    no meio, preservando começo e fim. Parte única conhecida (playlist
+    sem criador na API) sai só ela: artista nunca é inventado."""
+    artista = " ".join(str(artista or "").split())
+    titulo = " ".join(str(titulo or "").split())
+    if titulo:
+        return nome_curto(artista, titulo, limite)
+    for separador in (" — ", " - "):
+        esquerda, achado, direita = artista.partition(separador)
+        if achado and esquerda and direita:
+            return nome_curto(esquerda, direita, limite)
+    return _corte_meio(artista, limite)
+
+
 # Motivo curto em pt-BR por faixa que falhou: o erro cru (HTTP, exceção,
 # caminho, query) nunca vai para o banner nem para o resumo do Atalho.
 _MOTIVOS: tuple[tuple[str, str], ...] = (
@@ -538,7 +563,7 @@ def limpar_aviso(texto: Any) -> list[str]:
             continue
         if _DUPLICADO_AVISO.search(linha):
             continue
-        linhas.append(_curto(linha, 160))
+        linhas.append(_corte_meio(linha, 160))  # fim do aviso (motivo) sobrevive
     return linhas
 
 
@@ -559,6 +584,7 @@ class _Lancamento:
     # atravessam no JSON interno p/ o pai abrir a pasta certa.
     pastas: list[str] = field(default_factory=list)
     tipo: str = ""
+    item_id: str = ""
     titulo: str = ""
     artista: str = ""
     faixas: int = 0
@@ -583,6 +609,11 @@ class _Lancamento:
     def nome(self) -> str:
         partes = [p for p in (self.artista, self.titulo) if p]
         return " — ".join(partes) if partes else os.path.basename(self.pasta)
+
+    @property
+    def nome_exibicao(self) -> str:
+        """``Artista — Título`` do bloco do resumo (orçamento dividido)."""
+        return nome_resumo(self.artista, self.titulo) or nome_resumo(self.nome)
 
 
 class Atalho:
@@ -774,9 +805,61 @@ class Atalho:
         except Exception as exc:
             logger.debug("atalho: evento ignorado (%s)", exc, exc_info=True)
 
-    def _obter(self, pasta: str) -> _Lancamento:
+    def _obter(
+        self, pasta: str, tipo: str = "", item_id: Any = "", *, novo_pedido: bool = False
+    ) -> _Lancamento:
+        """Lançamento do evento: identidade (tipo, id) manda na pasta.
+
+        A pasta muda no caminho (provisória ``[FLAC]`` renomeada p/ a
+        qualidade real, vídeo direto anunciado sem extensão e
+        concluído com ``.mp4``, vídeo do álbum na raiz de vídeo):
+        correlacionar só por ela duplicava nome/contagem no resumo.
+        E normalizar a pasta fundia lançamentos distintos que só
+        diferem pelo colchete (playlists ``Favoritas`` e
+        ``Favoritas [FLAC]``). Com identidade, cada um é um só;
+        faixa e vídeo de mesmo ID não se misturam (o tipo difere).
+        Sem identidade, vale a pasta exata/subpasta de sempre."""
+        tipo = str(tipo or "").strip().lower()
+        ident = str(item_id or "").strip()
+        if tipo and ident:
+            # Mesmo lançamento pedido de novo na rodada (álbum áudio e
+            # depois --so-videos na fila): registro já concluído não é
+            # reusado, senão o 2º pedido sobrescreve o 1º no resumo.
+            candidatos_id = [
+                existente
+                for existente in self._lancs.values()
+                if existente.tipo.strip().lower() == tipo and existente.item_id == ident
+            ]
+            abertos = [c for c in candidatos_id if c.fim is None]
+            if abertos:
+                self._atual = abertos[-1].chave
+                return abertos[-1]
+            if candidatos_id and not novo_pedido:
+                self._atual = candidatos_id[-1].chave
+                return candidatos_id[-1]
         chave = events._chave_pasta(pasta)
-        lanc = self._lancs.get(chave)
+        if (
+            novo_pedido
+            and tipo
+            and ident
+            and any(
+                existente.tipo.strip().lower() == tipo
+                and existente.item_id == ident
+                and existente.fim is not None
+                for existente in self._lancs.values()
+            )
+        ):
+            chave = f"{chave}#{tipo}:{ident}#{len(self._lancs) + 1}"
+        lanc: _Lancamento | None = self._lancs.get(chave)
+        if (
+            lanc is not None
+            and tipo
+            and ident
+            and lanc.item_id
+            and (lanc.tipo.strip().lower() != tipo or lanc.item_id != ident)
+        ):
+            lanc = None  # mesma pasta, outro lançamento: não funde
+            chave = f"{chave}#{tipo}:{ident}"
         if lanc is None and self._lancs:
             # Faixa/vídeo grava em subpasta (disco, pasta de vídeos) ou o
             # anúncio é o arquivo dentro da pasta: é o MESMO lançamento,
@@ -784,25 +867,44 @@ class Atalho:
             candidatos = [
                 item
                 for item in self._lancs.values()
-                if chave.startswith(item.chave + os.sep) or item.chave.startswith(chave + os.sep)
+                if (chave.startswith(item.chave + os.sep) or item.chave.startswith(chave + os.sep))
+                and not (
+                    tipo
+                    and ident
+                    and item.item_id
+                    and (item.tipo.strip().lower() != tipo or item.item_id != ident)
+                )
             ]
             if candidatos:
                 lanc = max(candidatos, key=lambda item: len(item.chave))
+                if tipo and ident and not lanc.item_id:
+                    lanc.tipo = tipo
+                    lanc.item_id = ident
                 self._atual = lanc.chave
                 return lanc
         if lanc is None:
             lanc = _Lancamento(
                 chave=chave,
-                pasta=chave,
+                pasta=events._chave_pasta(pasta),
                 indice=len(self._lancs) + 1,
                 inicio=self._relogio(),
+                tipo=tipo,
+                item_id=ident,
             )
             self._lancs[chave] = lanc
-        self._atual = chave
+        elif tipo and ident and not lanc.item_id:
+            lanc.tipo = tipo
+            lanc.item_id = ident
+        self._atual = lanc.chave
         return lanc
 
     def _lancamento_iniciado(self, ev: Mapping[str, Any]) -> None:
-        lanc = self._obter(str(ev.get("pasta") or ""))
+        lanc = self._obter(
+            str(ev.get("pasta") or ""),
+            str(ev.get("tipo") or ""),
+            ev.get("id"),
+            novo_pedido=True,
+        )
         lanc.tipo = str(ev.get("tipo") or lanc.tipo)
         lanc.titulo = str(ev.get("titulo") or lanc.titulo)
         lanc.artista = str(ev.get("artista") or lanc.artista)
@@ -819,7 +921,11 @@ class Atalho:
 
         Evento interno: alimenta a tela sequencial (faixa atual) e a
         contagem em voo por fase do paralelo. Espera/retry preempta."""
-        lanc = self._obter(str(ev.get("pasta") or ""))
+        lanc = self._obter(
+            str(ev.get("pasta") or ""),
+            str(ev.get("lancamento_tipo") or ""),
+            ev.get("lancamento_id"),
+        )
         fase = str(ev.get("fase") or "").strip().lower()
         if fase not in FASES:
             return
@@ -869,7 +975,11 @@ class Atalho:
         self._aviso_ate = self._relogio() + max(AVISO_S, espera)
 
     def _faixa(self, ev: Mapping[str, Any]) -> None:
-        lanc = self._obter(str(ev.get("pasta") or ""))
+        lanc = self._obter(
+            str(ev.get("pasta") or ""),
+            str(ev.get("lancamento_tipo") or ""),
+            ev.get("lancamento_id"),
+        )
         situacao = str(ev.get("situacao") or "")
         if situacao not in _SITUACOES_FINAIS:
             return
@@ -895,7 +1005,7 @@ class Atalho:
             self._etapa = f"Faixa {numero} pulada" if situacao == "pulada" and numero else ""
 
     def _lancamento_concluido(self, ev: Mapping[str, Any]) -> None:
-        lanc = self._obter(str(ev.get("pasta") or ""))
+        lanc = self._obter(str(ev.get("pasta") or ""), str(ev.get("tipo") or ""), ev.get("id"))
         destinos = ev.get("pastas")
         if isinstance(destinos, (list, tuple)):
             lanc.pastas = [str(p) for p in destinos if str(p or "").strip()]
@@ -1702,7 +1812,11 @@ class Atalho:
             if est["falhas"]:
                 partes.append(_plural(est["falhas"], "falha", "falhas"))
         elif est["falhas"] or est["puladas"]:
-            partes = [_plural(est["novas"], "nova", "novas")]
+            # Vídeo conta como vídeo (novo/pulado), nunca "faixa nova".
+            video = lanc.rotulo == "Vídeo"
+            partes = [
+                _plural(est["novas"], "novo", "novos") if video else _plural(est["novas"], "nova", "novas")
+            ]
             if est["puladas"]:
                 if self.modo_retry:
                     partes.append(
@@ -1710,10 +1824,14 @@ class Atalho:
                         if est["puladas"] == 1
                         else f"{est['puladas']} já estavam"
                     )
+                elif video:
+                    partes.append(_plural(est["puladas"], "pulado", "pulados"))
                 else:
                     partes.append(_plural(est["puladas"], "pulada", "puladas"))
             if est["falhas"]:
                 partes.append(_plural(est["falhas"], "falha", "falhas"))
+        elif lanc.rotulo == "Vídeo":
+            partes = [_plural(est["total"], "vídeo", "vídeos")]
         else:
             partes = [_plural(est["total"], "faixa", "faixas")]
         if lanc.fim is not None:
@@ -1726,7 +1844,7 @@ class Atalho:
         recuo = RECUO * 2
         linhas: list[str] = []
         for indice, nome in enumerate(falhas[:FALHAS_POR_ALBUM]):
-            linhas.append(f"{recuo}falhou: {_curto(nome, NOME_MAX)}")
+            linhas.append(f"{recuo}falhou: {_corte_meio(nome, NOME_MAX)}")
             motivo = (motivos or [])[indice] if motivos and indice < len(motivos) else ""
             if motivo:
                 linhas.append(f"{recuo}motivo: {motivo}")
@@ -1762,7 +1880,7 @@ class Atalho:
             grupos.setdefault(lanc.rotulo, []).append(lanc)
         estat = {id(lanc): self._estatisticas(lanc) for lanc in lancs}
 
-        faixas = sum(e["total"] for e in estat.values())
+        faixas = sum(e["total"] for e in estat.values()) + sum(int(d.get("total") or 0) for d in delegados)
         novas = sum(e["novas"] for e in estat.values()) + sum(d["novas"] for d in delegados)
         puladas = sum(e["puladas"] for e in estat.values()) + sum(
             int(d.get("puladas") or 0) for d in delegados
@@ -1830,14 +1948,14 @@ class Atalho:
                 # só ele, então o nome não pode ficar só no banner.
                 for lanc in itens:
                     if lanc.nome:
-                        linhas.append(RECUO + _curto(lanc.nome, NOME_MAX))
+                        linhas.append(RECUO + lanc.nome_exibicao)
                 motivos_g = [m for i in itens for m in i.motivos.values()]
                 linhas.extend(self._linhas_falhas(nomes, motivos_g))
             else:
                 for lanc in itens:
                     est = estat[id(lanc)]
                     marca = MARCA_OK if est["bom"] else MARCA_ATENCAO
-                    linhas.append(f"{marca} {_curto(lanc.nome, NOME_MAX)}")
+                    linhas.append(f"{marca} {lanc.nome_exibicao}")
                     linhas.append(RECUO + self._detalhe(lanc, est))
                     linhas.extend(
                         self._linhas_falhas(list(lanc.falhas.values()), list(lanc.motivos.values()))
@@ -1845,7 +1963,12 @@ class Atalho:
             blocos.append("\n".join(linhas))
 
         # Itens delegados ao outro programa, agrupados por programa+tipo.
-        plurais = {"Álbum": "Álbuns", "Playlist": "Playlists", "Faixa": "Faixas avulsas"}
+        plurais = {
+            "Álbum": "Álbuns",
+            "Playlist": "Playlists",
+            "Faixa": "Faixas avulsas",
+            "Vídeo": "Vídeos",
+        }
         grupos_delegados: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for delegado in delegados:
             chave = (delegado["programa"], delegado["tipo"])
@@ -1855,11 +1978,17 @@ class Atalho:
             linhas = [etiqueta_bloco(rotulo, programa)]
             for delegado in itens_d:
                 marca = MARCA_OK if delegado["ok"] else MARCA_ATENCAO
-                linhas.append(f"{marca} {_curto(delegado['nome'], NOME_MAX)}")
+                linhas.append(f"{marca} {nome_resumo(delegado['nome'])}")
                 partes_d: list[str] = []
+                video_d = tipo == "Vídeo"
                 if delegado.get("total"):
-                    partes_d.append(f"{delegado.get('prontas', 0)}/{delegado['total']} prontas")
-                partes_d.append(_plural(delegado["novas"], "nova", "novas"))
+                    prontas_d = "prontos" if video_d else "prontas"
+                    partes_d.append(f"{delegado.get('prontas', 0)}/{delegado['total']} {prontas_d}")
+                partes_d.append(
+                    _plural(delegado["novas"], "novo", "novos")
+                    if video_d
+                    else _plural(delegado["novas"], "nova", "novas")
+                )
                 if delegado.get("puladas"):
                     if self.modo_retry:
                         partes_d.append(
@@ -1867,6 +1996,8 @@ class Atalho:
                             if delegado["puladas"] == 1
                             else f"{delegado['puladas']} já estavam"
                         )
+                    elif video_d:
+                        partes_d.append(_plural(delegado["puladas"], "pulado", "pulados"))
                     else:
                         partes_d.append(_plural(delegado["puladas"], "pulada", "puladas"))
                 if delegado["falhas"]:
@@ -1885,7 +2016,7 @@ class Atalho:
         if sem_evento:
             linhas = [etiqueta_bloco("Álbuns" if len(sem_evento) > 1 else "Álbum")]
             for nome, motivo in sem_evento:
-                linhas.append(f"{MARCA_ATENCAO} {_curto(nome, NOME_MAX)}")
+                linhas.append(f"{MARCA_ATENCAO} {nome_resumo(nome)}")
                 linhas.append(RECUO + "não baixou")
                 if motivo:
                     linhas.append(f"{RECUO * 2}motivo: {motivo}")
@@ -2019,34 +2150,47 @@ class Atalho:
                 cabeca = ["Interrompido antes de terminar."] if interrompida else []
                 cabeca.append("Nenhum álbum foi processado.")
         else:
+            # Rodada só de vídeos conta vídeo (1 vídeo, 1 novo), nunca
+            # "2 faixas · 2 novas" p/ um clipe só (foto do Eduardo).
+            so_videos = (
+                bool(lancs or delegados)
+                and not sem_evento
+                and all(lanc.rotulo == "Vídeo" for lanc in lancs)
+                and all(d["tipo"] == "Vídeo" for d in delegados)
+            )
+            unidade = "vídeos" if so_videos else "faixas"
             if interrompida:
                 status = "⚠ Retry interrompido" if self.modo_retry else "Interrompido"
             elif self.modo_retry and not falhas and todos_ok and total_geral:
-                status = f"{MARCA_OK} Retry · {total_geral}/{total_geral} faixas"
+                status = f"{MARCA_OK} Retry · {total_geral}/{total_geral} {unidade}"
             elif self.modo_retry and parcial_geral:
-                status = f"{MARCA_ATENCAO} Retry parcial · {prontas_geral}/{total_geral} faixas"
+                status = f"{MARCA_ATENCAO} Retry parcial · {prontas_geral}/{total_geral} {unidade}"
             elif self.modo_retry and falhas:
                 status = (
-                    f"{MARCA_ATENCAO} Retry · {prontas_geral}/{total_geral} faixas"
+                    f"{MARCA_ATENCAO} Retry · {prontas_geral}/{total_geral} {unidade}"
                     if total_geral
                     else f"{MARCA_ATENCAO} Retry com falhas"
                 )
             elif parcial_geral:
                 # Parcial é estado próprio, curto na 1ª linha (notificação).
-                status = f"{MARCA_ATENCAO} Parcial · {prontas_geral}/{total_geral} faixas"
+                status = f"{MARCA_ATENCAO} Parcial · {prontas_geral}/{total_geral} {unidade}"
             elif falhas and total_geral and not prontas_geral:
-                status = f"{MARCA_ATENCAO} Falhou · 0/{total_geral} faixas"
+                status = f"{MARCA_ATENCAO} Falhou · 0/{total_geral} {unidade}"
             elif falhas:
                 status = f"Concluído com {_plural(falhas, 'falha', 'falhas')}"
             elif not todos_ok:
                 status = "Concluído com pendências"
+            elif so_videos:
+                status = f"Concluído · {_plural(faixas, 'vídeo', 'vídeos')}"
             else:
                 status = f"Concluído · {_plural(faixas, 'faixa', 'faixas')}"
-            totais = [_plural(novas, "nova", "novas")]
+            totais = [_plural(novas, "novo", "novos") if so_videos else _plural(novas, "nova", "novas")]
             if puladas:
                 totais.append(
                     (f"{puladas} já estava" if puladas == 1 else f"{puladas} já estavam")
                     if self.modo_retry
+                    else _plural(puladas, "pulado", "pulados")
+                    if so_videos
                     else _plural(puladas, "pulada", "puladas")
                 )
             if falhas:
@@ -2104,7 +2248,7 @@ class Atalho:
             for link, programa, nome, motivo in falharam[:FALHAS_POR_ALBUM]:
                 # Nome conhecido vence o ID; ID só sem nome nenhum, com motivo.
                 rotulo = nome or rotulo_com_nome(link)
-                bloco.append(f"{MARCA_ATENCAO} [{programa.upper()}] {_curto(rotulo, NOME_MAX)}")
+                bloco.append(f"{MARCA_ATENCAO} [{programa.upper()}] {nome_resumo(rotulo)}")
                 if motivo:
                     bloco.append(f"{RECUO}motivo: {motivo}")
             if len(falharam) > FALHAS_POR_ALBUM:

@@ -553,6 +553,7 @@ async def sync_playlist(
             ordem_m3u=ordem,
             caminhos_existentes=existentes,
             effective_root=effective_root,
+            playlist_id=uuid,
             # Sync quer a playlist na pasta dela: --playlist-as-albums
             # e os filtros de seleção são do dl, não da sincronização.
             como_albuns=False,

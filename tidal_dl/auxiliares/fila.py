@@ -20,6 +20,9 @@
 #   ultra-core delega a `buscar_nome`/`ultimo_erro` daqui e, em
 #   instalação separada, captura de `tidal-dl fila nome LINK`), prazo
 #   curto de ponta a ponta e nome real no `nomes.json` compartilhado.
+#   Nome longo nunca perde o título atrás do artista: onde há teto
+#   (cache/item/resumo do retry), o orçamento é dividido entre as duas
+#   partes com corte no meio (`nome_puro`), como no resumo do Atalho.
 #
 #   `retry` baixa de novo só o que faltou/falhou (itens `.falhou`, na
 #   ordem original, um por vez, delegando ao dono/perfil do item);
@@ -306,7 +309,7 @@ def rotulo_com_nome(link: str, nome: str = "") -> str:
     geral = chave_geral(link)
     if geral is None:
         return link_curto(link)
-    limpo = _texto_puro(nome)
+    limpo = nome_puro(nome)
     if limpo == geral[2]:
         limpo = ""
     return f"{etiqueta_do_tipo(geral[1], geral[0])} {limpo or geral[2]}"
@@ -345,13 +348,29 @@ def encurtar_nome(nome: str, limite: int = TITULO_MAX) -> str:
     return f"{_corte_meio(artista, limite_artista)} — {_corte_meio(titulo, limite_titulo)}"
 
 
+def nome_puro(nome: object, limite: int = 200) -> str:
+    """Nome ``Artista — Título`` em texto puro, sem perder o título.
+
+    O teto de ``limite`` (cache `nomes.json`, item, detalhe do retry,
+    confirmação ao adicionar) dividia mal: o corte só no fim fazia
+    artista muito longo apagar o título inteiro atrás dele. Aqui o
+    orçamento é dividido entre artista e título (`encurtar_nome`),
+    como no resumo do Atalho; nome que cabe sai inteiro."""
+    return encurtar_nome(_texto_puro(nome, max(limite, len(str(nome or "")))), limite)
+
+
+def titulo_puro(titulo: object, limite: int = 200) -> str:
+    """Título de faixa em texto puro; longo corta no meio, não no fim."""
+    return _corte_meio(_texto_puro(titulo, max(limite, len(str(titulo or "")))), limite)
+
+
 def titulo_retry(indice: int, total: int, nome: str = "") -> str:
     """Tela do banner: ``Retry 1/3 · KATSEYE — WILD`` (≤ 32).
 
     Posição entre os falhos só com mais de 1 (sem ``Retry 1/1``); sem
     nome conhecido, só a posição (nunca o ID sozinho na tela)."""
     base = f"Retry {indice}/{total}" if total > 1 else "Retry"
-    limpo = _texto_puro(nome)
+    limpo = nome_puro(nome)
     if not limpo:
         return base[:TITULO_MAX]
     prefixo = f"{base} · "
@@ -378,7 +397,7 @@ def _faltaram_dos_dados(dados: dict[str, Any]) -> list[dict[str, Any]]:
     return [
         {
             "numero": _texto_puro(f.get("numero"), 20),
-            "titulo": _texto_puro(f.get("titulo") or f.get("nome")),
+            "titulo": titulo_puro(f.get("titulo") or f.get("nome")),
             "motivo": _motivo_curto(f.get("motivo") or f.get("motivo_curto") or ""),
         }
         for f in bruto
@@ -434,7 +453,7 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
     )
     fonte = itens[0] if len(itens) == 1 else dados
     if len(itens) > 1:  # discografia/playlist de álbuns: soma, nome do 1º
-        detalhe["nome"] = _texto_puro(itens[0].get("nome"))
+        detalhe["nome"] = nome_puro(itens[0].get("nome"))
         for item in itens:
             for chave in ("novas", "prontas", "total", "falhas"):
                 detalhe[chave] += _inteiro_detalhe(item, chave)
@@ -443,7 +462,7 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
             if not detalhe["motivo"]:
                 detalhe["motivo"] = _motivo_curto(item.get("motivo") or "")
     else:
-        detalhe["nome"] = _texto_puro(fonte.get("nome")) or _texto_puro(dados.get("nome"))
+        detalhe["nome"] = nome_puro(fonte.get("nome")) or nome_puro(dados.get("nome"))
         detalhe["tipo"] = _texto_puro(fonte.get("tipo"), 40)
         for chave in ("novas", "prontas", "total", "falhas"):
             detalhe[chave] = _inteiro_detalhe(fonte, chave)
@@ -517,7 +536,7 @@ def motivo_do_detalhe(detalhe: dict[str, Any], programa: str = "") -> str:
             partes.append(f"parcial: {prontas} faixa(s) pronta(s)")
         primeira = faltaram[0] if isinstance(faltaram[0], dict) else {}
         numero = _texto_puro(primeira.get("numero"), 20)
-        titulo_faixa = _texto_puro(primeira.get("titulo") or primeira.get("nome"))
+        titulo_faixa = titulo_puro(primeira.get("titulo") or primeira.get("nome"))
         rotulo = f"{numero.zfill(2)} {titulo_faixa}".strip() if numero else titulo_faixa
         motivo_faixa = _motivo_curto(primeira.get("motivo") or "") or motivo
         falta = f"falta {len(faltaram)} faixa" if len(faltaram) == 1 else f"faltam {len(faltaram)} faixas"
@@ -803,27 +822,27 @@ def _nome_da_resposta(tipo: str, dados: Any) -> str:
     def _artista() -> str:
         artista = dados.get("artist")
         if isinstance(artista, dict) and artista.get("name"):
-            return _texto_puro(artista["name"])
+            return titulo_puro(artista["name"])
         artistas = dados.get("artists")
         if isinstance(artistas, list) and artistas and isinstance(artistas[0], dict):
-            return _texto_puro(artistas[0].get("name"))
+            return titulo_puro(artistas[0].get("name"))
         return ""
 
     if tipo == "artist":
-        return _texto_puro(dados.get("name"))
-    titulo = _texto_puro(dados.get("title"))
+        return titulo_puro(dados.get("name"))
+    titulo = titulo_puro(dados.get("title"))
     versao = _texto_puro(dados.get("version"), 80)
     if titulo and versao and versao.lower() not in titulo.lower():
-        titulo = _texto_puro(f"{titulo} ({versao})")
+        titulo = titulo_puro(f"{titulo} ({versao})")
     if tipo == "playlist":
         criador_bruto = dados.get("creator")
-        criador = _texto_puro(criador_bruto.get("name")) if isinstance(criador_bruto, dict) else ""
+        criador = titulo_puro(criador_bruto.get("name")) if isinstance(criador_bruto, dict) else ""
         if criador and titulo and criador.lower() != titulo.lower():
-            return _texto_puro(f"{criador} — {titulo}")
+            return nome_puro(f"{criador} — {titulo}")
         return titulo or criador
     artista = _artista()
     nome = f"{artista} — {titulo}" if artista and titulo else titulo or artista
-    return _texto_puro(nome)
+    return nome_puro(nome)
 
 
 def buscar_nome(
@@ -962,12 +981,38 @@ _PARAMETRO_ID_QOBUZ = {
 _SLUG_QOBUZ = re.compile(r"/(?:album|artist|track|playlist|label)/([-\w]+)/\w+", re.IGNORECASE)
 
 
-def nome_do_slug_qobuz(link: str) -> str:
-    """Plano B sem rede: o trecho do link (`esu-baixo-eru` → `Esu Baixo Eru`)."""
+def _slug_qobuz_bruto(link: str) -> str:
     achado = _SLUG_QOBUZ.search(str(link).split("?")[0].split("#")[0])
     if achado is None:
         return ""
-    return _texto_puro(" ".join(parte.capitalize() for parte in achado.group(1).split("-") if parte))
+    return " ".join(parte.capitalize() for parte in achado.group(1).split("-") if parte)
+
+
+def nome_do_slug_qobuz(link: str) -> str:
+    """Plano B sem rede: o trecho do link (`esu-baixo-eru` → `Esu Baixo Eru`)."""
+    return titulo_puro(_slug_qobuz_bruto(link))
+
+
+def _eh_slug_qobuz(link: str, limpo: str) -> bool:
+    """``limpo`` é só o slug do link (representação nova ou legada)?
+
+    Versão antiga gravava o slug cortado só no fim em 200; a nova
+    corta no meio. Reconhecer as duas impede fixar o prefixo legado
+    como nome confirmado no item/cache (devin-ai #162)."""
+    if not limpo:
+        return False
+    bruto = _slug_qobuz_bruto(link)
+    if not bruto:
+        return False
+    representacoes = {titulo_puro(bruto), _texto_puro(bruto)}
+    # O valor gravado pode já vir cortado (legado) e o corte novo
+    # transformaria esse prefixo: compara também sem re-cortar.
+    sem_recorte = _texto_puro(limpo, max(200, len(str(limpo))))
+    return (
+        sem_recorte in representacoes
+        or nome_puro(limpo) in representacoes
+        or nome_puro(limpo) in {nome_puro(r) for r in representacoes}
+    )
 
 
 def _nome_da_resposta_qobuz(tipo: str, dados: Any) -> str:
@@ -976,13 +1021,13 @@ def _nome_da_resposta_qobuz(tipo: str, dados: Any) -> str:
         return ""
 
     def _nome(valor: Any) -> str:
-        return _texto_puro(valor.get("name")) if isinstance(valor, dict) else ""
+        return titulo_puro(valor.get("name")) if isinstance(valor, dict) else ""
 
     if tipo in ("album", "track"):
-        titulo = _texto_puro(dados.get("title"))
+        titulo = titulo_puro(dados.get("title"))
         versao = _texto_puro(dados.get("version"), 80)
         if titulo and versao:
-            titulo = _texto_puro(f"{titulo} ({versao})")
+            titulo = titulo_puro(f"{titulo} ({versao})")
         if tipo == "album":
             artista = _nome(dados.get("artist"))
         else:
@@ -990,8 +1035,8 @@ def _nome_da_resposta_qobuz(tipo: str, dados: Any) -> str:
             album: dict[str, Any] = album_bruto if isinstance(album_bruto, dict) else {}
             artista = _nome(dados.get("performer")) or _nome(album.get("artist"))
         nome = f"{artista} — {titulo}" if artista and titulo else titulo or artista
-        return _texto_puro(nome)
-    return _texto_puro(dados.get("name"))
+        return nome_puro(nome)
+    return titulo_puro(dados.get("name"))
 
 
 def buscar_nome_qobuz(link: str, timeout: float = BUSCA_TIMEOUT_S, abrir: Any = None) -> str | None:
@@ -1089,7 +1134,7 @@ def _buscar_nome_do_dono(
             if isinstance(exc, TimeoutError) or "timed out" in str(exc).lower():
                 return None, "tempo esgotado ao consultar o nome"
             return None, f"{type(exc).__name__}: {exc}"
-        limpo = _texto_puro(achado)
+        limpo = nome_puro(achado)
         if limpo and limpo != ident:
             return limpo, ""
         # O dono registra o motivo dele (sem login/rede/API/timeout).
@@ -1386,8 +1431,8 @@ class Fila:
                     "erro": _motivo_curto(item.motivo),
                 }
             )
-            if _texto_puro(item.nome_aprendido):
-                dados["nome"] = _texto_puro(item.nome_aprendido)
+            if nome_puro(item.nome_aprendido):
+                dados["nome"] = nome_puro(item.nome_aprendido)
             if item.parcial:
                 dados["parcial"] = item.parcial
             else:
@@ -1409,10 +1454,10 @@ class Fila:
             linhas.append("flags: " + json.dumps(item.flags, ensure_ascii=False))
         if item.motivo:
             linhas.append("motivo: " + _motivo_curto(item.motivo))
-        if _texto_puro(item.nome_aprendido):
+        if nome_puro(item.nome_aprendido):
             # Depois do motivo: leitor antigo ignora a linha desconhecida
             # em vez de tomá-la como motivo solto.
-            linhas.append("nome: " + _texto_puro(item.nome_aprendido))
+            linhas.append("nome: " + nome_puro(item.nome_aprendido))
         if item.parcial:
             linhas.append("parcial: " + json.dumps(item.parcial, ensure_ascii=False))
         if item.origem_andamento:
@@ -1467,8 +1512,8 @@ class Fila:
             with open(temporario, "w", encoding="utf-8") as arquivo:
                 json.dump(
                     {
-                        "titulo": _texto_puro(titulo),
-                        "nome": _texto_puro(nome),
+                        "titulo": titulo_puro(titulo),
+                        "nome": nome_puro(nome),
                         "ts": time.time(),
                         "modo": _texto_puro(modo, 40),
                         "programa": _texto_puro(programa, 40),
@@ -1489,8 +1534,8 @@ class Fila:
             if time.time() - float(dados.get("ts", 0)) > ANDAMENTO_VALIDADE_S:
                 return None
             return {
-                "titulo": _texto_puro(dados.get("titulo")),
-                "nome": _texto_puro(dados.get("nome")),
+                "titulo": titulo_puro(dados.get("titulo")),
+                "nome": nome_puro(dados.get("nome")),
                 "modo": _texto_puro(dados.get("modo"), 40),
                 "programa": _texto_puro(dados.get("programa"), 40),
                 "posicao": _texto_puro(dados.get("posicao"), 40),
@@ -1525,7 +1570,7 @@ class Fila:
         except (OSError, ValueError):
             dados = {}
         self._nomes_cache = (
-            {str(k): limpo for k, v in dados.items() if (limpo := _texto_puro(v))}
+            {str(k): limpo for k, v in dados.items() if (limpo := nome_puro(v))}
             if isinstance(dados, dict)
             else {}
         )
@@ -1543,7 +1588,7 @@ class Fila:
         limpos = {
             str(chave): limpo
             for chave, nome in novos.items()
-            if (limpo := _texto_puro(nome)) and limpo != str(chave).rpartition(":")[2]
+            if (limpo := nome_puro(nome)) and limpo != str(chave).rpartition(":")[2]
         }
         if not limpos:
             return
@@ -1592,14 +1637,14 @@ class Fila:
         return f"{chave[0]}:{chave[1]}:{chave[2]}"
 
     def _nome_no_cache(self, cache: dict[str, str], chave: tuple[str, str, str]) -> str:
-        guardado = _texto_puro(cache.get(self._indice_nome(chave), ""))
+        guardado = nome_puro(cache.get(self._indice_nome(chave), ""))
         if guardado and guardado != chave[2]:
             return guardado
         # Cache antigo sem programa (`album:id`) é do Qobuz, como no
         # ultra-core/qobuz-dl: p/ link do Tidal nunca se inventa dele
         # (a migração da fila antiga do Tidal já prefixa `tidal:`).
         if chave[0] == PROGRAMA_QOBUZ:
-            antigo = _texto_puro(cache.get(f"{chave[1]}:{chave[2]}", ""))
+            antigo = nome_puro(cache.get(f"{chave[1]}:{chave[2]}", ""))
             return antigo if antigo and antigo != chave[2] else ""
         return ""
 
@@ -1611,7 +1656,7 @@ class Fila:
     def guardar_nome_do_link(self, link: str, nome: str) -> None:
         """Grava no cache o nome aprendido (JSON do dono/download)."""
         chave = chave_geral(link)
-        limpo = _texto_puro(nome)
+        limpo = nome_puro(nome)
         if chave and limpo and limpo != chave[2]:
             self.guardar_nome(self._indice_nome(chave), limpo)
 
@@ -1760,13 +1805,13 @@ class Fila:
         """
         chave = chave_geral(item.link)
         ident = chave[2] if chave else ""
-        slug = nome_do_slug_qobuz(item.link) if chave and chave[0] == PROGRAMA_QOBUZ else ""
+        slug_qobuz = bool(chave and chave[0] == PROGRAMA_QOBUZ)
         exibicao = ""
         for candidato in (item.nome_aprendido, str(item.parcial.get("nome") or "")):
-            limpo = _texto_puro(candidato)
+            limpo = nome_puro(candidato)
             if not limpo or limpo == ident:
                 continue
-            if slug and limpo == slug:
+            if slug_qobuz and _eh_slug_qobuz(item.link, candidato):
                 exibicao = limpo
                 continue
             return limpo
@@ -1788,7 +1833,7 @@ class Fila:
         nome real também alimenta o `nomes.json` compartilhado.
         """
         mudou = False
-        nome = _texto_puro(detalhe.get("nome"))
+        nome = nome_puro(detalhe.get("nome"))
         chave_item = chave_geral(item.link)
         if nome and nome != (chave_item[2] if chave_item else "") and nome != item.nome_aprendido:
             item.nome_aprendido = nome
@@ -1810,7 +1855,7 @@ class Fila:
             if detalhe.get(chave)
         }
         if parcial.get("nome"):
-            parcial["nome"] = _texto_puro(parcial["nome"])
+            parcial["nome"] = nome_puro(parcial["nome"])
         if parcial.get("motivo"):
             parcial["motivo"] = _motivo_curto(parcial["motivo"])
         if parcial and parcial != item.parcial:
@@ -3198,7 +3243,7 @@ def resumo_retry_texto(
     for completo, itens in ((True, concluidos), (False, falhos)):
         for item in itens:
             detalhe = det(item)
-            nome = _texto_puro(detalhe.get("nome")) or fila.nome_do_item(item)
+            nome = nome_puro(detalhe.get("nome")) or fila.nome_do_item(item)
             chave_item = chave_geral(item.link)
             rotulo = rotulo_com_nome(
                 item.link,
@@ -3242,7 +3287,7 @@ def resumo_retry_texto(
                 if not isinstance(falta, dict):
                     continue
                 numero = _texto_puro(falta.get("numero"), 20)
-                titulo_faixa = _texto_puro(falta.get("titulo") or falta.get("nome"))
+                titulo_faixa = titulo_puro(falta.get("titulo") or falta.get("nome"))
                 rotulo_faixa = f"{numero.zfill(2)} {titulo_faixa}".strip() if numero else titulo_faixa
                 motivo_faixa = _motivo_curto(falta.get("motivo") or "")
                 texto = "  falhou"
@@ -3542,10 +3587,9 @@ def _nome_aprendido(item: Item) -> str:
     """
     chave = chave_geral(item.link)
     ident = chave[2] if chave else ""
-    slug = nome_do_slug_qobuz(item.link)
     for candidato in (item.nome_aprendido, str(item.parcial.get("nome") or "")):
-        limpo = _texto_puro(candidato)
-        if limpo and limpo != ident and limpo != slug:
+        limpo = nome_puro(candidato)
+        if limpo and limpo != ident and not _eh_slug_qobuz(item.link, candidato):
             return limpo
     return ""
 
@@ -3570,8 +3614,8 @@ def _comando_listar(fila: Fila) -> int:
         total_pos = posicao.partition("/")[2]
         rotulo_modo = "Retry" if ao_vivo.get("modo") == MODO_RETRY else "Fila"
         prefixo = f"{rotulo_modo} {posicao} · " if posicao and total_pos not in ("", "1") else ""
-        nome_vivo = _texto_puro(ao_vivo["nome"])
-        titulo_vivo = _texto_puro(ao_vivo["titulo"])
+        nome_vivo = nome_puro(ao_vivo["nome"])
+        titulo_vivo = titulo_puro(ao_vivo["titulo"])
         linhas.append(f"Agora: {prefixo}{nome_vivo or titulo_vivo}")
         if nome_vivo and titulo_vivo:
             linhas.append(f"       {titulo_vivo}")
