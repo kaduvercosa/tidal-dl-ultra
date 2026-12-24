@@ -69,6 +69,7 @@ from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
 from tidal_dl.auxiliares.utils import (
     animated_cover_url,
     cover_url,
+    deduplicar_pastas,
     default_download_folder,
     default_video_folder,
     encontrar_binario,
@@ -260,40 +261,21 @@ class AlbumResult:
         (ou só a raiz configurada) escondia metade do que baixou.
         Faixa/vídeo que falhou não cria destino.
         """
-        pastas: list[str] = []
-
-        def _incluir(bruta: Any) -> None:
-            pasta = str(bruta or "")
-            if pasta and os.path.isfile(pasta):
-                pasta = os.path.dirname(pasta)
-            if not pasta or pasta in pastas:
-                return
-            chave = os.path.normcase(os.path.realpath(pasta))
-            if any(
-                chave == os.path.normcase(os.path.realpath(outra))
-                or chave.startswith(
-                    os.path.normcase(os.path.realpath(outra)) + os.sep
-                )
-                for outra in pastas
-            ):
-                return  # já está dentro de um destino listado
-            pastas[:] = [
-                outra
-                for outra in pastas
-                if not os.path.normcase(os.path.realpath(outra)).startswith(
-                    chave + os.sep
-                )
+        # Resolve cada pasta distinta uma vez (deduplicar_pastas):
+        # playlist como álbuns com centenas de pastas não pode gastar
+        # segundos resolvendo as anteriores de novo a cada inclusão,
+        # mesmo sem --abrir-pasta (devin-ai #158).
+        return deduplicar_pastas(
+            [
+                self.folder,
+                *self.pastas_extras,
+                *(
+                    os.path.dirname(str(track.path))
+                    for track in self.tracks
+                    if track.success and track.path
+                ),
             ]
-            pastas.append(pasta)
-
-        _incluir(self.folder)
-        for extra in self.pastas_extras:
-            _incluir(extra)
-        for track in self.tracks:
-            if not track.success or not track.path:
-                continue
-            _incluir(os.path.dirname(str(track.path)))
-        return pastas
+        )
 
 
 # ----------------------------------------------------------------------------

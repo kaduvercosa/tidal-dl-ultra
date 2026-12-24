@@ -265,6 +265,7 @@ def tidal_falso(monkeypatch, tmp_path):
 def _qobuz_falso(
     tmp_path, monkeypatch, *, parcial=False, sem_json=False,
     pastas=None, sinal_abrir=False, programa="qobuz",
+    discografia_falha=False,
 ) -> None:
     """Delegado que despeja barra/banner/JSON no stdout e no stderr.
 
@@ -287,6 +288,24 @@ def _qobuz_falso(
         "'novas': 1, 'puladas': 0, 'prontas': 1, 'total': 1, 'falhas': 0, "
         "'parcial': False, 'ok': True, 'motivo': '', 'faltaram': []}]"
     )
+    if discografia_falha:
+        # Discografia: 2 álbuns terminaram e 1 falhou antes de emitir
+        # evento (item falho no JSON, ok False, código de saída 0 do
+        # Atalho -- o resultado real é o JSON, não o código).
+        itens = (
+            "[{'programa': 'qobuz', 'tipo': 'Álbum', 'nome': 'Art — Um', "
+            "'novas': 2, 'puladas': 0, 'prontas': 2, 'total': 2, 'falhas': 0, "
+            "'parcial': False, 'ok': True, 'motivo': '', 'faltaram': []}, "
+            "{'programa': 'qobuz', 'tipo': 'Álbum', 'nome': 'Art — Dois', "
+            "'novas': 2, 'puladas': 0, 'prontas': 2, 'total': 2, 'falhas': 0, "
+            "'parcial': False, 'ok': True, 'motivo': '', 'faltaram': []}, "
+            "{'programa': 'qobuz', 'tipo': 'Álbum', 'nome': 'Art — Três', "
+            "'novas': 0, 'puladas': 0, 'prontas': 0, 'total': 0, 'falhas': 1, "
+            "'parcial': False, 'ok': False, "
+            "'motivo': 'erro inesperado: indisponível', "
+            "'faltaram': [{'numero': '', 'titulo': 'Art — Três', "
+            "'motivo': 'erro inesperado: indisponível'}]}]"
+        )
     itens = itens.replace("'qobuz'", repr(programa))
     corpo = (
         "import json, sys\n"
@@ -310,8 +329,13 @@ def _qobuz_falso(
             f"_itens = {itens}\n"
             "for _item in _itens:\n"
             "    _item['pastas'] = list(_pastas or [])\n"
-            f"print(json.dumps({{'ok': {not parcial}, 'programa': {programa!r}, "
-            f"'novas': 1, 'falhas': {1 if parcial else 0}, 'itens': _itens, "
+            f"print(json.dumps({{'ok': {not (parcial or discografia_falha)}, "
+            f"'programa': {programa!r}, "
+            f"'novas': {4 if discografia_falha else 1}, "
+            f"'falhas': {1 if (parcial or discografia_falha) else 0}, "
+            f"'parcial': {bool(discografia_falha)!r}, "
+            f"'motivo': {'erro inesperado: indisponível' if discografia_falha else ''!r}, "
+            f"'itens': _itens, "
             f"'pastas': list(_pastas or []), 'abrir_pasta': {bool(sinal_abrir)!r}}}))\n"
             f"sys.exit({1 if parcial else 0})\n"
         )
@@ -1253,3 +1277,233 @@ def test_registro_destinos_externos_escopo_e_sem_pasta(tmp_path):
         assert sem_pasta is True and sem_pasta_abrir is True
     finally:
         atalho_mod.limpar_destinos_externos()
+
+
+# --- devin-ai #158 (3ª rodada): discografia, playlist-as-albums, tag-only -----
+
+
+def test_discografia_delegada_abrir_pasta_falha_sem_evento_fica_p_retry(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    # Outro perfil, terminal, --abrir-pasta: a fila julga pelo JSON do
+    # delegado. Álbum que falhou antes de emitir evento entra na conta:
+    # parcial, item guardado p/ retry (não removido como sucesso) e as
+    # pastas dos que terminaram abrem.
+    pasta = tmp_path / "casa" / "Art - Um"
+    pasta.mkdir(parents=True)
+    _qobuz_falso(
+        tmp_path, monkeypatch, pastas=[str(pasta)], programa="tidal",
+        discografia_falha=True,
+    )
+    destinos = _preparar_abrir(monkeypatch)
+    fila.Fila().adicionar("https://tidal.com/artist/999", perfil="casa")
+    assert asyncio.run(cli.async_main(["dl", "@fila", "--abrir-pasta"])) == 1
+    assert destinos == [str(pasta)]
+    falhos = fila.Fila().falhos()
+    assert len(falhos) == 1
+    assert "indisponível" in falhos[0].motivo or "parcial" in falhos[0].motivo
+    capsys.readouterr()
+
+
+def test_resumo_falha_sem_evento_e_ok_real_separado_do_codigo():
+    # Unidade: 2 álbuns anunciados completos + 1 falho sem evento.
+    a = atalho_mod.Atalho(com_json=True)
+    events.assinar(a.ao_evento)
+    try:
+        for nome in ("Um", "Dois"):
+            events.lancamento_iniciado(f"/m/{nome}", "album", nome, "Art", nome, 2)
+            events.faixa(f"/m/{nome}", 1, "t1", "A", "Art", "concluido")
+            events.faixa(f"/m/{nome}", 2, "t2", "B", "Art", "concluido")
+            events.lancamento_concluido(
+                f"/m/{nome}", True, pastas=[f"/m/{nome}"], tipo="album",
+                titulo=nome, artista="Art", resumo={
+                    "total": 2, "concluidas": 2, "puladas": 0,
+                    "falhas": 0, "pendentes": 0,
+                },
+                faixas_novas=2,
+            )
+        a.registrar_falha_sem_evento("Art — Três", "erro inesperado: indisponível")
+        texto, dados = a.resumo(ok=False)
+    finally:
+        events.desassinar(a.ao_evento)
+    assert dados["ok"] is False
+    assert dados["falhas"] == 1 and dados["parcial"] is True
+    assert dados["prontas"] == 4 and dados["total"] == 4
+    assert "Art — Três" in texto and "indisponível" in texto
+    # O pai (fila) julga parcial mesmo com código de saída 0 do Atalho.
+    resultado = fila._resultado_delegacao("tidal", 0, dados)
+    assert resultado["ok"] is False and resultado["parcial"] is True
+    assert resultado["detalhe"]["completo"] is False
+    # Defesa da mesma classe: ok=False real sem registro nenhum também
+    # não vira sucesso só com os anunciados completos.
+    b = atalho_mod.Atalho(com_json=True)
+    events.assinar(b.ao_evento)
+    try:
+        events.lancamento_iniciado("/m/Um", "album", "Um", "Art", "1", 1)
+        events.faixa("/m/Um", 1, "t1", "A", "Art", "concluido")
+        events.lancamento_concluido(
+            "/m/Um", True, pastas=["/m/Um"], tipo="album", titulo="Um",
+            artista="Art",
+            resumo={"total": 1, "concluidas": 1, "puladas": 0,
+                    "falhas": 0, "pendentes": 0},
+            faixas_novas=1,
+        )
+        _texto, dados_b = b.resumo(ok=False)
+    finally:
+        events.desassinar(b.ao_evento)
+    assert dados_b["ok"] is False
+    assert dados_b["falhas"] == 1 and dados_b["parcial"] is True
+
+
+def test_core_discografia_registra_album_falho_antes_do_evento():
+    # _download_artist: metadados de um álbum indisponíveis (exceção
+    # antes de qualquer evento) registram nome+motivo no Atalho ativo.
+    import types
+
+    from tidal_dl.nucleo.core import TidalDL
+
+    def album(i, titulo):
+        return types.SimpleNamespace(
+            id=i, title=titulo, full_title=titulo, album_artist="Art",
+            release_date="2020-01-01", label="", version="",
+        )
+
+    albuns = [album(1, "Um"), album(2, "Dois"), album(3, "Três")]
+
+    class Api:
+        async def get_artist(self, _id):
+            return {"name": "Art"}
+
+        async def get_artist_albums(self, _id, eps_and_singles=False):
+            return list(albuns)
+
+    class Dl:
+        async def download_album(self, album_id, prefetched_items=None):
+            if prefetched_items is not None:
+                await prefetched_items  # prefetch do próximo: erro dele
+            if album_id == 3:
+                raise RuntimeError("indisponível")
+            pasta = f"/m/{album_id}"
+            events.lancamento_iniciado(pasta, "album", str(album_id), "Art", album_id, 1)
+            events.faixa(pasta, 1, "t1", "A", "Art", "concluido")
+            events.lancamento_concluido(
+                pasta, True, pastas=[pasta], tipo="album",
+                titulo=str(album_id), artista="Art",
+                resumo={"total": 1, "concluidas": 1, "puladas": 0,
+                        "falhas": 0, "pendentes": 0},
+                faixas_novas=1,
+            )
+            return types.SimpleNamespace(ok=True)
+
+    tidal = object.__new__(TidalDL)
+    tidal.settings = types.SimpleNamespace(
+        smart_discography=False, albums_only=False, blacklist="",
+        filter_label="", since="", before="",
+    )
+    tidal._need = lambda: (Api(), Dl())
+    # Prefetch usa api.get_album_with_items: o erro do álbum 3 nasce lá.
+    Api.get_album_with_items = lambda self, i: _coro_falho() if i == 3 else _coro_ok()
+
+    async def _coro_falho():
+        raise RuntimeError("indisponível")
+
+    async def _coro_ok():
+        return None
+
+    a = atalho_mod.Atalho(com_json=True)
+    atalho_mod._ATIVO = a
+    events.assinar(a.ao_evento)
+    try:
+        ok = asyncio.run(tidal._download_artist(9, False))
+        _texto, dados = a.resumo(ok=ok)
+    finally:
+        events.desassinar(a.ao_evento)
+        atalho_mod._ATIVO = None
+    assert ok is False
+    assert dados["ok"] is False and dados["falhas"] == 1
+    assert dados["parcial"] is True
+    assert any(
+        item["nome"] == "Art — Três" and not item["ok"]
+        for item in dados["itens"]
+    )
+
+
+def test_deduplicar_pastas_resolve_uma_vez_por_pasta(tmp_path, monkeypatch):
+    # Playlist-as-albums com 500 pastas: cada distinta resolve UMA vez
+    # (antes: quadrático, ~9,5 s), ancestral colapsa descendente.
+    import time as _time
+
+    from tidal_dl.auxiliares import utils
+    from tidal_dl.downloads.downloader import AlbumResult
+
+    pastas = []
+    for i in range(500):
+        pasta = tmp_path / "albuns" / f"Art - Disco {i:03d}"
+        pasta.mkdir(parents=True)
+        pastas.append(str(pasta))
+    realpath = os.path.realpath
+    chamadas = [0]
+
+    def contando(caminho):
+        chamadas[0] += 1
+        return realpath(caminho)
+
+    monkeypatch.setattr(utils.os.path, "realpath", contando)
+    resultado = AlbumResult("pl", "Lista", "Eu", folder=str(tmp_path / "lista"))
+    resultado.pastas_extras = pastas
+    comeco = _time.monotonic()
+    destinos = resultado.pastas_destino
+    assert _time.monotonic() - comeco < 2
+    assert len(destinos) == 501
+    assert chamadas[0] <= 501
+    album = tmp_path / "albuns" / "Art - Disco 000"
+    assert utils.deduplicar_pastas(
+        [str(album / "CD 1"), str(album), str(album)]
+    ) == [str(album)]
+
+
+def test_tag_only_fila_local_e_delegado_abre_as_duas_raizes(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    # --tag-only --abrir-pasta: item local (perfil ativo, sem evento de
+    # lançamento) + delegado de outro programa: as DUAS raízes abrem.
+    raiz_local = tmp_path / "downloads"
+    raiz_local.mkdir(parents=True, exist_ok=True)
+    pasta_q = tmp_path / "qobuz" / "Art - Solta"
+    pasta_q.mkdir(parents=True)
+    _qobuz_falso(tmp_path, monkeypatch, pastas=[str(pasta_q)])
+    _TidalFalso.cenarios = {T_ALBUM: ("album", "Disco", 2, 0)}
+    destinos = _preparar_abrir(monkeypatch)
+    f = fila.Fila()
+    f.adicionar(T_ALBUM)
+    f.adicionar(Q1)
+    assert asyncio.run(
+        cli.async_main(["dl", "@fila", "--tag-only", "--abrir-pasta"])
+    ) == 0
+    assert sorted(destinos) == sorted([str(raiz_local), str(pasta_q)])
+    capsys.readouterr()
+    # Só delegado: a raiz local NÃO abre junto.
+    destinos.clear()
+    fila.Fila().adicionar(Q1)
+    assert asyncio.run(
+        cli.async_main(["dl", "@fila", "--tag-only", "--abrir-pasta"])
+    ) == 0
+    assert destinos == [str(pasta_q)]
+    capsys.readouterr()
+
+
+def test_comando_manual_caminho_windows_intacto(monkeypatch):
+    # Simulação Windows (CI #158): shlex POSIX comia as barras do
+    # ULTRA_DL_TIDAL_CMD e o delegado de outro perfil não nascia.
+    caminho = r"C:\Users\runneradmin\AppData\Local\Temp\bin\tdl-falso.bat"
+    assert fila._dividir_comando_manual(caminho, windows=True) == [caminho]
+    # Pela porta real (env), em qualquer sistema.
+    monkeypatch.setenv("ULTRA_DL_TIDAL_CMD", caminho)
+    assert fila.comando_do_programa("tidal") == [caminho]
+    com_espaco = r'"C:\Program Files\tdl\tdl.exe" --perfil casa'
+    assert fila._dividir_comando_manual(com_espaco, windows=True) == [
+        r"C:\Program Files\tdl\tdl.exe", "--perfil", "casa",
+    ]
+    assert fila._dividir_comando_manual(
+        "/usr/bin/tdl --perfil casa", windows=False
+    ) == ["/usr/bin/tdl", "--perfil", "casa"]

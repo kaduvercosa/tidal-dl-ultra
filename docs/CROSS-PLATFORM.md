@@ -91,7 +91,11 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
   num item (ou `abrir_pasta = true` no config do dono) abre só as
   pastas daquele item. Retry sem falhos, fila vazia e rodada que
   não baixou nada não abrem a raiz configurada (só o `--tag-only`
-  usa a raiz, por processar sem emitir lançamento).
+  usa a raiz, por processar sem emitir lançamento; na fila, o
+  `--tag-only` abre a raiz do perfil ativo junto com a pasta do
+  delegado de outro perfil). Comando manual do dono
+  (`ULTRA_DL_TIDAL_CMD`/`ULTRA_DL_QOBUZ_CMD`) com caminho Windows
+  (`C:\...\tdl.bat`) é lido na regra do Windows, sem perder as barras.
 - `tidal-dl dl URL --notificar` ou `notificar = true` no config —
   notificação do sistema ao fim, só com opt-in explícito.
 - `tidal-dl config backup [DESTINO]` — cópia do `config.ini` sem

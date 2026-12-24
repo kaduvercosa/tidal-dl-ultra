@@ -26,7 +26,12 @@ from typing import Any, Optional
 from tidal_dl import ui
 from tidal_dl.api.auth import METHOD_DEVICE, METHOD_PKCE, CredentialStore
 from tidal_dl.auxiliares import assistente
-from tidal_dl.auxiliares.utils import clean_leftovers, get_config_paths, parse_url
+from tidal_dl.auxiliares.utils import (
+    clean_leftovers,
+    deduplicar_pastas,
+    get_config_paths,
+    parse_url,
+)
 from tidal_dl.biblioteca import db as dbm
 from tidal_dl.configuracao import perfil
 from tidal_dl.configuracao.constants import DEFAULT_FOLDER, DEFAULT_TRACK, QUALITY_LABELS, TMP_PREFIX
@@ -1318,8 +1323,31 @@ def _contexto_fila(
                     if flag in flags_item and hasattr(tidal.settings, attr):
                         ajustes[attr] = getattr(tidal.settings, attr)
                         setattr(tidal.settings, attr, True)
+                problemas_antes = problemas[0]
                 try:
                     await baixar([link])
+                    ajustes_sessao = getattr(tidal, "settings", None)
+                    if (
+                        getattr(ajustes_sessao, "tag_only", False)
+                        and problemas[0] == problemas_antes
+                    ):
+                        # --tag-only local não emite lançamento: a raiz
+                        # do perfil ativo é o destino dele. Sem este
+                        # registro, a pasta do delegado de outro perfil
+                        # bloqueava o fallback e só ela abria
+                        # (devin-ai #158). Escopo da rodada: sem pedido
+                        # da rodada, o registro não abre nada.
+                        from tidal_dl.auxiliares import atalho as _atalho_tag
+
+                        raiz_tag = (
+                            ajustes_sessao.video_directory
+                            if getattr(ajustes_sessao, "so_videos", False)
+                            else ajustes_sessao.directory
+                        )
+                        if raiz_tag:
+                            _atalho_tag.registrar_destinos_externos(
+                                [raiz_tag], esperado=False
+                            )
                 finally:
                     # Nome/detalhe aprendidos ficam no item/cache: resumo
                     # e `listar` seguintes não caem no ID, e o parcial
@@ -2174,29 +2202,12 @@ def _destinos_abrir_pasta(
     única exceção é ``permitir_fallback`` (``--tag-only`` da rodada,
     que processa sem emitir lançamento): aí vale a raiz da rodada.
     """
-    def _chave(pasta: str) -> str:
-        # Mesmo destino por symlink/caixa (Windows/macOS) abre uma vez.
-        return os.path.normcase(os.path.realpath(pasta))
-
-    destinos: list[str] = []
-    for bruto in [*coletados, *externos]:
-        pasta = str(bruto or "").strip()
-        if pasta and os.path.isfile(pasta):
-            pasta = os.path.dirname(pasta)
-        if not pasta or not os.path.isdir(pasta):
-            continue
-        chave = _chave(pasta)
-        if any(
-            chave == _chave(outra) or chave.startswith(_chave(outra) + os.sep)
-            for outra in destinos
-        ):
-            continue
-        destinos = [
-            outra
-            for outra in destinos
-            if not _chave(outra).startswith(chave + os.sep)
-        ]
-        destinos.append(pasta)
+    # Mesmo destino por symlink/caixa (Windows/macOS) abre uma vez;
+    # cada pasta distinta resolve uma vez só, sem custo quadrático
+    # com centenas de álbuns (devin-ai #158).
+    destinos = deduplicar_pastas(
+        [*coletados, *externos], exigir_existente=True
+    )
     if destinos or not (sessao_ok and pedido_rodada and permitir_fallback):
         return destinos
     raiz = (
@@ -2918,7 +2929,12 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     # mesmo com falhas (o resumo/JSON diz o que falhou; um
                     # código != 0 faria o iOS mostrar erro em vez do
                     # resumo). Sem o modo atalho, o `dl` continua saindo 1.
-                    sessao_ok = True
+                    # O código de saída especial NÃO vira resultado:
+                    # ``sessao_ok`` fica False p/ o resumo/JSON (e
+                    # hooks/notificação) dizerem a falha real -- antes
+                    # ele virava True e a discografia delegada com
+                    # álbum falho sem evento fechava sucesso na fila,
+                    # que removia o link sem retry (devin-ai #158).
                     return 0
                 return codigo
             except (KeyboardInterrupt, asyncio.CancelledError):

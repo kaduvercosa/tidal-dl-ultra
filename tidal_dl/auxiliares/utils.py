@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 import shutil
+from collections.abc import Iterable
 from typing import Any, Awaitable, Callable, Optional, TypeVar
 from urllib.parse import urlsplit
 
@@ -46,6 +47,65 @@ def _caminho_absoluto(texto: str) -> bool:
     para as regras de pasta daqui em qualquer sistema.
     """
     return os.path.isabs(texto) or texto.startswith("/")
+
+
+def deduplicar_pastas(
+    pastas: Iterable[Any], *, exigir_existente: bool = False
+) -> list[str]:
+    """Pastas distintas, sem descendente de outra já listada.
+
+    Arquivo vira a pasta dele. Cada caminho distinto é resolvido no
+    sistema de arquivos UMA vez (``realpath``+``normcase``: symlink e
+    caixa do Windows/macOS colapsam) e a ancestralidade é consulta a
+    conjunto subindo os pais da chave canônica -- nunca resolver os
+    anteriores de novo a cada inclusão. Era quadrático: playlist
+    baixada como álbuns com 500 pastas gastava ~9,5 s só nisto, mesmo
+    sem ``--abrir-pasta`` (devin-ai #158). Ordem de primeira aparição
+    preservada; ancestral que aparece depois substitui os
+    descendentes na posição dele.
+    """
+    brutas: list[str] = []
+    vistas: set[str] = set()
+    for bruta in pastas:
+        pasta = str(bruta or "").strip()
+        if pasta and os.path.isfile(pasta):
+            pasta = os.path.dirname(pasta)
+        if not pasta or pasta in vistas:
+            continue
+        if exigir_existente and not os.path.isdir(pasta):
+            continue
+        vistas.add(pasta)
+        brutas.append(pasta)
+    if len(brutas) <= 1:
+        return brutas
+    chaves = {pasta: os.path.normcase(os.path.realpath(pasta)) for pasta in brutas}
+    # Menor chave primeiro: ancestral (prefixo mais curto) entra antes
+    # dos descendentes, que então acham o pai no conjunto.
+    mantidas: set[str] = set()
+    for pasta in sorted(brutas, key=lambda p: len(chaves[p])):
+        chave = chaves[pasta]
+        if chave in mantidas:
+            continue
+        pai = os.path.dirname(chave)
+        dentro = False
+        while pai and pai != chave:
+            if pai in mantidas:
+                dentro = True
+                break
+            chave_pai = pai
+            pai = os.path.dirname(pai)
+            if pai == chave_pai:
+                break
+        if not dentro:
+            mantidas.add(chave)
+    resultado: list[str] = []
+    emitidas: set[str] = set()
+    for pasta in brutas:
+        chave = chaves[pasta]
+        if chave in mantidas and chave not in emitidas:
+            emitidas.add(chave)
+            resultado.append(pasta)
+    return resultado
 
 
 def _user_config_dir() -> str:

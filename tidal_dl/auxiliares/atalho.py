@@ -666,6 +666,12 @@ class Atalho:
         self._fila_falhas_completas = 0  # links 0 prontas já representados no bloco
         self._fila_link_inicio = 0  # lançamentos antes do link atual (anel)
         self._fila_delegados_inicio = 0  # delegados antes do link atual
+        # (nome, motivo) de lançamento que falhou ANTES de emitir
+        # evento (discografia: metadados do álbum indisponíveis): sem
+        # registro ele ficava fora da contagem e o link parecia
+        # completo (devin-ai #158).
+        self._falhas_sem_evento: list[tuple[str, str]] = []
+        self._fila_falhas_sem_evento_inicio = 0
         self._delegados: list[dict[str, Any]] = []  # itens do outro programa
         self.delegando = False  # delegado cuidando do banner agora
         # Sessão externa: este processo é o delegado de um link da fila.
@@ -725,6 +731,23 @@ class Atalho:
         if linhas and not self.erro_fatal:
             self.erro_fatal = linhas[0]
         self.registrar_aviso(texto)
+
+    def registrar_falha_sem_evento(self, nome: Any, motivo: Any = "") -> None:
+        """Lançamento que falhou antes de qualquer evento dele.
+
+        Entra na contagem do resumo/JSON como item falho com nome e
+        motivo: a discografia delegada não fecha completa só com os
+        álbuns que anunciaram, e a fila guarda o link p/ o retry.
+        """
+        registro = (
+            " ".join(str(nome or "").split()),
+            " ".join(str(motivo or "").split()),
+        )
+        with self._trava:
+            if registro not in self._falhas_sem_evento:
+                self._falhas_sem_evento.append(registro)
+        if registro[1]:
+            self.registrar_aviso(f"{registro[0]}: {registro[1]}" if registro[0] else registro[1])
 
     def definir_texto_final(self, texto: Any) -> None:
         """Texto final único (retry sem falha/ocupada), sem resumo depois."""
@@ -920,6 +943,7 @@ class Atalho:
             if indice != self._fila_indice:
                 self._fila_link_inicio = len(self._lancs)
                 self._fila_delegados_inicio = len(self._delegados)
+                self._fila_falhas_sem_evento_inicio = len(self._falhas_sem_evento)
                 self._feitas_max = 0
                 self._total_max = 0
                 self._anel_n = 0
@@ -965,7 +989,12 @@ class Atalho:
                 return
             todos = list(self._lancs.values())
             do_link = todos[self._fila_link_inicio :] if self.fila_ativa else todos
-            if any(lanc.falhas or lanc.completo is False for lanc in do_link):
+            sem_evento = self._falhas_sem_evento[
+                self._fila_falhas_sem_evento_inicio :
+            ]
+            if sem_evento or any(
+                lanc.falhas or lanc.completo is False for lanc in do_link
+            ):
                 prontas_link = sum(
                     max(
                         lanc.prontas,
@@ -1127,6 +1156,9 @@ class Atalho:
             # Só os delegados DESTE link: conclusão anterior não vaza
             # p/ item nativo que falhou antes de anunciar faixas.
             delegados = list(self._delegados[self._fila_delegados_inicio:])
+            sem_evento = list(
+                self._falhas_sem_evento[self._fila_falhas_sem_evento_inicio :]
+            )
         detalhe: dict[str, Any] = {
             "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0, "prontas": 0,
             "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
@@ -1162,6 +1194,13 @@ class Atalho:
                 detalhe["tipo"] = str(delegado.get("tipo") or "")
             if not detalhe["motivo"]:
                 detalhe["motivo"] = str(delegado.get("motivo") or "")
+        for nome, motivo in sem_evento:
+            detalhe["falhas"] += 1
+            detalhe["faltaram"].append(
+                {"numero": "", "titulo": nome, "motivo": motivo or "falha no download"}
+            )
+            if not detalhe["motivo"]:
+                detalhe["motivo"] = motivo
         detalhe["completo"] = bool(
             # Vários lançamentos nativos (discografia): álbum que falhou
             # sem anunciar não entra na conta, então não declara completo.
@@ -1183,12 +1222,12 @@ class Atalho:
         mantém o código de erro do programa.
         """
         with self._trava:
-            return bool(self._lancs) or self.fila_ativa
+            return bool(self._lancs or self._falhas_sem_evento) or self.fila_ativa
 
     def problemas(self) -> int:
         """Contador que só sobe: faixas com falha e álbuns incompletos."""
         with self._trava:
-            total = 0
+            total = len(self._falhas_sem_evento)
             for lanc in self._lancs.values():
                 total += len(lanc.falhas)
                 if lanc.completo is False and not lanc.falhas:
@@ -1709,6 +1748,7 @@ class Atalho:
             sessao = dict(self._sessao)
             delegados = list(self._delegados)
             falharam = list(self._fila_falharam)
+            sem_evento = list(self._falhas_sem_evento)
             avisos = list(self.avisos)
             avisos_extra = self._avisos_extra
         grupos: dict[str, list[_Lancamento]] = {
@@ -1728,13 +1768,31 @@ class Atalho:
         puladas = sum(e["puladas"] for e in estat.values()) + sum(
             int(d.get("puladas") or 0) for d in delegados
         )
-        falhas = sum(e["falhas"] for e in estat.values()) + sum(
-            d["falhas"] for d in delegados
+        falhas = (
+            sum(e["falhas"] for e in estat.values())
+            + sum(d["falhas"] for d in delegados)
+            + len(sem_evento)
         )
+        # Resultado real ``ok=False`` sem falha contada (lançamento que
+        # falhou fora dos eventos e sem registro próprio): conta uma,
+        # nunca vira sucesso só porque os que anunciaram terminaram --
+        # o código de saída especial do Atalho (0 p/ o iOS mostrar o
+        # resumo) é separado do resultado (devin-ai #158).
+        falha_nao_contada = bool(
+            not ok
+            and not falhas
+            and not falharam
+            and not self.erro_fatal
+            and (lancs or delegados or sem_evento)
+        )
+        if falha_nao_contada:
+            falhas = 1
         todos_ok = (
-            all(e["bom"] for e in estat.values())
+            ok
+            and all(e["bom"] for e in estat.values())
             and all(d["ok"] for d in delegados)
             and not falharam
+            and not sem_evento
             and not self.erro_fatal
         )
         com_programa = self.fila_ativa or bool(delegados)
@@ -1831,6 +1889,15 @@ class Atalho:
                     linhas.append(f"{RECUO * 2}motivo: {delegado['motivo']}")
             blocos.append("\n".join(linhas))
 
+        if sem_evento:
+            linhas = [etiqueta_bloco("Álbuns" if len(sem_evento) > 1 else "Álbum")]
+            for nome, motivo in sem_evento:
+                linhas.append(f"{MARCA_ATENCAO} {_curto(nome, NOME_MAX)}")
+                linhas.append(RECUO + "não baixou")
+                if motivo:
+                    linhas.append(f"{RECUO * 2}motivo: {motivo}")
+            blocos.append("\n".join(linhas))
+
         duracao = sessao.get("duracao_s")
         if not isinstance(duracao, (int, float)):
             duracao = self._relogio() - self._inicio
@@ -1871,6 +1938,25 @@ class Atalho:
         ] + [
             {chave: valor for chave, valor in delegado.items() if not chave.startswith("_")}
             for delegado in delegados
+        ] + [
+            {
+                "programa": "tidal",
+                "tipo": "Álbum",
+                "nome": nome,
+                "novas": 0,
+                "puladas": 0,
+                "prontas": 0,
+                "total": 0,
+                "falhas": 1,
+                "faltaram": [
+                    {"numero": "", "titulo": nome, "motivo": motivo or "falha no download"}
+                ],
+                "motivo": motivo,
+                "parcial": False,
+                "pastas": [],
+                "ok": False,
+            }
+            for nome, motivo in sem_evento
         ]
         prontas_geral = sum(
             int(item.get("prontas") or 0) for item in itens_json
@@ -1879,17 +1965,22 @@ class Atalho:
         parcial_geral = bool(
             falhas
             and prontas_geral
-            and (total_geral > prontas_geral or any(i.get("parcial") for i in itens_json))
+            and (
+                total_geral > prontas_geral
+                or sem_evento
+                or falha_nao_contada
+                or any(i.get("parcial") for i in itens_json)
+            )
         )
         dados: dict[str, Any] = {
             "ok": bool(
-                (lancs or delegados or self.sem_download)
+                (lancs or delegados or sem_evento or self.sem_download)
                 and todos_ok
                 and not interrompida
-                and (ok or bool(lancs or delegados))
+                and ok
             ),
             "programa": "tidal",
-            "albuns": len(lancs) + len(delegados),
+            "albuns": len(lancs) + len(delegados) + len(sem_evento),
             "novas": novas,
             "puladas": puladas,
             "prontas": prontas_geral,
@@ -1922,7 +2013,7 @@ class Atalho:
                 "parciais": self._fila_parciais,
             }
 
-        if not lancs and not delegados:
+        if not lancs and not delegados and not sem_evento:
             if self.modo_retry and falharam:
                 cabeca = [f"{MARCA_ATENCAO} Retry · 0 de {len(falharam)} link(s) completos"]
             elif self.modo_retry and interrompida:
@@ -1985,12 +2076,16 @@ class Atalho:
                 nome.partition(" ")[2] or nome
                 for lanc in lancs
                 for nome in lanc.falhas.values()
-            ] + [nome for _link, _prog, nome, _motivo in falharam if nome]
+            ] + [nome for _link, _prog, nome, _motivo in falharam if nome] + [
+                nome for nome, _motivo in sem_evento if nome
+            ]
             motivos_falha = [
                 motivo.partition("(")[0].strip().lower()
                 for lanc in lancs
                 for motivo in lanc.motivos.values()
-            ] + [motivo.lower() for _l, _p, _n, motivo in falharam if motivo]
+            ] + [motivo.lower() for _l, _p, _n, motivo in falharam if motivo] + [
+                motivo.lower() for _nome, motivo in sem_evento if motivo
+            ]
             mostrar = [
                 aviso
                 for aviso in avisos
@@ -2117,6 +2212,17 @@ def destinos_externos() -> tuple[list[str], list[str], bool, bool]:
 def ativo() -> Atalho | None:
     """O modo atalho em andamento (ou None). Usado pela cola com a fila."""
     return _ATIVO
+
+
+def registrar_falha_sem_evento(nome: Any, motivo: Any = "") -> None:
+    """Falha de lançamento antes de evento, no Atalho ativo (se houver).
+
+    Fora do Atalho é no-op: o terminal já viu o erro e o código de
+    saída diz a falha. Dentro, o registro impede o resumo/JSON de
+    fechar completo só com os lançamentos que anunciaram.
+    """
+    if _ATIVO is not None:
+        _ATIVO.registrar_falha_sem_evento(nome, motivo)
 
 
 def coletando() -> bool:

@@ -107,7 +107,6 @@ import json
 import logging
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -448,6 +447,24 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
         detalhe["total"] = detalhe["prontas"] + len(detalhe["faltaram"])
     if not detalhe["falhas"] and detalhe["faltaram"]:
         detalhe["falhas"] = len(detalhe["faltaram"])
+    if not detalhe["motivo"] and dados.get("motivo"):
+        detalhe["motivo"] = _motivo_curto(dados.get("motivo") or "")
+    # Discografia (vários itens) com ``ok: false`` explícito do dono e
+    # nenhum item falho na conta: algum lançamento falhou antes de
+    # emitir evento e ficou fora da contagem -- a conta dos que
+    # terminaram NÃO fecha o link (devin-ai #158: a fila removia a
+    # discografia incompleta e o retry perdia o que faltou). Um item
+    # só 13/13 continua completo mesmo com ok false (falso erro do
+    # código de saída, caso real do Atalho).
+    if (
+        dados.get("ok") is False
+        and len(itens) > 1
+        and not detalhe["falhas"]
+        and not detalhe["faltaram"]
+    ):
+        detalhe["falhas"] = 1
+        if not detalhe["motivo"]:
+            detalhe["motivo"] = _motivo_curto(dados.get("motivo") or "")
     detalhe["completo"] = bool(
         (len(itens) <= 1 or all(i.get("ok") for i in itens))
         and not detalhe["falhas"]
@@ -2386,6 +2403,27 @@ _INFO_PROGRAMA = {
 }
 
 
+def _dividir_comando_manual(manual: str, *, windows: bool | None = None) -> list[str]:
+    """Argv do ``ULTRA_DL_<PROGRAMA>_CMD`` na regra do sistema.
+
+    No Windows o shlex POSIX comia as barras de
+    ``C:\\Users\\...\\tdl-falso.bat`` e o delegado de outro perfil
+    nascia com comando inexistente (CI Windows do #158, os dois
+    Pythons; no Linux o mesmo teste passava). A regra é a da ponte
+    cross-platform (``CommandLineToArgvW`` simplificada).
+    """
+    from tidal_dl.compatibilidade.plataforma import dividir_comando
+
+    if windows is None and re.match(r'^(?:"?[A-Za-z]:[\\/]|\\\\)', manual):
+        # Caminho com cara de Windows (unidade/UNC) usa a regra dele em
+        # qualquer sistema: config copiada não perde as barras.
+        windows = True
+    try:
+        return dividir_comando(manual, windows=windows)
+    except ValueError:
+        return manual.split()
+
+
 def comando_do_programa(programa: str) -> list[str] | None:
     """Como chamar o programa dono, ou None se ele não está instalado.
 
@@ -2396,10 +2434,7 @@ def comando_do_programa(programa: str) -> list[str] | None:
     info = _INFO_PROGRAMA[programa]
     manual = os.environ.get(str(info["env"]), "").strip()
     if manual:
-        try:
-            partes = shlex.split(manual)
-        except ValueError:
-            partes = manual.split()
+        partes = _dividir_comando_manual(manual)
         if partes:
             return partes
     comandos = info["comandos"]
