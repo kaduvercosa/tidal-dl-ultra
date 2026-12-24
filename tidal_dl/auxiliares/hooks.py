@@ -414,7 +414,15 @@ async def executar_comando(comando: str, ev: Mapping[str, Any], timeout: float =
         logger.debug("subprocess indisponível: %s", exc)
         return False
     try:
-        saida, erro = await asyncio.wait_for(processo.communicate(entrada), timeout=timeout)
+        # Item nunca é o comando (pode levar segredo): só o evento.
+        from tidal_dl.auxiliares.demora import vigiar_async
+
+        async with vigiar_async(
+            "executando comando configurado",
+            item=str(ev.get("evento") or ""),
+            motivo="hook",
+        ):
+            saida, erro = await asyncio.wait_for(processo.communicate(entrada), timeout=timeout)
     except asyncio.TimeoutError:
         _matar(processo)
         await processo.wait()
@@ -477,11 +485,16 @@ def texto_evento(ev: Mapping[str, Any]) -> tuple[str, str, bool]:
 
 
 def _host(url: str) -> str:
-    """Só o host, para mensagens: a URL inteira pode carregar token."""
+    """Só hostname/porta, para mensagens: netloc carrega usuário:senha@."""
     try:
-        return urlparse(url).netloc or url
+        partes = urlparse(url)
+        porta = partes.port
+        hostname = partes.hostname
     except ValueError:  # 3.16: porta inválida levanta no urlparse
         return "host inválido"
+    if not hostname:
+        return "host inválido"
+    return f"{hostname}:{porta}" if porta is not None else hostname
 
 
 # ----------------------------------------------------------------------------
@@ -497,7 +510,10 @@ def criar_cliente_http(timeout: float = 10.0) -> Any:
 async def _requisitar(cliente: Any, metodo: str, url: str, **kwargs: Any) -> tuple[bool, str, Any]:
     """(ok, detalhe, resposta). O detalhe nunca leva a URL (ela pode ter token)."""
     try:
-        resposta = await getattr(cliente, metodo)(url, **kwargs)
+        from tidal_dl.auxiliares.demora import vigiar_async
+
+        async with vigiar_async("enviando aviso configurado", servico=_host(url), motivo="hook"):
+            resposta = await getattr(cliente, metodo)(url, **kwargs)
     except Exception as exc:
         logger.debug("Falha HTTP em %s: %s", _host(url), exc, exc_info=True)
         return False, type(exc).__name__, None

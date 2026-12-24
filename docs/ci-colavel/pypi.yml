@@ -1,0 +1,116 @@
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+  # Botão manual para publicar sem precisar criar uma release no GitHub.
+  workflow_dispatch:
+    inputs:
+      manual_version:
+        description: 'Versão a forçar no PyPI (ex.: 0.5.9) -- obrigatório, sem default de propósito (ver nota abaixo)'
+        required: true
+        # ANTES: default: '2.5.2' -- um valor fixo que ficava desatualizado
+        # a cada release e nunca era atualizado junto. Sem perceber, dar
+        # play no dispatch manual sem preencher o campo publicaria essa
+        # versão antiga de novo no PyPI. Removido: agora o campo fica
+        # vazio até alguém preencher de propósito.
+
+# Publicações nunca juntas e nunca canceladas: um segundo disparo
+# (release ou manual) espera o primeiro terminar.
+concurrency:
+  group: publish-pypi
+  cancel-in-progress: false
+
+jobs:
+  # Roda a MESMA suíte de tests.yml antes de publicar -- sem isso, uma
+  # release com testes quebrados ainda subia pro PyPI normalmente, já que
+  # `release: published` não tinha nenhuma relação com o resultado do CI.
+  testes:
+    uses: ./.github/workflows/tests.yml
+
+  pypi-publish:
+    name: Build and publish to PyPI
+    needs: testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Extrai a versão
+        id: extract_version
+        # O input manual entra por `env:` (nunca interpolado no script): um
+        # valor com aspas/`$(...)` não vira comando de shell. A validação
+        # abaixo também barra caracteres que quebrariam o `sed` do próximo passo.
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          MANUAL_VERSION: ${{ github.event.inputs.manual_version }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            VERSION="$MANUAL_VERSION"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9][0-9A-Za-z.+!-]*$'; then
+            echo "Versão inválida: '$VERSION' (esperado algo como 2.5.6 ou 0.6.0rc1)" >&2
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Versão que será injetada: $VERSION"
+
+      - name: Confere a tag contra o __version__ (release)
+        # Numa release publicada, a tag tem de ser exatamente o
+        # __version__ do código da tag: divergiu, não publica nada
+        # (antes publicava o __version__ do arquivo ignorando a tag).
+        # O dispatch manual fica fora: lá forçar a versão é o objetivo
+        # e o passo seguinte sobrescreve o __version__ de propósito.
+        if: github.event_name != 'workflow_dispatch'
+        run: |
+          CODIGO="$(python - <<'PY'
+          import re
+          texto = open('tidal_dl/__init__.py', encoding='utf-8').read()
+          print(re.search(r'^__version__ = "([^"]+)"', texto, re.MULTILINE).group(1))
+          PY
+          )"
+          if [ "$VERSION" != "$CODIGO" ]; then
+            echo "Tag v$VERSION diverge do __version__ $CODIGO em tidal_dl/__init__.py; publicação abortada." >&2
+            exit 1
+          fi
+          echo "Tag e __version__ conferem: $VERSION"
+
+      - name: Sobrescreve __version__ no dispatch manual
+        # ANTES: esse valor era calculado e guardado em $VERSION, mas nunca
+        # era usado em lugar nenhum -- `python -m build` sempre lia a versão
+        # de tidal_dl/__init__.py (via pyproject.toml, version = {attr =
+        # "tidal_dl.__version__"}), ignorando por completo o input manual.
+        # O botão "forçar versão" não forçava nada. Este passo escreve
+        # $VERSION de volta no __init__.py ANTES do build, só quando o
+        # gatilho é o dispatch manual -- numa release publicada normal, o
+        # __init__.py já reflete a versão certa (é de lá que o "Bump
+        # version to X" de cada release parte), então não precisa reescrever.
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          sed -i "s/^__version__ = .*/__version__ = \"$VERSION\"/" tidal_dl/__init__.py
+          echo "Conferindo o __init__.py atualizado:"
+          grep "^__version__" tidal_dl/__init__.py
+
+      - name: Instala as ferramentas de build
+        # Sem atualizar o pip: o do setup-python basta para o build.
+        run: python -m pip install build
+
+      - name: Compila o pacote
+        run: python -m build
+
+      - name: Publica no PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

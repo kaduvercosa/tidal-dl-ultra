@@ -17,8 +17,14 @@
 #                       (interno, só assinantes: alimenta o banner do Atalho
 #                       com a faixa em voo e a fase dela; não vai ao NDJSON
 #                       nem aos hooks)
-#   lancamento_concluido pasta, tipo, tipo_lancamento, titulo, artista, id,
-#                        url, completo, resumo, faixas_novas, qualidade
+#   espera_demora       servico, tentativa, tentativas, espera_s, motivo
+#                       (interno, só assinantes: espera conhecida/retry
+#                       sem identidade de faixa; o banner do Atalho mostra
+#                       a contagem em <= 32 caracteres, sem faixa fantasma)
+#   lancamento_concluido pasta, pastas (destinos efetivos: a principal e,
+#                        no álbum misto, a dos vídeos), tipo,
+#                        tipo_lancamento, titulo, artista, id, url,
+#                        completo, resumo, faixas_novas, qualidade
 #   sessao_concluida    ok, interrompida, duracao_s, lancamentos,
 #                        lancamentos_incompletos, faixas_novas, faixas_falhas,
 #                        faixas_puladas
@@ -298,10 +304,46 @@ def faixa_fase(
     )
 
 
+def espera_demora(
+    *,
+    servico: str = "",
+    tentativa: int = 0,
+    tentativas: int = 0,
+    espera_s: float = 0.0,
+    motivo: str = "",
+) -> None:
+    """Espera conhecida (retry/429/cooldown/pausa) p/ o banner do Atalho.
+
+    Interno: só os assinantes recebem; não grava no NDJSON de
+    ``--events`` nem dispara hooks. Nunca leva URL/token/query.
+    ``TIDAL_DL_DEMORA=off`` desliga também este evento: sem ele o
+    banner do Atalho anunciava a espera mesmo com o aviso desligado
+    (devin-ai #158). O gate fica aqui, na origem única, p/ todo
+    chamador (retry de rede/download, pausa, banda, vaga) obedecer.
+    """
+    try:
+        from tidal_dl.auxiliares.demora import vigia_padrao
+
+        if not vigia_padrao().config.ativo:
+            return
+    except Exception:
+        pass  # sem vigia legível, o evento segue (nunca levanta)
+    emitir(
+        "espera_demora",
+        gravar=False,
+        servico=str(servico or ""),
+        tentativa=int(tentativa or 0),
+        tentativas=int(tentativas or 0),
+        espera_s=float(espera_s or 0.0),
+        motivo=str(motivo or ""),
+    )
+
+
 def lancamento_concluido(
     pasta: str,
     completo: bool,
     *,
+    pastas: list[str] | None = None,
     tipo: str = "",
     tipo_lancamento: str = "",
     titulo: str = "",
@@ -323,8 +365,16 @@ def lancamento_concluido(
     """
     resumo = dict(resumo or {})
     qualidade = dict(qualidade or {})
+    destinos = [str(p) for p in (pastas or []) if str(p or "").strip()]
+    if not destinos and pasta:
+        destinos = [pasta]
     chave = _chave_pasta(pasta)
-    assinatura = (bool(completo), tuple(sorted(resumo.items())), str(item_id))
+    assinatura = (
+        bool(completo),
+        tuple(sorted(resumo.items())),
+        str(item_id),
+        tuple(destinos),
+    )
     with _estado.trava:
         # Chamar de novo para a mesma pasta, com o mesmo resultado, não
         # repete o evento (faixa avulsa dentro de lote, retomada...).
@@ -334,6 +384,7 @@ def lancamento_concluido(
         _estado.lancamentos.append(
             {
                 "pasta": pasta,
+                "pastas": list(destinos),
                 "titulo": titulo,
                 "artista": artista,
                 "completo": bool(completo),
@@ -343,6 +394,7 @@ def lancamento_concluido(
     emitir(
         "lancamento_concluido",
         pasta=pasta,
+        pastas=destinos,
         tipo=tipo,
         tipo_lancamento=tipo_lancamento,
         titulo=titulo,

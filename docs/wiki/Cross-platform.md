@@ -9,14 +9,13 @@
 O tidal-dl-ultra roda em Windows, macOS, Linux, iOS/a-Shell e
 Android/Termux, com o mesmo desenho e a mesma organização de pastas.
 A regra cross-platform mora no ultra-core (`ultra_core.plataforma`);
-enquanto a versão publicada do núcleo no PyPI (0.9.2) não traz essa
+enquanto a versão publicada do núcleo no PyPI (0.9.4) não traz essa
 API, o tidal usa a ponte `tidal_dl/compatibilidade/plataforma.py` —
 mesma regra, origem local, sem mudar o pin
 (`ultra-core>=0.9.1,<0.10`).
 
-> Estado: esta página descreve a `master` (commit `d216765`,
-> 2026-12-22, PRs #117/#120/#121/#122), ainda sem publicação — quem
-> instala o 0.5.9 do PyPI ainda não recebe a fatia cross-platform.
+> Estado: a versão publicada no PyPI é a **0.5.11**; a `master` tem
+> fatias posteriores ainda não lançadas (incl. o aviso de demora).
 > Ver o estado master × PyPI na [[Home]].
 
 ## Pastas nativas
@@ -82,8 +81,15 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
 
 - `--sem-videos`: só as músicas, ignora os vídeos (espelho do
   `--so-videos`; os dois juntos é erro claro).
-- `--abrir-pasta`: abre o destino ao terminar (no iOS avisa que não
-  há rota e mostra o caminho).
+- `--abrir-pasta`: abre o destino efetivo ao terminar (vídeo direto
+  abre a pasta de vídeos mesmo sem `--so-videos`; álbum misto abre
+  músicas e vídeos; `--playlist-as-albums` abre playlist e álbuns;
+  fila/retry idem, nativo ou delegado, com escopo por item: rodada
+  abre todos, flag guardada abre só o item; retry sem falhos/fila
+  vazia não abre raiz; `--tag-only` na fila abre a raiz de áudio
+  local junto com a do delegado, mesmo com `--so-videos` guardada
+  no item (tag-only só reaplica tags em música); no iOS avisa que não há rota e mostra o
+  caminho).
 - `--notificar` / `notificar = true`: notificação opt-in ao fim.
 - `config backup` / `config exportar`: config sem segredos (incl. proxy/webhook/ntfy); backup sem destino grava `config.ini.backup.ini` ao lado, com sufixo sem sobrescrever.
 - `doctor --completo [--json]`: dispositivo, pastas nativas,

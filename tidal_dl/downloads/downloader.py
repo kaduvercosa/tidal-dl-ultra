@@ -65,9 +65,11 @@ from tidal_dl.apple.cover import (
     preparar_album_apple,
 )
 from tidal_dl.auxiliares import events, executores, postprocess, vigia
+from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
 from tidal_dl.auxiliares.utils import (
     animated_cover_url,
     cover_url,
+    deduplicar_pastas,
     default_download_folder,
     default_video_folder,
     encontrar_binario,
@@ -227,6 +229,11 @@ class AlbumResult:
     folder: str = ""
     skipped: bool = False
     tracks: list[TrackResult] = field(default_factory=list)
+    # Destinos efetivos além da principal, já na pasta FINAL (ex.:
+    # pastas dos álbuns no ``--playlist-as-albums``, depois da
+    # correção de qualidade do nome): ``pastas_destino`` os inclui e
+    # a subpasta de disco de cada faixa colapsa neles.
+    pastas_extras: list[str] = field(default_factory=list)
 
     @property
     def successful(self) -> int:
@@ -239,6 +246,36 @@ class AlbumResult:
     @property
     def ok(self) -> bool:
         return self.skipped or (bool(self.tracks) and self.failed == 0)
+
+    @property
+    def pastas_destino(self) -> list[str]:
+        """Pastas efetivas onde o conteúdo ficou (``--abrir-pasta``).
+
+        A principal é ``folder`` (álbum/faixa/playlist na raiz de áudio;
+        vídeo direto e ``--so-videos`` na raiz de vídeo já efetiva, com
+        remap/fallback aplicados). Conteúdo pronto fora dela entra
+        também: clipes do álbum misto (raiz de vídeo) e, no
+        ``--playlist-as-albums``, as pastas dos álbuns onde o áudio
+        ficou (``pastas_extras``, já finais; a subpasta de disco de
+        cada faixa colapsa na pasta do álbum) -- abrir só a principal
+        (ou só a raiz configurada) escondia metade do que baixou.
+        Faixa/vídeo que falhou não cria destino.
+        """
+        # Resolve cada pasta distinta uma vez (deduplicar_pastas):
+        # playlist como álbuns com centenas de pastas não pode gastar
+        # segundos resolvendo as anteriores de novo a cada inclusão,
+        # mesmo sem --abrir-pasta (devin-ai #158).
+        return deduplicar_pastas(
+            [
+                self.folder,
+                *self.pastas_extras,
+                *(
+                    os.path.dirname(str(track.path))
+                    for track in self.tracks
+                    if track.success and track.path
+                ),
+            ]
+        )
 
 
 # ----------------------------------------------------------------------------
@@ -335,9 +372,17 @@ def _emitir_concluido(
     completo: bool,
     resumo: dict | None = None,
 ) -> None:
+    # Destino(s) efetivo(s) do resultado (``AlbumResult.folder`` + pasta
+    # dos vídeos no álbum misto): é o que o ``--abrir-pasta`` abre, nunca
+    # a raiz configurada escolhida pela flag ``--so-videos`` -- vídeo
+    # direto sem a flag também mora na raiz de vídeo (devin-ai #158).
+    pastas = result.pastas_destino
+    if not pastas and pasta:
+        pastas = [os.path.dirname(pasta) if os.path.isfile(pasta) else pasta]
     events.lancamento_concluido(
         pasta,
         completo,
+        pastas=pastas,
         tipo=tipo,
         tipo_lancamento=tipo_lancamento,
         titulo=titulo,
@@ -1355,9 +1400,13 @@ class Downloader:
             return await coro
         comecou = False
         try:
-            async with sem:
-                comecou = True
+            async with vigiar_async("aguardando vaga", motivo="aguardando_vaga"):
+                await sem.acquire()
+            comecou = True
+            try:
                 return await coro
+            finally:
+                sem.release()
         finally:
             if not comecou:
                 # Cancelado esperando vaga: fecha a coroutine p/ não
@@ -1442,6 +1491,12 @@ class Downloader:
             out.truncate(total)
 
         with progress.track_bar(total, " ⬇️", enabled=bar_on) as bar:
+            ultimo_byte = [time.monotonic()]
+            tarefa_barra = (
+                asyncio.ensure_future(progress.vigiar_sem_dados(bar, lambda: ultimo_byte[0]))
+                if bar_on
+                else None
+            )
 
             async def uma_parte(inicio: int, fim: int) -> None:
                 esperado = fim - inicio + 1
@@ -1464,6 +1519,7 @@ class Downloader:
                             buffer_bytes = 0
                             escritos += gravados
                             # Barra por bytes gravados, sem polling.
+                            ultimo_byte[0] = time.monotonic()
                             bar.update(gravados)
 
                         async for chunk in response.iter_chunks(CHUNK_SIZE):
@@ -1491,6 +1547,9 @@ class Downloader:
                 await asyncio.gather(*tarefas, return_exceptions=True)
                 state["bytes"] = 0
                 raise
+            finally:
+                if tarefa_barra is not None:
+                    await progress.cancelar_e_recolher(tarefa_barra)
         state["bytes"] = total
         return True
 
@@ -1544,48 +1603,64 @@ class Downloader:
                 state["announced"] = True
 
             with progress.track_bar(total, " ⬇️", enabled=bar_on, initial=state["bytes"]) as bar:
-                with open(tmp, mode) as out:
-                    buffer: list[bytes] = []
-                    buffer_bytes = 0
-
-                    async def descarregar() -> None:
-                        nonlocal buffer, buffer_bytes
-                        if not buffer:
-                            return
-                        gravados = await executores.rodar(
-                            "escrita", _gravar_pedacos, out, buffer, state["bytes"]
-                        )
-                        buffer = []
-                        buffer_bytes = 0
-                        # Retomada só conta o já gravado: buffer perdido
-                        # numa queda é rebaixado pelo Range, sem buraco.
-                        state["bytes"] += gravados
-                        bar.update(gravados)
-                        # Anel do Atalho por flush (1 MiB), não por chunk.
-                        progresso_bytes.registrar(tmp, state["bytes"], total or None)
-
-                    try:
-                        async for chunk in response.iter_chunks(CHUNK_SIZE):
-                            if progress.abort_event.is_set():
-                                raise KeyboardInterrupt
-                            buffer.append(chunk)
-                            buffer_bytes += len(chunk)
-                            vigia.pulso()  # bytes chegando = não está travado (vigia do Atalho)
-                            await rede.consumir(len(chunk))
-                            if buffer_bytes >= _BUFFER_ESCRITA:
-                                await descarregar()
-                    except asyncio.CancelledError:
-                        raise
-                    except BaseException:
-                        # Queda/aborto: grava o prefixo já recebido p/
-                        # a retomada por Range continuar dele, como
-                        # quando a escrita era por chunk.
-                        with contextlib.suppress(Exception):
-                            await descarregar()
-                        raise
-                    await descarregar()
+                ultimo_byte = [time.monotonic()]
+                tarefa_barra = (
+                    asyncio.ensure_future(progress.vigiar_sem_dados(bar, lambda: ultimo_byte[0]))
+                    if bar_on
+                    else None
+                )
+                try:
+                    await self._bts_corpo(response, tmp, mode, state, total, bar, ultimo_byte)
+                finally:
+                    if tarefa_barra is not None:
+                        await progress.cancelar_e_recolher(tarefa_barra)
         if total and state["bytes"] < total:
             raise DownloadError("download incompleto")
+
+    async def _bts_corpo(
+        self, response: Any, tmp: str, mode: str, state: dict, total: int, bar: Any, ultimo_byte: list
+    ) -> None:
+        with open(tmp, mode) as out:
+            buffer: list[bytes] = []
+            buffer_bytes = 0
+
+            async def descarregar() -> None:
+                nonlocal buffer, buffer_bytes
+                if not buffer:
+                    return
+                gravados = await executores.rodar(
+                    "escrita", _gravar_pedacos, out, buffer, state["bytes"]
+                )
+                buffer = []
+                buffer_bytes = 0
+                # Retomada só conta o já gravado: buffer perdido
+                # numa queda é rebaixado pelo Range, sem buraco.
+                state["bytes"] += gravados
+                ultimo_byte[0] = time.monotonic()
+                bar.update(gravados)
+                # Anel do Atalho por flush (1 MiB), não por chunk.
+                progresso_bytes.registrar(tmp, state["bytes"], total or None)
+
+            try:
+                async for chunk in response.iter_chunks(CHUNK_SIZE):
+                    if progress.abort_event.is_set():
+                        raise KeyboardInterrupt
+                    buffer.append(chunk)
+                    buffer_bytes += len(chunk)
+                    vigia.pulso()  # bytes chegando = não está travado (vigia do Atalho)
+                    await rede.consumir(len(chunk))
+                    if buffer_bytes >= _BUFFER_ESCRITA:
+                        await descarregar()
+            except asyncio.CancelledError:
+                raise
+            except BaseException:
+                # Queda/aborto: grava o prefixo já recebido p/
+                # a retomada por Range continuar dele, como
+                # quando a escrita era por chunk.
+                with contextlib.suppress(Exception):
+                    await descarregar()
+                raise
+            await descarregar()
 
     async def _fetch_segment(self, url: str) -> bytes:
         pedacos: list[bytes] = []
@@ -1614,30 +1689,46 @@ class Downloader:
         # confirmado p/ truncar em falha parcial, sem somar a base
         # de novo (devin-ai #109: somar inseria zeros na retomada).
         with progress.track_bar(len(urls), " ↪️", unit="seg", enabled=bar_on, initial=done) as bar:
-            with open(tmp, "ab" if done else "wb") as out:
+            ultimo_byte = [time.monotonic()]
+            tarefa_barra = (
+                asyncio.ensure_future(progress.vigiar_sem_dados(bar, lambda: ultimo_byte[0]))
+                if bar_on
+                else None
+            )
+            try:
+                await self._dash_corpo(urls, tmp, state, bar, ultimo_byte, done, trabalhadores)
+            finally:
+                if tarefa_barra is not None:
+                    await progress.cancelar_e_recolher(tarefa_barra)
 
-                async def gravar(index: int, data: bytes) -> None:
-                    # Escritora separada da janela: state["seg"]/bytes só
-                    # avançam no prefixo contíguo já gravado, então a
-                    # retomada continua por contagem, como no sequencial.
-                    await executores.rodar("escrita", _gravar_pedacos, out, [data], state["bytes"])
-                    state["seg"] = index + 1
-                    state["bytes"] += len(data)
-                    bar.update(1)
-                    bar.set_postfix_str(human_size(state["bytes"]))
-                    vigia.pulso()  # segmento gravado = sinal de vida (vigia)
-                    # Fração por segmentos: o total em bytes só se sabe no fim.
-                    progresso_bytes.registrar(tmp, state["seg"], len(urls))
+    async def _dash_corpo(
+        self, urls: list, tmp: str, state: dict, bar: Any, ultimo_byte: list, done: int, trabalhadores: int
+    ) -> None:
+        with open(tmp, "ab" if done else "wb") as out:
 
-                await baixar_janela(
-                    lambda index: self._fetch_segment(urls[index]),
-                    gravar,
-                    total=len(urls),
-                    inicio=done,
-                    trabalhadores=trabalhadores,
-                    orcamento_bytes=self._orcamento_janela(),
-                    abort_check=progress.abort_event.is_set,
-                )
+            async def gravar(index: int, data: bytes) -> None:
+                # Escritora separada da janela: state["seg"]/bytes só
+                # avançam no prefixo contíguo já gravado, então a
+                # retomada continua por contagem, como no sequencial.
+                await executores.rodar("escrita", _gravar_pedacos, out, [data], state["bytes"])
+                state["seg"] = index + 1
+                state["bytes"] += len(data)
+                ultimo_byte[0] = time.monotonic()
+                bar.update(1)
+                bar.set_postfix_str(human_size(state["bytes"]))
+                vigia.pulso()  # segmento gravado = sinal de vida (vigia)
+                # Fração por segmentos: o total em bytes só se sabe no fim.
+                progresso_bytes.registrar(tmp, state["seg"], len(urls))
+
+            await baixar_janela(
+                lambda index: self._fetch_segment(urls[index]),
+                gravar,
+                total=len(urls),
+                inicio=done,
+                trabalhadores=trabalhadores,
+                orcamento_bytes=self._orcamento_janela(),
+                abort_check=progress.abort_event.is_set,
+            )
 
     async def _download_stream(self, stream: Stream, tmp: str, name: str, capa: str = "") -> int:
         attempts = self.settings.retries
@@ -1694,7 +1785,8 @@ class Downloader:
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
-            await asyncio.wait_for(proc.wait(), timeout=FFMPEG_TIMEOUT)
+            async with vigiar_async("convertendo áudio", motivo="processando"):
+                await asyncio.wait_for(proc.wait(), timeout=FFMPEG_TIMEOUT)
         except asyncio.TimeoutError:
             logger.debug("ffmpeg travou por mais de %ss; abortado", FFMPEG_TIMEOUT)
             if proc is not None:
@@ -1756,25 +1848,28 @@ class Downloader:
             titulo_apple, faixas_apple, total_faixas_apple = preparar_album_apple(
                 album.full_title, faixas, album.number_of_tracks
             )
-            url, _fonte, _motivo = await get_apple_hq_cover(
-                session=self._http_apple,
-                upc=album.upc or None,
-                isrc=track.isrc if track else None,
-                artist=album.album_artist,
-                # Título + versão: "Rare (Deluxe)" não busca a edição padrão.
-                album=titulo_apple,
-                track_title=track.full_title if track else None,
-                release_kind=("single" if album.release_type == "Single" else "full"),
-                strict_edition=True,
-                album_tracks=faixas_apple,
-                deep_album_search=bool(faixas_apple),
-                fallback_countries=bool(faixas_apple),
-                duration=(track.duration or None) if track else None,
-                track_number=(track.track_number or None) if track else None,
-                disc_number=(track.volume_number or None) if track else None,
-                album_track_count=total_faixas_apple,
-                reference_cover_url=cover_url(album.cover, 1280) or None,
-            )
+            async with vigiar_async(
+                "buscando capa", servico="Apple", item=str(album.full_title or "")
+            ):
+                url, _fonte, _motivo = await get_apple_hq_cover(
+                    session=self._http_apple,
+                    upc=album.upc or None,
+                    isrc=track.isrc if track else None,
+                    artist=album.album_artist,
+                    # Título + versão: "Rare (Deluxe)" não busca a edição padrão.
+                    album=titulo_apple,
+                    track_title=track.full_title if track else None,
+                    release_kind=("single" if album.release_type == "Single" else "full"),
+                    strict_edition=True,
+                    album_tracks=faixas_apple,
+                    deep_album_search=bool(faixas_apple),
+                    fallback_countries=bool(faixas_apple),
+                    duration=(track.duration or None) if track else None,
+                    track_number=(track.track_number or None) if track else None,
+                    disc_number=(track.volume_number or None) if track else None,
+                    album_track_count=total_faixas_apple,
+                    reference_cover_url=cover_url(album.cover, 1280) or None,
+                )
             if url:
                 dados = await self._baixar_capa_apple(url)
                 if dados:
@@ -2080,6 +2175,10 @@ class Downloader:
         rotulo = str(self.settings.embedded_art_size or "org")
         return f"capa Tidal ({rotulo})"
 
+    async def _genero_vigiado(self, coro: Any, item: str = "") -> Any:
+        async with vigiar_async("buscando gênero", servico="Apple", item=item):
+            return await coro
+
     async def _musicbrainz_ids(self, track: Track, album: Album) -> Any:
         """IDs do MusicBrainz (opt-in), correspondência estrita do núcleo.
 
@@ -2087,18 +2186,24 @@ class Downloader:
         e as tags saem sem os IDs, como no qobuz.
         """
         try:
-            return await musicbrainz.lookup_matching(
-                isrc=track.isrc or "",
-                title=track.title,
-                version=track.version,
-                album=album.title,
-                album_version=album.version,
-                artists=[a.name for a in track.artists if a.name],
-                artist_text=track.artist_names,
-                upc=album.upc or "",
-                duration=track.duration or None,
-                session=self._http_apple,
-            )
+            async with vigiar_async(
+                "consultando MusicBrainz",
+                servico="MusicBrainz",
+                item=str(track.title or ""),
+                motivo="aguardando_vaga",
+            ):
+                return await musicbrainz.lookup_matching(
+                    isrc=track.isrc or "",
+                    title=track.title,
+                    version=track.version,
+                    album=album.title,
+                    album_version=album.version,
+                    artists=[a.name for a in track.artists if a.name],
+                    artist_text=track.artist_names,
+                    upc=album.upc or "",
+                    duration=track.duration or None,
+                    session=self._http_apple,
+                )
         except Exception:
             logger.debug("MusicBrainz: falha ao buscar IDs", exc_info=True)
             return None
@@ -3251,7 +3356,8 @@ class Downloader:
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
             )
-            _saida, erro = await asyncio.wait_for(proc.communicate(), timeout=FFMPEG_TIMEOUT)
+            async with vigiar_async("verificando áudio", motivo="processando"):
+                _saida, erro = await asyncio.wait_for(proc.communicate(), timeout=FFMPEG_TIMEOUT)
         except asyncio.TimeoutError:
             if proc is not None:
                 with contextlib.suppress(ProcessLookupError):
@@ -3393,16 +3499,17 @@ class Downloader:
             if self.settings.lyrics:
 
                 async def buscar_letra() -> Any:
-                    data = await self.api.get_lyrics(track.id)
-                    return await self._letras.buscar(
-                        resposta_tidal=data,
-                        artist=track.artist_names,
-                        title=track.title,
-                        album=album.full_title,
-                        isrc=track.isrc,
-                        duration=track.duration,
-                        fallback=self.settings.lyrics_fallback,
-                    )
+                    async with vigiar_async("buscando letra", item=str(track.title or "")):
+                        data = await self.api.get_lyrics(track.id)
+                        return await self._letras.buscar(
+                            resposta_tidal=data,
+                            artist=track.artist_names,
+                            title=track.title,
+                            album=album.full_title,
+                            isrc=track.isrc,
+                            duration=track.duration,
+                            fallback=self.settings.lyrics_fallback,
+                        )
 
                 letra_task = asyncio.ensure_future(self._com_aux(buscar_letra()))
             # Gênero só entra nas tags de FLAC/M4A (DASH FLAC com
@@ -3410,7 +3517,7 @@ class Downloader:
             if not getattr(self.settings, "no_genre_tag", False) and not (
                 stream.is_dash and stream.is_flac and self.settings.remux == "none"
             ):
-                genero_task = asyncio.ensure_future(self._com_aux(self._genre_lookup.enrich(track, album)))
+                genero_task = asyncio.ensure_future(self._com_aux(self._genero_vigiado(self._genre_lookup.enrich(track, album), track.title)))
             inicio = time.monotonic()
             size = await self._download_stream(
                 stream,
@@ -3552,7 +3659,7 @@ class Downloader:
                 if genero_task is not None:
                     await genero_task
                 else:  # pragma: no cover - prefetch sempre lançado
-                    await self._genre_lookup.enrich(track, album)
+                    await self._genero_vigiado(self._genre_lookup.enrich(track, album), track.title)
             embutir = self.settings.embed_lyrics
             settings_pos = self.settings
 
@@ -3778,7 +3885,21 @@ class Downloader:
             if staged_lrc:
                 remove_quiet(staged_lrc)
             if self.settings.delay:
-                await self._sleep(self.settings.delay)
+                # Banner do Atalho: motivo + retorno em <= 32
+                # caracteres (a pausa --delay ficava muda lá;
+                # devin-ai #158). DEMORA=off cala na origem.
+                events.espera_demora(motivo="pausa", espera_s=float(self.settings.delay))
+                async with vigiar_async(
+                    "pausa entre faixas",
+                    motivo="pausa",
+                    espera_conhecida=float(self.settings.delay),
+                ) as espera_demora:
+                    if self._sleep is asyncio.sleep:
+                        await vigia_padrao().dormir_async(
+                            float(self.settings.delay), espera_demora
+                        )
+                    else:
+                        await self._sleep(self.settings.delay)
         return result
 
     @staticmethod
@@ -4739,7 +4860,7 @@ class Downloader:
         async def genero_album() -> None:
             if tracks and not getattr(self.settings, "no_genre_tag", False):
                 # V1 do modelo tem prioridade; a relação v2 completa o que falta.
-                await self._genre_lookup.fill_tidal(None, album, faixas=tracks)
+                await self._genero_vigiado(self._genre_lookup.fill_tidal(None, album, faixas=tracks), album.title)
 
         if precisa_capa:
             _genero, (cover, cover_source) = await asyncio.gather(
@@ -5320,7 +5441,7 @@ class Downloader:
         # Gênero, capa e numeração são independentes: em paralelo.
         async def genero_faixa() -> None:
             if not getattr(self.settings, "no_genre_tag", False):
-                await self._genre_lookup.fill_tidal(track, album)
+                await self._genero_vigiado(self._genre_lookup.fill_tidal(track, album), track.title)
 
         if precisa_capa:
             _genero, (cover, cover_source), (numero_continuo, total_tag) = await asyncio.gather(
@@ -5773,6 +5894,11 @@ class Downloader:
                 pasta_final = pasta_item
                 if any(r.success for r in resultados):
                     pasta_final = self._corrigir_pasta(album_item, pasta_item, agregado_album, resultados)
+                    # Destino efetivo do áudio p/ o ``--abrir-pasta``:
+                    # além da pasta da playlist, a pasta FINAL de cada
+                    # álbum com faixa pronta (devin-ai #158).
+                    if pasta_final not in result.pastas_extras:
+                        result.pastas_extras.append(pasta_final)
                     # Canvas uma vez por álbum, só depois das faixas do
                     # lote publicadas (não ocupa o espaço das seguintes).
                     # Playlist comum não grava: nome colidiria entre álbuns.
@@ -5854,8 +5980,23 @@ class Downloader:
         result = AlbumResult(uuid, playlist.title, playlist.creator)
         folder = os.path.join(self._video_root(), "Playlists", sanitize_component(playlist.title))
         result.folder = folder
+        # Mesmo anúncio dos outros tipos: sem iniciado/concluído o
+        # Atalho/hooks não sabiam tipo/nome/destino efetivo da playlist
+        # só-vídeos (o lançamento nascia da 1ª faixa, sem metadados).
+        events.lancamento_iniciado(folder, "playlist", playlist.title, playlist.creator, uuid, len(videos))
         if not videos:
             ui.warn("Playlist sem vídeos disponíveis (--so-videos).")
+            _emitir_concluido(
+                result,
+                pasta=folder,
+                tipo="playlist",
+                tipo_lancamento="Playlist",
+                titulo=playlist.title,
+                artista=playlist.creator,
+                item_id=uuid,
+                url=_url_tidal("playlist", uuid),
+                completo=False,
+            )
             return result
         mode = self._configure_mode(len(videos))
         cabecalho_download(
@@ -5887,6 +6028,17 @@ class Downloader:
             feitos = await self._rodar_jobs(jobs, _executar_job)
         result.tracks = self._replicar_resultados_videos(videos, feitos, posicao)
         self._print_summary("PLAYLIST", playlist.title, result, elapsed=time.monotonic() - inicio)
+        _emitir_concluido(
+            result,
+            pasta=folder,
+            tipo="playlist",
+            tipo_lancamento="Playlist",
+            titulo=playlist.title,
+            artista=playlist.creator,
+            item_id=uuid,
+            url=_url_tidal("playlist", uuid),
+            completo=result.ok,
+        )
         return result
 
     async def _ffmpeg_remux_generic(self, src: str, dst: str, *, extra: list[str] = ()) -> bool:
@@ -5909,7 +6061,8 @@ class Downloader:
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
-            await asyncio.wait_for(proc.wait(), timeout=FFMPEG_TIMEOUT)
+            async with vigiar_async("convertendo áudio", motivo="processando"):
+                await asyncio.wait_for(proc.wait(), timeout=FFMPEG_TIMEOUT)
         except asyncio.TimeoutError:
             logger.debug("ffmpeg (vídeo) travou por mais de %ss no remux; abortado", FFMPEG_TIMEOUT)
             if proc is not None:

@@ -20,6 +20,7 @@ arquivo do usuário nunca é reescrito por esta resolução: quem grava
 
 from __future__ import annotations
 
+import os
 import sys
 import unicodedata
 
@@ -133,6 +134,19 @@ def avisar_accent_invalido(valor: object, aviso: str | None) -> None:
     configuração, não progresso).
     """
     if not aviso or sys.stderr is None:
+        return
+    # No Atalho o resultado é só o resumo: o aviso não sai solto no
+    # stderr; é recolhido p/ dobrar no resumo quando a coleta já ligou
+    # (na importação, antes dela, só cala sem marcar como avisado).
+    mod = sys.modules.get("tidal_dl.auxiliares.atalho")
+    if (
+        "--atalho" in sys.argv
+        or os.environ.get("TIDAL_DL_ATALHO", "").strip().lower() in {"1", "true", "yes", "on", "sim", "s"}
+        or os.environ.get("ULTRA_DL_FILA_SESSAO", "").strip() == "1"
+        or (mod is not None and mod.coletando())
+    ):
+        if mod is not None and mod.coletando():
+            mod.registrar_pendente(aviso)
         return
     chave = str(valor or "").strip()
     if chave in _AVISADOS:

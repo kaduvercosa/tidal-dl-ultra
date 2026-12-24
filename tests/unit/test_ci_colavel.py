@@ -45,9 +45,9 @@ def test_python_novo_so_semanal_e_manual():
     assert "--only-binary=:all:" in modelo
     # DeprecationWarning só do pacote vira erro.
     assert "error::DeprecationWarning:tidal_dl.*" in modelo
-    # Destino exato nomeado, sem afirmar que já está ativo.
-    assert ".github/workflows/tests-python-novo.yml" in modelo
-    assert "NÃO ativo" in modelo
+    # Ativo, e modelo idêntico byte a byte ao workflow que roda.
+    assert "ATIVO" in modelo
+    assert "NÃO ativo" not in modelo
 
 
 def test_modelos_sem_mascara_utf8_forcada():
@@ -101,3 +101,17 @@ def test_filtro_deprecation_reprova_pacote_e_nao_dependencia(tmp_path):
     )
     assert resultado.returncode != 0
     assert "1 failed, 1 passed" in resultado.stdout
+
+
+def test_todos_os_workflows_ativos_tem_modelo_byte_a_byte():
+    """Os 13 workflows ativos têm modelo em docs/ci-colavel idêntico."""
+    import os as _os
+
+    ativos = sorted(_os.listdir(_os.path.join(RAIZ, ".github", "workflows")))
+    assert len(ativos) == 13, ativos
+    for nome in ativos:
+        with open(_os.path.join(RAIZ, ".github", "workflows", nome), "rb") as f:
+            ativo = f.read()
+        with open(_os.path.join(RAIZ, "docs", "ci-colavel", nome), "rb") as f:
+            modelo = f.read()
+        assert modelo == ativo, nome

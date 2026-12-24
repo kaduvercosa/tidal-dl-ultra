@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Optional, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
+from tidal_dl.auxiliares.demora import motivo_de_status, vigia_padrao, vigiar_async
 from tidal_dl.nucleo.exceptions import (
     ApiError,
     AuthenticationError,
@@ -235,7 +236,18 @@ class RateLimiter:
         async with self._lock:
             now = self._clock()
             if now < self._next:
-                await self._sleep(self._next - now)
+                espera = self._next - now
+                if espera >= 4.0:
+                    from tidal_dl.auxiliares import events as _events
+
+                    _events.espera_demora(motivo="aguardando_vaga", espera_s=espera)
+                async with vigiar_async(
+                    "aguardando vaga", motivo="aguardando_vaga", espera_conhecida=espera
+                ) as espera_demora:
+                    if self._sleep is asyncio.sleep:
+                        await vigia_padrao().dormir_async(espera, espera_demora)
+                    else:
+                        await self._sleep(espera)
                 now = self._clock()
             self._next = max(now, self._next) + self._interval
 
@@ -271,6 +283,27 @@ def raise_for_status(resp: Response) -> None:
     if exc:
         raise exc(msg)
     raise ApiError(resp.status, msg)
+
+
+def _servico_da_url(url: str) -> str:
+    """Nome do serviço pelo host (nunca URL/query/token na linha)."""
+    try:
+        host = (urlsplit(str(url or "")).hostname or "").lower()
+    except (ValueError, AttributeError):
+        return ""
+    for trecho, nome in (
+        ("tidal", "Tidal"),
+        ("apple", "Apple"),
+        ("mzstatic", "Apple"),
+        ("musicbrainz", "MusicBrainz"),
+        ("lrclib", "LRCLIB"),
+        ("musixmatch", "Musixmatch"),
+        ("google", "Google Tradutor"),
+        ("pypi", "PyPI"),
+    ):
+        if trecho in host:
+            return nome
+    return host
 
 
 class HttpClient:
@@ -321,17 +354,30 @@ class HttpClient:
         (quem chama decide, p.ex. para tentar refresh de token no 401)."""
         attempts = self._retries if retry else 1
         resp: Optional[Response] = None
+        servico = _servico_da_url(url)
         for attempt in range(1, attempts + 1):
             await self._esperar_limite()
             try:
-                resp = await self.backend.request(
-                    method, url, params=params, data=data, headers=headers, timeout=timeout
-                )
+                async with vigiar_async(
+                    "aguardando resposta",
+                    servico=servico,
+                    tentativa=attempt if attempt > 1 else None,
+                    total_tentativas=attempts if attempt > 1 else None,
+                ):
+                    resp = await self.backend.request(
+                        method, url, params=params, data=data, headers=headers, timeout=timeout
+                    )
             except NetworkError as exc:
                 if attempt >= attempts:
                     raise
                 logger.debug("rede falhou (%s), tentativa %d/%d", exc, attempt, attempts)
-                await self._sleep(self._base_delay * 2 ** (attempt - 1))
+                await self._esperar_retry(
+                    self._base_delay * 2 ** (attempt - 1),
+                    servico=servico,
+                    motivo="sem_resposta",
+                    tentativa=attempt + 1,
+                    total=attempts,
+                )
                 continue
             if (resp.status == 429 or resp.status >= 500) and attempt < attempts:
                 try:
@@ -339,8 +385,14 @@ class HttpClient:
                 except ValueError:
                     wait = 0.0
                 wait = max(wait, self._base_delay * 2 ** (attempt - 1))
-                logger.debug("HTTP %s em %s; nova tentativa em %.1fs", resp.status, url, wait)
-                await self._sleep(min(wait, 60.0))
+                logger.debug("HTTP %s; nova tentativa em %.1fs", resp.status, wait)
+                await self._esperar_retry(
+                    min(wait, 60.0),
+                    servico=servico,
+                    motivo=motivo_de_status(resp.status),
+                    tentativa=attempt + 1,
+                    total=attempts,
+                )
                 continue
             return resp
         assert resp is not None
@@ -361,15 +413,23 @@ class HttpClient:
         stream novo, sem antecipar a leitura do corpo. Erro de rede ao
         abrir também repete; erro no meio do corpo sobe p/ quem lê.
         """
+        servico = _servico_da_url(url)
         for attempt in range(1, self._retries + 1):
             await self._esperar_limite()
             contexto = self.backend.stream(url, headers=headers, timeout=timeout)
             try:
-                resp = await contexto.__aenter__()
+                async with vigiar_async("aguardando resposta", servico=servico):
+                    resp = await contexto.__aenter__()
             except NetworkError:
                 if attempt >= self._retries:
                     raise
-                await self._sleep(self._base_delay * 2 ** (attempt - 1))
+                await self._esperar_retry(
+                    self._base_delay * 2 ** (attempt - 1),
+                    servico=servico,
+                    motivo="sem_resposta",
+                    tentativa=attempt + 1,
+                    total=self._retries,
+                )
                 continue
             status = int(getattr(resp, "status", 0) or 0)
             if (status == 429 or status >= 500) and attempt < self._retries:
@@ -381,14 +441,44 @@ class HttpClient:
                     wait = 0.0
                 wait = max(wait, self._base_delay * 2 ** (attempt - 1))
                 await contexto.__aexit__(None, None, None)
-                logger.debug("HTTP %s em %s; nova tentativa em %.1fs", status, url, wait)
-                await self._sleep(min(wait, 60.0))
+                logger.debug("HTTP %s; nova tentativa em %.1fs", status, wait)
+                await self._esperar_retry(
+                    min(wait, 60.0),
+                    servico=servico,
+                    motivo=motivo_de_status(status),
+                    tentativa=attempt + 1,
+                    total=self._retries,
+                )
                 continue
             try:
                 yield resp
             finally:
                 await contexto.__aexit__(None, None, None)
             return
+
+    async def _esperar_retry(
+        self, espera: float, *, servico: str, motivo: str, tentativa: int, total: int
+    ) -> None:
+        """Espera conhecida entre tentativas: >= 4 s avisa já, com contagem.
+
+        O banner do Atalho recebe o prazo pela fase (o vigia não
+        desenha lá): contagem da próxima tentativa em <= 32 chars.
+        """
+        from tidal_dl.auxiliares import events as _events
+
+        _events.espera_demora(servico=servico, tentativa=tentativa, tentativas=total, espera_s=espera)
+        async with vigiar_async(
+            "aguardando nova tentativa",
+            servico=servico,
+            motivo=motivo,
+            tentativa=tentativa,
+            total_tentativas=total,
+            espera_conhecida=espera,
+        ) as espera_demora:
+            if self._sleep is asyncio.sleep:
+                await vigia_padrao().dormir_async(espera, espera_demora)
+            else:
+                await self._sleep(espera)
 
     async def aclose(self) -> None:
         await self.backend.aclose()

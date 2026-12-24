@@ -435,6 +435,29 @@ def test_delay_forca_sequencial_e_espera_entre_faixas(tmp_path, capsys):
     assert waited == [0.5, 0.5]
 
 
+def test_delay_20_emite_pausa_p_banner_atalho(tmp_path):
+    """Devin-ai #158: --delay 20 anuncia motivo/retorno ao banner."""
+    from tidal_dl.auxiliares import events
+
+    recebidos = []
+    events.assinar(recebidos.append)
+    waited = []
+
+    async def sleep(s):
+        waited.append(s)
+
+    try:
+        sc = Scenario(tmp_path, max_workers=1, delay=20)
+        res = run(sc.downloader(sleep=sleep).download_album(10))
+    finally:
+        events.desassinar(recebidos.append)
+    assert res.ok and waited == [20, 20]
+    pausas = [e for e in recebidos if e.get("evento") == "espera_demora"]
+    assert pausas and all(
+        e["motivo"] == "pausa" and e["espera_s"] == 20.0 for e in pausas
+    )
+
+
 def test_no_progress_desliga_a_barra(tmp_path, monkeypatch):
     spy(monkeypatch)
     sc = Scenario(tmp_path, progress_bar=False)

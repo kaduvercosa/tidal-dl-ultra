@@ -1,0 +1,77 @@
+# Merge automático de PRs do Dependabot (minor/patch) SOMENTE depois
+# dos mesmos portões de um PR comum: todos os checks do PR verdes
+# (Tests nos 4 Pythons com cobertura, Ruff, Qualidade/mypy+Vulture,
+# Build e Docker). Antes este workflow só ligava o auto-merge do
+# GitHub, que sem branch protection exigindo os checks mergeava sem
+# esperar CI nenhum. Agora ele espera os checks aqui dentro e só
+# então mergeia; check vermelho, cancelado ou que não conclui em
+# 60 minutos = sem merge, PR fica para revisão manual. PRs "major"
+# nunca entram: ficam parados esperando revisão, por segurança.
+#
+# Se um workflow de CI novo for criado, ele entra automaticamente na
+# espera (a regra é "nenhum check pendente/vermelho além deste job");
+# a lista de esperados abaixo só garante que os portões conhecidos
+# de fato rodaram antes do merge.
+
+name: Dependabot auto-merge
+
+on:
+  pull_request:
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  dependabot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    if: >-
+      github.actor == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - name: Ler metadados do Dependabot
+        id: metadata
+        uses: dependabot/fetch-metadata@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Esperar os portões e mergear (minor/patch)
+        if: |
+          steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
+          steps.metadata.outputs.update-type == 'version-update:semver-patch'
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Portões que precisam existir e passar (nomes dos jobs).
+          ESPERADOS='["Python 3.10","Python 3.11","Python 3.12","Python 3.13","Static checks","mypy + código sem uso (vulture)","Build wheel and source distribution","Validate Docker image"]'
+          for tentativa in $(seq 1 120); do
+            CHECKS="$(gh pr checks "$PR_URL" --json name,bucket 2>/dev/null || echo '[]')"
+            # Este job não espera a si mesmo.
+            OUTROS="$(printf '%s' "$CHECKS" | jq '[.[] | select(.name != "dependabot")]')"
+            if printf '%s' "$OUTROS" | jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' >/dev/null; then
+              echo "Check vermelho/cancelado; sem merge automático:" >&2
+              printf '%s' "$OUTROS" | jq -r '.[] | select(.bucket == "fail" or .bucket == "cancel") | "  \(.name): \(.bucket)"' >&2
+              exit 1
+            fi
+            FALTAM="$(printf '%s' "$OUTROS" | jq -r --argjson esperados "$ESPERADOS" \
+              '($esperados - [.[] | select(.bucket == "pass" or .bucket == "skipping") | .name]) | join(", ")')"
+            PENDENTES="$(printf '%s' "$OUTROS" | jq '[.[] | select(.bucket == "pending")] | length')"
+            if [ -z "$FALTAM" ] && [ "$PENDENTES" -eq 0 ]; then
+              echo "Todos os portões verdes; mergeando."
+              gh pr merge --squash "$PR_URL"
+              exit 0
+            fi
+            echo "Tentativa $tentativa/120: faltando [$FALTAM], pendentes: $PENDENTES"
+            sleep 30
+          done
+          echo "Checks não concluíram em 60 minutos; sem merge automático." >&2
+          exit 1

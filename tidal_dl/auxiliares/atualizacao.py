@@ -54,8 +54,11 @@ def ultima_versao_pypi(timeout: float = 2.0) -> str:
             "Pragma": "no-cache",
         },
     )
-    with urllib.request.urlopen(pedido, timeout=timeout) as resposta:
-        dados = json.loads(resposta.read().decode("utf-8"))
+    from tidal_dl.auxiliares.demora import vigiar
+
+    with vigiar("verificando atualização", servico="PyPI", motivo="atualizacao"):
+        with urllib.request.urlopen(pedido, timeout=timeout) as resposta:
+            dados = json.loads(resposta.read().decode("utf-8"))
     return str(dados["info"]["version"]).lstrip("vV")
 
 

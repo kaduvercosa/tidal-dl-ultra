@@ -1,0 +1,40 @@
+name: Docker build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Push novo no mesmo PR cancela o run do head substituído: sem baixar
+# e instalar tudo de novo por um commit que já não é o head. Push na
+# branch padrão, tag, schedule e workflow_dispatch nunca cancelam
+# (grupo único por run). Mesmo desenho do tests-crossplatform.yml.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  docker:
+    name: Validate Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Sem cache de layers de propósito: este build fresco é o que
+      # valida hoje a imagem base, o apt (ffmpeg/libchromaprint-tools
+      # da imagem, não do CI de testes) e o pip install ".[all]".
+      # Cache de layers baixaria quase os mesmos bytes do cache do
+      # GitHub, mascararia quebra de apt/PyPI e consumiria a quota de
+      # cache expulsando os caches pip. E sem filtro `paths:`: o check
+      # "Validate Docker image" é esperado pelo dependabot-auto-merge
+      # (e pode ser obrigatório na branch protection); workflow pulado
+      # por paths não posta check e o PR fica Pending.
+      - name: Build image without publishing
+        run: docker build --tag tidal-dl-ultra:ci .

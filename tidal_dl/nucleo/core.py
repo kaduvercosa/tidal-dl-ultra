@@ -838,6 +838,16 @@ class TidalDL:
                 except Exception as exc:
                     logger.debug("Erro inesperado no álbum %s", a.id, exc_info=True)
                     ui.error(f"{a.full_title}: erro inesperado: {exc}")
+                    # Falhou antes de emitir evento (metadados): sem
+                    # registro, o resumo/JSON do Atalho fechava a
+                    # discografia completa só com os álbuns que
+                    # anunciaram e a fila removia o link (devin #158).
+                    from tidal_dl.auxiliares import atalho as _atalho
+
+                    _atalho.registrar_falha_sem_evento(
+                        f"{a.album_artist} — {a.full_title}" if a.album_artist else a.full_title,
+                        f"erro inesperado: {exc}",
+                    )
                     ok = False
         finally:
             if proximo is not None and not proximo.done():

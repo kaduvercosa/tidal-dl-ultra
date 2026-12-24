@@ -528,3 +528,56 @@ def test_dimensoes_imagem_sem_pillow():
     png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8 + struct.pack(">II", 800, 600)
     assert inspect_data.dimensoes_imagem(png) == (800, 600)
     assert inspect_data.dimensoes_imagem(b"nada") is None
+
+
+def test_completo_bloqueante_nao_trava_o_laco(arquivo, tmp_path, monkeypatch):
+    """Devin-ai #158: decodificação síncrona roda no executor.
+
+    Bloqueio controlado por eventos: enquanto o --completo está
+    preso na thread, o laço (e o vigia de demora) continua andando,
+    no arquivo único e no resumo da pasta.
+    """
+    import threading
+
+    comecou = threading.Event()
+    liberar = threading.Event()
+
+    def completar_bloqueante(detalhes):
+        comecou.set()
+        assert liberar.wait(timeout=10)
+        detalhes["integridade"] = {"ok": True, "mensagem": ""}
+        detalhes["volume"] = None
+
+    def integridade_bloqueante(caminho, timeout=180):
+        comecou.set()
+        assert liberar.wait(timeout=10)
+        return {"ok": True, "mensagem": ""}
+
+    monkeypatch.setattr(inspect_data, "completar", completar_bloqueante)
+    monkeypatch.setattr(inspect_data, "verificar_integridade", integridade_bloqueante)
+    pasta = tmp_path / "PastaBloqueante"
+    flac_minimo(pasta / "01. Um.flac", dict(TAGS_COMPLETAS))
+
+    async def rodar(args):
+        comecou.clear()
+        liberar.clear()
+        tarefa = asyncio.ensure_future(cmd_inspect(args, directory="/tmp"))
+        try:
+            for _ in range(200):
+                if comecou.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert comecou.is_set(), "decodificação não começou"
+            assert not tarefa.done()
+            # O laço anda com a decodificação presa: o vigia ticka.
+            ticks = 0
+            for _ in range(5):
+                await asyncio.sleep(0.01)
+                ticks += 1
+            assert ticks == 5 and not tarefa.done()
+        finally:
+            liberar.set()
+        return await asyncio.wait_for(tarefa, timeout=10)
+
+    assert run(rodar(args_inspect(arquivo, completo=True))) == 0
+    assert run(rodar(args_inspect(str(pasta), resumo=True, completo=True))) == 0

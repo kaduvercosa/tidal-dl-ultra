@@ -197,3 +197,139 @@ def test_flag_so_videos_parseia_e_aplica(tmp_path):
     settings = TidalDLSettings(directory=str(tmp_path / "musicas"), video_directory=str(tmp_path / "videos"))
     settings.apply_args(args)
     assert settings.so_videos is True
+
+
+def test_pastas_destino_album_misto_e_video_direto(tmp_path):
+    """Destino efetivo do ``--abrir-pasta`` (devin-ai #158).
+
+    Álbum misto: pasta de músicas + pasta dos vídeos prontos. Vídeo
+    direto: a raiz de vídeo (``folder``), mesmo sem ``--so-videos``.
+    Vídeo que falhou não cria destino.
+    """
+    from tidal_dl.downloads.downloader import AlbumResult, TrackResult
+
+    musicas = tmp_path / "downloads" / "Art - Disco"
+    videos = tmp_path / "videos" / "Albums" / "Art - Disco"
+    misto = AlbumResult(10, "Disco", "Art", folder=str(musicas))
+    misto.tracks = [
+        TrackResult(1, "Um", success=True, path=str(musicas / "01.flac")),
+        TrackResult(
+            901, "Clipe", success=True, path=str(videos / "clipe.mp4"),
+            item_kind="vídeo",
+        ),
+        TrackResult(
+            902, "Outro", success=False, path=str(videos / "outro.mp4"),
+            item_kind="vídeo",
+        ),
+    ]
+    assert misto.pastas_destino == [str(musicas), str(videos)]
+
+    direto = AlbumResult(901, "Clipe", "Art", folder=str(tmp_path / "videos"))
+    direto.tracks = [
+        TrackResult(
+            901, "Clipe", success=True,
+            path=str(tmp_path / "videos" / "clipe.mp4"), item_kind="vídeo",
+        )
+    ]
+    assert direto.pastas_destino == [str(tmp_path / "videos")]
+
+
+def test_pastas_destino_playlist_as_albums(tmp_path):
+    """``--playlist-as-albums``: abre playlist E pastas dos álbuns.
+
+    O áudio mora nas pastas dos álbuns (com subpasta de disco), fora
+    da pasta da playlist (m3u8/report): abrir só a playlist escondia
+    onde as faixas ficaram (devin-ai #158). Faixa que falhou fora
+    dela não cria destino.
+    """
+    from tidal_dl.downloads.downloader import AlbumResult, TrackResult
+
+    playlist = tmp_path / "downloads" / "Minha Lista"
+    album = tmp_path / "downloads" / "Art - Disco"
+    outro = tmp_path / "downloads" / "Outra - Álbum"
+    resultado = AlbumResult("pl-1", "Minha Lista", "Eu", folder=str(playlist))
+    resultado.pastas_extras = [str(album)]
+    resultado.tracks = [
+        TrackResult(
+            1, "Um", success=True, path=str(album / "CD 1" / "01.flac")
+        ),
+        TrackResult(2, "Dois", success=True, path=str(album / "CD 2" / "01.flac")),
+        TrackResult(
+            3, "Três", success=False, path=str(outro / "01.flac")
+        ),
+    ]
+    assert resultado.pastas_destino == [str(playlist), str(album)]
+
+
+def test_playlist_as_albums_emite_concluido_com_pastas_dos_albuns(tmp_path):
+    """Integração: concluído da playlist leva playlist + álbum final."""
+    from tidal_dl import events
+
+    sc = Scenario(tmp_path, tracks=2, playlist_as_albums=True)
+    concluidos = []
+    events.assinar(
+        lambda ev: concluidos.append(ev)
+        if ev.get("evento") == "lancamento_concluido"
+        else None
+    )
+    try:
+        res = asyncio.run(sc.downloader().download_playlist("pl-1"))
+    finally:
+        events.reiniciar()
+    assert res.ok
+    albuns = {
+        os.path.dirname(t.path) for t in res.tracks if t.success and t.path
+    }
+    assert albuns and res.folder not in albuns
+    assert res.pastas_destino[0] == res.folder
+    assert set(res.pastas_destino[1:]) == albuns
+    assert concluidos[-1]["pastas"] == res.pastas_destino
+
+
+def test_playlist_so_videos_emite_concluido_com_pastas(tmp_path):
+    """Playlist só-vídeos anuncia iniciado/concluído com o destino."""
+    import fakes
+
+    from tidal_dl import events
+
+    sc = _album_com_videos(Scenario(tmp_path, tracks=1), videos=1)
+    original = sc.backend.handler
+
+    def handler(method, url, params, data, headers):
+        if "/playlists/" in url and url.endswith("/items"):
+            return fakes.jresp(
+                {
+                    "items": [
+                        {
+                            "type": "video",
+                            "item": {
+                                "id": 901,
+                                "title": "Clipe1",
+                                "artist": {"id": 1, "name": "Art"},
+                                "artists": [
+                                    {"id": 1, "name": "Art", "type": "MAIN"}
+                                ],
+                                "releaseDate": "2020-01-02",
+                                "duration": 180,
+                            },
+                        }
+                    ],
+                    "totalNumberOfItems": 1,
+                }
+            )
+        return original(method, url, params, data, headers)
+
+    sc.backend.handler = handler
+    sc.settings.so_videos = True
+    vistos = []
+    events.assinar(vistos.append)
+    try:
+        res = run(sc.downloader().download_playlist("pl-1"))
+    finally:
+        events.desassinar(vistos.append)
+    assert res.ok
+    concluidos = [e for e in vistos if e["evento"] == "lancamento_concluido"]
+    assert len(concluidos) == 1
+    assert concluidos[0]["tipo"] == "playlist"
+    assert concluidos[0]["pastas"] == [res.folder]
+    assert res.folder.startswith(sc.settings.video_directory)

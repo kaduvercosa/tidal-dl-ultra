@@ -26,7 +26,12 @@ from typing import Any, Optional
 from tidal_dl import ui
 from tidal_dl.api.auth import METHOD_DEVICE, METHOD_PKCE, CredentialStore
 from tidal_dl.auxiliares import assistente
-from tidal_dl.auxiliares.utils import clean_leftovers, get_config_paths, parse_url
+from tidal_dl.auxiliares.utils import (
+    clean_leftovers,
+    deduplicar_pastas,
+    get_config_paths,
+    parse_url,
+)
 from tidal_dl.biblioteca import db as dbm
 from tidal_dl.configuracao import perfil
 from tidal_dl.configuracao.constants import DEFAULT_FOLDER, DEFAULT_TRACK, QUALITY_LABELS, TMP_PREFIX
@@ -1032,8 +1037,10 @@ def _opcoes_rodada(args) -> list[str]:
     campos do `dl` que diferem do padrão do parser, na ordem dele;
     as flags do item vão depois e vencem. Fora: fontes/perfil/Atalho
     (a delegação já monta), simulação/seleção (vão no `extra` do
-    contexto), hooks/notificação/abrir pasta (são da rodada inteira,
-    não de cada item) e `--api-v2-download` (só faixa direta).
+    contexto), hooks/notificação (são da rodada inteira, não de cada
+    item), abrir pasta (o pai captura o JSON do delegado e abre os
+    destinos efetivos uma vez no fim; a flag guardada no item vai nas
+    flags dele) e `--api-v2-download` (só faixa direta).
     """
     import argparse as _argparse
 
@@ -1316,8 +1323,31 @@ def _contexto_fila(
                     if flag in flags_item and hasattr(tidal.settings, attr):
                         ajustes[attr] = getattr(tidal.settings, attr)
                         setattr(tidal.settings, attr, True)
+                problemas_antes = problemas[0]
                 try:
                     await baixar([link])
+                    ajustes_sessao = getattr(tidal, "settings", None)
+                    if (
+                        getattr(ajustes_sessao, "tag_only", False)
+                        and problemas[0] == problemas_antes
+                    ):
+                        # --tag-only local não emite lançamento: a raiz
+                        # de ÁUDIO do perfil ativo é o destino dele
+                        # (tag-only só reaplica tags em música já
+                        # baixada; flag guardada --so-videos no item
+                        # não troca p/ a raiz de vídeos, devin-ai
+                        # #158). Sem este registro, a pasta do
+                        # delegado de outro perfil bloqueava o
+                        # fallback e só ela abria. Escopo da rodada:
+                        # sem pedido da rodada, o registro não abre
+                        # nada.
+                        from tidal_dl.auxiliares import atalho as _atalho_tag
+
+                        raiz_tag = ajustes_sessao.directory
+                        if raiz_tag:
+                            _atalho_tag.registrar_destinos_externos(
+                                [raiz_tag], esperado=False
+                            )
                 finally:
                     # Nome/detalhe aprendidos ficam no item/cache: resumo
                     # e `listar` seguintes não caem no ID, e o parcial
@@ -1360,12 +1390,25 @@ def _contexto_fila(
             if programa == "tidal" and perfil_item == perfil_ativo and flags_item:
                 herdadas = _sem_herdadas_conflitantes(herdadas, flags_item)
             extra_delegado = [*herdadas, *flags_item]
+            # ``--abrir-pasta`` (rodada ou flag guardada no item) no
+            # terminal também captura o JSON interno do delegado:
+            # sem ele o delegado não recebe a opção da rodada nem
+            # devolve os caminhos ao pai (o JSON só vinha no Atalho/
+            # retry) e o pai abria a raiz dele, não o destino efetivo
+            # do item (outro programa/perfil/pasta própria/vídeo).
+            # Quem abre é o pai, uma vez no fim, deduplicado e com o
+            # escopo do pedido; o delegado em sessão externa não abre.
+            pedido_item = _fila.pede_abrir_pasta(flags_item)
+            pedido_rodada = bool(
+                getattr(getattr(tidal, "settings", None), "abrir_pasta", False)
+            )
+            capturar = modo is not None or retry or pedido_item or pedido_rodada
             try:
                 if _fila.sem_subprocesso():
                     resultado = await _fila.delegar_no_processo(
                         link, programa, perfil=perfil_item,
                         posicao=f"{indice}/{total}",
-                        atalho=modo is not None or retry,
+                        atalho=capturar,
                         diretorio=fila_obj.dir, extra=extra_delegado,
                         modo=_fila.MODO_RETRY if retry else "",
                     )
@@ -1374,7 +1417,7 @@ def _contexto_fila(
                         _fila.delegar,
                         link, programa, perfil=perfil_item,
                         posicao=f"{indice}/{total}",
-                        atalho=modo is not None or retry,
+                        atalho=capturar,
                         diretorio=fila_obj.dir, extra=extra_delegado,
                         modo=_fila.MODO_RETRY if retry else "",
                     )
@@ -1382,6 +1425,17 @@ def _contexto_fila(
                 if modo is not None:
                     modo.delegando = False
             detalhe = resultado.get("detalhe") or {}
+            # Destinos efetivos do delegado (os eventos dele não
+            # chegam aqui), com o escopo DESTE item: flag guardada ou
+            # sinal do dono (config do perfil dele) abre só as pastas
+            # dele; pedido da rodada abre as de todos no fim.
+            from tidal_dl.auxiliares import atalho as _atalho_destinos
+
+            _atalho_destinos.registrar_destinos_externos(
+                detalhe.get("pastas"),
+                abrir=pedido_item or bool(detalhe.get("abrir_pasta")),
+                esperado=bool(resultado.get("ok") or detalhe.get("prontas")),
+            )
             nome_dono = " ".join(str(detalhe.get("nome") or "").split())
             chave_link = _fila.chave_geral(link)
             if nome_dono and nome_dono != (chave_link[2] if chave_link else ""):
@@ -1426,8 +1480,10 @@ async def _retry_fila(
     if not total_falhos:
         tidal._fila_sem_mexer = True  # não limpar temporários de outro download
         if modo is not None:
-            modo.sem_resumo = True
-        ui.emit_always(_fila.SEM_FALHA)
+            # Só este texto volta ao Atalho (sem resumo depois dele).
+            modo.definir_texto_final(_fila.SEM_FALHA)
+        else:
+            ui.emit_always(_fila.SEM_FALHA)
         return 0
     baixar_item, total_problemas, detalhes, duracoes, fechar, _selecao = _contexto_fila(
         tidal, fila_obj, modo, opcoes_rodada=opcoes_rodada
@@ -1470,8 +1526,7 @@ async def _retry_fila(
         fechar()
         tidal._fila_sem_mexer = True
         if modo is not None:
-            modo.sem_resumo = True
-            ui.emit_always(str(exc))
+            modo.definir_texto_final(str(exc))
         else:
             ui.warn(str(exc))
         return 1
@@ -1479,8 +1534,7 @@ async def _retry_fila(
         fechar()
         tidal._fila_sem_mexer = True
         if modo is not None:
-            modo.sem_resumo = True
-            ui.emit_always(str(exc))
+            modo.definir_texto_final(str(exc))
         else:
             ui.warn(str(exc))
         return 2
@@ -1998,15 +2052,189 @@ def _partida_antecipada(argv: list[str]) -> None:
     ui.configure(quiet=True, color=False)
 
 
+# ---------------------------------------------------------------------------
+# Aviso de demora: superfície + vigia do modo (todos os modos, uma vez)
+# ---------------------------------------------------------------------------
+
+_OPERACOES_DEMORA = {
+    "dl": "baixando",
+    "download": "baixando",
+    "interactive": "baixando",
+    "i": "baixando",
+    "fun": "baixando",
+    "lucky": "baixando",
+    "search": "buscando",
+    "fila": "processando a fila",
+    "adicionar": "adicionando à fila",
+    "add": "adicionando à fila",
+    "retry": "repetindo o que faltou",
+    "organize": "organizando a biblioteca",
+    "rename": "organizando a biblioteca",
+    "inspect": "inspecionando a biblioteca",
+    "duplicates": "procurando duplicatas",
+    "dups": "procurando duplicatas",
+    "cleanup": "limpando a biblioteca",
+    "clean": "limpando a biblioteca",
+    "doctor": "verificando o programa",
+    "check": "verificando o programa",
+    "scan": "varrendo a biblioteca",
+    "library-scan": "varrendo a biblioteca",
+    "library": "processando a biblioteca",
+    "lib": "processando a biblioteca",
+    "tags": "atualizando tags",
+    "lyrics": "buscando letras",
+    "sync-favorites": "sincronizando favoritos",
+    "sf": "sincronizando favoritos",
+    "sync-playlist": "sincronizando playlist",
+    "sp": "sincronizando playlist",
+    "import-playlist": "importando playlist",
+    "ip": "importando playlist",
+    "export-playlist": "exportando playlist",
+    "sync-db": "sincronizando o banco",
+    "watch": "monitorando a pasta",
+    "hooks": "executando hooks",
+    "login": "fazendo login",
+    "logout": "encerrando a sessão",
+    "user": "consultando a conta",
+    "me": "consultando a conta",
+    "auth": "consultando a conta",
+    "account": "consultando a conta",
+    "profile": "consultando a conta",
+    "info": "consultando a conta",
+    "update": "verificando atualização",
+    "upgrade": "verificando atualização",
+    "config": "processando a configuração",
+    "cfg": "processando a configuração",
+    "stats": "lendo estatísticas",
+    "artists": "revisando artistas",
+    "artist-review": "revisando artistas",
+    "completion": "gerando completions",
+}
+
+# Modos em que esperar é o desenho (usuário digitando, watch vigiando,
+# download/fila com waits internos instrumentados): linha viva sem
+# linha permanente de demora incomum pelo vigia do modo.
+_AGUARDA_USUARIO = {
+    "login",
+    "watch",
+    "config",
+    "cfg",
+    "interactive",
+    "i",
+    "fun",
+    "search",
+    "dl",
+    "download",
+    "lucky",
+    "fila",
+    "retry",
+    "adicionar",
+    "add",
+}
+
+
+def _configurar_demora_da_cli(argv: list[str]) -> Any:
+    """Traduz a superfície da CLI para o vigia de demora (uma vez).
+
+    ``--quiet`` cala até 60 s; JSON/``--progress-json`` não recebe texto
+    (só evento estruturado em stderr); Atalho não recebe linha nenhuma
+    (o batimento de 32 caracteres é a tela dele); ``--no-color``/
+    ``NO_COLOR`` tiram o ANSI. Rótulo em accent, resto padrão.
+    """
+    from tidal_dl.auxiliares.demora import configurar_demora
+
+    # Ambiente e flag se somam: TIDAL_DL_DEMORA=quiet|json vale mesmo
+    # sem flag (a CLI não sobrescreve o modo do ambiente com False).
+    modo_env = (
+        (os.environ.get("TIDAL_DL_DEMORA") or os.environ.get("ULTRA_CORE_DEMORA", ""))
+        .strip()
+        .lower()
+    )
+    # No Atalho nem o evento JSON da demora sai: o resultado é só o
+    # resumo total em texto puro (banner é o canal ao vivo).
+    json_modo = not _atalho_pedido(argv) and (modo_env == "json" or any(
+        arg in ("--json", "--progress-json", "--sincronizar-checklist")
+        or arg.startswith(("--json=", "--sincronizar-checklist="))
+        for arg in argv
+    ))
+
+    def _evento(dados: dict) -> None:
+        print(json.dumps(dados, ensure_ascii=False), file=sys.stderr)
+
+    return configurar_demora(
+        # off do ambiente vale mesmo se o vigia já nasceu ativo neste
+        # processo (delegado/testes): sem isto o banner anunciava a
+        # espera com TIDAL_DL_DEMORA=off (devin-ai #158).
+        ativo=modo_env not in {"off", "0", "nao", "não", "false"},
+        accent=getattr(ui.padrao, "accent", None),
+        quiet=modo_env == "quiet" or "--quiet" in argv,
+        json_modo=json_modo,
+        atalho=_atalho_pedido(argv),
+        cor=False if ("--no-color" in argv or "NO_COLOR" in os.environ) else None,
+        eventos=_evento if json_modo else None,
+    )
+
+
+def _destinos_abrir_pasta(
+    coletados: list[str],
+    externos: list[str],
+    settings: TidalDLSettings,
+    *,
+    sessao_ok: bool,
+    pedido_rodada: bool,
+    permitir_fallback: bool = False,
+) -> list[str]:
+    """Pastas que o ``--abrir-pasta`` abre ao fim da rodada.
+
+    Destino EFETIVO de cada lançamento concluído (``AlbumResult.folder``
+    via evento ``pastas``; delegado via JSON interno), nunca a raiz
+    configurada escolhida pela flag ``--so-videos``: vídeo direto sem a
+    flag mora na raiz de vídeo, álbum misto tem duas pastas,
+    playlist-as-albums abre playlist e álbuns, item de fila/retry pode
+    ter pasta própria -- abrir ``settings.directory`` nesses casos
+    abria a pasta de músicas errada (devin-ai #158). Quem chama já
+    entrega ``coletados``/``externos`` no escopo do pedido (rodada:
+    todos; flag guardada/config do dono: só os daquele item).
+    Deduplica, colapsa pasta dentro de outra já listada e pula pasta
+    que não existe (filtro/sem vídeos: nada foi gravado ali). Sem
+    destino conhecido NÃO inventa a raiz: retry sem falhos, fila
+    vazia e sessão que não baixou nada não abrem pasta nenhuma. A
+    única exceção é ``permitir_fallback`` (``--tag-only`` da rodada,
+    que processa sem emitir lançamento): aí vale a raiz de ÁUDIO
+    (tag-only só reaplica tags em música; ``--so-videos`` guardada
+    ou da rodada não troca p/ a raiz de vídeos, devin-ai #158).
+    """
+    # Mesmo destino por symlink/caixa (Windows/macOS) abre uma vez;
+    # cada pasta distinta resolve uma vez só, sem custo quadrático
+    # com centenas de álbuns (devin-ai #158).
+    destinos = deduplicar_pastas(
+        [*coletados, *externos], exigir_existente=True
+    )
+    if destinos or not (sessao_ok and pedido_rodada and permitir_fallback):
+        return destinos
+    raiz = settings.directory
+    return [raiz] if raiz else []
+
+
 async def async_main(argv: Optional[list[str]] = None) -> int:
     # O perfil vale para ESTA execução: restaura a variável ao sair, para
     # uma chamada seguinte no mesmo processo (testes, uso como biblioteca)
     # não herdar o --perfil da anterior. No terminal é um processo por
     # comando e nada muda.
     anterior = os.environ.get(perfil.ENV)
+    # Coleta de avisos do Atalho desde já (config/login já podem avisar
+    # antes de o modo completo nascer): nada intermediário atravessa
+    # p/ o resultado, o relevante dobra no resumo total.
+    from tidal_dl.auxiliares import atalho as _atalho_coleta
+
+    coletando = _atalho_pedido(list(argv) if argv is not None else sys.argv[1:])
+    if coletando:
+        _atalho_coleta.iniciar_coleta()
     try:
-        return await _async_main(argv)
+        return await _async_main_com_demora(argv)
     finally:
+        if coletando:
+            _atalho_coleta.encerrar_coleta()
         if anterior is None:
             os.environ.pop(perfil.ENV, None)
         else:
@@ -2033,6 +2261,41 @@ def _startup_timing(stage: str, started: Optional[float] = None) -> None:
         logging.getLogger(__name__).warning("[startup-timing] %s", stage)
     else:
         logging.getLogger(__name__).warning("[startup-timing] %s: %.3fs", stage, elapsed)
+
+
+async def _async_main_com_demora(argv: Optional[list[str]] = None) -> int:
+    """Entrada com aviso de demora em todos os modos relevantes.
+
+    O vigia do modo cobre o despacho inteiro (organize, inspect,
+    duplicates, cleanup, doctor, tags, lyrics, sync, watch, hooks,
+    login, fila, retry, download...); os waits conhecidos de dentro
+    (retry/429, letras, capa, MusicBrainz, travas) instrumentam os
+    próprios pontos e agregam no mesmo aviso. Resumo de esperas
+    >= 30 s sai no fim, mesmo com ``SystemExit`` do comando.
+    """
+    from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
+
+    argv_lista = list(argv) if argv is not None else list(sys.argv[1:])
+    _configurar_demora_da_cli(argv_lista)
+    comando = _find_command(argv_lista) or "dl"
+    operacao = _OPERACOES_DEMORA.get(comando, "processando")
+    # sync-favorites --every: a pausa entre rodadas é o desenho do
+    # modo; o vigia do comando não gera permanente por ela (a espera
+    # conhecida interna mostra a contagem).
+    aguardando = comando in _AGUARDA_USUARIO or (
+        comando in ("sync-favorites", "sf")
+        and any(arg == "--every" or arg.startswith("--every=") for arg in argv_lista)
+    )
+    try:
+        async with vigiar_async(
+            operacao,
+            servico="Tidal" if comando in ("dl", "download", "fun", "lucky") else "",
+            motivo="usuario" if aguardando else "processando",
+            aguardando_usuario=aguardando,
+        ):
+            return await _async_main(argv)
+    finally:
+        vigia_padrao().emitir_resumo()
 
 
 async def _async_main(argv: Optional[list[str]] = None) -> int:
@@ -2068,10 +2331,14 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         _partida.ligar()
         _partida.fase("preparando")
         _partida.iniciar_batimento()
+    # `adicionar`/`fila` leve com --atalho não liga o banner, mas o
+    # resultado continua sendo só a confirmação em texto puro: sem
+    # cor/progresso/log intermediário antes dela.
+    atalho_saida = modo_atalho or _atalho.ligado(args)
     ui.configure(
-        quiet=args.quiet or modo_atalho,
+        quiet=args.quiet or atalho_saida,
         verbose=args.verbose,
-        color=False if args.no_color or modo_atalho else None,
+        color=False if args.no_color or atalho_saida else None,
     )
     from tidal_dl.cli.commands import normalizar_ui
 
@@ -2082,7 +2349,9 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         ui.configure(layout_interativo=_layout)
         args.interactive_layout = _layout
     nivel_log = getattr(args, "log_level", None)
-    ui.install_logging(level=getattr(logging, nivel_log) if nivel_log else None)
+    ui.install_logging(
+        level=getattr(logging, nivel_log) if nivel_log else None, atalho=atalho_saida
+    )
 
     command = args.command
     paths = get_config_paths()
@@ -2248,7 +2517,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 for item in _fila_assistente.Fila().pendentes()
             )
         fluxo_fila = not precisa_local
-    sem_assistente = delegado_fila or fluxo_fila or command in (
+    sem_assistente = delegado_fila or fluxo_fila or modo_atalho or command in (
         "config",
         "cfg",
         "completion",
@@ -2607,7 +2876,45 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             modo = _atalho.preparar(args, _versao_pacote, automacao_ativa=automacao is not None)
             if modo is not None:
                 modo.concorrencia = max(1, int(getattr(settings, "max_workers", 1) or 1))
+                # Pedido efetivo de abrir (flag ou config deste
+                # perfil) atravessa no JSON interno: delegado em
+                # sessão externa não abre, o pai abre só este item.
+                modo.pedido_abrir_pasta = bool(
+                    getattr(settings, "abrir_pasta", False)
+                )
+                if getattr(settings, "tag_only", False) and not getattr(
+                    settings, "dry_run", False
+                ):
+                    # Tag-only não emite lançamento: a raiz de ÁUDIO
+                    # deste perfil é o destino que o pai deve abrir
+                    # (só reaplica tags em música já baixada;
+                    # --so-videos não troca p/ vídeos, devin-ai #158).
+                    raiz_tag = settings.directory
+                    modo.pastas_sem_lancamento = [raiz_tag] if raiz_tag else []
             _partida.parar()  # o modo completo assume o banner (ou não há banner)
+            # Destinos efetivos da rodada p/ o ``--abrir-pasta``: coletor
+            # leve dos concluídos nativos (``pastas`` do evento); item
+            # delegado registra os dele via JSON interno. Delegado não
+            # limpa o registro do pai; em sessão externa do Atalho quem
+            # abre é o pai (uma vez, antes do resumo final).
+            from tidal_dl.auxiliares import events as _events_destinos
+            from tidal_dl.auxiliares.fila import ENV_DELEGADO as _ENV_DELEGADO
+
+            _delegado_fila = os.environ.get(_ENV_DELEGADO) == "1"
+            if not _delegado_fila:
+                _atalho.limpar_destinos_externos()
+            _destinos_coletados: list[str] = []
+
+            def _coletar_destino(ev: dict) -> None:
+                if ev.get("evento") != "lancamento_concluido":
+                    return
+                pastas = ev.get("pastas")
+                if isinstance(pastas, (list, tuple)) and pastas:
+                    _destinos_coletados.extend(str(p) for p in pastas if p)
+                elif ev.get("pasta"):
+                    _destinos_coletados.append(str(ev["pasta"]))
+
+            _events_destinos.assinar(_coletar_destino)
             sessao_ok = False
             interrompida = False
             try:
@@ -2618,15 +2925,42 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     # mesmo com falhas (o resumo/JSON diz o que falhou; um
                     # código != 0 faria o iOS mostrar erro em vez do
                     # resumo). Sem o modo atalho, o `dl` continua saindo 1.
-                    sessao_ok = True
+                    # O código de saída especial NÃO vira resultado:
+                    # ``sessao_ok`` fica False p/ o resumo/JSON (e
+                    # hooks/notificação) dizerem a falha real -- antes
+                    # ele virava True e a discografia delegada com
+                    # álbum falho sem evento fechava sucesso na fila,
+                    # que removia o link sem retry (devin-ai #158).
                     return 0
                 return codigo
             except (KeyboardInterrupt, asyncio.CancelledError):
                 interrompida = True
                 raise
+            except TidalDLException as exc:
+                # Auth/rede/API ao buscar o link (download_urls): o
+                # motivo entra no resumo/JSON ANTES de fechar a sessão
+                # -- antes ele só aparecia depois, suprimido pelo
+                # resumo já emitido, e o Atalho via falha sem motivo
+                # (devin-ai #158). Fora do Atalho, sobe como sempre.
+                if modo is None:
+                    raise
+                prefixo = "Falha de rede: " if isinstance(exc, NetworkError) else ""
+                modo.registrar_erro_fatal(f"{prefixo}{exc}")
+                sessao_ok = False
+                if isinstance(exc, ConfigError):
+                    raise  # código 2 de sempre, mas com motivo no resumo
+                # Rodou (ou é delegado da fila): sai 0 e o resumo/JSON
+                # diz o que falhou, como no codigo == 1 acima.
+                return 0 if modo.processou() else 1
+            except Exception as exc:
+                # Mesma classe: inesperado também não deixa o resumo
+                # sem motivo (a exceção sobe p/ a última rede do main).
+                if modo is not None:
+                    modo.registrar_erro_fatal(f"Erro inesperado: {exc}")
+                    sessao_ok = False
+                raise
             finally:
                 await _hooks.encerrar(automacao, sessao_ok, interrompida)
-                await _atalho.encerrar(modo, sessao_ok, interrompida)
                 if not interrompida and not getattr(settings, "dry_run", False):
                     from tidal_dl.compatibilidade import plataforma as _ponte
 
@@ -2637,17 +2971,80 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                         "Download concluído." if sessao_ok else "Download terminou com problemas.",
                         habilitado=bool(getattr(settings, "notificar", False)),
                     )
-                    if getattr(settings, "abrir_pasta", False):
-                        destino = (
-                            settings.video_directory
-                            if getattr(settings, "so_videos", False)
-                            else settings.directory
+                    # --abrir-pasta vale também no Atalho, e ANTES do
+                    # resumo: a falha dobra nele como aviso e nada sai
+                    # depois do resumo (devin-ai #158). Abre o destino
+                    # EFETIVO de cada lançamento (vídeo direto sem
+                    # --so-videos mora na raiz de vídeo; misto abre as
+                    # duas pastas; playlist-as-albums abre playlist e
+                    # álbuns; fila/retry idem, nativo e delegado),
+                    # nunca a raiz escolhida pela flag. Delegado em
+                    # sessão externa não abre: o pai abre no fim, uma
+                    # vez e deduplicado. Escopo do pedido: rodada
+                    # (flag/config deste perfil) abre todos os itens;
+                    # flag guardada/config do dono abre SÓ as pastas
+                    # daquele item -- nativo e outros delegados da
+                    # mesma fila/retry não abrem junto. Sem destino
+                    # conhecido (retry sem falhos, fila vazia) não
+                    # abre raiz nenhuma; só o --tag-only da rodada,
+                    # que processa sem emitir lançamento, usa a raiz.
+                    (
+                        _externos,
+                        _externos_abrir,
+                        _sem_pasta,
+                        _sem_pasta_abrir,
+                    ) = _atalho.destinos_externos()
+                    _pedido_rodada = bool(getattr(settings, "abrir_pasta", False))
+                    _pedido_item = bool(_externos_abrir or _sem_pasta_abrir)
+                    if (_pedido_rodada or _pedido_item) and not (
+                        modo is not None and modo.sessao_externa
+                    ):
+                        _coletados_escopo = (
+                            _destinos_coletados if _pedido_rodada else []
                         )
-                        if not _ponte.abrir_pasta(destino):
+                        _externos_escopo = (
+                            _externos if _pedido_rodada else _externos_abrir
+                        )
+                        _delegado_sem_pasta = (
+                            _sem_pasta if _pedido_rodada else _sem_pasta_abrir
+                        )
+                        _destinos = _destinos_abrir_pasta(
+                            _coletados_escopo,
+                            _externos_escopo,
+                            settings,
+                            sessao_ok=sessao_ok,
+                            pedido_rodada=_pedido_rodada,
+                            permitir_fallback=bool(
+                                getattr(settings, "tag_only", False)
+                            )
+                            and not _delegado_sem_pasta,
+                        )
+                        if _delegado_sem_pasta and sessao_ok:
+                            # Mesmo abrindo outros destinos: o item
+                            # delegado que baixou sem informar a pasta
+                            # não some em silêncio nem vira a raiz.
                             ui.warn(
-                                f"Não consegui abrir a pasta {destino} neste dispositivo; "
+                                "Não consegui abrir a pasta do item delegado neste "
+                                "dispositivo; o programa dono não informou o destino."
+                            )
+                        _falharam = [
+                            destino
+                            for destino in _destinos
+                            if not _ponte.abrir_pasta(destino)
+                        ]
+                        if len(_falharam) == 1:
+                            ui.warn(
+                                f"Não consegui abrir a pasta {_falharam[0]} neste dispositivo; "
                                 "ela continua no caminho acima."
                             )
+                        elif _falharam:
+                            ui.warn(
+                                "Não consegui abrir as pastas "
+                                + "; ".join(_falharam)
+                                + " neste dispositivo; elas continuam nos caminhos acima."
+                            )
+                _events_destinos.desassinar(_coletar_destino)
+                await _atalho.encerrar(modo, sessao_ok, interrompida)
     except ConfigError as exc:
         ui.error(f"Configuração inválida: {exc}")
         return 2
@@ -2686,6 +3083,9 @@ def main() -> None:
     from tidal_dl.compatibilidade.plataforma import preparar_terminal, sinais_encerramento
 
     preparar_terminal()
+    from tidal_dl.auxiliares import atalho as _atalho_main
+
+    _atalho_main.esquecer_resumo_emitido()
     codigo = 0
     try:
         # SIGTERM (kill, systemd, fechar o Termux) encerra limpo com
@@ -2698,10 +3098,17 @@ def main() -> None:
         with sinais_encerramento(_ao_sinal, sinais=[_signal.SIGTERM]):
             codigo = asyncio.run(async_main())
     except _EncerramentoPorSinal:
-        ui.warn("\nEncerrado (SIGTERM). Rode o mesmo comando de novo para retomar.")
+        # Resumo do Atalho já saiu: nada depois dele no resultado.
+        from tidal_dl.auxiliares import atalho as _atalho_main
+
+        if not _atalho_main.resumo_emitido():
+            ui.warn("\nEncerrado (SIGTERM). Rode o mesmo comando de novo para retomar.")
         codigo = 143
     except KeyboardInterrupt:
-        ui.warn("\nInterrompido. Rode o mesmo comando de novo para retomar.")
+        from tidal_dl.auxiliares import atalho as _atalho_main
+
+        if not _atalho_main.resumo_emitido():
+            ui.warn("\nInterrompido. Rode o mesmo comando de novo para retomar.")
         # No modo Atalho, interromper sai 1 (como no qobuz); fora dele, 130.
         codigo = 1 if _atalho_pedido(sys.argv[1:]) else 130
     except asyncio.CancelledError:
@@ -2715,7 +3122,10 @@ def main() -> None:
         # nunca traceback cru no terminal (o detalhe vai p/ o log, que só
         # aparece com -v/--log-level DEBUG).
         logging.getLogger(__name__).debug("Erro inesperado", exc_info=True)
-        ui.error(f"Erro inesperado: {exc}")
+        from tidal_dl.auxiliares import atalho as _atalho_main
+
+        if not _atalho_main.resumo_emitido():
+            ui.error(f"Erro inesperado: {exc}")
         codigo = 1
     finally:
         _armar_saida_do_atalho(codigo)

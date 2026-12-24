@@ -1,8 +1,10 @@
 # Configuração completa do Codecov (mesmo desenho do qobuz-dl-ultra).
 #
 # O status project acompanha a cobertura total do repositório e usa a META de
-# 80%. Não há piso novo no CI: o tests.yml não ganhou --cov-fail-under, então
-# quem sinaliza abaixo da meta é só o status do Codecov.
+# 80%. O piso que reprova no CI é o fail_under = 80 do pyproject.toml (lido
+# pelo coverage quando o tests.yml roda com --cov=tidal_dl). O upload p/ o
+# Codecov sai só da perna Linux + Python 3.12, com fail_ci_if_error: false
+# (falha de upload não reprova o job; quem reprova é a cobertura).
 # O status patch acompanha apenas as linhas alteradas, com meta de 60%.
 #
 # Este arquivo deve ficar na raiz do repositório:

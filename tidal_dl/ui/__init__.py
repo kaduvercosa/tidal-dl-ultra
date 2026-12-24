@@ -35,7 +35,9 @@ Uso continua o de sempre::
 
 from __future__ import annotations
 
+import logging
 import os
+import sys
 from typing import Any
 
 from ultra_core.ui import terminal as _term
@@ -121,6 +123,11 @@ def configure(
     if unicode is not None:
         kwargs["unicode"] = unicode
     _term.configure(**kwargs)
+    if "accent" in kwargs:
+        # Rótulo do aviso de demora na mesma accent_color do resto.
+        from tidal_dl.auxiliares.demora import configurar_demora
+
+        configurar_demora(accent=padrao.accent)
 
 
 def is_quiet() -> bool:
@@ -130,6 +137,38 @@ def is_quiet() -> bool:
 
 def is_verbose() -> bool:
     return bool(padrao.verbose)
+
+
+def _atalho_mod() -> Any:
+    """Módulo do modo Atalho se já carregado (sem importar: sem ciclo)."""
+    return sys.modules.get("tidal_dl.auxiliares.atalho")
+
+
+def _suprimir_atalho(texto: Any = "", *, registrar: bool = False) -> bool:
+    """True se a escrita intermediária deve calar no modo Atalho.
+
+    Determinação (2026-12-24): o resultado devolvido ao Atalho é só o
+    resumo total da fila -- progresso/barras/caixas/JSON/logs e
+    avisos/erros do caminho não atravessam, mesmo com ``quiet`` desligado
+    por outra via (delegado no processo, estado temporário, -v). O texto
+    ainda espelha p/ o banner (etapa) e, quando é aviso/erro, é recolhido
+    p/ dobrar no resumo com o motivo real. Fora do Atalho, nada muda.
+    """
+    mod = _atalho_mod()
+    if mod is None or not mod.coletando() or mod.emitindo_final():
+        return False
+    ativo = mod.ativo()
+    if ativo is not None:
+        ativo.espelhar(texto)
+    if registrar:
+        mod.registrar_pendente(texto)
+    return True
+
+
+def atalho_ativo() -> bool:
+    """True durante comando de download em modo Atalho (coleta/ativo)."""
+    mod = _atalho_mod()
+    return bool(mod is not None and mod.coletando())
 
 
 # -- fachada do núcleo (mesmos nomes/chamadas do qobuz) ----------------------
@@ -149,21 +188,67 @@ light_bar_char = _term.light_bar_char
 block_char = _term.block_char
 tree_last = _term.tree_last
 tree_mid = _term.tree_mid
-emit = _term.emit
-emit_always = _term.emit_always
-emit_json = _term.emit_json
-emit_wrapped = _term.emit_wrapped
-separator = _term.separator
-blank = _term.blank
-step_inline = _term.step_inline
+
+
+def emit(texto: Any = "", end: str = "\n") -> None:
+    if not _suprimir_atalho(texto):
+        _term.emit(texto, end=end)
+
+
+def emit_always(texto: Any = "", end: str = "\n") -> None:
+    # No Atalho, emit_always intermediário (letra, destino fallback,
+    # progress-json) cala e o relevante é recolhido p/ o resumo. O resumo
+    # final sai marcado como emissão final, então não é suprimido.
+    if not _suprimir_atalho(texto, registrar=True):
+        _term.emit_always(texto, end=end)
+
+
+def emit_json(dados: Any) -> None:
+    if not _suprimir_atalho(""):
+        _term.emit_json(dados)
+
+
+def emit_wrapped(linha: Any, cols: int | None = None) -> None:
+    if not _suprimir_atalho(linha):
+        _term.emit_wrapped(linha, cols=cols)
+
+
+def separator() -> None:
+    if not _suprimir_atalho(""):
+        _term.separator()
+
+
+def blank() -> None:
+    if not _suprimir_atalho(""):
+        _term.blank()
+
+
+def step_inline(mensagem: Any) -> None:
+    if not _suprimir_atalho(mensagem):
+        _term.step_inline(mensagem)
+
+
 format_index = _term.format_index
 index_from_meta = _term.index_from_meta
 set_track_index = _term.set_track_index
 reset_track_index = _term.reset_track_index
 begin_track_view = _term.begin_track_view
 end_track_view = _term.end_track_view
-finish_track_view = _term.finish_track_view
-anotar_ramo = _term.anotar_ramo
+
+
+def finish_track_view(title: Any, success: bool) -> None:
+    # Bloco atômico do paralelo (e o └─ do sequencial) é progresso
+    # intermediário: no Atalho só o banner/resumo falam, mesmo quando o
+    # bloco sairia em --quiet por erro de letra.
+    if not _suprimir_atalho(title):
+        _term.finish_track_view(title, success)
+
+
+def anotar_ramo(rotulo: str, *itens: Any) -> None:
+    if not _suprimir_atalho(rotulo):
+        _term.anotar_ramo(rotulo, *itens)
+
+
 tagged_lines = _term.tagged_lines
 
 
@@ -189,35 +274,69 @@ def _colorir_comandos(mensagem: Any) -> Any:
 
 
 def ok(mensagem: Any) -> None:
-    _term.ok(_colorir_comandos(mensagem))
+    if not _suprimir_atalho(mensagem):
+        _term.ok(_colorir_comandos(mensagem))
 
 
 def warn(mensagem: Any) -> None:
-    _term.warn(_colorir_comandos(mensagem))
+    # Aviso intermediário não atravessa p/ o resultado do Atalho: é
+    # recolhido e dobrado no resumo (motivo relevante preservado).
+    if not _suprimir_atalho(mensagem, registrar=True):
+        _term.warn(_colorir_comandos(mensagem))
 
 
 def error(mensagem: Any) -> None:
-    _term.error(_colorir_comandos(mensagem))
+    if not _suprimir_atalho(mensagem, registrar=True):
+        _term.error(_colorir_comandos(mensagem))
 
 
 def info(mensagem: Any) -> None:
-    _term.info(_colorir_comandos(mensagem))
+    if not _suprimir_atalho(mensagem):
+        _term.info(_colorir_comandos(mensagem))
 
 
 def skip(mensagem: Any) -> None:
-    _term.skip(_colorir_comandos(mensagem))
+    # "Já existe" sairia mesmo em --quiet no núcleo; no Atalho a pulada
+    # já entra nas contas do resumo.
+    if not _suprimir_atalho(mensagem):
+        _term.skip(_colorir_comandos(mensagem))
 
 
 def detail(mensagem: Any, indent: int = 4) -> None:
-    _term.detail(_colorir_comandos(mensagem), indent=indent)
+    if not _suprimir_atalho(mensagem):
+        _term.detail(_colorir_comandos(mensagem), indent=indent)
 
 
-debug = _term.debug
-rule = _term.rule
-progress = _term.progress
-search = _term.search
-done = _term.done
-lyrics = _term.lyrics
+def debug(mensagem: Any) -> None:
+    if not _suprimir_atalho(mensagem):
+        _term.debug(mensagem)
+
+
+def rule(char: str | None = None, cols: int | None = None) -> None:
+    if not _suprimir_atalho(""):
+        _term.rule(char, cols)
+
+
+def progress(mensagem: Any) -> None:
+    if not _suprimir_atalho(mensagem):
+        _term.progress(mensagem)
+
+
+def search(mensagem: Any) -> None:
+    if not _suprimir_atalho(mensagem):
+        _term.search(mensagem)
+
+
+def done(mensagem: Any) -> None:
+    if not _suprimir_atalho(mensagem):
+        _term.done(mensagem)
+
+
+def lyrics(mensagem: Any) -> None:
+    if not _suprimir_atalho(mensagem):
+        _term.lyrics(mensagem)
+
+
 faint = _term.faint
 dim = _term.dim
 tail = _term.tail
@@ -225,7 +344,11 @@ join_meta = _term.join_meta
 box_style_name = _term.box_style_name
 box_width = _term.box_width
 box = _term.box
-emit_box = _term.emit_box
+
+
+def emit_box(*args: Any, **kwargs: Any) -> None:
+    if not _suprimir_atalho(args[0] if args else ""):
+        _term.emit_box(*args, **kwargs)
 
 
 def header(
@@ -244,6 +367,8 @@ def header(
     na seguinte; os demais pares mantêm o alinhamento de sempre. Sem
     rótulo longo, é o ``header`` do núcleo intacto.
     """
+    if _suprimir_atalho(kind):
+        return
     lista = [(str(rotulo), valor) for rotulo, valor in rows]
     if fit or not lista:
         _term.header(kind, lista, cols=cols, fit=fit, lead=lead)
@@ -271,8 +396,18 @@ def header(
     padrao.emit_box(str(kind), linhas, cols=cols, lead=lead)
 
 
-summary = _term.summary
-summary_downloads = _term.summary_downloads
+def summary(*args: Any, **kwargs: Any) -> None:
+    if not _suprimir_atalho(args[0] if args else ""):
+        _term.summary(*args, **kwargs)
+
+
+def summary_downloads(*args: Any, **kwargs: Any) -> None:
+    # Resumo de terminal por lançamento é intermediário no Atalho: só o
+    # resumo total da fila sai no fim.
+    if not _suprimir_atalho(""):
+        _term.summary_downloads(*args, **kwargs)
+
+
 stats_text = _term.stats_text
 format_elapsed = _term.format_elapsed
 format_bytes = _term.format_bytes
@@ -284,7 +419,25 @@ wrapped = _term.wrapped
 wrap_indented = _term.wrap_indented
 labeled_lines = _term.labeled_lines
 resumo_linhas = _term.resumo_linhas
-install_logging = _term.install_logging
+
+
+def install_logging(level: int | None = None, *, atalho: bool = False) -> logging.Handler:
+    """Logging do terminal; no Atalho, silêncio total no resultado.
+
+    Nem WARNING/ERROR nem nível explícito (-v/--log-level DEBUG) podem
+    vazar p/ stdout/stderr devolvidos ao Atalho: o motivo relevante já
+    entra pelo resumo (eventos/avisos recolhidos). NullHandler na raiz
+    também impede o `lastResort` do logging de escrever no stderr.
+    """
+    if atalho or atalho_ativo():
+        raiz = logging.getLogger()
+        for handler in list(raiz.handlers):
+            raiz.removeHandler(handler)
+        handler = logging.NullHandler()
+        raiz.addHandler(handler)
+        raiz.setLevel(logging.CRITICAL)
+        return handler
+    return _term.install_logging(level=level)
 
 
 def estado_temporario(**kwargs: Any):
@@ -332,6 +485,8 @@ def apresentacao(largura: int | None = None) -> Apresentacao:
 
 def step(message: Any, plain: bool = False) -> None:
     """Etapa ``[*]`` no accent; ``plain`` mantém a linha sem destaque."""
+    if _suprimir_atalho(message):
+        return
     if plain:
         info(message)
     else:
@@ -367,6 +522,7 @@ __all__ = [
     "UrlInteira",
     "TqdmLoggingHandler",
     "anotar_ramo",
+    "atalho_ativo",
     "apresentacao",
     "bar_gauge",
     "begin_track_view",

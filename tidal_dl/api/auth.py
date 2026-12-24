@@ -844,7 +844,21 @@ async def login_pkce(
         show_url(url)
         if callback is not None:
             try:
-                if await abrir(url) and await asyncio.to_thread(callback.wait, callback_timeout_s):
+                # Espera do usuário: linha viva com validade, sem
+                # permanente e sem URL/código na linha.
+                from tidal_dl.auxiliares.demora import vigiar_async
+
+                async with vigiar_async(
+                    "aguardando autorização",
+                    servico="Tidal",
+                    motivo="usuario",
+                    aguardando_usuario=True,
+                    validade=callback_timeout_s,
+                ):
+                    recebido = await abrir(url) and await asyncio.to_thread(
+                        callback.wait, callback_timeout_s
+                    )
+                if recebido:
                     if callback.error:
                         raise AuthenticationError("O login TIDAL foi cancelado ou retornou sem código.")
                     if callback.code:
@@ -873,7 +887,17 @@ async def login_pkce(
         if servidor is not None:
             try:
                 if await abrir(servidor.url):
-                    if await asyncio.to_thread(servidor.wait, callback_timeout_s) and servidor.code:
+                    from tidal_dl.auxiliares.demora import vigiar_async
+
+                    async with vigiar_async(
+                        "aguardando autorização",
+                        servico="Tidal",
+                        motivo="usuario",
+                        aguardando_usuario=True,
+                        validade=callback_timeout_s,
+                    ):
+                        recebido = await asyncio.to_thread(servidor.wait, callback_timeout_s)
+                    if recebido and servidor.code:
                         return await exchange_pkce_code(http, servidor.code, verifier, unique_key)
                     if on_error:
                         on_error(
@@ -953,14 +977,29 @@ async def login_device(
         url = f"https://{url}"
     show_code(url, str(info.get("userCode") or ""))
     interval = max(1.0, float(info.get("interval") or 2))
-    deadline = clock() + float(info.get("expiresIn") or 300)
-    while clock() < deadline:
-        state, creds = await poll_device_code(http, str(info["deviceCode"]))
-        if state == "ok" and creds:
-            return creds
-        if state == "error":
-            raise AuthenticationError("Autorização recusada ou inválida.")
-        await sleep(interval)
+    validade = float(info.get("expiresIn") or 300)
+    deadline = clock() + validade
+    # QR/device: espera do usuário, não demora incomum -- linha viva
+    # com a validade do código, sem permanente e sem código na linha.
+    from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
+
+    async with vigiar_async(
+        "aguardando autorização",
+        servico="Tidal",
+        motivo="usuario",
+        aguardando_usuario=True,
+        validade=validade,
+    ) as espera_demora:
+        while clock() < deadline:
+            state, creds = await poll_device_code(http, str(info["deviceCode"]))
+            if state == "ok" and creds:
+                return creds
+            if state == "error":
+                raise AuthenticationError("Autorização recusada ou inválida.")
+            if sleep is asyncio.sleep:
+                await vigia_padrao().dormir_async(interval, espera_demora)
+            else:
+                await sleep(interval)
     raise AuthenticationError("O código expirou antes de ser autorizado.")
 
 

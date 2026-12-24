@@ -45,11 +45,18 @@
 #   * Se `progress` não existir, o aviso some sozinho e o download segue.
 #   * Nada aqui levanta erro para o download: toda falha vira log de depuração.
 #
-# Saída: no modo atalho o terminal fica silencioso (como --quiet, sem cores);
-# avisos e erros continuam saindo. No fim sai UM resumo em texto puro: status e
-# totais na primeira linha (é o que a notificação mostra), depois blocos por
-# tipo entre colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ]). A linha
-# JSON só sai com `--atalho-json`.
+# Saída: no modo atalho o terminal fica silencioso (como --quiet, sem cores)
+# e NADA intermediário atravessa para o resultado devolvido ao Atalho:
+# barras tqdm/SimpleBar, progresso, caixas, JSON de progresso/eventos, logs
+# (mesmo com -v/--log-level) e avisos/erros do caminho são suprimidos na
+# fachada `ui`/`progress_tracker`/logging; o que é motivo relevante é
+# recolhido (`registrar_aviso`, limpo de ANSI/caixa/URL com query) e dobrado
+# no resumo. Durante a execução só o banner anda (comando `progress`, nunca
+# stdout). No fim sai UM resumo total da fila em texto puro: status e totais
+# na primeira linha (é o que a notificação mostra), depois blocos por tipo
+# entre colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ]), nome,
+# parcial/falha com motivo real e instrução de retry. A linha JSON só sai
+# com `--atalho-json` (canal interno capturado pelo programa pai).
 #
 # Equivalente ao `atalho.py` do qobuz-dl-ultra (mesma organização, mesmos
 # textos e formato JSON); diverge só o que a plataforma impõe: os tipos de
@@ -64,6 +71,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
 import math
@@ -160,6 +168,21 @@ _LINK_FAIXA = re.compile(r"/track/", re.IGNORECASE)
 # ----------------------------------------------------------------------------
 def _verdadeiro(valor: Any) -> bool:
     return str(valor or "").strip().lower() in _VERDADEIRO
+
+
+def pastas_do_json(valor: Any) -> list[str]:
+    """Destinos efetivos vindos do JSON interno do delegado, saneados.
+
+    Caminho é dado, não texto de tela: só tira controle/ANSI e vazios,
+    sem encurtar (encurtar abriria a pasta errada)."""
+    if not isinstance(valor, (list, tuple)):
+        return []
+    pastas: list[str] = []
+    for item in valor:
+        texto = _CONTROLE.sub("", _ANSI.sub("", str(item or ""))).strip()
+        if texto and texto not in pastas:
+            pastas.append(texto)
+    return pastas
 
 
 def sessao_externa(
@@ -468,6 +491,59 @@ def etiqueta(tipo: str) -> str:
     return f"[ {' '.join(str(tipo).split()).upper()} ]"
 
 
+# ----------------------------------------------------------------------------
+# Avisos recolhidos (nada intermediário no resultado do Atalho)
+# ----------------------------------------------------------------------------
+_URL_AVISO = re.compile(r"https?://[^\s]+")
+_SEGREDO_AVISO = re.compile(
+    r"(?i)[\"']?\b(user_auth_token|auth_token|access_token|token|app_id|"
+    r"api_key|password|senha|code)\b[\"']?\s*[:=]\s*[\"']?[^\s,;}\]\"']+"
+)
+# Linha de barra tqdm/SimpleBar: `⬇️: 42%|████ | 12.3MiB/29.1MiB [00:03<00:04]`.
+_BARRA_AVISO = re.compile(r"\d{1,3}\s*%\s*\|.*\||\|\s*[\d.,]+\s*[KMGT]?i?B\s*/")
+# Aviso passageiro de tentativa: o banner mostra a espera; o resumo final
+# não repete o que a tentativa seguinte resolveu (se falhar de vez, o
+# motivo real entra pelo evento da faixa/link).
+_TRANSIENTE_AVISO = re.compile(
+    r"(?i)\b(tentativa\s+\d+\s*/\s*\d+|reconectando|nova tentativa em|"
+    r"sem dados há|aguardando (?:autorização|tentativa)|esperando \d+\s*s)\b"
+)
+# Duplicata do que o resumo já diz (instrução de retry da fila).
+_DUPLICADO_AVISO = re.compile(
+    r"(?i)link\(s\) não baixaram|veja com:\s*`?tidal-dl fila listar"
+)
+AVISOS_MAX = 8  # recolhidos; o resumo mostra os primeiros e conta o resto
+AVISOS_NO_RESUMO = 3
+
+
+def limpar_aviso(texto: Any) -> list[str]:
+    """Linhas de um aviso/erro prontas p/ dobrar no resumo (ou lista vazia).
+
+    Tira ANSI/controle/moldura/tag `[!]`, URL (query pode carregar token),
+    segredo `chave=valor`, linha JSON e linha de barra tqdm; aviso
+    passageiro de tentativa e duplicata da instrução de retry não entram.
+    """
+    linhas: list[str] = []
+    for bruta in _ANSI.sub("", str(texto or "")).splitlines():
+        linha = _CONTROLE.sub(" ", bruta).strip()
+        linha = _PREFIXO_VISUAL.sub("", linha).strip()
+        linha = _PREFIXO_TAG.sub("", linha).strip()
+        linha = linha.strip(" │├└╭╮╰╯─━═║")
+        if not linha or _BARRA_AVISO.search(linha):
+            continue
+        if linha.startswith(("{", "[")) and linha.endswith(("}", "]")) and ":" in linha:
+            continue  # JSON/NDJSON intermediário nunca vira aviso
+        linha = _URL_AVISO.sub("link", linha)
+        linha = _SEGREDO_AVISO.sub(r"\1=…", linha)
+        linha = " ".join(linha.split())
+        if len(linha) < 3 or _TRANSIENTE_AVISO.search(linha):
+            continue
+        if _DUPLICADO_AVISO.search(linha):
+            continue
+        linhas.append(_curto(linha, 160))
+    return linhas
+
+
 def _executar_progress(comando: str) -> int:
     """Roda um comando nativo do a-Shell (o iOS não abre processos)."""
     return int(os.system(f"{comando} >/dev/null 2>&1") or 0)
@@ -481,6 +557,9 @@ class _Lancamento:
     chave: str
     pasta: str
     indice: int
+    # Destinos efetivos do concluído (principal + vídeos do misto);
+    # atravessam no JSON interno p/ o pai abrir a pasta certa.
+    pastas: list[str] = field(default_factory=list)
     tipo: str = ""
     titulo: str = ""
     artista: str = ""
@@ -587,10 +666,23 @@ class Atalho:
         self._fila_falhas_completas = 0  # links 0 prontas já representados no bloco
         self._fila_link_inicio = 0  # lançamentos antes do link atual (anel)
         self._fila_delegados_inicio = 0  # delegados antes do link atual
+        # (nome, motivo) de lançamento que falhou ANTES de emitir
+        # evento (discografia: metadados do álbum indisponíveis): sem
+        # registro ele ficava fora da contagem e o link parecia
+        # completo (devin-ai #158).
+        self._falhas_sem_evento: list[tuple[str, str]] = []
+        self._fila_falhas_sem_evento_inicio = 0
         self._delegados: list[dict[str, Any]] = []  # itens do outro programa
         self.delegando = False  # delegado cuidando do banner agora
         # Sessão externa: este processo é o delegado de um link da fila.
         self.sessao_externa = sessao_externa_fila
+        # ``--abrir-pasta`` efetivo desta rodada (flag ou config do
+        # perfil; o cli informa): atravessa no JSON interno p/ o pai
+        # abrir as pastas deste item quando o delegado não abre.
+        self.pedido_abrir_pasta = False
+        # Destino sem lançamento (``--tag-only`` delegado: raiz do
+        # perfil do dono), p/ o JSON levar a pasta certa ao pai.
+        self.pastas_sem_lancamento: list[str] = []
         # --dry-run/--tag-only: sucesso sem eventos de download não é falha.
         self.sem_download = sem_download
         if sessao_externa_fila:
@@ -600,6 +692,70 @@ class Atalho:
                 self._fila_indice = int(indice) if indice.isdigit() else 0
                 self._fila_total = int(total) if total.isdigit() else 0
         self.emite_sessao = False  # True quando nenhum hook abriu a sessão de eventos
+        # Avisos/erros intermediários recolhidos (nunca impressos no caminho):
+        # o resumo dobra os relevantes; motivo de falha sem lançamento
+        # (login, fila ocupada, link não reconhecido) sai daqui.
+        self.avisos: list[str] = []
+        self._avisos_vistos: set[str] = set()
+        self._avisos_extra = 0
+        # Texto final único quando não há resumo de download (retry sem
+        # falha/ocupada): sai só ele, no lugar do resumo.
+        self.texto_final = ""
+        # Erro fatal do comando (auth/rede/API ao buscar o link): o
+        # motivo dobra no resumo/JSON e o ok vira False mesmo se um
+        # lançamento anterior concluiu (devin-ai #158).
+        self.erro_fatal = ""
+
+    def registrar_aviso(self, texto: Any) -> None:
+        """Recolhe um aviso/erro intermediário p/ o resumo (thread-safe)."""
+        linhas = limpar_aviso(texto)
+        if not linhas:
+            return
+        with self._trava:
+            for linha in linhas:
+                if linha in self._avisos_vistos:
+                    continue
+                self._avisos_vistos.add(linha)
+                if len(self.avisos) < AVISOS_MAX:
+                    self.avisos.append(linha)
+                else:
+                    self._avisos_extra += 1
+
+    def registrar_erro_fatal(self, texto: Any) -> None:
+        """Erro que encerra o comando: motivo no resumo e no JSON.
+
+        Registrado ANTES de fechar a sessão -- depois do resumo o
+        motivo não tem onde entrar (e nada pode sair após ele).
+        """
+        linhas = limpar_aviso(texto)
+        if linhas and not self.erro_fatal:
+            self.erro_fatal = linhas[0]
+        self.registrar_aviso(texto)
+
+    def registrar_falha_sem_evento(self, nome: Any, motivo: Any = "") -> None:
+        """Lançamento que falhou antes de qualquer evento dele.
+
+        Entra na contagem do resumo/JSON como item falho com nome e
+        motivo: a discografia delegada não fecha completa só com os
+        álbuns que anunciaram, e a fila guarda o link p/ o retry.
+        """
+        registro = (
+            " ".join(str(nome or "").split()),
+            " ".join(str(motivo or "").split()),
+        )
+        with self._trava:
+            if registro not in self._falhas_sem_evento:
+                self._falhas_sem_evento.append(registro)
+        if registro[1]:
+            self.registrar_aviso(f"{registro[0]}: {registro[1]}" if registro[0] else registro[1])
+
+    def definir_texto_final(self, texto: Any) -> None:
+        """Texto final único (retry sem falha/ocupada), sem resumo depois."""
+        linhas = limpar_aviso(texto) or [
+            " ".join(_ANSI.sub("", str(texto or "")).split())
+        ]
+        self.texto_final = "\n".join(linha for linha in linhas if linha)
+        self.sem_resumo = True
 
     # -- eventos -----------------------------------------------------------
     def ao_evento(self, ev: Mapping[str, Any]) -> None:
@@ -613,6 +769,8 @@ class Atalho:
                     self._faixa(ev)
                 elif nome == "faixa_fase":
                     self._faixa_fase(ev)
+                elif nome == "espera_demora":
+                    self._espera_demora(ev)
                 elif nome == "lancamento_concluido":
                     self._lancamento_concluido(ev)
                 elif nome == "sessao_concluida":
@@ -684,6 +842,37 @@ class Atalho:
             _fase, tela, _espera = classificar_etapa(detalhe) if detalhe else ("", "", False)
             self._avisar(tela or "⚠ Tidal lento")
 
+    def _espera_demora(self, ev: Mapping[str, Any]) -> None:
+        """Retry/429 sem faixa: contagem regressiva em <= 32 caracteres.
+
+        Texto puro, sem ANSI/JSON; não cria faixa em voo fantasma.
+        """
+        from tidal_dl.auxiliares.demora import tela_espera_atalho
+
+        espera = float(ev.get("espera_s") or 0.0)
+        if espera < 4.0:
+            return  # espera curta conhecida não preempta o banner
+        motivo = str(ev.get("motivo") or "")
+        rotulos = {
+            "pausa": f"Pausa · volta em {_duracao_texto(espera)}",
+            "banda": f"Limite de banda · {_duracao_texto(espera)}",
+            "aguardando_vaga": f"Aguardando vaga · {_duracao_texto(espera)}",
+        }
+        if motivo in rotulos:
+            # Motivo + retorno em <= 32 caracteres (pausa --delay 20
+            # ficava muda no banner; devin-ai #158).
+            self._aviso = rotulos[motivo][:32]
+            self._aviso_ate = self._relogio() + max(AVISO_S, espera)
+            return
+        texto = tela_espera_atalho(
+            str(ev.get("servico") or "Tidal"),
+            proxima_em=espera,
+            tentativa=int(ev.get("tentativa") or 0),
+            total_tentativas=int(ev.get("tentativas") or 0),
+        )
+        self._aviso = texto[:32]
+        self._aviso_ate = self._relogio() + max(AVISO_S, espera)
+
     def _faixa(self, ev: Mapping[str, Any]) -> None:
         lanc = self._obter(str(ev.get("pasta") or ""))
         situacao = str(ev.get("situacao") or "")
@@ -714,6 +903,11 @@ class Atalho:
 
     def _lancamento_concluido(self, ev: Mapping[str, Any]) -> None:
         lanc = self._obter(str(ev.get("pasta") or ""))
+        destinos = ev.get("pastas")
+        if isinstance(destinos, (list, tuple)):
+            lanc.pastas = [str(p) for p in destinos if str(p or "").strip()]
+        elif ev.get("pasta"):
+            lanc.pastas = [str(ev["pasta"])]
         lanc.titulo = str(ev.get("titulo") or lanc.titulo)
         lanc.artista = str(ev.get("artista") or lanc.artista)
         lanc.tipo = str(ev.get("tipo") or lanc.tipo)
@@ -749,6 +943,7 @@ class Atalho:
             if indice != self._fila_indice:
                 self._fila_link_inicio = len(self._lancs)
                 self._fila_delegados_inicio = len(self._delegados)
+                self._fila_falhas_sem_evento_inicio = len(self._falhas_sem_evento)
                 self._feitas_max = 0
                 self._total_max = 0
                 self._anel_n = 0
@@ -794,7 +989,12 @@ class Atalho:
                 return
             todos = list(self._lancs.values())
             do_link = todos[self._fila_link_inicio :] if self.fila_ativa else todos
-            if any(lanc.falhas or lanc.completo is False for lanc in do_link):
+            sem_evento = self._falhas_sem_evento[
+                self._fila_falhas_sem_evento_inicio :
+            ]
+            if sem_evento or any(
+                lanc.falhas or lanc.completo is False for lanc in do_link
+            ):
                 prontas_link = sum(
                     max(
                         lanc.prontas,
@@ -816,6 +1016,23 @@ class Atalho:
             )
             if registro not in self._fila_falharam:
                 self._fila_falharam.append(registro)
+
+    @staticmethod
+    def _total_delegado(fonte: Mapping[str, Any]) -> int:
+        """Total de faixas do delegado, sem inventar faixa da falha.
+
+        Zero explícito é preservado: álbum que falhou antes dos
+        metadados vem com ``total=0`` e ``falhas=1`` (a falha é do
+        álbum, não uma faixa) e somá-la inflava o resumo de 4/4 p/
+        4/5 (devin-ai #158). Só campo omitido/``None`` (JSON antigo
+        sem o campo) infere prontas + falhas.
+        """
+        if fonte.get("total") is not None:
+            return int(fonte.get("total") or 0)
+        prontas = int(fonte.get("prontas") or 0) or (
+            int(fonte.get("novas") or 0) + int(fonte.get("puladas") or 0)
+        )
+        return prontas + int(fonte.get("falhas") or 0)
 
     def registrar_delegado(
         self,
@@ -871,18 +1088,18 @@ class Atalho:
                                 item.get("prontas")
                                 or (int(item.get("novas") or 0) + int(item.get("puladas") or 0))
                             ),
-                            "total": int(item.get("total") or 0)
-                            or (
-                                int(item.get("novas") or 0)
-                                + int(item.get("puladas") or 0)
-                                + int(item.get("falhas") or 0)
-                            ),
+                            "total": self._total_delegado(item),
                             "falhas": int(item.get("falhas") or 0),
                             "faltaram": faltaram,
                             "motivo": motivo_curto(item.get("motivo"))
                             if item.get("motivo")
                             else (faltaram[0]["motivo"] if faltaram else ""),
                             "parcial": bool(item.get("parcial")),
+                            "pastas": pastas_do_json(item.get("pastas")),
+                            "abrir_pasta": bool(
+                                item.get("abrir_pasta")
+                                or (dados or {}).get("abrir_pasta")
+                            ),
                             "ok": bool(item.get("ok", ok)) or bool(
                                 not int(item.get("falhas") or 0)
                                 and not faltaram
@@ -901,18 +1118,15 @@ class Atalho:
                         "novas": int((dados or {}).get("novas") or 0),
                         "puladas": int((dados or {}).get("puladas") or 0),
                         "prontas": int((dados or {}).get("prontas") or 0),
-                        "total": int((dados or {}).get("total") or 0)
-                        or (
-                            int((dados or {}).get("novas") or 0)
-                            + int((dados or {}).get("puladas") or 0)
-                            + int((dados or {}).get("falhas") or 0)
-                        ),
+                        "total": self._total_delegado(dados or {}),
                         "falhas": int((dados or {}).get("falhas") or 0),
                         "faltaram": [],
                         "motivo": motivo_curto((dados or {}).get("motivo"))
                         if (dados or {}).get("motivo")
                         else "",
                         "parcial": bool((dados or {}).get("parcial")),
+                        "pastas": pastas_do_json((dados or {}).get("pastas")),
+                        "abrir_pasta": bool((dados or {}).get("abrir_pasta")),
                         "ok": ok or bool(
                             not int((dados or {}).get("falhas") or 0)
                             and int((dados or {}).get("total") or 0)
@@ -949,6 +1163,9 @@ class Atalho:
             # Só os delegados DESTE link: conclusão anterior não vaza
             # p/ item nativo que falhou antes de anunciar faixas.
             delegados = list(self._delegados[self._fila_delegados_inicio:])
+            sem_evento = list(
+                self._falhas_sem_evento[self._fila_falhas_sem_evento_inicio :]
+            )
         detalhe: dict[str, Any] = {
             "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0, "prontas": 0,
             "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
@@ -984,6 +1201,13 @@ class Atalho:
                 detalhe["tipo"] = str(delegado.get("tipo") or "")
             if not detalhe["motivo"]:
                 detalhe["motivo"] = str(delegado.get("motivo") or "")
+        for nome, motivo in sem_evento:
+            detalhe["falhas"] += 1
+            detalhe["faltaram"].append(
+                {"numero": "", "titulo": nome, "motivo": motivo or "falha no download"}
+            )
+            if not detalhe["motivo"]:
+                detalhe["motivo"] = motivo
         detalhe["completo"] = bool(
             # Vários lançamentos nativos (discografia): álbum que falhou
             # sem anunciar não entra na conta, então não declara completo.
@@ -1005,12 +1229,12 @@ class Atalho:
         mantém o código de erro do programa.
         """
         with self._trava:
-            return bool(self._lancs) or self.fila_ativa
+            return bool(self._lancs or self._falhas_sem_evento) or self.fila_ativa
 
     def problemas(self) -> int:
         """Contador que só sobe: faixas com falha e álbuns incompletos."""
         with self._trava:
-            total = 0
+            total = len(self._falhas_sem_evento)
             for lanc in self._lancs.values():
                 total += len(lanc.falhas)
                 if lanc.completo is False and not lanc.falhas:
@@ -1382,8 +1606,10 @@ class Atalho:
 
     # -- ciclo de vida -----------------------------------------------------
     def iniciar(self) -> None:
-        global _ATIVO
+        global _ATIVO, _RESUMO_EMITIDO
         _ATIVO = self
+        if not self.sessao_externa:
+            _RESUMO_EMITIDO = False
         ui.padrao.espelho = _espelhar
         try:
             self._tarefa = asyncio.get_running_loop().create_task(self._laco())
@@ -1416,9 +1642,21 @@ class Atalho:
         if self.sessao_externa:
             _texto, dados = self.resumo(ok and not interrompida, interrompida)
             if self.com_json:
-                ui.emit_always(json.dumps(dados, separators=(",", ":")))
+                with emissao_final():
+                    ui.emit_always(json.dumps(dados, separators=(",", ":")))
             return
         encerrar_andamento()
+        global _RESUMO_EMITIDO
+        _RESUMO_EMITIDO = True
+        if self.texto_final and not interrompida:
+            with emissao_final():
+                ui.emit_always(self.texto_final)
+            if self._executar is not None:
+                try:
+                    self._executar("progress --done")
+                except Exception as exc:
+                    logger.debug("atalho: progress --done falhou: %s", exc)
+            return
         if self.sem_resumo and not interrompida:
             if self._executar is not None:
                 try:
@@ -1427,7 +1665,8 @@ class Atalho:
                     logger.debug("atalho: progress --done falhou: %s", exc)
             return
         texto, _ = self.resumo(ok and not interrompida, interrompida)
-        ui.emit_always(texto)
+        with emissao_final():
+            ui.emit_always(texto)
         if self._executar is not None:
             try:
                 self._executar("progress --done")
@@ -1516,6 +1755,9 @@ class Atalho:
             sessao = dict(self._sessao)
             delegados = list(self._delegados)
             falharam = list(self._fila_falharam)
+            sem_evento = list(self._falhas_sem_evento)
+            avisos = list(self.avisos)
+            avisos_extra = self._avisos_extra
         grupos: dict[str, list[_Lancamento]] = {
             "Álbum": [],
             "Playlist": [],
@@ -1533,13 +1775,32 @@ class Atalho:
         puladas = sum(e["puladas"] for e in estat.values()) + sum(
             int(d.get("puladas") or 0) for d in delegados
         )
-        falhas = sum(e["falhas"] for e in estat.values()) + sum(
-            d["falhas"] for d in delegados
+        falhas = (
+            sum(e["falhas"] for e in estat.values())
+            + sum(d["falhas"] for d in delegados)
+            + len(sem_evento)
         )
+        # Resultado real ``ok=False`` sem falha contada (lançamento que
+        # falhou fora dos eventos e sem registro próprio): conta uma,
+        # nunca vira sucesso só porque os que anunciaram terminaram --
+        # o código de saída especial do Atalho (0 p/ o iOS mostrar o
+        # resumo) é separado do resultado (devin-ai #158).
+        falha_nao_contada = bool(
+            not ok
+            and not falhas
+            and not falharam
+            and not self.erro_fatal
+            and (lancs or delegados or sem_evento)
+        )
+        if falha_nao_contada:
+            falhas = 1
         todos_ok = (
-            all(e["bom"] for e in estat.values())
+            ok
+            and all(e["bom"] for e in estat.values())
             and all(d["ok"] for d in delegados)
             and not falharam
+            and not sem_evento
+            and not self.erro_fatal
         )
         com_programa = self.fila_ativa or bool(delegados)
 
@@ -1575,6 +1836,11 @@ class Atalho:
                         partes.append(_plural(falhas_g, "falha", "falhas"))
                 marca = MARCA_OK if all(e["bom"] for e in est_g) else MARCA_ATENCAO
                 linhas.append(f"{marca} " + " · ".join(partes))
+                # Nome de cada faixa avulsa sob o agregado: o resumo é
+                # só ele, então o nome não pode ficar só no banner.
+                for lanc in itens:
+                    if lanc.nome:
+                        linhas.append(RECUO + _curto(lanc.nome, NOME_MAX))
                 motivos_g = [m for i in itens for m in i.motivos.values()]
                 linhas.extend(self._linhas_falhas(nomes, motivos_g))
             else:
@@ -1630,6 +1896,15 @@ class Atalho:
                     linhas.append(f"{RECUO * 2}motivo: {delegado['motivo']}")
             blocos.append("\n".join(linhas))
 
+        if sem_evento:
+            linhas = [etiqueta_bloco("Álbuns" if len(sem_evento) > 1 else "Álbum")]
+            for nome, motivo in sem_evento:
+                linhas.append(f"{MARCA_ATENCAO} {_curto(nome, NOME_MAX)}")
+                linhas.append(RECUO + "não baixou")
+                if motivo:
+                    linhas.append(f"{RECUO * 2}motivo: {motivo}")
+            blocos.append("\n".join(linhas))
+
         duracao = sessao.get("duracao_s")
         if not isinstance(duracao, (int, float)):
             duracao = self._relogio() - self._inicio
@@ -1661,12 +1936,34 @@ class Atalho:
                     estat[id(lanc)]["falhas"]
                     and estat[id(lanc)]["novas"] + estat[id(lanc)]["puladas"]
                 ),
+                # Destinos efetivos p/ o pai abrir a pasta certa
+                # (``--abrir-pasta`` da rodada; o delegado não abre).
+                "pastas": list(lanc.pastas),
                 "ok": bool(estat[id(lanc)]["bom"]),
             }
             for lanc in lancs
         ] + [
             {chave: valor for chave, valor in delegado.items() if not chave.startswith("_")}
             for delegado in delegados
+        ] + [
+            {
+                "programa": "tidal",
+                "tipo": "Álbum",
+                "nome": nome,
+                "novas": 0,
+                "puladas": 0,
+                "prontas": 0,
+                "total": 0,
+                "falhas": 1,
+                "faltaram": [
+                    {"numero": "", "titulo": nome, "motivo": motivo or "falha no download"}
+                ],
+                "motivo": motivo,
+                "parcial": False,
+                "pastas": [],
+                "ok": False,
+            }
+            for nome, motivo in sem_evento
         ]
         prontas_geral = sum(
             int(item.get("prontas") or 0) for item in itens_json
@@ -1675,27 +1972,51 @@ class Atalho:
         parcial_geral = bool(
             falhas
             and prontas_geral
-            and (total_geral > prontas_geral or any(i.get("parcial") for i in itens_json))
+            and (
+                total_geral > prontas_geral
+                or sem_evento
+                or falha_nao_contada
+                or any(i.get("parcial") for i in itens_json)
+                # Item falho sem faixa contada (álbum delegado sem
+                # metadados, total=0 explícito): parcial sem somar
+                # a falha ao total -- 4/4 prontas, não 4/5
+                # (devin-ai #158).
+                or any(not i.get("ok") for i in itens_json)
+            )
         )
         dados: dict[str, Any] = {
             "ok": bool(
-                (lancs or delegados or self.sem_download)
+                (lancs or delegados or sem_evento or self.sem_download)
                 and todos_ok
                 and not interrompida
-                and (ok or bool(lancs or delegados))
+                and ok
             ),
             "programa": "tidal",
-            "albuns": len(lancs) + len(delegados),
+            "albuns": len(lancs) + len(delegados) + len(sem_evento),
             "novas": novas,
             "puladas": puladas,
             "prontas": prontas_geral,
             "total": total_geral,
             "falhas": falhas,
             "parcial": parcial_geral,
+            # Sem item/motivo (login, link não reconhecido, fila ocupada):
+            # o motivo real recolhido atravessa no JSON interno p/ o
+            # consumidor não cair no genérico "não concluiu".
             "motivo": next(
-                (str(item.get("motivo")) for item in itens_json if item.get("motivo")), ""
+                (str(item.get("motivo")) for item in itens_json if item.get("motivo")),
+                self.erro_fatal
+                or (avisos[0] if avisos and (falhas or (not lancs and not delegados)) else ""),
             ),
             "itens": itens_json,
+            # Destinos efetivos + pedido de abrir desta rodada: o pai
+            # (fila única/udl) abre só as pastas deste item quando o
+            # pedido veio da flag guardada/config do perfil do dono.
+            # Sem lançamento (``--tag-only``), a raiz do perfil entra.
+            "pastas": pastas_do_json(
+                [p for item in itens_json for p in item.get("pastas") or []]
+                + (self.pastas_sem_lancamento if not itens_json else [])
+            ),
+            "abrir_pasta": bool(self.pedido_abrir_pasta),
         }
         if self.fila_ativa:
             dados["fila"] = {
@@ -1704,7 +2025,7 @@ class Atalho:
                 "parciais": self._fila_parciais,
             }
 
-        if not lancs and not delegados:
+        if not lancs and not delegados and not sem_evento:
             if self.modo_retry and falharam:
                 cabeca = [f"{MARCA_ATENCAO} Retry · 0 de {len(falharam)} link(s) completos"]
             elif self.modo_retry and interrompida:
@@ -1760,6 +2081,40 @@ class Atalho:
                 2 if (lancs or delegados) else len(cabeca),
                 f"{'Retry' if self.modo_retry else 'Fila'}: {texto_fila}"
             )
+        if avisos:
+            # Aviso que só repete a faixa/motivo já no bloco do item (ou o
+            # nome/motivo do link falho) não duplica no resumo.
+            titulos_falha = [
+                nome.partition(" ")[2] or nome
+                for lanc in lancs
+                for nome in lanc.falhas.values()
+            ] + [nome for _link, _prog, nome, _motivo in falharam if nome] + [
+                nome for nome, _motivo in sem_evento if nome
+            ]
+            motivos_falha = [
+                motivo.partition("(")[0].strip().lower()
+                for lanc in lancs
+                for motivo in lanc.motivos.values()
+            ] + [motivo.lower() for _l, _p, _n, motivo in falharam if motivo] + [
+                motivo.lower() for _nome, motivo in sem_evento if motivo
+            ]
+            mostrar = [
+                aviso
+                for aviso in avisos
+                if not any(titulo and titulo in aviso for titulo in titulos_falha)
+                and not any(
+                    motivo and motivo in aviso.lower() for motivo in motivos_falha
+                )
+            ]
+            if mostrar:
+                bloco_avisos = [etiqueta("Avisos")]
+                bloco_avisos.extend(
+                    f"{MARCA_ATENCAO} {aviso}" for aviso in mostrar[:AVISOS_NO_RESUMO]
+                )
+                restantes = len(mostrar) - AVISOS_NO_RESUMO + avisos_extra
+                if restantes > 0:
+                    bloco_avisos.append(f"{RECUO}… e mais {restantes}")
+                blocos.append("\n".join(bloco_avisos))
         if falharam:
             bloco = [etiqueta("Links que falharam")]
             for link, programa, nome, motivo in falharam[:FALHAS_POR_ALBUM]:
@@ -1796,10 +2151,156 @@ class Atalho:
 # `dataclasses.asdict`, que não pode copiar um objeto com thread e trava).
 _ATIVO: Atalho | None = None
 
+# Coleta de avisos desde a partida do comando (antes de `preparar` criar o
+# Atalho: config/login/blacklist já podem avisar). Profundidade porque o
+# delegado no mesmo processo chama o `async_main` do dono aninhado.
+_COLETA_PROFUNDIDADE = 0
+_PENDENTES: list[str] = []
+_RESUMO_EMITIDO = False
+_EMITINDO_FINAL = 0
+# Destinos efetivos de itens delegados da rodada (subprocesso ou no
+# processo: os eventos deles não chegam ao coletor do cli), com o
+# escopo do pedido de abrir POR ITEM: ``_DESTINOS_EXTERNOS`` guarda
+# as pastas de todos os delegados (pedido da rodada abre todas) e
+# ``_DESTINOS_EXTERNOS_ABRIR`` só as dos itens que pediram por si
+# (flag guardada no item ou config do perfil do dono) -- um item com
+# ``--abrir-pasta`` guardada não abre as pastas dos outros itens da
+# fila/retry. O cli limpa no início da rodada externa e lê no fim,
+# antes do resumo; o delegado em sessão externa não limpa nem abre
+# (quem abre é o pai, uma vez, deduplicado).
+_DESTINOS_EXTERNOS: list[str] = []
+_DESTINOS_EXTERNOS_ABRIR: list[str] = []
+_DELEGADO_SEM_PASTA = False
+_DELEGADO_SEM_PASTA_ABRIR = False
+
+
+def limpar_destinos_externos() -> None:
+    global _DELEGADO_SEM_PASTA, _DELEGADO_SEM_PASTA_ABRIR
+    _DESTINOS_EXTERNOS.clear()
+    _DESTINOS_EXTERNOS_ABRIR.clear()
+    _DELEGADO_SEM_PASTA = False
+    _DELEGADO_SEM_PASTA_ABRIR = False
+
+
+def registrar_destinos_externos(
+    pastas: Any, *, abrir: bool = False, esperado: bool = True
+) -> None:
+    """Registra as pastas de UM item delegado, com o escopo dele.
+
+    ``abrir``: o pedido veio do próprio item (flag guardada/config
+    do dono), então só as pastas dele abrem sem pedido da rodada.
+    ``esperado``: o item baixou algo (ok ou parcial com prontas) e
+    devia informar ``pastas``; sem pasta nesse caso o pai avisa em
+    vez de inventar a raiz dele como destino do delegado. Item que
+    falhou sem baixar nada não gera aviso de pasta.
+    """
+    global _DELEGADO_SEM_PASTA, _DELEGADO_SEM_PASTA_ABRIR
+    destinos = pastas_do_json(pastas)
+    if not destinos and esperado:
+        _DELEGADO_SEM_PASTA = True
+        if abrir:
+            _DELEGADO_SEM_PASTA_ABRIR = True
+    for pasta in destinos:
+        if pasta not in _DESTINOS_EXTERNOS:
+            _DESTINOS_EXTERNOS.append(pasta)
+        if abrir and pasta not in _DESTINOS_EXTERNOS_ABRIR:
+            _DESTINOS_EXTERNOS_ABRIR.append(pasta)
+
+
+def destinos_externos() -> tuple[list[str], list[str], bool, bool]:
+    """Destinos dos delegados, com escopo por item.
+
+    ``(pastas de todos, pastas só dos que pediram abrir, algum
+    delegado sem pasta, delegado que pediu abrir sem pasta)``.
+    """
+    return (
+        list(_DESTINOS_EXTERNOS),
+        list(_DESTINOS_EXTERNOS_ABRIR),
+        _DELEGADO_SEM_PASTA,
+        _DELEGADO_SEM_PASTA_ABRIR,
+    )
+
 
 def ativo() -> Atalho | None:
     """O modo atalho em andamento (ou None). Usado pela cola com a fila."""
     return _ATIVO
+
+
+def registrar_falha_sem_evento(nome: Any, motivo: Any = "") -> None:
+    """Falha de lançamento antes de evento, no Atalho ativo (se houver).
+
+    Fora do Atalho é no-op: o terminal já viu o erro e o código de
+    saída diz a falha. Dentro, o registro impede o resumo/JSON de
+    fechar completo só com os lançamentos que anunciaram.
+    """
+    if _ATIVO is not None:
+        _ATIVO.registrar_falha_sem_evento(nome, motivo)
+
+
+def coletando() -> bool:
+    """True durante um comando de download em modo Atalho (coleta ligada)."""
+    return _COLETA_PROFUNDIDADE > 0 or _ATIVO is not None
+
+
+def esquecer_resumo_emitido() -> None:
+    """Nova execução no mesmo processo: o resumo anterior não cala o erro."""
+    global _RESUMO_EMITIDO
+    _RESUMO_EMITIDO = False
+
+
+def resumo_emitido() -> bool:
+    """True se o resumo/texto final já saiu nesta rodada do Atalho."""
+    return _RESUMO_EMITIDO
+
+
+def emitindo_final() -> bool:
+    """True só enquanto o resumo/JSON/texto final está sendo emitido."""
+    return _EMITINDO_FINAL > 0
+
+
+@contextlib.contextmanager
+def emissao_final():
+    """Marca a emissão do resultado final (a fachada `ui` não suprime)."""
+    global _EMITINDO_FINAL
+    _EMITINDO_FINAL += 1
+    try:
+        yield
+    finally:
+        _EMITINDO_FINAL -= 1
+
+
+def iniciar_coleta() -> None:
+    """Liga a coleta de avisos da rodada (cli, ao reconhecer o Atalho)."""
+    global _COLETA_PROFUNDIDADE, _RESUMO_EMITIDO
+    if _COLETA_PROFUNDIDADE == 0:
+        _PENDENTES.clear()
+        _RESUMO_EMITIDO = False
+    _COLETA_PROFUNDIDADE += 1
+
+
+def encerrar_coleta() -> None:
+    """Desliga a coleta; sem resumo (erro antes de baixar), os avisos
+    recolhidos são o texto final único -- nunca linhas intermediárias
+    antes de um resumo que não veio."""
+    global _COLETA_PROFUNDIDADE
+    if _COLETA_PROFUNDIDADE > 0:
+        _COLETA_PROFUNDIDADE -= 1
+    if _COLETA_PROFUNDIDADE or _ATIVO is not None:
+        return
+    pendentes = list(_PENDENTES)
+    _PENDENTES.clear()
+    if pendentes and not _RESUMO_EMITIDO:
+        ui.emit_always("\n".join(pendentes))
+
+
+def registrar_pendente(texto: Any) -> None:
+    """Aviso/erro intermediário: vai p/ o Atalho ativo ou p/ a coleta."""
+    if _ATIVO is not None:
+        _ATIVO.registrar_aviso(texto)
+        return
+    for linha in limpar_aviso(texto):
+        if linha not in _PENDENTES and len(_PENDENTES) < AVISOS_MAX:
+            _PENDENTES.append(linha)
 
 
 def _espelhar(texto: Any) -> None:
@@ -1848,6 +2349,9 @@ def preparar(
             or getattr(arguments, "tag_only", False)
         ),
     )
+    for linha in list(_PENDENTES):
+        atalho.registrar_aviso(linha)
+    _PENDENTES.clear()
     if not automacao_ativa:
         events.reiniciar()
     progresso_bytes.reiniciar()

@@ -76,9 +76,28 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
   álbum/playlist/artista e baixa só as músicas (espelho do
   `--so-videos`; os dois juntos é erro claro). Vídeo direto com
   `--sem-videos` avisa e não baixa.
-- `tidal-dl dl URL --abrir-pasta` — abre o destino no gerenciador de
-  arquivos ao terminar (Explorer/`open`/`xdg-open`/`termux-open`; no
-  iOS avisa que não há rota e mostra o caminho).
+- `tidal-dl dl URL --abrir-pasta` — abre o destino **efetivo** de cada
+  lançamento no gerenciador de arquivos ao terminar
+  (Explorer/`open`/`xdg-open`/`termux-open`; no iOS avisa que não há
+  rota e mostra o caminho): vídeo direto abre a pasta de vídeos mesmo
+  sem `--so-videos`, álbum misto abre músicas e vídeos,
+  `--playlist-as-albums` abre a playlist e as pastas finais dos
+  álbuns, e fila/retry (`dl @fila`, `fila baixar --abrir-pasta`,
+  `retry --abrir-pasta`) abrem onde cada item caiu, nativo ou
+  delegado (subprocesso, no mesmo processo, outro programa/perfil:
+  o pai captura o JSON interno do delegado também no terminal e
+  abre uma vez, deduplicado e colapsando subpastas). Escopo do
+  pedido: flag/config da rodada abre todos os itens; flag guardada
+  num item (ou `abrir_pasta = true` no config do dono) abre só as
+  pastas daquele item. Retry sem falhos, fila vazia e rodada que
+  não baixou nada não abrem a raiz configurada (só o `--tag-only`
+  usa a raiz de áudio, por processar sem emitir lançamento e só
+  reaplicar tags em música — `--so-videos` guardada no item não
+  troca p/ a raiz de vídeos; na fila, o `--tag-only` abre a raiz
+  de áudio do perfil ativo junto com a pasta do delegado de
+  outro perfil). Comando manual do dono
+  (`ULTRA_DL_TIDAL_CMD`/`ULTRA_DL_QOBUZ_CMD`) com caminho Windows
+  (`C:\...\tdl.bat`) é lido na regra do Windows, sem perder as barras.
 - `tidal-dl dl URL --notificar` ou `notificar = true` no config —
   notificação do sistema ao fim, só com opt-in explícito.
 - `tidal-dl config backup [DESTINO]` — cópia do `config.ini` sem
@@ -96,16 +115,12 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
 
 ## CI Windows/macOS
 
-O app do GitHub não grava em `.github/workflows/`, então o workflow
-nasceu como modelo colável em
+O workflow está ativo em `.github/workflows/tests-crossplatform.yml`
+desde 2026-12-21 (Windows em PR/push; macOS só semanal/manual,
+Python 3.10/3.13, `-ra --tb=short`, artefato JUnit só na falha com
+retenção de 7 dias) e o modelo em
 [`docs/ci-colavel/tests-crossplatform.yml`](ci-colavel/tests-crossplatform.yml)
-e foi colado/ativado em 2026-12-21 como
-`.github/workflows/tests-crossplatform.yml` (Windows + macOS arm64
-`macos-latest`, Python 3.10/3.13, `-ra --tb=short`, artefato JUnit
-com `always()`). Modelo e workflow ativo são idênticos no conteúdo
-que roda; só o cabeçalho de comentário do modelo foi corrigido
-(PR #122, 2026-12-22 — o antigo dizia "enquanto não colar, ele NÃO
-roda") e falta colar esse cabeçalho no workflow ativo para os dois
-voltarem a ficar byte a byte (passo do Eduardo, só comentário,
-nenhum job muda; ver `docs/ci-colavel/README.md`). Aparelho
-Windows/macOS real continua pendente — o CI é runner, não aparelho.
+é idêntico byte a byte ao ativo, cabeçalho incluído (teste de
+sincronia reprova divergência; ver `docs/ci-colavel/README.md`).
+Aparelho Windows/macOS real continua pendente — o CI é runner, não
+aparelho.

@@ -36,15 +36,20 @@ significado com um `v` novo. É esse objeto que o webhook recebe no corpo.
 | `sessao_iniciada` | começo | `comando`, `versao` |
 | `lancamento_iniciado` | primeira vez que um lançamento entra (uma por pasta e por execução) | `pasta`, `tipo`, `titulo`, `artista`, `id`, `faixas` |
 | `faixa` | cada faixa/vídeo termina | `pasta`, `numero`, `id`, `titulo`, `artista`, `situacao`, `motivo`, `nova` |
-| `lancamento_concluido` | fim de um álbum, faixa avulsa, playlist ou vídeo | `pasta`, `tipo`, `tipo_lancamento`, `titulo`, `artista`, `id`, `url`, `completo`, `resumo`, `faixas_novas`, `qualidade` |
+| `lancamento_concluido` | fim de um álbum, faixa avulsa, playlist ou vídeo | `pasta`, `pastas` (destinos efetivos: principal e, fora dela, a dos vídeos do álbum misto e as pastas finais dos álbuns no `--playlist-as-albums`), `tipo`, `tipo_lancamento`, `titulo`, `artista`, `id`, `url`, `completo`, `resumo`, `faixas_novas`, `qualidade` |
 | `sessao_concluida` | fim | `ok`, `interrompida`, `duracao_s`, `lancamentos`, `lancamentos_incompletos`, `faixas_novas`, `faixas_falhas`, `faixas_puladas` |
 
 - `tipo`: `album`, `track`, `playlist` ou `video`; `tipo_lancamento`: `Album`,
   `EP`, `Single`, `Playlist` ou `Video`.
 - `situacao` da faixa: `concluido`, `pulada`, `falha`.
-- Evento interno `faixa_fase` (`pasta`, `numero`, `id`, `titulo`, `fase`,
-  `detalhe`; fases `baixando`, `letra`, `tags`, `esperando`...): só os
-  assinantes internos recebem (alimenta o banner de 32 caracteres do
+- Eventos internos `faixa_fase` e `espera_demora` (do banner do
+  Atalho; não vão ao NDJSON nem aos hooks): `faixa_fase` leva `pasta`,
+  `numero`, `id`, `titulo`, `fase`, `detalhe` (fases `baixando`,
+  `letra`, `tags`, `esperando`...); `espera_demora` avisa espera longa
+  (motivo/serviço/tentativa/prazo, sem token nem URL com query) p/ a
+  tela de espera de até 32 caracteres; `TIDAL_DL_DEMORA=off` não emite
+  nem este evento interno. Só os assinantes internos
+  recebem (alimenta o banner de 32 caracteres do
   Atalho com a faixa em voo e a fase dela); não vai ao NDJSON de
   `--events` nem aos hooks. O JSON interno do Atalho
   (`--atalho-json`, canal entre programas) traz por item nome, X/Y

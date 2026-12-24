@@ -107,7 +107,6 @@ import json
 import logging
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -399,11 +398,31 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
     detalhe: dict[str, Any] = {
         "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0, "prontas": 0,
         "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
-        "completo": False, "login_expirado": False,
+        "completo": False, "login_expirado": False, "pastas": [],
+        "abrir_pasta": False,
     }
     if not isinstance(dados, dict):
         return detalhe
     itens = [i for i in dados.get("itens") or [] if isinstance(i, dict)] if isinstance(dados.get("itens"), list) else []
+    # Destinos efetivos do delegado (``--abrir-pasta`` da rodada): sem
+    # eles o pai abriria a raiz configurada dele, não onde o item caiu
+    # (vídeo direto mora na raiz de vídeo mesmo sem ``--so-videos``).
+    for fonte_pastas in [*itens, dados]:
+        bruto = fonte_pastas.get("pastas")
+        if isinstance(bruto, list):
+            for pasta in bruto:
+                texto = "".join(
+                    c for c in str(pasta or "") if c >= " " and c != "\x7f"
+                ).strip()
+                if texto and texto not in detalhe["pastas"]:
+                    detalhe["pastas"].append(texto)
+    # Pedido de abrir vindo do dono (flag guardada no item ou
+    # ``abrir_pasta = true`` no config do perfil dele): em sessão
+    # externa o delegado não abre, quem abre é o pai -- só as pastas
+    # DESTE item, nunca as dos outros da rodada.
+    detalhe["abrir_pasta"] = bool(dados.get("abrir_pasta")) or any(
+        bool(item.get("abrir_pasta")) for item in itens
+    )
     fonte = itens[0] if len(itens) == 1 else dados
     if len(itens) > 1:  # discografia/playlist de álbuns: soma, nome do 1º
         detalhe["nome"] = _texto_puro(itens[0].get("nome"))
@@ -424,10 +443,40 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
         detalhe["motivo"] = _motivo_curto(fonte.get("motivo") or "")
     if not detalhe["prontas"]:
         detalhe["prontas"] = detalhe["novas"] + detalhe["ja_estavam"]
-    if not detalhe["total"] and detalhe["prontas"] and detalhe["faltaram"]:
+    # Zero explícito é preservado (álbum sem metadados: total=0 e a
+    # falha é do álbum, não uma faixa -- somá-la inflava o total,
+    # devin-ai #158); só campo omitido/None infere prontas+faltaram.
+    total_omitido = any(
+        fonte_total.get("total") is None
+        for fonte_total in (itens if itens else [dados])
+    )
+    if (
+        total_omitido
+        and not detalhe["total"]
+        and detalhe["prontas"]
+        and detalhe["faltaram"]
+    ):
         detalhe["total"] = detalhe["prontas"] + len(detalhe["faltaram"])
     if not detalhe["falhas"] and detalhe["faltaram"]:
         detalhe["falhas"] = len(detalhe["faltaram"])
+    if not detalhe["motivo"] and dados.get("motivo"):
+        detalhe["motivo"] = _motivo_curto(dados.get("motivo") or "")
+    # Discografia (vários itens) com ``ok: false`` explícito do dono e
+    # nenhum item falho na conta: algum lançamento falhou antes de
+    # emitir evento e ficou fora da contagem -- a conta dos que
+    # terminaram NÃO fecha o link (devin-ai #158: a fila removia a
+    # discografia incompleta e o retry perdia o que faltou). Um item
+    # só 13/13 continua completo mesmo com ok false (falso erro do
+    # código de saída, caso real do Atalho).
+    if (
+        dados.get("ok") is False
+        and len(itens) > 1
+        and not detalhe["falhas"]
+        and not detalhe["faltaram"]
+    ):
+        detalhe["falhas"] = 1
+        if not detalhe["motivo"]:
+            detalhe["motivo"] = _motivo_curto(dados.get("motivo") or "")
     detalhe["completo"] = bool(
         (len(itens) <= 1 or all(i.get("ok") for i in itens))
         and not detalhe["falhas"]
@@ -2366,6 +2415,27 @@ _INFO_PROGRAMA = {
 }
 
 
+def _dividir_comando_manual(manual: str, *, windows: bool | None = None) -> list[str]:
+    """Argv do ``ULTRA_DL_<PROGRAMA>_CMD`` na regra do sistema.
+
+    No Windows o shlex POSIX comia as barras de
+    ``C:\\Users\\...\\tdl-falso.bat`` e o delegado de outro perfil
+    nascia com comando inexistente (CI Windows do #158, os dois
+    Pythons; no Linux o mesmo teste passava). A regra é a da ponte
+    cross-platform (``CommandLineToArgvW`` simplificada).
+    """
+    from tidal_dl.compatibilidade.plataforma import dividir_comando
+
+    if windows is None and re.match(r'^(?:"?[A-Za-z]:[\\/]|\\\\)', manual):
+        # Caminho com cara de Windows (unidade/UNC) usa a regra dele em
+        # qualquer sistema: config copiada não perde as barras.
+        windows = True
+    try:
+        return dividir_comando(manual, windows=windows)
+    except ValueError:
+        return manual.split()
+
+
 def comando_do_programa(programa: str) -> list[str] | None:
     """Como chamar o programa dono, ou None se ele não está instalado.
 
@@ -2376,10 +2446,7 @@ def comando_do_programa(programa: str) -> list[str] | None:
     info = _INFO_PROGRAMA[programa]
     manual = os.environ.get(str(info["env"]), "").strip()
     if manual:
-        try:
-            partes = shlex.split(manual)
-        except ValueError:
-            partes = manual.split()
+        partes = _dividir_comando_manual(manual)
         if partes:
             return partes
     comandos = info["comandos"]
@@ -2470,8 +2537,33 @@ def _argv_delegado(
     return argv
 
 
+def _motivo_da_saida(*textos: str) -> str:
+    """Motivo real da saída capturada do delegado (sem JSON p/ ler).
+
+    Barras tqdm, JSON, ANSI, caixa e traceback nunca atravessam: só a
+    última linha legível de erro/aviso, limpa de URL com query/token.
+    """
+    candidatas: list[str] = []
+    for texto in textos:
+        for bruta in _ANSI.sub("", str(texto or "")).splitlines():
+            linha = " ".join(_CONTROLE.sub(" ", bruta).split()).strip(" │├└╭╮╰╯─━═║")
+            if len(linha) < 3:
+                continue
+            if re.search(r"\d{1,3}\s*%\s*\|.*\|", linha):
+                continue  # barra tqdm/SimpleBar
+            if linha.startswith(("{", "[")) and linha.endswith(("}", "]")) and ":" in linha:
+                continue  # JSON interno
+            if linha.startswith(("Traceback", 'File "', "File '")):
+                continue
+            candidatas.append(linha)
+    for linha in reversed(candidatas):
+        if re.search(r"(?i)erro|falh|login|configura|não|nao|indispon|ocupad", linha):
+            return _motivo_curto(re.sub(r"^\[[!+*\-]\]\s*", "", linha))
+    return _motivo_curto(candidatas[-1]) if candidatas else ""
+
+
 def _resultado_delegacao(
-    programa: str, codigo: int, dados: dict[str, Any] | None
+    programa: str, codigo: int, dados: dict[str, Any] | None, motivo_saida: str = ""
 ) -> dict[str, Any]:
     """Resultado da delegação, com parcial como estado próprio.
 
@@ -2492,7 +2584,11 @@ def _resultado_delegacao(
     motivo = ""
     if not ok:
         nome_programa = _INFO_PROGRAMA[programa]["nome"]
-        detalhe_txt = str((dados or {}).get("motivo") or "").strip() or str(detalhe["motivo"])
+        detalhe_txt = (
+            str((dados or {}).get("motivo") or "").strip()
+            or str(detalhe["motivo"])
+            or motivo_saida
+        )
         if detalhe["faltaram"] or detalhe["login_expirado"]:
             motivo = motivo_do_detalhe(detalhe, programa)
         elif parcial and total:
@@ -2569,7 +2665,102 @@ def delegar(
         ) from exc
     codigo = int(getattr(resultado, "returncode", 1))
     dados = _json_da_saida(getattr(resultado, "stdout", "") or "") if atalho else None
-    return _resultado_delegacao(programa, codigo, dados)
+    motivo_saida = ""
+    if atalho and dados is None and codigo != 0:
+        motivo_saida = _motivo_da_saida(
+            getattr(resultado, "stderr", "") or "", getattr(resultado, "stdout", "") or ""
+        )
+    return _resultado_delegacao(programa, codigo, dados, motivo_saida)
+
+
+_CAMPOS_UI = (
+    "quiet", "verbose", "_cor_forcada", "_unicode_forcado", "espelho",
+    "ui_mode", "layout_interativo", "estilo_caixa", "teto_caixa",
+    "_largura", "_accent_base", "_pending_status", "_ultima_linha_vazia",
+)
+
+
+def _foto_saida() -> dict[str, Any]:
+    """Foto da saída do consumidor (UI/logging/demora/coleta do Atalho).
+
+    O delegado no mesmo processo reconfigura tudo isso (quiet, cor,
+    logging silenciado, superfície da demora, coleta): sem restaurar, o
+    resumo do consumidor some ou o próximo item herda o modo do filho.
+    """
+    foto: dict[str, Any] = {}
+    try:
+        from tidal_dl import ui as _ui
+
+        foto["ui"] = {campo: getattr(_ui.padrao, campo, None) for campo in _CAMPOS_UI}
+    except Exception:
+        foto["ui"] = {}
+    try:
+        raiz = logging.getLogger()
+        foto["logging"] = (list(raiz.handlers), raiz.level)
+    except Exception:
+        foto["logging"] = None
+    try:
+        from tidal_dl.auxiliares import demora as _demora
+
+        config = _demora.vigia_padrao().config
+        foto["demora"] = dict(vars(config))
+    except Exception:
+        foto["demora"] = None
+    try:
+        from tidal_dl.auxiliares import atalho as _atalho_mod
+
+        foto["coleta"] = (
+            _atalho_mod._COLETA_PROFUNDIDADE,
+            list(_atalho_mod._PENDENTES),
+            _atalho_mod._RESUMO_EMITIDO,
+            _atalho_mod._EMITINDO_FINAL,
+        )
+    except Exception:
+        foto["coleta"] = None
+    return foto
+
+
+def _restaurar_saida(foto: dict[str, Any]) -> None:
+    if not foto:
+        return
+    try:
+        from tidal_dl import ui as _ui
+
+        for campo, valor in (foto.get("ui") or {}).items():
+            setattr(_ui.padrao, campo, valor)
+    except Exception:
+        pass
+    if foto.get("logging") is not None:
+        try:
+            handlers, nivel = foto["logging"]
+            raiz = logging.getLogger()
+            for handler in list(raiz.handlers):
+                raiz.removeHandler(handler)
+            for handler in handlers:
+                raiz.addHandler(handler)
+            raiz.setLevel(nivel)
+        except Exception:
+            pass
+    if foto.get("demora") is not None:
+        try:
+            from tidal_dl.auxiliares import demora as _demora
+
+            config = _demora.vigia_padrao().config
+            for campo, valor in foto["demora"].items():
+                setattr(config, campo, valor)
+        except Exception:
+            pass
+    if foto.get("coleta") is not None:
+        try:
+            from tidal_dl.auxiliares import atalho as _atalho_mod
+
+            profundidade, pendentes, resumo, emitindo = foto["coleta"]
+            _atalho_mod._COLETA_PROFUNDIDADE = profundidade
+            _atalho_mod._PENDENTES[:] = pendentes
+            _atalho_mod._RESUMO_EMITIDO = resumo
+            _atalho_mod._EMITINDO_FINAL = emitindo
+        except Exception:
+            pass
 
 
 async def delegar_no_processo(
@@ -2604,6 +2795,7 @@ async def delegar_no_processo(
     env_antigo = dict(os.environ)
     argv_antigo = list(sys.argv)
     foto: dict[str, Any] = {}
+    foto_saida = _foto_saida()
     if programa == PROGRAMA_TIDAL:
         # Delegação a si mesmo: o filho mexe nos globais do consumidor.
         try:
@@ -2688,8 +2880,12 @@ async def delegar_no_processo(
                     pass
             for campo, valor in foto["eventos"].items():
                 setattr(estado, campo, valor)
+        _restaurar_saida(foto_saida)
     dados = _json_da_saida(saida.getvalue()) if atalho else None
-    return _resultado_delegacao(programa, codigo, dados)
+    motivo_saida = ""
+    if atalho and dados is None and codigo != 0:
+        motivo_saida = _motivo_da_saida(erros.getvalue(), saida.getvalue())
+    return _resultado_delegacao(programa, codigo, dados, motivo_saida)
 
 
 # ----------------------------------------------------------------------------
@@ -3179,6 +3375,23 @@ def flag_que_nao_baixa(flags: Iterable[str]) -> str:
         if re.fullmatch(r"-[vVh]+", texto) and ("h" in texto or "V" in texto):
             return texto
     return ""
+
+
+def pede_abrir_pasta(flags: Iterable[str]) -> bool:
+    """O item guardou ``--abrir-pasta`` (aceita abreviação do argparse)?
+
+    O `dl` do dono aceita prefixo inequívoco (`--abrir-p`); o pai
+    precisa reconhecer o mesmo pedido p/ capturar o JSON do delegado
+    e abrir só as pastas deste item. Prefixo curto demais (`--ab`)
+    não conta: no dono ele pode ser ambíguo com outra opção.
+    """
+    for flag in flags:
+        nome = str(flag).partition("=")[0]
+        if nome == "--abrir-pasta" or (
+            len(nome) >= len("--abrir") and "--abrir-pasta".startswith(nome)
+        ):
+            return True
+    return False
 
 
 def tem_destino_guardado(flags: Iterable[str], *nomes: str) -> bool:

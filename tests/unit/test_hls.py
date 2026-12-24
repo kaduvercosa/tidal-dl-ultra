@@ -281,3 +281,34 @@ def test_download_hls_falta_cryptography_da_mensagem_clara(tmp_path, monkeypatch
     backend.files["https://cdn/seg0.ts"] = os.urandom(32)
     with pytest.raises(hls.MissingDependencyError, match="cryptography"):
         run(hls.download_hls(client, "https://cdn/media.m3u8", str(tmp_path / "v.ts"), retries=2))
+
+
+@pytest.mark.parametrize("cenario", ["abertura", "init"])
+def test_download_hls_falha_abertura_ou_init_recolhe_barra(tmp_path, cenario):
+    """Devin-ai #158: falha ao abrir/init não deixa o vigia da barra ativo."""
+    from fakes import jresp
+
+    client, _backend = make_client(lambda *a: jresp({}, 404))
+    playlist = hls.MediaPlaylist(
+        segments=[hls.Segment("https://cdn/seg0.ts", 0)],
+        init_url="https://cdn/init.mp4" if cenario == "init" else None,
+    )
+    dest = (
+        str(tmp_path / "sem-pasta" / "v.ts")
+        if cenario == "abertura"
+        else str(tmp_path / "v.ts")
+    )
+    bar = type(
+        "B", (), {"update": lambda self, n=1: None, "set_postfix_str": lambda self, t: None}
+    )()
+
+    async def rodar():
+        with pytest.raises((OSError, PermanentDownloadError)):
+            await hls.download_hls(
+                client, "https://cdn/media.m3u8", dest, bar=bar, playlist=playlist
+            )
+        atual = asyncio.current_task()
+        pendentes = [t for t in asyncio.all_tasks() if t is not atual and not t.done()]
+        assert pendentes == []
+
+    run(rodar())

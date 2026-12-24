@@ -1,0 +1,48 @@
+name: Ruff
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Push novo no mesmo PR cancela o run do head substituído: sem baixar
+# e instalar tudo de novo por um commit que já não é o head. Push na
+# branch padrão, tag, schedule e workflow_dispatch nunca cancelam
+# (grupo único por run). Mesmo desenho do tests-crossplatform.yml.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Ruff
+        # Sem atualizar o pip: o do setup-python basta para o ruff.
+        run: python -m pip install ruff
+
+      - name: Compile all Python modules
+        run: python -m compileall -q tidal_dl tests
+
+      # Política declarada no pyproject.toml ([tool.ruff.lint]:
+      # E,W,F,B,I, ignorando só E501), varrendo o repositório inteiro.
+      # Sem `ruff format --check` por enquanto (churn grande); a
+      # formatação continua no workflow manual ruff-autofix.
+      - name: Lint whole repository
+        run: ruff check .
