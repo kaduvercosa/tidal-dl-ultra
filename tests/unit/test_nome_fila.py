@@ -75,7 +75,7 @@ def _abrir_com(dados, pedidos=None):
 
 def _com_login(monkeypatch):
     monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
-    monkeypatch.setattr(fila, "_ler_credenciais", lambda: ("tok", "BR"))
+    monkeypatch.setattr(fila, "_ler_credenciais", lambda perfil=None: ("tok", "BR"))
 
 
 # -- buscar_nome: prazo total, sanitização, tipos ----------------------------
@@ -336,7 +336,7 @@ def _dono_falso(monkeypatch, nome="Artista — Disco"):
     monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
     consultas = []
 
-    def buscar(link, timeout):
+    def buscar(link, timeout, **kwargs):
         consultas.append(link)
         return nome
 
@@ -400,7 +400,7 @@ def test_retry_simular_consulta_e_grava_nome(f, monkeypatch, capsys):
     # Sem nome do dono: motivo curto na tela, sem travar.
     outra = fila.Fila(str(f.dir) + "-2")
     outra.registrar_falho(ALBUM, "rede caiu")
-    def sem_login(link, timeout):
+    def sem_login(link, timeout, **kwargs):
         fila._registrar_erro("sem login neste perfil (rode: tidal-dl login)")
         return None
 
@@ -420,7 +420,7 @@ def test_orcamento_do_comando_nome(f, monkeypatch, capsys):
     monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
     monkeypatch.setattr(fila, "LISTAR_ORCAMENTO_S", 0.3)
 
-    def lento(link, timeout):
+    def lento(link, timeout, **kwargs):
         time.sleep(min(timeout, 0.2))
         return "Artista — Disco"
 
@@ -457,3 +457,148 @@ def test_detalhe_e_resumo_sanitizam_e_numerico_vale(f):
     texto = fila.resumo_retry_texto(resultado, f, {id(item): detalhe})
     assert "[ TIDAL · PLAYLIST ] ⚠ 2026" in texto
     assert "\x1b" not in texto and "segredo" not in texto
+
+
+# -- revisão devin PR #150: slug por variante, simulação, perfil, marca ------
+
+
+def test_slug_de_cada_variante_do_mesmo_album_qobuz(f):
+    # Link curto primeiro não pode esconder o trecho legível da
+    # variante com slug (e vice-versa): slug é por posição.
+    nomes = f.nomes_dos_links([QOBUZ, QOBUZ_SLUG], rede=False)
+    assert nomes == ["", "Artista Disco"]
+    nomes = f.nomes_dos_links([QOBUZ_SLUG, QOBUZ], rede=False)
+    assert nomes == ["Artista Disco", ""]
+
+
+def test_buscar_nome_sem_permitir_renovar_nao_renova_em_401(monkeypatch):
+    # `retry --simular` só pode atualizar o cache de nomes: 401 não
+    # renova nem grava credencial, degrada com o motivo de sessão.
+    _com_login(monkeypatch)
+    renovacoes = []
+
+    def abrir(pedido, timeout=None):
+        raise urllib.error.HTTPError(pedido.full_url, 401, "x", {}, io.BytesIO(b"{}"))
+
+    nome = fila.buscar_nome(
+        ALBUM,
+        abrir=abrir,
+        renovar=lambda: renovacoes.append(1) or ("tok2", "BR"),
+        permitir_renovar=False,
+    )
+    assert nome is None
+    assert renovacoes == []
+    assert fila.ultimo_erro() == "token expirado; rode tidal-dl login"
+
+
+def test_retry_simular_nao_renova_e_usa_perfil_do_item(f, monkeypatch, capsys):
+    f.registrar_falho(ALBUM, "rede caiu", perfil="casa")
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
+    consultas = []
+
+    def buscar(link, timeout, **kwargs):
+        consultas.append(kwargs)
+        return "Artista — Disco"
+
+    monkeypatch.setattr(fila, "buscar_nome", buscar)
+    assert fila.executar("retry", ["--simular"], f) == 0
+    assert "Artista — Disco" in capsys.readouterr().out
+    assert consultas == [{"perfil": "casa", "permitir_renovar": False}]
+
+
+def test_listar_e_remover_usam_perfil_gravado_no_item(f, monkeypatch, capsys):
+    # Item do perfil `casa` (único com login) visto/removido pelo
+    # perfil padrão: a consulta usa o perfil do item, sem trocar o
+    # ambiente global.
+    f.adicionar(ALBUM, perfil="casa")
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
+    consultas = []
+
+    def buscar(link, timeout, **kwargs):
+        consultas.append(kwargs.get("perfil"))
+        return "Artista — Disco"
+
+    monkeypatch.setattr(fila, "buscar_nome", buscar)
+    assert fila.executar("listar", (), f) == 0
+    assert "Artista — Disco" in capsys.readouterr().out
+    os.remove(os.path.join(f.dir, "nomes.json"))
+    assert fila.executar("remover", [ALBUM], f) == 0
+    assert "Artista — Disco" in capsys.readouterr().out
+    assert consultas == ["casa", "casa"]
+    assert "TIDAL_DL_PROFILE" not in os.environ
+
+
+def test_buscar_nome_perfil_explicito_le_credencial_dele(monkeypatch, tmp_path):
+    # Só o perfil `casa` tem login; o ativo é o padrão. A consulta
+    # com perfil explícito lê a credencial dele (arquivo, sem keyring)
+    # e não muda o perfil ativo do processo.
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
+    monkeypatch.setenv("TIDAL_DL_DISABLE_KEYRING", "1")
+    pasta_casa = tmp_path / "tidal-dl" / "perfis" / "casa"
+    pasta_casa.mkdir(parents=True)
+    (pasta_casa / "credentials.json").write_text(
+        json.dumps({"access_token": "tok-casa", "country_code": "BR"}),
+        encoding="utf-8",
+    )
+    pedidos = []
+    nome = fila.buscar_nome(
+        ALBUM,
+        abrir=_abrir_com({"title": "Disco", "artist": {"name": "Artista"}}, pedidos),
+        perfil="casa",
+    )
+    assert nome == "Artista — Disco"
+    assert pedidos[0][0].headers["Authorization"] == "Bearer tok-casa"
+    assert "TIDAL_DL_PROFILE" not in os.environ
+    # Sem o perfil explícito, o padrão continua sem login.
+    assert fila.buscar_nome(ALBUM) is None
+    assert "sem login" in fila.ultimo_erro()
+
+
+def test_nomes_dos_links_mesmo_link_perfis_diferentes(f, monkeypatch):
+    # Mesmo álbum em dois perfis: sem login no padrão, com login no
+    # `casa` -- a dedup não pode reaproveitar a falha de um no outro.
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
+
+    def buscar(link, timeout, **kwargs):
+        if kwargs.get("perfil") == "casa":
+            return "Artista — Disco"
+        fila._registrar_erro("sem login neste perfil (rode: tidal-dl login)")
+        return None
+
+    monkeypatch.setattr(fila, "buscar_nome", buscar)
+    nomes = f.nomes_dos_links([ALBUM, ALBUM], perfis=["", "casa"])
+    assert nomes == ["", "Artista — Disco"]
+
+
+def test_consumir_falhos_ao_link_assincrono_renova_marca(f, monkeypatch):
+    # Consultas lentas de nome em sequência + delegação que falha sem
+    # suspender (dono ausente no a-Shell) não podem expirar a marca
+    # `ativo`: o callback assíncrono aguarda fora do laço e o
+    # batimento continua renovando.
+    import asyncio
+
+    for n in range(200, 206):
+        f.registrar_falho(f"https://play.qobuz.com/album/{n}", "dono ausente")
+    marcas = []
+    marcar_original = f.marcar_ativo
+
+    def marcar():
+        marcas.append(time.monotonic())
+        marcar_original()
+
+    monkeypatch.setattr(f, "marcar_ativo", marcar)
+
+    async def ao_link(item, posicao, total):
+        # Como o CLI: busca síncrona lenta fora do laço.
+        await asyncio.to_thread(time.sleep, 0.05)
+
+    async def baixar(item, posicao, total):
+        raise RuntimeError("Qobuz não instalado")
+
+    resultado = asyncio.run(
+        fila.consumir_falhos(baixar, f, ao_link=ao_link, batimento=0.01)
+    )
+    assert resultado.links == 6
+    assert len(resultado.falharam) == 6
+    # Marca inicial + renovações durante as consultas lentas.
+    assert len(marcas) >= 5

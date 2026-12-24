@@ -95,6 +95,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib.util
+import inspect
 import json
 import logging
 import os
@@ -483,15 +484,19 @@ def _rede_ligada() -> bool:
     )
 
 
-def _proxy_do_ini() -> str:
-    """`proxy` do config.ini do perfil em uso ("" se não houver)."""
+def _proxy_do_ini(perfil: str | None = None) -> str:
+    """`proxy` do config.ini do perfil ("" se não houver).
+
+    ``perfil`` explícito ("" = padrão) é o gravado no item da fila;
+    ``None`` é o ativo do processo. Nunca troca o ambiente.
+    """
     try:
         import configparser
 
         from tidal_dl.auxiliares.utils import get_config_paths
 
         cfg = configparser.ConfigParser(interpolation=None)
-        cfg.read(get_config_paths()["config_file"], encoding="utf-8")
+        cfg.read(get_config_paths(perfil=perfil)["config_file"], encoding="utf-8")
         secao = "tidal" if cfg.has_section("tidal") else "DEFAULT"
         return cfg.get(secao, "proxy", fallback="").strip()
     except Exception:
@@ -526,18 +531,23 @@ def _opener_local(proxy_ini: str = "") -> Any:
     return urllib.request.build_opener(manipulador).open
 
 
-def _ler_credenciais() -> tuple[str, str]:
-    """(token, país) do perfil em uso, pelo keyring ou credentials.json."""
+def _ler_credenciais(perfil: str | None = None) -> tuple[str, str]:
+    """(token, país) do perfil, pelo keyring ou credentials.json.
+
+    ``perfil`` explícito ("" = padrão) lê a credencial gravada no
+    item da fila sem trocar o perfil ativo do processo.
+    """
     try:
         from tidal_dl.api.auth import CredentialStore
         from tidal_dl.auxiliares.utils import get_config_paths
         from tidal_dl.configuracao.settings import TidalDLSettings
 
-        caminhos = get_config_paths()
+        caminhos = get_config_paths(perfil=perfil)
         settings = TidalDLSettings.from_config(caminhos["config_file"])
         store = CredentialStore(
             caminhos["credentials_file"],
             use_keyring=not settings.disable_keyring,
+            perfil=perfil,
         )
         creds = store.load()
         if creds:
@@ -599,19 +609,25 @@ def _com_prazo(
     return nome
 
 
-def _renovar_token() -> tuple[str, str]:
-    """Renova uma vez pelo mesmo CredentialStore/TidalAPI do downloader."""
+def _renovar_token(perfil: str | None = None) -> tuple[str, str]:
+    """Renova uma vez pelo mesmo CredentialStore/TidalAPI do downloader.
+
+    Grava a sessão renovada (keyring/disco) do perfil explícito --
+    quem não pode gravar (simulação de retry) usa
+    ``buscar_nome(..., permitir_renovar=False)`` e nem chega aqui.
+    """
     from tidal_dl.api import TidalAPI
     from tidal_dl.api.auth import CredentialStore
     from tidal_dl.auxiliares.utils import get_config_paths
     from tidal_dl.configuracao.settings import TidalDLSettings
     from tidal_dl.rede.net import create_client, proxy_efetivo
 
-    caminhos = get_config_paths()
+    caminhos = get_config_paths(perfil=perfil)
     settings = TidalDLSettings.from_config(caminhos["config_file"])
     store = CredentialStore(
         caminhos["credentials_file"],
         use_keyring=not settings.disable_keyring,
+        perfil=perfil,
     )
     creds = store.load()
     if creds is None or not creds.refresh_token:
@@ -685,6 +701,8 @@ def buscar_nome(
     timeout: float = BUSCA_TIMEOUT_S,
     abrir: Any = None,
     renovar: Any = None,
+    perfil: str | None = None,
+    permitir_renovar: bool = True,
 ) -> str | None:
     """Pergunta o nome à API do Tidal. None se não deu (rede, id, resposta).
 
@@ -697,6 +715,11 @@ def buscar_nome(
     nome nunca é inventado e nome só de dígitos vale (playlist
     `2026`), exceto se for o próprio id do link. Sem login neste
     perfil não consulta: o Tidal não tem consulta pública.
+    ``perfil`` explícito ("" = padrão) é o gravado no item da fila:
+    credencial, proxy e renovação são dele, sem trocar o ambiente
+    (o trabalhador pode seguir após o prazo). ``permitir_renovar``
+    falso (simulação de retry) proíbe renovar/gravar credencial em
+    HTTP 401: degrada com o motivo de sessão.
     """
     chave = chave_do_link(link)
     if chave is None or not _rede_ligada():
@@ -706,21 +729,28 @@ def buscar_nome(
         return None
     prazo = min(float(timeout), BUSCA_TIMEOUT_S)
     return _com_prazo(
-        lambda: _buscar_nome_api(chave, prazo, abrir, renovar),
+        lambda: _buscar_nome_api(
+            chave, prazo, abrir, renovar, perfil, permitir_renovar
+        ),
         prazo,
         "tempo esgotado ao consultar o Tidal",
     )
 
 
 def _buscar_nome_api(
-    chave: tuple[str, str], prazo: float, abrir: Any = None, renovar: Any = None
+    chave: tuple[str, str],
+    prazo: float,
+    abrir: Any = None,
+    renovar: Any = None,
+    perfil: str | None = None,
+    permitir_renovar: bool = True,
 ) -> tuple[str | None, str]:
     """Consulta em si: (nome, motivo). Quem chama impõe o deadline."""
     tipo, ident = chave
-    token, pais = _ler_credenciais()
+    token, pais = _ler_credenciais(perfil)
     if not token and abrir is None:
         return None, "sem login neste perfil (rode: tidal-dl login)"
-    abrir_req = abrir or _opener_local(_proxy_do_ini())
+    abrir_req = abrir or _opener_local(_proxy_do_ini(perfil))
     fim = time.monotonic() + prazo
 
     def restante() -> float:
@@ -756,8 +786,13 @@ def _buscar_nome_api(
             return None, motivo_http(exc)
         if restante() <= 0:
             return None, "tempo esgotado ao consultar o Tidal"
+        if not permitir_renovar:
+            # Simulação: renovar gravaria a credencial -- só o motivo.
+            return None, "token expirado; rode tidal-dl login"
         try:
-            renovar_fn = renovar or (_renovar_token if abrir is None else None)
+            renovar_fn = renovar or (
+                (lambda: _renovar_token(perfil)) if abrir is None else None
+            )
             token_novo, pais_novo = renovar_fn() if renovar_fn else ("", pais)
         except Exception:
             token_novo, pais_novo = "", pais
@@ -906,15 +941,20 @@ def _buscar_nome_do_dono(
     link: str,
     timeout: float,
     buscar: Callable[[str, float], str | None] | None = None,
+    perfil: str | None = None,
+    permitir_renovar: bool = True,
 ) -> str | None:
     """Nome legível perguntado ao dono do link (nunca inventado aqui).
 
-    Tidal: API com o login deste perfil (`buscar_nome`). Qobuz: API
-    pública dele, sem ler credencial do outro programa
-    (`buscar_nome_qobuz`). Deadline de ponta a ponta sempre curto
-    (teto `BUSCA_TIMEOUT_S`), mesmo se a consulta demorar além do
-    timeout que recebeu, e resposta sempre texto puro de uma linha.
-    Nome só de dígitos vale (playlist `2026`), exceto o próprio id.
+    Tidal: API com o login do perfil do item (`buscar_nome`, perfil
+    explícito sem trocar o ambiente; ``permitir_renovar`` falso na
+    simulação de retry). Qobuz: API pública dele, sem ler credencial
+    do outro programa (`buscar_nome_qobuz`; o perfil gravado num item
+    do Qobuz é do Qobuz, não entra aqui). Deadline de ponta a ponta
+    sempre curto (teto `BUSCA_TIMEOUT_S`), mesmo se a consulta
+    demorar além do timeout que recebeu, e resposta sempre texto puro
+    de uma linha. Nome só de dígitos vale (playlist `2026`), exceto
+    o próprio id.
     """
     if timeout <= 0:
         _registrar_erro("tempo esgotado ao consultar o nome")
@@ -930,7 +970,9 @@ def _buscar_nome_do_dono(
             elif geral is not None and geral[0] == PROGRAMA_QOBUZ:
                 achado = buscar_nome_qobuz(link, prazo)
             elif geral is not None:
-                achado = buscar_nome(link, prazo)
+                achado = buscar_nome(
+                    link, prazo, perfil=perfil, permitir_renovar=permitir_renovar
+                )
             else:
                 return None, ""
         except Exception as exc:  # dono quebrado: degrada, não trava
@@ -1470,6 +1512,8 @@ class Fila:
         timeout: float = BUSCA_TIMEOUT_S,
         buscar: Callable[[str, float], str | None] | None = None,
         usar_slug: bool = True,
+        perfil: str | None = None,
+        permitir_renovar: bool = True,
     ) -> str:
         """Nome legível: cache compartilhado → dono do link → slug → ``""``.
 
@@ -1485,7 +1529,10 @@ class Fila:
         if guardado:
             return guardado
         if rede:
-            achado = _buscar_nome_do_dono(link, timeout, buscar)
+            achado = _buscar_nome_do_dono(
+                link, timeout, buscar, perfil=perfil,
+                permitir_renovar=permitir_renovar,
+            )
             if achado:
                 self.guardar_nome(self._indice_nome(chave), achado)
                 return achado
@@ -1500,19 +1547,29 @@ class Fila:
         rede: bool = True,
         orcamento_s: float | None = None,
         buscar: Callable[[str, float], str | None] | None = None,
+        perfis: list[str | None] | None = None,
+        permitir_renovar: bool = True,
     ) -> list[str]:
         """Nomes legíveis de vários links, alinhados com ``links``.
 
         Cache compartilhado lido uma vez e gravado uma vez no fim;
-        link repetido consulta uma vez só. ``orcamento_s`` limita o
-        tempo total de rede do comando; estourado, link do Qobuz cai
-        no trecho do link e link do Tidal fica sem nome
-        (``[ TIDAL · TIPO ] id`` + motivo curto) -- nome nunca é
-        inventado nem a fila trava esperando a rede.
+        link repetido consulta uma vez só -- exceto o mesmo link do
+        Tidal em perfis diferentes (``perfis`` alinhado com ``links``,
+        o gravado em cada item): sem login num perfil e com login no
+        outro são consultas distintas, a falha de um não esconde o
+        nome do outro. ``orcamento_s`` limita o tempo total de rede
+        do comando; estourado, link do Qobuz cai no trecho do link e
+        link do Tidal fica sem nome (``[ TIDAL · TIPO ] id`` + motivo
+        curto) -- nome nunca é inventado nem a fila trava esperando a
+        rede. O trecho legível (slug) é de cada variante do link: a
+        variante curta não esconde o nome da variante com slug.
+        ``permitir_renovar`` falso (simulação de retry) proíbe
+        renovar/gravar credencial em HTTP 401.
         """
         cache = self.nomes()
         resultado: list[str] = [""] * len(links)
-        faltando: dict[str, tuple[str, list[int]]] = {}
+        # (índice do cache, perfil do Tidal) -> (link, posições)
+        faltando: dict[tuple[str, str | None], tuple[str, list[int]]] = {}
         for posicao, link in enumerate(links):
             chave = chave_geral(link)
             if chave is None:
@@ -1522,28 +1579,40 @@ class Fila:
                 resultado[posicao] = guardado
                 continue
             indice = self._indice_nome(chave)
-            if indice in faltando:
-                faltando[indice][1].append(posicao)
+            perfil = perfis[posicao] if perfis is not None else None
+            # Perfil só distingue consulta do Tidal (login dele); no
+            # Qobuz o perfil gravado é do outro programa.
+            chave_consulta = (indice, perfil if chave[0] == PROGRAMA_TIDAL else None)
+            if chave_consulta in faltando:
+                faltando[chave_consulta][1].append(posicao)
             else:
-                faltando[indice] = (link, [posicao])
+                faltando[chave_consulta] = (link, [posicao])
         novos: dict[str, str] = {}
         fim = None if orcamento_s is None else time.monotonic() + orcamento_s
-        for indice, (link, posicoes) in faltando.items():
+        for (indice, perfil), (link, posicoes) in faltando.items():
             nome = ""
             if rede:
                 restante = BUSCA_TIMEOUT_S
                 if fim is not None:
                     restante = min(restante, fim - time.monotonic())
                 if restante > 0:
-                    nome = _buscar_nome_do_dono(link, restante, buscar) or ""
+                    nome = (
+                        _buscar_nome_do_dono(
+                            link, restante, buscar, perfil=perfil,
+                            permitir_renovar=permitir_renovar,
+                        )
+                        or ""
+                    )
                     if nome:
                         novos[indice] = nome
                 else:
                     _registrar_erro("tempo esgotado ao consultar os nomes")
-            if not nome and programa_do_link(link) == PROGRAMA_QOBUZ:
-                nome = nome_do_slug_qobuz(link)
             for posicao in posicoes:
-                resultado[posicao] = nome
+                resultado[posicao] = nome or (
+                    nome_do_slug_qobuz(links[posicao])
+                    if programa_do_link(links[posicao]) == PROGRAMA_QOBUZ
+                    else ""
+                )
         if novos:
             self.guardar_nomes(novos)
         return resultado
@@ -1556,6 +1625,7 @@ class Fila:
         timeout: float = BUSCA_TIMEOUT_S,
         buscar: Callable[[str, float], str | None] | None = None,
         usar_slug: bool = True,
+        permitir_renovar: bool = True,
     ) -> str:
         """Nome do item: aprendido/parcial/cache, dono (se `rede`) ou slug.
 
@@ -1566,7 +1636,10 @@ class Fila:
         com motivo em `ultimo_erro()`, sem travar. Nome igual ao
         trecho do link (gravado por versão antiga) é só exibição:
         não bloqueia a consulta do nome real nem vai p/ o cache.
-        Nome só de dígitos vale, exceto o próprio id.
+        Nome só de dígitos vale, exceto o próprio id. A consulta usa
+        o perfil gravado no item ("" = padrão do dono), nunca o ativo
+        de quem está vendo/removendo -- item do perfil `casa` resolve
+        com o login dele mesmo removido pelo padrão.
         """
         chave = chave_geral(item.link)
         ident = chave[2] if chave else ""
@@ -1585,7 +1658,9 @@ class Fila:
                 continue
             return limpo
         nome = self.nome_do_link(
-            item.link, rede=rede, timeout=timeout, buscar=buscar, usar_slug=usar_slug
+            item.link, rede=rede, timeout=timeout, buscar=buscar,
+            usar_slug=usar_slug, perfil=item.perfil,
+            permitir_renovar=permitir_renovar,
         )
         return nome or (exibicao if usar_slug else "")
 
@@ -2489,7 +2564,7 @@ async def consumir(
     baixar: Callable[[list[str]], Awaitable[Any]],
     iniciais: Iterable[str] = (),
     fila: Fila | None = None,
-    ao_link: Callable[[int, int, int], None] | None = None,
+    ao_link: Callable[[int, int, int], Any] | None = None,
     problemas: Callable[[], int] | None = None,
     ao_falhar: Callable[..., None] | None = None,
     batimento: float = BATIMENTO_S,
@@ -2507,7 +2582,12 @@ async def consumir(
       intercalados); link adicionado durante a rodada, por qualquer
       porta, entra na mesma rodada.
     * `ao_link(indice, total, esperando)` avisa antes de cada link
-      (o andamento ao vivo do `listar` e o banner `Fila i/N` do iOS).
+      (o andamento ao vivo do `listar` e o banner `Fila i/N` do iOS);
+      pode ser assíncrono -- é aguardado dentro do bloco que protege
+      o item reivindicado, p/ uma consulta lenta de nome fora do laço
+      (`asyncio.to_thread`) não bloquear a renovação da marca
+      `ativo` (senão outra porta trata a fila como livre no meio da
+      rodada e `remover` por posição mexe nas posições).
     * `problemas()` devolve um contador que SÓ SOBE quando algo deu errado
       (faixa que falhou, álbum incompleto); se subir durante um link, o link
       conta como "não baixou".
@@ -2555,7 +2635,9 @@ async def consumir(
             esperando = len(restantes) + f.contar_pendentes()
             total = resultado.links + esperando
             if ao_link is not None:
-                ao_link(resultado.links, total, esperando)
+                aviso = ao_link(resultado.links, total, esperando)
+                if inspect.isawaitable(aviso):
+                    await aviso
             antes = problemas() if problemas is not None else 0
             motivo = ""
             programa = item.dono if item is not None else (programa_do_link(link) or PROGRAMA_TIDAL)
@@ -2658,7 +2740,7 @@ async def consumir_falhos(
     fila: Fila | None = None,
     *,
     somente: int | None = None,
-    ao_link: Callable[[Item, int, int], None] | None = None,
+    ao_link: Callable[[Item, int, int], Any] | None = None,
     problemas: Callable[[], int] | None = None,
     detalhe_de: Callable[[Item], dict[str, Any]] | None = None,
     batimento: float = BATIMENTO_S,
@@ -2669,7 +2751,10 @@ async def consumir_falhos(
     JSON completo mesmo com código/problemas), sai da fila; faltou,
     continua `.falhou` com falta/motivo real e tentativas+1; login/
     dono ausente fica falho com instrução e os demais seguem; Ctrl+C
-    devolve o atual a falho sem somar tentativa. Levanta
+    devolve o atual a falho sem somar tentativa. `ao_link` pode ser
+    assíncrono: é aguardado com o item já reivindicado, p/ a consulta
+    lenta de nome (fora do laço) não expirar a marca `ativo` numa
+    sequência de delegações que falham sem suspender. Levanta
     `FilaOcupada` com outro consumidor ativo (avisa sem mexer) e
     `ValueError` se `somente` não apontar p/ um falho existente."""
     f = fila or Fila()
@@ -2705,7 +2790,9 @@ async def consumir_falhos(
                 continue  # sumiu/foi pego por outra porta: segue
             resultado.links += 1
             if ao_link is not None:
-                ao_link(item, posicao, total)
+                aviso = ao_link(item, posicao, total)
+                if inspect.isawaitable(aviso):
+                    await aviso
             antes = problemas() if problemas is not None else 0
             motivo = ""
             try:
@@ -2912,6 +2999,8 @@ def _comando_adicionar(fila: Fila, links: list[str], perfil: str | None = None) 
     nomes = fila.nomes_dos_links(
         [a.link if a.resultado != "invalido" else "" for a in adicoes],
         orcamento_s=LISTAR_ORCAMENTO_S,
+        # O nome é consultado com o perfil que ficou gravado no item.
+        perfis=[perfil_ativo() if perfil is None else perfil] * len(adicoes),
     )
     textos = [_texto_adicao(a, nome) for a, nome in zip(adicoes, nomes, strict=True)]
     print("\n\n".join(textos) + _aviso_sem_nome())
@@ -2965,6 +3054,7 @@ def _comando_listar(fila: Fila) -> int:
     nomes = fila.nomes_dos_links(
         ["" if _nome_aprendido(item) else item.link for item in todos],
         orcamento_s=LISTAR_ORCAMENTO_S,
+        perfis=[item.perfil for item in todos],
     )
     nome_de: dict[int, str] = {}
     aprendidos: dict[str, str] = {}
@@ -3061,9 +3151,10 @@ def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
 
     Vale mesmo com outro consumidor ativo; sem falha, o mesmo texto
     do retry de verdade. Nome de item com cache vazio é perguntado
-    ao dono (prazo/orçamento curtos) e gravado em `nomes.json` -- é
-    o único efeito, p/ a tela mostrar `Artista — Título`, não só a
-    posição."""
+    ao dono (prazo/orçamento curtos, perfil gravado no item) e
+    gravado em `nomes.json` -- é o único efeito, p/ a tela mostrar
+    `Artista — Título`, não só a posição: em HTTP 401 a simulação
+    NÃO renova nem grava credencial, degrada com o motivo de sessão."""
     selecionados, total = selecionar_falhos(fila, somente, simular=True)
     if not total:
         print(SEM_FALHA)
@@ -3080,6 +3171,8 @@ def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
     nomes = fila.nomes_dos_links(
         ["" if _nome_aprendido(item) else item.link for _posicao, item in selecionados],
         orcamento_s=LISTAR_ORCAMENTO_S,
+        perfis=[item.perfil for _posicao, item in selecionados],
+        permitir_renovar=False,
     )
     sem_nome = False
     for (posicao, item), nome in zip(selecionados, nomes, strict=True):

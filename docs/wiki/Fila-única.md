@@ -67,6 +67,8 @@ tidal-dl fila baixar             # idem qobuz-dl / udl fila baixar
   o cache, nome numérico vale exceto o próprio id; sem
   login/rede/dono, tipo+id com `Sem o nome: <motivo curto>` em texto
   puro, sem travar nem inventar. `ULTRA_DL_FILA_REDE=0` desliga.
+  A consulta usa o perfil gravado no item, o slug é de cada variante
+  do link e o `retry --simular` nunca renova/grava credencial.
 - **Retry:** só os falhos, ordem original, um por vez, dono/perfil do
   item; pendentes intocados, completou sai, faltou continua falho com
   falta/motivo e tentativas+1, uma passada por comando. Banner

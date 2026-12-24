@@ -1305,12 +1305,15 @@ async def _retry_fila(tidal: TidalDL, somente: int | None = None) -> int:
     async def baixar_falho(item, posicao: int, total: int) -> None:
         await baixar_item(item.link, item, posicao, total, retry=True)
 
-    def ao_link(item, posicao: int, total: int) -> None:
+    async def ao_link(item, posicao: int, total: int) -> None:
         # Cache vazio + link sem trecho legível (entrou por outra
-        # porta): pergunta ao dono com prazo curto e grava em
-        # `nomes.json`, p/ o banner/resumo mostrarem
-        # `Artista — Título`, não só a posição.
-        nome = fila_obj.nome_do_item(item, rede=True)
+        # porta): pergunta ao dono com prazo curto (perfil gravado no
+        # item) e grava em `nomes.json`, p/ o banner/resumo mostrarem
+        # `Artista — Título`, não só a posição. A busca síncrona roda
+        # fora do laço: consultas lentas em sequência + delegação que
+        # falha sem suspender (dono ausente no a-Shell) não podem
+        # bloquear a renovação da marca `ativo` da fila.
+        nome = await asyncio.to_thread(fila_obj.nome_do_item, item, rede=True)
         falta = _fila.falta_conhecida(item)
         if modo is not None:
             modo.definir_link(

@@ -130,16 +130,23 @@ class Credentials:
 class CredentialStore:
     """Guarda/lê ``Credentials`` (keyring opcional + arquivo 0600)."""
 
-    def __init__(self, path: str, *, use_keyring: bool = False):
+    def __init__(
+        self, path: str, *, use_keyring: bool = False, perfil: str | None = None
+    ):
         self.path = path
         self.use_keyring = use_keyring
+        # Perfil explícito ("" = padrão) p/ consultar a credencial de
+        # outro perfil sem trocar o ambiente; None = perfil ativo.
+        self.perfil = perfil
 
     @property
     def servico_keyring_legado(self) -> str:
         """Chave antiga do keyring: só o perfil, sem a pasta de config."""
         from tidal_dl.configuracao import perfil
 
-        return perfil.servico_keyring(KEYRING_SERVICE)
+        if self.perfil is None:
+            return perfil.servico_keyring(KEYRING_SERVICE)
+        return perfil.servico_keyring_de(self.perfil, KEYRING_SERVICE)
 
     @property
     def servico_keyring(self) -> str:
@@ -188,7 +195,9 @@ class CredentialStore:
         try:
             from tidal_dl.auxiliares.utils import get_config_paths
 
-            padrao = get_config_paths()["credentials_file"]
+            # Com perfil explícito, a config "sem override" é a desse
+            # perfil (não a do ativo): a chave legada é dele.
+            padrao = get_config_paths(perfil=self.perfil)["credentials_file"]
         except Exception:
             return False
         finally:
