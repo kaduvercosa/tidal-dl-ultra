@@ -51,3 +51,26 @@ Para atualizar no futuro, Eduardo:
 
 Se um job falhar, o relatório JUnit dele fica como artefato da
 execução (`junit-<os>-py<versão>`), por 7 dias.
+
+## `tests-python-novo.yml` (ainda NÃO ativo)
+
+Semanal/manual leve p/ Python que ainda não é gate de PR: 3.15t
+(free-threaded) como job normal e 3.16-dev experimental
+(`continue-on-error`, falha dele não reprova o run), só em
+`schedule` (segunda 07:00 UTC) e `workflow_dispatch` — nenhum
+minuto de PR/push. Instalação mínima sem o extra `[all]`; no
+3.15t, `--only-binary=:all:` prova wheel das dependências sem
+compilar do fonte. `DeprecationWarning` do pacote (`tidal_dl`)
+vira erro; sem `PYTHONUTF8` forçado (máscara esconderia defeito
+cp1252 do Windows).
+
+**Estado:** modelo pronto, **não ativo** — o app não grava em
+`.github/workflows/`. Para ativar, Eduardo:
+
+1. No GitHub, **Add file → Create new file** com o caminho exato
+   `.github/workflows/tests-python-novo.yml`.
+2. Cole o conteúdo inteiro de `docs/ci-colavel/tests-python-novo.yml`.
+3. **Commit changes** direto na `master`.
+4. Aba **Actions → Tests Python novo → Run workflow** e confira:
+   3.15t verde vale como prova; 3.16-dev pode falhar sem reprovar
+   (experimental). Só depois disso o semanal passa a rodar sozinho.
