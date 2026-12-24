@@ -4,7 +4,7 @@
 > `docs/IOS_ATALHO.md` do repositório; ao mudar um, atualize o outro.
 
 Uma fila só para `udl`, Qobuz e Tidal. Adicionar, listar, repetir,
-limpar, remover e baixar enxergam exatamente os mesmos itens, não
+retry, limpar, remover e baixar enxergam exatamente os mesmos itens, não
 importa se o comando veio do `udl`, do `qobuz-dl` ou do `tidal-dl`.
 Não existe fila "do Qobuz" nem "do Tidal": existe a fila, e cada item
 sabe qual programa é dono do link.
@@ -18,6 +18,9 @@ udl fila adicionar "LINK"                   # idem qobuz-dl / tidal-dl fila
 # Listar / repetir / limpar / remover — mesmo resultado nas três portas
 tidal-dl fila listar
 tidal-dl fila repetir
+tidal-dl fila retry              # baixa de novo só o que faltou/falhou
+tidal-dl retry --atalho          # idem, Long Command (texto puro)
+tidal-dl retry 2                 # só o 2º falho; --simular só lista
 tidal-dl fila limpar [tudo|pendentes|falhos]
 tidal-dl fila remover 2          # posição do listar (ou o link)
 
@@ -44,12 +47,19 @@ tidal-dl fila baixar             # idem qobuz-dl / udl fila baixar
   programa está esvaziando a fila, o comando avisa
   `Outro download da fila já está rodando` e sai.
 - Programa dono não instalado: o item vai para falhos com a instrução
-  de instalação, os demais seguem; `repetir` depois de instalar resolve.
-- Ctrl+C devolve o item à fila; falha volta com `repetir`.
+  de instalação, os demais seguem; `tidal-dl retry` depois de instalar resolve.
+- Ctrl+C devolve o item à fila; no retry, devolve o atual a falho.
 - Resumo final único de quem consumiu, só em texto puro, com o
   programa em cada bloco (`[ TIDAL · ÁLBUM ]`, `[ QOBUZ · PLAYLIST ]`),
-  parcial como `⚠ Parcial · 12/13 faixas` e `repetir` baixando só o
-  que faltou (as prontas são puladas); anel por link.
+  parcial como `⚠ Parcial · 12/13 faixas` indicando `tidal-dl retry`
+  para baixar só o que faltou (as prontas são puladas); anel por link.
+- **Retry:** só os falhos, ordem original, um por vez, dono/perfil do
+  item; pendentes intocados, completou sai, faltou continua falho com
+  falta/motivo e tentativas+1, uma passada por comando. Banner
+  `Retry 1/3 · nome`/`Retry · falta 1 faixa` (≤ 32, sem `Retry 1/1`),
+  resumo `✓ Retry · 13/13 faixas` com nome/novas/já estavam, sem
+  falha `Nenhuma falha para repetir.` (código 0). `repetir` continua
+  só devolvendo para pendente, sem baixar.
 
 ## Armazenamento e perfis
 

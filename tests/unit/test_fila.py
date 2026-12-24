@@ -151,7 +151,9 @@ def test_recuperar_andamento_e_marca_ativo(f):
 def test_andamento_ao_vivo(f):
     assert f.ler_andamento() is None
     f.gravar_andamento("Fila: link 1/2", "Artista — Título")
-    assert f.ler_andamento() == {"titulo": "Fila: link 1/2", "nome": "Artista — Título"}
+    andamento = f.ler_andamento()
+    assert andamento["titulo"] == "Fila: link 1/2"
+    assert andamento["nome"] == "Artista — Título"
     f.limpar_andamento()
     assert f.ler_andamento() is None
 

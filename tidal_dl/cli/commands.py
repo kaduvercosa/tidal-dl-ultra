@@ -1057,33 +1057,52 @@ def sync_favorites_args(sub):
 
 
 def retry_args(sub):
-    """Define o subcomando 'retry' e seus argumentos (igual ao qobuz: sem flags).
+    """Define o subcomando 'retry': fila única e, sem falho, sentinela.
 
-    Qualidade/pasta/opções de download vêm do config.ini, como lá -- o
-    `retry` só aceita a PASTA onde procurar as pendências.
-    """
+    `tidal-dl retry [--atalho]` baixa de novo só o que faltou/falhou
+    na fila única compartilhada (mesma do `udl retry`; `retry N` só o
+    N-ésimo falho, `--simular` só lista). Sem falho na fila e sem
+    --atalho/--simular, mantém o comportamento antigo: repete as
+    faixas pendentes dos álbuns já baixados (sentinela
+    .streamrip.json) na PASTA dada ou na de downloads do config.ini.
+    `retry PASTA` (não numérica) é sempre a sentinela."""
     p = sub.add_parser(
         "retry",
-        usage="tidal-dl retry [PASTA]",
+        usage="tidal-dl retry [N|PASTA] [--atalho] [--simular]",
         description=(
-            "Repete as faixas que ficaram pendentes em álbuns já baixados: as "
-            "indisponíveis na sua região/conta e as que falharam. A lista vem "
-            "da sentinela .streamrip.json de cada álbum, então só funciona em "
-            "pastas baixadas por esta versão (as sem sentinela são ignoradas). "
-            "As faixas voltam para a mesma pasta; o que já estava baixado não "
-            "é tocado."
+            "Baixa de novo só o que faltou/falhou: os itens falhos da fila "
+            "única compartilhada (udl, Qobuz e Tidal), na ordem original, um "
+            "por vez, delegando ao programa dono com o perfil gravado no item; "
+            "as prontas são puladas, pendentes não são tocados, completou sai "
+            "da fila e o que faltar de novo continua falho com o motivo. "
+            "'retry N' tenta só o N-ésimo falho; '--simular' lista o que "
+            "tentaria, sem baixar; '--atalho' é o Long Command do iOS (texto "
+            "puro). Sem falho na fila (e sem --atalho/--simular) ou com PASTA, "
+            "repete as faixas pendentes de álbuns já baixados pela sentinela "
+            ".streamrip.json, como antes."
         ),
-        help="repete as faixas puladas ou que falharam em álbuns já baixados",
+        help="baixa de novo só o que faltou/falhou na fila (sem falho: álbuns já baixados)",
     )
     p.add_argument(
         "DIR",
         nargs="?",
         default=None,
-        metavar="PASTA",
+        metavar="N|PASTA",
         help=(
-            "pasta com os álbuns (procura em todas as subpastas); padrão: a pasta de downloads do config.ini"
+            "N = só o N-ésimo falho da fila; PASTA = álbuns já baixados "
+            "(sentinela); sem nada: falhos da fila, ou a pasta de downloads"
         ),
     )
+    p.add_argument(
+        "--simular",
+        action="store_true",
+        default=False,
+        help="lista os falhos que o retry tentaria, sem baixar nem mexer na fila",
+    )
+    from tidal_dl.auxiliares.atalho import adicionar_args as _adicionar_args_atalho
+
+    _adicionar_args_atalho(p)
+    return p
 
 
 def sync_playlist_args(sub):
@@ -1912,7 +1931,7 @@ def fila_args(sub):
     """
     p = sub.add_parser(
         "fila",
-        usage="tidal-dl fila [adicionar|listar|nome|repetir|limpar|remover|baixar] [LINK ...]",
+        usage="tidal-dl fila [adicionar|listar|nome|repetir|retry|limpar|remover|baixar] [LINK ...]",
         description=(
             "Fila única compartilhada de links (udl, Qobuz e Tidal), do modo "
             "Atalho do iOS e também direto no terminal: qualquer porta aceita "
@@ -1920,7 +1939,9 @@ def fila_args(sub):
             "LINK...' coloca links na fila; 'listar' (padrão) mostra o que "
             "espera, baixa e falhou, com o programa de cada item; 'nome "
             "LINK...' mostra artista e título; 'repetir' devolve à fila os que "
-            "falharam; 'limpar [tudo|pendentes|falhos]' apaga links; 'remover "
+            "falharam; 'retry [N] [--atalho] [--simular]' baixa de novo só o "
+            "que faltou/falhou (o mesmo que tidal-dl retry); 'limpar "
+            "[tudo|pendentes|falhos]' apaga links; 'remover "
             "N|LINK' remove um item (N é a posição do listar); 'baixar' esvazia "
             "a fila na ordem de chegada, baixando os do Tidal e delegando os do "
             "Qobuz ao qobuz-dl (o mesmo que dl @fila; links dados depois de "
@@ -1934,13 +1955,13 @@ def fila_args(sub):
             "para qualidade, pasta e outras opções de download, "
             "use: tidal-dl dl [opções] @fila."
         ),
-        help="fila única compartilhada: adicionar, listar, repetir, limpar, remover e baixar",
+        help="fila única compartilhada: adicionar, listar, repetir, retry, limpar, remover e baixar",
     )
     p.add_argument(
         "action",
         nargs="?",
         default="listar",
-        choices=["adicionar", "listar", "nome", "repetir", "limpar", "remover", "baixar"],
+        choices=["adicionar", "listar", "nome", "repetir", "retry", "limpar", "remover", "baixar"],
         help="o que fazer (padrão: listar)",
     )
     p.add_argument(
@@ -1948,7 +1969,7 @@ def fila_args(sub):
         nargs="*",
         metavar="LINK",
         help="links do Tidal ou do Qobuz (adicionar, nome, baixar), o que limpar "
-        "(tudo, pendentes ou falhos) ou a posição/link a remover",
+        "(tudo, pendentes ou falhos), a posição/link a remover ou o N do retry",
     )
     rede = p.add_argument_group("opções de rede (valem só para 'baixar')")
     rede.add_argument(
@@ -1981,6 +2002,15 @@ def fila_args(sub):
         default=None,
         help="limita a velocidade total de download (ex.: 500k, 2M)",
     )
+    p.add_argument(
+        "--simular",
+        action="store_true",
+        default=False,
+        help="com 'retry': lista o que tentaria, sem baixar nem mexer na fila",
+    )
+    from tidal_dl.auxiliares.atalho import adicionar_args as _adicionar_args_atalho
+
+    _adicionar_args_atalho(p)
     return p
 
 

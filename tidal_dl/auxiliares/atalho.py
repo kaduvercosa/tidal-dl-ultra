@@ -79,8 +79,10 @@ from typing import Any, Callable, Iterable, Mapping
 from tidal_dl import ui
 from tidal_dl.auxiliares import _partida, events, vigia
 from tidal_dl.auxiliares.fila import (
+    ENV_MODO,
     ENV_POSICAO,
     ENV_SESSAO,
+    MODO_RETRY,
     encerrar_andamento,
     programa_do_link,
     publicar_andamento,
@@ -179,6 +181,14 @@ def sessao_externa(
     return True, posicao
 
 
+def modo_sessao_externa(ambiente: Mapping[str, str] | None = None) -> str:
+    """``"retry"`` quando o consumidor delegou um falho do retry."""
+    amb = os.environ if ambiente is None else ambiente
+    if not sessao_externa(amb)[0]:
+        return ""
+    return MODO_RETRY if str(amb.get(ENV_MODO, "")).strip() == MODO_RETRY else ""
+
+
 def ligado(arguments: Any, ambiente: Mapping[str, str] | None = None) -> bool:
     """True se o modo atalho foi pedido: `--atalho`, TIDAL_DL_ATALHO ou
     sessão externa da fila única (delegado pelo consumidor)."""
@@ -192,6 +202,9 @@ def aplicavel(arguments: Any, ambiente: Mapping[str, str] | None = None) -> bool
     """Ligado E num comando que baixa (um `stats` nunca fica mudo por causa do
     ambiente)."""
     comando = getattr(arguments, "command", None)
+    if comando == "fila":
+        # Só baixar/retry baixam; listar/adicionar nunca ficam mudos.
+        return getattr(arguments, "action", "") in ("baixar", "retry") and ligado(arguments, ambiente)
     return comando in COMANDOS_DE_DOWNLOAD and ligado(arguments, ambiente)
 
 
@@ -512,6 +525,7 @@ class Atalho:
         sessao_externa_fila: bool = False,
         posicao_fila: str = "",
         sem_download: bool = False,
+        modo_retry: bool = False,
     ) -> None:
         self.esperados = max(0, int(esperados))  # lançamentos prometidos pelos links
         self.faixas_esperadas = max(0, int(faixas_esperadas))
@@ -559,6 +573,10 @@ class Atalho:
         self._tarefa: asyncio.Task[None] | None = None
         # Fila única (`dl --atalho @fila`): só preenchido nesse modo.
         self.fila_ativa = False
+        self.modo_retry = modo_retry  # retry da fila: banner/resumo próprios
+        self.sem_resumo = False  # sem falha/ocupada: só o texto do cli
+        self._retry_nome = ""
+        self._retry_falta = 0
         self._fila_indice = 0
         self._fila_total = 0
         self._fila_espera = 0
@@ -567,6 +585,7 @@ class Atalho:
         self._fila_parciais = 0  # links parciais (X/Y prontas) da rodada
         self._fila_falhas_completas = 0  # links 0 prontas já representados no bloco
         self._fila_link_inicio = 0  # lançamentos antes do link atual (anel)
+        self._fila_delegados_inicio = 0  # delegados antes do link atual
         self._delegados: list[dict[str, Any]] = []  # itens do outro programa
         self.delegando = False  # delegado cuidando do banner agora
         # Sessão externa: este processo é o delegado de um link da fila.
@@ -714,7 +733,10 @@ class Atalho:
             self._avisar(f"⚠ {lanc.rotulo} {incompleto}")
 
     # -- fila de links -----------------------------------------------------
-    def definir_link(self, indice: int, total: int, espera: int) -> None:
+    def definir_link(
+        self, indice: int, total: int, espera: int, *, retry: bool = False,
+        nome: str = "", falta: int = 0,
+    ) -> None:
         """O consumidor da fila vai começar o link `indice` de `total`.
 
         O anel é POR LINK: ao trocar de link, as contas do anel zeram e
@@ -725,6 +747,7 @@ class Atalho:
             self.fila_ativa = True
             if indice != self._fila_indice:
                 self._fila_link_inicio = len(self._lancs)
+                self._fila_delegados_inicio = len(self._delegados)
                 self._feitas_max = 0
                 self._total_max = 0
                 self._anel_n = 0
@@ -736,6 +759,10 @@ class Atalho:
             self._fila_indice = indice
             self._fila_total = total
             self._fila_espera = espera
+            if retry:
+                self.modo_retry = True
+            self._retry_nome = " ".join(str(nome or "").split())
+            self._retry_falta = max(0, int(falta or 0))
             self._etapa = ""
             self._etapa_fase = ""
             self._em_voo = {}
@@ -850,7 +877,12 @@ class Atalho:
                             if item.get("motivo")
                             else (faltaram[0]["motivo"] if faltaram else ""),
                             "parcial": bool(item.get("parcial")),
-                            "ok": bool(item.get("ok", ok)),
+                            "ok": bool(item.get("ok", ok)) or bool(
+                                not int(item.get("falhas") or 0)
+                                and not faltaram
+                                and int(item.get("total") or 0)
+                                and int(item.get("prontas") or 0) >= int(item.get("total") or 0)
+                            ),
                             "_link": link,
                         }
                     )
@@ -875,7 +907,12 @@ class Atalho:
                         if (dados or {}).get("motivo")
                         else "",
                         "parcial": bool((dados or {}).get("parcial")),
-                        "ok": ok,
+                        "ok": ok or bool(
+                            not int((dados or {}).get("falhas") or 0)
+                            and int((dados or {}).get("total") or 0)
+                            and int((dados or {}).get("prontas") or 0)
+                            >= int((dados or {}).get("total") or 0)
+                        ),
                         "_link": link,
                     }
                 )
@@ -894,6 +931,63 @@ class Atalho:
             if not (lanc.artista or lanc.titulo):
                 return ""
             return lanc.nome
+
+    def detalhe_link(self) -> dict[str, Any]:
+        """Detalhe do link atual (nativo/delegado) p/ fila e resumo.
+
+        Mesmo formato do JSON interno: nome, novas, já estavam
+        (puladas), prontas/total, faltaram com motivo e completo real
+        (13/13 sem falha é completo, mesmo com código de saída 1)."""
+        with self._trava:
+            lancs = self._lancs_do_link()
+            # Só os delegados DESTE link: conclusão anterior não vaza
+            # p/ item nativo que falhou antes de anunciar faixas.
+            delegados = list(self._delegados[self._fila_delegados_inicio:])
+        detalhe: dict[str, Any] = {
+            "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0, "prontas": 0,
+            "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
+            "completo": False, "login_expirado": False,
+        }
+        for lanc in lancs:
+            est = self._estatisticas(lanc)
+            detalhe["novas"] += est["novas"]
+            detalhe["ja_estavam"] += est["puladas"]
+            detalhe["prontas"] += est["novas"] + est["puladas"]
+            detalhe["total"] += est["total"]
+            detalhe["falhas"] += est["falhas"]
+            if not detalhe["nome"] and len(lancs) == 1:
+                detalhe["nome"] = lanc.nome
+                detalhe["tipo"] = lanc.rotulo
+            for faixa_id, nome_faixa in lanc.falhas.items():
+                numero, _, titulo_faixa = nome_faixa.partition(" ")
+                detalhe["faltaram"].append({
+                    "numero": numero, "titulo": titulo_faixa or nome_faixa,
+                    "motivo": lanc.motivos.get(faixa_id, "falha no download"),
+                })
+            if not detalhe["motivo"] and lanc.motivos:
+                detalhe["motivo"] = next(iter(lanc.motivos.values()))
+        for delegado in delegados:
+            detalhe["novas"] += int(delegado.get("novas") or 0)
+            detalhe["ja_estavam"] += int(delegado.get("puladas") or 0)
+            detalhe["prontas"] += int(delegado.get("prontas") or 0)
+            detalhe["total"] += int(delegado.get("total") or 0)
+            detalhe["falhas"] += int(delegado.get("falhas") or 0)
+            detalhe["faltaram"].extend(delegado.get("faltaram") or [])
+            if not detalhe["nome"]:
+                detalhe["nome"] = str(delegado.get("nome") or "")
+                detalhe["tipo"] = str(delegado.get("tipo") or "")
+            if not detalhe["motivo"]:
+                detalhe["motivo"] = str(delegado.get("motivo") or "")
+        detalhe["completo"] = bool(
+            # Vários lançamentos nativos (discografia): álbum que falhou
+            # sem anunciar não entra na conta, então não declara completo.
+            (len(lancs) == 1 or delegados)
+            and not detalhe["falhas"]
+            and not detalhe["faltaram"]
+            and detalhe["total"]
+            and detalhe["prontas"] >= detalhe["total"]
+        )
+        return detalhe
 
     def processou(self) -> bool:
         """True se algum lançamento (ou a fila) chegou a rodar.
@@ -920,7 +1014,13 @@ class Atalho:
     def _prefixo_fila(self) -> str:
         """`Fila i/N · ` só quando informa (mais de 1 link na rodada).
 
-        `Fila 1/1 · ` gastava 11 dos 32 caracteres sem dizer nada."""
+        `Fila 1/1 · ` gastava 11 dos 32 caracteres sem dizer nada. No
+        retry o prefixo é `Retry i/N · ` (sem `Retry 1/1`; com 1 falho,
+        `Retry · ` informa o modo e libera o nome)."""
+        if self.modo_retry and self.fila_ativa:
+            if self._fila_total > 1:
+                return f"Retry {self._fila_indice}/{self._fila_total} · "
+            return "Retry · "
         if self.fila_ativa and self._fila_total > 1:
             return f"Fila {self._fila_indice}/{self._fila_total} · "
         return ""
@@ -1174,6 +1274,11 @@ class Atalho:
             telas = [progresso, nome, detalhe, progresso]
         if prefixo and self._fila_espera:
             telas.append(self._tela_fila())
+        if self.modo_retry and self._retry_falta:
+            from tidal_dl.auxiliares.fila import titulo_falta
+
+            # Sem o prefixo duplicado: a tela já é `Retry · falta N`.
+            telas.append(titulo_falta(self._retry_falta).removeprefix("Retry · "))
         return [tela for tela in telas if tela] or [progresso]
 
     def _titulo_locked(self) -> str:
@@ -1191,6 +1296,15 @@ class Atalho:
                 passo = self.rotacao if self.rotacao > 0 else 0
                 vez = int((agora - self._inicio) // passo) % 2 if passo else 0
                 curta = f"lendo o link · {decorridos - decorridos % 2} s"
+                if self.modo_retry and self._retry_nome:
+                    from tidal_dl.auxiliares.fila import encurtar_nome, titulo_falta
+
+                    if self._retry_falta and vez == 1:
+                        return titulo_falta(self._retry_falta)
+                    return _corte_meio(
+                        prefixo + encurtar_nome(self._retry_nome, TITULO_MAX - len(prefixo)),
+                        TITULO_MAX,
+                    )
                 tela = self._tela_fila() if vez == 0 and self._fila_espera else curta
                 return _corte_meio(prefixo + tela, TITULO_MAX)
             return _corte_meio(lendo, TITULO_MAX)
@@ -1299,6 +1413,13 @@ class Atalho:
                 ui.emit_always(json.dumps(dados, separators=(",", ":")))
             return
         encerrar_andamento()
+        if self.sem_resumo and not interrompida:
+            if self._executar is not None:
+                try:
+                    self._executar("progress --done")
+                except Exception as exc:
+                    logger.debug("atalho: progress --done falhou: %s", exc)
+            return
         texto, _ = self.resumo(ok and not interrompida, interrompida)
         ui.emit_always(texto)
         if self._executar is not None:
@@ -1336,8 +1457,7 @@ class Atalho:
             "bom": bom,
         }
 
-    @staticmethod
-    def _detalhe(lanc: _Lancamento, est: Mapping[str, Any]) -> str:
+    def _detalhe(self, lanc: _Lancamento, est: Mapping[str, Any]) -> str:
         partes: list[str]
         if lanc.completo is None and lanc.rotulo not in ("Faixa", "Vídeo"):
             partes = ["não terminou"]
@@ -1346,7 +1466,13 @@ class Atalho:
         elif est["falhas"] or est["puladas"]:
             partes = [_plural(est["novas"], "nova", "novas")]
             if est["puladas"]:
-                partes.append(_plural(est["puladas"], "pulada", "puladas"))
+                if self.modo_retry:
+                    partes.append(
+                        f"{est['puladas']} já estava" if est["puladas"] == 1
+                        else f"{est['puladas']} já estavam"
+                    )
+                else:
+                    partes.append(_plural(est["puladas"], "pulada", "puladas"))
             if est["falhas"]:
                 partes.append(_plural(est["falhas"], "falha", "falhas"))
         else:
@@ -1477,7 +1603,13 @@ class Atalho:
                     )
                 partes_d.append(_plural(delegado["novas"], "nova", "novas"))
                 if delegado.get("puladas"):
-                    partes_d.append(_plural(delegado["puladas"], "pulada", "puladas"))
+                    if self.modo_retry:
+                        partes_d.append(
+                            f"{delegado['puladas']} já estava" if delegado["puladas"] == 1
+                            else f"{delegado['puladas']} já estavam"
+                        )
+                    else:
+                        partes_d.append(_plural(delegado["puladas"], "pulada", "puladas"))
                 if delegado["falhas"]:
                     partes_d.append(_plural(delegado["falhas"], "falha", "falhas"))
                 linhas.append(RECUO + " · ".join(partes_d))
@@ -1540,10 +1672,10 @@ class Atalho:
         )
         dados: dict[str, Any] = {
             "ok": bool(
-                ok
-                and (lancs or delegados or self.sem_download)
+                (lancs or delegados or self.sem_download)
                 and todos_ok
                 and not interrompida
+                and (ok or bool(lancs or delegados))
             ),
             "programa": "tidal",
             "albuns": len(lancs) + len(delegados),
@@ -1566,11 +1698,22 @@ class Atalho:
             }
 
         if not lancs and not delegados:
-            cabeca = ["Interrompido antes de terminar."] if interrompida else []
-            cabeca.append("Nenhum álbum foi processado.")
+            if self.modo_retry and falharam:
+                cabeca = [f"{MARCA_ATENCAO} Retry · 0 de {len(falharam)} link(s) completos"]
+            elif self.modo_retry and interrompida:
+                cabeca = [f"{MARCA_ATENCAO} Retry interrompido"]
+            else:
+                cabeca = ["Interrompido antes de terminar."] if interrompida else []
+                cabeca.append("Nenhum álbum foi processado.")
         else:
             if interrompida:
-                status = "Interrompido"
+                status = "⚠ Retry interrompido" if self.modo_retry else "Interrompido"
+            elif self.modo_retry and not falhas and todos_ok and total_geral:
+                status = f"{MARCA_OK} Retry · {total_geral}/{total_geral} faixas"
+            elif self.modo_retry and parcial_geral:
+                status = f"{MARCA_ATENCAO} Retry parcial · {prontas_geral}/{total_geral} faixas"
+            elif self.modo_retry and falhas:
+                status = f"{MARCA_ATENCAO} Retry · {prontas_geral}/{total_geral} faixas" if total_geral else f"{MARCA_ATENCAO} Retry com falhas"
             elif parcial_geral:
                 # Parcial é estado próprio, curto na 1ª linha (notificação).
                 status = f"{MARCA_ATENCAO} Parcial · {prontas_geral}/{total_geral} faixas"
@@ -1584,7 +1727,10 @@ class Atalho:
                 status = f"Concluído · {_plural(faixas, 'faixa', 'faixas')}"
             totais = [_plural(novas, "nova", "novas")]
             if puladas:
-                totais.append(_plural(puladas, "pulada", "puladas"))
+                totais.append(
+                    (f"{puladas} já estava" if puladas == 1 else f"{puladas} já estavam")
+                    if self.modo_retry else _plural(puladas, "pulada", "puladas")
+                )
             if falhas:
                 totais.append(_plural(falhas, "falha", "falhas"))
             if parcial_geral or (falhas and total_geral and not prontas_geral):
@@ -1604,7 +1750,8 @@ class Atalho:
                 verbo = "não baixou" if nao_baixaram == 1 else "não baixaram"
                 texto_fila += f" · {nao_baixaram} {verbo}"
             cabeca.insert(
-                2 if (lancs or delegados) else len(cabeca), f"Fila: {texto_fila}"
+                2 if (lancs or delegados) else len(cabeca),
+                f"{'Retry' if self.modo_retry else 'Fila'}: {texto_fila}"
             )
         if falharam:
             bloco = [etiqueta("Links que falharam")]
@@ -1616,14 +1763,22 @@ class Atalho:
                     bloco.append(f"{RECUO}motivo: {motivo}")
             if len(falharam) > FALHAS_POR_ALBUM:
                 bloco.append(f"{RECUO}… e mais {len(falharam) - FALHAS_POR_ALBUM}")
-            bloco.append(f'{RECUO}volta à fila com "repetir"')
+            bloco.append(f"{RECUO}rode `tidal-dl retry` para baixar o que faltou")
             blocos.append("\n".join(bloco))
         if self.fila_ativa and parcial_geral:
-            blocos.append(
-                f"repetir baixa só a que faltou; as {prontas_geral} prontas são puladas."
-            )
+            if self.modo_retry:
+                blocos.append("rode `tidal-dl retry` de novo depois para tentar o que faltou.")
+            else:
+                blocos.append(
+                    f"rode `tidal-dl retry`: baixa só a que faltou; as {prontas_geral} prontas são puladas."
+                )
         elif self.fila_ativa and falhas and not falharam:
-            blocos.append('volta à fila com "repetir"')
+            blocos.append(
+                "rode `tidal-dl retry` de novo depois para tentar o que faltou."
+                if self.modo_retry else "rode `tidal-dl retry` para baixar o que faltou."
+            )
+        if interrompida and self.modo_retry:
+            blocos.append("O item interrompido continua falho: rode `tidal-dl retry` para tentar de novo.")
         partes_texto = ["\n".join(cabeca), *blocos]
         if self.com_json:
             partes_texto.append(json.dumps(dados, separators=(",", ":")))
@@ -1673,6 +1828,14 @@ def preparar(
         com_json=bool(getattr(arguments, "atalho_json", False)),
         sessao_externa_fila=externa,
         posicao_fila=posicao,
+        modo_retry=bool(
+            modo_sessao_externa(ambiente)
+            or getattr(arguments, "command", None) == "retry"
+            or (
+                getattr(arguments, "command", None) == "fila"
+                and getattr(arguments, "action", None) == "retry"
+            )
+        ),
         sem_download=bool(
             getattr(arguments, "dry_run", False)
             or getattr(arguments, "tag_only", False)

@@ -198,7 +198,7 @@ def test_parcial_nativo_resumo_com_nome_faixa_e_motivo():
     assert "    motivo: tempo esgotado (rede)" in linhas
     assert "152663613" not in texto  # nunca só o ID
     assert "código 1" not in texto
-    assert "repetir baixa só a que faltou; as 12 prontas são puladas." in texto
+    assert "rode `tidal-dl retry`: baixa só a que faltou; as 12 prontas são puladas." in texto
     assert dados["parcial"] is True
     assert dados["prontas"] == 12 and dados["total"] == 13
     item = dados["itens"][0]
