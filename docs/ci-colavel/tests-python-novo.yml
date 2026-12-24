@@ -1,0 +1,80 @@
+name: Tests Python novo
+
+# Workflow COLÁVEL, ainda NÃO ativo: o app do GitHub não grava em
+# .github/workflows/. Para ativar, Eduardo cria o arquivo
+# .github/workflows/tests-python-novo.yml no GitHub e cola este
+# conteúdo inteiro (passo a passo em docs/ci-colavel/README.md).
+# Enquanto não colar, nada disto roda — nem no semanal.
+#
+# Semanal/manual leve p/ Python que ainda não é gate de PR:
+# 3.15t (free-threaded) como job normal e 3.16-dev como
+# experimental (continue-on-error: falha dele não reprova o run).
+# NENHUM minuto de PR/push: só schedule e workflow_dispatch.
+# Instalação mínima, sem o extra [all] (nada compilado pesado);
+# no 3.15t, --only-binary=:all: prova que as dependências têm
+# wheel p/ o Python novo (sem compilar do fonte no runner).
+# DeprecationWarning do pacote vira erro (só tidal_dl, não das
+# dependências). Sem PYTHONUTF8 forçado: máscara UTF-8 esconderia
+# defeito cp1252 do Windows.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Segunda 07:00 UTC, uma hora depois do cross-platform.
+    - cron: "0 7 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  pytest-python-novo:
+    name: Python ${{ matrix.rotulo }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rotulo: "3.15t"
+            python-version: "3.15t"
+            experimental: false
+            only-binary: true
+          - rotulo: "3.16-dev"
+            python-version: "3.16-dev"
+            experimental: true
+            only-binary: false
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Instala o pacote (mínimo, sem [all]) e o pytest
+        if: ${{ !matrix.only-binary }}
+        run: python -m pip install -e . "pytest>=8" "pytest-randomly>=3.15"
+
+      - name: Instala só com wheel (--only-binary=:all:)
+        if: ${{ matrix.only-binary }}
+        run: >-
+          python -m pip install --only-binary=:all: -e .
+          "pytest>=8" "pytest-randomly>=3.15"
+
+      - name: Testes (DeprecationWarning do pacote é erro)
+        env:
+          PYTHONWARNINGS: "error::DeprecationWarning:tidal_dl.*"
+        run: python -m pytest -q -ra --tb=short --junitxml=test-results.xml
+
+      - name: Sobe o relatório JUnit XML como artefato
+        if: ${{ failure() && hashFiles('test-results.xml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-python-${{ matrix.rotulo }}
+          path: test-results.xml
+          if-no-files-found: ignore
+          retention-days: 7
