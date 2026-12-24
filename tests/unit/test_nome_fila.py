@@ -837,3 +837,24 @@ def test_tidal_dl_proxy_off_e_direto_na_porta_leve(monkeypatch):
         h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"
     ]
     assert proxies == []  # direto: sem ProxyHandler do ambiente/config
+
+
+def test_proxy_off_do_item_e_direto_mesmo_com_herdado(monkeypatch):
+    # proxy = off no perfil do item é direto explícito: com CLI
+    # aplicado e HTTPS_PROXY no sistema, a consulta não sai pelo
+    # herdado (só INI vazio procura herdado).
+    from tidal_dl.rede import net as rede_net
+
+    monkeypatch.delenv("TIDAL_DL_PROXY", raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://sistema:3128")
+    monkeypatch.setattr(rede_net, "_proxy_aplicado", True)
+    monkeypatch.setattr(rede_net, "_proxy_explicito", False)
+    monkeypatch.setattr(rede_net, "_proxy_aplicado_valor", "http://sistema:3128")
+    monkeypatch.setattr(rede_net, "_proxy_origem", "sistema", raising=False)
+    monkeypatch.setattr(rede_net, "_proxy_herdado", "http://sistema:3128", raising=False)
+    abrir = fila._opener_local("off", perfil_explicito=True)
+    manipuladores = getattr(abrir.__self__, "handlers", [])
+    proxies = [
+        h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"
+    ]
+    assert proxies == []
