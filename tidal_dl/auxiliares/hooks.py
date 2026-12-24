@@ -382,6 +382,7 @@ async def executar_comando(comando: str, ev: Mapping[str, Any], timeout: float =
     if not str(comando or "").strip():
         return False
     ambiente = dict(os.environ)
+    ambiente["PYTHONIOENCODING"] = "utf-8"  # hook Python no Windows cp1252
     ambiente.update(variaveis_de_ambiente(ev))
     pasta = str(ev.get("pasta") or "")
     cwd = pasta if pasta and os.path.isdir(pasta) else None

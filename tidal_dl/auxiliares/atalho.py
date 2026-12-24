@@ -1634,6 +1634,7 @@ class Atalho:
         if not isinstance(duracao, (int, float)):
             duracao = self._relogio() - self._inicio
         tempo = _duracao_texto(float(duracao))
+
         def _faltaram(lanc: _Lancamento) -> list[dict[str, str]]:
             return [
                 {

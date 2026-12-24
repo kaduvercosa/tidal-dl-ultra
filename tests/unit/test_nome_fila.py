@@ -400,6 +400,7 @@ def test_retry_simular_consulta_e_grava_nome(f, monkeypatch, capsys):
     # Sem nome do dono: motivo curto na tela, sem travar.
     outra = fila.Fila(str(f.dir) + "-2")
     outra.registrar_falho(ALBUM, "rede caiu")
+
     def sem_login(link, timeout, **kwargs):
         fila._registrar_erro("sem login neste perfil (rode: tidal-dl login)")
         return None

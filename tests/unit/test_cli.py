@@ -291,7 +291,7 @@ def test_config_invalido_retorna_2(tmp_path):
     import os
 
     os.makedirs(os.path.dirname(cfg), exist_ok=True)
-    open(cfg, "w").write("[tidal]\nquality = 9\n")
+    open(cfg, "w", encoding="utf-8").write("[tidal]\nquality = 9\n")
     assert run(["dl", "https://tidal.com/browse/album/1"]) == 2
 
 

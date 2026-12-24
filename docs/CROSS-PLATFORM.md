@@ -44,6 +44,10 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
 
 - Terminal: UTF-8 nos fluxos e VT (cores/OSC 8) ligados na partida;
   o CMD em cp1252 não derruba mais o comando no primeiro `✔`/acento.
+  Subprocesso com saída em texto (delegação da fila, notificação,
+  ffmpeg do inspect) lê UTF-8 com `errors="replace"` e o filho
+  Python recebe `PYTHONIOENCODING=utf-8`: nome com acento/emoji
+  atravessa o Windows cp1252 sem mojibake.
 - Comando em texto (hooks, exemplos) segue a regra do
   `CommandLineToArgvW`: `C:\Users\...` sem perder barras, sem aspa
   simples; URL com `&` citada com aspa dupla para o CMD não cortar.
