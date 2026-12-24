@@ -70,11 +70,14 @@ def _sessao(
             artista,
             situacao,
             "erro de rede" if situacao == "falha" else "",
+            lancamento_tipo=tipo,
+            lancamento_id="1",
         )
     events.lancamento_concluido(
         pasta,
         completo,
         tipo=tipo,
+        item_id="1",
         titulo=titulo,
         artista=artista,
         resumo={
@@ -147,6 +150,8 @@ def test_resumo_nome_longo_em_todo_tipo_e_desfecho(
     texto, dados = a.resumo(ok=completo)
     events.desassinar(a.ao_evento)
     _assert_nome_legivel(texto)
+    if tipo == "video":  # vídeo conta como vídeo, nunca faixa nova/pulada
+        trecho = {"1 nova": "1 novo", "1 pulada": "1 pulado"}.get(trecho, trecho)
     assert trecho in texto
     # JSON interno (delegado udl/fila) leva o nome inteiro, sem corte.
     assert dados["itens"][0]["nome"] == NOME_LONGO
@@ -249,11 +254,21 @@ def test_pasta_renomeada_pela_qualidade_real_nao_duplica_o_item(tipo) -> None:
     provisoria = "/m/The Kid LAROI - SLEEP - Single (2024) [FLAC]"
     final = "/m/The Kid LAROI - SLEEP - Single (2024) [FLAC 24／96]"
     events.lancamento_iniciado(provisoria, tipo, "SLEEP", "The Kid LAROI", "1", 1)
-    events.faixa(provisoria, 1, "t1", "SLEEP", "The Kid LAROI", "concluido")
+    events.faixa(
+        provisoria,
+        1,
+        "t1",
+        "SLEEP",
+        "The Kid LAROI",
+        "concluido",
+        lancamento_tipo=tipo,
+        lancamento_id="1",
+    )
     events.lancamento_concluido(
         final,
         True,
         tipo=tipo,
+        item_id="1",
         titulo="SLEEP",
         artista="The Kid LAROI",
         resumo={"total": 1, "concluidas": 1, "puladas": 0, "falhas": 0, "pendentes": 0},
@@ -323,3 +338,266 @@ def test_resumo_retry_texto_nome_longo_ja_estava(tmp_path) -> None:
     assert " — " in texto and texto.splitlines()[2].endswith("B")
     assert "1 já estava" in texto
     assert "\x1b" not in texto and "{" not in texto
+
+
+# -- vídeo: dedup, contagem e rótulo (foto do Eduardo) -------------------------
+
+
+def _video_direto(situacao: str, *, modo_retry: bool = False) -> atalho.Atalho:
+    """Fluxo real do vídeo direto: iniciado no arquivo SEM extensão,
+    faixa na pasta de vídeo, concluído no arquivo .mp4."""
+    events.reiniciar()
+    a = atalho.Atalho(executar=lambda comando: 0, modo_retry=modo_retry)
+    events.assinar(a.ao_evento)
+    raiz = "/m/TIDAL Vídeos"
+    arquivo = f"{raiz}/Teyana Taylor - Request (2025) [TIDAL ID 42]"
+    events.lancamento_iniciado(arquivo, "video", "Request", "Teyana Taylor", "42", 1)
+    events.faixa(
+        raiz,
+        "01/01",
+        "42",
+        "Request",
+        "Teyana Taylor",
+        situacao,
+        "já existe" if situacao == "pulada" else "",
+        lancamento_tipo="video",
+        lancamento_id="42",
+    )
+    puladas = 1 if situacao == "pulada" else 0
+    falhas = 1 if situacao == "falha" else 0
+    events.lancamento_concluido(
+        arquivo + ".mp4",
+        situacao != "falha",
+        tipo="video",
+        item_id="42",
+        titulo="Request",
+        artista="Teyana Taylor",
+        resumo={
+            "total": 1,
+            "concluidas": 1 - falhas,
+            "puladas": puladas,
+            "falhas": falhas,
+            "pendentes": 0,
+        },
+        faixas_novas=1 - puladas - falhas,
+    )
+    return a
+
+
+@pytest.mark.parametrize(
+    ("situacao", "trechos"),
+    [
+        ("concluido", ["Concluído · 1 vídeo", "1 novo", "[ VÍDEO ]"]),
+        ("pulada", ["Concluído · 1 vídeo", "1 pulado", "[ VÍDEO ]"]),
+        ("falha", ["1 falha", "[ VÍDEO ]"]),
+    ],
+)
+def test_video_direto_um_so_conta_como_video(capsys, situacao, trechos) -> None:
+    """Foto: mesmo vídeo duas vezes, `2 faixas · 2 novas`, `[ VÍDEOS ]`."""
+    a = _video_direto(situacao)
+    a.finalizar(situacao != "falha")
+    events.desassinar(a.ao_evento)
+    capturado = capsys.readouterr()
+    saida = capturado.out + capturado.err
+    assert saida.count("Teyana Taylor — Request") == 1, saida
+    for trecho in trechos:
+        assert trecho in saida, saida
+    assert "2 faixas" not in saida and "faixa" not in saida.splitlines()[0]
+    assert "\x1b" not in saida and "{" not in saida
+
+
+def test_video_direto_retry_ja_estava_e_delegado_video() -> None:
+    a = _video_direto("pulada", modo_retry=True)
+    texto, dados = a.resumo(ok=True)
+    events.desassinar(a.ao_evento)
+    assert "Retry · 1/1 vídeos" in texto and "1 já estava" in texto
+    assert len(dados["itens"]) == 1 and dados["itens"][0]["tipo"] == "Vídeo"
+
+    b = atalho.Atalho(executar=lambda comando: 0)
+    b.registrar_delegado(
+        "tidal",
+        "https://tidal.com/video/42",
+        {
+            "ok": True,
+            "itens": [
+                {
+                    "tipo": "Vídeo",
+                    "nome": "Teyana Taylor — Request",
+                    "novas": 1,
+                    "puladas": 0,
+                    "prontas": 1,
+                    "total": 1,
+                    "falhas": 0,
+                    "ok": True,
+                }
+            ],
+        },
+        True,
+    )
+    texto, _dados = b.resumo(ok=True)
+    assert texto.count("Teyana Taylor — Request") == 1
+    assert "Concluído · 1 vídeo" in texto and "1 novo" in texto
+    assert "[ TIDAL · VÍDEO ]" in texto
+
+
+def test_album_com_videos_e_playlist_videos_sem_fantasma() -> None:
+    """Vídeo do álbum grava na raiz de vídeo; o da playlist, na pasta
+    dela: nenhum vira lançamento fantasma duplicando a contagem."""
+    events.reiniciar()
+    a = atalho.Atalho(executar=lambda comando: 0)
+    events.assinar(a.ao_evento)
+    events.lancamento_iniciado("/m/Artista - Disco [FLAC]", "album", "Disco", "Artista", "7", 3)
+    events.faixa(
+        "/m/Artista - Disco [FLAC]",
+        1,
+        "t1",
+        "Um",
+        "Artista",
+        "concluido",
+        lancamento_tipo="album",
+        lancamento_id="7",
+    )
+    events.faixa(
+        "/m/TIDAL Vídeos/Albums/Artista - Disco (2024)",
+        "01/01",
+        "v1",
+        "Clipe",
+        "Artista",
+        "concluido",
+        lancamento_tipo="album",
+        lancamento_id="7",
+    )
+    events.lancamento_concluido(
+        "/m/Artista - Disco [FLAC 24／96]",
+        True,
+        tipo="album",
+        item_id="7",
+        titulo="Disco",
+        artista="Artista",
+        resumo={"total": 2, "concluidas": 2, "puladas": 0, "falhas": 0, "pendentes": 0},
+        faixas_novas=2,
+    )
+    events.lancamento_iniciado(
+        "/m/TIDAL Vídeos/Playlists/Favoritas", "playlist", "Favoritas", "", "uuid-1", 1
+    )
+    events.faixa(
+        "/m/TIDAL Vídeos/Playlists/Favoritas",
+        "01/01",
+        "v2",
+        "Clipe Dois",
+        "Outra",
+        "concluido",
+        lancamento_tipo="playlist",
+        lancamento_id="uuid-1",
+    )
+    events.lancamento_concluido(
+        "/m/TIDAL Vídeos/Playlists/Favoritas",
+        True,
+        tipo="playlist",
+        item_id="uuid-1",
+        titulo="Favoritas",
+        artista="",
+        resumo={"total": 1, "concluidas": 1, "puladas": 0, "falhas": 0, "pendentes": 0},
+        faixas_novas=1,
+    )
+    texto, dados = a.resumo(ok=True)
+    events.desassinar(a.ao_evento)
+    assert len(dados["itens"]) == 2, texto
+    assert texto.count("Artista — Disco") == 1 and "Favoritas" in texto
+    assert "Concluído · 3 faixas" in texto and "3 novas" in texto
+
+
+def test_faixa_e_video_mesmo_id_nao_se_misturam() -> None:
+    events.reiniciar()
+    a = atalho.Atalho(executar=lambda comando: 0)
+    events.assinar(a.ao_evento)
+    events.lancamento_iniciado("/m/Artista - Song", "track", "Song", "Artista", "42", 1)
+    events.faixa(
+        "/m/Artista - Song",
+        1,
+        "42",
+        "Song",
+        "Artista",
+        "concluido",
+        lancamento_tipo="track",
+        lancamento_id="42",
+    )
+    events.lancamento_concluido(
+        "/m/Artista - Song",
+        True,
+        tipo="track",
+        item_id="42",
+        titulo="Song",
+        artista="Artista",
+        resumo={"total": 1, "concluidas": 1, "puladas": 0, "falhas": 0, "pendentes": 0},
+        faixas_novas=1,
+    )
+    events.lancamento_iniciado("/m/Videos/Artista - Song", "video", "Song", "Artista", "42", 1)
+    events.faixa(
+        "/m/Videos",
+        "01/01",
+        "42",
+        "Song",
+        "Artista",
+        "concluido",
+        lancamento_tipo="video",
+        lancamento_id="42",
+    )
+    events.lancamento_concluido(
+        "/m/Videos/Artista - Song.mp4",
+        True,
+        tipo="video",
+        item_id="42",
+        titulo="Song",
+        artista="Artista",
+        resumo={"total": 1, "concluidas": 1, "puladas": 0, "falhas": 0, "pendentes": 0},
+        faixas_novas=1,
+    )
+    texto, dados = a.resumo(ok=True)
+    events.desassinar(a.ao_evento)
+    assert [item["tipo"] for item in dados["itens"]] == ["Faixa", "Vídeo"], texto
+    assert texto.count("Artista — Song") == 2  # dois conteúdos, um de cada tipo
+
+
+def test_playlists_que_so_diferem_pelo_colchete_nao_fundem() -> None:
+    """Devin #162: `Favoritas` e `Favoritas [FLAC]` são duas playlists."""
+    events.reiniciar()
+    a = atalho.Atalho(executar=lambda comando: 0)
+    events.assinar(a.ao_evento)
+    for titulo, total in (("Favoritas", 3), ("Favoritas [FLAC]", 5)):
+        pasta = f"/m/Playlists/{titulo}"
+        events.lancamento_iniciado(pasta, "playlist", titulo, "", titulo, total)
+        events.lancamento_concluido(
+            pasta,
+            True,
+            tipo="playlist",
+            item_id=titulo,
+            titulo=titulo,
+            artista="",
+            resumo={
+                "total": total,
+                "concluidas": total,
+                "puladas": 0,
+                "falhas": 0,
+                "pendentes": 0,
+            },
+            faixas_novas=total,
+        )
+    texto, dados = a.resumo(ok=True)
+    events.desassinar(a.ao_evento)
+    assert len(dados["itens"]) == 2, texto
+    assert "Concluído · 8 faixas" in texto and "8 novas" in texto
+
+
+def test_slug_legado_do_qobuz_nao_fixa_como_nome(tmp_path) -> None:
+    """Devin #162: slug >200 gravado pela versão antiga (corte no fim)
+    continua provisório: não bloqueia consulta nem entra no cache."""
+    slug = "-".join(["palavra"] * 40)
+    link = f"https://www.qobuz.com/album/{slug}/123456"
+    bruto = " ".join(["Palavra"] * 40)
+    legado = fila._texto_puro(bruto)  # corte só no fim da versão antiga
+    assert fila.nome_do_slug_qobuz(link) != legado  # corte novo é no meio
+    item = fila.Item("item.json", "/tmp/item.json", link, "pendente", nome_aprendido=legado)
+    assert fila._nome_aprendido(item) == ""
+    f = fila.Fila(str(tmp_path / "fila"))
+    assert f.nome_do_item(item).startswith("Palavra")  # só exibição, sem rede

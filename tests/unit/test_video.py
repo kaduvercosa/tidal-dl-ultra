@@ -198,3 +198,57 @@ def test_download_video_segmentos_criptografados(tmp_path):
     backend.files["https://cdn/seg0.ts"] = enc(make_ts(), 0)
     res = run(dl.download_video(99))
     assert res.ok and res.tracks[0].path.endswith(".mp4")
+
+
+def test_download_video_high_fallback_medium_e_qualidade_real(tmp_path, capsys):
+    """HIGH indisponível p/ a conta: desce p/ MEDIUM (teto respeitado,
+    nunca acima do config) e a qualidade exibida é a da variante."""
+    master = (
+        "#EXTM3U\n"
+        '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360,CODECS="avc1.4d401f,mp4a.40.2"\n'
+        "low.m3u8\n"
+        '#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1280x720,CODECS="avc1.640028,mp4a.40.2"\n'
+        "mid.m3u8\n"
+    )
+    pedidos = []
+
+    def handler(method, url, params, data, headers):
+        if "playbackinfopostpaywall" in url:
+            pedidos.append(params["videoquality"])
+            if params["videoquality"] == "HIGH":
+                return jresp({"userMessage": "sem manifest"})
+            return jresp(
+                {
+                    "assetPresentation": "FULL",
+                    "manifestMimeType": "application/vnd.tidal.emu",
+                    "manifest": b64('{"urls": ["https://cdn/master.m3u8"]}'),
+                }
+            )
+        if "videos/99" in url:
+            return jresp({"id": 99, "title": "X", "artist": {"name": "A"}})
+        return jresp({}, 404)
+
+    dl, backend = make(tmp_path, handler=handler)  # padrão HIGH
+    backend.files["https://cdn/master.m3u8"] = master.encode()
+    backend.files["https://cdn/mid.m3u8"] = MEDIA.encode()
+    res = run(dl.download_video(99))
+    assert res.ok and pedidos == ["HIGH", "MEDIUM"]
+    assert res.tracks[0].quality.startswith("1280x720 · 5,0 Mbps")
+    out = capsys.readouterr().out
+    assert "indisponível em HIGH" in out and "1280x720" in out
+
+
+def test_download_video_sem_fallback_nao_desce(tmp_path):
+    pedidos = []
+
+    def handler(method, url, params, data, headers):
+        if "playbackinfopostpaywall" in url:
+            pedidos.append(params["videoquality"])
+            return jresp({"userMessage": "sem manifest"})
+        if "videos/99" in url:
+            return jresp({"id": 99, "title": "X", "artist": {"name": "A"}})
+        return jresp({}, 404)
+
+    dl, _ = make(tmp_path, handler=handler, allow_quality_fallback=False)
+    res = run(dl.download_video(99))
+    assert not res.ok and pedidos == ["HIGH"]

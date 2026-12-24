@@ -304,3 +304,22 @@ def test_download_hls_falha_abertura_ou_init_recolhe_barra(tmp_path, cenario):
         assert pendentes == []
 
     run(rodar())
+
+
+def test_pick_variant_high_melhor_resolucao_banda_e_muxada():
+    master = (
+        "#EXTM3U\n"
+        '#EXT-X-STREAM-INF:BANDWIDTH=9000000,RESOLUTION=1280x720,CODECS="avc1.640028,mp4a.40.2"\n'
+        "720p-muxada.m3u8\n"
+        '#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2"\n'
+        "1080p.m3u8\n"
+        '#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,AUDIO="audio"\n'
+        "1080p-sem-audio.m3u8\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360\n"
+        "360p.m3u8\n"
+    )
+    variants = hls.parse_master_playlist(master, "https://cdn/master.m3u8")
+    escolhida = hls.pick_variant(variants, "HIGH")
+    assert escolhida.url == "https://cdn/1080p.m3u8"  # resolução manda, muxada vence
+    assert escolhida.rotulo_qualidade.startswith("1920x1080 · 6,0 Mbps")
+    assert hls.pick_variant(variants, "LOW").url == "https://cdn/360p.m3u8"

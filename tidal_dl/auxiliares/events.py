@@ -260,7 +260,16 @@ def faixa(
     artista: Any = "",
     situacao: str = "",
     motivo: str = "",
+    lancamento_tipo: str = "",
+    lancamento_id: Any = "",
 ) -> None:
+    """Faixa terminal; ``lancamento_*`` diz de qual lançamento ela é.
+
+    A pasta sozinha não identifica: vídeo do álbum grava na raiz de
+    vídeo, faixa de playlist-como-álbuns na pasta do álbum e vídeo
+    direto anuncia o arquivo sem extensão e conclui com ``.mp4``.
+    Sem a identidade, o Atalho criava lançamento fantasma/duplicado
+    (nome e contagem duas vezes no resumo)."""
     estado = _situacao(situacao)
     ja_existia = MOTIVO_EXISTENTE.lower() in (motivo or "").lower()
     nova = estado == "concluido" and not ja_existia
@@ -276,6 +285,8 @@ def faixa(
         situacao=estado,
         motivo=motivo or "",
         nova=nova,
+        lancamento_tipo=lancamento_tipo,
+        lancamento_id=lancamento_id,
     )
 
 
@@ -286,6 +297,8 @@ def faixa_fase(
     titulo: str,
     fase: str,
     detalhe: str = "",
+    lancamento_tipo: str = "",
+    lancamento_id: Any = "",
 ) -> None:
     """Fase de uma faixa em voo (baixando/letra/capa/tags/esperando).
 
@@ -301,6 +314,8 @@ def faixa_fase(
         titulo=titulo,
         fase=fase,
         detalhe=detalhe,
+        lancamento_tipo=lancamento_tipo,
+        lancamento_id=lancamento_id,
     )
 
 

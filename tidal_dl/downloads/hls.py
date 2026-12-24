@@ -1,4 +1,10 @@
-"""Download de vídeos HLS (M3U8): playlists, AES-128 e segmentos."""
+"""Download de vídeos HLS (M3U8): playlists, AES-128 e segmentos.
+
+Qualidade: ``video_quality`` (LOW/MEDIUM/HIGH, padrão HIGH) é o teto
+pedido à API e à seleção da variante. HIGH escolhe a melhor variante
+do master (resolução, banda, fps); MEDIUM a do meio dessa ordem; LOW
+a menor. Configuração explícita nunca é ultrapassada p/ cima.
+"""
 
 from __future__ import annotations
 
@@ -47,18 +53,51 @@ class Segment:
     key: Optional[Key] = None
 
 
-@dataclass
-class MediaPlaylist:
-    segments: list[Segment] = field(default_factory=list)
-    init_url: Optional[str] = None
-    is_fragmented: bool = False
-
-
 @dataclass(frozen=True)
 class Variant:
     bandwidth: int
     url: str
     resolution: str = ""
+    codecs: str = ""
+    frame_rate: float = 0.0
+    average_bandwidth: int = 0
+    audio_group: str = ""  # AUDIO="..." -> áudio em rendition separada
+
+    @property
+    def pixels(self) -> int:
+        largura, _, altura = self.resolution.partition("x")
+        try:
+            return int(largura) * int(altura)
+        except ValueError:
+            return 0
+
+    @property
+    def rotulo_qualidade(self) -> str:
+        """Qualidade REAL da variante escolhida (nunca o teto config)."""
+        partes = []
+        if self.resolution:
+            partes.append(self.resolution)
+        banda = self.average_bandwidth or self.bandwidth
+        if banda:
+            partes.append(f"{banda / 1_000_000:.1f} Mbps".replace(".", ","))
+        if self.codecs:
+            partes.append(self.codecs.split(",")[0].strip())
+        return " · ".join(partes)
+
+
+@dataclass
+class MediaPlaylist:
+    segments: list[Segment] = field(default_factory=list)
+    init_url: Optional[str] = None
+    is_fragmented: bool = False
+    variant: Optional[Variant] = None  # variante escolhida (qualidade real)
+
+
+def _inteiro_attr(attrs: dict, chave: str) -> int:
+    try:
+        return int(attrs.get(chave, "0") or 0)
+    except ValueError:
+        return 0
 
 
 def is_master_playlist(text: str) -> bool:
@@ -75,11 +114,20 @@ def parse_master_playlist(text: str, base_url: str) -> list[Variant]:
         if index + 1 >= len(lines) or lines[index + 1].startswith("#"):
             continue
         url = lines[index + 1]
+
+        try:
+            fps = float(attrs.get("FRAME-RATE", "0") or 0)
+        except ValueError:
+            fps = 0.0
         variants.append(
             Variant(
-                int(attrs.get("BANDWIDTH", "0") or 0),
+                _inteiro_attr(attrs, "BANDWIDTH"),
                 url if url.startswith("http") else urljoin(base_url, url),
                 attrs.get("RESOLUTION", ""),
+                attrs.get("CODECS", ""),
+                fps,
+                _inteiro_attr(attrs, "AVERAGE-BANDWIDTH"),
+                attrs.get("AUDIO", ""),
             )
         )
     if not variants:
@@ -90,8 +138,20 @@ def parse_master_playlist(text: str, base_url: str) -> list[Variant]:
 _QUALITY_RANK = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
 
 
+def _ordem_qualidade(variant: Variant) -> tuple:
+    """Ordem da pior p/ a melhor variante do master.
+
+    Resolução manda, depois banda (média quando declarada) e fps.
+    Variante com áudio em rendition separada (``AUDIO=``) fica atrás
+    da equivalente muxada: baixar só a playlist dela entregaria
+    vídeo sem o áudio separado, então ela só vence se for de fato
+    superior em resolução/banda."""
+    banda = variant.average_bandwidth or variant.bandwidth
+    return (variant.pixels, banda, variant.frame_rate, not variant.audio_group)
+
+
 def pick_variant(variants: list[Variant], quality: str = "HIGH") -> Variant:
-    ordered = sorted(variants, key=lambda variant: variant.bandwidth)
+    ordered = sorted(variants, key=_ordem_qualidade)
     rank = _QUALITY_RANK.get((quality or "HIGH").upper(), 2)
     if rank == 0:
         return ordered[0]
@@ -200,13 +260,16 @@ async def _get_bytes(api_http: Any, url: str, on_activity: Optional[Callable[[],
 
 async def resolve_media_playlist(api_http: Any, top_url: str, quality: str = "HIGH") -> MediaPlaylist:
     text = await _get_text(api_http, top_url)
+    variant = None
     if is_master_playlist(text):
         variant = pick_variant(parse_master_playlist(text, top_url), quality)
         text = await _get_text(api_http, variant.url)
         base_url = variant.url
     else:
         base_url = top_url
-    return parse_media_playlist(text, base_url)
+    playlist = parse_media_playlist(text, base_url)
+    playlist.variant = variant
+    return playlist
 
 
 def _gravar(output: Any, data: bytes, confirmado: int) -> None:

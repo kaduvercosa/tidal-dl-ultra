@@ -258,22 +258,55 @@ async def resolve_stream(
     raise last
 
 
-async def resolve_video_playback(api: Any, video_id: int, quality: str = "HIGH") -> str:
-    """Pede o playback info do vídeo e devolve a URL do manifesto HLS (top-level).
+_VIDEO_QUALITIES = ("LOW", "MEDIUM", "HIGH")
+
+
+async def resolve_video_playback(
+    api: Any,
+    video_id: int,
+    quality: str = "HIGH",
+    *,
+    allow_fallback: bool = True,
+) -> tuple[str, str]:
+    """URL do manifesto HLS + qualidade efetivamente pedida à API.
+
+    ``quality`` é o teto configurado (padrão HIGH = melhor que a API
+    oferecer p/ a conta): nunca pede acima dele. Se o teto não está
+    disponível p/ este vídeo/conta (sem manifest, só prévia, sem
+    permissão) e ``allow_fallback`` (``allow_quality_fallback``),
+    desce MEDIUM -> LOW até achar FULL -- melhor disponível dentro
+    do teto, em vez de falhar tendo qualidade menor. Sem fallback,
+    o erro do teto sobe como veio.
 
     O manifesto (``manifestMimeType`` ``application/vnd.tidal.emu``) é, como no
     áudio BTS, um JSON em base64 com ``{"urls": [...]}`` -- só que a URL aqui é
     de um ``.m3u8`` (master ou media playlist), não de um arquivo de áudio.
     """
-    info = await api.video_playback_info(video_id, quality)
-    if str(info.get("assetPresentation") or "FULL").upper() != "FULL":
-        raise PreviewOnly("Apenas prévia (PREVIEW) disponível para este vídeo.")
-    raw = _decode_b64(info.get("manifest") or "")
-    try:
-        manifest = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise NonStreamable(f"manifesto de vídeo ilegível: {exc}") from exc
-    urls = manifest.get("urls") or []
-    if not urls:
-        raise NonStreamable("sem URL no manifesto de vídeo")
-    return urls[0]
+    teto = (quality or "HIGH").upper()
+    if teto not in _VIDEO_QUALITIES:
+        teto = "HIGH"
+    candidatas = list(reversed(_VIDEO_QUALITIES[: _VIDEO_QUALITIES.index(teto) + 1]))
+    if not allow_fallback:
+        candidatas = candidatas[:1]
+    ultimo: BaseException | None = None
+    for candidata in candidatas:
+        try:
+            info = await api.video_playback_info(video_id, candidata)
+        except (ForbiddenError, NonStreamable, QualityUnavailable) as exc:
+            ultimo = exc
+            continue
+        if str(info.get("assetPresentation") or "FULL").upper() != "FULL":
+            ultimo = PreviewOnly("Apenas prévia (PREVIEW) disponível para este vídeo.")
+            continue
+        raw = _decode_b64(info.get("manifest") or "")
+        try:
+            manifest = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise NonStreamable(f"manifesto de vídeo ilegível: {exc}") from exc
+        urls = manifest.get("urls") or []
+        if not urls:
+            ultimo = NonStreamable("sem URL no manifesto de vídeo")
+            continue
+        return urls[0], candidata
+    assert ultimo is not None
+    raise ultimo

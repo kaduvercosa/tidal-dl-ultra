@@ -411,7 +411,7 @@ def test_logging_silenciado_no_atalho_mesmo_com_nivel_explicito(capsys):
         (T_ALBUM, ("album", "Disco", 3, 0), "[ ÁLBUM ]", "Concluído · 3 faixas"),
         (T_FAIXA, ("track", "Solta", 1, 0), "[ FAIXA ]", "Concluído · 1 faixa"),
         (T_PLAYLIST, ("playlist", "Minha lista", 4, 1), "[ PLAYLIST ]", "⚠ Parcial · 3/4 faixas"),
-        (T_VIDEO, ("video", "Clipe", 1, 1), "[ VÍDEO ]", "⚠ Falhou · 0/1 faixas"),
+        (T_VIDEO, ("video", "Clipe", 1, 1), "[ VÍDEO ]", "⚠ Falhou · 0/1 vídeos"),
     ],
 )
 def test_dl_atalho_direto_so_resumo_por_tipo(tidal_falso, capsys, url, cenario, rotulo, primeira):

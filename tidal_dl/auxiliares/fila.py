@@ -981,12 +981,38 @@ _PARAMETRO_ID_QOBUZ = {
 _SLUG_QOBUZ = re.compile(r"/(?:album|artist|track|playlist|label)/([-\w]+)/\w+", re.IGNORECASE)
 
 
-def nome_do_slug_qobuz(link: str) -> str:
-    """Plano B sem rede: o trecho do link (`esu-baixo-eru` → `Esu Baixo Eru`)."""
+def _slug_qobuz_bruto(link: str) -> str:
     achado = _SLUG_QOBUZ.search(str(link).split("?")[0].split("#")[0])
     if achado is None:
         return ""
-    return titulo_puro(" ".join(parte.capitalize() for parte in achado.group(1).split("-") if parte))
+    return " ".join(parte.capitalize() for parte in achado.group(1).split("-") if parte)
+
+
+def nome_do_slug_qobuz(link: str) -> str:
+    """Plano B sem rede: o trecho do link (`esu-baixo-eru` → `Esu Baixo Eru`)."""
+    return titulo_puro(_slug_qobuz_bruto(link))
+
+
+def _eh_slug_qobuz(link: str, limpo: str) -> bool:
+    """``limpo`` é só o slug do link (representação nova ou legada)?
+
+    Versão antiga gravava o slug cortado só no fim em 200; a nova
+    corta no meio. Reconhecer as duas impede fixar o prefixo legado
+    como nome confirmado no item/cache (devin-ai #162)."""
+    if not limpo:
+        return False
+    bruto = _slug_qobuz_bruto(link)
+    if not bruto:
+        return False
+    representacoes = {titulo_puro(bruto), _texto_puro(bruto)}
+    # O valor gravado pode já vir cortado (legado) e o corte novo
+    # transformaria esse prefixo: compara também sem re-cortar.
+    sem_recorte = _texto_puro(limpo, max(200, len(str(limpo))))
+    return (
+        sem_recorte in representacoes
+        or nome_puro(limpo) in representacoes
+        or nome_puro(limpo) in {nome_puro(r) for r in representacoes}
+    )
 
 
 def _nome_da_resposta_qobuz(tipo: str, dados: Any) -> str:
@@ -1779,13 +1805,13 @@ class Fila:
         """
         chave = chave_geral(item.link)
         ident = chave[2] if chave else ""
-        slug = nome_do_slug_qobuz(item.link) if chave and chave[0] == PROGRAMA_QOBUZ else ""
+        slug_qobuz = bool(chave and chave[0] == PROGRAMA_QOBUZ)
         exibicao = ""
         for candidato in (item.nome_aprendido, str(item.parcial.get("nome") or "")):
             limpo = nome_puro(candidato)
             if not limpo or limpo == ident:
                 continue
-            if slug and limpo == slug:
+            if slug_qobuz and _eh_slug_qobuz(item.link, candidato):
                 exibicao = limpo
                 continue
             return limpo
@@ -3561,10 +3587,9 @@ def _nome_aprendido(item: Item) -> str:
     """
     chave = chave_geral(item.link)
     ident = chave[2] if chave else ""
-    slug = nome_do_slug_qobuz(item.link)
     for candidato in (item.nome_aprendido, str(item.parcial.get("nome") or "")):
         limpo = nome_puro(candidato)
-        if limpo and limpo != ident and limpo != slug:
+        if limpo and limpo != ident and not _eh_slug_qobuz(item.link, candidato):
             return limpo
     return ""
 
