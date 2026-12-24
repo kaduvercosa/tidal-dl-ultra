@@ -72,10 +72,10 @@
 #       linha 2) continua sendo lido.
 #   `ULTRA_DL_FILA_DIR` muda o lugar para os três de uma vez; as variáveis
 #   antigas (`TIDAL_DL_FILA_DIR`/`QOBUZ_DL_FILA_DIR`) apontam para o mesmo
-#   lugar. O ultra-core publicado (0.9.4) ainda não traz a fila
-#   compartilhada: este módulo é a ponte/reserva local, no MESMO formato
-#   e caminho que o núcleo novo vai usar (feature detection em
-#   `diretorio_padrao`), sem subir o pin.
+#   lugar. O ultra-core 0.10.0 já traz a fila compartilhada
+#   (`ultra_core.fila`); este módulo é a ponte/reserva local, no MESMO
+#   formato e caminho que o núcleo usa (feature detection em
+#   `diretorio_padrao`), p/ núcleo anterior sem a fila.
 #
 # Migração das filas antigas do Tidal
 #   Na primeira leitura, a fila antiga (padrão e de cada perfil) é fundida
@@ -1208,8 +1208,8 @@ def diretorio_padrao() -> str:
     `ULTRA_DL_FILA_DIR` muda o lugar para todos; as variáveis antigas por
     programa (`TIDAL_DL_FILA_DIR`, `QOBUZ_DL_FILA_DIR`) apontam para o
     mesmo lugar. Se o ultra-core instalado já trouxer a fila
-    compartilhada (`ultra_core.fila`), o caminho é o dele; com o núcleo
-    publicado (0.9.4, sem a fila), vale a reserva local, mesmo caminho.
+    compartilhada (`ultra_core.fila`, ultra-core >=0.10), o caminho é o
+    dele; com núcleo anterior sem a fila, vale a reserva, mesmo caminho.
     Perfil não muda a pasta: a fila é uma só para todos os perfis.
     """
     for nome in (ENV_FILA_DIR, "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
@@ -1217,8 +1217,8 @@ def diretorio_padrao() -> str:
         if manual:
             return manual
     try:
-        # Feature detection: o núcleo novo expõe ultra_core.fila; o
-        # publicado (0.9.4) não, e a reserva local usa o mesmo caminho.
+        # Feature detection: o núcleo >=0.10 expõe ultra_core.fila;
+        # núcleo anterior não, e a reserva local usa o mesmo caminho.
         modulo = importlib.import_module("ultra_core.fila")
         return str(modulo.diretorio_padrao())
     except Exception:
@@ -1418,7 +1418,7 @@ class Fila:
 
         Item vindo do JSON do ultra-core volta em JSON, com os campos
         dele preservados; os demais seguem nas linhas `campo: valor`
-        da ponte/reserva (o núcleo publicado ainda não tem a fila)."""
+        da ponte/reserva (núcleo anterior ao 0.10 não tem a fila)."""
         if item.dados:
             dados = dict(item.dados)
             dados.update(

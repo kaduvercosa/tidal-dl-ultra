@@ -71,8 +71,7 @@ este modelo é idêntico byte a byte ao ativo.
 
 ## `ruff.yml` (único, sem `ruff-autofix.yml`)
 
-Um só arquivo para conferir e corrigir (2026-12-24, sem lançamento;
-PyPI segue 0.5.11). Em push/PR para `main`/`master` e no disparo
+Um só arquivo para conferir e corrigir (2026-12-24, na 0.6.0). Em push/PR para `main`/`master` e no disparo
 manual sem corrigir, o job `conferir` (check **Static checks**,
 `contents: read`) roda `compileall`, `ruff check .` e
 `ruff format --check .` — formatação é portão, não só lint. No

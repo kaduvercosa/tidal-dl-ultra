@@ -73,10 +73,9 @@ capa/links Apple nos slots 05/06 quando há valor novo.
   regravado ("já normalizado").
 
 > Estado: agrupamento por álbum, gênero posto e COMMENT com endereço
-> fixo entraram depois da **0.5.11** (desenhos aprovados em
-> 2026-12-23), sem lançamento nesta
-> fatia; validação em conta real e no iPhone/a-Shell pendente. Esta
+> fixo entraram na **0.6.0** (desenhos aprovados em 2026-12-23);
+> validação em conta real e no iPhone/a-Shell pendente. Esta
 > página é a fonte em `docs/wiki/`; a publicação na wiki segue o fluxo
 > próprio (branch de staging + workflow), não automática.
 
-> Desempenho (2026-12-23, sem lançamento): leitura em sessão única (um parse por arquivo), progresso append-only com resume após crash e varreduras em lote/inventário único — mesmo comportamento e mesma saída, menos releituras em bibliotecas grandes.
+> Desempenho (2026-12-23, na 0.6.0): leitura em sessão única (um parse por arquivo), progresso append-only com resume após crash e varreduras em lote/inventário único — mesmo comportamento e mesma saída, menos releituras em bibliotecas grandes.

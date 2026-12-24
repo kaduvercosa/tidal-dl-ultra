@@ -11,12 +11,12 @@ Downloader de terminal para o Tidal (Lossless/Hi-Res, FLAC 16-bit/44,1 kHz
 ou 24-bit com taxa por faixa), irmão do qobuz-dl-ultra: mesma organização de pastas/nomes, mesmo
 catálogo local (`library.db`), mesma sentinela `.streamrip.json`. Uma
 biblioteca que mistura os dois serviços funciona com os dois programas.
-Versão do pacote: `0.5.11` (declarada no código e publicada no PyPI; a `master` tem fatias não lançadas — ver abaixo) (`tidal_dl/__init__.py`). Fatias posteriores na `master` estão no Unreleased do `CHANGELOG.md`, sem tag/release/PyPI até o Eduardo liberar.
+Versão do pacote: `0.6.0` (declarada no código, preparada na `master` em 2026-12-24 para o lançamento autorizado pelo Eduardo, sobre o ultra-core 0.10.0 já publicado; o PyPI ainda serve a 0.5.11 até a tag/release desta versão publicar) (`tidal_dl/__init__.py`). O `CHANGELOG.md` fecha as fatias desde a 0.5.11 na seção datada 0.6.0, com `[Unreleased]` vazio no topo.
 
 ## 2. Regras que não se quebram
 
 - **Núcleo 100% Python puro**: instala no a-Shell (iOS/iPadOS) sem compilar
-  nada. Dependências obrigatórias: `ultra-core>=0.9.1,<0.10` (núcleo
+  nada. Dependências obrigatórias: `ultra-core>=0.10.0,<0.11` (núcleo
   compartilhado de letras, tags, biblioteca, UI e config, Python puro), `httpx[http2,socks]`, `mutagen`, `colorama`,
   `prompt_toolkit`, `tqdm`, `segno`, `packaging`. Recursos compilados (`rapidfuzz`, `brotli`,
   `cryptography`, `keyring`) são extras opcionais com degradação elegante.
@@ -73,11 +73,12 @@ Versão do pacote: `0.5.11` (declarada no código e publicada no PyPI; a `master
   Music:`→05.2, EN, MP3 ` | `, serviço solto→01), texto preservado até
   reescrever, duplicata fica a primeira, álbum Apple novo sem faixa
   nova descarta a faixa antiga. O registro único é
-  `ultra_core.comentario` (ultra-core PR #45, não publicado; PyPI
-  0.9.4 sem a API): a ponte consome a API quando presente
-  (`USANDO_NUCLEO`) e cai p/ reserva local mínima testada sem ela —
-  pin `ultra-core>=0.9.1,<0.10` não sobe nesta fatia; quando o núcleo
-  novo publicar/instalar, a reserva sai sem mudar chamador.
+  `ultra_core.comentario` (ultra-core PR #45, publicado no 0.10.0):
+  a ponte consome a API do núcleo (`USANDO_NUCLEO`) e só cai p/
+  reserva local mínima testada com núcleo anterior sem a API.
+  Divergência do 0.10.0: o `ordenar_comentario` do núcleo preserva
+  duplicata de slot como nota; a ponte deduplica antes de delegar
+  (duplicata fica a primeira, desenho aprovado).
 - **Numeração de disco/faixa igual ao qobuz** (fatia 2026-12-15): um
   índice só em toda exibição (árvore, barra paralela e resumo, pelo
   `format_index` do ultra-core, zero à esquerda) — álbum 1 disco
@@ -306,7 +307,7 @@ Versão do pacote: `0.5.11` (declarada no código e publicada no PyPI; a `master
   `.lrc`) como no download, `.lrc` com `save_lrc`, e as mesmas salvaguardas do
   `tags` (workers teto 3, resume/incremental, undo cobrindo letra
   embutida e `.lrc`); `--force`/`--limit` ficam (extras do tidal).
-  Tradução automática opt-in (desenho aprovado, sem lançamento):
+  Tradução automática opt-in (desenho aprovado, na 0.6.0):
   `lyrics_auto_translation=false` por padrão (chave local em
   `CHAVES_EXTRAS` p/ valer com a tabela antiga do núcleo; get/set/
   completar/preferências), assistente `Tradução automática: [ Não ] Sim`
@@ -314,10 +315,10 @@ Versão do pacote: `0.5.11` (declarada no código e publicada no PyPI; a `master
   Google/só sem tradução humana (reconfiguração preserva; letras
   desligadas desliga), flag `--lyrics-auto-translation` liga-só nos
   downloads e no retroativo (padrão do `--lyrics-word-sync`). O motor é
-  do ultra-core novo: `opcoes_de_settings` constrói o `OpcoesLetra` como
-  sempre e põe o atributo com `object.__setattr__` (o publicado 0.9.2 é
-  frozen sem o campo; kwarg seria TypeError) -- núcleo antigo tolerado
-  sem erro e sem envio. Candidata automática marca `tradução automática`
+  do ultra-core: `opcoes_de_settings` constrói o `OpcoesLetra` como
+  sempre e põe o atributo com `object.__setattr__` (núcleo anterior
+  ao 0.10 é frozen sem o campo; kwarg seria TypeError) -- núcleo
+  antigo tolerado sem erro e sem envio; o 0.10 lê o atributo. Candidata automática marca `tradução automática`
   no COMMENT (download e retroativo); no retroativo, bilíngue com a
   marca não conta como humana e só é trocada por bilíngue humana, nunca
   rebaixada nem apagada por vazio.
@@ -514,8 +515,8 @@ Versão do pacote: `0.5.11` (declarada no código e publicada no PyPI; a `master
   restaura `TIDAL_DL_PROFILE` ao sair. `fila.py` (só stdlib, rápido p/ o
   Atalho) é a fila ÚNICA compartilhada (udl/Qobuz/Tidal) em
   `<config ultra-dl>/fila` (`ULTRA_DL_FILA_DIR` > variáveis antigas >
-  `ultra_core.fila.diretorio_padrao()` quando o núcleo trouxer a fila >
-  reserva local idêntica, pois o 0.9.4 publicado não a traz; pin intacto):
+  `ultra_core.fila.diretorio_padrao()` do núcleo >=0.10 >
+  reserva local idêntica p/ núcleo anterior sem a fila):
   um arquivo por item (`.link`/`.andamento`/`.falhou`, nome
   `<instante>-<uuid>` estritamente crescente — ordem global entre os dois
   serviços —, marca `ativo` compartilhada de 30 s, `andamento.json` ao
@@ -612,9 +613,9 @@ Versão do pacote: `0.5.11` (declarada no código e publicada no PyPI; a `master
 
 ## 4. Qualidade
 
-- `pytest`: 2020 testes (2026-12-24, sobre o ultra-core 0.9.4 do PyPI; local 2020 passed, cobertura 84,93%, piso 80%).
+- `pytest`: 2088 testes (2026-12-24, sobre o ultra-core 0.10.0 exato do PyPI; local 2088 passed, cobertura 84,96%, piso 80%).
   Cobertura com piso de 80% no `pyproject.toml` (`[tool.coverage]`),
-  medido 84,93% em 2026-12-24 (baseline local da fatia do aviso de demora: 1885 passed, 79,15% reportado — abaixo do piso já antes da fatia; depois, acima); o `tests.yml` já roda com
+  medido 84,96% em 2026-12-24 na preparação da 0.6.0; o `tests.yml` já roda com
   `--cov=tidal_dl` e JUnit XML, então o piso bloqueia no CI nos 6
   Pythons (3.10–3.15, matriz colada pelo dono em 2026-12-21;
   classifiers 3.14/3.15 no `pyproject.toml`).
@@ -697,6 +698,7 @@ ReplayGain local no consumidor TIDAL desta fatia.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-24 | **Release 0.6.0 preparada (lançamento autorizado):** bump 0.5.11 → 0.6.0 reunindo as fatias desde a 0.5.11, pin `ultra-core>=0.9.1,<0.10` → `>=0.10.0,<0.11` (núcleo 0.10.0 já no PyPI, núcleo primeiro), CHANGELOG fechado em `[0.6.0] - 2026-12-24` com `[Unreleased]` vazio, README/docs/wiki-fontes sincronizados (0.5.11/0.9.4 só como histórico). Contra o ultra-core 0.10.0 exato a suíte tinha 14 falhas de ponte, corrigidas sem regredir desenho aprovado: `is_downloaded_lote` nova assinatura (pedidos→lista) em `caminhos_baixados`, `run_scan` stop na partida = `interrupted`, `ordenar_comentario` deduplicando slot antes de delegar e vigia de demora local como superfície com o do núcleo silenciado (0.10.0 sem as correções locais: desligado/quiet/postfix/estreita/agregado/Atalho). Suíte 2088 passed, cobertura 84,96% (piso 80), Ruff check/format, mypy e Vulture limpos, build + clean install com smoke `--version`/help. Sem tag/release/PyPI nesta fatia — lançamento na sequência após o merge; conta real/iPhone/a-Shell pendentes | `tidal_dl/__init__.py`, `pyproject.toml`, `requirements.txt`, `tidal_dl/biblioteca/db.py`, `tidal_dl/biblioteca/library_scan.py`, `tidal_dl/tags/comentario.py`, `tidal_dl/auxiliares/demora.py`, `CHANGELOG.md`, `README.md`, `SKILL.md`, `docs/` |
 | 2026-12-24 | **Pre-commit do Ruff + piso alinhado (sem lançamento):** paridade com o qobuz — `.pre-commit-config.yaml` novo (`ruff-check --fix` + `ruff-format`, rev `v0.17.8` do `ruff-pre-commit`) e piso `ruff>=0.6` → `ruff>=0.17.8` no `dev-full` e no README, alinhados à versão mais recente provada no CI (que segue sem pin no `ruff.yml`); teste de contrato leve guarda rev/hooks/piso; ampliar a política do Ruff segue aberto no todo, sem fechar DESTINO visual/conta real/baseline mypy; PyPI segue 0.5.11, sem tag/release/PyPI | `.pre-commit-config.yaml`, `pyproject.toml`, `README.md`, `CHANGELOG.md`, `SKILL.md`, `docs/CROSS-PLATFORM.md`, `docs/wiki/Cross-platform.md`, `docs/ci-colavel/README.md`, `docs/maintenance/todo.md`, `tests/unit/test_ci_colavel.py` |
 | 2026-12-24 | **Destino do vídeo direto + `-d` Qobuz delegado (sem lançamento):** decisão do Eduardo — vídeo direto igual álbum quando conhecido (`Albums/<1º principal> - <álbum> (<ano>)`, tags/capa do álbum; aninhado ou `get_album` pelo ID, falha degrada com aviso e login expirado sobe), senão `Artists/<1º principal>/`, nunca solto na raiz; direto/fila/retry/delegado, cabeçalho Álbum/Destino, já-baixado solto aponta pasta efetiva; organize retroativo move conhecidos (`TIDALVIDEOID`) soltos c/ sidecar, conflito sem sobrescrever, desconhecido/canvas/MP4-índice/playlist/symlink ficam, dry-run/undo, padrão também na raiz de vídeos do config (journal próprio); Qobuz delegado preserva `-d` explícito da rodada, senão config do Tidal, item vence; 19 testes novos; suíte completa verde, cobertura acima de 85% (piso 80), Ruff/mypy/Vulture limpos; PyPI segue 0.5.11, sem tag/release/PyPI, iPhone/a-Shell e conta real pendentes | `tidal_dl/api/models.py`, `tidal_dl/downloads/downloader.py`, `tidal_dl/biblioteca/library_organizer.py`, `tidal_dl/cli/__init__.py`, `tests/unit/test_video_destino.py`, `tests/unit/test_adicionar_top_level.py`, `README.md`, `docs/IOS_ATALHO.md`, `docs/CROSS-PLATFORM.md`, `docs/wiki/Cross-platform.md`, `docs/wiki/Fila-única.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-24 | **Atalho: resumo sempre `Artista — Título` (sem lançamento):** caso do Eduardo (faixa avulsa direta só com `[ FAIXA ] ✓ 1 faixa`, sem `The Kid LAROI — SLEEP`) auditado no Tidal reproduziu: resumo cortando o nome só no fim em 40 caracteres apagava o título atrás de artista longo (faixa/álbum/playlist/vídeo, sucesso/parcial/falha/já existia, nativo/delegado/sem evento/links que falharam) e pasta renomeada pela qualidade real (`[FLAC]` → `[FLAC 24／96]`) duplicando lançamento/contagem; `nome_resumo` divide o orçamento artista×título com corte no meio, correlação por identidade (tipo+ID), `nome_puro` da fila (adicionar/cache/item/retry, teto 200) idem, playlist sem criador só título sem inventar; só resumo total texto puro no resultado, banner intacto; 39 testes novos de matriz stdout+stderr; suíte 2066 passed, cobertura 84,97% (piso 80), Ruff check/format, mypy e Vulture limpos; Vídeo direto (foto `Teyana Taylor — Request` repetido, `2 faixas · 2 novas`) corrigido na mesma fatia: correlação por identidade (tipo+ID) nos eventos (pasta renomeada, arquivo com/sem `.mp4`, vídeo de álbum/playlist em outra raiz e faixa×vídeo de mesmo ID sem duplicar/misturar), contagem como vídeo (`1 vídeo · 1 novo/pulado`, `[ VÍDEO ]`) em direto/fila/retry/delegado e apontamentos devin-ai #162 resolvidos (playlists `Favoritas` × `Favoritas [FLAC]` não fundem; slug legado do Qobuz não fixa como nome). Qualidade de vídeo auditada: `video_quality` padrão HIGH é teto da API e da variante (melhor resolução/banda/fps, muxada vence rendition separada equivalente), fallback só p/ baixo com `allow_quality_fallback` e qualidade exibida real da variante; destino do vídeo direto NÃO mudou nesta fatia (desenho aguardando decisão do Eduardo). PyPI segue 0.5.11, sem tag/release/PyPI, iPhone/a-Shell e conta real pendentes | `tidal_dl/auxiliares/atalho.py`, `tidal_dl/auxiliares/fila.py`, `tests/unit/test_atalho_resumo_nome.py`, `README.md`, `docs/IOS_ATALHO.md`, `docs/wiki/Fila-única.md`, `CHANGELOG.md`, `SKILL.md` |

@@ -66,7 +66,7 @@ async def run_scan(
 
     ``apply=False`` é o *dry-run*: classifica e reporta, não grava nada.
     """
-    return await _scan.run_scan(
+    relatorio = await _scan.run_scan(
         lib,
         root,
         source=source,
@@ -81,6 +81,18 @@ async def run_scan(
         progress=progress,
         stop_event=stop_event,
     )
+    # ultra-core 0.10: stop já ligado na partida esvazia a janela de
+    # leitura e o relatório volta "complete" com scanned=0, sem ter
+    # varrido nada -- interrompido antes de começar não é concluído.
+    if (
+        stop_event is not None
+        and stop_event.is_set()
+        and relatorio.get("status") == "complete"
+        and not relatorio.get("scanned")
+        and Path(root).is_dir()
+    ):
+        relatorio["status"] = "interrupted"
+    return relatorio
 
 
 __all__ = [

@@ -1,7 +1,7 @@
 # Núcleo (Python puro; instala no a-Shell). Extras: pip install "tidal-dl-ultra[all]"
 # Espelha as dependências obrigatórias do pyproject.toml (teste de sincronia
 # em tests/unit/test_versao_sincronia.py impede divergir de novo).
-ultra-core>=0.9.1,<0.10
+ultra-core>=0.10.0,<0.11
 httpx[http2,socks]
 segno
 packaging

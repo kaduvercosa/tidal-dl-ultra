@@ -1,6 +1,6 @@
 """Cobertura das reservas locais e dos shims (Codecov).
 
-O pin ``ultra-core>=0.9.1,<0.10`` permite núcleo antigo, sem
+Núcleo anterior ao pin ``ultra-core>=0.10.0,<0.11``, sem
 ``ultra_core.plataforma``/``ultra_core.utilidades`` e sem os pacotes
 avulsos (aiolimiter/filelock/wcwidth): nesses ambientes quem roda é a
 reserva local das pontes. Como o CI instala o núcleo novo, esse caminho

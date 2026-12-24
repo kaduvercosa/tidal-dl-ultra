@@ -467,14 +467,14 @@ def opcoes_de_settings(settings: Any) -> Any:
     português (mesmos padrões do qobuz-dl-ultra). Nome de provedor inválido
     no config.ini não derruba o download: volta para "todos" com aviso.
 
-    ``lyrics_auto_translation`` (opt-in) NÃO entra como kwarg: o
-    ultra-core publicado (0.9.2) ainda não conhece o campo e o
-    ``OpcoesLetra`` dele é frozen sem esse atributo -- kwarg novo seria
-    ``TypeError`` e ``setattr`` comum, ``FrozenInstanceError``. O objeto
-    é construído como sempre e o atributo é posto com
-    ``object.__setattr__`` (vale p/ frozen com ou sem o campo); se nem
-    assim couber (slots sem o campo), o recurso só fica indisponível
-    naquele núcleo, sem derrubar nada. O núcleo novo lê o atributo.
+    ``lyrics_auto_translation`` (opt-in) NÃO entra como kwarg: núcleo
+    anterior ao 0.10 não conhece o campo e o ``OpcoesLetra`` dele é
+    frozen sem esse atributo -- kwarg novo seria ``TypeError`` e
+    ``setattr`` comum, ``FrozenInstanceError``. O objeto é construído
+    como sempre e o atributo é posto com ``object.__setattr__`` (vale
+    p/ frozen com ou sem o campo); se nem assim couber (slots sem o
+    campo), o recurso só fica indisponível naquele núcleo, sem
+    derrubar nada. O ultra-core >=0.10 lê o atributo.
     """
     from ultra_core.letras.provedores import OpcoesLetra
 

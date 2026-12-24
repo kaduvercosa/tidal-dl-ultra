@@ -8,7 +8,7 @@ cada consumidor deriva o que precisa da foto, com as regras dele
 pastas vazias de baixo para cima).
 
 Limites honestos: o catálogo (``run_scan``) e a descoberta de
-sentinelas do ultra-core 0.9.4 fazem o próprio walk (regras de
+sentinelas do ultra-core fazem o próprio walk (regras de
 profundidade/symlink/classificação deles) e não aceitam inventário
 injetado; replicar essa lógica aqui só para evitar o walk criaria
 divergência. Esses dois continuam com a varredura deles.

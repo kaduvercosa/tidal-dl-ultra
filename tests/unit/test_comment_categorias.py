@@ -9,8 +9,9 @@ API e offline, ``--covers-only`` trocando 05/06 no lugar, links que
 faltam em 04/05, ``lyrics`` trocando 07 com a nota em 08, fragmento
 parcial preenchendo depois, vazio nunca apagando, inspect/diff
 agrupados com coluna fixa. A ponte consome ``ultra_core.comentario``
-quando o núcleo presente tem a API e a reserva local mínima quando não
-tem (ultra-core 0.9.4 do PyPI): as duas são testadas aqui.
+do ultra-core 0.10.0 e a reserva local mínima p/ núcleo anterior sem
+a API: as duas são testadas aqui (a ponte deduplica slot antes de
+delegar o ordenar, divergência conhecida do 0.10.0).
 """
 
 from __future__ import annotations
