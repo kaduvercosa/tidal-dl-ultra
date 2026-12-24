@@ -101,6 +101,8 @@ from tidal_dl.letras import lyrics as lyr
 from tidal_dl.nucleo.exceptions import (
     AuthenticationError,
     DownloadError,
+    ForbiddenError,
+    ManifestError,
     NonStreamable,
     PermanentDownloadError,
     PreviewOnly,
@@ -6234,7 +6236,9 @@ class Downloader:
                     )
                     playlist = await hls.resolve_media_playlist(self.api.http, top_url, qualidade_pedida)
                     break
-                except (hls.SemAudioMuxado, NonStreamable, PreviewOnly):
+                except ManifestError:
+                    raise  # manifesto ilegível não é qualidade indisponível
+                except (hls.SemAudioMuxado, ForbiddenError, NonStreamable, PreviewOnly):
                     # Indisponível nesta qualidade (sem manifest, só
                     # prévia ou só áudio separado): desce, se houver.
                     if indice_q == len(candidatas) - 1:

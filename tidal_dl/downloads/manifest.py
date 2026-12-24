@@ -305,7 +305,7 @@ async def resolve_video_playback(
         try:
             manifest = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as exc:
-            raise NonStreamable(f"manifesto de vídeo ilegível: {exc}") from exc
+            raise ManifestError(f"manifesto de vídeo ilegível: {exc}") from exc
         urls = manifest.get("urls") or []
         if not urls:
             ultimo = NonStreamable("sem URL no manifesto de vídeo")

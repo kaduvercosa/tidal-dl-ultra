@@ -305,3 +305,49 @@ def test_download_video_high_so_audio_separado_desce_medium(tmp_path):
     backend.files["https://cdn/master-separado.m3u8"] = master_separado.encode()
     res = run(dl.download_video(99))
     assert res.ok and pedidos == ["HIGH", "MEDIUM"]
+
+
+def test_download_video_403_high_desce_medium_e_manifest_ilegivel_nao(tmp_path):
+    pedidos = []
+
+    def handler_403(method, url, params, data, headers):
+        if "playbackinfopostpaywall" in url:
+            pedidos.append(params["videoquality"])
+            if params["videoquality"] == "HIGH":
+                return jresp({"userMessage": "sem permissão"}, 403)
+            return jresp(
+                {
+                    "assetPresentation": "FULL",
+                    "manifestMimeType": "application/vnd.tidal.emu",
+                    "manifest": b64('{"urls": ["https://cdn/media.m3u8"]}'),
+                }
+            )
+        if "videos/99" in url:
+            return jresp({"id": 99, "title": "X", "artist": {"name": "A"}})
+        return jresp({}, 404)
+
+    dl, _ = make(tmp_path, handler=handler_403)
+    res = run(dl.download_video(99))
+    assert res.ok and pedidos == ["HIGH", "MEDIUM"]
+
+    pedidos.clear()
+
+    def handler_ilegivel(method, url, params, data, headers):
+        if "playbackinfopostpaywall" in url:
+            pedidos.append(params["videoquality"])
+            return jresp(
+                {
+                    "assetPresentation": "FULL",
+                    "manifestMimeType": "application/vnd.tidal.emu",
+                    "manifest": b64("isto não é json"),
+                }
+            )
+        if "videos/99" in url:
+            return jresp({"id": 99, "title": "X", "artist": {"name": "A"}})
+        return jresp({}, 404)
+
+    dl2, _ = make(tmp_path, handler=handler_ilegivel)
+    dl2.db_path = str(tmp_path / "outro.db")
+    res2 = run(dl2.download_video(99))
+    assert not res2.ok and pedidos == ["HIGH"]
+    assert "ilegível" in res2.tracks[0].error
