@@ -17,6 +17,8 @@ udl fila adicionar "LINK"                   # idem qobuz-dl / tidal-dl fila
 
 # Listar / repetir / limpar / remover — mesmo resultado nas três portas
 tidal-dl fila listar
+tidal-dl fila nome "LINK"       # [ TIDAL · ÁLBUM ] Artista — Título (texto puro)
+python3 -m tidal_dl.fila nome "LINK"  # porta leve, mesmo contrato p/ o ultra-core
 tidal-dl fila repetir
 tidal-dl fila retry              # baixa de novo só o que faltou/falhou
 tidal-dl retry --atalho          # idem, Long Command (texto puro)
@@ -53,6 +55,18 @@ tidal-dl fila baixar             # idem qobuz-dl / udl fila baixar
   programa em cada bloco (`[ TIDAL · ÁLBUM ]`, `[ QOBUZ · PLAYLIST ]`),
   parcial como `⚠ Parcial · 12/13 faixas` indicando `tidal-dl retry`
   para baixar só o que faltou (as prontas são puladas); anel por link.
+- **Nome por qualquer porta:** adicionar/listar/nome/remover,
+  `retry --simular` e banner/resumo mostram `Artista — Título`, não
+  só o ID, mesmo com o cache vazio e link sem trecho legível: o
+  ultra-core delega a consulta ao dono (`buscar_nome` da porta leve
+  `python3 -m tidal_dl.fila nome LINK`, ou `tidal-dl fila nome LINK`
+  capturado em instalação separada), prazo total curto (4 s por
+  consulta incluindo renovação do token, 8 s por comando, link
+  repetido uma vez só) e nome real gravado no `nomes.json`
+  compartilhado. Slug é só exibição, nome aprendido no item alimenta
+  o cache, nome numérico vale exceto o próprio id; sem
+  login/rede/dono, tipo+id com `Sem o nome: <motivo curto>` em texto
+  puro, sem travar nem inventar. `ULTRA_DL_FILA_REDE=0` desliga.
 - **Retry:** só os falhos, ordem original, um por vez, dono/perfil do
   item; pendentes intocados, completou sai, faltou continua falho com
   falta/motivo e tentativas+1, uma passada por comando. Banner

@@ -1182,8 +1182,9 @@ def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False)
         programa = item.dono if item is not None else (_fila.programa_do_link(link) or "tidal")
         perfil_item = item.perfil if item is not None else perfil_ativo
         nome_conhecido = (
-            (item.nome_aprendido if item is not None else "")
-            or fila_obj.nome_do_link(link, rede=False)
+            fila_obj.nome_do_item(item)
+            if item is not None
+            else fila_obj.nome_do_link(link, rede=False)
         )
         flags_item = list(item.flags) if item is not None else []
         if retry:
@@ -1255,8 +1256,9 @@ def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False)
                 if modo is not None:
                     modo.delegando = False
             detalhe = resultado.get("detalhe") or {}
-            nome_dono = str(detalhe.get("nome") or "").strip()
-            if nome_dono and not nome_dono.isdigit():
+            nome_dono = " ".join(str(detalhe.get("nome") or "").split())
+            chave_link = _fila.chave_geral(link)
+            if nome_dono and nome_dono != (chave_link[2] if chave_link else ""):
                 nome_conhecido = nome_dono
             if item is not None:
                 if detalhe:
@@ -1304,7 +1306,11 @@ async def _retry_fila(tidal: TidalDL, somente: int | None = None) -> int:
         await baixar_item(item.link, item, posicao, total, retry=True)
 
     def ao_link(item, posicao: int, total: int) -> None:
-        nome = fila_obj.nome_do_item(item)
+        # Cache vazio + link sem trecho legível (entrou por outra
+        # porta): pergunta ao dono com prazo curto e grava em
+        # `nomes.json`, p/ o banner/resumo mostrarem
+        # `Artista — Título`, não só a posição.
+        nome = fila_obj.nome_do_item(item, rede=True)
         falta = _fila.falta_conhecida(item)
         if modo is not None:
             modo.definir_link(
@@ -1436,7 +1442,9 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
         linhas = [f"Fila: {resultado.links} link(s) processado(s)"]
         for registro in resultado.itens:
             marca = "⚠" if not registro["ok"] else "✓"
-            nome_reg = str((registro.get("detalhe") or {}).get("nome") or "")
+            nome_reg = str((registro.get("detalhe") or {}).get("nome") or "") or fila_obj.nome_do_link(
+                registro["link"], rede=False
+            )
             linhas.append(
                 f"{marca} [{registro['programa'].upper()}] "
                 f"{_fila.rotulo_com_nome(registro['link'], nome_reg)}"

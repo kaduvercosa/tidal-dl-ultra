@@ -1,0 +1,459 @@
+"""Nome ``Artista — Título`` ao adicionar na fila, por qualquer porta.
+
+Contrato já mergeado no ultra-core (PR #54) e no qobuz-dl-ultra
+(PR #105), visto do tidal: a porta leve ``python3 -m tidal_dl.fila
+nome LINK`` (e ``tidal-dl fila nome LINK``, a reserva que o ultra-core
+captura) devolve texto puro pt-BR de uma linha, ``buscar_nome``/
+``ultimo_erro`` respondem à delegação do núcleo, prazo curto de ponta
+a ponta (4 s por consulta, 8 s por comando), nome real gravado no
+``nomes.json`` compartilhado, slug só exibição e degradação sem
+travar, sem inventar nome e sem JSON/ANSI/query/token no resultado
+do Atalho. Sem rede real: ``abrir``/dono falsos.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import time
+import urllib.error
+
+import pytest
+
+from tidal_dl import fila
+
+pytestmark = pytest.mark.unit
+
+ALBUM = "https://tidal.com/browse/album/123"
+FAIXA = "https://tidal.com/browse/track/456"
+PLAYLIST = "https://listen.tidal.com/playlist/12345678-1234-1234-1234-123456789abc"
+VIDEO = "https://tidal.com/browse/video/321"
+QOBUZ = "https://play.qobuz.com/album/0886446218915"
+QOBUZ_SLUG = "https://www.qobuz.com/br-pt/album/artista-disco/0886446218915"
+
+
+@pytest.fixture(autouse=True)
+def _ambiente(monkeypatch, tmp_path):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / ".config"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "AppData" / "Roaming"))
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "0")  # nome só quando o teste pede
+    for variavel in (
+        "ULTRA_DL_FILA_REDE",
+        "QOBUZ_DL_FILA_REDE",
+        "TIDAL_DL_PROXY",
+        "TIDAL_DL_PROFILE",
+        "TIDAL_DL_IOS_HOME",
+    ):
+        monkeypatch.delenv(variavel, raising=False)
+    fila._ultimo_erro.clear()
+
+
+@pytest.fixture
+def f(tmp_path):
+    return fila.Fila(str(tmp_path / "fila"))
+
+
+class _Resposta(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+def _abrir_com(dados, pedidos=None):
+    def abrir(pedido, timeout=None):
+        if pedidos is not None:
+            pedidos.append((pedido, timeout))
+        return _Resposta(json.dumps(dados).encode("utf-8"))
+
+    return abrir
+
+
+def _com_login(monkeypatch):
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
+    monkeypatch.setattr(fila, "_ler_credenciais", lambda: ("tok", "BR"))
+
+
+# -- buscar_nome: prazo total, sanitização, tipos ----------------------------
+
+
+def test_buscar_nome_prazo_total_inclui_renovacao_e_segunda_tentativa(monkeypatch):
+    # Antes: 401 (0,2 s) + renovar (0,2 s) + repetir (0,2 s) somavam
+    # três prazos; o deadline de quem chama é um só.
+    _com_login(monkeypatch)
+    chamadas = []
+
+    def abrir(pedido, timeout=None):
+        chamadas.append(timeout)
+        time.sleep(0.2)
+        if len(chamadas) == 1:
+            raise urllib.error.HTTPError(
+                pedido.full_url, 401, "x", {}, io.BytesIO(b"{}")
+            )
+        return _Resposta(
+            json.dumps({"title": "Disco", "artist": {"name": "Artista"}}).encode()
+        )
+
+    def renovar():
+        time.sleep(0.2)
+        return ("tok2", "BR")
+
+    comeco = time.monotonic()
+    nome = fila.buscar_nome(ALBUM, timeout=0.3, abrir=abrir, renovar=renovar)
+    assert time.monotonic() - comeco < 0.55
+    assert nome is None  # resultado tardio é descartado
+    assert "tempo esgotado" in fila.ultimo_erro()
+    assert all(t is not None and t <= 0.3 for t in chamadas)
+
+
+def test_buscar_nome_teto_de_quatro_segundos_e_timeout_zero(monkeypatch):
+    _com_login(monkeypatch)
+    pedidos = []
+    nome = fila.buscar_nome(
+        ALBUM,
+        timeout=99,
+        abrir=_abrir_com({"title": "Disco", "artist": {"name": "Artista"}}, pedidos),
+    )
+    assert nome == "Artista — Disco"
+    assert pedidos[0][1] <= fila.BUSCA_TIMEOUT_S
+    assert fila.buscar_nome(ALBUM, timeout=0, abrir=_abrir_com({})) is None
+    assert "tempo esgotado" in fila.ultimo_erro()
+
+
+def test_buscar_nome_sanitiza_nome_e_motivo(monkeypatch):
+    _com_login(monkeypatch)
+    nome = fila.buscar_nome(
+        ALBUM,
+        abrir=_abrir_com(
+            {"title": "Disco\n\x1b[31mX\x1b[0m", "artist": {"name": "Artista"}}
+        ),
+    )
+    assert nome == "Artista — Disco X"
+
+    def abrir(pedido, timeout=None):
+        raise RuntimeError(
+            "falha \x1b[31mvermelha\x1b[0m em "
+            "https://api.tidalhifi.com/v1/albums/123?token=segredo "
+            '{"access_token": "abc123"}'
+        )
+
+    assert fila.buscar_nome(ALBUM, abrir=abrir) is None
+    motivo = fila.ultimo_erro()
+    assert "\x1b" not in motivo and "segredo" not in motivo
+    assert "abc123" not in motivo and "{" not in motivo and "?" not in motivo
+
+
+def test_buscar_nome_http_mensagem_sanitizada(monkeypatch):
+    _com_login(monkeypatch)
+
+    def abrir(pedido, timeout=None):
+        corpo = json.dumps(
+            {"userMessage": "recusado token=segredo https://x.test/a?b=1"}
+        ).encode()
+        raise urllib.error.HTTPError(pedido.full_url, 403, "x", {}, io.BytesIO(corpo))
+
+    assert fila.buscar_nome(ALBUM, abrir=abrir) is None
+    assert fila.ultimo_erro().startswith("HTTP 403")
+    assert "segredo" not in fila.ultimo_erro() and "?" not in fila.ultimo_erro()
+
+
+@pytest.mark.parametrize(
+    ("link", "dados", "esperado"),
+    [
+        (ALBUM, {"title": "Disco", "artist": {"name": "Artista"}}, "Artista — Disco"),
+        (
+            FAIXA,
+            {"title": "Faixa", "version": "Ao vivo", "artists": [{"name": "Artista"}]},
+            "Artista — Faixa (Ao vivo)",
+        ),
+        (VIDEO, {"title": "Clipe", "artist": {"name": "Artista"}}, "Artista — Clipe"),
+        (
+            PLAYLIST,
+            {"title": "Favoritas", "creator": {"name": "Eduardo"}},
+            "Eduardo — Favoritas",
+        ),
+        (PLAYLIST, {"title": "2026"}, "2026"),  # nome numérico vale
+        ("https://tidal.com/browse/artist/789", {"name": "Artista"}, "Artista"),
+    ],
+)
+def test_buscar_nome_por_tipo(monkeypatch, link, dados, esperado):
+    _com_login(monkeypatch)
+    assert fila.buscar_nome(link, abrir=_abrir_com(dados)) == esperado
+
+
+def test_buscar_nome_igual_ao_id_nao_vale(monkeypatch):
+    _com_login(monkeypatch)
+    assert fila.buscar_nome(ALBUM, abrir=_abrir_com({"title": "123"})) is None
+    assert fila.ultimo_erro() == "resposta sem nome"
+
+
+def test_buscar_nome_qobuz_prazo_e_sanitizacao(monkeypatch):
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
+    pedidos = []
+    nome = fila.buscar_nome_qobuz(
+        QOBUZ,
+        timeout=99,
+        abrir=_abrir_com(
+            {"title": "Disco\nX", "artist": {"name": "Artista"}}, pedidos
+        ),
+    )
+    assert nome == "Artista — Disco X"
+    assert pedidos[0][1] <= fila.BUSCA_TIMEOUT_S
+    assert "Authorization" not in pedidos[0][0].headers
+
+    def lento(pedido, timeout=None):
+        time.sleep(0.4)
+        return _Resposta(b"{}")
+
+    comeco = time.monotonic()
+    assert fila.buscar_nome_qobuz(QOBUZ, timeout=0.15, abrir=lento) is None
+    assert time.monotonic() - comeco < 0.35
+    assert "tempo esgotado" in fila.ultimo_erro()
+
+
+def test_rede_desligada_por_qualquer_variavel(monkeypatch):
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
+    assert fila._rede_ligada()
+    monkeypatch.setenv("ULTRA_DL_FILA_REDE", "0")
+    assert not fila._rede_ligada()
+    monkeypatch.delenv("ULTRA_DL_FILA_REDE")
+    monkeypatch.setenv("QOBUZ_DL_FILA_REDE", "não")
+    assert not fila._rede_ligada()
+
+
+def test_proxy_da_consulta_nao_reconfigura_ambiente(monkeypatch):
+    # Porta leve: proxy do config/env só num opener local; o ambiente
+    # (e o --proxy já aplicado pelo CLI) nunca é sobrescrito.
+    from tidal_dl.rede import net as rede_net
+
+    monkeypatch.setattr(rede_net, "_proxy_aplicado", False)
+    for variavel in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.delenv(variavel, raising=False)
+    monkeypatch.setenv("TIDAL_DL_PROXY", "127.0.0.1:8080")
+    abrir = fila._opener_local("")
+    assert "HTTPS_PROXY" not in os.environ
+    manipuladores = getattr(abrir.__self__, "handlers", []) if hasattr(abrir, "__self__") else []
+    assert any(type(h).__name__ == "ProxyHandler" for h in manipuladores)
+    # `proxy = off` é ausência de proxy, não um host chamado "off".
+    monkeypatch.delenv("TIDAL_DL_PROXY")
+    abrir_off = fila._opener_local("off")
+    manipuladores = (
+        getattr(abrir_off.__self__, "handlers", [])
+        if hasattr(abrir_off, "__self__")
+        else []
+    )
+    assert not any(type(h).__name__ == "ProxyHandler" for h in manipuladores)
+    # Com o proxy já aplicado pelo CLI (--proxy), urlopen comum: a
+    # consulta nunca reconfigura a rede do download em andamento.
+    monkeypatch.setattr(rede_net, "_proxy_aplicado", True)
+    monkeypatch.setenv("TIDAL_DL_PROXY", "127.0.0.1:9999")
+    abrir_aplicado = fila._opener_local("127.0.0.1:8080")
+    assert not hasattr(abrir_aplicado, "__self__")
+
+
+# -- cache compartilhado, slug, orçamento ------------------------------------
+
+
+def test_nomes_dos_links_dedup_orcamento_e_cache(f, monkeypatch):
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
+    consultas = []
+
+    def buscar(link, timeout):
+        consultas.append(link)
+        time.sleep(0.15)
+        return "Artista — Disco"
+
+    links = [ALBUM, ALBUM, FAIXA, VIDEO, PLAYLIST]
+    comeco = time.monotonic()
+    nomes = f.nomes_dos_links(links, orcamento_s=0.35, buscar=buscar)
+    assert time.monotonic() - comeco < 0.7
+    assert nomes[0] == nomes[1] == "Artista — Disco"
+    assert consultas.count(ALBUM) == 1  # link repetido consulta uma vez
+    assert "tempo esgotado" in fila.ultimo_erro()
+    # Nome real gravado uma vez no cache compartilhado.
+    assert f.nome_no_cache(ALBUM) == "Artista — Disco"
+    gravado = json.load(open(os.path.join(f.dir, "nomes.json"), encoding="utf-8"))
+    assert gravado["tidal:album:123"] == "Artista — Disco"
+
+
+def test_slug_e_so_exibicao_e_legado_so_qobuz(f):
+    assert f.nome_do_link(QOBUZ_SLUG, rede=False) == "Artista Disco"
+    assert not os.path.exists(os.path.join(f.dir, "nomes.json"))
+    # Cache legado sem programa é do Qobuz (ultra-core/qobuz): link do
+    # Tidal com o mesmo id nunca herda esse nome.
+    f.guardar_nome("album:123", "Nome do Qobuz")
+    assert f.nome_do_link("https://play.qobuz.com/album/123", rede=False) == (
+        "Nome do Qobuz"
+    )
+    assert f.nome_do_link(ALBUM, rede=False) == ""
+
+
+def test_nome_do_item_aprendido_numerico_e_slug_nao_bloqueia(f, monkeypatch):
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
+    item = fila.Item(
+        "x.link", os.path.join(f.dir, "x.link"), PLAYLIST, "falhou",
+        nome_aprendido="2026",
+    )
+    assert f.nome_do_item(item) == "2026"
+    # Slug gravado por versão antiga não bloqueia o nome real nem vai
+    # para o cache como nome confirmado.
+    item_q = fila.Item(
+        "y.link", os.path.join(f.dir, "y.link"), QOBUZ_SLUG, "falhou",
+        nome_aprendido="Artista Disco",
+    )
+    assert f.nome_do_item(item_q) == "Artista Disco"
+    nome = f.nome_do_item(
+        item_q, rede=True, buscar=lambda link, timeout: "Artista — Disco Real"
+    )
+    assert nome == "Artista — Disco Real"
+    assert f.nome_no_cache(QOBUZ_SLUG) == "Artista — Disco Real"
+
+
+def test_guardar_nomes_sanitiza_e_trava_quebrada_nao_perde(f, monkeypatch):
+    f.guardar_nome("tidal:album:123", "Artista\n\x1b[31m— Disco\x1b[0m")
+    assert f.nome_no_cache(ALBUM) == "Artista — Disco"
+    f.guardar_nome("tidal:album:456", "456")  # o próprio id não é nome
+    assert f.nome_no_cache(FAIXA) == ""
+
+    from tidal_dl.auxiliares import utilidades
+
+    def trava_quebrada(*args, **kwargs):
+        raise TimeoutError("trava ocupada")
+
+    monkeypatch.setattr(utilidades, "trava_de_arquivo", trava_quebrada)
+    f.guardar_nome("tidal:track:456", "Artista — Faixa")
+    assert f.nome_no_cache(FAIXA) == "Artista — Faixa"
+
+
+# -- comandos: adicionar/listar/nome/remover/retry ---------------------------
+
+
+def _dono_falso(monkeypatch, nome="Artista — Disco"):
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
+    consultas = []
+
+    def buscar(link, timeout):
+        consultas.append(link)
+        return nome
+
+    monkeypatch.setattr(fila, "buscar_nome", buscar)
+    monkeypatch.setattr(fila, "buscar_nome_qobuz", buscar)
+    return consultas
+
+
+def test_comando_nome_contrato_porta_leve(f, monkeypatch, capsys):
+    _dono_falso(monkeypatch)
+    assert fila.executar("nome", [ALBUM], f) == 0
+    saida = capsys.readouterr().out
+    assert saida == "[ TIDAL · ÁLBUM ] Artista — Disco\n"
+    assert f.nome_no_cache(ALBUM) == "Artista — Disco"
+    # Segunda vez vem do cache, sem consultar de novo.
+    consultas = _dono_falso(monkeypatch, nome="Outro — Nome")
+    assert fila.executar("nome", [ALBUM], f) == 0
+    assert capsys.readouterr().out == "[ TIDAL · ÁLBUM ] Artista — Disco\n"
+    assert consultas == []
+
+
+def test_comando_nome_sem_login_degrada_texto_puro(f, capsys):
+    # Sem login neste perfil: tipo+id + motivo curto, código 0.
+    os.environ["TIDAL_DL_FILA_REDE"] = "1"
+    try:
+        assert fila.main(["--dir", f.dir, "nome", ALBUM]) == 0
+    finally:
+        os.environ["TIDAL_DL_FILA_REDE"] = "0"
+    saida = capsys.readouterr().out
+    assert saida.startswith("[ TIDAL · ÁLBUM ] 123\n")
+    assert "Sem o nome: sem login neste perfil" in saida
+    assert "\x1b" not in saida and "{" not in saida
+
+
+def test_adicionar_e_listar_nomeiam_e_aprendido_alimenta_cache(
+    f, monkeypatch, capsys
+):
+    _dono_falso(monkeypatch)
+    assert fila.executar("adicionar", [ALBUM], f) == 0
+    assert "[ TIDAL · ÁLBUM ] Artista — Disco" in capsys.readouterr().out
+    # Item que entrou por outra porta, cache vazio, nome aprendido no
+    # item: listar mostra o nome e alimenta o cache compartilhado.
+    outra = fila.Fila(f.dir)
+    item = outra.pendentes()[0]
+    item.nome_aprendido = "Aprendido — No Item"
+    outra._gravar(item.caminho, item)
+    os.remove(os.path.join(f.dir, "nomes.json"))
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "0")
+    assert fila.executar("listar", (), outra) == 0
+    assert "Aprendido — No Item" in capsys.readouterr().out
+    assert outra.nome_no_cache(ALBUM) == "Aprendido — No Item"
+
+
+def test_retry_simular_consulta_e_grava_nome(f, monkeypatch, capsys):
+    f.registrar_falho(ALBUM, "rede caiu")
+    _dono_falso(monkeypatch)
+    assert fila.executar("retry", ["--simular"], f) == 0
+    saida = capsys.readouterr().out
+    assert "Artista — Disco" in saida
+    assert f.nome_no_cache(ALBUM) == "Artista — Disco"
+    # Sem nome do dono: motivo curto na tela, sem travar.
+    outra = fila.Fila(str(f.dir) + "-2")
+    outra.registrar_falho(ALBUM, "rede caiu")
+    def sem_login(link, timeout):
+        fila._registrar_erro("sem login neste perfil (rode: tidal-dl login)")
+        return None
+
+    monkeypatch.setattr(fila, "buscar_nome", sem_login)
+    assert fila.executar("retry", ["--simular"], outra) == 0
+    assert "Sem o nome: sem login" in capsys.readouterr().out
+
+
+def test_remover_mostra_nome_e_motivo(f, monkeypatch, capsys):
+    f.adicionar(ALBUM)
+    _dono_falso(monkeypatch)
+    assert fila.executar("remover", [ALBUM], f) == 0
+    assert "[ TIDAL · ÁLBUM ] Artista — Disco" in capsys.readouterr().out
+
+
+def test_orcamento_do_comando_nome(f, monkeypatch, capsys):
+    monkeypatch.setenv("TIDAL_DL_FILA_REDE", "1")
+    monkeypatch.setattr(fila, "LISTAR_ORCAMENTO_S", 0.3)
+
+    def lento(link, timeout):
+        time.sleep(min(timeout, 0.2))
+        return "Artista — Disco"
+
+    monkeypatch.setattr(fila, "buscar_nome", lento)
+    links = [f"https://tidal.com/browse/album/{n}" for n in range(200, 206)]
+    comeco = time.monotonic()
+    assert fila.executar("nome", links, f) == 0
+    assert time.monotonic() - comeco < 0.8
+    assert "Sem o nome:" in capsys.readouterr().out
+
+
+# -- resumo/detalhe ----------------------------------------------------------
+
+
+def test_detalhe_e_resumo_sanitizam_e_numerico_vale(f):
+    detalhe = fila.detalhe_do_json(
+        {
+            "nome": "2026\n\x1b[31m",
+            "motivo": "falha https://x.test/a?token=segredo",
+            "faltaram": [
+                {"numero": "3", "titulo": "Faixa\nX", "motivo": "rede {\"a\":1}"}
+            ],
+            "prontas": 12,
+            "total": 13,
+        }
+    )
+    assert detalhe["nome"] == "2026"
+    assert "segredo" not in detalhe["motivo"] and "?" not in detalhe["motivo"]
+    assert detalhe["faltaram"][0]["titulo"] == "Faixa X"
+    assert "{" not in detalhe["faltaram"][0]["motivo"]
+
+    item = fila.Item("x.falhou", os.path.join(f.dir, "x.falhou"), PLAYLIST, "falhou")
+    resultado = fila.Resultado(links=1, falhos=[item], codigo=1)
+    texto = fila.resumo_retry_texto(resultado, f, {id(item): detalhe})
+    assert "[ TIDAL · PLAYLIST ] ⚠ 2026" in texto
+    assert "\x1b" not in texto and "segredo" not in texto

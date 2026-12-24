@@ -468,6 +468,19 @@ def proxy_efetivo(settings: Any) -> str:
     return validar_proxy(bruto)
 
 
+_proxy_aplicado = False  # o CLI já resolveu --proxy/config (não é só import)
+
+
+def proxy_aplicado() -> bool:
+    """O CLI já aplicou o proxy efetivo neste processo?
+
+    A consulta de nome da fila usa isto p/ não reconfigurar a rede:
+    com o proxy aplicado, o `urlopen` comum já o respeita; sem ele
+    (porta leve), o proxy do config vale só num opener local.
+    """
+    return _proxy_aplicado
+
+
 def aplicar_proxy_ambiente(settings: Any) -> str:
     """Põe o proxy efetivo em HTTP(S)_PROXY/ALL_PROXY p/ quem lê do ambiente.
 
@@ -475,9 +488,11 @@ def aplicar_proxy_ambiente(settings: Any) -> str:
     fila (urllib) -- o mesmo truque do qobuz (``rede.aplicar_proxy``).
     Devolve o proxy aplicado ("" se nenhum).
     """
+    global _proxy_aplicado
     url = proxy_efetivo(settings)
     if url:
         for nome in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
             os.environ[nome] = url
             os.environ[nome.lower()] = url
+    _proxy_aplicado = True
     return url
