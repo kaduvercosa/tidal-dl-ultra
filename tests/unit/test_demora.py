@@ -579,8 +579,13 @@ def test_resumo_emitido_e_eventos():
 def test_ponte_reserva_sem_nucleo_e_env(monkeypatch):
     from tidal_dl.auxiliares import demora
 
-    # Núcleo instalado (0.9.4) não tem demora: reserva local vale.
+    # ultra-core 0.10.0 tem demora, mas sem as correções da cópia
+    # local (desligado/quiet/postfix/estreita/agregado/Atalho): a
+    # ponte mantém o vigia local e silencia o do núcleo.
     assert demora.USANDO_NUCLEO is False
+    from ultra_core.demora import vigia_padrao as vigia_nucleo
+
+    assert vigia_nucleo().config.ativo is False
     monkeypatch.setenv("TIDAL_DL_DEMORA", "quiet")
     reiniciar_demora_para_testes()
     try:
@@ -591,6 +596,22 @@ def test_ponte_reserva_sem_nucleo_e_env(monkeypatch):
     reiniciar_demora_para_testes()
     try:
         assert vigia_padrao().config.ativo is False
+    finally:
+        reiniciar_demora_para_testes()
+
+
+def test_silenciar_nucleo_que_levanta_nao_derruba(monkeypatch):
+    from tidal_dl.auxiliares import demora
+
+    class NucleoQuebrado:
+        @staticmethod
+        def configurar_demora(**kwargs):
+            raise RuntimeError("núcleo quebrado")
+
+    monkeypatch.setattr(demora, "_nucleo_demora", NucleoQuebrado)
+    reiniciar_demora_para_testes()
+    try:
+        assert configurar_demora(quiet=True).config.quiet is True
     finally:
         reiniciar_demora_para_testes()
 

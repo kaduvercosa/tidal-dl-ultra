@@ -9,8 +9,9 @@ API e offline, ``--covers-only`` trocando 05/06 no lugar, links que
 faltam em 04/05, ``lyrics`` trocando 07 com a nota em 08, fragmento
 parcial preenchendo depois, vazio nunca apagando, inspect/diff
 agrupados com coluna fixa. A ponte consome ``ultra_core.comentario``
-quando o núcleo presente tem a API e a reserva local mínima quando não
-tem (ultra-core 0.9.4 do PyPI): as duas são testadas aqui.
+do ultra-core 0.10.0 e a reserva local mínima p/ núcleo anterior sem
+a API: as duas são testadas aqui (a ponte deduplica slot antes de
+delegar o ordenar, divergência conhecida do 0.10.0).
 """
 
 from __future__ import annotations
@@ -247,6 +248,17 @@ def test_registro_slots_colapsa_e_notas_no_fim(
         "07 LETRA",
         "08 NOTAS",
     ]
+
+
+def test_ordenar_duplicata_pipe_e_lista():
+    # Legado MP3 em pipe continua em pipe, duplicata fica a primeira;
+    # COMMENT em lista de valores também deduplica pelo slot.
+    assert ponte.ordenar_comentario("Letra: LRCLIB | Fonte: Tidal | Fonte: Qobuz") == (
+        "Fonte: Tidal | Letra: LRCLIB"
+    )
+    assert ponte.ordenar_comentario(["Letra: LRCLIB", "Fonte: Tidal", "Fonte: Qobuz"]) == (
+        "Fonte: Tidal\nLetra: LRCLIB"
+    )
 
 
 def test_album_apple_novo_sem_faixa_nova_descarta_faixa_antiga():

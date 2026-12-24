@@ -2,11 +2,11 @@
 
 O tidal-dl-ultra roda no mesmo desenho em todos os sistemas. A regra
 cross-platform mora no ultra-core (`ultra_core.plataforma`, PR #34 do
-núcleo); enquanto a versão publicada do núcleo no PyPI não traz essa
-API, o tidal usa a ponte `tidal_dl/compatibilidade/plataforma.py` —
-mesma regra, origem local. Quando o núcleo publicar, a ponte passa a
-delegar sozinha, sem mudança de comportamento nem de pin
-(`ultra-core>=0.9.1,<0.10` continua instalando do PyPI).
+núcleo, publicado desde a 0.9.3; pin atual
+`ultra-core>=0.10.0,<0.11`). A ponte
+`tidal_dl/compatibilidade/plataforma.py` delega ao núcleo e só mantém
+reserva local p/ núcleo anterior e p/ as exceções deliberadas
+(`ajustar_caminho_total`, backup/redação de segredos).
 
 ## Pastas nativas
 

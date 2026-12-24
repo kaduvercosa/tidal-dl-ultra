@@ -65,17 +65,18 @@
 #   `qobuz:album:123`). Criar e renomear arquivo é atômico: dois Atalhos
 #   nunca se atrapalham, e a ordem é a do nome do arquivo (instante em
 #   nanossegundos) -- a ordem global entre os dois serviços.
-#   Conteúdo do item, uma informação por linha (formato igual nos três):
-#     linha 1: o link
-#     linhas seguintes: `campo: valor` (programa, perfil, tentativas,
-#       flags em JSON, motivo) -- item antigo (link + motivo solto na
-#       linha 2) continua sendo lido.
+#   Conteúdo do item em JSON (formato do núcleo/udl, igual nos três):
+#     link, programa, perfil, tentativas, flags, erro e nome/parcial
+#     quando houver. Item antigo em linhas `campo: valor` (ou link +
+#     motivo solto na linha 2) continua sendo lido e vira JSON na
+#     primeira regravação -- gravar em linhas perdia perfil/flags na
+#     delegação pelo udl (devin PR #165).
 #   `ULTRA_DL_FILA_DIR` muda o lugar para os três de uma vez; as variáveis
 #   antigas (`TIDAL_DL_FILA_DIR`/`QOBUZ_DL_FILA_DIR`) apontam para o mesmo
-#   lugar. O ultra-core publicado (0.9.4) ainda não traz a fila
-#   compartilhada: este módulo é a ponte/reserva local, no MESMO formato
-#   e caminho que o núcleo novo vai usar (feature detection em
-#   `diretorio_padrao`), sem subir o pin.
+#   lugar. O ultra-core 0.10.0 já traz a fila compartilhada
+#   (`ultra_core.fila`); este módulo é a ponte/reserva local, no MESMO
+#   formato e caminho que o núcleo usa (feature detection em
+#   `diretorio_padrao`), p/ núcleo anterior sem a fila.
 #
 # Migração das filas antigas do Tidal
 #   Na primeira leitura, a fila antiga (padrão e de cada perfil) é fundida
@@ -1207,17 +1208,22 @@ def diretorio_padrao() -> str:
     `ULTRA_DL_FILA_DIR` muda o lugar para todos; as variáveis antigas por
     programa (`TIDAL_DL_FILA_DIR`, `QOBUZ_DL_FILA_DIR`) apontam para o
     mesmo lugar. Se o ultra-core instalado já trouxer a fila
-    compartilhada (`ultra_core.fila`), o caminho é o dele; com o núcleo
-    publicado (0.9.4, sem a fila), vale a reserva local, mesmo caminho.
+    compartilhada (`ultra_core.fila`, ultra-core >=0.10), o caminho é o
+    dele; com núcleo anterior sem a fila, vale a reserva, mesmo caminho.
     Perfil não muda a pasta: a fila é uma só para todos os perfis.
     """
     for nome in (ENV_FILA_DIR, "QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR"):
         manual = os.environ.get(nome, "").strip()
         if manual:
             return manual
+    if any(os.environ.get(nome, "").strip() for nome in ("TIDAL_DL_IOS_HOME", "QOBUZ_DL_IOS_HOME")):
+        # Base iOS explícita (subpasta de Documents): o resolvedor do
+        # núcleo 0.10 usa o Documents padrão e os itens pendentes da
+        # subpasta sumiriam da fila após atualizar (devin PR #165).
+        return os.path.join(_pasta_config_ultra(), "fila")
     try:
-        # Feature detection: o núcleo novo expõe ultra_core.fila; o
-        # publicado (0.9.4) não, e a reserva local usa o mesmo caminho.
+        # Feature detection: o núcleo >=0.10 expõe ultra_core.fila;
+        # núcleo anterior não, e a reserva local usa o mesmo caminho.
         modulo = importlib.import_module("ultra_core.fila")
         return str(modulo.diretorio_padrao())
     except Exception:
@@ -1413,55 +1419,39 @@ class Fila:
 
     @staticmethod
     def _conteudo(item: Item) -> str:
-        """Texto do arquivo do item (formato igual nos três programas).
+        """Texto do arquivo do item: JSON, o formato do núcleo/udl.
 
-        Item vindo do JSON do ultra-core volta em JSON, com os campos
-        dele preservados; os demais seguem nas linhas `campo: valor`
-        da ponte/reserva (o núcleo publicado ainda não tem a fila)."""
-        if item.dados:
-            dados = dict(item.dados)
-            dados.update(
-                {
-                    "link": item.link,
-                    "programa": item.dono,
-                    "perfil": item.perfil,
-                    "tentativas": item.tentativas,
-                    "flags": list(item.flags),
-                    "erro": _motivo_curto(item.motivo),
-                }
-            )
-            if nome_puro(item.nome_aprendido):
-                dados["nome"] = nome_puro(item.nome_aprendido)
-            if item.parcial:
-                dados["parcial"] = item.parcial
-            else:
-                dados.pop("parcial", None)
-            if item.origem_andamento:
-                dados["origem_andamento"] = item.origem_andamento
-            else:
-                dados.pop("origem_andamento", None)
-            return json.dumps(dados, ensure_ascii=False) + "\n"
-        linhas = [item.link]
-        dono = item.programa or programa_do_link(item.link)
-        if dono:
-            linhas.append(f"programa: {dono}")
-        if item.perfil:
-            linhas.append(f"perfil: {item.perfil}")
-        if item.tentativas:
-            linhas.append(f"tentativas: {item.tentativas}")
-        if item.flags:
-            linhas.append("flags: " + json.dumps(item.flags, ensure_ascii=False))
-        if item.motivo:
-            linhas.append("motivo: " + _motivo_curto(item.motivo))
+        O leitor do ultra-core 0.10 (``udl fila baixar``) só entende
+        JSON e o legado link+motivo; item gravado nas linhas
+        ``campo: valor`` da ponte antiga perdia perfil/flags na
+        delegação pelo udl (devin PR #165). Gravar sempre JSON --
+        preservando campos extras de item vindo do núcleo -- mantém
+        perfil, flags, tentativas e parcial em qualquer porta. A
+        leitura continua aceitando o formato em linhas (itens já
+        pendentes), que viram JSON na primeira regravação.
+        """
+        dados = dict(item.dados)
+        dados.update(
+            {
+                "link": item.link,
+                "programa": item.dono,
+                "perfil": item.perfil,
+                "tentativas": item.tentativas,
+                "flags": list(item.flags),
+                "erro": _motivo_curto(item.motivo),
+            }
+        )
         if nome_puro(item.nome_aprendido):
-            # Depois do motivo: leitor antigo ignora a linha desconhecida
-            # em vez de tomá-la como motivo solto.
-            linhas.append("nome: " + nome_puro(item.nome_aprendido))
+            dados["nome"] = nome_puro(item.nome_aprendido)
         if item.parcial:
-            linhas.append("parcial: " + json.dumps(item.parcial, ensure_ascii=False))
+            dados["parcial"] = item.parcial
+        else:
+            dados.pop("parcial", None)
         if item.origem_andamento:
-            linhas.append(f"origem_andamento: {item.origem_andamento}")
-        return "\n".join(linhas) + "\n"
+            dados["origem_andamento"] = item.origem_andamento
+        else:
+            dados.pop("origem_andamento", None)
+        return json.dumps(dados, ensure_ascii=False) + "\n"
 
     def _gravar(self, caminho: str, item: Item) -> None:
         temporario = os.path.join(os.path.dirname(caminho) or ".", f".tmp-{uuid.uuid4().hex[:8]}")

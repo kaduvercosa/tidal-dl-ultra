@@ -148,9 +148,9 @@ async def a_mark_downloaded(path: str, item_id: Any, media_type: str, **kw: Any)
         await _dedup.a_mark_downloaded(path, item_id, media_type, **kw)
 
 
-# -- lote (ponte local p/ o ultra-core 0.9.4, que não expõe lote) ----------
-# Se um núcleo futuro expuser a API, ela é usada; a reserva local mantém
-# EXATAMENTE a semântica do 0.9.4: upsert estreito (None nunca apaga),
+# -- lote (ultra-core >=0.10 expõe a API; reserva p/ núcleo anterior) ------
+# A API do núcleo é usada quando presente; a reserva local mantém
+# EXATAMENTE a mesma semântica: upsert estreito (None nunca apaga),
 # downloaded_at omitido vira agora, registro com caminho sumido é
 # descartado, maior qualidade gravada vence na leitura.
 
@@ -180,9 +180,15 @@ def caminhos_baixados(path: str, item_ids: Any, media_type: str = "track") -> di
     ids = [str(i) for i in dict.fromkeys(item_ids)]
     if not ids or not os.path.isfile(path):
         return {}
-    funcao_nucleo = getattr(_dedup, "caminhos_baixados", None) or getattr(_dedup, "is_downloaded_lote", None)
+    funcao_nucleo = getattr(_dedup, "is_downloaded_lote", None)
     if funcao_nucleo is not None:
-        return dict(funcao_nucleo(path, ids, media_type))
+        _garantir_schema(path)
+        # ultra-core 0.10: pedidos (item_id/media_type/quality) e a
+        # resposta é uma lista na ordem dos pedidos, não um dict.
+        pedidos = [{"item_id": item_id, "media_type": media_type, "quality": 0} for item_id in ids]
+        return {
+            item_id: salvo for item_id, salvo in zip(ids, funcao_nucleo(path, pedidos), strict=False) if salvo
+        }
     _garantir_schema(path)
     achados: dict[str, tuple[int, str]] = {}
     with sqlite3.connect(path) as conn:

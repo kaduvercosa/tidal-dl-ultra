@@ -2,12 +2,18 @@
 
 Desenho aprovado (2026-12-23): vigia no núcleo
 (``ultra_core.demora``, ultra-core PR #59), adaptador fino nos
-programas. O núcleo instalado do PyPI (0.9.4) ainda não tem
-``demora`` e o pin ``ultra-core>=0.9.1,<0.10`` não muda nesta fatia:
-quando o núcleo tem o módulo, esta ponte delega a API inteira a ele
-(mesmo vigia que o núcleo instrumenta por dentro, aviso agregado
-único); quando não tem, vale a reserva local equivalente abaixo,
-com as mesmas assinaturas e regras. Sem thread nova (a-Shell): no caminho assíncrono uma única
+programas. O ultra-core 0.10.0 (pin ``ultra-core>=0.10.0,<0.11``) já
+traz o módulo, mas ainda sem as correções que esta cópia local tem e
+os testes cobram: desligado não emite nem evento, resumo no quiet só
+a partir de 60 s, postfix respeita desligado/quiet/Atalho/JSON, tela
+estreita sem Unicode cabe na largura, espera do usuário não polui o
+agregado e o heartbeat do Atalho mostra ``tenta N/M`` em 32
+caracteres. Delegar a API inteira ao 0.10.0 regredia essas regras
+(10 testes), então a ponte mantém o vigia local como superfície do
+programa e silencia o vigia do núcleo (``ativo=False``) p/ a
+instrumentação interna dele não duplicar nem regredir o aviso.
+Quando o núcleo incorporar as correções, a delegação volta sem
+mudar chamador nenhum. Sem thread nova (a-Shell): no caminho assíncrono uma única
 tarefa do laço principal acorda 1x/s e redesenha; no síncrono quem
 espera de propósito (cooldown/retry/pausa) dorme em fatias de até 1 s
 e chama :meth:`VigiaDemora.tick` entre elas, e uma operação síncrona
@@ -858,7 +864,7 @@ def vigia_padrao() -> VigiaDemora:
         return _PADRAO
 
 
-def configurar_demora(**kwargs: Any) -> VigiaDemora:
+def _configurar_local(**kwargs: Any) -> VigiaDemora:
     """Configura a superfície do vigia padrão (uma vez, no boot).
 
     Aceita os campos de :class:`ConfigDemora`: ``accent``, ``largura``,
@@ -873,7 +879,7 @@ def configurar_demora(**kwargs: Any) -> VigiaDemora:
     return vigia
 
 
-def reiniciar_demora_para_testes() -> None:
+def _reiniciar_local() -> None:
     global _PADRAO
     with _TRAVA_PADRAO:
         _PADRAO = None
@@ -955,8 +961,8 @@ def tela_espera_atalho(
     total_tentativas: int = 0,
 ) -> str:
     """Heartbeat do Atalho: texto puro, <= 32 caracteres, sem ANSI/JSON."""
-    # Reserva local (núcleo 0.9.4 não tem ultra_core.atalho): texto
-    # puro de no máximo 32 caracteres, como as telas do Atalho.
+    # Texto puro de no máximo 32 caracteres, como as telas do Atalho
+    # (o ultra_core.atalho do 0.10.0 não mostra ``tenta N/M``).
     if proxima_em is not None and proxima_em > 0:
         if tentativa:
             total = f"/{total_tentativas}" if total_tentativas else ""
@@ -982,25 +988,45 @@ def resumo_esperas() -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# Ponte: núcleo com demora assume a API inteira (vigia único agregado)
+# Ponte: vigia local é a superfície; o do núcleo fica silenciado
 # ---------------------------------------------------------------------------
+# Ver o docstring do módulo: o ultra_core.demora do 0.10.0 ainda não
+# tem as correções da cópia local. ``USANDO_NUCLEO`` continua dizendo
+# se a API delegada está em uso (hoje não); o núcleo presente é só
+# silenciado, p/ a instrumentação interna dele não emitir em paralelo.
 
-try:  # ultra-core pós-PR #59 (ainda não publicado no PyPI)
+try:
     import importlib as _importlib
 
     _nucleo_demora: Any = _importlib.import_module("ultra_core.demora")
-    if not all(
-        hasattr(_nucleo_demora, nome)
-        for nome in ("configurar_demora", "vigiar", "vigiar_async", "vigia_padrao")
-    ):
+    if not hasattr(_nucleo_demora, "configurar_demora"):
         _nucleo_demora = None
-except ImportError:  # núcleo publicado 0.9.4: reserva local acima
+except ImportError:  # núcleo anterior ao 0.10, sem demora
     _nucleo_demora = None
 
-USANDO_NUCLEO = _nucleo_demora is not None
+USANDO_NUCLEO = False
 
-if USANDO_NUCLEO:
-    for _nome in __all__:
-        if hasattr(_nucleo_demora, _nome):
-            globals()[_nome] = getattr(_nucleo_demora, _nome)
-    del _nome
+
+def _silenciar_nucleo() -> None:
+    if _nucleo_demora is not None:
+        with contextlib.suppress(Exception):
+            _nucleo_demora.configurar_demora(ativo=False)
+
+
+def configurar_demora(**kwargs: Any) -> VigiaDemora:
+    """Configura o vigia local e silencia o do núcleo (ver acima)."""
+    vigia = _configurar_local(**kwargs)
+    _silenciar_nucleo()
+    return vigia
+
+
+def reiniciar_demora_para_testes() -> None:
+    """Zera o vigia local e o do núcleo (isolamento entre testes)."""
+    _reiniciar_local()
+    if _nucleo_demora is not None:
+        with contextlib.suppress(Exception):
+            _nucleo_demora.reiniciar_demora_para_testes()
+    _silenciar_nucleo()
+
+
+_silenciar_nucleo()

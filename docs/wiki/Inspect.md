@@ -43,8 +43,7 @@ Atalho, cada URL do painel LINKS sai **inteira numa linha só, fora do
 retângulo**, pronta para copiar (sem clique OSC 8 para compensar a
 quebra, copiar a versão segmentada pegaria só um pedaço).
 
-> Estado: a versão publicada no PyPI é a **0.5.11**; a `master` tem
-> fatias posteriores ainda não lançadas (COMMENT legado de MP3
+> Estado: versão atual **0.6.0** (2026-12-24) (COMMENT legado de MP3
 > destrinchado, agrupamento por categoria com coluna fixa e o aviso
 > de demora — no `inspect`, leitura/decodificação longa avisa o motivo
 > em vez de ficar muda). A confirmação do toque em cada segmento no
@@ -72,4 +71,4 @@ quebra, copiar a versão segmentada pegaria só um pedaço).
   (`tidal`, `album`, `artista`, `qobuz`, `apple`, `apple-album`); se não
   conseguir abrir, mostra o link no painel LINKS para tocar/copiar.
 
-> Desempenho (2026-12-23, sem lançamento): leitura em sessão única (um parse por arquivo), progresso append-only com resume após crash e varreduras em lote/inventário único — mesmo comportamento e mesma saída, menos releituras em bibliotecas grandes.
+> Desempenho (2026-12-23, na 0.6.0): leitura em sessão única (um parse por arquivo), progresso append-only com resume após crash e varreduras em lote/inventário único — mesmo comportamento e mesma saída, menos releituras em bibliotecas grandes.

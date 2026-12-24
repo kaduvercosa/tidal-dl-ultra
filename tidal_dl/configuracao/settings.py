@@ -148,9 +148,9 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
         "true",
         descricao="cascata do ultra-core quando o Tidal não tem letra sincronizada",
     ),
-    # Tradução automática opt-in (desenho aprovado): chave local p/ valer
-    # mesmo com a tabela antiga do ultra-core publicado (0.9.2, sem o
-    # recurso); o efeito depende do ultra-core novo ler o atributo.
+    # Tradução automática opt-in (desenho aprovado): chave local do
+    # programa (o ultra-core >=0.10 também conhece a chave comum); o
+    # efeito é o núcleo ler o atributo em OpcoesLetra.
     ChaveConfig(
         "lyrics_auto_translation",
         "bool",
