@@ -728,6 +728,16 @@ def test_renovacao_usa_proxy_do_perfil_do_item_sem_override(monkeypatch):
     monkeypatch.setattr(rede_net, "_proxy_explicito", True)
     assert fila._renovar_token("casa") == ("tok2", "BR")
     assert capturado["proxy"] == "http://ativo:3128"
+    # Porta leve sem CLI aplicar: TIDAL_DL_PROXY vence o INI do
+    # perfil também na renovação; off é direto.
+    monkeypatch.setattr(rede_net, "_proxy_explicito", False)
+    monkeypatch.setattr(rede_net, "_proxy_aplicado", False)
+    monkeypatch.setenv("TIDAL_DL_PROXY", "env:9999")
+    assert fila._renovar_token("casa") == ("tok2", "BR")
+    assert capturado["proxy"] == "http://env:9999"
+    monkeypatch.setenv("TIDAL_DL_PROXY", "off")
+    assert fila._renovar_token("casa") == ("tok2", "BR")
+    assert capturado["proxy"] == ""
 
 
 def test_proxy_do_perfil_do_item_vence_aplicado_sem_override(monkeypatch):

@@ -694,6 +694,11 @@ def _renovar_token(perfil: str | None = None) -> tuple[str, str]:
     # ativo pôs no ambiente (proxy_efetivo cairia no HTTPS_PROXY).
     if proxy_explicito():
         proxy_renovacao = proxy_aplicado_valor()
+    elif not proxy_aplicado() and os.environ.get("TIDAL_DL_PROXY", "").strip():
+        # Porta leve (sem CLI aplicar): TIDAL_DL_PROXY vence o config
+        # do perfil também na renovação, como no opener da consulta;
+        # off é direto.
+        proxy_renovacao = validar_proxy(os.environ["TIDAL_DL_PROXY"])
     elif perfil is not None and str(getattr(settings, "proxy", "") or "").strip():
         proxy_renovacao = validar_proxy(getattr(settings, "proxy", ""))
     elif perfil is not None and proxy_aplicado():
