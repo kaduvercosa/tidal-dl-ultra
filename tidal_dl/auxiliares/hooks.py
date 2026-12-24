@@ -478,7 +478,10 @@ def texto_evento(ev: Mapping[str, Any]) -> tuple[str, str, bool]:
 
 def _host(url: str) -> str:
     """Só o host, para mensagens: a URL inteira pode carregar token."""
-    return urlparse(url).netloc or url
+    try:
+        return urlparse(url).netloc or url
+    except ValueError:  # 3.16: porta inválida levanta no urlparse
+        return "host inválido"
 
 
 # ----------------------------------------------------------------------------
@@ -527,7 +530,10 @@ def separar_ntfy(destino: str) -> tuple[str, str]:
         return _NTFY_PADRAO, ""
     if "://" not in destino:
         return _NTFY_PADRAO, destino.strip("/")
-    partes = urlparse(destino)
+    try:
+        partes = urlparse(destino)
+    except ValueError:  # 3.16: porta inválida levanta no urlparse
+        return _NTFY_PADRAO, ""
     caminho = partes.path.rstrip("/")
     prefixo, _, topico = caminho.rpartition("/")
     return f"{partes.scheme}://{partes.netloc}{prefixo}", topico

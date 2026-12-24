@@ -516,7 +516,12 @@ def parse_url(url: str) -> Optional[tuple[str, str]]:
     if url.startswith("tidal://"):
         path = url[len("tidal://") :]
     else:
-        parts = urlsplit(url if "://" in url else f"https://{url}")
+        try:
+            # Python 3.16: urlsplit levanta ValueError na hora p/
+            # porta inválida (antes só ao ler .port).
+            parts = urlsplit(url if "://" in url else f"https://{url}")
+        except ValueError:
+            return None
         host = (parts.netloc or "").lower()
         if host and "tidal.com" not in host:
             return None
