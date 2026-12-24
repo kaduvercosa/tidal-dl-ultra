@@ -111,7 +111,10 @@ manual com `corrigir=true`, o job `corrigir` roda
 `ruff check --select I --fix`, `ruff check . --fix` e
 `ruff format .`, valida a árvore corrigida antes de commitar e
 dispara a conferência do SHA novo, sem workflow de autofix
-separado. Aparelho
+separado. Localmente, `.pre-commit-config.yaml` traz os hooks
+`ruff-check --fix` + `ruff-format` na rev `v0.17.8`, alinhada ao
+piso `ruff>=0.17.8` do extra `dev-full`/README (o CI instala o
+Ruff mais recente, sem pin). Aparelho
 Windows/macOS/Termux real continua pendente de confirmação: o CI é
 runner, não aparelho.
 

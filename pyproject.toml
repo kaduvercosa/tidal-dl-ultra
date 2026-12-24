@@ -51,7 +51,7 @@ duplicates = ["pyacoustid"]
 enhanced = ["aiolimiter>=1.2"]
 all = ["tidal-dl-ultra[speed,keyring,video,analyze,duplicates,enhanced]", "platformdirs"]
 dev = ["pytest>=8", "pytest-cov>=5", "pytest-randomly>=3.15"]
-dev-full = ["tidal-dl-ultra[dev]", "ruff>=0.6", "mypy", "vulture>=2.11"]
+dev-full = ["tidal-dl-ultra[dev]", "ruff>=0.17.8", "mypy", "vulture>=2.11"]
 
 [project.scripts]
 tidal-dl = "tidal_dl.cli:main"

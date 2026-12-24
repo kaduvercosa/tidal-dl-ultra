@@ -26,7 +26,10 @@
   2026-12-20 a partir de `E9,F`, ignorando só `E501`; próximos
   candidatos medidos então: `C4`/`PIE`/`RET`/`FURB` pequenos, `UP`/`SIM`
   médios). `ruff format --check .` virou portão em 2026-12-24
-  (ruff.yml único, 24 arquivos formatados na fatia).
+  (ruff.yml único, 24 arquivos formatados na fatia). Em 2026-12-24
+  entrou o `.pre-commit-config.yaml` (`ruff-check --fix` +
+  `ruff-format`, rev `v0.17.8`) e o piso subiu p/ `ruff>=0.17.8`
+  (`dev-full`/README); ampliar a política segue aberto.
 
 ## Concluído recentemente
 
