@@ -471,6 +471,8 @@ def proxy_efetivo(settings: Any) -> str:
 _proxy_aplicado = False  # o CLI já resolveu --proxy/config (não é só import)
 _proxy_explicito = False  # override --proxy/TIDAL_DL_PROXY (vence o perfil)
 _proxy_aplicado_valor = ""  # proxy que foi parar no ambiente ("" = nenhum)
+_proxy_origem = ""  # explicito | perfil | sistema | "" (nenhum)
+_proxy_herdado = ""  # HTTPS_PROXY/ALL_PROXY de antes da sobrescrita
 
 
 def proxy_aplicado() -> bool:
@@ -499,23 +501,70 @@ def proxy_aplicado_valor() -> str:
     return _proxy_aplicado_valor
 
 
+def proxy_origem() -> str:
+    """De onde veio o proxy aplicado: explicito, perfil, sistema ou "".
+
+    A consulta de nome de item de outro perfil precisa distinguir:
+    proxy só herdado do sistema (HTTPS_PROXY) continua valendo p/
+    item sem proxy próprio; proxy do perfil ativo, não.
+    """
+    return _proxy_origem
+
+
+def proxy_herdado() -> str:
+    """Proxy do sistema (HTTPS_PROXY/ALL_PROXY) antes da sobrescrita."""
+    return _proxy_herdado
+
+
 def aplicar_proxy_ambiente(settings: Any) -> str:
     """Põe o proxy efetivo em HTTP(S)_PROXY/ALL_PROXY p/ quem lê do ambiente.
 
     É o que faz o proxy valer também nos hooks (httpx), no `update` e na
     fila (urllib) -- o mesmo truque do qobuz (``rede.aplicar_proxy``).
-    Devolve o proxy aplicado ("" se nenhum).
+    Registra a origem (override explícito, perfil ativo ou herdado do
+    sistema) e o herdado de antes da sobrescrita: a consulta de nome
+    de item de outro perfil usa o herdado, nunca o do perfil ativo.
+    ``off`` explícito/do perfil limpa o ambiente (direto, sem cair no
+    proxy do sistema). Devolve o proxy aplicado ("" se nenhum).
     """
     global _proxy_aplicado, _proxy_explicito, _proxy_aplicado_valor
-    url = proxy_efetivo(settings)
+    global _proxy_origem, _proxy_herdado
+    herdado_bruto = (
+        os.environ.get("HTTPS_PROXY", "")
+        or os.environ.get("https_proxy", "")
+        or os.environ.get("ALL_PROXY", "")
+        or os.environ.get("all_proxy", "")
+    )
+    try:
+        herdado = validar_proxy(herdado_bruto)
+    except Exception:
+        herdado = ""  # herdado inválido só importa se ele for o efetivo
+    explicito_bruto = (
+        getattr(settings, "proxy_cli", "")
+        or os.environ.get("TIDAL_DL_PROXY", "")
+    )
+    perfil_bruto = getattr(settings, "proxy", "")
+    if str(explicito_bruto or "").strip():
+        origem, bruto = "explicito", explicito_bruto
+    elif str(perfil_bruto or "").strip():
+        origem, bruto = "perfil", perfil_bruto
+    elif str(herdado_bruto or "").strip():
+        origem, bruto = "sistema", herdado_bruto
+    else:
+        origem, bruto = "", ""
+    url = validar_proxy(bruto)
     if url:
         for nome in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
             os.environ[nome] = url
             os.environ[nome.lower()] = url
+    elif origem in ("explicito", "perfil"):
+        # off explícito/do perfil: direto, sem o herdado do sistema.
+        for nome in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            os.environ.pop(nome, None)
+            os.environ.pop(nome.lower(), None)
     _proxy_aplicado = True
-    _proxy_explicito = bool(
-        getattr(settings, "proxy_cli", "")
-        or os.environ.get("TIDAL_DL_PROXY", "").strip()
-    )
+    _proxy_explicito = origem == "explicito"
     _proxy_aplicado_valor = url
+    _proxy_origem = origem
+    _proxy_herdado = herdado
     return url

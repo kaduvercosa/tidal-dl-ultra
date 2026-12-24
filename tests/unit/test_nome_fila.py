@@ -760,9 +760,69 @@ def test_proxy_do_perfil_do_item_vence_aplicado_sem_override(monkeypatch):
     monkeypatch.setattr(
         rede_net, "_proxy_aplicado_valor", "http://ativo:3128"
     )
+    monkeypatch.setattr(rede_net, "_proxy_origem", "perfil", raising=False)
+    monkeypatch.setattr(rede_net, "_proxy_herdado", "", raising=False)
     abrir_direto = fila._opener_local("", perfil_explicito=True)
     manipuladores = getattr(abrir_direto.__self__, "handlers", [])
     proxies = [
         h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"
     ]
     assert proxies == []  # sem ProxyHandler: direto, sem o proxy do ambiente
+
+
+def test_proxy_herdado_do_sistema_vale_para_item_sem_proxy(monkeypatch):
+    # HTTPS_PROXY como único proxy: aplicar_proxy_ambiente registra
+    # origem sistema e a consulta do item sem proxy usa o comum
+    # (ambiente), não conexão direta. Com proxy do perfil ativo
+    # sobrescrevendo, o herdado guardado volta num opener local.
+    from types import SimpleNamespace
+
+    from tidal_dl.rede import net as rede_net
+
+    for variavel in ("HTTP_PROXY", "ALL_PROXY", "TIDAL_DL_PROXY"):
+        monkeypatch.delenv(variavel, raising=False)
+        monkeypatch.delenv(variavel.lower(), raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://sistema:3128")
+    monkeypatch.delenv("https_proxy", raising=False)
+    for nome in (
+        "_proxy_aplicado", "_proxy_explicito", "_proxy_aplicado_valor",
+        "_proxy_origem", "_proxy_herdado",
+    ):
+        monkeypatch.setattr(rede_net, nome, getattr(rede_net, nome))
+    assert rede_net.aplicar_proxy_ambiente(
+        SimpleNamespace(proxy="", proxy_cli="")
+    ) == "http://sistema:3128"
+    assert rede_net.proxy_origem() == "sistema"
+    abrir = fila._opener_local("", perfil_explicito=True)
+    assert not hasattr(abrir, "__self__")  # urlopen comum, com o herdado
+    # Perfil ativo com proxy próprio sobrescreve o ambiente, mas o
+    # herdado fica guardado p/ item sem proxy de outro perfil.
+    monkeypatch.setenv("HTTPS_PROXY", "http://sistema:3128")
+    assert rede_net.aplicar_proxy_ambiente(
+        SimpleNamespace(proxy="ativo:8080", proxy_cli="")
+    ) == "http://ativo:8080"
+    assert rede_net.proxy_origem() == "perfil"
+    assert rede_net.proxy_herdado() == "http://sistema:3128"
+    abrir_herdado = fila._opener_local("", perfil_explicito=True)
+    manipuladores = getattr(abrir_herdado.__self__, "handlers", [])
+    proxies = [
+        h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"
+    ]
+    assert proxies and "sistema:3128" in str(proxies)
+
+
+def test_tidal_dl_proxy_off_e_direto_na_porta_leve(monkeypatch):
+    # TIDAL_DL_PROXY=off: ausência de proxy (direto), nunca host
+    # "off", e vence até o proxy do config.ini do perfil.
+    from tidal_dl.rede import net as rede_net
+
+    monkeypatch.setattr(rede_net, "_proxy_aplicado", False)
+    monkeypatch.setattr(rede_net, "_proxy_explicito", False)
+    monkeypatch.setenv("TIDAL_DL_PROXY", "off")
+    monkeypatch.setenv("HTTPS_PROXY", "http://sistema:3128")
+    abrir = fila._opener_local("casa:8080", perfil_explicito=True)
+    manipuladores = getattr(abrir.__self__, "handlers", [])
+    proxies = [
+        h.proxies for h in manipuladores if type(h).__name__ == "ProxyHandler"
+    ]
+    assert proxies == []  # direto: sem ProxyHandler do ambiente/config

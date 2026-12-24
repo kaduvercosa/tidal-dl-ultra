@@ -522,6 +522,7 @@ def _opener_local(proxy_ini: str = "", perfil_explicito: bool = False) -> Any:
     já respeita (com NO_PROXY).
     """
     comum = lambda pedido, timeout: urllib.request.urlopen(pedido, timeout=timeout)  # noqa: E731
+    direto = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
     modulo_rede = sys.modules.get("tidal_dl.rede.net")
 
     def _da_rede(nome: str, padrao: Any) -> Any:
@@ -529,28 +530,45 @@ def _opener_local(proxy_ini: str = "", perfil_explicito: bool = False) -> Any:
             return padrao
         return getattr(modulo_rede, nome, lambda: padrao)()
 
+    def _com_proxy(proxy: str) -> Any:
+        if proxy and "://" not in proxy:
+            proxy = f"http://{proxy}"
+        if not proxy.lower().startswith(("http://", "https://")):
+            return comum  # socks não é do urllib: consulta direta
+        manipulador = urllib.request.ProxyHandler(
+            {"http": proxy, "https": proxy}
+        )
+        return urllib.request.build_opener(manipulador).open
+
     aplicado = bool(_da_rede("proxy_aplicado", False))
     explicito = bool(_da_rede("proxy_explicito", False))
     proxy_env = os.environ.get("TIDAL_DL_PROXY", "").strip()
+    sem_proxy_valores = ("0", "off", "no", "none", "sem", "false")
     if aplicado and (explicito or proxy_env):
-        return comum  # override global já está no ambiente
-    ini = proxy_ini.strip()
-    sem_proxy = ini.lower() in ("", "0", "off", "no", "none", "sem", "false")
-    if aplicado and perfil_explicito and sem_proxy:
-        # Item sem proxy: não usar o que o perfil ativo pôs no
-        # ambiente; sem nada aplicado, o herdado do sistema vale.
+        # Override global já está no ambiente; off explícito é direto.
         if _da_rede("proxy_aplicado_valor", ""):
-            return urllib.request.build_opener(
-                urllib.request.ProxyHandler({})
-            ).open
+            return comum
+        return direto if proxy_env.lower() in sem_proxy_valores else comum
+    if proxy_env:
+        # Porta leve: TIDAL_DL_PROXY vence o config; off é direto,
+        # nunca um host chamado "off" nem o herdado do sistema.
+        if proxy_env.lower() in sem_proxy_valores:
+            return direto
+        return _com_proxy(proxy_env)
+    ini = proxy_ini.strip()
+    sem_proxy = ini.lower() in ("", *sem_proxy_valores)
+    if aplicado and perfil_explicito and sem_proxy:
+        # Item sem proxy: vale o herdado do sistema (origem sistema
+        # já está no ambiente; perfil ativo sobrescreveu, usa o
+        # herdado guardado), nunca o proxy do perfil ativo.
+        origem = str(_da_rede("proxy_origem", ""))
+        if origem == "perfil":
+            herdado = str(_da_rede("proxy_herdado", ""))
+            return _com_proxy(herdado) if herdado else direto
         return comum
-    proxy = proxy_env or ("" if sem_proxy else ini)
-    if proxy and "://" not in proxy:
-        proxy = f"http://{proxy}"
-    if not proxy.lower().startswith(("http://", "https://")):
-        return comum
-    manipulador = urllib.request.ProxyHandler({"http": proxy, "https": proxy})
-    return urllib.request.build_opener(manipulador).open
+    if sem_proxy:
+        return direto if ini else comum
+    return _com_proxy(ini)
 
 
 def _ler_credenciais(perfil: str | None = None) -> tuple[str, str]:
@@ -649,9 +667,12 @@ def _renovar_token(perfil: str | None = None) -> tuple[str, str]:
     from tidal_dl.configuracao.settings import TidalDLSettings
     from tidal_dl.rede.net import (
         create_client,
+        proxy_aplicado,
         proxy_aplicado_valor,
         proxy_efetivo,
         proxy_explicito,
+        proxy_herdado,
+        proxy_origem,
         validar_proxy,
     )
 
@@ -673,8 +694,14 @@ def _renovar_token(perfil: str | None = None) -> tuple[str, str]:
     # ativo pôs no ambiente (proxy_efetivo cairia no HTTPS_PROXY).
     if proxy_explicito():
         proxy_renovacao = proxy_aplicado_valor()
-    elif perfil is not None:
+    elif perfil is not None and str(getattr(settings, "proxy", "") or "").strip():
         proxy_renovacao = validar_proxy(getattr(settings, "proxy", ""))
+    elif perfil is not None and proxy_aplicado():
+        # Item sem proxy com a rede do ativo aplicada: só o herdado
+        # do sistema vale, nunca o proxy do perfil ativo no ambiente.
+        proxy_renovacao = (
+            proxy_herdado() if proxy_origem() in ("sistema", "perfil") else ""
+        )
     else:
         proxy_renovacao = proxy_efetivo(settings)
     http = create_client(
