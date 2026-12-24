@@ -378,3 +378,49 @@ def test_video_direto_reaproveita_arquivo_no_destino_sem_sobrescrever(tmp_path):
     assert res2.skipped and res2.tracks[0].path == destino
     assert open(destino, "rb").read() == conteudo
     assert db.is_downloaded(str(tmp_path / "t.db"), 99, "video") == destino
+
+
+def test_undo_antigo_nao_invalida_registro_reorganizado(tmp_path):
+    from tidal_dl import db
+
+    root = tmp_path / "Videos"
+    solto = _video_tagged(root / "Artist - Music Video (2023) [TIDAL ID 99].mp4")
+    db_path = str(tmp_path / "t.db")
+    db.mark_downloaded(db_path, 99, "video", quality=0, saved_path=str(solto))
+    primeira = _organize(root, tmp_path, db_path=db_path)
+    destino = root / "Artists" / "Artist" / solto.name
+    undo_run(str(tmp_path / "config"), primeira["run_id"])
+    assert solto.is_file()
+    _organize(root, tmp_path, db_path=db_path)
+    assert destino.is_file()
+    # Repetir o undo da primeira execução não move nada nem invalida.
+    undo_run(str(tmp_path / "config"), primeira["run_id"])
+    assert destino.is_file()
+    assert db.is_downloaded(db_path, 99, "video") == str(destino)
+
+
+def test_organize_interrompido_no_banco_reverte_arquivos_e_registro(tmp_path, monkeypatch):
+    from tidal_dl import db
+    from tidal_dl.biblioteca import db as db_mod
+
+    root = tmp_path / "Videos"
+    um = _video_tagged(root / "Artist - Music Video (2023) [TIDAL ID 99].mp4", video_id=99)
+    dois = _video_tagged(root / "Artist - Outro (2023) [TIDAL ID 100].mp4", video_id=100)
+    db_path = str(tmp_path / "t.db")
+    db.mark_downloaded(db_path, 99, "video", quality=0, saved_path=str(um))
+    db.mark_downloaded(db_path, 100, "video", quality=0, saved_path=str(dois))
+    original = db_mod.atualizar_caminho
+    chamadas = {"n": 0}
+
+    def interrompe(*args):
+        chamadas["n"] += 1
+        if chamadas["n"] == 2:
+            raise KeyboardInterrupt
+        return original(*args)
+
+    monkeypatch.setattr(db_mod, "atualizar_caminho", interrompe)
+    with pytest.raises(KeyboardInterrupt):
+        _organize(root, tmp_path, db_path=db_path)
+    assert um.is_file() and dois.is_file()
+    assert db.is_downloaded(db_path, 99, "video") == str(um)
+    assert db.is_downloaded(db_path, 100, "video") == str(dois)

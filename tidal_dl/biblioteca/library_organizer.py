@@ -1734,6 +1734,7 @@ def undo_run(base_dir: str, run_id: str | None = None, *, dry_run: bool = False)
             journal = json.load(handle)
     except (OSError, ValueError):
         return None
+    estados_antes = {id(entry): entry.get("undo_state") for entry in (journal.get("moves") or [])}
     counts = _rollback_moves(run_dir, journal, dry_run=dry_run)
     db_path = journal.get("db_path")
     if not dry_run and isinstance(db_path, str) and db_path:
@@ -1744,7 +1745,10 @@ def undo_run(base_dir: str, run_id: str | None = None, *, dry_run: bool = False)
         for entry in journal.get("moves") or []:
             if entry.get("tipo") != "video" or not entry.get("video_id"):
                 continue
-            if entry.get("undo_state") != "undone":
+            if entry.get("undo_state") != "undone" or estados_antes.get(id(entry)) == "undone":
+                # Já desfeito numa chamada anterior: repetir o undo
+                # antigo não pode invalidar registro de reorganização
+                # posterior (devin PR #163).
                 continue
             try:
                 _db.atualizar_caminho(
@@ -1980,6 +1984,7 @@ def organize_directory(
     }
     _save_journal(run_dir, journal)
     moved = 0
+    banco_atualizado: list[dict[str, Any]] = []
     try:
         # Encena todas as origens em temporários antes de ocupar os destinos:
         # ciclos de renomeação ficam seguros, sem sobrescrever nada.
@@ -2014,13 +2019,14 @@ def organize_directory(
                 if entry.get("tipo") != "video" or not entry.get("video_id"):
                     continue
                 try:
-                    _db.atualizar_caminho(
+                    if _db.atualizar_caminho(
                         db_path,
                         entry["video_id"],
                         "video",
                         str(entry["source"]),
                         str(entry["destination"]),
-                    )
+                    ):
+                        banco_atualizado.append(entry)
                 except Exception:
                     logger.debug("organize: banco não atualizado p/ %s", entry.get("source"), exc_info=True)
     except BaseException:
@@ -2028,6 +2034,26 @@ def organize_directory(
         for entry in entries:
             entry["undo_state"] = None
         _rollback_moves(run_dir, temp_journal)
+        if db_path and banco_atualizado:
+            # Arquivos restaurados: caminhos já gravados no banco
+            # voltam p/ a origem (devin PR #163).
+            from tidal_dl.biblioteca import db as _db
+
+            for entry in banco_atualizado:
+                try:
+                    _db.atualizar_caminho(
+                        db_path,
+                        entry["video_id"],
+                        "video",
+                        str(entry["destination"]),
+                        str(entry["source"]),
+                    )
+                except Exception:
+                    logger.debug(
+                        "organize interrompido: banco não revertido p/ %s",
+                        entry.get("source"),
+                        exc_info=True,
+                    )
         raise
 
     if run_dir:
