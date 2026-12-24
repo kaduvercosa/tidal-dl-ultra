@@ -97,11 +97,15 @@ def _fila_dir_compartilhado() -> str:
     return diretorio_padrao()
 
 
-def get_config_paths() -> dict:
+def get_config_paths(perfil: str | None = None) -> dict:
     """Resolve os caminhos de config (Windows, Linux/macOS e iOS/a-Shell).
 
     Ordem: ``CONFIG_DIR`` > ``TIDAL_DL_IOS_HOME`` > auto-detecção do a-Shell
     (``~/Documents``) > padrão do sistema. Mesma lógica do qobuz-dl-ultra.
+    ``perfil`` explícito (``""`` = padrão, ``"casa"`` = esse perfil)
+    resolve a subpasta dele sem ler nem trocar o ambiente -- é o que a
+    consulta de nome de um item da fila usa (o perfil vai no item);
+    ``None`` (padrão) é o perfil ativo do processo, como sempre.
     """
     ios_home = os.environ.get("TIDAL_DL_IOS_HOME")
     config_dir = os.environ.get("CONFIG_DIR")
@@ -118,10 +122,14 @@ def get_config_paths() -> dict:
     # credenciais e bancos próprios. A fila NÃO é do perfil: é única e
     # compartilhada (udl/Qobuz/Tidal), o perfil vai gravado no item.
     # Sem perfil, o caminho é o de sempre (ver perfil.py).
-    from tidal_dl.configuracao import perfil
+    from tidal_dl.configuracao import perfil as _perfil
 
     raiz_nativa = os.path.join(config_dir, "tidal-dl")
-    config_path = perfil.subpasta(raiz_nativa)
+    config_path = (
+        _perfil.subpasta(raiz_nativa)
+        if perfil is None
+        else _perfil.subpasta_de(raiz_nativa, perfil)
+    )
     if not os.environ.get("CONFIG_DIR") and not ios_home and not is_ios():
         # Instalação anterior na pasta legada e nada na nativa: a árvore
         # inteira continua na legada (config, sessão, bancos, fila e
@@ -137,10 +145,15 @@ def get_config_paths() -> dict:
                 # perfil existente na legada: quem só usava --perfil
                 # não perde acesso na atualização.
                 tem_legado = os.path.isfile(os.path.join(legada, "config.ini")) or os.path.isfile(
-                    os.path.join(perfil.subpasta(legada), "config.ini")
+                    os.path.join(
+                        _perfil.subpasta(legada)
+                        if perfil is None
+                        else _perfil.subpasta_de(legada, perfil),
+                        "config.ini",
+                    )
                 )
                 if not tem_legado:
-                    pasta_perfis = os.path.join(legada, perfil.PASTA)
+                    pasta_perfis = os.path.join(legada, _perfil.PASTA)
                     try:
                         tem_legado = any(
                             os.path.isfile(os.path.join(pasta_perfis, nome, "config.ini"))
@@ -150,7 +163,11 @@ def get_config_paths() -> dict:
                         tem_legado = False
                 if os.path.abspath(legada) != os.path.abspath(raiz_nativa) and tem_legado:
                     config_dir = os.path.dirname(legada)
-                    config_path = perfil.subpasta(legada)
+                    config_path = (
+                        _perfil.subpasta(legada)
+                        if perfil is None
+                        else _perfil.subpasta_de(legada, perfil)
+                    )
                     break
     return {
         "config_dir": config_dir,

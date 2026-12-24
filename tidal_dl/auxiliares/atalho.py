@@ -83,6 +83,7 @@ from tidal_dl.auxiliares.fila import (
     ENV_POSICAO,
     ENV_SESSAO,
     MODO_RETRY,
+    chave_geral,
     encerrar_andamento,
     programa_do_link,
     publicar_andamento,
@@ -834,14 +835,19 @@ class Atalho:
         itens = []
         if dados and isinstance(dados.get("itens"), list):
             itens = [i for i in dados["itens"] if isinstance(i, Mapping)]
-        conhecido = " ".join(str(nome_conhecido or "").split())
+        conhecido = " ".join(_ANSI.sub("", str(nome_conhecido or "")).split())
         with self._trava:
             self.fila_ativa = True
             if itens:
                 for item in itens:
-                    nome = " ".join(str(item.get("nome") or "").split())
-                    # Nome que é só o ID do link perde para o nome conhecido.
-                    if conhecido and (not nome or nome.isdigit()):
+                    nome = " ".join(_ANSI.sub("", str(item.get("nome") or "")).split())
+                    # Nome que é só o ID do link perde para o nome
+                    # conhecido; nome numérico de verdade (playlist
+                    # `2026`) vale.
+                    chave_link = chave_geral(link)
+                    if conhecido and (
+                        not nome or nome == (chave_link[2] if chave_link else "")
+                    ):
                         nome = conhecido
                     faltaram = []
                     if isinstance(item.get("faltaram"), list):

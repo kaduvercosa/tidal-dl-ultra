@@ -72,16 +72,31 @@ def nome_ativo() -> Optional[str]:
         return None
 
 
+def subpasta_de(config_path: str, nome: Optional[str]) -> str:
+    """``config_path`` do perfil ``nome`` (``None``/``""`` = padrão).
+
+    Explícito, sem ler nem trocar o ambiente: consultar o nome de um
+    item gravado com outro perfil não pode mudar o perfil do processo
+    (o trabalhador da consulta pode seguir após o prazo).
+    """
+    limpo = validar(nome)
+    return os.path.join(config_path, PASTA, limpo) if limpo else config_path
+
+
 def subpasta(config_path: str) -> str:
     """``config_path`` do perfil ativo (o próprio ``config_path`` no padrão)."""
-    nome = nome_ativo()
-    return os.path.join(config_path, PASTA, nome) if nome else config_path
+    return subpasta_de(config_path, nome_ativo())
+
+
+def servico_keyring_de(nome: Optional[str], base: str = "tidal-dl-ultra") -> str:
+    """Serviço do keyring do perfil ``nome``: ``base`` ou ``base:nome``."""
+    limpo = validar(nome)
+    return f"{base}:{limpo}" if limpo else base
 
 
 def servico_keyring(base: str = "tidal-dl-ultra") -> str:
     """Nome do serviço no keyring: o mesmo de sempre no padrão, ``base:nome`` nos perfis."""
-    nome = nome_ativo()
-    return f"{base}:{nome}" if nome else base
+    return servico_keyring_de(nome_ativo(), base)
 
 
 def _valor_da_linha(argv: list[str]) -> Optional[str]:

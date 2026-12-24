@@ -134,7 +134,10 @@ def test_fila_nomes_em_lote_uma_gravacao(tmp_path, monkeypatch):
     from tidal_dl.auxiliares.fila import Fila
 
     fila = Fila(str(tmp_path / "fila"))
-    fila.guardar_nomes({f"album:{i}": f"Disco {i}" for i in range(20)})
+    # Chave com programa (a migração da fila antiga do Tidal prefixa
+    # `tidal:`; chave legada sem programa no cache compartilhado é do
+    # Qobuz, como no ultra-core/qobuz-dl).
+    fila.guardar_nomes({f"tidal:album:{i}": f"Disco {i}" for i in range(20)})
     assert fila.nome_do_link("https://tidal.com/album/7", rede=False) == "Disco 7"
     # Outra instância enxerga (cache invalidado por assinatura).
     outra = Fila(str(tmp_path / "fila"))

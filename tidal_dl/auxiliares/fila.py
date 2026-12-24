@@ -13,6 +13,12 @@
 #     baixar (no a-Shell): tidal-dl fila baixar      (ou: tidal-dl dl @fila)
 #     retry (Long):        tidal-dl retry --atalho   (ou: tidal-dl fila retry)
 #
+#   Nome ao adicionar, por qualquer porta: `nome LINK` devolve
+#   `[ TIDAL · ÁLBUM ] Artista — Título` em texto puro (contrato que o
+#   ultra-core delega a `buscar_nome`/`ultimo_erro` daqui e, em
+#   instalação separada, captura de `tidal-dl fila nome LINK`), prazo
+#   curto de ponta a ponta e nome real no `nomes.json` compartilhado.
+#
 #   `retry` baixa de novo só o que faltou/falhou (itens `.falhou`, na
 #   ordem original, um por vez, delegando ao dono/perfil do item);
 #   pendentes intocados, prontas puladas pelo já-existe do dono,
@@ -89,6 +95,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib.util
+import inspect
 import json
 import logging
 import os
@@ -97,6 +104,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -250,6 +258,31 @@ _ENDPOINT = {
     "artist": "artists",
     "video": "videos",
 }
+_ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
+_CONTROLE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+_SEGREDO = re.compile(
+    r"(?i)[\"']?\b(user_auth_token|auth_token|access_token|token|app_id|"
+    r"api_key|password|senha)\b[\"']?\s*[:=]\s*[\"']?[^\s,;}\]\"' ]+"
+)
+_URL = re.compile(r"https?://[^\s]+")
+
+
+def _texto_puro(valor: object, limite: int = 200) -> str:
+    """Texto de uma linha p/ Atalho/ultra-core: sem ANSI/controle/quebra."""
+    texto = _CONTROLE.sub(" ", _ANSI.sub("", str(valor or "")))
+    texto = " ".join(texto.split())
+    return texto[:limite].rstrip() if limite > 0 else ""
+
+
+def _motivo_curto(valor: object) -> str:
+    """Motivo de falha curto e seguro: sem query/token/JSON/ANSI."""
+    texto = _texto_puro(valor, 500)
+    texto = _URL.sub(lambda achado: achado.group(0).split("?")[0].split("#")[0], texto)
+    texto = _SEGREDO.sub(r"\1=…", texto)
+    texto = " ".join(
+        texto.replace("{", " ").replace("}", " ").replace('"', " ").split()
+    )
+    return texto if len(texto) <= 140 else texto[:139].rstrip() + "…"
 
 
 def etiqueta_do_tipo(tipo: str, programa: str = PROGRAMA_TIDAL) -> str:
@@ -260,16 +293,24 @@ def etiqueta_do_tipo(tipo: str, programa: str = PROGRAMA_TIDAL) -> str:
 
 
 def rotulo_com_nome(link: str, nome: str = "") -> str:
-    """`[ TIDAL · ÁLBUM ] Artista — Título`; sem nome, o id do link."""
+    """`[ TIDAL · ÁLBUM ] Artista — Título`; sem nome, o id do link.
+
+    Nome sempre texto puro de uma linha (cache/API/JSON do dono podem
+    trazer ANSI/quebra); nome só de dígitos vale (playlist `2026`),
+    exceto se for o próprio id.
+    """
     geral = chave_geral(link)
     if geral is None:
         return link_curto(link)
-    return f"{etiqueta_do_tipo(geral[1], geral[0])} {nome or geral[2]}"
+    limpo = _texto_puro(nome)
+    if limpo == geral[2]:
+        limpo = ""
+    return f"{etiqueta_do_tipo(geral[1], geral[0])} {limpo or geral[2]}"
 
 
 def _corte_meio(texto: str, limite: int) -> str:
     """Corta no meio com reticências (começo e fim sobrevivem)."""
-    texto = " ".join(str(texto).split())
+    texto = _texto_puro(texto, max(limite, len(str(texto))))
     if len(texto) <= limite:
         return texto
     if limite < 5:
@@ -281,7 +322,7 @@ def _corte_meio(texto: str, limite: int) -> str:
 
 def encurtar_nome(nome: str, limite: int = TITULO_MAX) -> str:
     """``Artista — Título`` dentro de ``limite``, orçamento dividido."""
-    texto = " ".join(str(nome or "").split())
+    texto = _texto_puro(nome, max(limite, len(str(nome or ""))))
     if len(texto) <= limite:
         return texto
     artista, sep, titulo = texto.partition(" — ")
@@ -306,7 +347,7 @@ def titulo_retry(indice: int, total: int, nome: str = "") -> str:
     Posição entre os falhos só com mais de 1 (sem ``Retry 1/1``); sem
     nome conhecido, só a posição (nunca o ID sozinho na tela)."""
     base = f"Retry {indice}/{total}" if total > 1 else "Retry"
-    limpo = " ".join(str(nome or "").split())
+    limpo = _texto_puro(nome)
     if not limpo:
         return base[:TITULO_MAX]
     prefixo = f"{base} · "
@@ -323,6 +364,22 @@ def titulo_falta(quantidade: int) -> str:
 def _inteiro_detalhe(dados: Any, chave: str) -> int:
     valor = dados.get(chave) if isinstance(dados, dict) else None
     return valor if isinstance(valor, int) and not isinstance(valor, bool) else 0
+
+
+def _faltaram_dos_dados(dados: dict[str, Any]) -> list[dict[str, Any]]:
+    """Faltaram normalizados/sanitizados: {numero, titulo, motivo}."""
+    bruto = dados.get("faltaram")
+    if not isinstance(bruto, list):
+        return []
+    return [
+        {
+            "numero": _texto_puro(f.get("numero"), 20),
+            "titulo": _texto_puro(f.get("titulo") or f.get("nome")),
+            "motivo": _motivo_curto(f.get("motivo") or f.get("motivo_curto") or ""),
+        }
+        for f in bruto
+        if isinstance(f, dict)
+    ]
 
 
 def detalhe_do_json(dados: Any) -> dict[str, Any]:
@@ -342,24 +399,22 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
     itens = [i for i in dados.get("itens") or [] if isinstance(i, dict)] if isinstance(dados.get("itens"), list) else []
     fonte = itens[0] if len(itens) == 1 else dados
     if len(itens) > 1:  # discografia/playlist de álbuns: soma, nome do 1º
-        detalhe["nome"] = str(itens[0].get("nome") or "")
+        detalhe["nome"] = _texto_puro(itens[0].get("nome"))
         for item in itens:
             for chave in ("novas", "prontas", "total", "falhas"):
                 detalhe[chave] += _inteiro_detalhe(item, chave)
             detalhe["ja_estavam"] += _inteiro_detalhe(item, "puladas") or _inteiro_detalhe(item, "ja_estavam")
-            if isinstance(item.get("faltaram"), list):
-                detalhe["faltaram"].extend(f for f in item["faltaram"] if isinstance(f, dict))
+            detalhe["faltaram"].extend(_faltaram_dos_dados(item))
             if not detalhe["motivo"]:
-                detalhe["motivo"] = str(item.get("motivo") or "")
+                detalhe["motivo"] = _motivo_curto(item.get("motivo") or "")
     else:
-        detalhe["nome"] = str(fonte.get("nome") or "")
-        detalhe["tipo"] = str(fonte.get("tipo") or "")
+        detalhe["nome"] = _texto_puro(fonte.get("nome")) or _texto_puro(dados.get("nome"))
+        detalhe["tipo"] = _texto_puro(fonte.get("tipo"), 40)
         for chave in ("novas", "prontas", "total", "falhas"):
             detalhe[chave] = _inteiro_detalhe(fonte, chave)
         detalhe["ja_estavam"] = _inteiro_detalhe(fonte, "puladas") or _inteiro_detalhe(fonte, "ja_estavam")
-        if isinstance(fonte.get("faltaram"), list):
-            detalhe["faltaram"] = [f for f in fonte["faltaram"] if isinstance(f, dict)]
-        detalhe["motivo"] = str(fonte.get("motivo") or "")
+        detalhe["faltaram"] = _faltaram_dos_dados(fonte)
+        detalhe["motivo"] = _motivo_curto(fonte.get("motivo") or "")
     if not detalhe["prontas"]:
         detalhe["prontas"] = detalhe["novas"] + detalhe["ja_estavam"]
     if not detalhe["total"] and detalhe["prontas"] and detalhe["faltaram"]:
@@ -385,7 +440,7 @@ def motivo_do_detalhe(detalhe: dict[str, Any], programa: str = "") -> str:
     """Motivo real em pt-BR p/ o ``.falhou`` (nunca só ID/código 1)."""
     faltaram = detalhe.get("faltaram") or []
     prontas, total = int(detalhe.get("prontas") or 0), int(detalhe.get("total") or 0)
-    motivo = " ".join(str(detalhe.get("motivo") or "").split())
+    motivo = _motivo_curto(detalhe.get("motivo") or "")
     nome_programa = _ROTULO_PROGRAMA.get(programa, programa.upper()) if programa else ""
     if detalhe.get("login_expirado"):
         base = motivo or "login expirado"
@@ -401,10 +456,10 @@ def motivo_do_detalhe(detalhe: dict[str, Any], programa: str = "") -> str:
         elif prontas:
             partes.append(f"parcial: {prontas} faixa(s) pronta(s)")
         primeira = faltaram[0] if isinstance(faltaram[0], dict) else {}
-        numero = str(primeira.get("numero") or "").strip()
-        titulo_faixa = str(primeira.get("titulo") or primeira.get("nome") or "").strip()
+        numero = _texto_puro(primeira.get("numero"), 20)
+        titulo_faixa = _texto_puro(primeira.get("titulo") or primeira.get("nome"))
         rotulo = f"{numero.zfill(2)} {titulo_faixa}".strip() if numero else titulo_faixa
-        motivo_faixa = " ".join(str(primeira.get("motivo") or "").split()) or motivo
+        motivo_faixa = _motivo_curto(primeira.get("motivo") or "") or motivo
         falta = f"falta {len(faltaram)} faixa" if len(faltaram) == 1 else f"faltam {len(faltaram)} faixas"
         if rotulo:
             falta += f" ({rotulo})"
@@ -420,54 +475,128 @@ def motivo_do_detalhe(detalhe: dict[str, Any], programa: str = "") -> str:
 
 
 def _rede_ligada() -> bool:
+    # Qualquer uma das variáveis (nova ou antigas dos dois programas)
+    # desligando vale p/ a fila única inteira.
     desligada = {"0", "false", "nao", "não"}
     return all(
         os.environ.get(nome, "1").strip().lower() not in desligada
-        for nome in ("TIDAL_DL_FILA_REDE", "QOBUZ_DL_FILA_REDE")
+        for nome in ("ULTRA_DL_FILA_REDE", "TIDAL_DL_FILA_REDE", "QOBUZ_DL_FILA_REDE")
     )
 
 
-def _aplicar_proxy_do_ini() -> None:
-    """Proxy (TIDAL_DL_PROXY > config.ini) em HTTPS_PROXY p/ o urllib.
+def _proxy_do_ini(perfil: str | None = None) -> str:
+    """`proxy` do config.ini do perfil ("" se não houver).
 
-    Mesma precedência do programa (flag não existe aqui: o `python3 -m
-    tidal_dl.fila` roda sozinho, como no qobuz-dl-ultra).
+    ``perfil`` explícito ("" = padrão) é o gravado no item da fila;
+    ``None`` é o ativo do processo. Nunca troca o ambiente.
     """
-    if os.environ.get("TIDAL_DL_PROXY"):
-        proxy = os.environ["TIDAL_DL_PROXY"].strip()
-    else:
-        proxy = ""
-        try:
-            import configparser
+    try:
+        import configparser
 
-            from tidal_dl.auxiliares.utils import get_config_paths
+        from tidal_dl.auxiliares.utils import get_config_paths
 
-            cfg = configparser.ConfigParser(interpolation=None)
-            cfg.read(get_config_paths()["config_file"], encoding="utf-8")
-            secao = "tidal" if cfg.has_section("tidal") else "DEFAULT"
-            proxy = cfg.get(secao, "proxy", fallback="").strip()
-        except Exception:
-            proxy = ""
-    if proxy:
-        if "://" not in proxy:
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg.read(get_config_paths(perfil=perfil)["config_file"], encoding="utf-8")
+        secao = "tidal" if cfg.has_section("tidal") else "DEFAULT"
+        return cfg.get(secao, "proxy", fallback="").strip()
+    except Exception:
+        return ""
+
+
+def _opener_local(proxy_ini: str = "", perfil_explicito: bool = False) -> Any:
+    """`urlopen` com o proxy efetivo, sem tocar na configuração global.
+
+    Precedência: override explícito (--proxy/TIDAL_DL_PROXY, já
+    aplicado pelo CLI no ambiente) > proxy do perfil consultado
+    (`proxy_ini`; com ``perfil_explicito``, o gravado no item da
+    fila) > herdado do sistema. O CLI aplicar a rede do perfil
+    ATIVO não apaga o proxy do perfil do item: sem override, ele
+    vale só neste opener local (e item sem proxy não consulta pelo
+    proxy que o perfil ativo pôs no ambiente). Sem CLI (porta leve
+    `python3 -m tidal_dl.fila`, retry --simular), TIDAL_DL_PROXY >
+    config.ini, também só neste opener: consultar o nome nunca
+    reconfigura a rede do download em andamento nem o
+    `--limit-rate`. `proxy = off` (e equivalentes) é ausência de
+    proxy, como no validador do programa; proxy socks não é do
+    urllib: consulta direta. O herdado do sistema o `urlopen` comum
+    já respeita (com NO_PROXY).
+    """
+    comum = lambda pedido, timeout: urllib.request.urlopen(pedido, timeout=timeout)  # noqa: E731
+    direto = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+    modulo_rede = sys.modules.get("tidal_dl.rede.net")
+
+    def _da_rede(nome: str, padrao: Any) -> Any:
+        if modulo_rede is None:
+            return padrao
+        return getattr(modulo_rede, nome, lambda: padrao)()
+
+    def _com_proxy(proxy: str) -> Any:
+        if proxy and "://" not in proxy:
             proxy = f"http://{proxy}"
-        for nome in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
-            os.environ[nome] = proxy
-            os.environ[nome.lower()] = proxy
+        if not proxy.lower().startswith(("http://", "https://")):
+            return comum  # socks não é do urllib: consulta direta
+        manipulador = urllib.request.ProxyHandler(
+            {"http": proxy, "https": proxy}
+        )
+        return urllib.request.build_opener(manipulador).open
+
+    aplicado = bool(_da_rede("proxy_aplicado", False))
+    explicito = bool(_da_rede("proxy_explicito", False))
+    proxy_env = os.environ.get("TIDAL_DL_PROXY", "").strip()
+    sem_proxy_valores = ("0", "off", "no", "none", "sem", "false")
+    if aplicado and (explicito or proxy_env):
+        # Override global já está no ambiente; off explícito é direto.
+        if _da_rede("proxy_aplicado_valor", ""):
+            return comum
+        return direto if proxy_env.lower() in sem_proxy_valores else comum
+    if proxy_env:
+        # Porta leve: TIDAL_DL_PROXY vence o config; off é direto,
+        # nunca um host chamado "off" nem o herdado do sistema.
+        if proxy_env.lower() in sem_proxy_valores:
+            return direto
+        return _com_proxy(proxy_env)
+    ini = proxy_ini.strip()
+    sem_proxy = ini.lower() in ("", *sem_proxy_valores)
+    if aplicado and perfil_explicito and ini and sem_proxy:
+        # proxy = off no perfil do item é direto explícito: nem o
+        # herdado do sistema entra.
+        return direto
+    if aplicado and perfil_explicito and sem_proxy:
+        # Item sem proxy: vale o herdado do sistema (origem sistema
+        # já está no ambiente; perfil ativo sobrescreveu, usa o
+        # herdado guardado), nunca o proxy do perfil ativo.
+        origem = str(_da_rede("proxy_origem", ""))
+        if origem == "perfil":
+            herdado = str(_da_rede("proxy_herdado", ""))
+            return _com_proxy(herdado) if herdado else direto
+        return comum
+    if sem_proxy:
+        return direto if ini else comum
+    return _com_proxy(ini)
 
 
-def _ler_credenciais() -> tuple[str, str]:
-    """(token, país) do perfil em uso, pelo keyring ou credentials.json."""
+def _ler_credenciais(perfil: str | None = None) -> tuple[str, str]:
+    """(token, país) do perfil, pelo keyring ou credentials.json.
+
+    ``perfil`` explícito ("" = padrão) lê a credencial gravada no
+    item da fila sem trocar o perfil ativo do processo.
+    """
     try:
         from tidal_dl.api.auth import CredentialStore
         from tidal_dl.auxiliares.utils import get_config_paths
         from tidal_dl.configuracao.settings import TidalDLSettings
 
-        caminhos = get_config_paths()
-        settings = TidalDLSettings.from_config(caminhos["config_file"])
+        caminhos = get_config_paths(perfil=perfil)
+        # persistir=False: consultar nome (simulação incluída) nunca
+        # regrava o config.ini do perfil -- nem a autocorreção de
+        # container antigo do a-Shell.
+        settings = TidalDLSettings.from_config(
+            caminhos["config_file"], persistir=False
+        )
         store = CredentialStore(
             caminhos["credentials_file"],
             use_keyring=not settings.disable_keyring,
+            perfil=perfil,
         )
         creds = store.load()
         if creds:
@@ -486,30 +615,108 @@ def ultimo_erro() -> str:
 
 
 def _registrar_erro(texto: str) -> None:
-    _ultimo_erro.append(texto[:140])
+    _ultimo_erro.append(_motivo_curto(texto))
 
 
-def _renovar_token() -> tuple[str, str]:
-    """Renova uma vez pelo mesmo CredentialStore/TidalAPI do downloader."""
+def _com_prazo(
+    funcao: Callable[[], tuple[str | None, str]], prazo: float, motivo_timeout: str
+) -> str | None:
+    """Roda `funcao` com deadline de ponta a ponta p/ quem chama.
+
+    O timeout de socket do urllib é por operação bloqueante (conectar,
+    cabeçalhos e corpo podem somar vários prazos, e a renovação do
+    token em HTTP 401 também); aqui a espera do chamador é limitada
+    ao prazo total numa thread daemon -- estourou, degrada na hora
+    com motivo curto e o resultado tardio é descartado (nada é
+    gravado no cache). Sem thread (ambiente restrito), chama direto,
+    ainda com o timeout de socket de cada tentativa.
+    """
+    resultado: list[tuple[str | None, str]] = []
+
+    def alvo() -> None:
+        try:
+            resultado.append(funcao())
+        except Exception as exc:  # degrada, nunca trava o comando
+            resultado.append((None, f"{type(exc).__name__}: {exc}"))
+
+    try:
+        fio = threading.Thread(target=alvo, daemon=True)
+        fio.start()
+    except Exception:
+        alvo()
+        nome, erro = resultado[0]
+        if erro:
+            _registrar_erro(erro)
+        return nome
+    fio.join(prazo)
+    if fio.is_alive():
+        _registrar_erro(motivo_timeout)
+        return None
+    nome, erro = resultado[0]
+    if erro:
+        _registrar_erro(erro)
+    return nome
+
+
+def _renovar_token(perfil: str | None = None) -> tuple[str, str]:
+    """Renova uma vez pelo mesmo CredentialStore/TidalAPI do downloader.
+
+    Grava a sessão renovada (keyring/disco) do perfil explícito --
+    quem não pode gravar (simulação de retry) usa
+    ``buscar_nome(..., permitir_renovar=False)`` e nem chega aqui.
+    """
     from tidal_dl.api import TidalAPI
     from tidal_dl.api.auth import CredentialStore
     from tidal_dl.auxiliares.utils import get_config_paths
     from tidal_dl.configuracao.settings import TidalDLSettings
-    from tidal_dl.rede.net import create_client, proxy_efetivo
+    from tidal_dl.rede.net import (
+        create_client,
+        proxy_aplicado,
+        proxy_aplicado_valor,
+        proxy_efetivo,
+        proxy_explicito,
+        proxy_herdado,
+        proxy_origem,
+        validar_proxy,
+    )
 
-    caminhos = get_config_paths()
-    settings = TidalDLSettings.from_config(caminhos["config_file"])
+    caminhos = get_config_paths(perfil=perfil)
+    settings = TidalDLSettings.from_config(
+        caminhos["config_file"], persistir=False
+    )
     store = CredentialStore(
         caminhos["credentials_file"],
         use_keyring=not settings.disable_keyring,
+        perfil=perfil,
     )
     creds = store.load()
     if creds is None or not creds.refresh_token:
         return "", creds.country_code if creds else "US"
+    # Proxy da renovação segue a mesma precedência da consulta:
+    # override explícito aplicado pelo CLI vence; sem ele, perfil
+    # explícito (o do item) usa o proxy dele -- não o que o perfil
+    # ativo pôs no ambiente (proxy_efetivo cairia no HTTPS_PROXY).
+    if proxy_explicito():
+        proxy_renovacao = proxy_aplicado_valor()
+    elif not proxy_aplicado() and os.environ.get("TIDAL_DL_PROXY", "").strip():
+        # Porta leve (sem CLI aplicar): TIDAL_DL_PROXY vence o config
+        # do perfil também na renovação, como no opener da consulta;
+        # off é direto.
+        proxy_renovacao = validar_proxy(os.environ["TIDAL_DL_PROXY"])
+    elif perfil is not None and str(getattr(settings, "proxy", "") or "").strip():
+        proxy_renovacao = validar_proxy(getattr(settings, "proxy", ""))
+    elif perfil is not None and proxy_aplicado():
+        # Item sem proxy com a rede do ativo aplicada: só o herdado
+        # do sistema vale, nunca o proxy do perfil ativo no ambiente.
+        proxy_renovacao = (
+            proxy_herdado() if proxy_origem() in ("sistema", "perfil") else ""
+        )
+    else:
+        proxy_renovacao = proxy_efetivo(settings)
     http = create_client(
         requests_per_minute=settings.requests_per_minute,
         retries=settings.retries,
-        proxy=proxy_efetivo(settings),
+        proxy=proxy_renovacao,
     )
 
     def _salvar_credenciais(renovadas: Any) -> None:
@@ -531,29 +738,43 @@ def _renovar_token() -> tuple[str, str]:
 
 
 def _nome_da_resposta(tipo: str, dados: Any) -> str:
-    """`Artista — Título` (álbum/faixa/vídeo) ou só o nome (playlist/artista)."""
+    """`Artista — Título` (álbum/faixa/vídeo/playlist) ou só o nome.
+
+    Playlist usa o criador quando a API o traz (`creator.name`, o
+    mesmo campo do modelo `Playlist` do programa); sem criador, só o
+    título -- nunca se inventa artista. Tudo texto puro de uma linha.
+    """
     if not isinstance(dados, dict):
         return ""
 
     def _artista() -> str:
         artista = dados.get("artist")
         if isinstance(artista, dict) and artista.get("name"):
-            return str(artista["name"]).strip()
+            return _texto_puro(artista["name"])
         artistas = dados.get("artists")
         if isinstance(artistas, list) and artistas and isinstance(artistas[0], dict):
-            return str(artistas[0].get("name") or "").strip()
+            return _texto_puro(artistas[0].get("name"))
         return ""
 
     if tipo == "artist":
-        return str(dados.get("name") or "").strip()
-    titulo = str(dados.get("title") or "").strip()
-    versao = str(dados.get("version") or "").strip()
+        return _texto_puro(dados.get("name"))
+    titulo = _texto_puro(dados.get("title"))
+    versao = _texto_puro(dados.get("version"), 80)
     if titulo and versao and versao.lower() not in titulo.lower():
-        titulo = f"{titulo} ({versao})"
+        titulo = _texto_puro(f"{titulo} ({versao})")
     if tipo == "playlist":
-        return titulo
+        criador_bruto = dados.get("creator")
+        criador = (
+            _texto_puro(criador_bruto.get("name"))
+            if isinstance(criador_bruto, dict)
+            else ""
+        )
+        if criador and titulo and criador.lower() != titulo.lower():
+            return _texto_puro(f"{criador} — {titulo}")
+        return titulo or criador
     artista = _artista()
-    return f"{artista} — {titulo}" if artista and titulo else titulo or artista
+    nome = f"{artista} — {titulo}" if artista and titulo else titulo or artista
+    return _texto_puro(nome)
 
 
 def buscar_nome(
@@ -561,24 +782,64 @@ def buscar_nome(
     timeout: float = BUSCA_TIMEOUT_S,
     abrir: Any = None,
     renovar: Any = None,
+    perfil: str | None = None,
+    permitir_renovar: bool = True,
 ) -> str | None:
     """Pergunta o nome à API do Tidal. None se não deu (rede, id, resposta).
 
-    Em HTTP 401 tenta renovar uma vez e repetir; se não der, mostra uma
-    mensagem curta e usa o ID do link. O motivo fica em `ultimo_erro()`.
+    Contrato p/ qualquer porta (Atalho/ultra-core, que delega a esta
+    função): deadline de ponta a ponta de no máximo
+    ``BUSCA_TIMEOUT_S`` -- credencial, conexão, cabeçalhos, corpo, a
+    renovação do token em HTTP 401 e a segunda tentativa cabem todos
+    no mesmo prazo. Falha degrada p/ None com motivo curto em
+    `ultimo_erro()` (texto puro pt-BR, sem query/token/JSON/ANSI);
+    nome nunca é inventado e nome só de dígitos vale (playlist
+    `2026`), exceto se for o próprio id do link. Sem login neste
+    perfil não consulta: o Tidal não tem consulta pública.
+    ``perfil`` explícito ("" = padrão) é o gravado no item da fila:
+    credencial, proxy e renovação são dele, sem trocar o ambiente
+    (o trabalhador pode seguir após o prazo). ``permitir_renovar``
+    falso (simulação de retry) proíbe renovar/gravar credencial em
+    HTTP 401: degrada com o motivo de sessão.
     """
     chave = chave_do_link(link)
-    if chave is None or not _rede_ligada() or timeout <= 0:
+    if chave is None or not _rede_ligada():
         return None
-    _aplicar_proxy_do_ini()
-    tipo, ident = chave
-    token, pais = _ler_credenciais()
-    if not token and abrir is None:
-        _registrar_erro("sem login neste perfil (rode: tidal-dl login)")
+    if timeout <= 0:
+        _registrar_erro("tempo esgotado ao consultar o Tidal")
         return None
-    abrir_req = abrir or urllib.request.urlopen
+    prazo = min(float(timeout), BUSCA_TIMEOUT_S)
+    return _com_prazo(
+        lambda: _buscar_nome_api(
+            chave, prazo, abrir, renovar, perfil, permitir_renovar
+        ),
+        prazo,
+        "tempo esgotado ao consultar o Tidal",
+    )
 
-    def consultar(access_token: str, country: str) -> Any:
+
+def _buscar_nome_api(
+    chave: tuple[str, str],
+    prazo: float,
+    abrir: Any = None,
+    renovar: Any = None,
+    perfil: str | None = None,
+    permitir_renovar: bool = True,
+) -> tuple[str | None, str]:
+    """Consulta em si: (nome, motivo). Quem chama impõe o deadline."""
+    tipo, ident = chave
+    token, pais = _ler_credenciais(perfil)
+    if not token and abrir is None:
+        return None, "sem login neste perfil (rode: tidal-dl login)"
+    abrir_req = abrir or _opener_local(
+        _proxy_do_ini(perfil), perfil_explicito=perfil is not None
+    )
+    fim = time.monotonic() + prazo
+
+    def restante() -> float:
+        return fim - time.monotonic()
+
+    def consultar(access_token: str, country: str, timeout: float) -> Any:
         consulta = urllib.parse.urlencode({"countryCode": country})
         url = f"{API_BASE}/{_ENDPOINT[tipo]}/{ident}?{consulta}"
         cabecalhos = {"User-Agent": "Mozilla/5.0"}
@@ -586,47 +847,62 @@ def buscar_nome(
             cabecalhos["Authorization"] = f"Bearer {access_token}"
         pedido = urllib.request.Request(url, headers=cabecalhos)
         with abrir_req(pedido, timeout=timeout) as resposta:
-            return json.loads(resposta.read().decode("utf-8"))
+            corpo = resposta.read(1_000_001)
+            if len(corpo) > 1_000_000:
+                raise ValueError("resposta do Tidal grande demais")
+            return json.loads(corpo.decode("utf-8"))
+
+    def motivo_http(exc: urllib.error.HTTPError) -> str:
+        mensagem = ""
+        try:
+            corpo = json.loads(exc.read(8192).decode("utf-8"))
+            if isinstance(corpo, dict):
+                mensagem = str(corpo.get("userMessage") or corpo.get("message") or "")
+        except Exception:
+            pass  # corpo do erro ilegível: fica só o código HTTP
+        return f"HTTP {exc.code}" + (f": {mensagem}" if mensagem else "")
 
     try:
-        dados = consultar(token, pais)
+        dados = consultar(token, pais, prazo)
     except urllib.error.HTTPError as exc:
         if exc.code != 401:
-            mensagem = ""
-            try:
-                corpo = json.loads(exc.read().decode("utf-8"))
-                mensagem = str(corpo.get("userMessage") or corpo.get("message") or "")
-            except Exception:
-                pass
-            _registrar_erro(f"HTTP {exc.code}" + (f": {mensagem}" if mensagem else ""))
-            return None
+            return None, motivo_http(exc)
+        if restante() <= 0:
+            return None, "tempo esgotado ao consultar o Tidal"
+        if not permitir_renovar:
+            # Simulação: renovar gravaria a credencial -- só o motivo.
+            return None, "token expirado; rode tidal-dl login"
         try:
-            renovar_fn = renovar or (_renovar_token if abrir is None else None)
+            renovar_fn = renovar or (
+                (lambda: _renovar_token(perfil)) if abrir is None else None
+            )
             token_novo, pais_novo = renovar_fn() if renovar_fn else ("", pais)
         except Exception:
             token_novo, pais_novo = "", pais
         if not token_novo:
-            _registrar_erro("token expirado; rode tidal-dl login")
-            return None
+            return None, "token expirado; rode tidal-dl login"
+        if restante() <= 0:
+            return None, "tempo esgotado ao consultar o Tidal"
         try:
-            dados = consultar(token_novo, pais_novo or pais)
+            dados = consultar(token_novo, pais_novo or pais, restante())
         except urllib.error.HTTPError as retry_exc:
             if retry_exc.code == 401:
-                _registrar_erro("token expirado; rode tidal-dl login")
-            else:
-                _registrar_erro(f"HTTP {retry_exc.code}")
-            return None
+                return None, "token expirado; rode tidal-dl login"
+            return None, motivo_http(retry_exc)
         except Exception as retry_exc:
-            _registrar_erro(f"{type(retry_exc).__name__}: {retry_exc}")
-            return None
+            if isinstance(retry_exc, TimeoutError) or "timed out" in str(
+                retry_exc
+            ).lower():
+                return None, "tempo esgotado ao consultar o Tidal"
+            return None, f"{type(retry_exc).__name__}: {retry_exc}"
     except Exception as exc:  # sem rede, tempo esgotado, JSON ruim
-        _registrar_erro(f"{type(exc).__name__}: {exc}")
-        return None
+        if isinstance(exc, TimeoutError) or "timed out" in str(exc).lower():
+            return None, "tempo esgotado ao consultar o Tidal"
+        return None, f"{type(exc).__name__}: {exc}"
     nome = _nome_da_resposta(tipo, dados)
-    if nome:
-        return nome
-    _registrar_erro("resposta sem nome")
-    return None
+    if nome and nome != ident:
+        return nome, ""
+    return None, "resposta sem nome"
 
 
 # Nome de link do Qobuz visto daqui: cache compartilhado, o trecho legível
@@ -649,10 +925,12 @@ _SLUG_QOBUZ = re.compile(
 
 def nome_do_slug_qobuz(link: str) -> str:
     """Plano B sem rede: o trecho do link (`esu-baixo-eru` → `Esu Baixo Eru`)."""
-    achado = _SLUG_QOBUZ.search(str(link))
+    achado = _SLUG_QOBUZ.search(str(link).split("?")[0].split("#")[0])
     if achado is None:
         return ""
-    return " ".join(parte.capitalize() for parte in achado.group(1).split("-") if parte)
+    return _texto_puro(
+        " ".join(parte.capitalize() for parte in achado.group(1).split("-") if parte)
+    )
 
 
 def _nome_da_resposta_qobuz(tipo: str, dados: Any) -> str:
@@ -661,30 +939,51 @@ def _nome_da_resposta_qobuz(tipo: str, dados: Any) -> str:
         return ""
 
     def _nome(valor: Any) -> str:
-        return str(valor.get("name") or "").strip() if isinstance(valor, dict) else ""
+        return _texto_puro(valor.get("name")) if isinstance(valor, dict) else ""
 
     if tipo in ("album", "track"):
-        titulo = str(dados.get("title") or "").strip()
-        versao = str(dados.get("version") or "").strip()
+        titulo = _texto_puro(dados.get("title"))
+        versao = _texto_puro(dados.get("version"), 80)
         if titulo and versao:
-            titulo = f"{titulo} ({versao})"
+            titulo = _texto_puro(f"{titulo} ({versao})")
         if tipo == "album":
             artista = _nome(dados.get("artist"))
         else:
             album_bruto = dados.get("album")
             album: dict[str, Any] = album_bruto if isinstance(album_bruto, dict) else {}
             artista = _nome(dados.get("performer")) or _nome(album.get("artist"))
-        return f"{artista} — {titulo}" if artista and titulo else titulo or artista
-    return str(dados.get("name") or "").strip()
+        nome = f"{artista} — {titulo}" if artista and titulo else titulo or artista
+        return _texto_puro(nome)
+    return _texto_puro(dados.get("name"))
 
 
 def buscar_nome_qobuz(
     link: str, timeout: float = BUSCA_TIMEOUT_S, abrir: Any = None
 ) -> str | None:
-    """Pergunta o nome à API pública do Qobuz (sem login). None se não deu."""
+    """Pergunta o nome à API pública do Qobuz (sem login). None se não deu.
+
+    Mesmo contrato de prazo/texto puro do `buscar_nome` do Tidal:
+    deadline de ponta a ponta curto, motivo sanitizado em
+    `ultimo_erro()`, nome numérico vale exceto o próprio id.
+    """
     chave = chave_do_link_qobuz(link)
-    if chave is None or not _rede_ligada() or timeout <= 0:
+    if chave is None or not _rede_ligada():
         return None
+    if timeout <= 0:
+        _registrar_erro("tempo esgotado ao consultar o Qobuz")
+        return None
+    prazo = min(float(timeout), BUSCA_TIMEOUT_S)
+    return _com_prazo(
+        lambda: _buscar_nome_qobuz_api(chave, prazo, abrir),
+        prazo,
+        "tempo esgotado ao consultar o Qobuz",
+    )
+
+
+def _buscar_nome_qobuz_api(
+    chave: tuple[str, str], prazo: float, abrir: Any = None
+) -> tuple[str | None, str]:
+    """Consulta pública em si: (nome, motivo). Deadline de quem chama."""
     tipo, ident = chave
     consulta = urllib.parse.urlencode(
         {_PARAMETRO_ID_QOBUZ[tipo]: ident, "app_id": APP_ID_QOBUZ_PADRAO}
@@ -695,16 +994,81 @@ def buscar_nome_qobuz(
         headers={"X-App-Id": APP_ID_QOBUZ_PADRAO, "User-Agent": "Mozilla/5.0"},
     )
     try:
-        with (abrir or urllib.request.urlopen)(pedido, timeout=timeout) as resposta:
-            dados = json.loads(resposta.read().decode("utf-8"))
+        with (abrir or _opener_local(_proxy_do_ini()))(
+            pedido, timeout=prazo
+        ) as resposta:
+            corpo = resposta.read(1_000_001)
+            if len(corpo) > 1_000_000:
+                return None, "resposta do Qobuz grande demais"
+            dados = json.loads(corpo.decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        mensagem = ""
+        try:
+            corpo_erro = json.loads(exc.read(8192).decode("utf-8"))
+            if isinstance(corpo_erro, dict):
+                mensagem = str(corpo_erro.get("message") or "")
+        except Exception:
+            pass
+        return None, f"HTTP {exc.code}" + (f": {mensagem}" if mensagem else "")
     except Exception as exc:  # sem rede, tempo esgotado, JSON ruim
-        _registrar_erro(f"{type(exc).__name__}: {exc}")
-        return None
+        if isinstance(exc, TimeoutError) or "timed out" in str(exc).lower():
+            return None, "tempo esgotado ao consultar o Qobuz"
+        return None, f"{type(exc).__name__}: {exc}"
     nome = _nome_da_resposta_qobuz(tipo, dados)
-    if nome:
-        return nome
-    _registrar_erro("resposta sem nome")
-    return None
+    if nome and nome != ident:
+        return nome, ""
+    return None, "resposta sem nome"
+
+
+def _buscar_nome_do_dono(
+    link: str,
+    timeout: float,
+    buscar: Callable[[str, float], str | None] | None = None,
+    perfil: str | None = None,
+    permitir_renovar: bool = True,
+) -> str | None:
+    """Nome legível perguntado ao dono do link (nunca inventado aqui).
+
+    Tidal: API com o login do perfil do item (`buscar_nome`, perfil
+    explícito sem trocar o ambiente; ``permitir_renovar`` falso na
+    simulação de retry). Qobuz: API pública dele, sem ler credencial
+    do outro programa (`buscar_nome_qobuz`; o perfil gravado num item
+    do Qobuz é do Qobuz, não entra aqui). Deadline de ponta a ponta
+    sempre curto (teto `BUSCA_TIMEOUT_S`), mesmo se a consulta
+    demorar além do timeout que recebeu, e resposta sempre texto puro
+    de uma linha. Nome só de dígitos vale (playlist `2026`), exceto
+    o próprio id.
+    """
+    if timeout <= 0:
+        _registrar_erro("tempo esgotado ao consultar o nome")
+        return None
+    prazo = min(float(timeout), BUSCA_TIMEOUT_S)
+    geral = chave_geral(link)
+    ident = geral[2] if geral else ""
+
+    def consultar() -> tuple[str | None, str]:
+        try:
+            if buscar is not None:
+                achado = buscar(link, prazo)
+            elif geral is not None and geral[0] == PROGRAMA_QOBUZ:
+                achado = buscar_nome_qobuz(link, prazo)
+            elif geral is not None:
+                achado = buscar_nome(
+                    link, prazo, perfil=perfil, permitir_renovar=permitir_renovar
+                )
+            else:
+                return None, ""
+        except Exception as exc:  # dono quebrado: degrada, não trava
+            if isinstance(exc, TimeoutError) or "timed out" in str(exc).lower():
+                return None, "tempo esgotado ao consultar o nome"
+            return None, f"{type(exc).__name__}: {exc}"
+        limpo = _texto_puro(achado)
+        if limpo and limpo != ident:
+            return limpo, ""
+        # O dono registra o motivo dele (sem login/rede/API/timeout).
+        return None, ultimo_erro()
+
+    return _com_prazo(consultar, prazo, "tempo esgotado ao consultar o nome")
 
 
 _PUBLICADO: list[Any] = ["", 0.0, None]  # último texto, quando, Fila usada
@@ -991,10 +1355,10 @@ class Fila:
                 "perfil": item.perfil,
                 "tentativas": item.tentativas,
                 "flags": list(item.flags),
-                "erro": item.motivo,
+                "erro": _motivo_curto(item.motivo),
             })
-            if item.nome_aprendido:
-                dados["nome"] = item.nome_aprendido
+            if _texto_puro(item.nome_aprendido):
+                dados["nome"] = _texto_puro(item.nome_aprendido)
             if item.parcial:
                 dados["parcial"] = item.parcial
             else:
@@ -1015,11 +1379,11 @@ class Fila:
         if item.flags:
             linhas.append("flags: " + json.dumps(item.flags, ensure_ascii=False))
         if item.motivo:
-            linhas.append("motivo: " + " ".join(item.motivo.split())[:200])
-        if item.nome_aprendido:
+            linhas.append("motivo: " + _motivo_curto(item.motivo))
+        if _texto_puro(item.nome_aprendido):
             # Depois do motivo: leitor antigo ignora a linha desconhecida
             # em vez de tomá-la como motivo solto.
-            linhas.append("nome: " + " ".join(item.nome_aprendido.split())[:200])
+            linhas.append("nome: " + _texto_puro(item.nome_aprendido))
         if item.parcial:
             linhas.append("parcial: " + json.dumps(item.parcial, ensure_ascii=False))
         if item.origem_andamento:
@@ -1070,8 +1434,10 @@ class Fila:
             with open(temporario, "w", encoding="utf-8") as arquivo:
                 json.dump(
                     {
-                        "titulo": titulo, "nome": nome, "ts": time.time(),
-                        "modo": modo, "programa": programa, "posicao": posicao,
+                        "titulo": _texto_puro(titulo), "nome": _texto_puro(nome),
+                        "ts": time.time(), "modo": _texto_puro(modo, 40),
+                        "programa": _texto_puro(programa, 40),
+                        "posicao": _texto_puro(posicao, 40),
                     },
                     arquivo,
                     ensure_ascii=False,
@@ -1088,11 +1454,11 @@ class Fila:
             if time.time() - float(dados.get("ts", 0)) > ANDAMENTO_VALIDADE_S:
                 return None
             return {
-                "titulo": str(dados.get("titulo", "")),
-                "nome": str(dados.get("nome", "")),
-                "modo": str(dados.get("modo", "")),
-                "programa": str(dados.get("programa", "")),
-                "posicao": str(dados.get("posicao", "")),
+                "titulo": _texto_puro(dados.get("titulo")),
+                "nome": _texto_puro(dados.get("nome")),
+                "modo": _texto_puro(dados.get("modo"), 40),
+                "programa": _texto_puro(dados.get("programa"), 40),
+                "posicao": _texto_puro(dados.get("posicao"), 40),
             }
         except (OSError, ValueError, AttributeError):
             return None  # sem arquivo ou ilegível: não há andamento a mostrar
@@ -1105,7 +1471,11 @@ class Fila:
 
     # -- nomes em cache ----------------------------------------------------
     def nomes(self) -> dict[str, str]:
-        """Cache de nomes, relido só quando o arquivo muda (mtime+tamanho)."""
+        """Cache de nomes, relido só quando o arquivo muda (mtime+tamanho).
+
+        Cache compartilhado pode ter sido gravado por versão antiga:
+        só nome de verdade, em texto puro, volta p/ a tela.
+        """
         caminho = os.path.join(self.dir, ARQUIVO_NOMES)
         try:
             info = os.stat(caminho)
@@ -1119,36 +1489,65 @@ class Fila:
                 dados = json.load(arquivo)
         except (OSError, ValueError):
             dados = {}
-        self._nomes_cache = {str(k): str(v) for k, v in dados.items()} if isinstance(dados, dict) else {}
+        self._nomes_cache = (
+            {
+                str(k): limpo
+                for k, v in dados.items()
+                if (limpo := _texto_puro(v))
+            }
+            if isinstance(dados, dict)
+            else {}
+        )
         self._nomes_assinatura = assinatura
         return dict(self._nomes_cache, **self._nomes_pendentes)
 
     def guardar_nomes(self, novos: dict[str, str]) -> None:
-        """Grava vários nomes com uma leitura/escrita do JSON (sob trava)."""
-        if not novos:
+        """Grava vários nomes com uma leitura/escrita do JSON (sob trava).
+
+        Só nome real em texto puro entra (slug é só exibição e nunca
+        é passado aqui; o próprio id não é nome). Trava ocupada/
+        quebrada não perde o nome: grava sem trava (cache é enfeite;
+        no pior caso a próxima consulta refaz).
+        """
+        limpos = {
+            str(chave): limpo
+            for chave, nome in novos.items()
+            if (limpo := _texto_puro(nome))
+            and limpo != str(chave).rpartition(":")[2]
+        }
+        if not limpos:
             return
+
+        def gravar() -> dict[str, str]:
+            self._nomes_cache = None  # relê: outro Atalho pode ter gravado
+            dados = self.nomes()
+            dados.update(limpos)
+            temporario = os.path.join(self.dir, f".tmp-nomes-{uuid.uuid4().hex[:6]}")
+            with open(temporario, "w", encoding="utf-8") as arquivo:
+                json.dump(dados, arquivo, ensure_ascii=False)
+            os.replace(temporario, os.path.join(self.dir, ARQUIVO_NOMES))
+            return dados
+
         try:
             self._garantir()
             from tidal_dl.auxiliares.utilidades import trava_de_arquivo
 
             with trava_de_arquivo(os.path.join(self.dir, ARQUIVO_NOMES), timeout=5.0):
-                self._nomes_cache = None  # relê sob a trava: outro Atalho pode ter gravado
-                dados = self.nomes()
-                dados.update(novos)
-                temporario = os.path.join(self.dir, f".tmp-nomes-{uuid.uuid4().hex[:6]}")
-                with open(temporario, "w", encoding="utf-8") as arquivo:
-                    json.dump(dados, arquivo, ensure_ascii=False)
-                os.replace(temporario, os.path.join(self.dir, ARQUIVO_NOMES))
-            self._nomes_cache = dados
+                dados = gravar()
+        except Exception:
             try:
-                info = os.stat(os.path.join(self.dir, ARQUIVO_NOMES))
-                self._nomes_assinatura = (info.st_mtime_ns, info.st_size)
+                self._garantir()
+                dados = gravar()
             except OSError:
-                self._nomes_assinatura = None
-            for chave in novos:
-                self._nomes_pendentes.pop(chave, None)
-        except (OSError, TimeoutError):
-            pass  # o nome é só enfeite: sem cache, a próxima consulta refaz
+                return  # o nome é só enfeite: sem cache, a próxima consulta refaz
+        self._nomes_cache = dados
+        try:
+            info = os.stat(os.path.join(self.dir, ARQUIVO_NOMES))
+            self._nomes_assinatura = (info.st_mtime_ns, info.st_size)
+        except OSError:
+            self._nomes_assinatura = None
+        for chave in limpos:
+            self._nomes_pendentes.pop(chave, None)
 
     def guardar_nome(self, chave: str, nome: str) -> None:
         self.guardar_nomes({chave: nome})
@@ -1158,6 +1557,36 @@ class Fila:
         if self._nomes_pendentes:
             self.guardar_nomes(dict(self._nomes_pendentes))
 
+    @staticmethod
+    def _indice_nome(chave: tuple[str, str, str]) -> str:
+        return f"{chave[0]}:{chave[1]}:{chave[2]}"
+
+    def _nome_no_cache(
+        self, cache: dict[str, str], chave: tuple[str, str, str]
+    ) -> str:
+        guardado = _texto_puro(cache.get(self._indice_nome(chave), ""))
+        if guardado and guardado != chave[2]:
+            return guardado
+        # Cache antigo sem programa (`album:id`) é do Qobuz, como no
+        # ultra-core/qobuz-dl: p/ link do Tidal nunca se inventa dele
+        # (a migração da fila antiga do Tidal já prefixa `tidal:`).
+        if chave[0] == PROGRAMA_QOBUZ:
+            antigo = _texto_puro(cache.get(f"{chave[1]}:{chave[2]}", ""))
+            return antigo if antigo and antigo != chave[2] else ""
+        return ""
+
+    def nome_no_cache(self, link: str) -> str:
+        """Só o cache compartilhado (sem rede, sem slug inventado)."""
+        chave = chave_geral(link)
+        return self._nome_no_cache(self.nomes(), chave) if chave else ""
+
+    def guardar_nome_do_link(self, link: str, nome: str) -> None:
+        """Grava no cache o nome aprendido (JSON do dono/download)."""
+        chave = chave_geral(link)
+        limpo = _texto_puro(nome)
+        if chave and limpo and limpo != chave[2]:
+            self.guardar_nome(self._indice_nome(chave), limpo)
+
     def nome_do_link(
         self,
         link: str,
@@ -1165,66 +1594,185 @@ class Fila:
         rede: bool = True,
         timeout: float = BUSCA_TIMEOUT_S,
         buscar: Callable[[str, float], str | None] | None = None,
+        usar_slug: bool = True,
+        perfil: str | None = None,
+        permitir_renovar: bool = True,
     ) -> str:
-        """Nome legível do link: cache → API → ``""`` (link do Tidal não tem trecho com nome).
+        """Nome legível: cache compartilhado → dono do link → slug → ``""``.
 
-        Nome aprendido fica em memória até ``descarregar_nomes()``:
-        listar/adicionar muitos links não relê nem reescreve o JSON
-        de nomes por item. Vale para os dois serviços (cache com o
-        programa na chave); link do Qobuz sem nome da API mostra o slug.
+        Nome real achado no dono é gravado em `nomes.json`
+        (compartilhado entre as portas); slug é só exibição e nunca
+        vai p/ o cache. ``usar_slug=False`` devolve só nome real
+        (p/ gravar no item). Link do Tidal não tem trecho com nome.
         """
-        geral = chave_geral(link)
-        if geral is None:
+        chave = chave_geral(link)
+        if chave is None:
             return ""
-        programa, tipo, ident = geral
-        indice = f"{programa}:{tipo}:{ident}"
-        cache = self.nomes()
-        guardado = cache.get(indice, "")
-        if not guardado and programa == PROGRAMA_TIDAL:
-            # Cache antigo do Tidal (`album:id`, sem programa) continua
-            # valendo p/ link do Tidal; p/ Qobuz nunca se inventa dele.
-            guardado = cache.get(f"{tipo}:{ident}", "")
+        guardado = self._nome_no_cache(self.nomes(), chave)
         if guardado:
             return guardado
         if rede:
-            if buscar is not None:
-                achado = buscar(link, timeout)
-            elif programa == PROGRAMA_QOBUZ:
-                achado = buscar_nome_qobuz(link, timeout)
-            else:
-                achado = buscar_nome(link, timeout)
+            achado = _buscar_nome_do_dono(
+                link, timeout, buscar, perfil=perfil,
+                permitir_renovar=permitir_renovar,
+            )
             if achado:
-                self._nomes_pendentes[indice] = achado
+                self.guardar_nome(self._indice_nome(chave), achado)
                 return achado
-        if programa == PROGRAMA_QOBUZ:
-            # Sem nome da API, o trecho legível do próprio link (não inventa).
+        if usar_slug and chave[0] == PROGRAMA_QOBUZ:
             return nome_do_slug_qobuz(link)
         return ""
 
-    def nome_do_item(self, item: Item) -> str:
-        """Nome conhecido do item sem rede: aprendido, cache ou slug."""
-        if item.nome_aprendido and not item.nome_aprendido.isdigit():
-            return item.nome_aprendido
-        nome_parcial = str(item.parcial.get("nome") or "")
-        if nome_parcial and not nome_parcial.isdigit():
-            return nome_parcial
-        return self.nome_do_link(item.link, rede=False)
+    def nomes_dos_links(
+        self,
+        links: list[str],
+        *,
+        rede: bool = True,
+        orcamento_s: float | None = None,
+        buscar: Callable[[str, float], str | None] | None = None,
+        perfis: list[str | None] | None = None,
+        permitir_renovar: bool = True,
+    ) -> list[str]:
+        """Nomes legíveis de vários links, alinhados com ``links``.
+
+        Cache compartilhado lido uma vez e gravado uma vez no fim;
+        link repetido consulta uma vez só -- exceto o mesmo link do
+        Tidal em perfis diferentes (``perfis`` alinhado com ``links``,
+        o gravado em cada item): sem login num perfil e com login no
+        outro são consultas distintas, a falha de um não esconde o
+        nome do outro. ``orcamento_s`` limita o tempo total de rede
+        do comando; estourado, link do Qobuz cai no trecho do link e
+        link do Tidal fica sem nome (``[ TIDAL · TIPO ] id`` + motivo
+        curto) -- nome nunca é inventado nem a fila trava esperando a
+        rede. O trecho legível (slug) é de cada variante do link: a
+        variante curta não esconde o nome da variante com slug.
+        ``permitir_renovar`` falso (simulação de retry) proíbe
+        renovar/gravar credencial em HTTP 401.
+        """
+        cache = self.nomes()
+        resultado: list[str] = [""] * len(links)
+        # (índice do cache, perfil do Tidal) -> (link, posições)
+        faltando: dict[tuple[str, str | None], tuple[str, list[int]]] = {}
+        for posicao, link in enumerate(links):
+            chave = chave_geral(link)
+            if chave is None:
+                continue
+            guardado = self._nome_no_cache(cache, chave)
+            if guardado:
+                resultado[posicao] = guardado
+                continue
+            indice = self._indice_nome(chave)
+            perfil = perfis[posicao] if perfis is not None else None
+            # Perfil só distingue consulta do Tidal (login dele); no
+            # Qobuz o perfil gravado é do outro programa.
+            chave_consulta = (indice, perfil if chave[0] == PROGRAMA_TIDAL else None)
+            if chave_consulta in faltando:
+                faltando[chave_consulta][1].append(posicao)
+            else:
+                faltando[chave_consulta] = (link, [posicao])
+        novos: dict[str, str] = {}
+        fim = None if orcamento_s is None else time.monotonic() + orcamento_s
+        for (indice, perfil), (link, posicoes) in faltando.items():
+            nome = ""
+            if rede:
+                restante = BUSCA_TIMEOUT_S
+                if fim is not None:
+                    restante = min(restante, fim - time.monotonic())
+                if restante > 0:
+                    nome = (
+                        _buscar_nome_do_dono(
+                            link, restante, buscar, perfil=perfil,
+                            permitir_renovar=permitir_renovar,
+                        )
+                        or ""
+                    )
+                    if nome:
+                        novos[indice] = nome
+                else:
+                    _registrar_erro("tempo esgotado ao consultar os nomes")
+            for posicao in posicoes:
+                resultado[posicao] = nome or (
+                    nome_do_slug_qobuz(links[posicao])
+                    if programa_do_link(links[posicao]) == PROGRAMA_QOBUZ
+                    else ""
+                )
+        if novos:
+            self.guardar_nomes(novos)
+        return resultado
+
+    def nome_do_item(
+        self,
+        item: Item,
+        *,
+        rede: bool = False,
+        timeout: float = BUSCA_TIMEOUT_S,
+        buscar: Callable[[str, float], str | None] | None = None,
+        usar_slug: bool = True,
+        permitir_renovar: bool = True,
+    ) -> str:
+        """Nome do item: aprendido/parcial/cache, dono (se `rede`) ou slug.
+
+        Sem rede é a leitura de sempre (resumo/listar rápido). Com
+        rede (retry/banner/remover, item que entrou por outra porta
+        com o cache vazio) pergunta ao dono com prazo curto e grava
+        o nome real em `nomes.json`; falha degrada p/ slug/``""``
+        com motivo em `ultimo_erro()`, sem travar. Nome igual ao
+        trecho do link (gravado por versão antiga) é só exibição:
+        não bloqueia a consulta do nome real nem vai p/ o cache.
+        Nome só de dígitos vale, exceto o próprio id. A consulta usa
+        o perfil gravado no item ("" = padrão do dono), nunca o ativo
+        de quem está vendo/removendo -- item do perfil `casa` resolve
+        com o login dele mesmo removido pelo padrão.
+        """
+        chave = chave_geral(item.link)
+        ident = chave[2] if chave else ""
+        slug = (
+            nome_do_slug_qobuz(item.link)
+            if chave and chave[0] == PROGRAMA_QOBUZ
+            else ""
+        )
+        exibicao = ""
+        for candidato in (item.nome_aprendido, str(item.parcial.get("nome") or "")):
+            limpo = _texto_puro(candidato)
+            if not limpo or limpo == ident:
+                continue
+            if slug and limpo == slug:
+                exibicao = limpo
+                continue
+            return limpo
+        nome = self.nome_do_link(
+            item.link, rede=rede, timeout=timeout, buscar=buscar,
+            usar_slug=usar_slug, perfil=item.perfil,
+            permitir_renovar=permitir_renovar,
+        )
+        return nome or (exibicao if usar_slug else "")
 
     def guardar_detalhe(self, item: Item, detalhe: dict[str, Any]) -> None:
-        """Grava nome/parcial aprendidos no item (vazio nunca apaga)."""
+        """Grava nome/parcial aprendidos no item (vazio nunca apaga).
+
+        Nome numérico vale (playlist `2026`), exceto o próprio id;
+        nome real também alimenta o `nomes.json` compartilhado.
+        """
         mudou = False
-        nome = " ".join(str(detalhe.get("nome") or "").split())
-        if nome and not nome.isdigit() and nome != item.nome_aprendido:
+        nome = _texto_puro(detalhe.get("nome"))
+        chave_item = chave_geral(item.link)
+        if (
+            nome
+            and nome != (chave_item[2] if chave_item else "")
+            and nome != item.nome_aprendido
+        ):
             item.nome_aprendido = nome
             mudou = True
-            geral = chave_geral(item.link)
-            if geral is not None:
-                self.guardar_nome(f"{geral[0]}:{geral[1]}:{geral[2]}", nome)
+            self.guardar_nome_do_link(item.link, nome)
         parcial = {
             chave: detalhe[chave]
             for chave in ("nome", "tipo", "novas", "ja_estavam", "falhas", "prontas", "total", "faltaram", "motivo")
             if detalhe.get(chave)
         }
+        if parcial.get("nome"):
+            parcial["nome"] = _texto_puro(parcial["nome"])
+        if parcial.get("motivo"):
+            parcial["motivo"] = _motivo_curto(parcial["motivo"])
         if parcial and parcial != item.parcial:
             item.parcial = parcial
             mudou = True
@@ -2099,7 +2647,7 @@ async def consumir(
     baixar: Callable[[list[str]], Awaitable[Any]],
     iniciais: Iterable[str] = (),
     fila: Fila | None = None,
-    ao_link: Callable[[int, int, int], None] | None = None,
+    ao_link: Callable[[int, int, int], Any] | None = None,
     problemas: Callable[[], int] | None = None,
     ao_falhar: Callable[..., None] | None = None,
     batimento: float = BATIMENTO_S,
@@ -2117,7 +2665,12 @@ async def consumir(
       intercalados); link adicionado durante a rodada, por qualquer
       porta, entra na mesma rodada.
     * `ao_link(indice, total, esperando)` avisa antes de cada link
-      (o andamento ao vivo do `listar` e o banner `Fila i/N` do iOS).
+      (o andamento ao vivo do `listar` e o banner `Fila i/N` do iOS);
+      pode ser assíncrono -- é aguardado dentro do bloco que protege
+      o item reivindicado, p/ uma consulta lenta de nome fora do laço
+      (`asyncio.to_thread`) não bloquear a renovação da marca
+      `ativo` (senão outra porta trata a fila como livre no meio da
+      rodada e `remover` por posição mexe nas posições).
     * `problemas()` devolve um contador que SÓ SOBE quando algo deu errado
       (faixa que falhou, álbum incompleto); se subir durante um link, o link
       conta como "não baixou".
@@ -2165,7 +2718,17 @@ async def consumir(
             esperando = len(restantes) + f.contar_pendentes()
             total = resultado.links + esperando
             if ao_link is not None:
-                ao_link(resultado.links, total, esperando)
+                try:
+                    aviso = ao_link(resultado.links, total, esperando)
+                    if inspect.isawaitable(aviso):
+                        await aviso
+                except BaseException:
+                    # Ctrl+C (ou qualquer saída) na consulta de nome do
+                    # banner: item reivindicado volta à fila, nunca
+                    # fica em andamento recusando `remover`.
+                    if item is not None:
+                        f.devolver(item)  # não foi baixado: continua na fila
+                    raise
             antes = problemas() if problemas is not None else 0
             motivo = ""
             programa = item.dono if item is not None else (programa_do_link(link) or PROGRAMA_TIDAL)
@@ -2268,7 +2831,7 @@ async def consumir_falhos(
     fila: Fila | None = None,
     *,
     somente: int | None = None,
-    ao_link: Callable[[Item, int, int], None] | None = None,
+    ao_link: Callable[[Item, int, int], Any] | None = None,
     problemas: Callable[[], int] | None = None,
     detalhe_de: Callable[[Item], dict[str, Any]] | None = None,
     batimento: float = BATIMENTO_S,
@@ -2279,7 +2842,10 @@ async def consumir_falhos(
     JSON completo mesmo com código/problemas), sai da fila; faltou,
     continua `.falhou` com falta/motivo real e tentativas+1; login/
     dono ausente fica falho com instrução e os demais seguem; Ctrl+C
-    devolve o atual a falho sem somar tentativa. Levanta
+    devolve o atual a falho sem somar tentativa. `ao_link` pode ser
+    assíncrono: é aguardado com o item já reivindicado, p/ a consulta
+    lenta de nome (fora do laço) não expirar a marca `ativo` numa
+    sequência de delegações que falham sem suspender. Levanta
     `FilaOcupada` com outro consumidor ativo (avisa sem mexer) e
     `ValueError` se `somente` não apontar p/ um falho existente."""
     f = fila or Fila()
@@ -2315,7 +2881,22 @@ async def consumir_falhos(
                 continue  # sumiu/foi pego por outra porta: segue
             resultado.links += 1
             if ao_link is not None:
-                ao_link(item, posicao, total)
+                try:
+                    aviso = ao_link(item, posicao, total)
+                    if inspect.isawaitable(aviso):
+                        await aviso
+                except BaseException as exc:
+                    # Ctrl+C (ou qualquer saída) na consulta de nome do
+                    # banner: volta a falho sem somar tentativa (não
+                    # fica em andamento recusando `remover`).
+                    f.devolver_falho(item)
+                    if isinstance(
+                        exc, (asyncio.CancelledError, KeyboardInterrupt)
+                    ):
+                        resultado.cancelado = True
+                        resultado.codigo = 130
+                        resultado.falhos.append(item)
+                    raise
             antes = problemas() if problemas is not None else 0
             motivo = ""
             try:
@@ -2408,8 +2989,12 @@ def resumo_retry_texto(
     for completo, itens in ((True, concluidos), (False, falhos)):
         for item in itens:
             detalhe = det(item)
-            nome = str(detalhe.get("nome") or "") or fila.nome_do_item(item)
-            rotulo = rotulo_com_nome(item.link, nome if nome and not nome.isdigit() else "")
+            nome = _texto_puro(detalhe.get("nome")) or fila.nome_do_item(item)
+            chave_item = chave_geral(item.link)
+            rotulo = rotulo_com_nome(
+                item.link,
+                nome if nome and nome != (chave_item[2] if chave_item else "") else "",
+            )
             etiqueta, _, resto = rotulo.partition("] ")
             sinal = "✓" if completo else "⚠"
             cabeca = f"{etiqueta}] {sinal} {resto}" if resto else f"{sinal} {rotulo}"
@@ -2436,7 +3021,7 @@ def resumo_retry_texto(
                 if ja:
                     partes.append(f"{ja} já estava" if ja == 1 else f"{ja} já estavam")
                 if not faltaram and item.motivo:
-                    partes.append(item.motivo)
+                    partes.append(_motivo_curto(item.motivo))
             tempo = _duracao_texto(duracoes.get(id(item), 0.0))
             if tempo:
                 partes.append(tempo)
@@ -2446,10 +3031,10 @@ def resumo_retry_texto(
             for falta in (detalhe.get("faltaram") or [])[:10]:
                 if not isinstance(falta, dict):
                     continue
-                numero = str(falta.get("numero") or "").strip()
-                titulo_faixa = str(falta.get("titulo") or falta.get("nome") or "").strip()
+                numero = _texto_puro(falta.get("numero"), 20)
+                titulo_faixa = _texto_puro(falta.get("titulo") or falta.get("nome"))
                 rotulo_faixa = f"{numero.zfill(2)} {titulo_faixa}".strip() if numero else titulo_faixa
-                motivo_faixa = str(falta.get("motivo") or "").strip()
+                motivo_faixa = _motivo_curto(falta.get("motivo") or "")
                 texto = "  falhou"
                 if rotulo_faixa:
                     texto += f": {rotulo_faixa}"
@@ -2515,13 +3100,31 @@ def _aviso_sem_nome() -> str:
 def _comando_adicionar(fila: Fila, links: list[str], perfil: str | None = None) -> int:
     _ultimo_erro.clear()
     adicoes = fila.adicionar_varios(links, perfil=perfil)
-    textos = []
-    for a in adicoes:
-        nome = "" if a.resultado == "invalido" else fila.nome_do_link(a.link)
-        textos.append(_texto_adicao(a, nome))
-    fila.descarregar_nomes()
+    nomes = fila.nomes_dos_links(
+        [a.link if a.resultado != "invalido" else "" for a in adicoes],
+        orcamento_s=LISTAR_ORCAMENTO_S,
+        # O nome é consultado com o perfil que ficou gravado no item.
+        perfis=[perfil_ativo() if perfil is None else perfil] * len(adicoes),
+    )
+    textos = [_texto_adicao(a, nome) for a, nome in zip(adicoes, nomes, strict=True)]
     print("\n\n".join(textos) + _aviso_sem_nome())
     return 2 if any(a.resultado == "invalido" for a in adicoes) else 0
+
+
+def _nome_aprendido(item: Item) -> str:
+    """Nome real já gravado no item (aprendido/parcial), ou "".
+
+    Slug do link e o próprio id não contam: são só exibição e não
+    bloqueiam a consulta do nome real ao dono.
+    """
+    chave = chave_geral(item.link)
+    ident = chave[2] if chave else ""
+    slug = nome_do_slug_qobuz(item.link)
+    for candidato in (item.nome_aprendido, str(item.parcial.get("nome") or "")):
+        limpo = _texto_puro(candidato)
+        if limpo and limpo != ident and limpo != slug:
+            return limpo
+    return ""
 
 
 def _comando_listar(fila: Fila) -> int:
@@ -2544,10 +3147,36 @@ def _comando_listar(fila: Fila) -> int:
         total_pos = posicao.partition("/")[2]
         rotulo_modo = "Retry" if ao_vivo.get("modo") == MODO_RETRY else "Fila"
         prefixo = f"{rotulo_modo} {posicao} · " if posicao and total_pos not in ("", "1") else ""
-        linhas.append(f"Agora: {prefixo}{ao_vivo['nome'] or ao_vivo['titulo']}")
-        if ao_vivo["nome"] and ao_vivo["titulo"]:
-            linhas.append(f"       {ao_vivo['titulo']}")
-    fim_da_rede = time.monotonic() + LISTAR_ORCAMENTO_S
+        nome_vivo = _texto_puro(ao_vivo["nome"])
+        titulo_vivo = _texto_puro(ao_vivo["titulo"])
+        linhas.append(f"Agora: {prefixo}{nome_vivo or titulo_vivo}")
+        if nome_vivo and titulo_vivo:
+            linhas.append(f"       {titulo_vivo}")
+    todos = andamento + pendentes + falhos
+    # Item com nome aprendido não consulta a rede: o nome dele já é
+    # o real (e alimenta o cache abaixo).
+    nomes = fila.nomes_dos_links(
+        ["" if _nome_aprendido(item) else item.link for item in todos],
+        orcamento_s=LISTAR_ORCAMENTO_S,
+        perfis=[item.perfil for item in todos],
+    )
+    nome_de: dict[int, str] = {}
+    aprendidos: dict[str, str] = {}
+    for item, nome in zip(todos, nomes, strict=True):
+        conhecido = _nome_aprendido(item)
+        chave = chave_geral(item.link)
+        # Nome aprendido no item vence slug/id e também alimenta o
+        # cache compartilhado: a próxima porta (ultra-core/Qobuz) já
+        # encontra em `nomes.json`. Trecho do link gravado por versão
+        # antiga NÃO é nome confirmado: copiá-lo fixaria o slug.
+        if conhecido:
+            nome_de[id(item)] = conhecido
+            if chave is not None and not fila.nome_no_cache(item.link):
+                aprendidos[fila._indice_nome(chave)] = conhecido
+        else:
+            nome_de[id(item)] = nome or fila.nome_do_item(item)
+    if aprendidos:
+        fila.guardar_nomes(aprendidos)
     numero = 0  # numeração global da tela: é a posição do `remover N`
     for titulo, itens in (
         ("Baixando", andamento),
@@ -2560,31 +3189,35 @@ def _comando_listar(fila: Fila) -> int:
         linhas.append(_rotulo_accent(titulo))
         for item in itens:
             numero += 1
-            extra = f" ({item.motivo})" if item.motivo else ""
+            extra = f" ({_motivo_curto(item.motivo)})" if item.motivo else ""
             if item.perfil:
-                extra += f" (perfil {item.perfil})"
-            restante = fim_da_rede - time.monotonic()
-            nome = fila.nome_do_link(
-                item.link,
-                rede=restante > 0,
-                timeout=min(BUSCA_TIMEOUT_S, max(restante, 0.0)),
+                extra += f" (perfil {_texto_puro(item.perfil, 60)})"
+            linhas.append(
+                f"{numero}. {rotulo_com_nome(item.link, nome_de[id(item)])}{extra}"
             )
-            linhas.append(f"{numero}. {rotulo_com_nome(item.link, nome)}{extra}")
-    fila.descarregar_nomes()
     print("\n".join(linhas) + _aviso_sem_nome())
     return 0
 
 
 def _comando_nome(fila: Fila, links: list[str]) -> int:
-    """Mostra `[ ÁLBUM ] Artista — Título` de cada link (para o Atalho avisar antes)."""
+    """Mostra `[ TIDAL · ÁLBUM ] Artista — Título` (p/ o Atalho avisar antes).
+
+    Contrato da porta leve p/ o ultra-core: `python3 -m tidal_dl.fila
+    [--dir PASTA] nome LINK` (e `tidal-dl fila nome LINK`, a reserva
+    capturada em instalação separada), texto puro pt-BR de uma linha
+    por link (sem JSON/ANSI/query/token), prazo curto por consulta e
+    orçamento total, nome real gravado em `nomes.json`; falha degrada
+    p/ tipo+id com `Sem o nome: <motivo curto>` e código 0, sem
+    travar a fila nem inventar nome.
+    """
     _ultimo_erro.clear()
+    nomes = fila.nomes_dos_links(links, orcamento_s=LISTAR_ORCAMENTO_S)
     linhas = []
-    for link in links:
+    for link, nome in zip(links, nomes, strict=True):
         if chave_geral(link) is None:
             linhas.append(f"Link não reconhecido: {link_curto(link)}")
         else:
-            linhas.append(rotulo_com_nome(link, fila.nome_do_link(link)))
-    fila.descarregar_nomes()
+            linhas.append(rotulo_com_nome(link, nome))
     print("\n".join(linhas) + _aviso_sem_nome())
     return 0
 
@@ -2618,10 +3251,14 @@ def _parse_retry(argumentos: list[str]) -> tuple[int | None, bool, bool, bool] |
 
 
 def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
-    """`retry --simular`: lista o que tentaria, sem baixar nem mexer.
+    """`retry --simular`: lista o que tentaria, sem baixar nem mexer nos itens.
 
-    Só leitura (vale mesmo com outro consumidor ativo); sem falha, o
-    mesmo texto do retry de verdade."""
+    Vale mesmo com outro consumidor ativo; sem falha, o mesmo texto
+    do retry de verdade. Nome de item com cache vazio é perguntado
+    ao dono (prazo/orçamento curtos, perfil gravado no item) e
+    gravado em `nomes.json` -- é o único efeito, p/ a tela mostrar
+    `Artista — Título`, não só a posição: em HTTP 401 a simulação
+    NÃO renova nem grava credencial, degrada com o motivo de sessão."""
     selecionados, total = selecionar_falhos(fila, somente, simular=True)
     if not total:
         print(SEM_FALHA)
@@ -2634,8 +3271,18 @@ def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
         )
         return 2
     ativo = perfil_ativo()
-    for posicao, item in selecionados:
-        titulo = titulo_retry(posicao, total, fila.nome_do_item(item))
+    _ultimo_erro.clear()
+    nomes = fila.nomes_dos_links(
+        ["" if _nome_aprendido(item) else item.link for _posicao, item in selecionados],
+        orcamento_s=LISTAR_ORCAMENTO_S,
+        perfis=[item.perfil for _posicao, item in selecionados],
+        permitir_renovar=False,
+    )
+    sem_nome = False
+    for (posicao, item), nome in zip(selecionados, nomes, strict=True):
+        nome = nome or fila.nome_do_item(item)
+        sem_nome = sem_nome or not nome
+        titulo = titulo_retry(posicao, total, nome)
         falta = falta_conhecida(item)
         detalhe_falta = f" · {titulo_falta(falta).removeprefix('Retry · ')}" if falta else ""
         if item.dono == PROGRAMA_TIDAL and item.perfil == ativo:
@@ -2645,8 +3292,10 @@ def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
         else:
             destino = f"delegaria ao {_INFO_PROGRAMA[item.dono]['nome']}"
         if item.perfil:
-            destino += f" (perfil {item.perfil})"
+            destino += f" (perfil {_texto_puro(item.perfil, 60)})"
         print(f"{titulo}{detalhe_falta} · {destino}")
+    if sem_nome and ultimo_erro():
+        print(f"Sem o nome: {ultimo_erro()}")
     return 0
 
 
@@ -2699,9 +3348,15 @@ def _comando_remover(fila: Fila, alvo: str) -> int:
         else:
             print("Nada removido: esse item não está esperando nem falhou na fila.")
         return 1
-    nome = fila.nome_do_link(item.link, rede=False)
-    fila.descarregar_nomes()
-    print(f"Removido da fila:\n{rotulo_com_nome(item.link, nome)}")
+    # Nome aprendido/cache ou, com cache vazio, pergunta ao dono com
+    # prazo curto (como o ultra-core no remover) e grava em
+    # `nomes.json`; falha degrada p/ tipo+id com o motivo curto.
+    _ultimo_erro.clear()
+    nome = fila.nome_do_item(item, rede=True)
+    texto = f"Removido da fila:\n{rotulo_com_nome(item.link, nome)}"
+    if not nome:
+        texto += _aviso_sem_nome()
+    print(texto)
     return 0
 
 
