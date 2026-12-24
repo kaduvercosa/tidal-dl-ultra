@@ -276,3 +276,32 @@ def test_download_video_manifest_vazio_desce_qualidade(tmp_path):
     dl, _ = make(tmp_path, handler=handler)
     res = run(dl.download_video(99))
     assert res.ok and pedidos == ["HIGH", "MEDIUM"]
+
+
+def test_download_video_high_so_audio_separado_desce_medium(tmp_path):
+    master_separado = (
+        "#EXTM3U\n"
+        '#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,AUDIO="audio"\n'
+        "1080p-sem-audio.m3u8\n"
+    )
+    pedidos = []
+
+    def handler(method, url, params, data, headers):
+        if "playbackinfopostpaywall" in url:
+            pedidos.append(params["videoquality"])
+            master = "master-separado" if params["videoquality"] == "HIGH" else "media"
+            return jresp(
+                {
+                    "assetPresentation": "FULL",
+                    "manifestMimeType": "application/vnd.tidal.emu",
+                    "manifest": b64(f'{{"urls": ["https://cdn/{master}.m3u8"]}}'),
+                }
+            )
+        if "videos/99" in url:
+            return jresp({"id": 99, "title": "X", "artist": {"name": "A"}})
+        return jresp({}, 404)
+
+    dl, backend = make(tmp_path, handler=handler)
+    backend.files["https://cdn/master-separado.m3u8"] = master_separado.encode()
+    res = run(dl.download_video(99))
+    assert res.ok and pedidos == ["HIGH", "MEDIUM"]

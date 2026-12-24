@@ -32,6 +32,13 @@ class MissingDependencyError(DownloadError):
     """Falta um pacote opcional, como cryptography."""
 
 
+class SemAudioMuxado(DownloadError):
+    """Master só com áudio em rendition separada (baixaria MP4 mudo).
+
+    Erro específico p/ o fallback de qualidade descer e tentar a
+    qualidade abaixo, que pode ter áudio embutido."""
+
+
 def _parse_attrs(line: str) -> dict:
     return {
         key: raw[1:-1] if raw.startswith('"') and raw.endswith('"') else raw
@@ -156,7 +163,7 @@ def pick_variant(variants: list[Variant], quality: str = "HIGH") -> Variant:
     # áudio na própria playlist; sem nenhuma, erro claro.
     utilizaveis = [v for v in variants if not v.audio_group]
     if not utilizaveis:
-        raise DownloadError(
+        raise SemAudioMuxado(
             "vídeo só com áudio em rendition separada (HLS), que ainda "
             "não é muxado; não vou gravar um MP4 mudo como concluído"
         )

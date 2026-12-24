@@ -6216,23 +6216,40 @@ class Downloader:
                 await sem_rede.acquire()
                 rede_presa = True
             # Teto configurado (padrão HIGH); fallback só p/ baixo,
-            # com allow_quality_fallback, nunca acima do config.
-            top_url, qualidade_pedida = await resolve_video_playback(
-                self.api,
-                video.id,
-                self.settings.video_quality,
-                allow_fallback=self.settings.allow_quality_fallback,
-            )
-            if qualidade_pedida != self.settings.video_quality:
+            # com allow_quality_fallback, nunca acima do config. A
+            # seleção da variante entra no laço: master do teto só com
+            # áudio separado desce p/ a qualidade com áudio embutido.
+            teto = self.settings.video_quality
+            candidatas = ["HIGH", "MEDIUM", "LOW"]
+            candidatas = candidatas[candidatas.index(teto) :]
+            if not self.settings.allow_quality_fallback:
+                candidatas = candidatas[:1]
+            top_url = ""
+            qualidade_pedida = teto
+            playlist = None
+            for indice_q, candidata in enumerate(candidatas):
+                try:
+                    top_url, qualidade_pedida = await resolve_video_playback(
+                        self.api, video.id, candidata, allow_fallback=False
+                    )
+                    playlist = await hls.resolve_media_playlist(self.api.http, top_url, qualidade_pedida)
+                    break
+                except (hls.SemAudioMuxado, NonStreamable, PreviewOnly):
+                    # Indisponível nesta qualidade (sem manifest, só
+                    # prévia ou só áudio separado): desce, se houver.
+                    if indice_q == len(candidatas) - 1:
+                        raise
+                    continue
+            assert playlist is not None
+            if qualidade_pedida != teto:
                 ui.warn(
-                    f"Vídeo indisponível em {self.settings.video_quality}; "
+                    f"Vídeo indisponível em {teto}; "
                     f"baixando em {qualidade_pedida} (melhor disponível no teto)."
                 )
 
             def warn_retry(number: int, exc: BaseException) -> None:
                 ui.warn(f"Falha de rede. Tentativa {number + 1}/{self.settings.retries} para {label} ({exc})")
 
-            playlist = await hls.resolve_media_playlist(self.api.http, top_url, qualidade_pedida)
             ui.progress(ui.tail(f"Baixando: {label}", f"{len(playlist.segments)} segmentos"))
             inicio = time.monotonic()
             bar_on = self.settings.progress_bar and not self._parallel
