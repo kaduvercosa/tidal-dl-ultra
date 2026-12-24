@@ -49,9 +49,6 @@ def run(coro):
 
 
 def _binario(pasta, nome="ffmpeg", *, executavel=True):
-    # No Windows real o executável precisa de extensão segura.
-    if sys.platform.startswith("win") and "." not in nome:
-        nome = f"{nome}.exe"
     pasta.mkdir(parents=True, exist_ok=True)
     caminho = pasta / nome
     caminho.write_text("binário falso", encoding="utf-8")
@@ -230,6 +227,9 @@ def test_encontrar_binario_seguro_e_com_location(tmp_path, monkeypatch):
     pasta = tmp_path / "bin"
     exe = _binario(pasta)
     fpcalc = _binario(pasta, "fpcalc")
+    if sys.platform.startswith("win"):
+        exe = _binario(pasta, "ffmpeg.exe")
+        fpcalc = _binario(pasta, "fpcalc.exe")
     monkeypatch.setenv("PATH", str(pasta))
     monkeypatch.delenv("APPDIR", raising=False)
     assert encontrar_binario("ffmpeg") == str(exe)
@@ -1013,6 +1013,7 @@ def test_feature_no_decoder_found_for():
     assert motivo_feature_ausente(resultado, "a verificação") is not None
 
 
+@pytest.mark.skipif(sys.platform.startswith("win"), reason="link simbólico + .. é POSIX")
 def test_explicito_com_link_e_ponto_ponto(tmp_path):
     # ".." depois de link simbólico quem resolve é o SO: normalizar
     # antes apontaria para outra pasta.
