@@ -476,6 +476,7 @@ def test_resumo_sem_json_por_padrao_e_com_json_quando_pedido() -> None:
         "itens",
         "pastas",
         "abrir_pasta",
+        "anel",
     }
 
 
@@ -552,6 +553,7 @@ def test_resumo_sem_albuns_nao_e_sucesso() -> None:
         "itens": [],
         "pastas": [],
         "abrir_pasta": False,
+        "anel": {"feito": 0, "total": 0},
     }
 
 

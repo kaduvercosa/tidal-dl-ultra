@@ -32,7 +32,14 @@
 #     * se nada mexer por BATIDA_PADRAO_S (8 s), o anel avança 1 unidade, SEMPRE
 #       (mesmo com o progresso real parado ou atrás do anel); se a reserva
 #       acabar, o total cresce (o `progress` permite) para o anel nunca parar;
-#     * o anel nunca volta atrás e só fecha quando todas as faixas ficam prontas.
+#     * o anel nunca volta atrás e só fecha quando todas as faixas ficam prontas;
+#     * o anel é CUMULATIVO na rodada inteira (fila/retry/links diretos e
+#       delegado): o a-Shell guarda o maior `done` já enviado e rejeita
+#       menor, então zerar entre links (20000/20000 e depois um álbum de
+#       17000) fazia o anel nunca mais andar e o iOS dava timeout. O
+#       delegado recebe a base da rodada no ambiente da sessão externa
+#       (`ULTRA_DL_FILA_ANEL=feito/total`) e devolve o total final do anel
+#       no JSON interno p/ o consumidor continuar acima dele.
 #   TIDAL_DL_ATALHO_ESCALA=1 volta a contar só faixas; TIDAL_DL_ATALHO_BATIDA_S=0
 #   desliga o avanço de 8 s.
 #
@@ -90,6 +97,7 @@ from typing import Any, Callable, Iterable, Mapping
 from tidal_dl import ui
 from tidal_dl.auxiliares import _partida, events, vigia
 from tidal_dl.auxiliares.fila import (
+    ENV_ANEL,
     ENV_MODO,
     ENV_POSICAO,
     ENV_SESSAO,
@@ -142,6 +150,10 @@ FRACAO_BYTES_ANEL = 0.85  # parte da faixa que os bytes ocupam; o resto é reser
 ESCALA_MAX = 1000
 ENV_BATIDA = "TIDAL_DL_ATALHO_BATIDA_S"
 BATIDA_PADRAO_S = 8.0  # anel parado por tanto tempo anda 1 unidade (0 desliga)
+# Reserva de denominador por link ainda não descoberto (faixas): o total
+# da rodada nasce contando os links que faltam, p/ o denominador ficar
+# estável e a fração não recuar quando o próximo álbum aparece.
+RESERVA_LINK_FAIXAS = 20
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _CONTROLE = re.compile(r"[\x00-\x1f\x7f]")
@@ -214,6 +226,25 @@ def modo_sessao_externa(ambiente: Mapping[str, str] | None = None) -> str:
     if not sessao_externa(amb)[0]:
         return ""
     return MODO_RETRY if str(amb.get(ENV_MODO, "")).strip() == MODO_RETRY else ""
+
+
+def base_anel_do_ambiente(
+    ambiente: Mapping[str, str] | None = None,
+) -> tuple[int, int]:
+    """Base cumulativa do anel da sessão externa: ``(feito, total)``.
+
+    Quem consome a fila passa `ULTRA_DL_FILA_ANEL=feito/total` ao
+    delegado: o anel dele continua de onde a rodada parou, nunca
+    zera (o a-Shell rejeita `done` menor que o maior já visto).
+    Valor estranho/ausente vale ``(0, 0)``."""
+    amb = os.environ if ambiente is None else ambiente
+    bruto = str(amb.get(ENV_ANEL, "")).strip()
+    feito, _, total = bruto.partition("/")
+    if feito.isdigit() and total.isdigit():
+        n, m = int(feito), int(total)
+        if m > 0:
+            return min(n, m), m
+    return 0, 0
 
 
 def ligado(arguments: Any, ambiente: Mapping[str, str] | None = None) -> bool:
@@ -635,6 +666,7 @@ class Atalho:
         posicao_fila: str = "",
         sem_download: bool = False,
         modo_retry: bool = False,
+        anel_base: tuple[int, int] | None = None,
     ) -> None:
         self.esperados = max(0, int(esperados))  # lançamentos prometidos pelos links
         self.faixas_esperadas = max(0, int(faixas_esperadas))
@@ -670,11 +702,29 @@ class Atalho:
         # Anel do iOS em unidades finas (ver `_anel_locked`).
         self.escala = escala_do_ambiente() if escala is None else max(1, min(int(escala), ESCALA_MAX))
         self.batida = batida_do_ambiente() if batida is None else max(0.0, batida)
-        self._anel_n = 0  # maiores valores REAIS vistos: nunca voltam atrás
-        self._anel_m = 0
+        # Base cumulativa da rodada (delegado da fila): o anel nasce
+        # onde o consumidor parou, nunca em zero.
+        base_n, base_m = anel_base or (0, 0)
+        self._anel_base_n = max(0, int(base_n))
+        self._anel_base_m = max(self._anel_base_n, int(base_m))
+        self._anel_n = self._anel_base_n  # maiores valores vistos: nunca voltam
+        self._anel_m = self._anel_base_m
         self._anel_parado_desde = self._inicio
         self._batidas = 0  # unidades que a batida já somou à parada atual
-        self._anel_enviado: tuple[int, int] = (0, 0)
+        self._anel_enviado: tuple[int, int] = (self._anel_base_n, self._anel_base_m)
+        # Piso do que já foi ENVIADO ao `progress` (defesa do `_enviar`):
+        # nenhum caminho pode mandar `done` menor que este, nem fração
+        # menor que a maior já enviada.
+        self._piso_enviado = self._anel_base_n
+        self._fracao_enviada = self._anel_base_n / self._anel_base_m if self._anel_base_m else 0.0
+        self._correcao_envio = 0  # deslocamento da auto-cura do `_enviar`
+        self._fracao_max = self._fracao_enviada  # maior fração do anel
+        # Mapa afim real->exibido (a + s*real): reescala quando o total
+        # real cresce além da reserva, p/ a fração não recuar sem
+        # inflar o denominador além do total real da rodada.
+        self._mapa_a = 0.0
+        self._mapa_s = 1.0
+        self._real_m_max = self._anel_base_m  # maior total real já visto
         self._progress_ok = False  # algum `progress` já funcionou
         self.travamento = ""  # preenchido pelo vigia se o download parou
         self.vigia: vigia.Vigia | None = None
@@ -1043,9 +1093,12 @@ class Atalho:
     ) -> None:
         """O consumidor da fila vai começar o link `indice` de `total`.
 
-        O anel é POR LINK: ao trocar de link, as contas do anel zeram e
-        só os lançamentos deste link contam (o título leva o prefixo
-        `Fila i/N`); o resumo final continua juntando todos os links.
+        O anel é CUMULATIVO na rodada: trocar de link NÃO zera nada —
+        o a-Shell guarda o maior `done` enviado e rejeita menor, então
+        o álbum seguinte continua acima do anterior (offset dos links
+        já feitos). Só o título/resumo por link usa o recorte novo
+        (prefixo `Fila i/N`); bytes parciais do link anterior saem da
+        conta p/ não contar duas vezes.
         """
         with self._trava:
             self.fila_ativa = True
@@ -1053,14 +1106,8 @@ class Atalho:
                 self._fila_link_inicio = len(self._lancs)
                 self._fila_delegados_inicio = len(self._delegados)
                 self._fila_falhas_sem_evento_inicio = len(self._falhas_sem_evento)
-                self._feitas_max = 0
-                self._total_max = 0
-                self._anel_n = 0
-                self._anel_m = 0
-                self._anel_enviado = (0, 0)
-                self._batidas = 0
+                progresso_bytes.reiniciar()
                 self._anel_parado_desde = self._relogio()
-                self._ultima_fracao = None
             self._fila_indice = indice
             self._fila_total = total
             self._fila_espera = espera
@@ -1234,6 +1281,28 @@ class Atalho:
                         "_link": link,
                     }
                 )
+            # Total final do anel do delegado (JSON interno): o
+            # consumidor adota como piso — o a-Shell já viu esse
+            # `done`, e o próximo link continua acima dele mesmo se
+            # a batida/reescala do delegado inflou o anel além das
+            # faixas reais. Delegado antigo sem o campo: o offset
+            # das faixas dele entra pelas contas cumulativas.
+            anel_final = (dados or {}).get("anel")
+            if isinstance(anel_final, Mapping):
+                try:
+                    final_n = int(anel_final.get("feito") or 0)
+                    final_m = int(anel_final.get("total") or 0)
+                except (TypeError, ValueError):
+                    final_n = final_m = 0
+                if final_m > 0 and final_n >= 0:
+                    final_n = min(final_n, final_m)
+                    self._anel_n = max(self._anel_n, final_n)
+                    self._anel_m = max(self._anel_m, final_m, self._anel_n)
+                    self._piso_enviado = max(self._piso_enviado, final_n)
+                    fracao_final = final_n / final_m
+                    self._fracao_max = max(self._fracao_max, fracao_final)
+                    self._fracao_enviada = max(self._fracao_enviada, fracao_final)
+                    self._anel_parado_desde = self._relogio()
 
     def ultimo_nome(self) -> str:
         """Nome aprendido DESTE link (p/ gravar no item/cache).
@@ -1392,16 +1461,62 @@ class Atalho:
         return max(len(lanc.terminais), lanc.faixas)
 
     def _totais(self) -> tuple[int, int]:
-        # Anel por link: na fila, só os lançamentos do link atual contam.
-        todos = list(self._lancs.values())
-        lancs = todos[self._fila_link_inicio :] if self.fila_ativa else todos
+        # Anel cumulativo da rodada: TODOS os links já feitos contam
+        # (nativos e delegados), nunca só o link atual — zerar entre
+        # links fazia o a-Shell rejeitar o `done` menor do próximo.
+        lancs = list(self._lancs.values())
         feitas = sum(self._feitas_lanc(lanc) for lanc in lancs)
         total = sum(max(lanc.faixas, len(lanc.terminais)) for lanc in lancs)
+        for delegado in self._delegados:
+            total_delegado = int(delegado.get("total") or 0)
+            # Link delegado encerrado conta inteiro no anel (parcial
+            # incluso, como o álbum nativo encerrado): o próximo
+            # continua acima do total dele.
+            feitas += max(total_delegado, int(delegado.get("prontas") or 0))
+            total += total_delegado
         total = max(total, self.faixas_esperadas)
         # O total pode crescer, o feito nunca volta (é a regra do `progress`).
         self._feitas_max = max(self._feitas_max, feitas)
         self._total_max = max(self._total_max, total, self._feitas_max)
         return self._feitas_max, self._total_max
+
+    def _total_links(self) -> int:
+        if self.fila_ativa and self._fila_total > 1:
+            return self._fila_total
+        return self.esperados if self.esperados > 1 else 0
+
+    def _links_nao_concluidos(self) -> int:
+        """Links da rodada ainda não concluídos (atual incluso)."""
+        if self.fila_ativa and self._fila_total > 1:
+            return max(self._fila_total - max(self._fila_indice, 1) + 1, 0)
+        if self.esperados > 1:
+            concluidos = sum(1 for lanc in self._lancs.values() if lanc.fim is not None)
+            concluidos += len(self._delegados)
+            return max(self.esperados - concluidos, 0)
+        return 0
+
+    def _atual_conhecido(self) -> bool:
+        """O link atual já foi descoberto (total real na conta)?"""
+        if self.fila_ativa:
+            return bool(self._lancs_do_link()) or bool(self._delegados[self._fila_delegados_inicio :])
+        return any(lanc.fim is None for lanc in self._lancs.values())
+
+    def _reserva_links(self) -> int:
+        """Faixas de reserva no denominador p/ links não descobertos.
+
+        Com mais de um link na rodada, o denominador nasce contando
+        uma reserva por link ainda não descoberto: denominador
+        estável, fração sem recuar quando o próximo álbum aparece.
+        Link único não tem reserva."""
+        if not self._total_links():
+            return 0
+        links = self._links_nao_concluidos() - (1 if self._atual_conhecido() else 0)
+        return max(links, 0) * RESERVA_LINK_FAIXAS
+
+    def base_para_delegado(self) -> tuple[int, int]:
+        """Base cumulativa `(feito, total)` p/ o delegado continuar o anel."""
+        with self._trava:
+            return self._anel_locked()
 
     def _anel_locked(self) -> tuple[int, int]:
         """(feito, total) do ANEL do iOS, em unidades finas. Chamar com a trava.
@@ -1414,14 +1529,32 @@ class Atalho:
         parado ou atrás do anel; se a reserva acabar, o total cresce. O anel só
         fecha com todas as faixas prontas e o que já foi enviado nunca volta.
         Com `escala` 1 é o modo antigo: uma unidade por faixa pronta.
+
+        Cumulativo na rodada: `feitas`/`total` somam todos os links
+        (nativos e delegados) acima da base da sessão externa, com
+        reserva de denominador por link não descoberto — o `done`
+        nunca zera entre links (o a-Shell rejeita menor) e a fração
+        nunca recua: total real além da reserva reescala o mapa
+        real->exibido mantendo a fração e o denominador real.
         """
         feitas, total = self._totais()
         esc = self.escala
         if esc <= 1:
-            return feitas, total
+            # Modo antigo, mas cumulativo: base do delegado + faixas.
+            n = self._anel_base_n + feitas
+            m = max(self._anel_base_m, self._anel_base_n + total, n)
+            self._anel_n, self._anel_m = max(self._anel_n, n), max(self._anel_m, m)
+            self._anel_enviado = (self._anel_n, self._anel_m)
+            return self._anel_enviado
         agora = self._relogio()
         parado = self._anel_parado_desde
-        if total <= 0:
+        reserva = self._reserva_links() * esc
+        pendente = (
+            feitas < total
+            or self._links_nao_concluidos() > 1
+            or (self._links_nao_concluidos() == 1 and not self._atual_conhecido())
+        )
+        if total <= 0 and self._anel_base_m <= 0 and reserva <= 0:
             # Antes do 1º lançamento: só a batida, continuando de onde a partida parou.
             if self.batida > 0 and agora - parado >= self.batida:
                 self._batidas += 1
@@ -1436,24 +1569,44 @@ class Atalho:
                 self._anel_enviado = (n, m)
             return self._anel_enviado
         parcial = int(progresso_bytes.parcial() * esc * FRACAO_BYTES_ANEL)
-        real_m = total * esc
-        real_n = min(feitas * esc + parcial, real_m)
-        pendente = feitas < total
+        real_n = self._anel_base_n + min(feitas * esc + parcial, total * esc)
+        real_m = max(
+            self._anel_base_m,
+            self._anel_base_n + total * esc + reserva,
+            real_n + (1 if pendente else 0),
+        )
+        # Fração nunca recua: se o total real cresceu além da reserva
+        # e a fração cairia, reescala o mapa (denominador continua o
+        # total real da rodada; o movimento seguinte é proporcional).
+        rodada_conhecida = (
+            (self.fila_ativa and self._fila_total > 1) or self.esperados > 1 or self._anel_base_m > 0
+        )
+        if pendente and rodada_conhecida and self._fracao_max > 0 and real_m > max(real_n, self._real_m_max):
+            exibido_n = self._mapa_a + self._mapa_s * real_n
+            exibido_m = max(self._mapa_a + self._mapa_s * real_m, self._anel_m)
+            if exibido_m > 0 and exibido_n / exibido_m < self._fracao_max:
+                alvo_m = max(real_m, self._anel_m)
+                fracao = min(self._fracao_max, 1.0 - 1.0 / alvo_m)
+                self._mapa_s = (alvo_m * (1.0 - fracao)) / (real_m - real_n)
+                self._mapa_a = fracao * alvo_m - self._mapa_s * real_n
+        self._real_m_max = max(self._real_m_max, real_m)
+        mapa_n = math.ceil(self._mapa_a + self._mapa_s * real_n - 1e-9)
+        mapa_m = math.ceil(self._mapa_a + self._mapa_s * real_m - 1e-9)
         n, m = max(self._anel_n, self._anel_enviado[0]), self._anel_m
-        if real_n > n:  # o progresso real manda
-            n = real_n
+        if mapa_n > n:  # o progresso real manda
+            n = mapa_n
             parado = agora
         elif pendente and self.batida > 0 and agora - parado >= self.batida:
-            if n + 1 >= max(m, real_m):  # reserva esgotada: o total pode crescer
-                m = max(m, real_m) + esc
             n += 1  # a batida: o anel SEMPRE anda
             parado = agora
-        m = max(m, real_m, self._anel_enviado[1], n + (1 if pendente else 0))
+        m = max(m, mapa_m, self._anel_enviado[1], n + (1 if pendente else 0))
         if not pendente:  # tudo pronto: anel cheio
-            n = m = max(n, m, real_m)
+            n = m = max(n, m, mapa_m)
         self._anel_n, self._anel_m = n, m
         self._anel_parado_desde = parado
         self._anel_enviado = (n, m)
+        if m > 0:
+            self._fracao_max = max(self._fracao_max, n / m)
         return n, m
 
     def titulo(self) -> str:
@@ -1658,6 +1811,24 @@ class Atalho:
         with self._trava:
             titulo = self._titulo_locked()
             fracao = self._anel_locked()
+            # Defesa: piso do já enviado + auto-cura de reset
+            # esquecido. Se algum caminho zerar o anel no meio da
+            # rodada, o deslocamento corrige feito/total p/ nunca
+            # mandar `done` (nem fração) menor que o maior já visto
+            # pelo a-Shell — ele rejeitaria e o anel travaria.
+            if fracao[1] > 0:
+                n, m = fracao[0] + self._correcao_envio, fracao[1] + self._correcao_envio
+                if n < self._piso_enviado:
+                    self._correcao_envio += self._piso_enviado - n
+                    n, m = fracao[0] + self._correcao_envio, fracao[1] + self._correcao_envio
+                if 0 < self._fracao_enviada < 1 and m > 0 and n < self._fracao_enviada * m - 2:
+                    falta = self._fracao_enviada * m - n
+                    self._correcao_envio += int(falta / (1.0 - self._fracao_enviada)) + 1
+                    n, m = fracao[0] + self._correcao_envio, fracao[1] + self._correcao_envio
+                fracao = (n, m)
+                self._anel_n = max(self._anel_n, n)
+                self._anel_m = max(self._anel_m, m)
+                self._anel_enviado = fracao
             atual = self._lancs.get(self._atual)
             nome = atual.nome if atual is not None else ""
         # No iPad o banner só mostra o anel: o texto vai também para o `listar`.
@@ -1698,6 +1869,9 @@ class Atalho:
             return  # não marca como enviado: o próximo tique repete
         self._ultimo_titulo = titulo
         self._ultima_fracao = fracao
+        if fracao[1] > 0:
+            self._piso_enviado = max(self._piso_enviado, fracao[0])
+            self._fracao_enviada = max(self._fracao_enviada, fracao[0] / fracao[1])
 
     async def _laco(self) -> None:
         while True:
@@ -2133,6 +2307,9 @@ class Atalho:
                 + (self.pastas_sem_lancamento if not itens_json else [])
             ),
             "abrir_pasta": bool(self.pedido_abrir_pasta),
+            # Total final do anel cumulativo: o consumidor adota
+            # como piso e o próximo link continua acima dele.
+            "anel": {"feito": self._anel_enviado[0], "total": self._anel_enviado[1]},
         }
         if self.fila_ativa:
             dados["fila"] = {
@@ -2472,6 +2649,7 @@ def preparar(
             )
         ),
         sem_download=bool(getattr(arguments, "dry_run", False) or getattr(arguments, "tag_only", False)),
+        anel_base=base_anel_do_ambiente(ambiente) if externa else None,
     )
     for linha in list(_PENDENTES):
         atalho.registrar_aviso(linha)

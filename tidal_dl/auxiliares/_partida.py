@@ -73,9 +73,20 @@ def titulo(agora: float | None = None) -> str:
 
 
 def fracao() -> tuple[int, int]:
-    """(etapa atual, total) do anel; fase desconhecida fica na etapa 1."""
+    """(etapa atual, total) do anel; fase desconhecida fica na etapa 1.
+
+    Delegado da fila (`ULTRA_DL_FILA_ANEL=feito/total` no ambiente):
+    a partida continua da base cumulativa da rodada — mandar `1/6`
+    depois de um álbum de 20000/20000 seria rejeitado pelo a-Shell
+    (ele guarda o maior `done`) e o anel travaria no link delegado.
+    """
     fase_atual = str(_estado["fase"])
     passo = ETAPAS.index(fase_atual) + 1 if fase_atual in ETAPAS else 1
+    bruto = os.environ.get("ULTRA_DL_FILA_ANEL", "").strip()
+    feito, _, total = bruto.partition("/")
+    if feito.isdigit() and total.isdigit() and int(total) > 0:
+        base_n, base_m = int(feito), int(total)
+        return min(base_n + passo, max(base_m - 1, base_n)), base_m
     return passo, len(ETAPAS) + 1
 
 

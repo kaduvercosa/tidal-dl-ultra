@@ -489,3 +489,57 @@ def test_parser_fila_e_perfil():
     assert ns.action == "listar" and ns.items == []
     ns = build_parser().parse_args(["config", "perfis", "--json"])
     assert ns.acao == "perfis" and ns.json is True
+
+
+def test_marca_ativo_token_dono_reserva_e_limpeza(f, tmp_path):
+    outra = fila.Fila(str(tmp_path / "fila"))
+    assert f.reservar_ativo()
+    assert f.esta_ativo()
+    # Outro consumidor não reserva, não renova e não limpa a marca alheia.
+    assert not outra.reservar_ativo()
+    outra.marcar_ativo()
+    assert f._ativo_e_meu()
+    outra.limpar_ativo()
+    assert f.esta_ativo() and f._ativo_e_meu()
+    f.limpar_ativo()
+    assert not f.esta_ativo()
+    assert outra.reservar_ativo()
+    outra.limpar_ativo()
+
+
+def test_registrar_falho_dedup_por_identidade_e_perfil(f):
+    f.registrar_falho(ALBUM, "rede caiu")
+    f.registrar_falho(ALBUM, "rede caiu de novo", flags=["--eps"])
+    falhos = f.falhos()
+    assert len(falhos) == 1
+    assert falhos[0].tentativas == 2
+    assert falhos[0].motivo == "rede caiu de novo"
+    assert falhos[0].flags == ["--eps"]
+    # Outro perfil é outro pedido; pendente existente não ganha gêmeo.
+    f.registrar_falho(ALBUM, "outro perfil", perfil="casa")
+    assert len(f.falhos()) == 2
+    f.adicionar(FAIXA)
+    f.registrar_falho(FAIXA, "falhou direto")
+    assert [i.link for i in f.pendentes()] == [FAIXA]
+    assert len(f.falhos()) == 2
+
+
+def test_consumir_reserva_antes_de_recuperar_orfao(f, monkeypatch):
+    f.adicionar(ALBUM)
+    f.reivindicar()  # órfão em andamento
+    marcas = []
+    recuperar_original = f.recuperar_andamento
+
+    def recuperar():
+        marcas.append(f.esta_ativo() and f._ativo_e_meu())
+        return recuperar_original()
+
+    monkeypatch.setattr(f, "recuperar_andamento", recuperar)
+
+    async def baixar(links):
+        return None
+
+    resultado = asyncio.run(fila.consumir(baixar, fila=f))
+    assert marcas == [True]  # reserva já valia ao recuperar o órfão
+    assert resultado.links == 1
+    assert not f.esta_ativo()

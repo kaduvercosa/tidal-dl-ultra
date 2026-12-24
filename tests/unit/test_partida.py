@@ -271,3 +271,12 @@ def test_partida_antecipada_nao_mexe_em_comando_que_nao_baixa(monkeypatch) -> No
 
 def test_partida_antecipada_desligada_nao_faz_nada(monkeypatch) -> None:
     assert _rodar_partida_antecipada(monkeypatch, ["dl", "L"], None) == []
+
+
+def test_partida_delegado_continua_da_base_do_anel(monkeypatch) -> None:
+    # Delegado da fila: a partida não manda 1/6 depois de 20000/20000
+    # (o a-Shell rejeita `done` menor); continua da base da rodada.
+    monkeypatch.setenv("ULTRA_DL_FILA_ANEL", "20000/40000")
+    assert _partida.fracao() == (20001, 40000)
+    monkeypatch.delenv("ULTRA_DL_FILA_ANEL")
+    assert _partida.fracao()[1] == len(_partida.ETAPAS) + 1

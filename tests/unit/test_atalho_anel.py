@@ -328,3 +328,151 @@ def test_simulacao_com_escala_fina_fecha_o_anel_e_nunca_volta() -> None:
     feitos = [n for n, _ in pares]
     assert feitos == sorted(feitos)
     assert progresso_bytes.em_andamento() == 0
+
+
+# --- anel cumulativo da rodada (guard do a-Shell) ----------------------------
+class _GuardAShell:
+    """Simula o a-Shell: guarda o maior `done` e rejeita menor."""
+
+    def __init__(self) -> None:
+        self.comandos: list[str] = []
+        self.maior_done = -1
+        self.rejeicoes = 0
+        self.aceitos: list[tuple[int, int]] = []
+
+    def __call__(self, comando: str) -> int:
+        self.comandos.append(comando)
+        if comando.startswith("progress ") and "/" in comando and "--" not in comando:
+            n, m = (int(x) for x in comando.split()[1].split("/"))
+            if n < self.maior_done:
+                self.rejeicoes += 1
+            else:
+                self.maior_done = max(self.maior_done, n)
+                self.aceitos.append((n, m))
+        return 0
+
+
+def _album(a, pasta: str, ident: str, faixas: int, guard: _GuardAShell) -> None:
+    events.lancamento_iniciado(pasta, "album", f"Disco {ident}", "Artista", ident, faixas)
+    a._enviar(forcar=True)
+    for numero in range(1, faixas + 1):
+        progresso_bytes.registrar(f"{pasta}/{numero}", 50, 100)
+        a._enviar()
+        progresso_bytes.concluir(f"{pasta}/{numero}")
+        events.faixa(pasta, numero, f"{ident}-{numero}", f"Faixa {numero}", "Artista", "concluido")
+        a._enviar()
+    events.lancamento_concluido(pasta, True, **_relatorio(faixas))
+    a._enviar()
+
+
+def _fracoes_monotonas(guard: _GuardAShell) -> bool:
+    fracoes = [n / m for n, m in guard.aceitos if m]
+    return fracoes == sorted(fracoes)
+
+
+def test_guard_ashell_fila_20_para_17_zero_rejeicoes() -> None:
+    # Regressão: anel por link zerava (20000/20000 -> álbum de 17000
+    # nunca andava, iOS timeout). Cumulativo: 20 -> 17 sem rejeição.
+    guard = _GuardAShell()
+    a = _novo(executar=guard, escala=1000, batida=0)
+    a.definir_link(1, 2, 1)
+    _album(a, "/m/A", "A", 20, guard)
+    a.definir_link(2, 2, 0)
+    _album(a, "/m/B", "B", 17, guard)
+    assert guard.rejeicoes == 0
+    assert _fracoes_monotonas(guard)
+    assert guard.aceitos[-1][0] == guard.aceitos[-1][1]  # fecha cheio
+    assert guard.maior_done >= 37000
+    _fim(a)
+
+
+def test_guard_ashell_retry_multiplo_zero_rejeicoes() -> None:
+    guard = _GuardAShell()
+    a = _novo(executar=guard, escala=1000, batida=0)
+    for indice, faixas in enumerate((20, 17, 5), start=1):
+        a.definir_link(indice, 3, 3 - indice, retry=True, nome=f"Disco {indice}", falta=faixas)
+        _album(a, f"/m/R{indice}", f"R{indice}", faixas, guard)
+    assert guard.rejeicoes == 0
+    assert _fracoes_monotonas(guard)
+    assert guard.aceitos[-1][0] == guard.aceitos[-1][1]
+    _fim(a)
+
+
+def test_guard_ashell_delegado_continua_da_base_e_devolve_total() -> None:
+    guard = _GuardAShell()
+    pai = _novo(executar=guard, escala=1000, batida=0)
+    pai.definir_link(1, 2, 1)
+    _album(pai, "/m/A", "A", 20, guard)
+    base = pai.base_para_delegado()
+    assert base[0] >= 20000
+    # Delegado (sessão externa) nasce na base, não em zero.
+    events.reiniciar()
+    progresso_bytes.reiniciar()
+    filho = atalho.Atalho(
+        executar=guard,
+        escala=1000,
+        batida=0,
+        sessao_externa_fila=True,
+        posicao_fila="2/2",
+        anel_base=base,
+        com_json=True,
+    )
+    events.assinar(filho.ao_evento)
+    _album(filho, "/m/B", "B", 17, guard)
+    _texto, dados = filho.resumo(ok=True)
+    events.desassinar(filho.ao_evento)
+    assert dados["anel"]["feito"] >= 37000
+    assert dados["anel"]["total"] >= dados["anel"]["feito"]
+    # Pai adota o total final do JSON e fecha acima dele.
+    events.assinar(pai.ao_evento)
+    pai.definir_link(2, 2, 0)
+    pai.registrar_delegado("qobuz", "https://open.qobuz.com/album/B", dados, True)
+    pai._enviar(forcar=True)
+    assert guard.rejeicoes == 0
+    assert _fracoes_monotonas(guard)
+    assert guard.aceitos[-1][0] >= dados["anel"]["feito"]
+    _fim(pai)
+
+
+def test_anel_denominador_estavel_album_maior_que_reserva_sem_fracao_recuar() -> None:
+    guard = _GuardAShell()
+    a = _novo(executar=guard, escala=1000, batida=0)
+    a.definir_link(1, 2, 1)
+    _album(a, "/m/A", "A", 20, guard)
+    a.definir_link(2, 2, 0)
+    _album(a, "/m/B", "B", 100, guard)  # muito além da reserva de 20
+    assert guard.rejeicoes == 0
+    assert _fracoes_monotonas(guard)
+    assert guard.aceitos[-1] == (120000, 120000)
+    _fim(a)
+
+
+def test_enviar_auto_cura_reset_esquecido() -> None:
+    guard = _GuardAShell()
+    a = _novo(executar=guard, escala=1000, batida=0)
+    a.definir_link(1, 2, 1)
+    _album(a, "/m/A", "A", 20, guard)
+    piso = guard.maior_done
+    # Simula um reset esquecido no meio da rodada: contas zeradas e
+    # um álbum pequeno recomeçando do zero.
+    a._lancs.clear()
+    a._feitas_max = 0
+    a._total_max = 0
+    a._anel_n = 0
+    a._anel_m = 0
+    a._anel_enviado = (0, 0)
+    a._mapa_a = 0.0
+    a._mapa_s = 1.0
+    a._real_m_max = 0
+    a._fracao_max = 0.0
+    a.definir_link(2, 2, 0)
+    _album(a, "/m/B", "B", 3, guard)
+    assert guard.rejeicoes == 0
+    assert guard.maior_done > piso
+    _fim(a)
+
+
+def test_base_anel_do_ambiente() -> None:
+    assert atalho.base_anel_do_ambiente({"ULTRA_DL_FILA_ANEL": "20000/40000"}) == (20000, 40000)
+    assert atalho.base_anel_do_ambiente({"ULTRA_DL_FILA_ANEL": "lixo"}) == (0, 0)
+    assert atalho.base_anel_do_ambiente({}) == (0, 0)
