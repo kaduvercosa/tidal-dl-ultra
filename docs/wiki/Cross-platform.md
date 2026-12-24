@@ -102,12 +102,15 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
 O workflow `tests-crossplatform.yml` (Windows + macOS arm64
 `macos-latest`, Python 3.10/3.13) está ativo em
 `.github/workflows/` desde 2026-12-21; o Linux cobre 3.10–3.15 no
-`tests.yml` (ver [[Python]]). O modelo em `docs/ci-colavel/` é
-idêntico ao ativo no conteúdo que roda; só o cabeçalho de comentário
-do modelo foi corrigido (PR #122) e falta colá-lo no workflow ativo
-para voltar a ficar byte a byte — passo manual, só comentário,
-nenhum job muda. Aparelho Windows/macOS/Termux real continua
-pendente de confirmação: o CI é runner, não aparelho.
+`tests.yml` (ver [[Python]]). Os 12 workflows ativos têm modelo
+idêntico byte a byte em `docs/ci-colavel/`, conferido por teste. O
+Ruff mora num só `ruff.yml`: em push/PR o job `conferir` (Static
+checks) roda `ruff check .` e `ruff format --check .`; no disparo
+manual com `corrigir=true`, o job `corrigir` roda
+`ruff check --select I --fix`, `ruff check . --fix` e
+`ruff format .`, sem workflow de autofix separado. Aparelho
+Windows/macOS/Termux real continua pendente de confirmação: o CI é
+runner, não aparelho.
 
 Fonte completa no repositório:
 [docs/CROSS-PLATFORM.md](https://github.com/kaduvercosa/tidal-dl-ultra/blob/master/docs/CROSS-PLATFORM.md).

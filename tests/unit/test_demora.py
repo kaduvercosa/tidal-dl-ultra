@@ -806,9 +806,7 @@ def _atalho_handler():
 )
 def test_atalho_espera_motivo_e_retorno_32(motivo, esperado):
     atalho = _atalho_handler()
-    atalho.ao_evento(
-        {"evento": "espera_demora", "motivo": motivo, "espera_s": 20.0}
-    )
+    atalho.ao_evento({"evento": "espera_demora", "motivo": motivo, "espera_s": 20.0})
     assert atalho._aviso == esperado
     assert len(atalho._aviso) <= 32
 
@@ -836,7 +834,9 @@ def test_demora_off_retry_nao_envia_evento_banner(monkeypatch):
 
         client = HttpClient(
             FakeBackend(lambda *a: seq.pop(0)),
-            requests_per_minute=0, sleep=sleep, base_delay=1.0,
+            requests_per_minute=0,
+            sleep=sleep,
+            base_delay=1.0,
         )
         assert asyncio.run(client.request("GET", "http://x")).status == 200
         assert waited == [5.0]  # a espera acontece; só o aviso cala
@@ -869,9 +869,7 @@ def test_retry_async_emite_espera_banner():
         pass
 
     try:
-        assert asyncio.run(
-            retry_async(fn, attempts=3, base_delay=8.0, sleep=sleep)
-        ) == "ok"
+        assert asyncio.run(retry_async(fn, attempts=3, base_delay=8.0, sleep=sleep)) == "ok"
     finally:
         events.desassinar(recebidos.append)
     esperas = [e for e in recebidos if e.get("evento") == "espera_demora"]
@@ -919,7 +917,5 @@ def test_esperas_vaga_e_banda_emitem_banner(monkeypatch):
         asyncio.run(cenario())
     finally:
         events.desassinar(recebidos.append)
-    motivos = [
-        e["motivo"] for e in recebidos if e.get("evento") == "espera_demora"
-    ]
+    motivos = [e["motivo"] for e in recebidos if e.get("evento") == "espera_demora"]
     assert motivos == ["aguardando_vaga", "aguardando_vaga", "banda"]

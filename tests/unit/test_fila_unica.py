@@ -195,9 +195,7 @@ def test_consumir_ordem_global_intercalada_e_link_durante_a_rodada(f):
         if indice == 1:
             f.adicionar(QOBUZ_PLAYLIST)  # entra na mesma rodada
 
-    resultado = asyncio.run(
-        fila.consumir(lambda links: None, fila=f, baixar_item=baixar_item, batimento=60)
-    )
+    resultado = asyncio.run(fila.consumir(lambda links: None, fila=f, baixar_item=baixar_item, batimento=60))
     assert [o[3] for o in ordem] == [TIDAL_ALBUM, QOBUZ_ALBUM, TIDAL_FAIXA, QOBUZ_PLAYLIST]
     assert [o[0] for o in ordem] == [1, 2, 3, 4]
     assert resultado.itens[1]["programa"] == "qobuz"
@@ -215,9 +213,7 @@ def test_consumir_programa_ausente_falha_com_instrucao_e_segue(f, monkeypatch):
             await asyncio.to_thread(fila.delegar, link, "qobuz")
         baixados.append(link)
 
-    resultado = asyncio.run(
-        fila.consumir(lambda links: None, fila=f, baixar_item=baixar_item, batimento=60)
-    )
+    resultado = asyncio.run(fila.consumir(lambda links: None, fila=f, baixar_item=baixar_item, batimento=60))
     assert baixados == [TIDAL_ALBUM]  # seguiu para o próximo
     assert resultado.falharam == [QOBUZ_ALBUM]
     falho = f.falhos()[0]
@@ -233,9 +229,7 @@ def test_consumir_ctrl_c_devolve_o_item(f):
         raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
-        asyncio.run(
-            fila.consumir(lambda links: None, fila=f, baixar_item=baixar_item, batimento=60)
-        )
+        asyncio.run(fila.consumir(lambda links: None, fila=f, baixar_item=baixar_item, batimento=60))
     assert [i.link for i in f.pendentes()] == [QOBUZ_ALBUM]
     assert not f.esta_ativo()
 
@@ -492,13 +486,9 @@ def test_delegar_no_processo_sem_subprocesso(monkeypatch):
     modulo.cli = cli_modulo
     monkeypatch.setitem(sys.modules, "qobuz_dl", modulo)
     monkeypatch.setitem(sys.modules, "qobuz_dl.cli", cli_modulo)
-    monkeypatch.setattr(
-        fila.importlib.util, "find_spec", lambda nome: object()
-    )
+    monkeypatch.setattr(fila.importlib.util, "find_spec", lambda nome: object())
     saida = asyncio.run(
-        fila.delegar_no_processo(
-            QOBUZ_ALBUM, "qobuz", perfil="casa", posicao="1/2", atalho=True
-        )
+        fila.delegar_no_processo(QOBUZ_ALBUM, "qobuz", perfil="casa", posicao="1/2", atalho=True)
     )
     assert saida["ok"] is True and saida["dados"]["novas"] == 2
     assert chamadas[0][0][:4] == ["dl", "--atalho", "--atalho-json", "--perfil"]

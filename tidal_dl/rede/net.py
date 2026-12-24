@@ -629,10 +629,7 @@ def aplicar_proxy_ambiente(settings: Any) -> str:
         herdado = validar_proxy(herdado_bruto)
     except Exception:
         herdado = ""  # herdado inválido só importa se ele for o efetivo
-    explicito_bruto = (
-        getattr(settings, "proxy_cli", "")
-        or os.environ.get("TIDAL_DL_PROXY", "")
-    )
+    explicito_bruto = getattr(settings, "proxy_cli", "") or os.environ.get("TIDAL_DL_PROXY", "")
     perfil_bruto = getattr(settings, "proxy", "")
     if str(explicito_bruto or "").strip():
         origem, bruto = "explicito", explicito_bruto

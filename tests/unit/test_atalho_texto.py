@@ -127,10 +127,7 @@ def _config(tmp_path, extra: str = "") -> None:
     paths = get_config_paths()
     os.makedirs(paths["config_path"], exist_ok=True)
     Path(paths["config_file"]).write_text(
-        "[tidal]\n"
-        f"directory = {tmp_path / 'downloads'}\n"
-        f"video_directory = {tmp_path / 'videos'}\n"
-        f"{extra}",
+        f"[tidal]\ndirectory = {tmp_path / 'downloads'}\nvideo_directory = {tmp_path / 'videos'}\n{extra}",
         encoding="utf-8",
     )
 
@@ -608,9 +605,7 @@ def test_cli_dl_atalho_fila_vazia_resumo_texto(tidal_falso, capsys):
     assert saida.err == ""
 
 
-def test_cli_dl_atalho_fila_nativo_e_delegado_so_resumo_texto(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_cli_dl_atalho_fila_nativo_e_delegado_so_resumo_texto(tidal_falso, tmp_path, monkeypatch, capsys):
     registro = _qobuz_falso(tmp_path, monkeypatch)
     f = fila.Fila()
     f.adicionar(Q_QUERY)
@@ -889,9 +884,7 @@ def _qobuz_no_processo(monkeypatch):
 
 def test_delegar_no_processo_atalho_captura_stdout(monkeypatch, capsys):
     _qobuz_no_processo(monkeypatch)
-    resultado = asyncio.run(
-        fila.delegar_no_processo(Q1, "qobuz", posicao="1/2", atalho=True)
-    )
+    resultado = asyncio.run(fila.delegar_no_processo(Q1, "qobuz", posicao="1/2", atalho=True))
     saida = capsys.readouterr()
     assert saida.out == ""  # banner e JSON do dono capturados
     assert resultado["ok"] is True

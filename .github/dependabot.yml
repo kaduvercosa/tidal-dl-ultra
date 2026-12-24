@@ -1,5 +1,5 @@
 # Mantém automaticamente atualizadas as versões das GitHub Actions
-# usadas em pypi.yml, tests.yml, ruff.yml, ruff-autofix.yml e docker.yml
+# usadas em pypi.yml, tests.yml, ruff.yml e docker.yml
 # (actions/checkout, actions/setup-python, docker/login-action,
 # docker/metadata-action, docker/build-push-action,
 # pypa/gh-action-pypi-publish, etc.)

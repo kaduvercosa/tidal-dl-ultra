@@ -128,9 +128,7 @@ def _config(tmp_path) -> None:
     paths = get_config_paths()
     os.makedirs(paths["config_path"], exist_ok=True)
     Path(paths["config_file"]).write_text(
-        "[tidal]\n"
-        f"directory = {tmp_path / 'downloads'}\n"
-        f"video_directory = {tmp_path / 'videos'}\n",
+        f"[tidal]\ndirectory = {tmp_path / 'downloads'}\nvideo_directory = {tmp_path / 'videos'}\n",
         encoding="utf-8",
     )
 
@@ -205,12 +203,8 @@ class _TidalFalso:
         falhas_total = 0
         for url in urls:
             _TidalFalso.baixados.append(url)
-            tipo, titulo, total, falhas = _TidalFalso.cenarios.get(
-                url, ("album", "Disco", 1, 0)
-            )
-            pastas = _TidalFalso.pastas_por_url.get(url) or [
-                f"/m/{url.rsplit('/', 1)[-1]}"
-            ]
+            tipo, titulo, total, falhas = _TidalFalso.cenarios.get(url, ("album", "Disco", 1, 0))
+            pastas = _TidalFalso.pastas_por_url.get(url) or [f"/m/{url.rsplit('/', 1)[-1]}"]
             pasta = pastas[0]
             _barulho()
             events.lancamento_iniciado(pasta, tipo, titulo, "Art", "1", total)
@@ -223,14 +217,17 @@ class _TidalFalso:
                     falhas_total += 1
                     ui.error(f"{numero:02d} Faixa {numero}: tempo esgotado")
                     events.faixa(
-                        pasta, numero, f"t{numero}", f"Faixa {numero}", "Art",
-                        "falha", "tempo esgotado (rede)",
+                        pasta,
+                        numero,
+                        f"t{numero}",
+                        f"Faixa {numero}",
+                        "Art",
+                        "falha",
+                        "tempo esgotado (rede)",
                     )
                 else:
                     novas += 1
-                    events.faixa(
-                        pasta, numero, f"t{numero}", f"Faixa {numero}", "Art", "concluido"
-                    )
+                    events.faixa(pasta, numero, f"t{numero}", f"Faixa {numero}", "Art", "concluido")
             events.lancamento_concluido(
                 pasta,
                 falhas == 0,
@@ -238,8 +235,7 @@ class _TidalFalso:
                 tipo=tipo,
                 titulo=titulo,
                 artista="Art",
-                resumo={"total": total, "concluidas": novas, "puladas": 0,
-                        "falhas": falhas, "pendentes": 0},
+                resumo={"total": total, "concluidas": novas, "puladas": 0, "falhas": falhas, "pendentes": 0},
                 faixas_novas=novas,
             )
         return {"ok": len(urls), "failed": falhas_total}
@@ -263,8 +259,14 @@ def tidal_falso(monkeypatch, tmp_path):
 
 
 def _qobuz_falso(
-    tmp_path, monkeypatch, *, parcial=False, sem_json=False,
-    pastas=None, sinal_abrir=False, programa="qobuz",
+    tmp_path,
+    monkeypatch,
+    *,
+    parcial=False,
+    sem_json=False,
+    pastas=None,
+    sinal_abrir=False,
+    programa="qobuz",
     discografia_falha=False,
 ) -> None:
     """Delegado que despeja barra/banner/JSON no stdout e no stderr.
@@ -317,9 +319,7 @@ def _qobuz_falso(
     )
     if sem_json:
         corpo += (
-            "print('[!] Você não está logado no Qobuz. Rode: qobuz-dl login', "
-            "file=sys.stderr)\n"
-            "sys.exit(1)\n"
+            "print('[!] Você não está logado no Qobuz. Rode: qobuz-dl login', file=sys.stderr)\nsys.exit(1)\n"
         )
     else:
         corpo += (
@@ -344,8 +344,7 @@ def _qobuz_falso(
         (bin_dir / f"{nome_script}.py").write_text(corpo, encoding="utf-8")
         script = bin_dir / f"{nome_script}.bat"
         script.write_text(
-            f'@echo off\r\n"{sys.executable}" "%~dp0{nome_script}.py" %*\r\n'
-            "exit /b %ERRORLEVEL%\r\n",
+            f'@echo off\r\n"{sys.executable}" "%~dp0{nome_script}.py" %*\r\nexit /b %ERRORLEVEL%\r\n',
             encoding="utf-8",
             newline="",
         )
@@ -366,9 +365,7 @@ def test_limpar_aviso_tira_barra_json_ansi_url_e_transiente():
     assert atalho_mod.limpar_aviso(" ⬇️: 42%|████ | 12.3MiB/29.1MiB [00:03<00:04]") == []
     assert atalho_mod.limpar_aviso('{"evento": "faixa", "ts": 1}') == []
     assert atalho_mod.limpar_aviso("\x1b[33m[!] Falha de rede. Tentativa 2/5\x1b[0m") == []
-    assert atalho_mod.limpar_aviso("╭─ [!] Blacklist não encontrada ─╮") == [
-        "Blacklist não encontrada"
-    ]
+    assert atalho_mod.limpar_aviso("╭─ [!] Blacklist não encontrada ─╮") == ["Blacklist não encontrada"]
     (linha,) = atalho_mod.limpar_aviso(
         f"URL não reconhecida: https://exemplo.com/x?code={SEGREDO} token={SEGREDO}"
     )
@@ -417,14 +414,11 @@ def test_logging_silenciado_no_atalho_mesmo_com_nivel_explicito(capsys):
         (T_VIDEO, ("video", "Clipe", 1, 1), "[ VÍDEO ]", "⚠ Falhou · 0/1 faixas"),
     ],
 )
-def test_dl_atalho_direto_so_resumo_por_tipo(
-    tidal_falso, capsys, url, cenario, rotulo, primeira
-):
+def test_dl_atalho_direto_so_resumo_por_tipo(tidal_falso, capsys, url, cenario, rotulo, primeira):
     _TidalFalso.cenarios = {url: cenario}
     codigo = asyncio.run(
         cli.async_main(
-            ["dl", "--atalho", "--progress-json", "--events", "-",
-             "-v", "--log-level", "DEBUG", url]
+            ["dl", "--atalho", "--progress-json", "--events", "-", "-v", "--log-level", "DEBUG", url]
         )
     )
     assert codigo == 0
@@ -491,9 +485,7 @@ def test_erro_argparse_no_atalho_texto_puro_sem_caixa(tidal_falso, capsys):
 # --- fila: nativo + delegado, baixar, retry -----------------------------------
 
 
-def test_dl_atalho_fila_nativo_e_delegado_parcial_so_resumo_total(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_dl_atalho_fila_nativo_e_delegado_parcial_so_resumo_total(tidal_falso, tmp_path, monkeypatch, capsys):
     _qobuz_falso(tmp_path, monkeypatch, parcial=True)
     _TidalFalso.cenarios = {T_ALBUM: ("album", "Disco", 2, 0)}
     f = fila.Fila()
@@ -576,9 +568,7 @@ def test_adicionar_atalho_so_confirmacao_sem_log(tidal_falso, monkeypatch, capsy
         return original(self, links, **kwargs)
 
     monkeypatch.setattr(fila.Fila, "nomes_dos_links", nomes_com_log)
-    codigo = asyncio.run(
-        cli.async_main(["adicionar", "--atalho", "--log-level", "DEBUG", T_ALBUM])
-    )
+    codigo = asyncio.run(cli.async_main(["adicionar", "--atalho", "--log-level", "DEBUG", T_ALBUM]))
     assert codigo == 0
     saida = capsys.readouterr()
     assert saida.err == ""
@@ -592,9 +582,7 @@ def test_adicionar_atalho_so_confirmacao_sem_log(tidal_falso, monkeypatch, capsy
 
 def test_sessao_externa_so_json_sem_barulho(tidal_falso, capsys):
     _TidalFalso.cenarios = {T_FAIXA: ("track", "Solta", 1, 0)}
-    codigo = asyncio.run(
-        cli.async_main(["dl", "--atalho", "--atalho-json", T_FAIXA])
-    )
+    codigo = asyncio.run(cli.async_main(["dl", "--atalho", "--atalho-json", T_FAIXA]))
     assert codigo == 0
     saida = capsys.readouterr()
     assert saida.err == ""
@@ -609,9 +597,7 @@ def test_sessao_externa_deslogado_json_com_motivo_real(tidal_falso, monkeypatch,
     _TidalFalso.deslogado = True
     monkeypatch.setenv("ULTRA_DL_FILA_SESSAO", "1")
     monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "1/1")
-    codigo = asyncio.run(
-        cli.async_main(["dl", "--atalho", "--atalho-json", T_FAIXA])
-    )
+    codigo = asyncio.run(cli.async_main(["dl", "--atalho", "--atalho-json", T_FAIXA]))
     # Delegado sai 0 e o pai lê o JSON (ok=false + motivo real).
     assert codigo == 0
     saida = capsys.readouterr()
@@ -623,9 +609,7 @@ def test_sessao_externa_deslogado_json_com_motivo_real(tidal_falso, monkeypatch,
     assert "não está logado" in dados["motivo"]
 
 
-def test_delegar_subprocesso_captura_barra_stdout_e_stderr(
-    tmp_path, monkeypatch, capsys
-):
+def test_delegar_subprocesso_captura_barra_stdout_e_stderr(tmp_path, monkeypatch, capsys):
     _qobuz_falso(tmp_path, monkeypatch)
     resultado = fila.delegar(Q1, "qobuz", posicao="1/2", atalho=True)
     saida = capsys.readouterr()
@@ -656,8 +640,7 @@ def test_delegar_no_processo_captura_barra_e_restaura_saida(monkeypatch, capsys)
         ui.configure(quiet=False, verbose=True)
         ui.install_logging(level=logging.DEBUG)  # filho mexe no logging global
         logging.getLogger("dono").warning("log intermediário do dono")
-        print(json.dumps({"ok": True, "programa": "qobuz", "novas": 1,
-                          "falhas": 0, "itens": []}))
+        print(json.dumps({"ok": True, "programa": "qobuz", "novas": 1, "falhas": 0, "itens": []}))
         return 0
 
     cli_modulo.async_main = async_main
@@ -669,9 +652,7 @@ def test_delegar_no_processo_captura_barra_e_restaura_saida(monkeypatch, capsys)
     # Consumidor em modo Atalho: quiet + logging silenciado.
     ui.configure(quiet=True, verbose=False, color=False)
     ui.install_logging(atalho=True)
-    resultado = asyncio.run(
-        fila.delegar_no_processo(Q1, "qobuz", posicao="1/2", atalho=True)
-    )
+    resultado = asyncio.run(fila.delegar_no_processo(Q1, "qobuz", posicao="1/2", atalho=True))
     saida = capsys.readouterr()
     assert saida.out == "" and saida.err == ""
     assert resultado["ok"] is True
@@ -720,6 +701,7 @@ def test_motivo_da_saida_ignora_barra_json_e_traceback():
     assert motivo.startswith("Erro de rede")
     assert SEGREDO not in motivo and "MiB" not in motivo
 
+
 # --- devin-ai #158: erro fatal no download_urls e --abrir-pasta ------------
 
 
@@ -734,15 +716,11 @@ def test_dl_atalho_auth_no_download_urls_resumo_com_motivo(tidal_falso, capsys):
     assert saida.out.index("Nenhum álbum") < saida.out.index("Sessão expirada")
 
 
-def test_sessao_externa_auth_no_download_urls_json_com_motivo(
-    tidal_falso, monkeypatch, capsys
-):
+def test_sessao_externa_auth_no_download_urls_json_com_motivo(tidal_falso, monkeypatch, capsys):
     _TidalFalso.erro_download = True
     monkeypatch.setenv("ULTRA_DL_FILA_SESSAO", "1")
     monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "1/1")
-    codigo = asyncio.run(
-        cli.async_main(["dl", "--atalho", "--atalho-json", T_FAIXA])
-    )
+    codigo = asyncio.run(cli.async_main(["dl", "--atalho", "--atalho-json", T_FAIXA]))
     assert codigo == 0  # delegado: o pai lê o JSON (ok=false + motivo)
     saida = capsys.readouterr()
     assert saida.err == ""
@@ -757,16 +735,12 @@ def _preparar_abrir(monkeypatch, abriu=True):
     from tidal_dl.compatibilidade import plataforma
 
     destinos = []
-    monkeypatch.setattr(
-        plataforma, "abrir_pasta", lambda destino: destinos.append(destino) or abriu
-    )
+    monkeypatch.setattr(plataforma, "abrir_pasta", lambda destino: destinos.append(destino) or abriu)
     return destinos
 
 
 @pytest.mark.parametrize("abriu", [True, False])
-def test_dl_atalho_abrir_pasta_preserva_e_dobra_aviso(
-    tidal_falso, tmp_path, monkeypatch, capsys, abriu
-):
+def test_dl_atalho_abrir_pasta_preserva_e_dobra_aviso(tidal_falso, tmp_path, monkeypatch, capsys, abriu):
     # Pastas distintas (downloads x videos): faixa abre a pasta efetiva
     # do álbum dela, não a raiz configurada.
     destino = tmp_path / "downloads" / "Art - Solta"
@@ -774,9 +748,7 @@ def test_dl_atalho_abrir_pasta_preserva_e_dobra_aviso(
     _TidalFalso.cenarios = {T_FAIXA: ("track", "Solta", 1, 0)}
     _TidalFalso.pastas_por_url = {T_FAIXA: [str(destino)]}
     destinos = _preparar_abrir(monkeypatch, abriu)
-    codigo = asyncio.run(
-        cli.async_main(["dl", "--atalho", "--abrir-pasta", T_FAIXA])
-    )
+    codigo = asyncio.run(cli.async_main(["dl", "--atalho", "--abrir-pasta", T_FAIXA]))
     assert codigo == 0
     assert destinos == [str(destino)]
     saida = capsys.readouterr()
@@ -831,9 +803,7 @@ def test_dl_atalho_abrir_pasta_destino_efetivo_matriz(
     _TidalFalso.cenarios = {url: cenario}
     _TidalFalso.pastas_por_url = {url: esperados}
     destinos = _preparar_abrir(monkeypatch, abriu=False)
-    codigo = asyncio.run(
-        cli.async_main(["dl", "--atalho", "--abrir-pasta", *flags, url])
-    )
+    codigo = asyncio.run(cli.async_main(["dl", "--atalho", "--abrir-pasta", *flags, url]))
     assert codigo == 0
     assert destinos == esperados
     saida = capsys.readouterr()
@@ -844,9 +814,7 @@ def test_dl_atalho_abrir_pasta_destino_efetivo_matriz(
     assert "Não consegui abrir" in saida.out.splitlines()[-1]
 
 
-def test_dl_atalho_abrir_pasta_fila_video_e_retry_video(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_dl_atalho_abrir_pasta_fila_video_e_retry_video(tidal_falso, tmp_path, monkeypatch, capsys):
     # Fila nativa e retry: item de vídeo abre a raiz de vídeos efetiva,
     # mesmo sem --so-videos na rodada.
     destino = tmp_path / "videos"
@@ -864,9 +832,7 @@ def test_dl_atalho_abrir_pasta_fila_video_e_retry_video(
     item = f.reivindicar()
     assert item is not None
     f.falhar(item, "tempo esgotado (rede)")
-    assert (
-        asyncio.run(cli.async_main(["retry", "--atalho", "--abrir-pasta"])) == 0
-    )
+    assert asyncio.run(cli.async_main(["retry", "--atalho", "--abrir-pasta"])) == 0
     assert destinos == [str(destino)]
     saida = capsys.readouterr()
     assert saida.err == ""
@@ -890,9 +856,7 @@ def test_dl_atalho_abrir_pasta_delegado_sem_pastas_nao_inventa_raiz(
     assert "item delegado" in saida.out.splitlines()[-1]
 
 
-def test_sessao_externa_nao_abre_e_json_leva_pastas(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_sessao_externa_nao_abre_e_json_leva_pastas(tidal_falso, tmp_path, monkeypatch, capsys):
     # Delegado não abre (o pai abre no fim); o JSON interno leva os
     # destinos efetivos p/ ele abrir a pasta certa.
     destino = tmp_path / "videos"
@@ -902,11 +866,7 @@ def test_sessao_externa_nao_abre_e_json_leva_pastas(
     destinos = _preparar_abrir(monkeypatch)
     monkeypatch.setenv("ULTRA_DL_FILA_SESSAO", "1")
     monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "1/1")
-    codigo = asyncio.run(
-        cli.async_main(
-            ["dl", "--atalho", "--atalho-json", "--abrir-pasta", T_VIDEO]
-        )
-    )
+    codigo = asyncio.run(cli.async_main(["dl", "--atalho", "--atalho-json", "--abrir-pasta", T_VIDEO]))
     assert codigo == 0
     assert destinos == []
     linhas = [linha for linha in capsys.readouterr().out.splitlines() if linha.strip()]
@@ -936,9 +896,7 @@ def _falhar_na_fila(link, **kwargs):
     f.falhar(item, "tempo esgotado (rede)")
 
 
-def test_terminal_fila_abrir_pasta_delegado_devolve_pastas_ao_pai(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_terminal_fila_abrir_pasta_delegado_devolve_pastas_ao_pai(tidal_falso, tmp_path, monkeypatch, capsys):
     # Terminal (sem Atalho): `dl @fila --abrir-pasta` com item do Qobuz
     # captura o JSON interno do delegado e o pai abre o destino
     # efetivo dele uma vez -- antes o delegado não recebia a opção nem
@@ -970,7 +928,8 @@ def test_terminal_fila_baixar_abrir_pasta_nativo_e_delegado_dedup_subpasta(
     album_t = tmp_path / "downloads" / "Art - Disco"
     album_t.mkdir(parents=True)
     _qobuz_falso(
-        tmp_path, monkeypatch,
+        tmp_path,
+        monkeypatch,
         pastas=[str(album_q), str(album_q / "CD 1"), str(videos_q), str(album_q)],
     )
     _TidalFalso.cenarios = {T_ALBUM: ("album", "Disco", 2, 0)}
@@ -979,18 +938,12 @@ def test_terminal_fila_baixar_abrir_pasta_nativo_e_delegado_dedup_subpasta(
     f = fila.Fila()
     f.adicionar(Q1)
     f.adicionar(T_ALBUM)
-    assert asyncio.run(
-        cli.async_main(["fila", "baixar", "--abrir-pasta"])
-    ) == 0
-    assert sorted(destinos) == sorted(
-        [str(album_q), str(videos_q), str(album_t)]
-    )
+    assert asyncio.run(cli.async_main(["fila", "baixar", "--abrir-pasta"])) == 0
+    assert sorted(destinos) == sorted([str(album_q), str(videos_q), str(album_t)])
     capsys.readouterr()
 
 
-def test_abrir_pasta_flag_do_item_escopo_so_dele_fila_e_retry(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_abrir_pasta_flag_do_item_escopo_so_dele_fila_e_retry(tidal_falso, tmp_path, monkeypatch, capsys):
     # Flag guardada num item delegado abre SÓ as pastas dele: outro
     # delegado sem flag e o nativo da mesma rodada não abrem (antes o
     # indicador único abria as pastas de todos os itens do retry).
@@ -1000,7 +953,8 @@ def test_abrir_pasta_flag_do_item_escopo_so_dele_fila_e_retry(
     for pasta in (pasta_q1, pasta_q2, pasta_t):
         pasta.mkdir(parents=True)
     _qobuz_falso(
-        tmp_path, monkeypatch,
+        tmp_path,
+        monkeypatch,
         pastas={"abc123": [str(pasta_q1)], "def456": [str(pasta_q2)]},
     )
     _TidalFalso.cenarios = {T_ALBUM: ("album", "Disco", 2, 0)}
@@ -1025,9 +979,7 @@ def test_abrir_pasta_flag_do_item_escopo_so_dele_fila_e_retry(
     assert_so_resumo(saida.out)
 
 
-def test_abrir_pasta_sinal_do_dono_escopo_so_dele(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_abrir_pasta_sinal_do_dono_escopo_so_dele(tidal_falso, tmp_path, monkeypatch, capsys):
     # Config do perfil do dono (`abrir_pasta = true` lá): o JSON do
     # delegado sinaliza o pedido e o pai abre só as pastas dele,
     # mesmo sem flag na rodada nem no item.
@@ -1047,15 +999,11 @@ def test_abrir_pasta_sinal_do_dono_escopo_so_dele(
     assert_so_resumo(capsys.readouterr().out)
 
 
-def test_terminal_abrir_pasta_outro_perfil_e_no_processo(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_terminal_abrir_pasta_outro_perfil_e_no_processo(tidal_falso, tmp_path, monkeypatch, capsys):
     # Outro perfil (subprocesso): destino efetivo do perfil do item.
     pasta_perfil = tmp_path / "casa" / "Art - Disco"
     pasta_perfil.mkdir(parents=True)
-    _qobuz_falso(
-        tmp_path, monkeypatch, pastas=[str(pasta_perfil)], programa="tidal"
-    )
+    _qobuz_falso(tmp_path, monkeypatch, pastas=[str(pasta_perfil)], programa="tidal")
     destinos = _preparar_abrir(monkeypatch)
     fila.Fila().adicionar(T_ALBUM, perfil="casa")
     assert asyncio.run(cli.async_main(["dl", "@fila", "--abrir-pasta"])) == 0
@@ -1073,16 +1021,31 @@ def test_terminal_abrir_pasta_outro_perfil_e_no_processo(
 
     async def async_main(argv):
         print("banner do dono")
-        print(json.dumps({
-            "ok": True, "programa": "qobuz", "novas": 1, "falhas": 0,
-            "pastas": [str(pasta_processo)],
-            "itens": [{
-                "programa": "qobuz", "tipo": "Faixa",
-                "nome": "Artista — Solta", "novas": 1, "puladas": 0,
-                "prontas": 1, "total": 1, "falhas": 0, "ok": True,
-                "pastas": [str(pasta_processo)],
-            }],
-        }))
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "programa": "qobuz",
+                    "novas": 1,
+                    "falhas": 0,
+                    "pastas": [str(pasta_processo)],
+                    "itens": [
+                        {
+                            "programa": "qobuz",
+                            "tipo": "Faixa",
+                            "nome": "Artista — Solta",
+                            "novas": 1,
+                            "puladas": 0,
+                            "prontas": 1,
+                            "total": 1,
+                            "falhas": 0,
+                            "ok": True,
+                            "pastas": [str(pasta_processo)],
+                        }
+                    ],
+                }
+            )
+        )
         return 0
 
     cli_modulo.async_main = async_main
@@ -1107,9 +1070,7 @@ def test_terminal_abrir_pasta_outro_perfil_e_no_processo(
         ["fila", "retry", "--atalho", "--abrir-pasta"],
     ],
 )
-def test_retry_sem_falhos_abrir_pasta_nao_abre_raiz(
-    tidal_falso, tmp_path, monkeypatch, capsys, argv
-):
+def test_retry_sem_falhos_abrir_pasta_nao_abre_raiz(tidal_falso, tmp_path, monkeypatch, capsys, argv):
     # Sem falho p/ repetir, nada baixou: não abre a raiz configurada.
     (tmp_path / "downloads").mkdir(parents=True, exist_ok=True)
     destinos = _preparar_abrir(monkeypatch)
@@ -1118,10 +1079,7 @@ def test_retry_sem_falhos_abrir_pasta_nao_abre_raiz(
     saida = capsys.readouterr()
     # `retry` puro sem falho cai no retry da sentinela (comportamento
     # antigo); as outras portas dizem o texto da fila. Nenhuma abre.
-    assert (
-        fila.SEM_FALHA in saida.out
-        or "Nenhuma faixa pendente" in saida.out
-    )
+    assert fila.SEM_FALHA in saida.out or "Nenhuma faixa pendente" in saida.out
     assert saida.err == ""
 
 
@@ -1134,9 +1092,7 @@ def test_retry_sem_falhos_abrir_pasta_nao_abre_raiz(
         ["fila", "baixar", "--atalho", "--abrir-pasta"],
     ],
 )
-def test_fila_vazia_abrir_pasta_nao_abre_raiz(
-    tidal_falso, tmp_path, monkeypatch, capsys, argv
-):
+def test_fila_vazia_abrir_pasta_nao_abre_raiz(tidal_falso, tmp_path, monkeypatch, capsys, argv):
     (tmp_path / "downloads").mkdir(parents=True, exist_ok=True)
     destinos = _preparar_abrir(monkeypatch)
     assert asyncio.run(cli.async_main(argv)) == 0
@@ -1144,9 +1100,7 @@ def test_fila_vazia_abrir_pasta_nao_abre_raiz(
     capsys.readouterr()
 
 
-def test_delegado_sem_pastas_avisa_mesmo_abrindo_outros(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_delegado_sem_pastas_avisa_mesmo_abrindo_outros(tidal_falso, tmp_path, monkeypatch, capsys):
     # Rodada pede abrir, nativo abre, delegado (dono antigo, sem
     # ``pastas`` no JSON) não some em silêncio: aviso dobrado no
     # resumo, sem abrir a raiz como se fosse o destino dele.
@@ -1159,9 +1113,7 @@ def test_delegado_sem_pastas_avisa_mesmo_abrindo_outros(
     f = fila.Fila()
     f.adicionar(Q1)
     f.adicionar(T_ALBUM)
-    assert asyncio.run(
-        cli.async_main(["dl", "--atalho", "@fila", "--abrir-pasta"])
-    ) == 0
+    assert asyncio.run(cli.async_main(["dl", "--atalho", "@fila", "--abrir-pasta"])) == 0
     assert destinos == [str(pasta_t)]
     saida = capsys.readouterr()
     assert_so_resumo(saida.out)
@@ -1189,12 +1141,14 @@ def test_destinos_abrir_pasta_dedup_subpasta_e_fallback(tmp_path):
     )
     assert destinos == [str(album)]  # subpasta colapsa no álbum
     # Sem destino conhecido e sem tag-only: não inventa a raiz.
-    assert cli._destinos_abrir_pasta(
-        [], [], settings, sessao_ok=True, pedido_rodada=True
-    ) == []
+    assert cli._destinos_abrir_pasta([], [], settings, sessao_ok=True, pedido_rodada=True) == []
     # Tag-only (não emite lançamento): raiz da rodada é o destino.
     assert cli._destinos_abrir_pasta(
-        [], [], settings, sessao_ok=True, pedido_rodada=True,
+        [],
+        [],
+        settings,
+        sessao_ok=True,
+        pedido_rodada=True,
         permitir_fallback=True,
     ) == [str(tmp_path / "downloads")]
 
@@ -1204,18 +1158,19 @@ def test_pede_abrir_pasta_flag_guardada_e_detalhe_json(tmp_path):
     assert fila.pede_abrir_pasta(["--qualidade=alta", "--abrir-p"])
     assert not fila.pede_abrir_pasta(["--sem-videos", "--ab"])
     assert not fila.pede_abrir_pasta([])
-    detalhe = fila.detalhe_do_json({
-        "ok": True, "abrir_pasta": True,
-        "pastas": [str(tmp_path / "a")],
-        "itens": [{"nome": "Art — Disco", "pastas": [str(tmp_path / "a")]}],
-    })
+    detalhe = fila.detalhe_do_json(
+        {
+            "ok": True,
+            "abrir_pasta": True,
+            "pastas": [str(tmp_path / "a")],
+            "itens": [{"nome": "Art — Disco", "pastas": [str(tmp_path / "a")]}],
+        }
+    )
     assert detalhe["abrir_pasta"] is True
     assert detalhe["pastas"] == [str(tmp_path / "a")]
 
 
-def test_terminal_abrir_pasta_item_proprio_no_processo_escopo(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_terminal_abrir_pasta_item_proprio_no_processo_escopo(tidal_falso, tmp_path, monkeypatch, capsys):
     # Item Tidal com flag guardada delega a si mesmo; no processo
     # (a-Shell) o filho em sessão externa não abre nem limpa o
     # registro do pai, que abre só a pasta dele no fim.
@@ -1260,14 +1215,10 @@ def test_registro_destinos_externos_escopo_e_sem_pasta(tmp_path):
     atalho_mod.limpar_destinos_externos()
     try:
         atalho_mod.registrar_destinos_externos([str(tmp_path / "a")])
-        atalho_mod.registrar_destinos_externos(
-            [str(tmp_path / "b")], abrir=True
-        )
+        atalho_mod.registrar_destinos_externos([str(tmp_path / "b")], abrir=True)
         # Falhou sem baixar: sem pasta não vira aviso.
         atalho_mod.registrar_destinos_externos([], abrir=True, esperado=False)
-        todos, so_abrir, sem_pasta, sem_pasta_abrir = (
-            atalho_mod.destinos_externos()
-        )
+        todos, so_abrir, sem_pasta, sem_pasta_abrir = atalho_mod.destinos_externos()
         assert todos == [str(tmp_path / "a"), str(tmp_path / "b")]
         assert so_abrir == [str(tmp_path / "b")]
         assert sem_pasta is False and sem_pasta_abrir is False
@@ -1292,7 +1243,10 @@ def test_discografia_delegada_abrir_pasta_falha_sem_evento_fica_p_retry(
     pasta = tmp_path / "casa" / "Art - Um"
     pasta.mkdir(parents=True)
     _qobuz_falso(
-        tmp_path, monkeypatch, pastas=[str(pasta)], programa="tidal",
+        tmp_path,
+        monkeypatch,
+        pastas=[str(pasta)],
+        programa="tidal",
         discografia_falha=True,
     )
     destinos = _preparar_abrir(monkeypatch)
@@ -1315,10 +1269,18 @@ def test_resumo_falha_sem_evento_e_ok_real_separado_do_codigo():
             events.faixa(f"/m/{nome}", 1, "t1", "A", "Art", "concluido")
             events.faixa(f"/m/{nome}", 2, "t2", "B", "Art", "concluido")
             events.lancamento_concluido(
-                f"/m/{nome}", True, pastas=[f"/m/{nome}"], tipo="album",
-                titulo=nome, artista="Art", resumo={
-                    "total": 2, "concluidas": 2, "puladas": 0,
-                    "falhas": 0, "pendentes": 0,
+                f"/m/{nome}",
+                True,
+                pastas=[f"/m/{nome}"],
+                tipo="album",
+                titulo=nome,
+                artista="Art",
+                resumo={
+                    "total": 2,
+                    "concluidas": 2,
+                    "puladas": 0,
+                    "falhas": 0,
+                    "pendentes": 0,
                 },
                 faixas_novas=2,
             )
@@ -1342,10 +1304,13 @@ def test_resumo_falha_sem_evento_e_ok_real_separado_do_codigo():
         events.lancamento_iniciado("/m/Um", "album", "Um", "Art", "1", 1)
         events.faixa("/m/Um", 1, "t1", "A", "Art", "concluido")
         events.lancamento_concluido(
-            "/m/Um", True, pastas=["/m/Um"], tipo="album", titulo="Um",
+            "/m/Um",
+            True,
+            pastas=["/m/Um"],
+            tipo="album",
+            titulo="Um",
             artista="Art",
-            resumo={"total": 1, "concluidas": 1, "puladas": 0,
-                    "falhas": 0, "pendentes": 0},
+            resumo={"total": 1, "concluidas": 1, "puladas": 0, "falhas": 0, "pendentes": 0},
             faixas_novas=1,
         )
         _texto, dados_b = b.resumo(ok=False)
@@ -1364,8 +1329,13 @@ def test_core_discografia_registra_album_falho_antes_do_evento():
 
     def album(i, titulo):
         return types.SimpleNamespace(
-            id=i, title=titulo, full_title=titulo, album_artist="Art",
-            release_date="2020-01-01", label="", version="",
+            id=i,
+            title=titulo,
+            full_title=titulo,
+            album_artist="Art",
+            release_date="2020-01-01",
+            label="",
+            version="",
         )
 
     albuns = [album(1, "Um"), album(2, "Dois"), album(3, "Três")]
@@ -1387,18 +1357,25 @@ def test_core_discografia_registra_album_falho_antes_do_evento():
             events.lancamento_iniciado(pasta, "album", str(album_id), "Art", album_id, 1)
             events.faixa(pasta, 1, "t1", "A", "Art", "concluido")
             events.lancamento_concluido(
-                pasta, True, pastas=[pasta], tipo="album",
-                titulo=str(album_id), artista="Art",
-                resumo={"total": 1, "concluidas": 1, "puladas": 0,
-                        "falhas": 0, "pendentes": 0},
+                pasta,
+                True,
+                pastas=[pasta],
+                tipo="album",
+                titulo=str(album_id),
+                artista="Art",
+                resumo={"total": 1, "concluidas": 1, "puladas": 0, "falhas": 0, "pendentes": 0},
                 faixas_novas=1,
             )
             return types.SimpleNamespace(ok=True)
 
     tidal = object.__new__(TidalDL)
     tidal.settings = types.SimpleNamespace(
-        smart_discography=False, albums_only=False, blacklist="",
-        filter_label="", since="", before="",
+        smart_discography=False,
+        albums_only=False,
+        blacklist="",
+        filter_label="",
+        since="",
+        before="",
     )
     tidal._need = lambda: (Api(), Dl())
     # Prefetch usa api.get_album_with_items: o erro do álbum 3 nasce lá.
@@ -1422,10 +1399,7 @@ def test_core_discografia_registra_album_falho_antes_do_evento():
     assert ok is False
     assert dados["ok"] is False and dados["falhas"] == 1
     assert dados["parcial"] is True
-    assert any(
-        item["nome"] == "Art — Três" and not item["ok"]
-        for item in dados["itens"]
-    )
+    assert any(item["nome"] == "Art — Três" and not item["ok"] for item in dados["itens"])
 
 
 def test_deduplicar_pastas_resolve_uma_vez_por_pasta(tmp_path, monkeypatch):
@@ -1457,14 +1431,10 @@ def test_deduplicar_pastas_resolve_uma_vez_por_pasta(tmp_path, monkeypatch):
     assert len(destinos) == 501
     assert chamadas[0] <= 501
     album = tmp_path / "albuns" / "Art - Disco 000"
-    assert utils.deduplicar_pastas(
-        [str(album / "CD 1"), str(album), str(album)]
-    ) == [str(album)]
+    assert utils.deduplicar_pastas([str(album / "CD 1"), str(album), str(album)]) == [str(album)]
 
 
-def test_tag_only_fila_local_e_delegado_abre_as_duas_raizes(
-    tidal_falso, tmp_path, monkeypatch, capsys
-):
+def test_tag_only_fila_local_e_delegado_abre_as_duas_raizes(tidal_falso, tmp_path, monkeypatch, capsys):
     # --tag-only --abrir-pasta: item local (perfil ativo, sem evento de
     # lançamento) + delegado de outro programa: as DUAS raízes abrem.
     raiz_local = tmp_path / "downloads"
@@ -1477,17 +1447,13 @@ def test_tag_only_fila_local_e_delegado_abre_as_duas_raizes(
     f = fila.Fila()
     f.adicionar(T_ALBUM)
     f.adicionar(Q1)
-    assert asyncio.run(
-        cli.async_main(["dl", "@fila", "--tag-only", "--abrir-pasta"])
-    ) == 0
+    assert asyncio.run(cli.async_main(["dl", "@fila", "--tag-only", "--abrir-pasta"])) == 0
     assert sorted(destinos) == sorted([str(raiz_local), str(pasta_q)])
     capsys.readouterr()
     # Só delegado: a raiz local NÃO abre junto.
     destinos.clear()
     fila.Fila().adicionar(Q1)
-    assert asyncio.run(
-        cli.async_main(["dl", "@fila", "--tag-only", "--abrir-pasta"])
-    ) == 0
+    assert asyncio.run(cli.async_main(["dl", "@fila", "--tag-only", "--abrir-pasta"])) == 0
     assert destinos == [str(pasta_q)]
     capsys.readouterr()
 
@@ -1502,11 +1468,15 @@ def test_comando_manual_caminho_windows_intacto(monkeypatch):
     assert fila.comando_do_programa("tidal") == [caminho]
     com_espaco = r'"C:\Program Files\tdl\tdl.exe" --perfil casa'
     assert fila._dividir_comando_manual(com_espaco, windows=True) == [
-        r"C:\Program Files\tdl\tdl.exe", "--perfil", "casa",
+        r"C:\Program Files\tdl\tdl.exe",
+        "--perfil",
+        "casa",
     ]
-    assert fila._dividir_comando_manual(
-        "/usr/bin/tdl --perfil casa", windows=False
-    ) == ["/usr/bin/tdl", "--perfil", "casa"]
+    assert fila._dividir_comando_manual("/usr/bin/tdl --perfil casa", windows=False) == [
+        "/usr/bin/tdl",
+        "--perfil",
+        "casa",
+    ]
 
 
 def test_tag_only_fila_mista_so_videos_guardado_abre_raiz_audio_e_delegado(
@@ -1528,9 +1498,7 @@ def test_tag_only_fila_mista_so_videos_guardado_abre_raiz_audio_e_delegado(
     f = fila.Fila()
     f.adicionar(T_ALBUM, flags=["--so-videos"])
     f.adicionar(Q1)
-    assert asyncio.run(
-        cli.async_main(["dl", "@fila", "--tag-only", "--abrir-pasta"])
-    ) == 0
+    assert asyncio.run(cli.async_main(["dl", "@fila", "--tag-only", "--abrir-pasta"])) == 0
     assert sorted(destinos) == sorted([str(raiz_audio), str(pasta_q)])
     assert str(raiz_video) not in destinos
     capsys.readouterr()
@@ -1552,8 +1520,12 @@ def test_destinos_abrir_pasta_fallback_tag_only_e_raiz_audio(tmp_path):
         so_videos=True,
     )
     assert cli._destinos_abrir_pasta(
-        [], [], settings,
-        sessao_ok=True, pedido_rodada=True, permitir_fallback=True,
+        [],
+        [],
+        settings,
+        sessao_ok=True,
+        pedido_rodada=True,
+        permitir_fallback=True,
     ) == [str(raiz_audio)]
 
 
@@ -1570,20 +1542,38 @@ def test_delegado_sem_metadados_total_zero_explicito_nao_infla_resumo():
             "ok": False,
             "itens": [
                 {
-                    "programa": "qobuz", "tipo": "Álbum", "nome": "Art — Um",
-                    "novas": 4, "puladas": 0, "prontas": 4, "total": 4,
-                    "falhas": 0, "parcial": False, "ok": True,
-                    "motivo": "", "faltaram": [],
+                    "programa": "qobuz",
+                    "tipo": "Álbum",
+                    "nome": "Art — Um",
+                    "novas": 4,
+                    "puladas": 0,
+                    "prontas": 4,
+                    "total": 4,
+                    "falhas": 0,
+                    "parcial": False,
+                    "ok": True,
+                    "motivo": "",
+                    "faltaram": [],
                 },
                 {
-                    "programa": "qobuz", "tipo": "Álbum", "nome": "Art — Dois",
-                    "novas": 0, "puladas": 0, "prontas": 0, "total": 0,
-                    "falhas": 1, "parcial": False, "ok": False,
+                    "programa": "qobuz",
+                    "tipo": "Álbum",
+                    "nome": "Art — Dois",
+                    "novas": 0,
+                    "puladas": 0,
+                    "prontas": 0,
+                    "total": 0,
+                    "falhas": 1,
+                    "parcial": False,
+                    "ok": False,
                     "motivo": "erro inesperado: indisponível",
-                    "faltaram": [{
-                        "numero": "", "titulo": "Art — Dois",
-                        "motivo": "erro inesperado: indisponível",
-                    }],
+                    "faltaram": [
+                        {
+                            "numero": "",
+                            "titulo": "Art — Dois",
+                            "motivo": "erro inesperado: indisponível",
+                        }
+                    ],
                 },
             ],
         },
@@ -1603,16 +1593,28 @@ def test_delegado_total_omitido_infere_e_zero_explicito_preserva():
     # detalhe da fila; zero explícito nunca vira prontas+falhas.
     a = atalho_mod.Atalho(com_json=True)
     a.registrar_delegado(
-        "qobuz", Q1,
-        {"itens": [{
-            "programa": "qobuz", "tipo": "Álbum", "nome": "Art — Um",
-            "novas": 2, "puladas": 1, "prontas": 3,
-            "falhas": 1, "ok": False, "faltaram": [],
-        }]},
+        "qobuz",
+        Q1,
+        {
+            "itens": [
+                {
+                    "programa": "qobuz",
+                    "tipo": "Álbum",
+                    "nome": "Art — Um",
+                    "novas": 2,
+                    "puladas": 1,
+                    "prontas": 3,
+                    "falhas": 1,
+                    "ok": False,
+                    "faltaram": [],
+                }
+            ]
+        },
         False,
     )
     a.registrar_delegado(
-        "qobuz", "https://play.qobuz.com/album/def456",
+        "qobuz",
+        "https://play.qobuz.com/album/def456",
         {"novas": 1, "puladas": 0, "prontas": 1, "falhas": 1, "ok": False},
         False,
     )
@@ -1621,21 +1623,32 @@ def test_delegado_total_omitido_infere_e_zero_explicito_preserva():
 
     sem_metadados = {
         "ok": False,
-        "itens": [{
-            "nome": "Art — Dois", "novas": 2, "puladas": 0, "prontas": 2,
-            "total": 0, "falhas": 1, "ok": False,
-            "faltaram": [{"numero": "", "titulo": "Art — Dois",
-                          "motivo": "indisponível"}],
-        }],
+        "itens": [
+            {
+                "nome": "Art — Dois",
+                "novas": 2,
+                "puladas": 0,
+                "prontas": 2,
+                "total": 0,
+                "falhas": 1,
+                "ok": False,
+                "faltaram": [{"numero": "", "titulo": "Art — Dois", "motivo": "indisponível"}],
+            }
+        ],
     }
     assert fila.detalhe_do_json(sem_metadados)["total"] == 0
     omitido = {
         "ok": False,
-        "itens": [{
-            "nome": "Art — Dois", "novas": 2, "puladas": 0, "prontas": 2,
-            "falhas": 1, "ok": False,
-            "faltaram": [{"numero": "03", "titulo": "Três",
-                          "motivo": "tempo esgotado"}],
-        }],
+        "itens": [
+            {
+                "nome": "Art — Dois",
+                "novas": 2,
+                "puladas": 0,
+                "prontas": 2,
+                "falhas": 1,
+                "ok": False,
+                "faltaram": [{"numero": "03", "titulo": "Três", "motivo": "tempo esgotado"}],
+            }
+        ],
     }
     assert fila.detalhe_do_json(omitido)["total"] == 3

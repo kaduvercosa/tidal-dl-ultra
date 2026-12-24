@@ -82,9 +82,7 @@ def test_notificar_le_saida_utf8(monkeypatch):
         chamadas.append(kwargs)
         return Resultado()
 
-    assert plataforma.notificar(
-        "Título 🎵", "mensagem", habilitado=True, runner=runner
-    ) in (True, False)
+    assert plataforma.notificar("Título 🎵", "mensagem", habilitado=True, runner=runner) in (True, False)
     if chamadas:  # sem comando de notificação neste sistema, nada roda
         assert chamadas[0]["encoding"] == "utf-8"
         assert chamadas[0]["errors"] == "replace"
@@ -105,9 +103,7 @@ def test_inspect_ffmpeg_le_stderr_utf8(monkeypatch):
         return Resultado()
 
     monkeypatch.setattr(inspect_data.subprocess, "run", run)
-    integridade, _volume, _cacheavel = inspect_data._passada_combinada(
-        "caminho/Canção 🎵.flac", 10
-    )
+    integridade, _volume, _cacheavel = inspect_data._passada_combinada("caminho/Canção 🎵.flac", 10)
     assert integridade["ok"] is True
     assert chamadas[0]["encoding"] == "utf-8"
     assert chamadas[0]["errors"] == "replace"

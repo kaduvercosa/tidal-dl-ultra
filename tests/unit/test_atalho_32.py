@@ -69,18 +69,14 @@ def test_etapa_vem_do_mapa_curto_e_desconhecida_nao_trunca():
         "Buscando letra",
         False,
     )
-    assert atalho.classificar_etapa("Consultando Apple Music p/ capa")[1] == (
-        "Consultando Apple · capa"
-    )
+    assert atalho.classificar_etapa("Consultando Apple Music p/ capa")[1] == ("Consultando Apple · capa")
     assert atalho.classificar_etapa("Gravando tags e capa")[1] == "Gravando tags"
     assert atalho.classificar_etapa("nova tentativa em 18 s") == (
         "esperando",
         "Nova tentativa em 18 s",
         True,
     )
-    assert atalho.classificar_etapa("Tidal lento, tentativa 2/5")[1] == (
-        "⚠ Tidal lento · tenta 2/5"
-    )
+    assert atalho.classificar_etapa("Tidal lento, tentativa 2/5")[1] == ("⚠ Tidal lento · tenta 2/5")
     assert atalho.classificar_etapa("linha qualquer do terminal " * 5) == ("", "", False)
 
 
@@ -227,9 +223,7 @@ def test_parcial_delegado_codigo_1_agrega_json_com_nome():
                 "prontas": 12,
                 "total": 13,
                 "falhas": 1,
-                "faltaram": [
-                    {"numero": "07", "titulo": "Hootie Frutti", "motivo": "timeout"}
-                ],
+                "faltaram": [{"numero": "07", "titulo": "Hootie Frutti", "motivo": "timeout"}],
                 "motivo": "tempo esgotado (rede)",
                 "parcial": True,
                 "ok": False,
@@ -342,9 +336,21 @@ def test_delegado_antigo_sem_total_nao_esconde_parcial():
     a.registrar_delegado(
         "qobuz",
         "https://play.qobuz.com/album/abc",
-        {"ok": True, "novas": 4, "falhas": 0, "itens": [
-            {"programa": "qobuz", "tipo": "Álbum", "nome": "Q — Disco",
-             "novas": 4, "falhas": 0, "ok": True}]},
+        {
+            "ok": True,
+            "novas": 4,
+            "falhas": 0,
+            "itens": [
+                {
+                    "programa": "qobuz",
+                    "tipo": "Álbum",
+                    "nome": "Q — Disco",
+                    "novas": 4,
+                    "falhas": 0,
+                    "ok": True,
+                }
+            ],
+        },
         True,
     )
     events.lancamento_iniciado("/m/W", "album", "WILD", "KATSEYE", "1", 2)
@@ -363,11 +369,31 @@ def test_discografia_parcial_conta_como_parcial_na_fila():
     a.registrar_delegado(
         "tidal",
         "https://tidal.com/artist/9",
-        {"ok": False, "itens": [
-            {"programa": "tidal", "tipo": "Álbum", "nome": "Art — Um",
-             "novas": 0, "prontas": 0, "total": 1, "falhas": 1, "ok": False},
-            {"programa": "tidal", "tipo": "Álbum", "nome": "Art — Dois",
-             "novas": 1, "prontas": 1, "total": 1, "falhas": 0, "ok": True}]},
+        {
+            "ok": False,
+            "itens": [
+                {
+                    "programa": "tidal",
+                    "tipo": "Álbum",
+                    "nome": "Art — Um",
+                    "novas": 0,
+                    "prontas": 0,
+                    "total": 1,
+                    "falhas": 1,
+                    "ok": False,
+                },
+                {
+                    "programa": "tidal",
+                    "tipo": "Álbum",
+                    "nome": "Art — Dois",
+                    "novas": 1,
+                    "prontas": 1,
+                    "total": 1,
+                    "falhas": 0,
+                    "ok": True,
+                },
+            ],
+        },
         False,
     )
     a.registrar_link_falho("https://tidal.com/artist/9", "tidal")
@@ -380,13 +406,21 @@ def test_discografia_parcial_conta_como_parcial_na_fila():
     events.lancamento_iniciado("/m/Um", "album", "Um", "Art", "1", 1)
     events.faixa("/m/Um", 1, "t1", "Um", "Art", "falha", "timeout")
     events.lancamento_concluido(
-        "/m/Um", False, tipo="album", titulo="Um", artista="Art",
+        "/m/Um",
+        False,
+        tipo="album",
+        titulo="Um",
+        artista="Art",
         resumo={"total": 1, "concluidas": 0, "puladas": 0, "falhas": 1},
         faixas_novas=0,
     )
     events.lancamento_iniciado("/m/Dois", "album", "Dois", "Art", "2", 2)
     events.lancamento_concluido(
-        "/m/Dois", True, tipo="album", titulo="Dois", artista="Art",
+        "/m/Dois",
+        True,
+        tipo="album",
+        titulo="Dois",
+        artista="Art",
         resumo={"total": 2, "concluidas": 0, "puladas": 2, "falhas": 0},
         faixas_novas=0,
     )
@@ -401,14 +435,22 @@ def test_album_descartado_por_filtro_nao_conta_como_pronto():
     a.definir_link(1, 1, 0)
     events.lancamento_iniciado("/m/Um", "album", "Um", "Art", "1", 1)
     events.lancamento_concluido(
-        "/m/Um", True, tipo="album", titulo="Um", artista="Art",
+        "/m/Um",
+        True,
+        tipo="album",
+        titulo="Um",
+        artista="Art",
         resumo={"total": 1, "concluidas": 1, "puladas": 1, "descartadas": 1, "falhas": 0},
         faixas_novas=0,
     )
     events.lancamento_iniciado("/m/Dois", "album", "Dois", "Art", "2", 1)
     events.faixa("/m/Dois", 1, "t2", "Dois", "Art", "falha", "indisponível na região")
     events.lancamento_concluido(
-        "/m/Dois", False, tipo="album", titulo="Dois", artista="Art",
+        "/m/Dois",
+        False,
+        tipo="album",
+        titulo="Dois",
+        artista="Art",
         resumo={"total": 1, "concluidas": 0, "puladas": 0, "falhas": 1},
         faixas_novas=0,
     )
@@ -423,7 +465,11 @@ def test_descartadas_nao_inflam_total_do_parcial():
     a = _novo()
     events.lancamento_iniciado("/m/Fora", "album", "Fora", "Art", "1", 10)
     events.lancamento_concluido(
-        "/m/Fora", True, tipo="album", titulo="Fora", artista="Art",
+        "/m/Fora",
+        True,
+        tipo="album",
+        titulo="Fora",
+        artista="Art",
         resumo={"total": 10, "concluidas": 10, "puladas": 10, "descartadas": 10, "falhas": 0},
         faixas_novas=0,
     )

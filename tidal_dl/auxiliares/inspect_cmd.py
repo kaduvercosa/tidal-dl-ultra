@@ -1297,8 +1297,11 @@ async def _analisar_arquivo_async(caminho: Any, completo: Any, espectro: Any, fa
         if falar:
             ui.step("Analisando o espectro de áudio (pode levar alguns segundos)...")
         genuinidade = await executores.rodar(
-            "scan", _checar_genuinidade, caminho,
-            detalhes.get("_sample_rate"), detalhes.get("_duracao_s"),
+            "scan",
+            _checar_genuinidade,
+            caminho,
+            detalhes.get("_sample_rate"),
+            detalhes.get("_duracao_s"),
         )
     return detalhes, genuinidade
 

@@ -77,8 +77,7 @@ async def _obter_json(url: str, params: Optional[dict] = None, *, proxy: str = "
         except ValueError:  # 3.16: porta inválida levanta no urlsplit
             host = "o serviço"
         raise ValueError(
-            f"Não consegui acessar {host} ({type(erro).__name__}). "
-            "Confira a internet (ou use --proxy)."
+            f"Não consegui acessar {host} ({type(erro).__name__}). Confira a internet (ou use --proxy)."
         ) from None
     if resposta.status_code in (401, 403):
         raise ValueError("Essa playlist é privada: só playlists públicas abrem por link.")

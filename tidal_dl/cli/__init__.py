@@ -1047,10 +1047,27 @@ def _opcoes_rodada(args) -> list[str]:
     from tidal_dl.cli.commands import build_parser
 
     fora = {
-        "help", "SOURCE", "command", "perfil", "atalho", "atalho_json",
-        "dry_run", "tag_only", "so_videos", "sem_videos", "albums_only",
-        "api_v2_download", "events_file", "on_complete", "on_error",
-        "on_finish", "webhook", "ntfy", "rescan", "abrir_pasta", "notificar",
+        "help",
+        "SOURCE",
+        "command",
+        "perfil",
+        "atalho",
+        "atalho_json",
+        "dry_run",
+        "tag_only",
+        "so_videos",
+        "sem_videos",
+        "albums_only",
+        "api_v2_download",
+        "events_file",
+        "on_complete",
+        "on_error",
+        "on_finish",
+        "webhook",
+        "ntfy",
+        "rescan",
+        "abrir_pasta",
+        "notificar",
     }
     parser = build_parser()
     dl = None
@@ -1119,14 +1136,15 @@ def _sem_herdadas_conflitantes(herdadas: list[str], flags_item: list[str]) -> li
     definidos = {grupo(str(flag).partition("=")[0]) for flag in flags_item} - {""}
     if not definidos:
         return herdadas
-    return [
-        opcao for opcao in herdadas
-        if grupo(opcao.partition("=")[0]) not in definidos
-    ]
+    return [opcao for opcao in herdadas if grupo(opcao.partition("=")[0]) not in definidos]
 
 
 def _contexto_fila(
-    tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False,
+    tidal: TidalDL,
+    fila_obj,
+    modo,
+    *,
+    include_eps: bool = False,
     opcoes_rodada: list[str] | None = None,
 ):
     """``(baixar_item, total_problemas, detalhes, duracoes)`` da fila.
@@ -1177,27 +1195,31 @@ def _contexto_fila(
             return
         # Faixas vêm na pasta de trabalho (ou subpasta de disco) e a
         # conclusão na pasta final: correlaciona p/ não somar duas vezes.
-        nome_ev = " — ".join(
-            x for x in (str(ev.get("artista") or ""), str(ev.get("titulo") or "")) if x
-        )
+        nome_ev = " — ".join(x for x in (str(ev.get("artista") or ""), str(ev.get("titulo") or "")) if x)
         chave_pasta = pasta
         if pasta not in coletor:
             for existente, registro in coletor.items():
                 if pasta.startswith(existente + "/") or existente.startswith(pasta + "/"):
                     chave_pasta = existente
                     break
-                if (
-                    ev.get("evento") == "lancamento_concluido"
-                    and nome_ev
-                    and registro.get("nome") == nome_ev
-                ):
+                if ev.get("evento") == "lancamento_concluido" and nome_ev and registro.get("nome") == nome_ev:
                     chave_pasta = existente
                     break
-        lanc = coletor.setdefault(chave_pasta, {
-            "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0,
-            "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
-            "terminais": {}, "descartadas": 0,
-        })
+        lanc = coletor.setdefault(
+            chave_pasta,
+            {
+                "nome": "",
+                "tipo": "",
+                "novas": 0,
+                "ja_estavam": 0,
+                "total": 0,
+                "falhas": 0,
+                "faltaram": [],
+                "motivo": "",
+                "terminais": {},
+                "descartadas": 0,
+            },
+        )
         nome = " — ".join(x for x in (str(ev.get("artista") or ""), str(ev.get("titulo") or "")) if x)
         if nome and ev.get("evento") in ("lancamento_iniciado", "lancamento_concluido"):
             lanc["nome"] = nome
@@ -1225,15 +1247,21 @@ def _contexto_fila(
         if not coletor:
             return {}
         detalhe: dict = {
-            "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0, "prontas": 0,
-            "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
-            "completo": False, "login_expirado": False,
+            "nome": "",
+            "tipo": "",
+            "novas": 0,
+            "ja_estavam": 0,
+            "prontas": 0,
+            "total": 0,
+            "falhas": 0,
+            "faltaram": [],
+            "motivo": "",
+            "completo": False,
+            "login_expirado": False,
         }
         for lanc in coletor.values():
             terminais = list(lanc["terminais"].values())
-            novas = lanc["novas"] or sum(
-                1 for t in terminais if t["situacao"] == "concluido" and t["nova"]
-            )
+            novas = lanc["novas"] or sum(1 for t in terminais if t["situacao"] == "concluido" and t["nova"])
             ja = max(
                 lanc["ja_estavam"] - lanc["descartadas"],
                 sum(1 for t in terminais if t["situacao"] == "pulada")
@@ -1242,7 +1270,8 @@ def _contexto_fila(
             )
             faltaram = [
                 {"numero": t["numero"], "titulo": t["titulo"], "motivo": t["motivo"]}
-                for t in terminais if t["situacao"] == "falha"
+                for t in terminais
+                if t["situacao"] == "falha"
             ]
             detalhe["novas"] += novas
             detalhe["ja_estavam"] += ja
@@ -1258,8 +1287,10 @@ def _contexto_fila(
         detalhe["prontas"] = detalhe["novas"] + detalhe["ja_estavam"]
         detalhe["completo"] = bool(
             len(coletor) == 1
-            and not detalhe["falhas"] and not detalhe["faltaram"]
-            and detalhe["total"] and detalhe["prontas"] >= detalhe["total"]
+            and not detalhe["falhas"]
+            and not detalhe["faltaram"]
+            and detalhe["total"]
+            and detalhe["prontas"] >= detalhe["total"]
         )
         return detalhe
 
@@ -1292,9 +1323,7 @@ def _contexto_fila(
         programa = item.dono if item is not None else (_fila.programa_do_link(link) or "tidal")
         perfil_item = item.perfil if item is not None else perfil_ativo
         nome_conhecido = (
-            fila_obj.nome_do_item(item)
-            if item is not None
-            else fila_obj.nome_do_link(link, rede=False)
+            fila_obj.nome_do_item(item) if item is not None else fila_obj.nome_do_link(link, rede=False)
         )
         flags_item = list(item.flags) if item is not None else []
         bloqueada = _fila.flag_que_nao_baixa(flags_item)
@@ -1308,11 +1337,7 @@ def _contexto_fila(
         # opções do item.
         selecao_item = {"--so-videos", "--sem-videos", "--albums-only"}
         try:
-            if (
-                programa == "tidal"
-                and perfil_item == perfil_ativo
-                and set(flags_item) <= selecao_item
-            ):
+            if programa == "tidal" and perfil_item == perfil_ativo and set(flags_item) <= selecao_item:
                 coletor.clear()
                 ajustes = {}
                 for flag, attr in (
@@ -1327,10 +1352,7 @@ def _contexto_fila(
                 try:
                     await baixar([link])
                     ajustes_sessao = getattr(tidal, "settings", None)
-                    if (
-                        getattr(ajustes_sessao, "tag_only", False)
-                        and problemas[0] == problemas_antes
-                    ):
+                    if getattr(ajustes_sessao, "tag_only", False) and problemas[0] == problemas_antes:
                         # --tag-only local não emite lançamento: a raiz
                         # de ÁUDIO do perfil ativo é o destino dele
                         # (tag-only só reaplica tags em música já
@@ -1345,9 +1367,7 @@ def _contexto_fila(
 
                         raiz_tag = ajustes_sessao.directory
                         if raiz_tag:
-                            _atalho_tag.registrar_destinos_externos(
-                                [raiz_tag], esperado=False
-                            )
+                            _atalho_tag.registrar_destinos_externos([raiz_tag], esperado=False)
                 finally:
                     # Nome/detalhe aprendidos ficam no item/cache: resumo
                     # e `listar` seguintes não caem no ID, e o parcial
@@ -1399,26 +1419,30 @@ def _contexto_fila(
             # Quem abre é o pai, uma vez no fim, deduplicado e com o
             # escopo do pedido; o delegado em sessão externa não abre.
             pedido_item = _fila.pede_abrir_pasta(flags_item)
-            pedido_rodada = bool(
-                getattr(getattr(tidal, "settings", None), "abrir_pasta", False)
-            )
+            pedido_rodada = bool(getattr(getattr(tidal, "settings", None), "abrir_pasta", False))
             capturar = modo is not None or retry or pedido_item or pedido_rodada
             try:
                 if _fila.sem_subprocesso():
                     resultado = await _fila.delegar_no_processo(
-                        link, programa, perfil=perfil_item,
+                        link,
+                        programa,
+                        perfil=perfil_item,
                         posicao=f"{indice}/{total}",
                         atalho=capturar,
-                        diretorio=fila_obj.dir, extra=extra_delegado,
+                        diretorio=fila_obj.dir,
+                        extra=extra_delegado,
                         modo=_fila.MODO_RETRY if retry else "",
                     )
                 else:
                     resultado = await asyncio.to_thread(
                         _fila.delegar,
-                        link, programa, perfil=perfil_item,
+                        link,
+                        programa,
+                        perfil=perfil_item,
                         posicao=f"{indice}/{total}",
                         atalho=capturar,
-                        diretorio=fila_obj.dir, extra=extra_delegado,
+                        diretorio=fila_obj.dir,
+                        extra=extra_delegado,
                         modo=_fila.MODO_RETRY if retry else "",
                     )
             finally:
@@ -1445,9 +1469,7 @@ def _contexto_fila(
                     fila_obj.guardar_detalhe(item, detalhe)
                 detalhes[id(item)] = detalhe
             if modo is not None:
-                modo.registrar_delegado(
-                    programa, link, resultado["dados"], resultado["ok"], nome_conhecido
-                )
+                modo.registrar_delegado(programa, link, resultado["dados"], resultado["ok"], nome_conhecido)
             if not resultado["ok"]:
                 raise RuntimeError(resultado["motivo"] or "delegação falhou")
         finally:
@@ -1461,8 +1483,10 @@ def _contexto_fila(
 
 
 async def _retry_fila(
-    tidal: TidalDL, somente: int | None = None,
-    *, opcoes_rodada: list[str] | None = None,
+    tidal: TidalDL,
+    somente: int | None = None,
+    *,
+    opcoes_rodada: list[str] | None = None,
 ) -> int:
     """`tidal-dl retry`/`fila retry`: baixa só o que faltou/falhou.
 
@@ -1503,14 +1527,15 @@ async def _retry_fila(
         nome = await asyncio.to_thread(fila_obj.nome_do_item, item, rede=True)
         falta = _fila.falta_conhecida(item)
         if modo is not None:
-            modo.definir_link(
-                posicao, total, total - posicao, retry=True, nome=nome, falta=falta
-            )
+            modo.definir_link(posicao, total, total - posicao, retry=True, nome=nome, falta=falta)
             return
         titulo = _fila.titulo_retry(posicao, total, nome)
         fila_obj.gravar_andamento(
-            titulo, _fila.titulo_falta(falta) if falta else nome,
-            modo=_fila.MODO_RETRY, programa=item.dono, posicao=f"{posicao}/{total}",
+            titulo,
+            _fila.titulo_falta(falta) if falta else nome,
+            modo=_fila.MODO_RETRY,
+            programa=item.dono,
+            posicao=f"{posicao}/{total}",
         )
         ui.info(titulo)
         if falta:
@@ -1518,7 +1543,10 @@ async def _retry_fila(
 
     try:
         resultado = await _fila.consumir_falhos(
-            baixar_falho, fila_obj, somente=somente, ao_link=ao_link,
+            baixar_falho,
+            fila_obj,
+            somente=somente,
+            ao_link=ao_link,
             problemas=total_problemas,
             detalhe_de=lambda item: detalhes.get(id(item), {}),
         )
@@ -1546,16 +1574,18 @@ async def _retry_fila(
         # Falho sem lançamento/delegado (login, dono ausente) entra no
         # bloco com nome e motivo; parcial já aparece no bloco dele.
         for item in resultado.falhos:
-            modo.registrar_link_falho(
-                item.link, item.dono, fila_obj.nome_do_item(item), item.motivo
-            )
+            modo.registrar_link_falho(item.link, item.dono, fila_obj.nome_do_item(item), item.motivo)
     else:
         ui.info(_fila.resumo_retry_texto(resultado, fila_obj, detalhes, duracoes))
     return resultado.codigo
 
 
 async def _baixar_fontes(
-    tidal: TidalDL, fontes: list[str], paths: dict, *, include_eps: bool = False,
+    tidal: TidalDL,
+    fontes: list[str],
+    paths: dict,
+    *,
+    include_eps: bool = False,
     opcoes_rodada: list[str] | None = None,
 ):
     """Baixa as fontes; com ``@fila``, esvazia a fila única compartilhada.
@@ -1683,9 +1713,11 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
     # baixa sem login neste perfil.
     from tidal_dl.auxiliares import fila as _fila_mod
 
-    fluxo_fila = command == "fila" or (
-        command == "dl" and _fila_mod.TOKEN in _expand_sources(getattr(args, "SOURCE", []))
-    ) or _retry_e_da_fila(command, args)
+    fluxo_fila = (
+        command == "fila"
+        or (command == "dl" and _fila_mod.TOKEN in _expand_sources(getattr(args, "SOURCE", [])))
+        or _retry_e_da_fila(command, args)
+    )
     if not fluxo_fila:
         try:
             _partida.fase("entrando na conta")  # banner da partida (modo Atalho)
@@ -1728,7 +1760,10 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
 
             if _fila.TOKEN in fontes:
                 resultado = await _baixar_fontes(
-                    tidal, fontes, paths, include_eps=args.eps,
+                    tidal,
+                    fontes,
+                    paths,
+                    include_eps=args.eps,
                     opcoes_rodada=_opcoes_rodada(args),
                 )
                 return 1 if resultado is None or resultado.falharam else 0
@@ -1743,12 +1778,15 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
                     ui.warn("Uso: tidal-dl fila retry [N] [--atalho] [--simular]")
                     return 2
                 return await _retry_fila(
-                    tidal, int(itens[0]) if itens else None,
+                    tidal,
+                    int(itens[0]) if itens else None,
                     opcoes_rodada=_opcoes_rodada(args),
                 )
             # Links dados depois de `baixar` vão antes da fila (como `dl LINK @fila`).
             resultado = await _baixar_fontes(
-                tidal, [*getattr(args, "items", []), _fila.TOKEN], paths,
+                tidal,
+                [*getattr(args, "items", []), _fila.TOKEN],
+                paths,
                 opcoes_rodada=_opcoes_rodada(args),
             )
             if resultado is None:
@@ -1793,7 +1831,8 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
             if _retry_e_da_fila(command, args):
                 alvo = getattr(args, "DIR", None)
                 return await _retry_fila(
-                    tidal, int(alvo) if alvo and str(alvo).isdigit() else None,
+                    tidal,
+                    int(alvo) if alvo and str(alvo).isdigit() else None,
                     opcoes_rodada=_opcoes_rodada(args),
                 )
             from tidal_dl.biblioteca.retry_missing import run_retry
@@ -2145,18 +2184,17 @@ def _configurar_demora_da_cli(argv: list[str]) -> Any:
 
     # Ambiente e flag se somam: TIDAL_DL_DEMORA=quiet|json vale mesmo
     # sem flag (a CLI não sobrescreve o modo do ambiente com False).
-    modo_env = (
-        (os.environ.get("TIDAL_DL_DEMORA") or os.environ.get("ULTRA_CORE_DEMORA", ""))
-        .strip()
-        .lower()
-    )
+    modo_env = (os.environ.get("TIDAL_DL_DEMORA") or os.environ.get("ULTRA_CORE_DEMORA", "")).strip().lower()
     # No Atalho nem o evento JSON da demora sai: o resultado é só o
     # resumo total em texto puro (banner é o canal ao vivo).
-    json_modo = not _atalho_pedido(argv) and (modo_env == "json" or any(
-        arg in ("--json", "--progress-json", "--sincronizar-checklist")
-        or arg.startswith(("--json=", "--sincronizar-checklist="))
-        for arg in argv
-    ))
+    json_modo = not _atalho_pedido(argv) and (
+        modo_env == "json"
+        or any(
+            arg in ("--json", "--progress-json", "--sincronizar-checklist")
+            or arg.startswith(("--json=", "--sincronizar-checklist="))
+            for arg in argv
+        )
+    )
 
     def _evento(dados: dict) -> None:
         print(json.dumps(dados, ensure_ascii=False), file=sys.stderr)
@@ -2207,9 +2245,7 @@ def _destinos_abrir_pasta(
     # Mesmo destino por symlink/caixa (Windows/macOS) abre uma vez;
     # cada pasta distinta resolve uma vez só, sem custo quadrático
     # com centenas de álbuns (devin-ai #158).
-    destinos = deduplicar_pastas(
-        [*coletados, *externos], exigir_existente=True
-    )
+    destinos = deduplicar_pastas([*coletados, *externos], exigir_existente=True)
     if destinos or not (sessao_ok and pedido_rodada and permitir_fallback):
         return destinos
     raiz = settings.directory
@@ -2349,9 +2385,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         ui.configure(layout_interativo=_layout)
         args.interactive_layout = _layout
     nivel_log = getattr(args, "log_level", None)
-    ui.install_logging(
-        level=getattr(logging, nivel_log) if nivel_log else None, atalho=atalho_saida
-    )
+    ui.install_logging(level=getattr(logging, nivel_log) if nivel_log else None, atalho=atalho_saida)
 
     command = args.command
     paths = get_config_paths()
@@ -2367,14 +2401,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     ):
         from tidal_dl.auxiliares import fila as _fila
 
-        acao_fila = (
-            "adicionar"
-            if command in ("adicionar", "add")
-            else getattr(args, "action", "listar")
-        )
-        simular_adicionar = acao_fila in ("adicionar", "add") and bool(
-            getattr(args, "simular", False)
-        )
+        acao_fila = "adicionar" if command in ("adicionar", "add") else getattr(args, "action", "listar")
+        simular_adicionar = acao_fila in ("adicionar", "add") and bool(getattr(args, "simular", False))
         proxy_explicito = getattr(args, "proxy", None)
         if proxy_explicito and not simular_adicionar:
             # O nome do link consulta a API: --proxy explícito vale aqui
@@ -2412,8 +2440,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             simular=simular_adicionar,
         )
     if getattr(args, "simular", False) and (
-        command == "retry"
-        or (command == "fila" and getattr(args, "action", "") == "retry")
+        command == "retry" or (command == "fila" and getattr(args, "action", "") == "retry")
     ):
         # Simulação é só leitura da fila: sem login, sem config, sem mexer.
         from tidal_dl.auxiliares import fila as _fila
@@ -2475,10 +2502,11 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     delegado_fila = os.environ.get(_fila_assistente.ENV_DELEGADO) == "1" or bool(
         os.environ.get(_fila_assistente.ENV_SESSAO)
     )
-    fluxo_fila = command == "fila" or (
-        command == "dl"
-        and _fila_assistente.TOKEN in _expand_sources(getattr(args, "SOURCE", []))
-    ) or _retry_e_da_fila(command, args)
+    fluxo_fila = (
+        command == "fila"
+        or (command == "dl" and _fila_assistente.TOKEN in _expand_sources(getattr(args, "SOURCE", [])))
+        or _retry_e_da_fila(command, args)
+    )
     if (
         fluxo_fila
         and not delegado_fila
@@ -2504,30 +2532,33 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 _fila_assistente.Fila(), somente, simular=True
             )
             precisa_local = any(
-                item.dono == "tidal" and item.perfil == perfil_ativo
-                for _pos, item in selecionados
+                item.dono == "tidal" and item.perfil == perfil_ativo for _pos, item in selecionados
             )
         else:
             precisa_local = any(
-                _fila_assistente.programa_do_link(f) == "tidal"
-                for f in fontes
-                if f != _fila_assistente.TOKEN
+                _fila_assistente.programa_do_link(f) == "tidal" for f in fontes if f != _fila_assistente.TOKEN
             ) or any(
                 item.dono == "tidal" and item.perfil == perfil_ativo
                 for item in _fila_assistente.Fila().pendentes()
             )
         fluxo_fila = not precisa_local
-    sem_assistente = delegado_fila or fluxo_fila or modo_atalho or command in (
-        "config",
-        "cfg",
-        "completion",
-        "hooks",
-        "update",
-        "upgrade",
-        "doctor",
-        "check",
-        "login",
-        "logout",
+    sem_assistente = (
+        delegado_fila
+        or fluxo_fila
+        or modo_atalho
+        or command
+        in (
+            "config",
+            "cfg",
+            "completion",
+            "hooks",
+            "update",
+            "upgrade",
+            "doctor",
+            "check",
+            "login",
+            "logout",
+        )
     )
     if getattr(args, "reset", False) or (
         first_run and not sem_assistente and (command or sys.stdin.isatty())
@@ -2865,9 +2896,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 # NDJSON no stderr (flag ou config) ficam desligados nesta
                 # rodada; o JSON interno do delegado é canal capturado.
                 settings.progress_json = False
-            automacao = _hooks.preparar(
-                args, cfg_hooks, secao_hooks, _versao_pacote, sem_stderr=modo_atalho
-            )
+            automacao = _hooks.preparar(args, cfg_hooks, secao_hooks, _versao_pacote, sem_stderr=modo_atalho)
             # Modo Atalho do iOS (--atalho): banner de progresso + resumo
             # em texto puro (None, e custo zero, quando desligado).
             from tidal_dl.auxiliares import _partida
@@ -2879,12 +2908,8 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                 # Pedido efetivo de abrir (flag ou config deste
                 # perfil) atravessa no JSON interno: delegado em
                 # sessão externa não abre, o pai abre só este item.
-                modo.pedido_abrir_pasta = bool(
-                    getattr(settings, "abrir_pasta", False)
-                )
-                if getattr(settings, "tag_only", False) and not getattr(
-                    settings, "dry_run", False
-                ):
+                modo.pedido_abrir_pasta = bool(getattr(settings, "abrir_pasta", False))
+                if getattr(settings, "tag_only", False) and not getattr(settings, "dry_run", False):
                     # Tag-only não emite lançamento: a raiz de ÁUDIO
                     # deste perfil é o destino que o pai deve abrir
                     # (só reaplica tags em música já baixada;
@@ -2996,27 +3021,17 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     ) = _atalho.destinos_externos()
                     _pedido_rodada = bool(getattr(settings, "abrir_pasta", False))
                     _pedido_item = bool(_externos_abrir or _sem_pasta_abrir)
-                    if (_pedido_rodada or _pedido_item) and not (
-                        modo is not None and modo.sessao_externa
-                    ):
-                        _coletados_escopo = (
-                            _destinos_coletados if _pedido_rodada else []
-                        )
-                        _externos_escopo = (
-                            _externos if _pedido_rodada else _externos_abrir
-                        )
-                        _delegado_sem_pasta = (
-                            _sem_pasta if _pedido_rodada else _sem_pasta_abrir
-                        )
+                    if (_pedido_rodada or _pedido_item) and not (modo is not None and modo.sessao_externa):
+                        _coletados_escopo = _destinos_coletados if _pedido_rodada else []
+                        _externos_escopo = _externos if _pedido_rodada else _externos_abrir
+                        _delegado_sem_pasta = _sem_pasta if _pedido_rodada else _sem_pasta_abrir
                         _destinos = _destinos_abrir_pasta(
                             _coletados_escopo,
                             _externos_escopo,
                             settings,
                             sessao_ok=sessao_ok,
                             pedido_rodada=_pedido_rodada,
-                            permitir_fallback=bool(
-                                getattr(settings, "tag_only", False)
-                            )
+                            permitir_fallback=bool(getattr(settings, "tag_only", False))
                             and not _delegado_sem_pasta,
                         )
                         if _delegado_sem_pasta and sessao_ok:
@@ -3027,11 +3042,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                                 "Não consegui abrir a pasta do item delegado neste "
                                 "dispositivo; o programa dono não informou o destino."
                             )
-                        _falharam = [
-                            destino
-                            for destino in _destinos
-                            if not _ponte.abrir_pasta(destino)
-                        ]
+                        _falharam = [destino for destino in _destinos if not _ponte.abrir_pasta(destino)]
                         if len(_falharam) == 1:
                             ui.warn(
                                 f"Não consegui abrir a pasta {_falharam[0]} neste dispositivo; "

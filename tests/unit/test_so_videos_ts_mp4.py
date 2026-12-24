@@ -214,11 +214,17 @@ def test_pastas_destino_album_misto_e_video_direto(tmp_path):
     misto.tracks = [
         TrackResult(1, "Um", success=True, path=str(musicas / "01.flac")),
         TrackResult(
-            901, "Clipe", success=True, path=str(videos / "clipe.mp4"),
+            901,
+            "Clipe",
+            success=True,
+            path=str(videos / "clipe.mp4"),
             item_kind="vídeo",
         ),
         TrackResult(
-            902, "Outro", success=False, path=str(videos / "outro.mp4"),
+            902,
+            "Outro",
+            success=False,
+            path=str(videos / "outro.mp4"),
             item_kind="vídeo",
         ),
     ]
@@ -227,8 +233,11 @@ def test_pastas_destino_album_misto_e_video_direto(tmp_path):
     direto = AlbumResult(901, "Clipe", "Art", folder=str(tmp_path / "videos"))
     direto.tracks = [
         TrackResult(
-            901, "Clipe", success=True,
-            path=str(tmp_path / "videos" / "clipe.mp4"), item_kind="vídeo",
+            901,
+            "Clipe",
+            success=True,
+            path=str(tmp_path / "videos" / "clipe.mp4"),
+            item_kind="vídeo",
         )
     ]
     assert direto.pastas_destino == [str(tmp_path / "videos")]
@@ -250,13 +259,9 @@ def test_pastas_destino_playlist_as_albums(tmp_path):
     resultado = AlbumResult("pl-1", "Minha Lista", "Eu", folder=str(playlist))
     resultado.pastas_extras = [str(album)]
     resultado.tracks = [
-        TrackResult(
-            1, "Um", success=True, path=str(album / "CD 1" / "01.flac")
-        ),
+        TrackResult(1, "Um", success=True, path=str(album / "CD 1" / "01.flac")),
         TrackResult(2, "Dois", success=True, path=str(album / "CD 2" / "01.flac")),
-        TrackResult(
-            3, "Três", success=False, path=str(outro / "01.flac")
-        ),
+        TrackResult(3, "Três", success=False, path=str(outro / "01.flac")),
     ]
     assert resultado.pastas_destino == [str(playlist), str(album)]
 
@@ -267,19 +272,13 @@ def test_playlist_as_albums_emite_concluido_com_pastas_dos_albuns(tmp_path):
 
     sc = Scenario(tmp_path, tracks=2, playlist_as_albums=True)
     concluidos = []
-    events.assinar(
-        lambda ev: concluidos.append(ev)
-        if ev.get("evento") == "lancamento_concluido"
-        else None
-    )
+    events.assinar(lambda ev: concluidos.append(ev) if ev.get("evento") == "lancamento_concluido" else None)
     try:
         res = asyncio.run(sc.downloader().download_playlist("pl-1"))
     finally:
         events.reiniciar()
     assert res.ok
-    albuns = {
-        os.path.dirname(t.path) for t in res.tracks if t.success and t.path
-    }
+    albuns = {os.path.dirname(t.path) for t in res.tracks if t.success and t.path}
     assert albuns and res.folder not in albuns
     assert res.pastas_destino[0] == res.folder
     assert set(res.pastas_destino[1:]) == albuns
@@ -306,9 +305,7 @@ def test_playlist_so_videos_emite_concluido_com_pastas(tmp_path):
                                 "id": 901,
                                 "title": "Clipe1",
                                 "artist": {"id": 1, "name": "Art"},
-                                "artists": [
-                                    {"id": 1, "name": "Art", "type": "MAIN"}
-                                ],
+                                "artists": [{"id": 1, "name": "Art", "type": "MAIN"}],
                                 "releaseDate": "2020-01-02",
                                 "duration": 180,
                             },
