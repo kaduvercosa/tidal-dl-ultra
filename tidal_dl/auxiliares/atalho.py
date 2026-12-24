@@ -585,6 +585,7 @@ class Atalho:
         self._fila_parciais = 0  # links parciais (X/Y prontas) da rodada
         self._fila_falhas_completas = 0  # links 0 prontas já representados no bloco
         self._fila_link_inicio = 0  # lançamentos antes do link atual (anel)
+        self._fila_delegados_inicio = 0  # delegados antes do link atual
         self._delegados: list[dict[str, Any]] = []  # itens do outro programa
         self.delegando = False  # delegado cuidando do banner agora
         # Sessão externa: este processo é o delegado de um link da fila.
@@ -746,6 +747,7 @@ class Atalho:
             self.fila_ativa = True
             if indice != self._fila_indice:
                 self._fila_link_inicio = len(self._lancs)
+                self._fila_delegados_inicio = len(self._delegados)
                 self._feitas_max = 0
                 self._total_max = 0
                 self._anel_n = 0
@@ -938,7 +940,9 @@ class Atalho:
         (13/13 sem falha é completo, mesmo com código de saída 1)."""
         with self._trava:
             lancs = self._lancs_do_link()
-            delegados = list(self._delegados)
+            # Só os delegados DESTE link: conclusão anterior não vaza
+            # p/ item nativo que falhou antes de anunciar faixas.
+            delegados = list(self._delegados[self._fila_delegados_inicio:])
         detalhe: dict[str, Any] = {
             "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0, "prontas": 0,
             "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
@@ -975,7 +979,9 @@ class Atalho:
             if not detalhe["motivo"]:
                 detalhe["motivo"] = str(delegado.get("motivo") or "")
         detalhe["completo"] = bool(
-            (lancs or delegados)
+            # Vários lançamentos nativos (discografia): álbum que falhou
+            # sem anunciar não entra na conta, então não declara completo.
+            (len(lancs) == 1 or delegados)
             and not detalhe["falhas"]
             and not detalhe["faltaram"]
             and detalhe["total"]

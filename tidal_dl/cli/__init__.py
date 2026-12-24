@@ -1043,9 +1043,108 @@ def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False)
         extra.append("--dry-run")
     if getattr(getattr(tidal, "settings", None), "tag_only", False):
         extra.append("--tag-only")
+    # Seleção da rodada vai junto na delegação e fica gravada no item
+    # que falhar: o retry repete a MESMA seleção (ex.: só vídeos).
+    selecao: list[str] = []
+    for attr, flag in (
+        ("so_videos", "--so-videos"),
+        ("sem_videos", "--sem-videos"),
+        ("albums_only", "--albums-only"),
+    ):
+        if getattr(getattr(tidal, "settings", None), attr, False):
+            selecao.append(flag)
+    extra.extend(selecao)
     inicializado = [getattr(tidal, "api", None) is not None]
     detalhes: dict[int, dict] = {}
     duracoes: dict[int, float] = {}
+    # Terminal (sem modo Atalho): coletor leve de eventos p/ o resumo
+    # retry/baixar ter nome/novas/já estavam igual ao Atalho.
+    coletor: dict[str, dict] = {}
+
+    def _coletar(ev: dict) -> None:
+        pasta = str(ev.get("pasta") or "")
+        if not pasta:
+            return
+        lanc = coletor.setdefault(pasta, {
+            "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0,
+            "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
+            "terminais": {}, "descartadas": 0,
+        })
+        nome = " — ".join(x for x in (str(ev.get("artista") or ""), str(ev.get("titulo") or "")) if x)
+        if nome and ev.get("evento") in ("lancamento_iniciado", "lancamento_concluido"):
+            lanc["nome"] = nome
+        if ev.get("evento") == "lancamento_iniciado":
+            lanc["total"] = max(lanc["total"], int(ev.get("faixas") or 0))
+        elif ev.get("evento") == "faixa":
+            # Por id: faixa que falhou e depois concluiu (retry interno)
+            # conta uma vez, pelo estado final.
+            lanc["terminais"][str(ev.get("id") or ev.get("numero") or "")] = {
+                "situacao": str(ev.get("situacao") or ""),
+                "nova": bool(ev.get("nova")),
+                "numero": str(ev.get("numero") or ""),
+                "titulo": str(ev.get("titulo") or ""),
+                "motivo": str(ev.get("motivo") or "falha no download"),
+            }
+        elif ev.get("evento") == "lancamento_concluido":
+            resumo_ev = ev.get("resumo") or {}
+            lanc["novas"] = int(ev.get("faixas_novas") or lanc["novas"])
+            lanc["ja_estavam"] = max(lanc["ja_estavam"], int(resumo_ev.get("puladas") or 0))
+            lanc["total"] = max(lanc["total"], int(resumo_ev.get("total") or 0))
+            lanc["falhas"] = max(lanc["falhas"], int(resumo_ev.get("falhas") or 0))
+            lanc["descartadas"] = int(resumo_ev.get("descartadas") or 0)
+
+    def _detalhe_coletor() -> dict:
+        if not coletor:
+            return {}
+        detalhe: dict = {
+            "nome": "", "tipo": "", "novas": 0, "ja_estavam": 0, "prontas": 0,
+            "total": 0, "falhas": 0, "faltaram": [], "motivo": "",
+            "completo": False, "login_expirado": False,
+        }
+        for lanc in coletor.values():
+            terminais = list(lanc["terminais"].values())
+            novas = lanc["novas"] or sum(
+                1 for t in terminais if t["situacao"] == "concluido" and t["nova"]
+            )
+            ja = max(
+                lanc["ja_estavam"] - lanc["descartadas"],
+                sum(1 for t in terminais if t["situacao"] == "pulada")
+                + sum(1 for t in terminais if t["situacao"] == "concluido" and not t["nova"]),
+                0,
+            )
+            faltaram = [
+                {"numero": t["numero"], "titulo": t["titulo"], "motivo": t["motivo"]}
+                for t in terminais if t["situacao"] == "falha"
+            ]
+            detalhe["novas"] += novas
+            detalhe["ja_estavam"] += ja
+            detalhe["total"] += max(lanc["total"] - lanc["descartadas"], 0)
+            detalhe["falhas"] += max(lanc["falhas"], len(faltaram)) if faltaram else lanc["falhas"]
+            detalhe["faltaram"].extend(faltaram)
+            if faltaram and not detalhe["motivo"]:
+                detalhe["motivo"] = faltaram[0]["motivo"]
+            if not detalhe["nome"] and len(coletor) == 1:
+                detalhe["nome"] = lanc["nome"]
+            if not detalhe["motivo"]:
+                detalhe["motivo"] = lanc["motivo"]
+        detalhe["prontas"] = detalhe["novas"] + detalhe["ja_estavam"]
+        detalhe["completo"] = bool(
+            len(coletor) == 1
+            and not detalhe["falhas"] and not detalhe["faltaram"]
+            and detalhe["total"] and detalhe["prontas"] >= detalhe["total"]
+        )
+        return detalhe
+
+    if modo is None:
+        from tidal_dl.auxiliares import events as _events
+
+        _events.assinar(_coletar)
+
+    def fechar() -> None:
+        if modo is None:
+            from tidal_dl.auxiliares import events as _events
+
+            _events.desassinar(_coletar)
 
     async def baixar(links: list[str]) -> None:
         if not inicializado[0]:
@@ -1085,13 +1184,24 @@ def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False)
                 )
         try:
             if programa == "tidal" and perfil_item == perfil_ativo:
+                coletor.clear()
+                ajustes = {}
+                if retry:
+                    for flag, attr in (
+                        ("--so-videos", "so_videos"),
+                        ("--sem-videos", "sem_videos"),
+                        ("--albums-only", "albums_only"),
+                    ):
+                        if flag in flags_item and hasattr(tidal.settings, attr):
+                            ajustes[attr] = getattr(tidal.settings, attr)
+                            setattr(tidal.settings, attr, True)
                 try:
                     await baixar([link])
                 finally:
                     # Nome/detalhe aprendidos ficam no item/cache: resumo
                     # e `listar` seguintes não caem no ID, e o parcial
                     # gravado diz o que falta p/ o retry.
-                    detalhe = modo.detalhe_link() if modo is not None else {}
+                    detalhe = modo.detalhe_link() if modo is not None else _detalhe_coletor()
                     aprendido = modo.ultimo_nome() if modo is not None else ""
                     if aprendido and not detalhe.get("nome"):
                         detalhe["nome"] = aprendido
@@ -1099,6 +1209,8 @@ def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False)
                         if detalhe:
                             fila_obj.guardar_detalhe(item, detalhe)
                         detalhes[id(item)] = detalhe
+                    for attr, valor in ajustes.items():
+                        setattr(tidal.settings, attr, valor)
                 return
             if modo is not None:
                 modo.delegando = True
@@ -1145,7 +1257,7 @@ def _contexto_fila(tidal: TidalDL, fila_obj, modo, *, include_eps: bool = False)
     def total_problemas() -> int:
         return problemas[0] + (modo.problemas() if modo is not None else 0)
 
-    return baixar_item, total_problemas, detalhes, duracoes
+    return baixar_item, total_problemas, detalhes, duracoes, fechar, selecao
 
 
 async def _retry_fila(tidal: TidalDL, somente: int | None = None) -> int:
@@ -1163,11 +1275,12 @@ async def _retry_fila(tidal: TidalDL, somente: int | None = None) -> int:
     modo = _atalho.ativo()
     _selecionados, total_falhos = _fila.selecionar_falhos(fila_obj, somente, simular=True)
     if not total_falhos:
+        tidal._fila_sem_mexer = True  # não limpar temporários de outro download
         if modo is not None:
             modo.sem_resumo = True
         ui.emit_always(_fila.SEM_FALHA)
         return 0
-    baixar_item, total_problemas, detalhes, duracoes = _contexto_fila(tidal, fila_obj, modo)
+    baixar_item, total_problemas, detalhes, duracoes, fechar, _selecao = _contexto_fila(tidal, fila_obj, modo)
 
     async def baixar_falho(item, posicao: int, total: int) -> None:
         await baixar_item(item.link, item, posicao, total, retry=True)
@@ -1196,6 +1309,8 @@ async def _retry_fila(tidal: TidalDL, somente: int | None = None) -> int:
             detalhe_de=lambda item: detalhes.get(id(item), {}),
         )
     except _fila.FilaOcupada as exc:
+        fechar()
+        tidal._fila_sem_mexer = True
         if modo is not None:
             modo.sem_resumo = True
             ui.emit_always(str(exc))
@@ -1203,12 +1318,18 @@ async def _retry_fila(tidal: TidalDL, somente: int | None = None) -> int:
             ui.warn(str(exc))
         return 1
     except ValueError as exc:
+        fechar()
+        tidal._fila_sem_mexer = True
         if modo is not None:
             modo.sem_resumo = True
             ui.emit_always(str(exc))
         else:
             ui.warn(str(exc))
         return 2
+    except BaseException:
+        fechar()
+        raise
+    fechar()
     if modo is not None:
         # Falho sem lançamento/delegado (login, dono ausente) entra no
         # bloco com nome e motivo; parcial já aparece no bloco dele.
@@ -1238,7 +1359,7 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
         return await tidal.download_urls(fontes, include_eps=include_eps)
     fila_obj = _fila.Fila()
     modo = _atalho.ativo()  # modo Atalho: banner ganha a tela da fila
-    baixar_item, total_problemas, detalhes, _duracoes = _contexto_fila(
+    baixar_item, total_problemas, detalhes, _duracoes, fechar, selecao = _contexto_fila(
         tidal, fila_obj, modo, include_eps=include_eps
     )
 
@@ -1278,13 +1399,18 @@ async def _baixar_fontes(tidal: TidalDL, fontes: list[str], paths: dict, *, incl
             baixar_item=baixar_item,
             simular=bool(getattr(getattr(tidal, "settings", None), "dry_run", False)),
             detalhe_de=lambda item: detalhes.get(id(item), {}) if item is not None else {},
+            flags_falha=selecao,
         )
     except _fila.FilaOcupada as exc:
+        fechar()
+        tidal._fila_sem_mexer = True
         ui.warn(str(exc))
         return None
     except BaseException:
+        fechar()
         _fila.encerrar_andamento(fila_obj)
         raise
+    fechar()
     _fila.encerrar_andamento(fila_obj)
     if modo is None and resultado.itens:
         # Terminal: resumo final único, com o programa em cada item (no
@@ -1478,9 +1604,10 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
         raise TidalDLException(f"comando desconhecido: {command}")
     finally:
         await tidal.aclose()
-        for root in {settings.directory, settings.video_directory}:
-            if os.path.isdir(root):
-                clean_leftovers(root, TMP_PREFIX)
+        if not getattr(tidal, "_fila_sem_mexer", False):
+            for root in {settings.directory, settings.video_directory}:
+                if os.path.isdir(root):
+                    clean_leftovers(root, TMP_PREFIX)
 
 
 async def _api_retro(args, settings: TidalDLSettings, paths: dict):
@@ -1702,6 +1829,9 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             itens = [str(alvo)] if alvo else []
         else:
             itens = [str(i) for i in getattr(args, "items", [])]
+        from tidal_dl.auxiliares import _partida
+
+        _partida.parar()
         return _fila.executar("retry", [*itens, "--simular"], _fila.Fila())
     if command in ("config", "cfg") and getattr(args, "acao", None) == "perfis":
         return _listar_perfis(paths["config_file"], bool(getattr(args, "json", False)))
@@ -1759,14 +1889,29 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
         # respostas, e simulação não grava config.ini pelo assistente.
         fontes = _expand_sources(getattr(args, "SOURCE", []) or getattr(args, "items", []))
         perfil_ativo = perfil.nome_ativo() or ""
-        precisa_local = any(
-            _fila_assistente.programa_do_link(f) == "tidal"
-            for f in fontes
-            if f != _fila_assistente.TOKEN
-        ) or any(
-            item.dono == "tidal" and item.perfil == perfil_ativo
-            for item in _fila_assistente.Fila().pendentes()
-        )
+        if _retry_e_da_fila(command, args):
+            # Retry só tenta os falhos selecionados: pendente Tidal na
+            # fila não abre o assistente p/ retry de item do Qobuz.
+            alvo = getattr(args, "DIR", None) or (
+                (getattr(args, "items", []) or [None])[0] if command == "fila" else None
+            )
+            somente = int(alvo) if alvo and str(alvo).isdigit() else None
+            selecionados, _total = _fila_assistente.selecionar_falhos(
+                _fila_assistente.Fila(), somente, simular=True
+            )
+            precisa_local = any(
+                item.dono == "tidal" and item.perfil == perfil_ativo
+                for _pos, item in selecionados
+            )
+        else:
+            precisa_local = any(
+                _fila_assistente.programa_do_link(f) == "tidal"
+                for f in fontes
+                if f != _fila_assistente.TOKEN
+            ) or any(
+                item.dono == "tidal" and item.perfil == perfil_ativo
+                for item in _fila_assistente.Fila().pendentes()
+            )
         fluxo_fila = not precisa_local
     sem_assistente = fluxo_fila or command in (
         "config",

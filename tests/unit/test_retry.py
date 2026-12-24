@@ -509,3 +509,85 @@ def test_home_linha_retry():
 
     assert welcome.COMMAND_DESCRIPTIONS_PT["retry"].startswith("baixa de novo só o que faltou/falhou na fila")
     assert "retry" in welcome.COMMAND_DESCRIPTIONS_PT["fila"]
+
+
+def test_cli_retry_terminal_resumo_nome_novas_ja_estavam(tidal_falso, capsys):
+    f = fila.Fila()
+    _falho(f, T1)
+    tidal_falso.cenarios[T1] = (1, 12, [])
+    assert asyncio.run(cli.async_main(["retry"])) == 0
+    saida = capsys.readouterr().out
+    assert "✓ Retry · 13/13 faixas" in saida
+    assert "KATSEYE — WILD" in saida
+    assert "1 nova · 12 já estavam" in saida
+
+
+
+def test_devin_delegado_completo_nao_remove_nativo_deslogado(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    """Qobuz 13/13 delegado, depois Tidal deslogado: Tidal fica falho."""
+    _qobuz_falso(tmp_path, monkeypatch)
+    f = fila.Fila()
+    _falho(f, Q_OK)
+    _falho(f, T1)
+    tidal_falso.deslogado = True
+    codigo = asyncio.run(cli.async_main(["retry", "--atalho"]))
+    saida = capsys.readouterr().out
+    assert codigo == 0  # Atalho: processou, resumo diz a falha (iOS)
+    restantes = fila.Fila().falhos()
+    assert [i.link for i in restantes] == [T1]
+    assert "login" in restantes[0].motivo
+    assert "13/13" in saida
+
+
+def test_devin_discografia_excecao_vence_detalhe_completo(tmp_path):
+    """Álbum que falhou sem anunciar: exceção mantém o item falho."""
+    f = fila.Fila(str(tmp_path / "fila"))
+    _falho(f, T1)
+
+    async def baixar(item, posicao, total):
+        raise RuntimeError("um álbum da discografia falhou")
+
+    resultado = asyncio.run(
+        fila.consumir_falhos(
+            baixar, f, detalhe_de=lambda item: {"completo": True, "total": 13, "prontas": 13}
+        )
+    )
+    assert not resultado.concluidos
+    assert len(f.falhos()) == 1
+
+
+def test_devin_simular_nao_importa_fila_antiga(tmp_path, capsys):
+    """Simulação é só leitura: item antigo não entra na compartilhada."""
+    antiga = tmp_path / "antiga"
+    antiga.mkdir()
+    (antiga / "item.falhou").write_text(f"link: {T1}\n", encoding="utf-8")
+    compartilhada = tmp_path / "compartilhada"
+    f = fila.Fila(str(compartilhada), antigas=[str(antiga)])
+    assert fila.executar("retry", ["--simular"], f) == 0
+    assert "Nenhuma falha para repetir." in capsys.readouterr().out
+    assert not list(compartilhada.glob("*.falhou"))
+    assert (antiga / "item.falhou").exists()
+
+
+def test_devin_retry_aplica_so_videos_gravado_no_item(
+    tidal_falso, tmp_path, monkeypatch, capsys
+):
+    """Item falho com --so-videos: retry nativo baixa só vídeos."""
+    f = fila.Fila()
+    item = _falho(f, T1)
+    item.flags = ["--so-videos"]
+    f._gravar(item.caminho, item)
+    visto = {}
+    original = _TidalFalso.download_urls
+
+    async def baixar(self, urls, include_eps=False):
+        visto["so_videos"] = self.settings.so_videos
+        return await original(self, urls, include_eps)
+
+    monkeypatch.setattr(_TidalFalso, "download_urls", baixar)
+    codigo = asyncio.run(cli.async_main(["retry", "--atalho"]))
+    capsys.readouterr()
+    assert codigo == 0
+    assert visto["so_videos"] is True

@@ -889,6 +889,7 @@ class Fila:
         else:
             self._antigas = []
         self._migrando = False
+        self.sem_migracao = False  # simulação: só leitura, não importa antigas
 
     # -- arquivos ----------------------------------------------------------
     def _garantir(self) -> None:
@@ -1425,7 +1426,9 @@ class Fila:
         """Volta a `.falhou` sem somar tentativa (Ctrl+C no retry)."""
         self.falhar(item, motivo, quantidade=0)
 
-    def registrar_falho(self, link: str, motivo: str = "", perfil: str = "") -> None:
+    def registrar_falho(
+        self, link: str, motivo: str = "", perfil: str = "", flags: Iterable[str] = ()
+    ) -> None:
         """Link dado na linha de comando que falhou: `repetir` também o traz."""
         try:
             self._garantir()
@@ -1439,6 +1442,7 @@ class Fila:
                 programa=programa_do_link(link) or PROGRAMA_TIDAL,
                 perfil=perfil,
                 tentativas=1,
+                flags=list(flags),
             )
             self._gravar(item.caminho, item)
         except OSError as exc:
@@ -1534,7 +1538,7 @@ class Fila:
         perfil gravado no item. O cache de nomes antigo entra com a chave
         prefixada (`tidal:...`), sem sobrescrever nome já compartilhado.
         """
-        if self._migrando or not self._antigas or self.esta_ativo():
+        if self._migrando or self.sem_migracao or not self._antigas or self.esta_ativo():
             return 0
         self._migrando = True
         try:
@@ -2048,6 +2052,7 @@ async def consumir(
     baixar_item: Callable[[str, Item | None, int, int], Awaitable[Any]] | None = None,
     simular: bool = False,
     detalhe_de: Callable[[Item | None], dict[str, Any]] | None = None,
+    flags_falha: Iterable[str] = (),
 ) -> Resultado:
     """Baixa os links dados e depois esvazia a fila única, um link por vez.
 
@@ -2109,6 +2114,7 @@ async def consumir(
                 ao_link(resultado.links, total, esperando)
             antes = problemas() if problemas is not None else 0
             motivo = ""
+            excecao = False
             programa = item.dono if item is not None else (programa_do_link(link) or PROGRAMA_TIDAL)
             try:
                 if baixar_item is not None:
@@ -2120,10 +2126,11 @@ async def consumir(
                     f.devolver(item)  # não foi baixado: continua na fila
                 raise
             except Exception as exc:
-                motivo = f"{type(exc).__name__}: {exc}"
+                motivo = str(exc) or f"{type(exc).__name__}: {exc}"
+                excecao = True
                 logger.warning("Falha ao baixar %s: %s", link_curto(link), exc)
             detalhe = detalhe_de(item) if detalhe_de is not None else {}
-            if detalhe.get("completo"):
+            if detalhe.get("completo") and not excecao:
                 motivo = ""  # 13/13 pronto não vira falha por código/contador
             elif not motivo and problemas is not None and problemas() > antes:
                 motivo = (
@@ -2150,9 +2157,12 @@ async def consumir(
                     simulados.add(item.nome)  # nome já de volta a `.link`
             elif motivo:
                 if item is not None:
+                    for flag in flags_falha:
+                        if flag not in item.flags:
+                            item.flags.append(flag)
                     f.falhar(item, motivo)
                 else:
-                    f.registrar_falho(link, motivo)
+                    f.registrar_falho(link, motivo, flags=flags_falha)
             elif item is not None:
                 f.concluir(item)
     finally:
@@ -2251,6 +2261,7 @@ async def consumir_falhos(
                 ao_link(item, posicao, total)
             antes = problemas() if problemas is not None else 0
             motivo = ""
+            excecao = False
             try:
                 await baixar_item(item, posicao, total)
             except (asyncio.CancelledError, KeyboardInterrupt):
@@ -2261,11 +2272,12 @@ async def consumir_falhos(
                 raise
             except Exception as exc:
                 motivo = str(exc) or f"{type(exc).__name__}: {exc}"
+                excecao = True
                 logger.warning("Retry falhou em %s: %s", link_curto(item.link), exc)
             detalhe = detalhe_de(item) if detalhe_de is not None else {}
-            completo = bool(detalhe.get("completo"))
+            completo = bool(detalhe.get("completo")) and not excecao
             if completo:
-                motivo = ""  # sucesso completo não vira falha
+                motivo = ""  # sucesso completo não vira falha (exceção vence)
             elif not motivo and problemas is not None and problemas() > antes:
                 motivo = (
                     motivo_do_detalhe(detalhe, item.dono)
@@ -2557,6 +2569,7 @@ def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
 
     Só leitura (vale mesmo com outro consumidor ativo); sem falha, o
     mesmo texto do retry de verdade."""
+    fila.sem_migracao = True  # só leitura: nem importar fila antiga
     selecionados, total = selecionar_falhos(fila, somente, simular=True)
     if not total:
         print(SEM_FALHA)
@@ -2670,7 +2683,8 @@ def executar(
     """
     itens = [str(a) for a in argumentos]
     f = fila or Fila()
-    f.migrar_antigas()
+    if not (acao == "retry" and "--simular" in itens):
+        f.migrar_antigas()
     if acao == "adicionar":
         if not itens:
             return _uso("Uso: tidal-dl fila adicionar LINK [LINK ...]")

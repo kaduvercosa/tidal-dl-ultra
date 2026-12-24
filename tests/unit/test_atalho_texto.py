@@ -691,7 +691,7 @@ def test_cli_dl_fila_sem_atalho_resumo_terminal_sem_json(tidal_falso, monkeypatc
     assert_texto_puro(saida.out, sem_url=True)
     assert "Fila: 2 link(s) processado(s)" in saida.out
     assert "[QOBUZ] [ QOBUZ · ÁLBUM ] abc123" in saida.out
-    assert "[TIDAL] [ TIDAL · ÁLBUM ] 111" in saida.out
+    assert "[TIDAL] [ TIDAL · ÁLBUM ] Art — Disco" in saida.out  # nome, não ID
     # No terminal não há sessão externa nem pedido de JSON ao dono.
     assert delegados == [(Q_QUERY, "qobuz", False)]
 
