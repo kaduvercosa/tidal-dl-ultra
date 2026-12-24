@@ -11,7 +11,9 @@ sabe qual programa é dono do link.
 
 ```bash
 # Adicionar (Atalho rápido ou terminal) — qualquer porta aceita os dois links
-python3 -m tidal_dl.fila adicionar "LINK"   # link do Qobuz entra igual
+tidal-dl adicionar "LINK"                   # atalho de fila adicionar: confirma com o nome
+python3 -m tidal_dl adicionar "LINK"        # idem (apelido: add)
+python3 -m tidal_dl.fila adicionar "LINK"   # porta leve; link do Qobuz entra igual
 python3 -m qobuz_dl.fila adicionar "LINK"   # link do Tidal entra igual
 udl fila adicionar "LINK"                   # idem qobuz-dl / tidal-dl fila
 
@@ -38,8 +40,15 @@ tidal-dl fila baixar             # idem qobuz-dl / udl fila baixar
 - A rodada segue a ordem global de chegada, Qobuz e Tidal
   intercalados, um link por vez; link adicionado durante a rodada,
   por qualquer porta, entra na mesma rodada.
-- Link do próprio programa baixa nativamente; link do outro é delegado
-  ao dono em sessão externa (`ULTRA_DL_FILA_SESSAO=1`,
+- `tidal-dl adicionar LINK...` é exatamente o `fila adicionar` (mesma
+  fila, confirmação em texto puro com o nome, sem login): flags de
+  download depois do link ficam guardadas no item p/ o dono baixar com
+  elas, `--perfil NOME` fica gravado no item e `--simular` mostra o que
+  entraria sem gravar nem consultar o nome. `--help` antes do link
+  mostra a ajuda; depois do link é flag guardada.
+- Link do próprio programa sem flags baixa nativamente; com flags
+  guardadas delega ao dono (mesmo perfil) p/ aplicar o pedido, e link
+  do outro é delegado ao dono em sessão externa (`ULTRA_DL_FILA_SESSAO=1`,
   `ULTRA_DL_FILA_POSICAO=i/N`): banner com prefixo `Fila i/N` (só com
   mais de um link; telas de até 32 caracteres), resumo do link
   suprimido e JSON interno (`--atalho-json`) devolvido para agregar —

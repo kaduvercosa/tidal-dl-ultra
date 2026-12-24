@@ -8,7 +8,9 @@
 #   rápido ("Execute Command") grava o link na fila e o Long Command em
 #   andamento o encontra sozinho.
 #
-#     adicionar (rápido):  python3 -m tidal_dl.fila adicionar "LINK"
+#     adicionar (rápido):  tidal-dl adicionar "LINK"
+#                          (o mesmo que `fila adicionar` e
+#                          `python3 -m tidal_dl.fila adicionar "LINK"`)
 #     baixar (Long):       tidal-dl dl --atalho @fila
 #     baixar (no a-Shell): tidal-dl fila baixar      (ou: tidal-dl dl @fila)
 #     retry (Long):        tidal-dl retry --atalho   (ou: tidal-dl fila retry)
@@ -36,9 +38,14 @@
 #   O mesmo conjunto de ações existe como subcomando do programa:
 #   `tidal-dl fila adicionar|listar|nome|repetir|limpar|baixar|remover`
 #   (`executar` daqui cuida de todas menos `baixar`, sem login; o `baixar`
-#   roda pelo `dl @fila`). Perfil não cria fila separada: `--perfil NOME`
-#   ao adicionar grava o perfil NO ITEM, e a delegação usa esse perfil no
-#   programa dono (sem perfil gravado, vale o padrão de cada programa).
+#   roda pelo `dl @fila`). `tidal-dl adicionar LINK...` (e o apelido
+#   `add`) é o atalho top-level do `fila adicionar`, como no ultra-core
+#   e no qobuz-dl-ultra: flags de download depois do link ficam guardadas
+#   no item p/ o dono baixar com elas, e `--simular` mostra o que
+#   entraria sem gravar nem consultar o nome. Perfil não cria fila
+#   separada: `--perfil NOME` ao adicionar grava o perfil NO ITEM, e a
+#   delegação usa esse perfil no programa dono (sem perfil gravado, vale
+#   o padrão de cada programa).
 #
 #   Com `--atalho` (atalho.py) o banner do iOS ganha a tela da fila e o
 #   resumo final lista os links que falharam; sem ele, o download sai com
@@ -1822,32 +1829,47 @@ class Fila:
             return 0
 
     # -- quem adiciona -----------------------------------------------------
-    def adicionar(self, link: str, perfil: str | None = None) -> Adicao:
-        return self.adicionar_varios([link], perfil=perfil)[0]
+    def adicionar(
+        self,
+        link: str,
+        perfil: str | None = None,
+        flags: Iterable[str] = (),
+    ) -> Adicao:
+        return self.adicionar_varios([link], perfil=perfil, flags=flags)[0]
 
     def adicionar_varios(
-        self, links: list[str], perfil: str | None = None
+        self,
+        links: list[str],
+        perfil: str | None = None,
+        flags: Iterable[str] = (),
     ) -> list[Adicao]:
         """Adiciona em lote: uma varredura da fila, não uma por link.
 
         Aceita link do Tidal e do Qobuz (fila única). O perfil gravado no
         item é o de ``perfil`` (None = perfil ativo do processo; "" =
-        padrão do programa dono). Posições/resultados são os mesmos da
-        sequência um a um (repetido dentro do próprio lote conta como
-        repetido; repetido é por programa+tipo+id).
+        padrão do programa dono) e ``flags`` são as flags de download
+        guardadas no item novo (o dono baixa com elas; repetido mantém
+        as flags do item que já estava). Posições/resultados são os
+        mesmos da sequência um a um (repetido dentro do próprio lote
+        conta como repetido; a identidade do pedido é
+        programa+tipo+id+perfil -- o mesmo link p/ dois perfis são dois
+        pedidos, como no qobuz/ultra-core).
         """
+        flags_item = [str(f) for f in flags if str(f)]
         perfil_item = perfil_ativo() if perfil is None else perfil.strip()
         rodando = self.esta_ativo()
         pendentes, andamento, _falhos = self.listar_tudo()
-        indice: dict[tuple[str, str, str], Adicao] = {}
+        indice: dict[tuple[tuple[str, str, str], str], Adicao] = {}
         for posicao, item in enumerate(pendentes, start=1):
             chave_item = chave_geral(item.link)
-            if chave_item is not None and chave_item not in indice:
-                indice[chave_item] = Adicao(item.link, "repetido", posicao, rodando)
+            identidade = (chave_item, item.perfil) if chave_item is not None else None
+            if identidade is not None and identidade not in indice:
+                indice[identidade] = Adicao(item.link, "repetido", posicao, rodando)
         for item in andamento:
             chave_item = chave_geral(item.link)
-            if chave_item is not None and chave_item not in indice:
-                indice[chave_item] = Adicao(item.link, "andamento", 0, rodando)
+            identidade = (chave_item, item.perfil) if chave_item is not None else None
+            if identidade is not None and identidade not in indice:
+                indice[identidade] = Adicao(item.link, "andamento", 0, rodando)
         total_pendentes = len(pendentes)
         proximo_instante: int | None = None
         saida: list[Adicao] = []
@@ -1857,7 +1879,7 @@ class Fila:
             if chave is None:
                 saida.append(Adicao(link, "invalido"))
                 continue
-            existente = indice.get(chave)
+            existente = indice.get((chave, perfil_item))
             if existente is not None:
                 saida.append(Adicao(link, existente.resultado, existente.posicao, rodando))
                 continue
@@ -1873,11 +1895,14 @@ class Fila:
                 "pendente",
                 programa=chave[0],
                 perfil=perfil_item,
+                flags=list(flags_item),
             )
             self._gravar(novo.caminho, novo)
             total_pendentes += 1
             adicao = Adicao(link, "novo", total_pendentes, rodando)
-            indice[chave] = Adicao(link, "repetido", total_pendentes, rodando)
+            indice[(chave, perfil_item)] = Adicao(
+                link, "repetido", total_pendentes, rodando
+            )
             saida.append(adicao)
         return saida
 
@@ -3089,6 +3114,10 @@ def _rotulo_accent(texto: str) -> str:
     if os.environ.get("NO_COLOR") or not sys.stdout.isatty():
         return texto
     try:
+        from tidal_dl import ui as _ui
+
+        if not _ui.color_enabled():
+            return texto
         from tidal_dl.ui.color import ACCENT
 
         escape = ACCENT.escape if hasattr(ACCENT, "escape") else str(ACCENT)
@@ -3108,9 +3137,187 @@ def _aviso_sem_nome() -> str:
     return f"\n\nSem o nome: {motivo}" if motivo else ""
 
 
-def _comando_adicionar(fila: Fila, links: list[str], perfil: str | None = None) -> int:
+# Flags guardadas que nunca concluem um download: se entrarem no item
+# (ex.: `adicionar LINK --help`), o consumidor falha o item com instrução
+# em vez de marcar sucesso sem baixar -- igual ao qobuz-dl-ultra.
+FLAGS_QUE_NAO_BAIXAM = ("--help", "-h", "--version", "-V", "--dry-run", "--tag-only")
+
+
+def flag_que_nao_baixa(flags: Iterable[str]) -> str:
+    """Primeira flag guardada que não baixa, ou "" se não há."""
+    for flag in flags:
+        if str(flag) in FLAGS_QUE_NAO_BAIXAM:
+            return str(flag)
+    return ""
+
+
+def tem_destino_guardado(flags: Iterable[str], *nomes: str) -> bool:
+    """O item pediu pasta própria (``-d``/``--directory`` por padrão)?
+
+    Aceita as formas ``-d PASTA``, ``-d=PASTA``, ``-dPASTA`` e
+    ``--directory[=PASTA]``; com ``nomes``, confere essas flags longas
+    (ex.: ``--video-directory``).
+    """
+    procuradas = nomes or ("--directory",)
+    for flag in flags:
+        texto = str(flag)
+        if not nomes and texto.startswith("-d") and texto != "-d":
+            return True
+        if texto in ("-d", *procuradas) or any(
+            texto.startswith(f"{nome}=") for nome in procuradas
+        ):
+            return True
+    return False
+
+
+# Opções do próprio `adicionar` (não são flags guardadas): `--simular`,
+# `--perfil`, `--proxy` e as de saída do Atalho/terminal. Opções de
+# download/rede (`--max-workers` etc.) só são do comando antes do link;
+# depois do link são flags guardadas no item, como no `udl fila
+# adicionar` -- senão o ajuste pedido some sem aviso.
+_OPCOES_ADICIONAR_SEM_VALOR = frozenset(
+    {
+        "--simular",
+        "--atalho",
+        "--atalho-json",
+        "--no-color",
+        "--quiet",
+        "-v",
+        "--verbose",
+    }
+)
+_OPCOES_ADICIONAR_COM_VALOR = frozenset({"--perfil", "--profile", "--proxy"})
+_OPCOES_DOWNLOAD_COM_VALOR = frozenset(
+    {
+        "--max-workers",
+        "--concurrency",
+        "--segment-workers",
+        "--download-parts",
+        "--limit-rate",
+        "--ui",
+        "--layout",
+        "--interactive-layout",
+        "--log-level",
+    }
+)
+
+
+def separar_adicionar(
+    argumentos: Iterable[str],
+) -> tuple[list[str], list[str], list[str]]:
+    """Separa ``(links, opções do adicionar, flags guardadas)``.
+
+    Mesma regra do ultra-core/qobuz: os links são os posicionais antes da
+    primeira flag de download; depois dela, tudo é flag guardada no item
+    (o valor de uma flag pode parecer link e não vira item). As opções
+    do próprio comando (`--simular`, `--perfil NOME`, `--proxy URL`,
+    `--atalho`/saída) são reconhecidas antes dessa fronteira, e o
+    `--simular`/`--perfil` valem mesmo depois de flag guardada (perfil
+    identifica o pedido, não é flag de download). Opção de download/rede
+    com valor (`--max-workers N` etc.) depois do link é flag guardada,
+    não opção do adicionar. `-h`/`--help` antes do primeiro link é
+    pedido de ajuda (fica nas opções); depois do link é flag guardada.
+    Flag desconhecida antes de qualquer link fica nas opções, p/ o
+    argparse recusar com uso errado (código 2) em vez de guardar um
+    pedido sem link. Depois de `--`, sem link ainda os posicionais são
+    links; com link, o resto é flag guardada.
+    """
+    links: list[str] = []
+    opcoes: list[str] = []
+    guardadas: list[str] = []
+    args = [str(a) for a in argumentos]
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if guardadas:
+            if arg == "--simular":
+                opcoes.append(arg)
+                i += 1
+            elif arg in ("--perfil", "--profile"):
+                opcoes.extend(args[i : i + 2])
+                i += 2
+            elif arg.startswith(("--perfil=", "--profile=")):
+                opcoes.append(arg)
+                i += 1
+            else:
+                guardadas.append(arg)
+                i += 1
+            continue
+        if arg == "--":
+            resto = args[i + 1 :]
+            if links:
+                guardadas.extend(resto)
+            else:
+                links.extend(resto)
+            break
+        nome = arg.partition("=")[0]
+        if arg in _OPCOES_ADICIONAR_SEM_VALOR or (
+            nome in _OPCOES_ADICIONAR_COM_VALOR and "=" in arg
+        ):
+            opcoes.append(arg)
+            i += 1
+        elif arg in _OPCOES_ADICIONAR_COM_VALOR:
+            opcoes.extend(args[i : i + 2])
+            i += 2
+        elif nome in _OPCOES_DOWNLOAD_COM_VALOR and links:
+            # Depois do link é ajuste do download do item: guarda a
+            # flag e o valor (ou a forma --flag=valor) no item.
+            if "=" in arg:
+                guardadas.append(arg)
+                i += 1
+            else:
+                guardadas.extend(args[i : i + 2])
+                i += 2
+        elif nome in _OPCOES_DOWNLOAD_COM_VALOR and "=" in arg:
+            opcoes.append(arg)
+            i += 1
+        elif arg in _OPCOES_DOWNLOAD_COM_VALOR:
+            opcoes.extend(args[i : i + 2])
+            i += 2
+        elif arg.startswith("-") and arg != "-":
+            # Depois do link é flag guardada (inclusive --help); antes,
+            # fica nas opções p/ ajuda/uso errado do argparse.
+            if links:
+                guardadas.append(arg)
+            else:
+                opcoes.append(arg)
+            i += 1
+        else:
+            links.append(arg)
+            i += 1
+    return links, opcoes, guardadas
+
+
+def _comando_adicionar(
+    fila: Fila,
+    links: list[str],
+    perfil: str | None = None,
+    flags: Iterable[str] = (),
+    simular: bool = False,
+) -> int:
+    flags_lista = [str(f) for f in flags if str(f)]
+    if simular:
+        # Simular não grava nem consulta nome na rede: só mostra o que
+        # entraria (cache/slug), fila intacta -- igual ao ultra-core.
+        nomes = fila.nomes_dos_links(links, rede=False)
+        linhas = [
+            f"Simulação: {len(links)} item(ns) entrariam na fila "
+            "(nada foi gravado)" + (" (com flags guardadas)" if flags_lista else "")
+        ]
+        invalido = False
+        for link, nome in zip(links, nomes, strict=True):
+            if chave_geral(link) is None:
+                invalido = True
+                linhas.append(
+                    "Link não reconhecido: só álbum, faixa, playlist, artista, "
+                    f"vídeo ou gravadora do Tidal ou do Qobuz.\n{link_curto(link)}"
+                )
+            else:
+                linhas.append(rotulo_com_nome(link, nome))
+        print("\n".join(linhas))
+        return 2 if invalido else 0
     _ultimo_erro.clear()
-    adicoes = fila.adicionar_varios(links, perfil=perfil)
+    adicoes = fila.adicionar_varios(links, perfil=perfil, flags=flags_lista)
     nomes = fila.nomes_dos_links(
         [a.link if a.resultado != "invalido" else "" for a in adicoes],
         orcamento_s=LISTAR_ORCAMENTO_S,
@@ -3203,6 +3410,9 @@ def _comando_listar(fila: Fila) -> int:
             extra = f" ({_motivo_curto(item.motivo)})" if item.motivo else ""
             if item.perfil:
                 extra += f" (perfil {_texto_puro(item.perfil, 60)})"
+            if item.flags:
+                # Sem os valores: flag pode trazer caminho/proxy.
+                extra += " (flags guardadas)"
             linhas.append(
                 f"{numero}. {rotulo_com_nome(item.link, nome_de[id(item)])}{extra}"
             )
@@ -3233,7 +3443,7 @@ def _comando_nome(fila: Fila, links: list[str]) -> int:
     return 0
 
 
-ACOES = ("adicionar", "listar", "nome", "repetir", "retry", "limpar", "remover")
+ACOES = ("adicionar", "add", "listar", "nome", "repetir", "retry", "limpar", "remover")
 LIMPAR_OPCOES = ("tudo", "falhos", "pendentes")
 
 
@@ -3391,22 +3601,31 @@ def executar(
     argumentos: Iterable[str] = (),
     fila: Fila | None = None,
     perfil: str | None = None,
+    flags: Iterable[str] = (),
+    simular: bool = False,
 ) -> int:
     """Roda uma ação da fila única e devolve o código de saída.
 
-    É o que `tidal-dl fila AÇÃO ...` usa (sem login nem rede, exceto a consulta
-    do nome do link). `python3 -m tidal_dl.fila` faz o mesmo pelo argparse
-    daqui. Uso errado devolve 2 e escreve no stderr. Antes de mexer, a
-    leitura importa o que uma versão antiga ainda gravar na fila velha.
+    É o que `tidal-dl fila AÇÃO ...` e a porta top-level
+    `tidal-dl adicionar LINK ...` usam (sem login nem rede, exceto a
+    consulta do nome do link). `python3 -m tidal_dl.fila` faz o mesmo
+    pelo argparse daqui. ``flags``/``simular`` valem p/ o `adicionar`
+    (flags de download guardadas no item; simular não grava nem
+    consulta o nome). Uso errado devolve 2 e escreve no stderr. Antes
+    de mexer, a leitura importa o que uma versão antiga ainda gravar
+    na fila velha -- simulação não migra nem grava nada.
     """
     itens = [str(a) for a in argumentos]
     f = fila or Fila()
-    if not (acao == "retry" and "--simular" in itens):
+    if acao == "add":  # apelido de adicionar, como no ultra-core
+        acao = "adicionar"
+    simulando = simular or (acao == "retry" and "--simular" in itens)
+    if not simulando:
         f.migrar_antigas()
     if acao == "adicionar":
         if not itens:
             return _uso("Uso: tidal-dl fila adicionar LINK [LINK ...]")
-        return _comando_adicionar(f, itens, perfil=perfil)
+        return _comando_adicionar(f, itens, perfil=perfil, flags=flags, simular=simular)
     if acao == "nome":
         if not itens:
             return _uso("Uso: tidal-dl fila nome LINK [LINK ...]")
@@ -3442,13 +3661,43 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dir", metavar="PASTA", default=None, help="pasta da fila (avançado)")
     parser.add_argument(
         "--perfil",
+        "--profile",
         metavar="NOME",
         default=None,
         help="perfil gravado no item ao adicionar (a delegação usa esse perfil)",
     )
     sub = parser.add_subparsers(dest="acao", required=True)
-    add = sub.add_parser("adicionar", help="coloca um ou mais links na fila")
-    add.add_argument("LINK", nargs="+")
+    add = sub.add_parser(
+        "adicionar",
+        aliases=["add"],
+        help="coloca um ou mais links na fila (flags depois do link ficam guardadas no item)",
+    )
+    add.add_argument("LINK", nargs="*")
+    add.add_argument(
+        "--simular",
+        action="store_true",
+        help="mostra o que entraria, sem gravar nem consultar o nome",
+    )
+    # Opções do próprio comando aceitas também aqui (mesma separação do
+    # `tidal-dl adicionar`): saída do Atalho/terminal e rede da rodada.
+    add.add_argument("--atalho", action="store_true", help="modo Atalho do iOS (texto puro)")
+    add.add_argument("--atalho-json", action="store_true", help="resumo com linha JSON interna")
+    add.add_argument("--no-color", action="store_true", help="sem cores")
+    add.add_argument("--quiet", action="store_true", help="mostra só avisos e erros")
+    add.add_argument("-v", "--verbose", action="store_true", help="mensagens de depuração")
+    add.add_argument("--proxy", metavar="URL", default=None, help="proxy p/ consultar o nome")
+    for opcao in (
+        "--max-workers",
+        "--concurrency",
+        "--segment-workers",
+        "--download-parts",
+        "--limit-rate",
+        "--ui",
+        "--layout",
+        "--interactive-layout",
+        "--log-level",
+    ):
+        add.add_argument(opcao, metavar="VALOR", default=None, help=argparse.SUPPRESS)
     sub.add_parser("listar", help="mostra o que está na fila e o andamento")
     nm = sub.add_parser("nome", help="mostra o tipo, o artista e o título de um link")
     nm.add_argument("LINK", nargs="+")
@@ -3468,10 +3717,85 @@ def main(argv: list[str] | None = None) -> int:
     )
     rem = sub.add_parser("remover", help="remove um item (posição do listar ou link)")
     rem.add_argument("alvo", metavar="N|LINK")
-    args = parser.parse_args(argv)
+    # `adicionar LINK [flags]`: separa links/opções/flags guardadas antes
+    # do argparse (flag de download depois do link não é erro de uso, e
+    # `--help` depois do link é flag guardada, não ajuda).
+    bruto = list(sys.argv[1:] if argv is None else argv)
+    flags_guardadas: list[str] = []
+    indice_acao = None
+    pula = False
+    for i, a in enumerate(bruto):
+        if pula:
+            pula = False
+            continue
+        if a in ("--dir", "--perfil", "--profile"):
+            pula = True
+            continue
+        if a in ("adicionar", "add"):
+            indice_acao = i
+            break
+        if not a.startswith("-"):
+            break
+    if indice_acao is not None:
+        links, opcoes, flags_guardadas = separar_adicionar(bruto[indice_acao + 1 :])
+        perfil_opcao = None
+        resto_opcoes: list[str] = []
+        i = 0
+        while i < len(opcoes):
+            if opcoes[i] in ("--perfil", "--profile") and i + 1 < len(opcoes):
+                perfil_opcao = opcoes[i + 1]
+                i += 2
+            elif opcoes[i].startswith(("--perfil=", "--profile=")):
+                perfil_opcao = opcoes[i].partition("=")[2]
+                i += 1
+            else:
+                resto_opcoes.append(opcoes[i])
+                i += 1
+        # Perfil depois da ação entra logo antes dela (depois do
+        # --perfil global original): a última ocorrência vence no
+        # argparse, igual ao comando principal.
+        prefixo = bruto[:indice_acao]
+        if perfil_opcao is not None:
+            prefixo = [*prefixo, "--perfil", perfil_opcao]
+        bruto = [*prefixo, bruto[indice_acao], *links, *resto_opcoes]
+    args = parser.parse_args(bruto)
     fila = Fila(args.dir)
-    if args.acao == "adicionar":
-        return executar("adicionar", args.LINK, fila, perfil=args.perfil)
+    if args.acao in ("adicionar", "add"):
+        proxy = getattr(args, "proxy", None)
+        if proxy and not getattr(args, "simular", False):
+            # --proxy vale p/ consultar o nome (a porta leve lê
+            # TIDAL_DL_PROXY); inválido é uso errado, sem adicionar.
+            from tidal_dl.rede.net import NetworkError, validar_proxy
+
+            try:
+                proxy_limpo = validar_proxy(proxy)
+            except NetworkError as exc:
+                print(f"Erro: {exc}", file=sys.stderr)
+                return 2
+            anterior = os.environ.get("TIDAL_DL_PROXY")
+            os.environ["TIDAL_DL_PROXY"] = proxy_limpo or "off"
+            try:
+                return executar(
+                    args.acao,
+                    args.LINK,
+                    fila,
+                    perfil=args.perfil,
+                    flags=flags_guardadas,
+                    simular=bool(getattr(args, "simular", False)),
+                )
+            finally:
+                if anterior is None:
+                    os.environ.pop("TIDAL_DL_PROXY", None)
+                else:
+                    os.environ["TIDAL_DL_PROXY"] = anterior
+        return executar(
+            args.acao,
+            args.LINK,
+            fila,
+            perfil=args.perfil,
+            flags=flags_guardadas,
+            simular=bool(getattr(args, "simular", False)),
+        )
     if args.acao == "nome":
         return executar("nome", args.LINK, fila)
     if args.acao == "limpar":

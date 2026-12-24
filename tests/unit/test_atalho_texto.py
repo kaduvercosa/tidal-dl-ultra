@@ -452,9 +452,9 @@ def test_leve_main_help_e_erro_argparse_sem_traceback(capsys):
     saida = capsys.readouterr()
     assert_texto_puro(saida.out)
     assert "Fila única compartilhada" in saida.out
-    with pytest.raises(SystemExit) as erro:
-        fila.main(["adicionar"])  # sem LINK: argparse, stderr, código 2
-    assert erro.value.code == 2
+    # Sem LINK: uso em stderr, código 2 (a separação de flags guardadas
+    # roda antes do argparse, então quem recusa é o executar).
+    assert fila.main(["adicionar"]) == 2
     saida = capsys.readouterr()
     assert saida.out == ""
     assert_texto_puro(saida.err)
