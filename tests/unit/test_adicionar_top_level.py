@@ -523,3 +523,15 @@ def test_delegado_nao_abre_assistente_com_config_pendente(monkeypatch, tmp_path)
     # Sem config.ini (assistente pendente): delegado baixa direto.
     assert _rodar("dl", "-q", "4", ALBUM) == 0
     assert baixados == [ALBUM]
+
+
+def test_conflito_multi_tags_preserva_musicbrainz_e_varios_discos():
+    herdadas = [
+        "--musicbrainz",
+        "--multiple-disc-one-dir",
+        "--multiple-disc-prefix=CD",
+        "--multi-tags",
+    ]
+    assert cli._sem_herdadas_conflitantes(herdadas, ["--no-multi-tags"]) == herdadas[:3]
+    assert cli._sem_herdadas_conflitantes(herdadas, ["--musicbrainz"]) == herdadas
+    assert cli._sem_herdadas_conflitantes(herdadas, ["--multiple-disc-one-dir"]) == herdadas
