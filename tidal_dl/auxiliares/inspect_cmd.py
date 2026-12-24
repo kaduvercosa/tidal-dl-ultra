@@ -1435,7 +1435,9 @@ def _inspecionar_pasta(
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=min(2 if completo else 4, len(arquivos))) as pool:
-            rows = list(pool.map(_linha, arquivos))
+            from tidal_dl.auxiliares.executores import isolada
+
+            rows = list(pool.map(isolada(_linha), arquivos))
     else:
         rows = [_linha(caminho) for caminho in arquivos]
 

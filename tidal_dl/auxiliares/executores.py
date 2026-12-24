@@ -17,6 +17,15 @@ Os pools são preguiçosos (nascem no primeiro uso), compartilhados pelo
 processo e com teto total pequeno (8+8+4), pensado para o a-Shell.
 ``rodar`` preserva o ``contextvars`` de quem chama, como o
 ``asyncio.to_thread`` fazia (vista da árvore, settings da operação).
+
+Thread de fundo é o contrário: ``iniciar_isolada``/``isolada`` rodam
+com contexto vazio explícito. No build free-threaded (3.15t) uma
+``threading.Thread`` nova herda cópia do contexto de quem a criou
+(``thread_inherit_context`` ligado por padrão), enquanto no build com
+GIL ela nasce vazia — sem o isolamento explícito, orçamento HTTP,
+settings da operação e afins vazariam para a thread nova só num dos
+builds (achado do canário 3.15t do qobuz). Quem precisa do contexto
+usa ``rodar``/``asyncio.to_thread``, que propagam de propósito.
 """
 
 from __future__ import annotations
@@ -25,7 +34,7 @@ import asyncio
 import contextvars
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from functools import partial
+from functools import partial, wraps
 from typing import Any, Callable
 
 _TETOS = {"escrita": 8, "pos": 8, "scan": 4}
@@ -43,6 +52,34 @@ def executor(nome: str) -> ThreadPoolExecutor:
             pool = ThreadPoolExecutor(max_workers=_TETOS[nome], thread_name_prefix=f"tidal-{nome}")
             _pools[nome] = pool
         return pool
+
+
+def isolada(funcao: Callable[..., Any]) -> Callable[..., Any]:
+    """``funcao`` rodando com ``contextvars`` vazio, em qualquer build.
+
+    Cada chamada cria um ``Context`` novo (um mesmo contexto não pode
+    ser entrado ao mesmo tempo por threads de um pool). Serve para
+    alvo de ``Thread``/``Timer`` e para item de ``ThreadPoolExecutor``
+    avulso; os pools daqui propagam via ``rodar``.
+    """
+
+    @wraps(funcao)
+    def chamada(*args: Any, **kwargs: Any) -> Any:
+        return contextvars.Context().run(funcao, *args, **kwargs)
+
+    return chamada
+
+
+def thread_isolada(funcao: Callable[[], Any], *, nome: str | None = None) -> threading.Thread:
+    """Thread daemon de fundo (não iniciada), sem herdar ``contextvars``."""
+    return threading.Thread(target=isolada(funcao), name=nome, daemon=True)
+
+
+def iniciar_isolada(funcao: Callable[[], Any], *, nome: str | None = None) -> threading.Thread:
+    """Thread daemon de fundo já iniciada, sem herdar ``contextvars``."""
+    fio = thread_isolada(funcao, nome=nome)
+    fio.start()
+    return fio
 
 
 def tetos() -> dict[str, int]:

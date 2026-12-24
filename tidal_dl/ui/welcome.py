@@ -254,8 +254,6 @@ def _start_update_probe(timeout: float = 1.2):
     Sem terminal (pipe/script) ou com a checagem desligada, não consulta:
     a home sai igual, sem rede. ``TIDAL_DL_UPDATE_CHECK=1`` força.
     """
-    import threading
-
     from tidal_dl.auxiliares import atualizacao
 
     forcado = os.environ.get("TIDAL_DL_UPDATE_CHECK", "").strip() == "1"
@@ -269,8 +267,9 @@ def _start_update_probe(timeout: float = 1.2):
         except Exception:
             pass  # sem rede/timeout: a home sai sem aviso, como antes
 
-    worker = threading.Thread(target=_consultar, daemon=True)
-    worker.start()
+    from tidal_dl.auxiliares.executores import iniciar_isolada
+
+    worker = iniciar_isolada(_consultar)
 
     def _esperar():
         worker.join(timeout + 0.3)

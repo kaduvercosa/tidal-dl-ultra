@@ -122,8 +122,9 @@ class Vigia:
     def iniciar(self) -> None:
         if self.limite <= 0 or self._thread is not None:
             return
-        self._thread = threading.Thread(target=self._rodar, name="tidal-vigia", daemon=True)
-        self._thread.start()
+        from tidal_dl.auxiliares.executores import iniciar_isolada
+
+        self._thread = iniciar_isolada(self._rodar, nome="tidal-vigia")
 
     def parar(self) -> None:
         self._parar.set()
@@ -164,7 +165,9 @@ def armar_saida(
 
     O timer é daemon: se o Python sair sozinho, ele some junto, sem custo.
     """
-    temporizador = threading.Timer(graca, forcar, args=(codigo,))
+    from tidal_dl.auxiliares.executores import isolada
+
+    temporizador = threading.Timer(graca, isolada(forcar), args=(codigo,))
     temporizador.daemon = True
     temporizador.start()
     return temporizador

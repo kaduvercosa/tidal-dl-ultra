@@ -259,7 +259,9 @@ def scan_directory(
     records = [None] * len(files)  # type: ignore[list-item]
     prontos = 0
     with ThreadPoolExecutor(max_workers=min(4, len(files))) as pool:
-        futuros = {pool.submit(inspect_file, path): i for i, path in enumerate(files)}
+        from tidal_dl.auxiliares.executores import isolada
+
+        futuros = {pool.submit(isolada(inspect_file), path): i for i, path in enumerate(files)}
         for futuro in as_completed(futuros):
             records[futuros[futuro]] = futuro.result()
             prontos += 1
