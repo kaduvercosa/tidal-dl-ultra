@@ -13,7 +13,11 @@ Isola o ambiente ANTES de importar `tidal_dl`:
   pytest e fecha os descritores da captura, causando milhares de
   `OSError: [Errno 9] Bad file descriptor`;
 - `ui.padrao` e logging do root logger são fotografados e restaurados a cada
-  teste (evita vazamento de largura/cor/modo com `pytest-randomly`).
+  teste (evita vazamento de largura/cor/modo com `pytest-randomly`);
+- o vigia de demora global (e a mesma classe de superfície: Atalho ativo,
+  assinantes de eventos e limite de banda) é reiniciado antes/depois de
+  cada teste, com `TIDAL_DL_DEMORA`/`ULTRA_CORE_DEMORA` fora do ambiente
+  durante o teste (ver `demora_isolada`).
 """
 
 from __future__ import annotations
@@ -130,7 +134,9 @@ try:
 except (ImportError, ValueError, OSError):
     pass
 
+import contextlib  # noqa: E402
 import io  # noqa: E402
+from collections.abc import Iterator  # noqa: E402
 
 import pytest  # noqa: E402
 
@@ -162,6 +168,81 @@ def _devolver_terminal_ao_normal() -> None:
                 fluxo.flush()
         except Exception:
             pass
+
+
+# Variáveis que a reserva local e a CLI leem para a superfície da demora
+# (`tidal_dl/auxiliares/demora.py` e `_configurar_demora_da_cli`).
+_VARIAVEIS_DEMORA = ("TIDAL_DL_DEMORA", "ULTRA_CORE_DEMORA")
+
+
+def _reiniciar_superficie_global() -> None:
+    """Zera o vigia de demora e a mesma classe de globais de superfície.
+
+    Além do vigia padrão, um teste pode deixar para o próximo: Atalho
+    ativo/coleta/resumo emitido (`auxiliares/atalho.py`), assinantes e
+    destino de eventos (`auxiliares/events.py`, o canal do banner) e o
+    limite de banda global (`rede.definir_limite`). Todos são estado do
+    processo que a CLI reconfigura a cada boot; nos testes, cada um
+    nasce no padrão de fábrica.
+    """
+    from tidal_dl import rede
+    from tidal_dl.auxiliares import atalho, events
+    from tidal_dl.auxiliares.demora import reiniciar_demora_para_testes
+
+    reiniciar_demora_para_testes()
+    if atalho._ATIVO is not None:
+        atalho._ATIVO.parar()
+    atalho._COLETA_PROFUNDIDADE = 0
+    atalho._PENDENTES.clear()
+    atalho._RESUMO_EMITIDO = False
+    atalho._EMITINDO_FINAL = 0
+    atalho.limpar_destinos_externos()
+    events.reiniciar()
+    rede.definir_limite(None)
+
+
+@contextlib.contextmanager
+def demora_isolada() -> Iterator[None]:
+    """Vigia padrão limpo ao entrar e ao sair; ambiente restaurado.
+
+    O vigia padrão de `tidal_dl.auxiliares.demora` é estado global do
+    processo: `configurar_demora(...)` (inclusive via CLI, que traduz
+    `--quiet`/`--json`/`--atalho` e `TIDAL_DL_DEMORA`/`ULTRA_CORE_DEMORA`
+    para `quiet`/`json_modo`/`atalho`/`ativo`) muda a superfície de quem
+    vier depois no mesmo processo. Sem reset, um teste que ligou
+    quiet/Atalho/JSON ou desligou o vigia fazia a linha de espera -- e o
+    postfix `sem dados há Xs` da barra -- sumirem no teste seguinte que
+    pressupõe o padrão (falha do pós-merge do PR #160 em
+    `test_postfix_sem_dados_e_bytes_fluindo`, dependente da ordem sob
+    `pytest-randomly`; mesma classe corrigida no ultra-core, PR #64).
+
+    É o mecanismo da fixture autouse, exposto como contextmanager para o
+    teste determinístico de isolamento exercitá-lo sem depender da
+    ordem de execução dos testes.
+    """
+    modo_env = {nome: os.environ.pop(nome, None) for nome in _VARIAVEIS_DEMORA}
+    _reiniciar_superficie_global()
+    try:
+        yield
+    finally:
+        _reiniciar_superficie_global()
+        for nome, valor in modo_env.items():
+            if valor is None:
+                os.environ.pop(nome, None)
+            else:
+                os.environ[nome] = valor
+
+
+@pytest.fixture(autouse=True)
+def _demora_isolada() -> Iterator[None]:
+    """Nenhum teste herda nem deixa superfície de demora para o próximo.
+
+    Definida antes das outras fixtures autouse para montar primeiro e
+    desmontar por último: o reset final vale mesmo se a restauração de
+    `ui.padrao`/logging devolver algum campo da superfície antiga.
+    """
+    with demora_isolada():
+        yield
 
 
 @pytest.fixture(autouse=True)

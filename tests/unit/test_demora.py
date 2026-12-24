@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -203,6 +206,99 @@ def test_postfix_sem_dados_e_bytes_fluindo():
     assert postfix_sem_dados(100.0, agora=104.0) == ""
     assert postfix_sem_dados(100.0, agora=112.0) == "sem dados há 12s"
     assert postfix_sem_dados(None, agora=112.0) == ""
+
+
+def test_isolamento_demora_entre_testes_e_postfix_do_padrao(monkeypatch):
+    """Poluição quiet/Atalho/JSON/inativo/limiar/env não alcança o próximo.
+
+    Determinístico sem depender da ordem (pytest-randomly): exercita o
+    mesmo `demora_isolada()` da fixture autouse do `tests/conftest.py`
+    (módulo já carregado pelo pytest; recarregá-lo pelo caminho
+    repetiria o isolamento de ambiente do topo dele). Antes da fixture,
+    a configuração herdada fazia `postfix_sem_dados(100.0, agora=112.0)`
+    devolver ``""`` em vez de ``"sem dados há 12s"`` (pós-merge do
+    PR #160). Mesma classe do ultra-core PR #64, adaptada: aqui o
+    ambiente tem `TIDAL_DL_DEMORA` e `ULTRA_CORE_DEMORA`.
+    """
+    from tidal_dl import rede
+    from tidal_dl.auxiliares import events
+
+    caminho = Path(__file__).resolve().parent.parent / "conftest.py"
+    conftest = next(
+        modulo
+        for modulo in list(sys.modules.values())
+        if getattr(modulo, "__file__", None)
+        and Path(modulo.__file__).resolve() == caminho
+        and hasattr(modulo, "demora_isolada")
+    )
+
+    # O "teste anterior": superfície do Atalho/quiet/JSON, vigia
+    # desligado, limiar vazado, escrita presa numa lista velha, env
+    # desligando, assinante de eventos e limite de banda globais.
+    saida_velha: list[str] = []
+    recebidos_velhos: list[dict] = []
+    monkeypatch.setenv("TIDAL_DL_DEMORA", "off")
+    monkeypatch.setenv("ULTRA_CORE_DEMORA", "quiet")
+    configurar_demora(
+        quiet=True,
+        atalho=True,
+        json_modo=True,
+        ativo=False,
+        escrever=saida_velha.append,
+        tty=True,
+        cor=False,
+        largura=100,
+        limiar_viva=999.0,
+        unicode=False,
+    )
+    events.assinar(recebidos_velhos.append)
+    rede.definir_limite(1024)
+    assert postfix_sem_dados(100.0, agora=112.0) == ""  # a poluição morde
+
+    with conftest.demora_isolada():
+        assert "TIDAL_DL_DEMORA" not in os.environ
+        assert "ULTRA_CORE_DEMORA" not in os.environ
+        vigia = vigia_padrao()
+        assert vigia.config.quiet is False
+        assert vigia.config.atalho is False
+        assert vigia.config.json_modo is False
+        assert vigia.config.ativo is True
+        assert vigia.config.escrever is None
+        assert vigia.config.limiar_viva == 5.0
+        assert postfix_sem_dados(100.0, agora=112.0) == "sem dados há 12s"
+        # Mesma classe: assinante e limite de banda não atravessam.
+        events.espera_demora(motivo="pausa", espera_s=20)
+        assert recebidos_velhos == []
+        assert rede._limitador is None
+
+        # No padrão, a espera conhecida avisa de imediato e o postfix
+        # da espera do vigia padrão aparece aos 12 s sem bytes.
+        relogio, saida = Relogio(), []
+        configurar_demora(escrever=saida.append, tty=True, cor=False, largura=100, relogio=relogio)
+        espera = vigia.iniciar("buscando capa", servico="Apple", espera_conhecida=60)
+        assert saida and "Apple" in saida[0]
+        espera.registrar_bytes()
+        relogio.avancar(12)
+        assert espera.postfix() == "sem dados há 12s"
+        espera.concluir()
+        assert saida_velha == []
+
+        # Poluir de novo dentro do isolamento não vaza para fora dele.
+        configurar_demora(quiet=True, atalho=True, json_modo=True, ativo=False, limiar_viva=999.0)
+
+    # Ambiente original restaurado e vigia resetado ao sair: sem
+    # reiniciar na mão, o próximo acesso já nasce no padrão.
+    assert os.environ["TIDAL_DL_DEMORA"] == "off"
+    assert os.environ["ULTRA_CORE_DEMORA"] == "quiet"
+    monkeypatch.delenv("TIDAL_DL_DEMORA")
+    monkeypatch.delenv("ULTRA_CORE_DEMORA")
+    vigia = vigia_padrao()
+    assert vigia.config.quiet is False
+    assert vigia.config.atalho is False
+    assert vigia.config.json_modo is False
+    assert vigia.config.ativo is True
+    assert vigia.config.limiar_viva == 5.0
+    assert postfix_sem_dados(100.0, agora=112.0) == "sem dados há 12s"
 
 
 def test_atalho_texto_puro_32():
