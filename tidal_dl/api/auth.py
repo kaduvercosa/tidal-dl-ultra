@@ -441,7 +441,14 @@ def extract_code_from_redirect(redirect_url: str, *, expected_state: Optional[st
     value = (redirect_url or "").strip()
     if not value:
         raise ValueError("Nada foi colado.")
-    parts = urlsplit(value)
+    try:
+        # Python 3.16: porta inválida levanta ValueError no urlsplit.
+        parts = urlsplit(value)
+    except ValueError:
+        raise ValueError(
+            "A URL colada é inválida. Copie a URL COMPLETA da barra de "
+            "endereço depois que o Tidal redirecionar (a página pode dar 404)."
+        ) from None
     if "code_challenge=" in value or (
         parts.netloc.endswith("login.tidal.com") and parts.path.startswith("/authorize")
     ):
@@ -509,12 +516,18 @@ class _LocalOAuthCallback:
     """Recebe um callback OAuth loopback sem registrar query strings ou códigos."""
 
     def __init__(self, redirect_uri: str, expected_state: str):
-        parsed = urlsplit(redirect_uri)
+        try:
+            parsed = urlsplit(redirect_uri)
+            porta = parsed.port
+        except ValueError:
+            raise ValueError(
+                "O redirect automático precisa usar http://localhost:<porta>/<caminho>."
+            ) from None
         if (
             parsed.scheme != "http"
             or parsed.hostname not in {"localhost", "127.0.0.1"}
-            or parsed.port is None
-            or parsed.port <= 0
+            or porta is None
+            or porta <= 0
             or not parsed.path
             or parsed.query
             or parsed.fragment
@@ -523,7 +536,7 @@ class _LocalOAuthCallback:
         ):
             raise ValueError("O redirect automático precisa usar http://localhost:<porta>/<caminho>.")
         self.host = "127.0.0.1" if parsed.hostname == "localhost" else parsed.hostname
-        self.port = parsed.port
+        self.port = porta
         self.path = parsed.path
         self.expected_state = expected_state
         self.code: Optional[str] = None
@@ -537,7 +550,11 @@ class _LocalOAuthCallback:
                 self.connection.settimeout(5)
 
             def do_GET(self) -> None:  # noqa: N802 - API da stdlib
-                request = urlsplit(self.path)
+                try:
+                    request = urlsplit(self.path)
+                except ValueError:  # 3.16: porta inválida no urlsplit
+                    self._reply(404, "Caminho de retorno inválido.")
+                    return
                 if request.path != owner.path:
                     self._reply(404, "Caminho de retorno inválido.")
                     return
@@ -628,13 +645,21 @@ class _ServidorAjudaLogin:
                 self.connection.settimeout(5)
 
             def do_GET(self) -> None:  # noqa: N802 - API da stdlib
-                if urlsplit(self.path).path != "/":
+                try:
+                    caminho = urlsplit(self.path).path
+                except ValueError:  # 3.16: porta inválida no urlsplit
+                    caminho = ""
+                if caminho != "/":
                     self._reply(404, owner._pagina("Página não encontrada."))
                     return
                 self._reply(200, owner._pagina())
 
             def do_POST(self) -> None:  # noqa: N802 - API da stdlib
-                if urlsplit(self.path).path != "/retorno":
+                try:
+                    caminho = urlsplit(self.path).path
+                except ValueError:  # 3.16: porta inválida no urlsplit
+                    caminho = ""
+                if caminho != "/retorno":
                     self._reply(404, owner._pagina("Página não encontrada."))
                     return
                 try:

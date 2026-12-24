@@ -72,8 +72,12 @@ async def _obter_json(url: str, params: Optional[dict] = None, *, proxy: str = "
         async with _cliente_http(proxy) as cliente:
             resposta = await cliente.get(url, params=params)
     except httpx.HTTPError as erro:
+        try:
+            host = urlsplit(url).netloc
+        except ValueError:  # 3.16: porta inválida levanta no urlsplit
+            host = "o serviço"
         raise ValueError(
-            f"Não consegui acessar {urlsplit(url).netloc} ({type(erro).__name__}). "
+            f"Não consegui acessar {host} ({type(erro).__name__}). "
             "Confira a internet (ou use --proxy)."
         ) from None
     if resposta.status_code in (401, 403):
@@ -90,8 +94,16 @@ async def _obter_json(url: str, params: Optional[dict] = None, *, proxy: str = "
 
 def identificar(url: str) -> tuple[str, str]:
     """``(plataforma, id)`` de um link suportado. ValueError se não for."""
-    partes = urlsplit(url.strip())
-    host = (partes.hostname or "").lower()
+    try:
+        # Python 3.16: porta inválida levanta ValueError no urlsplit.
+        partes = urlsplit(url.strip())
+        host = (partes.hostname or "").lower()
+    except ValueError:
+        raise ValueError(
+            "Link não reconhecido. Por link, funcionam ListenBrainz, Deezer e o "
+            "próprio Tidal; para outras plataformas exporte para CSV/JSON e "
+            "importe o arquivo."
+        ) from None
     if host.endswith("listenbrainz.org"):
         achou = _RE_LISTENBRAINZ.search(partes.path)
         if achou:
