@@ -145,6 +145,7 @@ ROTACAO_S = 2.5  # tempo de cada tela fora do escalonado (partida/fila)
 TELA_ETAPA_S = 1.0  # tempo mínimo de cada tela de etapa escalonada
 ATRASO_TELA_S = 5.0  # tela intermediária mais velha que isso coalesce
 FILA_TELAS_MAX = 12  # backlog acima disso coalesce intermediárias
+DRENAR_TERMINAIS_MAX = 12  # teto de envios síncronos no encerramento
 AVISO_S = 8.0  # quanto tempo uma falha fica parada no banner
 TITULO_MAX = 32  # o banner do iOS corta em ~30 caracteres
 ETAPA_MAX = 32
@@ -2065,7 +2066,7 @@ class Atalho:
         indice = int((agora - self._inicio) // passo) % len(telas) if passo else 0
         return _corte_meio(prefixo + telas[indice], TITULO_MAX)
 
-    def _enviar(self, forcar: bool = False) -> None:
+    def _enviar(self, forcar: bool = False, publicar: bool = True) -> None:
         """Manda ao `progress` só o que mudou. Chamar só da thread do laço.
 
         Enquanto um link está delegado, quem cuida do banner é o programa
@@ -2080,7 +2081,10 @@ class Atalho:
             atual = self._lancs.get(self._atual)
             nome = atual.nome if atual is not None else ""
         # No iPad o banner só mostra o anel: o texto vai também para o `listar`.
-        publicar_andamento(_CONTROLE.sub(" ", titulo), nome)
+        # Na drenagem do encerramento só o estado final é publicado
+        # (devin #171: regravar o andamento a cada título atrasava).
+        if publicar:
+            publicar_andamento(_CONTROLE.sub(" ", titulo), nome)
         if self._executar is None:
             return
         comandos: list[str] = []
@@ -2161,15 +2165,28 @@ class Atalho:
     def _drenar_terminais(self) -> None:
         """Encerramento: resultado pendente aparece antes de fechar.
 
-        Intermediária atrasada sai; cada Pronta/Já existia/Falha
-        pendente é enviada ao `progress` na ordem (devin #171: o
-        último envio único podia ser tomado por uma etapa anterior).
-        Sem espera: são envios finais, o resumo vem logo depois.
+        Intermediária atrasada sai; Pronta/Já existia/Falha pendente
+        é enviada ao `progress` na ordem (devin #171: o último envio
+        único podia ser tomado por uma etapa anterior). Trabalho
+        síncrono limitado (devin #171, 2ª rodada): playlist já baixada
+        com centenas de resultados não faz centenas de chamadas nem
+        regrava o andamento a cada título -- até
+        `DRENAR_TERMINAIS_MAX` telas, Falha sempre representada e a
+        última também; o restante já está agregado no resumo final.
         """
         if self.delegando or self.travamento:
             return
         with self._trava:
-            self._telas_etapa = [tela for tela in self._telas_etapa if tela.terminal]
+            terminais = [tela for tela in self._telas_etapa if tela.terminal]
+            if len(terminais) > DRENAR_TERMINAIS_MAX:
+                falhas = [tela for tela in terminais if tela.etapa == "Falha"]
+                escolhidas = falhas[: DRENAR_TERMINAIS_MAX - 1]
+                if terminais[-1] not in escolhidas:
+                    escolhidas.append(terminais[-1])
+                restantes = [tela for tela in terminais if tela not in escolhidas and tela.etapa != "Falha"]
+                escolhidas.extend(restantes[: DRENAR_TERMINAIS_MAX - len(escolhidas)])
+                terminais = [tela for tela in terminais if tela in escolhidas]
+            self._telas_etapa = terminais
             if self._tela_atual is not None and not self._tela_atual.terminal:
                 self._tela_atual = None
             self._aviso = ""  # a tela Falha da fila é o aviso final
@@ -2179,7 +2196,7 @@ class Atalho:
                 if not self._telas_etapa:
                     break
                 self._tela_desde = self._relogio() - TELA_ETAPA_S - 1
-            self._enviar(forcar=True)
+            self._enviar(forcar=True, publicar=False)
 
     def finalizar(self, ok: bool, interrompida: bool = False) -> None:
         """Último envio ao banner, resumo em texto e `progress --done`.

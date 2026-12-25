@@ -248,3 +248,34 @@ def test_finalizar_envia_resultados_pendentes_ao_progress():
     titulos = [c for c in comandos if c.startswith("progress --title")]
     assert sum("Já existia ✓" in c for c in titulos) == 3
     assert not any("Download" in c for c in titulos)  # intermediária sai
+
+
+def test_finalizar_muitos_resultados_envios_limitados_com_falha(monkeypatch):
+    # Devin #171: playlist já baixada com 300 resultados pendentes não
+    # faz 300 chamadas síncronas nem regrava o andamento a cada título.
+    agora = [100.0]
+    comandos = []
+    publicados = []
+    monkeypatch.setattr(atalho, "publicar_andamento", lambda titulo, nome="": publicados.append(titulo))
+    a = atalho.Atalho(
+        executar=lambda comando: comandos.append(comando) or 0,
+        relogio=lambda: agora[0],
+    )
+    events.assinar(a.ao_evento)
+    events.lancamento_iniciado("/m/P", "playlist", "Lista", "", "7", 301)
+    for numero in range(1, 301):
+        events.faixa(
+            "/m/P",
+            numero,
+            f"t{numero}",
+            f"Musica {numero}",
+            "Artista",
+            "concluido",
+            "Arquivo já existente",
+        )
+    events.faixa("/m/P", 301, "t301", "Quebrou", "Artista", "falha", "HTTP 500")
+    a.finalizar(False)
+    titulos = [c for c in comandos if c.startswith("progress --title")]
+    assert len(titulos) <= atalho.DRENAR_TERMINAIS_MAX + 1  # drenagem + final
+    assert any("Falha" in c for c in titulos)  # falha sempre representada
+    assert len(publicados) <= 1  # só o estado final no andamento

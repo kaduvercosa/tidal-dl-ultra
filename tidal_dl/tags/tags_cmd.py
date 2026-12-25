@@ -683,6 +683,52 @@ def _mudancas(
     ]
 
 
+def _diff_comentario(antes: list, depois: list) -> tuple[list, list]:
+    """(antigos, novos) do COMMENT: só os slots alterados, como o qobuz.
+
+    Agrupado por categoria (cabeçalho só de exibição) e coluna de
+    rótulo fixa; reordenação pura vira uma linha explicativa, sem
+    mostrar linhas iguais dos dois lados. Valor vai INTEIRO, sem o
+    corte de 100 do qobuz: link truncado não é clicável nem copiável
+    -- o renderizador do núcleo quebra a URL com OSC 8 p/ o endereço
+    inteiro, dentro do painel, em tela estreita ou larga.
+    """
+    from tidal_dl.tags.comentario import (  # noqa: PLC0415
+        analisar_comentario,
+        comparar_comentarios,
+        largura_rotulo_comentario,
+    )
+
+    texto_antes = "\n".join(str(v) for v in antes or [])
+    texto_depois = "\n".join(str(v) for v in depois or [])
+    diferencas = comparar_comentarios(texto_antes, texto_depois)
+    if not diferencas:
+        return (
+            ["fora da ordem canônica (endereço fixo)"],
+            ["ordem canônica aplicada (categorias 01–08)"],
+        )
+    rotulos: dict[str, str] = {}
+    for texto in (texto_antes, texto_depois):
+        for linha in analisar_comentario(texto):
+            if linha.rotulo:
+                rotulos.setdefault(linha.slot, linha.rotulo)
+    largura = largura_rotulo_comentario("Tidal")
+    antigos: list[str] = []
+    novos: list[str] = []
+    for diferenca in diferencas:
+        for destino, valor in ((antigos, diferenca.antigo), (novos, diferenca.novo)):
+            if not valor:
+                continue
+            # Cabeçalho de categoria quem mostra é o renderizador ao
+            # destrinchar a linha (uma vez); incluí-lo aqui duplicava.
+            if diferenca.slot == "notas":
+                destino.extend(str(valor).splitlines())
+            else:
+                rotulo = rotulos.get(diferenca.slot, diferenca.slot)
+                destino.append(f"{rotulo:<{largura}}: {valor}")
+    return antigos, novos
+
+
 def _diffs(
     antes: dict[str, list[str]],
     dicionario: dict[str, Any],
@@ -696,24 +742,20 @@ def _diffs(
     esperado = _esperado(antes, dicionario, ext, remover, settings)
     # Antes x esperado, sem conjunto forçado: campo preservado tem o
     # mesmo valor dos dois lados e não aparece (nada de diff fantasma).
-    chaves = sorted(set(antes) | set(esperado))
-    return [
-        DiffCampo(
-            chave,
-            # COMMENT vai cru (não o resumo truncado com repr): o diff
-            # destrincha e agrupa por categoria/slot, coluna fixa, com
-            # link clicável inteiro -- resumo cortado escondia a parte
-            # que mudou e impedia o agrupamento.
-            antigos=list(antes.get(chave) or [])
-            if chave == "COMMENT"
-            else [_resumo([v]) for v in antes.get(chave) or []],
-            novos=list(esperado.get(chave) or [])
-            if chave == "COMMENT"
-            else [_resumo([v]) for v in esperado.get(chave) or []],
-        )
-        for chave in chaves
-        if antes.get(chave) != esperado.get(chave)
-    ]
+    diffs = []
+    for chave in sorted(set(antes) | set(esperado)):
+        if antes.get(chave) == esperado.get(chave):
+            continue
+        if chave == "COMMENT":
+            # Igual ao qobuz: só slots alterados agrupados por
+            # categoria, reordenação explicativa e link inteiro
+            # clicável (nunca o COMMENT inteiro dos dois lados).
+            antigos, novos = _diff_comentario(list(antes.get(chave) or []), list(esperado.get(chave) or []))
+        else:
+            antigos = [_resumo([v]) for v in antes.get(chave) or []]
+            novos = [_resumo([v]) for v in esperado.get(chave) or []]
+        diffs.append(DiffCampo(chave, antigos=antigos, novos=novos))
+    return diffs
 
 
 def _rotulo(antes: dict[str, list[str]], path: str) -> str:
