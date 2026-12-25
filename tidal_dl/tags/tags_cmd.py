@@ -692,40 +692,67 @@ def _diff_comentario(antes: list, depois: list) -> tuple[list, list]:
     corte de 100 do qobuz: link truncado não é clicável nem copiável
     -- o renderizador do núcleo quebra a URL com OSC 8 p/ o endereço
     inteiro, dentro do painel, em tela estreita ou larga.
+
+    Identidade é slot+serviço (devin #171): link Qobuz preservado não
+    vira remoção/adição quando o link Tidal entra no mesmo slot, e o
+    rótulo é o da linha de cada lado. Ocorrência duplicada removida
+    aparece no lado antigo (o comparador do núcleo a ignorava e a
+    prévia anunciava só reordenação escondendo a perda).
     """
+    from collections import Counter  # noqa: PLC0415
+
     from tidal_dl.tags.comentario import (  # noqa: PLC0415
         analisar_comentario,
-        comparar_comentarios,
         largura_rotulo_comentario,
     )
 
-    texto_antes = "\n".join(str(v) for v in antes or [])
-    texto_depois = "\n".join(str(v) for v in depois or [])
-    diferencas = comparar_comentarios(texto_antes, texto_depois)
-    if not diferencas:
+    def por_identidade(valores: list) -> dict[tuple, list]:
+        texto = "\n".join(str(v) for v in valores or [])
+        grupos: dict[tuple, list] = {}
+        for linha in analisar_comentario(texto):
+            if linha.slot == "notas":
+                chave = ("notas", "")
+            else:
+                chave = (linha.slot, str(getattr(linha, "servico_detectado", "") or ""))
+            grupos.setdefault(chave, []).append(linha)
+        return grupos
+
+    grupos_antes = por_identidade(antes)
+    grupos_depois = por_identidade(depois)
+    largura = largura_rotulo_comentario("Tidal")
+    antigos: list[str] = []
+    novos: list[str] = []
+
+    def endereco(chave: tuple) -> str:
+        for grupos in (grupos_antes, grupos_depois):
+            if grupos.get(chave):
+                return str(grupos[chave][0].endereco)
+        return "99"
+
+    for chave in sorted(set(grupos_antes) | set(grupos_depois), key=endereco):
+        linhas_antes = grupos_antes.get(chave, [])
+        linhas_depois = grupos_depois.get(chave, [])
+        valores_depois = Counter(linha.valor for linha in linhas_depois)
+        for linha in linhas_antes:
+            if valores_depois[linha.valor] > 0:
+                valores_depois[linha.valor] -= 1
+            elif chave[0] == "notas":
+                antigos.append(linha.texto)
+            else:
+                antigos.append(f"{linha.rotulo:<{largura}}: {linha.valor}")
+        valores_antes = Counter(linha.valor for linha in linhas_antes)
+        for linha in linhas_depois:
+            if valores_antes[linha.valor] > 0:
+                valores_antes[linha.valor] -= 1
+            elif chave[0] == "notas":
+                novos.append(linha.texto)
+            else:
+                novos.append(f"{linha.rotulo:<{largura}}: {linha.valor}")
+    if not antigos and not novos:
         return (
             ["fora da ordem canônica (endereço fixo)"],
             ["ordem canônica aplicada (categorias 01–08)"],
         )
-    rotulos: dict[str, str] = {}
-    for texto in (texto_antes, texto_depois):
-        for linha in analisar_comentario(texto):
-            if linha.rotulo:
-                rotulos.setdefault(linha.slot, linha.rotulo)
-    largura = largura_rotulo_comentario("Tidal")
-    antigos: list[str] = []
-    novos: list[str] = []
-    for diferenca in diferencas:
-        for destino, valor in ((antigos, diferenca.antigo), (novos, diferenca.novo)):
-            if not valor:
-                continue
-            # Cabeçalho de categoria quem mostra é o renderizador ao
-            # destrinchar a linha (uma vez); incluí-lo aqui duplicava.
-            if diferenca.slot == "notas":
-                destino.extend(str(valor).splitlines())
-            else:
-                rotulo = rotulos.get(diferenca.slot, diferenca.slot)
-                destino.append(f"{rotulo:<{largura}}: {valor}")
     return antigos, novos
 
 

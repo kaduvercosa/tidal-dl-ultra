@@ -762,3 +762,32 @@ def test_lyrics_nota_com_link_preposicao_nao_e_descartada(tmp_path):
     assert "versão ao vivo que prefiro" in comentario
     assert "https://tidal.com/track/123" in comentario
     assert "Letra: Genius" in comentario
+
+
+def test_diff_comment_misto_qobuz_preservado_e_duplicata_removida():
+    from tidal_dl.tags_cmd import _diffs
+
+    # Devin #171: link Qobuz preservado não aparece; Tidal só entra,
+    # com o rótulo dele (não o do Qobuz).
+    diffs = _diffs(
+        {"COMMENT": ["Faixa Qobuz: https://www.qobuz.com/track/11\nFonte: Qobuz"]},
+        {
+            "COMMENT": (
+                "Fonte: Qobuz\nFaixa Tidal: https://tidal.com/track/123\n"
+                "Faixa Qobuz: https://www.qobuz.com/track/11"
+            )
+        },
+        ".flac",
+    )
+    comment = [d for d in diffs if d.campo == "COMMENT"][0]
+    assert comment.antigos == ()
+    assert comment.novos == ("Faixa Tidal      : https://tidal.com/track/123",)
+    # Duplicata removida aparece no lado antigo, não vira "reordenação".
+    duplicata = _diffs(
+        {"COMMENT": ["Fonte: Tidal\nLetra: LRCLIB\nLetra: Genius"]},
+        {"COMMENT": "Fonte: Tidal\nLetra: LRCLIB"},
+        ".flac",
+    )
+    comment = [d for d in duplicata if d.campo == "COMMENT"][0]
+    assert comment.antigos == ("Letra            : Genius",)
+    assert not any("ordem canônica" in linha for linha in comment.novos)
