@@ -3,7 +3,7 @@
 > Fonte da página [[Fila-única]] da wiki do GitHub. Conteúdo espelha
 > `docs/IOS_ATALHO.md` do repositório; ao mudar um, atualize o outro.
 >
-> Estado: versão atual **0.6.1** (2026-12-24, preparada na master; PyPI 0.6.0 até publicar), incl. o anel do Atalho cumulativo na rodada (não zera entre links da fila/retry/delegado), heartbeat só no Atalho e o resumo do Atalho
+> Estado: versão atual **0.6.1** (2026-12-24, preparada na master; PyPI 0.6.0 até publicar), incl. o anel do Atalho cumulativo na rodada (não zera entre links da fila/retry/delegado), o progresso escalonado nome+etapa (`[01/10] Nome - Download/Capa/Letra/fonte/Letra sync/Tags/Pronta`, ≤32, etapa inteira, paralelo na ordem real, Pronta/Falha nunca descartadas), heartbeat só no Atalho e o resumo do Atalho
 > sempre com `Artista — Título`, mesmo com nome longo/já existia, e Vídeo direto aparece uma vez só no resumo, contando como vídeo (`Concluído · 1 vídeo`, `1 novo`, `[ VÍDEO ] Teyana Taylor — Request`), nunca `2 faixas · 2 novas` repetido: a correlação dos eventos é por identidade (tipo+ID), então pasta renomeada pela qualidade real, arquivo de vídeo com/sem `.mp4` e vídeo de álbum/playlist em outra raiz não duplicam nome nem contagem, e faixa e vídeo de mesmo ID não se misturam. Vídeo direto também não fica solto na raiz de vídeos: vai p/ `Albums/...` com álbum conhecido, senão `Artists/<artista principal>/` (direto, fila, retry e delegado), e o `organize` move os antigos conhecidos. Item Qobuz delegado preserva o `-d` explícito da rodada; sem ele, usa a pasta do config do Tidal. 
 > o aviso de demora:
 > espera longa da fila/retry avisa o motivo, e no Atalho a tela de

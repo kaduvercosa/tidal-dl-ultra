@@ -3379,6 +3379,7 @@ class Downloader:
                 renomear_qualidade=renomear_qualidade,
                 mostrar_capa=mostrar_capa,
                 lancamento=lancamento,
+                indice=indice,
             )
             # Linha de conclusão da árvore ganha a qualidade REAL da
             # faixa (sequencial e bloco paralelo), como métrica ao lado
@@ -3507,7 +3508,11 @@ class Downloader:
         renomear_qualidade: bool = True,
         mostrar_capa: bool = True,
         lancamento: tuple[str, Any] = ("", ""),
+        indice: str = "",
     ) -> TrackResult:
+        # Índice de exibição do chamador (playlist/misto): as etapas do
+        # Atalho escalonado mostram a posição na coleção, não a do álbum.
+        indice_etapa = indice or indice_da_faixa(track, album, total_tracks)
         requested_quality = (
             effective_quality(album, self.settings.quality)
             if requested_quality is None
@@ -3659,6 +3664,15 @@ class Downloader:
                 if self.settings.remux == "none":
                     ext = "mp4"
                 else:
+                    events.faixa_fase(
+                        folder,
+                        indice_etapa,
+                        track.id,
+                        track.full_title,
+                        "convertendo",
+                        lancamento_tipo=lancamento[0],
+                        lancamento_id=lancamento[1],
+                    )
                     if not self._parallel:
                         ui.step(f"{ui.tree_mid()} Montando o arquivo FLAC final")
                     info = await self._remux_flac(tmp, remux_tmp)
@@ -3669,13 +3683,23 @@ class Downloader:
             elif stream.is_dash:
                 ext = "m4a"
 
+            if cover and self.settings.embed_art:
+                events.faixa_fase(
+                    folder,
+                    indice_etapa,
+                    track.id,
+                    track.full_title,
+                    "capa",
+                    lancamento_tipo=lancamento[0],
+                    lancamento_id=lancamento[1],
+                )
             lyrics_plain, lrc, lyrics_source = "", None, ""
             lyrics_language, lyrics_bilingual = "unknown", False
             lyrics_auto_translation = False
             if self.settings.lyrics:
                 events.faixa_fase(
                     folder,
-                    indice_da_faixa(track, album, total_tracks),
+                    indice_etapa,
                     track.id,
                     track.full_title,
                     "letra",
@@ -3709,6 +3733,50 @@ class Downloader:
                 lyrics_language = resultado.language
                 lyrics_bilingual = resultado.bilingual
                 lyrics_auto_translation = bool(getattr(resultado, "traducao_automatica", False))
+                # Telas escalonadas da letra: fonte e sincronia só
+                # quando o resultado chega (nunca inventar antes).
+                if lrc or lyrics_plain:
+                    if lyrics_source:
+                        events.faixa_fase(
+                            folder,
+                            indice_etapa,
+                            track.id,
+                            track.full_title,
+                            "letra_fonte",
+                            detalhe=lyrics_source,
+                            lancamento_tipo=lancamento[0],
+                            lancamento_id=lancamento[1],
+                        )
+                    events.faixa_fase(
+                        folder,
+                        indice_etapa,
+                        track.id,
+                        track.full_title,
+                        "letra_sync" if lrc else "letra_sem_sync",
+                        detalhe="" if lrc else "sem sincronia",
+                        lancamento_tipo=lancamento[0],
+                        lancamento_id=lancamento[1],
+                    )
+                    if lyrics_auto_translation:
+                        events.faixa_fase(
+                            folder,
+                            indice_etapa,
+                            track.id,
+                            track.full_title,
+                            "traducao",
+                            lancamento_tipo=lancamento[0],
+                            lancamento_id=lancamento[1],
+                        )
+                else:
+                    events.faixa_fase(
+                        folder,
+                        indice_etapa,
+                        track.id,
+                        track.full_title,
+                        "sem_letra",
+                        lancamento_tipo=lancamento[0],
+                        lancamento_id=lancamento[1],
+                    )
                 if lrc:
                     ui.lyrics(
                         ui.tail(
@@ -3855,7 +3923,7 @@ class Downloader:
 
             events.faixa_fase(
                 folder,
-                indice_da_faixa(track, album, total_tracks),
+                indice_etapa,
                 track.id,
                 track.full_title,
                 "tags",
@@ -3868,6 +3936,16 @@ class Downloader:
                 self._warned_tags = True
             bit_depth, rate = qualidade_real.bits, qualidade_real.taxa_hz
 
+            if self.settings.verify_after_download:
+                events.faixa_fase(
+                    folder,
+                    indice_etapa,
+                    track.id,
+                    track.full_title,
+                    "verificando",
+                    lancamento_tipo=lancamento[0],
+                    lancamento_id=lancamento[1],
+                )
             if self.settings.verify_after_download and not await self._verificar_audio(staged_audio, label):
                 raise DownloadError("verificação de áudio falhou")
             if falhas_pos:
@@ -6462,7 +6540,13 @@ class Downloader:
             trava = self._video_locks.setdefault((os.path.abspath(dest_dir), str(video.id)), asyncio.Lock())
             async with trava:
                 result = await self._download_video_inner(
-                    video, dest_dir, album=album, cover=cover, label=label
+                    video,
+                    dest_dir,
+                    album=album,
+                    cover=cover,
+                    label=label,
+                    indice=indice,
+                    lancamento=lancamento,
                 )
             result.indice = indice
             ui.finish_track_view(label, success=result.success)
@@ -6490,6 +6574,8 @@ class Downloader:
         album: Optional[Album] = None,
         cover: Optional[bytes] = None,
         label: str = "",
+        indice: str = "",
+        lancamento: tuple[str, Any] = ("", ""),
     ) -> TrackResult:
         result = TrackResult(video.id, video.full_title)
         tmp = os.path.join(dest_dir, f"{TMP_PREFIX}{video.id}.video")
@@ -6635,6 +6721,15 @@ class Downloader:
             if stats["fragmented"]:
                 os.replace(tmp, final)
             else:
+                events.faixa_fase(
+                    dest_dir,
+                    indice,
+                    video.id,
+                    video.full_title,
+                    "convertendo",
+                    lancamento_tipo=lancamento[0],
+                    lancamento_id=lancamento[1],
+                )
                 # TS sempre vira MP4, independente de ffmpeg e do
                 # --remux (que é do FLAC): remux em Python puro
                 # primeiro, ffmpeg como plano B; sem os dois, o item
@@ -6660,6 +6755,15 @@ class Downloader:
             # final (.incompleto) p/ a retomada baixar de novo.
             falhas_pos: list[str] = []
             if final.endswith(".mp4"):
+                events.faixa_fase(
+                    dest_dir,
+                    indice,
+                    video.id,
+                    video.full_title,
+                    "tags",
+                    lancamento_tipo=lancamento[0],
+                    lancamento_id=lancamento[1],
+                )
                 try:
                     await executores.rodar(
                         "pos", metadata.tag_video_file, final, video, album=album, cover=cover

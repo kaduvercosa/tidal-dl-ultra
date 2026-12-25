@@ -11,14 +11,17 @@
 #   assina os eventos de `events.py` (faixa, álbum, sessão), junta tudo num
 #   título e numa fração e chama `progress`.
 #
-#   O banner tem UMA linha de título e o desenho aprovado (2026-12-23) cabe
-#   em 32 caracteres: o título gira a cada 2,5 s entre progresso (tela-casa,
-#   metade do tempo), nome (corte no meio, nunca só no fim) e detalhe --
-#   faixa atual com % no sequencial; agregado, em voo por fase e última
-#   pronta no paralelo. Prefixo que não informa sai (`Fila 1/1`, `Álbum
-#   1/1`). Falha, espera/retry e travamento preemptam a rotação; a falha
-#   fica parada ~8 s. Etapa vem de mapa curto conhecido, nunca da linha
-#   crua do terminal truncada.
+#   O banner tem UMA linha de título e o desenho aprovado (2026-12-25,
+#   progresso escalonado) cabe em 32 caracteres: cada transição real de
+#   etapa vira uma tela `[01/10] Nome - Etapa` (Download, Capa, Letra,
+#   fonte, Letra sync, Tags, Pronta), na ordem em que acontece -- no
+#   paralelo, eventos reais intercalados, sem agregado confuso. O nome
+#   da música corta no meio p/ a etapa caber INTEIRA. Fila de telas
+#   atrasada coalesce intermediárias por faixa (só a mais recente),
+#   mas Pronta/Falha nunca são descartadas. Prefixo que não informa
+#   sai (`Fila 1/1`). Falha, espera/retry e travamento preemptam; a
+#   falha fica parada ~8 s. Etapa vem de mapa curto conhecido, nunca
+#   da linha crua do terminal truncada.
 #
 #   Ligado por `--atalho` (ou TIDAL_DL_ATALHO=1). Desligado por padrão.
 #
@@ -138,7 +141,10 @@ COMANDOS_DE_DOWNLOAD = frozenset(
 _VERDADEIRO = frozenset({"1", "true", "yes", "on", "sim", "s"})
 
 INTERVALO_S = 0.5  # no máximo 2 atualizações do banner por segundo
-ROTACAO_S = 2.5  # tempo de cada "tela" do título
+ROTACAO_S = 2.5  # tempo de cada tela fora do escalonado (partida/fila)
+TELA_ETAPA_S = 1.0  # tempo mínimo de cada tela de etapa escalonada
+ATRASO_TELA_S = 5.0  # tela intermediária mais velha que isso coalesce
+FILA_TELAS_MAX = 12  # backlog acima disso coalesce intermediárias
 AVISO_S = 8.0  # quanto tempo uma falha fica parada no banner
 TITULO_MAX = 32  # o banner do iOS corta em ~30 caracteres
 ETAPA_MAX = 32
@@ -484,6 +490,27 @@ FASES: dict[str, tuple[str, str]] = {
     "traducao": ("Traduzindo letra", "traduzindo"),
     "canvas": ("Buscando canvas", "no canvas"),
     "esperando": ("Esperando", "esperando"),
+    "letra_fonte": ("Letra", "na letra"),
+    "letra_sync": ("Letra sync", "na letra"),
+    "sem_letra": ("Sem letra", "sem letra"),
+    "letra_sem_sync": ("Letra sem sync", "na letra"),
+}
+# Rótulo da tela escalonada por fase: etapa INTEIRA, nome corta.
+ETAPAS_ESCALONADAS: dict[str, str] = {
+    "preparando": "Preparando",
+    "baixando": "Download",
+    "capa": "Capa",
+    "letra": "Letra",
+    "letra_sync": "Letra sync",
+    "sem_letra": "Sem letra",
+    "letra_sem_sync": "Sem sync",
+    "tags": "Tags",
+    "convertendo": "Convertendo",
+    "verificando": "Verificando",
+    "genero": "Gênero",
+    "traducao": "Tradução",
+    "canvas": "Canvas",
+    "esperando": "Espera",
 }
 _ORDEM_FASES = tuple(FASES)
 
@@ -648,6 +675,19 @@ class _Lancamento:
         return nome_resumo(self.artista, self.titulo) or nome_resumo(self.nome)
 
 
+@dataclass
+class _TelaEtapa:
+    """Uma tela escalonada: nome da música + etapa, na ordem real."""
+
+    chave: tuple[str, str]  # (lançamento, faixa) p/ coalescer
+    numero: str  # índice de exibição ("01/10", "01.01", "7")
+    total: int
+    nome: str
+    etapa: str  # inteira, nunca cortada
+    terminal: bool = False  # Pronta/Falha/Já existia: nunca coalesce
+    criada: float = 0.0
+
+
 class Atalho:
     """Assina os eventos e mantém o banner do iOS e o resumo final."""
 
@@ -693,6 +733,11 @@ class Atalho:
         # sequencial (existe "a faixa atual") de paralelo (agregado).
         self._em_voo: dict[tuple[str, str], dict[str, str]] = {}
         self._ultima_pronta: tuple[str, str] | None = None  # (número, título)
+        # Fila de telas escalonadas (nome + etapa, ordem real).
+        self._telas_etapa: list[_TelaEtapa] = []
+        self._tela_atual: _TelaEtapa | None = None
+        self._tela_desde: float = 0.0
+        self._ultima_etapa_faixa: dict[tuple[str, str], str] = {}
         self.concorrencia = 1  # max_workers configurado (o cli informa)
         self._aviso: str = ""
         self._aviso_ate: float = 0.0
@@ -978,6 +1023,58 @@ class Atalho:
         self._aviso = texto
         self._aviso_ate = self._relogio() + AVISO_S
 
+    def _enfileirar_etapa(
+        self,
+        lanc: _Lancamento,
+        faixa_id: str,
+        numero: str,
+        nome: str,
+        etapa: str,
+        *,
+        terminal: bool = False,
+    ) -> None:
+        """Entra uma tela escalonada na ordem real do evento.
+
+        Repetição consecutiva da mesma etapa na mesma faixa não duplica
+        (ex.: `baixando` reemitido). Terminal (Pronta/Falha/Já existia)
+        sempre entra e nunca é coalescido depois.
+        """
+        chave = (lanc.chave, faixa_id)
+        if not terminal and self._ultima_etapa_faixa.get(chave) == etapa:
+            return
+        self._ultima_etapa_faixa[chave] = etapa
+        self._telas_etapa.append(
+            _TelaEtapa(
+                chave=chave,
+                numero=numero,
+                total=lanc.faixas,
+                nome=" ".join(str(nome or "").split()),
+                etapa=etapa,
+                terminal=terminal,
+                criada=self._relogio(),
+            )
+        )
+        self._coalescer_telas()
+
+    def _coalescer_telas(self) -> None:
+        """Backlog grande/atrasado: intermediária velha sai, terminal fica.
+
+        Por faixa, mantém só a intermediária mais recente ainda não
+        mostrada quando a fila passa de `FILA_TELAS_MAX`; Pronta/Falha
+        (e Já existia) nunca são descartadas, em nenhuma ordem.
+        """
+        if len(self._telas_etapa) <= FILA_TELAS_MAX:
+            return
+        ultima_intermediaria: dict[tuple[str, str], int] = {}
+        for indice, tela in enumerate(self._telas_etapa):
+            if not tela.terminal:
+                ultima_intermediaria[tela.chave] = indice
+        self._telas_etapa = [
+            tela
+            for indice, tela in enumerate(self._telas_etapa)
+            if tela.terminal or ultima_intermediaria.get(tela.chave) == indice
+        ]
+
     def _faixa_fase(self, ev: Mapping[str, Any]) -> None:
         """Fase de uma faixa em voo (baixando/letra/capa/tags/esperando).
 
@@ -993,13 +1090,23 @@ class Atalho:
             return
         faixa_id = str(ev.get("id") or ev.get("numero") or "")
         numero = str(ev.get("numero") or "").strip()
+        titulo_faixa = str(ev.get("titulo") or "").strip()
         self._em_voo[(lanc.chave, faixa_id)] = {
             "numero": numero,
-            "titulo": str(ev.get("titulo") or "").strip(),
+            "titulo": titulo_faixa,
             "fase": fase,
         }
         self._etapa_fase = fase
         self._etapa = FASES[fase][0]
+        if fase == "letra_fonte":
+            # Fonte da letra é a etapa (Musixmatch/LRCLIB/...), inteira;
+            # detalhe estranho/longo cai p/ o primeiro token, sem inventar.
+            fonte = " ".join(str(ev.get("detalhe") or "").split())
+            etapa = fonte if 0 < len(fonte) <= 20 else (fonte.split()[0] if fonte else "Letra")
+        else:
+            etapa = ETAPAS_ESCALONADAS.get(fase, "")
+        if etapa and fase != "esperando":
+            self._enfileirar_etapa(lanc, faixa_id, numero, titulo_faixa, etapa)
         if fase == "esperando":
             detalhe = str(ev.get("detalhe") or "").strip()
             _fase, tela, _espera = classificar_etapa(detalhe) if detalhe else ("", "", False)
@@ -1049,6 +1156,18 @@ class Atalho:
         numero = str(ev.get("numero") or "").strip()
         lanc.terminais[faixa_id] = situacao
         self._em_voo.pop((lanc.chave, faixa_id), None)
+        titulo_terminal = str(ev.get("titulo") or "").strip()
+        ja_existia = situacao == "pulada" or (
+            situacao == "concluido"
+            and (ev.get("nova") is False or "já existente" in str(ev.get("motivo") or "").lower())
+        )
+        if situacao == "falha":
+            self._enfileirar_etapa(lanc, faixa_id, numero, titulo_terminal, "Falha", terminal=True)
+        elif ja_existia:
+            self._enfileirar_etapa(lanc, faixa_id, numero, titulo_terminal, "Já existia ✓", terminal=True)
+        elif situacao == "concluido":
+            pronta = "Pronto ✓" if lanc.rotulo == "Vídeo" else "Pronta ✓"
+            self._enfileirar_etapa(lanc, faixa_id, numero, titulo_terminal, pronta, terminal=True)
         if situacao == "falha":
             titulo = str(ev.get("titulo") or "").strip()
             lanc.falhas[faixa_id] = f"{numero.zfill(2)} {titulo}".strip()
@@ -1132,6 +1251,9 @@ class Atalho:
             self._em_voo = {}
             self._ultima_pronta = None
             self._aviso = ""
+            self._telas_etapa = []
+            self._tela_atual = None
+            self._ultima_etapa_faixa = {}
 
     def registrar_link_falho(self, link: str, programa: str = "", nome: str = "", motivo: str = "") -> None:
         """Link da rodada que não baixou inteiro.
@@ -1825,13 +1947,83 @@ class Atalho:
             telas.append(titulo_falta(self._retry_falta).removeprefix("Retry · "))
         return [tela for tela in telas if tela] or [progresso]
 
+    @staticmethod
+    def _cabeca_etapa(tela: _TelaEtapa) -> str:
+        """`[01/10]` da tela; índice pronto (`01/10`, `01.01`) não duplica."""
+        numero = tela.numero.strip()
+        if not numero:
+            return ""
+        if "/" in numero:
+            atual, _, total = numero.partition("/")
+            atual = atual.zfill(2) if atual.isdigit() else atual
+            total = total.zfill(2) if total.isdigit() else total
+            return f"[{atual}/{total}]"
+        if numero.isdigit():
+            numero = numero.zfill(2)
+        if tela.total > 0:
+            return f"[{numero}/{str(tela.total).zfill(2)}]"
+        return f"[{numero}]"
+
+    def _formatar_tela_etapa(self, tela: _TelaEtapa, prefixo: str) -> str:
+        """`[01/10] Nome - Etapa` em ≤32: nome corta, etapa inteira."""
+        cabeca = self._cabeca_etapa(tela)
+        etapa = tela.etapa
+        # Sequencial baixando: % acompanha a tela de Download (anel e
+        # % concordam); no paralelo % de uma faixa enganaria.
+        if etapa == "Download" and not self._paralelo():
+            fracao = progresso_bytes.fracao_maior()
+            if fracao > 0:
+                etapa = f"Download {int(fracao * 100)}%"
+        fixo = len(prefixo) + len(cabeca) + len(etapa) + 4  # espaço + " - "
+        orcamento_nome = TITULO_MAX - fixo
+        if tela.nome and orcamento_nome >= 4:
+            nome = _corte_meio(tela.nome, orcamento_nome)
+            return f"{prefixo}{cabeca} {nome} - {etapa}" if cabeca else f"{prefixo}{nome} - {etapa}"
+        # Sem espaço p/ nome legível: número + etapa inteira.
+        texto = f"{prefixo}{cabeca} {etapa}" if cabeca else f"{prefixo}{etapa}"
+        return texto if len(texto) <= TITULO_MAX else f"{prefixo}{etapa}"[:TITULO_MAX]
+
+    def _tela_escalonada(self, prefixo: str, agora: float) -> str:
+        """Tela atual da fila escalonada, avançando no tempo mínimo.
+
+        Intermediária atrasada (> `ATRASO_TELA_S`) com etapa mais nova
+        da mesma faixa atrás dela é coalescida (pulada); terminal
+        nunca pula. Sem fila, "" (quem chama cai no desenho de espera).
+        """
+        if self._tela_atual is not None and agora - self._tela_desde < TELA_ETAPA_S:
+            return self._formatar_tela_etapa(self._tela_atual, prefixo)
+        while self._telas_etapa:
+            proxima = self._telas_etapa[0]
+            atrasada = agora - proxima.criada > ATRASO_TELA_S
+            if (
+                atrasada
+                and not proxima.terminal
+                and any(
+                    outra.chave == proxima.chave and not outra.terminal for outra in self._telas_etapa[1:]
+                )
+            ):
+                self._telas_etapa.pop(0)  # coalescida pela mais recente
+                continue
+            break
+        if self._telas_etapa:
+            self._tela_atual = self._telas_etapa.pop(0)
+            self._tela_desde = agora
+            return self._formatar_tela_etapa(self._tela_atual, prefixo)
+        if self._tela_atual is not None:
+            return self._formatar_tela_etapa(self._tela_atual, prefixo)
+        return ""
+
     def _titulo_locked(self) -> str:
         prefixo = self._prefixo_fila()
         agora = self._relogio()
         if self.travamento:
             return _corte_meio(f"⚠ {self.travamento}", TITULO_MAX)
         if self._aviso and agora < self._aviso_ate:
-            return _corte_meio(prefixo + self._aviso, TITULO_MAX)  # preempta
+            # Preempta; com prefixo da fila o aviso inteiro vale mais
+            # que o prefixo (cortar no meio mangelava "Tidal lento").
+            if len(prefixo + self._aviso) <= TITULO_MAX:
+                return prefixo + self._aviso
+            return _corte_meio(self._aviso, TITULO_MAX)
         lanc = self._lancs.get(self._atual)
         if lanc is None:
             decorridos = max(int(agora - self._t0), 0)
@@ -1852,6 +2044,9 @@ class Atalho:
                 tela = self._tela_fila() if vez == 0 and self._fila_espera else curta
                 return _corte_meio(prefixo + tela, TITULO_MAX)
             return _corte_meio(lendo, TITULO_MAX)
+        escalonada = self._tela_escalonada(prefixo, agora)
+        if escalonada:
+            return escalonada
         telas = self._telas(lanc, prefixo, agora)
         passo = self.rotacao if self.rotacao > 0 else 0
         indice = int((agora - self._inicio) // passo) % len(telas) if passo else 0
@@ -2819,8 +3014,17 @@ async def simular(
                     progresso_bytes.registrar(chave_bytes, passo * 25, 100)
                     await asyncio.sleep(pausa / 4)
                 progresso_bytes.concluir(chave_bytes)
-                events.faixa_fase(pasta, numero, f"teste{n}-{numero}", f"{titulo} {numero}", "tags")
-                await asyncio.sleep(pausa)
+                for fase, detalhe in (
+                    ("capa", ""),
+                    ("letra", ""),
+                    ("letra_fonte", "Musixmatch"),
+                    ("letra_sync", ""),
+                    ("tags", ""),
+                ):
+                    events.faixa_fase(
+                        pasta, numero, f"teste{n}-{numero}", f"{titulo} {numero}", fase, detalhe
+                    )
+                    await asyncio.sleep(pausa / 2)
                 situacao = "falha" if numero == falha else "concluido"
                 ok = ok and situacao != "falha"
                 events.faixa(
