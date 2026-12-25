@@ -1493,7 +1493,7 @@ class Atalho:
         ativos = [item for item in self._lancs_do_link() if item.completo is None]
         if len(ativos) > 1 and total and self._paralelo():
             rotulos = {item.rotulo for item in ativos}
-            plural = {"Álbum": "álbuns", "Playlist": "playlists"}.get(
+            plural = {"Álbum": "álbuns", "Playlist": "playlists", "Mix": "mixes"}.get(
                 next(iter(rotulos)) if len(rotulos) == 1 else "", "itens"
             )
             base = f"{len(ativos)} {plural} · {prontas}/{total} faixas"
@@ -1874,6 +1874,7 @@ class Atalho:
         grupos: dict[str, list[_Lancamento]] = {
             "Álbum": [],
             "Playlist": [],
+            "Mix": [],
             "Faixa": [],
             "Vídeo": [],
         }
@@ -1922,6 +1923,7 @@ class Atalho:
         for rotulo, plural in (
             ("Álbum", "Álbuns"),
             ("Playlist", "Playlists"),
+            ("Mix", "Mixes"),
             ("Faixa", "Faixas avulsas"),
             ("Vídeo", "Vídeos"),
         ):
@@ -1967,6 +1969,7 @@ class Atalho:
         plurais = {
             "Álbum": "Álbuns",
             "Playlist": "Playlists",
+            "Mix": "Mixes",
             "Faixa": "Faixas avulsas",
             "Vídeo": "Vídeos",
         }

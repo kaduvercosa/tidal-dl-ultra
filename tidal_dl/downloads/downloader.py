@@ -6172,13 +6172,7 @@ class Downloader:
         if getattr(self.settings, "so_videos", False):
             return await self._download_playlist_videos(uuid, playlist)
         tracks = await self.api.get_playlist_tracks(uuid)
-        rel = caminho_playlist(
-            playlist.title,
-            self.settings.playlist_folder,
-            playlist_id=uuid,
-            creator=playlist.creator,
-        )
-        folder = caminho_final(self.settings.directory, rel, reutilizar_sufixo=True)
+        folder = self.playlist_folder(playlist.title, uuid, playlist.creator)
         result = await self.download_playlist_tracks(
             playlist.title,
             tracks,
@@ -6189,6 +6183,38 @@ class Downloader:
         )
         result.album_id = uuid
         return result
+
+    def playlist_folder(self, title: str, playlist_id: str, creator: str = "") -> str:
+        """Pasta de áudio da playlist (mesmo resolvedor do download)."""
+        rel = caminho_playlist(
+            title,
+            self.settings.playlist_folder,
+            playlist_id=playlist_id,
+            creator=creator,
+        )
+        return caminho_final(self.settings.directory, rel, reutilizar_sufixo=True)
+
+    def mix_folder(self, title: str, mix_id: str) -> str:
+        """Pasta de áudio do mix: regra da playlist, raiz própria.
+
+        O template ``playlist_folder`` é o mesmo (título/id/criador),
+        mas a raiz ``Playlist`` vira ``Mix`` (template sem essa raiz
+        ganha ``Mix`` na frente): mix homônimo de uma playlist nunca
+        mistura as faixas nem sobrescreve o ``.m3u8`` dela, e repetir
+        o mesmo mix reutiliza a pasta dele.
+        """
+        rel = caminho_playlist(
+            title,
+            self.settings.playlist_folder,
+            playlist_id=mix_id,
+            creator="",
+        )
+        partes = [parte for parte in rel.replace("\\", "/").split("/") if parte]
+        if partes and partes[0].lower() == "playlist":
+            partes[0] = "Mix"
+        else:
+            partes.insert(0, "Mix")
+        return caminho_final(self.settings.directory, os.path.join(*partes), reutilizar_sufixo=True)
 
     async def download_mix(self, mix_id: str) -> AlbumResult:
         """Mix como coleção equivalente à playlist (``pages/mix``).
@@ -6202,6 +6228,26 @@ class Downloader:
         """
         mix = await self.api.get_mix(mix_id)
         pasta_videos = os.path.join(self._video_root(), "Mixes", sanitize_component(mix.title))
+        sem_videos = bool(getattr(self.settings, "sem_videos", False))
+        if sem_videos and not mix.tracks and not getattr(self.settings, "so_videos", False):
+            # --sem-videos num mix só de vídeos: nada a baixar, e os
+            # clipes NÃO são gravados contra o pedido do usuário.
+            result = AlbumResult(mix_id, mix.title, "")
+            result.folder = pasta_videos
+            events.lancamento_iniciado(pasta_videos, "mix", mix.title, "", mix_id, 0)
+            ui.warn("Mix só de vídeos: nada a baixar com --sem-videos.")
+            _emitir_concluido(
+                result,
+                pasta=pasta_videos,
+                tipo="mix",
+                tipo_lancamento="Mix",
+                titulo=mix.title,
+                artista="",
+                item_id=mix_id,
+                url=_url_tidal("mix", mix_id),
+                completo=False,
+            )
+            return result
         if getattr(self.settings, "so_videos", False) or not mix.tracks:
             return await self._download_colecao_videos(
                 mix_id,
@@ -6214,16 +6260,9 @@ class Downloader:
                 folder=pasta_videos,
                 faixas_ignoradas=len(mix.tracks),
             )
-        sem_videos = bool(getattr(self.settings, "sem_videos", False))
         videos = [] if sem_videos else mix.videos
         ordem = [item for item in mix.items if isinstance(item, Track) or not sem_videos]
-        rel = caminho_playlist(
-            mix.title,
-            self.settings.playlist_folder,
-            playlist_id=mix_id,
-            creator="",
-        )
-        folder = caminho_final(self.settings.directory, rel, reutilizar_sufixo=True)
+        folder = self.mix_folder(mix.title, mix_id)
         header_rows: list[tuple[str, str]] = []
         if mix.subtitle:
             header_rows.append(("Subtítulo", mix.subtitle))

@@ -963,12 +963,16 @@ class TidalDL:
         return {"caminhos_db": caminhos_db, "indices": {}}
 
     def _indice_pasta_album(self, album: Album, contexto: dict) -> dict[str, tuple[str, dict]]:
-        indices = contexto.setdefault("indices", {})
-        if album.id in indices:
-            return indices[album.id]
         _api, dl = self._need()
         provisoria = dl.album_folder(album)
         pasta = dl._pasta_album_existente(album, provisoria) or provisoria
+        return self._indice_pasta(pasta, album.id, contexto)
+
+    def _indice_pasta(self, pasta: str, chave: Any, contexto: dict) -> dict[str, tuple[str, dict]]:
+        """Índice ``TIDALTRACKID -> (arquivo, tags)`` de uma pasta."""
+        indices = contexto.setdefault("indices", {})
+        if chave in indices:
+            return indices[chave]
         indice: dict[str, tuple[str, dict]] = {}
         if os.path.isdir(pasta):
             from tidal_dl.tags import metadata
@@ -986,7 +990,7 @@ class TidalDL:
                     valores = tags.get("TIDALTRACKID") or []
                     if valores:
                         indice.setdefault(str(valores[0]), (caminho, tags))
-        indices[album.id] = indice
+        indices[chave] = indice
         return indice
 
     def _arquivo_e_tags_da_faixa(
@@ -1010,6 +1014,16 @@ class TidalDL:
             if caminho and os.path.isfile(caminho):
                 return caminho, None
         contexto = contexto if contexto is not None else {"caminhos_db": {}, "indices": {}}
+        # Pasta da coleção (mix/playlist) primeiro: é onde o download
+        # dela gravou; cópia do álbum em outro lugar não recebe o retag
+        # no lugar da faixa da coleção.
+        pasta_colecao = contexto.get("pasta_colecao")
+        if pasta_colecao:
+            achado = self._indice_pasta(pasta_colecao, ("colecao", pasta_colecao), contexto).get(
+                str(track.id)
+            )
+            if achado is not None:
+                return achado
         achado = self._indice_pasta_album(album, contexto).get(str(track.id))
         if achado is not None:
             return achado
@@ -1127,8 +1141,12 @@ class TidalDL:
                     ok = await self._tag_only(album.id, "album") and ok
                 return ok
             if kind == "playlist":
+                playlist = await api.get_playlist(str(item_id))
                 tracks = await api.get_playlist_tracks(str(item_id))
                 contexto = self._contexto_tag_only(tracks)
+                contexto["pasta_colecao"] = _dl.playlist_folder(
+                    playlist.title, str(item_id), playlist.creator
+                )
                 ok = True
                 for track in tracks:
                     album = await _dl._album_for(track)
@@ -1140,6 +1158,7 @@ class TidalDL:
                     ui.warn("--tag-only não se aplica a mix só de vídeos.")
                     return False
                 contexto = self._contexto_tag_only(mix.tracks)
+                contexto["pasta_colecao"] = _dl.mix_folder(mix.title, str(item_id))
                 ok = True
                 for track in mix.tracks:
                     album = await _dl._album_for(track)

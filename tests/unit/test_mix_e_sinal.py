@@ -376,3 +376,106 @@ def test_login_assistente_nao_atropela_troca(tmp_path, monkeypatch, _handler_ori
     resultado = run(assistente.fazer_login(TidalDLSettings(disable_keyring=True), {}, "device_code"))
     assert resultado == ("creds", "onde")
     assert signal.getsignal(signal.SIGINT) is _callable
+
+
+def test_mix_homonimo_nao_mistura_com_playlist(tmp_path):
+    sc = _cenario_mix(tmp_path)
+    dl = sc.downloader()
+    assert dl.mix_folder("Meu Mix", "abc-123_X") != dl.playlist_folder("Meu Mix", "pl-1", "Eu")
+    assert os.path.basename(os.path.dirname(dl.mix_folder("Meu Mix", "abc-123_X"))) == "Mix"
+    res = run(dl.download_mix("abc-123_X"))
+    assert res.ok and f"{os.sep}Mix{os.sep}" in res.folder
+    m3u = [nome for nome in os.listdir(res.folder) if nome.endswith(".m3u8")]
+    assert m3u and "Song1" in open(os.path.join(res.folder, m3u[0]), encoding="utf-8").read()
+
+
+def test_mix_so_videos_com_sem_videos_nao_baixa(tmp_path, capsys):
+    sc = _cenario_mix(tmp_path, tracks=1)
+    original = sc.backend.handler
+
+    def handler(method, url, params, data, headers):
+        if url.endswith("/pages/mix"):
+            return fakes.jresp(
+                {
+                    "rows": [
+                        {"modules": [{"mix": {"id": "v", "title": "Só Vídeos"}}]},
+                        {
+                            "modules": [
+                                {
+                                    "type": "VIDEO_LIST",
+                                    "pagedList": {
+                                        "items": [
+                                            {
+                                                "id": 901,
+                                                "title": "Clipe1",
+                                                "artist": {"id": 1, "name": "Art"},
+                                                "releaseDate": "2020-01-02",
+                                                "duration": 180,
+                                            }
+                                        ]
+                                    },
+                                }
+                            ]
+                        },
+                    ]
+                }
+            )
+        return original(method, url, params, data, headers)
+
+    sc.backend.handler = handler
+    sc.settings.sem_videos = True
+    res = run(sc.downloader().download_mix("v"))
+    assert not res.ok and res.tracks == []
+    assert "nada a baixar com --sem-videos" in capsys.readouterr().out
+    assert not os.path.exists(sc.settings.video_directory)
+
+
+def test_resumo_atalho_mostra_mix_e_falha():
+    from tidal_dl.auxiliares import events as ev
+
+    ev.reiniciar()
+    a = atalho.Atalho(executar=lambda comando: 0)
+    ev.assinar(a.ao_evento)
+    try:
+        ev.lancamento_iniciado("/m/Mix/Meu Mix", "mix", "Meu Mix", "", "abc", 2)
+        ev.faixa(
+            "/m/Mix/Meu Mix", 1, "t1", "Song1", "Art", "concluido", lancamento_tipo="mix", lancamento_id="abc"
+        )
+        ev.faixa(
+            "/m/Mix/Meu Mix",
+            2,
+            "t2",
+            "Clipe1",
+            "Art",
+            "falha",
+            "erro de rede",
+            lancamento_tipo="mix",
+            lancamento_id="abc",
+        )
+        ev.lancamento_concluido("/m/Mix/Meu Mix", False, tipo="mix", item_id="abc", titulo="Meu Mix")
+        texto, _dados = a.resumo(ok=False)
+    finally:
+        ev.reiniciar()
+    assert "[ MIX ]" in texto and "Meu Mix" in texto and "Clipe1" in texto
+
+
+def test_tag_only_mix_acha_faixas_na_pasta_do_mix(tmp_path, capsys):
+    from tidal_dl.auth import Credentials, CredentialStore
+    from tidal_dl.core import TidalDL
+
+    sc = _cenario_mix(tmp_path)
+    base = tmp_path / "cfg"
+    paths = {
+        "credentials_file": str(base / "credentials.json"),
+        "tidal_db": str(tmp_path / "t.db"),
+        "config_file": str(base / "config.ini"),
+        "library_db": str(tmp_path / "library.db"),
+    }
+    CredentialStore(paths["credentials_file"]).save(Credentials("tok", "ref", 9e12, "7", "BR"))
+    t = TidalDL(sc.settings, paths=paths, http=sc.client)
+    run(t.initialize())
+    assert run(t.handle_url(MIX)) is True
+    capsys.readouterr()
+    sc.settings.tag_only = True
+    assert run(t.handle_url(MIX)) is True
+    assert "Tags reaplicadas" in capsys.readouterr().out
