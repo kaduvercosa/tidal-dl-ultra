@@ -43,7 +43,7 @@ Atalho, cada URL do painel LINKS sai **inteira numa linha só, fora do
 retângulo**, pronta para copiar (sem clique OSC 8 para compensar a
 quebra, copiar a versão segmentada pegaria só um pedaço).
 
-> Estado: versão atual **0.6.1** (2026-12-24, preparada na master; PyPI 0.6.0 até publicar) (COMMENT legado de MP3
+> Estado: versão atual **0.6.1** (2026-12-25, preparada na master sobre `ultra-core>=0.10.5,<0.11`; PyPI 0.6.0 até publicar) (COMMENT legado de MP3
 > destrinchado, agrupamento por categoria com coluna fixa e o aviso
 > de demora — no `inspect`, leitura/decodificação longa avisa o motivo
 > em vez de ficar muda). A confirmação do toque em cada segmento no

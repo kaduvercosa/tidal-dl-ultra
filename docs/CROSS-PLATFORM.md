@@ -3,7 +3,7 @@
 O tidal-dl-ultra roda no mesmo desenho em todos os sistemas. A regra
 cross-platform mora no ultra-core (`ultra_core.plataforma`, PR #34 do
 núcleo, publicado desde a 0.9.3; pin atual
-`ultra-core>=0.10.0,<0.11`). A ponte
+`ultra-core>=0.10.5,<0.11`). A ponte
 `tidal_dl/compatibilidade/plataforma.py` delega ao núcleo e só mantém
 reserva local p/ núcleo anterior e p/ as exceções deliberadas
 (`ajustar_caminho_total`, backup/redação de segredos).
