@@ -1260,6 +1260,13 @@ class Downloader:
         como_albuns: Optional[bool] = None,
         effective_root: Optional[str] = None,
         playlist_id: str = "",
+        videos: Optional[list[Video]] = None,
+        ordem_itens: Optional[list[Track | Video]] = None,
+        tipo: str = "playlist",
+        tipo_lancamento: str = "Playlist",
+        url_colecao: str = "",
+        pasta_videos: str = "",
+        videos_ignorados: int = 0,
     ) -> AlbumResult:
         local_settings, token = self._settings_operation()
         try:
@@ -1283,6 +1290,13 @@ class Downloader:
                 aplicar_filtros=aplicar_filtros,
                 como_albuns=como_albuns,
                 playlist_id=playlist_id,
+                videos=videos,
+                ordem_itens=ordem_itens,
+                tipo=tipo,
+                tipo_lancamento=tipo_lancamento,
+                url_colecao=url_colecao,
+                pasta_videos=pasta_videos,
+                videos_ignorados=videos_ignorados,
             )
         finally:
             self._settings_context.reset(token)
@@ -3273,6 +3287,7 @@ class Downloader:
             {
                 "faixa": ("track", track.id),
                 "playlist": ("playlist", id_default or titulo_default or ""),
+                "mix": ("mix", id_default or titulo_default or ""),
             }.get(tipo_default, ("album", id_default or album.id)),
         )
         resultado = await self._download_one(track, album, *args, **kwargs)
@@ -4090,6 +4105,7 @@ class Downloader:
         compact_audio_items = agregado.uniforme and not failed and not skipped and agregado.total > 0
         videos_album = [track for track in result.tracks if track.item_kind == "vídeo"]
         separar_videos_album = kind == "ÁLBUM" and bool(videos_album)
+        marcar_videos = bool(videos_album) and kind in ("ÁLBUM", "MIX")
 
         itens: list[ui.ItemResumo] = []
         for track in result.tracks:
@@ -4110,7 +4126,7 @@ class Downloader:
                     ui.ItemResumo(
                         (
                             f"[VIDEO] {track.title}"
-                            if separar_videos_album and track.item_kind == "vídeo"
+                            if marcar_videos and track.item_kind == "vídeo"
                             else track.title
                         ),
                         status="pulada",
@@ -4123,7 +4139,7 @@ class Downloader:
                     delivered = f"{track.quality or '?'} / {track.file_format or '?'}"
                     itens.append(
                         ui.ItemResumo(
-                            f"[VIDEO] {track.title}" if separar_videos_album else track.title,
+                            f"[VIDEO] {track.title}" if marcar_videos else track.title,
                             indice=indice,
                             detalhe=delivered,
                         )
@@ -4163,7 +4179,7 @@ class Downloader:
                     ui.ItemResumo(
                         (
                             f"[VIDEO] {track.title}"
-                            if separar_videos_album and track.item_kind == "vídeo"
+                            if marcar_videos and track.item_kind == "vídeo"
                             else track.title
                         ),
                         status="falha",
@@ -4188,6 +4204,7 @@ class Downloader:
         rotulo = {
             "ÁLBUM": "DO ÁLBUM",
             "PLAYLIST": "DA PLAYLIST",
+            "MIX": "DO MIX",
             "PLAYLIST IMPORTADA": "DA PLAYLIST IMPORTADA",
             "VÍDEO": "DO VÍDEO",
             "FAIXA": "DA FAIXA",
@@ -4246,7 +4263,7 @@ class Downloader:
                 elapsed=elapsed,
                 total_bytes=total_bytes,
                 itens=itens,
-                unidade_itens="vídeos" if so_videos else "faixas",
+                unidade_itens="vídeos" if so_videos else "itens" if videos_album else "faixas",
                 qualidade=qualidade,
                 diagnostico=diagnostico,
             )
@@ -5711,12 +5728,23 @@ class Downloader:
         aplicar_filtros: bool = False,
         como_albuns: Optional[bool] = None,
         playlist_id: str = "",
+        videos: Optional[list[Video]] = None,
+        ordem_itens: Optional[list[Track | Video]] = None,
+        tipo: str = "playlist",
+        tipo_lancamento: str = "Playlist",
+        url_colecao: str = "",
+        pasta_videos: str = "",
+        videos_ignorados: int = 0,
     ) -> AlbumResult:
         """Baixa ``tracks`` para a pasta da playlist (núcleo comum).
 
-        Usado por ``dl`` de playlist, ``import-playlist`` e
+        Usado por ``dl`` de playlist/mix, ``import-playlist`` e
         ``sync-playlist`` -- mesma árvore sequencial/paralela, mesmo nome
-        "artista - título" sem índice e mesmo resumo em caixa. No sync,
+        "artista - título" sem índice e mesmo resumo em caixa. Mix é a
+        mesma coleção com ``tipo="mix"``: ``ordem_itens`` preserva a
+        ordem da página (faixas e vídeos intercalados, um índice só) e
+        os vídeos vão p/ ``pasta_videos`` sem virar lançamento à parte.
+        No sync,
         ``tracks`` é só o que falta: ``indices``/``total_indice`` mantêm
         a posição na playlist remota e ``ordem_m3u`` +
         ``caminhos_existentes`` fazem o .m3u8 sair completo, na ordem
@@ -5739,11 +5767,21 @@ class Downloader:
                     continue
                 mantidas.append(item)
             tracks = mantidas
+            if videos:
+                videos = [v for v in videos if not selecao.na_blacklist(v.title, v.version, self._blacklist)]
+        videos = list(videos or [])
+        # Ordem da coleção: a da página (mix) ou faixas e depois vídeos.
+        # Filtro aplicado acima tira o item da ordem junto (identidade,
+        # p/ duplicata da mesma faixa continuar contando duas vezes).
+        ordem: list[Track | Video] = list(ordem_itens) if ordem_itens is not None else [*tracks, *videos]
+        if aplicar_filtros:
+            mantidos_ids = {id(item) for item in [*tracks, *videos]}
+            ordem = [item for item in ordem if id(item) in mantidos_ids]
         if como_albuns is None:
             como_albuns = self.settings.playlist_as_albums
         result = AlbumResult(title, title, creator)
         result.folder = folder
-        mode = self._configure_mode(len(tracks))
+        mode = self._configure_mode(len(ordem))
         # ``header_rows`` são as linhas do meio (sync/import); Título,
         # Qualidade e Modo são sempre do núcleo comum.
         meio = (
@@ -5761,7 +5799,7 @@ class Downloader:
             meio.append(
                 (
                     "Duração",
-                    ui.format_clock(sum(t.duration or 0 for t in tracks)),
+                    ui.format_clock(sum(t.duration or 0 for t in ordem)),
                 )
             )
         # Playlist não sonda todas as faixas: cabeçalho é a qualidade
@@ -5769,7 +5807,13 @@ class Downloader:
         # anunciam menos; a real de cada uma vai na árvore/resumo.
         # Pasta de playlist normal continua sem qualidade no nome.
         ranks_playlist = [QUALITY_BY_NAME.get((t.audio_quality or "").upper()) for t in tracks]
-        linhas_qualidade = [("Qualidade pedida", rotulo_pedido(self.settings.quality))]
+        linhas_qualidade = (
+            [("Qualidade pedida", rotulo_pedido(self.settings.quality))]
+            if tracks
+            else [("Qualidade de vídeo pedida", self.settings.video_quality)]
+            if videos
+            else []
+        )
         if (
             ranks_playlist
             and all(r is not None for r in ranks_playlist)
@@ -5783,6 +5827,10 @@ class Downloader:
             )
         if any(is_dolby_atmos(t.audio_quality, t.audio_modes, t.media_metadata_tags) for t in tracks):
             linhas_qualidade.append(("Atmos", "disponível no catálogo (por faixa)"))
+        if videos and pasta_videos:
+            linhas_qualidade.append(("Pasta dos vídeos", pasta_videos))
+        elif videos_ignorados:
+            linhas_qualidade.append(("Vídeos", f"{videos_ignorados} · ignorados (--sem-videos)"))
         # Pasta antes do cabeçalho, como no álbum: erro nomeando o
         # caminho em vez de cabeçalho + "[Errno 1]" pelado (a-Shell).
         try:
@@ -5797,11 +5845,12 @@ class Downloader:
             _emitir_concluido(
                 result,
                 pasta=folder,
-                tipo="playlist",
+                tipo=tipo,
+                tipo_lancamento=tipo_lancamento,
                 titulo=title,
                 artista=creator,
-                item_id=title,
-                url="",
+                item_id=playlist_id or title,
+                url=url_colecao,
                 completo=False,
             )
             return result
@@ -5824,9 +5873,15 @@ class Downloader:
         # Identidade da playlist é o UUID (homônimas não fundem no
         # resumo); coleção local sem UUID usa título+pasta.
         identidade_playlist = playlist_id or f"{title}@{folder}"
-        events.lancamento_iniciado(folder, "playlist", title, creator, identidade_playlist, len(tracks))
-        posicoes = indices or list(range(1, len(tracks) + 1))
-        total = total_indice or len(tracks)
+        events.lancamento_iniciado(folder, tipo, title, creator, identidade_playlist, len(ordem))
+        if indices:
+            posicoes = indices
+        elif ordem_itens is not None:
+            posicao_na_ordem = {id(item): n for n, item in enumerate(ordem, start=1)}
+            posicoes = [posicao_na_ordem[id(item)] for item in tracks]
+        else:
+            posicoes = list(range(1, len(tracks) + 1))
+        total = total_indice or len(ordem)
         # --playlist-as-albums: álbum/pasta de cada faixa p/ corrigir
         # a pasta do álbum no fim pelo agregado das faixas baixadas
         # daquela playlist (+ o que já morava na pasta).
@@ -5948,7 +6003,7 @@ class Downloader:
                 total_tag=total_tag,
                 report_pasta=folder,
                 numero=index,
-                tipo_default="playlist",
+                tipo_default=tipo,
                 titulo_default=title,
                 id_default=identidade_playlist,
                 renomear_qualidade=bool(como_albuns),
@@ -5975,20 +6030,70 @@ class Downloader:
                 )
                 return TrackResult(item.id, item.full_title, error=erro)
 
-        async def executar(_indice: int, par: tuple[int, Track]) -> TrackResult:
-            # Item do pool = (posição na playlist, faixa); a coroutine
-            # da faixa só nasce quando um worker pega o item.
-            return await one(par[0], par[1])
+        # Jobs na ordem da coleção: faixa pelo núcleo de playlist,
+        # vídeo pelo de vídeo. Vídeo repetido entra uma vez só no pool
+        # (disputaria o mesmo arquivo em paralelo); a posição repetida
+        # reaproveita o resultado como já existente, igual à playlist
+        # só-vídeos. Sem vídeos, é exatamente o lote de antes.
+        posicao_faixa = {id(item): posicoes[n] for n, item in enumerate(tracks)}
+        posicao_na_ordem = {id(item): n for n, item in enumerate(ordem, start=1)}
 
+        async def executar(_indice: int, item: Track | Video) -> TrackResult:
+            # A coroutine do item só nasce quando um worker pega o job.
+            if isinstance(item, Track):
+                return await one(posicao_faixa[id(item)], item)
+            return await self._download_video_one(
+                item,
+                pasta_videos or folder,
+                label=item.full_title,
+                indice=ui.format_index(posicao_na_ordem[id(item)], total),
+                lancamento=(tipo, identidade_playlist),
+            )
+
+        jobs: list[Track | Video] = []
+        vistos_video: set[str] = set()
+        for item in ordem:
+            if isinstance(item, Video):
+                if str(item.id) in vistos_video:
+                    continue
+                vistos_video.add(str(item.id))
+            jobs.append(item)
         inicio = time.monotonic()
         with progress.sigint_guard():
-            result.tracks = await self._rodar_jobs(list(zip(posicoes, tracks, strict=False)), executar)
-        for index, track_result in zip(posicoes, result.tracks, strict=False):
-            track_result.item_kind = "faixa"
-            track_result.item_index, track_result.item_total = index, total
+            feitos = await self._rodar_jobs(jobs, executar)
+        feito_faixa = {
+            id(item): feito for item, feito in zip(jobs, feitos, strict=False) if isinstance(item, Track)
+        }
+        feito_video = {
+            str(item.id): feito for item, feito in zip(jobs, feitos, strict=False) if isinstance(item, Video)
+        }
+        result.tracks = []
+        vistos_video = set()
+        for posicao, item in enumerate(ordem, start=1):
+            if isinstance(item, Track):
+                feito = feito_faixa[id(item)]
+            else:
+                feito = feito_video[str(item.id)]
+                if str(item.id) in vistos_video:
+                    feito = copy.copy(feito)
+                    if feito.success:
+                        feito.skipped = True
+                        feito.size_bytes = 0
+                        feito.elapsed = 0.0
+                vistos_video.add(str(item.id))
+            # Faixa mantém a posição dela (sync: posição remota; mix:
+            # posição na página); vídeo, a posição na coleção.
+            posicao_item = posicao_faixa[id(item)] if isinstance(item, Track) else posicao
+            feito.item_kind = "faixa" if isinstance(item, Track) else "vídeo"
+            feito.item_index, feito.item_total = posicao_item, total
+            feito.indice = ui.format_index(posicao_item, total)
+            result.tracks.append(feito)
+        resultados_faixas = [
+            feito for item, feito in zip(ordem, result.tracks, strict=False) if isinstance(item, Track)
+        ]
         if como_albuns:
             grupos: dict[str, tuple[Album, str, list[TrackResult]]] = {}
-            for item, track_result in zip(tracks, result.tracks, strict=False):
+            for item, track_result in zip(tracks, resultados_faixas, strict=False):
                 album_item = albuns_das_faixas.get(item.id)
                 pasta_item = pastas_das_faixas.get(item.id)
                 if album_item is None or not pasta_item:
@@ -6024,7 +6129,7 @@ class Downloader:
                 {
                     str(t.track_id): dict_qualidade(garantir_qualidade(t), tier=t.quality)
                     for t in result.tracks
-                    if t.success
+                    if t.success and t.item_kind == "faixa"
                 },
             )
         except Exception:
@@ -6038,7 +6143,7 @@ class Downloader:
         if write_m3u and not self.settings.no_m3u:
             baixados = {
                 item.id: res.path
-                for item, res in zip(tracks, result.tracks, strict=False)
+                for item, res in zip(tracks, resultados_faixas, strict=False)
                 if res.success and res.path
             }
             existentes = caminhos_existentes or {}
@@ -6052,12 +6157,12 @@ class Downloader:
         _emitir_concluido(
             result,
             pasta=folder,
-            tipo="playlist",
-            tipo_lancamento="Playlist",
+            tipo=tipo,
+            tipo_lancamento=tipo_lancamento,
             titulo=title,
             artista=creator,
             item_id=identidade_playlist,
-            url="",
+            url=url_colecao,
             completo=result.ok,
         )
         return result
@@ -6085,36 +6190,120 @@ class Downloader:
         result.album_id = uuid
         return result
 
+    async def download_mix(self, mix_id: str) -> AlbumResult:
+        """Mix como coleção equivalente à playlist (``pages/mix``).
+
+        Mesma pasta (``playlist_folder``), mesmo núcleo, mesmo resumo:
+        faixas e vídeos na ordem da página, vídeos em
+        ``<raiz de vídeo>/Mixes/<título>``. ``--so-videos`` ignora as
+        faixas, ``--sem-videos`` ignora os vídeos (contados no
+        cabeçalho, nunca sumindo em silêncio) e mix só de vídeos vai
+        direto p/ a pasta de vídeos, sem pasta de áudio vazia.
+        """
+        mix = await self.api.get_mix(mix_id)
+        pasta_videos = os.path.join(self._video_root(), "Mixes", sanitize_component(mix.title))
+        if getattr(self.settings, "so_videos", False) or not mix.tracks:
+            return await self._download_colecao_videos(
+                mix_id,
+                mix.title,
+                "",
+                mix.videos,
+                tipo="mix",
+                tipo_lancamento="Mix",
+                header_kind="MIX",
+                folder=pasta_videos,
+                faixas_ignoradas=len(mix.tracks),
+            )
+        sem_videos = bool(getattr(self.settings, "sem_videos", False))
+        videos = [] if sem_videos else mix.videos
+        ordem = [item for item in mix.items if isinstance(item, Track) or not sem_videos]
+        rel = caminho_playlist(
+            mix.title,
+            self.settings.playlist_folder,
+            playlist_id=mix_id,
+            creator="",
+        )
+        folder = caminho_final(self.settings.directory, rel, reutilizar_sufixo=True)
+        header_rows: list[tuple[str, str]] = []
+        if mix.subtitle:
+            header_rows.append(("Subtítulo", mix.subtitle))
+        header_rows.append(("Faixas", str(len(mix.tracks))))
+        if videos:
+            header_rows.append(("Vídeos", str(len(videos))))
+        result = await self.download_playlist_tracks(
+            mix.title,
+            mix.tracks,
+            folder,
+            header_kind="MIX",
+            header_rows=header_rows,
+            aplicar_filtros=True,
+            playlist_id=mix_id,
+            videos=videos,
+            ordem_itens=ordem,
+            tipo="mix",
+            tipo_lancamento="Mix",
+            url_colecao=_url_tidal("mix", mix_id),
+            pasta_videos=pasta_videos,
+            videos_ignorados=len(mix.videos) if sem_videos else 0,
+        )
+        result.album_id = mix_id
+        return result
+
     async def _download_playlist_videos(self, uuid: str, playlist: Any) -> AlbumResult:
         """``--so-videos`` em playlist: só os vídeos, músicas ignoradas."""
-        _tracks, videos = await self.api.get_playlist_items(uuid)
-        result = AlbumResult(uuid, playlist.title, playlist.creator)
-        folder = os.path.join(self._video_root(), "Playlists", sanitize_component(playlist.title))
+        tracks, videos = await self.api.get_playlist_items(uuid)
+        return await self._download_colecao_videos(
+            uuid,
+            playlist.title,
+            playlist.creator,
+            videos,
+            tipo="playlist",
+            tipo_lancamento="Playlist",
+            header_kind="PLAYLIST",
+            folder=os.path.join(self._video_root(), "Playlists", sanitize_component(playlist.title)),
+            faixas_ignoradas=len(tracks),
+        )
+
+    async def _download_colecao_videos(
+        self,
+        colecao_id: str,
+        title: str,
+        creator: str,
+        videos: list[Video],
+        *,
+        tipo: str,
+        tipo_lancamento: str,
+        header_kind: str,
+        folder: str,
+        faixas_ignoradas: int = 0,
+    ) -> AlbumResult:
+        """Só os vídeos de uma coleção (playlist/mix), na pasta dela."""
+        result = AlbumResult(colecao_id, title, creator)
         result.folder = folder
         # Mesmo anúncio dos outros tipos: sem iniciado/concluído o
-        # Atalho/hooks não sabiam tipo/nome/destino efetivo da playlist
+        # Atalho/hooks não sabiam tipo/nome/destino efetivo da coleção
         # só-vídeos (o lançamento nascia da 1ª faixa, sem metadados).
-        events.lancamento_iniciado(folder, "playlist", playlist.title, playlist.creator, uuid, len(videos))
+        events.lancamento_iniciado(folder, tipo, title, creator, colecao_id, len(videos))
         if not videos:
-            ui.warn("Playlist sem vídeos disponíveis (--so-videos).")
+            ui.warn(f"{tipo_lancamento} sem vídeos disponíveis (--so-videos).")
             _emitir_concluido(
                 result,
                 pasta=folder,
-                tipo="playlist",
-                tipo_lancamento="Playlist",
-                titulo=playlist.title,
-                artista=playlist.creator,
-                item_id=uuid,
-                url=_url_tidal("playlist", uuid),
+                tipo=tipo,
+                tipo_lancamento=tipo_lancamento,
+                titulo=title,
+                artista=creator,
+                item_id=colecao_id,
+                url=_url_tidal(tipo, colecao_id),
                 completo=False,
             )
             return result
         mode = self._configure_mode(len(videos))
         cabecalho_download(
-            "PLAYLIST",
+            header_kind,
             [
-                ("Título", playlist.title),
-                ("Faixas", "0 · ignoradas (--so-videos)"),
+                ("Título", title),
+                ("Faixas", "0 · ignoradas (--so-videos)" if faixas_ignoradas else "0"),
                 ("Vídeos", str(len(videos))),
                 ("Modo", mode),
                 ("Destino", folder),
@@ -6132,23 +6321,23 @@ class Downloader:
                 folder,
                 label=video.full_title,
                 indice=ui.format_index(posicao[str(video.id)] + 1, len(videos)),
-                lancamento=("playlist", uuid),
+                lancamento=(tipo, colecao_id),
             )
             for video in unicos
         ]
         with progress.sigint_guard():
             feitos = await self._rodar_jobs(jobs, _executar_job)
         result.tracks = self._replicar_resultados_videos(videos, feitos, posicao)
-        self._print_summary("PLAYLIST", playlist.title, result, elapsed=time.monotonic() - inicio)
+        self._print_summary(header_kind, title, result, elapsed=time.monotonic() - inicio)
         _emitir_concluido(
             result,
             pasta=folder,
-            tipo="playlist",
-            tipo_lancamento="Playlist",
-            titulo=playlist.title,
-            artista=playlist.creator,
-            item_id=uuid,
-            url=_url_tidal("playlist", uuid),
+            tipo=tipo,
+            tipo_lancamento=tipo_lancamento,
+            titulo=title,
+            artista=creator,
+            item_id=colecao_id,
+            url=_url_tidal(tipo, colecao_id),
             completo=result.ok,
         )
         return result

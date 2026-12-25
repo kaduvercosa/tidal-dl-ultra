@@ -733,6 +733,8 @@ class TidalDL:
                 return (await dl.download_track(item_id)).ok
             if kind == "playlist":
                 return (await dl.download_playlist(str(item_id))).ok
+            if kind == "mix":
+                return (await dl.download_mix(str(item_id))).ok
             if kind == "artist":
                 return await self._download_artist(item_id, include_eps)
             if kind == "video":
@@ -911,6 +913,18 @@ class TidalDL:
                 linha("Playlist", f"{playlist.title} ({len(tracks)} faixas)")
                 for track in tracks:
                     linha("faixa", f"{track.artist_names} - {track.full_title}")
+                return True
+            if kind == "mix":
+                mix = await api.get_mix(str(item_id))
+                linha(
+                    "Mix",
+                    f"{mix.title} ({len(mix.tracks)} faixas, {len(mix.videos)} vídeos)",
+                )
+                for item in mix.items:
+                    linha(
+                        "faixa" if isinstance(item, Track) else "vídeo",
+                        f"{item.artist_names} - {item.full_title}",
+                    )
                 return True
             if kind == "video":
                 # Resolve o ID como os outros tipos: vídeo inexistente
@@ -1117,6 +1131,17 @@ class TidalDL:
                 contexto = self._contexto_tag_only(tracks)
                 ok = True
                 for track in tracks:
+                    album = await _dl._album_for(track)
+                    ok = await self._retag(track, album, contexto=contexto) and ok
+                return ok
+            if kind == "mix":
+                mix = await api.get_mix(str(item_id))
+                if not mix.tracks:
+                    ui.warn("--tag-only não se aplica a mix só de vídeos.")
+                    return False
+                contexto = self._contexto_tag_only(mix.tracks)
+                ok = True
+                for track in mix.tracks:
                     album = await _dl._album_for(track)
                     ok = await self._retag(track, album, contexto=contexto) and ok
                 return ok

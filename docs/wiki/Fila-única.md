@@ -74,7 +74,7 @@ tidal-dl fila baixar             # idem qobuz-dl / udl fila baixar
   programa em cada bloco (`[ TIDAL · ÁLBUM ]`, `[ QOBUZ · PLAYLIST ]`),
   parcial como `⚠ Parcial · 12/13 faixas` indicando `tidal-dl retry`
   para baixar só o que faltou (as prontas são puladas); anel por link.
-  Cada item mostra `Artista — Título` (faixa/álbum/playlist/vídeo,
+  Cada item mostra `Artista — Título` (faixa/álbum/playlist/mix/vídeo; mix só o título, sem artista inventado,
   sucesso/parcial/falha/já existia, nativo ou delegado); nome longo
   divide o orçamento entre artista e título com corte no meio das
   duas partes, nunca só o artista.

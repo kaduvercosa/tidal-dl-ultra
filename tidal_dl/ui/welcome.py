@@ -43,7 +43,7 @@ COMMAND_DESCRIPTIONS_PT = {
     ),
     "logout": "Apaga o login salvo neste aparelho (keyring e credentials.json), sem apagar preferências.",
     "user": "Mostra a conta e a assinatura (país, plano, qualidade máxima; --json traz o bruto). Também responde por auth, account, profile, me e info.",
-    "dl": "Baixa por URL de álbum, faixa, playlist, artista ou vídeo do Tidal, ou um arquivo de texto com uma lista dessas URLs.",
+    "dl": "Baixa por URL de álbum, faixa, playlist, mix, artista ou vídeo do Tidal, ou um arquivo de texto com uma lista dessas URLs.",
     "search": "Busca um termo no catálogo e deixa escolher os resultados (sem termo, abre o modo interativo).",
     "interactive": "Abre o menu completo de busca e favoritos (atalhos: i, fun).",
     "lucky": "Baixa os N primeiros resultados de uma busca, sem passar URL.",
@@ -295,7 +295,7 @@ def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings, nova_v
     logged = not any(label == "Login" and (not ok or "não logado" in value) for label, value, ok in sessao)
     if logged:
         inicio_rapido = [
-            ("1", f'{prog} dl "<URL>"', "baixa um álbum, faixa, playlist, artista ou vídeo"),
+            ("1", f'{prog} dl "<URL>"', "baixa um álbum, faixa, playlist, mix, artista ou vídeo"),
             ("2", f"{prog} search", "ou procure pelo menu, sem copiar URL"),
             ("3", f"{prog} doctor", "se algo der errado"),
         ]
@@ -303,7 +303,7 @@ def print_welcome(parser: argparse.ArgumentParser, paths: dict, settings, nova_v
         # Mesmo início rápido do qobuz: configurar, baixar, procurar.
         inicio_rapido = [
             ("1", f"{prog} -r", "configura conta, pasta e qualidade (só na primeira vez)"),
-            ("2", f'{prog} dl "<URL>"', "baixa um álbum, faixa, playlist, artista ou vídeo"),
+            ("2", f'{prog} dl "<URL>"', "baixa um álbum, faixa, playlist, mix, artista ou vídeo"),
             ("3", f"{prog} search", "ou procure pelo menu, sem copiar URL"),
         ]
     dicas = [

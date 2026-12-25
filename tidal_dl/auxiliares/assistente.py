@@ -564,9 +564,8 @@ async def fazer_login(
         # até a espera do servidor (thread) terminar, até 5 min.
         loop.call_soon_threadsafe(tarefa.cancel)
 
-    anterior = signal.getsignal(signal.SIGINT)
     try:
-        signal.signal(signal.SIGINT, _ao_ctrl_c)
+        anterior = signal.signal(signal.SIGINT, _ao_ctrl_c)
     except (ValueError, OSError):
         return await tarefa
     try:
@@ -576,10 +575,11 @@ async def fazer_login(
             raise VoltarMenuLogin from exc
         raise
     finally:
-        try:
-            signal.signal(signal.SIGINT, anterior)
-        except (ValueError, OSError):
-            pass
+        # Anterior volta como estava (SIG_DFL/SIG_IGN inclusive), sem
+        # atropelar troca de handler feita durante o login.
+        from tidal_dl.compatibilidade.plataforma import restaurar_handler_sinal
+
+        restaurar_handler_sinal(signal.SIGINT, _ao_ctrl_c, anterior)
 
 
 def _login_existente(settings: TidalDLSettings, paths: dict) -> Optional[Credentials]:

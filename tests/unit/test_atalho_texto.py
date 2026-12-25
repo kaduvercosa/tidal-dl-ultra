@@ -299,7 +299,7 @@ def test_leve_adicionar_invalido_texto_no_stdout_codigo_2(tmp_path, capsys):
     saida = capsys.readouterr()
     assert_texto_puro(saida.out)
     assert saida.err == ""
-    assert "Link não reconhecido: só álbum, faixa, playlist, artista" in saida.out
+    assert "Link não reconhecido: só álbum, faixa, playlist, mix, artista" in saida.out
     assert f.pendentes() == []
 
 

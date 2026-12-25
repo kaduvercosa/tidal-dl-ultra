@@ -15,7 +15,7 @@ import logging
 from typing import Any, Callable, Optional
 
 from tidal_dl.api import auth as auth_mod
-from tidal_dl.api.models import Album, Page, Playlist, Track, Video
+from tidal_dl.api.models import Album, Mix, Page, Playlist, Track, Video
 from tidal_dl.configuracao.constants import API_URL, LISTEN_URL
 from tidal_dl.nucleo.exceptions import AuthenticationError, NonStreamable, ResourceNotFoundError
 from tidal_dl.rede.net import HttpClient, raise_for_status
@@ -223,6 +223,20 @@ class TidalAPI:
         tracks = [Track.from_dict(d) for t, d in entries if t == "track"]
         videos = [Video.from_dict(d) for t, d in entries if t == "video"]
         return tracks, videos
+
+    async def get_mix(self, mix_id: str) -> Mix:
+        """Mix pela página v1 ``pages/mix?mixId=...&deviceType=BROWSER``.
+
+        Uma chamada só: cabeçalho e itens (faixas/vídeos) vêm na mesma
+        página. Página sem nenhum item utilizável é mix indisponível
+        nesta conta/região (o cliente v1 trata página vazia como não
+        encontrado), nunca uma coleção vazia com cara de sucesso.
+        """
+        pagina = await self.get("pages/mix", {"mixId": mix_id, "deviceType": "BROWSER"})
+        mix = Mix.from_page(pagina, mix_id)
+        if not mix.items:
+            raise ResourceNotFoundError(f"mix {mix_id} não encontrado ou sem itens")
+        return mix
 
     async def get_artist(self, artist_id: Any) -> dict:
         return await self.get(f"artists/{artist_id}")

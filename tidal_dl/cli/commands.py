@@ -878,7 +878,7 @@ def dl_args(sub):
         "dl",
         usage="tidal-dl dl [opções] ITEM [ITEM...]",
         help="baixa por URL ou arquivo .txt",
-        description="Baixa álbuns, faixas, playlists, artistas e vídeos musicais a partir de URLs "
+        description="Baixa álbuns, faixas, playlists, mixes, artistas e vídeos musicais a partir de URLs "
         "do Tidal (ou de um .txt com uma URL por linha).",
     )
     p.add_argument(
