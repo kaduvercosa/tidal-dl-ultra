@@ -226,14 +226,50 @@ def chave_geral(link: str) -> tuple[str, str, str] | None:
 
 
 # Flags que mudam O QUE do link é baixado: mesmo álbum só-vídeos e
-# sem-vídeos são pedidos distintos (devin PR #168) — a identidade do
-# pedido na fila inclui a seleção, senão um pedido some atrás do outro.
-FLAGS_SELECAO = frozenset({"--so-videos", "--sem-videos", "--albums-only"})
+# sem-vídeos são pedidos distintos (devin PR #168), e artista com
+# `--since=2024` não cobre a discografia completa (devin PR #171) —
+# a identidade do pedido na fila inclui a seleção, senão um pedido
+# some atrás do outro e o retry perde o que ficou fora do filtro.
+FLAGS_SELECAO = frozenset(
+    {
+        "--so-videos",
+        "--sem-videos",
+        "--albums-only",
+        "--eps",
+        "--playlist-as-albums",
+        "--smart-discography",
+        "-s",
+        "--tag-only",
+    }
+)
+# Seleção com valor: o valor faz parte da identidade (`--since 2024`
+# e `--since=2025` são pedidos distintos; sem valor, só o nome).
+FLAGS_SELECAO_COM_VALOR = frozenset({"--since", "--before", "--filter-label", "--blacklist", "-b"})
 
 
 def selecao_das_flags(flags: Iterable[str]) -> frozenset[str]:
-    """Seleção efetiva das flags guardadas (só as que mudam o conteúdo)."""
-    return frozenset(str(flag).split("=", 1)[0] for flag in flags) & FLAGS_SELECAO
+    """Seleção efetiva das flags guardadas (só as que mudam o conteúdo).
+
+    Aceita as formas `--since=2024` e `--since 2024`; o valor entra
+    normalizado como `--since=2024` nas duas.
+    """
+    selecao: set[str] = set()
+    tokens = [str(flag) for flag in flags]
+    indice = 0
+    while indice < len(tokens):
+        nome, sep, valor = tokens[indice].partition("=")
+        if nome in FLAGS_SELECAO:
+            selecao.add(nome)
+        elif nome in FLAGS_SELECAO_COM_VALOR:
+            if sep:
+                selecao.add(f"{nome}={valor}")
+            elif indice + 1 < len(tokens) and not tokens[indice + 1].startswith("-"):
+                selecao.add(f"{nome}={tokens[indice + 1]}")
+                indice += 1
+            else:
+                selecao.add(nome)
+        indice += 1
+    return frozenset(selecao)
 
 
 def programa_do_link(link: str) -> str | None:

@@ -1071,3 +1071,29 @@ def test_atalho_sem_linha_de_heartbeat_no_texto():
     assert saida == []  # Atalho: banner/progress, nunca linha de texto
     real.concluir()
     modo.concluir()
+
+
+def test_vigia_liberar_fila_so_marca_do_proprio_processo(monkeypatch):
+    # Sair à força só solta a marca do consumidor deste processo
+    # (token dono), nunca a de outro consumidor já rodando.
+    from tidal_dl.auxiliares import fila as fila_mod
+    from tidal_dl.auxiliares import vigia as vigia_mod
+
+    chamadas = []
+
+    class _FilaFalsa:
+        def limpar_ativo(self, token=""):
+            chamadas.append(("limpar_ativo", token))
+
+        def limpar_andamento(self):
+            chamadas.append(("limpar_andamento", ""))
+
+    monkeypatch.setattr(fila_mod, "Fila", _FilaFalsa)
+    monkeypatch.setattr(fila_mod, "token_consumidor_processo", lambda: "token-meu")
+    vigia_mod._liberar_fila()
+    assert chamadas == [("limpar_ativo", "token-meu"), ("limpar_andamento", "")]
+    # Sem token do processo: não tenta limpar marca alheia.
+    chamadas.clear()
+    monkeypatch.setattr(fila_mod, "token_consumidor_processo", lambda: "")
+    vigia_mod._liberar_fila()
+    assert chamadas == [("limpar_andamento", "")]

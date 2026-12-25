@@ -501,3 +501,53 @@ def test_guard_ashell_partida_para_modo_completo_com_reserva() -> None:
         _fim(a)
     finally:
         _partida.reiniciar()
+
+
+def test_anel_nao_anda_sozinho_apos_correcao_de_envio() -> None:
+    # Devin PR #171: metadados chegando após a 1ª batida faziam a
+    # correção do `_enviar` realimentar o cálculo — cada tique somava
+    # o deslocamento de novo, sem bytes novos. Calculado e exibido
+    # separados: tiques repetidos sem progresso não movem o anel.
+    guard = _GuardAShell()
+    _partida.reiniciar()
+    try:
+        assert _partida.ligar(executar=guard)
+        _partida.fase("lendo o link")  # 5/6
+        agora, relogio = _relogio_manual()
+        a = _novo(executar=guard, escala=1000, batida=8.0, relogio=relogio, esperados=1)
+        agora[0] += 8.0  # batida antes dos metadados: denominador provisório
+        a._enviar(forcar=True)
+        events.lancamento_iniciado("/m/A", "album", "A", "X", "1", 20)
+        a._enviar()  # denominador real (20000): correção entra uma vez
+        exibido = a._anel_enviado
+        comandos = len(guard.aceitos)
+        for _ in range(3):  # tiques sem bytes nem batida (relógio parado)
+            a._enviar()
+        assert a._anel_enviado == exibido
+        assert len(guard.aceitos) == comandos
+        assert guard.rejeicoes == 0
+        _fim(a)
+    finally:
+        _partida.reiniciar()
+
+
+def test_escala_1_partida_e_base_dos_dois_lados() -> None:
+    # Devin PR #171: escala 1 com partida 5/6 e faixa avulsa mandava
+    # 5/5 (fecha antes de baixar). Base nos dois lados: 5/7 -> 6/7.
+    guard = _GuardAShell()
+    _partida.reiniciar()
+    try:
+        assert _partida.ligar(executar=guard)
+        _partida.fase("lendo o link")  # 5/6
+        a = _novo(executar=guard, escala=1, batida=0)
+        events.lancamento_iniciado("/m/F", "track", "Faixa", "X", "1", 1)
+        assert a._anel_locked() == (5, 7)
+        a._enviar(forcar=True)
+        events.faixa("/m/F", 1, "t1", "Um", "X", "concluido")
+        events.lancamento_concluido("/m/F", True, **_relatorio(1))
+        assert a._anel_locked() == (7, 7)  # fecha só no fim
+        a._enviar(forcar=True)
+        assert guard.rejeicoes == 0
+        _fim(a)
+    finally:
+        _partida.reiniciar()

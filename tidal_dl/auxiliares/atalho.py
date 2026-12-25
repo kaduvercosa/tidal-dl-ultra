@@ -713,9 +713,14 @@ class Atalho:
         # denominador antes do 1º álbum e recomeçar em zero fazia o
         # a-Shell rejeitar as batidas até passar do numerador (devin
         # PR #168). Separado da base de faixas da rodada.
-        self._piso_partida = _partida.ultimo_anel()[0]
+        self._piso_partida, self._piso_partida_m = _partida.ultimo_anel()
         self._anel_n = max(self._anel_base_n, self._piso_partida)  # nunca volta
         self._anel_m = self._anel_base_m
+        # Par CALCULADO (contas da rodada) separado do EXIBIDO
+        # (`_anel_enviado`, já com a correção do `_enviar`): realimentar
+        # o cálculo com o par corrigido reaplicava o deslocamento a
+        # cada tique e o anel andava sozinho (devin PR #171).
+        self._anel_calculado: tuple[int, int] = (self._anel_n, self._anel_m)
         self._anel_parado_desde = self._inicio
         self._batidas = 0  # unidades que a batida já somou à parada atual
         self._anel_enviado: tuple[int, int] = (self._anel_base_n, self._anel_base_m)
@@ -1303,8 +1308,11 @@ class Atalho:
                     final_n = final_m = 0
                 if final_m > 0 and final_n >= 0:
                     final_n = min(final_n, final_m)
-                    self._anel_n = max(self._anel_n, final_n)
-                    self._anel_m = max(self._anel_m, final_m, self._anel_n)
+                    # O final do delegado é par EXIBIDO: entra nas
+                    # contas sem a correção de envio, senão ela soma
+                    # de novo por cima dele no próximo `_enviar`.
+                    self._anel_n = max(self._anel_n, final_n - self._correcao_envio)
+                    self._anel_m = max(self._anel_m, final_m - self._correcao_envio, self._anel_n)
                     self._piso_enviado = max(self._piso_enviado, final_n)
                     fracao_final = final_n / final_m
                     self._fracao_max = max(self._fracao_max, fracao_final)
@@ -1521,9 +1529,37 @@ class Atalho:
         return max(links, 0) * RESERVA_LINK_FAIXAS
 
     def base_para_delegado(self) -> tuple[int, int]:
-        """Base cumulativa `(feito, total)` p/ o delegado continuar o anel."""
+        """Base cumulativa `(feito, total)` p/ o delegado continuar o anel.
+
+        É o par EXIBIDO (correção aplicada uma vez): o delegado
+        continua acima do que o a-Shell já viu.
+        """
         with self._trava:
-            return self._anel_locked()
+            return self._fracao_exibida(self._anel_locked())
+
+    def _fracao_exibida(self, calculada: tuple[int, int]) -> tuple[int, int]:
+        """Par exibido a partir do calculado, com a auto-cura do envio.
+
+        Piso do já enviado + deslocamento p/ reset esquecido: nunca
+        mandar `done` (nem fração) menor que o maior já visto pelo
+        a-Shell — ele rejeitaria e o anel travaria. Só o par exibido
+        (`_anel_enviado`) guarda a correção; o calculado não a recebe
+        de volta, senão cada tique somava o deslocamento de novo.
+        Chamar com a trava.
+        """
+        if calculada[1] <= 0:
+            return calculada
+        n, m = calculada[0] + self._correcao_envio, calculada[1] + self._correcao_envio
+        if n < self._piso_enviado:
+            self._correcao_envio += self._piso_enviado - n
+            n, m = calculada[0] + self._correcao_envio, calculada[1] + self._correcao_envio
+        if 0 < self._fracao_enviada < 1 and m > 0 and n < self._fracao_enviada * m - 2:
+            falta = self._fracao_enviada * m - n
+            self._correcao_envio += int(falta / (1.0 - self._fracao_enviada)) + 1
+            n, m = calculada[0] + self._correcao_envio, calculada[1] + self._correcao_envio
+        exibida = (n, m)
+        self._anel_enviado = exibida
+        return exibida
 
     def _anel_locked(self) -> tuple[int, int]:
         """(feito, total) do ANEL do iOS, em unidades finas. Chamar com a trava.
@@ -1548,11 +1584,26 @@ class Atalho:
         esc = self.escala
         if esc <= 1:
             # Modo antigo, mas cumulativo: base do delegado + faixas.
-            n = self._anel_base_n + feitas
-            m = max(self._anel_base_m, self._anel_base_n + total, n)
+            # A partida é base dos DOIS lados (devin PR #171): piso só
+            # no numerador mandava 5/5 (fecha antes) p/ faixa avulsa
+            # depois de a partida emitir 5/6.
+            if self._piso_partida > self._anel_base_n:
+                # Partida manda: faixas somam a partir dela (5/6 +
+                # 1 faixa = 5/7, fecha em 7/7 só no fim).
+                n = self._piso_partida + feitas
+                m = max(self._piso_partida_m + total, n + (1 if feitas < total else 0))
+            else:
+                n = self._anel_base_n + feitas
+                m = max(
+                    self._anel_base_m,
+                    self._anel_base_n + total,
+                    n + (1 if feitas < total else 0),
+                )
+            if total > 0 and feitas >= total and not self._links_nao_concluidos():
+                n = m = max(n, m)  # tudo pronto: anel cheio
             self._anel_n, self._anel_m = max(self._anel_n, n), max(self._anel_m, m)
-            self._anel_enviado = (self._anel_n, self._anel_m)
-            return self._anel_enviado
+            self._anel_calculado = (self._anel_n, self._anel_m)
+            return self._anel_calculado
         agora = self._relogio()
         parado = self._anel_parado_desde
         reserva = self._reserva_links() * esc
@@ -1570,11 +1621,11 @@ class Atalho:
             if self._batidas:
                 n = len(_partida.ETAPAS) + 1 + self._batidas
                 m = n + esc
-                n = max(n, self._anel_enviado[0])
-                m = max(m, self._anel_enviado[1], n)
+                n = max(n, self._anel_calculado[0])
+                m = max(m, self._anel_calculado[1], n)
                 self._anel_n, self._anel_m = n, m
-                self._anel_enviado = (n, m)
-            return self._anel_enviado
+                self._anel_calculado = (n, m)
+            return self._anel_calculado
         parcial = int(progresso_bytes.parcial() * esc * FRACAO_BYTES_ANEL)
         real_n = self._anel_base_n + min(feitas * esc + parcial, total * esc)
         real_m = max(
@@ -1599,19 +1650,19 @@ class Atalho:
         self._real_m_max = max(self._real_m_max, real_m)
         mapa_n = math.ceil(self._mapa_a + self._mapa_s * real_n - 1e-9)
         mapa_m = math.ceil(self._mapa_a + self._mapa_s * real_m - 1e-9)
-        n, m = max(self._anel_n, self._anel_enviado[0]), self._anel_m
+        n, m = max(self._anel_n, self._anel_calculado[0]), self._anel_m
         if mapa_n > n:  # o progresso real manda
             n = mapa_n
             parado = agora
         elif pendente and self.batida > 0 and agora - parado >= self.batida:
             n += 1  # a batida: o anel SEMPRE anda
             parado = agora
-        m = max(m, mapa_m, self._anel_enviado[1], n + (1 if pendente else 0))
+        m = max(m, mapa_m, self._anel_calculado[1], n + (1 if pendente else 0))
         if not pendente:  # tudo pronto: anel cheio
             n = m = max(n, m, mapa_m)
         self._anel_n, self._anel_m = n, m
         self._anel_parado_desde = parado
-        self._anel_enviado = (n, m)
+        self._anel_calculado = (n, m)
         if m > 0:
             self._fracao_max = max(self._fracao_max, n / m)
         return n, m
@@ -1817,25 +1868,7 @@ class Atalho:
             return
         with self._trava:
             titulo = self._titulo_locked()
-            fracao = self._anel_locked()
-            # Defesa: piso do já enviado + auto-cura de reset
-            # esquecido. Se algum caminho zerar o anel no meio da
-            # rodada, o deslocamento corrige feito/total p/ nunca
-            # mandar `done` (nem fração) menor que o maior já visto
-            # pelo a-Shell — ele rejeitaria e o anel travaria.
-            if fracao[1] > 0:
-                n, m = fracao[0] + self._correcao_envio, fracao[1] + self._correcao_envio
-                if n < self._piso_enviado:
-                    self._correcao_envio += self._piso_enviado - n
-                    n, m = fracao[0] + self._correcao_envio, fracao[1] + self._correcao_envio
-                if 0 < self._fracao_enviada < 1 and m > 0 and n < self._fracao_enviada * m - 2:
-                    falta = self._fracao_enviada * m - n
-                    self._correcao_envio += int(falta / (1.0 - self._fracao_enviada)) + 1
-                    n, m = fracao[0] + self._correcao_envio, fracao[1] + self._correcao_envio
-                fracao = (n, m)
-                self._anel_n = max(self._anel_n, n)
-                self._anel_m = max(self._anel_m, m)
-                self._anel_enviado = fracao
+            fracao = self._fracao_exibida(self._anel_locked())
             atual = self._lancs.get(self._atual)
             nome = atual.nome if atual is not None else ""
         # No iPad o banner só mostra o anel: o texto vai também para o `listar`.

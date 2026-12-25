@@ -509,12 +509,11 @@ def test_marca_ativo_token_dono_reserva_e_limpeza(f, tmp_path):
 
 def test_registrar_falho_dedup_por_identidade_e_perfil(f):
     f.registrar_falho(ALBUM, "rede caiu")
-    f.registrar_falho(ALBUM, "rede caiu de novo", flags=["--eps"])
+    f.registrar_falho(ALBUM, "rede caiu de novo")
     falhos = f.falhos()
     assert len(falhos) == 1
     assert falhos[0].tentativas == 2
     assert falhos[0].motivo == "rede caiu de novo"
-    assert falhos[0].flags == ["--eps"]
     # Outro perfil é outro pedido; pendente existente não ganha gêmeo.
     f.registrar_falho(ALBUM, "outro perfil", perfil="casa")
     assert len(f.falhos()) == 2
@@ -522,6 +521,26 @@ def test_registrar_falho_dedup_por_identidade_e_perfil(f):
     f.registrar_falho(FAIXA, "falhou direto")
     assert [i.link for i in f.pendentes()] == [FAIXA]
     assert len(f.falhos()) == 2
+
+
+def test_registrar_falho_filtro_de_data_e_outro_pedido(f):
+    # Devin PR #171: artista pendente com `--since=2024` não engole a
+    # falha da discografia completa (álbum de 2020 fora do retry), e
+    # `--eps`/`--since 2025` também são seleções distintas.
+    artista = "https://tidal.com/browse/artist/123"
+    f.adicionar(artista, flags=["--since=2024"])
+    f.registrar_falho(artista, "álbum de 2020 caiu")
+    falhos = f.falhos()
+    assert len(falhos) == 1
+    assert falhos[0].flags == []
+    # Mesma seleção (forma com espaço normaliza igual): sem gêmeo.
+    f.registrar_falho(artista, "filtrado caiu", flags=["--since", "2024"])
+    assert len(f.falhos()) == 1
+    # Outro valor de filtro e `--eps` nascem separados.
+    f.registrar_falho(artista, "2025 caiu", flags=["--since=2025"])
+    f.registrar_falho(artista, "eps caíram", flags=["--eps"])
+    assert len(f.falhos()) == 3
+    assert fila.selecao_das_flags(["--since", "2024", "--eps"]) == frozenset({"--since=2024", "--eps"})
 
 
 def test_registrar_falho_selecao_distinta_e_outro_pedido(f):
