@@ -6,7 +6,6 @@ import sys
 from importlib import import_module
 from importlib.abc import Loader, MetaPathFinder
 from importlib.machinery import ModuleSpec
-from importlib.util import spec_from_loader
 from pathlib import Path
 from types import CodeType, ModuleType
 
@@ -21,8 +20,21 @@ class _AliasLoader(Loader):
         return import_module(self.destino)
 
     def exec_module(self, module: ModuleType) -> None:
-        # create_module já devolveu o módulo canônico e executado.
-        return None
+        # create_module devolveu o módulo canônico (mesmo objeto no
+        # nome legado); o import system gravou nele nome/spec do
+        # alias, deixando loader/package divergindo do spec --
+        # DeprecationWarning no 3.15 (hooks/auth legados avisavam).
+        # Restaura a identidade canônica inteira e consistente.
+        canonico = self._spec_canonico()
+        module.__name__ = self.destino
+        module.__spec__ = canonico
+        module.__loader__ = canonico.loader
+        module.__package__ = canonico.parent
+        module.__cached__ = canonico.cached  # type: ignore[attr-defined]
+        if canonico.origin is not None:
+            module.__file__ = canonico.origin
+        if canonico.submodule_search_locations is not None:
+            module.__path__ = canonico.submodule_search_locations
 
     # `python -m <nome legado>` passa pelo runpy, que não importa o módulo: ele
     # pede ao loader o código (`get_code`) e o arquivo de origem. Sem estes
@@ -116,7 +128,25 @@ class _AliasFinder(MetaPathFinder):
         destino = self.aliases.get(fullname)
         if destino is None:
             return None
-        return spec_from_loader(fullname, _AliasLoader(destino))
+        loader = _AliasLoader(destino)
+        # Spec do alias consistente com o canônico (origin/cached/
+        # parent): module_from_spec grava loader/cached/
+        # __package__ a partir dele, e divergir de __spec__ é
+        # DeprecationWarning no 3.15. Sem spec canônico legível,
+        # spec mínimo (exec_module restaura a identidade).
+        try:
+            canonico = loader._spec_canonico()
+        except ImportError:
+            return ModuleSpec(fullname, loader)
+        spec = ModuleSpec(
+            fullname,
+            loader,
+            origin=canonico.origin,
+            is_package=canonico.submodule_search_locations is not None,
+        )
+        spec.cached = canonico.cached
+        spec.submodule_search_locations = canonico.submodule_search_locations
+        return spec
 
 
 _FINDER = _AliasFinder()

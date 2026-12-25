@@ -42,10 +42,13 @@ significado com um `v` novo. É esse objeto que o webhook recebe no corpo.
 - `tipo`: `album`, `track`, `playlist`, `mix` ou `video`; `tipo_lancamento`:
   `Album`, `EP`, `Single`, `Playlist`, `Mix` ou `Video`.
 - `situacao` da faixa: `concluido`, `pulada`, `falha`.
-- Eventos internos `faixa_fase` e `espera_demora` (do banner do
+- Eventos internos `faixa_fase`, `registrar_itens` (ordem dos selecionados antes do pool, p/ o buffer ordenado do banner não mostrar item posterior antes do anterior ainda preparando) e `espera_demora` (do banner do
   Atalho; não vão ao NDJSON nem aos hooks): `faixa_fase` leva `pasta`,
   `numero`, `id`, `titulo`, `fase`, `detalhe` (fases `baixando`,
-  `letra`, `tags`, `esperando`...); `espera_demora` avisa espera longa
+  `letra`, `tags`, `esperando`...), mais `posicao_geral`/`tipo_item`
+  opcionais (posição entre todos os itens da rodada — álbum misto e
+  retry — e `faixa`/`video`; o evento terminal `faixa` leva os mesmos
+  campos, e `numero` continua sendo o índice do terminal/resumo); `espera_demora` avisa espera longa
   (motivo/serviço/tentativa/prazo, sem token nem URL com query) p/ a
   tela de espera de até 32 caracteres; `TIDAL_DL_DEMORA=off` não emite
   nem este evento interno. Só os assinantes internos

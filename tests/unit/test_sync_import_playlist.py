@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -539,7 +540,7 @@ def test_sync_baixa_faltantes_remove_orfas_e_atualiza_m3u8(tmp_path, monkeypatch
     assert not os.path.exists(os.path.join(pasta, "Art - Song9.flac"))
     assert os.path.isfile(os.path.join(pasta, "_removidas", "Art - Song9.flac"))
     assert os.path.isfile(os.path.join(pasta, "_removidas", "Art - Song9.lrc"))
-    m3u = open(os.path.join(pasta, "Minha Lista.m3u8"), encoding="utf-8").read()
+    m3u = Path(os.path.join(pasta, "Minha Lista.m3u8")).read_text(encoding="utf-8")
     assert "Song1" in m3u and "Song2" in m3u and "Song9" not in m3u
 
 
@@ -638,9 +639,9 @@ def test_sync_link_conta_e_orfao_so_perde_o_link(tmp_path, monkeypatch):
     assert ok is True
     assert tidal.downloader.chamadas == []
     assert os.path.isfile(alvo) and os.path.isfile(alvo2)  # álbum intacto
-    links = json.load(open(os.path.join(pasta, ".playlist_links.json"), encoding="utf-8"))["links"]
+    links = json.loads(Path(os.path.join(pasta, ".playlist_links.json")).read_text(encoding="utf-8"))["links"]
     assert list(links) == ["1"]
-    m3u = open(os.path.join(pasta, "Minha Lista.m3u8"), encoding="utf-8").read()
+    m3u = Path(os.path.join(pasta, "Minha Lista.m3u8")).read_text(encoding="utf-8")
     # .m3u8 sempre com "/" (formato portátil), mesmo no Windows.
     assert os.path.relpath(alvo, pasta).replace(os.sep, "/") in m3u
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from pathlib import Path
 
 import pytest
 from fakes import b64, jresp, make_client, make_ts
@@ -56,7 +57,7 @@ def test_download_video_completo(tmp_path, capsys):
     res = run(dl.download_video(99))
     assert res.ok and res.tracks[0].success
     path = res.tracks[0].path
-    assert path.endswith(".mp4") and open(path, "rb").read()[4:8] == b"ftyp"
+    assert path.endswith(".mp4") and Path(path).read_bytes()[4:8] == b"ftyp"
     out = capsys.readouterr().out
     assert "VÍDEO" in out and "Baixando: [VIDEO] Music Video" in out
     assert "└─ Concluído: [VIDEO] Music Video" in out and "RESUMO DO VÍDEO" in out

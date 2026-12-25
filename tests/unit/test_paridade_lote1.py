@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 import struct
+from pathlib import Path
 from types import SimpleNamespace
 
 from scenario import Scenario
@@ -325,7 +326,7 @@ def test_download_grava_lrc_com_cabecalho_e_sentinela_com_sampling_rate(tmp_path
     assert res.ok
     lrcs = [os.path.join(res.folder, nome) for nome in os.listdir(res.folder) if nome.endswith(".lrc")]
     assert lrcs
-    assert open(lrcs[0], encoding="utf-8").read() == ("[by:Tidal]\n[la:unknown]\n[00:01.000]la la")
+    assert Path(lrcs[0]).read_text(encoding="utf-8") == ("[by:Tidal]\n[la:unknown]\n[00:01.000]la la")
     payload = sentinel.read_sentinel(res.folder)
     assert payload["quality"]["sampling_rate"] == 96
     assert not [n for n in os.listdir(res.folder) if n.endswith(".missing.txt")]
@@ -392,7 +393,7 @@ def test_missing_txt_no_album_e_remocao_no_retry(tmp_path):
     assert not res.ok
     marcadores = [n for n in os.listdir(res.folder) if n.endswith(".missing.txt")]
     assert marcadores == ["02. Song2 [INDISPONÍVEL].missing.txt"]
-    conteudo = open(os.path.join(res.folder, marcadores[0]), encoding="utf-8").read()
+    conteudo = Path(os.path.join(res.folder, marcadores[0])).read_text(encoding="utf-8")
     assert "Faixa: 02. Song2" in conteudo
     assert "Artista: Art" in conteudo
     assert "Motivo:" in conteudo

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **Warnings próprios zerados no CI (master, ainda não lançado):** prefetch de letra/gênero cancelado antes de rodar não deixa coroutine sem await (`buscar_letra`/`_genero_vigiado` never awaited no erro permanente/falha de escrita — a coroutine só nasce depois da vaga e o cancelamento é aguardado); SQLite fecha de verdade (`closing`, pois `with connect` só faz commit/rollback); pipes do ffmpeg fecham; alias legado `tidal_dl.hooks`/`tidal_dl.auth` sem DeprecationWarning no 3.15 (identidade canônica restaurada); testes sem `open().read()` aberto. `filterwarnings` transforma Resource/Runtime/Deprecation em erro, com exceção só externa provada (httpx/tqdm e journal do ultra-core.pool). Regressão em `test_warnings.py`.
+
+- **Atalho: buffer ordenado por item + numeração geral no álbum misto (master, ainda não lançado; PyPI segue 0.6.0 e a 0.6.1 preparada abaixo ainda não saiu):** no paralelo o banner não intercala mais eventos de faixas diferentes — as etapas de cada faixa/vídeo ficam em buffer e aparecem em bloco, passo a passo, na ordem total do álbum/fila, 1 s por tela, sem travar o download (anel/heartbeat pelo progresso real, podendo estar à frente do banner). Álbum misto (ex.: 22 faixas + 5 vídeos) usa numeração geral no banner (`[26/27] Timeless - Vídeo Pronto`, mesmo denominador do anel; o índice do terminal/resumo continua separado por tipo), vídeo explícito quando cabe em 32 sem cortar o nome, e retry numera só os selecionados (`1/2`, `2/2`). Nenhuma etapa é coalescida/descartada; Pronta/Falha/Já existia entram na ordem do item (sem aviso de falha fora de ordem); faixa e vídeo de mesmo ID contam os dois no anel; vídeo sem destino emite Falha na ordem. Testes de matriz sequencial/paralelo/fila/retry/misto e de timing (1 s/tela) em `test_atalho_escalonado.py`. Sem lançamento nesta fatia; iPhone/a-Shell/conta real pendentes de validação.
+
+
 ## [0.6.1] - 2026-12-24
 
 - **Release 0.6.1 preparada (patch autorizado pelo Eduardo):** bump 0.6.0 → 0.6.1 reunindo as fatias abaixo (mix + sinal, PR #169 mergeado, e timeout/Atalho do PR #168, retomado e corrigido a mando do Eduardo antes do lançamento); pin `ultra-core>=0.10.0,<0.11` inalterado (aceita o ultra-core 0.10.2 da coordenação, núcleo primeiro). Sem tag/release/PyPI nesta fatia de preparação — lançamento na sequência coordenada, após o ultra-core 0.10.2.

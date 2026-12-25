@@ -72,9 +72,18 @@ markers = [
     "unit: lógica pura, sem rede",
     "network: camada HTTP com backend falso (nunca toca a rede real)",
 ]
+# CI sem warnings próprios (2026-12-25): Resource/Runtime/Deprecation
+# viram erro. Exceções só externas provadas: httpx/tqdm (depreciação
+# deles) e o journal do ultra-core.pool (arquivo aberto no teste de
+# pipe fechado; correção é do núcleo, não daqui).
 filterwarnings = [
+    "error::ResourceWarning",
+    "error::RuntimeWarning",
+    "error::DeprecationWarning",
     "ignore::DeprecationWarning:httpx",
     "ignore::DeprecationWarning:tqdm",
+    "ignore::ResourceWarning:ultra_core.pool",
+    "ignore:.*(journal|tags_progress).*:pytest.PytestUnraisableExceptionWarning",
     "ignore::PendingDeprecationWarning",
 ]
 

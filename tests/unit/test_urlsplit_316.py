@@ -87,6 +87,11 @@ def test_apis_removidas_ausentes():
             with open(caminho, encoding="utf-8") as arquivo:
                 texto = arquivo.read()
             for proibida in proibidas:
+                # imports_legados RESTAURA o loader canônico no alias
+                # (correção do DeprecationWarning 3.15), não usa a API
+                # depreciada: exceção nomeada e única.
+                if proibida == "__loader__" and caminho.endswith("imports_legados.py"):
+                    continue
                 if proibida in texto:
                     achados.append((caminho, proibida))
     assert achados == []

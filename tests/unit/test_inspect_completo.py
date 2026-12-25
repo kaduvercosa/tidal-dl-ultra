@@ -9,6 +9,7 @@ import math
 import os
 import struct
 import sys
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -306,7 +307,7 @@ def test_espectral_com_extra_genuino_e_grafico(arquivo, monkeypatch, capsys):
 
     destino = _gerar_grafico_html(arquivo, resultado)
     assert destino and os.path.isfile(destino)
-    html = open(destino, encoding="utf-8").read()
+    html = Path(destino).read_text(encoding="utf-8")
     assert "TIDAL-DL INSPECTOR" in html and "genuinamente" in html
 
     assert run(cmd_inspect(args_inspect(arquivo, sem_espectro=False), directory="/tmp")) == 0

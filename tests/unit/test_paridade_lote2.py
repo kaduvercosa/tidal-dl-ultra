@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import stat
+from pathlib import Path
 
 from tidal_dl.commands import build_parser, normalizar_ui
 from tidal_dl.settings import TidalDLSettings
@@ -164,7 +165,7 @@ def test_m3u8_formato_unico(tmp_path):
     arquivo = tmp_path / "a.flac"
     arquivo.write_bytes(b"x")
     caminho = Downloader.escrever_m3u8(str(tmp_path), "Mix", [(track, str(arquivo))])
-    texto = open(caminho, encoding="utf-8").read()
+    texto = Path(caminho).read_text(encoding="utf-8")
     assert "#EXTINF:61, " in texto and "Song 🅴" in texto
     assert texto.endswith("\n")
 

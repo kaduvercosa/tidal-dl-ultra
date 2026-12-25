@@ -7,6 +7,7 @@ por chave de cache, gate adaptativo proporcional e teto da capa).
 
 import asyncio
 import contextlib
+from pathlib import Path
 
 import pytest
 from scenario import Scenario
@@ -61,7 +62,7 @@ def test_hls_janela_paralela_grava_em_ordem(tmp_path):
     dest = str(tmp_path / "v.ts")
     stats = run(hls.download_hls(http, "https://cdn/m.m3u8", dest, playlist=_playlist(), segment_workers=6))
     esperado = b"".join(f"https://cdn/seg{i:02d}.ts".encode() for i in range(12))
-    assert open(dest, "rb").read() == esperado
+    assert Path(dest).read_bytes() == esperado
     assert stats["segments"] == 12
     assert http.pico > 1  # janela de verdade, não série disfarçada
 

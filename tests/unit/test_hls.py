@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from pathlib import Path
 
 import pytest
 from fakes import make_client
@@ -149,7 +150,7 @@ def test_download_hls_plano_sem_criptografia(tmp_path):
     bar = type("B", (), {"update": lambda self, n=1: updates.append(n)})()
     stats = run(hls.download_hls(client, "https://cdn/media.m3u8", dest, bar=bar))
     assert stats == {"segments": 2, "bytes": 8, "fragmented": False}
-    assert open(dest, "rb").read() == b"AAAABBBB" and updates == [1, 1]
+    assert Path(dest).read_bytes() == b"AAAABBBB" and updates == [1, 1]
 
 
 def test_download_hls_com_master_seleciona_variante(tmp_path):
@@ -165,7 +166,7 @@ def test_download_hls_com_master_seleciona_variante(tmp_path):
     backend.files["https://cdn/high/seg1.ts"] = b"22"
     dest = str(tmp_path / "v.ts")
     stats = run(hls.download_hls(client, "https://cdn/master.m3u8", dest, quality="HIGH"))
-    assert stats["bytes"] == 4 and open(dest, "rb").read() == b"1122"
+    assert stats["bytes"] == 4 and Path(dest).read_bytes() == b"1122"
 
 
 def test_download_hls_decripta_segmentos(tmp_path):
@@ -197,7 +198,7 @@ def test_download_hls_decripta_segmentos(tmp_path):
     backend.files["https://cdn/seg1.ts"] = enc(plaintexts[1], (1).to_bytes(16, "big"))
     dest = str(tmp_path / "v.ts")
     stats = run(hls.download_hls(client, "https://cdn/media.m3u8", dest))
-    assert open(dest, "rb").read() == b"".join(plaintexts)
+    assert Path(dest).read_bytes() == b"".join(plaintexts)
     assert stats["segments"] == 2
 
 
@@ -216,7 +217,7 @@ def test_download_hls_fmp4_concatena_init_e_segmentos(tmp_path):
     dest = str(tmp_path / "v.mp4")
     stats = run(hls.download_hls(client, "https://cdn/media.m3u8", dest))
     assert stats["fragmented"] is True
-    assert open(dest, "rb").read() == b"INITF0F1"
+    assert Path(dest).read_bytes() == b"INITF0F1"
 
 
 def test_download_hls_segmento_ausente_e_erro_permanente(tmp_path):

@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from pathlib import Path
 
 import pytest
 from scenario import Scenario
@@ -131,7 +132,7 @@ def test_album_completo(tmp_path):
     for name in ("01. Song1.flac", "02. Song2 🅴.flac", "01. Song1.lrc", "cover.jpg", ".streamrip.json"):
         assert (base + name).replace("/", os.sep) in fs
     assert not any(f.startswith("~tmp_") or "~tmp_" in f for f in fs)
-    audio = open(os.path.join(res.folder, "01. Song1.flac"), "rb").read()
+    audio = Path(os.path.join(res.folder, "01. Song1.flac")).read_bytes()
     assert audio[:4] == b"fLaC"  # remux Python entregou FLAC nativo
     assert res.tracks[0].bit_depth == 24 and res.tracks[0].sample_rate == 96000
     payload = sentinel.read_sentinel(res.folder)
@@ -187,7 +188,7 @@ def test_fallback_de_qualidade_quando_protegido(tmp_path):
     sc.protected = {(1, "HI_RES_LOSSLESS"), (1, "HI_RES")}
     res = run(sc.downloader().download_album(10))
     assert res.ok and res.tracks[0].quality == "LOSSLESS" and res.tracks[1].quality == "HI_RES_LOSSLESS"
-    assert open(res.tracks[0].path, "rb").read()[:4] == b"fLaC"
+    assert Path(res.tracks[0].path).read_bytes()[:4] == b"fLaC"
     rec = db.get_record(sc.db, 10, "album")
     assert rec["quality"] == 2  # menor tier entregue
 
@@ -251,7 +252,7 @@ def test_playlist_sem_indice_e_gera_m3u8(tmp_path):
     fs = files(res.folder)
     assert "Art - Song1.flac" in fs and "Art - Song2.flac" in fs
     assert "Minha Lista.m3u" not in fs  # só .m3u8, igual ao qobuz
-    m3u = open(os.path.join(res.folder, "Minha Lista.m3u8"), encoding="utf-8").read().splitlines()
+    m3u = Path(os.path.join(res.folder, "Minha Lista.m3u8")).read_text(encoding="utf-8").splitlines()
     assert m3u[0] == "#EXTM3U" and len(m3u) == 5
     assert m3u[1].startswith("#EXTINF:") and m3u[2] == "Art - Song1.flac"
 
@@ -399,7 +400,7 @@ def test_sequencial_bts_barra_em_bytes(tmp_path, monkeypatch, capsys):
     sc = Scenario(tmp_path, quality="LOSSLESS", max_workers=1)
     sc.settings.quality = 2
     res = run(sc.downloader().download_album(10))
-    assert res.ok and open(res.tracks[0].path, "rb").read(4) == b"fLaC"
+    assert res.ok and Path(res.tracks[0].path).read_bytes()[:4] == b"fLaC"
     kws = [b.kw for b in Spy.instances]
     assert len(kws) == 2 and all(k["unit"] == "iB" and k["total"] == len(PLAIN) for k in kws)
 
@@ -474,7 +475,7 @@ def test_retomada_bts_com_range_apos_queda(tmp_path, capsys):
     sc.settings.quality = 2
     sc.backend.cut["https://cdn/1/plain.flac"] = 100
     res = run(sc.downloader().download_album(10))
-    assert res.ok and open(res.tracks[0].path, "rb").read(4) == b"fLaC"  # sem bytes duplicados
+    assert res.ok and Path(res.tracks[0].path).read_bytes()[:4] == b"fLaC"  # sem bytes duplicados
     ranges = [
         (c[4] or {}).get("Range")
         for c in sc.backend.calls
@@ -490,14 +491,14 @@ def test_servidor_que_ignora_range_recomeca_do_zero(tmp_path):
     sc.backend.honor_range = False
     sc.backend.cut["https://cdn/1/plain.flac"] = 100
     res = run(sc.downloader().download_album(10))
-    assert res.ok and open(res.tracks[0].path, "rb").read(4) == b"fLaC"
+    assert res.ok and Path(res.tracks[0].path).read_bytes()[:4] == b"fLaC"
 
 
 def test_retomada_dash_continua_no_segmento_que_faltava(tmp_path):
     sc = Scenario(tmp_path, tracks=1, retries=3)
     sc.backend.cut["https://cdn/1/seg2.m4s"] = 3
     res = run(sc.downloader().download_album(10))
-    assert res.ok and open(res.tracks[0].path, "rb").read()[:4] == b"fLaC"
+    assert res.ok and Path(res.tracks[0].path).read_bytes()[:4] == b"fLaC"
 
     def hits(name):
         return sum(1 for c in sc.backend.calls if c[0] == "STREAM" and c[1].endswith(name))

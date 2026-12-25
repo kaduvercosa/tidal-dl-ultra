@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -308,7 +309,7 @@ def test_download_parts_bts(tmp_path):
     for root, _dirs, files in os.walk(sc.dir):
         flacs += [os.path.join(root, f) for f in files if f.endswith(".flac")]
     assert len(flacs) == 1
-    assert open(flacs[0], "rb").read(4) == b"fLaC"
+    assert Path(flacs[0]).read_bytes()[:4] == b"fLaC"
 
 
 def test_adaptive_workers_corta_e_sobe():

@@ -7,6 +7,7 @@ Tudo offline: o backend falso do Scenario também responde pela Apple
 import asyncio
 import json
 import os
+from pathlib import Path
 
 import fakes
 import pytest
@@ -88,7 +89,7 @@ def test_album_capa_apple_links_e_auxiliares(tmp_path, monkeypatch):
     assert len(downloader._apple_cache) == 1  # a busca é compartilhada pelo álbum
     pasta = res.folder
     # Capa solta é a da Apple; tags dizem a origem e trazem os links.
-    assert open(os.path.join(pasta, "cover.jpg"), "rb").read() == CAPA_APPLE
+    assert Path(os.path.join(pasta, "cover.jpg")).read_bytes() == CAPA_APPLE
     assert tags and all(t[1]["COVER_SOURCE"] == "Apple/iTunes" for t in tags)
     assert all(t[1]["GENRE"] == "Rock" for t in tags)
     assert all(t[2] == CAPA_APPLE for t in tags)
@@ -102,13 +103,16 @@ def test_album_capa_apple_links_e_auxiliares(tmp_path, monkeypatch):
         assert f"Faixa Apple Music: https://music.apple.com/br/album/alb/111?i={220 + numero}" in comentario
         assert "Álbum Apple Music: https://music.apple.com/br/album/alb/111" in comentario
     # Auxiliares iguais aos do qobuz.
-    tracklist = open(os.path.join(pasta, "Alb - Tracklist.txt"), encoding="utf-8").read()
+    tracklist = Path(os.path.join(pasta, "Alb - Tracklist.txt")).read_text(encoding="utf-8")
     assert "ÁLBUM : Alb" in tracklist and "[01] Song1" in tracklist
-    report = json.load(open(os.path.join(pasta, ".report.json"), encoding="utf-8"))
+    report = json.loads(Path(os.path.join(pasta, ".report.json")).read_text(encoding="utf-8"))
     assert report["tipo"] == "album" and report["identificacao"]["id"] == "10"
     assert report["progresso"]["resumo"]["concluidas"] == 2
-    assert "Alb" in open(os.path.join(pasta, "report.html"), encoding="utf-8").read()
-    indice = [json.loads(linha) for linha in open(tmp_path / "collection_index.jsonl", encoding="utf-8")]
+    assert "Alb" in Path(os.path.join(pasta, "report.html")).read_text(encoding="utf-8")
+    indice = [
+        json.loads(linha)
+        for linha in Path(tmp_path / "collection_index.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
     assert indice[-1]["album_id"] == "10"
     assert indice[-1]["url"] == "https://tidal.com/album/10"
     assert indice[-1]["caminho"] == os.path.abspath(pasta)
@@ -137,7 +141,7 @@ def test_og_cover_desligado_mantem_capa_tidal_e_permite_genero_apple(tmp_path, m
     assert tags and all(t[1]["COVER_SOURCE"] == "Tidal" for t in tags)
     assert all(t[1]["GENRE"] == "Rock" for t in tags)
     assert "Apple Music" not in tags[0][1]["COMMENT"]
-    assert open(os.path.join(res.folder, "cover.jpg"), "rb").read() != CAPA_APPLE
+    assert Path(os.path.join(res.folder, "cover.jpg")).read_bytes() != CAPA_APPLE
 
 
 def test_apple_recusada_cai_para_capa_do_tidal(tmp_path, monkeypatch):
@@ -149,7 +153,7 @@ def test_apple_recusada_cai_para_capa_do_tidal(tmp_path, monkeypatch):
     res = run(sc.downloader().download_album(10))
     assert res.ok
     assert tags and all(t[1]["COVER_SOURCE"] == "Tidal" for t in tags)
-    assert open(os.path.join(res.folder, "cover.jpg"), "rb").read() != CAPA_APPLE
+    assert Path(os.path.join(res.folder, "cover.jpg")).read_bytes() != CAPA_APPLE
 
 
 def test_busca_apple_remove_video_album_e_ignora_videos(tmp_path, monkeypatch):
@@ -207,7 +211,7 @@ def test_playlist_tem_report(tmp_path):
     sc = Scenario(tmp_path, lyrics=False, og_cover=False)
     res = run(sc.downloader().download_playlist("pl-1"))
     assert res.ok
-    report = json.load(open(os.path.join(res.folder, ".report.json"), encoding="utf-8"))
+    report = json.loads(Path(os.path.join(res.folder, ".report.json")).read_text(encoding="utf-8"))
     assert report["tipo"] == "playlist"
     assert report["progresso"]["resumo"]["concluidas"] == 2
     assert os.path.isfile(os.path.join(res.folder, "report.html"))
@@ -264,7 +268,7 @@ def test_config_e_flags_das_chaves_novas(tmp_path):
     settings.og_cover = False
     settings.musicbrainz = True
     settings.save(caminho)
-    texto = open(caminho, encoding="utf-8").read()
+    texto = Path(caminho).read_text(encoding="utf-8")
     assert "og_cover = false" in texto and "musicbrainz = true" in texto
     assert "no_credits = false" in texto
     # Flags nos comandos de download.

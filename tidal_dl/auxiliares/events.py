@@ -12,8 +12,10 @@
 # `v` (versão do formato), `ts` (ISO 8601 em UTC) e `evento`. Eventos:
 #   sessao_iniciada     comando, versao
 #   lancamento_iniciado pasta, tipo, titulo, artista, id, faixas
-#   faixa               pasta, numero, id, titulo, artista, situacao, motivo, nova
-#   faixa_fase          pasta, numero, id, titulo, fase, detalhe
+#   faixa               pasta, numero, id, titulo, artista, situacao, motivo, nova,
+#                       posicao_geral, tipo_item
+#   faixa_fase          pasta, numero, id, titulo, fase, detalhe, posicao_geral,
+#                       tipo_item
 #                       (interno, só assinantes: alimenta o banner do Atalho
 #                       com a faixa em voo e a fase dela; não vai ao NDJSON
 #                       nem aos hooks)
@@ -262,6 +264,8 @@ def faixa(
     motivo: str = "",
     lancamento_tipo: str = "",
     lancamento_id: Any = "",
+    posicao_geral: str = "",
+    tipo_item: str = "",
 ) -> None:
     """Faixa terminal; ``lancamento_*`` diz de qual lançamento ela é.
 
@@ -269,12 +273,24 @@ def faixa(
     vídeo, faixa de playlist-como-álbuns na pasta do álbum e vídeo
     direto anuncia o arquivo sem extensão e conclui com ``.mp4``.
     Sem a identidade, o Atalho criava lançamento fantasma/duplicado
-    (nome e contagem duas vezes no resumo)."""
+    (nome e contagem duas vezes no resumo).
+
+    ``numero`` é o índice do terminal (faixa ``22/22``, vídeo do álbum
+    ``04/05``: fora da numeração das faixas). ``posicao_geral``
+    (``26/27``) é a posição do item entre TODOS os itens da rodada do
+    lançamento (áudio + vídeo, ou só os selecionados no retry): é ela
+    que o banner do Atalho mostra, com o mesmo denominador do anel.
+    ``tipo_item`` (``faixa``/``video``) separa faixa e vídeo de mesmo
+    ID e permite marcar o vídeo na tela quando couber."""
     estado = _situacao(situacao)
     ja_existia = MOTIVO_EXISTENTE.lower() in (motivo or "").lower()
     nova = estado == "concluido" and not ja_existia
     with _estado.trava:
-        _estado.faixas[(_chave_pasta(pasta), str(item_id))] = (estado, nova)
+        # Tipo+posição na chave: faixa e vídeo de mesmo ID (e o mesmo
+        # item repetido em duas posições) contam cada um, sem um
+        # apagar o terminal do outro no resumo da sessão.
+        chave_item = f"{tipo_item}:{item_id}:{posicao_geral}"
+        _estado.faixas[(_chave_pasta(pasta), chave_item)] = (estado, nova)
     emitir(
         "faixa",
         pasta=pasta,
@@ -287,6 +303,8 @@ def faixa(
         nova=nova,
         lancamento_tipo=lancamento_tipo,
         lancamento_id=lancamento_id,
+        posicao_geral=str(posicao_geral or ""),
+        tipo_item=str(tipo_item or ""),
     )
 
 
@@ -299,12 +317,15 @@ def faixa_fase(
     detalhe: str = "",
     lancamento_tipo: str = "",
     lancamento_id: Any = "",
+    posicao_geral: str = "",
+    tipo_item: str = "",
 ) -> None:
     """Fase de uma faixa em voo (baixando/letra/capa/tags/esperando).
 
     Interno: só os assinantes recebem (o banner do Atalho conta em voo
     por fase e mostra a faixa atual no sequencial). Não grava no NDJSON
-    de ``--events`` nem dispara hooks."""
+    de ``--events`` nem dispara hooks. ``posicao_geral``/``tipo_item``
+    têm o mesmo sentido do evento terminal ``faixa``."""
     emitir(
         "faixa_fase",
         gravar=False,
@@ -316,6 +337,34 @@ def faixa_fase(
         detalhe=detalhe,
         lancamento_tipo=lancamento_tipo,
         lancamento_id=lancamento_id,
+        posicao_geral=str(posicao_geral or ""),
+        tipo_item=str(tipo_item or ""),
+    )
+
+
+def registrar_itens(
+    pasta: str,
+    lancamento_tipo: str,
+    lancamento_id: Any,
+    itens: list[dict[str, Any]],
+) -> None:
+    """Ordem dos itens selecionados, ANTES do pool (interno, Atalho).
+
+    O buffer ordenado do banner só esperava item que já tinha emitido
+    etapa: num mix, o vídeo (Download direto) aparecia antes da faixa
+    anterior ainda buscando capa/preparando. Registrar a ordem antes
+    de iniciar o pool faz o banner esperar a posição anterior mesmo
+    sem nenhuma etapa dela ainda. Cada item: ``numero``, ``id``,
+    ``titulo``, ``posicao_geral``, ``tipo_item``. Não grava no NDJSON
+    nem dispara hooks.
+    """
+    emitir(
+        "registrar_itens",
+        gravar=False,
+        pasta=pasta,
+        lancamento_tipo=lancamento_tipo,
+        lancamento_id=lancamento_id,
+        itens=itens,
     )
 
 

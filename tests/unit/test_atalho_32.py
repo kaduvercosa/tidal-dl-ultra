@@ -107,7 +107,6 @@ def test_paralelo_agregado_em_voo_ultima_pronta_e_falha():
     for n in range(1, 8):
         events.faixa("/m/W", n, f"t{n}", f"Faixa {n}", "KATSEYE", "concluido")
     events.faixa("/m/W", 8, "t8", "Quebrou", "KATSEYE", "falha", "HTTP 500")
-    agora[0] += atalho.AVISO_S + 1  # aviso da falha sai da frente
     for n, fase in ((9, "baixando"), (10, "baixando"), (11, "baixando"), (12, "letra")):
         events.faixa_fase("/m/W", n, f"t{n}", f"Faixa {n}", fase)
     telas = []
@@ -116,11 +115,20 @@ def test_paralelo_agregado_em_voo_ultima_pronta_e_falha():
         agora[0] += atalho.TELA_ETAPA_S
     assert all(len(t) <= 32 for t in telas)
     assert all(t.startswith("Fila 2/5 · ") for t in telas)
-    # Paralelo escalonado: eventos reais na ordem, sem agregado.
-    assert "[01/13]" in telas[0] and telas[0].endswith("Pronta ✓")  # terminais na ordem
-    assert any("[09/13]" in t and t.endswith("Download") for t in telas)
-    assert any("[12/13]" in t and t.endswith("Letra") for t in telas)
+    # Buffer ordenado: terminais 1..7, Falha 8 na ordem, depois o
+    # bloco da 9; 10/11/12 esperam a 9 terminar, sem intercalar.
+    assert "[01/13]" in telas[0] and telas[0].endswith("Pronta ✓")
+    assert "[08/13]" in telas[7] and telas[7].endswith("Falha")
+    assert "[09/13]" in telas[8] and telas[8].endswith("Download")
+    assert all("[09/13]" in t for t in telas[8:])
     assert not any("baixando" in t for t in telas)
+    for n in (9, 10, 11):
+        events.faixa("/m/W", n, f"t{n}", f"Faixa {n}", "KATSEYE", "concluido")
+    resto = []
+    for _ in range(7):
+        resto.append(a.titulo())
+        agora[0] += atalho.TELA_ETAPA_S
+    assert any("[12/13]" in t and t.endswith("Letra") for t in resto)
     # % de faixa só no sequencial: no paralelo enganaria.
     assert not any("%" in t for t in telas)
 

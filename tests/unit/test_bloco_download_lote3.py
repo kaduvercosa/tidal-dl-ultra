@@ -7,6 +7,7 @@ qobuz-dl-ultra. Hooks/engine são o PR seguinte da pilha.
 
 import asyncio
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -456,7 +457,7 @@ def test_playlist_no_m3u_e_as_albums(tmp_path):
     assert any("Alb" in n and n.endswith(".flac") for n in nomes)
     m3u = [n for n in nomes if n.endswith(".m3u8")]
     assert m3u
-    conteudo = open(os.path.join(sc2.dir, m3u[0]), encoding="utf-8").read()
+    conteudo = Path(os.path.join(sc2.dir, m3u[0])).read_text(encoding="utf-8")
     assert "../" in conteudo
 
 

@@ -1,6 +1,7 @@
 """Testes do remux Python puro FLAC-em-fMP4 -> FLAC."""
 
 import os
+from pathlib import Path
 
 import pytest
 from fakes import box, make_init, make_segment
@@ -21,7 +22,7 @@ def test_remux_devolve_streaminfo_e_frames_em_ordem(tmp_path):
     src, dst = _write(tmp_path, data), str(tmp_path / "a.flac")
     info = fmp4.remux_fmp4_flac(src, dst)
     assert (info["sample_rate"], info["bit_depth"], info["channels"]) == (96000, 24, 2)
-    out = open(dst, "rb").read()
+    out = Path(dst).read_bytes()
     assert out[:4] == b"fLaC" and out.endswith(b"".join(frames))
     assert out[4] & 0x80  # único bloco = último
 
@@ -38,7 +39,7 @@ def test_box_de_64_bits(tmp_path):
     src = _write(tmp_path, make_init() + box(b"moof", b"\0" * 8) + mdat64)
     dst = str(tmp_path / "o.flac")
     fmp4.remux_fmp4_flac(src, dst)
-    assert open(dst, "rb").read().endswith(payload)
+    assert Path(dst).read_bytes().endswith(payload)
 
 
 def test_sem_dfla_falha_e_remove_saida(tmp_path):

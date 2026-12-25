@@ -246,16 +246,18 @@ def test_titulo_de_playlist_e_faixa_avulsa() -> None:
     events.desassinar(a.ao_evento)
 
 
-def test_falha_para_o_rodizio_e_depois_o_banner_volta() -> None:
+def test_falha_na_ordem_do_item_e_depois_o_banner_segue() -> None:
     agora, relogio = _relogio_manual()
     a = _novo(executar=_Gravador(), relogio=relogio)
     events.lancamento_iniciado("/m/A", "album", "A", "X", "1", 4)
     events.faixa("/m/A", 3, "t3", "Três", "X", "falha", "erro")
-    assert a.titulo() == "⚠ 03 falhou · segue p/ 04"
-    agora[0] += atalho.ROTACAO_S + 0.1  # o rodízio não mexe no aviso
-    assert a.titulo() == "⚠ 03 falhou · segue p/ 04"
-    agora[0] += atalho.AVISO_S
-    assert not a.titulo().startswith("⚠")
+    # Falha é a tela terminal do item, na ordem dele (sem aviso fora
+    # de ordem); fica 1s e a próxima faixa entra no bloco dela.
+    assert a.titulo() == "[03/04] Três - Falha"
+    events.faixa_fase("/m/A", 4, "t4", "Quatro", "baixando")
+    assert a.titulo() == "[03/04] Três - Falha"  # ainda dentro do 1s
+    agora[0] += atalho.TELA_ETAPA_S
+    assert a.titulo() == "[04/04] Quatro - Download"
     events.desassinar(a.ao_evento)
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -360,7 +361,7 @@ def test_video_direto_reaproveita_arquivo_no_destino_sem_sobrescrever(tmp_path):
     dl, _ = make(tmp_path, handler=_handler(VIDEO_BASE))
     res1 = run(dl.download_video(99))
     destino = res1.tracks[0].path
-    conteudo = open(destino, "rb").read()
+    conteudo = Path(destino).read_bytes()
     # Banco passa a apontar p/ caminho antigo inexistente (organize
     # antigo): o arquivo no destino não pode ser sobrescrito.
     from tidal_dl import db
@@ -376,7 +377,7 @@ def test_video_direto_reaproveita_arquivo_no_destino_sem_sobrescrever(tmp_path):
     dl2.db_path = dl.db_path
     res2 = run(dl2.download_video(99))
     assert res2.skipped and res2.tracks[0].path == destino
-    assert open(destino, "rb").read() == conteudo
+    assert Path(destino).read_bytes() == conteudo
     assert db.is_downloaded(str(tmp_path / "t.db"), 99, "video") == destino
 
 

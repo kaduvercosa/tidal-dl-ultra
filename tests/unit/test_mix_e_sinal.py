@@ -14,6 +14,7 @@ import io
 import json
 import os
 import signal
+from pathlib import Path
 
 import fakes
 import pytest
@@ -393,7 +394,7 @@ def test_mix_homonimo_nao_mistura_com_playlist(tmp_path):
     res = run(dl.download_mix("abc-123_X"))
     assert res.ok and f"{os.sep}Mix{os.sep}" in res.folder
     m3u = [nome for nome in os.listdir(res.folder) if nome.endswith(".m3u8")]
-    assert m3u and "Song1" in open(os.path.join(res.folder, m3u[0]), encoding="utf-8").read()
+    assert m3u and "Song1" in Path(os.path.join(res.folder, m3u[0])).read_text(encoding="utf-8")
 
 
 def test_mix_so_videos_com_sem_videos_nao_baixa(tmp_path, capsys):
