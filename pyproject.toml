@@ -26,7 +26,7 @@ classifiers = [
 dependencies = [
     # Núcleo compartilhado com o qobuz-dl-ultra (letras, tags, biblioteca, UI e config); faixa
     # estreita porque a API ainda é 0.x. Python puro, instala no a-Shell.
-    "ultra-core>=0.10.5,<0.11",
+    "ultra-core>=0.10.6,<0.11",
     "httpx[http2,socks]",
     "segno",
     "packaging",

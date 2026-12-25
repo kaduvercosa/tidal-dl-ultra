@@ -334,7 +334,9 @@ def test_lyrics_respeita_config_provedor_e_api(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(lyrics_cmd.lyrics, "BuscadorLetras", _BuscadorFalso)
     _BuscadorFalso.instancias.clear()
-    settings = TidalDLSettings(lyrics_providers="lrclib", lyrics_translation_lang="es", max_workers=1)
+    settings = TidalDLSettings(
+        lyrics_providers="lrclib", lyrics_translation_lang="es", max_workers=1, lyrics_location="ambos"
+    )
     api = ApiFalsa()
     rc = asyncio.run(
         cmd_lyrics(

@@ -9,11 +9,11 @@
 O tidal-dl-ultra roda em Windows, macOS, Linux, iOS/a-Shell e
 Android/Termux, com o mesmo desenho e a mesma organização de pastas.
 A regra cross-platform mora no ultra-core (`ultra_core.plataforma`,
-publicado desde a 0.9.3; pin atual `ultra-core>=0.10.5,<0.11`). A
+publicado desde a 0.9.3; pin atual `ultra-core>=0.10.6,<0.11`). A
 ponte `tidal_dl/compatibilidade/plataforma.py` delega ao núcleo e só
 mantém reserva local p/ núcleo anterior e exceções deliberadas.
 
-> Estado: versão atual **0.6.1** (2026-12-25, preparada na master sobre `ultra-core>=0.10.5,<0.11`; PyPI 0.6.0 até publicar), incl. o aviso de
+> Estado: versão atual **0.6.1** (2026-12-25, preparada na master sobre `ultra-core>=0.10.6,<0.11`; PyPI 0.6.0 até publicar), incl. o aviso de
 > demora. Ver o estado master × PyPI na [[Home]].
 
 ## Pastas nativas

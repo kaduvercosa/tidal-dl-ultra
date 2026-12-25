@@ -151,6 +151,7 @@ CAMPOS_NORMALIZADOS = frozenset(
         "BPM",
         "LYRICS",
         "UNSYNCEDLYRICS",
+        "LYRICS_TTML",
         "COMMENT",
         "COMPOSER",
         "LABEL",
@@ -451,9 +452,13 @@ def _dicionario_normalizacao(antes: dict[str, list[str]], settings: Any = None) 
     """
     from ultra_core.tags import CAMPOS_MULTI_VALOR_PADRAO  # noqa: PLC0415
 
+    try:
+        from ultra_core.letras.ttml import eh_campo_traducao
+    except Exception:  # núcleo antigo
+        eh_campo_traducao = lambda chave: False  # noqa: E731
     dicionario: dict[str, Any] = {}
     for chave, valores in antes.items():
-        if chave not in CAMPOS_NORMALIZADOS:
+        if chave not in CAMPOS_NORMALIZADOS and not eh_campo_traducao(chave):
             continue
         if chave == "COMMENT":
             # Offline/sem ID também é o ``tags`` retroativo: força a
@@ -794,6 +799,143 @@ def _rotulo(antes: dict[str, list[str]], path: str) -> str:
     return f"{artista} - {titulo}".strip(" -") or os.path.basename(path)
 
 
+def _destinos_tags(settings: Any):
+    if settings is None:
+        return None
+    from tidal_dl.letras.lyrics import destinos_de_settings
+
+    return destinos_de_settings(settings)
+
+
+def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: Any):
+    """(tags novas, sidecars novos) dos derivados, sem gravar (dry-run exato).
+
+    Espelha ``aplicar_derivados_letra`` do núcleo a partir de ``antes``:
+    só acrescenta destino da matriz que falta, nunca substitui/apaga.
+    Settings None (chamada direta antiga) não aplica derivados; o
+    comando real sempre passa settings efetivo.
+    """
+    destinos = _destinos_tags(settings)
+    if destinos is None:
+        return {}, []
+    principal = next((v for v in antes.get("LYRICS", []) if str(v).strip()), "")
+    ttml_existente = next((v for v in antes.get("LYRICS_TTML", []) if str(v).strip()), "")
+    if not principal and not ttml_existente:
+        return {}, []
+    try:
+        from ultra_core.letras import comentario as letra_comentario
+        from ultra_core.letras.ttml import (
+            derivar_de_principal,
+            eh_campo_traducao,
+            idioma_do_campo,
+            letra_de_ttml,
+            renderizar_ttml,
+            texto_principal_lrc,
+        )
+    except Exception:
+        return {}, []
+    idioma = next((v for v in antes.get("LYRICS_LANG", []) if str(v).strip()), "")
+    comentario = antes.get("COMMENT", [])
+    tipo = letra_comentario.tipo_traducao_da_linha(comentario)
+    campos = {
+        chave: next((v for v in valores if str(v).strip()), "")
+        for chave, valores in antes.items()
+        if eh_campo_traducao(chave) and any(str(v).strip() for v in valores)
+    }
+    campo_existente = next(iter(campos), None)
+    estruturada = None
+    if principal:
+        estruturada = derivar_de_principal(
+            principal,
+            idioma=idioma,
+            tipo_traducao=tipo,
+            traducao=campos.get(campo_existente or "") or None,
+            idioma_traducao=idioma_do_campo(campo_existente or ""),
+        )
+    if estruturada is None and ttml_existente:
+        destino_idioma = idioma.split("+")[-1] if "+" in idioma else idioma_do_campo(campo_existente or "")
+        try:
+            estruturada = letra_de_ttml(ttml_existente, idioma_traducao=destino_idioma, tipo_traducao=tipo)
+        except Exception:
+            estruturada = None
+    if estruturada is None:
+        return {}, []
+    novas: dict[str, Any] = {}
+    campo = campo_existente
+    if destinos.lrc_embutida and not principal and estruturada.sincronizada:
+        texto_principal = texto_principal_lrc(estruturada)
+        if texto_principal:
+            novas["LYRICS"] = texto_principal
+    ttml_embutido = bool(ttml_existente)
+    if destinos.ttml_embutida and not ttml_embutido:
+        novas["LYRICS_TTML"] = renderizar_ttml(estruturada)
+        ttml_embutido = True
+    if destinos.lrc_embutida and campo is None:
+        texto_traducao = estruturada.texto_traducao()
+        campo_novo = estruturada.campo_traducao
+        if campo_novo and texto_traducao:
+            novas[campo_novo] = texto_traducao
+            campo = campo_novo
+    base = os.path.splitext(path)[0]
+    sidecars: list[str] = []
+    ttml_presente = os.path.isfile(base + ".ttml")
+    if destinos.ttml_arquivo and not ttml_presente and estruturada.sincronizada:
+        sidecars.append(".ttml")
+        ttml_presente = True
+    if destinos.lrc_arquivo and not os.path.isfile(base + ".lrc") and estruturada.sincronizada:
+        sidecars.append(".lrc")
+    fonte = letra_comentario.source_from_comment(comentario) or next(
+        (v for v in antes.get("LYRICS_SOURCE", []) if str(v).strip()), ""
+    )
+    if fonte and (campo or ttml_presente or ttml_embutido):
+        from tidal_dl.letras.lyrics import linha_comentario_letra
+        from tidal_dl.tags.comentario import atualizar_comentario
+
+        bilingue = bool(
+            estruturada.bilingue
+            or next((v for v in antes.get("LYRICS_BILINGUAL", []) if str(v).strip()), "") == "1"
+            or "+" in idioma
+        )
+        linha = linha_comentario_letra(
+            fonte,
+            synced=True,
+            language=idioma,
+            bilingual=bilingue,
+            traducao_automatica=tipo == "automatica",
+            campo_traducao=campo or "",
+            ttml_embutido=ttml_embutido,
+            ttml_arquivo=ttml_presente,
+        )
+        base_comentario = dicionario.get("COMMENT", comentario)
+        mesclado = atualizar_comentario(base_comentario, servico="Tidal", letra=linha)
+        atual = "\n".join(
+            str(v)
+            for v in (base_comentario if isinstance(base_comentario, (list, tuple)) else [base_comentario])
+        )
+        if mesclado != atual:
+            novas["COMMENT"] = mesclado
+    return novas, sidecars
+
+
+def _aplicar_derivados(path: str, settings: Any) -> None:
+    destinos = _destinos_tags(settings)
+    if destinos is None:
+        return
+    from ultra_core.letras.ttml import aplicar_derivados_letra
+
+    aplicar_derivados_letra(path, formato=destinos.formato, local=destinos.local)
+
+
+def _sidecar_mudancas(sidecars: list[str]) -> list[str]:
+    return [f"{nome}: ausente -> acrescentado" for nome in sidecars]
+
+
+def _sidecar_diffs(sidecars: list[str]) -> list:
+    from ultra_core.ui import DiffCampo
+
+    return [DiffCampo(nome, antigos=["ausente"], novos=["acrescentado"]) for nome in sidecars]
+
+
 def processar_arquivo(
     path: str,
     *,
@@ -837,12 +979,14 @@ def processar_arquivo(
         habilitado=calcular_replaygain,
         recuperar_erros=replaygain_tolerante,
     )
-    mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings)
+    derivados, sidecars = _prever_derivados_letra(path, antes, dicionario, settings)
+    dicionario.update(derivados)
+    mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings) + _sidecar_mudancas(sidecars)
     resultado = ResultadoArquivo(
         path=path,
         rotulo=_rotulo(antes, path),
         mudancas=mudancas,
-        diffs=_diffs(antes, dicionario, ext, remover, settings=settings),
+        diffs=_diffs(antes, dicionario, ext, remover, settings=settings) + _sidecar_diffs(sidecars),
         fonte="local",
         replaygain_detalhe=replaygain_detalhe,
         gravado=bool(mudancas),
@@ -855,6 +999,8 @@ def processar_arquivo(
         from tidal_dl.tags.comentario import restaurar_excedentes
 
         restaurar_excedentes(path, dicionario.get("COMMENT"), remover_link_tags=_campos_desligados(settings))
+        if sidecars:
+            _aplicar_derivados(path, settings)
     return resultado
 
 
@@ -1567,8 +1713,15 @@ async def _processar_com_api(
             recuperar_erros=replaygain_tolerante,
         )
         gravado = None  # decide pelo diff abaixo
-    mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings)
-    diffs = _diffs(antes, dicionario, ext, remover, settings=settings)
+    sidecars: list[str] = []
+    if modo != "covers":
+        derivados, sidecars = _prever_derivados_letra(path, antes, dicionario, settings)
+        # Derivado só acrescenta o que falta; não sobrescreve a API.
+        for chave, valor in derivados.items():
+            if chave == "COMMENT" or chave not in dicionario:
+                dicionario[chave] = valor
+    mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings) + _sidecar_mudancas(sidecars)
+    diffs = _diffs(antes, dicionario, ext, remover, settings=settings) + _sidecar_diffs(sidecars)
     if gravado is None:
         # Sem mudança real de valor e sem troca de capa, não regrava:
         # arquivo já correto fica intacto (nada de "regravado" à toa).
@@ -1657,6 +1810,8 @@ async def _processar_com_api(
                 dicionario.get("COMMENT"),
                 remover_link_tags=frozenset(remover) | _campos_desligados(settings),
             )
+            if sidecars:
+                await executores.rodar("pos", _aplicar_derivados, path, settings)
             if diario is not None:
                 await executores.rodar("pos", diario.record, snap)
 
@@ -1685,6 +1840,19 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
         efetivo.multi_value_tags = False
     if getattr(args, "continuous_track_numbers", False):
         efetivo.continuous_track_numbers = True
+    if getattr(args, "lyrics_ttml", False):
+        efetivo.lyrics_ttml = True
+        efetivo.lyrics_format = "ambos"
+        efetivo.lyrics_location = "ambos"
+    if getattr(args, "lyrics_format", None) is not None:
+        efetivo.lyrics_format = str(args.lyrics_format)
+    if getattr(args, "lyrics_location", None) is not None:
+        efetivo.lyrics_location = str(args.lyrics_location)
+    if hasattr(efetivo, "_letra_sem_destino"):
+        efetivo._letra_sem_destino = False
+    sincronizar = getattr(efetivo, "sincronizar_destinos_letra", None)
+    if callable(sincronizar):
+        sincronizar()
     return efetivo
 
 
@@ -2094,7 +2262,11 @@ async def cmd_tags(
     desfazer = cmd_undo(journal_base, "tags", args, ui)
     if desfazer is not None:
         return desfazer
-    settings = _settings_efetivo(args, settings)
+    try:
+        settings = _settings_efetivo(args, settings)
+    except Exception as exc:
+        ui.error(str(exc))
+        return 1
     # Só leitura das tags locais: também não precisa de login (como no qobuz,
     # suggest-names tem precedência sobre report).
     if getattr(args, "suggest_names", False):
@@ -2157,7 +2329,7 @@ async def cmd_tags(
     diario = None
     if journal_base and not dry and not getattr(args, "no_undo", False):
         try:
-            diario = DiarioRetro.create(journal_base, "tags", root)
+            diario = DiarioRetro.create(journal_base, "tags", root, incluir_lrc=True)
         except OSError as exc:
             ui.error(
                 f"Não foi possível criar o registro para desfazer ({exc}). "
@@ -2213,6 +2385,13 @@ async def cmd_tags(
         )
         if getattr(settings, "continuous_track_numbers", False):
             pares_cabecalho.append(("Numeração", "contínua 1..N em multi-disco"))
+        pares_cabecalho.append(
+            (
+                "Letras",
+                f"formato {getattr(settings, 'lyrics_format', 'lrc')} · "
+                f"local {getattr(settings, 'lyrics_location', 'embutida')}",
+            )
+        )
     if modo != "tags":
         pares_cabecalho.append(
             (

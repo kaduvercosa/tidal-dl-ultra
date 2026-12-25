@@ -756,9 +756,7 @@ def test_integracao_import_e_sync_com_tidal_falso(tmp_path):
         ".report.json",
         ".report.json.lock",  # auxiliares do lote 4 (lock igual ao qobuz)
         "Art - Song1.flac",
-        "Art - Song1.lrc",
         "Art - Song2.flac",
-        "Art - Song2.lrc",
         "mix.m3u8",
         "report.html",
     ]

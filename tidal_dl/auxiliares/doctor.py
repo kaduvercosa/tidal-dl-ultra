@@ -264,8 +264,17 @@ def check_config(config_file: str) -> list[Check]:
         from tidal_dl.configuracao.settings import TidalDLSettings
 
         # Diagnóstico não grava: autocorreção só em memória aqui.
-        TidalDLSettings.from_config(config_file, persistir=False).validate()
+        _cfg = TidalDLSettings.from_config(config_file, persistir=False)
+        _cfg.validate()
         out.append(Check(PASS, "Valores do config", "válidos"))
+        out.append(
+            Check(
+                PASS,
+                "Letras (formato/local)",
+                f"lyrics_format={_cfg.lyrics_format} · lyrics_location={_cfg.lyrics_location}"
+                + (" · lyrics_ttml legado migrado" if getattr(_cfg, "lyrics_ttml", False) else ""),
+            )
+        )
     except Exception as exc:
         out.append(Check(FAIL, "Valores do config", str(exc)))
     # accent_color inválido não bloqueia nada (cai na cor padrão com

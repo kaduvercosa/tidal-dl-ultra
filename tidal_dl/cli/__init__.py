@@ -607,9 +607,19 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
     },
     {
         "grupo": "Tags, letras e capas",
-        "rotulo": "Salvar arquivo .lrc separado",
-        "chave": "save_lrc",
-        "opcoes": (("true", "Sim"), ("false", "Não")),
+        "rotulo": "Formato da letra",
+        "chave": "lyrics_format",
+        "opcoes": (("lrc", "LRC"), ("ttml", "TTML"), ("ambos", "LRC + TTML")),
+    },
+    {
+        "grupo": "Tags, letras e capas",
+        "rotulo": "Onde gravar a letra",
+        "chave": "lyrics_location",
+        "opcoes": (
+            ("embutida", "Embutida"),
+            ("arquivo", "Arquivo .lrc/.ttml"),
+            ("ambos", "Embutida + arquivo"),
+        ),
     },
     {
         "grupo": "Tags, letras e capas",

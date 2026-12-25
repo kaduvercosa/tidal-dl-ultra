@@ -974,23 +974,24 @@ def _mostrar_capas(capas: Any) -> None:
 
 def _mostrar_letras(letras: Any) -> None:
     painel = ui.painel("LETRAS")
-    if letras["embutida"]:
-        tipo = "sincronizada" if letras["sincronizada"] else "sem sincronia"
-        extra = f" · {letras['linhas']} linhas" if letras["linhas"] else ""
+    if letras.get("embutida"):
+        tipo = "sincronizada" if letras.get("sincronizada") else "sem sincronia"
+        extra = f" · {letras['linhas']} linhas" if letras.get("linhas") else ""
         painel.kv("Letra embutida", f"sim ({tipo}){extra}")
-        if letras["previa"]:
+        if letras.get("previa"):
             painel.kv("Começa com", letras["previa"])
     else:
         painel.kv("Letra embutida", "não")
-    lrc = letras["lrc"]
-    if lrc:
-        tipo = "sincronizado" if lrc["sincronizada"] else "sem sincronia"
-        painel.kv(
-            "Arquivo .lrc ao lado",
-            f"{lrc['arquivo']} ({tipo}, {lrc['linhas']} linhas)",
-        )
-    else:
-        painel.kv("Arquivo .lrc ao lado", "nenhum")
+    painel.kv("TTML embutido", "sim" if letras.get("ttml_embutida") else "não")
+    if letras.get("traducao_campo"):
+        painel.kv("Campo de tradução", letras["traducao_campo"])
+    for rotulo, chave in (("Arquivo .lrc ao lado", "lrc"), ("Arquivo .ttml ao lado", "ttml")):
+        lado = letras.get(chave)
+        if lado:
+            tipo = "sincronizado" if lado.get("sincronizada") else "sem sincronia"
+            painel.kv(rotulo, f"{lado['arquivo']} ({tipo}, {lado['linhas']} linhas)")
+        else:
+            painel.kv(rotulo, "nenhum")
     painel.emit(lead=False)
 
 
@@ -1378,7 +1379,7 @@ def inspect_audio(path: str) -> dict:
         result["artist"] = aberto.primeiro("ARTIST")
         result["title"] = aberto.primeiro("TITLE")
         result["album"] = aberto.primeiro("ALBUM")
-        result["has_lyrics"] = bool(aberto.primeiro("LYRICS", "UNSYNCEDLYRICS"))
+        result["has_lyrics"] = bool(aberto.primeiro("LYRICS", "UNSYNCEDLYRICS", "LYRICS_TTML"))
     try:
         detalhes = inspect_data.ler_arquivo(path, audio=aberto.audio if aberto else None)
     except Exception as exc:  # noqa: BLE001 -- linha de erro, não exceção
@@ -1397,7 +1398,7 @@ def inspect_audio(path: str) -> dict:
         result["tags"] = {k: list(v) for k, v in sorted(aberto.tags.items())}
     else:
         result["tags"] = {k: v.split(" / ") for k, v in sorted(detalhes["tags"].items())}
-    result["has_lyrics"] = bool(detalhes["letras"]["embutida"])
+    result["has_lyrics"] = bool(detalhes["letras"].get("alguma", detalhes["letras"]["embutida"]))
     result["cover_bytes"] = sum(c["bytes"] for c in detalhes["capas"])
     result["problemas"] = _problemas_texto(detalhes)
     result["problemas_codigos"] = [p["codigo"] for p in detalhes["problemas"]]

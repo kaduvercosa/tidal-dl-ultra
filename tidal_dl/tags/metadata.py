@@ -234,6 +234,9 @@ def comentario_tecnico(
     lyrics_language: str = "",
     lyrics_bilingual: bool = False,
     lyrics_auto_translation: bool = False,
+    lyrics_campo_traducao: str = "",
+    lyrics_ttml_embutido: bool = False,
+    lyrics_ttml_arquivo: bool = False,
     qualidade_real: Optional[QualidadeReal] = None,
 ) -> str:
     """COMMENT técnico no mesmo formato do qobuz-dl-ultra, vocabulário Tidal.
@@ -321,15 +324,18 @@ def comentario_tecnico(
             capa += f" | Solicitada: {solicitada}"
         valores["capa_embutida"] = capa
         valores["capa"] = cover_source or COVER_SOURCE_TIDAL
-    if lyrics_source and (lyrics_synced or lyrics):
+    if lyrics_source and (lyrics_synced or lyrics or lyrics_ttml_embutido):
         from tidal_dl.letras.lyrics import linha_comentario_letra  # noqa: PLC0415
 
         valores["letra"] = linha_comentario_letra(
             lyrics_source,
-            synced=bool(lyrics_synced),
+            synced=bool(lyrics_synced or lyrics_ttml_embutido),
             language=lyrics_language,
             bilingual=lyrics_bilingual,
             traducao_automatica=lyrics_auto_translation,
+            campo_traducao=lyrics_campo_traducao,
+            ttml_embutido=lyrics_ttml_embutido,
+            ttml_arquivo=lyrics_ttml_arquivo,
         )
     return montar_comentario(valores, servico="Tidal")
 
@@ -401,6 +407,10 @@ def build_tags(
     lyrics_language: str = "",
     lyrics_bilingual: bool = False,
     lyrics_auto_translation: bool = False,
+    lyrics_ttml: str = "",
+    lyrics_campo_traducao: str = "",
+    lyrics_texto_traducao: str = "",
+    lyrics_ttml_arquivo: bool = False,
     cover: Optional[bytes] = None,
     cover_size: Any = None,
     cover_source: Optional[str] = None,
@@ -457,7 +467,7 @@ def build_tags(
     if release_type == "unknown":
         release_type = ""
     idioma = _idioma_letra(lyrics_language)
-    tem_letra = bool(lyrics_synced or lyrics)
+    tem_letra = bool(lyrics_synced or lyrics or lyrics_ttml)
 
     def ligado(nome: str) -> bool:
         """True se o toggle --no-<nome>-tag NÃO foi pedido."""
@@ -506,6 +516,10 @@ def build_tags(
         "BPM": track.bpm,
         "LYRICS": lyrics_synced or lyrics or None,
         "UNSYNCEDLYRICS": lyrics or None,
+        # TTML embutido e campo só da tradução: destinos independentes
+        # da principal intercalada (que continua em LYRICS, timestamps
+        # iguais). Vazio nunca apaga o existente (preservação do núcleo).
+        "LYRICS_TTML": lyrics_ttml or None,
         # Origem/idioma/bilinguismo da letra, como o núcleo grava no qobuz
         # (LYRICS_SOURCE/LANG/BILINGUAL; bilíngue sempre 1/0 quando há
         # letra com fonte conhecida, idioma só quando conhecido).
@@ -549,11 +563,16 @@ def build_tags(
             lyrics_language=lyrics_language,
             lyrics_bilingual=lyrics_bilingual,
             lyrics_auto_translation=lyrics_auto_translation,
+            lyrics_campo_traducao=lyrics_campo_traducao if lyrics_texto_traducao else "",
+            lyrics_ttml_embutido=bool(lyrics_ttml),
+            lyrics_ttml_arquivo=lyrics_ttml_arquivo,
             qualidade_real=qualidade_real,
         )
         if incluir_comentario and stream is not None
         else None,
     }
+    if lyrics_campo_traducao and lyrics_texto_traducao:
+        tags[lyrics_campo_traducao] = lyrics_texto_traducao
     if cover:
         # Origem da capa em tag própria, igual ao qobuz (COVER_SOURCE).
         tags[COVER_SOURCE_TAG] = cover_source or COVER_SOURCE_TIDAL

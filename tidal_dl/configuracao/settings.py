@@ -531,7 +531,17 @@ class TidalDLSettings:
     # Opt-in desligado por padrão: Google Tradutor web não oficial, linhas
     # da letra enviadas ao Google, só sem tradução humana (motor no núcleo).
     lyrics_auto_translation: bool = False
-    save_lrc: bool = True  # grava .lrc quando há letra sincronizada
+    # Formato x local independentes (desenho aprovado 2026-12-25):
+    # padrão lrc + embutida (principal intercalada, timestamps iguais,
+    # Neutron). TTML embutido vai em LYRICS_TTML; arquivo é sidecar
+    # .lrc/.ttml. lyrics_word_sync é independente dos dois.
+    # lyrics_ttml é a chave legada: true migra p/ ambos/ambos.
+    lyrics_format: str = "lrc"  # lrc | ttml | ambos
+    lyrics_location: str = "embutida"  # embutida | arquivo | ambos
+    lyrics_ttml: bool = False  # legada: migra p/ lyrics_format/location=ambos
+    # Legados derivados de formato/local; None = não explícito na
+    # construção (o __post_init__ resolve sem apagar destino).
+    save_lrc: Optional[bool] = None  # grava .lrc (derivado)
     no_database: bool = False
     write_sentinel: bool = True
     disable_keyring: bool = field(default_factory=is_ios)  # a-Shell não tem keyring
@@ -557,7 +567,7 @@ class TidalDLSettings:
     smart_discography: bool = False
     playlist_as_albums: bool = False
     fallback_folder_format: str = DEFAULT_FOLDER
-    embed_lyrics: bool = True
+    embed_lyrics: Optional[bool] = None  # embute LRC (derivado)
     multi_value_tags: bool = False
     # Nomes com vírgula protegidos na quebra multivalorada, separados por
     # ";" (mesma chave/formato do qobuz; `tags --suggest-names` sugere).
@@ -608,6 +618,69 @@ class TidalDLSettings:
     no_isrc_tag: bool = False
     no_link_tags: bool = False
 
+    _letra_sem_destino: bool = field(default=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        formato_padrao = str(self.lyrics_format or "lrc").strip().lower() == "lrc"
+        local_padrao = str(self.lyrics_location or "embutida").strip().lower() == "embutida"
+        embed_explicito = self.embed_lyrics is not None
+        save_explicito = self.save_lrc is not None
+        if (
+            self.lyrics_ttml
+            and formato_padrao
+            and local_padrao
+            and not embed_explicito
+            and not save_explicito
+        ):
+            # Legado lyrics_ttml=true: superset ambos/ambos, sem apagar.
+            self.lyrics_format = "ambos"
+            self.lyrics_location = "ambos"
+        elif formato_padrao and local_padrao and (embed_explicito or save_explicito):
+            # Construção direta legada (testes/código antigo): o local
+            # deriva dos booleanos explícitos, como na migração do INI.
+            if embed_explicito and save_explicito:
+                if self.embed_lyrics and self.save_lrc:
+                    self.lyrics_location = "ambos"
+                elif self.save_lrc:
+                    self.lyrics_location = "arquivo"
+                elif not self.embed_lyrics and not self.save_lrc:
+                    self._letra_sem_destino = True
+            elif save_explicito and self.save_lrc:
+                self.lyrics_location = "ambos"  # embutir era o padrão histórico
+            elif embed_explicito and not self.embed_lyrics:
+                self.lyrics_location = "arquivo"  # .lrc era o padrão histórico
+        self.sincronizar_destinos_letra()
+
+    def sincronizar_destinos_letra(self) -> None:
+        """Valida formato/local e deriva embed_lyrics/save_lrc legados.
+
+        Valor inválido é ``ConfigError`` claro nomeando a chave e os
+        valores aceitos -- nunca fallback silencioso.
+        """
+        formato = str(self.lyrics_format or "").strip().lower()
+        local = str(self.lyrics_location or "").strip().lower()
+        if formato not in ("lrc", "ttml", "ambos"):
+            raise ConfigError(f"lyrics_format inválido: {self.lyrics_format!r} (valores: lrc, ttml, ambos)")
+        if local not in ("embutida", "arquivo", "ambos"):
+            raise ConfigError(
+                f"lyrics_location inválido: {self.lyrics_location!r} (valores: embutida, arquivo, ambos)"
+            )
+        self.lyrics_format, self.lyrics_location = formato, local
+        if self._letra_sem_destino:
+            self.embed_lyrics = False
+            self.save_lrc = False
+            return
+        self.embed_lyrics = local in ("embutida", "ambos")
+        self.save_lrc = formato in ("lrc", "ambos") and local in ("arquivo", "ambos")
+
+    def destinos_letra(self):
+        """``DestinosLetra`` do núcleo, ou None sem destino (legado)."""
+        if self._letra_sem_destino:
+            return None
+        from ultra_core.letras.provedores import destinos_letra
+
+        return destinos_letra(self.lyrics_format, self.lyrics_location)
+
     # Compatibilidade: o tamanho único antigo continua legível como o da
     # capa embutida (quem gravava cover_size=1280 lê o mesmo número).
     @property
@@ -649,6 +722,7 @@ class TidalDLSettings:
         # accent_color nunca é erro: nome válido vira o RGB da cor e
         # inválido vira a cor padrão com aviso (configuracao/accent.py).
         self.accent_color = resolver_accent(self.accent_color)
+        self.sincronizar_destinos_letra()
         self._normalizar_pastas(estrito=True)
         if self.quality not in QUALITY_MAP:
             raise ConfigError(f"quality inválida: {self.quality} (use 0-4)")
@@ -775,6 +849,12 @@ class TidalDLSettings:
             raise ConfigError(str(exc)) from exc
         nomes = {f.name for f in fields(cls)}
         kwargs = {nome: valor for nome, valor in valores.items() if nome in nomes}
+        # embed_lyrics/save_lrc são derivados: a migração do núcleo já
+        # pôs o efeito deles (e de lyrics_ttml) em
+        # lyrics_format/lyrics_location; os booleanos da tabela
+        # (defaults true/true) não podem recriar o local antigo.
+        kwargs.pop("embed_lyrics", None)
+        kwargs.pop("save_lrc", None)
         # video_quality na tabela é minúscula (escolha); em runtime é o
         # enum da API em maiúsculas, como sempre foi.
         if "video_quality" in kwargs:
@@ -864,13 +944,34 @@ class TidalDLSettings:
             self.no_credits = False
         if getattr(args, "only_synced_lyrics", False):
             self.only_synced_lyrics = True
-        # Bloco comum de download (lote 3): flags liga/desliga.
-        for arg, attr in (
-            ("no_lrc_files", "save_lrc"),
-            ("no_embed_lyrics", "embed_lyrics"),
-        ):
-            if getattr(args, arg, False):
-                setattr(self, attr, False)
+        # Flags legadas ajustam formato/local; as novas explícitas
+        # (--lyrics-format/--lyrics-location) vencem no fim.
+        if getattr(args, "lyrics_ttml", False):
+            self.lyrics_ttml = True
+            self.lyrics_format = "ambos"
+            self.lyrics_location = "ambos"
+            self._letra_sem_destino = False
+        if getattr(args, "no_embed_lyrics", False) and getattr(args, "no_lrc_files", False):
+            # Os dois legados juntos: nenhum destino (como embed+save false).
+            self._letra_sem_destino = True
+        elif getattr(args, "no_embed_lyrics", False):
+            self.lyrics_location = "arquivo"
+            self._letra_sem_destino = False
+        if getattr(args, "no_lrc_files", False) and not getattr(args, "no_embed_lyrics", False):
+            if self.lyrics_format == "ambos":
+                self.lyrics_format = "ttml"
+            elif self.lyrics_format == "lrc":
+                self.lyrics_location = "embutida"
+            self._letra_sem_destino = False
+        formato_flag = getattr(args, "lyrics_format", None)
+        if formato_flag is not None:
+            self.lyrics_format = str(formato_flag)
+            self._letra_sem_destino = False
+        local_flag = getattr(args, "lyrics_location", None)
+        if local_flag is not None:
+            self.lyrics_location = str(local_flag)
+            self._letra_sem_destino = False
+        self.sincronizar_destinos_letra()
         if getattr(args, "lyrics_word_sync", False):
             self.lyrics_word_sync = True
         if getattr(args, "lyrics_auto_translation", False):
@@ -972,7 +1073,14 @@ class TidalDLSettings:
         ):
             cfg.remove_option(SECTION, antiga)
         for f in fields(self):
-            if f.name in ("proxy_cli", "dry_run", "tag_only", "no_pipeline", "sem_videos", "abrir_pasta"):
+            if f.name.startswith("_") or f.name in (
+                "proxy_cli",
+                "dry_run",
+                "tag_only",
+                "no_pipeline",
+                "sem_videos",
+                "abrir_pasta",
+            ):
                 continue  # sessão: não vão ao config.ini
             val = getattr(self, f.name)
             if f.name == "video_quality":

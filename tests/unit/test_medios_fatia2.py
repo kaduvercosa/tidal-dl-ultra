@@ -385,7 +385,7 @@ def test_falha_de_tags_nao_conta_sucesso_e_retoma(tmp_path, monkeypatch):
 
 
 def test_falha_do_lrc_nao_conta_sucesso(tmp_path, monkeypatch):
-    sc = Scenario(tmp_path, tracks=1)
+    sc = Scenario(tmp_path, tracks=1, lyrics_location="ambos")
     original_open = open
 
     def open_quebrado(path, *args, **kwargs):

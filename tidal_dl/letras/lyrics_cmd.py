@@ -8,13 +8,14 @@ cascata do ultra-core respeitando ``lyrics_providers``/tradução do
 config.ini (ou ``--provedor``) e o ``--proxy``. As demais chaves de
 letra do config valem como no download: ``lyrics_fallback = false``
 limita a busca à letra do próprio Tidal, ``only_synced_lyrics``
-descarta a letra plana e ``embed_lyrics = false`` grava só o ``.lrc``
-(quando há sincronizada e ``save_lrc``). Arquivos que já possuem
+descarta a letra plana e ``lyrics_format``/``lyrics_location``
+(lrc|ttml|ambos x embutida|arquivo|ambos; padrão lrc+embutida,
+``lyrics_ttml`` legado migra p/ ambos/ambos) mandam nos destinos. Arquivos que já possuem
 letra são preservados por padrão; ``--force`` é a única opção que os
 substitui. Salvaguardas iguais às do qobuz: ``--dry-run``,
 ``--max-workers`` (máximo efetivo 3), ``--resume``/``--incremental`` e
 undo (``--undo``/``--undo-list``/``--no-undo``/``--undo-force``, cobrindo
-letra embutida e ``.lrc``; ver ``retro_journal``). Sem login, a cascata
+letra embutida e ``.lrc``/``.ttml``; ver ``retro_journal``). Sem login, a cascata
 roda sem o provedor Tidal, como antes. Letra bilíngue com ``tradução
 automática`` no COMMENT (Google Tradutor web não oficial, opt-in via
 ``lyrics_auto_translation``/``--lyrics-auto-translation``) não conta como
@@ -64,6 +65,9 @@ class AudioInfo:
     lyrics_lang: str = ""
     lyrics_bilingual: bool = False
     comment: str = ""  # COMMENT gravado (marca de tradução automática)
+    ttml_text: str = ""  # LYRICS_TTML embutido
+    campo_traducao: str = ""  # LYRICS-<LANG> existente
+    texto_traducao: str = ""
     aberto: Any = field(default=None, repr=False, compare=False)  # sessão do parse
 
 
@@ -98,13 +102,26 @@ def read_audio_info(path: str) -> AudioInfo:
         return AudioInfo(path)
     tags = aberto.tags
     existing = _value(tags, "LYRICS") or _value(tags, "UNSYNCEDLYRICS")
+    campo_traducao = ""
+    texto_traducao = ""
+    try:
+        chaves = list(tags.keys()) if hasattr(tags, "keys") else []
+    except Exception:
+        chaves = []
+    for chave in chaves:
+        nome = str(chave).strip().upper()
+        if nome.startswith("LYRICS-") and nome != "LYRICS-TTML":
+            valor = _value(tags, str(chave))
+            if valor:
+                campo_traducao, texto_traducao = nome, valor
+                break
     track_id, _album_id = extrair_ids(tags)
     return AudioInfo(
         path,
         _value(tags, "ARTIST"),
         _value(tags, "TITLE"),
         _value(tags, "ALBUM"),
-        bool(existing),
+        bool(existing or _value(tags, "LYRICS_TTML")),
         track_id,
         _value(tags, "ISRC"),
         lyrics_text=str(existing or ""),
@@ -112,6 +129,9 @@ def read_audio_info(path: str) -> AudioInfo:
         lyrics_lang=_value(tags, "LYRICS_LANG"),
         lyrics_bilingual=_value(tags, "LYRICS_BILINGUAL") in ("1", "true", "True"),
         comment=_value(tags, "COMMENT"),
+        ttml_text=_value(tags, "LYRICS_TTML"),
+        campo_traducao=campo_traducao,
+        texto_traducao=texto_traducao,
         aberto=aberto,
     )
 
@@ -125,6 +145,11 @@ def write_lyrics(
     bilingual: bool = False,
     traducao_automatica: bool = False,
     audio: Any = None,
+    ttml: str = "",
+    campo_traducao: str = "",
+    texto_traducao: str = "",
+    ttml_arquivo: bool = False,
+    gravar_principal: bool = True,
 ) -> None:
     """Atualiza os campos de letra e preserva os demais metadados.
 
@@ -146,16 +171,19 @@ def write_lyrics(
 
     idioma = str(language or "").strip()
     idioma_conhecido = idioma if idioma.lower() != "unknown" else ""
-    lang_tag = (idioma or "unknown") if synced and source else idioma_conhecido
+    lang_tag = (idioma or "unknown") if (synced or ttml) and source else idioma_conhecido
     linha = (
         lyrics.linha_comentario_letra(
             source,
-            synced=bool(synced),
+            synced=bool(synced or ttml),
             language=language,
             bilingual=bilingual,
             traducao_automatica=traducao_automatica,
+            campo_traducao=campo_traducao if texto_traducao else "",
+            ttml_embutido=bool(ttml),
+            ttml_arquivo=ttml_arquivo,
         )
-        if source and (synced or plain)
+        if source and (synced or plain or ttml or ttml_arquivo)
         else ""
     )
     suffix = os.path.splitext(path)[1].lower()
@@ -163,10 +191,14 @@ def write_lyrics(
         from mutagen.flac import FLAC  # noqa: PLC0415
 
         audio = audio if audio is not None else FLAC(path)
-        if synced:
+        if gravar_principal and synced:
             audio["LYRICS"] = [synced]
-        if plain:
+        if gravar_principal and plain:
             audio["UNSYNCEDLYRICS"] = [plain]
+        if ttml:
+            audio["LYRICS_TTML"] = [ttml]
+        if campo_traducao and texto_traducao:
+            audio[campo_traducao] = [texto_traducao]
         if source:
             audio["LYRICS_SOURCE"] = [source]
             audio["LYRICS_BILINGUAL"] = ["1" if bilingual else "0"]
@@ -180,9 +212,14 @@ def write_lyrics(
         from mutagen.mp4 import MP4, MP4FreeForm  # noqa: PLC0415
 
         audio = audio if audio is not None else MP4(path)
-        audio["\xa9lyr"] = [synced or plain]
-        if plain:
+        if gravar_principal and (synced or plain):
+            audio["\xa9lyr"] = [synced or plain]
+        if gravar_principal and plain:
             audio["----:com.apple.iTunes:UNSYNCEDLYRICS"] = [MP4FreeForm(plain.encode("utf-8"))]
+        if ttml:
+            audio["----:com.apple.iTunes:LYRICS_TTML"] = [MP4FreeForm(ttml.encode("utf-8"))]
+        if campo_traducao and texto_traducao:
+            audio[f"----:com.apple.iTunes:{campo_traducao}"] = [MP4FreeForm(texto_traducao.encode("utf-8"))]
         if source:
             audio["----:com.apple.iTunes:LYRICS_SOURCE"] = [MP4FreeForm(source.encode("utf-8"))]
             audio["----:com.apple.iTunes:LYRICS_BILINGUAL"] = [MP4FreeForm(b"1" if bilingual else b"0")]
@@ -206,16 +243,23 @@ def write_lyrics(
                 tags = ID3()
             if audio is not None:
                 audio.tags = tags
-        tags.delall("USLT")
-        tags.add(
-            USLT(
-                encoding=3,
-                lang=uslt_lang(language, bilingual),
-                desc=source or "",
-                text=synced or plain,
+        if gravar_principal and (synced or plain):
+            tags.delall("USLT")
+            tags.add(
+                USLT(
+                    encoding=3,
+                    lang=uslt_lang(language, bilingual),
+                    desc=source or "",
+                    text=synced or plain,
+                )
             )
-        )
-        if plain:
+        if ttml:
+            tags.delall("TXXX:LYRICS_TTML")
+            tags.add(TXXX(encoding=3, desc="LYRICS_TTML", text=ttml))
+        if campo_traducao and texto_traducao:
+            tags.delall(f"TXXX:{campo_traducao}")
+            tags.add(TXXX(encoding=3, desc=campo_traducao, text=texto_traducao))
+        if gravar_principal and plain:
             # Plana à parte, como no FLAC/M4A; sem plana nova o
             # TXXX:UNSYNCEDLYRICS existente fica (preservado acima, pois
             # só os USLT foram apagados).
@@ -328,11 +372,26 @@ def refazer_pausas_lrc(synced: str) -> str:
 
 
 def _settings_efetivo(args: Any, settings: Any) -> Any:
-    """Settings do comando: config + flags (``--provedor`` e tradução
-    automática opt-in vencem o config.ini, sem tocar o original)."""
+    """Settings do comando: config + flags, sem tocar o original.
+
+    ``--provedor``, tradução automática, formato/local (e o legado
+    ``--lyrics-ttml``) e word-sync vencem o config.ini. Valor inválido
+    levanta erro claro antes de varrer/gravar.
+    """
     provedores = getattr(args, "lyrics_providers", None)
     automatica = bool(getattr(args, "lyrics_auto_translation", False))
-    if not provedores and not automatica:
+    formato = getattr(args, "lyrics_format", None)
+    local = getattr(args, "lyrics_location", None)
+    ttml_legado = bool(getattr(args, "lyrics_ttml", False))
+    word_sync = bool(getattr(args, "lyrics_word_sync", False))
+    if (
+        not provedores
+        and not automatica
+        and formato is None
+        and local is None
+        and not ttml_legado
+        and not word_sync
+    ):
         return settings
     import copy  # noqa: PLC0415
 
@@ -347,6 +406,23 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
         efetivo.lyrics_providers = ",".join(normalizar_provedores_tidal(provedores))
     if automatica:
         efetivo.lyrics_auto_translation = True
+    if ttml_legado:
+        efetivo.lyrics_ttml = True
+        efetivo.lyrics_format = "ambos"
+        efetivo.lyrics_location = "ambos"
+    if formato is not None:
+        efetivo.lyrics_format = str(formato)
+    if local is not None:
+        efetivo.lyrics_location = str(local)
+    if word_sync:
+        efetivo.lyrics_word_sync = True
+    if hasattr(efetivo, "_letra_sem_destino"):
+        efetivo._letra_sem_destino = False
+    sincronizar = getattr(efetivo, "sincronizar_destinos_letra", None)
+    if callable(sincronizar):
+        sincronizar()
+    else:
+        lyrics.destinos_de_settings(efetivo)  # valida com erro claro
     return efetivo
 
 
@@ -365,6 +441,16 @@ def _estado_lrc(path: str) -> tuple[bool, bool, bool]:
     marca = lyrics.tem_marca_traducao_automatica(cabecalho)
     bilingue = marca or bool(re.search(r"^\[la:[^\]]*\+[^\]]*\]", cabecalho, re.MULTILINE))
     return True, marca, bilingue
+
+
+def _estado_ttml(path: str) -> tuple[bool, bool]:
+    """``(existe, marca_automatica)`` do ``.ttml`` ao lado do áudio."""
+    try:
+        with open(os.path.splitext(path)[0] + ".ttml", encoding="utf-8", errors="replace") as handle:
+            conteudo = handle.read(8192)
+    except OSError:
+        return False, False
+    return bool(conteudo.strip()), lyrics.tem_marca_traducao_automatica(conteudo)
 
 
 async def cmd_lyrics(
@@ -387,7 +473,16 @@ async def cmd_lyrics(
     if not os.path.isdir(root):
         ui.error(f"A pasta não existe no dispositivo: '{root}'")
         return 1
-    settings = _settings_efetivo(args, settings)
+    try:
+        settings = _settings_efetivo(args, settings)
+        destinos = lyrics.destinos_de_settings(settings) if settings is not None else None
+        if settings is None:
+            from ultra_core.letras.provedores import destinos_letra
+
+            destinos = destinos_letra("lrc", "embutida")
+    except Exception as exc:
+        ui.error(str(exc))
+        return 1
     refazer = bool(getattr(args, "refazer_pausas", False))
     own_http = http is None and not refazer
     if own_http:
@@ -406,12 +501,11 @@ async def cmd_lyrics(
     limit = int(getattr(args, "limit", None) or 0)
     workers = int(getattr(args, "max_workers", None) or getattr(settings, "max_workers", None) or 1)
     workers = max(1, min(workers, 3))  # máximo efetivo, igual ao qobuz
-    save_lrc = bool(getattr(settings, "save_lrc", True))
-    # Mesmas chaves do download: sem fallback a cascata não roda,
-    # only_synced descarta a plana e embed_lyrics=false só grava .lrc.
+    # Destinos formato x local mandam; booleanos legados só derivam.
+    save_lrc = bool(destinos and destinos.lrc_arquivo)
+    save_ttml = bool(destinos and destinos.ttml_arquivo)
     fallback = bool(getattr(settings, "lyrics_fallback", True))
     only_synced = bool(getattr(settings, "only_synced_lyrics", False))
-    embed = bool(getattr(settings, "embed_lyrics", True))
     stats = {
         "found": 0,
         "updated": 0,
@@ -446,7 +540,8 @@ async def cmd_lyrics(
         try:
             diario = DiarioRetro.create(journal_base, "lyrics", root, incluir_lrc=True)
         except OSError as exc:
-            buscador.fechar()
+            if buscador is not None:
+                buscador.fechar()
             if own_http and http is not None:
                 await http.aclose()
             ui.error(
@@ -500,12 +595,20 @@ async def cmd_lyrics(
                     else "desligada",
                 )
             )
-            pares_cabecalho.append(
-                (
-                    "Gravação",
-                    "letra embutida" + (" + .lrc" if save_lrc else "") if embed else "só o .lrc",
-                )
-            )
+            if destinos is None:
+                gravacao = "nenhum destino (embed_lyrics/save_lrc desligados)"
+            else:
+                nomes = []
+                if destinos.lrc_embutida:
+                    nomes.append("LRC embutida")
+                if destinos.ttml_embutida:
+                    nomes.append("TTML embutido")
+                if destinos.lrc_arquivo:
+                    nomes.append(".lrc")
+                if destinos.ttml_arquivo:
+                    nomes.append(".ttml")
+                gravacao = f"formato {destinos.formato} · local {destinos.local} ({', '.join(nomes)})"
+            pares_cabecalho.append(("Gravação", gravacao))
         pares_cabecalho.append(("Paralelismo", f"{workers} arquivo(s) por vez"))
         ap.emitir(
             ap.painel("LETRAS RETROATIVAS", pares=pares_cabecalho),
@@ -601,11 +704,11 @@ async def cmd_lyrics(
                 return diario.snapshot_de_aberto(info.aberto)
             return diario.snapshot(path)
 
-        def _gravar_sessao(info: Any, path: str, *args: Any) -> None:
-            write_lyrics(path, *args, audio=info.aberto.audio if info.aberto else None)
+        def _gravar_sessao(info: Any, path: str, *args: Any, **kwargs: Any) -> None:
+            write_lyrics(path, *args, audio=info.aberto.audio if info.aberto else None, **kwargs)
 
         def _estado_depois(info: Any) -> Any:
-            """Estado depois (tags da sessão + .lrc já gravado), sem reler o áudio."""
+            """Estado depois (tags da sessão + sidecars já gravados), sem reler."""
             if diario is not None and info.aberto is not None:
                 from tidal_dl.tags.sessao import atualizar_tags  # noqa: PLC0415
 
@@ -677,8 +780,29 @@ async def cmd_lyrics(
             snap = await asyncio.to_thread(_snapshot, info, path)
             plain = lyrics.plain_lyrics(resposta)
             idioma = info.lyrics_lang or "unknown"
-            if embed:
-                await asyncio.to_thread(_gravar_sessao, info, path, plain, refeita, "Tidal", idioma, False)
+            # TTML derivado da refeita só entra nos destinos TTML pedidos.
+            resultado_pausas = lyrics.ResultadoLetra(
+                plain=plain, lrc=refeita, source="Tidal", language=idioma
+            )
+            lyrics._completar_resultado(resultado_pausas)
+            ttml_refeito = resultado_pausas.ttml
+            escreve_ttml_arquivo = bool(save_ttml and ttml_refeito)
+            if destinos is not None and (destinos.lrc_embutida or destinos.ttml_embutida):
+                await asyncio.to_thread(
+                    _gravar_sessao,
+                    info,
+                    path,
+                    plain if destinos.lrc_embutida else "",
+                    refeita if destinos.lrc_embutida else "",
+                    "Tidal",
+                    idioma,
+                    False,
+                    ttml=ttml_refeito if destinos.ttml_embutida else info.ttml_text,
+                    campo_traducao=info.campo_traducao,
+                    texto_traducao=info.texto_traducao,
+                    ttml_arquivo=escreve_ttml_arquivo,
+                    gravar_principal=bool(destinos.lrc_embutida),
+                )
             if save_lrc:
                 lrc_path = os.path.splitext(path)[0] + ".lrc"
                 await asyncio.to_thread(
@@ -688,11 +812,36 @@ async def cmd_lyrics(
                     "Tidal",
                     idioma,
                 )
+            if escreve_ttml_arquivo:
+                await asyncio.to_thread(_gravar_ttml, os.path.splitext(path)[0] + ".ttml", ttml_refeito)
             if diario is not None:
                 depois = await asyncio.to_thread(_estado_depois, info)
                 await asyncio.to_thread(diario.record, snap, depois)
             bloco(titulo, indice, "alterado", f"Pausas ♪ ♪ ♪ refeitas: {len(pausas_atuais)} → {len(novas)}")
             return "pausas_refeitas"
+
+        def _destinos_completos(info: Any, path: str) -> bool:
+            """Todos os destinos pedidos já existem (sem marca automática)."""
+            if destinos is None or force:
+                return False
+            if lyrics.tem_marca_traducao_automatica(info.comment):
+                return False
+            if destinos.lrc_embutida:
+                if not info.lyrics_text:
+                    return False
+                if info.lyrics_bilingual and not info.campo_traducao:
+                    return False
+            if destinos.ttml_embutida and not info.ttml_text:
+                return False
+            if destinos.lrc_arquivo:
+                existe, marca, _bil = _estado_lrc(path)
+                if not existe or marca:
+                    return False
+            if destinos.ttml_arquivo:
+                existe, marca = _estado_ttml(path)
+                if not existe or marca:
+                    return False
+            return True
 
         async def processar(index: int, path: str) -> None:
             status = "ok"
@@ -705,20 +854,18 @@ async def cmd_lyrics(
                     stats["missing"] += 1
                     status = "sem_tags"
                     bloco(titulo, index, "atencao", "tags ARTIST/TITLE ausentes")
-                elif (
-                    info.has_lyrics
-                    and not force
-                    and embed
-                    and not lyrics.tem_marca_traducao_automatica(info.comment)
-                    and not (save_lrc and _estado_lrc(path)[1])
-                ):
-                    # Com embed_lyrics=false o alvo é o .lrc: letra
-                    # embutida existente não pula a geração dele. Bilíngue
-                    # com "tradução automática" no COMMENT não pula: ela
-                    # não é tradução humana e pode ser trocada por uma.
+                elif _destinos_completos(info, path):
+                    # Só pula se TODOS os destinos da matriz já existem;
+                    # faltando .ttml/TTML embutido/campo, preenche o que falta.
+                    # Bilíngue automática não pula: pode virar humana.
                     stats["skipped"] += 1
                     status = "ja_tinha"
-                    bloco(titulo, index, "inalterado", "já tem letra embutida (use --force para substituir)")
+                    bloco(
+                        titulo,
+                        index,
+                        "inalterado",
+                        "já tem letra nos destinos pedidos (use --force para substituir)",
+                    )
                 else:
                     resposta = None
                     if api is not None and info.track_id:
@@ -732,8 +879,14 @@ async def cmd_lyrics(
                         fallback=fallback,
                     )
                     plain, synced = resultado.plain, resultado.lrc or ""
+                    ttml = str(getattr(resultado, "ttml", "") or "")
+                    campo = str(getattr(resultado, "campo_traducao", "") or "")
+                    texto_campo = str(getattr(resultado, "texto_traducao", "") or "")
                     if only_synced and not synced:
                         plain = ""  # só sincronizada, como no download
+                    if destinos is not None and destinos.formato == "ttml" and not ttml:
+                        # Só TTML: plana/LRC fora da matriz não entrega.
+                        plain, synced = "", ""
                     # Proteção por destino, nunca rebaixar: embutida
                     # humana não é trocada sem --force (mesmo com .lrc
                     # automático ao lado), automática só sai por humana,
@@ -743,30 +896,60 @@ async def cmd_lyrics(
                     _lrc_existe, marca_lrc, lrc_bilingue = (
                         _estado_lrc(path) if save_lrc else (False, False, False)
                     )
+                    _ttml_existe, marca_ttml = _estado_ttml(path) if save_ttml else (False, False)
                     humana = bool(
                         resultado.bilingual
                         and not getattr(resultado, "traducao_automatica", False)
-                        and (plain or synced)
+                        and (plain or synced or ttml)
                     )
-                    escreve_embed = bool(
-                        embed
+                    escreve_lrc_embed = bool(
+                        destinos
+                        and destinos.lrc_embutida
                         and (plain or synced)
-                        and (force or not info.has_lyrics or (marca_audio and humana))
+                        and (force or not info.lyrics_text or (marca_audio and humana))
                     )
+                    escreve_ttml_embed = bool(
+                        destinos
+                        and destinos.ttml_embutida
+                        and ttml
+                        and (force or not info.ttml_text or (marca_audio and humana))
+                    )
+                    escreve_campo = bool(
+                        destinos
+                        and destinos.lrc_embutida
+                        and campo
+                        and texto_campo
+                        and (
+                            escreve_lrc_embed or force or not info.campo_traducao or (marca_audio and humana)
+                        )
+                    )
+                    escreve_embed = bool(escreve_lrc_embed or escreve_ttml_embed or escreve_campo)
                     escreve_lrc = bool(
                         save_lrc
                         and synced
                         and (force or not lrc_bilingue or humana)
-                        # Revisita de áudio automático não sobrescreve
-                        # .lrc existente sem marca (ajuste manual) sem
-                        # --force: só preenche ausente ou troca o
-                        # automático por humana.
                         and not (marca_audio and not force and _lrc_existe and not marca_lrc)
                     )
-                    upgrade_automatica = bool(
-                        humana and ((marca_audio and escreve_embed) or (marca_lrc and escreve_lrc))
+                    escreve_ttml = bool(
+                        save_ttml
+                        and ttml
+                        and (force or not _ttml_existe or (marca_ttml and humana))
+                        and not (marca_audio and not force and _ttml_existe and not marca_ttml)
                     )
-                    if (marca_audio or marca_lrc) and not escreve_embed and not escreve_lrc:
+                    upgrade_automatica = bool(
+                        humana
+                        and (
+                            (marca_audio and escreve_embed)
+                            or (marca_lrc and escreve_lrc)
+                            or (marca_ttml and escreve_ttml)
+                        )
+                    )
+                    if (
+                        (marca_audio or marca_lrc or marca_ttml)
+                        and not escreve_embed
+                        and not escreve_lrc
+                        and not escreve_ttml
+                    ):
                         stats["skipped"] += 1
                         status = "traducao_automatica_mantida"
                         bloco(
@@ -776,7 +959,7 @@ async def cmd_lyrics(
                             "tradução automática mantida: nenhuma tradução "
                             "humana encontrada (nada rebaixado)",
                         )
-                    elif not plain and not synced:
+                    elif not plain and not synced and not ttml:
                         stats["missing"] += 1
                         status = "sem_letra"
                         if only_synced and resultado.plain:
@@ -790,9 +973,7 @@ async def cmd_lyrics(
                             )
                         else:
                             bloco(titulo, index, "atencao", "nenhum provedor encontrou letra")
-                    elif not escreve_embed and not escreve_lrc:
-                        # embed_lyrics=false e sem .lrc para gravar:
-                        # achou, mas o config manda não gravar nada.
+                    elif not escreve_embed and not escreve_lrc and not escreve_ttml:
                         stats["found"] += 1
                         stats["skipped"] += 1
                         status = "sem_gravar"
@@ -800,21 +981,26 @@ async def cmd_lyrics(
                             titulo,
                             index,
                             "atencao",
-                            "letra encontrada, mas embed_lyrics está "
-                            "desligado e não há .lrc para gravar; "
-                            "nada gravado",
+                            "letra encontrada, mas nenhum destino "
+                            "formato/local pede gravação nova "
+                            "(embed_lyrics/save_lrc legados); nada gravado",
                             [("Fonte", resultado.source)],
                         )
                     else:
                         stats["found"] += 1
                         if dry:
-                            destino = (
-                                "letra embutida + .lrc"
-                                if escreve_embed and escreve_lrc
-                                else "letra embutida"
-                                if escreve_embed
-                                else "só o .lrc"
-                            )
+                            nomes_destino = []
+                            if escreve_lrc_embed:
+                                nomes_destino.append("LRC embutida")
+                            if escreve_campo:
+                                nomes_destino.append(campo)
+                            if escreve_ttml_embed:
+                                nomes_destino.append("TTML embutido")
+                            if escreve_lrc:
+                                nomes_destino.append(".lrc")
+                            if escreve_ttml:
+                                nomes_destino.append(".ttml")
+                            destino = " + ".join(nomes_destino)
                             bloco(
                                 titulo,
                                 index,
@@ -833,12 +1019,17 @@ async def cmd_lyrics(
                                     _gravar_sessao,
                                     info,
                                     path,
-                                    plain,
-                                    synced,
+                                    plain if escreve_lrc_embed else "",
+                                    synced if escreve_lrc_embed else "",
                                     resultado.source,
                                     resultado.language,
                                     resultado.bilingual,
                                     bool(getattr(resultado, "traducao_automatica", False)),
+                                    ttml=ttml if escreve_ttml_embed else info.ttml_text,
+                                    campo_traducao=campo if escreve_campo else info.campo_traducao,
+                                    texto_traducao=(texto_campo if escreve_campo else info.texto_traducao),
+                                    ttml_arquivo=bool(escreve_ttml or _ttml_existe),
+                                    gravar_principal=escreve_lrc_embed,
                                 )
                             if escreve_lrc:
                                 lrc_path = os.path.splitext(path)[0] + ".lrc"
@@ -849,6 +1040,12 @@ async def cmd_lyrics(
                                     resultado.source,
                                     resultado.language,
                                     bool(getattr(resultado, "traducao_automatica", False)),
+                                )
+                            if escreve_ttml:
+                                await asyncio.to_thread(
+                                    _gravar_ttml,
+                                    os.path.splitext(path)[0] + ".ttml",
+                                    ttml,
                                 )
                             if diario is not None:
                                 depois = await asyncio.to_thread(_estado_depois, info)
@@ -920,7 +1117,7 @@ async def cmd_lyrics(
                 ui.LinhaResumo(
                     "Seriam atualizados" if dry else "Atualizados",
                     stats["updated"] if not dry else stats["found"],
-                    "letra embutida e/ou .lrc",
+                    "destinos formato/local da letra",
                     tom="verde" if (stats["updated"] or dry and stats["found"]) else "cinza",
                 ),
                 ui.LinhaResumo("Já tinham letra", stats["skipped"], "preservadas sem --force", tom="cinza"),
@@ -978,6 +1175,12 @@ async def cmd_lyrics(
             buscador.fechar()
         if own_http and http is not None:
             await http.aclose()
+
+
+def _gravar_ttml(path: str, ttml: str) -> None:
+    """Sidecar ``.ttml`` integral, com quebra final."""
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(ttml if ttml.endswith("\n") else ttml + "\n")
 
 
 def _gravar_lrc(

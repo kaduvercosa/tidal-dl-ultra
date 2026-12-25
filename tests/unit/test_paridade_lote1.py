@@ -321,7 +321,7 @@ def test_lyrics_retroativo_mp3_uslt_e_txxx(tmp_path):
 
 
 def test_download_grava_lrc_com_cabecalho_e_sentinela_com_sampling_rate(tmp_path):
-    sc = Scenario(tmp_path, tracks=2)
+    sc = Scenario(tmp_path, tracks=2, lyrics_location="ambos")
     res = run(sc.downloader().download_album(10))
     assert res.ok
     lrcs = [os.path.join(res.folder, nome) for nome in os.listdir(res.folder) if nome.endswith(".lrc")]

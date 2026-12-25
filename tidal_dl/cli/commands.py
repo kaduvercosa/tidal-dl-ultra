@@ -435,6 +435,47 @@ def _add_traducao_automatica_arg(p) -> None:  # parser ou grupo de argumentos
     )
 
 
+def _add_lyrics_format_args(p) -> None:  # parser ou grupo de argumentos
+    """Formato/local da letra (desenho aprovado) + legado --lyrics-ttml."""
+    p.add_argument(
+        "--lyrics-format",
+        dest="lyrics_format",
+        choices=("lrc", "ttml", "ambos"),
+        default=None,
+        metavar="{lrc,ttml,ambos}",
+        help="formato da letra: lrc (principal intercalada, padrão), ttml ou ambos "
+        "(ou lyrics_format no config.ini)",
+    )
+    p.add_argument(
+        "--lyrics-location",
+        dest="lyrics_location",
+        choices=("embutida", "arquivo", "ambos"),
+        default=None,
+        metavar="{embutida,arquivo,ambos}",
+        help="onde gravar a letra: embutida (padrão), arquivo (.lrc/.ttml ao lado) "
+        "ou ambos (ou lyrics_location no config.ini)",
+    )
+    p.add_argument(
+        "--lyrics-ttml",
+        dest="lyrics_ttml",
+        action="store_true",
+        default=False,
+        help="legado: equivale a --lyrics-format ambos --lyrics-location ambos "
+        "(TTML opcional, sem deslocar a principal LRC)",
+    )
+
+
+def _add_lyrics_word_sync_arg(p) -> None:
+    p.add_argument(
+        "--lyrics-word-sync",
+        dest="lyrics_word_sync",
+        action="store_true",
+        default=False,
+        help="grava letras sincronizadas por palavra (LRC estendido) quando a "
+        "fonte oferece; independente de formato/local; a maioria dos players só lê por linha",
+    )
+
+
 def _add_ffmpeg_location_arg(p) -> None:  # parser ou grupo de argumentos
     """--ffmpeg-location PASTA_OU_ARQUIVO, estilo yt-dlp."""
     p.add_argument(
@@ -638,16 +679,11 @@ def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> Non
         "--no-embed-lyrics",
         action="store_true",
         default=False,
-        help="não embute letras nas tags do arquivo de áudio (salva apenas como .lrc)",
+        help="não embute letras nas tags do arquivo de áudio (salva apenas em arquivo .lrc/.ttml)",
     )
+    _add_lyrics_format_args(letras)
     _add_provedor_arg(letras)
-    letras.add_argument(
-        "--lyrics-word-sync",
-        action="store_true",
-        default=False,
-        help="grava letras sincronizadas por palavra (LRC estendido) quando a "
-        "fonte oferece; a maioria dos players só lê por linha",
-    )
+    _add_lyrics_word_sync_arg(letras)
     _add_traducao_automatica_arg(letras)
     letras.add_argument(
         "-e", "--embed-art", action="store_true", default=False, help="embute a capa no arquivo de áudio"
@@ -1463,13 +1499,15 @@ def lyrics_args(sub):
     )
     _add_provedor_arg(p)
     _add_traducao_automatica_arg(p)
+    _add_lyrics_format_args(p)
+    _add_lyrics_word_sync_arg(p)
     p.add_argument("--force", action="store_true", default=False, help="substitui letras já existentes")
     p.add_argument(
         "--dry-run",
         action="store_true",
         default=False,
         help="SIMULA: consulta as fontes e mostra o que faria, sem "
-        "gravar letra, .lrc nem progresso (também vale p/ --undo)",
+        "gravar letra, .lrc/.ttml nem progresso (também vale p/ --undo)",
     )
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N arquivos")
     _add_retro_args(p)
@@ -1821,6 +1859,7 @@ def tags_args(sub):
         default=False,
         help='grava artistas como texto único "A, B" (sobrescreve config.ini)',
     )
+    _add_lyrics_format_args(p)
     p.add_argument(
         "--continuous-track-numbers",
         dest="continuous_track_numbers",
@@ -2251,6 +2290,9 @@ def watch_args(sub):
         "DIR", metavar="PASTA", nargs="?", default=None, help="pasta a observar (padrão: a do config.ini)"
     )
     _add_traducao_automatica_arg(p)
+    _add_provedor_arg(p)
+    _add_lyrics_format_args(p)
+    _add_lyrics_word_sync_arg(p)
     return p
 
 
