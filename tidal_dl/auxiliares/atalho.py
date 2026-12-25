@@ -16,16 +16,31 @@
 #   etapa vira uma tela `[01/10] Nome - Etapa` (Download, Capa, Letra,
 #   provedor + sincronia numa tela só -- ex.: `LrcRed - sincronizada`,
 #   `Musixmatch - não sincronizada`, `Sem letra` sem provedor inventado --,
-#   Tradução sem apagar provedor/sincronia, Tags, Pronta), na ordem em
-#   que acontece -- no paralelo, eventos reais intercalados, sem agregado
-#   confuso. O nome da música corta no meio (com …) p/ a etapa caber
+#   Tradução sem apagar provedor/sincronia, Tags, Pronta). Ordem passo
+#   a passo por item (desenho do Eduardo, 2026-12-25): no paralelo os
+#   eventos NÃO intercalam no banner -- cada faixa/vídeo tem um buffer
+#   na ordem do álbum/fila e as etapas completas de um item aparecem
+#   antes das do próximo, Pronta/Falha inclusive, sem travar o
+#   download (que segue em paralelo; o anel/heartbeat anda pelo
+#   progresso real, mesmo com o banner ainda num item anterior).
+#   Item posterior só entra no banner depois que o anterior termina
+#   e suas telas drenam; lançamento concluído/troca de link libera o
+#   buffer de item sem terminal (falha fatal não trava a fila).
+#   O nome da música corta no meio (com …) p/ a etapa caber
 #   INTEIRA em 32; etapa longa sacrifica nome/cabeça/prefixo, nunca a
-#   etapa. Fila de telas
-#   atrasada coalesce intermediárias por faixa (só a mais recente),
-#   mas Pronta/Falha nunca são descartadas. Prefixo que não informa
-#   sai (`Fila 1/1`). Falha, espera/retry e travamento preemptam; a
-#   falha fica parada ~8 s. Etapa vem de mapa curto conhecido, nunca
-#   da linha crua do terminal truncada.
+#   etapa. Álbum misto (faixas +
+#   vídeos) e retry mostram a posição GERAL da rodada no banner
+#   (`[26/27] Timeless - Vídeo Pronto` num álbum de 22 faixas + 5
+#   vídeos), com o mesmo denominador do anel -- o `[04/05]` do vídeo
+#   (fora da numeração das faixas) continua só no terminal/resumo.
+#   Vídeo ganha o tipo explícito na etapa quando nome inteiro + etapa
+#   cabem em 32; senão vale a etapa comum (Pronto, nunca Pronta).
+#   Prefixo que não informa
+#   sai (`Fila 1/1`). Espera/retry e travamento preemptam (estado ao
+#   vivo, não etapa de item) e depois a sequência retoma de onde
+#   parou; Falha é etapa terminal do item e entra na ordem dele.
+#   Etapa vem de mapa curto conhecido, nunca da linha crua do
+#   terminal truncada.
 #
 #   Ligado por `--atalho` (ou TIDAL_DL_ATALHO=1). Desligado por padrão.
 #
@@ -147,8 +162,6 @@ _VERDADEIRO = frozenset({"1", "true", "yes", "on", "sim", "s"})
 INTERVALO_S = 0.5  # no máximo 2 atualizações do banner por segundo
 ROTACAO_S = 2.5  # tempo de cada tela fora do escalonado (partida/fila)
 TELA_ETAPA_S = 1.0  # tempo mínimo de cada tela de etapa escalonada
-ATRASO_TELA_S = 5.0  # tela intermediária mais velha que isso coalesce
-FILA_TELAS_MAX = 12  # backlog acima disso coalesce intermediárias
 DRENAR_TERMINAIS_MAX = 12  # teto de envios síncronos no encerramento
 AVISO_S = 8.0  # quanto tempo uma falha fica parada no banner
 TITULO_MAX = 32  # o banner do iOS corta em ~30 caracteres
@@ -722,16 +735,23 @@ class _Lancamento:
 
 @dataclass
 class _TelaEtapa:
-    """Uma tela escalonada: nome da música + etapa, na ordem real."""
+    """Uma tela escalonada: nome da música + etapa, no buffer do item."""
 
-    chave: tuple[str, str]  # (lançamento, faixa) p/ coalescer
+    chave: tuple[str, str]  # (lançamento, item) p/ buffer/ordem
     numero: str  # índice de exibição ("01/10", "01.01", "7")
     total: int
     nome: str
     etapa: str  # inteira, nunca cortada
-    terminal: bool = False  # Pronta/Falha/Já existia: nunca coalesce
+    terminal: bool = False  # Pronta/Falha/Já existia: fecha o item
     criada: float = 0.0
     prefixo: str = ""  # contexto `Fila i/N` do link que gerou a tela
+    tipo_item: str = ""  # "faixa"/"video": vídeo explícito se couber
+    explicitar_tipo: bool = False  # vídeo fora de lançamento só-vídeo
+    # Ordem do item na rodada: (lançamento, posição, 1ª aparição).
+    # É ela que ordena o buffer -- etapas completas de um item antes
+    # das do próximo, mesmo com eventos paralelos intercalados.
+    ordem: tuple[int, int, int] = (0, 0, 0)
+    seq: int = 0  # ordem do evento dentro do item
 
 
 class Atalho:
@@ -779,11 +799,21 @@ class Atalho:
         # sequencial (existe "a faixa atual") de paralelo (agregado).
         self._em_voo: dict[tuple[str, str], dict[str, str]] = {}
         self._ultima_pronta: tuple[str, str] | None = None  # (número, título)
-        # Fila de telas escalonadas (nome + etapa, ordem real).
+        # Buffer de telas escalonadas ordenado por item: etapas
+        # completas de uma faixa/vídeo antes das do próximo, na ordem
+        # do álbum/fila, mesmo com eventos paralelos intercalados.
         self._telas_etapa: list[_TelaEtapa] = []
         self._tela_atual: _TelaEtapa | None = None
         self._tela_desde: float = 0.0
         self._ultima_etapa_faixa: dict[tuple[str, str], str] = {}
+        self._seq_tela = 0  # ordem do evento (dentro do item)
+        self._seq_lanc = 0  # ordem de aparição do lançamento (fila)
+        self._ordem_lancs: dict[str, int] = {}
+        self._ordem_itens: dict[tuple[str, str], tuple[int, int, int]] = {}
+        # Itens que começaram e ainda não têm terminal: o banner não
+        # passa p/ item posterior enquanto o mais antigo deles não
+        # terminar e drenar (buffer, sem travar o download).
+        self._itens_incompletos: dict[tuple[str, str], tuple[int, int, int]] = {}
         # Provedor aguardando a sincronia (evento legado `letra_fonte`):
         # guarda p/ combinar numa tela só, sem tela separada do provedor.
         self._provedor_letra_pendente: dict[tuple[str, str], str] = {}
@@ -1065,12 +1095,47 @@ class Atalho:
         lanc.titulo = str(ev.get("titulo") or lanc.titulo)
         lanc.artista = str(ev.get("artista") or lanc.artista)
         lanc.faixas = max(lanc.faixas, int(ev.get("faixas") or 0))
+        self._ordem_lanc(lanc.chave)  # ordem do álbum/link na fila
         self._etapa = ""
         self._etapa_fase = ""
 
     def _avisar(self, texto: str) -> None:
         self._aviso = texto
         self._aviso_ate = self._relogio() + AVISO_S
+
+    def _ordem_lanc(self, lanc_chave: str) -> int:
+        """Ordem de aparição do lançamento (álbum/link da fila)."""
+        if lanc_chave not in self._ordem_lancs:
+            self._seq_lanc += 1
+            self._ordem_lancs[lanc_chave] = self._seq_lanc
+        return self._ordem_lancs[lanc_chave]
+
+    @staticmethod
+    def _posicao_numero(numero: str) -> int:
+        """Posição numérica do item: ``26/27``→26, ``01.01``→1001, ``7``→7."""
+        texto = str(numero or "").strip()
+        atual, _, _total = texto.partition("/")
+        if atual.isdigit():
+            return int(atual)
+        disco, ponto, faixa = atual.partition(".")
+        if ponto and disco.isdigit() and faixa.isdigit():
+            return int(disco) * 1000 + int(faixa)
+        return 0
+
+    def _ordem_item(self, lanc: _Lancamento, chave: tuple[str, str], numero: str) -> tuple[int, int, int]:
+        """Ordem do item no buffer: lançamento, posição, 1ª aparição.
+
+        A posição é a geral quando ela existe (álbum misto/retry:
+        faixa 22 e vídeo 4 são 22 e 26 de 27), senão o número da
+        coleção (playlist/mix/álbum). Item sem posição conhecida entra
+        depois dos conhecidos, na ordem em que apareceu."""
+        ordem = self._ordem_itens.get(chave)
+        if ordem is None:
+            self._seq_tela += 1
+            posicao = self._posicao_numero(numero)
+            ordem = (self._ordem_lanc(lanc.chave), posicao or 10**9, self._seq_tela)
+            self._ordem_itens[chave] = ordem
+        return ordem
 
     def _enfileirar_etapa(
         self,
@@ -1081,17 +1146,30 @@ class Atalho:
         etapa: str,
         *,
         terminal: bool = False,
+        tipo_item: str = "",
+        posicao_geral: str = "",
     ) -> None:
-        """Entra uma tela escalonada na ordem real do evento.
+        """Entra uma tela no buffer ordenado do item.
 
-        Repetição consecutiva da mesma etapa na mesma faixa não duplica
-        (ex.: `baixando` reemitido). Terminal (Pronta/Falha/Já existia)
-        sempre entra e nunca é coalescido depois.
+        Repetição consecutiva da mesma etapa no mesmo item não duplica
+        (ex.: `baixando` reemitido). Fora isso nenhuma etapa é
+        descartada/coalescida: o buffer guarda as etapas completas de
+        cada faixa/vídeo e o banner as mostra em bloco, na ordem do
+        álbum/fila, mesmo com eventos paralelos intercalados -- o
+        download não espera o banner. A chave separa tipo e posição
+        geral: faixa e vídeo de mesmo ID (e o mesmo item em duas
+        posições) não apagam um ao outro.
         """
-        chave = (lanc.chave, faixa_id)
+        chave = self._chave_item(lanc.chave, faixa_id, tipo_item, posicao_geral)
         if not terminal and self._ultima_etapa_faixa.get(chave) == etapa:
             return
         self._ultima_etapa_faixa[chave] = etapa
+        ordem = self._ordem_item(lanc, chave, numero)
+        if terminal:
+            self._itens_incompletos.pop(chave, None)
+        else:
+            self._itens_incompletos.setdefault(chave, ordem)
+        self._seq_tela += 1
         self._telas_etapa.append(
             _TelaEtapa(
                 chave=chave,
@@ -1102,28 +1180,36 @@ class Atalho:
                 terminal=terminal,
                 criada=self._relogio(),
                 prefixo=self._prefixo_fila(),
+                tipo_item=tipo_item,
+                explicitar_tipo=tipo_item == "video" and lanc.tipo.strip().lower() != "video",
+                ordem=ordem,
+                seq=self._seq_tela,
             )
         )
-        self._coalescer_telas()
+        # Buffer ordenado: item anterior (e, dentro dele, evento
+        # anterior) sempre na frente, tenha chegado quando for.
+        self._telas_etapa.sort(key=lambda tela: (tela.ordem, tela.seq))
 
-    def _coalescer_telas(self) -> None:
-        """Backlog grande/atrasado: intermediária velha sai, terminal fica.
+    @staticmethod
+    def _chave_item(
+        lanc_chave: str, faixa_id: str, tipo_item: str = "", posicao_geral: str = ""
+    ) -> tuple[str, str]:
+        """Identidade do item dentro do lançamento p/ tela/voo/contagem."""
+        return (lanc_chave, f"{tipo_item}:{faixa_id}:{posicao_geral}")
 
-        Por faixa, mantém só a intermediária mais recente ainda não
-        mostrada quando a fila passa de `FILA_TELAS_MAX`; Pronta/Falha
-        (e Já existia) nunca são descartadas, em nenhuma ordem.
-        """
-        if len(self._telas_etapa) <= FILA_TELAS_MAX:
-            return
-        ultima_intermediaria: dict[tuple[str, str], int] = {}
-        for indice, tela in enumerate(self._telas_etapa):
-            if not tela.terminal:
-                ultima_intermediaria[tela.chave] = indice
-        self._telas_etapa = [
-            tela
-            for indice, tela in enumerate(self._telas_etapa)
-            if tela.terminal or ultima_intermediaria.get(tela.chave) == indice
-        ]
+    def _liberar_buffer(self, lanc_chave: str = "") -> None:
+        """Item sem terminal não trava o buffer p/ sempre.
+
+        Lançamento concluído (ou troca de link) encerra os itens
+        incompletos dele: as telas que já estão no buffer drenam na
+        ordem e o item seguinte entra, mesmo se um terminal nunca
+        chegou (falha fatal/cancelamento)."""
+        if lanc_chave:
+            self._itens_incompletos = {
+                chave: ordem for chave, ordem in self._itens_incompletos.items() if chave[0] != lanc_chave
+            }
+        else:
+            self._itens_incompletos = {}
 
     def _faixa_fase(self, ev: Mapping[str, Any]) -> None:
         """Fase de uma faixa em voo (baixando/letra/capa/tags/esperando).
@@ -1139,9 +1225,14 @@ class Atalho:
         if fase not in FASES:
             return
         faixa_id = str(ev.get("id") or ev.get("numero") or "")
-        numero = str(ev.get("numero") or "").strip()
+        # Banner usa a posição geral da rodada quando ela existe
+        # (álbum misto/retry: `[26/27]`, mesmo denominador do anel);
+        # o número do terminal (`04/05` do vídeo) fica no terminal.
+        posicao_geral = str(ev.get("posicao_geral") or "").strip()
+        numero = posicao_geral or str(ev.get("numero") or "").strip()
+        tipo_item = str(ev.get("tipo_item") or "").strip().lower()
         titulo_faixa = str(ev.get("titulo") or "").strip()
-        chave_faixa = (lanc.chave, faixa_id)
+        chave_faixa = self._chave_item(lanc.chave, faixa_id, tipo_item, posicao_geral)
         self._etapa_fase = fase
         if fase == "letra_fonte":
             # Compatibilidade: provedor sozinho NÃO vira tela separada.
@@ -1175,7 +1266,15 @@ class Atalho:
             "etapa": etapa or self._etapa,
         }
         if etapa and fase != "esperando":
-            self._enfileirar_etapa(lanc, faixa_id, numero, titulo_faixa, etapa)
+            self._enfileirar_etapa(
+                lanc,
+                faixa_id,
+                numero,
+                titulo_faixa,
+                etapa,
+                tipo_item=tipo_item,
+                posicao_geral=posicao_geral,
+            )
         if fase == "esperando":
             detalhe = str(ev.get("detalhe") or "").strip()
             _fase, tela, _espera = classificar_etapa(detalhe) if detalhe else ("", "", False)
@@ -1222,33 +1321,67 @@ class Atalho:
         if situacao not in _SITUACOES_FINAIS:
             return
         faixa_id = str(ev.get("id") or ev.get("numero") or "")
-        numero = str(ev.get("numero") or "").strip()
-        lanc.terminais[faixa_id] = situacao
-        self._em_voo.pop((lanc.chave, faixa_id), None)
-        self._provedor_letra_pendente.pop((lanc.chave, faixa_id), None)
+        posicao_geral = str(ev.get("posicao_geral") or "").strip()
+        numero = posicao_geral or str(ev.get("numero") or "").strip()
+        tipo_item = str(ev.get("tipo_item") or "").strip().lower()
+        # Contagem por tipo+posição: faixa e vídeo de mesmo ID contam
+        # os dois (o anel fecha em 27/27, não para em 26/27), e o
+        # mesmo item em duas posições conta nas duas.
+        chave_terminal = f"{tipo_item}:{faixa_id}:{posicao_geral}"
+        lanc.terminais[chave_terminal] = situacao
+        chave_faixa = self._chave_item(lanc.chave, faixa_id, tipo_item, posicao_geral)
+        self._em_voo.pop(chave_faixa, None)
+        self._provedor_letra_pendente.pop(chave_faixa, None)
         titulo_terminal = str(ev.get("titulo") or "").strip()
         ja_existia = situacao == "pulada" or (
             situacao == "concluido"
             and (ev.get("nova") is False or "já existente" in str(ev.get("motivo") or "").lower())
         )
         if situacao == "falha":
-            self._enfileirar_etapa(lanc, faixa_id, numero, titulo_terminal, "Falha", terminal=True)
+            self._enfileirar_etapa(
+                lanc,
+                faixa_id,
+                numero,
+                titulo_terminal,
+                "Falha",
+                terminal=True,
+                tipo_item=tipo_item,
+                posicao_geral=posicao_geral,
+            )
         elif ja_existia:
-            self._enfileirar_etapa(lanc, faixa_id, numero, titulo_terminal, "Já existia ✓", terminal=True)
+            self._enfileirar_etapa(
+                lanc,
+                faixa_id,
+                numero,
+                titulo_terminal,
+                "Já existia ✓",
+                terminal=True,
+                tipo_item=tipo_item,
+                posicao_geral=posicao_geral,
+            )
         elif situacao == "concluido":
-            pronta = "Pronto ✓" if lanc.rotulo == "Vídeo" else "Pronta ✓"
-            self._enfileirar_etapa(lanc, faixa_id, numero, titulo_terminal, pronta, terminal=True)
+            # Vídeo é Pronto mesmo dentro do álbum/playlist (antes
+            # saía Pronta, igual à faixa, e confundia no misto).
+            pronta = "Pronto ✓" if tipo_item == "video" or lanc.rotulo == "Vídeo" else "Pronta ✓"
+            self._enfileirar_etapa(
+                lanc,
+                faixa_id,
+                numero,
+                titulo_terminal,
+                pronta,
+                terminal=True,
+                tipo_item=tipo_item,
+                posicao_geral=posicao_geral,
+            )
         if situacao == "falha":
+            # Falha é terminal do item e entra na ordem dele no buffer
+            # (sem aviso preemptando fora de ordem); motivo vai ao resumo.
             titulo = str(ev.get("titulo") or "").strip()
-            lanc.falhas[faixa_id] = f"{numero.zfill(2)} {titulo}".strip()
-            lanc.motivos[faixa_id] = motivo_curto(ev.get("motivo"))
-            proxima = ""
-            if numero.isdigit() and lanc.faixas and int(numero) < lanc.faixas:
-                proxima = f" · segue p/ {int(numero) + 1:02d}"
-            self._avisar(f"⚠ {numero.zfill(2)} falhou{proxima}" if numero else "⚠ Faixa falhou")
+            lanc.falhas[chave_terminal] = f"{numero.zfill(2)} {titulo}".strip()
+            lanc.motivos[chave_terminal] = motivo_curto(ev.get("motivo"))
         else:
-            lanc.falhas.pop(faixa_id, None)
-            lanc.motivos.pop(faixa_id, None)
+            lanc.falhas.pop(chave_terminal, None)
+            lanc.motivos.pop(chave_terminal, None)
             titulo = str(ev.get("titulo") or "").strip()
             if titulo or numero:
                 self._ultima_pronta = (numero, titulo)
@@ -1271,9 +1404,17 @@ class Atalho:
         lanc.fim = self._relogio()
         for chave_voo in [c for c in self._em_voo if c[0] == lanc.chave]:
             del self._em_voo[chave_voo]
+        # Item sem terminal (falha fatal) não trava o buffer: as telas
+        # dele drenam na ordem e o próximo item entra.
+        self._liberar_buffer(lanc.chave)
         if lanc.completo:
             self._etapa = "Concluído"
             self._etapa_fase = ""
+        elif self._telas_etapa:
+            # Telas pendentes no buffer mostram Pronta/Falha na ordem;
+            # aviso de parcial preemptando quebraria a sequência (o
+            # resumo final traz o parcial X/Y com motivo).
+            pass
         elif lanc.prontas and lanc.faixas:
             # Parcial é estado próprio: X/Y prontas, nunca "incompleto" seco.
             self._avisar(f"⚠ Parcial · {lanc.prontas}/{lanc.faixas} prontas")
@@ -1321,13 +1462,12 @@ class Atalho:
             self._em_voo = {}
             self._ultima_pronta = None
             self._aviso = ""
-            # Troca de link (devin #171): intermediária antiga sai, mas
-            # resultado pendente (Pronta/Já existia/Falha) nunca some
-            # sem aparecer — fica na fila, com o prefixo do link dele,
-            # na frente das telas do link novo.
-            self._telas_etapa = [tela for tela in self._telas_etapa if tela.terminal]
-            if self._tela_atual is not None and not self._tela_atual.terminal:
-                self._tela_atual = None
+            # Troca de link: o buffer do link anterior drena na ordem
+            # da fila antes das telas do link novo (etapas completas,
+            # com o prefixo do link delas), sem travar o download do
+            # link novo. Item anterior sem terminal é liberado p/ não
+            # segurar a fila p/ sempre.
+            self._liberar_buffer()
             self._ultima_etapa_faixa = {}
             self._provedor_letra_pendente = {}
 
@@ -2052,6 +2192,17 @@ class Atalho:
             fracao = progresso_bytes.fracao_maior()
             if fracao > 0:
                 etapa = f"Download {int(fracao * 100)}%"
+        if tela.explicitar_tipo and tela.nome:
+            # Tipo explícito só se couber com o nome INTEIRO (sem
+            # cortar o nome p/ dizer "Vídeo"): `[26/27] Timeless -
+            # Vídeo Pronto` cabe; nome longo/prefixo de fila volta à
+            # etapa comum, já com a numeração geral. O ✓ sai na forma
+            # explícita p/ caber sem sacrificar o nome.
+            base = etapa.removesuffix(" ✓")
+            explicita = f"Vídeo {base}"
+            inteiro = len(prefixo) + len(cabeca) + len(tela.nome) + len(explicita) + 4
+            if inteiro <= TITULO_MAX:
+                etapa = explicita
         fixo = len(prefixo) + len(cabeca) + len(etapa) + 4  # espaço + " - "
         orcamento_nome = TITULO_MAX - fixo
         if tela.nome and orcamento_nome >= 4:
@@ -2075,27 +2226,26 @@ class Atalho:
         return _corte_meio(etapa, TITULO_MAX)
 
     def _tela_escalonada(self, prefixo: str, agora: float) -> str:
-        """Tela atual da fila escalonada, avançando no tempo mínimo.
+        """Tela atual do buffer ordenado, avançando no tempo mínimo.
 
-        Intermediária atrasada (> `ATRASO_TELA_S`) com etapa mais nova
-        da mesma faixa atrás dela é coalescida (pulada); terminal
-        nunca pula. Sem fila, "" (quem chama cai no desenho de espera).
+        Passo a passo por item: a próxima tela só sai se for do item
+        incompleto mais antigo (ou de item anterior já encerrado,
+        drenando). Tela de item posterior fica no buffer enquanto o
+        anterior não termina -- mesmo que ele já tenha baixado em
+        paralelo -- e o banner fica na última etapa do item atual
+        (o anel/heartbeat segue pelo progresso real). Sem tela
+        liberada, "" (quem chama cai no desenho de espera).
         """
         if self._tela_atual is not None and agora - self._tela_desde < TELA_ETAPA_S:
             return self._formatar_tela_etapa(self._tela_atual, prefixo)
-        while self._telas_etapa:
-            proxima = self._telas_etapa[0]
-            atrasada = agora - proxima.criada > ATRASO_TELA_S
-            if (
-                atrasada
-                and not proxima.terminal
-                and any(
-                    outra.chave == proxima.chave and not outra.terminal for outra in self._telas_etapa[1:]
-                )
-            ):
-                self._telas_etapa.pop(0)  # coalescida pela mais recente
-                continue
-            break
+        if self._telas_etapa and self._itens_incompletos:
+            mais_antigo = min(self._itens_incompletos.values())
+            if self._telas_etapa[0].ordem > mais_antigo:
+                # Posterior esperando o anterior terminar/drenar:
+                # banner parado na etapa atual dele, sem intercalar.
+                if self._tela_atual is not None and self._tela_atual.ordem <= mais_antigo:
+                    return self._formatar_tela_etapa(self._tela_atual, prefixo)
+                return ""
         if self._telas_etapa:
             self._tela_atual = self._telas_etapa.pop(0)
             self._tela_desde = agora
@@ -2247,8 +2397,8 @@ class Atalho:
     def _drenar_terminais(self) -> None:
         """Encerramento: resultado pendente aparece antes de fechar.
 
-        Intermediária atrasada sai; Pronta/Já existia/Falha pendente
-        é enviada ao `progress` na ordem (devin #171: o último envio
+        Intermediária ainda no buffer sai; Pronta/Já existia/Falha
+        pendente é enviada ao `progress` na ordem do item (devin #171: o último envio
         único podia ser tomado por uma etapa anterior). Trabalho
         síncrono limitado (devin #171, 2ª rodada): playlist já baixada
         com centenas de resultados não faz centenas de chamadas nem
@@ -2259,6 +2409,7 @@ class Atalho:
         if self.delegando or self.travamento:
             return
         with self._trava:
+            self._liberar_buffer()  # encerrando: nada segura o buffer
             terminais = [tela for tela in self._telas_etapa if tela.terminal]
             if len(terminais) > DRENAR_TERMINAIS_MAX:
                 falhas = [tela for tela in terminais if tela.etapa == "Falha"]

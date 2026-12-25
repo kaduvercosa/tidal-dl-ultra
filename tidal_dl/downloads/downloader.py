@@ -862,11 +862,6 @@ async def _executar_job(indice: int, job: Callable[[], Awaitable[Any]]) -> Any:
     return await job()
 
 
-async def _resultado_pronto(resultado: Any) -> Any:
-    """Job já resolvido (ex.: vídeo sem destino): devolve o resultado."""
-    return resultado
-
-
 def _sem_marcador_pasta(nome: str) -> str:
     for prefixo in (MARK_IN_PROGRESS, MARK_INCOMPLETE):
         if nome.startswith(prefixo):
@@ -3326,6 +3321,7 @@ class Downloader:
         renomear_qualidade: bool = True,
         mostrar_capa: bool = True,
         lancamento: tuple[str, Any] = ("", ""),
+        posicao_geral: str = "",
     ) -> TrackResult:
         """Uma faixa dentro da árvore do núcleo (índice + vista por tarefa).
 
@@ -3350,6 +3346,8 @@ class Downloader:
             "baixando",
             lancamento_tipo=lancamento[0],
             lancamento_id=lancamento[1],
+            posicao_geral=posicao_geral,
+            tipo_item="faixa",
         )
         if self.settings.progress_json:
             emitir_progresso(
@@ -3380,6 +3378,7 @@ class Downloader:
                 mostrar_capa=mostrar_capa,
                 lancamento=lancamento,
                 indice=indice,
+                posicao_geral=posicao_geral,
             )
             # Linha de conclusão da árvore ganha a qualidade REAL da
             # faixa (sequencial e bloco paralelo), como métrica ao lado
@@ -3404,6 +3403,8 @@ class Downloader:
                 events.MOTIVO_EXISTENTE if result.skipped else result.error,
                 lancamento_tipo=lancamento[0],
                 lancamento_id=lancamento[1],
+                posicao_geral=posicao_geral,
+                tipo_item="faixa",
             )
             if self.settings.progress_json:
                 emitir_progresso(
@@ -3509,10 +3510,28 @@ class Downloader:
         mostrar_capa: bool = True,
         lancamento: tuple[str, Any] = ("", ""),
         indice: str = "",
+        posicao_geral: str = "",
     ) -> TrackResult:
         # Índice de exibição do chamador (playlist/misto): as etapas do
         # Atalho escalonado mostram a posição na coleção, não a do álbum.
+        # No álbum misto/retry, `posicao_geral` (áudio+vídeo da rodada)
+        # é o número do banner; o índice do terminal não muda.
         indice_etapa = indice or indice_da_faixa(track, album, total_tracks)
+
+        def _fase(fase: str, detalhe: str = "") -> None:
+            events.faixa_fase(
+                folder,
+                indice_etapa,
+                track.id,
+                track.full_title,
+                fase,
+                detalhe,
+                lancamento_tipo=lancamento[0],
+                lancamento_id=lancamento[1],
+                posicao_geral=posicao_geral,
+                tipo_item="faixa",
+            )
+
         requested_quality = (
             effective_quality(album, self.settings.quality)
             if requested_quality is None
@@ -3664,15 +3683,7 @@ class Downloader:
                 if self.settings.remux == "none":
                     ext = "mp4"
                 else:
-                    events.faixa_fase(
-                        folder,
-                        indice_etapa,
-                        track.id,
-                        track.full_title,
-                        "convertendo",
-                        lancamento_tipo=lancamento[0],
-                        lancamento_id=lancamento[1],
-                    )
+                    _fase("convertendo")
                     if not self._parallel:
                         ui.step(f"{ui.tree_mid()} Montando o arquivo FLAC final")
                     info = await self._remux_flac(tmp, remux_tmp)
@@ -3684,28 +3695,12 @@ class Downloader:
                 ext = "m4a"
 
             if cover and self.settings.embed_art:
-                events.faixa_fase(
-                    folder,
-                    indice_etapa,
-                    track.id,
-                    track.full_title,
-                    "capa",
-                    lancamento_tipo=lancamento[0],
-                    lancamento_id=lancamento[1],
-                )
+                _fase("capa")
             lyrics_plain, lrc, lyrics_source = "", None, ""
             lyrics_language, lyrics_bilingual = "unknown", False
             lyrics_auto_translation = False
             if self.settings.lyrics:
-                events.faixa_fase(
-                    folder,
-                    indice_etapa,
-                    track.id,
-                    track.full_title,
-                    "letra",
-                    lancamento_tipo=lancamento[0],
-                    lancamento_id=lancamento[1],
-                )
+                _fase("letra")
                 ui.search(f"Procurando letras: {label}")
                 # Resultado do prefetch lançado junto com o download;
                 # as linhas da árvore saem aqui, na mesma ordem de antes.
@@ -3743,36 +3738,11 @@ class Downloader:
                 # A tradução (automática) vem depois, sem apagar a
                 # tela do provedor/sincronia da fila.
                 if lrc or lyrics_plain:
-                    events.faixa_fase(
-                        folder,
-                        indice_etapa,
-                        track.id,
-                        track.full_title,
-                        "letra_sync" if lrc else "letra_sem_sync",
-                        detalhe=lyrics_source,
-                        lancamento_tipo=lancamento[0],
-                        lancamento_id=lancamento[1],
-                    )
+                    _fase("letra_sync" if lrc else "letra_sem_sync", lyrics_source)
                     if lyrics_auto_translation:
-                        events.faixa_fase(
-                            folder,
-                            indice_etapa,
-                            track.id,
-                            track.full_title,
-                            "traducao",
-                            lancamento_tipo=lancamento[0],
-                            lancamento_id=lancamento[1],
-                        )
+                        _fase("traducao")
                 else:
-                    events.faixa_fase(
-                        folder,
-                        indice_etapa,
-                        track.id,
-                        track.full_title,
-                        "sem_letra",
-                        lancamento_tipo=lancamento[0],
-                        lancamento_id=lancamento[1],
-                    )
+                    _fase("sem_letra")
                 if lrc:
                     ui.lyrics(
                         ui.tail(
@@ -3917,15 +3887,7 @@ class Downloader:
                         falhas.append(f"falha ao gravar .lrc ({exc})")
                 return qualidade, falhas, sem_mutagen
 
-            events.faixa_fase(
-                folder,
-                indice_etapa,
-                track.id,
-                track.full_title,
-                "tags",
-                lancamento_tipo=lancamento[0],
-                lancamento_id=lancamento[1],
-            )
+            _fase("tags")
             qualidade_real, falhas_pos, sem_mutagen = await executores.rodar("pos", _pos_unico)
             if sem_mutagen and not self._warned_tags:
                 ui.warn("mutagen não instalado: arquivos ficarão SEM tags (pip install mutagen)")
@@ -3933,15 +3895,7 @@ class Downloader:
             bit_depth, rate = qualidade_real.bits, qualidade_real.taxa_hz
 
             if self.settings.verify_after_download:
-                events.faixa_fase(
-                    folder,
-                    indice_etapa,
-                    track.id,
-                    track.full_title,
-                    "verificando",
-                    lancamento_tipo=lancamento[0],
-                    lancamento_id=lancamento[1],
-                )
+                _fase("verificando")
             if self.settings.verify_after_download and not await self._verificar_audio(staged_audio, label):
                 raise DownloadError("verificação de áudio falhou")
             if falhas_pos:
@@ -4574,10 +4528,21 @@ class Downloader:
                 ui.ok(f"Capa do álbum reutilizada nos vídeos · {cover_source or 'Tidal'}")
         jobs = []
         for video in unicos:
+            indice_video = ui.format_index(posicao[str(video.id)] + 1, len(videos))
             if video_preflight_error:
                 erro = f"Destino de vídeo indisponível para {video.full_title}: {video_preflight_error}"
                 ui.error(f"{erro} O vídeo não foi gravado.")
-                jobs.append(partial(_resultado_pronto, TrackResult(video.id, video.full_title, error=erro)))
+                jobs.append(
+                    partial(
+                        self._video_sem_destino,
+                        video,
+                        video_dir,
+                        erro,
+                        indice=indice_video,
+                        posicao_geral=indice_video,
+                        lancamento=("album", album.id),
+                    )
+                )
             else:
                 jobs.append(
                     partial(
@@ -4587,7 +4552,8 @@ class Downloader:
                         album=album,
                         cover=cover,
                         label=video.full_title,
-                        indice=ui.format_index(posicao[str(video.id)] + 1, len(videos)),
+                        indice=indice_video,
+                        posicao_geral=indice_video,
                     )
                 )
         inicio = time.monotonic()
@@ -5085,9 +5051,26 @@ class Downloader:
         # todo (posição original, faixa filtrada não renumera) e o
         # total vira o do álbum. DISCNUMBER/DISCTOTAL não mudam.
         continua = bool(getattr(self.settings, "continuous_track_numbers", False))
+        # Numeração geral do banner (Atalho): álbum misto e retry
+        # contam áudio+vídeo selecionados numa sequência só
+        # (`[26/27]`), com o denominador do anel. O índice do
+        # terminal/resumo não muda (faixa `[22/22]`, vídeo `[04/05]`
+        # fora da numeração das faixas). Álbum só-áudio/só-vídeo fora
+        # do retry mantém a numeração de sempre no banner.
+        audio_selecionadas = sum(1 for track in tracks if selecionado("faixa", track))
+        videos_selecionados = sum(1 for video in videos if selecionado("vídeo", video))
+        numeracao_geral = retry_mode or bool(audio_selecionadas and videos_selecionados)
+        posicao_atual = 0
+
+        def _posicao_geral() -> str:
+            nonlocal posicao_atual
+            posicao_atual += 1
+            return f"{posicao_atual}/{total_items}" if numeracao_geral else ""
+
         for _index, track in enumerate(tracks, start=1):
             if not selecionado("faixa", track):
                 continue
+            posicao_geral = _posicao_geral()
             base = self.track_basename(track, album, multi_disc=multi)
             sub = self._pasta_faixa(work, track, multi)
             jobs.append(
@@ -5121,16 +5104,29 @@ class Downloader:
                     ),
                     report_pasta=work,
                     numero=numero_do_report(track, album, fallback=posicoes.get(track.id)),
+                    posicao_geral=posicao_geral,
                 )
             )
             job_keys.append(("faixa", str(track.id)))
         for index, video in enumerate(videos, start=1):
             if not selecionado("vídeo", video):
                 continue
+            posicao_geral = _posicao_geral()
+            indice_video = ui.format_index(index, len(videos))
             if video_preflight_error:
                 erro = f"Destino de vídeo indisponível para {video.full_title}: {video_preflight_error}"
                 ui.error(f"{erro} O vídeo não foi gravado; o áudio do álbum continua normalmente.")
-                jobs.append(partial(_resultado_pronto, TrackResult(video.id, video.full_title, error=erro)))
+                jobs.append(
+                    partial(
+                        self._video_sem_destino,
+                        video,
+                        video_dir,
+                        erro,
+                        indice=indice_video,
+                        posicao_geral=posicao_geral,
+                        lancamento=("album", album.id),
+                    )
+                )
             else:
                 jobs.append(
                     partial(
@@ -5140,7 +5136,8 @@ class Downloader:
                         album=album,
                         cover=cover,
                         label=video.full_title,
-                        indice=ui.format_index(index, len(videos)),
+                        indice=indice_video,
+                        posicao_geral=posicao_geral,
                     )
                 )
             job_keys.append(("vídeo", str(video.id)))
@@ -6081,6 +6078,7 @@ class Downloader:
                 titulo_default=title,
                 id_default=identidade_playlist,
                 renomear_qualidade=bool(como_albuns),
+                posicao_geral=ui.format_index(index, total),
             )
 
         async def one(index: int, item: Track) -> TrackResult:
@@ -6122,6 +6120,7 @@ class Downloader:
                 label=item.full_title,
                 indice=ui.format_index(posicao_na_ordem[id(item)], total),
                 lancamento=(tipo, identidade_playlist),
+                posicao_geral=ui.format_index(posicao_na_ordem[id(item)], total),
             )
 
         jobs: list[Track | Video] = []
@@ -6435,6 +6434,7 @@ class Downloader:
                 label=video.full_title,
                 indice=ui.format_index(posicao[str(video.id)] + 1, len(videos)),
                 lancamento=(tipo, colecao_id),
+                posicao_geral=ui.format_index(posicao[str(video.id)] + 1, len(videos)),
             )
             for video in unicos
         ]
@@ -6503,6 +6503,36 @@ class Downloader:
         nome = f"{video.artist_names} - {video.full_title}{year} [TIDAL ID {video.id}]"
         return sanitize_component(nome)
 
+    async def _video_sem_destino(
+        self,
+        video: Video,
+        dest_dir: str,
+        erro: str,
+        *,
+        indice: str = "",
+        posicao_geral: str = "",
+        lancamento: tuple[str, Any] = ("", ""),
+    ) -> TrackResult:
+        """Vídeo que nem começa (destino indisponível): falha com evento.
+
+        Sem o terminal, o banner/Atalho não mostrava a Falha nem
+        contava a unidade -- o anel só fechava no fim do lançamento,
+        parado na penúltima unidade enquanto o resto terminava."""
+        events.faixa(
+            dest_dir,
+            indice,
+            video.id,
+            video.full_title,
+            video.artist_names,
+            "falha",
+            erro,
+            lancamento_tipo=lancamento[0],
+            lancamento_id=lancamento[1],
+            posicao_geral=posicao_geral,
+            tipo_item="video",
+        )
+        return TrackResult(video.id, video.full_title, error=erro)
+
     async def _download_video_one(
         self,
         video: Video,
@@ -6513,6 +6543,7 @@ class Downloader:
         label: Optional[str] = None,
         indice: str = "",
         lancamento: tuple[str, Any] = ("", ""),
+        posicao_geral: str = "",
     ) -> TrackResult:
         # Sem identidade explícita: vídeo do álbum é do álbum; avulso
         # é dele mesmo. Playlist só-vídeos passa ("playlist", uuid).
@@ -6531,6 +6562,8 @@ class Downloader:
             "baixando",
             lancamento_tipo=lancamento[0],
             lancamento_id=lancamento[1],
+            posicao_geral=posicao_geral,
+            tipo_item="video",
         )
         try:
             trava = self._video_locks.setdefault((os.path.abspath(dest_dir), str(video.id)), asyncio.Lock())
@@ -6543,6 +6576,7 @@ class Downloader:
                     label=label,
                     indice=indice,
                     lancamento=lancamento,
+                    posicao_geral=posicao_geral,
                 )
             result.indice = indice
             ui.finish_track_view(label, success=result.success)
@@ -6556,6 +6590,8 @@ class Downloader:
                 events.MOTIVO_EXISTENTE if result.skipped else result.error,
                 lancamento_tipo=lancamento[0],
                 lancamento_id=lancamento[1],
+                posicao_geral=posicao_geral,
+                tipo_item="video",
             )
             return result
         finally:
@@ -6572,6 +6608,7 @@ class Downloader:
         label: str = "",
         indice: str = "",
         lancamento: tuple[str, Any] = ("", ""),
+        posicao_geral: str = "",
     ) -> TrackResult:
         result = TrackResult(video.id, video.full_title)
         tmp = os.path.join(dest_dir, f"{TMP_PREFIX}{video.id}.video")
@@ -6725,6 +6762,8 @@ class Downloader:
                     "convertendo",
                     lancamento_tipo=lancamento[0],
                     lancamento_id=lancamento[1],
+                    posicao_geral=posicao_geral,
+                    tipo_item="video",
                 )
                 # TS sempre vira MP4, independente de ffmpeg e do
                 # --remux (que é do FLAC): remux em Python puro
@@ -6759,6 +6798,8 @@ class Downloader:
                     "tags",
                     lancamento_tipo=lancamento[0],
                     lancamento_id=lancamento[1],
+                    posicao_geral=posicao_geral,
+                    tipo_item="video",
                 )
                 try:
                     await executores.rodar(
