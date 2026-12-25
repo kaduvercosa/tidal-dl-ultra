@@ -147,7 +147,7 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _CONTROLE = re.compile(r"[\x00-\x1f\x7f]")
 _PREFIXO_VISUAL = re.compile(r"^[\s│├└┌┐┘┤┬┴┼─━═║╭╮╯╰▸▶►•|`+\-]+")
 _PREFIXO_TAG = re.compile(r"^\[[^\]]{1,3}\]\s*")
-_LINK_CONHECIDO = re.compile(r"/(album|track|playlist|video)/", re.IGNORECASE)
+_LINK_CONHECIDO = re.compile(r"/(album|track|playlist|mix|video)/", re.IGNORECASE)
 
 _SITUACOES_FINAIS = frozenset({"concluido", "pulada", "falha"})
 # Tipos que o downloader emite nos eventos (inglês, como a API do Tidal).
@@ -156,6 +156,7 @@ _ROTULOS = {
     "track": "Faixa",
     "faixa": "Faixa",
     "playlist": "Playlist",
+    "mix": "Mix",
     "video": "Vídeo",
 }
 
@@ -293,7 +294,7 @@ def adicionar_args(parser: Any) -> None:
 def esperados_de_fontes(fontes: Iterable[Any] | None) -> int:
     """Quantos lançamentos os links prometem, ou 0 se não dá para saber.
 
-    Só conta quando TODOS os itens são links de álbum, faixa ou playlist: uma
+    Só conta quando TODOS os itens são links de álbum, faixa, playlist ou mix: uma
     página de artista, gravadora ou um arquivo de lista rende um número que o
     programa só descobre durante o download.
     """
@@ -1492,7 +1493,7 @@ class Atalho:
         ativos = [item for item in self._lancs_do_link() if item.completo is None]
         if len(ativos) > 1 and total and self._paralelo():
             rotulos = {item.rotulo for item in ativos}
-            plural = {"Álbum": "álbuns", "Playlist": "playlists"}.get(
+            plural = {"Álbum": "álbuns", "Playlist": "playlists", "Mix": "mixes"}.get(
                 next(iter(rotulos)) if len(rotulos) == 1 else "", "itens"
             )
             base = f"{len(ativos)} {plural} · {prontas}/{total} faixas"
@@ -1873,6 +1874,7 @@ class Atalho:
         grupos: dict[str, list[_Lancamento]] = {
             "Álbum": [],
             "Playlist": [],
+            "Mix": [],
             "Faixa": [],
             "Vídeo": [],
         }
@@ -1921,6 +1923,7 @@ class Atalho:
         for rotulo, plural in (
             ("Álbum", "Álbuns"),
             ("Playlist", "Playlists"),
+            ("Mix", "Mixes"),
             ("Faixa", "Faixas avulsas"),
             ("Vídeo", "Vídeos"),
         ):
@@ -1966,6 +1969,7 @@ class Atalho:
         plurais = {
             "Álbum": "Álbuns",
             "Playlist": "Playlists",
+            "Mix": "Mixes",
             "Faixa": "Faixas avulsas",
             "Vídeo": "Vídeos",
         }

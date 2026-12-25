@@ -80,7 +80,7 @@ def test_album_inexistente_devolve_false(tmp_path):
 def test_tipo_desconhecido(tmp_path):
     sc, t = make(tmp_path)
     with pytest.raises(TidalDLException):
-        run(t.download_from_id(1, "mix"))
+        run(t.download_from_id(1, "genero"))
 
 
 def test_video_via_url_chama_download_video(tmp_path, monkeypatch):

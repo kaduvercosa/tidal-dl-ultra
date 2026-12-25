@@ -67,7 +67,7 @@ def test_chave_do_link(link, esperado):
     [
         "https://open.qobuz.com/mix/123",
         "https://tidal.com/browse/album/abc",
-        "https://tidal.com/browse/mix/123",
+        "https://tidal.com/browse/genero/123",
         "album/123",
         "texto solto",
         "",

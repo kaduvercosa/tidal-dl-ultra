@@ -18,7 +18,7 @@ from tidal_dl import utils as u
         ("tidal://album/55", ("album", "55")),
         ("https://tidal.com/browse/artist/77?x=1", ("artist", "77")),
         ("https://open.spotify.com/album/1", None),
-        ("https://tidal.com/browse/mix/abc", None),
+        ("https://tidal.com/browse/mix/abc", ("mix", "abc")),
         ("https://tidal.com/browse/album/abc", None),
         ("", None),
     ],

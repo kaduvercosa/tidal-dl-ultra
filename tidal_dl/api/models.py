@@ -393,6 +393,88 @@ class Playlist:
 
 
 @dataclass
+class Mix:
+    """Coleção ``pages/mix``: cabeçalho + itens na ordem da página.
+
+    A resposta v1 é uma página (``rows`` → ``modules``): o módulo do
+    cabeçalho traz ``mix`` (``id``/``title``/``subTitle``) e a lista vem
+    em ``pagedList.items`` de módulo ``TRACK_LIST``/``VIDEO_LIST`` (item
+    cru, como os clientes v1 leem) ou embrulhada ``{type, item}`` (o
+    mesmo embrulho dos itens de playlist/álbum). Módulo de outro tipo
+    sem item tipado não entra: prateleira de recomendação da página
+    não é conteúdo do mix, e campo que a API não mandou não se inventa.
+    """
+
+    id: str
+    title: str
+    subtitle: str = ""
+    items: list[Track | Video] = field(default_factory=list)
+
+    @property
+    def tracks(self) -> list[Track]:
+        return [item for item in self.items if isinstance(item, Track)]
+
+    @property
+    def videos(self) -> list[Video]:
+        return [item for item in self.items if isinstance(item, Video)]
+
+    @property
+    def duration(self) -> int:
+        return sum(item.duration or 0 for item in self.items)
+
+    @classmethod
+    def from_page(cls, d: dict, mix_id: str = "") -> "Mix":
+        pagina = d if isinstance(d, dict) else {}
+        modulos: list[dict] = []
+        for linha in pagina.get("rows") or []:
+            if isinstance(linha, dict):
+                modulos.extend(m for m in linha.get("modules") or [] if isinstance(m, dict))
+        cabecalho: dict = {}
+        for modulo in modulos:
+            bruto = modulo.get("mix")
+            if isinstance(bruto, dict) and bruto:
+                cabecalho = bruto
+                break
+        itens: list[Track | Video] = []
+        for modulo in modulos:
+            paginada = modulo.get("pagedList")
+            brutos = paginada.get("items") if isinstance(paginada, dict) else None
+            if not isinstance(brutos, list):
+                continue
+            tipo_modulo = str(modulo.get("type") or "").strip().upper()
+            padrao = ""
+            if tipo_modulo == "TRACK_LIST":
+                padrao = "track"
+            elif tipo_modulo in ("VIDEO_LIST", "VIDEO_PLAYLIST", "VIDEO_ROW"):
+                padrao = "video"
+            for entrada in brutos:
+                if not isinstance(entrada, dict):
+                    continue
+                tipo = padrao
+                cru = entrada
+                embrulhado = entrada.get("item")
+                tipo_entrada = str(entrada.get("type") or "").strip().lower()
+                if isinstance(embrulhado, dict) and tipo_entrada in ("track", "video"):
+                    tipo, cru = tipo_entrada, embrulhado
+                if tipo == "track":
+                    faixa = Track.from_dict(cru)
+                    if faixa.id:
+                        itens.append(faixa)
+                elif tipo == "video":
+                    video = Video.from_dict(cru)
+                    if video.id:
+                        itens.append(video)
+        titulo = str(cabecalho.get("title") or pagina.get("title") or "Mix").strip() or "Mix"
+        subtitulo = str(cabecalho.get("subTitle") or pagina.get("subTitle") or "").strip()
+        return cls(
+            id=str(cabecalho.get("id") or pagina.get("id") or mix_id or ""),
+            title=titulo,
+            subtitle=subtitulo,
+            items=itens,
+        )
+
+
+@dataclass
 class Page:
     """Uma página de resultado paginado (``items``/``totalNumberOfItems``)."""
 

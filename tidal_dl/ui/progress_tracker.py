@@ -205,21 +205,23 @@ def sigint_guard() -> Iterator[None]:
     Alguns runtimes iOS/a-Shell não entregam ``signal.raise_signal`` ao
     handler Python da mesma forma que CPython desktop. O handler é instalado
     normalmente; o polling de ``abort_event`` continua sendo o mecanismo
-    principal usado pelos downloads.
+    principal usado pelos downloads. Ao sair, o handler anterior volta
+    como estava (callable, ``SIG_DFL`` ou ``SIG_IGN``) -- só se o atual
+    ainda for o deste guard: troca feita dentro do bloco não é
+    atropelada.
     """
     abort_event.clear()
-    try:
-        original = signal.getsignal(signal.SIGINT)
-    except (ValueError, OSError, AttributeError):
-        original = signal.SIG_DFL
 
     def handler(_signum, _frame):
         abort_event.set()
         raise KeyboardInterrupt
 
+    original = None
     installed = False
     try:
-        signal.signal(signal.SIGINT, handler)
+        # O retorno do signal() é o anterior de verdade; getsignal com
+        # fallback SIG_DFL apagaria um SIG_IGN anterior na restauração.
+        original = signal.signal(signal.SIGINT, handler)
         installed = True
     except (ValueError, OSError, AttributeError):
         pass
@@ -228,7 +230,6 @@ def sigint_guard() -> Iterator[None]:
         yield
     finally:
         if installed:
-            try:
-                signal.signal(signal.SIGINT, original)
-            except (ValueError, OSError, TypeError):
-                pass
+            from tidal_dl.compatibilidade.plataforma import restaurar_handler_sinal
+
+            restaurar_handler_sinal(signal.SIGINT, handler, original)

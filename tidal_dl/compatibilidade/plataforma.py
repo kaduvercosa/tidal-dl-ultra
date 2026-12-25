@@ -8,6 +8,10 @@ ela é usada como veio (fonte única da regra); com núcleo anterior,
 vale a implementação local equivalente daqui.
 
 Exceções deliberadas, sempre na reserva local mesmo com o núcleo:
+``sinais_encerramento`` (o do núcleo restaura o handler anterior sem
+conferir se alguém trocou o handler dentro do bloco, atropelando a
+troca; aqui a restauração só acontece se o handler atual ainda for o
+nosso, inclusive quando o anterior é ``SIG_DFL``/``SIG_IGN``),
 ``ajustar_caminho_total`` (no núcleo, o corte forçado de componente
 multibyte com ponto preserva a "extensão" longa e nunca encolhe o
 componente -- laço infinito que travou a suíte do qobuz no PR #92) e
@@ -914,6 +918,30 @@ def notificar(
     return getattr(resultado, "returncode", 1) == 0
 
 
+def restaurar_handler_sinal(numero: int, nosso: Any, anterior: Any) -> bool:
+    """Restaura ``anterior`` só se o handler atual ainda for ``nosso``.
+
+    Troca feita dentro do bloco (outro guard, biblioteca, usuário)
+    nunca é atropelada pela restauração. ``anterior`` pode ser
+    callable, ``SIG_DFL`` ou ``SIG_IGN`` -- os três voltam como
+    estavam. ``None`` (handler instalado fora do Python, que
+    ``signal.signal`` não aceita de volta) cai p/ ``SIG_DFL``: deixar
+    o nosso instalado vazaria o guard p/ o resto do processo.
+    Fora da thread principal/sem o sinal, devolve False sem levantar.
+    """
+    try:
+        atual = signal.getsignal(numero)
+    except (ValueError, OSError, AttributeError):
+        return False
+    if atual is not nosso:
+        return False
+    try:
+        signal.signal(numero, signal.SIG_DFL if anterior is None else anterior)
+    except (ValueError, OSError, AttributeError, TypeError):
+        return False
+    return True
+
+
 @contextlib.contextmanager
 def sinais_encerramento(
     callback: Callable[[int], None],
@@ -923,12 +951,11 @@ def sinais_encerramento(
     """SIGTERM/SIGINT chamam ``callback(sinal)`` durante o bloco.
 
     Fora da thread principal vira no-op; restaura os handlers
-    anteriores ao sair, mesmo com exceção.
+    anteriores ao sair, mesmo com exceção -- sem atropelar troca de
+    handler feita dentro do bloco (ver ``restaurar_handler_sinal``).
+    Sempre a reserva local, mesmo com o núcleo: a versão dele ainda
+    restaura sem conferir a troca.
     """
-    if _nucleo is not None:
-        with _nucleo.sinais_encerramento(callback, sinais=sinais):
-            yield
-        return
     alvos = list(sinais) if sinais is not None else [signal.SIGTERM, signal.SIGINT]
     if threading.current_thread() is not threading.main_thread():
         yield
@@ -945,8 +972,7 @@ def sinais_encerramento(
         yield
     finally:
         for numero, anterior in anteriores.items():
-            with contextlib.suppress(OSError, ValueError):
-                signal.signal(numero, anterior)
+            restaurar_handler_sinal(numero, _handler, anterior)
 
 
 def exemplos_hooks() -> str:
@@ -1134,6 +1160,7 @@ __all__ = [
     "preparar_terminal",
     "resolver_colisao",
     "resolver_executavel",
+    "restaurar_handler_sinal",
     "rotulo_dispositivo",
     "sinais_encerramento",
     "texto_sem_segredos",

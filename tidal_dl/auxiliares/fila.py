@@ -155,7 +155,7 @@ BATIMENTO_S = 5.0  # de quanto em quanto tempo o consumidor renova a marca
 _LINK = re.compile(
     r"^(?:https?://(?:www\.|listen\.)?tidal\.com/(?:browse/)?"
     r"(?:album/\d+/)?|tidal://)"
-    r"(album|track|playlist|artist|video)/([0-9A-Za-z-]+)",
+    r"(album|track|playlist|artist|mix|video)/([0-9A-Za-z_-]+)",
     re.IGNORECASE,
 )
 _TIPOS = {
@@ -163,6 +163,7 @@ _TIPOS = {
     "track": "Faixa",
     "playlist": "Playlist",
     "artist": "Artista",
+    "mix": "Mix",
     "video": "Vídeo",
 }
 
@@ -199,8 +200,8 @@ def chave_do_link(link: str) -> tuple[str, str] | None:
     if achado is None:
         return None
     tipo, ident = achado.group(1).lower(), achado.group(2)
-    if tipo != "playlist" and not ident.isdigit():
-        return None  # só playlist tem id não numérico (UUID)
+    if tipo not in ("playlist", "mix") and not ident.isdigit():
+        return None  # playlist (UUID) e mix (id opaco) não são numéricos
     return tipo, ident
 
 
@@ -266,6 +267,8 @@ _ENDPOINT = {
     "playlist": "playlists",
     "artist": "artists",
     "video": "videos",
+    # mix não tem /mixes/{id}: o nome vem da página pages/mix?mixId=
+    "mix": "pages/mix",
 }
 _ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 _CONTROLE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
@@ -830,6 +833,17 @@ def _nome_da_resposta(tipo: str, dados: Any) -> str:
 
     if tipo == "artist":
         return titulo_puro(dados.get("name"))
+    if tipo == "mix":
+        # Página pages/mix: título no módulo do cabeçalho (mix.title)
+        # ou no topo da página; subtítulo não vira artista inventado.
+        for linha in dados.get("rows") or []:
+            if not isinstance(linha, dict):
+                continue
+            for modulo in linha.get("modules") or []:
+                cabecalho = modulo.get("mix") if isinstance(modulo, dict) else None
+                if isinstance(cabecalho, dict) and cabecalho.get("title"):
+                    return titulo_puro(cabecalho["title"])
+        return titulo_puro(dados.get("title"))
     titulo = titulo_puro(dados.get("title"))
     versao = _texto_puro(dados.get("version"), 80)
     if titulo and versao and versao.lower() not in titulo.lower():
@@ -904,8 +918,14 @@ def _buscar_nome_api(
         return fim - time.monotonic()
 
     def consultar(access_token: str, country: str, timeout: float) -> Any:
-        consulta = urllib.parse.urlencode({"countryCode": country})
-        url = f"{API_BASE}/{_ENDPOINT[tipo]}/{ident}?{consulta}"
+        if tipo == "mix":
+            consulta = urllib.parse.urlencode(
+                {"mixId": ident, "deviceType": "BROWSER", "countryCode": country}
+            )
+            url = f"{API_BASE}/{_ENDPOINT[tipo]}?{consulta}"
+        else:
+            consulta = urllib.parse.urlencode({"countryCode": country})
+            url = f"{API_BASE}/{_ENDPOINT[tipo]}/{ident}?{consulta}"
         cabecalhos = {"User-Agent": "Mozilla/5.0"}
         if access_token:
             cabecalhos["Authorization"] = f"Bearer {access_token}"
@@ -3303,7 +3323,7 @@ def _texto_adicao(adicao: Adicao, nome: str = "") -> str:
     rotulo = rotulo_com_nome(adicao.link, nome)
     if adicao.resultado == "invalido":
         return (
-            "Link não reconhecido: só álbum, faixa, playlist, artista, "
+            "Link não reconhecido: só álbum, faixa, playlist, mix, artista, "
             f"vídeo ou gravadora do Tidal ou do Qobuz.\n{link_curto(adicao.link)}"
         )
     if adicao.resultado == "repetido":
@@ -3554,7 +3574,7 @@ def _comando_adicionar(
             if chave_geral(link) is None:
                 invalido = True
                 linhas.append(
-                    "Link não reconhecido: só álbum, faixa, playlist, artista, "
+                    "Link não reconhecido: só álbum, faixa, playlist, mix, artista, "
                     f"vídeo ou gravadora do Tidal ou do Qobuz.\n{link_curto(link)}"
                 )
             else:

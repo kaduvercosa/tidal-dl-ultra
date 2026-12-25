@@ -549,13 +549,14 @@ def truncate_name(name: str, budget: int = OK_MAX_CHARACTER_LENGTH, ext: str = "
 # URLs do Tidal
 # ---------------------------------------------------------------------------
 
-_URL_RE = re.compile(r"(?:^|/)(album|track|playlist|artist|mix|video|v)/([0-9A-Za-z-]+)", re.IGNORECASE)
+_URL_RE = re.compile(r"(?:^|/)(album|track|playlist|artist|mix|video|v)/([0-9A-Za-z_-]+)", re.IGNORECASE)
 
 
 def parse_url(url: str) -> Optional[tuple[str, str]]:
     """``https://tidal.com/browse/album/123`` -> ``("album", "123")``.
 
-    Aceita tidal.com, listen.tidal.com, ``tidal://album/123`` e links com
+    Aceita tidal.com, listen.tidal.com, ``tidal://album/123``, mix com
+    ou sem ``/browse/`` (``/mix/<id>``, ``/browse/mix/<id>``) e links com
     ``/track/456`` no fim (nesse caso o alvo é a FAIXA). None se não reconhecer.
     """
     url = (url or "").strip()
@@ -581,9 +582,8 @@ def parse_url(url: str) -> Optional[tuple[str, str]]:
     kind = kind.lower()
     if kind == "v":
         kind = "video"
-    if kind == "mix":
-        return None
-    if kind != "playlist" and not ident.isdigit():
+    # Playlist (UUID) e mix (id opaco) não são numéricos; o resto é.
+    if kind not in ("playlist", "mix") and not ident.isdigit():
         return None
     return kind, ident
 
