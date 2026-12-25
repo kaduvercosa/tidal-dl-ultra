@@ -547,6 +547,13 @@ def test_registrar_falho_filtro_de_data_e_outro_pedido(f):
     assert fila.selecao_das_flags(["-b", "lista.txt"]) == fila.selecao_das_flags(["--blacklist=lista.txt"])
     assert f.adicionar(artista, flags=["-s"]).resultado == "novo"
     assert f.adicionar(artista, flags=["--smart-discography"]).resultado == "repetido"
+    # Escalar repetida: último valor vence (devin PR #171) — ordem
+    # invertida com valores diferentes é outro pedido.
+    assert fila.selecao_das_flags(["-b", "a.txt", "--blacklist=b.txt"]) == frozenset({"--blacklist=b.txt"})
+    assert fila.selecao_das_flags(["-b", "b.txt", "--blacklist=a.txt"]) == frozenset({"--blacklist=a.txt"})
+    assert f.adicionar(ALBUM, flags=["-b", "a.txt", "--blacklist=b.txt"]).resultado == "novo"
+    assert f.adicionar(ALBUM, flags=["-b", "b.txt", "--blacklist=a.txt"]).resultado == "novo"
+    assert f.adicionar(ALBUM, flags=["--blacklist=b.txt"]).resultado == "repetido"
 
 
 def test_registrar_falho_selecao_distinta_e_outro_pedido(f):

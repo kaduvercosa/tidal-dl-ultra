@@ -244,16 +244,20 @@ FLAGS_SELECAO = frozenset(
 )
 # Seleção com valor: o valor faz parte da identidade (`--since 2024`
 # e `--since=2025` são pedidos distintos; sem valor, só o nome).
-FLAGS_SELECAO_COM_VALOR = frozenset({"--since", "--before", "--filter-label", "--blacklist", "-b"})
+FLAGS_SELECAO_COM_VALOR = frozenset({"--since", "--before", "--filter-label", "--blacklist"})
 
 
 def selecao_das_flags(flags: Iterable[str]) -> frozenset[str]:
     """Seleção efetiva das flags guardadas (só as que mudam o conteúdo).
 
     Aceita as formas `--since=2024` e `--since 2024`; o valor entra
-    normalizado como `--since=2024` nas duas.
+    normalizado como `--since=2024` nas duas. Apelidos normalizam
+    (`-s`/`--smart-discography`, `-b`/`--blacklist`) e opção escalar
+    repetida vale pelo ÚLTIMO valor, como no argparse — `-b a
+    --blacklist b` e a ordem invertida são pedidos distintos.
     """
     selecao: set[str] = set()
+    com_valor: dict[str, str] = {}
     tokens = [str(flag) for flag in flags]
     apelidos = {"-s": "--smart-discography", "-b": "--blacklist"}
     indice = 0
@@ -264,14 +268,14 @@ def selecao_das_flags(flags: Iterable[str]) -> frozenset[str]:
             selecao.add(nome)
         elif nome in FLAGS_SELECAO_COM_VALOR:
             if sep:
-                selecao.add(f"{nome}={valor}")
+                com_valor[nome] = f"{nome}={valor}"
             elif indice + 1 < len(tokens) and not tokens[indice + 1].startswith("-"):
-                selecao.add(f"{nome}={tokens[indice + 1]}")
+                com_valor[nome] = f"{nome}={tokens[indice + 1]}"
                 indice += 1
             else:
-                selecao.add(nome)
+                com_valor[nome] = nome
         indice += 1
-    return frozenset(selecao)
+    return frozenset(selecao | set(com_valor.values()))
 
 
 def programa_do_link(link: str) -> str | None:
