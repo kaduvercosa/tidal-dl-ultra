@@ -664,6 +664,14 @@ def _eh_batch(comando: Sequence[str]) -> bool:
     )
 
 
+def _fechar_fluxos(proc: Any) -> None:
+    """Fecha stdout/stderr do filho (pipe aberto vazava ResourceWarning)."""
+    for fluxo in (getattr(proc, "stdout", None), getattr(proc, "stderr", None)):
+        if fluxo is not None:
+            with contextlib.suppress(OSError, ValueError):
+                fluxo.close()
+
+
 def executar_sync(
     argv: Sequence[str],
     *,
@@ -735,9 +743,11 @@ def executar_sync(
         _encerrar_sync(proc, comando, prazo_encerrar)
         for fio in fios:
             fio.join(timeout=1)
+        _fechar_fluxos(proc)
         raise
     for fio in fios:
         fio.join(timeout=5)
+    _fechar_fluxos(proc)
     return ResultadoExecucao(
         returncode=proc.returncode,
         stdout=buf_saida.bytes(),

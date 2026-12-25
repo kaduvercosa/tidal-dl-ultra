@@ -23,6 +23,7 @@ import hashlib
 import hmac
 import json
 import types
+from pathlib import Path
 
 import pytest
 from tidal_dl.commands import build_parser
@@ -231,7 +232,7 @@ def test_config_get_set_completar_e_show_sem_segredos(tmp_path, capsys, monkeypa
     assert acao(acao="get", chave="rescan") == 0
     assert "plex" in capsys.readouterr().out
     assert acao(acao="completar") == 0
-    texto = open(cfg_file, encoding="utf-8").read()
+    texto = Path(cfg_file).read_text(encoding="utf-8")
     for chave in VISIVEIS:
         assert f"{chave} =" in texto
     for chave in ("webhook_secret", "ntfy", "ntfy_token", "jellyfin_api_key"):

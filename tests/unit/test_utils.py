@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from pathlib import Path
 
 import pytest
 
@@ -138,7 +139,7 @@ def test_retry_async_respeita_retry_after():
 def test_atomic_write_e_leftovers(tmp_path):
     p = str(tmp_path / "sub" / "a.txt")
     u.atomic_write_text(p, "oi", mode=0o600)
-    assert open(p, encoding="utf-8").read() == "oi"
+    assert Path(p).read_text(encoding="utf-8") == "oi"
     (tmp_path / "~tmp_1.part").write_bytes(b"x")
     assert u.clean_leftovers(str(tmp_path), "~tmp_") == 1
 

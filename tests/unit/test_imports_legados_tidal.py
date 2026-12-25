@@ -37,9 +37,11 @@ def test_loader_do_alias_cumpre_a_interface_do_runpy():
     spec = importlib.util.find_spec(ALIAS)
     assert spec is not None and spec.loader is not None
     loader = spec.loader
-    assert loader.is_package(ALIAS) is False
-    assert loader.get_code(ALIAS) is not None
-    assert "def main" in (loader.get_source(ALIAS) or "")
+    # Mesmo objeto do canônico: o spec restaurado é o canônico, e o
+    # loader dele cumpre a interface do runpy pelo nome canônico.
+    assert loader.is_package(spec.name) is False
+    assert loader.get_code(spec.name) is not None
+    assert "def main" in (loader.get_source(spec.name) or "")
 
 
 def test_python_dash_m_pelo_alias_legado(tmp_path):

@@ -18,6 +18,7 @@ import json
 import os
 import time
 import urllib.error
+from pathlib import Path
 
 import pytest
 
@@ -262,7 +263,7 @@ def test_nomes_dos_links_dedup_orcamento_e_cache(f, monkeypatch):
     assert "tempo esgotado" in fila.ultimo_erro()
     # Nome real gravado uma vez no cache compartilhado.
     assert f.nome_no_cache(ALBUM) == "Artista — Disco"
-    gravado = json.load(open(os.path.join(f.dir, "nomes.json"), encoding="utf-8"))
+    gravado = json.loads(Path(os.path.join(f.dir, "nomes.json")).read_text(encoding="utf-8"))
     assert gravado["tidal:album:123"] == "Artista — Disco"
 
 

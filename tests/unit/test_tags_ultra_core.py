@@ -8,6 +8,7 @@ do Qobuz (IDs e link tags) atravessa o caminho/comando do tidal sem perda.
 import asyncio
 import hashlib
 import struct
+from pathlib import Path
 from types import SimpleNamespace
 
 import mutagen.id3 as id3
@@ -274,10 +275,10 @@ def test_link_tag_tidal_orfa_sai_na_normalizacao(tmp_path):
 
 def test_dry_run_mostra_e_nao_altera(arquivo):
     _semear_qobuz(arquivo)
-    antes = hashlib.sha256(open(arquivo, "rb").read()).hexdigest()
+    antes = hashlib.sha256(Path(arquivo).read_bytes()).hexdigest()
     resultado = processar_arquivo(arquivo, dry_run=True, settings=MULTI)
     assert resultado.mudancas  # ARTIST seria quebrado
-    assert hashlib.sha256(open(arquivo, "rb").read()).hexdigest() == antes
+    assert hashlib.sha256(Path(arquivo).read_bytes()).hexdigest() == antes
     assert ler_tags(arquivo, VOCAB_QOBUZ)["ARTIST"] == ["A, B"]
 
 
@@ -294,7 +295,7 @@ def test_cmd_tags_varre_pasta_e_ignora_mp4(tmp_path, capsys):
         _semear_qobuz(criar(tmp_path / f"faixa.{ext}"))
     video = m4a_minimo(tmp_path / "video.mp4")
     (tmp_path / "notas.txt").write_text("nada")
-    bytes_video = open(video, "rb").read()
+    bytes_video = Path(video).read_bytes()
     args = SimpleNamespace(DIR=str(tmp_path), dry_run=False, limit=None)
     assert asyncio.run(cmd_tags(args, directory=str(tmp_path), settings=MULTI)) == 0
     out = capsys.readouterr().out
@@ -303,7 +304,7 @@ def test_cmd_tags_varre_pasta_e_ignora_mp4(tmp_path, capsys):
         lidas = ler_tags(str(tmp_path / f"faixa.{ext}"), VOCAB_QOBUZ)
         assert lidas["ARTIST"] == ["A", "B"]
         assert lidas["QOBUZ_APP_TRACK_URL"] == ["https://open.qobuz.com/track/555"]
-    assert open(video, "rb").read() == bytes_video
+    assert Path(video).read_bytes() == bytes_video
 
 
 def test_cmd_tags_dry_run_e_pasta_inexistente(tmp_path, capsys):

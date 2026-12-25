@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 
 import pytest
 from tidal_dl.auth import Credentials, CredentialStore
@@ -291,7 +292,7 @@ def test_config_invalido_retorna_2(tmp_path):
     import os
 
     os.makedirs(os.path.dirname(cfg), exist_ok=True)
-    open(cfg, "w", encoding="utf-8").write("[tidal]\nquality = 9\n")
+    Path(cfg).write_text("[tidal]\nquality = 9\n", encoding="utf-8")
     assert run(["dl", "https://tidal.com/browse/album/1"]) == 2
 
 

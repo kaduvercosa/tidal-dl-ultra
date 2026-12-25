@@ -10,6 +10,7 @@ import builtins
 import os
 import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -78,7 +79,7 @@ def test_fluxo_completo_pulando_login(tmp_path, monkeypatch, capsys):
     # Pastas criadas na hora e config completo, sem marca de retomada.
     assert (tmp_path / "TidalDownloads").is_dir()
     assert (tmp_path / "TIDAL Vídeos").is_dir()
-    cfg = open(paths["config_file"], encoding="utf-8").read()
+    cfg = Path(paths["config_file"]).read_text(encoding="utf-8")
     assert "accent_color = 95;168;211" in cfg
     assert assistente.CHAVE_INCOMPLETO not in cfg
 
@@ -128,7 +129,7 @@ def test_login_pkce_embutido_com_armazenamento(tmp_path, monkeypatch, capsys):
     assert "Login:      usuário 123456 · país BR" in out
     creds = CredentialStore(paths["credentials_file"]).load()
     assert creds is not None and creds.auth_method == "pkce"
-    cfg = open(paths["config_file"], encoding="utf-8").read()
+    cfg = Path(paths["config_file"]).read_text(encoding="utf-8")
     assert "disable_keyring = true" in cfg
 
 
@@ -173,7 +174,7 @@ def test_interrupcao_apos_cor_retoma_sem_repetir(tmp_path, monkeypatch, capsys):
     assert "Configuração interrompida" in out
     # Cor gravada e marca na etapa 2.
     assert assistente.etapa_pendente(paths["config_file"]) == 2
-    cfg = open(paths["config_file"], encoding="utf-8").read()
+    cfg = Path(paths["config_file"]).read_text(encoding="utf-8")
     assert "accent_color = 95;168;211" in cfg
 
     # Retomada: sem etapa 1, direto ao login (pulado) e ao resto.

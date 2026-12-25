@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -83,7 +84,7 @@ def atualizar_caminho(
     if not os.path.isfile(path):
         return 0
     _garantir_schema(path)
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         cursor = conn.execute(
             "UPDATE downloads SET saved_path=? WHERE id=? AND media_type=? AND saved_path=?",
             (caminho_novo, str(item_id), media_type, caminho_antigo),
@@ -191,7 +192,7 @@ def caminhos_baixados(path: str, item_ids: Any, media_type: str = "track") -> di
         }
     _garantir_schema(path)
     achados: dict[str, tuple[int, str]] = {}
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn, conn:
         for inicio in range(0, len(ids), 500):
             bloco = ids[inicio : inicio + 500]
             marcas = ", ".join("?" for _ in bloco)
@@ -254,7 +255,7 @@ def mark_downloaded_lote(path: str, registros: list[dict[str, Any]]) -> None:
             grupos.append((colunas, [parametros]))
 
     def gravar() -> None:
-        with sqlite3.connect(path) as conn:
+        with closing(sqlite3.connect(path)) as conn, conn:
             for colunas, parametros in grupos:
                 todas = ["id", "media_type", "quality", *colunas]
                 marcas = ", ".join("?" for _ in todas)

@@ -1439,25 +1439,25 @@ class Downloader:
             await self._descarregar_report()
             await self._descarregar_indice()
 
-    async def _com_aux(self, coro: Any) -> Any:
-        """Roda busca auxiliar (letra/gênero/MB/capa) dentro do orçamento."""
+    async def _com_aux(self, fabrica: Callable[[], Any]) -> Any:
+        """Roda busca auxiliar (letra/gênero/MB/capa) dentro do orçamento.
+
+        Recebe a FÁBRICA da coroutine, não a coroutine pronta: ela só
+        nasce depois da vaga. Tarefa cancelada antes de começar (ou
+        esperando vaga) não deixa coroutine criada sem await --
+        era o RuntimeWarning "coroutine was never awaited" de
+        `buscar_letra`/`_genero_vigiado` quando o download falhava
+        antes de o prefetch rodar.
+        """
         sem = self._sem_aux
         if sem is None:
-            return await coro
-        comecou = False
+            return await fabrica()
+        async with vigiar_async("aguardando vaga", motivo="aguardando_vaga"):
+            await sem.acquire()
         try:
-            async with vigiar_async("aguardando vaga", motivo="aguardando_vaga"):
-                await sem.acquire()
-            comecou = True
-            try:
-                return await coro
-            finally:
-                sem.release()
+            return await fabrica()
         finally:
-            if not comecou:
-                # Cancelado esperando vaga: fecha a coroutine p/ não
-                # vazar "coroutine was never awaited".
-                coro.close()
+            sem.release()
 
     def _orcamento_janela(self) -> int:
         """Bytes prontos esperando escrita, por faixa (DASH/HLS).
@@ -3582,7 +3582,7 @@ class Downloader:
         # a consulta de ~1 s/faixa não soma ao tempo da faixa.
         mb_task = None
         if getattr(self.settings, "musicbrainz", False) and track.isrc:
-            mb_task = asyncio.ensure_future(self._com_aux(self._musicbrainz_ids(track, album)))
+            mb_task = asyncio.ensure_future(self._com_aux(lambda: self._musicbrainz_ids(track, album)))
         # Prefetch de letra/gênero junto com o download (lançado após
         # resolver o stream, consumido no pós): a rede sequencial da
         # letra/gênero não ocupa mais a vaga de pós-processamento.
@@ -3643,14 +3643,16 @@ class Downloader:
                             fallback=self.settings.lyrics_fallback,
                         )
 
-                letra_task = asyncio.ensure_future(self._com_aux(buscar_letra()))
+                letra_task = asyncio.ensure_future(self._com_aux(buscar_letra))
             # Gênero só entra nas tags de FLAC/M4A (DASH FLAC com
             # remux=none sai MP4 sem tags): prefetch só nesses casos.
             if not getattr(self.settings, "no_genre_tag", False) and not (
                 stream.is_dash and stream.is_flac and self.settings.remux == "none"
             ):
                 genero_task = asyncio.ensure_future(
-                    self._com_aux(self._genero_vigiado(self._genre_lookup.enrich(track, album), track.title))
+                    self._com_aux(
+                        lambda: self._genero_vigiado(self._genre_lookup.enrich(track, album), track.title)
+                    )
                 )
             inicio = time.monotonic()
             size = await self._download_stream(
@@ -4010,14 +4012,22 @@ class Downloader:
             ui.error(f"{label}: {result.error}")
             logger.debug("falha em %s", track.id, exc_info=True)
         finally:
-            if mb_task is not None and not mb_task.done():
-                mb_task.cancel()
-            for tarefa_prefetch in (letra_task, genero_task):
-                if tarefa_prefetch is None:
-                    continue
-                if not tarefa_prefetch.done():
-                    tarefa_prefetch.cancel()
-                elif not tarefa_prefetch.cancelled():
+            # Prefetch não consumido (download falhou/cancelou) é
+            # cancelado E aguardado: tarefa pendente esquecida vazava
+            # "coroutine was never awaited"/"Task was destroyed".
+            # Shield p/ o cancelamento de fora não interromper a
+            # limpeza; exceção do prefetch não muda o desfecho.
+            pendentes = [
+                tarefa
+                for tarefa in (mb_task, letra_task, genero_task)
+                if tarefa is not None and not tarefa.done()
+            ]
+            for tarefa in pendentes:
+                tarefa.cancel()
+            if pendentes:
+                await asyncio.shield(asyncio.gather(*pendentes, return_exceptions=True))
+            for tarefa_prefetch in (mb_task, letra_task, genero_task):
+                if tarefa_prefetch is not None and tarefa_prefetch.done() and not tarefa_prefetch.cancelled():
                     # Download falhou antes do consumo: recupera a
                     # exceção p/ não vazar "never retrieved" no log;
                     # o desfecho da faixa é o erro do download.
@@ -6017,7 +6027,7 @@ class Downloader:
                 if tarefa_capa is None:
                     tarefa_capa = asyncio.ensure_future(
                         self._com_aux(
-                            self._capa_com_origem(
+                            lambda album=album, item=item, grupo=grupo: self._capa_com_origem(
                                 album,
                                 self.settings.embedded_art_size,
                                 track=item,

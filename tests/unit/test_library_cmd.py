@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sqlite3
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -153,7 +154,7 @@ def test_library_review_json_e_somente_leitura(tmp_path, monkeypatch, capsys):
 
 def test_catalogo_de_review_abre_sqlite_em_modo_so_leitura(tmp_path):
     database = tmp_path / "biblioteca local.db"
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("CREATE TABLE albums (source TEXT, artist TEXT, title TEXT)")
         connection.execute("INSERT INTO albums VALUES ('tidal', 'Artista', 'Álbum')")
     original = database.read_bytes()
@@ -172,7 +173,7 @@ def test_library_review_compara_catalogo_sem_aplicar(tmp_path, monkeypatch, caps
     audio = tmp_path / "01.flac"
     audio.write_bytes(b"fixture")
     database = tmp_path / "library.db"
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("CREATE TABLE albums (source TEXT, artist TEXT, title TEXT)")
     original = database.read_bytes()
     monkeypatch.setattr(

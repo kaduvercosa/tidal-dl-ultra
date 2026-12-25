@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import re
 import struct
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -175,7 +176,7 @@ def test_tags_converge_sem_regravar_cover_source(tmp_path, capsys, monkeypatch):
     lidas = ler_tags(path, vocabulario_tidal())
     assert lidas["TITLE"] == ["Faixa Nova"]
     assert lidas["COVER_SOURCE"] == ["Apple/iTunes"]  # capa mantida
-    bytes_antes = open(path, "rb").read()
+    bytes_antes = Path(path).read_bytes()
 
     # Segunda execução: nada muda, nada regrava, sem diff fantasma.
     gravacoes = []
@@ -193,22 +194,22 @@ def test_tags_converge_sem_regravar_cover_source(tmp_path, capsys, monkeypatch):
     assert re.search(r"Regravados\s*:\s*0\b", saida)
     assert re.search(r"Atualizados\s*:\s*0\b", saida)
     assert gravacoes == []
-    assert open(path, "rb").read() == bytes_antes
+    assert Path(path).read_bytes() == bytes_antes
 
 
 def test_normalizacao_local_sem_mudanca_nao_regrava(tmp_path):
     path = _flac_minimo(tmp_path / "a.flac")
     gravar_tags(path, {"TITLE": "Faixa", "COVER_SOURCE": "Apple/iTunes"}, vocabulario=vocabulario_tidal())
-    bytes_antes = open(path, "rb").read()
+    bytes_antes = Path(path).read_bytes()
     resultado = processar_arquivo(path)
     assert resultado.mudancas == []
     assert resultado.gravado is False
-    assert open(path, "rb").read() == bytes_antes
+    assert Path(path).read_bytes() == bytes_antes
 
 
 def test_covers_only_sem_troca_nao_regrava_nem_diz_regravado(tmp_path, capsys):
     path = _semear(_flac_minimo(tmp_path / "faixa.flac"))
-    bytes_antes = open(path, "rb").read()
+    bytes_antes = Path(path).read_bytes()
 
     async def buscador(album, track):
         return None, None, "nenhum candidato", "not_found"
@@ -226,7 +227,7 @@ def test_covers_only_sem_troca_nao_regrava_nem_diz_regravado(tmp_path, capsys):
     saida = ANSI.sub("", capsys.readouterr().out)
     assert "regravado" not in saida
     assert re.search(r"Regravados\s*:\s*0\b", saida)
-    assert open(path, "rb").read() == bytes_antes
+    assert Path(path).read_bytes() == bytes_antes
     assert ler_tags(path)["COVER_SOURCE"] == ["Apple/iTunes"]
 
 

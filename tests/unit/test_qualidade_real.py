@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import re
+from pathlib import Path
 
 import fakes
 import pytest
@@ -144,15 +145,17 @@ def test_album_uniforme_24_96(tmp_path, capsys):
     assert payload["quality"]["quality_tag"] == "FLAC 24/96"
     assert payload["quality"]["misto"] is False
     assert [t["quality"]["bit_depth"] for t in payload["tracks"]] == [24, 24]
-    report = json.load(open(os.path.join(res.folder, ".report.json"), encoding="utf-8"))
+    report = json.loads(Path(os.path.join(res.folder, ".report.json")).read_text(encoding="utf-8"))
     assert report["qualidade"]["quality_tag"] == "FLAC 24/96"
     assert report["faixas"][0]["qualidade"]["sampling_rate"] == 96
     indice = [
         json.loads(linha)
-        for linha in open(os.path.join(os.path.dirname(sc.db), "collection_index.jsonl"), encoding="utf-8")
+        for linha in Path(os.path.join(os.path.dirname(sc.db), "collection_index.jsonl"))
+        .read_text(encoding="utf-8")
+        .splitlines()
     ]
     assert indice[-1]["qualidade_agregada"]["quality_tag"] == "FLAC 24/96"
-    tracklist = open(os.path.join(res.folder, "Alb - Tracklist.txt"), encoding="utf-8").read()
+    tracklist = Path(os.path.join(res.folder, "Alb - Tracklist.txt")).read_text(encoding="utf-8")
     assert "QUALIDADE : FLAC 24bit/96kHz · 2 faixas" in tracklist
 
 
@@ -247,7 +250,7 @@ def test_destino_existente_nao_sobrescreve(tmp_path, capsys):
     res = run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
     assert res.ok
-    assert open(os.path.join(destino, "outro.txt"), encoding="utf-8").read() == "não apaga"
+    assert Path(os.path.join(destino, "outro.txt")).read_text(encoding="utf-8") == "não apaga"
     assert res.folder != destino  # manteve a pasta, sem sobrescrever
     assert "já existe" in out
 
@@ -303,7 +306,7 @@ def test_sentinela_antiga_sem_qualidade_por_faixa(tmp_path):
     os.remove(sc.db)
     res2 = run(sc.downloader().download_album(10, force_album_dir=res.folder, only_track_ids={"2"}))
     assert res2.ok and res2.folder.endswith("[FLAC 24／96]")
-    letra_atualizada = open(lrc, encoding="utf-8").read()
+    letra_atualizada = Path(lrc).read_text(encoding="utf-8")
     assert "letra anterior" not in letra_atualizada
     assert "la la" in letra_atualizada
     novo = sentinel.read_sentinel(res2.folder)
@@ -339,5 +342,5 @@ def test_falha_publicar_audio_preserva_lrc_preexistente(tmp_path, monkeypatch):
                 lrcs.append(caminho)
     assert not any(nome.endswith(".flac") for nome in achados)
     assert len(lrcs) == 1
-    assert open(lrcs[0], encoding="utf-8").read() == letra_anterior
+    assert Path(lrcs[0]).read_text(encoding="utf-8") == letra_anterior
     assert not any(".tidal-stage-" in nome for nome in achados)

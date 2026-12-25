@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import re
 import struct
+from pathlib import Path
 from types import SimpleNamespace
 
 import mutagen.id3 as id3
@@ -344,10 +345,10 @@ def test_tags_offline_fora_de_ordem_sem_valor_novo_regrava_canonico_e_converge(t
         "minha nota"
     )
     assert ler_tags(path, vocabulario_tidal())["COMMENT"] == [esperado]
-    bytes_antes = open(path, "rb").read()
+    bytes_antes = Path(path).read_bytes()
     segunda = processar_arquivo(path)
     assert segunda.mudancas == [] and not segunda.gravado
-    assert open(path, "rb").read() == bytes_antes
+    assert Path(path).read_bytes() == bytes_antes
 
 
 def test_tags_pela_api_fora_de_ordem_regrava_e_segunda_sem_mudanca(tmp_path, capsys):
@@ -394,11 +395,11 @@ def test_tags_pela_api_fora_de_ordem_regrava_e_segunda_sem_mudanca(tmp_path, cap
     assert "Artista Tidal: https://tidal.com/artist/7" in linhas
     assert linhas[-2] == "Letra: LRCLIB" and linhas[-1] == "minha nota"
     assert not ponte.precisa_canonicalizar_comentario(comentario)
-    bytes_antes = open(path, "rb").read()
+    bytes_antes = Path(path).read_bytes()
     assert rodar() == 0
     saida = ANSI.sub("", capsys.readouterr().out)
     assert "já normalizado" in saida
-    assert open(path, "rb").read() == bytes_antes
+    assert Path(path).read_bytes() == bytes_antes
 
 
 def test_dicionario_da_api_sem_comment_apple_entra_no_slot_05():

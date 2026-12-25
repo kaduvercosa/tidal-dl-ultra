@@ -8,6 +8,7 @@ import json
 import os
 import sqlite3
 import threading
+from contextlib import closing
 
 import pytest
 
@@ -235,7 +236,7 @@ def test_historico_registrar_lote(tmp_path):
     db = str(tmp_path / "h.db")
     registros = [(i, f"ISRC{i}", f"Faixa {i}", "Artista", "FLAC", "24", "96", "/tmp") for i in range(200)]
     assert historico.registrar_lote(db, registros) == 200
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         total = conn.execute("SELECT COUNT(*) FROM track_history").fetchone()[0]
     assert total == 200
     assert historico.registrar_lote(db, []) == 0

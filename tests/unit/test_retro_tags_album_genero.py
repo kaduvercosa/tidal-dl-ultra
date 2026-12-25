@@ -15,6 +15,7 @@ Sem rede real: API do Tidal, v2 de gênero e Apple são dublês.
 import asyncio
 import struct
 import zlib
+from pathlib import Path
 from types import SimpleNamespace
 
 import mutagen.id3 as id3
@@ -321,13 +322,13 @@ def test_limit_corta_antes_de_agrupar_e_dry_run(tmp_path, capsys):
     album = _album(999, genres=["Rock", "Pop"])
     tracks = [_track(100 + i, 999, track_number=i) for i in (1, 2, 3)]
     paths = [_semear(flac_minimo(tmp_path / f"{t.id}.flac"), t.id, 999, GENRE="Jazz") for t in tracks]
-    antes = [open(p, "rb").read() for p in paths]
+    antes = [Path(p).read_bytes() for p in paths]
     rc = _rodar(tmp_path, ApiFalsa([album], tracks), limit=1, dry_run=True)
     assert rc == 0
     out = capsys.readouterr().out
     assert "Faixas : 1 de 12 encontradas" in out  # painel diz quantas entraram
     assert "regravaria" in out and "Gênero que seria posto" in out
-    assert [open(p, "rb").read() for p in paths] == antes  # dry-run não grava
+    assert [Path(p).read_bytes() for p in paths] == antes  # dry-run não grava
 
 
 def test_ja_correto_nao_regrava_nem_conta_genero_posto(tmp_path, capsys):
@@ -337,11 +338,11 @@ def test_ja_correto_nao_regrava_nem_conta_genero_posto(tmp_path, capsys):
     api = ApiFalsa([album], [track])
     assert _rodar(tmp_path, api) == 0
     capsys.readouterr()
-    bytes_antes = open(path, "rb").read()
+    bytes_antes = Path(path).read_bytes()
     assert _rodar(tmp_path, api) == 0
     out = capsys.readouterr().out
     assert "já normalizado" in out
-    assert open(path, "rb").read() == bytes_antes
+    assert Path(path).read_bytes() == bytes_antes
     assert "0 faixas" in out  # gênero já estava: nada posto de novo
 
 

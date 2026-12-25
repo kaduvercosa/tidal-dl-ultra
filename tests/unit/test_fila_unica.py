@@ -12,6 +12,7 @@ import asyncio
 import io
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -192,7 +193,7 @@ def test_migracao_sem_perda_idempotente_com_backup(tmp_path):
     assert f.nome_do_link(TIDAL_ALBUM, rede=False) == "Artista — Disco"
     # Backup intacto + marca de migrada.
     assert os.path.isfile(os.path.join(antiga, "00000000000000000001-aaaaaa.link"))
-    marca = json.load(open(os.path.join(antiga, fila.ARQUIVO_MIGRADA), encoding="utf-8"))
+    marca = json.loads(Path(os.path.join(antiga, fila.ARQUIVO_MIGRADA)).read_text(encoding="utf-8"))
     assert len(marca["arquivos"]) == 2
 
     # Idempotente: ler de novo não duplica; baixar/limpar não ressuscita.

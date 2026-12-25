@@ -12,6 +12,7 @@ import asyncio
 import os
 import signal
 import unicodedata
+from pathlib import Path
 
 import pytest
 from scenario import Scenario
@@ -327,7 +328,7 @@ def test_backup_sem_segredos_redige_e_nao_sobrescreve(tmp_path):
         encoding="utf-8",
     )
     destino = ponte.backup_sem_segredos(str(cfg))
-    texto = open(destino, encoding="utf-8").read()
+    texto = Path(destino).read_text(encoding="utf-8")
     assert "quality = 3" in texto and "directory = ~/Music" in texto
     assert "segredo123" not in texto and "outro-segredo" not in texto
     assert "continuacao-secreta" not in texto
@@ -647,8 +648,8 @@ def test_backup_nome_do_contrato_e_sufixo_sem_sobrescrever(tmp_path):
     assert primeiro.endswith("config.ini.backup.ini")
     segundo = ponte.backup_sem_segredos(str(cfg))
     assert segundo.endswith("config.ini.backup (2).ini")
-    assert "segredo" not in open(primeiro, encoding="utf-8").read()
-    assert "segredo" not in open(segundo, encoding="utf-8").read()
+    assert "segredo" not in Path(primeiro).read_text(encoding="utf-8")
+    assert "segredo" not in Path(segundo).read_text(encoding="utf-8")
 
 
 def test_backup_redige_proxy_webhook_ntfy_e_continuacao(tmp_path):
@@ -662,7 +663,7 @@ def test_backup_redige_proxy_webhook_ntfy_e_continuacao(tmp_path):
         encoding="utf-8",
     )
     destino = ponte.backup_sem_segredos(str(cfg))
-    texto = open(destino, encoding="utf-8").read()
+    texto = Path(destino).read_text(encoding="utf-8")
     assert "senha-proxy" not in texto
     # Proxy sai vazio (não <redacted>): backup restaurado não pode
     # bloquear os downloads com um proxy inválido (devin-ai #134).
@@ -685,7 +686,7 @@ def test_backup_continuacao_chave_recuada_continua_legivel(tmp_path):
         encoding="utf-8",
     )
     destino = ponte.backup_sem_segredos(str(cfg))
-    texto = open(destino, encoding="utf-8").read()
+    texto = Path(destino).read_text(encoding="utf-8")
     assert "parte1" not in texto and "parte2-secreta" not in texto
     leitor = configparser.ConfigParser()
     leitor.read(destino, encoding="utf-8")
@@ -701,7 +702,7 @@ def test_backup_redige_segredo_com_dois_pontos(tmp_path):
         encoding="utf-8",
     )
     destino = ponte.backup_sem_segredos(str(cfg))
-    texto = open(destino, encoding="utf-8").read()
+    texto = Path(destino).read_text(encoding="utf-8")
     assert "segredo" not in texto and "senha" not in texto
     assert "<redacted>" in texto
     assert "proxy:" in texto and "proxy: <redacted>" not in texto
