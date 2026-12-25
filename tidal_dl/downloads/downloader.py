@@ -3935,24 +3935,41 @@ class Downloader:
                 )
 
             audio_publicado = False
+            backups: list[tuple[str, str]] = []  # (destino, backup do anterior)
+            publicados: list[str] = []
             try:
                 _publish_no_replace(staged_audio, final)
                 staged_audio = None
                 audio_publicado = True
-                if staged_lrc:
-                    caminho_lrc_publicado = os.path.splitext(final)[0] + ".lrc"
-                    # O sidecar pode existir de uma tentativa anterior. Troca
-                    # atômica preserva o arquivo antigo se falhar e só ocorre
-                    # depois que a mídia sem sobrescrita já foi publicada.
-                    os.replace(staged_lrc, caminho_lrc_publicado)
-                    staged_lrc = None
-                if staged_ttml:
-                    os.replace(staged_ttml, os.path.splitext(final)[0] + ".ttml")
-                    staged_ttml = None
+                for staged, extensao in ((staged_lrc, ".lrc"), (staged_ttml, ".ttml")):
+                    if not staged:
+                        continue
+                    destino = os.path.splitext(final)[0] + extensao
+                    if os.path.isfile(destino):
+                        backup = destino + ".~backup"
+                        os.replace(destino, backup)
+                        backups.append((destino, backup))
+                    os.replace(staged, destino)
+                    publicados.append(destino)
+                    if extensao == ".lrc":
+                        staged_lrc = None
+                    else:
+                        staged_ttml = None
             except OSError:
+                # Restaura sidecar anterior substituído e remove o
+                # criado nesta tentativa (devin #174).
+                for destino in publicados:
+                    remove_quiet(destino)
+                for destino, backup in backups:
+                    try:
+                        os.replace(backup, destino)
+                    except OSError:
+                        pass
                 if audio_publicado:
                     remove_quiet(final)
                 raise
+            for _destino, backup in backups:
+                remove_quiet(backup)
             result.success = True
             result.path = final
             result.quality = stream.quality

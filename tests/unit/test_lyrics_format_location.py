@@ -273,3 +273,41 @@ def test_organize_sync_report_conhecem_ttml(tmp_path):
     assert _mover_para_removidas(str(tmp_path), str(audio)) is True
     assert (tmp_path / "_removidas" / "a.flac").is_file()
     assert (tmp_path / "_removidas" / "a.ttml").is_file()
+
+
+def test_no_lrc_files_so_suprime_arquivo():
+    st = TidalDLSettings(lyrics_format="ambos", lyrics_location="ambos")
+    st.apply_args(SimpleNamespace(no_lrc_files=True))
+    d = st.destinos_letra()
+    assert (d.lrc_embutida, d.lrc_arquivo, d.ttml_embutida, d.ttml_arquivo) == (
+        True,
+        False,
+        True,
+        True,
+    )
+    st2 = TidalDLSettings(lyrics_format="lrc", lyrics_location="arquivo")
+    st2.apply_args(SimpleNamespace(no_lrc_files=True))
+    assert st2.destinos_letra() is None and not st2.embed_lyrics
+
+
+def test_undo_diario_legado_sem_ttml(tmp_path):
+    import json
+
+    from tidal_dl.tags.retro_journal import DiarioRetro, _hash_estado, undo
+
+    path = flac_minimo(tmp_path / "a.flac")
+    gravar_tags(path, {"TITLE": "Faixa"}, vocabulario=vocabulario_tidal())
+    diario = DiarioRetro.create(str(tmp_path), "tags", str(tmp_path), incluir_lrc=True)
+    snap = diario.snapshot(path)
+    gravar_tags(path, {"TITLE": "Outra"}, vocabulario=vocabulario_tidal())
+    assert diario.record(snap)
+    # Reescreve a entrada como diário antigo: sem chave ttml e hash
+    # calculado só com tags/capa/lrc do estado depois.
+    journal = tmp_path / "tags_undo" / diario.run_id / "journal.jsonl"
+    entrada = json.loads(journal.read_text(encoding="utf-8"))
+    depois = DiarioRetro.create(str(tmp_path), "tags", str(tmp_path), incluir_lrc=True).snapshot(path)
+    entrada.pop("ttml", None)
+    entrada["depois_hash"] = _hash_estado(depois, incluir_ttml=False)
+    journal.write_text(json.dumps(entrada, ensure_ascii=False) + "\n", encoding="utf-8")
+    resultado = undo(str(tmp_path), "tags", diario.run_id)
+    assert resultado and resultado["restored"] == 1

@@ -867,17 +867,46 @@ async def cmd_lyrics(
                         "já tem letra nos destinos pedidos (use --force para substituir)",
                     )
                 else:
-                    resposta = None
-                    if api is not None and info.track_id:
-                        resposta = await _resposta_tidal(info.track_id)
-                    resultado = await buscador.buscar(
-                        resposta_tidal=resposta,
-                        artist=info.artist,
-                        title=info.title,
-                        album=info.album,
-                        isrc=info.isrc,
-                        fallback=fallback,
-                    )
+                    # Derivado da principal preservada dispensa busca e
+                    # nunca atribui outra fonte/idioma a ela (devin #174).
+                    resultado = None
+                    if (
+                        info.lyrics_text
+                        and not force
+                        and not lyrics.tem_marca_traducao_automatica(info.comment)
+                        and destinos is not None
+                    ):
+                        derivado = lyrics.ResultadoLetra(
+                            plain="",
+                            lrc=info.lyrics_text,
+                            source=info.lyrics_source,
+                            language=info.lyrics_lang or "unknown",
+                            bilingual=info.lyrics_bilingual,
+                        )
+                        lyrics._completar_resultado(derivado)
+                        faltas = []
+                        if destinos.lrc_embutida and info.lyrics_bilingual and not info.campo_traducao:
+                            faltas.append(bool(derivado.campo_traducao))
+                        if destinos.ttml_embutida and not info.ttml_text:
+                            faltas.append(bool(derivado.ttml))
+                        if destinos.lrc_arquivo and not _estado_lrc(path)[0]:
+                            faltas.append(bool(derivado.lrc))
+                        if destinos.ttml_arquivo and not _estado_ttml(path)[0]:
+                            faltas.append(bool(derivado.ttml))
+                        if faltas and all(faltas):
+                            resultado = derivado
+                    if resultado is None:
+                        resposta = None
+                        if api is not None and info.track_id:
+                            resposta = await _resposta_tidal(info.track_id)
+                        resultado = await buscador.buscar(
+                            resposta_tidal=resposta,
+                            artist=info.artist,
+                            title=info.title,
+                            album=info.album,
+                            isrc=info.isrc,
+                            fallback=fallback,
+                        )
                     plain, synced = resultado.plain, resultado.lrc or ""
                     ttml = str(getattr(resultado, "ttml", "") or "")
                     campo = str(getattr(resultado, "campo_traducao", "") or "")
@@ -925,10 +954,7 @@ async def cmd_lyrics(
                     )
                     escreve_embed = bool(escreve_lrc_embed or escreve_ttml_embed or escreve_campo)
                     escreve_lrc = bool(
-                        save_lrc
-                        and synced
-                        and (force or not lrc_bilingue or humana)
-                        and not (marca_audio and not force and _lrc_existe and not marca_lrc)
+                        save_lrc and synced and (force or not _lrc_existe or (marca_lrc and humana))
                     )
                     escreve_ttml = bool(
                         save_ttml
@@ -1021,9 +1047,15 @@ async def cmd_lyrics(
                                     path,
                                     plain if escreve_lrc_embed else "",
                                     synced if escreve_lrc_embed else "",
-                                    resultado.source,
-                                    resultado.language,
-                                    resultado.bilingual,
+                                    resultado.source
+                                    if escreve_lrc_embed or not info.lyrics_text
+                                    else info.lyrics_source,
+                                    resultado.language
+                                    if escreve_lrc_embed or not info.lyrics_text
+                                    else info.lyrics_lang or "unknown",
+                                    resultado.bilingual
+                                    if escreve_lrc_embed or not info.lyrics_text
+                                    else info.lyrics_bilingual,
                                     bool(getattr(resultado, "traducao_automatica", False)),
                                     ttml=ttml if escreve_ttml_embed else info.ttml_text,
                                     campo_traducao=campo if escreve_campo else info.campo_traducao,

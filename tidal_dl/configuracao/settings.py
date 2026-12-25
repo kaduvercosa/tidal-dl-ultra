@@ -619,6 +619,9 @@ class TidalDLSettings:
     no_link_tags: bool = False
 
     _letra_sem_destino: bool = field(default=False, repr=False, compare=False)
+    # --no-lrc-files suprime só o destino .lrc arquivo (devin #174):
+    # não muda formato/local nem a LRC embutida.
+    _sem_lrc_arquivo: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         formato_padrao = str(self.lyrics_format or "lrc").strip().lower() == "lrc"
@@ -671,7 +674,9 @@ class TidalDLSettings:
             self.save_lrc = False
             return
         self.embed_lyrics = local in ("embutida", "ambos")
-        self.save_lrc = formato in ("lrc", "ambos") and local in ("arquivo", "ambos")
+        self.save_lrc = (
+            formato in ("lrc", "ambos") and local in ("arquivo", "ambos") and not self._sem_lrc_arquivo
+        )
 
     def destinos_letra(self):
         """``DestinosLetra`` do núcleo, ou None sem destino (legado)."""
@@ -679,7 +684,20 @@ class TidalDLSettings:
             return None
         from ultra_core.letras.provedores import destinos_letra
 
-        return destinos_letra(self.lyrics_format, self.lyrics_location)
+        destinos = destinos_letra(self.lyrics_format, self.lyrics_location)
+        if not self._sem_lrc_arquivo:
+            return destinos
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            formato=destinos.formato,
+            local=destinos.local,
+            lrc_embutida=destinos.lrc_embutida,
+            lrc_arquivo=False,
+            ttml_embutida=destinos.ttml_embutida,
+            ttml_arquivo=destinos.ttml_arquivo,
+            algum=bool(destinos.lrc_embutida or destinos.ttml_embutida or destinos.ttml_arquivo),
+        )
 
     # Compatibilidade: o tamanho único antigo continua legível como o da
     # capa embutida (quem gravava cover_size=1280 lê o mesmo número).
@@ -944,25 +962,14 @@ class TidalDLSettings:
             self.no_credits = False
         if getattr(args, "only_synced_lyrics", False):
             self.only_synced_lyrics = True
-        # Flags legadas ajustam formato/local; as novas explícitas
-        # (--lyrics-format/--lyrics-location) vencem no fim.
+        # Flags novas explícitas vencem; legadas suprimem só o
+        # destino delas (--no-lrc-files não toca a LRC embutida).
         if getattr(args, "lyrics_ttml", False):
             self.lyrics_ttml = True
             self.lyrics_format = "ambos"
             self.lyrics_location = "ambos"
             self._letra_sem_destino = False
-        if getattr(args, "no_embed_lyrics", False) and getattr(args, "no_lrc_files", False):
-            # Os dois legados juntos: nenhum destino (como embed+save false).
-            self._letra_sem_destino = True
-        elif getattr(args, "no_embed_lyrics", False):
-            self.lyrics_location = "arquivo"
-            self._letra_sem_destino = False
-        if getattr(args, "no_lrc_files", False) and not getattr(args, "no_embed_lyrics", False):
-            if self.lyrics_format == "ambos":
-                self.lyrics_format = "ttml"
-            elif self.lyrics_format == "lrc":
-                self.lyrics_location = "embutida"
-            self._letra_sem_destino = False
+            self._sem_lrc_arquivo = False
         formato_flag = getattr(args, "lyrics_format", None)
         if formato_flag is not None:
             self.lyrics_format = str(formato_flag)
@@ -971,6 +978,15 @@ class TidalDLSettings:
         if local_flag is not None:
             self.lyrics_location = str(local_flag)
             self._letra_sem_destino = False
+            self._sem_lrc_arquivo = False
+        if getattr(args, "no_embed_lyrics", False) and local_flag is None:
+            self.lyrics_location = "arquivo"
+            self._letra_sem_destino = False
+        if getattr(args, "no_lrc_files", False) and local_flag is None:
+            self._sem_lrc_arquivo = True
+            if self.lyrics_format == "lrc" and self.lyrics_location == "arquivo":
+                # Só havia o .lrc: nenhum destino (não passa a embutir).
+                self._letra_sem_destino = True
         self.sincronizar_destinos_letra()
         if getattr(args, "lyrics_word_sync", False):
             self.lyrics_word_sync = True

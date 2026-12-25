@@ -351,9 +351,10 @@ def _estado(path: str, incluir_lrc: bool, tags_conhecidas: Optional[dict] = None
     return estado
 
 
-def _hash_estado(estado: dict[str, Any]) -> str:
+def _hash_estado(estado: dict[str, Any], *, incluir_ttml: bool = True) -> str:
+    chaves = ("tags", "capa", "lrc", "ttml") if incluir_ttml else ("tags", "capa", "lrc")
     bruto = json.dumps(
-        {k: estado.get(k) for k in ("tags", "capa", "lrc", "ttml")},
+        {k: estado.get(k) for k in chaves},
         ensure_ascii=False,
         sort_keys=True,
     )
@@ -611,13 +612,13 @@ def undo(
                 report("missing", path)
                 continue
             atual = _estado(path, incluir_lrc)
-            # Diário antigo/sem sidecars: hash foi calculado com
-            # lrc/ttml=None; não virar falso "alterado depois".
+            # Diário antigo sem a chave ttml: hash era só
+            # tags/capa/lrc (chave omitida != null); idem lrc=None
+            # gravado sem sidecars.
             if entrada.get("lrc") is None:
                 atual["lrc"] = None
-            if entrada.get("ttml") is None:
-                atual["ttml"] = None
-            if _hash_estado(atual) != entrada.get("depois_hash") and not force:
+            hash_atual = _hash_estado(atual, incluir_ttml="ttml" in entrada)
+            if hash_atual != entrada.get("depois_hash") and not force:
                 counts["changed_since"] += 1
                 report("changed_since", path)
                 continue
