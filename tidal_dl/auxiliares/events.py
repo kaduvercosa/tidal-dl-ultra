@@ -342,6 +342,32 @@ def faixa_fase(
     )
 
 
+def registrar_itens(
+    pasta: str,
+    lancamento_tipo: str,
+    lancamento_id: Any,
+    itens: list[dict[str, Any]],
+) -> None:
+    """Ordem dos itens selecionados, ANTES do pool (interno, Atalho).
+
+    O buffer ordenado do banner só esperava item que já tinha emitido
+    etapa: num mix, o vídeo (Download direto) aparecia antes da faixa
+    anterior ainda buscando capa/preparando. Registrar a ordem antes
+    de iniciar o pool faz o banner esperar a posição anterior mesmo
+    sem nenhuma etapa dela ainda. Cada item: ``numero``, ``id``,
+    ``titulo``, ``posicao_geral``, ``tipo_item``. Não grava no NDJSON
+    nem dispara hooks.
+    """
+    emitir(
+        "registrar_itens",
+        gravar=False,
+        pasta=pasta,
+        lancamento_tipo=lancamento_tipo,
+        lancamento_id=lancamento_id,
+        itens=itens,
+    )
+
+
 def espera_demora(
     *,
     servico: str = "",

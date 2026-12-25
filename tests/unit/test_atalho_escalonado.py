@@ -952,3 +952,56 @@ def test_timing_1s_por_tela_sem_pular_e_anel_avancando():
     # de exibição (heartbeat não congela com o banner).
     assert aneis[-1] == 2000
     assert aneis == sorted(aneis)
+
+
+def test_registro_ordem_antes_do_pool_video_espera_faixa_preparando():
+    # Devin #173: mix faixa 1 ainda buscando capa (sem etapa) e vídeo
+    # 2 já em Download -- banner não mostra 02 antes do bloco da 01.
+    agora = [100.0]
+    a = _novo(agora)
+    a.concorrencia = 4
+    events.lancamento_iniciado("/m/M", "mix", "Mix", "", "9", 2)
+    events.registrar_itens(
+        "/m/M",
+        "mix",
+        "9",
+        [
+            {"numero": "01/02", "id": "t1", "titulo": "Um", "posicao_geral": "01/02", "tipo_item": "faixa"},
+            {
+                "numero": "02/02",
+                "id": "v2",
+                "titulo": "Clipe",
+                "posicao_geral": "02/02",
+                "tipo_item": "video",
+            },
+        ],
+    )
+    comum = {"lancamento_tipo": "mix", "lancamento_id": "9"}
+    events.faixa_fase(
+        "/v", "02/02", "v2", "Clipe", "baixando", posicao_geral="02/02", tipo_item="video", **comum
+    )
+    events.faixa(
+        "/v",
+        "02/02",
+        "v2",
+        "Clipe",
+        "Artista",
+        "concluido",
+        posicao_geral="02/02",
+        tipo_item="video",
+        **comum,
+    )
+    # Faixa 1 sem etapa ainda: nada do vídeo aparece.
+    assert "02/02" not in a.titulo()
+    agora[0] += atalho.TELA_ETAPA_S
+    assert "02/02" not in a.titulo()
+    # Faixa 1 entra e termina: bloco dela, depois o do vídeo.
+    events.faixa_fase(
+        "/m/M", "01/02", "t1", "Um", "baixando", posicao_geral="01/02", tipo_item="faixa", **comum
+    )
+    events.faixa(
+        "/m/M", "01/02", "t1", "Um", "Artista", "concluido", posicao_geral="01/02", tipo_item="faixa", **comum
+    )
+    telas = _telas(a, agora, 4)
+    assert [t.split("]")[0] + "]" for t in telas] == ["[01/02]", "[01/02]", "[02/02]", "[02/02]"]
+    assert telas[-1].endswith("Vídeo Pronto")

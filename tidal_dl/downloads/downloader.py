@@ -4537,8 +4537,18 @@ class Downloader:
             if cover:
                 ui.ok(f"Capa do álbum reutilizada nos vídeos · {cover_source or 'Tidal'}")
         jobs = []
+        itens_registro = []
         for video in unicos:
             indice_video = ui.format_index(posicao[str(video.id)] + 1, len(videos))
+            itens_registro.append(
+                {
+                    "numero": indice_video,
+                    "id": video.id,
+                    "titulo": video.full_title,
+                    "posicao_geral": indice_video,
+                    "tipo_item": "video",
+                }
+            )
             if video_preflight_error:
                 erro = f"Destino de vídeo indisponível para {video.full_title}: {video_preflight_error}"
                 ui.error(f"{erro} O vídeo não foi gravado.")
@@ -4566,6 +4576,7 @@ class Downloader:
                         posicao_geral=indice_video,
                     )
                 )
+        events.registrar_itens(video_dir, "album", album.id, itens_registro)
         inicio = time.monotonic()
         try:
             with progress.sigint_guard():
@@ -5055,6 +5066,7 @@ class Downloader:
         # chama na vez do item, com backpressure (ver _executar_job).
         jobs = []
         job_keys: list[tuple[str, str]] = []
+        itens_registro: list[dict[str, Any]] = []
         # TRACKTOTAL é por disco (igual ao qobuz), contado na lista
         # completa do álbum (antes da blacklist); com
         # continuous_track_numbers o TRACKNUMBER segue 1..N no álbum
@@ -5081,6 +5093,21 @@ class Downloader:
             if not selecionado("faixa", track):
                 continue
             posicao_geral = _posicao_geral()
+            indice_faixa = indice_da_faixa(
+                track,
+                album,
+                total_album,
+                fallback=posicoes.get(track.id),
+            )
+            itens_registro.append(
+                {
+                    "numero": indice_faixa,
+                    "id": track.id,
+                    "titulo": track.full_title,
+                    "posicao_geral": posicao_geral,
+                    "tipo_item": "faixa",
+                }
+            )
             base = self.track_basename(track, album, multi_disc=multi)
             sub = self._pasta_faixa(work, track, multi)
             jobs.append(
@@ -5100,12 +5127,7 @@ class Downloader:
                     requested_quality=album_quality,
                     # Um índice só, igual ao qobuz: [01/03] 1 disco,
                     # [01.01] multi-disco (árvore, barra e resumo).
-                    indice=indice_da_faixa(
-                        track,
-                        album,
-                        total_album,
-                        fallback=posicoes.get(track.id),
-                    ),
+                    indice=indice_faixa,
                     titulo=track.full_title,
                     cover_source=cover_source,
                     mostrar_capa=False,
@@ -5123,6 +5145,15 @@ class Downloader:
                 continue
             posicao_geral = _posicao_geral()
             indice_video = ui.format_index(index, len(videos))
+            itens_registro.append(
+                {
+                    "numero": indice_video,
+                    "id": video.id,
+                    "titulo": video.full_title,
+                    "posicao_geral": posicao_geral,
+                    "tipo_item": "video",
+                }
+            )
             if video_preflight_error:
                 erro = f"Destino de vídeo indisponível para {video.full_title}: {video_preflight_error}"
                 ui.error(f"{erro} O vídeo não foi gravado; o áudio do álbum continua normalmente.")
@@ -5151,6 +5182,9 @@ class Downloader:
                     )
                 )
             job_keys.append(("vídeo", str(video.id)))
+        # Ordem total registrada antes do pool: banner espera a
+        # posição anterior mesmo sem etapa dela ainda.
+        events.registrar_itens(work, "album", album.id, itens_registro)
         inicio_album = time.monotonic()
         try:
             with progress.sigint_guard():
@@ -6105,6 +6139,21 @@ class Downloader:
                 titulo = f"{item.artist_names} - {item.full_title}"
                 erro = str(exc) or type(exc).__name__
                 ui.error(f"{titulo}: {erro}")
+                # Terminal libera a posição no buffer ordenado do
+                # banner (preparação sem download não trava a fila).
+                events.faixa(
+                    folder,
+                    ui.format_index(index, total),
+                    item.id,
+                    item.full_title,
+                    item.artist_names,
+                    "falha",
+                    erro,
+                    lancamento_tipo=tipo,
+                    lancamento_id=identidade_playlist,
+                    posicao_geral=ui.format_index(index, total),
+                    tipo_item="faixa",
+                )
                 logger.debug(
                     "falha ao preparar faixa %s da playlist",
                     item.id,
@@ -6141,6 +6190,29 @@ class Downloader:
                     continue
                 vistos_video.add(str(item.id))
             jobs.append(item)
+        # Ordem da coleção registrada antes do pool (mix/playlist):
+        # vídeo não aparece antes da faixa anterior ainda preparando.
+        events.registrar_itens(
+            folder,
+            tipo,
+            identidade_playlist,
+            [
+                {
+                    "numero": ui.format_index(
+                        posicao_faixa[id(item)] if isinstance(item, Track) else posicao_na_ordem[id(item)],
+                        total,
+                    ),
+                    "id": item.id,
+                    "titulo": item.full_title,
+                    "posicao_geral": ui.format_index(
+                        posicao_faixa[id(item)] if isinstance(item, Track) else posicao_na_ordem[id(item)],
+                        total,
+                    ),
+                    "tipo_item": "faixa" if isinstance(item, Track) else "video",
+                }
+                for item in jobs
+            ],
+        )
         inicio = time.monotonic()
         with progress.sigint_guard():
             feitos = await self._rodar_jobs(jobs, executar)
@@ -6448,6 +6520,21 @@ class Downloader:
             )
             for video in unicos
         ]
+        events.registrar_itens(
+            folder,
+            tipo,
+            colecao_id,
+            [
+                {
+                    "numero": ui.format_index(posicao[str(video.id)] + 1, len(videos)),
+                    "id": video.id,
+                    "titulo": video.full_title,
+                    "posicao_geral": ui.format_index(posicao[str(video.id)] + 1, len(videos)),
+                    "tipo_item": "video",
+                }
+                for video in unicos
+            ],
+        )
         with progress.sigint_guard():
             feitos = await self._rodar_jobs(jobs, _executar_job)
         result.tracks = self._replicar_resultados_videos(videos, feitos, posicao)

@@ -42,7 +42,7 @@ significado com um `v` novo. É esse objeto que o webhook recebe no corpo.
 - `tipo`: `album`, `track`, `playlist`, `mix` ou `video`; `tipo_lancamento`:
   `Album`, `EP`, `Single`, `Playlist`, `Mix` ou `Video`.
 - `situacao` da faixa: `concluido`, `pulada`, `falha`.
-- Eventos internos `faixa_fase` e `espera_demora` (do banner do
+- Eventos internos `faixa_fase`, `registrar_itens` (ordem dos selecionados antes do pool, p/ o buffer ordenado do banner não mostrar item posterior antes do anterior ainda preparando) e `espera_demora` (do banner do
   Atalho; não vão ao NDJSON nem aos hooks): `faixa_fase` leva `pasta`,
   `numero`, `id`, `titulo`, `fase`, `detalhe` (fases `baixando`,
   `letra`, `tags`, `esperando`...), mais `posicao_geral`/`tipo_item`

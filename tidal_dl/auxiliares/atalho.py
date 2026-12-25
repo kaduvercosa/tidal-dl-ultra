@@ -982,6 +982,8 @@ class Atalho:
                     self._faixa(ev)
                 elif nome == "faixa_fase":
                     self._faixa_fase(ev)
+                elif nome == "registrar_itens":
+                    self._registrar_itens(ev)
                 elif nome == "espera_demora":
                     self._espera_demora(ev)
                 elif nome == "lancamento_concluido":
@@ -1210,6 +1212,29 @@ class Atalho:
             }
         else:
             self._itens_incompletos = {}
+
+    def _registrar_itens(self, ev: Mapping[str, Any]) -> None:
+        """Ordem dos selecionados antes do pool: posição anterior sem
+        etapa ainda (buscando capa/preparando) já segura o banner --
+        vídeo seguinte não aparece antes da faixa anterior (devin)."""
+        lanc = self._obter(
+            str(ev.get("pasta") or ""),
+            str(ev.get("lancamento_tipo") or ""),
+            ev.get("lancamento_id"),
+        )
+        self._ordem_lanc(lanc.chave)
+        for item in ev.get("itens") or []:
+            if not isinstance(item, Mapping):
+                continue
+            posicao_geral = str(item.get("posicao_geral") or "").strip()
+            numero = posicao_geral or str(item.get("numero") or "").strip()
+            tipo_item = str(item.get("tipo_item") or "").strip().lower()
+            chave = self._chave_item(lanc.chave, str(item.get("id") or ""), tipo_item, posicao_geral)
+            ordem = self._ordem_item(lanc, chave, numero)
+            # Já terminal (registro tardio/repetido) não volta a segurar.
+            terminal = f"{tipo_item}:{item.get('id') or ''}:{posicao_geral}"
+            if terminal not in lanc.terminais:
+                self._itens_incompletos.setdefault(chave, ordem)
 
     def _faixa_fase(self, ev: Mapping[str, Any]) -> None:
         """Fase de uma faixa em voo (baixando/letra/capa/tags/esperando).
