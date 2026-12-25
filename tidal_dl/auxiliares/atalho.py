@@ -1911,7 +1911,13 @@ class Atalho:
         self._ultima_fracao = fracao
         if fracao[1] > 0:
             self._piso_enviado = max(self._piso_enviado, fracao[0])
-            self._fracao_enviada = max(self._fracao_enviada, fracao[0] / fracao[1])
+            # Piso percentual só com total real (devin PR #171): a
+            # fração provisória da partida (3/6 = metade) não é
+            # progresso do download — gravá-la fazia o álbum de 20
+            # faixas em escala 1 nascer em 24/47 sem faixa pronta.
+            # O numerador (piso do a-Shell) continua valendo.
+            if self._total_max > 0 or self._anel_base_m > 0:
+                self._fracao_enviada = max(self._fracao_enviada, fracao[0] / fracao[1])
 
     async def _laco(self) -> None:
         while True:

@@ -255,9 +255,11 @@ def selecao_das_flags(flags: Iterable[str]) -> frozenset[str]:
     """
     selecao: set[str] = set()
     tokens = [str(flag) for flag in flags]
+    apelidos = {"-s": "--smart-discography", "-b": "--blacklist"}
     indice = 0
     while indice < len(tokens):
         nome, sep, valor = tokens[indice].partition("=")
+        nome = apelidos.get(nome, nome)  # `-s` e `--smart-discography` são o mesmo pedido
         if nome in FLAGS_SELECAO:
             selecao.add(nome)
         elif nome in FLAGS_SELECAO_COM_VALOR:

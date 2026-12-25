@@ -541,6 +541,12 @@ def test_registrar_falho_filtro_de_data_e_outro_pedido(f):
     f.registrar_falho(artista, "eps caíram", flags=["--eps"])
     assert len(f.falhos()) == 3
     assert fila.selecao_das_flags(["--since", "2024", "--eps"]) == frozenset({"--since=2024", "--eps"})
+    # Apelidos são o mesmo pedido (devin PR #171): `-s` não duplica
+    # `--smart-discography`, `-b arq` não duplica `--blacklist=arq`.
+    assert fila.selecao_das_flags(["-s"]) == fila.selecao_das_flags(["--smart-discography"])
+    assert fila.selecao_das_flags(["-b", "lista.txt"]) == fila.selecao_das_flags(["--blacklist=lista.txt"])
+    assert f.adicionar(artista, flags=["-s"]).resultado == "novo"
+    assert f.adicionar(artista, flags=["--smart-discography"]).resultado == "repetido"
 
 
 def test_registrar_falho_selecao_distinta_e_outro_pedido(f):

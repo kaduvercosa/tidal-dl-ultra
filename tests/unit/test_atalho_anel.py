@@ -551,3 +551,23 @@ def test_escala_1_partida_e_base_dos_dois_lados() -> None:
         _fim(a)
     finally:
         _partida.reiniciar()
+
+
+def test_escala_1_fracao_da_partida_nao_vira_piso_do_download() -> None:
+    # Devin PR #171: partida 3/6 (metade) não pode virar piso
+    # percentual — álbum de 20 faixas em escala 1 nascia em 24/47
+    # sem nenhuma faixa pronta. Só o numerador é piso.
+    guard = _GuardAShell()
+    _partida.reiniciar()
+    try:
+        assert _partida.ligar(executar=guard)
+        _partida.fase("preparando")  # 3/6
+        a = _novo(executar=guard, escala=1, batida=0)
+        a._enviar(forcar=True)  # tique antes de conhecer o total
+        events.lancamento_iniciado("/m/A", "album", "A", "X", "1", 20)
+        a._enviar(forcar=True)
+        assert a._anel_enviado == (3, 26)
+        assert guard.rejeicoes == 0
+        _fim(a)
+    finally:
+        _partida.reiniciar()
