@@ -133,6 +133,7 @@ ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"  # "1": sessão externa do Atalho
 ENV_DELEGADO = "ULTRA_DL_FILA_DELEGADO"  # "1": dl de um item da fila (sem assistente)
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"  # "i/N": posição na rodada da fila
 ENV_MODO = "ULTRA_DL_FILA_MODO"  # "retry": posição é entre os falhos
+ENV_ANEL = "ULTRA_DL_FILA_ANEL"  # "feito/total": base cumulativa do anel do Atalho
 MODO_RETRY = "retry"
 SEM_FALHA = "Nenhuma falha para repetir."  # retry sem falho: texto, código 0
 TITULO_MAX = 32  # banner do iOS: toda tela do retry cabe em 32
@@ -222,6 +223,17 @@ def chave_geral(link: str) -> tuple[str, str, str] | None:
     if chave_q is not None:
         return (PROGRAMA_QOBUZ, chave_q[0], chave_q[1])
     return None
+
+
+# Flags que mudam O QUE do link é baixado: mesmo álbum só-vídeos e
+# sem-vídeos são pedidos distintos (devin PR #168) — a identidade do
+# pedido na fila inclui a seleção, senão um pedido some atrás do outro.
+FLAGS_SELECAO = frozenset({"--so-videos", "--sem-videos", "--albums-only"})
+
+
+def selecao_das_flags(flags: Iterable[str]) -> frozenset[str]:
+    """Seleção efetiva das flags guardadas (só as que mudam o conteúdo)."""
+    return frozenset(str(flag).split("=", 1)[0] for flag in flags) & FLAGS_SELECAO
 
 
 def programa_do_link(link: str) -> str | None:
@@ -1351,6 +1363,11 @@ class Fila:
         else:
             self._antigas = []
         self._migrando = False
+        # Token dono da marca `ativo`: só quem reservou renova/apaga a
+        # marca; outro consumidor (ou o vigia de outro processo) não
+        # rouba nem limpa a marca alheia.
+        self._token_ativo = uuid.uuid4().hex
+        self._ativo_reservado = False
 
     # -- arquivos ----------------------------------------------------------
     def _garantir(self) -> None:
@@ -1937,22 +1954,27 @@ class Fila:
         as flags do item que já estava). Posições/resultados são os
         mesmos da sequência um a um (repetido dentro do próprio lote
         conta como repetido; a identidade do pedido é
-        programa+tipo+id+perfil -- o mesmo link p/ dois perfis são dois
-        pedidos, como no qobuz/ultra-core).
+        programa+tipo+id+perfil+seleção -- o mesmo link p/ dois perfis
+        (ou só-vídeos × sem-vídeos) são dois pedidos, como no
+        qobuz/ultra-core).
         """
         flags_item = [str(f) for f in flags if str(f)]
         perfil_item = perfil_ativo() if perfil is None else perfil.strip()
         rodando = self.esta_ativo()
         pendentes, andamento, _falhos = self.listar_tudo()
-        indice: dict[tuple[tuple[str, str, str], str], Adicao] = {}
+        indice: dict[tuple[tuple[str, str, str], str, frozenset[str]], Adicao] = {}
         for posicao, item in enumerate(pendentes, start=1):
             chave_item = chave_geral(item.link)
-            identidade = (chave_item, item.perfil) if chave_item is not None else None
+            identidade = (
+                (chave_item, item.perfil, selecao_das_flags(item.flags)) if chave_item is not None else None
+            )
             if identidade is not None and identidade not in indice:
                 indice[identidade] = Adicao(item.link, "repetido", posicao, rodando)
         for item in andamento:
             chave_item = chave_geral(item.link)
-            identidade = (chave_item, item.perfil) if chave_item is not None else None
+            identidade = (
+                (chave_item, item.perfil, selecao_das_flags(item.flags)) if chave_item is not None else None
+            )
             if identidade is not None and identidade not in indice:
                 indice[identidade] = Adicao(item.link, "andamento", 0, rodando)
         total_pendentes = len(pendentes)
@@ -1964,7 +1986,7 @@ class Fila:
             if chave is None:
                 saida.append(Adicao(link, "invalido"))
                 continue
-            existente = indice.get((chave, perfil_item))
+            existente = indice.get((chave, perfil_item, selecao_das_flags(flags_item)))
             if existente is not None:
                 saida.append(Adicao(link, existente.resultado, existente.posicao, rodando))
                 continue
@@ -1985,7 +2007,9 @@ class Fila:
             self._gravar(novo.caminho, novo)
             total_pendentes += 1
             adicao = Adicao(link, "novo", total_pendentes, rodando)
-            indice[(chave, perfil_item)] = Adicao(link, "repetido", total_pendentes, rodando)
+            indice[(chave, perfil_item, selecao_das_flags(flags_item))] = Adicao(
+                link, "repetido", total_pendentes, rodando
+            )
             saida.append(adicao)
         return saida
 
@@ -2087,14 +2111,48 @@ class Fila:
     def registrar_falho(
         self, link: str, motivo: str = "", perfil: str = "", flags: Iterable[str] = ()
     ) -> None:
-        """Link dado na linha de comando que falhou: `repetir` também o traz."""
+        """Link dado na linha de comando que falhou: `repetir` também o traz.
+
+        Sem duplicar: a identidade é programa+tipo+id+perfil+seleção
+        (a mesma da adição; só-vídeos × sem-vídeos são pedidos
+        distintos, devin PR #168). Já falho com a mesma seleção,
+        atualiza motivo/tentativas/flags no item que existe (nunca
+        mistura seleção incompatível); já pendente ou em andamento com
+        a mesma seleção, o pedido já está na fila e nenhum `.falhou`
+        gêmeo nasce p/ o retry baixar duas vezes."""
         try:
             self._garantir()
+            limpo = str(link).strip()
+            chave = chave_geral(limpo)
+            pendentes, andamento, falhos = self._listar_tudo_sem_migrar()
+
+            selecao = selecao_das_flags(flags)
+
+            def mesmo(item: Item) -> bool:
+                if item.perfil != perfil:
+                    return False
+                if selecao_das_flags(item.flags) != selecao:
+                    return False
+                if chave is not None:
+                    return chave_geral(item.link) == chave
+                return item.link == limpo
+
+            if any(mesmo(item) for item in [*pendentes, *andamento]):
+                return
+            existente = next((item for item in falhos if mesmo(item)), None)
+            if existente is not None:
+                existente.motivo = " ".join(motivo.split())[:200] or existente.motivo
+                existente.tentativas += 1
+                for flag in flags:
+                    if flag not in existente.flags:
+                        existente.flags.append(flag)
+                self._gravar(existente.caminho, existente)
+                return
             base = self._base_nova()
             item = Item(
                 base + SUFIXO_FALHOU,
                 os.path.join(self.dir, base + SUFIXO_FALHOU),
-                str(link).strip(),
+                limpo,
                 "falhou",
                 motivo=" ".join(motivo.split())[:200],
                 programa=programa_do_link(link) or PROGRAMA_TIDAL,
@@ -2196,7 +2254,9 @@ class Fila:
         perfil gravado no item. O cache de nomes antigo entra com a chave
         prefixada (`tidal:...`), sem sobrescrever nome já compartilhado.
         """
-        if self._migrando or not self._antigas or self.esta_ativo():
+        if self._migrando or not self._antigas:
+            return 0
+        if self.esta_ativo() and not (self._ativo_reservado and self._ativo_e_meu()):
             return 0
         self._migrando = True
         try:
@@ -2391,19 +2451,107 @@ class Fila:
     def _caminho_ativo(self) -> str:
         return os.path.join(self.dir, ARQUIVO_ATIVO)
 
+    def _token_da_marca(self) -> str:
+        """Token dono gravado na marca (2ª linha; marca antiga não tem)."""
+        try:
+            with open(self._caminho_ativo, encoding="utf-8") as arquivo:
+                linhas = arquivo.read().splitlines()
+        except OSError:
+            return ""
+        return linhas[1].strip() if len(linhas) > 1 else ""
+
+    def _ativo_e_meu(self) -> bool:
+        return self._token_da_marca() == self._token_ativo
+
+    def _gravar_marca_ativo(self) -> None:
+        with open(self._caminho_ativo, "w", encoding="utf-8") as arquivo:
+            arquivo.write(f"{self._relogio():.0f}\n{self._token_ativo}\n")
+
     def marcar_ativo(self) -> None:
+        """Renova a marca — só a própria (ou uma expirada/ausente).
+
+        Marca fresca de outro dono nunca é sobrescrita: o coração de
+        um consumidor que perdeu a reserva (marca expirou e outro
+        entrou) não rouba a fila de volta no meio da rodada alheia."""
         try:
             self._garantir()
-            with open(self._caminho_ativo, "w", encoding="utf-8") as arquivo:
-                arquivo.write(f"{self._relogio():.0f}\n")
+            if self.esta_ativo() and not self._ativo_e_meu():
+                return
+            self._gravar_marca_ativo()
         except OSError as exc:
             logger.debug("fila: não consegui renovar a marca (%s)", exc)
 
-    def limpar_ativo(self) -> None:
+    def reservar_ativo(self) -> bool:
+        """Reserva a fila p/ este consumidor, antes de recuperar órfãos.
+
+        Criação exclusiva (`O_EXCL`): dois consumidores que partem ao
+        mesmo tempo não passam os dois — um cria a marca, o outro vê
+        a marca fresca alheia e recusa. Marca expirada é removida só
+        se continuar a mesma (token+idade conferidos) e a criação
+        exclusiva decide a corrida seguinte. Sem permissão de escrita
+        na pasta, segue como antes (a marca é cortesia, não trava o
+        download de quem não consegue gravá-la)."""
+        global _TOKEN_CONSUMIDOR_PROCESSO
+        if self._ativo_reservado:
+            return False  # já consumindo nesta instância: não reentra
+        try:
+            self._garantir()
+        except OSError:
+            return True
+        for _ in range(3):
+            try:
+                fd = os.open(self._caminho_ativo, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                if self._ativo_e_meu():
+                    # Marca posta sem reserva desta rodada (outro
+                    # consumidor simulado/legado): ocupada.
+                    return False
+                if self.esta_ativo():
+                    return False
+                # Expirada: só remove se for a mesma marca lida agora.
+                token = self._token_da_marca()
+                try:
+                    idade = self._relogio() - os.path.getmtime(self._caminho_ativo)
+                except OSError:
+                    continue
+                if idade <= ATIVO_VALIDADE_S or self._token_da_marca() != token:
+                    continue
+                try:
+                    os.remove(self._caminho_ativo)
+                except OSError:
+                    continue
+                continue
+            except OSError as exc:
+                logger.debug("fila: não consegui reservar a marca (%s)", exc)
+                return True
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as arquivo:
+                    arquivo.write(f"{self._relogio():.0f}\n{self._token_ativo}\n")
+            except OSError:
+                pass
+            self._ativo_reservado = True
+            _TOKEN_CONSUMIDOR_PROCESSO = self._token_ativo
+            return True
+        return not self.esta_ativo() or self._ativo_e_meu()
+
+    def limpar_ativo(self, token: str = "") -> None:
+        """Apaga a marca só se ela for do dono (`token` ou esta instância).
+
+        Marca antiga sem token só sai pela própria instância que a
+        marcou; token alheio fica — quem termina não libera a fila
+        de outro consumidor que já entrou."""
+        dono = token or self._token_ativo
+        gravado = self._token_da_marca()
+        if gravado and gravado != dono:
+            return
+        if not gravado and token:
+            return
         try:
             os.remove(self._caminho_ativo)
         except OSError:
             pass  # a marca já não existe: nada a limpar
+        if dono == self._token_ativo:
+            self._ativo_reservado = False
 
     def esta_ativo(self) -> bool:
         try:
@@ -2411,6 +2559,15 @@ class Fila:
         except OSError:
             return False
         return idade <= ATIVO_VALIDADE_S
+
+
+# Token do consumidor que reservou a fila NESTE processo: o vigia, ao
+# sair à força, solta só a marca deste processo, nunca a de outro.
+_TOKEN_CONSUMIDOR_PROCESSO = ""
+
+
+def token_consumidor_processo() -> str:
+    return _TOKEN_CONSUMIDOR_PROCESSO
 
 
 # ----------------------------------------------------------------------------
@@ -2512,7 +2669,12 @@ def sem_subprocesso() -> bool:
 
 
 def _ambiente_delegado(
-    perfil: str, posicao: str, atalho: bool, diretorio: str, modo: str = ""
+    perfil: str,
+    posicao: str,
+    atalho: bool,
+    diretorio: str,
+    modo: str = "",
+    anel_base: tuple[int, int] | None = None,
 ) -> dict[str, str]:
     """Ambiente do delegado: sessão externa só no modo Atalho (no terminal
     ela ligaria o modo Atalho no filho e o código de saída deixaria de
@@ -2535,10 +2697,18 @@ def _ambiente_delegado(
             ambiente[ENV_MODO] = modo
         else:
             ambiente.pop(ENV_MODO, None)
+        # Base cumulativa do anel da rodada: o delegado continua de
+        # onde o consumidor parou (o a-Shell guarda o maior `done` e
+        # rejeita menor — anel zerado no delegado nunca andava).
+        if anel_base and anel_base[1] > 0:
+            ambiente[ENV_ANEL] = f"{max(anel_base[0], 0)}/{anel_base[1]}"
+        else:
+            ambiente.pop(ENV_ANEL, None)
     else:
         ambiente.pop(ENV_SESSAO, None)
         ambiente.pop(ENV_POSICAO, None)
         ambiente.pop(ENV_MODO, None)
+        ambiente.pop(ENV_ANEL, None)
     if diretorio:
         ambiente[ENV_FILA_DIR] = diretorio
     return ambiente
@@ -2636,6 +2806,7 @@ def delegar(
     extra: Iterable[str] = (),
     modo: str = "",
     executar: Callable[..., Any] | None = None,
+    anel_base: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Chama o programa dono e devolve o resultado da delegação.
 
@@ -2655,7 +2826,7 @@ def delegar(
     if comando is None:
         raise ProgramaAusente(instrucao_instalacao(programa))
     argv = [*comando, *_argv_delegado(link, perfil, atalho, extra)]
-    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio, modo)
+    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio, modo, anel_base)
     rodar = executar or subprocess.run
     try:
         if atalho:
@@ -2795,6 +2966,7 @@ async def delegar_no_processo(
     diretorio: str = "",
     extra: Iterable[str] = (),
     modo: str = "",
+    anel_base: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Delegação sem subprocesso (iOS/a-Shell): o dono roda neste processo.
 
@@ -2813,7 +2985,7 @@ async def delegar_no_processo(
     if importlib.util.find_spec(modulo) is None:
         raise ProgramaAusente(instrucao_instalacao(programa))
     argv = _argv_delegado(link, perfil, atalho, extra)
-    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio, modo)
+    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio, modo, anel_base)
     env_antigo = dict(os.environ)
     argv_antigo = list(sys.argv)
     foto: dict[str, Any] = {}
@@ -2952,16 +3124,22 @@ async def consumir(
     `ativo` é compartilhada pelos três programas).
     """
     f = fila or Fila()
-    f.migrar_antigas()
-    if f.esta_ativo():
+    # Reserva ANTES de migrar/recuperar órfão: entre conferir a marca
+    # e marcá-la, outro consumidor podia entrar e recuperar o item
+    # que este já estava baixando.
+    if not f.reservar_ativo():
         raise FilaOcupada(
             "Outro download da fila já está rodando "
             f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
         )
-    voltaram = f.recuperar_andamento()
+    try:
+        f.migrar_antigas()
+        voltaram = f.recuperar_andamento()
+    except BaseException:
+        f.limpar_ativo()
+        raise
     if voltaram:
         logger.debug("fila: %d link(s) de uma execução anterior voltaram", voltaram)
-    f.marcar_ativo()
 
     async def _bater() -> None:
         while True:
@@ -3114,23 +3292,25 @@ async def consumir_falhos(
     `FilaOcupada` com outro consumidor ativo (avisa sem mexer) e
     `ValueError` se `somente` não apontar p/ um falho existente."""
     f = fila or Fila()
-    f.migrar_antigas()
-    if f.esta_ativo():
+    # Reserva ANTES de migrar/recuperar órfão (ver `consumir`).
+    if not f.reservar_ativo():
         raise FilaOcupada(
             "Outro download da fila já está rodando "
             f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
         )
-    selecionados, total = selecionar_falhos(f, somente)
-    # Órfão de retry só aparece depois de recuperar; selecionar de novo
-    # se a recuperação trouxe falho que a 1ª leitura não viu.
-    if f.recuperar_andamento():
+    try:
+        f.migrar_antigas()
+        # Órfão de retry volta a falho sob a reserva e entra na seleção.
+        f.recuperar_andamento()
         selecionados, total = selecionar_falhos(f, somente)
-    if somente is not None and total and not selecionados:
-        raise ValueError(
-            f"retry {somente} não existe: a fila tem {total} falha(s) "
-            f"(use tidal-dl retry 1..{total} ou tidal-dl retry para todas)"
-        )
-    f.marcar_ativo()
+        if somente is not None and total and not selecionados:
+            raise ValueError(
+                f"retry {somente} não existe: a fila tem {total} falha(s) "
+                f"(use tidal-dl retry 1..{total} ou tidal-dl retry para todas)"
+            )
+    except BaseException:
+        f.limpar_ativo()
+        raise
 
     async def _bater() -> None:
         while True:

@@ -45,6 +45,10 @@ Regras de exibição:
 - Login/QR/servidor (``aguardando_usuario=True``): espera do usuário
   não é demora incomum (sem permanente); a linha viva mostra a
   contagem de validade quando quem chama informa ``validade``.
+  Heartbeat do modo (processando a fila/baixando) sem validade é só
+  do Atalho (banner/`progress`): no terminal não imprime, p/ não
+  intercalar com a árvore de downloads paralelos; aviso de demora
+  real (espera de trabalho) continua no terminal pelo desenho.
 - Motivo é vocabulário fechado pt-BR (:data:`MOTIVOS`); operação,
   serviço e item são limpos de URL/query/token/ANSI antes de exibir.
   Nunca token, URL com código/query ou segredo na linha.
@@ -685,13 +689,17 @@ class VigiaDemora:
                     instante,
                     rotulo=f"{len(atrasados)} esperas longas, mais antiga",
                 )
-        # Espera do usuário (login/watch/modo de fundo) não polui o
-        # agregado: havendo espera de trabalho, é ela que a linha mostra.
-        de_trabalho = [r for r in devidos if not r.aguardando_usuario]
-        if de_trabalho:
-            devidos = de_trabalho
-        if not devidos:
+        # Heartbeat do modo (processando a fila/baixando/repetindo:
+        # `aguardando_usuario` sem validade) é só do Atalho — lá o
+        # canal é o banner/`progress`. No terminal a árvore/barras
+        # já mostram vida, e a linha viva intercalava com a árvore
+        # paralela (`[*] processando a fila: aguardando Ns` entre as
+        # faixas, foto do Eduardo 2026-12-24). Espera real de
+        # trabalho e validade de login continuam no terminal.
+        de_trabalho = [r for r in devidos if not r.aguardando_usuario or r.validade_ate is not None]
+        if not de_trabalho:
             return
+        devidos = de_trabalho
         if self.config.json_modo:
             # Evento só no canal de eventos, no máximo 1x/s no agregado.
             if instante - self._ultima_viva_em >= 1.0:

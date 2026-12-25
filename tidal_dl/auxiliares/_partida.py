@@ -73,10 +73,34 @@ def titulo(agora: float | None = None) -> str:
 
 
 def fracao() -> tuple[int, int]:
-    """(etapa atual, total) do anel; fase desconhecida fica na etapa 1."""
+    """(etapa atual, total) do anel; fase desconhecida fica na etapa 1.
+
+    Delegado da fila (`ULTRA_DL_FILA_ANEL=feito/total` no ambiente):
+    a partida continua da base cumulativa da rodada — mandar `1/6`
+    depois de um álbum de 20000/20000 seria rejeitado pelo a-Shell
+    (ele guarda o maior `done`) e o anel travaria no link delegado.
+    """
     fase_atual = str(_estado["fase"])
     passo = ETAPAS.index(fase_atual) + 1 if fase_atual in ETAPAS else 1
+    bruto = os.environ.get("ULTRA_DL_FILA_ANEL", "").strip()
+    feito, _, total = bruto.partition("/")
+    if feito.isdigit() and total.isdigit() and int(total) > 0:
+        base_n, base_m = int(feito), int(total)
+        return min(base_n + passo, max(base_m - 1, base_n)), base_m
     return passo, len(ETAPAS) + 1
+
+
+def ultimo_anel() -> tuple[int, int]:
+    """Último `(feito, total)` que a partida já mandou ao `progress`.
+
+    O modo completo nasce com esse numerador como piso: com vários
+    links a reserva já dá denominador positivo antes do 1º álbum, e
+    recomeçar em zero fazia o a-Shell rejeitar as primeiras batidas
+    (devin PR #168). Sem partida, `(0, 0)`."""
+    fracao_enviada = _estado.get("ultima_fracao")
+    if isinstance(fracao_enviada, tuple) and len(fracao_enviada) == 2:
+        return int(fracao_enviada[0]), int(fracao_enviada[1])
+    return 0, 0
 
 
 def ligado() -> bool:
