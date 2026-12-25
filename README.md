@@ -4,7 +4,7 @@
 
 __Baixe músicas Lossless e Hi-Res do [Tidal](https://tidal.com/) direto do terminal — inclusive no iPhone/iPad com o [a-Shell](https://holzschu.github.io/a-Shell_iOS/).__
 
-> **Versões:** a versão atual é a **0.6.0** (2026-12-24), sobre o `ultra-core>=0.10.0,<0.11`, reunindo as fatias posteriores à 0.5.11 (ver [CHANGELOG](CHANGELOG.md)); quem instala do PyPI recebe a versão publicada lá (badge acima), quem usa a `master`/editável recebe esta. A [wiki](https://github.com/kaduvercosa/tidal-dl-ultra/wiki) descreve o conjunto, distinguindo PyPI × master quando importa.
+> **Versões:** a versão atual é a **0.6.1** (2026-12-24, preparada na `master`; o PyPI serve a 0.6.0 até a tag/release publicar), sobre o `ultra-core>=0.10.0,<0.11`, reunindo a fatia posterior à 0.6.0 (mix como coleção + handler de sinal; ver [CHANGELOG](CHANGELOG.md)); quem instala do PyPI recebe a versão publicada lá (badge acima), quem usa a `master`/editável recebe esta. A [wiki](https://github.com/kaduvercosa/tidal-dl-ultra/wiki) descreve o conjunto, distinguindo PyPI × master quando importa.
 
 Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome de arquivo, mesmos marcadores `[IN PROGRESS]`/`[INCOMPLETE]`, mesmo catálogo local (`library.db`), scan, sync de favoritos e `doctor`. Uma biblioteca que mistura os dois serviços funciona com os dois programas.
 

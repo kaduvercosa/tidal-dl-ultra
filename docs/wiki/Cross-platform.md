@@ -13,7 +13,7 @@ publicado desde a 0.9.3; pin atual `ultra-core>=0.10.0,<0.11`). A
 ponte `tidal_dl/compatibilidade/plataforma.py` delega ao núcleo e só
 mantém reserva local p/ núcleo anterior e exceções deliberadas.
 
-> Estado: versão atual **0.6.0** (2026-12-24), incl. o aviso de
+> Estado: versão atual **0.6.1** (2026-12-24, preparada na master; PyPI 0.6.0 até publicar), incl. o aviso de
 > demora. Ver o estado master × PyPI na [[Home]].
 
 ## Pastas nativas
