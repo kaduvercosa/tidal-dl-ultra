@@ -2166,12 +2166,20 @@ class Atalho:
             return f"{cabeca} {_corte_meio(titulo, resto)}{rabo}"
         return _corte_meio(cabeca + rabo, orcamento)
 
-    def _telas(self, lanc: _Lancamento, prefixo: str, agora: float) -> list[str]:
-        """Rotação fixa 2,5 s: progresso (casa, metade) → nome → detalhe."""
+    def _telas(
+        self, lanc: _Lancamento, prefixo: str, agora: float, *, sem_detalhe: bool = False
+    ) -> list[str]:
+        """Rotação fixa 2,5 s: progresso (casa, metade) → nome → detalhe.
+
+        `sem_detalhe`: buffer ordenado bloqueado pela posição
+        anterior -- detalhe/última pronta mostraria item posterior
+        antes do bloco dele (devin #173); só progresso/nome."""
         orcamento = TITULO_MAX - len(prefixo)
         progresso = self._tela_progresso(lanc, orcamento)
         nome = self._tela_nome(orcamento, agora)
-        if self._paralelo():
+        if sem_detalhe:
+            telas = [progresso, nome, progresso]
+        elif self._paralelo():
             detalhe = self._tela_em_voo(orcamento)
             ultima = self._tela_ultima_pronta(orcamento)
             telas = [progresso, nome, detalhe, progresso]
@@ -2318,7 +2326,13 @@ class Atalho:
         escalonada = self._tela_escalonada(prefixo, agora)
         if escalonada:
             return escalonada
-        telas = self._telas(lanc, prefixo, agora)
+        # Buffer bloqueado (item anterior preparando, telas do
+        # posterior esperando) ou item registrado sem etapa: a
+        # rotação não pode anunciar posterior em voo/pronto.
+        bloqueado = bool(self._itens_incompletos) and (
+            bool(self._telas_etapa) or any(chave[0] == lanc.chave for chave in self._itens_incompletos)
+        )
+        telas = self._telas(lanc, prefixo, agora, sem_detalhe=bloqueado)
         passo = self.rotacao if self.rotacao > 0 else 0
         indice = int((agora - self._inicio) // passo) % len(telas) if passo else 0
         return _corte_meio(prefixo + telas[indice], TITULO_MAX)

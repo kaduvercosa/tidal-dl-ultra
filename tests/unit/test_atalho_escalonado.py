@@ -991,10 +991,12 @@ def test_registro_ordem_antes_do_pool_video_espera_faixa_preparando():
         tipo_item="video",
         **comum,
     )
-    # Faixa 1 sem etapa ainda: nada do vídeo aparece.
-    assert "02/02" not in a.titulo()
-    agora[0] += atalho.TELA_ETAPA_S
-    assert "02/02" not in a.titulo()
+    # Faixa 1 sem etapa ainda: nada do vídeo aparece, nem na rotação
+    # de espera (detalhe/última pronta) ao longo do tempo.
+    for _ in range(8):
+        titulo = a.titulo()
+        assert "02/02" not in titulo and "Clipe" not in titulo and "✓" not in titulo
+        agora[0] += atalho.ROTACAO_S
     # Faixa 1 entra e termina: bloco dela, depois o do vídeo.
     events.faixa_fase(
         "/m/M", "01/02", "t1", "Um", "baixando", posicao_geral="01/02", tipo_item="faixa", **comum
