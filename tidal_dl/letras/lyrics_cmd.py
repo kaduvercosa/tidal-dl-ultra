@@ -444,8 +444,15 @@ def _estado_lrc(path: str) -> tuple[bool, bool, bool]:
 
 
 def _ttml_automatico(texto: str) -> bool:
-    """Origem automática do próprio TTML (separada da principal)."""
-    return 'automaticallyCreated="true"' in texto or lyrics.tem_marca_traducao_automatica(texto)
+    """TTML só com tradução automática (substituível por humana).
+
+    Misto (manual + automática) não é substituível integral sem
+    --force: a gravação descartaria a manual (devin #174).
+    """
+    valores = re.findall(r'automaticallyCreated="(true|false)"', texto)
+    if valores:
+        return all(v == "true" for v in valores)
+    return lyrics.tem_marca_traducao_automatica(texto)
 
 
 def _estado_ttml(path: str) -> tuple[bool, bool]:

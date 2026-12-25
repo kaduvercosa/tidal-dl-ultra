@@ -356,6 +356,12 @@ def candidata_traducao_automatica(candidata: Any) -> bool:
     ):
         if bool(getattr(candidata, nome, False)):
             return True
+    if str(getattr(candidata, "translation_kind", "") or "").strip().lower() in (
+        "automatica",
+        "automática",
+        "automatic",
+    ):
+        return True
     return tem_marca_traducao_automatica(getattr(candidata, "source", ""))
 
 
