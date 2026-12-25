@@ -686,6 +686,7 @@ class _TelaEtapa:
     etapa: str  # inteira, nunca cortada
     terminal: bool = False  # Pronta/Falha/Já existia: nunca coalesce
     criada: float = 0.0
+    prefixo: str = ""  # contexto `Fila i/N` do link que gerou a tela
 
 
 class Atalho:
@@ -1052,6 +1053,7 @@ class Atalho:
                 etapa=etapa,
                 terminal=terminal,
                 criada=self._relogio(),
+                prefixo=self._prefixo_fila(),
             )
         )
         self._coalescer_telas()
@@ -1251,8 +1253,13 @@ class Atalho:
             self._em_voo = {}
             self._ultima_pronta = None
             self._aviso = ""
-            self._telas_etapa = []
-            self._tela_atual = None
+            # Troca de link (devin #171): intermediária antiga sai, mas
+            # resultado pendente (Pronta/Já existia/Falha) nunca some
+            # sem aparecer — fica na fila, com o prefixo do link dele,
+            # na frente das telas do link novo.
+            self._telas_etapa = [tela for tela in self._telas_etapa if tela.terminal]
+            if self._tela_atual is not None and not self._tela_atual.terminal:
+                self._tela_atual = None
             self._ultima_etapa_faixa = {}
 
     def registrar_link_falho(self, link: str, programa: str = "", nome: str = "", motivo: str = "") -> None:
@@ -1966,6 +1973,7 @@ class Atalho:
 
     def _formatar_tela_etapa(self, tela: _TelaEtapa, prefixo: str) -> str:
         """`[01/10] Nome - Etapa` em ≤32: nome corta, etapa inteira."""
+        prefixo = tela.prefixo or prefixo  # contexto do link da tela
         cabeca = self._cabeca_etapa(tela)
         etapa = tela.etapa
         # Sequencial baixando: % acompanha a tela de Download (anel e
@@ -2010,6 +2018,11 @@ class Atalho:
             self._tela_desde = agora
             return self._formatar_tela_etapa(self._tela_atual, prefixo)
         if self._tela_atual is not None:
+            # Resultado do link anterior já apareceu e a fila de telas
+            # esvaziou: o título volta a ser do link atual.
+            if self._tela_atual.terminal and self._tela_atual.prefixo != prefixo:
+                self._tela_atual = None
+                return ""
             return self._formatar_tela_etapa(self._tela_atual, prefixo)
         return ""
 
@@ -2145,6 +2158,29 @@ class Atalho:
         if _ATIVO is self:
             _ATIVO = None
 
+    def _drenar_terminais(self) -> None:
+        """Encerramento: resultado pendente aparece antes de fechar.
+
+        Intermediária atrasada sai; cada Pronta/Já existia/Falha
+        pendente é enviada ao `progress` na ordem (devin #171: o
+        último envio único podia ser tomado por uma etapa anterior).
+        Sem espera: são envios finais, o resumo vem logo depois.
+        """
+        if self.delegando or self.travamento:
+            return
+        with self._trava:
+            self._telas_etapa = [tela for tela in self._telas_etapa if tela.terminal]
+            if self._tela_atual is not None and not self._tela_atual.terminal:
+                self._tela_atual = None
+            self._aviso = ""  # a tela Falha da fila é o aviso final
+            pendentes = len(self._telas_etapa)
+        for _ in range(pendentes):
+            with self._trava:
+                if not self._telas_etapa:
+                    break
+                self._tela_desde = self._relogio() - TELA_ETAPA_S - 1
+            self._enviar(forcar=True)
+
     def finalizar(self, ok: bool, interrompida: bool = False) -> None:
         """Último envio ao banner, resumo em texto e `progress --done`.
 
@@ -2154,6 +2190,7 @@ class Atalho:
         """
         self.parar()
         try:
+            self._drenar_terminais()
             self._enviar()
         except Exception as exc:
             logger.debug("atalho: último envio falhou (%s)", exc, exc_info=True)

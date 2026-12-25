@@ -368,6 +368,12 @@ def test_anel_cumulativo_nao_zera_ao_trocar_de_link():
         assert a._totais() == (2, 2)
         a.definir_link(2, 2, 0)
         assert a._totais() == (2, 2)  # anel cumulativo: próximo link continua acima
+        # Resultado pendente do link 1 aparece antes (devin #171),
+        # com o contexto dele; depois o título é do link 2.
+        assert a.titulo() == "Fila 1/2 · [01/02] Pronta ✓"
+        a._tela_desde -= atalho_mod.TELA_ETAPA_S + 1
+        assert a.titulo() == "Fila 1/2 · [02/02] Pronta ✓"
+        a._tela_desde -= atalho_mod.TELA_ETAPA_S + 1
         assert a.titulo().startswith("Fila 2/2 · ")
     finally:
         events.desassinar(a.ao_evento)

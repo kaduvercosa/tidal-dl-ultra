@@ -199,3 +199,52 @@ def test_backlog_paralelo_coalesce_mantendo_terminais():
     telas = _telas(a, agora, len(a._telas_etapa))
     assert sum(t.endswith("Pronta ✓") for t in telas) == 15
     assert all(len(t) <= 32 for t in telas)
+
+
+def test_troca_de_link_preserva_resultado_pendente():
+    # Devin #171: Já existia em lote + próximo link — resultado não some.
+    agora = [100.0]
+    a = _novo(agora)
+    a.definir_link(1, 2, 1)
+    events.lancamento_iniciado("/m/A", "album", "Disco", "Artista", "1", 3)
+    for numero in (1, 2, 3):
+        events.faixa(
+            "/m/A",
+            numero,
+            f"t{numero}",
+            f"Musica {numero}",
+            "Artista",
+            "concluido",
+            "Arquivo já existente",
+        )
+    a.definir_link(2, 2, 0)  # próximo link começa
+    telas = _telas(a, agora, 3)
+    assert all(t.endswith("Já existia ✓") for t in telas)
+    assert all(t.startswith("Fila 1/2 · ") for t in telas)  # contexto do link
+    assert all(len(t) <= 32 for t in telas)
+
+
+def test_finalizar_envia_resultados_pendentes_ao_progress():
+    agora = [100.0]
+    comandos = []
+    a = atalho.Atalho(
+        executar=lambda comando: comandos.append(comando) or 0,
+        relogio=lambda: agora[0],
+    )
+    events.assinar(a.ao_evento)
+    events.lancamento_iniciado("/m/A", "album", "Disco", "Artista", "1", 3)
+    events.faixa_fase("/m/A", 1, "t1", "Um", "baixando")
+    for numero in (1, 2, 3):
+        events.faixa(
+            "/m/A",
+            numero,
+            f"t{numero}",
+            f"Musica {numero}",
+            "Artista",
+            "concluido",
+            "Arquivo já existente",
+        )
+    a.finalizar(True)
+    titulos = [c for c in comandos if c.startswith("progress --title")]
+    assert sum("Já existia ✓" in c for c in titulos) == 3
+    assert not any("Download" in c for c in titulos)  # intermediária sai
