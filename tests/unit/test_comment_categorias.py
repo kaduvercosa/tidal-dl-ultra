@@ -791,3 +791,23 @@ def test_diff_comment_misto_qobuz_preservado_e_duplicata_removida():
     comment = [d for d in duplicata if d.campo == "COMMENT"][0]
     assert comment.antigos == ("Letra            : Genius",)
     assert not any("ordem canônica" in linha for linha in comment.novos)
+
+
+def test_diff_comment_nota_preservada_nao_vira_removida():
+    from tidal_dl.tags_cmd import _diffs
+
+    # Devin #171: nota sem rótulo e `Nota: <mesmo texto>` são notas
+    # distintas; a preservada não aparece em nenhum lado.
+    diffs = _diffs(
+        {
+            "COMMENT": [
+                "Letra: LRCLIB",
+                "Qobuz | Trk ID: 555",
+                "Nota: Qobuz | Trk ID: 555",
+            ]
+        },
+        {"COMMENT": "Letra: LRCLIB\nTrk ID: 555\nNota: Qobuz | Trk ID: 555"},
+        ".flac",
+    )
+    comment = [d for d in diffs if d.campo == "COMMENT"][0]
+    assert not any("Nota: Qobuz" in linha for linha in comment.antigos + comment.novos)

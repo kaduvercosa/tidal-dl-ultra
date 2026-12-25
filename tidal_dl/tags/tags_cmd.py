@@ -732,18 +732,21 @@ def _diff_comentario(antes: list, depois: list) -> tuple[list, list]:
     for chave in sorted(set(grupos_antes) | set(grupos_depois), key=endereco):
         linhas_antes = grupos_antes.get(chave, [])
         linhas_depois = grupos_depois.get(chave, [])
-        valores_depois = Counter(linha.valor for linha in linhas_depois)
+        # Nota compara pelo texto inteiro (devin #171): `texto` e
+        # `Nota: texto` têm o mesmo valor, mas são notas distintas.
+        chave_linha = (lambda linha: linha.texto) if chave[0] == "notas" else (lambda linha: linha.valor)
+        valores_depois = Counter(chave_linha(linha) for linha in linhas_depois)
         for linha in linhas_antes:
-            if valores_depois[linha.valor] > 0:
-                valores_depois[linha.valor] -= 1
+            if valores_depois[chave_linha(linha)] > 0:
+                valores_depois[chave_linha(linha)] -= 1
             elif chave[0] == "notas":
                 antigos.append(linha.texto)
             else:
                 antigos.append(f"{linha.rotulo:<{largura}}: {linha.valor}")
-        valores_antes = Counter(linha.valor for linha in linhas_antes)
+        valores_antes = Counter(chave_linha(linha) for linha in linhas_antes)
         for linha in linhas_depois:
-            if valores_antes[linha.valor] > 0:
-                valores_antes[linha.valor] -= 1
+            if valores_antes[chave_linha(linha)] > 0:
+                valores_antes[chave_linha(linha)] -= 1
             elif chave[0] == "notas":
                 novos.append(linha.texto)
             else:
