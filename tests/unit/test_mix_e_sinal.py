@@ -479,3 +479,29 @@ def test_tag_only_mix_acha_faixas_na_pasta_do_mix(tmp_path, capsys):
     sc.settings.tag_only = True
     assert run(t.handle_url(MIX)) is True
     assert "Tags reaplicadas" in capsys.readouterr().out
+
+
+def test_tag_only_playlist_as_albums_nao_retaga_copia_da_colecao(tmp_path, capsys):
+    from tidal_dl.auth import Credentials, CredentialStore
+    from tidal_dl.core import TidalDL
+
+    sc = _cenario_mix(tmp_path)
+    base = tmp_path / "cfg"
+    paths = {
+        "credentials_file": str(base / "credentials.json"),
+        "tidal_db": str(tmp_path / "t.db"),
+        "config_file": str(base / "config.ini"),
+        "library_db": str(tmp_path / "library.db"),
+    }
+    CredentialStore(paths["credentials_file"]).save(Credentials("tok", "ref", 9e12, "7", "BR"))
+    t = TidalDL(sc.settings, paths=paths, http=sc.client)
+    run(t.initialize())
+    assert run(t.handle_url(MIX)) is True  # cópia na pasta Mix/
+    capsys.readouterr()
+    # Sem cópia de álbum no disco, o modo como-álbuns não pode
+    # reaplicar na cópia da coleção e dizer que deu certo.
+    sc.settings.playlist_as_albums = True
+    sc.settings.tag_only = True
+    sc.settings.no_database = True
+    assert run(t.handle_url(MIX)) is False
+    assert "Tags reaplicadas" not in capsys.readouterr().out

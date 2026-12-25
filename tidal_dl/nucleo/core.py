@@ -1144,9 +1144,13 @@ class TidalDL:
                 playlist = await api.get_playlist(str(item_id))
                 tracks = await api.get_playlist_tracks(str(item_id))
                 contexto = self._contexto_tag_only(tracks)
-                contexto["pasta_colecao"] = _dl.playlist_folder(
-                    playlist.title, str(item_id), playlist.creator
-                )
+                if not getattr(self.settings, "playlist_as_albums", False):
+                    # Com --playlist-as-albums o download gravou nas
+                    # pastas dos álbuns: a cópia da coleção não recebe
+                    # o retag no lugar da do álbum.
+                    contexto["pasta_colecao"] = _dl.playlist_folder(
+                        playlist.title, str(item_id), playlist.creator
+                    )
                 ok = True
                 for track in tracks:
                     album = await _dl._album_for(track)
@@ -1158,7 +1162,8 @@ class TidalDL:
                     ui.warn("--tag-only não se aplica a mix só de vídeos.")
                     return False
                 contexto = self._contexto_tag_only(mix.tracks)
-                contexto["pasta_colecao"] = _dl.mix_folder(mix.title, str(item_id))
+                if not getattr(self.settings, "playlist_as_albums", False):
+                    contexto["pasta_colecao"] = _dl.mix_folder(mix.title, str(item_id))
                 ok = True
                 for track in mix.tracks:
                     album = await _dl._album_for(track)
