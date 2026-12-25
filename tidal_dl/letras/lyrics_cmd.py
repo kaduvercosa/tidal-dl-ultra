@@ -1074,7 +1074,9 @@ async def cmd_lyrics(
                                     resultado.bilingual
                                     if escreve_lrc_embed or not info.lyrics_text
                                     else info.lyrics_bilingual,
-                                    bool(getattr(resultado, "traducao_automatica", False)),
+                                    bool(getattr(resultado, "traducao_automatica", False))
+                                    if escreve_lrc_embed or not info.lyrics_text
+                                    else marca_audio,
                                     ttml=ttml if escreve_ttml_embed else info.ttml_text,
                                     campo_traducao=campo if escreve_campo else info.campo_traducao,
                                     texto_traducao=(texto_campo if escreve_campo else info.texto_traducao),
