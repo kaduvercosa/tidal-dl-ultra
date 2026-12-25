@@ -948,6 +948,19 @@ async def cmd_lyrics(
                         and ttml
                         and (force or not info.ttml_text or (marca_audio and humana))
                     )
+                    if not escreve_lrc_embed and info.lyrics_text:
+                        # Campo acompanha a principal preservada, nunca
+                        # outra versão da busca (devin #174).
+                        derivado_campo = lyrics.ResultadoLetra(
+                            plain="",
+                            lrc=info.lyrics_text,
+                            source=info.lyrics_source,
+                            language=info.lyrics_lang or "unknown",
+                            bilingual=info.lyrics_bilingual,
+                        )
+                        lyrics._completar_resultado(derivado_campo)
+                        campo = derivado_campo.campo_traducao
+                        texto_campo = derivado_campo.texto_traducao
                     escreve_campo = bool(
                         destinos
                         and destinos.lrc_embutida
