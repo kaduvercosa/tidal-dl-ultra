@@ -1,11 +1,10 @@
-"""Atalho em 32 caracteres (desenho aprovado em 2026-12-23).
+"""Atalho em 32 caracteres (escalonado aprovado em 2026-12-25).
 
-Banner de uma linha: toda tela ≤ 32 caracteres Unicode, sem prefixo que
-não informa (`Fila 1/1`, `Álbum 1/1`), rotação 2,5 s com progresso como
-tela-casa, nome com corte no meio, etapa de mapa curto, sequencial com
-faixa atual + %, paralelo com agregado/em voo por fase/última pronta e
-parcial X/Y com nome, faixa que faltou e motivo curto. O resultado do
-Atalho continua só texto puro; JSON é canal interno entre programas.
+Banner de uma linha: toda tela ≤ 32 caracteres Unicode, nome da música
++ etapa inteira (`[01/10] Nome - Download`) na ordem real dos eventos,
+sequencial e paralelo, nome cortando no meio. Sem prefixo que não
+informa (`Fila 1/1`). O resultado do Atalho continua só texto puro;
+JSON é canal interno entre programas.
 """
 
 from __future__ import annotations
@@ -84,16 +83,11 @@ def test_sequencial_progresso_nome_faixa_atual_com_percentual():
     agora = [100.0]
     a = _novo(agora)
     events.lancamento_iniciado("/m/W", "album", "WILD", "KATSEYE", "152663613", 13)
-    for n in range(1, 7):
-        events.faixa("/m/W", n, f"t{n}", f"Faixa {n}", "KATSEYE", "concluido")
     events.faixa_fase("/m/W", 7, "t7", "Hootie Frutti", "baixando")
     progresso_bytes.registrar("/m/W/t7", 62, 100)
-    telas = _telas(a, agora, 4)
-    assert telas[0] == "Álbum 6/13 · KATSEYE"
-    assert telas[1] == "KATSEYE — WILD"
-    assert telas[2] == "07/13 · Hootie Frutti · 62%"
-    assert telas[3] == telas[0]  # progresso é a tela-casa (metade do tempo)
-    assert all(len(t) <= 32 for t in telas)
+    # Sequencial: Download com % (anel e % concordam), nome corta.
+    assert a.titulo() == "[07/13] Hoot…utti - Download 62%"
+    assert len(a.titulo()) <= 32
 
 
 def test_sequencial_etapa_da_faixa_atual():
@@ -101,8 +95,7 @@ def test_sequencial_etapa_da_faixa_atual():
     a = _novo(agora)
     events.lancamento_iniciado("/m/W", "album", "WILD", "KATSEYE", "1", 13)
     events.faixa_fase("/m/W", 7, "t7", "Hootie Frutti", "letra")
-    telas = _telas(a, agora, 3)
-    assert telas[2] == "Buscando letra · faixa 07"
+    assert a.titulo() == "[07/13] Hootie Frutti - Letra"
 
 
 def test_paralelo_agregado_em_voo_ultima_pronta_e_falha():
@@ -117,12 +110,17 @@ def test_paralelo_agregado_em_voo_ultima_pronta_e_falha():
     agora[0] += atalho.AVISO_S + 1  # aviso da falha sai da frente
     for n, fase in ((9, "baixando"), (10, "baixando"), (11, "baixando"), (12, "letra")):
         events.faixa_fase("/m/W", n, f"t{n}", f"Faixa {n}", fase)
-    telas = _telas(a, agora, 12)
+    telas = []
+    for _ in range(12):
+        telas.append(a.titulo())
+        agora[0] += atalho.TELA_ETAPA_S
     assert all(len(t) <= 32 for t in telas)
     assert all(t.startswith("Fila 2/5 · ") for t in telas)
-    assert any("7/13 prontas" in t and "⚠ 1" in t for t in telas)  # falha não some
-    assert any("3 baixando" in t for t in telas)  # com prefixo, degrada p/ caber
-    assert any("✓ 07" in t and "falta 6" in t for t in telas)  # última pronta rotulada
+    # Paralelo escalonado: eventos reais na ordem, sem agregado.
+    assert "[01/13]" in telas[0] and telas[0].endswith("Pronta ✓")  # terminais na ordem
+    assert any("[09/13]" in t and t.endswith("Download") for t in telas)
+    assert any("[12/13]" in t and t.endswith("Letra") for t in telas)
+    assert not any("baixando" in t for t in telas)
     # % de faixa só no sequencial: no paralelo enganaria.
     assert not any("%" in t for t in telas)
 
@@ -320,7 +318,7 @@ def test_fase_em_subpasta_nao_cria_lancamento_fantasma():
     events.lancamento_iniciado("/m/Album", "album", "Disco", "Art", "1", 4)
     events.faixa_fase("/m/Album/CD 01", 1, "t1", "Um", "baixando")
     assert len(a._lancs) == 1
-    assert a.titulo() == "Álbum 0/4 · Art"
+    assert a.titulo() == "[01/04] Um - Download"
     events.faixa("/m/Album/CD 01", 1, "t1", "Um", "Art", "concluido")
     assert len(a._lancs) == 1
     # Vídeo avulso: anúncio é o arquivo, fase é a pasta dele.
@@ -328,7 +326,7 @@ def test_fase_em_subpasta_nao_cria_lancamento_fantasma():
     events.lancamento_iniciado("/v/Clip.mp4", "video", "Clip", "Art", "9", 1)
     events.faixa_fase("/v", 1, "9", "Clip", "baixando")
     assert len(b._lancs) == 1
-    assert b.titulo() == "Vídeo · Art"
+    assert b.titulo() == "[01/01] Clip - Download"
 
 
 def test_delegado_antigo_sem_total_nao_esconde_parcial():

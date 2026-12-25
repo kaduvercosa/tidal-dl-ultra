@@ -479,16 +479,60 @@ def test_inspect_agrupa_fora_de_ordem_sem_gravar_e_coluna_fixa(capsys):
     assert "Qualidade        : FLAC 16-bit" in out
 
 
-def test_diff_comment_cru_agrupavel(tmp_path):
+def test_diff_comment_so_slots_alterados_e_reordenacao():
     from tidal_dl.tags_cmd import _diffs
 
-    antes = {"COMMENT": ["Letra: LRCLIB\nFonte: Tidal"]}
+    # Igual ao qobuz: só o slot que mudou (Fonte igual não aparece),
+    # coluna de rótulo fixa; o renderizador agrupa por categoria.
+    antes = {"COMMENT": ["Fonte: Tidal\nLetra: LRCLIB"]}
     dicionario = {"COMMENT": "Fonte: Tidal\nLetra: Genius"}
     diffs = _diffs(antes, dicionario, ".flac")
     assert len(diffs) == 1 and diffs[0].campo == "COMMENT"
-    # Cru, sem resumo truncado/repr: o renderizador agrupa por categoria.
-    assert diffs[0].antigos == ("Letra: LRCLIB\nFonte: Tidal",)
-    assert diffs[0].novos == ("Fonte: Tidal\nLetra: Genius",)
+    assert diffs[0].antigos == ("Letra            : LRCLIB",)
+    assert diffs[0].novos == ("Letra            : Genius",)
+    # Reordenação pura: uma linha explicativa, sem linhas iguais.
+    reordenado = _diffs(
+        {"COMMENT": ["Capa: Tidal\nFonte: Tidal"]},
+        {"COMMENT": "Fonte: Tidal\nCapa: Tidal"},
+        ".flac",
+    )
+    assert reordenado[0].antigos == ("fora da ordem canônica (endereço fixo)",)
+    assert reordenado[0].novos == ("ordem canônica aplicada (categorias 01–08)",)
+
+
+@pytest.mark.parametrize("largura", [40, 120])
+def test_diff_comment_tela_renderizada_link_inteiro_clicavel(largura):
+    import re
+
+    from tidal_dl.tags_cmd import _diffs
+
+    url_antiga = "https://tidal.com/track/111111111111111111111111111111"
+    url_nova = "https://tidal.com/track/222222222222222222222222222222"
+    antes = {"COMMENT": [f"Fonte: Tidal\nFaixa Tidal: {url_antiga}\nCapa: Tidal\nLetra: LRCLIB"]}
+    dicionario = {"COMMENT": f"Fonte: Tidal\nFaixa Tidal: {url_nova}\nCapa: Apple/iTunes\nLetra: LRCLIB"}
+    diffs = [d for d in _diffs(antes, dicionario, ".flac") if d.campo == "COMMENT"]
+    ui.configure(quiet=False, verbose=False, color=True, largura=largura)
+    try:
+        linhas = ui.apresentacao().bloco_item(
+            ui.BlocoItem("Artista - Musica", status="alterado", indice=(1, 2), diffs=diffs)
+        )
+    finally:
+        ui.configure(quiet=False, verbose=False, color=None, largura=None)
+    texto = "\n".join(linhas)
+    # Só slots alterados, agrupados uma vez por categoria.
+    assert texto.count("04 LINKS DO SERVIÇO") == 2  # antes e depois
+    assert texto.count("06 CAPA") == 2
+    assert "01 ORIGEM" not in texto and "07 LETRA" not in texto
+    assert "Fonte" not in texto and "LRCLIB" not in texto
+    # Link inteiro clicável: OSC 8 com a URL completa em cada pedaço
+    # (estreita quebra a exibição, nunca o endereço), sem truncar.
+    assert f";{url_antiga}\x1b" in texto
+    assert f";{url_nova}\x1b" in texto
+    assert "…" not in texto
+    # Largura visível respeitada nas duas telas.
+    visivel = re.sub(r"\x1b\]8;[^\x1b]*\x1b.", "", texto)
+    visivel = re.sub(r"\x1b\[[0-9;]*m", "", visivel)
+    assert all(len(linha) <= largura for linha in visivel.splitlines())
 
 
 # ---------------------------------------------------------------------------
@@ -718,3 +762,52 @@ def test_lyrics_nota_com_link_preposicao_nao_e_descartada(tmp_path):
     assert "versão ao vivo que prefiro" in comentario
     assert "https://tidal.com/track/123" in comentario
     assert "Letra: Genius" in comentario
+
+
+def test_diff_comment_misto_qobuz_preservado_e_duplicata_removida():
+    from tidal_dl.tags_cmd import _diffs
+
+    # Devin #171: link Qobuz preservado não aparece; Tidal só entra,
+    # com o rótulo dele (não o do Qobuz).
+    diffs = _diffs(
+        {"COMMENT": ["Faixa Qobuz: https://www.qobuz.com/track/11\nFonte: Qobuz"]},
+        {
+            "COMMENT": (
+                "Fonte: Qobuz\nFaixa Tidal: https://tidal.com/track/123\n"
+                "Faixa Qobuz: https://www.qobuz.com/track/11"
+            )
+        },
+        ".flac",
+    )
+    comment = [d for d in diffs if d.campo == "COMMENT"][0]
+    assert comment.antigos == ()
+    assert comment.novos == ("Faixa Tidal      : https://tidal.com/track/123",)
+    # Duplicata removida aparece no lado antigo, não vira "reordenação".
+    duplicata = _diffs(
+        {"COMMENT": ["Fonte: Tidal\nLetra: LRCLIB\nLetra: Genius"]},
+        {"COMMENT": "Fonte: Tidal\nLetra: LRCLIB"},
+        ".flac",
+    )
+    comment = [d for d in duplicata if d.campo == "COMMENT"][0]
+    assert comment.antigos == ("Letra            : Genius",)
+    assert not any("ordem canônica" in linha for linha in comment.novos)
+
+
+def test_diff_comment_nota_preservada_nao_vira_removida():
+    from tidal_dl.tags_cmd import _diffs
+
+    # Devin #171: nota sem rótulo e `Nota: <mesmo texto>` são notas
+    # distintas; a preservada não aparece em nenhum lado.
+    diffs = _diffs(
+        {
+            "COMMENT": [
+                "Letra: LRCLIB",
+                "Qobuz | Trk ID: 555",
+                "Nota: Qobuz | Trk ID: 555",
+            ]
+        },
+        {"COMMENT": "Letra: LRCLIB\nTrk ID: 555\nNota: Qobuz | Trk ID: 555"},
+        ".flac",
+    )
+    comment = [d for d in diffs if d.campo == "COMMENT"][0]
+    assert not any("Nota: Qobuz" in linha for linha in comment.antigos + comment.novos)

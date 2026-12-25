@@ -1036,3 +1036,64 @@ def test_esperas_vaga_e_banda_emitem_banner(monkeypatch):
         events.desassinar(recebidos.append)
     motivos = [e["motivo"] for e in recebidos if e.get("evento") == "espera_demora"]
     assert motivos == ["aguardando_vaga", "aguardando_vaga", "banda"]
+
+
+def test_terminal_sem_heartbeat_processando_fila_intercalado_com_arvore():
+    # Foto do Eduardo: `qdl fila baixar` no terminal, linhas
+    # `[*] processando a fila: aguardando Ns` intercaladas na árvore
+    # paralela. Heartbeat do modo é só do Atalho (banner/progress);
+    # no terminal a árvore mostra vida e só demora real avisa.
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=50)  # estreita: formato da foto
+    modo = vigia.iniciar("processando a fila", motivo="usuario", aguardando_usuario=True)
+    for segundo in range(1, 41):
+        relogio.avancar(1)
+        saida.append(f"  ├─ Faixa {segundo:02d} · baixando")  # árvore paralela
+        vigia.tick()
+    assert not any("processando a fila" in linha for linha in saida)
+    assert not any("[*]" in linha for linha in saida)
+    # Demora real continua avisando no terminal pelo desenho.
+    real = vigia.iniciar("aguardando resposta", servico="Tidal", motivo="rede")
+    relogio.avancar(6)
+    vigia.tick()
+    assert any("Tidal: aguardando" in linha for linha in saida)
+    real.concluir()
+    modo.concluir()
+
+
+def test_atalho_sem_linha_de_heartbeat_no_texto():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=50, atalho=True)
+    modo = vigia.iniciar("processando a fila", motivo="usuario", aguardando_usuario=True)
+    real = vigia.iniciar("aguardando resposta", servico="Tidal", motivo="rede")
+    relogio.avancar(40)
+    vigia.tick()
+    assert saida == []  # Atalho: banner/progress, nunca linha de texto
+    real.concluir()
+    modo.concluir()
+
+
+def test_vigia_liberar_fila_so_marca_do_proprio_processo(monkeypatch):
+    # Sair à força só solta a marca do consumidor deste processo
+    # (token dono), nunca a de outro consumidor já rodando.
+    from tidal_dl.auxiliares import fila as fila_mod
+    from tidal_dl.auxiliares import vigia as vigia_mod
+
+    chamadas = []
+
+    class _FilaFalsa:
+        def limpar_ativo(self, token=""):
+            chamadas.append(("limpar_ativo", token))
+
+        def limpar_andamento(self):
+            chamadas.append(("limpar_andamento", ""))
+
+    monkeypatch.setattr(fila_mod, "Fila", _FilaFalsa)
+    monkeypatch.setattr(fila_mod, "token_consumidor_processo", lambda: "token-meu")
+    vigia_mod._liberar_fila()
+    assert chamadas == [("limpar_ativo", "token-meu"), ("limpar_andamento", "")]
+    # Sem token do processo: não tenta limpar marca alheia.
+    chamadas.clear()
+    monkeypatch.setattr(fila_mod, "token_consumidor_processo", lambda: "")
+    vigia_mod._liberar_fila()
+    assert chamadas == [("limpar_andamento", "")]

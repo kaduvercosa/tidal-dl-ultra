@@ -1204,6 +1204,10 @@ def _contexto_fila(
     inicializado = [getattr(tidal, "api", None) is not None]
     detalhes: dict[int, dict] = {}
     duracoes: dict[int, float] = {}
+    # Base cumulativa do anel da rodada (feito/total): o delegado
+    # continua de onde a rodada parou, no Atalho e no terminal
+    # (retry captura o JSON e o delegado mostra o banner).
+    anel_base_rodada: list[tuple[int, int]] = [(0, 0)]
     # Terminal (sem modo Atalho): coletor leve de eventos p/ o resumo
     # retry/baixar ter nome/novas/já estavam igual ao Atalho.
     coletor: dict[str, dict] = {}
@@ -1399,6 +1403,18 @@ def _contexto_fila(
                         if detalhe:
                             fila_obj.guardar_detalhe(item, detalhe)
                         detalhes[id(item)] = detalhe
+                    if modo is not None:
+                        anel_base_rodada[0] = modo.base_para_delegado()
+                    else:
+                        from tidal_dl.auxiliares import atalho as _atalho_esc
+
+                        esc = _atalho_esc.escala_do_ambiente()
+                        base_n, base_m = anel_base_rodada[0]
+                        total_link = int(detalhe.get("total") or 0) * esc
+                        anel_base_rodada[0] = (
+                            base_n + total_link,
+                            max(base_m, base_n + total_link),
+                        )
                     for attr, valor in ajustes.items():
                         setattr(tidal.settings, attr, valor)
                 return
@@ -1452,6 +1468,7 @@ def _contexto_fila(
             pedido_item = _fila.pede_abrir_pasta(flags_item)
             pedido_rodada = bool(getattr(getattr(tidal, "settings", None), "abrir_pasta", False))
             capturar = modo is not None or retry or pedido_item or pedido_rodada
+            base_delegado = modo.base_para_delegado() if modo is not None else anel_base_rodada[0]
             try:
                 if _fila.sem_subprocesso():
                     resultado = await _fila.delegar_no_processo(
@@ -1463,6 +1480,7 @@ def _contexto_fila(
                         diretorio=fila_obj.dir,
                         extra=extra_delegado,
                         modo=_fila.MODO_RETRY if retry else "",
+                        anel_base=base_delegado if capturar else None,
                     )
                 else:
                     resultado = await asyncio.to_thread(
@@ -1475,11 +1493,37 @@ def _contexto_fila(
                         diretorio=fila_obj.dir,
                         extra=extra_delegado,
                         modo=_fila.MODO_RETRY if retry else "",
+                        anel_base=base_delegado if capturar else None,
                     )
             finally:
                 if modo is not None:
                     modo.delegando = False
             detalhe = resultado.get("detalhe") or {}
+            # Rodada continua acima do total final do anel do
+            # delegado (JSON interno); delegado antigo sem o campo
+            # avança pelo total de faixas dele.
+            dados_delegado = resultado.get("dados") or {}
+            anel_final = dados_delegado.get("anel") if isinstance(dados_delegado, dict) else None
+            try:
+                final_n = int(anel_final.get("feito") or 0) if isinstance(anel_final, dict) else 0
+                final_m = int(anel_final.get("total") or 0) if isinstance(anel_final, dict) else 0
+            except (TypeError, ValueError):
+                final_n = final_m = 0
+            if final_m > 0:
+                anel_base_rodada[0] = (
+                    max(anel_base_rodada[0][0], min(final_n, final_m)),
+                    max(anel_base_rodada[0][1], final_m),
+                )
+            else:
+                from tidal_dl.auxiliares import atalho as _atalho_esc2
+
+                esc2 = _atalho_esc2.escala_do_ambiente()
+                total_link2 = int(detalhe.get("total") or 0) * esc2
+                base_n2, base_m2 = base_delegado
+                anel_base_rodada[0] = (
+                    max(anel_base_rodada[0][0], base_n2 + total_link2),
+                    max(anel_base_rodada[0][1], base_m2, base_n2 + total_link2),
+                )
             # Destinos efetivos do delegado (os eventos dele não
             # chegam aqui), com o escopo DESTE item: flag guardada ou
             # sinal do dono (config do perfil dele) abre só as pastas
@@ -2182,8 +2226,9 @@ _OPERACOES_DEMORA = {
 }
 
 # Modos em que esperar é o desenho (usuário digitando, watch vigiando,
-# download/fila com waits internos instrumentados): linha viva sem
-# linha permanente de demora incomum pelo vigia do modo.
+# download/fila com waits internos instrumentados): sem linha
+# permanente de demora incomum pelo vigia do modo e sem heartbeat
+# no terminal (só Atalho/banner; a árvore já mostra vida).
 _AGUARDA_USUARIO = {
     "login",
     "watch",

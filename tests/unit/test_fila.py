@@ -489,3 +489,123 @@ def test_parser_fila_e_perfil():
     assert ns.action == "listar" and ns.items == []
     ns = build_parser().parse_args(["config", "perfis", "--json"])
     assert ns.acao == "perfis" and ns.json is True
+
+
+def test_marca_ativo_token_dono_reserva_e_limpeza(f, tmp_path):
+    outra = fila.Fila(str(tmp_path / "fila"))
+    assert f.reservar_ativo()
+    assert f.esta_ativo()
+    # Outro consumidor não reserva, não renova e não limpa a marca alheia.
+    assert not outra.reservar_ativo()
+    outra.marcar_ativo()
+    assert f._ativo_e_meu()
+    outra.limpar_ativo()
+    assert f.esta_ativo() and f._ativo_e_meu()
+    f.limpar_ativo()
+    assert not f.esta_ativo()
+    assert outra.reservar_ativo()
+    outra.limpar_ativo()
+
+
+def test_registrar_falho_dedup_por_identidade_e_perfil(f):
+    f.registrar_falho(ALBUM, "rede caiu")
+    f.registrar_falho(ALBUM, "rede caiu de novo")
+    falhos = f.falhos()
+    assert len(falhos) == 1
+    assert falhos[0].tentativas == 2
+    assert falhos[0].motivo == "rede caiu de novo"
+    # Outro perfil é outro pedido; pendente existente não ganha gêmeo.
+    f.registrar_falho(ALBUM, "outro perfil", perfil="casa")
+    assert len(f.falhos()) == 2
+    f.adicionar(FAIXA)
+    f.registrar_falho(FAIXA, "falhou direto")
+    assert [i.link for i in f.pendentes()] == [FAIXA]
+    assert len(f.falhos()) == 2
+
+
+def test_registrar_falho_filtro_de_data_e_outro_pedido(f):
+    # Devin PR #171: artista pendente com `--since=2024` não engole a
+    # falha da discografia completa (álbum de 2020 fora do retry), e
+    # `--eps`/`--since 2025` também são seleções distintas.
+    artista = "https://tidal.com/browse/artist/123"
+    f.adicionar(artista, flags=["--since=2024"])
+    f.registrar_falho(artista, "álbum de 2020 caiu")
+    falhos = f.falhos()
+    assert len(falhos) == 1
+    assert falhos[0].flags == []
+    # Mesma seleção (forma com espaço normaliza igual): sem gêmeo.
+    f.registrar_falho(artista, "filtrado caiu", flags=["--since", "2024"])
+    assert len(f.falhos()) == 1
+    # Outro valor de filtro e `--eps` nascem separados.
+    f.registrar_falho(artista, "2025 caiu", flags=["--since=2025"])
+    f.registrar_falho(artista, "eps caíram", flags=["--eps"])
+    assert len(f.falhos()) == 3
+    assert fila.selecao_das_flags(["--since", "2024", "--eps"]) == frozenset({"--since=2024", "--eps"})
+    # Apelidos são o mesmo pedido (devin PR #171): `-s` não duplica
+    # `--smart-discography`, `-b arq` não duplica `--blacklist=arq`.
+    assert fila.selecao_das_flags(["-s"]) == fila.selecao_das_flags(["--smart-discography"])
+    assert fila.selecao_das_flags(["-b", "lista.txt"]) == fila.selecao_das_flags(["--blacklist=lista.txt"])
+    assert f.adicionar(artista, flags=["-s"]).resultado == "novo"
+    assert f.adicionar(artista, flags=["--smart-discography"]).resultado == "repetido"
+    # Escalar repetida: último valor vence (devin PR #171) — ordem
+    # invertida com valores diferentes é outro pedido.
+    assert fila.selecao_das_flags(["-b", "a.txt", "--blacklist=b.txt"]) == frozenset({"--blacklist=b.txt"})
+    assert fila.selecao_das_flags(["-b", "b.txt", "--blacklist=a.txt"]) == frozenset({"--blacklist=a.txt"})
+    assert f.adicionar(ALBUM, flags=["-b", "a.txt", "--blacklist=b.txt"]).resultado == "novo"
+    assert f.adicionar(ALBUM, flags=["-b", "b.txt", "--blacklist=a.txt"]).resultado == "novo"
+    assert f.adicionar(ALBUM, flags=["--blacklist=b.txt"]).resultado == "repetido"
+
+
+def test_registrar_falho_selecao_distinta_e_outro_pedido(f):
+    # Devin PR #168: álbum pendente sem-vídeos não pode engolir a
+    # falha do mesmo álbum só-vídeos (clipes fora do retry), e falho
+    # existente não mistura seleções incompatíveis nas flags.
+    f.adicionar(ALBUM, flags=["--sem-videos"])
+    f.registrar_falho(ALBUM, "clipes caíram", flags=["--so-videos"])
+    falhos = f.falhos()
+    assert len(falhos) == 1
+    assert falhos[0].flags == ["--so-videos"]
+    # Mesma seleção do pendente: continua sem gêmeo.
+    f.registrar_falho(ALBUM, "áudio caiu", flags=["--sem-videos"])
+    assert len(f.falhos()) == 1
+    # Falho com seleção diferente nasce separado, sem concatenar.
+    f.registrar_falho(ALBUM, "sem seleção caiu")
+    falhos = f.falhos()
+    assert len(falhos) == 2
+    assert sorted(tuple(i.flags) for i in falhos) == [(), ("--so-videos",)]
+    # Repetir a mesma seleção atualiza o mesmo falho.
+    f.registrar_falho(ALBUM, "clipes caíram de novo", flags=["--so-videos"])
+    falhos = f.falhos()
+    assert len(falhos) == 2
+    so_videos = next(i for i in falhos if i.flags == ["--so-videos"])
+    assert so_videos.tentativas == 2
+
+
+def test_adicionar_selecao_distinta_e_outro_pedido(f):
+    # Mesma classe no adicionar: só-vídeos atrás de sem-vídeos
+    # pendente não é repetido.
+    assert f.adicionar(ALBUM, flags=["--sem-videos"]).resultado == "novo"
+    assert f.adicionar(ALBUM, flags=["--sem-videos"]).resultado == "repetido"
+    assert f.adicionar(ALBUM, flags=["--so-videos"]).resultado == "novo"
+    assert len(f.pendentes()) == 2
+
+
+def test_consumir_reserva_antes_de_recuperar_orfao(f, monkeypatch):
+    f.adicionar(ALBUM)
+    f.reivindicar()  # órfão em andamento
+    marcas = []
+    recuperar_original = f.recuperar_andamento
+
+    def recuperar():
+        marcas.append(f.esta_ativo() and f._ativo_e_meu())
+        return recuperar_original()
+
+    monkeypatch.setattr(f, "recuperar_andamento", recuperar)
+
+    async def baixar(links):
+        return None
+
+    resultado = asyncio.run(fila.consumir(baixar, fila=f))
+    assert marcas == [True]  # reserva já valia ao recuperar o órfão
+    assert resultado.links == 1
+    assert not f.esta_ativo()

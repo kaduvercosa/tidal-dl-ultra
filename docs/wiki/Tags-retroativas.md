@@ -57,7 +57,10 @@ fora de ordem, sem nenhum valor novo, regrava canônico (duplicata de
 slot fica a primeira, texto legado preservado) e a segunda execução,
 já canônica, não muda nada — vale também offline/sem ID.
 `--covers-only` não regrava metadado nem só para reordenar: só troca
-capa/links Apple nos slots 05/06 quando há valor novo.
+capa/links Apple nos slots 05/06 quando há valor novo. No diff, só os
+slots do COMMENT que alteraram aparecem, agrupados por categoria;
+reordenação pura mostra uma linha explicativa e link vai inteiro,
+clicável como um só, em terminal estreito ou largo.
 
 ## Modos e salvaguardas
 
@@ -73,7 +76,9 @@ capa/links Apple nos slots 05/06 quando há valor novo.
   regravado ("já normalizado").
 
 > Estado: agrupamento por álbum, gênero posto e COMMENT com endereço
-> fixo entraram na **0.6.0** (desenhos aprovados em 2026-12-23);
+> fixo entraram na **0.6.0** (desenhos aprovados em 2026-12-23); o
+> diff do COMMENT só com slots alterados entra na **0.6.1** preparada
+> na master (PyPI ainda 0.6.0);
 > validação em conta real e no iPhone/a-Shell pendente. Esta
 > página é a fonte em `docs/wiki/`; a publicação na wiki segue o fluxo
 > próprio (branch de staging + workflow), não automática.

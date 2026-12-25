@@ -355,7 +355,7 @@ def test_resumo_unico_com_programa_por_item():
     assert dados["novas"] == 7 and dados["itens"][0]["programa"] == "qobuz"
 
 
-def test_anel_por_link_zera_ao_trocar_de_link():
+def test_anel_cumulativo_nao_zera_ao_trocar_de_link():
     from tidal_dl.auxiliares import events
 
     a = atalho_mod.Atalho(executar=lambda c: 0, escala=1, batida=0)
@@ -367,7 +367,13 @@ def test_anel_por_link_zera_ao_trocar_de_link():
         events.faixa("/m/A", 2, "a2", "Dois", "Art", "concluido")
         assert a._totais() == (2, 2)
         a.definir_link(2, 2, 0)
-        assert a._totais() == (0, 0)  # anel do próximo link começa do zero
+        assert a._totais() == (2, 2)  # anel cumulativo: próximo link continua acima
+        # Resultado pendente do link 1 aparece antes (devin #171),
+        # com o contexto dele; depois o título é do link 2.
+        assert a.titulo() == "Fila 1/2 · [01/02] Pronta ✓"
+        a._tela_desde -= atalho_mod.TELA_ETAPA_S + 1
+        assert a.titulo() == "Fila 1/2 · [02/02] Pronta ✓"
+        a._tela_desde -= atalho_mod.TELA_ETAPA_S + 1
         assert a.titulo().startswith("Fila 2/2 · ")
     finally:
         events.desassinar(a.ao_evento)

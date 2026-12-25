@@ -328,3 +328,246 @@ def test_simulacao_com_escala_fina_fecha_o_anel_e_nunca_volta() -> None:
     feitos = [n for n, _ in pares]
     assert feitos == sorted(feitos)
     assert progresso_bytes.em_andamento() == 0
+
+
+# --- anel cumulativo da rodada (guard do a-Shell) ----------------------------
+class _GuardAShell:
+    """Simula o a-Shell: guarda o maior `done` e rejeita menor."""
+
+    def __init__(self) -> None:
+        self.comandos: list[str] = []
+        self.maior_done = -1
+        self.rejeicoes = 0
+        self.aceitos: list[tuple[int, int]] = []
+
+    def __call__(self, comando: str) -> int:
+        self.comandos.append(comando)
+        if comando.startswith("progress ") and "/" in comando and "--" not in comando:
+            n, m = (int(x) for x in comando.split()[1].split("/"))
+            if n < self.maior_done:
+                self.rejeicoes += 1
+            else:
+                self.maior_done = max(self.maior_done, n)
+                self.aceitos.append((n, m))
+        return 0
+
+
+def _album(a, pasta: str, ident: str, faixas: int, guard: _GuardAShell) -> None:
+    events.lancamento_iniciado(pasta, "album", f"Disco {ident}", "Artista", ident, faixas)
+    a._enviar(forcar=True)
+    for numero in range(1, faixas + 1):
+        progresso_bytes.registrar(f"{pasta}/{numero}", 50, 100)
+        a._enviar()
+        progresso_bytes.concluir(f"{pasta}/{numero}")
+        events.faixa(pasta, numero, f"{ident}-{numero}", f"Faixa {numero}", "Artista", "concluido")
+        a._enviar()
+    events.lancamento_concluido(pasta, True, **_relatorio(faixas))
+    a._enviar()
+
+
+def _fracoes_monotonas(guard: _GuardAShell) -> bool:
+    fracoes = [n / m for n, m in guard.aceitos if m]
+    return fracoes == sorted(fracoes)
+
+
+def test_guard_ashell_fila_20_para_17_zero_rejeicoes() -> None:
+    # Regressão: anel por link zerava (20000/20000 -> álbum de 17000
+    # nunca andava, iOS timeout). Cumulativo: 20 -> 17 sem rejeição.
+    guard = _GuardAShell()
+    a = _novo(executar=guard, escala=1000, batida=0)
+    a.definir_link(1, 2, 1)
+    _album(a, "/m/A", "A", 20, guard)
+    a.definir_link(2, 2, 0)
+    _album(a, "/m/B", "B", 17, guard)
+    assert guard.rejeicoes == 0
+    assert _fracoes_monotonas(guard)
+    assert guard.aceitos[-1][0] == guard.aceitos[-1][1]  # fecha cheio
+    assert guard.maior_done >= 37000
+    _fim(a)
+
+
+def test_guard_ashell_retry_multiplo_zero_rejeicoes() -> None:
+    guard = _GuardAShell()
+    a = _novo(executar=guard, escala=1000, batida=0)
+    for indice, faixas in enumerate((20, 17, 5), start=1):
+        a.definir_link(indice, 3, 3 - indice, retry=True, nome=f"Disco {indice}", falta=faixas)
+        _album(a, f"/m/R{indice}", f"R{indice}", faixas, guard)
+    assert guard.rejeicoes == 0
+    assert _fracoes_monotonas(guard)
+    assert guard.aceitos[-1][0] == guard.aceitos[-1][1]
+    _fim(a)
+
+
+def test_guard_ashell_delegado_continua_da_base_e_devolve_total() -> None:
+    guard = _GuardAShell()
+    pai = _novo(executar=guard, escala=1000, batida=0)
+    pai.definir_link(1, 2, 1)
+    _album(pai, "/m/A", "A", 20, guard)
+    base = pai.base_para_delegado()
+    assert base[0] >= 20000
+    # Delegado (sessão externa) nasce na base, não em zero.
+    events.reiniciar()
+    progresso_bytes.reiniciar()
+    filho = atalho.Atalho(
+        executar=guard,
+        escala=1000,
+        batida=0,
+        sessao_externa_fila=True,
+        posicao_fila="2/2",
+        anel_base=base,
+        com_json=True,
+    )
+    events.assinar(filho.ao_evento)
+    _album(filho, "/m/B", "B", 17, guard)
+    _texto, dados = filho.resumo(ok=True)
+    events.desassinar(filho.ao_evento)
+    assert dados["anel"]["feito"] >= 37000
+    assert dados["anel"]["total"] >= dados["anel"]["feito"]
+    # Pai adota o total final do JSON e fecha acima dele.
+    events.assinar(pai.ao_evento)
+    pai.definir_link(2, 2, 0)
+    pai.registrar_delegado("qobuz", "https://open.qobuz.com/album/B", dados, True)
+    pai._enviar(forcar=True)
+    assert guard.rejeicoes == 0
+    assert _fracoes_monotonas(guard)
+    assert guard.aceitos[-1][0] >= dados["anel"]["feito"]
+    _fim(pai)
+
+
+def test_anel_denominador_estavel_album_maior_que_reserva_sem_fracao_recuar() -> None:
+    guard = _GuardAShell()
+    a = _novo(executar=guard, escala=1000, batida=0)
+    a.definir_link(1, 2, 1)
+    _album(a, "/m/A", "A", 20, guard)
+    a.definir_link(2, 2, 0)
+    _album(a, "/m/B", "B", 100, guard)  # muito além da reserva de 20
+    assert guard.rejeicoes == 0
+    assert _fracoes_monotonas(guard)
+    assert guard.aceitos[-1] == (120000, 120000)
+    _fim(a)
+
+
+def test_enviar_auto_cura_reset_esquecido() -> None:
+    guard = _GuardAShell()
+    a = _novo(executar=guard, escala=1000, batida=0)
+    a.definir_link(1, 2, 1)
+    _album(a, "/m/A", "A", 20, guard)
+    piso = guard.maior_done
+    # Simula um reset esquecido no meio da rodada: contas zeradas e
+    # um álbum pequeno recomeçando do zero.
+    a._lancs.clear()
+    a._feitas_max = 0
+    a._total_max = 0
+    a._anel_n = 0
+    a._anel_m = 0
+    a._anel_enviado = (0, 0)
+    a._mapa_a = 0.0
+    a._mapa_s = 1.0
+    a._real_m_max = 0
+    a._fracao_max = 0.0
+    a.definir_link(2, 2, 0)
+    _album(a, "/m/B", "B", 3, guard)
+    assert guard.rejeicoes == 0
+    assert guard.maior_done > piso
+    _fim(a)
+
+
+def test_base_anel_do_ambiente() -> None:
+    assert atalho.base_anel_do_ambiente({"ULTRA_DL_FILA_ANEL": "20000/40000"}) == (20000, 40000)
+    assert atalho.base_anel_do_ambiente({"ULTRA_DL_FILA_ANEL": "lixo"}) == (0, 0)
+    assert atalho.base_anel_do_ambiente({}) == (0, 0)
+
+
+def test_guard_ashell_partida_para_modo_completo_com_reserva() -> None:
+    # Devin PR #168: partida manda 3/6; com 2 links a reserva já dá
+    # denominador (40000) antes do 1º álbum e o modo completo
+    # recomeçava em 0 — batidas rejeitadas até passar de 3 (32 s).
+    # O numerador da partida é piso: a 1ª batida já supera.
+    guard = _GuardAShell()
+    _partida.reiniciar()
+    try:
+        assert _partida.ligar(executar=guard)
+        _partida.fase("preparando")  # 3/6
+        assert guard.maior_done == 3
+        agora, relogio = _relogio_manual()
+        a = _novo(executar=guard, escala=1000, batida=8.0, relogio=relogio, esperados=2)
+        a._enviar(forcar=True)
+        assert guard.rejeicoes == 0
+        assert guard.aceitos[-1][0] >= 3  # nunca abaixo da partida
+        agora[0] += 8.0  # 1ª batida, ainda sem metadados do álbum
+        a._enviar()
+        assert guard.rejeicoes == 0
+        assert guard.maior_done > 3  # andou já na 1ª batida
+        _fim(a)
+    finally:
+        _partida.reiniciar()
+
+
+def test_anel_nao_anda_sozinho_apos_correcao_de_envio() -> None:
+    # Devin PR #171: metadados chegando após a 1ª batida faziam a
+    # correção do `_enviar` realimentar o cálculo — cada tique somava
+    # o deslocamento de novo, sem bytes novos. Calculado e exibido
+    # separados: tiques repetidos sem progresso não movem o anel.
+    guard = _GuardAShell()
+    _partida.reiniciar()
+    try:
+        assert _partida.ligar(executar=guard)
+        _partida.fase("lendo o link")  # 5/6
+        agora, relogio = _relogio_manual()
+        a = _novo(executar=guard, escala=1000, batida=8.0, relogio=relogio, esperados=1)
+        agora[0] += 8.0  # batida antes dos metadados: denominador provisório
+        a._enviar(forcar=True)
+        events.lancamento_iniciado("/m/A", "album", "A", "X", "1", 20)
+        a._enviar()  # denominador real (20000): correção entra uma vez
+        exibido = a._anel_enviado
+        comandos = len(guard.aceitos)
+        for _ in range(3):  # tiques sem bytes nem batida (relógio parado)
+            a._enviar()
+        assert a._anel_enviado == exibido
+        assert len(guard.aceitos) == comandos
+        assert guard.rejeicoes == 0
+        _fim(a)
+    finally:
+        _partida.reiniciar()
+
+
+def test_escala_1_partida_e_base_dos_dois_lados() -> None:
+    # Devin PR #171: escala 1 com partida 5/6 e faixa avulsa mandava
+    # 5/5 (fecha antes de baixar). Base nos dois lados: 5/7 -> 6/7.
+    guard = _GuardAShell()
+    _partida.reiniciar()
+    try:
+        assert _partida.ligar(executar=guard)
+        _partida.fase("lendo o link")  # 5/6
+        a = _novo(executar=guard, escala=1, batida=0)
+        events.lancamento_iniciado("/m/F", "track", "Faixa", "X", "1", 1)
+        assert a._anel_locked() == (5, 7)
+        a._enviar(forcar=True)
+        events.faixa("/m/F", 1, "t1", "Um", "X", "concluido")
+        events.lancamento_concluido("/m/F", True, **_relatorio(1))
+        assert a._anel_locked() == (7, 7)  # fecha só no fim
+        a._enviar(forcar=True)
+        assert guard.rejeicoes == 0
+        _fim(a)
+    finally:
+        _partida.reiniciar()
+
+
+def test_escala_1_fracao_da_partida_nao_vira_piso_do_download() -> None:
+    # Devin PR #171: partida 3/6 (metade) não pode virar piso
+    # percentual — álbum de 20 faixas em escala 1 nascia em 24/47
+    # sem nenhuma faixa pronta. Só o numerador é piso.
+    guard = _GuardAShell()
+    _partida.reiniciar()
+    try:
+        assert _partida.ligar(executar=guard)
+        _partida.fase("preparando")  # 3/6
+        a = _novo(executar=guard, escala=1, batida=0)
+        a._enviar(forcar=True)  # tique antes de conhecer o total
+        events.lancamento_iniciado("/m/A", "album", "A", "X", "1", 20)
+        a._enviar(forcar=True)
+        assert a._anel_enviado == (3, 26)
+        assert guard.rejeicoes == 0
+        _fim(a)
+    finally:
+        _partida.reiniciar()

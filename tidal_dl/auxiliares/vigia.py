@@ -68,7 +68,11 @@ def _liberar_fila() -> None:
         from tidal_dl.auxiliares import fila
 
         leitor = fila.Fila()
-        leitor.limpar_ativo()
+        # Só a marca do consumidor DESTE processo (token dono): sair
+        # à força não libera a fila de outro consumidor já rodando.
+        token = fila.token_consumidor_processo()
+        if token:
+            leitor.limpar_ativo(token=token)
         leitor.limpar_andamento()
     except Exception as exc:  # a fila é só cortesia: sair vem antes
         logger.debug("vigia: não consegui soltar a fila: %s", exc)

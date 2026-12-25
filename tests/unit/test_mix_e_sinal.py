@@ -113,6 +113,13 @@ def test_fila_aceita_mix_com_nome_e_rotulo(tmp_path, monkeypatch):
     f = fila.Fila(str(tmp_path / "fila"))
     adicao = f.adicionar(MIX)
     assert adicao.resultado != "invalido"
+    # Pendente com a mesma seleção não ganha `.falhou` gêmeo (anel/
+    # dedup do PR #168): o pedido já está na fila p/ baixar.
+    f.registrar_falho(MIX, "parcial: falta 1 faixa")
+    assert f.falhos() == []
+    assert [item.link for item in f.pendentes()] == [MIX]
+    # Sem o pendente, a falha do mix entra p/ o retry normalmente.
+    assert f.remover(f.pendentes()[0])
     f.registrar_falho(MIX, "parcial: falta 1 faixa")
     falhos = f.falhos()
     assert [item.link for item in falhos] == [MIX]
