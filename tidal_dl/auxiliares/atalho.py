@@ -14,9 +14,13 @@
 #   O banner tem UMA linha de título e o desenho aprovado (2026-12-25,
 #   progresso escalonado) cabe em 32 caracteres: cada transição real de
 #   etapa vira uma tela `[01/10] Nome - Etapa` (Download, Capa, Letra,
-#   fonte, Letra sync, Tags, Pronta), na ordem em que acontece -- no
-#   paralelo, eventos reais intercalados, sem agregado confuso. O nome
-#   da música corta no meio p/ a etapa caber INTEIRA. Fila de telas
+#   provedor + sincronia numa tela só -- ex.: `LrcRed - sincronizada`,
+#   `Musixmatch - não sincronizada`, `Sem letra` sem provedor inventado --,
+#   Tradução sem apagar provedor/sincronia, Tags, Pronta), na ordem em
+#   que acontece -- no paralelo, eventos reais intercalados, sem agregado
+#   confuso. O nome da música corta no meio (com …) p/ a etapa caber
+#   INTEIRA em 32; etapa longa sacrifica nome/cabeça/prefixo, nunca a
+#   etapa. Fila de telas
 #   atrasada coalesce intermediárias por faixa (só a mais recente),
 #   mas Pronta/Falha nunca são descartadas. Prefixo que não informa
 #   sai (`Fila 1/1`). Falha, espera/retry e travamento preemptam; a
@@ -492,9 +496,9 @@ FASES: dict[str, tuple[str, str]] = {
     "canvas": ("Buscando canvas", "no canvas"),
     "esperando": ("Esperando", "esperando"),
     "letra_fonte": ("Letra", "na letra"),
-    "letra_sync": ("Letra sync", "na letra"),
+    "letra_sync": ("Sincronizada", "na letra"),
     "sem_letra": ("Sem letra", "sem letra"),
-    "letra_sem_sync": ("Letra sem sync", "na letra"),
+    "letra_sem_sync": ("Não sincronizada", "na letra"),
 }
 # Rótulo da tela escalonada por fase: etapa INTEIRA, nome corta.
 ETAPAS_ESCALONADAS: dict[str, str] = {
@@ -502,9 +506,9 @@ ETAPAS_ESCALONADAS: dict[str, str] = {
     "baixando": "Download",
     "capa": "Capa",
     "letra": "Letra",
-    "letra_sync": "Letra sync",
+    "letra_sync": "Sincronizada",
     "sem_letra": "Sem letra",
-    "letra_sem_sync": "Sem sync",
+    "letra_sem_sync": "Não sincronizada",
     "tags": "Tags",
     "convertendo": "Convertendo",
     "verificando": "Verificando",
@@ -514,6 +518,46 @@ ETAPAS_ESCALONADAS: dict[str, str] = {
     "esperando": "Espera",
 }
 _ORDEM_FASES = tuple(FASES)
+
+# Marca que a fonte pode trazer colada (ex.: "Musixmatch (tradução
+# automática)"): o provedor é o vencedor; a tradução tem tela própria
+# e não apaga provedor/sincronia da tela anterior.
+_MARCA_TRADUCAO_FONTE = re.compile(r"\s*\(?tradu[cç][aã]o autom[aá]tica\)?\s*$", re.IGNORECASE)
+# Detalhe legado que descreve a sincronia, não um provedor.
+_DETALHE_SEM_PROVEDOR = frozenset(
+    {"sem sincronia", "sincronizada", "não sincronizada", "nao sincronizada", "sync", "sem sync"}
+)
+
+
+def provedor_letra(detalhe: Any) -> str:
+    """Provedor vencedor saneado p/ a etapa, ou ``""`` se desconhecido.
+
+    Preserva a grafia real da fonte (``LrcRed``, ``Musixmatch``,
+    ``LRCLIB``...), tira ANSI/controle e a marca de tradução automática
+    colada. Detalhe que só descreve sincronia não vira provedor falso.
+    Provedor desconhecido longo demais p/ a etapa inteira em 32 cai no
+    primeiro token (nunca inventa nem corta a palavra de sincronia)."""
+    texto = _CONTROLE.sub(" ", _ANSI.sub("", str(detalhe or "")))
+    texto = " ".join(texto.split()).strip(" -·|,;")
+    texto = _MARCA_TRADUCAO_FONTE.sub("", texto).strip(" -·|,;()")
+    if not texto or texto.casefold() in _DETALHE_SEM_PROVEDOR:
+        return ""
+    # " - não sincronizada" é o maior sufixo (19): provedor de até 13
+    # mantém a etapa inteira <= 32 mesmo sozinha (BetterLyrics = 12).
+    if len(texto) > 13:
+        texto = texto.split()[0]
+    return texto[:13].rstrip(" -·|,;()")
+
+
+def etapa_letra(provedor: Any, sincronizada: bool) -> str:
+    """Etapa única do resultado da letra: provedor + sincronia.
+
+    ``LrcRed - sincronizada`` / ``Musixmatch - não sincronizada``; sem
+    provedor conhecido, só ``Sincronizada``/``Não sincronizada`` --
+    nunca um provedor inventado."""
+    nome = provedor_letra(provedor)
+    estado = "sincronizada" if sincronizada else "não sincronizada"
+    return f"{nome} - {estado}" if nome else estado.capitalize()
 
 
 def classificar_etapa(texto: Any) -> tuple[str, str, bool]:
@@ -740,6 +784,9 @@ class Atalho:
         self._tela_atual: _TelaEtapa | None = None
         self._tela_desde: float = 0.0
         self._ultima_etapa_faixa: dict[tuple[str, str], str] = {}
+        # Provedor aguardando a sincronia (evento legado `letra_fonte`):
+        # guarda p/ combinar numa tela só, sem tela separada do provedor.
+        self._provedor_letra_pendente: dict[tuple[str, str], str] = {}
         self.concorrencia = 1  # max_workers configurado (o cli informa)
         self._aviso: str = ""
         self._aviso_ate: float = 0.0
@@ -1094,20 +1141,39 @@ class Atalho:
         faixa_id = str(ev.get("id") or ev.get("numero") or "")
         numero = str(ev.get("numero") or "").strip()
         titulo_faixa = str(ev.get("titulo") or "").strip()
-        self._em_voo[(lanc.chave, faixa_id)] = {
+        chave_faixa = (lanc.chave, faixa_id)
+        self._etapa_fase = fase
+        if fase == "letra_fonte":
+            # Compatibilidade: provedor sozinho NÃO vira tela separada.
+            # Fica pendente e combina com a sincronia na tela seguinte
+            # (`<Provedor> - sincronizada/não sincronizada`).
+            provedor = provedor_letra(ev.get("detalhe"))
+            if provedor:
+                self._provedor_letra_pendente[chave_faixa] = provedor
+            etapa = ""
+            self._etapa = "Letra"
+        elif fase in ("letra_sync", "letra_sem_sync"):
+            # Uma tela só: provedor real vencedor (detalhe do evento ou
+            # o pendente legado) + sincronia, inteira.
+            provedor = provedor_letra(ev.get("detalhe")) or self._provedor_letra_pendente.pop(chave_faixa, "")
+            self._provedor_letra_pendente.pop(chave_faixa, None)
+            etapa = etapa_letra(provedor, fase == "letra_sync")
+            self._etapa = etapa
+        elif fase == "sem_letra":
+            # Sem letra: nenhum provedor, nem o pendente de uma busca
+            # anterior da mesma faixa.
+            self._provedor_letra_pendente.pop(chave_faixa, None)
+            etapa = ETAPAS_ESCALONADAS[fase]
+            self._etapa = etapa
+        else:
+            etapa = ETAPAS_ESCALONADAS.get(fase, "")
+            self._etapa = FASES[fase][0]
+        self._em_voo[chave_faixa] = {
             "numero": numero,
             "titulo": titulo_faixa,
             "fase": fase,
+            "etapa": etapa or self._etapa,
         }
-        self._etapa_fase = fase
-        self._etapa = FASES[fase][0]
-        if fase == "letra_fonte":
-            # Fonte da letra é a etapa (Musixmatch/LRCLIB/...), inteira;
-            # detalhe estranho/longo cai p/ o primeiro token, sem inventar.
-            fonte = " ".join(str(ev.get("detalhe") or "").split())
-            etapa = fonte if 0 < len(fonte) <= 20 else (fonte.split()[0] if fonte else "Letra")
-        else:
-            etapa = ETAPAS_ESCALONADAS.get(fase, "")
         if etapa and fase != "esperando":
             self._enfileirar_etapa(lanc, faixa_id, numero, titulo_faixa, etapa)
         if fase == "esperando":
@@ -1159,6 +1225,7 @@ class Atalho:
         numero = str(ev.get("numero") or "").strip()
         lanc.terminais[faixa_id] = situacao
         self._em_voo.pop((lanc.chave, faixa_id), None)
+        self._provedor_letra_pendente.pop((lanc.chave, faixa_id), None)
         titulo_terminal = str(ev.get("titulo") or "").strip()
         ja_existia = situacao == "pulada" or (
             situacao == "concluido"
@@ -1262,6 +1329,7 @@ class Atalho:
             if self._tela_atual is not None and not self._tela_atual.terminal:
                 self._tela_atual = None
             self._ultima_etapa_faixa = {}
+            self._provedor_letra_pendente = {}
 
     def registrar_link_falho(self, link: str, programa: str = "", nome: str = "", motivo: str = "") -> None:
         """Link da rodada que não baixou inteiro.
@@ -1888,12 +1956,13 @@ class Atalho:
                     meio = _corte_meio(titulo, resto)
                     return " · ".join(p for p in (cabeca, meio) if p) + pct
                 return (cabeca or "Baixando") + pct
-            tela = FASES.get(fase, ("Trabalhando", ""))[0]
+            tela = voo.get("etapa") or FASES.get(fase, ("Trabalhando", ""))[0]
             if numero:
                 candidato = f"{tela} · faixa {numero.zfill(2)}"
                 if len(candidato) <= orcamento:
                     return candidato
-            return _corte_meio(tela, orcamento)
+            # Etapa inteira se couber; só corta no último recurso.
+            return tela if len(tela) <= orcamento else _corte_meio(tela, orcamento)
         if self._etapa:
             return _corte_meio(self._etapa, orcamento)
         return self._tela_ultima_pronta(orcamento)
@@ -1988,9 +2057,22 @@ class Atalho:
         if tela.nome and orcamento_nome >= 4:
             nome = _corte_meio(tela.nome, orcamento_nome)
             return f"{prefixo}{cabeca} {nome} - {etapa}" if cabeca else f"{prefixo}{nome} - {etapa}"
-        # Sem espaço p/ nome legível: número + etapa inteira.
-        texto = f"{prefixo}{cabeca} {etapa}" if cabeca else f"{prefixo}{etapa}"
-        return texto if len(texto) <= TITULO_MAX else f"{prefixo}{etapa}"[:TITULO_MAX]
+        # Etapa longa (ex.: `Musixmatch - não sincronizada`): sacrifica
+        # nesta ordem nome -> cabeça -> prefixo; a etapa NUNCA corta.
+        # Prefixo de fila/retry vale mais que a cabeça nesta tela
+        # (`Fila 2/5 · LrcRed - sincronizada` cabe exato em 32).
+        candidatos = [
+            f"{prefixo}{cabeca} {etapa}" if cabeca else f"{prefixo}{etapa}",
+            f"{prefixo}{etapa}" if prefixo else "",
+            f"Retry · {etapa}" if prefixo.startswith("Retry ") else "",
+            f"{cabeca} {etapa}" if cabeca else "",
+            etapa,
+        ]
+        for texto in candidatos:
+            if texto and len(texto) <= TITULO_MAX:
+                return texto
+        # Último recurso (etapa desconhecida > 32): corta no meio.
+        return _corte_meio(etapa, TITULO_MAX)
 
     def _tela_escalonada(self, prefixo: str, agora: float) -> str:
         """Tela atual da fila escalonada, avançando no tempo mínimo.
@@ -3071,8 +3153,7 @@ async def simular(
                 for fase, detalhe in (
                     ("capa", ""),
                     ("letra", ""),
-                    ("letra_fonte", "Musixmatch"),
-                    ("letra_sync", ""),
+                    ("letra_sync", "Musixmatch"),
                     ("tags", ""),
                 ):
                     events.faixa_fase(

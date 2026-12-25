@@ -3733,27 +3733,23 @@ class Downloader:
                 lyrics_language = resultado.language
                 lyrics_bilingual = resultado.bilingual
                 lyrics_auto_translation = bool(getattr(resultado, "traducao_automatica", False))
-                # Telas escalonadas da letra: fonte e sincronia só
-                # quando o resultado chega (nunca inventar antes).
+                # Tela escalonada da letra: UMA só, provedor real
+                # vencedor + sincronia (`LrcRed - sincronizada`,
+                # `Musixmatch - não sincronizada`), só quando o
+                # resultado chega (nunca inventar antes nem separar
+                # provedor e sincronia em telas distintas). Sem letra
+                # gravada (inclusive plana descartada por
+                # only_synced_lyrics), `Sem letra` sem provedor falso.
+                # A tradução (automática) vem depois, sem apagar a
+                # tela do provedor/sincronia da fila.
                 if lrc or lyrics_plain:
-                    if lyrics_source:
-                        events.faixa_fase(
-                            folder,
-                            indice_etapa,
-                            track.id,
-                            track.full_title,
-                            "letra_fonte",
-                            detalhe=lyrics_source,
-                            lancamento_tipo=lancamento[0],
-                            lancamento_id=lancamento[1],
-                        )
                     events.faixa_fase(
                         folder,
                         indice_etapa,
                         track.id,
                         track.full_title,
                         "letra_sync" if lrc else "letra_sem_sync",
-                        detalhe="" if lrc else "sem sincronia",
+                        detalhe=lyrics_source,
                         lancamento_tipo=lancamento[0],
                         lancamento_id=lancamento[1],
                     )
