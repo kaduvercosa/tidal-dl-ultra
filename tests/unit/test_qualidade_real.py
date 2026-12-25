@@ -291,7 +291,7 @@ def test_existente_entra_no_agregado_pelo_probe(tmp_path, capsys):
 def test_sentinela_antiga_sem_qualidade_por_faixa(tmp_path):
     # Compatibilidade: sentinela antiga (só agregado da 1ª faixa) é
     # lida, e a qualidade das anteriores vem do probe, não dela.
-    sc = Scenario(tmp_path, tracks=2, max_workers=1)
+    sc = Scenario(tmp_path, tracks=2, max_workers=1, lyrics_location="ambos")
     res = run(sc.downloader().download_album(10))
     payload = sentinel.read_sentinel(res.folder)
     for faixa in payload["tracks"]:

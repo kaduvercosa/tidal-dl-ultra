@@ -6,7 +6,7 @@ destinos são calculados por ``ultra_core.biblioteca.nomes`` a partir das
 tags locais (lidas por ``ultra_core.tags.ler_tags``), sem rede e sem
 alterar áudio ou tags. Destinos já existentes nunca são sobrescritos;
 conflito ou erro numa pasta bloqueia o álbum inteiro (nada de
-movimentação parcial). Relacionados da faixa (mesmo stem: ``.lrc``,
+movimentação parcial). Relacionados da faixa (mesmo stem: ``.lrc``/``.ttml``,
 ``.txt``, ``.missing.txt``, ``.cue``, ``.log``, ``.nfo`` e capa da faixa,
 caixa-insensível) acompanham e são renomeados junto; relacionados do
 álbum conhecidos (capa, ``canvas.mp4``, sentinela, report, booklet,
@@ -72,7 +72,7 @@ AUDIO_EXTENSIONS = (".flac", ".mp3", ".m4a")
 JOURNAL_DIRNAME = "organize_undo"
 # Relacionados da faixa: mesmo stem, renomeados junto (caixa-insensível).
 # ``.missing.txt`` vem antes de ``.txt`` para casar o sufixo mais longo.
-SIDECAR_SUFFIXES = (".missing.txt", ".lrc", ".txt", ".cue", ".log", ".nfo")
+SIDECAR_SUFFIXES = (".missing.txt", ".lrc", ".ttml", ".txt", ".cue", ".log", ".nfo")
 # Capa da faixa: mesmo stem + imagem (``01. Um.jpg`` ao lado do áudio).
 _CAPA_FAIXA_EXTENSOES = (".jpg", ".jpeg", ".png", ".webp")
 _KEEP_RUNS = 5

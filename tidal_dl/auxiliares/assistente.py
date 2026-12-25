@@ -865,6 +865,46 @@ def _etapa_preferencias(st: TidalDLSettings) -> None:
             padrao_sim=atual,
         )
         ui.emit_always("")
+        while True:
+            formato = (
+                (
+                    _perguntar(
+                        "Formato da letra: lrc, ttml ou ambos "
+                        f"[Enter = {getattr(st, 'lyrics_format', 'lrc')}]"
+                    )
+                    or getattr(st, "lyrics_format", "lrc")
+                )
+                .strip()
+                .lower()
+            )
+            if formato in ("lrc", "ttml", "ambos"):
+                st.lyrics_format = formato
+                break
+            ui.warn("Digite lrc, ttml ou ambos.")
+            ui.emit_always("")
+        while True:
+            local = (
+                (
+                    _perguntar(
+                        "Onde gravar a letra: embutida, arquivo ou ambos "
+                        f"[Enter = {getattr(st, 'lyrics_location', 'embutida')}]"
+                    )
+                    or getattr(st, "lyrics_location", "embutida")
+                )
+                .strip()
+                .lower()
+            )
+            if local in ("embutida", "arquivo", "ambos"):
+                st.lyrics_location = local
+                break
+            ui.warn("Digite embutida, arquivo ou ambos.")
+            ui.emit_always("")
+        if hasattr(st, "_letra_sem_destino"):
+            st._letra_sem_destino = False
+        sincronizar = getattr(st, "sincronizar_destinos_letra", None)
+        if callable(sincronizar):
+            sincronizar()
+        ui.emit_always("")
     else:
         # Sem letras, tradução automática não faz sentido: fica desligada.
         st.lyrics_auto_translation = False
@@ -963,7 +1003,11 @@ def _resumo(st: TidalDLSettings, creds: Optional[Credentials], metodo_login: str
         (
             "Letras:",
             (
-                "sim · tradução automática: "
+                "sim · formato "
+                + str(getattr(st, "lyrics_format", "lrc"))
+                + " · local "
+                + str(getattr(st, "lyrics_location", "embutida"))
+                + " · tradução automática: "
                 + ("sim" if getattr(st, "lyrics_auto_translation", False) else "não")
             )
             if st.lyrics

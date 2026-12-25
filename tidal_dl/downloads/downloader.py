@@ -3254,11 +3254,12 @@ class Downloader:
         except OSError:
             logger.debug("Não renomeei faixa %s", caminho, exc_info=True)
             return caminho
-        lrc_antigo = os.path.splitext(caminho)[0] + ".lrc"
-        lrc_novo = os.path.splitext(destino)[0] + ".lrc"
-        if os.path.isfile(lrc_antigo) and not os.path.exists(lrc_novo):
-            with contextlib.suppress(OSError):
-                os.replace(lrc_antigo, lrc_novo)
+        for ext_sidecar in (".lrc", ".ttml"):
+            antigo = os.path.splitext(caminho)[0] + ext_sidecar
+            novo = os.path.splitext(destino)[0] + ext_sidecar
+            if os.path.isfile(antigo) and not os.path.exists(novo):
+                with contextlib.suppress(OSError):
+                    os.replace(antigo, novo)
         return destino
 
     async def _download_one_com_report(
@@ -3594,6 +3595,7 @@ class Downloader:
         remux_tmp = os.path.join(folder, f"{TMP_PREFIX}{track.id}.flac")
         staged_audio: Optional[str] = None
         staged_lrc: Optional[str] = None
+        staged_ttml: Optional[str] = None
         sem_rede, sem_pos = self._sem_rede, self._sem_pos
         rede_presa = pos_presa = False
         try:
@@ -3701,6 +3703,8 @@ class Downloader:
             lyrics_plain, lrc, lyrics_source = "", None, ""
             lyrics_language, lyrics_bilingual = "unknown", False
             lyrics_auto_translation = False
+            lyrics_ttml, lyrics_campo, lyrics_texto_traducao = "", "", ""
+            destinos_letra = lyr.destinos_de_settings(self.settings)
             if self.settings.lyrics:
                 _fase("letra")
                 ui.search(f"Procurando letras: {label}")
@@ -3723,10 +3727,21 @@ class Downloader:
                     resultado.lrc,
                     resultado.source,
                 )
+                lyrics_ttml = str(getattr(resultado, "ttml", "") or "")
+                lyrics_campo = str(getattr(resultado, "campo_traducao", "") or "")
+                lyrics_texto_traducao = str(getattr(resultado, "texto_traducao", "") or "")
                 if getattr(self.settings, "only_synced_lyrics", False) and not lrc:
                     # only_synced_lyrics: letra plana é descartada, igual
                     # ao comportamento (sempre sincronizado) do qobuz.
                     lyrics_plain = ""
+                if destinos_letra is not None and not (
+                    destinos_letra.lrc_embutida or destinos_letra.lrc_arquivo
+                ):
+                    # Formato só TTML: plana/LRC não é destino; sem TTML
+                    # derivável, nada é gravado (vazio nunca apaga).
+                    lyrics_plain = ""
+                    if not lyrics_ttml:
+                        lrc = None
                 lyrics_language = resultado.language
                 lyrics_bilingual = resultado.bilingual
                 lyrics_auto_translation = bool(getattr(resultado, "traducao_automatica", False))
@@ -3796,15 +3811,17 @@ class Downloader:
                     raiz_candidato = os.path.splitext(candidato)[0]
                     if not any(
                         os.path.exists(raiz_candidato + ext_outra)
-                        for ext_outra in (".lrc", ".flac", ".m4a", ".mp4", ".mp3")
+                        for ext_outra in (".lrc", ".ttml", ".flac", ".m4a", ".mp4", ".mp3")
                     ):
                         final = candidato
                         break
                     ocupados.append(candidato)
             staged_audio = _staging_path(final)
             os.replace(audio_path, staged_audio)
-            if lrc and self.settings.save_lrc:
+            if lrc and destinos_letra is not None and destinos_letra.lrc_arquivo:
                 staged_lrc = _staging_path(os.path.splitext(final)[0] + ".lrc")
+            if lyrics_ttml and destinos_letra is not None and destinos_letra.ttml_arquivo:
+                staged_ttml = _staging_path(os.path.splitext(final)[0] + ".ttml")
             musicbrainz_ids = None
             if mb_task is not None:
                 with contextlib.suppress(Exception):
@@ -3814,7 +3831,9 @@ class Downloader:
                     await genero_task
                 else:  # pragma: no cover - prefetch sempre lançado
                     await self._genero_vigiado(self._genre_lookup.enrich(track, album), track.title)
-            embutir = self.settings.embed_lyrics
+            embutir_lrc = bool(destinos_letra and destinos_letra.lrc_embutida)
+            embutir_ttml = bool(destinos_letra and destinos_letra.ttml_embutida and lyrics_ttml)
+            embutir = embutir_lrc or embutir_ttml
             settings_pos = self.settings
 
             def _pos_unico() -> tuple:
@@ -3846,12 +3865,16 @@ class Downloader:
                         # em disco único, nunca o disfarça de total do disco.
                         total_tracks=total_tag,
                         total_discs=album.number_of_volumes,
-                        lyrics=lyrics_plain if embutir else "",
-                        lyrics_synced=(lrc or "") if embutir else "",
+                        lyrics=lyrics_plain if embutir_lrc else "",
+                        lyrics_synced=(lrc or "") if embutir_lrc else "",
                         lyrics_source=lyrics_source if embutir else "",
                         lyrics_language=lyrics_language if embutir else "",
                         lyrics_bilingual=lyrics_bilingual if embutir else False,
                         lyrics_auto_translation=lyrics_auto_translation if embutir else False,
+                        lyrics_ttml=lyrics_ttml if embutir_ttml else "",
+                        lyrics_campo_traducao=lyrics_campo if embutir_lrc else "",
+                        lyrics_texto_traducao=lyrics_texto_traducao if embutir_lrc else "",
+                        lyrics_ttml_arquivo=bool(staged_ttml),
                         cover=cover if settings_pos.embed_art else None,
                         cover_size=settings_pos.embedded_art_size,
                         cover_source=cover_source,
@@ -3887,6 +3910,12 @@ class Downloader:
                             )
                     except OSError as exc:
                         falhas.append(f"falha ao gravar .lrc ({exc})")
+                if staged_ttml:
+                    try:
+                        with open(staged_ttml, "w", encoding="utf-8") as fh:
+                            fh.write(lyrics_ttml if lyrics_ttml.endswith("\n") else lyrics_ttml + "\n")
+                    except OSError as exc:
+                        falhas.append(f"falha ao gravar .ttml ({exc})")
                 return qualidade, falhas, sem_mutagen
 
             _fase("tags")
@@ -3906,21 +3935,41 @@ class Downloader:
                 )
 
             audio_publicado = False
+            backups: list[tuple[str, str]] = []  # (destino, backup do anterior)
+            publicados: list[str] = []
             try:
                 _publish_no_replace(staged_audio, final)
                 staged_audio = None
                 audio_publicado = True
-                if staged_lrc:
-                    caminho_lrc_publicado = os.path.splitext(final)[0] + ".lrc"
-                    # O sidecar pode existir de uma tentativa anterior. Troca
-                    # atômica preserva o arquivo antigo se falhar e só ocorre
-                    # depois que a mídia sem sobrescrita já foi publicada.
-                    os.replace(staged_lrc, caminho_lrc_publicado)
-                    staged_lrc = None
+                for staged, extensao in ((staged_lrc, ".lrc"), (staged_ttml, ".ttml")):
+                    if not staged:
+                        continue
+                    destino = os.path.splitext(final)[0] + extensao
+                    if os.path.isfile(destino):
+                        backup = destino + ".~backup"
+                        os.replace(destino, backup)
+                        backups.append((destino, backup))
+                    os.replace(staged, destino)
+                    publicados.append(destino)
+                    if extensao == ".lrc":
+                        staged_lrc = None
+                    else:
+                        staged_ttml = None
             except OSError:
+                # Restaura sidecar anterior substituído e remove o
+                # criado nesta tentativa (devin #174).
+                for destino in publicados:
+                    remove_quiet(destino)
+                for destino, backup in backups:
+                    try:
+                        os.replace(backup, destino)
+                    except OSError:
+                        pass
                 if audio_publicado:
                     remove_quiet(final)
                 raise
+            for _destino, backup in backups:
+                remove_quiet(backup)
             result.success = True
             result.path = final
             result.quality = stream.quality
@@ -4042,6 +4091,8 @@ class Downloader:
                 remove_quiet(staged_audio)
             if staged_lrc:
                 remove_quiet(staged_lrc)
+            if staged_ttml:
+                remove_quiet(staged_ttml)
             if self.settings.delay:
                 # Banner do Atalho: motivo + retorno em <= 32
                 # caracteres (a pausa --delay ficava muda lá;

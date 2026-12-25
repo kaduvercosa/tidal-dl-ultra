@@ -21,7 +21,7 @@ do tidal compartilham a mecânica:
   processado de novo.
 * **Diário de undo** (``<config>/<comando>_undo/<AAAAMMDD_HHMMSS>/``):
   antes de gravar, guarda as tags lidas pelo núcleo, a capa embutida e
-  (no ``lyrics``) o ``.lrc`` irmão; ``--undo`` restaura esse estado,
+  (no ``lyrics``/``tags``) os sidecars ``.lrc``/``.ttml`` irmãos; ``--undo`` restaura esse estado,
   recusando arquivo alterado depois da execução (``--undo-force``
   sobrescreve). São mantidas as 5 execuções mais recentes.
 
@@ -311,6 +311,14 @@ def _unpack(text: Optional[str]) -> Optional[bytes]:
     return zlib.decompress(base64.b64decode(text))
 
 
+def _estado_sidecar(caminho: str, extensao: str) -> dict[str, Any]:
+    try:
+        with open(os.path.splitext(caminho)[0] + extensao, "rb") as handle:
+            return {"existe": True, "conteudo": _pack(handle.read())}
+    except FileNotFoundError:
+        return {"existe": False, "conteudo": None}
+
+
 def _estado_de_aberto(aberto: Any, incluir_lrc: bool) -> dict[str, Any]:
     """Estado de undo a partir de um parse já feito (sessão)."""
     estado: dict[str, Any] = {
@@ -318,19 +326,16 @@ def _estado_de_aberto(aberto: Any, incluir_lrc: bool) -> dict[str, Any]:
         "tags": {k: list(v) for k, v in aberto.tags.items()},
         "capa": _pack(aberto.capa),
         "lrc": None,
+        "ttml": None,
     }
     if incluir_lrc:
-        lrc_path = os.path.splitext(aberto.caminho)[0] + ".lrc"
-        try:
-            with open(lrc_path, "rb") as handle:
-                estado["lrc"] = {"existe": True, "conteudo": _pack(handle.read())}
-        except FileNotFoundError:
-            estado["lrc"] = {"existe": False, "conteudo": None}
+        estado["lrc"] = _estado_sidecar(aberto.caminho, ".lrc")
+        estado["ttml"] = _estado_sidecar(aberto.caminho, ".ttml")
     return estado
 
 
 def _estado(path: str, incluir_lrc: bool, tags_conhecidas: Optional[dict] = None) -> dict[str, Any]:
-    """Tags + capa (+ .lrc) atuais, num parse só (sessão local).
+    """Tags + capa (+ sidecars .lrc/.ttml) atuais, num parse só (sessão).
 
     ``tags_conhecidas`` (pré-varredura) evita confiar num segundo
     dicionário: as tags vêm dela e o parse só busca a capa -- mas
@@ -346,9 +351,10 @@ def _estado(path: str, incluir_lrc: bool, tags_conhecidas: Optional[dict] = None
     return estado
 
 
-def _hash_estado(estado: dict[str, Any]) -> str:
+def _hash_estado(estado: dict[str, Any], *, incluir_ttml: bool = True) -> str:
+    chaves = ("tags", "capa", "lrc", "ttml") if incluir_ttml else ("tags", "capa", "lrc")
     bruto = json.dumps(
-        {k: estado.get(k) for k in ("tags", "capa", "lrc")},
+        {k: estado.get(k) for k in chaves},
         ensure_ascii=False,
         sort_keys=True,
     )
@@ -535,24 +541,26 @@ def _restaurar(entrada: dict[str, Any]) -> None:
     from tidal_dl.tags.comentario import restaurar_excedentes
 
     restaurar_excedentes(path, (entrada.get("tags") or {}).get("COMMENT"), aplicar_link_tags=False)
-    lrc = entrada.get("lrc")
-    if lrc is not None:
-        lrc_path = os.path.splitext(path)[0] + ".lrc"
-        if lrc.get("existe"):
-            conteudo = _unpack(lrc.get("conteudo")) or b""
-            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(lrc_path) or ".", prefix=".~undo_")
+    for chave, extensao in (("lrc", ".lrc"), ("ttml", ".ttml")):
+        sidecar = entrada.get(chave)
+        if sidecar is None:
+            continue  # diário antigo sem a chave: não toca no arquivo
+        sidecar_path = os.path.splitext(path)[0] + extensao
+        if sidecar.get("existe"):
+            conteudo = _unpack(sidecar.get("conteudo")) or b""
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(sidecar_path) or ".", prefix=".~undo_")
             try:
                 with os.fdopen(fd, "wb") as handle:
                     handle.write(conteudo)
-                os.replace(tmp, lrc_path)
+                os.replace(tmp, sidecar_path)
             except BaseException:
                 try:
                     os.remove(tmp)
                 except OSError:
                     pass
                 raise
-        elif os.path.exists(lrc_path):
-            os.remove(lrc_path)
+        elif os.path.exists(sidecar_path):
+            os.remove(sidecar_path)
 
 
 def undo(
@@ -582,7 +590,7 @@ def undo(
     if alvo is None:
         return None
     run_dir = os.path.join(base_dir, f"{comando}_undo", alvo["id"])
-    incluir_lrc = comando == "lyrics"
+    incluir_lrc = comando in ("lyrics", "tags")
     counts = {
         "run": alvo["id"],
         "restored": 0,
@@ -604,7 +612,15 @@ def undo(
                 report("missing", path)
                 continue
             atual = _estado(path, incluir_lrc)
-            if _hash_estado(atual) != entrada.get("depois_hash") and not force:
+            # Diário antigo sem a chave ttml: hash era só
+            # tags/capa/lrc (chave omitida != null); idem lrc=None
+            # gravado sem sidecars.
+            if entrada.get("lrc") is None:
+                atual["lrc"] = None
+            if entrada.get("ttml") is None:
+                atual["ttml"] = None
+            hash_atual = _hash_estado(atual, incluir_ttml="ttml" in entrada)
+            if hash_atual != entrada.get("depois_hash") and not force:
                 counts["changed_since"] += 1
                 report("changed_since", path)
                 continue

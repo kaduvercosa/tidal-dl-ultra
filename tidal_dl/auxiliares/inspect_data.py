@@ -14,7 +14,7 @@ O que sai de `ler_arquivo(caminho)`:
                   mesma coisa de um jeito: ``TITLE``, ``TIT2``, ``©nam``).
 * ``tags``     -- TODAS as tags como estão no arquivo (nada é descartado).
 * ``capas``    -- cada imagem embutida (tipo, formato, dimensões, quadrada?).
-* ``letras``   -- se há letra embutida, se é sincronizada e se há `.lrc` ao lado.
+* ``letras``   -- letra embutida/TTML/campo de tradução e `.lrc`/`.ttml` ao lado.
 * ``problemas``-- diagnóstico do que falta/corrigir nesta faixa (só leitura).
 
 O `--completo` (integridade + volume via ffmpeg) também mora aqui
@@ -83,7 +83,7 @@ ISSUES = {
     "no_artist": ("Sem artista", "Falta o artista da faixa."),
     "no_lyrics": (
         "Sem letra",
-        "Sem letra embutida; `tidal-dl lyrics PASTA` preenche as ausentes.",
+        "Sem letra embutida nem .lrc/.ttml ao lado; `tidal-dl lyrics PASTA` preenche as ausentes.",
     ),
 }
 
@@ -140,6 +140,7 @@ _ALIASES = {
     "rg_album_pico": ("replaygain_album_peak",),
     "letra": ("lyrics", "unsyncedlyrics", "uslt", "©lyr"),
     "letra_sinc": ("syncedlyrics", "sylt"),
+    "letra_ttml": ("lyrics_ttml",),
     "comentario": ("comment", "description", "comm", "©cmt"),
 }
 _REVERSE = {nome: canon for canon, nomes in _ALIASES.items() for nome in nomes}
@@ -314,6 +315,15 @@ def _campos(tags: dict) -> dict:
         canon = _chave_canonica(chave)
         if canon and texto.strip() and canon not in campos:
             campos[canon] = texto.strip()
+        # Campo só da tradução LYRICS-<LANG> (dinâmico): guarda o nome.
+        bruto = str(chave).strip()
+        if bruto.lower().startswith("txxx:"):
+            bruto = bruto[5:]
+        elif bruto.startswith("----:"):
+            bruto = bruto.rsplit(":", 1)[-1]
+        if texto.strip() and bruto.upper().startswith("LYRICS-") and bruto.upper() != "LYRICS-TTML":
+            campos.setdefault("letra_traducao_campo", bruto.upper())
+            campos.setdefault("letra_traducao", texto.strip())
     for item in ("faixa", "disco"):
         if item in campos:
             atual, total = _numero_total(campos[item])
@@ -345,7 +355,7 @@ def agrupar_tags(campos: dict, tags: dict) -> list:
     usados = set()
     for chave in tags:
         canon = _chave_canonica(chave)
-        if canon in _CAMPOS_AGRUPADOS or canon in ("letra", "letra_sinc"):
+        if canon in _CAMPOS_AGRUPADOS or canon in ("letra", "letra_sinc", "letra_ttml"):
             usados.add(chave)
     outras = [(chave, valor) for chave, valor in tags.items() if chave not in usados]
     if outras:
@@ -644,29 +654,40 @@ def _tecnico(audio: Any, caminho: str, ext: str) -> dict:
 # --------------------------------------------------------------------------
 def _letras(caminho: str, campos: dict) -> dict:
     texto = campos.get("letra", "")
-    sinc = bool(campos.get("letra_sinc")) or len(_LRC.findall(texto)) >= 2
+    ttml = campos.get("letra_ttml", "")
+    sinc = bool(campos.get("letra_sinc") or ttml) or len(_LRC.findall(texto)) >= 2
     previa = next((linha.strip() for linha in texto.splitlines() if linha.strip()), "")
     previa = re.sub(r"^\[[^\]]*\]\s*", "", previa)
     base = os.path.splitext(caminho)[0]
-    lrc = base + ".lrc"
-    lado = None
-    if os.path.isfile(lrc):
+
+    def _lado(ext: str):
+        caminho_lado = base + ext
+        if not os.path.isfile(caminho_lado):
+            return None
         try:
-            with open(lrc, encoding="utf-8", errors="replace") as arq:
+            with open(caminho_lado, encoding="utf-8", errors="replace") as arq:
                 conteudo = arq.read()
         except OSError:
             conteudo = ""
-        lado = {
-            "arquivo": os.path.basename(lrc),
+        return {
+            "arquivo": os.path.basename(caminho_lado),
             "linhas": len([linha for linha in conteudo.splitlines() if linha.strip()]),
-            "sincronizada": len(_LRC.findall(conteudo)) >= 2,
+            "sincronizada": ext == ".ttml" or len(_LRC.findall(conteudo)) >= 2,
         }
+
+    lado = _lado(".lrc")
+    lado_ttml = _lado(".ttml")
+    embutida = bool(texto or campos.get("letra_sinc") or ttml)
     return {
-        "embutida": bool(texto or campos.get("letra_sinc")),
+        "embutida": embutida,
+        "ttml_embutida": bool(ttml),
+        "traducao_campo": campos.get("letra_traducao_campo", ""),
         "sincronizada": sinc,
         "linhas": len([linha for linha in texto.splitlines() if linha.strip()]),
         "previa": previa[:80],
         "lrc": lado,
+        "ttml": lado_ttml,
+        "alguma": bool(embutida or lado or lado_ttml),
     }
 
 
@@ -708,7 +729,7 @@ def _diagnostico(campos: dict, capas: list, letras: dict) -> list:
                 codigos.append("small_cover")
             if maior["quadrada"] is False:
                 codigos.append("bad_shape_cover")
-    if not letras.get("embutida"):
+    if not letras.get("alguma", letras.get("embutida")):
         codigos.append("no_lyrics")
     return [{"codigo": c, "rotulo": ISSUES[c][0], "dica": ISSUES[c][1]} for c in codigos]
 

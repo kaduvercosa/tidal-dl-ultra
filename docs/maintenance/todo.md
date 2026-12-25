@@ -9,6 +9,12 @@
   desenho atual × proposto ao Eduardo e ele aprovar (registrado na
   auditoria final de 2026-12-22; não implementar sem aprovação).
 
+- [ ] **Retry de álbum: vídeo não selecionado conta como falha no
+  agregado (achado em 2026-12-25, aguardando decisão do Eduardo)**:
+  semântica atual registrada sem alteração na preparação da 0.6.1;
+  só mudar depois de ele decidir se vídeo fora da seleção deve
+  contar como falha, ser ignorado ou sair como ignorado no resumo.
+
 - [ ] **Validar contra a conta real**: conferir login PKCE, Hi-Res, Dolby
   Atmos e vídeo contra o CDN real, e o assistente de primeira
   configuração da 0.5.1 (nunca testado contra conta real nem no

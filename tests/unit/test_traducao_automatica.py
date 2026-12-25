@@ -112,7 +112,9 @@ def _etapa(monkeypatch, st, respostas):
 
 def test_assistente_padrao_nao_com_aviso(monkeypatch, capsys):
     st = TidalDLSettings()
-    _etapa(monkeypatch, st, ["", "", "", "", ""])  # letras, automática, capa animada, paralelos, layout
+    _etapa(
+        monkeypatch, st, ["", "", "", "", "", "", ""]
+    )  # letras, automática, formato, local, capa, paralelos, layout
     out = capsys.readouterr().out
     assert "Google Tradutor web não oficial" in out
     assert "linhas da letra são enviadas ao Google" in out
@@ -123,15 +125,15 @@ def test_assistente_padrao_nao_com_aviso(monkeypatch, capsys):
 
 def test_assistente_sim_e_reconfiguracao_preserva(monkeypatch, capsys):
     st = TidalDLSettings()
-    _etapa(monkeypatch, st, ["", "s", "", "", ""])
+    _etapa(monkeypatch, st, ["", "s", "", "", "", "", ""])
     assert st.lyrics_auto_translation is True
     # Reconfigurar com Enter preserva o sim já gravado.
-    _etapa(monkeypatch, st, ["", "", "", "", ""])
+    _etapa(monkeypatch, st, ["", "", "", "", "", "", ""])
     out = capsys.readouterr().out
     assert "Tradução automática: [ Sim ] Não" in out
     assert st.lyrics_auto_translation is True
     # E dá para desligar explicitamente.
-    _etapa(monkeypatch, st, ["", "n", "", "", ""])
+    _etapa(monkeypatch, st, ["", "n", "", "", "", "", ""])
     assert st.lyrics_auto_translation is False
 
 
@@ -275,7 +277,7 @@ def _rodar_retro(tmp_path, monkeypatch, resultado, **kwargs):
         cmd_lyrics(
             _args_retro(tmp_path, **kwargs),
             directory=str(tmp_path),
-            settings=TidalDLSettings(max_workers=1),
+            settings=TidalDLSettings(max_workers=1, lyrics_location="ambos"),
             journal_base=str(tmp_path / "cfg"),
             http=object(),
         )
@@ -336,9 +338,11 @@ def test_retro_humana_existente_nao_busca(tmp_path, monkeypatch):
             "ARTIST": "Artista",
             "LYRICS": LETRA_AUTO,
             "LYRICS_BILINGUAL": "1",
-            "COMMENT": "Letra: Musixmatch (sincronizada, bilíngue EN+PT)",
+            "LYRICS-PT": "[00:01.000]olá",
+            "COMMENT": "Letra: Musixmatch (sincronizada, bilíngue EN+PT, LYRICS-PT)",
         },
     )
+    (tmp_path / "a.lrc").write_text("[by:Musixmatch]\n[la:en+pt]\n" + LETRA_AUTO + "\n", encoding="utf-8")
     humana = ly.ResultadoLetra("x", "[00:01.00] x", "LRCLIB", language="en+pt", bilingual=True)
     assert _rodar_retro(tmp_path, monkeypatch, humana) == 0
     assert _BuscadorFixo.buscas == 0
@@ -514,7 +518,8 @@ def test_retro_embutida_humana_com_lrc_automatico_so_troca_lrc(tmp_path, monkeyp
             "ARTIST": "Artista",
             "LYRICS": "[00:01.00] hello\n[00:01.00] (olá humana antiga)",
             "LYRICS_BILINGUAL": "1",
-            "COMMENT": "Letra: Musixmatch (sincronizada, bilíngue EN+PT)",
+            "LYRICS-PT": "[00:01.000]olá",
+            "COMMENT": "Letra: Musixmatch (sincronizada, bilíngue EN+PT, LYRICS-PT)",
         },
     )
     lrc = tmp_path / "a.lrc"

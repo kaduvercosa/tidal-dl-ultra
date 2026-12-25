@@ -129,7 +129,12 @@ def test_album_completo(tmp_path):
     )
     fs = files(sc.dir)
     base = "Single/Art - Alb (2020) [FLAC 24／96]/"
-    for name in ("01. Song1.flac", "02. Song2 🅴.flac", "01. Song1.lrc", "cover.jpg", ".streamrip.json"):
+    for name in (
+        "01. Song1.flac",
+        "02. Song2 🅴.flac",
+        "cover.jpg",
+        ".streamrip.json",
+    ):  # padrão lrc+embutida, sem .lrc
         assert (base + name).replace("/", os.sep) in fs
     assert not any(f.startswith("~tmp_") or "~tmp_" in f for f in fs)
     audio = Path(os.path.join(res.folder, "01. Song1.flac")).read_bytes()

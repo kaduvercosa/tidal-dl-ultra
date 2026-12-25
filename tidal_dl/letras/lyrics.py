@@ -324,6 +324,13 @@ class ResultadoLetra:
     # Tradução veio do Google Tradutor web não oficial (opt-in), não de
     # fonte humana: o COMMENT marca e o retroativo pode trocar por humana.
     traducao_automatica: bool = False
+    # Destinos formato x local: TTML renderizado da estruturada da
+    # candidata (palavras preservadas mesmo com word_sync desligado) e
+    # campo só da tradução (LYRICS-<LANG>) com o texto dele, nos
+    # mesmos timestamps da principal intercalada.
+    ttml: str = ""
+    campo_traducao: str = ""
+    texto_traducao: str = ""
 
 
 MARCA_TRADUCAO_AUTOMATICA = "tradução automática"
@@ -349,6 +356,12 @@ def candidata_traducao_automatica(candidata: Any) -> bool:
     ):
         if bool(getattr(candidata, nome, False)):
             return True
+    if str(getattr(candidata, "translation_kind", "") or "").strip().lower() in (
+        "automatica",
+        "automática",
+        "automatic",
+    ):
+        return True
     return tem_marca_traducao_automatica(getattr(candidata, "source", ""))
 
 
@@ -384,6 +397,73 @@ def normalizar_lrc(lrc_text: str) -> str:
     return "\n".join(normalizadas)
 
 
+def destinos_de_settings(settings: Any):
+    """Destinos formato x local do settings (None = nenhum destino).
+
+    Settings completo expõe ``destinos_letra()``; objeto duck-typed
+    (testes) cai na matriz do núcleo a partir dos atributos, com o
+    legado ``lyrics_ttml`` migrando p/ ambos/ambos e os booleanos
+    legados ``embed_lyrics``/``save_lrc`` valendo quando formato/local
+    estão no padrão. Valor inválido levanta ``ValueError`` claro.
+    """
+    metodo = getattr(settings, "destinos_letra", None)
+    if callable(metodo):
+        return metodo()
+    from ultra_core.letras.provedores import destinos_letra
+
+    formato = getattr(settings, "lyrics_format", None)
+    local = getattr(settings, "lyrics_location", None)
+    if formato is None and local is None:
+        embed = getattr(settings, "embed_lyrics", None)
+        save = getattr(settings, "save_lrc", None)
+        if embed is not None or save is not None:
+            if embed is False and save is False:
+                return None
+            local = "ambos" if (embed is not False and save) else "arquivo" if embed is False else "embutida"
+    return destinos_letra(
+        formato,
+        local,
+        lyrics_ttml_legado=bool(getattr(settings, "lyrics_ttml", False))
+        and formato is None
+        and local is None,
+    )
+
+
+def _estruturada_de_texto(texto: str, language: str = "", traducao_automatica: bool = False):
+    """Estruturada inequívoca do LRC (ou None), como o núcleo deriva."""
+    if not texto:
+        return None
+    try:
+        from ultra_core.letras.ttml import derivar_de_principal, letra_de_lrcs
+    except Exception:  # núcleo antigo sem TTML: sem destino TTML
+        return None
+    tipo = "automatica" if traducao_automatica else ""
+    derivada = derivar_de_principal(texto, idioma=language or "", tipo_traducao=tipo)
+    if derivada is not None:
+        return derivada
+    idioma = str(language or "").split("+")[0]
+    return letra_de_lrcs(texto, idioma_original=idioma)
+
+
+def _completar_resultado(resultado: "ResultadoLetra", estruturada: Any = None) -> "ResultadoLetra":
+    """Preenche ttml/campo_traducao da estruturada (sem inventar)."""
+    if estruturada is None and resultado.lrc:
+        estruturada = _estruturada_de_texto(resultado.lrc, resultado.language, resultado.traducao_automatica)
+    if estruturada is not None and getattr(estruturada, "sincronizada", False):
+        try:
+            from ultra_core.letras.ttml import renderizar_ttml
+
+            resultado.ttml = renderizar_ttml(estruturada)
+        except Exception:
+            resultado.ttml = ""
+        campo = getattr(estruturada, "campo_traducao", None)
+        texto = estruturada.texto_traducao() if hasattr(estruturada, "texto_traducao") else None
+        if campo and texto:
+            resultado.campo_traducao = str(campo)
+            resultado.texto_traducao = str(texto)
+    return resultado
+
+
 def linha_comentario_letra(
     source: str,
     *,
@@ -391,6 +471,9 @@ def linha_comentario_letra(
     language: str = "",
     bilingual: bool = False,
     traducao_automatica: bool = False,
+    campo_traducao: str = "",
+    ttml_embutido: bool = False,
+    ttml_arquivo: bool = False,
 ) -> str:
     """Linha "Letra: ..." do COMMENT, com idioma quando conhecido.
 
@@ -407,7 +490,17 @@ def linha_comentario_letra(
     if synced:
         from ultra_core.letras.comentario import build_line  # noqa: PLC0415
 
-        linha = build_line(source, bilingual=bilingual, language=idioma or None)
+        try:
+            linha = build_line(
+                source,
+                bilingual=bilingual,
+                language=idioma or None,
+                campo_traducao=campo_traducao or None,
+                ttml_embutido=ttml_embutido,
+                ttml_arquivo=ttml_arquivo,
+            )
+        except TypeError:  # núcleo antigo sem os destinos no COMMENT
+            linha = build_line(source, bilingual=bilingual, language=idioma or None)
     else:
         detalhe = "sem sincronia" + (f", {idioma.upper()}" if idioma else "")
         linha = f"Letra: {source} ({detalhe})"
@@ -483,11 +576,28 @@ def opcoes_de_settings(settings: Any) -> Any:
     except ValueError as exc:
         logger.warning("lyrics_providers inválido (%s); usando todos", exc)
         provedores = ()
-    opcoes = OpcoesLetra(
-        lyrics_providers=provedores,
-        lyrics_word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
-        lyrics_translation_lang=str(getattr(settings, "lyrics_translation_lang", "pt") or ""),
-    )
+    destinos = destinos_de_settings(settings)
+    kwargs: dict[str, Any] = {}
+    if destinos is not None:
+        kwargs = {"lyrics_format": destinos.formato, "lyrics_location": destinos.local}
+    try:
+        opcoes = OpcoesLetra(
+            lyrics_providers=provedores,
+            lyrics_word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
+            lyrics_translation_lang=str(getattr(settings, "lyrics_translation_lang", "pt") or ""),
+            **kwargs,
+        )
+    except TypeError:  # núcleo antigo sem formato/local: atributo à parte
+        opcoes = OpcoesLetra(
+            lyrics_providers=provedores,
+            lyrics_word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
+            lyrics_translation_lang=str(getattr(settings, "lyrics_translation_lang", "pt") or ""),
+        )
+        for nome, valor in kwargs.items():
+            try:
+                object.__setattr__(opcoes, nome, valor)
+            except (AttributeError, TypeError):
+                pass
     try:
         object.__setattr__(
             opcoes,
@@ -575,15 +685,37 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
                 return None
             return LyricsCandidate(lrc, "Tidal", True)
 
-        def _deliver(self, _file_path, candidate, result, embed_lyrics, save_lrc, _dry_run=False):  # noqa: ANN001, ANN202
-            # Só captura: quem grava (tags/.lrc) é o fluxo do tidal.
+        def _deliver(  # noqa: ANN001, ANN202
+            self,
+            _file_path,
+            candidate,
+            result,
+            embed_lyrics=True,
+            save_lrc=False,
+            _dry_run=False,
+            save_ttml=False,
+            destinos=None,
+        ):
+            # Só captura: quem grava (tags/sidecars) é o fluxo do tidal.
+            # A assinatura acompanha o ultra-core >=0.10.6 (save_ttml/
+            # destinos); sem isso a entrega quebrava e a candidata sumia.
             self.candidata = candidate
             result["synchronized"] = candidate.synchronized
             result["bilingual"] = candidate.bilingual
             result["traducao_automatica"] = candidata_traducao_automatica(candidate)
             result["language"] = candidate.language
-            result["embedded"] = bool(embed_lyrics)
-            result["saved_external"] = bool(save_lrc)
+            if destinos is not None:
+                result["embedded_lrc"] = bool(destinos.lrc_embutida)
+                result["embedded_ttml"] = bool(destinos.ttml_embutida)
+                result["embedded"] = bool(destinos.lrc_embutida or destinos.ttml_embutida)
+                result["saved_external"] = bool(destinos.lrc_arquivo)
+                result["saved_ttml"] = bool(destinos.ttml_arquivo)
+                result["lyrics_format"] = destinos.formato
+                result["lyrics_location"] = destinos.local
+            else:
+                result["embedded"] = bool(embed_lyrics)
+                result["saved_external"] = bool(save_lrc)
+                result["saved_ttml"] = bool(save_ttml)
             result["success"] = True
             result["source"] = candidate.source
             return True
@@ -595,17 +727,37 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
             self._local.resposta = resposta_tidal or {}
             self.candidata = None
             try:
-                self.fetch_and_inject(
-                    "",
-                    artist,
-                    title,
-                    album,
-                    save_lrc=False,
-                    embed_lyrics=True,
-                    isrc=isrc or None,
-                    duration=duration or None,
-                    quiet=True,
-                )
+                destinos = destinos_de_settings(self.settings)
+                extras: dict[str, Any] = {}
+                if destinos is not None:
+                    extras = {
+                        "lyrics_format": destinos.formato,
+                        "lyrics_location": destinos.local,
+                    }
+                try:
+                    self.fetch_and_inject(
+                        "",
+                        artist,
+                        title,
+                        album,
+                        isrc=isrc or None,
+                        duration=duration or None,
+                        quiet=True,
+                        **extras,
+                    )
+                except TypeError:
+                    # Núcleo antigo sem formato/local na chamada.
+                    self.fetch_and_inject(
+                        "",
+                        artist,
+                        title,
+                        album,
+                        save_lrc=False,
+                        embed_lyrics=True,
+                        isrc=isrc or None,
+                        duration=duration or None,
+                        quiet=True,
+                    )
             finally:
                 self._local.resposta = {}
             return self.candidata
@@ -713,8 +865,8 @@ class BuscadorLetras:
         plain_tidal = plain_lyrics(data) if permite("tidal") else ""
         if not fallback:
             lrc = synced_lyrics(data) if permite("tidal") else None
-            return ResultadoLetra(
-                plain_tidal, lrc, "Tidal" if plain_tidal or lrc else ""
+            return _completar_resultado(
+                ResultadoLetra(plain_tidal, lrc, "Tidal" if plain_tidal or lrc else "")
             )  # idioma: a API do Tidal não o informa (unknown)
         candidata = None
         try:
@@ -731,20 +883,23 @@ class BuscadorLetras:
                 if getattr(candidata, "bilingual", False)
                 else plain_tidal or plain_lyrics({"subtitles": candidata.text})
             )
-            return ResultadoLetra(
-                plain,
-                candidata.text,
-                candidata.source,
-                language=str(getattr(candidata, "language", "") or "unknown"),
-                bilingual=bool(getattr(candidata, "bilingual", False)),
-                traducao_automatica=candidata_traducao_automatica(candidata),
+            return _completar_resultado(
+                ResultadoLetra(
+                    plain,
+                    candidata.text,
+                    candidata.source,
+                    language=str(getattr(candidata, "language", "") or "unknown"),
+                    bilingual=bool(getattr(candidata, "bilingual", False)),
+                    traducao_automatica=candidata_traducao_automatica(candidata),
+                ),
+                getattr(candidata, "estruturada", None),
             )
         lrc_tidal = synced_lyrics(data) if permite("tidal") else None
         if lrc_tidal:
             # A cascata entrega a reserva do Tidal quando roda; chegar aqui
             # com LRC do Tidal significa que ela nem rodou (falha ao criar a
             # engine/sessão) — a letra sincronizada não pode se perder.
-            return ResultadoLetra(plain_tidal, lrc_tidal, "Tidal")
+            return _completar_resultado(ResultadoLetra(plain_tidal, lrc_tidal, "Tidal"))
         if plain_tidal:
             return ResultadoLetra(plain_tidal, None, "Tidal")
         if self.http is not None and self._musixmatch is not None:
@@ -752,10 +907,12 @@ class BuscadorLetras:
                 reserva = await self._musixmatch.fetch(artist, title)
                 plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
                 if plain or lrc:
-                    return ResultadoLetra(plain, lrc, str(reserva.get("_source") or "Musixmatch"))
+                    return _completar_resultado(
+                        ResultadoLetra(plain, lrc, str(reserva.get("_source") or "Musixmatch"))
+                    )
             if permite("lrclib"):
                 reserva = await fetch_lrclib_lyrics(self.http, artist, title, album)
                 plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
                 if plain or lrc:
-                    return ResultadoLetra(plain, lrc, "LRCLIB")
+                    return _completar_resultado(ResultadoLetra(plain, lrc, "LRCLIB"))
         return ResultadoLetra()

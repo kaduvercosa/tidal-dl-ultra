@@ -6,7 +6,7 @@ rede) e gera um relatório HTML (padrão) ou CSV (se o nome terminar em
 ``.csv``) com os problemas por álbum e por faixa: sem capa, capa
 pequena ou retangular, sem ISRC, sem ou com ID do Tidal inválido, sem
 artista do álbum, sem data, sem número da faixa ou sem letra embutida/arquivo
-``.lrc``. ``library review`` também lista temporários antigos e pastas vazias;
+``.lrc``/``.ttml``. ``library review`` também lista temporários antigos e pastas vazias;
 duplicatas e comparação com o catálogo local são opcionais. O objetivo é
 saber ONDE rodar os comandos corretivos.
 
@@ -70,7 +70,7 @@ ISSUES = {
     "no_artist": ("Sem artista", "Falta o artista da faixa."),
     "no_lyrics": (
         "Sem letra",
-        "Não há letra embutida nem arquivo .lrc ao lado; `tidal-dl lyrics` pode preencher.",
+        "Não há letra embutida nem arquivo .lrc/.ttml ao lado; `tidal-dl lyrics` pode preencher.",
     ),
 }
 
@@ -158,12 +158,15 @@ def diagnose(
 
 
 def _has_lrc_sidecar(path: str) -> bool:
-    """A letra externa conta como presente se o .lrc irmão não estiver vazio."""
-    try:
-        with open(os.path.splitext(path)[0] + ".lrc", encoding="utf-8", errors="replace") as handle:
-            return any(line.strip() for line in handle)
-    except OSError:
-        return False
+    """Letra externa presente se .lrc ou .ttml irmão não estiver vazio."""
+    for ext in (".lrc", ".ttml"):
+        try:
+            with open(os.path.splitext(path)[0] + ext, encoding="utf-8", errors="replace") as handle:
+                if any(line.strip() for line in handle):
+                    return True
+        except OSError:
+            continue
+    return False
 
 
 def inspect_file(path: str) -> dict:
@@ -210,7 +213,7 @@ def inspect_file(path: str) -> dict:
         "date": get("DATE", "YEAR", "ORIGINALDATE"),
         "tracknumber": get("TRACKNUMBER"),
         "isrc": get("ISRC"),
-        "lyrics": get("LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS", "USLT", "SYLT"),
+        "lyrics": get("LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS", "USLT", "SYLT", "LYRICS_TTML"),
     }
     # ID cru da tag (p/ detectar inválido); sem ele, o link/COMMENT vale,
     # como no `tags` (extrair_ids).

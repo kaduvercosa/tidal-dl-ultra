@@ -84,3 +84,5 @@ clicável como um só, em terminal estreito ou largo.
 > próprio (branch de staging + workflow), não automática.
 
 > Desempenho (2026-12-23, na 0.6.0): leitura em sessão única (um parse por arquivo), progresso append-only com resume após crash e varreduras em lote/inventário único — mesmo comportamento e mesma saída, menos releituras em bibliotecas grandes.
+
+> Letras na 0.6.1 preparada (PyPI 0.6.0 até publicar): `lyrics_format` (`lrc|ttml|ambos`) × `lyrics_location` (`embutida|arquivo|ambos`), padrão `lrc + embutida`; o `tags` acrescenta só os derivados que faltam (campo `LYRICS-<LANG>`, `LYRICS_TTML`, `.lrc`/`.ttml`) sem apagar valor existente, com dry-run e undo cobrindo sidecars. TTML é opcional e não desloca a principal LRC intercalada.
