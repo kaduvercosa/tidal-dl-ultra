@@ -617,6 +617,8 @@ def undo(
             # gravado sem sidecars.
             if entrada.get("lrc") is None:
                 atual["lrc"] = None
+            if entrada.get("ttml") is None:
+                atual["ttml"] = None
             hash_atual = _hash_estado(atual, incluir_ttml="ttml" in entrada)
             if hash_atual != entrada.get("depois_hash") and not force:
                 counts["changed_since"] += 1
