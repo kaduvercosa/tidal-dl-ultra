@@ -875,6 +875,9 @@ async def cmd_lyrics(
                         and not force
                         and not lyrics.tem_marca_traducao_automatica(info.comment)
                         and destinos is not None
+                        # Word-sync pedido e texto local só por linha:
+                        # busca a versão por palavra (devin #174).
+                        and not (getattr(settings, "lyrics_word_sync", False) and "<" not in info.lyrics_text)
                     ):
                         derivado = lyrics.ResultadoLetra(
                             plain="",
@@ -890,7 +893,9 @@ async def cmd_lyrics(
                         if destinos.ttml_embutida and not info.ttml_text:
                             faltas.append(bool(derivado.ttml))
                         if destinos.lrc_arquivo and not _estado_lrc(path)[0]:
-                            faltas.append(bool(derivado.lrc))
+                            # ttml derivado só existe com tempos válidos:
+                            # plana embutida não vira .lrc (devin #174).
+                            faltas.append(bool(derivado.ttml))
                         if destinos.ttml_arquivo and not _estado_ttml(path)[0]:
                             faltas.append(bool(derivado.ttml))
                         if faltas and all(faltas):

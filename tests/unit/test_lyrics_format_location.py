@@ -22,7 +22,7 @@ from tidal_dl.tags.tags_cmd import processar_arquivo
 
 pytestmark = pytest.mark.unit
 
-LRC_BILINGUE = "[00:01.00] hello\n[00:01.00] olá\n[00:02.00] world\n[00:02.00] mundo"
+LRC_BILINGUE = "[00:01.000]hello\n[00:01.00] olá\n[00:02.00] world\n[00:02.00] mundo"
 
 
 def flac_minimo(caminho):
@@ -311,3 +311,28 @@ def test_undo_diario_legado_sem_ttml(tmp_path):
     journal.write_text(json.dumps(entrada, ensure_ascii=False) + "\n", encoding="utf-8")
     resultado = undo(str(tmp_path), "tags", diario.run_id)
     assert resultado and resultado["restored"] == 1
+
+
+def test_plana_embutida_nao_vira_lrc_nem_pula_busca(tmp_path, monkeypatch):
+    path = flac_minimo(tmp_path / "a.flac")
+    gravar_tags(
+        path,
+        {"TITLE": "Faixa", "ARTIST": "Artista", "UNSYNCEDLYRICS": "Olá sem tempos"},
+        vocabulario=vocabulario_tidal(),
+    )
+    monkeypatch.setattr("tidal_dl.letras.lyrics_cmd.lyrics.BuscadorLetras", _BuscadorFalso)
+    settings = TidalDLSettings(
+        lyrics_format="lrc", lyrics_location="arquivo", only_synced_lyrics=True, max_workers=1
+    )
+    rc = asyncio.run(
+        cmd_lyrics(
+            _args(DIR=str(tmp_path)),
+            directory=str(tmp_path),
+            settings=settings,
+            journal_base=str(tmp_path / "cfg"),
+            http=object(),
+        )
+    )
+    assert rc == 0
+    conteudo = (tmp_path / "a.lrc").read_text(encoding="utf-8")
+    assert "[00:01.000]hello" in conteudo and "Olá sem tempos" not in conteudo
