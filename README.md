@@ -4,7 +4,7 @@
 
 __Baixe músicas Lossless e Hi-Res do [Tidal](https://tidal.com/) direto do terminal — inclusive no iPhone/iPad com o [a-Shell](https://holzschu.github.io/a-Shell_iOS/).__
 
-> **Versões:** a versão atual é a **0.6.1** (2026-12-25, preparada na `master`; o PyPI serve a 0.6.0 até a tag/release publicar), sobre o `ultra-core>=0.10.6,<0.11` (pin final da coordenação ultra-core 0.10.6 (já no PyPI) → qobuz 2.8.3 → tidal 0.6.1, núcleo primeiro), reunindo as fatias posteriores à 0.6.0 (mix como coleção + handler de sinal, anel do Atalho cumulativo na rodada sem zerar entre links da fila/retry/delegado, progresso escalonado nome+etapa com provedor da letra e sincronia numa tela só, buffer ordenado por item com numeração geral no álbum misto 22 faixas + 5 vídeos a 1 s/tela, diff do COMMENT só com slots alterados e warnings próprios zerados no CI; ver [CHANGELOG](CHANGELOG.md)); quem instala do PyPI recebe a versão publicada lá (badge acima), quem usa a `master`/editável recebe esta. A [wiki](https://github.com/kaduvercosa/tidal-dl-ultra/wiki) descreve o conjunto, distinguindo PyPI × master quando importa.
+> **Versões:** a versão atual é a **0.6.1** (2026-12-25, publicada no PyPI em 2026-12-25), sobre o `ultra-core>=0.10.6,<0.11` (pin final da coordenação ultra-core 0.10.6 (já no PyPI) → qobuz 2.8.3 → tidal 0.6.1, núcleo primeiro), reunindo as fatias posteriores à 0.6.0 (mix como coleção + handler de sinal, anel do Atalho cumulativo na rodada sem zerar entre links da fila/retry/delegado, progresso escalonado nome+etapa com provedor da letra e sincronia numa tela só, buffer ordenado por item com numeração geral no álbum misto 22 faixas + 5 vídeos a 1 s/tela, diff do COMMENT só com slots alterados e warnings próprios zerados no CI; ver [CHANGELOG](CHANGELOG.md)); quem instala do PyPI recebe a versão publicada lá (badge acima), quem usa a `master`/editável recebe esta. A [wiki](https://github.com/kaduvercosa/tidal-dl-ultra/wiki) descreve o conjunto, distinguindo PyPI × master quando importa.
 
 Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome de arquivo, mesmos marcadores `[IN PROGRESS]`/`[INCOMPLETE]`, mesmo catálogo local (`library.db`), scan, sync de favoritos e `doctor`. Uma biblioteca que mistura os dois serviços funciona com os dois programas.
 
@@ -64,7 +64,7 @@ Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome d
    ```sh
    pip install "ultra-core>=0.10.6,<0.11" "httpx[http2,socks]" mutagen colorama prompt_toolkit tqdm segno packaging
    ```
-3. Instale o programa (PyPI, versão atual 0.6.0) **ou** copie a pasta do projeto para dentro do a-Shell:
+3. Instale o programa (PyPI, versão atual 0.6.1) **ou** copie a pasta do projeto para dentro do a-Shell:
    ```sh
    pip install tidal-dl-ultra
    # ou, a partir da pasta do projeto:
