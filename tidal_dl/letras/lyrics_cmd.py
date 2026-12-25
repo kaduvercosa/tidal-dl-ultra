@@ -443,6 +443,11 @@ def _estado_lrc(path: str) -> tuple[bool, bool, bool]:
     return True, marca, bilingue
 
 
+def _ttml_automatico(texto: str) -> bool:
+    """Origem automática do próprio TTML (separada da principal)."""
+    return 'automaticallyCreated="true"' in texto or lyrics.tem_marca_traducao_automatica(texto)
+
+
 def _estado_ttml(path: str) -> tuple[bool, bool]:
     """``(existe, marca_automatica)`` do ``.ttml`` ao lado do áudio."""
     try:
@@ -450,7 +455,7 @@ def _estado_ttml(path: str) -> tuple[bool, bool]:
             conteudo = handle.read(8192)
     except OSError:
         return False, False
-    return bool(conteudo.strip()), lyrics.tem_marca_traducao_automatica(conteudo)
+    return bool(conteudo.strip()), _ttml_automatico(conteudo)
 
 
 async def cmd_lyrics(
@@ -831,7 +836,7 @@ async def cmd_lyrics(
                     return False
                 if info.lyrics_bilingual and not info.campo_traducao:
                     return False
-            if destinos.ttml_embutida and not info.ttml_text:
+            if destinos.ttml_embutida and (not info.ttml_text or _ttml_automatico(info.ttml_text)):
                 return False
             if destinos.lrc_arquivo:
                 existe, marca, _bil = _estado_lrc(path)
@@ -946,7 +951,7 @@ async def cmd_lyrics(
                         destinos
                         and destinos.ttml_embutida
                         and ttml
-                        and (force or not info.ttml_text or (marca_audio and humana))
+                        and (force or not info.ttml_text or (_ttml_automatico(info.ttml_text) and humana))
                     )
                     if not escreve_lrc_embed and info.lyrics_text:
                         # Campo acompanha a principal preservada, nunca
