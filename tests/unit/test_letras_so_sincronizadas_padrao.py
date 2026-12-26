@@ -459,3 +459,11 @@ def test_tags_derivados_grava_idioma_corrigido_e_preserva_ttml_existente(tmp_pat
     sidecar.write_text(original, encoding="utf-8")
     _aplicar_derivados(str(faixa), settings)
     assert sidecar.read_text(encoding="utf-8") == original
+
+
+def test_variante_regional_preservada_e_campo_separado_detecta_original():
+    # devin: pt-PT não vira pt; tradução em campo separado não
+    # impede detectar o original PT rotulado en+es.
+    assert ly.idioma_real(_PT, "pt-PT") == "pt-pt"  # região preservada
+    assert ly.idioma_real(_PT, "en+es", bilingue=True) == "pt+es"
+    assert ly.idioma_real(_EN, "en-GB") == "en-gb"

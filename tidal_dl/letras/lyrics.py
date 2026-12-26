@@ -422,18 +422,32 @@ def idioma_real(texto: Any, declarado: Any = "", *, bilingue: bool = False) -> s
             traducoes = [grupos[marca][1] for marca in ordem if len(grupos[marca]) > 1]
         else:
             originais, traducoes = linhas[0::2], linhas[1::2]
-        if not traducoes and len(partes) > 1:
-            # Sem par p/ conferir: preserva a declaração, sem colapsar.
-            return "+".join(partes[:2])
+
+        def _com_regiao(detectado: str, declarado_parte: str) -> str:
+            # Detecção confirma só o idioma base: variante regional
+            # declarada (pt-PT) não é contradita nem apagada.
+            if detectado and declarado_parte.split("-")[0] == detectado:
+                return declarado_parte
+            return detectado or declarado_parte
+
         original = _detectar_forte(originais)
+        if not traducoes and len(partes) > 1:
+            # Tradução em campo separado: principal é só o original;
+            # detecta ele e preserva a parte declarada da tradução.
+            primeira = _com_regiao(original, partes[0])
+            if primeira and primeira != partes[1]:
+                return f"{primeira}+{partes[1]}"
+            return "+".join(partes[:2])
         traducao = _detectar_forte(traducoes)
-        primeira = original or (partes[0] if partes else "")
-        segunda = traducao or (partes[1] if len(partes) > 1 else "")
+        primeira = _com_regiao(original, partes[0] if partes else "")
+        segunda = _com_regiao(traducao, partes[1] if len(partes) > 1 else "")
         if primeira and segunda and primeira != segunda:
             return f"{primeira}+{segunda}"
         return primeira or segunda or "unknown"
     detectado = _detectar_forte(linhas)
     if detectado:
+        if partes and partes[0].split("-")[0] == detectado:
+            return partes[0]
         return detectado
     if partes and partes[0] != "unknown":
         return partes[0]
