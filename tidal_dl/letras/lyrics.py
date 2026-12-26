@@ -352,6 +352,62 @@ def ttml_tem_tempos(ttml: Any) -> bool:
     return bool(re.search(r"\bbegin\s*=", str(ttml or "")))
 
 
+def _linhas_sem_marcas(texto: Any) -> list[str]:
+    linhas = []
+    for linha in str(texto or "").splitlines():
+        limpa = re.sub(r"\[[^\]]*\]|<[^>]*>", " ", linha).strip()
+        if limpa and limpa.strip("♪ "):
+            linhas.append(limpa)
+    return linhas
+
+
+def _detectar_forte(linhas: list[str]) -> str:
+    """Idioma detectado pelo núcleo com evidência forte, ou ``""``.
+
+    Reusa ``detect_language`` do ultra-core (pt/en/es/fr/de/it por
+    palavras comuns, com margem) em vez de duplicar a lógica; só
+    vale com a evidência mínima que o próprio núcleo exige.
+    """
+    if not linhas:
+        return ""
+    try:
+        from ultra_core.letras.mxm_traducao import MIN_EVIDENCIA_IDIOMA, detect_language
+    except Exception:  # núcleo antigo sem detecção: sem chute novo
+        return ""
+    idioma, evidencia = detect_language(linhas)
+    return idioma if idioma and evidencia >= MIN_EVIDENCIA_IDIOMA else ""
+
+
+def idioma_real(texto: Any, declarado: Any = "", *, bilingue: bool = False) -> str:
+    """Idioma da letra entregue, corrigindo metadado errado do provedor.
+
+    Letra em português rotulada EN (metadado do provedor/Tidal) sai
+    PT: detecção forte do texto vence o declarado. Sem evidência
+    forte, vale o declarado conhecido; ``unknown`` continua
+    ``unknown``, nunca vira EN chutado. Bilíngue (``en+pt`` ou
+    principal intercalada original/tradução) confere cada metade
+    (linhas pares/ímpares) e só troca a parte com evidência forte;
+    se as duas metades forem o mesmo idioma, sai um só.
+    """
+    bruto = str(declarado or "").strip().lower().replace("_", "-")
+    partes = [parte.strip() for parte in bruto.split("+") if parte.strip()]
+    linhas = _linhas_sem_marcas(texto)
+    if bilingue or len(partes) > 1:
+        original = _detectar_forte(linhas[0::2])
+        traducao = _detectar_forte(linhas[1::2])
+        primeira = original or (partes[0] if partes else "")
+        segunda = traducao or (partes[1] if len(partes) > 1 else "")
+        if primeira and segunda and primeira != segunda:
+            return f"{primeira}+{segunda}"
+        return primeira or segunda or "unknown"
+    detectado = _detectar_forte(linhas)
+    if detectado:
+        return detectado
+    if partes and partes[0] != "unknown":
+        return partes[0]
+    return "unknown"
+
+
 def tem_marca_traducao_automatica(texto: Any) -> bool:
     """O texto (COMMENT/fonte) marca tradução automática?"""
     return MARCA_TRADUCAO_AUTOMATICA in str(texto or "").casefold()
@@ -462,7 +518,29 @@ def _estruturada_de_texto(texto: str, language: str = "", traducao_automatica: b
 
 
 def _completar_resultado(resultado: "ResultadoLetra", estruturada: Any = None) -> "ResultadoLetra":
-    """Preenche ttml/campo_traducao da estruturada (sem inventar)."""
+    """Preenche ttml/campo_traducao da estruturada (sem inventar).
+
+    O idioma gravado (COMMENT, ``LYRICS_LANG``, ``[la:]``, campo
+    ``LYRICS-<LANG>`` e ``xml:lang`` do TTML) é o da letra entregue:
+    metadado do provedor que contradiz detecção forte do texto é
+    corrigido aqui, no ponto central de download e retroativo.
+    """
+    texto_entregue = resultado.lrc or resultado.plain
+    if texto_entregue:
+        resultado.language = idioma_real(texto_entregue, resultado.language, bilingue=resultado.bilingual)
+    if estruturada is not None:
+        linhas = list(getattr(estruturada, "linhas", ()) or ())
+        originais = [str(getattr(linha, "texto", "") or "") for linha in linhas]
+        traducoes = [str(getattr(linha, "traducao", "") or "") for linha in linhas]
+        detectado_original = _detectar_forte([linha for linha in originais if linha.strip()])
+        detectado_traducao = _detectar_forte([linha for linha in traducoes if linha.strip()])
+        try:
+            if detectado_original:
+                object.__setattr__(estruturada, "idioma_original", detectado_original)
+            if detectado_traducao:
+                object.__setattr__(estruturada, "idioma_traducao", detectado_traducao)
+        except (AttributeError, TypeError):
+            pass
     if estruturada is None and resultado.lrc:
         estruturada = _estruturada_de_texto(resultado.lrc, resultado.language, resultado.traducao_automatica)
     if estruturada is not None and getattr(estruturada, "sincronizada", False):
@@ -707,7 +785,10 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
             lrc = synced_lyrics(getattr(self._local, "resposta", None) or {})
             if not lrc:
                 return None
-            return LyricsCandidate(lrc, "Tidal", True)
+            # A API do Tidal não informa o idioma: detecta do texto
+            # (PT sai PT, não unknown nem EN chutado) p/ a cascata
+            # não traduzir PT->PT nem rotular errado.
+            return LyricsCandidate(lrc, "Tidal", True, language=idioma_real(lrc))
 
         def _deliver(  # noqa: ANN001, ANN202
             self,
@@ -933,7 +1014,7 @@ class BuscadorLetras:
             # engine/sessão) — a letra sincronizada não pode se perder.
             return _completar_resultado(ResultadoLetra(plain_tidal, lrc_tidal, "Tidal"))
         if plain_tidal:
-            return ResultadoLetra(plain_tidal, None, "Tidal")
+            return _completar_resultado(ResultadoLetra(plain_tidal, None, "Tidal"))
         if self.http is not None and self._musixmatch is not None:
             if permite("musixmatch"):
                 reserva = await self._musixmatch.fetch(artist, title)

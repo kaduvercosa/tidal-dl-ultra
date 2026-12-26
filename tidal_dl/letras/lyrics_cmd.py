@@ -806,6 +806,7 @@ async def cmd_lyrics(
                 plain=plain, lrc=refeita, source="Tidal", language=idioma
             )
             lyrics._completar_resultado(resultado_pausas)
+            idioma = resultado_pausas.language  # corrigido do texto, não o gravado errado
             ttml_refeito = resultado_pausas.ttml
             escreve_ttml_arquivo = bool(save_ttml and ttml_refeito)
             if destinos is not None and (destinos.lrc_embutida or destinos.ttml_embutida):

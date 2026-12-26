@@ -291,3 +291,66 @@ def test_download_false_explicito_grava_plana(tmp_path):
 def test_download_padrao_grava_sincronizada(tmp_path):
     lidas, _pasta = _download_com_letra(tmp_path, ly.ResultadoLetra("verso", "[00:01.00] verso", "Tidal"))
     assert "[00:01.00] verso" in (lidas.get("LYRICS") or [""])[0]
+
+
+# ------------------------------------------------------------- idioma real
+# Letra em português rotulada EN: o idioma gravado é o do texto entregue.
+
+_PT = (
+    "[00:01.00] eu não sei o que você quer de mim\n"
+    "[00:02.00] mas eu sei que o meu amor é para você\n"
+    "[00:03.00] quando você está aqui comigo eu sou feliz\n"
+    "[00:04.00] e tudo que eu quero é ficar com você\n"
+)
+_EN = (
+    "[00:01.00] I don't know what you want from me\n"
+    "[00:02.00] but I know that my love is for you\n"
+    "[00:03.00] when you are here with me I am happy\n"
+    "[00:04.00] and all that I want is to be with you\n"
+)
+
+
+def test_idioma_pt_rotulado_en_sai_pt():
+    assert ly.idioma_real(_PT, "en") == "pt"
+    assert ly.idioma_real(_PT, "unknown") == "pt"
+    assert ly.idioma_real(_PT) == "pt"
+    resultado = ly._completar_resultado(ly.ResultadoLetra("", _PT, "Musixmatch", language="en"))
+    assert resultado.language == "pt"
+    linha = ly.linha_comentario_letra("Musixmatch", synced=True, language=resultado.language)
+    assert "PT" in linha and "EN" not in linha
+
+
+def test_idioma_en_de_verdade_fica_en_e_unknown_nao_vira_en():
+    assert ly.idioma_real(_EN, "en") == "en"
+    assert ly.idioma_real(_EN, "unknown") == "en"
+    # Sem evidência forte, unknown continua unknown (nunca EN chutado).
+    assert ly.idioma_real("[00:01.00] la la la\n[00:02.00] oh oh oh", "unknown") == "unknown"
+    assert ly.idioma_real("", "unknown") == "unknown"
+
+
+def test_idioma_bilingue_en_pt_preserva_e_corrige_parte_errada():
+    bilingue = "".join(
+        f"{original}{traducao}"
+        for original, traducao in zip(_EN.splitlines(True), _PT.splitlines(True), strict=True)
+    )
+    assert ly.idioma_real(bilingue, "en+pt", bilingue=True) == "en+pt"
+    # Original PT com tradução PT rotulado en+pt: sai um idioma só.
+    so_pt = "".join(
+        f"{original}{traducao}"
+        for original, traducao in zip(_PT.splitlines(True), _PT.splitlines(True), strict=True)
+    )
+    assert ly.idioma_real(so_pt, "en+pt", bilingue=True) == "pt"
+
+
+def test_candidata_pt_rotulada_en_corrige_language_e_campo():
+    candidata = SimpleNamespace(
+        text=_PT,
+        source="Musixmatch",
+        synchronized=True,
+        bilingual=False,
+        language="en",
+        estruturada=None,
+    )
+    buscador = ly.BuscadorLetras(settings=TidalDLSettings(), engine=_EngineFalsa(candidata))
+    resultado = asyncio.run(buscador.buscar(artist="A", title="T"))
+    assert resultado.language == "pt"

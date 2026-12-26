@@ -843,6 +843,12 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
         if eh_campo_traducao(chave) and any(str(v).strip() for v in valores)
     }
     campo_existente = next(iter(campos), None)
+    if principal:
+        # Idioma gravado errado (PT rotulado EN) não se propaga p/
+        # COMMENT/campo/TTML derivados: vale o do texto entregue.
+        from tidal_dl.letras.lyrics import idioma_real
+
+        idioma = idioma_real(principal, idioma, bilingue=bool(campos))
     estruturada = None
     if principal:
         estruturada = derivar_de_principal(
