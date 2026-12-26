@@ -866,8 +866,18 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
             estruturada = None
     if estruturada is None:
         return {}, []
-    from tidal_dl.letras.lyrics import so_sincronizada
+    from tidal_dl.letras.lyrics import idioma_para_ttml, so_sincronizada
 
+    # TTML derivado diz o idioma entregue: PT sai pt-BR, nunca en.
+    try:
+        original = idioma_para_ttml(getattr(estruturada, "idioma_original", "") or idioma.split("+")[0])
+        traducao = idioma_para_ttml(getattr(estruturada, "idioma_traducao", ""))
+        if original:
+            object.__setattr__(estruturada, "idioma_original", original)
+        if traducao:
+            object.__setattr__(estruturada, "idioma_traducao", traducao)
+    except (AttributeError, TypeError):
+        pass
     if so_sincronizada(settings) and not estruturada.sincronizada:
         # Padrão só sincronizada: plana existente fica como está, mas
         # não vira TTML/campo/sidecar novo sem tempos.
@@ -936,6 +946,35 @@ def _aplicar_derivados(path: str, settings: Any) -> None:
     from ultra_core.letras.ttml import aplicar_derivados_letra
 
     aplicar_derivados_letra(path, formato=destinos.formato, local=destinos.local)
+    # O sidecar do núcleo herda o LYRICS_LANG gravado (pt vira
+    # xml:lang="pt", EN errado fica EN): corrige a raiz p/ o idioma
+    # entregue, PT como pt-BR, sem tocar no resto do TTML.
+    sidecar = os.path.splitext(path)[0] + ".ttml"
+    if not os.path.isfile(sidecar):
+        return
+    try:
+        from ultra_core.tags import ler_tags
+
+        from tidal_dl.letras.lyrics import idioma_para_ttml, idioma_real
+
+        tags = ler_tags(path)
+        principal = next((v for v in tags.get("LYRICS", []) if str(v).strip()), "")
+        if not principal:
+            return
+        declarado = next((v for v in tags.get("LYRICS_LANG", []) if str(v).strip()), "")
+        raiz = idioma_para_ttml(idioma_real(principal, declarado).split("+")[0])
+        if not raiz:
+            return
+        from ultra_core.letras.ttml import idioma_para_xml
+
+        with open(sidecar, encoding="utf-8") as arquivo:
+            conteudo = arquivo.read()
+        corrigido = re.sub(r'xml:lang="[^"]*"', f'xml:lang="{idioma_para_xml(raiz)}"', conteudo, count=1)
+        if corrigido != conteudo:
+            with open(sidecar, "w", encoding="utf-8") as arquivo:
+                arquivo.write(corrigido)
+    except Exception:
+        pass  # sidecar já gravado pelo núcleo; correção é cosmética de idioma
 
 
 def _sidecar_mudancas(sidecars: list[str]) -> list[str]:

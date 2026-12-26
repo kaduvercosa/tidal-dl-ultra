@@ -69,6 +69,7 @@ class AudioInfo:
     ttml_text: str = ""  # LYRICS_TTML embutido
     campo_traducao: str = ""  # LYRICS-<LANG> existente
     texto_traducao: str = ""
+    duration: float = 0.0  # duração real do arquivo (valida candidata)
     aberto: Any = field(default=None, repr=False, compare=False)  # sessão do parse
 
 
@@ -133,6 +134,7 @@ def read_audio_info(path: str) -> AudioInfo:
         ttml_text=_value(tags, "LYRICS_TTML"),
         campo_traducao=campo_traducao,
         texto_traducao=texto_traducao,
+        duration=float(getattr(getattr(aberto, "qualidade", None), "duracao_s", 0) or 0),
         aberto=aberto,
     )
 
@@ -697,6 +699,7 @@ async def cmd_lyrics(
                 info.album.casefold(),
                 info.isrc.casefold(),
                 fallback,
+                round(float(getattr(info, "duration", 0) or 0)),
             )
             tarefa = _cache_busca.get(chave)
             if tarefa is None:
@@ -707,6 +710,7 @@ async def cmd_lyrics(
                         title=info.title,
                         album=info.album,
                         isrc=info.isrc,
+                        duration=getattr(info, "duration", 0) or 0,
                         fallback=fallback,
                     )
                 )
@@ -932,6 +936,7 @@ async def cmd_lyrics(
                             title=info.title,
                             album=info.album,
                             isrc=info.isrc,
+                            duration=getattr(info, "duration", 0) or 0,
                             fallback=fallback,
                         )
                     plain, synced = resultado.plain, resultado.lrc or ""

@@ -354,3 +354,60 @@ def test_candidata_pt_rotulada_en_corrige_language_e_campo():
     buscador = ly.BuscadorLetras(settings=TidalDLSettings(), engine=_EngineFalsa(candidata))
     resultado = asyncio.run(buscador.buscar(artist="A", title="T"))
     assert resultado.language == "pt"
+
+
+def test_ttml_pt_sai_pt_br_e_en_fica_en():
+    resultado = ly._completar_resultado(ly.ResultadoLetra("", _PT, "Musixmatch", language="en"))
+    assert 'xml:lang="pt-BR"' in resultado.ttml
+    assert 'xml:lang="en"' not in resultado.ttml
+    resultado_en = ly._completar_resultado(ly.ResultadoLetra("", _EN, "LrcRed", language="en"))
+    assert 'xml:lang="en"' in resultado_en.ttml
+    # TTML pré-renderizado pelo provedor com raiz errada também corrige.
+    pre = ly.ResultadoLetra(
+        "",
+        _PT,
+        "Musixmatch",
+        language="en",
+        ttml='<tt xml:lang="en"><body><p begin="00:00:01.000">eu</p></body></tt>',
+    )
+    # Sem estruturada derivável do LRC curto, a raiz é corrigida; com
+    # derivável, o TTML é re-renderizado já em pt-BR.
+    ly._completar_resultado(pre)
+    assert 'xml:lang="pt-BR"' in pre.ttml and 'xml:lang="en"' not in pre.ttml
+    assert ly.idioma_para_ttml("pt") == "pt-br"
+    assert ly.idioma_para_ttml("en") == "en"
+    assert ly.idioma_para_ttml("unknown") == ""
+
+
+def test_duracao_divergente_nao_vence_e_dentro_da_tolerancia_vence():
+    longa = "[00:01.00] verso\n[05:00.00] verso de outra versão\n"
+    assert ly.duracao_cabe(longa, 180) is False  # último verso após o fim + folga
+    assert ly.duracao_cabe(_PT, 180) is True
+    assert ly.duracao_cabe(_PT, 180, 183) is True  # metadado dentro de 4 s
+    assert ly.duracao_cabe(_PT, 180, 240) is False  # metadado divergente
+    assert ly.duracao_cabe(longa, 0) is True  # sem duração conhecida, sem reprova
+
+    candidata = SimpleNamespace(
+        text=longa,
+        source="Musixmatch",
+        synchronized=True,
+        bilingual=False,
+        language="pt",
+        estruturada=None,
+    )
+    buscador = ly.BuscadorLetras(settings=TidalDLSettings(), engine=_EngineFalsa(candidata))
+    resultado = asyncio.run(buscador.buscar(artist="A", title="T", duration=180))
+    assert resultado.lrc is None and resultado.source == ""
+
+    candidata_ok = SimpleNamespace(
+        text=_PT,
+        source="Musixmatch",
+        synchronized=True,
+        bilingual=False,
+        language="en",
+        estruturada=None,
+        duration=182,
+    )
+    buscador_ok = ly.BuscadorLetras(settings=TidalDLSettings(), engine=_EngineFalsa(candidata_ok))
+    resultado_ok = asyncio.run(buscador_ok.buscar(artist="A", title="T", duration=180))
+    assert resultado_ok.lrc == _PT and resultado_ok.language == "pt"
