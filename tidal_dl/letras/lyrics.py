@@ -10,7 +10,9 @@ o fluxo do tidal (tags FLAC/M4A + ``.lrc`` opcional, incluindo letra plana).
 
 Se a cascata não achar sincronizada, vale a reserva plana antiga
 (Musixmatch -> LRCLIB, clientes assíncronos abaixo): é a única duplicação
-restante e some quando o núcleo souber entregar letra plana.
+restante e some quando o núcleo souber entregar letra plana. Desde
+2026-12-26 o padrão é ``only_synced_lyrics = true``: a plana (do Tidal
+ou da cascata) só é gravada com ``false`` explícito no config.ini.
 
 O Musixmatch não exige uma chave fornecida pelo usuário, mas entrega um token
 de sessão temporário pelo endpoint mobile. Ele fica somente em memória. A API
@@ -336,6 +338,20 @@ class ResultadoLetra:
 MARCA_TRADUCAO_AUTOMATICA = "tradução automática"
 
 
+def so_sincronizada(settings: Any) -> bool:
+    """``only_synced_lyrics`` efetivo: padrão ligado (2026-12-26).
+
+    Settings sem o atributo (objeto antigo/duck-typed) lê o padrão
+    novo, ``True``; só ``false`` explícito aceita letra plana.
+    """
+    return bool(getattr(settings, "only_synced_lyrics", True))
+
+
+def ttml_tem_tempos(ttml: Any) -> bool:
+    """TTML traz tempos (``begin=``) ou é só texto sem sincronia?"""
+    return bool(re.search(r"\bbegin\s*=", str(ttml or "")))
+
+
 def tem_marca_traducao_automatica(texto: Any) -> bool:
     """O texto (COMMENT/fonte) marca tradução automática?"""
     return MARCA_TRADUCAO_AUTOMATICA in str(texto or "").casefold()
@@ -606,6 +622,14 @@ def opcoes_de_settings(settings: Any) -> Any:
         )
     except (AttributeError, TypeError):
         pass  # núcleo antigo sem espaço p/ o atributo: sem o recurso, sem erro
+    # only_synced_lyrics idem: kwarg novo quebraria o OpcoesLetra do
+    # núcleo publicado (sem o campo); o atributo posto assim é lido
+    # pelo núcleo novo e ignorado pelo antigo -- quem descarta a plana
+    # neste programa é o download/retroativo, nos dois casos.
+    try:
+        object.__setattr__(opcoes, "only_synced_lyrics", so_sincronizada(settings))
+    except (AttributeError, TypeError):
+        pass
     return opcoes
 
 
@@ -875,24 +899,32 @@ class BuscadorLetras:
         except Exception as exc:  # cascata opcional: cai para a reserva
             logger.debug("cascata de letras indisponível para %s - %s: %s", artist, title, exc)
         if candidata is not None and candidata.text:
+            # Candidata sem sincronia da cascata é letra plana, não
+            # LRC: sem isto o texto plano entrava como "sincronizado"
+            # e escapava do only_synced_lyrics (padrão ligado).
+            sincronizada = bool(getattr(candidata, "synchronized", True)) and bool(
+                synced_lyrics({"subtitles": candidata.text})
+            )
             # Bilíngue: a plana deriva da candidata (com a tradução), não
             # do texto plano original do Tidal -- UNSYNCEDLYRICS também
             # tem que mostrar a tradução que o COMMENT anuncia.
             plain = (
-                plain_lyrics({"subtitles": candidata.text})
+                str(candidata.text).strip()
+                if not sincronizada
+                else plain_lyrics({"subtitles": candidata.text})
                 if getattr(candidata, "bilingual", False)
                 else plain_tidal or plain_lyrics({"subtitles": candidata.text})
             )
             return _completar_resultado(
                 ResultadoLetra(
                     plain,
-                    candidata.text,
+                    candidata.text if sincronizada else None,
                     candidata.source,
                     language=str(getattr(candidata, "language", "") or "unknown"),
                     bilingual=bool(getattr(candidata, "bilingual", False)),
                     traducao_automatica=candidata_traducao_automatica(candidata),
                 ),
-                getattr(candidata, "estruturada", None),
+                getattr(candidata, "estruturada", None) if sincronizada else None,
             )
         lrc_tidal = synced_lyrics(data) if permite("tidal") else None
         if lrc_tidal:

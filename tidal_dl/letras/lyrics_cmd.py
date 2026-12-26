@@ -8,7 +8,8 @@ cascata do ultra-core respeitando ``lyrics_providers``/tradução do
 config.ini (ou ``--provedor``) e o ``--proxy``. As demais chaves de
 letra do config valem como no download: ``lyrics_fallback = false``
 limita a busca à letra do próprio Tidal, ``only_synced_lyrics``
-descarta a letra plana e ``lyrics_format``/``lyrics_location``
+(padrão ``true``; ``false`` explícito aceita a plana) descarta a
+letra plana e o TTML sem tempos, e ``lyrics_format``/``lyrics_location``
 (lrc|ttml|ambos x embutida|arquivo|ambos; padrão lrc+embutida,
 ``lyrics_ttml`` legado migra p/ ambos/ambos) mandam nos destinos. Arquivos que já possuem
 letra são preservados por padrão; ``--force`` é a única opção que os
@@ -517,7 +518,7 @@ async def cmd_lyrics(
     save_lrc = bool(destinos and destinos.lrc_arquivo)
     save_ttml = bool(destinos and destinos.ttml_arquivo)
     fallback = bool(getattr(settings, "lyrics_fallback", True))
-    only_synced = bool(getattr(settings, "only_synced_lyrics", False))
+    only_synced = lyrics.so_sincronizada(settings)
     stats = {
         "found": 0,
         "updated": 0,
@@ -596,6 +597,14 @@ async def cmd_lyrics(
                 (
                     "Modo",
                     "substituir existentes" if force else "preencher ausentes",
+                )
+            )
+            pares_cabecalho.append(
+                (
+                    "Só sincronizada",
+                    "ligada (padrão; plana descartada)"
+                    if only_synced
+                    else "desligada (only_synced_lyrics = false; plana aceita)",
                 )
             )
             pares_cabecalho.append(
@@ -929,7 +938,17 @@ async def cmd_lyrics(
                     campo = str(getattr(resultado, "campo_traducao", "") or "")
                     texto_campo = str(getattr(resultado, "texto_traducao", "") or "")
                     if only_synced and not synced:
-                        plain = ""  # só sincronizada, como no download
+                        # Só sincronizada (padrão), como no download:
+                        # plana, TTML sem tempos e campo sem principal
+                        # sincronizada não gravam nem rebaixam a
+                        # existente -- nem com --force.
+                        plain = ""
+                        if not lyrics.ttml_tem_tempos(ttml):
+                            ttml = ""
+                        campo = ""
+                        texto_campo = ""
+                    elif only_synced and not lyrics.ttml_tem_tempos(ttml):
+                        ttml = ""  # TTML sem tempos não acompanha LRC
                     if destinos is not None and destinos.formato == "ttml" and not ttml:
                         # Só TTML: plana/LRC fora da matriz não entrega.
                         plain, synced = "", ""
@@ -1025,7 +1044,15 @@ async def cmd_lyrics(
                                 "atencao",
                                 "só letra plana encontrada e "
                                 "only_synced_lyrics (só sincronizada) "
-                                "está ligado; nada gravado",
+                                "está ligado; nada gravado"
+                                + ("; letra existente mantida" if info.lyrics_text or info.ttml_text else ""),
+                            )
+                        elif info.lyrics_text or info.ttml_text:
+                            bloco(
+                                titulo,
+                                index,
+                                "atencao",
+                                "nenhum provedor encontrou letra; letra existente mantida",
                             )
                         else:
                             bloco(titulo, index, "atencao", "nenhum provedor encontrou letra")

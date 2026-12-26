@@ -300,14 +300,18 @@ Versão do pacote: `0.6.1` (declarada no código, publicada no PyPI em 2026-12-2
 - `tidal_dl/letras/lyrics.py` + `lyrics_cmd.py`: composição Tidal + cascata do
   ultra-core (`BuscadorLetras`; Tidal é o primeiro provedor via subclasse
   da engine, candidata capturada sem gravar — quem grava é o fluxo do
-  tidal, incluindo letra plana de reserva Musixmatch → LRCLIB). O proxy
+  tidal, incluindo letra plana de reserva Musixmatch → LRCLIB; na
+  master não lançada o padrão é `only_synced_lyrics=true`, então a
+  plana só é gravada com `false` explícito). O proxy
   efetivo (flag/config/ambiente) entra na cascata via sessão
   `httpx.Client(proxy=...)` injetada na engine (`session=` do núcleo;
   sem proxy, sessão padrão dele). Comando retroativo `lyrics` completo:
   Tidal primeiro pelo `TIDALTRACKID` gravado (com login; sem login,
   cascata sem o Tidal), `lyrics_providers`/tradução do config (ou
   `--provedor`), `lyrics_fallback=false` (só Tidal, sem cascata),
-  `only_synced_lyrics` (descarta a plana) e `embed_lyrics=false` (só
+  `only_synced_lyrics` (padrão `true` na master não lançada, descarta
+  plana/TTML sem tempos; `false` explícito aceita a plana) e
+  `embed_lyrics=false` (só
   `.lrc`) como no download, `.lrc` com `save_lrc`, e as mesmas salvaguardas do
   `tags` (workers teto 3, resume/incremental, undo cobrindo letra
   embutida e `.lrc`); `--force`/`--limit` ficam (extras do tidal).
@@ -712,6 +716,7 @@ ReplayGain local no consumidor TIDAL desta fatia.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-26 | **Letras só sincronizadas por padrão (master não lançada; PyPI 0.6.1):** `only_synced_lyrics=true` padrão na tabela/settings/fallback; plana do Tidal/cascata e TTML sem tempos descartados em direto/fila/retry/delegado e retroativos lyrics/tags, `Sem letra` sem provedor falso, existente nunca apagada/rebaixada (`--force` sem sincronizada mantém e diz); plana só com `false` explícito (config existente respeitado, completar só acrescenta faltante true), flag liga na sessão, assistente Sim/preferências/doctor expõem, candidata plana da cascata não vira LRC, dedupe se a tabela comum do núcleo trouxer a chave em true, `OpcoesLetra` sem kwarg novo; tradução/formato/local/word-sync intactos; sem tag/release/PyPI/wiki, aparelho/conta real pendentes | `tidal_dl/configuracao/settings.py`, `tidal_dl/letras/`, `tidal_dl/downloads/downloader.py`, `tidal_dl/tags/tags_cmd.py`, `tidal_dl/cli/`, `tidal_dl/auxiliares/assistente.py`, `tidal_dl/auxiliares/doctor.py`, `tests/unit/test_letras_so_sincronizadas_padrao.py`, README/CHANGELOG/SKILL/docs |
 | 2026-12-26 | **Pasta `skills/` do projeto (sem publicar):** skill curta `skills/tidal-dl-ultra/` (arquitetura/comandos, específico Tidal) + índice apontando a skill compartilhada no ultra-core, sem duplicar regras comuns; README/CHANGELOG/SKILL apontando para ela, links relativos e âncoras validados por script local; sem mudança de comportamento/versão, sem tag/release/wiki | `skills/`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-25 | **Letras formato×local (entra na 0.6.1):** `lyrics_format=lrc|ttml|ambos` × `lyrics_location=embutida|arquivo|ambos`, padrão lrc+embutida, TTML opcional (`LYRICS_TTML`/`.ttml`) sem deslocar principal intercalada (timestamps iguais), campo `LYRICS-<LANG>`, legado `lyrics_ttml`→ambos/ambos, word-sync independente, inválido erro claro; direto/fila/retry/delegado, retroativos lyrics/tags (derivados, dry-run, undo sidecars), organize/sync `.lrc/.ttml`, inspect/doctor/assistente/preferências; pin `ultra-core>=0.10.6,<0.11`, PyPI 0.6.0 × master 0.6.1, wiki só pós-PyPI | `tidal_dl/configuracao/settings.py`, `tidal_dl/letras/`, `tidal_dl/tags/`, `tidal_dl/downloads/downloader.py`, `tidal_dl/cli/`, `tidal_dl/auxiliares/`, `tests/unit/test_lyrics_format_location.py`, README/CHANGELOG/SKILL/docs/wiki-fonte |
 | 2026-12-25 | **Release 0.6.1, preparação final (sem lançar):** `[Unreleased]` (buffer ordenado/numeração geral no álbum misto do PR #173 e warnings zerados) movido p/ a seção `[0.6.1] - 2026-12-25`, pin final `ultra-core>=0.10.0,<0.11` → `>=0.10.6,<0.11` em pyproject/requirements/README/SKILL/docs/wiki (PyPI segue 0.6.0; master × PyPI distinguido em todos), teste do pin atualizado; sem tag/release/PyPI/wiki nesta fatia e ultra-core 0.10.6 já no PyPI, na ordem ultra-core 0.10.6 (já no PyPI) → qobuz 2.8.3 → tidal 0.6.1. Achado registrado sem mudar semântica: no retry de álbum, vídeo não selecionado conta como falha no agregado — decisão do Eduardo pendente (docs/maintenance/todo.md) | `CHANGELOG.md`, `README.md`, `SKILL.md`, `pyproject.toml`, `requirements.txt`, `docs/CROSS-PLATFORM.md`, `docs/wiki/`, `docs/maintenance/todo.md`, `tests/unit/test_visual_unificado.py` |

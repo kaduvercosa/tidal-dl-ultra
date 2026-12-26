@@ -3730,10 +3730,20 @@ class Downloader:
                 lyrics_ttml = str(getattr(resultado, "ttml", "") or "")
                 lyrics_campo = str(getattr(resultado, "campo_traducao", "") or "")
                 lyrics_texto_traducao = str(getattr(resultado, "texto_traducao", "") or "")
-                if getattr(self.settings, "only_synced_lyrics", False) and not lrc:
-                    # only_synced_lyrics: letra plana é descartada, igual
-                    # ao comportamento (sempre sincronizado) do qobuz.
+                if lyr.so_sincronizada(self.settings) and not lrc:
+                    # only_synced_lyrics (padrão ligado): plana do Tidal/
+                    # cascata, TTML sem tempos e campo de tradução sem
+                    # principal sincronizada não são gravados; a tela
+                    # vira `Sem letra`, sem provedor falso. Plana só com
+                    # only_synced_lyrics = false explícito.
                     lyrics_plain = ""
+                    if not lyr.ttml_tem_tempos(lyrics_ttml):
+                        lyrics_ttml = ""
+                    lyrics_campo = ""
+                    lyrics_texto_traducao = ""
+                elif lyr.so_sincronizada(self.settings) and not lyr.ttml_tem_tempos(lyrics_ttml):
+                    # TTML sem tempos não entra nem acompanhando LRC.
+                    lyrics_ttml = ""
                 if destinos_letra is not None and not (
                     destinos_letra.lrc_embutida or destinos_letra.lrc_arquivo
                 ):
@@ -3754,20 +3764,28 @@ class Downloader:
                 # only_synced_lyrics), `Sem letra` sem provedor falso.
                 # A tradução (automática) vem depois, sem apagar a
                 # tela do provedor/sincronia da fila.
-                if lrc or lyrics_plain:
-                    _fase("letra_sync" if lrc else "letra_sem_sync", lyrics_source)
+                ttml_gravavel = bool(
+                    lyrics_ttml
+                    and destinos_letra is not None
+                    and (destinos_letra.ttml_embutida or destinos_letra.ttml_arquivo)
+                )
+                if lrc or lyrics_plain or ttml_gravavel:
+                    _fase(
+                        "letra_sync" if (lrc or lyr.ttml_tem_tempos(lyrics_ttml)) else "letra_sem_sync",
+                        lyrics_source,
+                    )
                     if lyrics_auto_translation:
                         _fase("traducao")
                 else:
                     _fase("sem_letra")
-                if lrc:
+                if lrc or (ttml_gravavel and lyr.ttml_tem_tempos(lyrics_ttml)):
                     ui.lyrics(
                         ui.tail(
                             f"Letras: {label}",
                             ui.join_meta("sincronizadas", f"via {lyrics_source}"),
                         )
                     )
-                elif lyrics_plain:
+                elif lyrics_plain or ttml_gravavel:
                     ui.lyrics(
                         ui.tail(
                             f"Letras: {label}",

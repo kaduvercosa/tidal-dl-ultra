@@ -300,6 +300,7 @@ def test_wizard_grava_accent_color(tmp_path, monkeypatch):
             "",  # formato da pasta
             "",  # formato da faixa
             "s",  # letras
+            "",  # só sincronizada: Sim (padrão)
             "",  # tradução automática: Não (padrão)
             "",  # formato da letra: lrc (padrão)
             "",  # local da letra: embutida (padrão)

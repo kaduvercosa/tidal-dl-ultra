@@ -852,6 +852,16 @@ def _etapa_preferencias(st: TidalDLSettings) -> None:
     )
     ui.emit_always("")
     if st.lyrics:
+        # Padrão Sim (2026-12-26): só sincronizada; Enter preserva a
+        # escolha já gravada na reconfiguração (false explícito fica).
+        atual_sync = bool(getattr(st, "only_synced_lyrics", True))
+        st.only_synced_lyrics = _sim_nao(
+            f"Só letra sincronizada, descartando a plana: "
+            f"{'[ Sim ] Não' if atual_sync else '[ Não ] Sim'} "
+            f"(s/n) [Enter = {'s' if atual_sync else 'n'}]",
+            padrao_sim=atual_sync,
+        )
+        ui.emit_always("")
         # Desenho aprovado: padrão Não, aviso explícito antes da pergunta.
         # Na reconfiguração, Enter preserva a escolha já gravada.
         atual = bool(getattr(st, "lyrics_auto_translation", False))
@@ -1007,6 +1017,8 @@ def _resumo(st: TidalDLSettings, creds: Optional[Credentials], metodo_login: str
                 + str(getattr(st, "lyrics_format", "lrc"))
                 + " · local "
                 + str(getattr(st, "lyrics_location", "embutida"))
+                + " · só sincronizada: "
+                + ("sim" if getattr(st, "only_synced_lyrics", True) else "não")
                 + " · tradução automática: "
                 + ("sim" if getattr(st, "lyrics_auto_translation", False) else "não")
             )

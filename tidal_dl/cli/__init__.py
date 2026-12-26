@@ -607,6 +607,12 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
     },
     {
         "grupo": "Tags, letras e capas",
+        "rotulo": "Só letra sincronizada (descarta a plana)",
+        "chave": "only_synced_lyrics",
+        "opcoes": (("true", "Sim (padrão)"), ("false", "Não, aceitar plana")),
+    },
+    {
+        "grupo": "Tags, letras e capas",
         "rotulo": "Formato da letra",
         "chave": "lyrics_format",
         "opcoes": (("lrc", "LRC"), ("ttml", "TTML"), ("ambos", "LRC + TTML")),

@@ -1,0 +1,293 @@
+"""only_synced_lyrics=true é o padrão (autorizado em 2026-12-26).
+
+Plana do Tidal/cascata e TTML sem tempos só entram com
+``only_synced_lyrics = false`` explícito; config existente com false
+é respeitado e nunca sobrescrito pelo ``config completar``.
+"""
+
+import asyncio
+import struct
+from types import SimpleNamespace
+
+from scenario import Scenario
+from tidal_dl.metadata import vocabulario_tidal
+from ultra_core.configuracao import ChaveConfig, completar, obter, tabela_completa
+from ultra_core.tags import gravar_tags, ler_tags
+
+from tidal_dl import lyrics_cmd
+from tidal_dl.configuracao.settings import (
+    CHAVES_EXTRAS,
+    SECTION,
+    TidalDLSettings,
+    _deduplicar_extras,
+)
+from tidal_dl.letras import lyrics as ly
+from tidal_dl.letras.lyrics_cmd import cmd_lyrics
+
+
+def _flac(caminho):
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+    return str(caminho)
+
+
+def _config(tmp_path, texto):
+    caminho = tmp_path / "config.ini"
+    caminho.write_text(texto, encoding="utf-8")
+    return str(caminho)
+
+
+# ------------------------------------------------------------------ padrão
+
+
+def test_padrao_settings_tabela_e_fallback():
+    assert TidalDLSettings().only_synced_lyrics is True
+    tabela = tabela_completa(CHAVES_EXTRAS)
+    assert tabela["only_synced_lyrics"].padrao == "true"
+    # Settings duck-typed sem o atributo lê o padrão novo.
+    assert ly.so_sincronizada(SimpleNamespace()) is True
+    assert ly.so_sincronizada(SimpleNamespace(only_synced_lyrics=False)) is False
+    assert ly.so_sincronizada(None) is True
+
+
+def test_config_sem_chave_le_true_e_false_explicito_fica(tmp_path):
+    sem = _config(tmp_path, "[tidal]\nquality = 3\n")
+    assert TidalDLSettings.from_config(sem).only_synced_lyrics is True
+    falso = _config(tmp_path, "[tidal]\nonly_synced_lyrics = false\n")
+    assert TidalDLSettings.from_config(falso).only_synced_lyrics is False
+    assert TidalDLSettings.from_config(str(tmp_path / "nada.ini")).only_synced_lyrics is True
+
+
+def test_completar_acrescenta_true_sem_sobrescrever_false(tmp_path):
+    caminho = _config(tmp_path, "[tidal]\nquality = 3\n")
+    acrescentadas = completar(caminho, SECTION, extras=CHAVES_EXTRAS)
+    assert "only_synced_lyrics" in acrescentadas
+    assert obter(caminho, SECTION, "only_synced_lyrics", extras=CHAVES_EXTRAS) == "true"
+
+    caminho2 = tmp_path / "outro.ini"
+    caminho2.write_text("[tidal]\nonly_synced_lyrics = false\n", encoding="utf-8")
+    acrescentadas2 = completar(str(caminho2), SECTION, extras=CHAVES_EXTRAS)
+    assert "only_synced_lyrics" not in acrescentadas2
+    assert "only_synced_lyrics = false" in caminho2.read_text(encoding="utf-8")
+    assert TidalDLSettings.from_config(str(caminho2)).only_synced_lyrics is False
+
+
+def test_dedupe_com_tabela_comum_do_nucleo():
+    local = (ChaveConfig("only_synced_lyrics", "bool", "true"),)
+    comum_true = (ChaveConfig("only_synced_lyrics", "bool", "true"),)
+    assert _deduplicar_extras(local, comum_true) == ()
+    # Comum com outro padrão: a local fica e substitui (uma só na tabela).
+    comum_false = (ChaveConfig("only_synced_lyrics", "bool", "false"),)
+    assert _deduplicar_extras(local, comum_false) == local
+    # Núcleo publicado sem a chave: a local continua valendo.
+    assert _deduplicar_extras(local, ()) == local
+
+
+def test_flag_liga_na_sessao_sobre_false_do_config():
+    st = TidalDLSettings(only_synced_lyrics=False)
+    st.apply_args(SimpleNamespace(only_synced_lyrics=True))
+    assert st.only_synced_lyrics is True
+    # Sem a flag, o false explícito continua.
+    st2 = TidalDLSettings(only_synced_lyrics=False)
+    st2.apply_args(SimpleNamespace(only_synced_lyrics=False))
+    assert st2.only_synced_lyrics is False
+
+
+def test_opcoes_letra_sem_kwarg_quebrando_nucleo_publicado():
+    opcoes = ly.opcoes_de_settings(TidalDLSettings())
+    assert opcoes.only_synced_lyrics is True
+    opcoes2 = ly.opcoes_de_settings(TidalDLSettings(only_synced_lyrics=False))
+    assert opcoes2.only_synced_lyrics is False
+    # Defaults vizinhos intactos nesta fatia.
+    assert opcoes.lyrics_auto_translation is False
+    assert opcoes.lyrics_word_sync is False
+
+
+# ------------------------------------------------------------------ cascata
+
+
+class _EngineFalsa:
+    def __init__(self, candidata):
+        self._candidata = candidata
+
+    def buscar(self, *_args):
+        return self._candidata
+
+    def close(self):
+        pass
+
+
+def test_candidata_plana_da_cascata_nao_vira_lrc():
+    candidata = SimpleNamespace(
+        text="verso sem tempos",
+        source="Musixmatch",
+        synchronized=False,
+        bilingual=False,
+        language="pt",
+        estruturada=None,
+    )
+    buscador = ly.BuscadorLetras(settings=TidalDLSettings(), engine=_EngineFalsa(candidata))
+    resultado = asyncio.run(buscador.buscar(artist="A", title="T"))
+    assert resultado.plain == "verso sem tempos"
+    assert resultado.lrc is None
+    assert resultado.ttml == ""
+
+
+def test_candidata_sincronizada_da_cascata_entra():
+    candidata = SimpleNamespace(
+        text="[00:01.00] verso",
+        source="LrcRed",
+        synchronized=True,
+        bilingual=False,
+        language="pt",
+        estruturada=None,
+    )
+    buscador = ly.BuscadorLetras(settings=TidalDLSettings(), engine=_EngineFalsa(candidata))
+    resultado = asyncio.run(buscador.buscar(artist="A", title="T"))
+    assert resultado.lrc == "[00:01.00] verso"
+
+
+# ---------------------------------------------------------------- retroativo
+
+
+class _BuscadorFalso:
+    resultado = ly.ResultadoLetra("só plana", None, "LRCLIB")
+
+    def __init__(self, settings=None, http=None, **_kwargs):
+        self.settings = settings
+
+    async def buscar(self, **_kwargs):
+        return _BuscadorFalso.resultado
+
+    def fechar(self):
+        pass
+
+
+def _cmd_lyrics(tmp_path, monkeypatch, settings, *, existentes=None, force=False):
+    path = _flac(tmp_path / "a.flac")
+    tags = {"TITLE": "Faixa", "ARTIST": "Artista", "ALBUM": "Álbum"}
+    tags.update(existentes or {})
+    gravar_tags(path, tags, vocabulario=vocabulario_tidal())
+    monkeypatch.setattr(lyrics_cmd.lyrics, "BuscadorLetras", _BuscadorFalso)
+    args = SimpleNamespace(
+        DIR=str(tmp_path),
+        dry_run=False,
+        limit=None,
+        max_workers=1,
+        resume=False,
+        incremental=False,
+        no_undo=False,
+        undo=None,
+        undo_list=False,
+        undo_force=False,
+        force=force,
+        lyrics_providers=None,
+    )
+    rc = asyncio.run(
+        cmd_lyrics(
+            args,
+            directory=str(tmp_path),
+            settings=settings,
+            journal_base=str(tmp_path / "cfg"),
+            http=object(),
+        )
+    )
+    return rc, path
+
+
+def test_lyrics_padrao_descarta_plana_e_ttml_sem_tempos(tmp_path, monkeypatch, capsys):
+    _BuscadorFalso.resultado = ly.ResultadoLetra(
+        "só plana", None, "LRCLIB", ttml="<tt><body><p>só plana</p></body></tt>"
+    )
+    settings = TidalDLSettings(lyrics_format="ambos", lyrics_location="ambos", max_workers=1)
+    rc, path = _cmd_lyrics(tmp_path, monkeypatch, settings)
+    assert rc == 0
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert not lidas.get("LYRICS") and not lidas.get("UNSYNCEDLYRICS")
+    assert not lidas.get("LYRICS_TTML")
+    assert not (tmp_path / "a.lrc").exists() and not (tmp_path / "a.ttml").exists()
+    saida = capsys.readouterr().out
+    assert "só letra plana encontrada" in saida and "nada gravado" in saida
+
+
+def test_lyrics_false_explicito_grava_plana(tmp_path, monkeypatch):
+    _BuscadorFalso.resultado = ly.ResultadoLetra("só plana", None, "LRCLIB")
+    settings = TidalDLSettings(only_synced_lyrics=False, max_workers=1)
+    rc, path = _cmd_lyrics(tmp_path, monkeypatch, settings)
+    assert rc == 0
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert lidas.get("UNSYNCEDLYRICS") == ["só plana"] or lidas.get("LYRICS") == ["só plana"]
+
+
+def test_lyrics_force_sem_sincronizada_mantem_existente(tmp_path, monkeypatch, capsys):
+    _BuscadorFalso.resultado = ly.ResultadoLetra("plana nova", None, "LRCLIB")
+    rc, path = _cmd_lyrics(
+        tmp_path,
+        monkeypatch,
+        TidalDLSettings(max_workers=1),
+        existentes={"UNSYNCEDLYRICS": "plana antiga guardada"},
+        force=True,
+    )
+    assert rc == 0
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert lidas.get("UNSYNCEDLYRICS") == ["plana antiga guardada"]
+    assert "mantida" in capsys.readouterr().out
+
+
+def test_lyrics_padrao_grava_sincronizada(tmp_path, monkeypatch):
+    _BuscadorFalso.resultado = ly.ResultadoLetra("verso", "[00:01.00] verso", "LrcRed")
+    rc, path = _cmd_lyrics(tmp_path, monkeypatch, TidalDLSettings(max_workers=1))
+    assert rc == 0
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert "[00:01.00] verso" in (lidas.get("LYRICS") or [""])[0]
+
+
+# ------------------------------------------------------------------ download
+
+
+def _download_com_letra(tmp_path, resultado, **settings):
+    sc = Scenario(tmp_path, tracks=1, max_workers=1, **settings)
+    dl = sc.downloader()
+
+    class _Letras:
+        async def buscar(self, **_kwargs):
+            return resultado
+
+    dl._letras = _Letras()
+    res = asyncio.run(dl.download_album(10))
+    assert res.ok
+    import os
+
+    arquivos = [
+        os.path.join(raiz, nome)
+        for raiz, _dirs, nomes in os.walk(res.folder)
+        for nome in nomes
+        if nome.endswith((".flac", ".m4a"))
+    ]
+    assert arquivos
+    return ler_tags(arquivos[0], vocabulario_tidal()), res.folder
+
+
+def test_download_padrao_descarta_plana(tmp_path):
+    lidas, _pasta = _download_com_letra(tmp_path, ly.ResultadoLetra("só plana", None, "Tidal"))
+    assert not lidas.get("LYRICS") and not lidas.get("UNSYNCEDLYRICS")
+
+
+def test_download_false_explicito_grava_plana(tmp_path):
+    lidas, _pasta = _download_com_letra(
+        tmp_path,
+        ly.ResultadoLetra("só plana", None, "Tidal"),
+        only_synced_lyrics=False,
+    )
+    assert lidas.get("UNSYNCEDLYRICS") == ["só plana"] or lidas.get("LYRICS") == ["só plana"]
+
+
+def test_download_padrao_grava_sincronizada(tmp_path):
+    lidas, _pasta = _download_com_letra(tmp_path, ly.ResultadoLetra("verso", "[00:01.00] verso", "Tidal"))
+    assert "[00:01.00] verso" in (lidas.get("LYRICS") or [""])[0]

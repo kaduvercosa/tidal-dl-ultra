@@ -667,7 +667,8 @@ def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> Non
         dest="only_synced_lyrics",
         action="store_true",
         default=False,
-        help="só grava letra sincronizada (descarta a plana; ou only_synced_lyrics = true no config.ini)",
+        help="só grava letra sincronizada, descartando a plana "
+        "(já é o padrão: only_synced_lyrics = true; false no config.ini aceita a plana)",
     )
     letras.add_argument(
         "--no-lrc-files",

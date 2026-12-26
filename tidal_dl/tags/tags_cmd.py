@@ -860,6 +860,12 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
             estruturada = None
     if estruturada is None:
         return {}, []
+    from tidal_dl.letras.lyrics import so_sincronizada
+
+    if so_sincronizada(settings) and not estruturada.sincronizada:
+        # Padrão só sincronizada: plana existente fica como está, mas
+        # não vira TTML/campo/sidecar novo sem tempos.
+        return {}, []
     novas: dict[str, Any] = {}
     campo = campo_existente
     if destinos.lrc_embutida and not principal and estruturada.sincronizada:
