@@ -4,6 +4,8 @@
 > qobuz-dl-ultra): ao alterar o projeto, atualize as seções afetadas e
 > acrescente uma linha ao registro de alterações no fim. Não invente fatos;
 > corrija informações desatualizadas quando encontrá-las.
+> Camada curta para acelerar atualizações: [`skills/`](skills/README.md)
+> (skill deste programa + ponte para a compartilhada no ultra-core).
 
 ## 1. O que é
 
@@ -710,6 +712,7 @@ ReplayGain local no consumidor TIDAL desta fatia.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-26 | **Pasta `skills/` do projeto (sem publicar):** skill curta `skills/tidal-dl-ultra/` (arquitetura/comandos, específico Tidal) + índice apontando a skill compartilhada no ultra-core, sem duplicar regras comuns; README/CHANGELOG/SKILL apontando para ela, links relativos e âncoras validados por script local; sem mudança de comportamento/versão, sem tag/release/wiki | `skills/`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-25 | **Letras formato×local (entra na 0.6.1):** `lyrics_format=lrc|ttml|ambos` × `lyrics_location=embutida|arquivo|ambos`, padrão lrc+embutida, TTML opcional (`LYRICS_TTML`/`.ttml`) sem deslocar principal intercalada (timestamps iguais), campo `LYRICS-<LANG>`, legado `lyrics_ttml`→ambos/ambos, word-sync independente, inválido erro claro; direto/fila/retry/delegado, retroativos lyrics/tags (derivados, dry-run, undo sidecars), organize/sync `.lrc/.ttml`, inspect/doctor/assistente/preferências; pin `ultra-core>=0.10.6,<0.11`, PyPI 0.6.0 × master 0.6.1, wiki só pós-PyPI | `tidal_dl/configuracao/settings.py`, `tidal_dl/letras/`, `tidal_dl/tags/`, `tidal_dl/downloads/downloader.py`, `tidal_dl/cli/`, `tidal_dl/auxiliares/`, `tests/unit/test_lyrics_format_location.py`, README/CHANGELOG/SKILL/docs/wiki-fonte |
 | 2026-12-25 | **Release 0.6.1, preparação final (sem lançar):** `[Unreleased]` (buffer ordenado/numeração geral no álbum misto do PR #173 e warnings zerados) movido p/ a seção `[0.6.1] - 2026-12-25`, pin final `ultra-core>=0.10.0,<0.11` → `>=0.10.6,<0.11` em pyproject/requirements/README/SKILL/docs/wiki (PyPI segue 0.6.0; master × PyPI distinguido em todos), teste do pin atualizado; sem tag/release/PyPI/wiki nesta fatia e ultra-core 0.10.6 já no PyPI, na ordem ultra-core 0.10.6 (já no PyPI) → qobuz 2.8.3 → tidal 0.6.1. Achado registrado sem mudar semântica: no retry de álbum, vídeo não selecionado conta como falha no agregado — decisão do Eduardo pendente (docs/maintenance/todo.md) | `CHANGELOG.md`, `README.md`, `SKILL.md`, `pyproject.toml`, `requirements.txt`, `docs/CROSS-PLATFORM.md`, `docs/wiki/`, `docs/maintenance/todo.md`, `tests/unit/test_visual_unificado.py` |
 | 2026-12-24 | **Release 0.6.1 preparada (patch autorizado):** bump 0.6.0 → 0.6.1 com mix/sinal (PR #169 mergeado, CI/devin verdes, 4 apontamentos do devin corrigidos e resolvidos) e timeout/Atalho (PR #168 retomado a mando do Eduardo, rebase sobre esta master); pin `ultra-core>=0.10.0,<0.11` inalterado, CHANGELOG fechado em `[0.6.1] - 2026-12-24` com `[Unreleased]` vazio, README/SKILL/wiki-fontes sincronizados (PyPI 0.6.0 × master 0.6.1). Sem tag/release/PyPI nesta fatia — lançamento coordenado após o ultra-core 0.10.2, corpo vazio + changelog automático integral | `tidal_dl/__init__.py`, `CHANGELOG.md`, `README.md`, `SKILL.md`, `docs/wiki/` |

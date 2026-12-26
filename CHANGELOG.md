@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Pasta `skills/` do projeto (sem mudança de comportamento nem de versão): skill curta do tidal-dl-ultra com arquitetura/comandos e ponte para a skill compartilhada dos programas ultra no ultra-core, para acelerar atualizações sem duplicar as regras comuns. README e SKILL apontam para ela; nada lançado nesta fatia.
+
 ## [0.6.1] - 2026-12-25
 
 - **Release 0.6.1 publicada (2026-12-25):** tag `v0.6.1` com corpo vazio, Publish no PyPI verde e clean install conferido (`tidal-dl-ultra 0.6.1`, ultra-core 0.10.6); notas da release são o changelog automático integral. Wiki publicada depois do PyPI.
