@@ -320,7 +320,7 @@ def iter_audio_files(root: str):
                 yield os.path.join(folder, name)
 
 
-_LRC_LINHA = re.compile(r"^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]\s*(.*)$")
+_LRC_LINHA = re.compile(r"^\[(\d{1,3}):(\d{2})(?:[.:](\d+))?\]\s*(.*)$")
 _SIMBOLO_PAUSA = "♪ ♪ ♪"
 _PAUSA_MINIMA_MS = 3000  # mesma regra do qobuz: só pausas de 3 s ou mais
 

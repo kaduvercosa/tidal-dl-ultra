@@ -42,7 +42,7 @@ MXM_HEADERS = {
     "User-Agent": "Musixmatch/2025120901 CFNetwork/1404.0.5 Darwin/22.3.0",
 }
 
-_LRC_LINE = re.compile(r"^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]")
+_LRC_LINE = re.compile(r"^\[\d{1,3}:\d{2}(?:[.:]\d+)?\]")  # precisão livre, como o núcleo
 
 
 # Fontes aceitas no --provedor/lyrics_providers deste programa: as do
@@ -403,8 +403,30 @@ def idioma_real(texto: Any, declarado: Any = "", *, bilingue: bool = False) -> s
     partes = [parte.strip() for parte in bruto.split("+") if parte.strip()]
     linhas = _linhas_sem_marcas(texto)
     if bilingue or len(partes) > 1:
-        original = _detectar_forte(linhas[0::2])
-        traducao = _detectar_forte(linhas[1::2])
+        # Original/tradução dividem o mesmo timestamp; verso sem
+        # tradução ocupa uma linha só e inverteria a paridade das
+        # seguintes. Agrupa por marca: 1ª linha do grupo é o
+        # original, a 2ª é a tradução. Sem marcas, paridade.
+        grupos: dict[str, list[str]] = {}
+        ordem: list[str] = []
+        for linha in str(texto or "").splitlines():
+            marca = re.match(r"^\s*(\[\d{1,3}:\d{2}(?:[.:]\d+)?\])\s*(.*)$", linha)
+            if not marca or not marca.group(2).strip():
+                continue
+            if marca.group(1) not in grupos:
+                grupos[marca.group(1)] = []
+                ordem.append(marca.group(1))
+            grupos[marca.group(1)].append(marca.group(2).strip())
+        if grupos:
+            originais = [grupos[marca][0] for marca in ordem]
+            traducoes = [grupos[marca][1] for marca in ordem if len(grupos[marca]) > 1]
+        else:
+            originais, traducoes = linhas[0::2], linhas[1::2]
+        if not traducoes and len(partes) > 1:
+            # Sem par p/ conferir: preserva a declaração, sem colapsar.
+            return "+".join(partes[:2])
+        original = _detectar_forte(originais)
+        traducao = _detectar_forte(traducoes)
         primeira = original or (partes[0] if partes else "")
         segunda = traducao or (partes[1] if len(partes) > 1 else "")
         if primeira and segunda and primeira != segunda:
@@ -491,7 +513,7 @@ def candidata_traducao_automatica(candidata: Any) -> bool:
     return tem_marca_traducao_automatica(getattr(candidata, "source", ""))
 
 
-_LRC_TIMESTAMP = re.compile(r"\[(\d{2,}):(\d{2})\.(\d{1,3})\]")
+_LRC_TIMESTAMP = re.compile(r"\[(\d{2,}):(\d{2})\.(\d+)\]")
 
 
 def normalizar_lrc(lrc_text: str) -> str:
@@ -571,6 +593,23 @@ def _estruturada_de_texto(texto: str, language: str = "", traducao_automatica: b
     return letra_de_lrcs(texto, idioma_original=idioma)
 
 
+def _ttml_raiz_idioma(ttml: str, codigo_xml: str) -> str:
+    """``xml:lang`` do elemento raiz ``<tt>`` (insere se ausente).
+
+    Só a raiz: o ``xml:lang`` da tradução fica intacto, mesmo quando
+    é o primeiro atributo do documento.
+    """
+    abertura = re.search(r"<tt\b[^>]*>", ttml or "")
+    if not abertura:
+        return ttml
+    trecho = abertura.group(0)
+    if 'xml:lang="' in trecho:
+        novo = re.sub(r'xml:lang="[^"]*"', f'xml:lang="{codigo_xml}"', trecho, count=1)
+    else:
+        novo = trecho[:-1] + f' xml:lang="{codigo_xml}">'
+    return ttml[: abertura.start()] + novo + ttml[abertura.end() :]
+
+
 def _completar_resultado(resultado: "ResultadoLetra", estruturada: Any = None) -> "ResultadoLetra":
     """Preenche ttml/campo_traducao da estruturada (sem inventar).
 
@@ -628,9 +667,7 @@ def _completar_resultado(resultado: "ResultadoLetra", estruturada: Any = None) -
         if raiz:
             from ultra_core.letras.ttml import idioma_para_xml
 
-            resultado.ttml = re.sub(
-                r'xml:lang="[^"]*"', f'xml:lang="{idioma_para_xml(raiz)}"', resultado.ttml, count=1
-            )
+            resultado.ttml = _ttml_raiz_idioma(resultado.ttml, idioma_para_xml(raiz))
     return resultado
 
 
@@ -861,6 +898,10 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
             lrc = synced_lyrics(getattr(self._local, "resposta", None) or {})
             if not lrc:
                 return None
+            if not duracao_cabe(lrc, getattr(self._local, "duration", 0)):
+                # Fora da duração = outra versão: ausência desta
+                # fonte, p/ a cascata seguir às próximas (LrcRed...).
+                return None
             # A API do Tidal não informa o idioma: detecta do texto
             # (PT sai PT, não unknown nem EN chutado) p/ a cascata
             # não traduzir PT->PT nem rotular errado.
@@ -906,6 +947,7 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
         ) -> Any:
             """Roda a cascata e devolve a candidata (ou None), sem gravar."""
             self._local.resposta = resposta_tidal or {}
+            self._local.duration = duration
             self.candidata = None
             try:
                 destinos = destinos_de_settings(self.settings)

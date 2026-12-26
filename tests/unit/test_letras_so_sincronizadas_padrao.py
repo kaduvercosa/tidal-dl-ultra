@@ -411,3 +411,51 @@ def test_duracao_divergente_nao_vence_e_dentro_da_tolerancia_vence():
     buscador_ok = ly.BuscadorLetras(settings=TidalDLSettings(), engine=_EngineFalsa(candidata_ok))
     resultado_ok = asyncio.run(buscador_ok.buscar(artist="A", title="T", duration=180))
     assert resultado_ok.lrc == _PT and resultado_ok.language == "pt"
+
+
+def test_carimbos_com_mais_de_tres_casas_continuam_sincronizados():
+    # devin: LRCLIB com 4 casas passava pelo núcleo e era reclassificado.
+    lrc = "[00:02.1234] eu não vou deixar você partir\n[00:04.5678] porque eu te amo\n"
+    assert ly.synced_lyrics({"subtitles": lrc}) == lrc.strip()
+    candidata = SimpleNamespace(
+        text=lrc, source="LRCLIB", synchronized=True, bilingual=False, language="pt", estruturada=None
+    )
+    buscador = ly.BuscadorLetras(settings=TidalDLSettings(), engine=_EngineFalsa(candidata))
+    resultado = asyncio.run(buscador.buscar(artist="A", title="T", duration=180))
+    assert resultado.lrc == lrc
+
+
+def test_bilingue_parcial_por_timestamp_preserva_canal():
+    # devin: verso sem tradução inverte paridade; agrupa por timestamp.
+    linhas = []
+    for i in range(12):
+        linhas.append(f"[00:{i * 4:02d}.00] I will love you and I will hold you in my heart")
+        if i % 2 == 0:
+            linhas.append(f"[00:{i * 4:02d}.00] eu vou te amar e eu vou te guardar no meu coração")
+    texto = "\n".join(linhas) + "\n"
+    assert ly.idioma_real(texto, "en+pt", bilingue=True) == "en+pt"
+
+
+def test_raiz_ttml_especifica_preserva_traducao():
+    ttml = '<tt xmlns="urn:x"><body><div xml:lang="en"><p begin="00:00:01.000">hello</p></div></body></tt>'
+    corrigido = ly._ttml_raiz_idioma(ttml, "pt-BR")
+    assert '<tt xmlns="urn:x" xml:lang="pt-BR">' in corrigido
+    assert '<div xml:lang="en">' in corrigido
+
+
+def test_tags_derivados_grava_idioma_corrigido_e_preserva_ttml_existente(tmp_path):
+    from tidal_dl.tags.tags_cmd import _aplicar_derivados, _prever_derivados_letra
+
+    settings = TidalDLSettings(lyrics_format="ambos", lyrics_location="arquivo")
+    faixa = tmp_path / "faixa.flac"
+    faixa.write_bytes(b"fLaC")
+    antes = {"LYRICS": [_PT], "LYRICS_LANG": ["en"], "LYRICS_SOURCE": ["Musixmatch"]}
+    novas, sidecars = _prever_derivados_letra(str(faixa), antes, {}, settings)
+    assert novas.get("LYRICS_LANG") == "pt"  # previsão = gravação ([la:pt])
+    assert ".ttml" in sidecars
+    # TTML pré-existente do usuário: completar derivados não o reescreve.
+    sidecar = tmp_path / "faixa.ttml"
+    original = '<tt xml:lang="en"><body><p begin="00:00:01.000">mine</p></body></tt>'
+    sidecar.write_text(original, encoding="utf-8")
+    _aplicar_derivados(str(faixa), settings)
+    assert sidecar.read_text(encoding="utf-8") == original

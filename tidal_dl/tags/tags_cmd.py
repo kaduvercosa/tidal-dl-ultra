@@ -883,6 +883,11 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
         # não vira TTML/campo/sidecar novo sem tempos.
         return {}, []
     novas: dict[str, Any] = {}
+    idioma_antes = next((v for v in antes.get("LYRICS_LANG", []) if str(v).strip()), "")
+    if idioma and idioma != "unknown" and idioma != idioma_antes:
+        # Grava o idioma corrigido: a geração de sidecars do núcleo
+        # relê LYRICS_LANG do arquivo p/ [la:] do .lrc e xml:lang.
+        novas["LYRICS_LANG"] = idioma
     campo = campo_existente
     if destinos.lrc_embutida and not principal and estruturada.sincronizada:
         texto_principal = texto_principal_lrc(estruturada)
@@ -945,12 +950,14 @@ def _aplicar_derivados(path: str, settings: Any) -> None:
         return
     from ultra_core.letras.ttml import aplicar_derivados_letra
 
+    sidecar = os.path.splitext(path)[0] + ".ttml"
+    existia = os.path.isfile(sidecar)
     aplicar_derivados_letra(path, formato=destinos.formato, local=destinos.local)
     # O sidecar do núcleo herda o LYRICS_LANG gravado (pt vira
-    # xml:lang="pt", EN errado fica EN): corrige a raiz p/ o idioma
-    # entregue, PT como pt-BR, sem tocar no resto do TTML.
-    sidecar = os.path.splitext(path)[0] + ".ttml"
-    if not os.path.isfile(sidecar):
+    # xml:lang="pt"): corrige a raiz do TTML CRIADO nesta operação
+    # p/ o idioma entregue, PT como pt-BR. TTML pré-existente do
+    # usuário fica byte a byte, mesmo completando só o .lrc.
+    if existia or not os.path.isfile(sidecar):
         return
     try:
         from ultra_core.tags import ler_tags
@@ -1769,7 +1776,7 @@ async def _processar_com_api(
         derivados, sidecars = _prever_derivados_letra(path, antes, dicionario, settings)
         # Derivado só acrescenta o que falta; não sobrescreve a API.
         for chave, valor in derivados.items():
-            if chave == "COMMENT" or chave not in dicionario:
+            if chave in ("COMMENT", "LYRICS_LANG") or chave not in dicionario:
                 dicionario[chave] = valor
     mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings) + _sidecar_mudancas(sidecars)
     diffs = _diffs(antes, dicionario, ext, remover, settings=settings) + _sidecar_diffs(sidecars)
