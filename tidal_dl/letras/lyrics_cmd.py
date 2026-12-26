@@ -8,7 +8,8 @@ cascata do ultra-core respeitando ``lyrics_providers``/tradução do
 config.ini (ou ``--provedor``) e o ``--proxy``. As demais chaves de
 letra do config valem como no download: ``lyrics_fallback = false``
 limita a busca à letra do próprio Tidal, ``only_synced_lyrics``
-descarta a letra plana e ``lyrics_format``/``lyrics_location``
+(padrão ``true``; ``false`` explícito aceita a plana) descarta a
+letra plana e o TTML sem tempos, e ``lyrics_format``/``lyrics_location``
 (lrc|ttml|ambos x embutida|arquivo|ambos; padrão lrc+embutida,
 ``lyrics_ttml`` legado migra p/ ambos/ambos) mandam nos destinos. Arquivos que já possuem
 letra são preservados por padrão; ``--force`` é a única opção que os
@@ -68,6 +69,7 @@ class AudioInfo:
     ttml_text: str = ""  # LYRICS_TTML embutido
     campo_traducao: str = ""  # LYRICS-<LANG> existente
     texto_traducao: str = ""
+    duration: float = 0.0  # duração real do arquivo (valida candidata)
     aberto: Any = field(default=None, repr=False, compare=False)  # sessão do parse
 
 
@@ -132,6 +134,7 @@ def read_audio_info(path: str) -> AudioInfo:
         ttml_text=_value(tags, "LYRICS_TTML"),
         campo_traducao=campo_traducao,
         texto_traducao=texto_traducao,
+        duration=float(getattr(getattr(aberto, "qualidade", None), "duracao_s", 0) or 0),
         aberto=aberto,
     )
 
@@ -317,7 +320,7 @@ def iter_audio_files(root: str):
                 yield os.path.join(folder, name)
 
 
-_LRC_LINHA = re.compile(r"^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]\s*(.*)$")
+_LRC_LINHA = re.compile(r"^\[(\d{1,3}):(\d{2})(?:[.:](\d+))?\]\s*(.*)$")
 _SIMBOLO_PAUSA = "♪ ♪ ♪"
 _PAUSA_MINIMA_MS = 3000  # mesma regra do qobuz: só pausas de 3 s ou mais
 
@@ -517,7 +520,7 @@ async def cmd_lyrics(
     save_lrc = bool(destinos and destinos.lrc_arquivo)
     save_ttml = bool(destinos and destinos.ttml_arquivo)
     fallback = bool(getattr(settings, "lyrics_fallback", True))
-    only_synced = bool(getattr(settings, "only_synced_lyrics", False))
+    only_synced = lyrics.so_sincronizada(settings)
     stats = {
         "found": 0,
         "updated": 0,
@@ -596,6 +599,14 @@ async def cmd_lyrics(
                 (
                     "Modo",
                     "substituir existentes" if force else "preencher ausentes",
+                )
+            )
+            pares_cabecalho.append(
+                (
+                    "Só sincronizada",
+                    "ligada (padrão; plana descartada)"
+                    if only_synced
+                    else "desligada (only_synced_lyrics = false; plana aceita)",
                 )
             )
             pares_cabecalho.append(
@@ -688,6 +699,7 @@ async def cmd_lyrics(
                 info.album.casefold(),
                 info.isrc.casefold(),
                 fallback,
+                round(float(getattr(info, "duration", 0) or 0)),
             )
             tarefa = _cache_busca.get(chave)
             if tarefa is None:
@@ -698,6 +710,7 @@ async def cmd_lyrics(
                         title=info.title,
                         album=info.album,
                         isrc=info.isrc,
+                        duration=getattr(info, "duration", 0) or 0,
                         fallback=fallback,
                     )
                 )
@@ -797,6 +810,7 @@ async def cmd_lyrics(
                 plain=plain, lrc=refeita, source="Tidal", language=idioma
             )
             lyrics._completar_resultado(resultado_pausas)
+            idioma = resultado_pausas.language  # corrigido do texto, não o gravado errado
             ttml_refeito = resultado_pausas.ttml
             escreve_ttml_arquivo = bool(save_ttml and ttml_refeito)
             if destinos is not None and (destinos.lrc_embutida or destinos.ttml_embutida):
@@ -922,6 +936,7 @@ async def cmd_lyrics(
                             title=info.title,
                             album=info.album,
                             isrc=info.isrc,
+                            duration=getattr(info, "duration", 0) or 0,
                             fallback=fallback,
                         )
                     plain, synced = resultado.plain, resultado.lrc or ""
@@ -929,7 +944,17 @@ async def cmd_lyrics(
                     campo = str(getattr(resultado, "campo_traducao", "") or "")
                     texto_campo = str(getattr(resultado, "texto_traducao", "") or "")
                     if only_synced and not synced:
-                        plain = ""  # só sincronizada, como no download
+                        # Só sincronizada (padrão), como no download:
+                        # plana, TTML sem tempos e campo sem principal
+                        # sincronizada não gravam nem rebaixam a
+                        # existente -- nem com --force.
+                        plain = ""
+                        if not lyrics.ttml_tem_tempos(ttml):
+                            ttml = ""
+                        campo = ""
+                        texto_campo = ""
+                    elif only_synced and not lyrics.ttml_tem_tempos(ttml):
+                        ttml = ""  # TTML sem tempos não acompanha LRC
                     if destinos is not None and destinos.formato == "ttml" and not ttml:
                         # Só TTML: plana/LRC fora da matriz não entrega.
                         plain, synced = "", ""
@@ -1025,7 +1050,15 @@ async def cmd_lyrics(
                                 "atencao",
                                 "só letra plana encontrada e "
                                 "only_synced_lyrics (só sincronizada) "
-                                "está ligado; nada gravado",
+                                "está ligado; nada gravado"
+                                + ("; letra existente mantida" if info.lyrics_text or info.ttml_text else ""),
+                            )
+                        elif info.lyrics_text or info.ttml_text:
+                            bloco(
+                                titulo,
+                                index,
+                                "atencao",
+                                "nenhum provedor encontrou letra; letra existente mantida",
                             )
                         else:
                             bloco(titulo, index, "atencao", "nenhum provedor encontrou letra")

@@ -32,6 +32,7 @@ from typing import Any, Optional
 
 from ultra_core.biblioteca.nomes import PLACEHOLDERS_PASTA_PLAYLIST
 from ultra_core.configuracao import (
+    CHAVES_COMUNS,
     ChaveConfig,
     ErroConfig,
     gravar_texto,
@@ -264,7 +265,10 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
         "continuous_track_numbers", "bool", "false", descricao="TRACKNUMBER seguido 1..N em multi-disco"
     ),
     ChaveConfig(
-        "only_synced_lyrics", "bool", "false", descricao="só grava letra sincronizada (descarta a plana)"
+        "only_synced_lyrics",
+        "bool",
+        "true",
+        descricao="só grava letra sincronizada (padrão; false aceita a plana)",
     ),
     ChaveConfig(
         "og_cover", "bool", "true", descricao="capa Apple HQ; no Tidal, respeita embedded/saved_art_size"
@@ -337,6 +341,35 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
     ChaveConfig("no_isrc_tag", "bool", "false", descricao="não gravar a tag (isrc)"),
     ChaveConfig("no_link_tags", "bool", "false", descricao="não gravar tags de link TIDAL_*_URL"),
 )
+
+
+def _deduplicar_extras(
+    extras: tuple[ChaveConfig, ...], comuns: tuple[ChaveConfig, ...]
+) -> tuple[ChaveConfig, ...]:
+    """Extras sem duplicar chave que a tabela comum já traz no padrão.
+
+    ``only_synced_lyrics`` nasceu local (o ultra-core publicado ainda
+    não a conhece); quando o núcleo passar a trazê-la na tabela comum
+    já com padrão ``true``, a cópia local sai -- completar/get/set
+    enxergam uma chave só. Se a comum vier com outro padrão, a local
+    fica e substitui a comum na ``tabela_completa`` (também uma só),
+    mantendo o padrão ``true`` deste programa.
+    """
+    comuns_por_nome = {chave.nome: chave for chave in comuns}
+    resultado = []
+    for chave in extras:
+        comum = comuns_por_nome.get(chave.nome)
+        if (
+            chave.nome == "only_synced_lyrics"
+            and comum is not None
+            and str(comum.padrao).strip().lower() == "true"
+        ):
+            continue
+        resultado.append(chave)
+    return tuple(resultado)
+
+
+CHAVES_EXTRAS = _deduplicar_extras(CHAVES_EXTRAS, tuple(CHAVES_COMUNS))
 
 
 # Pastas gravadas no config que a autocorreção de container antigo alcança.
@@ -503,7 +536,9 @@ class TidalDLSettings:
     multiple_disc_prefix: str = "CD"
     multiple_disc_one_dir: bool = False
     continuous_track_numbers: bool = False
-    only_synced_lyrics: bool = False
+    # Padrão (2026-12-26): só letra sincronizada; plana só com
+    # only_synced_lyrics = false explícito no config.ini.
+    only_synced_lyrics: bool = True
     embed_art: bool = True
     save_cover_file: bool = True  # cover.jpg na pasta do álbum
     # Capa Apple HQ + links Apple Music (mesma chave/default do qobuz):
@@ -848,6 +883,12 @@ class TidalDLSettings:
             # keyring); a tabela comum diz false, o programa injeta o dele.
             padroes["disable_keyring"] = base.disable_keyring
             padroes["video_directory"] = base.video_directory
+            # Só sincronizada é o padrão mesmo se a tabela do núcleo
+            # instalado ainda não trouxer a chave (ou trouxer outro
+            # padrão): config sem a chave lê true; false explícito
+            # no config.ini continua valendo (ler_valores só usa o
+            # padrão do programa quando a chave está ausente).
+            padroes["only_synced_lyrics"] = True
             valores = ler_valores(cfg, secao, extras=CHAVES_EXTRAS, padroes_programa=padroes)
             video_configurado = valores.get("video_directory")
             if video_configurado:

@@ -12,7 +12,7 @@ antes de confiar; a arquitetura detalhada está na seção 3 do
 | API e login | `api/` | cliente Tidal, navegador/QR/device PKCE, playback |
 | Download | `downloads/`, `rede/` | áudio e vídeo, HLS/remux TS para MP4, pool do núcleo, pipeline |
 | Tags e capas | `tags/`, `apple/` | COMMENT 8 categorias, qualidade real, capa Apple e canvas opt-in |
-| Letras | `letras/` | ponte para a cascata do núcleo, formato x local, retroativo |
+| Letras | `letras/` | ponte para a cascata do núcleo, formato x local, retroativo; padrão `only_synced_lyrics=true` na master não lançada (plana só com `false` explícito) |
 | Biblioteca | `biblioteca/` | catálogo compartilhado com o qobuz, scan, `organize`, retroativos |
 | Configuração | `configuracao/` | settings, perfis, caminhos por plataforma (a-Shell incluso) |
 | Playlists e mix | `playlists/` | playlist, favoritos, mix como coleção |

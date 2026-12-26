@@ -10,7 +10,9 @@ o fluxo do tidal (tags FLAC/M4A + ``.lrc`` opcional, incluindo letra plana).
 
 Se a cascata não achar sincronizada, vale a reserva plana antiga
 (Musixmatch -> LRCLIB, clientes assíncronos abaixo): é a única duplicação
-restante e some quando o núcleo souber entregar letra plana.
+restante e some quando o núcleo souber entregar letra plana. Desde
+2026-12-26 o padrão é ``only_synced_lyrics = true``: a plana (do Tidal
+ou da cascata) só é gravada com ``false`` explícito no config.ini.
 
 O Musixmatch não exige uma chave fornecida pelo usuário, mas entrega um token
 de sessão temporário pelo endpoint mobile. Ele fica somente em memória. A API
@@ -40,7 +42,7 @@ MXM_HEADERS = {
     "User-Agent": "Musixmatch/2025120901 CFNetwork/1404.0.5 Darwin/22.3.0",
 }
 
-_LRC_LINE = re.compile(r"^\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]")
+_LRC_LINE = re.compile(r"^\[\d{1,3}:\d{2}(?:[.:]\d+)?\]")  # precisão livre, como o núcleo
 
 
 # Fontes aceitas no --provedor/lyrics_providers deste programa: as do
@@ -273,7 +275,7 @@ async def fetch_musixmatch_lyrics(http: Any, artist: str, title: str, client: An
     return await (client or MusixmatchClient(http)).fetch(artist, title)
 
 
-async def fetch_lrclib_lyrics(http: Any, artist: str, title: str, album: str = "") -> dict:
+async def fetch_lrclib_lyrics(http: Any, artist: str, title: str, album: str = "", duration: Any = 0) -> dict:
     """Busca letra no LRCLIB (banco aberto e gratuito de letras, sem chave de API).
 
     Usado como reforço quando o Tidal não tem letra para a faixa -- LRCLIB é
@@ -283,9 +285,15 @@ async def fetch_lrclib_lyrics(http: Any, artist: str, title: str, album: str = "
     Devolve no mesmo formato de ``api.get_lyrics`` (``lyrics``/``subtitles``),
     para servir direto a ``plain_lyrics``/``synced_lyrics``.
     """
-    params = {"artist_name": artist, "track_name": title}
+    params: dict[str, Any] = {"artist_name": artist, "track_name": title}
     if album:
         params["album_name"] = album
+    try:
+        duracao = float(duration or 0)
+    except (TypeError, ValueError):
+        duracao = 0.0
+    if duracao > 0:
+        params["duration"] = round(duracao)
     try:
         resp = await http.request("GET", LRCLIB_URL, params=params)
         if resp.status != 200 and album:
@@ -301,6 +309,10 @@ async def fetch_lrclib_lyrics(http: Any, artist: str, title: str, album: str = "
     plain = data.get("plainLyrics") or ""
     synced = data.get("syncedLyrics") or ""
     if not plain and not synced:
+        return {}
+    # Duração divergente = outra versão: não vence como certa.
+    if not duracao_cabe(synced or plain, duracao, data.get("duration")):
+        logger.debug("LRCLIB rejeitado por duração divergente: %s - %s", artist, title)
         return {}
     return {"lyrics": plain, "subtitles": synced}
 
@@ -336,6 +348,156 @@ class ResultadoLetra:
 MARCA_TRADUCAO_AUTOMATICA = "tradução automática"
 
 
+def so_sincronizada(settings: Any) -> bool:
+    """``only_synced_lyrics`` efetivo: padrão ligado (2026-12-26).
+
+    Settings sem o atributo (objeto antigo/duck-typed) lê o padrão
+    novo, ``True``; só ``false`` explícito aceita letra plana.
+    """
+    return bool(getattr(settings, "only_synced_lyrics", True))
+
+
+def ttml_tem_tempos(ttml: Any) -> bool:
+    """TTML traz tempos (``begin=``) ou é só texto sem sincronia?"""
+    return bool(re.search(r"\bbegin\s*=", str(ttml or "")))
+
+
+def _linhas_sem_marcas(texto: Any) -> list[str]:
+    linhas = []
+    for linha in str(texto or "").splitlines():
+        limpa = re.sub(r"\[[^\]]*\]|<[^>]*>", " ", linha).strip()
+        if limpa and limpa.strip("♪ "):
+            linhas.append(limpa)
+    return linhas
+
+
+def _detectar_forte(linhas: list[str]) -> str:
+    """Idioma detectado pelo núcleo com evidência forte, ou ``""``.
+
+    Reusa ``detect_language`` do ultra-core (pt/en/es/fr/de/it por
+    palavras comuns, com margem) em vez de duplicar a lógica; só
+    vale com a evidência mínima que o próprio núcleo exige.
+    """
+    if not linhas:
+        return ""
+    try:
+        from ultra_core.letras.mxm_traducao import MIN_EVIDENCIA_IDIOMA, detect_language
+    except Exception:  # núcleo antigo sem detecção: sem chute novo
+        return ""
+    idioma, evidencia = detect_language(linhas)
+    return idioma if idioma and evidencia >= MIN_EVIDENCIA_IDIOMA else ""
+
+
+def idioma_real(texto: Any, declarado: Any = "", *, bilingue: bool = False) -> str:
+    """Idioma da letra entregue, corrigindo metadado errado do provedor.
+
+    Letra em português rotulada EN (metadado do provedor/Tidal) sai
+    PT: detecção forte do texto vence o declarado. Sem evidência
+    forte, vale o declarado conhecido; ``unknown`` continua
+    ``unknown``, nunca vira EN chutado. Bilíngue (``en+pt`` ou
+    principal intercalada original/tradução) confere cada metade
+    (linhas pares/ímpares) e só troca a parte com evidência forte;
+    se as duas metades forem o mesmo idioma, sai um só.
+    """
+    bruto = str(declarado or "").strip().lower().replace("_", "-")
+    partes = [parte.strip() for parte in bruto.split("+") if parte.strip()]
+    linhas = _linhas_sem_marcas(texto)
+    if bilingue or len(partes) > 1:
+        # Original/tradução dividem o mesmo timestamp; verso sem
+        # tradução ocupa uma linha só e inverteria a paridade das
+        # seguintes. Agrupa por marca: 1ª linha do grupo é o
+        # original, a 2ª é a tradução. Sem marcas, paridade.
+        grupos: dict[str, list[str]] = {}
+        ordem: list[str] = []
+        for linha in str(texto or "").splitlines():
+            marca = re.match(r"^\s*(\[\d{1,3}:\d{2}(?:[.:]\d+)?\])\s*(.*)$", linha)
+            if not marca or not marca.group(2).strip():
+                continue
+            if marca.group(1) not in grupos:
+                grupos[marca.group(1)] = []
+                ordem.append(marca.group(1))
+            grupos[marca.group(1)].append(marca.group(2).strip())
+        if grupos:
+            originais = [grupos[marca][0] for marca in ordem]
+            traducoes = [grupos[marca][1] for marca in ordem if len(grupos[marca]) > 1]
+        else:
+            originais, traducoes = linhas[0::2], linhas[1::2]
+
+        def _com_regiao(detectado: str, declarado_parte: str) -> str:
+            # Detecção confirma só o idioma base: variante regional
+            # declarada (pt-PT) não é contradita nem apagada.
+            if detectado and declarado_parte.split("-")[0] == detectado:
+                return declarado_parte
+            return detectado or declarado_parte
+
+        original = _detectar_forte(originais)
+        if not traducoes and len(partes) > 1:
+            # Tradução em campo separado: principal é só o original;
+            # detecta ele e preserva a parte declarada da tradução.
+            primeira = _com_regiao(original, partes[0])
+            if primeira and primeira != partes[1]:
+                return f"{primeira}+{partes[1]}"
+            return "+".join(partes[:2])
+        traducao = _detectar_forte(traducoes)
+        primeira = _com_regiao(original, partes[0] if partes else "")
+        segunda = _com_regiao(traducao, partes[1] if len(partes) > 1 else "")
+        if primeira and segunda and primeira != segunda:
+            return f"{primeira}+{segunda}"
+        return primeira or segunda or "unknown"
+    detectado = _detectar_forte(linhas)
+    if detectado:
+        if partes and partes[0].split("-")[0] == detectado:
+            return partes[0]
+        return detectado
+    if partes and partes[0] != "unknown":
+        return partes[0]
+    return "unknown"
+
+
+def idioma_para_ttml(codigo: Any) -> str:
+    """Código p/ ``xml:lang`` do TTML: PT sai ``pt-BR`` (nunca ``en``).
+
+    Português sem região detectado/declarado é o brasileiro do
+    Eduardo (``pt-BR``); região/script já declarados ficam; outros
+    idiomas ficam como estão (``en`` continua ``en``) e desconhecido
+    continua vazio, sem chute.
+    """
+    texto = str(codigo or "").strip().lower().replace("_", "-")
+    if not texto or texto == "unknown":
+        return ""
+    if texto == "pt":
+        return "pt-br"
+    return texto
+
+
+def duracao_cabe(texto: Any, duration: Any, duracao_candidata: Any = None) -> bool:
+    """Candidata cabe na duração da faixa (não é outra versão)?
+
+    Reusa ``lrc_fits_duration`` do núcleo (último verso até o fim da
+    faixa + folga de 5 s) e, quando a candidata traz duração própria
+    nos metadados, exige a mesma tolerância do núcleo p/ duração de
+    candidata (4 s, ``DURATION_TOLERANCE_S``). Sem duração conhecida
+    dos dois lados, não há o que reprovar.
+    """
+    try:
+        faixa = float(duration or 0)
+    except (TypeError, ValueError):
+        faixa = 0.0
+    if faixa <= 0:
+        return True
+    try:
+        candidata = float(duracao_candidata or 0)
+    except (TypeError, ValueError):
+        candidata = 0.0
+    if candidata > 0 and abs(candidata - faixa) > 4:
+        return False
+    try:
+        from ultra_core.letras.engine import lrc_fits_duration
+    except Exception:  # núcleo antigo: sem validação nova, sem erro
+        return True
+    return bool(lrc_fits_duration(texto or "", faixa))
+
+
 def tem_marca_traducao_automatica(texto: Any) -> bool:
     """O texto (COMMENT/fonte) marca tradução automática?"""
     return MARCA_TRADUCAO_AUTOMATICA in str(texto or "").casefold()
@@ -365,7 +527,7 @@ def candidata_traducao_automatica(candidata: Any) -> bool:
     return tem_marca_traducao_automatica(getattr(candidata, "source", ""))
 
 
-_LRC_TIMESTAMP = re.compile(r"\[(\d{2,}):(\d{2})\.(\d{1,3})\]")
+_LRC_TIMESTAMP = re.compile(r"\[(\d{2,}):(\d{2})\.(\d+)\]")
 
 
 def normalizar_lrc(lrc_text: str) -> str:
@@ -445,10 +607,61 @@ def _estruturada_de_texto(texto: str, language: str = "", traducao_automatica: b
     return letra_de_lrcs(texto, idioma_original=idioma)
 
 
+def _ttml_raiz_idioma(ttml: str, codigo_xml: str) -> str:
+    """``xml:lang`` do elemento raiz ``<tt>`` (insere se ausente).
+
+    Só a raiz: o ``xml:lang`` da tradução fica intacto, mesmo quando
+    é o primeiro atributo do documento.
+    """
+    abertura = re.search(r"<tt\b[^>]*>", ttml or "")
+    if not abertura:
+        return ttml
+    trecho = abertura.group(0)
+    if 'xml:lang="' in trecho:
+        novo = re.sub(r'xml:lang="[^"]*"', f'xml:lang="{codigo_xml}"', trecho, count=1)
+    else:
+        novo = trecho[:-1] + f' xml:lang="{codigo_xml}">'
+    return ttml[: abertura.start()] + novo + ttml[abertura.end() :]
+
+
 def _completar_resultado(resultado: "ResultadoLetra", estruturada: Any = None) -> "ResultadoLetra":
-    """Preenche ttml/campo_traducao da estruturada (sem inventar)."""
+    """Preenche ttml/campo_traducao da estruturada (sem inventar).
+
+    O idioma gravado (COMMENT, ``LYRICS_LANG``, ``[la:]``, campo
+    ``LYRICS-<LANG>`` e ``xml:lang`` do TTML) é o da letra entregue:
+    metadado do provedor que contradiz detecção forte do texto é
+    corrigido aqui, no ponto central de download e retroativo.
+    """
+    texto_entregue = resultado.lrc or resultado.plain
+    if texto_entregue:
+        resultado.language = idioma_real(texto_entregue, resultado.language, bilingue=resultado.bilingual)
+    if estruturada is not None:
+        linhas = list(getattr(estruturada, "linhas", ()) or ())
+        originais = [str(getattr(linha, "texto", "") or "") for linha in linhas]
+        traducoes = [str(getattr(linha, "traducao", "") or "") for linha in linhas]
+        detectado_original = _detectar_forte([linha for linha in originais if linha.strip()])
+        detectado_traducao = _detectar_forte([linha for linha in traducoes if linha.strip()])
+        try:
+            original = idioma_para_ttml(detectado_original or getattr(estruturada, "idioma_original", ""))
+            traducao = idioma_para_ttml(detectado_traducao or getattr(estruturada, "idioma_traducao", ""))
+            if original:
+                object.__setattr__(estruturada, "idioma_original", original)
+            if traducao:
+                object.__setattr__(estruturada, "idioma_traducao", traducao)
+        except (AttributeError, TypeError):
+            pass
     if estruturada is None and resultado.lrc:
         estruturada = _estruturada_de_texto(resultado.lrc, resultado.language, resultado.traducao_automatica)
+        if estruturada is not None:
+            try:
+                original = idioma_para_ttml(getattr(estruturada, "idioma_original", ""))
+                traducao = idioma_para_ttml(getattr(estruturada, "idioma_traducao", ""))
+                if original:
+                    object.__setattr__(estruturada, "idioma_original", original)
+                if traducao:
+                    object.__setattr__(estruturada, "idioma_traducao", traducao)
+            except (AttributeError, TypeError):
+                pass
     if estruturada is not None and getattr(estruturada, "sincronizada", False):
         try:
             from ultra_core.letras.ttml import renderizar_ttml
@@ -461,6 +674,14 @@ def _completar_resultado(resultado: "ResultadoLetra", estruturada: Any = None) -
         if campo and texto:
             resultado.campo_traducao = str(campo)
             resultado.texto_traducao = str(texto)
+    elif resultado.ttml and texto_entregue:
+        # TTML já renderizado pelo provedor com xml:lang errado
+        # (PT como "en"): a raiz passa a dizer o idioma entregue.
+        raiz = idioma_para_ttml(str(resultado.language or "").split("+")[0])
+        if raiz:
+            from ultra_core.letras.ttml import idioma_para_xml
+
+            resultado.ttml = _ttml_raiz_idioma(resultado.ttml, idioma_para_xml(raiz))
     return resultado
 
 
@@ -606,6 +827,14 @@ def opcoes_de_settings(settings: Any) -> Any:
         )
     except (AttributeError, TypeError):
         pass  # núcleo antigo sem espaço p/ o atributo: sem o recurso, sem erro
+    # only_synced_lyrics idem: kwarg novo quebraria o OpcoesLetra do
+    # núcleo publicado (sem o campo); o atributo posto assim é lido
+    # pelo núcleo novo e ignorado pelo antigo -- quem descarta a plana
+    # neste programa é o download/retroativo, nos dois casos.
+    try:
+        object.__setattr__(opcoes, "only_synced_lyrics", so_sincronizada(settings))
+    except (AttributeError, TypeError):
+        pass
     return opcoes
 
 
@@ -683,7 +912,14 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
             lrc = synced_lyrics(getattr(self._local, "resposta", None) or {})
             if not lrc:
                 return None
-            return LyricsCandidate(lrc, "Tidal", True)
+            if not duracao_cabe(lrc, getattr(self._local, "duration", 0)):
+                # Fora da duração = outra versão: ausência desta
+                # fonte, p/ a cascata seguir às próximas (LrcRed...).
+                return None
+            # A API do Tidal não informa o idioma: detecta do texto
+            # (PT sai PT, não unknown nem EN chutado) p/ a cascata
+            # não traduzir PT->PT nem rotular errado.
+            return LyricsCandidate(lrc, "Tidal", True, language=idioma_real(lrc))
 
         def _deliver(  # noqa: ANN001, ANN202
             self,
@@ -725,6 +961,7 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
         ) -> Any:
             """Roda a cascata e devolve a candidata (ou None), sem gravar."""
             self._local.resposta = resposta_tidal or {}
+            self._local.duration = duration
             self.candidata = None
             try:
                 destinos = destinos_de_settings(self.settings)
@@ -865,6 +1102,8 @@ class BuscadorLetras:
         plain_tidal = plain_lyrics(data) if permite("tidal") else ""
         if not fallback:
             lrc = synced_lyrics(data) if permite("tidal") else None
+            if lrc and not duracao_cabe(lrc, duration):
+                lrc = None
             return _completar_resultado(
                 ResultadoLetra(plain_tidal, lrc, "Tidal" if plain_tidal or lrc else "")
             )  # idioma: a API do Tidal não o informa (unknown)
@@ -874,44 +1113,81 @@ class BuscadorLetras:
             candidata = await asyncio.to_thread(engine.buscar, data, artist, title, album, isrc, duration)
         except Exception as exc:  # cascata opcional: cai para a reserva
             logger.debug("cascata de letras indisponível para %s - %s: %s", artist, title, exc)
+        if (
+            candidata is not None
+            and candidata.text
+            and not duracao_cabe(
+                candidata.text,
+                duration,
+                next(
+                    (
+                        getattr(candidata, nome, None)
+                        for nome in ("duration", "duracao", "track_duration", "length")
+                        if getattr(candidata, nome, None)
+                    ),
+                    None,
+                ),
+            )
+        ):
+            # Duração divergente da faixa (outra versão): a candidata
+            # não vence como certa; segue p/ Tidal/reserva validados.
+            logger.debug(
+                "candidata %s rejeitada por duração divergente: %s - %s",
+                getattr(candidata, "source", ""),
+                artist,
+                title,
+            )
+            candidata = None
         if candidata is not None and candidata.text:
+            # Candidata sem sincronia da cascata é letra plana, não
+            # LRC: sem isto o texto plano entrava como "sincronizado"
+            # e escapava do only_synced_lyrics (padrão ligado).
+            sincronizada = bool(getattr(candidata, "synchronized", True)) and bool(
+                synced_lyrics({"subtitles": candidata.text})
+            )
             # Bilíngue: a plana deriva da candidata (com a tradução), não
             # do texto plano original do Tidal -- UNSYNCEDLYRICS também
             # tem que mostrar a tradução que o COMMENT anuncia.
             plain = (
-                plain_lyrics({"subtitles": candidata.text})
+                str(candidata.text).strip()
+                if not sincronizada
+                else plain_lyrics({"subtitles": candidata.text})
                 if getattr(candidata, "bilingual", False)
                 else plain_tidal or plain_lyrics({"subtitles": candidata.text})
             )
             return _completar_resultado(
                 ResultadoLetra(
                     plain,
-                    candidata.text,
+                    candidata.text if sincronizada else None,
                     candidata.source,
                     language=str(getattr(candidata, "language", "") or "unknown"),
                     bilingual=bool(getattr(candidata, "bilingual", False)),
                     traducao_automatica=candidata_traducao_automatica(candidata),
                 ),
-                getattr(candidata, "estruturada", None),
+                getattr(candidata, "estruturada", None) if sincronizada else None,
             )
         lrc_tidal = synced_lyrics(data) if permite("tidal") else None
+        if lrc_tidal and not duracao_cabe(lrc_tidal, duration):
+            lrc_tidal = None
         if lrc_tidal:
             # A cascata entrega a reserva do Tidal quando roda; chegar aqui
             # com LRC do Tidal significa que ela nem rodou (falha ao criar a
             # engine/sessão) — a letra sincronizada não pode se perder.
             return _completar_resultado(ResultadoLetra(plain_tidal, lrc_tidal, "Tidal"))
         if plain_tidal:
-            return ResultadoLetra(plain_tidal, None, "Tidal")
+            return _completar_resultado(ResultadoLetra(plain_tidal, None, "Tidal"))
         if self.http is not None and self._musixmatch is not None:
             if permite("musixmatch"):
                 reserva = await self._musixmatch.fetch(artist, title)
                 plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
+                if (plain or lrc) and not duracao_cabe(lrc or plain, duration, reserva.get("duration")):
+                    plain, lrc = "", None
                 if plain or lrc:
                     return _completar_resultado(
                         ResultadoLetra(plain, lrc, str(reserva.get("_source") or "Musixmatch"))
                     )
             if permite("lrclib"):
-                reserva = await fetch_lrclib_lyrics(self.http, artist, title, album)
+                reserva = await fetch_lrclib_lyrics(self.http, artist, title, album, duration)
                 plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
                 if plain or lrc:
                     return _completar_resultado(ResultadoLetra(plain, lrc, "LRCLIB"))

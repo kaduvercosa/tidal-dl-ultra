@@ -251,7 +251,9 @@ def test_lyrics_embed_false_grava_so_o_lrc(tmp_path, monkeypatch):
 
 def test_lyrics_embed_false_sem_lrc_nao_grava_nada(tmp_path, monkeypatch, capsys):
     BuscadorFalso.resultado = ly.ResultadoLetra("só plana", None, "LRCLIB")
-    rc, path = _cmd_lyrics(tmp_path, monkeypatch, TidalDLSettings(embed_lyrics=False, max_workers=1))
+    rc, path = _cmd_lyrics(
+        tmp_path, monkeypatch, TidalDLSettings(embed_lyrics=False, only_synced_lyrics=False, max_workers=1)
+    )
     assert rc == 0
     assert not ler_tags(path).get("LYRICS")
     assert not (tmp_path / "a.lrc").exists()

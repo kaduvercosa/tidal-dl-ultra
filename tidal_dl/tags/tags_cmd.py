@@ -843,6 +843,12 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
         if eh_campo_traducao(chave) and any(str(v).strip() for v in valores)
     }
     campo_existente = next(iter(campos), None)
+    if principal:
+        # Idioma gravado errado (PT rotulado EN) não se propaga p/
+        # COMMENT/campo/TTML derivados: vale o do texto entregue.
+        from tidal_dl.letras.lyrics import idioma_real
+
+        idioma = idioma_real(principal, idioma, bilingue=bool(campos))
     estruturada = None
     if principal:
         estruturada = derivar_de_principal(
@@ -860,7 +866,28 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
             estruturada = None
     if estruturada is None:
         return {}, []
+    from tidal_dl.letras.lyrics import idioma_para_ttml, so_sincronizada
+
+    # TTML derivado diz o idioma entregue: PT sai pt-BR, nunca en.
+    try:
+        original = idioma_para_ttml(getattr(estruturada, "idioma_original", "") or idioma.split("+")[0])
+        traducao = idioma_para_ttml(getattr(estruturada, "idioma_traducao", ""))
+        if original:
+            object.__setattr__(estruturada, "idioma_original", original)
+        if traducao:
+            object.__setattr__(estruturada, "idioma_traducao", traducao)
+    except (AttributeError, TypeError):
+        pass
+    if so_sincronizada(settings) and not estruturada.sincronizada:
+        # Padrão só sincronizada: plana existente fica como está, mas
+        # não vira TTML/campo/sidecar novo sem tempos.
+        return {}, []
     novas: dict[str, Any] = {}
+    idioma_antes = next((v for v in antes.get("LYRICS_LANG", []) if str(v).strip()), "")
+    if idioma and idioma != "unknown" and idioma != idioma_antes:
+        # Grava o idioma corrigido: a geração de sidecars do núcleo
+        # relê LYRICS_LANG do arquivo p/ [la:] do .lrc e xml:lang.
+        novas["LYRICS_LANG"] = idioma
     campo = campo_existente
     if destinos.lrc_embutida and not principal and estruturada.sincronizada:
         texto_principal = texto_principal_lrc(estruturada)
@@ -923,7 +950,38 @@ def _aplicar_derivados(path: str, settings: Any) -> None:
         return
     from ultra_core.letras.ttml import aplicar_derivados_letra
 
+    sidecar = os.path.splitext(path)[0] + ".ttml"
+    existia = os.path.isfile(sidecar)
     aplicar_derivados_letra(path, formato=destinos.formato, local=destinos.local)
+    # O sidecar do núcleo herda o LYRICS_LANG gravado (pt vira
+    # xml:lang="pt"): corrige a raiz do TTML CRIADO nesta operação
+    # p/ o idioma entregue, PT como pt-BR. TTML pré-existente do
+    # usuário fica byte a byte, mesmo completando só o .lrc.
+    if existia or not os.path.isfile(sidecar):
+        return
+    try:
+        from ultra_core.tags import ler_tags
+
+        from tidal_dl.letras.lyrics import idioma_para_ttml, idioma_real
+
+        tags = ler_tags(path)
+        principal = next((v for v in tags.get("LYRICS", []) if str(v).strip()), "")
+        if not principal:
+            return
+        declarado = next((v for v in tags.get("LYRICS_LANG", []) if str(v).strip()), "")
+        raiz = idioma_para_ttml(idioma_real(principal, declarado).split("+")[0])
+        if not raiz:
+            return
+        from ultra_core.letras.ttml import idioma_para_xml
+
+        with open(sidecar, encoding="utf-8") as arquivo:
+            conteudo = arquivo.read()
+        corrigido = re.sub(r'xml:lang="[^"]*"', f'xml:lang="{idioma_para_xml(raiz)}"', conteudo, count=1)
+        if corrigido != conteudo:
+            with open(sidecar, "w", encoding="utf-8") as arquivo:
+                arquivo.write(corrigido)
+    except Exception:
+        pass  # sidecar já gravado pelo núcleo; correção é cosmética de idioma
 
 
 def _sidecar_mudancas(sidecars: list[str]) -> list[str]:
@@ -1718,7 +1776,7 @@ async def _processar_com_api(
         derivados, sidecars = _prever_derivados_letra(path, antes, dicionario, settings)
         # Derivado só acrescenta o que falta; não sobrescreve a API.
         for chave, valor in derivados.items():
-            if chave == "COMMENT" or chave not in dicionario:
+            if chave in ("COMMENT", "LYRICS_LANG") or chave not in dicionario:
                 dicionario[chave] = valor
     mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings) + _sidecar_mudancas(sidecars)
     diffs = _diffs(antes, dicionario, ext, remover, settings=settings) + _sidecar_diffs(sidecars)

@@ -467,6 +467,13 @@ def build_tags(
     if release_type == "unknown":
         release_type = ""
     idioma = _idioma_letra(lyrics_language)
+    if lyrics_synced or lyrics:
+        # Idioma da letra entregue vence metadado errado (PT rotulado
+        # EN); unknown sem evidência forte continua ausência.
+        from tidal_dl.letras.lyrics import idioma_real
+
+        corrigido = idioma_real(lyrics_synced or lyrics, idioma, bilingue=lyrics_bilingual)
+        idioma = "" if corrigido == "unknown" else corrigido
     tem_letra = bool(lyrics_synced or lyrics or lyrics_ttml)
 
     def ligado(nome: str) -> bool:
