@@ -416,6 +416,8 @@ mypy tidal_dl
 vulture
 ```
 
+Para acelerar atualizações, as skills do projeto ficam em [`skills/`](skills/README.md): o específico deste programa aqui e as regras compartilhadas dos programas ultra no ultra-core.
+
 Hooks locais opcionais em `.pre-commit-config.yaml` (paridade com o
 qobuz-dl-ultra): `ruff-check --fix` + `ruff-format`, na rev `v0.17.8`
 do `ruff-pre-commit` — mesma versão do piso `ruff>=0.17.8` acima e do
