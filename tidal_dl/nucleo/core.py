@@ -721,11 +721,7 @@ class TidalDL:
                 # Combinação ambígua: o --dry-run vence (nada é gravado,
                 # nem tags) e o aviso deixa isso explícito, uma vez só.
                 self._avisou_dry_tag_only = True
-                ui.warn(
-                    "--dry-run com --tag-only: o --dry-run vence; "
-                    "nada será gravado, nem as tags. Rode só com "
-                    "--tag-only para reaplicar as tags."
-                )
+                ui.warn("--dry-run + --tag-only: nada é gravado; rode só --tag-only p/ reaplicar.")
             return await self._dry_run(item_id, kind, include_eps=include_eps)
         if self.settings.tag_only:
             return await self._tag_only(item_id, kind, include_eps=include_eps)
@@ -1406,11 +1402,8 @@ class TidalDL:
             ),
         )
         ui.warn(
-            "Copiar para a sua conta Tidal não está disponível: o cliente "
-            "da API usado pelo programa só lê playlists e favoritos, sem "
-            "endpoint verificado de criar/editar playlist -- por isso o "
-            "destino é a pasta local (com .m3u8), como a opção 1 do "
-            "qobuz-dl-ultra."
+            "Copiar p/ sua conta Tidal indisponível: a API só lê "
+            "playlists/favoritos; destino é a pasta local (.m3u8)."
         )
         while True:
             try:

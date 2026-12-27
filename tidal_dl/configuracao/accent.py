@@ -153,7 +153,7 @@ def avisar_accent_invalido(valor: object, aviso: str | None) -> None:
         return
     _AVISADOS.add(chave)
     try:
-        print(f"[!] {aviso}", file=sys.stderr)
+        print(f"[!] {aviso}", file=sys.stderr, flush=True)
     except (OSError, ValueError):
         # stderr fechado (ex.: `config show --json 2>&-`): o aviso se
         # perde, mas nunca vaza para o stdout nem derruba o comando.

@@ -3801,7 +3801,7 @@ def _comando_adicionar(
                 )
             else:
                 linhas.append(rotulo_com_nome(link, nome))
-        print("\n".join(linhas))
+        print("\n".join(linhas), flush=True)
         return 2 if invalido else 0
     _ultimo_erro.clear()
     adicoes = fila.adicionar_varios(links, perfil=perfil, flags=flags_lista)
@@ -3812,7 +3812,7 @@ def _comando_adicionar(
         perfis=[perfil_ativo() if perfil is None else perfil] * len(adicoes),
     )
     textos = [_texto_adicao(a, nome) for a, nome in zip(adicoes, nomes, strict=True)]
-    print("\n\n".join(textos) + _aviso_sem_nome())
+    print("\n\n".join(textos) + _aviso_sem_nome(), flush=True)
     return 2 if any(a.resultado == "invalido" for a in adicoes) else 0
 
 
@@ -3900,7 +3900,7 @@ def _comando_listar(fila: Fila) -> int:
                 # Sem os valores: flag pode trazer caminho/proxy.
                 extra += " (flags guardadas)"
             linhas.append(f"{numero}. {rotulo_com_nome(item.link, nome_de[id(item)])}{extra}")
-    print("\n".join(linhas) + _aviso_sem_nome())
+    print("\n".join(linhas) + _aviso_sem_nome(), flush=True)
     return 0
 
 
@@ -3923,7 +3923,7 @@ def _comando_nome(fila: Fila, links: list[str]) -> int:
             linhas.append(f"Link não reconhecido: {link_curto(link)}")
         else:
             linhas.append(rotulo_com_nome(link, nome))
-    print("\n".join(linhas) + _aviso_sem_nome())
+    print("\n".join(linhas) + _aviso_sem_nome(), flush=True)
     return 0
 
 
@@ -3933,7 +3933,7 @@ LIMPAR_OPCOES = ("tudo", "falhos", "pendentes")
 
 def _comando_repetir(fila: Fila) -> int:
     total = fila.repetir()
-    print(f"{total} link(s) voltaram para a fila.")
+    print(f"{total} link(s) voltaram para a fila.", flush=True)
     return 0
 
 
@@ -3966,13 +3966,14 @@ def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
     NÃO renova nem grava credencial, degrada com o motivo de sessão."""
     selecionados, total = selecionar_falhos(fila, somente, simular=True)
     if not total:
-        print(SEM_FALHA)
+        print(SEM_FALHA, flush=True)
         return 0
     if somente is not None and not selecionados:
         print(
             f"retry {somente} não existe: a fila tem {total} falha(s) "
             f"(use tidal-dl retry 1..{total} ou tidal-dl retry para todas)",
             file=sys.stderr,
+            flush=True,
         )
         return 2
     ativo = perfil_ativo()
@@ -3998,9 +3999,9 @@ def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
             destino = f"delegaria ao {_INFO_PROGRAMA[item.dono]['nome']}"
         if item.perfil:
             destino += f" (perfil {_texto_puro(item.perfil, 60)})"
-        print(f"{titulo}{detalhe_falta} · {destino}")
+        print(f"{titulo}{detalhe_falta} · {destino}", flush=True)
     if sem_nome and ultimo_erro():
-        print(f"Sem o nome: {ultimo_erro()}")
+        print(f"Sem o nome: {ultimo_erro()}", flush=True)
     return 0
 
 
@@ -4048,10 +4049,11 @@ def _comando_remover(fila: Fila, alvo: str) -> int:
         if alvo.isdigit() and fila.esta_ativo():
             print(
                 "Nada removido: há um download da fila rodando e a posição "
-                "muda com a rodada; remova pelo link."
+                "muda com a rodada; remova pelo link.",
+                flush=True,
             )
         else:
-            print("Nada removido: esse item não está esperando nem falhou na fila.")
+            print("Nada removido: esse item não está esperando nem falhou na fila.", flush=True)
         return 1
     # Nome aprendido/cache ou, com cache vazio, pergunta ao dono com
     # prazo curto (como o ultra-core no remover) e grava em
@@ -4061,7 +4063,7 @@ def _comando_remover(fila: Fila, alvo: str) -> int:
     texto = f"Removido da fila:\n{rotulo_com_nome(item.link, nome)}"
     if not nome:
         texto += _aviso_sem_nome()
-    print(texto)
+    print(texto, flush=True)
     return 0
 
 
@@ -4070,13 +4072,13 @@ def _comando_limpar(fila: Fila, o_que: str = "tudo") -> int:
         pendentes=o_que in ("tudo", "pendentes"),
         falhos=o_que in ("tudo", "falhos"),
     )
-    print(f"{total} link(s) apagados da fila.")
+    print(f"{total} link(s) apagados da fila.", flush=True)
     return 0
 
 
 def _uso(texto: str) -> int:
     """Mensagem de uso errado (código 2, como os demais comandos)."""
-    print(texto, file=sys.stderr)
+    print(texto, file=sys.stderr, flush=True)
     return 2
 
 
@@ -4254,7 +4256,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 proxy_limpo = validar_proxy(proxy)
             except NetworkError as exc:
-                print(f"Erro: {exc}", file=sys.stderr)
+                print(f"Erro: {exc}", file=sys.stderr, flush=True)
                 return 2
             anterior = os.environ.get("TIDAL_DL_PROXY")
             os.environ["TIDAL_DL_PROXY"] = proxy_limpo or "off"

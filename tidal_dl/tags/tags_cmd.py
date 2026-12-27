@@ -2355,10 +2355,7 @@ async def cmd_tags(
                 "--force-covers não troca a capa em --tags-only; Apple pode ser consultada só para gênero."
             )
         else:
-            ui.warn(
-                "Troca forçada de capas: a capa atual será substituída sempre que a "
-                "Apple devolver uma capa, mesmo se for pior. Use --undo para desfazer."
-            )
+            ui.warn("Capas forçadas: a Apple substitui a atual, mesmo se pior (--undo desfaz).")
     dry = bool(getattr(args, "dry_run", False))
     offline = bool(getattr(args, "offline", False))
     limit = int(getattr(args, "limit", None) or 0)

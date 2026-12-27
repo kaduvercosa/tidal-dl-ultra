@@ -3401,8 +3401,7 @@ def main(argv: list[str] | None = None) -> int:
     argumentos = parser.parse_args(argv)
     if sys.platform != "ios":
         print(
-            "Fora do iOS não há banner (`progress`): só o texto final aparece.",
-            file=sys.stderr,
+            "Fora do iOS não há banner (`progress`): só o texto final aparece.", file=sys.stderr, flush=True
         )
     asyncio.run(simular(pausa=max(0.0, argumentos.pausa)))
     return 0

@@ -152,8 +152,7 @@ def _avisar_degradacao(motivo: str) -> None:
         )
     if motivo in ("fpcalc", "ambos"):
         ui.warn(
-            "fpcalc não encontrado: o fingerprint de áudio depende deste "
-            "executável do Chromaprint, que NÃO vem via pip. Instale com "
+            "fpcalc não encontrado (Chromaprint, fora do pip): "
             "`apt install libchromaprint-tools` ou `brew install chromaprint`."
         )
     ui.info(
@@ -456,7 +455,7 @@ def desfazer_movimentos(diretorio: str) -> tuple[int, list[str]]:
 
 # ---------------------------------------------------------------- telas
 def _emitir_json(dados: Any) -> None:
-    print(json.dumps(dados, ensure_ascii=False, indent=2, default=str))
+    print(json.dumps(dados, ensure_ascii=False, indent=2, default=str), flush=True)
 
 
 def _painel_plano(plano: list[tuple[str, list[str]]], diretorio: str) -> None:
