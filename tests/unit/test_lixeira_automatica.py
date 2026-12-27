@@ -94,8 +94,12 @@ def test_symlink_interno_apaga_so_o_link(tmp_path):
     alvo.write_bytes(b"y" * 5000)
     link = casa / "Documents" / ".Trash" / "link.bin"
     link.symlink_to(alvo)
-    os.utime(link, (AGORA - 90 * DIA,) * 2, follow_symlinks=False)
-    resultado = _limpar(casa)
+    try:
+        os.utime(link, (AGORA - 90 * DIA,) * 2, follow_symlinks=False)
+    except (NotImplementedError, OSError):
+        pass  # Windows não ajusta mtime de symlink; o relógio avança
+    info = link.lstat()
+    resultado = _limpar(casa, agora=max(AGORA, info.st_mtime + 90 * DIA, info.st_ctime + 90 * DIA))
     assert resultado.itens_removidos == 1
     assert not link.exists() and not link.is_symlink()
     assert alvo.exists() and alvo.stat().st_size == 5000
