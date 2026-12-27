@@ -62,17 +62,24 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
 - **API v2 experimental** é somente leitura e separada
   ([docs/TIDAL_API_V2.md](../../docs/TIDAL_API_V2.md)): não promover a
   caminho principal sem prova com conta real.
-- **Demora concisa**: linha viva/permanente/fechamento/resumo no
-  formato do ultra-core PR #91 (`[*] 2 esperas: MusicBrainz · 17s`),
-  sem repetir etapa/provedor/título, sem última coluna em nenhuma
-  largura, segmentos inteiros caindo antes de etapa/provedor/tempo,
-  bytes fluindo sem aviso fantasma, flush e limpeza antes de linha
-  permanente (fachada `ui`); a cópia local preserva desligado sem
-  evento, resumo quiet ≥60 s, postfix por superfície e heartbeat só
-  no Atalho até o núcleo publicado incorporar tudo. Conciso em tudo:
-  flag ≤72, comando da home ≤72, `description` ≤100, avisos de todos
-  os modos curtos (motivo+ação), home/ajuda sem estourar 37 células;
-  teto travado em `test_ajuda_inventario.py`, não afrouxar p/ texto novo.
+- **Linha viva da etapa**: desenho aprovado em vídeo (referência
+  deezer PR #46, idêntico ao qobuz): viva desde o início da etapa
+  (capa/letra/áudio/vídeo, provedor/tempo, spinner ASCII, flush),
+  só sai substituída pela próxima permanente e repõe embaixo se a
+  etapa continua; sem índice/título duplicados, paralelo agregada
+  única mais antiga/travada + só `N esperas` (modo/vaga são fundo),
+  sequencial barra tqdm própria + viva abaixo sem postfix;
+  `· sem resposta` ~18 s, timeout de fonte `· trocando de
+  provedor` 3 s; quebra pela guia em 79/60/48/40/37 sem cortar
+  etapa/provedor/tempo/qualidade (CJK/combinantes/emoji, várias
+  linhas físicas apagadas sem fantasma); Qualidade nos dois modos,
+  sem ramo Capa; capa primeiro/acima do booklet preservados;
+  rótulo accent só até `:`; Atalho/JSON/quiet limpos, pipe/log uma
+  permanente curta única aos 30 s (60 quiet), sem
+  fechamento/resumo `Espera longa`. Vigia é cópia local
+  (`auxiliares/demora.py`) sobre ultra-core publicado 0.10.6, sem
+  depender de API nova do núcleo; a-Shell é terminal vivo mesmo
+  sem stderr TTY (exceção iOS, sem arquivo regular).
 - **Canário** igual ao do qobuz, sem pedir `user_id`/`access_token`:
   caminho padrão sem conta nem secrets de sessão, camada com sessão
   opcional que pula sem sessão; nunca imprimir token.

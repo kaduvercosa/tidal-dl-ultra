@@ -464,35 +464,21 @@ async def download_hls(
     janela = max(1, int(segment_workers or 1))
     segmentos = playlist.segments
     ultimo_byte = [time.monotonic()]
-    tarefa_barra = None
-    if bar is not None:
-        from tidal_dl.ui.progress_tracker import vigiar_sem_dados
-
-        tarefa_barra = asyncio.ensure_future(vigiar_sem_dados(bar, lambda: ultimo_byte[0]))
-    # A tarefa da barra nasce antes da abertura/init: o try cobre
-    # tudo a partir daqui, senão falha ao abrir o destino ou no
-    # segmento inicial deixava o vigia da barra ativo (devin-ai #158).
-    try:
-        return await _baixar_hls_aberto(
-            api_http,
-            dest_path,
-            playlist,
-            segmentos,
-            janela,
-            bar,
-            abort_check,
-            on_progress,
-            on_activity,
-            orcamento_bytes,
-            ultimo_byte,
-            buscar,
-            total_bytes,
-        )
-    finally:
-        if tarefa_barra is not None:
-            from tidal_dl.ui.progress_tracker import cancelar_e_recolher
-
-            await cancelar_e_recolher(tarefa_barra)
+    return await _baixar_hls_aberto(
+        api_http,
+        dest_path,
+        playlist,
+        segmentos,
+        janela,
+        bar,
+        abort_check,
+        on_progress,
+        on_activity,
+        orcamento_bytes,
+        ultimo_byte,
+        buscar,
+        total_bytes,
+    )
 
 
 async def _baixar_hls_aberto(

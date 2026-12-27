@@ -1,4 +1,15 @@
-"""Barras de progresso e cancelamento para o tidal-dl-ultra."""
+"""Barras de progresso e cancelamento para o tidal-dl-ultra.
+
+Sequencial: barra tqdm em linha própria com a linha viva da
+etapa logo abaixo (desenho aprovado em vídeo, referência deezer
+PR #46) -- nunca o postfix que o tqdm cortava em 40 colunas.
+Paralelo não tem barra: a viva agregada do vigia fica no fim,
+abaixo das prontas. Invariante do cursor com a barra ativa: ele
+mora na linha da barra; desenhar a viva desce, escreve as
+linhas físicas (guia vertical em tela estreita) e sobe de
+volta; apagar a viva desce apagando cada uma e sobe. Linha
+permanente suspende (apaga viva+barra) e retoma embaixo.
+"""
 
 from __future__ import annotations
 
@@ -12,8 +23,8 @@ from typing import Iterator
 from tidal_dl import ui
 
 abort_event = threading.Event()
-BAR_FORMAT_SEQ = "{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}] {postfix}"
-BAR_FORMAT_UNKNOWN = "{desc}: {n_fmt}{unit} [{elapsed}] {postfix}"
+BAR_FORMAT_SEQ = "{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}]"
+BAR_FORMAT_UNKNOWN = "{desc}: {n_fmt}{unit} [{elapsed}]"
 
 
 def _fmt_bytes(n: float) -> str:
@@ -84,11 +95,18 @@ class SimpleBar:
         self._postfix = text
         self._draw()
 
-    def close(self) -> None:
+    def clear(self) -> None:
         if self._drawn:
             self._stream.write("\r" + " " * min(ui.progress_ncols(), 120) + "\r")
             self._stream.flush()
             self._drawn = False
+
+    def refresh(self) -> None:
+        self._last = 0.0
+        self._draw()
+
+    def close(self) -> None:
+        self.clear()
 
 
 class NullBar:
@@ -111,6 +129,186 @@ def _load_tqdm():
         return tqdm
     except Exception:
         return None
+
+
+class BarraSequencial:
+    """Barra tqdm do sequencial em linha própria, viva embaixo.
+
+    Nasce antes do primeiro byte (``track_bar`` a cria na largada
+    do áudio) e fecha sem deixar linha (``leave=False``) antes
+    da árvore. A etapa (capa/letra/áudio, provedor, tempo,
+    stall) vai na viva logo abaixo, desenhada pelo vigia de
+    demora via :meth:`definir_etapa` -- não no postfix cortável.
+    Redesenho da barra no máximo 10x/s; o fechamento descarrega
+    o total. Falha da barra nunca derruba o download.
+    """
+
+    def __init__(self, barra: object, *, stream=None, clock=time.monotonic) -> None:
+        self._barra = barra
+        self._stream = stream or sys.stderr
+        self._clock = clock
+        self._pendente = 0
+        self._ultimo_desenho = 0.0
+        self._viva_texto = ""
+        self._viva_linhas = 0
+        self._suspensa = False
+        self._fechada = False
+        self._postfix = ""
+
+    @property
+    def n(self) -> int:
+        return int(getattr(self._barra, "n", 0) or 0) + self._pendente
+
+    @property
+    def total(self):
+        return getattr(self._barra, "total", None)
+
+    @total.setter
+    def total(self, valor) -> None:
+        try:
+            self._barra.total = valor  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+    def _escrever(self, texto: str) -> None:
+        try:
+            self._stream.write(texto)
+            self._stream.flush()
+        except Exception:
+            pass
+
+    def _apagar_viva(self) -> None:
+        if self._viva_linhas <= 0:
+            return
+        quantidade, self._viva_linhas = self._viva_linhas, 0
+        partes = []
+        for _ in range(quantidade):
+            partes.append("\r\n\r\033[K")
+        partes.append(f"\033[{quantidade}A\r")
+        self._escrever("".join(partes))
+
+    def _desenhar_viva(self) -> None:
+        if self._suspensa or self._fechada or not self._viva_texto:
+            return
+        from tidal_dl.auxiliares.demora import _quebrar_viva
+
+        linhas = _quebrar_viva(self._viva_texto, ui.progress_ncols() or 80)
+        if not linhas:
+            return
+        self._escrever("\r\n" + "\r\n".join(linhas) + f"\033[{len(linhas)}A\r")
+        self._viva_linhas = len(linhas)
+
+    def definir_etapa(self, texto: str) -> None:
+        """Texto da viva abaixo da barra (etapa/provedor/tempo)."""
+        if texto == self._viva_texto:
+            return
+        self._viva_texto = texto
+        if not self._suspensa and not self._fechada:
+            self._apagar_viva()
+            self._desenhar_viva()
+
+    def _descarregar(self) -> None:
+        if self._pendente:
+            self._apagar_viva()
+            try:
+                self._barra.update(self._pendente)  # type: ignore[attr-defined]
+            except Exception:
+                pass
+            self._pendente = 0
+            self._desenhar_viva()
+        self._ultimo_desenho = self._clock()
+
+    def update(self, n: int = 1) -> None:
+        if self._fechada:
+            return
+        self._pendente += int(n or 0)
+        # Bytes fluindo: a viva do áudio não inventa stall.
+        try:
+            from tidal_dl.auxiliares.demora import registrar_bytes_etapa
+
+            registrar_bytes_etapa()
+        except Exception:
+            pass
+        agora = self._clock()
+        total = self.total
+        if agora - self._ultimo_desenho >= 0.1 or (total and self.n >= total):
+            self._descarregar()
+
+    def set_postfix_str(self, text: str, refresh: bool = True) -> None:
+        # Postfix curto de compatibilidade (tamanho no DASH); a
+        # etapa/stall mora na viva abaixo, nunca aqui.
+        self._postfix = text
+        setter = getattr(self._barra, "set_postfix_str", None)
+        if setter is not None and not self._suspensa:
+            self._apagar_viva()
+            try:
+                setter(text, refresh=refresh)
+            except TypeError:
+                setter(text)
+            except Exception:
+                pass
+            self._desenhar_viva()
+
+    def suspender(self) -> None:
+        """Apaga viva+barra p/ linha permanente sair limpa."""
+        self._apagar_viva()
+        self._suspensa = True
+        clear = getattr(self._barra, "clear", None)
+        if clear is not None:
+            try:
+                clear()
+            except Exception:
+                pass
+
+    def retomar(self) -> None:
+        """Redesenha barra+viva abaixo da linha permanente."""
+        self._suspensa = False
+        if self._fechada:
+            return
+        refresh = getattr(self._barra, "refresh", None)
+        if refresh is not None:
+            try:
+                refresh()
+            except Exception:
+                pass
+        self._desenhar_viva()
+
+    def close(self) -> None:
+        if self._fechada:
+            return
+        self._fechada = True
+        self._apagar_viva()
+        try:
+            if self._pendente:
+                self._barra.update(self._pendente)  # type: ignore[attr-defined]
+                self._pendente = 0
+            self._barra.close()  # type: ignore[attr-defined]
+        except Exception:
+            pass
+        _definir_barra_ativa(None)
+
+
+_BARRA_ATIVA: BarraSequencial | None = None
+_TRAVA_BARRA = threading.Lock()
+
+
+def _definir_barra_ativa(barra: BarraSequencial | None) -> None:
+    global _BARRA_ATIVA
+    with _TRAVA_BARRA:
+        _BARRA_ATIVA = barra
+    # O vigia desenha a viva abaixo da barra enquanto ela vive;
+    # ao fechar, a etapa ainda ativa redesenha no bloco solto.
+    try:
+        from tidal_dl.auxiliares.demora import definir_barra_sequencial
+
+        definir_barra_sequencial(barra)
+    except Exception:
+        pass
+
+
+def barra_ativa() -> BarraSequencial | None:
+    with _TRAVA_BARRA:
+        return _BARRA_ATIVA
 
 
 @contextmanager
@@ -138,21 +336,38 @@ def track_bar(
             "initial": initial,
             "leave": False,
             "dynamic_ncols": True,
+            # Sem postfix na barra: etapa/stall vai na viva abaixo.
             "bar_format": BAR_FORMAT_SEQ if total else BAR_FORMAT_UNKNOWN,
         }
         if bytes_mode:
             kwargs.update(unit="iB", unit_scale=True, unit_divisor=1024)
         else:
             kwargs.update(unit=f" {unit}")
-        bar = tqdm_type(**kwargs)
+        interna = tqdm_type(**kwargs)
     else:
-        bar = SimpleBar(total, desc, unit)
+        interna = SimpleBar(total, desc, unit, stream=sys.stderr)
         if initial:
-            bar.n = initial
+            interna.n = initial
+    barra = BarraSequencial(interna)
+    _definir_barra_ativa(barra)
+    # Barra desenhada já na largada, antes do primeiro byte, com
+    # a viva da etapa embaixo (tick imediato do vigia).
+    refresh = getattr(interna, "refresh", None)
+    if refresh is not None:
+        try:
+            refresh()
+        except Exception:
+            pass
     try:
-        yield bar
+        from tidal_dl.auxiliares.demora import repor_linha_viva
+
+        repor_linha_viva()
+    except Exception:
+        pass
+    try:
+        yield barra
     finally:
-        bar.close()
+        barra.close()
 
 
 async def cancelar_e_recolher(tarefa: object) -> None:

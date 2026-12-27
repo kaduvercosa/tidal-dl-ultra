@@ -95,33 +95,39 @@ _term.configure(
 )
 
 
-def _limpar_viva_demora() -> None:
-    """Apaga a linha viva da demora antes de uma linha permanente.
-
-    A viva mora no stderr sem ``\n`` (vigia local do tidal); sem
-    limpar, o print permanente cola no fim dela e as duas viram uma
-    linha física só. A espera continua registrada e redesenha no
-    tick seguinte, abaixo da permanente: uma linha transitória só,
-    com flush, sem spam. Ponte local: o terminal do núcleo publicado
-    ainda não limpa o vigia do programa (só o do próprio núcleo,
-    silenciado aqui).
-    """
-    mod = sys.modules.get("tidal_dl.auxiliares.demora")
-    if mod is not None:
-        mod.limpar_linha_viva()
+def _barra_sequencial() -> Any:
+    mod = sys.modules.get("tidal_dl.ui.progress_tracker")
+    return mod.barra_ativa() if mod is not None else None
 
 
 # Toda linha permanente do terminal (emit/emit_always/step_inline e
 # quem monta sobre eles: caixas, árvore, apresentação, painel) passa
 # por estes três métodos da instância padrão -- envolver só eles
-# cobre a fachada inteira sem tocar chamador nenhum.
+# cobre a fachada inteira sem tocar chamador nenhum. A viva (e a
+# barra sequencial, quando dona do stderr) sai substituída pela
+# permanente e volta embaixo dela se a etapa continua: sem colar
+# no fim da transitória, sem fantasma, sem spam permanente.
 for _nome_metodo in ("emit", "emit_always", "step_inline"):
     _metodo_original = getattr(padrao, _nome_metodo)
 
     def _envolver(original: Any) -> Any:
         def _com_limpeza(*args: Any, **kwargs: Any) -> Any:
-            _limpar_viva_demora()
-            return original(*args, **kwargs)
+            barra = _barra_sequencial()
+            if barra is not None:
+                barra.suspender()
+            else:
+                mod = sys.modules.get("tidal_dl.auxiliares.demora")
+                if mod is not None:
+                    mod.limpar_linha_viva()
+            try:
+                return original(*args, **kwargs)
+            finally:
+                if barra is not None:
+                    barra.retomar()
+                else:
+                    mod = sys.modules.get("tidal_dl.auxiliares.demora")
+                    if mod is not None:
+                        mod.repor_linha_viva()
 
         return _com_limpeza
 

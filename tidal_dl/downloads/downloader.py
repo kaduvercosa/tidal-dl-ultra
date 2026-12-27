@@ -1475,7 +1475,7 @@ class Downloader:
         sem = self._sem_aux
         if sem is None:
             return await fabrica()
-        async with vigiar_async("aguardando vaga", motivo="aguardando_vaga"):
+        async with vigiar_async("aguardando vaga", motivo="aguardando_vaga", fundo=True):
             await sem.acquire()
         try:
             return await fabrica()
@@ -1574,11 +1574,6 @@ class Downloader:
 
         with progress.track_bar(total, " ⬇️", enabled=bar_on) as bar:
             ultimo_byte = [time.monotonic()]
-            tarefa_barra = (
-                asyncio.ensure_future(progress.vigiar_sem_dados(bar, lambda: ultimo_byte[0]))
-                if bar_on
-                else None
-            )
 
             async def uma_parte(inicio: int, fim: int) -> None:
                 esperado = fim - inicio + 1
@@ -1644,9 +1639,6 @@ class Downloader:
                 await asyncio.gather(*tarefas, return_exceptions=True)
                 state["bytes"] = 0
                 raise
-            finally:
-                if tarefa_barra is not None:
-                    await progress.cancelar_e_recolher(tarefa_barra)
         state["bytes"] = total
         return True
 
@@ -1713,16 +1705,7 @@ class Downloader:
 
             with progress.track_bar(total, " ⬇️", enabled=bar_on, initial=state["bytes"]) as bar:
                 ultimo_byte = [time.monotonic()]
-                tarefa_barra = (
-                    asyncio.ensure_future(progress.vigiar_sem_dados(bar, lambda: ultimo_byte[0]))
-                    if bar_on
-                    else None
-                )
-                try:
-                    await self._bts_corpo(response, tmp, mode, state, total, bar, ultimo_byte)
-                finally:
-                    if tarefa_barra is not None:
-                        await progress.cancelar_e_recolher(tarefa_barra)
+                await self._bts_corpo(response, tmp, mode, state, total, bar, ultimo_byte)
         if total and state["bytes"] < total:
             raise DownloadError("download incompleto")
 
@@ -1853,16 +1836,7 @@ class Downloader:
         # de novo (devin-ai #109: somar inseria zeros na retomada).
         with progress.track_bar(len(urls), " ↪️", unit="seg", enabled=bar_on, initial=done) as bar:
             ultimo_byte = [time.monotonic()]
-            tarefa_barra = (
-                asyncio.ensure_future(progress.vigiar_sem_dados(bar, lambda: ultimo_byte[0]))
-                if bar_on
-                else None
-            )
-            try:
-                await self._dash_corpo(urls, tmp, state, bar, ultimo_byte, done, trabalhadores, faixas_bytes)
-            finally:
-                if tarefa_barra is not None:
-                    await progress.cancelar_e_recolher(tarefa_barra)
+            await self._dash_corpo(urls, tmp, state, bar, ultimo_byte, done, trabalhadores, faixas_bytes)
 
     async def _dash_corpo(
         self,
@@ -1949,16 +1923,17 @@ class Downloader:
                 await self._bts_attempt(stream.urls[0], tmp, state, name, bar_on)
 
         try:
-            await retry_async(
-                once,
-                attempts=attempts,
-                base_delay=2.0,
-                max_delay=32.0,
-                retry_on=(NetworkError, DownloadError, OSError),
-                give_up_on=(asyncio.CancelledError, KeyboardInterrupt, PermanentDownloadError),
-                sleep=self._sleep,
-                on_retry=warn_retry,
-            )
+            async with vigiar_async("baixando áudio", servico="Tidal", item=name, imediata=True):
+                await retry_async(
+                    once,
+                    attempts=attempts,
+                    base_delay=2.0,
+                    max_delay=32.0,
+                    retry_on=(NetworkError, DownloadError, OSError),
+                    give_up_on=(asyncio.CancelledError, KeyboardInterrupt, PermanentDownloadError),
+                    sleep=self._sleep,
+                    on_retry=warn_retry,
+                )
         finally:
             progresso_bytes.concluir(tmp)  # sai da conta do anel do Atalho
         if state["bytes"] == 0:
@@ -2076,7 +2051,9 @@ class Downloader:
             titulo_apple, faixas_apple, total_faixas_apple = preparar_album_apple(
                 album.full_title, faixas, album.number_of_tracks
             )
-            async with vigiar_async("buscando capa", servico="Apple", item=str(album.full_title or "")):
+            async with vigiar_async(
+                "buscando capa", servico="Apple", item=str(album.full_title or ""), imediata=True
+            ):
                 url, _fonte, _motivo = await get_apple_hq_cover(
                     session=self._http_apple,
                     upc=album.upc or None,
@@ -2228,7 +2205,10 @@ class Downloader:
             if chave not in self._cover_cache:
                 url = cover_url(album.cover, lado)
                 try:
-                    self._cover_cache[chave] = await self._fetch_bytes(url) if url else None
+                    async with vigiar_async(
+                        "buscando capa", servico="Tidal", item=str(album.full_title or ""), imediata=True
+                    ):
+                        self._cover_cache[chave] = await self._fetch_bytes(url) if url else None
                 except Exception:
                     # Falha também é resultado da busca única: cacheia
                     # None (como a capa Apple) p/ nenhuma faixa do
@@ -3938,7 +3918,9 @@ class Downloader:
             return await self._capa_com_origem(album, self.settings.embedded_art_size, track=track)
 
         async def _buscar_letra() -> Any:
-            async with vigiar_async("buscando letra", item=str(track.title or "")) as espera:
+            async with vigiar_async(
+                "buscando letra", item=str(track.title or ""), imediata=True, teto=lyr.LYRICS_NETWORK_BUDGET
+            ) as espera:
                 data = await self.api.get_lyrics(track.id)
                 return await self._letras.buscar(
                     resposta_tidal=data,
@@ -3948,7 +3930,9 @@ class Downloader:
                     isrc=track.isrc,
                     duration=track.duration,
                     fallback=self.settings.lyrics_fallback,
-                    on_provider=lambda fonte: espera.atualizar(servico=str(fonte or "")),
+                    on_provider=lambda fonte: espera.atualizar(
+                        servico=str(fonte or ""), teto=lyr.LYRICS_NETWORK_BUDGET
+                    ),
                     upc=getattr(album, "upc", "") or "",
                 )
 
@@ -4384,10 +4368,15 @@ class Downloader:
             if self.settings.lyrics:
 
                 async def buscar_letra() -> Any:
-                    # Pré-busca junto do áudio: a linha viva (só em
-                    # demora real) mostra a fonte corrente da cascata
-                    # via on_provider, sem linha permanente repetida.
-                    async with vigiar_async("buscando letra", item=str(track.title or "")) as espera_letra:
+                    # Pré-busca junto do áudio: a linha viva nasce
+                    # com a etapa e mostra a fonte corrente da
+                    # cascata via on_provider, sem spam permanente.
+                    async with vigiar_async(
+                        "buscando letra",
+                        item=str(track.title or ""),
+                        imediata=True,
+                        teto=lyr.LYRICS_NETWORK_BUDGET,
+                    ) as espera_letra:
                         data = await self.api.get_lyrics(track.id)
                         return await self._letras.buscar(
                             resposta_tidal=data,
@@ -4397,7 +4386,9 @@ class Downloader:
                             isrc=track.isrc,
                             duration=track.duration,
                             fallback=self.settings.lyrics_fallback,
-                            on_provider=lambda fonte: espera_letra.atualizar(servico=str(fonte or "")),
+                            on_provider=lambda fonte: espera_letra.atualizar(
+                                servico=str(fonte or ""), teto=lyr.LYRICS_NETWORK_BUDGET
+                            ),
                             upc=getattr(album, "upc", "") or "",
                         )
 
@@ -7783,29 +7774,30 @@ class Downloader:
                 vigia.pulso()  # segmento de vídeo = sinal de vida (vigia do Atalho)
                 progresso_bytes.registrar(tmp, prontos, total_seg)
 
-            with progress.track_bar(len(playlist.segments), " ↪️", unit="seg", enabled=bar_on) as bar:
-                try:
-                    stats = await hls.download_hls(
-                        self.api.http,
-                        top_url,
-                        tmp,
-                        quality=qualidade_pedida,
-                        retries=self.settings.retries,
-                        sleep=self._sleep,
-                        bar=bar,
-                        on_retry=warn_retry,
-                        abort_check=progress.abort_event.is_set,
-                        playlist=playlist,
-                        on_progress=ao_progresso,
-                        # Mesma janela/orçamento dos segmentos DASH.
-                        segment_workers=self._segmentos_efetivos(),
-                        orcamento_bytes=self._orcamento_janela(),
-                        # Pulso por chunk recebido (limite de banda +
-                        # janela: segmento gravado demora, vigia não).
-                        on_activity=vigia.pulso,
-                    )
-                finally:
-                    progresso_bytes.concluir(tmp)  # sai da conta do anel do Atalho
+            async with vigiar_async("baixando vídeo", servico="Tidal", item=label, imediata=True):
+                with progress.track_bar(len(playlist.segments), " ↪️", unit="seg", enabled=bar_on) as bar:
+                    try:
+                        stats = await hls.download_hls(
+                            self.api.http,
+                            top_url,
+                            tmp,
+                            quality=qualidade_pedida,
+                            retries=self.settings.retries,
+                            sleep=self._sleep,
+                            bar=bar,
+                            on_retry=warn_retry,
+                            abort_check=progress.abort_event.is_set,
+                            playlist=playlist,
+                            on_progress=ao_progresso,
+                            # Mesma janela/orçamento dos segmentos DASH.
+                            segment_workers=self._segmentos_efetivos(),
+                            orcamento_bytes=self._orcamento_janela(),
+                            # Pulso por chunk recebido (limite de banda +
+                            # janela: segmento gravado demora, vigia não).
+                            on_activity=vigia.pulso,
+                        )
+                    finally:
+                        progresso_bytes.concluir(tmp)  # sai da conta do anel do Atalho
             if rede_presa and sem_rede is not None:
                 sem_rede.release()
                 rede_presa = False

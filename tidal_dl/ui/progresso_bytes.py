@@ -42,6 +42,14 @@ def registrar(chave: str, baixado: int, total: int | None) -> None:
         return  # dado estranho nunca pode atrapalhar o download
     with _trava:
         _faixas[str(chave)] = (feitos, esperado if esperado and esperado > 0 else None)
+    # Bytes fluindo alimentam a linha viva do áudio/vídeo (stall
+    # e ``sem resposta`` contam do último byte, também no paralelo).
+    try:
+        from tidal_dl.auxiliares.demora import registrar_bytes_etapa
+
+        registrar_bytes_etapa()
+    except Exception:
+        pass
 
 
 def concluir(chave: str) -> None:

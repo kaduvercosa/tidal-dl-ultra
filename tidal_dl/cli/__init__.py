@@ -2440,8 +2440,9 @@ async def _async_main_com_demora(argv: Optional[list[str]] = None) -> int:
     duplicates, cleanup, doctor, tags, lyrics, sync, watch, hooks,
     login, fila, retry, download...); os waits conhecidos de dentro
     (retry/429, letras, capa, MusicBrainz, travas) instrumentam os
-    próprios pontos e agregam no mesmo aviso. Resumo de esperas
-    >= 30 s sai no fim, mesmo com ``SystemExit`` do comando.
+    próprios pontos e agregam na mesma linha viva. Sem resumo
+    de esperas no fim (spam permanente eliminado): a viva já
+    nomeou etapa/provedor/tempo durante a espera.
     """
     from tidal_dl.auxiliares.demora import vigia_padrao, vigiar_async
 
@@ -2462,6 +2463,9 @@ async def _async_main_com_demora(argv: Optional[list[str]] = None) -> int:
             servico="Tidal" if comando in ("dl", "download", "fun", "lucky") else "",
             motivo="usuario" if aguardando else "processando",
             aguardando_usuario=aguardando,
+            # Modo é fundo: não rouba a tela da etapa (capa/letra/
+            # áudio) nem infla a contagem de esperas do agregado.
+            fundo=True,
         ):
             return await _async_main(argv)
     finally:
