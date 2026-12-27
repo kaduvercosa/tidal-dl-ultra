@@ -3603,11 +3603,18 @@ class Downloader:
     def _faltas_existente(self, caminho: str) -> list[str]:
         """O que falta num existente p/ estar completo (capa/letra).
 
-        Só o que a configuração pede: capa embutida com ``embed_art``
-        e letra com ``lyrics`` (tag ou sidecar .lrc/.ttml ao lado).
-        Leitura que falha não inventa falta (devolve o que provou).
+        Só o que a configuração pede, por destino: capa embutida com
+        ``embed_art`` e letra nos destinos formato/local pedidos
+        (embutida e/ou sidecar .lrc/.ttml). Letra plana com
+        ``only_synced_lyrics`` não prova completude. Leitura que falha
+        não inventa falta (devolve o que provou).
         """
         faltas: list[str] = []
+
+        def _add(falta: str) -> None:
+            if falta not in faltas:
+                faltas.append(falta)
+
         try:
             from tidal_dl.tags.sessao import abrir_audio
 
@@ -3615,21 +3622,317 @@ class Downloader:
         except Exception:
             return faltas
         if self.settings.embed_art and not aberto.capas:
-            faltas.append("sem capa embutida")
+            _add("sem capa embutida")
         if self.settings.lyrics:
-            letra = str(aberto.primeiro("LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS") or "")
-            raiz = os.path.splitext(caminho)[0]
-            sidecar = any(os.path.isfile(raiz + ext) for ext in (".lrc", ".ttml"))
-            if not letra and not sidecar:
-                faltas.append("sem letra")
-            elif (
-                letra and not sidecar and lyr.so_sincronizada(self.settings) and not lyr.tem_sincronia(letra)
-            ):
-                # Letra plana existente não prova completude: o lyrics
-                # troca por sincronizada do provedor (sem apagar se não
-                # achar); aqui só nomeia a falta, sem baixar de novo.
-                faltas.append("letra sem sincronia")
+            try:
+                destinos = lyr.destinos_de_settings(self.settings)
+            except Exception:
+                destinos = None
+            if destinos is not None:
+                letra = str(aberto.primeiro("LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS") or "")
+                ttml_tag = str(aberto.primeiro("LYRICS_TTML") or "")
+                raiz = os.path.splitext(caminho)[0]
+                so_sync = lyr.so_sincronizada(self.settings)
+                if destinos.lrc_embutida or destinos.ttml_embutida:
+                    if not letra and not ttml_tag:
+                        _add("sem letra")
+                    elif so_sync and not lyr.tem_sincronia(letra) and not lyr.ttml_tem_tempos(ttml_tag):
+                        _add("letra sem sincronia")
+                for arquivo, rotulo in (
+                    (destinos.lrc_arquivo, ".lrc"),
+                    (destinos.ttml_arquivo, ".ttml"),
+                ):
+                    if not arquivo:
+                        continue
+                    sidecar = raiz + rotulo
+                    if not os.path.isfile(sidecar):
+                        _add(f"sem {rotulo}")
+                    elif so_sync:
+                        try:
+                            with open(sidecar, encoding="utf-8", errors="replace") as handle:
+                                conteudo = handle.read(65536)
+                        except OSError:
+                            conteudo = ""
+                        sincronizado = (
+                            lyr.ttml_tem_tempos(conteudo)
+                            if rotulo == ".ttml"
+                            else lyr.tem_sincronia(conteudo)
+                        )
+                        if not sincronizado:
+                            _add("letra sem sincronia")
         return faltas
+
+    async def _completar_existente(
+        self,
+        track: Track,
+        album: Album,
+        caminho: str,
+        faltas: list[str],
+        *,
+        capa_tarefa: Optional[asyncio.Task] = None,
+        cover: Optional[bytes] = None,
+        cover_source: Optional[str] = None,
+    ) -> tuple[list[str], list[str]]:
+        """Completa capa/letra que faltam num existente, sem rebaixar.
+
+        Capa (busca única do álbum, cache) e letra (mesma cascata do
+        download, UPC/ISRC, tradução do provedor primeiro e Google
+        opt-in por último) correm em paralelo; a gravação é uma só,
+        preservando tags/COMMENT e letra boa. Devolve
+        ``(completadas, restantes)``; falha auxiliar nunca derruba o
+        download (o existente continua válido, a falta é nomeada).
+        """
+        quer_capa = "sem capa embutida" in faltas
+        quer_letra = any(f != "sem capa embutida" for f in faltas)
+        if not quer_capa and not quer_letra:
+            return [], list(faltas)
+
+        async def _buscar_capa() -> tuple:
+            if cover:
+                return cover, cover_source or COVER_SOURCE_TIDAL
+            if capa_tarefa is not None:
+                return await self._aguardar_capa(capa_tarefa)
+            return await self._capa_com_origem(album, self.settings.embedded_art_size, track=track)
+
+        async def _buscar_letra() -> Any:
+            async with vigiar_async("buscando letra", item=str(track.title or "")) as espera:
+                data = await self.api.get_lyrics(track.id)
+                return await self._letras.buscar(
+                    resposta_tidal=data,
+                    artist=track.artist_names,
+                    title=track.title,
+                    album=album.full_title,
+                    isrc=track.isrc,
+                    duration=track.duration,
+                    fallback=self.settings.lyrics_fallback,
+                    on_provider=lambda fonte: espera.atualizar(servico=str(fonte or "")),
+                    upc=getattr(album, "upc", "") or "",
+                )
+
+        tarefas: dict[str, asyncio.Task] = {}
+        if quer_capa:
+            tarefas["capa"] = asyncio.ensure_future(self._com_aux(_buscar_capa))
+        if quer_letra:
+            tarefas["letra"] = asyncio.ensure_future(self._com_aux(_buscar_letra))
+        capa_bytes, capa_origem, resultado = None, COVER_SOURCE_TIDAL, None
+        for nome, tarefa in tarefas.items():
+            try:
+                achado = await tarefa
+            except FATAL:
+                raise
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.debug("completar existente: %s indisponível", nome, exc_info=True)
+                continue
+            if nome == "capa" and achado:
+                capa_bytes, capa_origem = achado
+            elif nome == "letra":
+                resultado = achado
+
+        def _gravar() -> tuple[list[str], list[str]]:
+            from tidal_dl.letras.lyrics_cmd import write_lyrics
+            from tidal_dl.tags.comentario import atualizar_comentario
+            from tidal_dl.tags.sessao import abrir_audio
+
+            completadas: list[str] = []
+            restantes: list[str] = []
+            aberto = abrir_audio(caminho)
+            letra_atual = str(aberto.primeiro("LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS") or "")
+            ttml_atual = str(aberto.primeiro("LYRICS_TTML") or "")
+            bilingue_atual = str(aberto.primeiro("LYRICS_BILINGUAL") or "") in ("1", "true", "True")
+            comentario_atual = list(aberto.tags.get("COMMENT") or [])
+            marca_auto = lyr.tem_marca_traducao_automatica(" ".join(comentario_atual))
+            if quer_capa:
+                if capa_bytes:
+                    try:
+                        from ultra_core.tags import gravar_tags
+
+                        tamanho = metadata._tamanho_legivel(len(capa_bytes))
+                        solicitada = self.settings.embedded_art_size
+                        if solicitada:
+                            rotulo = (
+                                f"{solicitada}x{solicitada}" if str(solicitada).isdigit() else str(solicitada)
+                            )
+                            tamanho += f" | Solicitada: {rotulo}"
+                        gravar_tags(
+                            caminho,
+                            {
+                                metadata.COVER_SOURCE_TAG: capa_origem or COVER_SOURCE_TIDAL,
+                                "COMMENT": atualizar_comentario(
+                                    comentario_atual,
+                                    servico="Tidal",
+                                    capa=capa_origem or COVER_SOURCE_TIDAL,
+                                    capa_embutida=tamanho,
+                                ),
+                            },
+                            capa=capa_bytes,
+                            vocabulario=metadata.vocabulario_tidal(),
+                        )
+                        completadas.append("capa")
+                    except Exception:
+                        logger.debug("completar existente: capa não gravou", exc_info=True)
+                        restantes.append("sem capa embutida")
+                else:
+                    restantes.append("sem capa embutida")
+            if quer_letra:
+                destinos = lyr.destinos_de_settings(self.settings)
+                plain = str(getattr(resultado, "plain", "") or "")
+                synced = str(getattr(resultado, "lrc", "") or "")
+                ttml = str(getattr(resultado, "ttml", "") or "")
+                campo = str(getattr(resultado, "campo_traducao", "") or "")
+                texto_campo = str(getattr(resultado, "texto_traducao", "") or "")
+                fonte = str(getattr(resultado, "source", "") or "")
+                idioma = str(getattr(resultado, "language", "") or "unknown")
+                bilingue = bool(getattr(resultado, "bilingual", False))
+                automatica = bool(getattr(resultado, "traducao_automatica", False))
+                if lyr.so_sincronizada(self.settings) and not synced:
+                    plain = ""
+                    if not lyr.ttml_tem_tempos(ttml):
+                        ttml = ""
+                    campo = texto_campo = ""
+                elif lyr.so_sincronizada(self.settings) and not lyr.ttml_tem_tempos(ttml):
+                    ttml = ""
+                # Bilíngue humana existente não sai por automática nem
+                # por monolíngue; automática só sai por bilíngue.
+                humana = bool(bilingue and not automatica and (plain or synced or ttml))
+                preserva = not bilingue_atual or (bilingue if marca_auto else humana)
+                raiz = os.path.splitext(caminho)[0]
+                # MP3 com vários USLT: completar não substitui a
+                # principal (outros idiomas ficam; devin #180).
+                multi_uslt = False
+                if caminho.lower().endswith(".mp3"):
+                    try:
+                        multi_uslt = (
+                            sum(
+                                1
+                                for q in aberto.audio.tags.getall("USLT")
+                                if str(q.desc or "") != "UNSYNCEDLYRICS"
+                            )
+                            > 1
+                        )
+                    except Exception:
+                        multi_uslt = False
+                escreve_embed = bool(
+                    destinos
+                    and destinos.lrc_embutida
+                    and (plain or synced)
+                    and not multi_uslt
+                    and (
+                        not letra_atual
+                        or (marca_auto and humana)
+                        or (not lyr.tem_sincronia(letra_atual) and synced and preserva)
+                    )
+                )
+                escreve_ttml_embed = bool(
+                    destinos
+                    and destinos.ttml_embutida
+                    and ttml
+                    and (
+                        not ttml_atual
+                        or (not lyr.ttml_tem_tempos(ttml_atual) and lyr.ttml_tem_tempos(ttml) and preserva)
+                    )
+                )
+                escreve_lrc = bool(
+                    destinos
+                    and destinos.lrc_arquivo
+                    and synced
+                    and (
+                        not os.path.isfile(raiz + ".lrc") or not lyr.tem_sincronia(_ler_texto(raiz + ".lrc"))
+                    )
+                )
+                escreve_ttml = bool(
+                    destinos
+                    and destinos.ttml_arquivo
+                    and ttml
+                    and (
+                        not os.path.isfile(raiz + ".ttml")
+                        or not lyr.ttml_tem_tempos(_ler_texto(raiz + ".ttml"))
+                    )
+                )
+                gravou = False
+                try:
+                    if escreve_embed or escreve_ttml_embed:
+                        write_lyrics(
+                            caminho,
+                            plain if escreve_embed else "",
+                            synced if escreve_embed else "",
+                            fonte,
+                            idioma,
+                            bilingue,
+                            automatica,
+                            ttml=ttml if escreve_ttml_embed else ttml_atual,
+                            campo_traducao=campo if escreve_embed else "",
+                            texto_traducao=texto_campo if escreve_embed else "",
+                            ttml_arquivo=bool(escreve_ttml or os.path.isfile(raiz + ".ttml")),
+                            gravar_principal=escreve_embed,
+                        )
+                        gravou = True
+                    if escreve_lrc:
+                        with open(raiz + ".lrc", "w", encoding="utf-8") as handle:
+                            handle.write(lyr.conteudo_arquivo_lrc(synced, fonte, idioma, automatica))
+                        gravou = True
+                    if escreve_ttml:
+                        with open(raiz + ".ttml", "w", encoding="utf-8") as handle:
+                            handle.write(ttml if ttml.endswith("\n") else ttml + "\n")
+                        gravou = True
+                except Exception:
+                    logger.debug("completar existente: letra não gravou", exc_info=True)
+                    gravou = False
+                if gravou:
+                    completadas.append("letra")
+                else:
+                    restantes.extend(f for f in faltas if f != "sem capa embutida")
+            return completadas, restantes
+
+        def _ler_texto(caminho_texto: str) -> str:
+            try:
+                with open(caminho_texto, encoding="utf-8", errors="replace") as handle:
+                    return handle.read(65536)
+            except OSError:
+                return ""
+
+        try:
+            return await asyncio.to_thread(_gravar)
+        except FATAL:
+            raise
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.debug("completar existente falhou", exc_info=True)
+            return [], list(faltas)
+
+    async def _completar_existentes_album(self, album: Album, tracks: list, pasta: str) -> list[str]:
+        """Completa capa/letra das faixas existentes do álbum (banco).
+
+        Devolve linhas concisas só das que estavam incompletas.
+        """
+        multi = album.number_of_volumes > 1
+        alvos = []
+        for track in tracks:
+            base = self.track_basename(track, album, multi_disc=multi)
+            caminho = self._existing(self._pasta_faixa(pasta, track, multi), base, track.id)
+            if caminho:
+                faltas = self._faltas_existente(caminho)
+                if faltas:
+                    alvos.append((track, caminho, faltas))
+        if not alvos:
+            return []
+        desfechos = await asyncio.gather(
+            *(self._completar_existente(track, album, caminho, faltas) for track, caminho, faltas in alvos)
+        )
+        linhas = []
+        for (track, _caminho, faltas), (completadas, restantes) in zip(alvos, desfechos, strict=True):
+            if completadas and not restantes:
+                linhas.append(f"{track.full_title}: completado {' + '.join(completadas)}")
+            elif completadas:
+                linhas.append(
+                    f"{track.full_title}: completado {' + '.join(completadas)}"
+                    f" · ainda falta {', '.join(restantes)}"
+                )
+            else:
+                linhas.append(f"{track.full_title}: incompleto {', '.join(restantes or faltas)}")
+        return linhas
 
     async def _download_one_inner(
         self,
@@ -3711,17 +4014,31 @@ class Downloader:
                     # arquivo (probe), não pela configurada.
                     qualidade_existente = garantir_qualidade(result)
                     # Desenho do qobuz: ``Pulando: arquivo (Já existe ·
-                    # qualidade real)``; existente incompleto (sem capa
-                    # embutida pedida e/ou sem letra) ganha ramo Estado
-                    # dizendo o que falta -- arquivo existente não prova
-                    # completude e o incompleto não passa em silêncio.
+                    # qualidade real)``; existente incompleto não prova
+                    # completude: capa/letra que faltam são completadas
+                    # agora (sem rebaixar) e o ramo Estado diz o desfecho
+                    # em linha concisa.
                     ui.skip(f"Pulando: {label} (Já existe · {rotulo_qualidade_faixa(result)})")
                     faltas = self._faltas_existente(found)
                     if faltas:
-                        ui.detail(
-                            f"└─ Estado  existente incompleto: {', '.join(faltas)}"
-                            " · complete com `tidal-dl tags`/`tidal-dl lyrics`"
+                        completadas, restantes = await self._completar_existente(
+                            track,
+                            album,
+                            found,
+                            faltas,
+                            capa_tarefa=capa_tarefa,
+                            cover=cover,
+                            cover_source=cover_source,
                         )
+                        if completadas and not restantes:
+                            ui.detail(f"└─ Estado  completado: {' + '.join(completadas)}")
+                        elif completadas:
+                            ui.detail(
+                                f"└─ Estado  completado: {' + '.join(completadas)}"
+                                f" · ainda falta: {', '.join(restantes)}"
+                            )
+                        else:
+                            ui.detail(f"└─ Estado  existente incompleto: {', '.join(restantes or faltas)}")
                     if renomear_qualidade:
                         result.path = self._renomear_faixa_qualidade(track, album, found, qualidade_existente)
                     return result
@@ -5020,12 +5337,18 @@ class Downloader:
                 # ligado depois, ou falha da rodada anterior), sem
                 # baixar nem retaguear o áudio.
                 pasta_prev = prev if prev and os.path.isdir(prev) else final_dir
+                linhas_completude: list[str] = []
                 if os.path.isdir(pasta_prev):
                     result.folder = pasta_prev
                     await self._salvar_canvas(pasta_prev, album)
+                    # Existente no banco não prova completude: capa/
+                    # letra que faltam entram agora, sem rebaixar.
+                    linhas_completude = await self._completar_existentes_album(album, tracks, pasta_prev)
                 ui.skip(
                     f"Pulando: {album.album_artist} - {album.full_title} (já existe: {prev or 'sem caminho'})"
                 )
+                for linha in linhas_completude:
+                    ui.detail(f"└─ Estado  {linha}")
                 result.skipped = True
                 total = len(tracks) + len(videos) or album.number_of_tracks
                 _emitir_concluido(
@@ -5844,6 +6167,21 @@ class Downloader:
                 if pasta_album and os.path.isdir(pasta_album):
                     await self._salvar_canvas(pasta_album, album)
                 ui.skip(f"Pulando: {track.artist_names} - {track.full_title} (já existe: {previous})")
+                if previous and os.path.isfile(previous):
+                    faltas = self._faltas_existente(previous)
+                    if faltas:
+                        completadas, restantes = await self._completar_existente(
+                            track, album, previous, faltas
+                        )
+                        if completadas and not restantes:
+                            ui.detail(f"└─ Estado  completado: {' + '.join(completadas)}")
+                        elif completadas:
+                            ui.detail(
+                                f"└─ Estado  completado: {' + '.join(completadas)}"
+                                f" · ainda falta: {', '.join(restantes)}"
+                            )
+                        else:
+                            ui.detail(f"└─ Estado  existente incompleto: {', '.join(restantes or faltas)}")
                 result.skipped = True
                 pasta = (
                     os.path.dirname(previous)

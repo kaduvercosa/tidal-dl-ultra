@@ -1257,7 +1257,7 @@ def _json_autenticidade(genuinidade: Any) -> Any:
 
 def _imprimir_json(dados: Any) -> None:
     # print() direto: a saída tem de ser só o JSON, mesmo com --quiet
-    print(json.dumps(dados, ensure_ascii=False, indent=2, default=str))
+    print(json.dumps(dados, ensure_ascii=False, indent=2, default=str), flush=True)
 
 
 def _analisar_arquivo(

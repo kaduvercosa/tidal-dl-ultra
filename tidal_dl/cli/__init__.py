@@ -2337,7 +2337,7 @@ def _configurar_demora_da_cli(argv: list[str]) -> Any:
     )
 
     def _evento(dados: dict) -> None:
-        print(json.dumps(dados, ensure_ascii=False), file=sys.stderr)
+        print(json.dumps(dados, ensure_ascii=False), file=sys.stderr, flush=True)
 
     return configurar_demora(
         # off do ambiente vale mesmo se o vigia já nasceu ativo neste
@@ -3043,7 +3043,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     }
                     if getattr(args, "fix", False):
                         saida["correcoes"] = [vars(f) for f in fixes]
-                    print(json.dumps(saida, ensure_ascii=False, indent=2))
+                    print(json.dumps(saida, ensure_ascii=False, indent=2), flush=True)
                     return 1 if any(r.level == doctor.FAIL for r in results) else 0
                 codigo = doctor.render(results)
                 if getattr(args, "fix", False):

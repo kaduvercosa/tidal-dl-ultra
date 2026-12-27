@@ -52,11 +52,13 @@ async def run_smoke(query: str) -> int:
         creds = store.load()
     except Exception as exc:
         print(
-            f"Não consegui ler o login local: {type(exc).__name__}. Rode `tidal-dl login`.", file=sys.stderr
+            f"Não consegui ler o login local: {type(exc).__name__}. Rode `tidal-dl login`.",
+            file=sys.stderr,
+            flush=True,
         )
         return 1
     if creds is None:
-        print("Nenhum login salvo. Rode `tidal-dl login` primeiro.", file=sys.stderr)
+        print("Nenhum login salvo. Rode `tidal-dl login` primeiro.", file=sys.stderr, flush=True)
         return 1
 
     http = create_client(
@@ -69,26 +71,27 @@ async def run_smoke(query: str) -> int:
     try:
         results = await api.search(query)
         search_items = _search_resources(results)
-        print(f"Busca v2: {len(search_items)} recurso(s) de resultado")
+        print(f"Busca v2: {len(search_items)} recurso(s) de resultado", flush=True)
         if not search_items:
-            print("A busca respondeu sem recursos; não há IDs para consultar.")
+            print("A busca respondeu sem recursos; não há IDs para consultar.", flush=True)
             return 0
 
         root = search_items[0]
         for name, fetch in (("albums", api.get_album), ("tracks", api.get_track)):
             identifiers = _relationship_ids(root, name)
             if not identifiers:
-                print(f"{name}: nenhum ID retornado")
+                print(f"{name}: nenhum ID retornado", flush=True)
                 continue
             document = await fetch(identifiers[0])
             resource = _single_resource(document)
             if resource is None:
-                print(f"{name}: resposta sem recurso")
+                print(f"{name}: resposta sem recurso", flush=True)
                 continue
             title: Any = resource.attributes.get("title") or "(sem título)"
-            print(f"{name}: {resource.id} — {title}")
+            print(f"{name}: {resource.id} — {title}", flush=True)
         print(
-            "Smoke test concluído. Os endpoints de catálogo usaram somente GET; nenhum download foi iniciado."
+            "Smoke test concluído. Os endpoints de catálogo usaram somente GET; nenhum download foi iniciado.",
+            flush=True,
         )
         return 0
     finally:
@@ -102,7 +105,7 @@ def main() -> int:
     try:
         return asyncio.run(run_smoke(args.query))
     except Exception as exc:
-        print(f"Smoke test TIDAL v2 falhou: {type(exc).__name__}: {exc}", file=sys.stderr)
+        print(f"Smoke test TIDAL v2 falhou: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return 1
 
 
