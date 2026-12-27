@@ -6031,11 +6031,14 @@ class Downloader:
         # Ordem total registrada antes do pool: banner espera a
         # posição anterior mesmo sem etapa dela ainda.
         events.registrar_itens(work, "album", album.id, itens_registro)
-        if jobs:
-            await self._aguardar_capa_antes_audio(capa_finalizador, album)
         inicio_album = time.monotonic()
         try:
             with progress.sigint_guard():
+                if jobs:
+                    # Dentro do mesmo try/guard dos jobs: Ctrl+C na
+                    # espera da capa deixa [INCOMPLETE] p/ o retry,
+                    # nunca [IN PROGRESS] invisível (devin PR #184).
+                    await self._aguardar_capa_antes_audio(capa_finalizador, album)
                 feitos = await self._rodar_jobs(jobs, _executar_job)
         except BaseException:
             progress.abort_event.set()
@@ -6910,6 +6913,9 @@ class Downloader:
             grupos_album.setdefault(faixa_grupo.album_id, []).append(faixa_grupo)
         capas_album: dict[Any, asyncio.Task] = {}
         capas_finalizadores: dict[Any, asyncio.Task] = {}
+        # Liberação do áudio por álbum: prazo e aviso uma vez só,
+        # mesmo com faixas chegando à espera em momentos diferentes.
+        capas_liberacao: dict[Any, asyncio.Task] = {}
 
         async def _one(index: int, item: Track) -> TrackResult:
             album = await self._album_for(item)
@@ -7010,9 +7016,16 @@ class Downloader:
                 cover, cover_source = None, COVER_SOURCE_TIDAL
                 numero_continuo, total_tag = None, None
             if precisa_capa:
-                # Capa do álbum primeiro (uma espera por álbum; as
-                # próximas faixas dele já encontram a tarefa pronta).
-                await self._aguardar_capa_antes_audio(capas_finalizadores.get(album.id), album)
+                # Capa do álbum primeiro: liberação compartilhada
+                # por álbum (prazo/aviso únicos; faixa seguinte não
+                # ganha prazo novo pela mesma capa, devin PR #184).
+                liberacao = capas_liberacao.get(album.id)
+                if liberacao is None:
+                    liberacao = asyncio.ensure_future(
+                        self._aguardar_capa_antes_audio(capas_finalizadores.get(album.id), album)
+                    )
+                    capas_liberacao[album.id] = liberacao
+                await asyncio.shield(liberacao)
             return await self._download_one_com_report(
                 item,
                 album,
