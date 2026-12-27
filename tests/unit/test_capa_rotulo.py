@@ -47,10 +47,7 @@ def test_faixa_avulsa_nao_espera_capa_nem_avisa_reuso(tmp_path, capsys):
     assert "Capa" in comentario and "Tidal" in comentario
 
 
-def test_aguardar_capa_antes_audio_prazo_e_falha(tmp_path, monkeypatch, capsys):
-    import tidal_dl.downloads.downloader as dl_mod
-
-    monkeypatch.setattr(dl_mod, "PRAZO_CAPA_ANTES_AUDIO_S", 0.05)
+def test_aguardar_capa_antes_audio_espera_ate_o_fim_e_tolera_falha(tmp_path, capsys):
     sc = Scenario(tmp_path, tracks=1, og_cover=False)
     downloader = sc.downloader()
 
@@ -63,12 +60,11 @@ def test_aguardar_capa_antes_audio_prazo_e_falha(tmp_path, monkeypatch, capsys):
 
         tarefa = asyncio.ensure_future(capa_lenta())
         await downloader._aguardar_capa_antes_audio(tarefa, None)
-        ordem.append("audio")  # prazo venceu: áudio não fica refém
-        await tarefa
+        ordem.append("audio")
         return ordem
 
-    assert run(cenario()) == ["audio", "capa"]
-    assert "áudio começou sem esperar" in capsys.readouterr().out
+    assert run(cenario()) == ["capa", "audio"]
+    assert "sem esperar" not in capsys.readouterr().out
 
     async def cenario_falha():
         async def capa_falha():
@@ -78,6 +74,25 @@ def test_aguardar_capa_antes_audio_prazo_e_falha(tmp_path, monkeypatch, capsys):
         await downloader._aguardar_capa_antes_audio(tarefa, None)  # não derruba
 
     run(cenario_falha())
+
+
+def test_capa_apple_lenta_cai_na_do_tidal_antes_do_audio(tmp_path, monkeypatch, capsys):
+    import tidal_dl.downloads.downloader as dl_mod
+
+    buscas = []
+
+    async def apple_lenta(**kwargs):
+        buscas.append(1)
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(dl_mod, "PRAZO_CAPA_APPLE_S", 0.05)
+    monkeypatch.setattr(dl_mod, "get_apple_hq_cover", apple_lenta)
+    sc = Scenario(tmp_path, tracks=3, og_cover=True)
+    res = run(sc.downloader().download_album(10))
+    out = capsys.readouterr().out
+    assert res.ok
+    assert len(buscas) == 1  # desistiu uma vez, ninguém repete a busca
+    assert out.index("usando a do Tidal") < out.index("Capa do álbum reutilizada") < out.index("Song1")
 
 
 def test_album_info_capa_antes_das_faixas(tmp_path, capsys):

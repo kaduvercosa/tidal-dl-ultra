@@ -141,9 +141,9 @@ from tidal_dl.ui import progresso_bytes, selecao
 
 logger = logging.getLogger(__name__)
 # Capa primeiro: o áudio só larga depois de a capa resolver (e a
-# informação dela sair), mas capa demorada não trava o lote --
-# vencido este prazo nomeado, o áudio começa e a busca segue.
-PRAZO_CAPA_ANTES_AUDIO_S = 30.0
+# informação dela sair). Para não demorar, o prazo vale para a Apple
+# (busca + download): vencido, entra a capa do Tidal.
+PRAZO_CAPA_APPLE_S = 15.0
 
 AUDIO_EXTENSIONS = (".flac", ".m4a", ".mp3")
 FFMPEG_TIMEOUT = 120
@@ -2065,7 +2065,15 @@ class Downloader:
         async with self._apple_locks.setdefault(album.id, asyncio.Lock()):
             if album.id in self._apple_cache:
                 return self._apple_cache[album.id]
-            return await self._capa_apple_buscar(album, track, faixas)
+            try:
+                return await asyncio.wait_for(
+                    self._capa_apple_buscar(album, track, faixas), timeout=PRAZO_CAPA_APPLE_S
+                )
+            except asyncio.TimeoutError:
+                # Desiste de vez neste álbum: as faixas não repetem a busca.
+                self._apple_cache[album.id] = None
+                ui.warn(f"Capa Apple passou de {PRAZO_CAPA_APPLE_S:g}s; usando a do Tidal")
+                return None
 
     async def _capa_apple_buscar(
         self, album: Album, track: Optional[Track] = None, faixas: Optional[list] = None
@@ -2170,17 +2178,13 @@ class Downloader:
         """Capa primeiro: espera o finalizador antes do áudio.
 
         A informação da capa (``Capa salva``/reuso, uma vez) sai
-        antes da largada; falha não derruba e demora além de
-        ``PRAZO_CAPA_ANTES_AUDIO_S`` avisa uma vez e libera o áudio
-        (a busca segue em paralelo e entra nas tags). A linha viva
-        da demora já vem da busca (``buscando capa``).
+        antes da largada; falha não derruba. A demora é limitada na
+        origem (``PRAZO_CAPA_APPLE_S`` e os timeouts HTTP do Tidal).
         """
         if finalizador is None or finalizador.done():
             return
         try:
-            await asyncio.wait_for(asyncio.shield(finalizador), timeout=PRAZO_CAPA_ANTES_AUDIO_S)
-        except asyncio.TimeoutError:
-            ui.warn(f"Capa: demorou mais de {PRAZO_CAPA_ANTES_AUDIO_S:g}s; áudio começou sem esperar")
+            await asyncio.shield(finalizador)
         except asyncio.CancelledError:
             raise
         except Exception:
