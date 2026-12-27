@@ -58,6 +58,11 @@ class Segment:
     url: str
     sequence: int
     key: Optional[Key] = None
+    # Faixa de bytes (início, fim inclusivo) do #EXT-X-BYTERANGE: o
+    # segmento é um pedaço de um MP4 único no CDN, buscado com Range
+    # como no app -- sem isto, cada segmento baixaria o arquivo
+    # inteiro e a concatenação duplicaria o vídeo.
+    byte_range: Optional[tuple[int, int]] = None
 
 
 @dataclass(frozen=True)
@@ -96,6 +101,7 @@ class Variant:
 class MediaPlaylist:
     segments: list[Segment] = field(default_factory=list)
     init_url: Optional[str] = None
+    init_byte_range: Optional[tuple[int, int]] = None  # BYTERANGE do EXT-X-MAP
     is_fragmented: bool = False
     variant: Optional[Variant] = None  # variante escolhida (qualidade real)
 
@@ -184,11 +190,26 @@ def _iv_from_hex(raw: str) -> bytes:
     return iv
 
 
+def _byterange(bruto: str) -> tuple[int, Optional[int]]:
+    """``length[@offset]`` do HLS -> ``(comprimento, offset|None)``."""
+    comprimento, _, offset = str(bruto).strip().partition("@")
+    try:
+        tamanho = int(comprimento)
+        inicio = int(offset) if offset else None
+    except ValueError as exc:
+        raise DownloadError(f"BYTERANGE HLS inválido: {bruto!r}") from exc
+    if tamanho <= 0 or (inicio is not None and inicio < 0):
+        raise DownloadError(f"BYTERANGE HLS inválido: {bruto!r}")
+    return tamanho, inicio
+
+
 def parse_media_playlist(text: str, base_url: str) -> MediaPlaylist:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     playlist = MediaPlaylist()
     current_key: Optional[Key] = None
     sequence = 0
+    proxima_faixa: Optional[tuple[int, Optional[int]]] = None
+    fim_anterior: dict[str, int] = {}
     for line in lines:
         if line.startswith("#EXT-X-MEDIA-SEQUENCE"):
             try:
@@ -196,10 +217,24 @@ def parse_media_playlist(text: str, base_url: str) -> MediaPlaylist:
             except (IndexError, ValueError):
                 pass
         elif line.startswith("#EXT-X-MAP"):
-            uri = _parse_attrs(line.split(":", 1)[1]).get("URI", "")
+            attrs = _parse_attrs(line.split(":", 1)[1])
+            uri = attrs.get("URI", "")
             if uri:
-                playlist.init_url = uri if uri.startswith("http") else urljoin(base_url, uri)
+                init_url = uri if uri.startswith("http") else urljoin(base_url, uri)
+                faixa = None
+                if attrs.get("BYTERANGE"):
+                    tamanho, inicio = _byterange(attrs["BYTERANGE"])
+                    inicio = inicio if inicio is not None else 0
+                    faixa = (inicio, inicio + tamanho - 1)
+                if playlist.segments and (init_url != playlist.init_url or faixa != playlist.init_byte_range):
+                    # Init novo no meio: concatenar com o init antigo
+                    # geraria MP4 corrompido como sucesso.
+                    raise DownloadError("playlist HLS troca o segmento inicial no meio")
+                playlist.init_url = init_url
+                playlist.init_byte_range = faixa
                 playlist.is_fragmented = True
+        elif line.startswith("#EXT-X-BYTERANGE"):
+            proxima_faixa = _byterange(line.split(":", 1)[1] if ":" in line else "")
         elif line.startswith("#EXT-X-KEY"):
             attrs = _parse_attrs(line.split(":", 1)[1])
             method = attrs.get("METHOD", "NONE").upper()
@@ -211,7 +246,17 @@ def parse_media_playlist(text: str, base_url: str) -> MediaPlaylist:
                 current_key = Key(method, uri if uri.startswith("http") else urljoin(base_url, uri), iv)
         elif not line.startswith("#"):
             url = line if line.startswith("http") else urljoin(base_url, line)
-            playlist.segments.append(Segment(url, sequence, current_key))
+            faixa = None
+            if proxima_faixa is not None:
+                tamanho, inicio = proxima_faixa
+                if inicio is None:
+                    # Sem offset: continua de onde o segmento anterior
+                    # da MESMA URL parou (regra do HLS/app).
+                    inicio = fim_anterior.get(url, -1) + 1
+                faixa = (inicio, inicio + tamanho - 1)
+                fim_anterior[url] = faixa[1]
+                proxima_faixa = None
+            playlist.segments.append(Segment(url, sequence, current_key, faixa))
             sequence += 1
     if not playlist.is_fragmented and any(
         segment.url.rsplit("?", 1)[0].endswith((".m4s", ".mp4", ".cmfv", ".cmfa"))
@@ -251,15 +296,42 @@ async def _get_text(api_http: Any, url: str) -> str:
     return response.content.decode("utf-8", errors="replace")
 
 
-async def _get_bytes(api_http: Any, url: str, on_activity: Optional[Callable[[], None]] = None) -> bytes:
-    async with api_http.stream(url) as response:
+async def _get_bytes(
+    api_http: Any,
+    url: str,
+    on_activity: Optional[Callable[[], None]] = None,
+    byte_range: Optional[tuple[int, int]] = None,
+) -> bytes:
+    """Bytes do segmento/chave/init, íntegros ou erro repetível.
+
+    Sem compressão de transporte (``Accept-Encoding: identity``, como
+    no app) e sem Authorization p/ o CDN. Com faixa de bytes, pede
+    ``Range`` e exige 206 exato; 200 só vale fatiando localmente.
+    ``Content-Length`` divergente/corpo vazio não vira segmento.
+    """
+    headers = {"Accept-Encoding": "identity"}
+    if byte_range is not None:
+        headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
+    pedacos: list[bytes] = []
+    recebidos = 0
+    async with api_http.stream(url, headers=headers) as response:
         if response.status in (401, 403, 404, 451):
             raise PermanentDownloadError(f"HTTP {response.status} em segmento HLS")
         if response.status >= 400:
             raise DownloadError(f"HTTP {response.status} em segmento HLS")
-        pedacos: list[bytes] = []
+        cabecalhos = {str(k).lower(): str(v) for k, v in (getattr(response, "headers", {}) or {}).items()}
+        if byte_range is not None and response.status == 206:
+            casamento = re.fullmatch(
+                r"bytes (\d+)-(\d+)/(\d+|\*)", cabecalhos.get("content-range", "").strip().lower()
+            )
+            if not casamento or (int(casamento.group(1)), int(casamento.group(2))) != byte_range:
+                raise DownloadError("CDN devolveu faixa de bytes diferente da pedida")
+        comprimento = cabecalhos.get("content-length", "")
+        esperado = int(comprimento) if comprimento.isdigit() else None
         async for chunk in response.iter_chunks(1 << 17):
-            pedacos.append(chunk)
+            if chunk:
+                pedacos.append(chunk)
+                recebidos += len(chunk)
             if on_activity is not None:
                 # Sinal de vida por chunk recebido: com limite de banda
                 # e janela paralela, segmento gravado demora e o vigia
@@ -268,10 +340,16 @@ async def _get_bytes(api_http: Any, url: str, on_activity: Optional[Callable[[],
             from tidal_dl import rede
 
             await rede.consumir(len(chunk))
-    if not pedacos:
+    if esperado is not None and recebidos != esperado:
+        raise DownloadError("segmento HLS truncado")
+    dados = pedacos[0] if len(pedacos) == 1 else b"".join(pedacos)
+    if byte_range is not None and response.status == 200:
+        dados = dados[byte_range[0] : byte_range[1] + 1]
+        if len(dados) != byte_range[1] - byte_range[0] + 1:
+            raise DownloadError("segmento HLS truncado")
+    if not dados:
         raise DownloadError("segmento HLS vazio")
-    # join de uma vez: sem bytearray + cópia bytes() do segmento inteiro.
-    return pedacos[0] if len(pedacos) == 1 else b"".join(pedacos)
+    return dados
 
 
 async def resolve_media_playlist(api_http: Any, top_url: str, quality: str = "HIGH") -> MediaPlaylist:
@@ -347,7 +425,7 @@ async def download_hls(
             return key_cache[key.uri]
 
     async def one_segment(segment: Segment) -> bytes:
-        raw = await _get_bytes(api_http, segment.url, on_activity)
+        raw = await _get_bytes(api_http, segment.url, on_activity, segment.byte_range)
         if segment.key is None or segment.key.method == "NONE":
             return raw
         if segment.key.method != "AES-128":
@@ -431,7 +509,7 @@ async def _baixar_hls_aberto(
     gravado = 0
     with open(dest_path, "wb") as output:
         if playlist.init_url:
-            init = await _get_bytes(api_http, playlist.init_url, on_activity)
+            init = await _get_bytes(api_http, playlist.init_url, on_activity, playlist.init_byte_range)
             await executores.rodar("escrita", _gravar, output, init, 0)
             gravado += len(init)
 

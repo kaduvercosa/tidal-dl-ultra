@@ -524,9 +524,19 @@ class Stream:
     # Dolby devolvido (manifest.resolve_stream). Codec ec-3 sozinho
     # não liga isto -- é EAC3 até prova em contrário.
     atmos: bool = False
-    # Bitrate real quando alguma fonte o informa (probe do arquivo);
-    # o manifesto, hoje, não o traz -- fica None, sem default.
+    # Bitrate real quando alguma fonte o informa (probe do arquivo ou
+    # ``bandwidth`` do MPD p/ codec com perda); sem fonte, fica None,
+    # sem default.
     bitrate_kbps: Optional[int] = None
+    # DASH SegmentBase: um MP4 único no CDN (init+segmentos são faixas
+    # de bytes do mesmo arquivo). Baixa em streaming com Range/retomada
+    # como o BTS -- nunca o arquivo inteiro residente como um segmento
+    # -- mas o remux fMP4->FLAC continua valendo (``is_dash``).
+    arquivo_unico: bool = False
+    # Faixa de bytes (início, fim inclusivo) por URL de ``urls``, quando
+    # o manifesto a declara (SegmentList ``mediaRange``/init ``range``);
+    # lista vazia ou item ``None`` = arquivo/segmento inteiro.
+    faixas_bytes: list[Optional[tuple[int, int]]] = field(default_factory=list)
 
     @property
     def is_flac(self) -> bool:

@@ -41,6 +41,14 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   real sondado (probe do arquivo acima de campo de playback), sem default
   inventado; AAC por bitrate do tier quando o probe não sabe, nunca
   bits/taxa PCM; Atmos só com sinal real, `ec-3` é EAC3, não Atmos.
+- **Manifesto/segmentos MP4 no CDN**: DASH como o app lê (`BaseURL`
+  resolvida, Representation de áudio de maior banda, template herdado
+  e identificadores formatados, `SegmentList`/`mediaRange`,
+  `SegmentBase` = MP4 único em streaming com Range); segmento/partes
+  com `Accept-Encoding: identity`, sem Authorization p/ o CDN e Range
+  validado (206 exato; ignorado volta p/ conexão única/fatia local);
+  HLS com `#EXT-X-BYTERANGE`. Qualidade do manifesto só real
+  (`audioSamplingRate`; `bandwidth` só codec com perda).
 - **Vídeo e mix**: `--so-videos`/`--sem-videos`, vídeo TS vira MP4 com
   remux em Python puro sem ffmpeg, URL de mix (`tidal.com/mix/<id>` e
   `browse/mix`) baixa como coleção com faixas e vídeos na ordem, numeração
