@@ -35,11 +35,11 @@ def _cover_de(pasta):
 
 
 def _open_sem_cover(monkeypatch):
-    """``open(cover.jpg, "wb")`` levanta EPERM; o resto abre normal."""
+    """Gravar a capa (temporário atômico) levanta EPERM; o resto abre."""
     abrir = builtins.open
 
     def falso(caminho, modo="r", *args, **kwargs):
-        if str(caminho).endswith("cover.jpg") and "w" in str(modo):
+        if "cover.jpg" in str(caminho) and "w" in str(modo):
             raise PermissionError(1, "Operation not permitted (simulado)")
         return abrir(caminho, modo, *args, **kwargs)
 
@@ -135,8 +135,8 @@ def test_album_normal_escrita_parcial_da_capa_nao_deixa_cover_truncado(tmp_path,
             raise OSError(28, "No space left on device (simulado)")
 
     def falso(caminho, modo="r", *args, **kwargs):
-        if str(caminho).endswith("cover.jpg") and "w" in str(modo):
-            abrir(caminho, modo, *args, **kwargs).close()  # cria o arquivo
+        if "cover.jpg" in str(caminho) and "w" in str(modo):
+            abrir(caminho, modo, *args, **kwargs).close()  # cria o temporário
             return EscritorQueFalha()
         return abrir(caminho, modo, *args, **kwargs)
 
