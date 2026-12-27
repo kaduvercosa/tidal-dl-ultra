@@ -978,6 +978,11 @@ class Downloader:
         # fora dos fluxos que já deduplicam (álbum normal) não disputa
         # os mesmos temporários/final em paralelo.
         self._video_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        # Complementação de existente serializada por caminho real:
+        # faixa repetida em playlist paralela encontra o mesmo arquivo
+        # incompleto nas duas ocorrências e gravaria capa/letra no
+        # lugar ao mesmo tempo (devin #181).
+        self._completar_locks: dict[str, asyncio.Lock] = {}
         self._cover_locks: dict[str, asyncio.Lock] = {}
         # cover.jpg solto: uma gravação por destino de cada vez
         # (playlist paralela, faixas do mesmo álbum) e falha de escrita
@@ -3208,6 +3213,31 @@ class Downloader:
                             # Sem registro p/ este ID, o MP4 pode ser de
                             # outra faixa homônima: não pula.
                             return caminho_real
+        # Nome com qualidade real ({quality_tag} etc.) só existe depois
+        # do probe: antes de baixar o nome calculado vem sem ela e não
+        # casa com o arquivo gravado. Com placeholder de qualidade no
+        # formato, a identidade (TIDALTRACKID) localiza o existente --
+        # sem prova de ID, nada é reutilizado.
+        formato = str(getattr(self.settings, "track_format", "") or "")
+        if track_id is not None and any(
+            placeholder in formato
+            for placeholder in ("{quality_tag}", "{quality}", "{format}", "{bit_depth}", "{sampling_rate}")
+        ):
+            for nome in sorted(nomes):
+                if not nome.lower().endswith((".flac", ".m4a", ".mp4")):
+                    continue
+                caminho_real = os.path.join(folder, nome)
+                try:
+                    if os.path.getsize(caminho_real) <= 0:
+                        continue
+                except OSError:
+                    continue
+                if self._identidade(caminho_real) == str(track_id):
+                    return caminho_real
+                if nome.lower().endswith(".mp4"):
+                    indice_mp4 = indice_mp4 if indice_mp4 is not None else self._indice_memoria(folder)
+                    if indice_mp4.get(str(track_id)) == nome:
+                        return caminho_real
         return None
 
     @staticmethod
@@ -3633,10 +3663,17 @@ class Downloader:
                 ttml_tag = str(aberto.primeiro("LYRICS_TTML") or "")
                 raiz = os.path.splitext(caminho)[0]
                 so_sync = lyr.so_sincronizada(self.settings)
-                if destinos.lrc_embutida or destinos.ttml_embutida:
-                    if not letra and not ttml_tag:
+                # Por formato pedido: LRC embutido presente não mascara
+                # TTML embutido ausente (e vice-versa).
+                if destinos.lrc_embutida:
+                    if not letra:
                         _add("sem letra")
-                    elif so_sync and not lyr.tem_sincronia(letra) and not lyr.ttml_tem_tempos(ttml_tag):
+                    elif so_sync and not lyr.tem_sincronia(letra):
+                        _add("letra sem sincronia")
+                if destinos.ttml_embutida:
+                    if not ttml_tag:
+                        _add("sem letra")
+                    elif so_sync and not lyr.ttml_tem_tempos(ttml_tag):
                         _add("letra sem sincronia")
                 for arquivo, rotulo in (
                     (destinos.lrc_arquivo, ".lrc"),
@@ -3663,6 +3700,38 @@ class Downloader:
         return faltas
 
     async def _completar_existente(
+        self,
+        track: Track,
+        album: Album,
+        caminho: str,
+        faltas: list[str],
+        *,
+        capa_tarefa: Optional[asyncio.Task] = None,
+        cover: Optional[bytes] = None,
+        cover_source: Optional[str] = None,
+    ) -> tuple[list[str], list[str]]:
+        """Serializa por caminho real e relê as faltas sob a trava.
+
+        Faixa repetida em playlist paralela: a segunda ocorrência
+        espera a primeira, relê o arquivo já completado e não grava
+        de novo no lugar (nem busca capa/letra à toa).
+        """
+        trava = self._completar_locks.setdefault(os.path.realpath(caminho), asyncio.Lock())
+        async with trava:
+            faltas_agora = self._faltas_existente(caminho)
+            if not faltas_agora:
+                return [], []
+            return await self._completar_existente_travado(
+                track,
+                album,
+                caminho,
+                faltas_agora,
+                capa_tarefa=capa_tarefa,
+                cover=cover,
+                cover_source=cover_source,
+            )
+
+    async def _completar_existente_travado(
         self,
         track: Track,
         album: Album,
@@ -3731,7 +3800,14 @@ class Downloader:
                 resultado = achado
 
         def _gravar() -> tuple[list[str], list[str]]:
-            from tidal_dl.letras.lyrics_cmd import write_lyrics
+            from tidal_dl.letras.lyrics_cmd import (
+                _estado_lrc,
+                _estado_ttml,
+                _preserva_traducao,
+                _ttml_automatico,
+                _ttml_bilingue,
+                write_lyrics,
+            )
             from tidal_dl.tags.comentario import atualizar_comentario
             from tidal_dl.tags.sessao import abrir_audio
 
@@ -3794,9 +3870,22 @@ class Downloader:
                 elif lyr.so_sincronizada(self.settings) and not lyr.ttml_tem_tempos(ttml):
                     ttml = ""
                 # Bilíngue humana existente não sai por automática nem
-                # por monolíngue; automática só sai por bilíngue.
+                # por monolíngue; automática só sai por bilíngue -- por
+                # destino (embutida, TTML embutido, .lrc, .ttml), igual
+                # ao retroativo `lyrics` (devin #181).
                 humana = bool(bilingue and not automatica and (plain or synced or ttml))
-                preserva = not bilingue_atual or (bilingue if marca_auto else humana)
+                preserva = _preserva_traducao(bilingue_atual, marca_auto, resultado, humana)
+                preserva_ttml_embed = (
+                    _preserva_traducao(
+                        _ttml_bilingue(ttml_atual), _ttml_automatico(ttml_atual), resultado, humana
+                    )
+                    if ttml_atual
+                    else True
+                )
+                _lrc_existe, marca_lrc, lrc_bilingue = _estado_lrc(caminho)
+                preserva_lrc = _preserva_traducao(lrc_bilingue, marca_lrc, resultado, humana)
+                _ttml_existe, marca_ttml, ttml_bilingue = _estado_ttml(caminho)
+                preserva_ttml = _preserva_traducao(ttml_bilingue, marca_ttml, resultado, humana)
                 raiz = os.path.splitext(caminho)[0]
                 # MP3 com vários USLT: completar não substitui a
                 # principal (outros idiomas ficam; devin #180).
@@ -3830,13 +3919,18 @@ class Downloader:
                     and ttml
                     and (
                         not ttml_atual
-                        or (not lyr.ttml_tem_tempos(ttml_atual) and lyr.ttml_tem_tempos(ttml) and preserva)
+                        or (
+                            not lyr.ttml_tem_tempos(ttml_atual)
+                            and lyr.ttml_tem_tempos(ttml)
+                            and preserva_ttml_embed
+                        )
                     )
                 )
                 escreve_lrc = bool(
                     destinos
                     and destinos.lrc_arquivo
                     and synced
+                    and preserva_lrc
                     and (
                         not os.path.isfile(raiz + ".lrc") or not lyr.tem_sincronia(_ler_texto(raiz + ".lrc"))
                     )
@@ -3845,6 +3939,7 @@ class Downloader:
                     destinos
                     and destinos.ttml_arquivo
                     and ttml
+                    and preserva_ttml
                     and (
                         not os.path.isfile(raiz + ".ttml")
                         or not lyr.ttml_tem_tempos(_ler_texto(raiz + ".ttml"))
@@ -3853,14 +3948,20 @@ class Downloader:
                 gravou = False
                 try:
                     if escreve_embed or escreve_ttml_embed:
+                        # Só TTML novo com principal preservada: fonte,
+                        # idioma e marcas continuam os da principal
+                        # existente, não os do resultado novo (devin #181).
+                        preserva_meta = not escreve_embed and bool(letra_atual)
                         write_lyrics(
                             caminho,
                             plain if escreve_embed else "",
                             synced if escreve_embed else "",
-                            fonte,
-                            idioma,
-                            bilingue,
-                            automatica,
+                            str(aberto.primeiro("LYRICS_SOURCE") or "") if preserva_meta else fonte,
+                            str(aberto.primeiro("LYRICS_LANG") or "unknown")
+                            if preserva_meta
+                            else idioma,
+                            bilingue_atual if preserva_meta else bilingue,
+                            marca_auto if preserva_meta else automatica,
                             ttml=ttml if escreve_ttml_embed else ttml_atual,
                             campo_traducao=campo if escreve_embed else "",
                             texto_traducao=texto_campo if escreve_embed else "",
@@ -3881,8 +3982,11 @@ class Downloader:
                     gravou = False
                 if gravou:
                     completadas.append("letra")
-                else:
-                    restantes.extend(f for f in faltas if f != "sem capa embutida")
+                # Restantes por destino, relidos do disco: gravar um
+                # formato não apaga a falta do outro (devin #181).
+                restantes.extend(
+                    f for f in self._faltas_existente(caminho) if f != "sem capa embutida"
+                )
             return completadas, restantes
 
         def _ler_texto(caminho_texto: str) -> str:
@@ -3930,6 +4034,8 @@ class Downloader:
                     f"{track.full_title}: completado {' + '.join(completadas)}"
                     f" · ainda falta {', '.join(restantes)}"
                 )
+            elif not restantes:
+                linhas.append(f"{track.full_title}: completado")
             else:
                 linhas.append(f"{track.full_title}: incompleto {', '.join(restantes or faltas)}")
         return linhas
@@ -4037,6 +4143,8 @@ class Downloader:
                                 f"└─ Estado  completado: {' + '.join(completadas)}"
                                 f" · ainda falta: {', '.join(restantes)}"
                             )
+                        elif not restantes:
+                            ui.detail("└─ Estado  completado")
                         else:
                             ui.detail(f"└─ Estado  existente incompleto: {', '.join(restantes or faltas)}")
                     if renomear_qualidade:
@@ -6180,6 +6288,8 @@ class Downloader:
                                 f"└─ Estado  completado: {' + '.join(completadas)}"
                                 f" · ainda falta: {', '.join(restantes)}"
                             )
+                        elif not restantes:
+                            ui.detail("└─ Estado  completado")
                         else:
                             ui.detail(f"└─ Estado  existente incompleto: {', '.join(restantes or faltas)}")
                 result.skipped = True
