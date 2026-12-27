@@ -697,6 +697,9 @@ class TidalDL:
         return self
 
     async def aclose(self) -> None:
+        # Motor de letras fecha antes do HTTP que ele usa.
+        if self.downloader is not None:
+            self.downloader.fechar()
         if self._http is not None:
             await self._http.aclose()
 
@@ -878,10 +881,10 @@ class TidalDL:
                     linha("pularia", motivo)
                     return True
                 linha("pasta", dl.album_folder(album))
-                for track in tracks:
-                    linha("faixa", track.full_title)
-                for video in videos:
-                    linha("vídeo", video.full_title)
+                for indice, track in enumerate(tracks, start=1):
+                    ui.progress(f"[{ui.format_index(indice, len(tracks))}] Simulando: {track.full_title}")
+                for indice, video in enumerate(videos, start=1):
+                    ui.progress(f"[{ui.format_index(indice, len(videos))}] Simulando: {video.full_title}")
                 return True
             if kind == "track":
                 track = await api.get_track(item_id)
@@ -911,8 +914,11 @@ class TidalDL:
                 playlist = await api.get_playlist(str(item_id))
                 tracks = await api.get_playlist_tracks(str(item_id))
                 linha("Playlist", f"{playlist.title} ({len(tracks)} faixas)")
-                for track in tracks:
-                    linha("faixa", f"{track.artist_names} - {track.full_title}")
+                for indice, track in enumerate(tracks, start=1):
+                    ui.progress(
+                        f"[{ui.format_index(indice, len(tracks))}] Simulando: "
+                        f"{track.artist_names} - {track.full_title}"
+                    )
                 return True
             if kind == "mix":
                 mix = await api.get_mix(str(item_id))
@@ -920,10 +926,10 @@ class TidalDL:
                     "Mix",
                     f"{mix.title} ({len(mix.tracks)} faixas, {len(mix.videos)} vídeos)",
                 )
-                for item in mix.items:
-                    linha(
-                        "faixa" if isinstance(item, Track) else "vídeo",
-                        f"{item.artist_names} - {item.full_title}",
+                for indice, item in enumerate(mix.items, start=1):
+                    ui.progress(
+                        f"[{ui.format_index(indice, len(mix.items))}] Simulando: "
+                        f"{item.artist_names} - {item.full_title}"
                     )
                 return True
             if kind == "video":

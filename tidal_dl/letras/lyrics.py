@@ -35,6 +35,11 @@ from tidal_dl import __version__, ui
 logger = logging.getLogger(__name__)
 
 LRCLIB_URL = "https://lrclib.net/api/get"
+
+# Orçamento de rede por fonte da cascata (segundos), igual ao qobuz:
+# fonte em cooldown/retry não segura a entrega da faixa além disto.
+# Sem teto total: a cascata inteira pode somar mais que uma fonte.
+LYRICS_NETWORK_BUDGET = 15.0
 MXM_TOKEN_URL = "https://apic-appmobile.musixmatch.com/ws/1.1/token.get"
 MXM_SUBTITLES_URL = "https://apic-appmobile.musixmatch.com/ws/1.1/macro.subtitles.get"
 MXM_HEADERS = {
@@ -957,9 +962,23 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
             return True
 
         def buscar(
-            self, resposta_tidal: Any, artist: str, title: str, album: str, isrc: str = "", duration: int = 0
+            self,
+            resposta_tidal: Any,
+            artist: str,
+            title: str,
+            album: str,
+            isrc: str = "",
+            duration: int = 0,
+            on_provider: Any = None,
         ) -> Any:
-            """Roda a cascata e devolve a candidata (ou None), sem gravar."""
+            """Roda a cascata e devolve a candidata (ou None), sem gravar.
+
+            ``network_budget`` de 15 s por fonte (igual ao qobuz, sem
+            teto total) e ``on_provider`` (rótulo da fonte corrente,
+            p/ a linha viva mostrar onde a busca está) só entram se a
+            assinatura do núcleo instalado aceita: com núcleo antigo
+            os argumentos novos são descartados, sem erro.
+            """
             self._local.resposta = resposta_tidal or {}
             self._local.duration = duration
             self.candidata = None
@@ -971,6 +990,16 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
                         "lyrics_format": destinos.formato,
                         "lyrics_location": destinos.local,
                     }
+                import inspect as _inspect  # noqa: PLC0415
+
+                try:
+                    parametros: Any = _inspect.signature(self.fetch_and_inject).parameters
+                except (TypeError, ValueError):  # pragma: no cover
+                    parametros = {}
+                if "network_budget" in parametros:
+                    extras["network_budget"] = LYRICS_NETWORK_BUDGET
+                if on_provider is not None and "on_provider" in parametros:
+                    extras["on_provider"] = on_provider
                 try:
                     self.fetch_and_inject(
                         "",
@@ -1079,6 +1108,7 @@ class BuscadorLetras:
         isrc: str = "",
         duration: int = 0,
         fallback: bool = True,
+        on_provider: Any = None,
     ) -> ResultadoLetra:
         """Letra da faixa: Tidal primeiro, cascata depois, plana de reserva.
 
@@ -1110,7 +1140,23 @@ class BuscadorLetras:
         candidata = None
         try:
             engine = self._engine_ou_cria()
-            candidata = await asyncio.to_thread(engine.buscar, data, artist, title, album, isrc, duration)
+            # Engine substituta/antiga sem on_provider: mesma busca,
+            # sem repetir a cascata por TypeError interno dela.
+            import inspect as _inspect  # noqa: PLC0415
+
+            try:
+                parametros = _inspect.signature(engine.buscar).parameters
+                aceita_provedor = "on_provider" in parametros or any(
+                    parametro.kind is _inspect.Parameter.VAR_POSITIONAL for parametro in parametros.values()
+                )
+            except (TypeError, ValueError):  # pragma: no cover
+                aceita_provedor = False
+            if aceita_provedor:
+                candidata = await asyncio.to_thread(
+                    engine.buscar, data, artist, title, album, isrc, duration, on_provider
+                )
+            else:
+                candidata = await asyncio.to_thread(engine.buscar, data, artist, title, album, isrc, duration)
         except Exception as exc:  # cascata opcional: cai para a reserva
             logger.debug("cascata de letras indisponível para %s - %s: %s", artist, title, exc)
         if (

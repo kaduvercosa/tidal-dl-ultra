@@ -3393,6 +3393,14 @@ class Downloader:
             titulo_fim = titulo
             if result.success and not result.skipped:
                 titulo_fim = ui.tail(titulo, rotulo_qualidade_faixa(result))
+                # Ramo Qualidade da árvore (desenho do qobuz, provado
+                # na fatia deezer): no paralelo entra no bloco atômico
+                # depois de Arquivo/Origem/Letras; no sequencial sai ao
+                # vivo antes do fechamento. É a real entregue, nunca a
+                # pedida. NÃO há ramo Capa (o qobuz não tem): a fonte da
+                # capa fica no COMMENT e o reuso é avisado uma vez só,
+                # fora da árvore.
+                ui.anotar_ramo("Qualidade", rotulo_qualidade_faixa(result))
             ui.finish_track_view(titulo_fim, success=result.success)
             events.faixa(
                 folder,
@@ -3489,6 +3497,34 @@ class Downloader:
             return False
         return True
 
+    def fechar(self) -> None:
+        """Fecha o motor de letras (sessão/engine) ao fim da rodada."""
+        with contextlib.suppress(Exception):
+            self._letras.fechar()
+
+    def _faltas_existente(self, caminho: str) -> list[str]:
+        """O que falta num existente p/ estar completo (capa/letra).
+
+        Só o que a configuração pede: capa embutida com ``embed_art``
+        e letra com ``lyrics`` (tag ou sidecar .lrc/.ttml ao lado).
+        Leitura que falha não inventa falta (devolve o que provou).
+        """
+        faltas: list[str] = []
+        try:
+            from tidal_dl.tags.sessao import abrir_audio
+
+            aberto = abrir_audio(caminho)
+        except Exception:
+            return faltas
+        if self.settings.embed_art and not aberto.capas:
+            faltas.append("sem capa embutida")
+        if self.settings.lyrics:
+            tem_letra = bool(aberto.primeiro("LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS"))
+            raiz = os.path.splitext(caminho)[0]
+            if not tem_letra and not any(os.path.isfile(raiz + ext) for ext in (".lrc", ".ttml")):
+                faltas.append("sem letra")
+        return faltas
+
     async def _download_one_inner(
         self,
         track: Track,
@@ -3560,12 +3596,23 @@ class Downloader:
                         os.replace(found, found + ".corrupt")
                     ui.warn(f"{label}: arquivo existente corrompido; baixando de novo")
                 else:
-                    ui.skip(f"Pulando: {label} (já existe)")
                     result.success = result.skipped = True
                     result.path = found
                     # Existente entra no agregado/resumo pela qualidade do
                     # arquivo (probe), não pela configurada.
                     qualidade_existente = garantir_qualidade(result)
+                    # Desenho do qobuz: ``Pulando: arquivo (Já existe ·
+                    # qualidade real)``; existente incompleto (sem capa
+                    # embutida pedida e/ou sem letra) ganha ramo Estado
+                    # dizendo o que falta -- arquivo existente não prova
+                    # completude e o incompleto não passa em silêncio.
+                    ui.skip(f"Pulando: {label} (Já existe · {rotulo_qualidade_faixa(result)})")
+                    faltas = self._faltas_existente(found)
+                    if faltas:
+                        ui.detail(
+                            f"└─ Estado  existente incompleto: {', '.join(faltas)}"
+                            " · complete com `tidal-dl tags`/`tidal-dl lyrics`"
+                        )
                     if renomear_qualidade:
                         result.path = self._renomear_faixa_qualidade(track, album, found, qualidade_existente)
                     return result
@@ -3633,7 +3680,10 @@ class Downloader:
             if self.settings.lyrics:
 
                 async def buscar_letra() -> Any:
-                    async with vigiar_async("buscando letra", item=str(track.title or "")):
+                    # Pré-busca junto do áudio: a linha viva (só em
+                    # demora real) mostra a fonte corrente da cascata
+                    # via on_provider, sem linha permanente repetida.
+                    async with vigiar_async("buscando letra", item=str(track.title or "")) as espera_letra:
                         data = await self.api.get_lyrics(track.id)
                         return await self._letras.buscar(
                             resposta_tidal=data,
@@ -3643,6 +3693,7 @@ class Downloader:
                             isrc=track.isrc,
                             duration=track.duration,
                             fallback=self.settings.lyrics_fallback,
+                            on_provider=lambda fonte: espera_letra.atualizar(servico=str(fonte or "")),
                         )
 
                 letra_task = asyncio.ensure_future(self._com_aux(buscar_letra))
@@ -3778,18 +3829,39 @@ class Downloader:
                         _fase("traducao")
                 else:
                     _fase("sem_letra")
+                # Meta igual ao qobuz/núcleo: ``sincronizadas · só no
+                # metadata · via PROVEDOR`` (destino parcial nomeado;
+                # ambos não se repete) e BILINGUAL quando bilíngue.
+                destino_letra = ""
+                if destinos_letra is not None:
+                    embutida = destinos_letra.lrc_embutida or destinos_letra.ttml_embutida
+                    arquivo = destinos_letra.lrc_arquivo or destinos_letra.ttml_arquivo
+                    if embutida and not arquivo:
+                        destino_letra = "só no metadata"
+                    elif arquivo and not embutida:
+                        destino_letra = "só em .ttml" if destinos_letra.ttml_arquivo else "só em .lrc"
                 if lrc or (ttml_gravavel and lyr.ttml_tem_tempos(lyrics_ttml)):
                     ui.lyrics(
                         ui.tail(
                             f"Letras: {label}",
-                            ui.join_meta("sincronizadas", f"via {lyrics_source}"),
+                            ui.join_meta(
+                                "BILINGUAL" if lyrics_bilingual else "",
+                                "sincronizadas",
+                                destino_letra,
+                                f"via {lyrics_source}",
+                            ),
                         )
                     )
                 elif lyrics_plain or ttml_gravavel:
                     ui.lyrics(
                         ui.tail(
                             f"Letras: {label}",
-                            ui.join_meta("sem sincronia", f"via {lyrics_source}"),
+                            ui.join_meta(
+                                "BILINGUAL" if lyrics_bilingual else "",
+                                "sem sincronia",
+                                destino_letra,
+                                f"via {lyrics_source}",
+                            ),
                         )
                     )
                 else:
@@ -4211,7 +4283,6 @@ class Downloader:
                 quality_diagnostics[group] = (count + 1, example)
         compact_audio_items = agregado.uniforme and not failed and not skipped and agregado.total > 0
         videos_album = [track for track in result.tracks if track.item_kind == "vídeo"]
-        separar_videos_album = kind == "ÁLBUM" and bool(videos_album)
         marcar_videos = bool(videos_album) and kind in ("ÁLBUM", "MIX")
 
         itens: list[ui.ItemResumo] = []
@@ -4319,61 +4390,24 @@ class Downloader:
         }.get(kind, f"DO {kind}")
         total_bytes = sum(track.size_bytes for track in result.tracks) or None
         so_videos = bool(result.tracks) and all(track.item_kind == "vídeo" for track in result.tracks)
-        if separar_videos_album:
-            faixas_album = [track for track in result.tracks if track.item_kind == "faixa"]
-            itens_faixas = [
-                item for track, item in zip(result.tracks, itens, strict=False) if track.item_kind == "faixa"
-            ]
-            itens_videos = [
-                item for track, item in zip(result.tracks, itens, strict=False) if track.item_kind == "vídeo"
-            ]
-            if faixas_album:
-                baixadas_faixas = sum(track.success and not track.skipped for track in faixas_album)
-                puladas_faixas = sum(track.skipped for track in faixas_album)
-                falhas_faixas = sum(not track.success for track in faixas_album)
-                ui.summary_downloads(
-                    rotulo,
-                    title,
-                    baixadas_faixas,
-                    len(faixas_album),
-                    existing=puladas_faixas,
-                    failed=falhas_faixas,
-                    elapsed=elapsed,
-                    total_bytes=sum(track.size_bytes for track in faixas_album) or None,
-                    itens=itens_faixas,
-                    unidade_itens="faixas",
-                    qualidade=qualidade,
-                    diagnostico=diagnostico,
-                )
-            baixados_videos = sum(track.success and not track.skipped for track in videos_album)
-            pulados_videos = sum(track.skipped for track in videos_album)
-            falhas_videos = sum(not track.success for track in videos_album)
-            ui.summary_downloads(
-                "DOS VÍDEOS DO ÁLBUM",
-                title,
-                baixados_videos,
-                len(videos_album),
-                existing=pulados_videos,
-                failed=falhas_videos,
-                total_bytes=sum(track.size_bytes for track in videos_album) or None,
-                itens=itens_videos,
-                unidade_itens="vídeos",
-            )
-        else:
-            ui.summary_downloads(
-                rotulo,
-                title,
-                downloaded,
-                total,
-                existing=skipped,
-                failed=failed,
-                elapsed=elapsed,
-                total_bytes=total_bytes,
-                itens=itens,
-                unidade_itens="vídeos" if so_videos else "itens" if videos_album else "faixas",
-                qualidade=qualidade,
-                diagnostico=diagnostico,
-            )
+        # Um resumo só por lançamento, mesmo álbum com vídeos
+        # (desenho do qobuz): itens de faixa e vídeo juntos, com
+        # [VIDEO] no título, qualidade real das faixas e contagem
+        # total -- nunca dois RESUMO para o mesmo álbum.
+        ui.summary_downloads(
+            rotulo,
+            title,
+            downloaded,
+            total,
+            existing=skipped,
+            failed=failed,
+            elapsed=elapsed,
+            total_bytes=total_bytes,
+            itens=itens,
+            unidade_itens="vídeos" if so_videos else "itens" if videos_album else "faixas",
+            qualidade=qualidade,
+            diagnostico=diagnostico,
+        )
         if self.settings.progress_json:
             emitir_progresso(
                 "resumo",
@@ -6969,7 +7003,14 @@ class Downloader:
                 )
                 try:
                     await executores.rodar(
-                        "pos", metadata.tag_video_file, final, video, album=album, cover=cover
+                        "pos",
+                        metadata.tag_video_file,
+                        final,
+                        video,
+                        album=album,
+                        # --no-embed-art vale p/ vídeo também: a capa
+                        # buscada p/ o cover.jpg não entra no MP4.
+                        cover=cover if self.settings.embed_art else None,
                     )
                 except Exception as exc:
                     falhas_pos.append(f"falha ao gravar tags do vídeo ({exc})")

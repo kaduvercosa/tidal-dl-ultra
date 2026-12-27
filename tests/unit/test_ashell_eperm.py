@@ -250,8 +250,11 @@ def test_album_mostra_videos_fora_da_numeracao_musical(tmp_path, monkeypatch, ca
     assert "cd 01: faixas 01–02 · cd 02: faixas 01–02, vídeos 03–04" in out
     assert "vídeos 2 · fora da numeração das faixas" in out
     assert "pasta dos vídeos tidal vídeos/albums/" in out
-    assert "resumo do álbum" in out and "itens: 4 faixas" in out
-    assert "resumo dos vídeos do álbum" in out and "itens: 2 vídeos" in out
+    # Um resumo só do álbum (faixas+vídeos juntos, [VIDEO] no item),
+    # igual ao qobuz -- nada de segundo RESUMO DOS VÍDEOS.
+    assert out.count("resumo do álbum") == 1
+    assert "resumo dos vídeos" not in out
+    assert "itens: 6 itens" in out
     assert "[video] clipe1" in out and "[video] clipe2" in out
     assert "baixando: [video] clipe1" in out
     assert "concluído: [video] clipe1" in out

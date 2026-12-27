@@ -986,14 +986,21 @@ class TidalDLSettings:
             self.lyrics_fallback = False
         if getattr(args, "no_fallback", False):
             self.allow_quality_fallback = False
-        if getattr(args, "embed_art", False):
+        # Pares liga/desliga da sessão (igual ao qobuz): a negativa
+        # desliga mesmo com true no config.ini e vence se as duas
+        # vierem juntas; a positiva liga mesmo com false.
+        if getattr(args, "no_embed_art", False):
+            self.embed_art = False
+        elif getattr(args, "embed_art", False):
             self.embed_art = True
         if getattr(args, "no_cover", False):
             # Igual ao qobuz: --no-cover é "não salvar o cover.jpg";
             # embutir é outra chave (embed_art / -e). Antes o tidal
             # desligava os dois com uma flag só.
             self.save_cover_file = False
-        if getattr(args, "og_cover", False):
+        if getattr(args, "no_og_cover", False):
+            self.og_cover = False
+        elif getattr(args, "og_cover", False):
             self.og_cover = True
         if getattr(args, "animated_cover", False):
             self.animated_cover = True
@@ -1001,7 +1008,9 @@ class TidalDLSettings:
             self.no_credits = True
         if getattr(args, "with_credits", False):
             self.no_credits = False
-        if getattr(args, "only_synced_lyrics", False):
+        if getattr(args, "no_only_synced_lyrics", False):
+            self.only_synced_lyrics = False
+        elif getattr(args, "only_synced_lyrics", False):
             self.only_synced_lyrics = True
         # Flags novas explícitas vencem; legadas suprimem só o
         # destino delas (--no-lrc-files não toca a LRC embutida).
@@ -1031,7 +1040,9 @@ class TidalDLSettings:
         self.sincronizar_destinos_letra()
         if getattr(args, "lyrics_word_sync", False):
             self.lyrics_word_sync = True
-        if getattr(args, "lyrics_auto_translation", False):
+        if getattr(args, "no_lyrics_auto_translation", False):
+            self.lyrics_auto_translation = False
+        elif getattr(args, "lyrics_auto_translation", False):
             self.lyrics_auto_translation = True
         provedores = getattr(args, "lyrics_providers", None)
         if provedores:

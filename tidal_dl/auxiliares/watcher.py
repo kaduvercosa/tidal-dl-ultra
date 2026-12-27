@@ -233,6 +233,9 @@ async def _processar_letras(
             limit=None,
             lyrics_providers=getattr(args_letra, "lyrics_providers", None),
             lyrics_auto_translation=bool(lyrics_auto_translation),
+            no_lyrics_auto_translation=bool(getattr(args_letra, "no_lyrics_auto_translation", False)),
+            only_synced_lyrics=bool(getattr(args_letra, "only_synced_lyrics", False)),
+            no_only_synced_lyrics=bool(getattr(args_letra, "no_only_synced_lyrics", False)),
             lyrics_format=getattr(args_letra, "lyrics_format", None),
             lyrics_location=getattr(args_letra, "lyrics_location", None),
             lyrics_ttml=bool(getattr(args_letra, "lyrics_ttml", False)),
@@ -333,7 +336,9 @@ async def cmd_watch(
         ui.error(f"Pasta não encontrada: {root}")
         return 1
     if processar is None:
-        automatica = bool(getattr(args, "lyrics_auto_translation", False))
+        automatica = bool(getattr(args, "lyrics_auto_translation", False)) and not bool(
+            getattr(args, "no_lyrics_auto_translation", False)
+        )
 
         if api is None and settings is not None and not getattr(settings, "lyrics_fallback", True):
             ui.warn(
