@@ -27,9 +27,12 @@ def test_todo_comando_tem_descricao_uso_e_ajuda():
     for nome in primarios:
         sub = subs.choices[nome]
         assert sub.description, f"{nome} sem description"
+        assert len(sub.description) <= 100, f"{nome} description longa"
+    for escolha in subs._choices_actions:
+        assert len(escolha.help or "") <= 72, f"{escolha.dest} help longo"
         assert nome in welcome.COMMAND_DESCRIPTIONS_PT, f"{nome} fora da home"
         assert nome in welcome.COMMAND_USAGE, f"{nome} sem uso na home"
-        assert len(welcome.COMMAND_DESCRIPTIONS_PT[nome]) <= 160, f"{nome} descrição longa"
+        assert len(welcome.COMMAND_DESCRIPTIONS_PT[nome]) <= 72, f"{nome} descrição longa"
     # Sem extras nas tabelas da home.
     assert set(welcome.COMMAND_DESCRIPTIONS_PT) == set(primarios)
     assert set(welcome.COMMAND_USAGE) == set(primarios)
@@ -48,14 +51,15 @@ def test_toda_flag_tem_descricao_concisa():
             )
             vistos[str(acao.help)] = (escolha.dest, acao.option_strings or [acao.dest])
     for ajuda, (comando, opcoes) in vistos.items():
-        # Listas de valores (provedores/qualidade) podem passar de 110,
-        # mas nada vira parágrafo: teto de 160 p/ qualquer descrição.
-        assert len(ajuda) <= 160, f"{comando} {opcoes}: {len(ajuda)} caracteres"
+        # Conciso em todos os modos/telas (2026-12-27): teto de 72
+        # p/ qualquer descrição, listas de valores inclusive.
+        assert len(ajuda) <= 72, f"{comando} {opcoes}: {len(ajuda)} caracteres"
     for acao in parser._actions:
         if isinstance(acao, (argparse._HelpAction, argparse._SubParsersAction)):
             continue
-        assert acao.help and len(str(acao.help)) <= 160
+        assert acao.help and len(str(acao.help)) <= 72
         assert acao.dest in welcome.FLAG_DESCRIPTIONS_PT, f"global {acao.dest} fora da home"
+        assert len(welcome.FLAG_DESCRIPTIONS_PT[acao.dest]) <= 72
 
 
 def test_help_ajuda_e_aliases_resolvem(capsys, monkeypatch):

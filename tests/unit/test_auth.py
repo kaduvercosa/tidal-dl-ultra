@@ -552,7 +552,7 @@ def test_login_navegador_servidor_timeout_e_porta_ocupada_caem_para_colagem():
         ocupada.close()
     assert creds.access_token == "A"
     assert servidores == [(None, False)]
-    assert any("Não consegui abrir o servidor local" in aviso for aviso in avisos)
+    assert any("Servidor local não abriu" in aviso for aviso in avisos)
 
 
 def test_login_custom_u_so_mostra_link_sem_abrir_navegador(monkeypatch):

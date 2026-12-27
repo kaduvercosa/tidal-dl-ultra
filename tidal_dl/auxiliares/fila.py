@@ -3970,8 +3970,7 @@ def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
         return 0
     if somente is not None and not selecionados:
         print(
-            f"retry {somente} não existe: a fila tem {total} falha(s) "
-            f"(use tidal-dl retry 1..{total} ou tidal-dl retry para todas)",
+            f"retry {somente} não existe: {total} falha(s); use retry 1..{total} ou retry",
             file=sys.stderr,
             flush=True,
         )
@@ -4048,8 +4047,7 @@ def _comando_remover(fila: Fila, alvo: str) -> int:
     if item is None:
         if alvo.isdigit() and fila.esta_ativo():
             print(
-                "Nada removido: há um download da fila rodando e a posição "
-                "muda com a rodada; remova pelo link.",
+                "Nada removido: fila rodando muda a posição; remova pelo link.",
                 flush=True,
             )
         else:

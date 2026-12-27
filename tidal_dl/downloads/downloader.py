@@ -1105,7 +1105,7 @@ class Downloader:
             fallback = normalizar_pasta_download(fallback_value, label)
         except (OSError, ValueError) as fallback_error:
             raise DownloadError(
-                f"Não foi possível gravar no destino de {kind} configurado {target!r} "
+                f"Destino {kind} não gravável: {target!r} "
                 f"({target_error or 'destino não preparado'}); o default do dispositivo/runtime "
                 f"{fallback_value!r} também falhou ({fallback_error}). Nenhum arquivo foi salvo "
                 "fora desses destinos."
@@ -1135,13 +1135,13 @@ class Downloader:
                 )
             except DownloadDirectoryUnavailableError as exc:
                 raise DownloadError(
-                    f"Não foi possível gravar no destino de {kind} configurado {target!r} "
-                    f"({exc.preferred_error}); o default do dispositivo/runtime {fallback_value!r} "
-                    f"também falhou ({exc.fallback_error}). Nenhum arquivo foi salvo fora desses destinos."
+                    f"Destino {kind} não gravável: {target!r} "
+                    f"({exc.preferred_error}); default {fallback_value!r} "
+                    f"também falhou ({exc.fallback_error}). Nada salvo fora deles."
                 ) from exc
             effective = fallback if prepared.fallback_used else target
             if prepared.fallback_used:
-                ui.warn(f"Destino de {kind} indisponível; usando fallback apenas nesta operação:")
+                ui.warn(f"Destino {kind}: fallback nesta operação:")
                 ui.emit_always(
                     f"  Configurado: {target}\n"
                     f"  Efetivo: {effective}\n"
@@ -1162,15 +1162,15 @@ class Downloader:
                 if os.path.normcase(os.path.abspath(fallback_check)) == os.path.normcase(
                     os.path.abspath(preferred_check or target)
                 ):
-                    raise OSError("o destino configurado coincide com o default e também não está disponível")
+                    raise OSError("destino = default, também indisponível")
                 self._preflight_download_root(fallback_check)
             except (OSError, ValueError) as fallback_error:
                 raise DownloadError(
-                    f"Não foi possível gravar no destino de {kind} configurado {target!r} "
-                    f"({target_error}); o default do dispositivo/runtime {fallback_value!r} "
-                    f"também falhou ({fallback_error}). Nenhum arquivo foi salvo fora desses destinos."
+                    f"Destino {kind} não gravável: {target!r} "
+                    f"({target_error}); default {fallback_value!r} "
+                    f"também falhou ({fallback_error}). Nada salvo fora deles."
                 ) from fallback_error
-            ui.warn(f"Destino de {kind} indisponível; usando fallback apenas nesta operação:")
+            ui.warn(f"Destino {kind}: fallback nesta operação:")
             ui.emit_always(
                 f"  Configurado: {target}\n  Efetivo: {fallback}\n  Motivo: {target_error}\n"
                 "  config.ini preservado."
@@ -1368,7 +1368,7 @@ class Downloader:
         except (AuthenticationError, asyncio.CancelledError):
             raise
         except Exception as exc:
-            ui.warn(f"Não consegui confirmar o álbum do vídeo ({exc}); ele vai para a pasta do artista.")
+            ui.warn(f"Álbum do vídeo não confirmado ({exc}); vai p/ pasta do artista.")
             logger.debug("get_album do vídeo %s falhou", video.id, exc_info=True)
             return None
 
@@ -3356,10 +3356,7 @@ class Downloader:
                             # não dá p/ provar que é desta faixa; avisa e
                             # baixa com sufixo em vez de reutilizar áudio
                             # possivelmente de outra faixa homônima.
-                            ui.warn(
-                                f"MP4 existente sem registro de identidade: {os.path.basename(path)}; "
-                                "baixando esta faixa com sufixo (apague a cópia antiga se for a mesma)"
-                            )
+                            ui.warn(f"MP4 sem identidade: {os.path.basename(path)} · baixando com sufixo")
                         if indice_mp4.get(str(track_id)) == nome_real:
                             # MP4 bruto (--remux none) não carrega
                             # TIDALTRACKID: a identidade vem do índice da
@@ -5715,19 +5712,13 @@ class Downloader:
                         return result
                     if medicao.erro:
                         ui.warn(
-                            "Não consegui verificar o espaço livre em "
-                            f"{self.settings.directory} ({medicao.erro}); "
-                            "seguindo sem a pré-verificação "
-                            "(--no-check-storage desliga o aviso)."
+                            f"Espaço livre não verificado: {self.settings.directory} ({medicao.erro}) · seguindo (--no-check-storage cala)"
                         )
             try:
                 work = await executores.rodar("pos", self._prepare_workdir, final_dir)
             except OSError as exc:
                 ui.error(
-                    f"Não consegui criar a pasta do álbum em {final_dir}: "
-                    f"{exc}. Confira `directory` no config.ini "
-                    f"({self.settings.directory}) -- no a-Shell ela tem "
-                    "que ficar dentro de ~/Documents."
+                    f"Pasta do álbum não criada: {final_dir} ({exc}) · directory {self.settings.directory} · a-Shell: ~/Documents"
                 )
                 _emitir_concluido(
                     result,
@@ -6859,10 +6850,7 @@ class Downloader:
             os.makedirs(folder, exist_ok=True)
         except OSError as exc:
             ui.error(
-                f"Não consegui criar a pasta da playlist em {folder}: "
-                f"{exc}. Confira `directory` no config.ini "
-                f"({self.settings.directory}) -- no a-Shell ela tem que "
-                "ficar dentro de ~/Documents."
+                f"Pasta da playlist não criada: {folder} ({exc}) · directory {self.settings.directory} · a-Shell: ~/Documents"
             )
             _emitir_concluido(
                 result,

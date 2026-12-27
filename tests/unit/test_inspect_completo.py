@@ -551,7 +551,7 @@ def test_abrir_link_do_arquivo(arquivo, capsys):
     assert abrir_link_do_arquivo(arquivo, "tidal", abridor=lambda url: abertos.append(url) or True) == 0
     assert abertos == ["https://tidal.com/track/1"]
     assert abrir_link_do_arquivo(arquivo, "apple", abridor=lambda url: True) == 1
-    assert "não tem o link 'apple'" in capsys.readouterr().out
+    assert "Sem o link 'apple'" in capsys.readouterr().out
 
 
 def test_dimensoes_imagem_sem_pillow():

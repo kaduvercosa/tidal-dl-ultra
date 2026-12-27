@@ -368,7 +368,7 @@ async def sync_playlist(
     """
     parsed = parse_url(url)
     if not parsed or parsed[0] != "playlist":
-        ui.error(f"A URL não é uma playlist do Tidal: {url} (use https://tidal.com/browse/playlist/<uuid>)")
+        ui.error(f"URL não é playlist do Tidal: {url} (tidal.com/browse/playlist/<uuid>)")
         return False
     uuid = parsed[1]
 
@@ -388,7 +388,7 @@ async def sync_playlist(
         remote.setdefault(str(item.id), item)
     ui.detail(f"Encontradas {len(remote)} faixas na playlist do Tidal.")
     if not remote:
-        ui.warn("A playlist do Tidal está vazia. Nada para sincronizar (e nada local é removido).")
+        ui.warn("Playlist vazia: nada p/ sincronizar nem remover.")
         return False
 
     old_root = tidal.settings.directory
@@ -421,15 +421,13 @@ async def sync_playlist(
             # subpasta final antes de escanear ou tomar decisões destrutivas.
             tidal.downloader._preflight_download_root(target)
         except OSError as exc:
-            ui.error(
-                f"O destino efetivo de sync-playlist não está gravável ({target}): {exc}. Nada foi removido."
-            )
+            ui.error(f"Destino do sync-playlist não gravável ({target}): {exc}. Nada foi removido.")
             return False
     ap.emitir(ap.pares([("Pasta", target)]))
     try:
         os.makedirs(target, exist_ok=True)
     except OSError as exc:
-        ui.error(f"Não consegui criar a pasta efetiva da playlist em {target}: {exc}. Nada foi removido.")
+        ui.error(f"Não criei a pasta da playlist em {target}: {exc}. Nada foi removido.")
         return False
 
     ui.step("[2/4] Escaneando pasta local...")
@@ -575,7 +573,7 @@ async def sync_playlist(
     removed = 0
     removals_ok = True
     if not downloads_ok:
-        ui.warn("Remoções canceladas porque nem todas as faixas novas foram baixadas com sucesso.")
+        ui.warn("Remoções canceladas: nem toda faixa nova baixou.")
     else:
         destino_dir = os.path.join(target, PASTA_REMOVIDAS)
         from tidal_dl.compatibilidade.plataforma import chave_colisao

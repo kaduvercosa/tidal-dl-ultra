@@ -257,10 +257,7 @@ async def cmd_login(args, settings: TidalDLSettings, paths: dict, http=None) -> 
             try:
                 if assistente.marcar_apos_login_explicito(settings, paths):
                     ui.emit_always("")
-                    ui.emit_always(
-                        "Este perfil ainda não terminou a configuração: o próximo "
-                        "comando continua da etapa 3, sem repetir o login."
-                    )
+                    ui.emit_always("Perfil incompleto: próximo comando segue da etapa 3, sem login.")
             except OSError as exc:
                 ui.warn(f"Login salvo, mas não consegui marcar a configuração pendente: {exc}")
             return 0
@@ -328,10 +325,7 @@ def cmd_logout(paths: dict, settings: TidalDLSettings) -> int:
         # Não mentir: token que ficou no keyring volta no próximo load().
         for falha in falhas:
             ui.error(f"Logout incompleto: {falha}.")
-        ui.warn(
-            "O login pode continuar ativo neste aparelho. Destrave o "
-            "keyring do sistema e rode `tidal-dl logout` de novo."
-        )
+        ui.warn("Login pode seguir ativo: destrave o keyring, repita `tidal-dl logout`.")
         return 1
     if apagou:
         ui.ok("Token apagado.")
@@ -763,7 +757,7 @@ def _preferencias(cfg_file: str, como_json: bool) -> int:
 
     pendentes: dict[str, str] = {}
     ui.emit_always("PREFERÊNCIAS DO TIDAL-DL-ULTRA")
-    ui.emit_always("Escolha uma opção pelo número. As alterações só serão gravadas após confirmação.")
+    ui.emit_always("Escolha pelo número; grava só após confirmar.")
     ui.emit_always("Para formatos personalizados ou opções avançadas, use `config set`.")
 
     while True:
@@ -1895,7 +1889,7 @@ async def run_online(command: str, args, settings: TidalDLSettings, paths: dict)
                     ui.error("Cliente TIDAL não inicializado.")
                     return 1
                 tidal.api.use_api_v2_track_downloads = True
-                ui.warn("Download v2 experimental: somente esta faixa; o padrão v1 permanece inalterado.")
+                ui.warn("v2 experimental: só esta faixa; padrão v1 intacto.")
 
             if _fila.TOKEN in fontes:
                 resultado = await _baixar_fontes(
@@ -3234,22 +3228,12 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                             # Mesmo abrindo outros destinos: o item
                             # delegado que baixou sem informar a pasta
                             # não some em silêncio nem vira a raiz.
-                            ui.warn(
-                                "Não consegui abrir a pasta do item delegado neste "
-                                "dispositivo; o programa dono não informou o destino."
-                            )
+                            ui.warn("Não abri a pasta do delegado: dono sem destino informado.")
                         _falharam = [destino for destino in _destinos if not _ponte.abrir_pasta(destino)]
                         if len(_falharam) == 1:
-                            ui.warn(
-                                f"Não consegui abrir a pasta {_falharam[0]} neste dispositivo; "
-                                "ela continua no caminho acima."
-                            )
+                            ui.warn(f"Não abri a pasta {_falharam[0]} aqui; caminho acima.")
                         elif _falharam:
-                            ui.warn(
-                                "Não consegui abrir as pastas "
-                                + "; ".join(_falharam)
-                                + " neste dispositivo; elas continuam nos caminhos acima."
-                            )
+                            ui.warn("Não abri as pastas " + "; ".join(_falharam) + " aqui; caminhos acima.")
                 _events_destinos.desassinar(_coletar_destino)
                 await _atalho.encerrar(modo, sessao_ok, interrompida)
     except ConfigError as exc:
