@@ -417,7 +417,7 @@ def test_paralelo_sem_barras_mas_com_linhas_de_progresso(tmp_path, monkeypatch, 
     out = capsys.readouterr().out
     assert res.ok and "Paralelo (2 workers)" in out
     assert Spy.instances == []
-    assert "[01/02] Baixando: Song1" in out and "3 segmentos" in out
+    assert "[01/02] Baixando: Song1" in out and "segmentos" not in out
     assert "[02/02] └─ Concluído: Song2" in out and "├─ Arquivo" in out
     assert "Montando o arquivo FLAC final" not in out
 

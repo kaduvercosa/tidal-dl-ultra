@@ -1843,7 +1843,7 @@ class Downloader:
         done = state["seg"]
         if not state.get("announced"):
             self._preencher_meta_capa(state)
-            meta = ui.join_meta(f"{len(urls)} segmentos", state.get("capa", ""))
+            meta = state.get("capa", "")
             ui.progress(ui.tail(f"Baixando: {name}", meta))
             state["announced"] = True
         trabalhadores = self._segmentos_efetivos()
@@ -2072,7 +2072,7 @@ class Downloader:
             except asyncio.TimeoutError:
                 # Desiste de vez neste álbum: as faixas não repetem a busca.
                 self._apple_cache[album.id] = None
-                ui.warn(f"Capa Apple passou de {PRAZO_CAPA_APPLE_S:g}s; usando a do Tidal")
+                logger.debug("Capa Apple passou de %gs; usando a do Tidal", PRAZO_CAPA_APPLE_S)
                 return None
 
     async def _capa_apple_buscar(
@@ -5920,11 +5920,8 @@ class Downloader:
                     capa_tarefa,
                     album,
                     pasta_cover=work,
-                    aviso_reuso=(
-                        "Capa do álbum reutilizada nos vídeos · {origem}"
-                        if so_videos
-                        else "Capa do álbum reutilizada em todas as faixas · {origem}"
-                    ),
+                    # Álbum com áudio: só "Capa salva", como no qobuz.
+                    aviso_reuso="Capa do álbum reutilizada nos vídeos · {origem}" if so_videos else "",
                 )
             )
         # Jobs como partial (descritor), não coroutine: o pool só
@@ -6064,6 +6061,9 @@ class Downloader:
                 if booklet_gerado:
                     # Capa primeira, acima do booklet, antes dos áudios.
                     self._anunciar_booklet(album, work)
+                if jobs:
+                    # Separa a preparação das faixas, como no qobuz.
+                    ui.separator()
                 feitos = await self._rodar_jobs(jobs, _executar_job)
         except BaseException:
             progress.abort_event.set()
