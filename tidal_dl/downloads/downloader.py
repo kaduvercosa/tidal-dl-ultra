@@ -140,6 +140,10 @@ from tidal_dl.ui import progress_tracker as progress
 from tidal_dl.ui import progresso_bytes, selecao
 
 logger = logging.getLogger(__name__)
+# Capa primeiro: o áudio só larga depois de a capa resolver (e a
+# informação dela sair), mas capa demorada não trava o lote --
+# vencido este prazo nomeado, o áudio começa e a busca segue.
+PRAZO_CAPA_ANTES_AUDIO_S = 30.0
 
 AUDIO_EXTENSIONS = (".flac", ".m4a", ".mp3")
 FFMPEG_TIMEOUT = 120
@@ -2162,6 +2166,26 @@ class Downloader:
             logger.debug("Busca de capa compartilhada falhou", exc_info=True)
             return None, COVER_SOURCE_TIDAL
 
+    async def _aguardar_capa_antes_audio(self, finalizador: Optional[asyncio.Task], album: Album) -> None:
+        """Capa primeiro: espera o finalizador antes do áudio.
+
+        A informação da capa (``Capa salva``/reuso, uma vez) sai
+        antes da largada; falha não derruba e demora além de
+        ``PRAZO_CAPA_ANTES_AUDIO_S`` avisa uma vez e libera o áudio
+        (a busca segue em paralelo e entra nas tags). A linha viva
+        da demora já vem da busca (``buscando capa``).
+        """
+        if finalizador is None or finalizador.done():
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(finalizador), timeout=PRAZO_CAPA_ANTES_AUDIO_S)
+        except asyncio.TimeoutError:
+            ui.warn(f"Capa: demorou mais de {PRAZO_CAPA_ANTES_AUDIO_S:g}s; áudio começou sem esperar")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.debug("Capa antes do áudio falhou", exc_info=True)
+
     async def _finalizar_capa(
         self,
         tarefa: asyncio.Task,
@@ -2174,8 +2198,8 @@ class Downloader:
 
         Espera a busca única, grava o ``cover.jpg`` solto (regra única:
         existente/personalizado fica) e avisa o reuso uma vez só, com a
-        origem real. Roda como tarefa de fundo: a largada do áudio não
-        espera a capa; quem chama aguarda esta tarefa antes de
+        origem real. Quem chama aguarda esta tarefa antes da largada
+        do áudio (capa primeiro, com prazo) e de novo antes de
         renomear a pasta/resumir, p/ o ``cover.jpg`` acompanhar.
         """
         cover, cover_source = await self._aguardar_capa(tarefa)
@@ -2263,17 +2287,22 @@ class Downloader:
             )
             if not cover_sol or ja_existe():
                 return False
-            criado = False
+            # Gravação atômica: temporário na mesma pasta e só
+            # publica cover.jpg fechado -- Ctrl+C/disco cheio no
+            # meio não deixa capa truncada preservada (devin #184).
+            temporario = destino + f".tmp-{os.getpid()}"
             try:
                 os.makedirs(pasta, exist_ok=True)
-                with open(destino, "wb") as fh:
-                    criado = True
+                with open(temporario, "wb") as fh:
                     fh.write(cover_sol)
-            except OSError as exc:
-                if criado:
-                    # Escrita parcial (disco cheio) não vira cover.jpg
-                    # truncado preservado nas próximas execuções.
-                    remove_quiet(destino)
+                if ja_existe():
+                    remove_quiet(temporario)
+                    return False
+                os.replace(temporario, destino)
+            except BaseException as exc:
+                remove_quiet(temporario)
+                if not isinstance(exc, OSError):
+                    raise
                 falhas.add(chave)
                 ui.warn(f"Não consegui salvar a capa em {pasta}: {exc}")
                 return False
@@ -5839,11 +5868,10 @@ class Downloader:
         )
 
         # Capa e gênero do álbum são buscados 1x, em tarefas lançadas
-        # antes dos jobs e reaproveitadas por todas as faixas/vídeos --
-        # mas a largada do áudio NÃO espera por eles: cada job só
-        # aguarda a tarefa compartilhada no pós (tags), com a letra em
-        # prefetch paralelo. O finalizador grava o cover.jpg e avisa o
-        # reuso uma vez só quando a capa chega.
+        # antes dos jobs e reaproveitadas por todas as faixas/vídeos.
+        # Capa primeiro: a largada do áudio espera o finalizador da
+        # capa (com prazo nomeado; gênero/letra seguem em paralelo),
+        # p/ a informação da capa sair antes do primeiro byte.
         async def genero_album() -> None:
             if tracks and not getattr(self.settings, "no_genre_tag", False):
                 # V1 do modelo tem prioridade; a relação v2 completa o que falta.
@@ -6002,6 +6030,11 @@ class Downloader:
         inicio_album = time.monotonic()
         try:
             with progress.sigint_guard():
+                if jobs:
+                    # Dentro do mesmo try/guard dos jobs: Ctrl+C na
+                    # espera da capa deixa [INCOMPLETE] p/ o retry,
+                    # nunca [IN PROGRESS] invisível (devin PR #184).
+                    await self._aguardar_capa_antes_audio(capa_finalizador, album)
                 feitos = await self._rodar_jobs(jobs, _executar_job)
         except BaseException:
             progress.abort_event.set()
@@ -6552,6 +6585,8 @@ class Downloader:
             ui.warn(_aviso_fallback(track.full_title, frm, to))
         events.lancamento_iniciado(folder, "track", track.full_title, track.artist_names, track.id, 1)
 
+        if not existente or self.settings.verify_after_download:
+            await self._aguardar_capa_antes_audio(capa_finalizador, album)
         inicio = time.monotonic()
         with progress.sigint_guard():
             single = await self._download_one_com_report(
@@ -6871,6 +6906,9 @@ class Downloader:
             grupos_album.setdefault(faixa_grupo.album_id, []).append(faixa_grupo)
         capas_album: dict[Any, asyncio.Task] = {}
         capas_finalizadores: dict[Any, asyncio.Task] = {}
+        # Liberação do áudio por álbum: prazo e aviso uma vez só,
+        # mesmo com faixas chegando à espera em momentos diferentes.
+        capas_liberacao: dict[Any, asyncio.Task] = {}
 
         async def _one(index: int, item: Track) -> TrackResult:
             album = await self._album_for(item)
@@ -6960,9 +6998,8 @@ class Downloader:
                             ),
                         )
                     )
-                # A faixa NÃO espera a capa compartilhada nem a
-                # numeração p/ baixar: as duas tarefas são aguardadas
-                # só no pós (tags). Tags da faixa são do álbum dela
+                # A faixa espera a capa do álbum antes do áudio
+                # (prazo nomeado); a numeração segue p/ o pós. Tags da faixa são do álbum dela
                 # (também no --playlist-as-albums): TRACKTOTAL por
                 # disco, não o total do álbum nem o da playlist.
                 numeracao_tarefa = asyncio.ensure_future(self._numeracao_tag(item, album))
@@ -6971,6 +7008,17 @@ class Downloader:
                 numeracao_tarefa = None
                 cover, cover_source = None, COVER_SOURCE_TIDAL
                 numero_continuo, total_tag = None, None
+            if precisa_capa:
+                # Capa do álbum primeiro: liberação compartilhada
+                # por álbum (prazo/aviso únicos; faixa seguinte não
+                # ganha prazo novo pela mesma capa, devin PR #184).
+                liberacao = capas_liberacao.get(album.id)
+                if liberacao is None:
+                    liberacao = asyncio.ensure_future(
+                        self._aguardar_capa_antes_audio(capas_finalizadores.get(album.id), album)
+                    )
+                    capas_liberacao[album.id] = liberacao
+                await asyncio.shield(liberacao)
             return await self._download_one_com_report(
                 item,
                 album,

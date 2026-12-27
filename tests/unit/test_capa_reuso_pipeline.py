@@ -1,7 +1,8 @@
 """Capa: uma busca por álbum, playlist agrupada, avulsa só a dela.
 
-Contagem pelas chamadas do backend falso; capa lenta não serializa o
-início do áudio (pipeline) e o fallback Apple->Tidal é único.
+Contagem pelas chamadas do backend falso; capa resolve antes do
+início do áudio (prazo nomeado sem travar o lote) e o fallback
+Apple->Tidal é único.
 """
 
 import asyncio
@@ -105,7 +106,7 @@ def test_fallback_apple_para_tidal_uma_vez(tmp_path, monkeypatch):
     assert len(_buscas_capa(sc)) == 1  # fallback Tidal único
 
 
-def test_capa_lenta_nao_serializa_inicio_do_audio(tmp_path):
+def test_capa_primeiro_audio_espera_capa_lenta(tmp_path):
     sc = Scenario(tmp_path, tracks=2, og_cover=False, lyrics=False)
     downloader = sc.downloader()
     liberar = asyncio.Event()
@@ -119,12 +120,9 @@ def test_capa_lenta_nao_serializa_inicio_do_audio(tmp_path):
 
     async def cenario():
         tarefa = asyncio.ensure_future(downloader.download_album(10))
-        # O áudio começa (playback/segmentos pedidos) com a capa presa.
-        for _ in range(200):
-            if any("cdn/" in str(c[1]) for c in sc.backend.calls):
-                break
-            await asyncio.sleep(0.01)
-        assert any("cdn/" in str(c[1]) for c in sc.backend.calls)
+        # Capa primeiro: com a capa presa, nenhum byte de áudio sai.
+        await asyncio.sleep(0.2)
+        assert not any("cdn/" in str(c[1]) for c in sc.backend.calls)
         assert not tarefa.done()
         liberar.set()
         return await tarefa
