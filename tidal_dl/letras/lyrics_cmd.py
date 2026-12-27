@@ -11,9 +11,11 @@ limita a busca à letra do próprio Tidal, ``only_synced_lyrics``
 (padrão ``true``; ``false`` explícito aceita a plana) descarta a
 letra plana e o TTML sem tempos, e ``lyrics_format``/``lyrics_location``
 (lrc|ttml|ambos x embutida|arquivo|ambos; padrão lrc+embutida,
-``lyrics_ttml`` legado migra p/ ambos/ambos) mandam nos destinos. Arquivos que já possuem
-letra são preservados por padrão; ``--force`` é a única opção que os
-substitui. Salvaguardas iguais às do qobuz: ``--dry-run``,
+``lyrics_ttml`` legado migra p/ ambos/ambos) mandam nos destinos. Letra já sincronizada é preservada sem ``--force``; letra
+existente SEM sincronia é candidata a upgrade: a sincronizada do
+provedor a substitui sem ``--force`` (igual ao qobuz), e se nenhum
+provedor achar sincronizada ela fica como está -- nunca apaga nem
+rebaixa letra boa (bilíngue humana só sai por bilíngue). Salvaguardas iguais às do qobuz: ``--dry-run``,
 ``--max-workers`` (máximo efetivo 3), ``--resume``/``--incremental`` e
 undo (``--undo``/``--undo-list``/``--no-undo``/``--undo-force``, cobrindo
 letra embutida e ``.lrc``/``.ttml``; ver ``retro_journal``). Sem login, a cascata
@@ -70,6 +72,9 @@ class AudioInfo:
     campo_traducao: str = ""  # LYRICS-<LANG> existente
     texto_traducao: str = ""
     duration: float = 0.0  # duração real do arquivo (valida candidata)
+    album_artist: str = ""  # ALBUMARTIST (painel ÁLBUM)
+    upc: str = ""  # UPC/BARCODE do álbum (valida a letra certa)
+    explicit: bool = False  # ITUNESADVISORY/EXPLICIT/RATING (🅴 no nome)
     aberto: Any = field(default=None, repr=False, compare=False)  # sessão do parse
 
 
@@ -135,6 +140,12 @@ def read_audio_info(path: str) -> AudioInfo:
         campo_traducao=campo_traducao,
         texto_traducao=texto_traducao,
         duration=float(getattr(getattr(aberto, "qualidade", None), "duracao_s", 0) or 0),
+        album_artist=_value(tags, "ALBUMARTIST", "ALBUM ARTIST"),
+        upc=_value(tags, "UPC", "BARCODE"),
+        explicit=(
+            _value(tags, "ITUNESADVISORY", "EXPLICIT", "RATING").strip().lower()
+            in ("1", "true", "explicit", "yes")
+        ),
         aberto=aberto,
     )
 
@@ -482,6 +493,77 @@ def _estado_ttml(path: str) -> tuple[bool, bool]:
     return bool(conteudo.strip()), _ttml_automatico(conteudo)
 
 
+def _nome_exibicao(info: Any, path: str) -> str:
+    """``artista - título`` (+ 🅴 se explícita e o título ainda não traz)."""
+    titulo = str(getattr(info, "title", "") or "").strip()
+    if titulo and getattr(info, "explicit", False) and "🅴" not in titulo:
+        titulo = f"{titulo} 🅴"
+    artista = str(getattr(info, "artist", "") or "").strip()
+    if artista and titulo:
+        return f"{artista} - {titulo}"
+    return titulo or artista or os.path.splitext(os.path.basename(path))[0]
+
+
+def _descricao_atual(info: Any) -> str:
+    """Resumo conciso da letra que o arquivo tem hoje (Antes/Atual)."""
+    texto = str(getattr(info, "lyrics_text", "") or "")
+    ttml = str(getattr(info, "ttml_text", "") or "")
+    if not texto and not ttml:
+        return "sem letra"
+    sincronizada = lyrics.tem_sincronia(texto) or lyrics.ttml_tem_tempos(ttml)
+    partes = ["sincronizada" if sincronizada else "sem sincronia"]
+    idioma = str(getattr(info, "lyrics_lang", "") or "").strip()
+    if idioma and idioma.lower() != "unknown":
+        partes.append(idioma)
+    if getattr(info, "lyrics_bilingual", False):
+        partes.append(
+            "tradução automática"
+            if lyrics.tem_marca_traducao_automatica(getattr(info, "comment", ""))
+            else "bilíngue"
+        )
+    fonte = str(getattr(info, "lyrics_source", "") or "").strip()
+    if fonte:
+        partes.append(f"via {fonte}")
+    if ttml:
+        partes.append("TTML embutido")
+    if getattr(info, "campo_traducao", ""):
+        partes.append(str(info.campo_traducao))
+    return " · ".join(partes)
+
+
+def _descricao_nova(resultado: Any, plain: str, synced: str, ttml: str) -> str:
+    """Resumo conciso da letra encontrada (Agora), sem prometer destino."""
+    if not plain and not synced and not ttml:
+        return "sem letra"
+    sincronizada = bool(synced) or lyrics.ttml_tem_tempos(ttml)
+    partes = ["sincronizada" if sincronizada else "sem sincronia"]
+    idioma = str(getattr(resultado, "language", "") or "").strip()
+    if idioma and idioma.lower() != "unknown":
+        partes.append(idioma)
+    if getattr(resultado, "bilingual", False):
+        partes.append(
+            "tradução automática" if getattr(resultado, "traducao_automatica", False) else "bilíngue"
+        )
+    fonte = str(getattr(resultado, "source", "") or "").strip()
+    if fonte:
+        partes.append(f"via {fonte}")
+    if ttml:
+        partes.append("TTML")
+    return " · ".join(partes)
+
+
+def _sidecar_sincronizado(path: str, extensao: str) -> bool:
+    """Sidecar ``.lrc``/``.ttml`` ao lado traz tempos de verdade?"""
+    try:
+        with open(os.path.splitext(path)[0] + extensao, encoding="utf-8", errors="replace") as handle:
+            conteudo = handle.read(65536)
+    except OSError:
+        return False
+    if extensao == ".ttml":
+        return lyrics.ttml_tem_tempos(conteudo)
+    return lyrics.tem_sincronia(conteudo)
+
+
 async def cmd_lyrics(
     args: Any,
     *,
@@ -538,11 +620,20 @@ async def cmd_lyrics(
     stats = {
         "found": 0,
         "updated": 0,
+        "simulados": 0,
         "skipped": 0,
         "missing": 0,
         "failed": 0,
         "updated_pausas": 0,
         "unchanged_pausas": 0,
+    }
+    # Categorias do detalhe final (só as não-zero aparecem).
+    categorias = {
+        "novas": 0,
+        "plana_sincronizada": 0,
+        "humana": 0,
+        "destinos": 0,
+        "pausas": 0,
     }
     if refazer:
         # --refazer-pausas nunca usa o progresso do lyrics normal: ele só
@@ -588,102 +679,214 @@ async def cmd_lyrics(
         if limit > 0:
             files = files[:limit]
         ap = ui.apresentacao()
+        # Painel inicial no desenho do qobuz: Pasta, Idioma alvo,
+        # Gravação, Provedor/Prioridade, Paralelismo e, quando valem,
+        # Modo (refazer), Forçado e Simulação em amarelo. only_synced
+        # e tradução automática mandam pelo comportamento/resumo, sem
+        # linha própria (extra que o qobuz não tem).
+        idioma_alvo = str(getattr(settings, "lyrics_translation_lang", "pt") or "").strip()
+        if destinos is None:
+            gravacao = "nada (embutida e arquivo desligados)"
+        else:
+            nomes = []
+            if destinos.lrc_embutida:
+                nomes.append("LRC embutida")
+            if destinos.ttml_embutida:
+                nomes.append("TTML embutido")
+            if destinos.lrc_arquivo:
+                nomes.append("arquivo .lrc")
+            if destinos.ttml_arquivo:
+                nomes.append("arquivo .ttml")
+            gravacao = " + ".join(nomes) or "nada (embutida e arquivo desligados)"
         pares_cabecalho: list = [
-            ("Pasta raiz", root),
-            ("Arquivos", f"{len(files)}" + (f" (+{pulados} pulados)" if pulados else "")),
+            ui.Par("Pasta", root),
+            ui.Par(
+                "Idioma alvo",
+                idioma_alvo.upper() if idioma_alvo else "ORIGINAL (Sem traducao forcada)",
+            ),
+            ui.Par("Gravação", gravacao),
         ]
-        if dry:
+        provedores = lyrics.normalizar_provedores_tidal(getattr(settings, "lyrics_providers", "") or "")
+        rotulos = {
+            "tidal": "Tidal",
+            "lrcred": "LRCred",
+            "betterlyrics": "BetterLyrics",
+            "binilyrics": "BiniLyrics",
+            "musixmatch": "Musixmatch",
+            "unison": "Unison",
+            "lyricsplus": "LyricsPlus",
+            "simpmusic": "SimpMusic",
+            "lrclib": "LRCLIB",
+            "kugou": "Kugou",
+            "megalobiz": "MegaLobiz",
+        }
+        if provedores:
             pares_cabecalho.append(
                 ui.Par(
-                    "SIMULAÇÃO",
-                    "nenhum arquivo será alterado (--dry-run)",
+                    "Provedor",
+                    "só "
+                    + ", ".join(rotulos.get(n, n) for n in provedores)
+                    + " (--provedor); as outras fontes não serão consultadas",
+                )
+            )
+        elif not fallback:
+            pares_cabecalho.append(ui.Par("Prioridade", "só Tidal (lyrics_fallback = false)"))
+        else:
+            pares_cabecalho.append(
+                ui.Par(
+                    "Prioridade",
+                    "Tidal bilíngue > Tidal > cascata do ultra-core"
+                    + (" (só letra sincronizada)" if only_synced else ""),
+                )
+            )
+        pares_cabecalho.append(
+            ui.Par(
+                "Paralelismo",
+                f"{workers} faixas por vez" if workers > 1 else "1 faixa por vez",
+            )
+        )
+        if refazer:
+            pares_cabecalho.append(
+                ui.Par(
+                    "Modo",
+                    "refazer pausas ♪ ♪ ♪ (só letras do Tidal que já têm o símbolo)",
                     tom_rotulo="amarelo",
                 )
             )
-        if refazer:
+        if force and not refazer:
             pares_cabecalho.append(
-                (
-                    "Modo",
-                    "refazer pausas ♪ ♪ ♪ (só letras do Tidal que já "
-                    "têm o símbolo; nada mais é inserido nem trocado)",
+                ui.Par(
+                    "Forçado",
+                    "letras já existentes serão substituídas (--force)",
+                    tom_rotulo="amarelo",
                 )
             )
-        else:
+        if dry:
             pares_cabecalho.append(
-                (
-                    "Modo",
-                    "substituir existentes" if force else "preencher ausentes",
+                ui.Par(
+                    "Simulação",
+                    "nada será gravado (nem letra, nem .lrc/.ttml, nem progresso); "
+                    "as fontes são consultadas normalmente",
+                    tom_rotulo="amarelo",
                 )
             )
-            pares_cabecalho.append(
-                (
-                    "Só sincronizada",
-                    "ligada (padrão; plana descartada)"
-                    if only_synced
-                    else "desligada (only_synced_lyrics = false; plana aceita)",
-                )
-            )
-            pares_cabecalho.append(
-                (
-                    "Tradução automática",
-                    "ligada (Google Tradutor web não oficial; linhas da letra "
-                    "enviadas ao Google, só sem tradução humana)"
-                    if bool(getattr(settings, "lyrics_auto_translation", False))
-                    else "desligada",
-                )
-            )
-            if destinos is None:
-                gravacao = "nenhum destino (embed_lyrics/save_lrc desligados)"
-            else:
-                nomes = []
-                if destinos.lrc_embutida:
-                    nomes.append("LRC embutida")
-                if destinos.ttml_embutida:
-                    nomes.append("TTML embutido")
-                if destinos.lrc_arquivo:
-                    nomes.append(".lrc")
-                if destinos.ttml_arquivo:
-                    nomes.append(".ttml")
-                gravacao = f"formato {destinos.formato} · local {destinos.local} ({', '.join(nomes)})"
-            pares_cabecalho.append(("Gravação", gravacao))
-        pares_cabecalho.append(("Paralelismo", f"{workers} arquivo(s) por vez"))
         ap.emitir(
             ap.painel("LETRAS RETROATIVAS", pares=pares_cabecalho),
             ap.legenda_cores(
                 [
-                    ("verde", "letra seria inserida ou alterada" if dry else "letra inserida ou alterada"),
-                    ("amarelo", "atenção: algo ficou pendente"),
+                    ("verde", "letra inserida ou alterada"),
+                    ("amarelo", "atenção"),
                     ("cinza", "nada a alterar"),
-                    ("vermelho", "erro ao ler ou gravar"),
+                    ("vermelho", "erro"),
                 ]
             ),
         )
         if not files:
-            ap.emitir(
-                ap.conclusao(
-                    "Nenhum arquivo de áudio encontrado nesta pasta.",
-                    status="atencao",
+            ui.blank()
+            if pulados:
+                ap.emitir(
+                    ap.conclusao(
+                        f"Nada a fazer: os {pulados} arquivo(s) já estavam em dia. "
+                        "Rode sem --resume/--incremental para refazer tudo."
+                    )
                 )
-            )
+            else:
+                ap.emitir(
+                    ap.conclusao(
+                        "Nenhum arquivo .flac/.m4a/.mp3/.mp4 encontrado na pasta.",
+                        status="atencao",
+                    )
+                )
             if diario is not None:
                 diario.fechar()
             if progresso is not None:
                 progresso.finish()
             return 0
+        nota_pulados = f" ({pulados} já em dia, pulados)" if pulados else ""
+        ui.blank()
+        ap.emitir(ap.texto(f"{len(files)} arquivo(s) para verificar{nota_pulados}."))
 
-        def bloco(titulo: str, indice: int, status: str, resultado: str, extras: list | None = None) -> None:
-            detalhes = [("Resultado", resultado)] + list(extras or [])
-            ui.blank()
-            ap.emitir(
-                ap.bloco_item(
-                    ui.BlocoItem(
-                        titulo,
-                        status=status,
-                        indice=(indice, len(files)),
-                        detalhes=detalhes,
+        # Saída sempre na ordem dos arquivos, mesmo em paralelo: os
+        # blocos prontos esperam o prefixo fechar (desenho do qobuz),
+        # com painel ÁLBUM uma vez por pasta. Processar não serializa;
+        # só a emissão espera a vez.
+        import time as _time
+
+        _inicio_faixa: dict[int, float] = {}
+        _metas: dict[int, dict] = {}
+        _buffer: dict[int, tuple] = {}
+        _proximo = [1]
+        _pasta_atual: list = [None]
+        _por_pasta: dict[str, int] = {}
+        for _arquivo in files:
+            _pasta = os.path.dirname(_arquivo)
+            _por_pasta[_pasta] = _por_pasta.get(_pasta, 0) + 1
+        _digitos = len(str(len(files)))
+
+        def _emitir_prontos() -> None:
+            while _proximo[0] in _buffer:
+                indice = _proximo[0]
+                titulo, status, detalhes = _buffer.pop(indice)
+                meta = _metas.get(indice) or {}
+                pasta = meta.get("pasta") or ""
+                if pasta != _pasta_atual[0]:
+                    _pasta_atual[0] = pasta
+                    pares_album = [("Título", meta.get("album") or os.path.basename(pasta) or pasta)]
+                    if meta.get("album_artist"):
+                        pares_album.append(("Artista", meta["album_artist"]))
+                    pares_album.append(("Faixas", str(_por_pasta.get(pasta, 1))))
+                    ui.blank()
+                    ap.emitir(ap.painel("ÁLBUM", pares=pares_album))
+                ui.blank()
+                ap.emitir(
+                    ap.bloco_item(
+                        ui.BlocoItem(
+                            titulo,
+                            status=status,
+                            indice=f"[{indice:0{_digitos}d}/{len(files)}]",
+                            detalhes=detalhes,
+                        )
                     )
                 )
-            )
+                _proximo[0] += 1
+
+        def bloco(
+            titulo: str,
+            indice: int,
+            status: str,
+            resultado: str,
+            extras: list | None = None,
+            *,
+            antes: str = "",
+            agora: str = "",
+            motivo: str = "",
+        ) -> None:
+            prefixos = {
+                "alterado": "Seria alterada" if dry else "Alterada",
+                "inalterado": "Sem alterações",
+                "atencao": "Atenção",
+                "erro": "Erro",
+            }
+            prefixo = prefixos.get(status, "")
+            texto = f"{prefixo} — {resultado}" if prefixo else resultado
+            detalhes: list = [("Resultado", texto)]
+            meta = _metas.get(indice) or {}
+            atual = meta.get("atual") or ""
+            if antes or agora:
+                if antes:
+                    detalhes.append(("Antes", antes))
+                if agora:
+                    detalhes.append(("Agora", agora))
+            elif atual:
+                detalhes.append(("Atual", atual))
+            detalhes += list(extras or [])
+            if motivo:
+                detalhes.append(("Motivo", motivo))
+            decorrido = _time.monotonic() - _inicio_faixa.get(indice, _time.monotonic())
+            if decorrido >= 10:
+                detalhes.append(("Tempo", f"{int(decorrido)}s"))
+            _buffer[indice] = (titulo, status, detalhes)
+            _emitir_prontos()
 
         # Dedup de rede da mesma faixa (cópias/qualidades na pasta):
         # resposta do Tidal por track_id e cascata por faixa/metadados,
@@ -726,6 +929,7 @@ async def cmd_lyrics(
                         isrc=info.isrc,
                         duration=getattr(info, "duration", 0) or 0,
                         fallback=fallback,
+                        upc=getattr(info, "upc", "") or "",
                     )
                 )
                 _cache_busca[chave] = tarefa
@@ -808,6 +1012,9 @@ async def cmd_lyrics(
                 return "pausas_corretas"
             stats["updated_pausas"] += 1
             stats["updated"] += 1
+            categorias["pausas"] += 1
+            if dry:
+                stats["simulados"] += 1
             if dry:
                 bloco(
                     titulo,
@@ -869,25 +1076,43 @@ async def cmd_lyrics(
             if destinos.lrc_embutida:
                 if not info.lyrics_text:
                     return False
+                # Letra plana existente é candidata a upgrade p/
+                # sincronizada do provedor (sem --force): não pula.
+                if not lyrics.tem_sincronia(info.lyrics_text):
+                    return False
                 if info.lyrics_bilingual and not info.campo_traducao:
                     return False
-            if destinos.ttml_embutida and (not info.ttml_text or _ttml_automatico(info.ttml_text)):
+            if destinos.ttml_embutida and (
+                not info.ttml_text
+                or _ttml_automatico(info.ttml_text)
+                or not lyrics.ttml_tem_tempos(info.ttml_text)
+            ):
                 return False
             if destinos.lrc_arquivo:
                 existe, marca, _bil = _estado_lrc(path)
-                if not existe or marca:
+                if not existe or marca or not _sidecar_sincronizado(path, ".lrc"):
                     return False
             if destinos.ttml_arquivo:
                 existe, marca = _estado_ttml(path)
-                if not existe or marca:
+                if not existe or marca or not _sidecar_sincronizado(path, ".ttml"):
                     return False
             return True
 
         async def processar(index: int, path: str) -> None:
+            import time as _time_faixa
+
+            _inicio_faixa[index] = _time_faixa.monotonic()
+            _metas[index] = {"pasta": os.path.dirname(path)}
             status = "ok"
             try:
                 info = await asyncio.to_thread(read_audio_info, path)
-                titulo = f"{info.artist} - {info.title}".strip(" -") or os.path.basename(path)
+                _metas[index] = {
+                    "pasta": os.path.dirname(path),
+                    "album": info.album,
+                    "album_artist": info.album_artist or info.artist,
+                    "atual": _descricao_atual(info),
+                }
+                titulo = _nome_exibicao(info, path)
                 if refazer:
                     status = await processar_refazer(titulo, index, path, info)
                 elif not info.artist or not info.title:
@@ -944,15 +1169,7 @@ async def cmd_lyrics(
                         resposta = None
                         if api is not None and info.track_id:
                             resposta = await _resposta_tidal(info.track_id)
-                        resultado = await buscador.buscar(
-                            resposta_tidal=resposta,
-                            artist=info.artist,
-                            title=info.title,
-                            album=info.album,
-                            isrc=info.isrc,
-                            duration=getattr(info, "duration", 0) or 0,
-                            fallback=fallback,
-                        )
+                        resultado = await _buscar_letra(info, resposta)
                     plain, synced = resultado.plain, resultado.lrc or ""
                     ttml = str(getattr(resultado, "ttml", "") or "")
                     campo = str(getattr(resultado, "campo_traducao", "") or "")
@@ -987,17 +1204,33 @@ async def cmd_lyrics(
                         and not getattr(resultado, "traducao_automatica", False)
                         and (plain or synced or ttml)
                     )
+                    # Upgrade plana -> sincronizada (igual ao qobuz):
+                    # existente sem sincronia sai pela sincronizada do
+                    # provedor sem --force; bilíngue existente só sai
+                    # por bilíngue (não rebaixa tradução boa) e plana
+                    # nova nunca troca plana velha. Sem sincronizada
+                    # encontrada, nada é apagado (cai nos ramos abaixo).
+                    existente_plana = bool(info.lyrics_text and not lyrics.tem_sincronia(info.lyrics_text))
+                    upgrade_plana = bool(
+                        existente_plana and synced and (not info.lyrics_bilingual or resultado.bilingual)
+                    )
                     escreve_lrc_embed = bool(
                         destinos
                         and destinos.lrc_embutida
                         and (plain or synced)
-                        and (force or not info.lyrics_text or (marca_audio and humana))
+                        and (force or not info.lyrics_text or (marca_audio and humana) or upgrade_plana)
                     )
+                    ttml_sem_tempos = bool(info.ttml_text and not lyrics.ttml_tem_tempos(info.ttml_text))
                     escreve_ttml_embed = bool(
                         destinos
                         and destinos.ttml_embutida
                         and ttml
-                        and (force or not info.ttml_text or (_ttml_automatico(info.ttml_text) and humana))
+                        and (
+                            force
+                            or not info.ttml_text
+                            or (_ttml_automatico(info.ttml_text) and humana)
+                            or (ttml_sem_tempos and lyrics.ttml_tem_tempos(ttml))
+                        )
                     )
                     if not escreve_lrc_embed and info.lyrics_text:
                         # Campo acompanha a principal preservada, nunca
@@ -1023,12 +1256,28 @@ async def cmd_lyrics(
                     )
                     escreve_embed = bool(escreve_lrc_embed or escreve_ttml_embed or escreve_campo)
                     escreve_lrc = bool(
-                        save_lrc and synced and (force or not _lrc_existe or (marca_lrc and humana))
+                        save_lrc
+                        and synced
+                        and (
+                            force
+                            or not _lrc_existe
+                            or (marca_lrc and humana)
+                            or (_lrc_existe and not _sidecar_sincronizado(path, ".lrc"))
+                        )
                     )
                     escreve_ttml = bool(
                         save_ttml
                         and ttml
-                        and (force or not _ttml_existe or (marca_ttml and humana))
+                        and (
+                            force
+                            or not _ttml_existe
+                            or (marca_ttml and humana)
+                            or (
+                                _ttml_existe
+                                and lyrics.ttml_tem_tempos(ttml)
+                                and not _sidecar_sincronizado(path, ".ttml")
+                            )
+                        )
                         and not (marca_audio and not force and _ttml_existe and not marca_ttml)
                     )
                     upgrade_automatica = bool(
@@ -1085,13 +1334,24 @@ async def cmd_lyrics(
                             index,
                             "atencao",
                             "letra encontrada, mas nenhum destino "
-                            "formato/local pede gravação nova "
-                            "(embed_lyrics/save_lrc legados); nada gravado",
-                            [("Fonte", resultado.source)],
+                            "formato/local pede gravação nova; nada gravado",
+                            agora=_descricao_nova(resultado, plain, synced, ttml),
+                            motivo="embed_lyrics/save_lrc legados desligados",
                         )
                     else:
                         stats["found"] += 1
+                        if upgrade_plana and escreve_lrc_embed:
+                            categorias["plana_sincronizada"] += 1
+                        elif upgrade_automatica:
+                            categorias["humana"] += 1
+                        elif not info.lyrics_text and not info.ttml_text:
+                            categorias["novas"] += 1
+                        else:
+                            categorias["destinos"] += 1
+                        antes = _descricao_atual(info)
+                        agora = _descricao_nova(resultado, plain, synced, ttml)
                         if dry:
+                            stats["simulados"] += 1
                             nomes_destino = []
                             if escreve_lrc_embed:
                                 nomes_destino.append("LRC embutida")
@@ -1109,11 +1369,15 @@ async def cmd_lyrics(
                                 index,
                                 "alterado",
                                 (
-                                    "encontraria tradução humana p/ trocar a automática"
+                                    "letra sem sincronia seria substituída "
+                                    f"por sincronizada (gravaria {destino})"
+                                    if upgrade_plana and escreve_lrc_embed
+                                    else "tradução automática seria trocada por humana"
                                     if upgrade_automatica
-                                    else f"encontraria letra (gravaria {destino})"
+                                    else f"letra seria gravada ({destino})"
                                 ),
-                                [("Fonte", resultado.source)],
+                                antes=antes,
+                                agora=agora,
                             )
                         else:
                             snap = await asyncio.to_thread(_snapshot, info, path)
@@ -1167,11 +1431,14 @@ async def cmd_lyrics(
                                 index,
                                 "alterado",
                                 (
-                                    "tradução automática trocada por humana"
+                                    "letra sem sincronia substituída por sincronizada"
+                                    if upgrade_plana and escreve_lrc_embed
+                                    else "tradução automática trocada por humana"
                                     if upgrade_automatica
                                     else "letra atualizada"
                                 ),
-                                [("Fonte", resultado.source)],
+                                antes=antes,
+                                agora=agora,
                             )
             except Exception as exc:
                 stats["failed"] += 1
@@ -1181,7 +1448,21 @@ async def cmd_lyrics(
                 progresso.record(path, status)
 
         async def executar(indice: int, path: str) -> None:
-            await processar(indice + 1, path)
+            # Teto total por faixa igual ao qobuz (300 s): faixa travada
+            # vira bloco de erro e as próximas continuam.
+            try:
+                await asyncio.wait_for(processar(indice + 1, path), timeout=300.0)
+            except TimeoutError:
+                stats["failed"] += 1
+                _metas.setdefault(indice + 1, {"pasta": os.path.dirname(path)})
+                bloco(
+                    os.path.splitext(os.path.basename(path))[0],
+                    indice + 1,
+                    "erro",
+                    "tempo esgotado nesta faixa (300s); nada gravado nela",
+                )
+                if progresso is not None:
+                    progresso.record(path, "falha")
 
         try:
             # Pool com backpressure via run_limited (workers fixos +
@@ -1204,81 +1485,96 @@ async def cmd_lyrics(
             diario.fechar()
         if progresso is not None:
             progresso.finish()
+        atualizados = stats["simulados"] if dry else stats["updated"]
         if refazer:
             linhas_resumo = [
-                ui.LinhaResumo("Arquivos analisados", len(files), "faixas encontradas na pasta"),
                 ui.LinhaResumo(
-                    "Pausas que seriam refeitas" if dry else "Pausas refeitas",
-                    stats["updated_pausas"],
-                    "símbolos ♪ ♪ ♪ recalculados",
-                    tom="verde" if stats["updated_pausas"] else "cinza",
+                    "Arquivos analisados",
+                    len(files),
+                    "faixas .flac/.m4a/.mp3/.mp4 encontradas na pasta",
+                    tom="cinza",
                 ),
-                ui.LinhaResumo("Sem alteração", stats["unchanged_pausas"], "nada a refazer", tom="cinza"),
+                ui.LinhaResumo(
+                    "Atualizados",
+                    atualizados,
+                    "pausas ♪ ♪ ♪ recalculadas",
+                    tom="verde" if atualizados else "cinza",
+                ),
+                ui.LinhaResumo(
+                    "Sem alterações",
+                    stats["unchanged_pausas"],
+                    "nada a refazer",
+                    tom="cinza",
+                ),
                 ui.LinhaResumo(
                     "Erros",
                     stats["failed"],
-                    "falhas ao ler ou gravar",
+                    "falhas ao processar a faixa",
                     tom="vermelho" if stats["failed"] else "cinza",
                 ),
             ]
         else:
+            # Resumo conciso do qobuz: analisados, atualizados, sem
+            # alterações, sem letra/com falha e erros.
             linhas_resumo = [
-                ui.LinhaResumo("Arquivos analisados", len(files), "faixas encontradas na pasta"),
-                ui.LinhaResumo("Com letra encontrada", stats["found"], "algum provedor devolveu letra"),
                 ui.LinhaResumo(
-                    "Seriam atualizados" if dry else "Atualizados",
-                    stats["updated"] if not dry else stats["found"],
-                    "destinos formato/local da letra",
-                    tom="verde" if (stats["updated"] or dry and stats["found"]) else "cinza",
+                    "Arquivos analisados",
+                    len(files),
+                    "faixas .flac/.m4a/.mp3/.mp4 encontradas na pasta",
+                    tom="cinza",
                 ),
-                ui.LinhaResumo("Já tinham letra", stats["skipped"], "preservadas sem --force", tom="cinza"),
                 ui.LinhaResumo(
-                    "Sem letra",
+                    "Atualizados",
+                    atualizados,
+                    "faixas com letra inserida ou alterada",
+                    tom="verde" if atualizados else "cinza",
+                ),
+                ui.LinhaResumo(
+                    "Sem alterações",
+                    stats["skipped"],
+                    "faixas cuja letra já estava como deveria",
+                    tom="cinza",
+                ),
+                ui.LinhaResumo(
+                    "Sem letra / com falha",
                     stats["missing"],
-                    "nenhum provedor encontrou",
+                    "nenhuma fonte tinha letra sincronizada",
                     tom="amarelo" if stats["missing"] else "cinza",
                 ),
                 ui.LinhaResumo(
                     "Erros",
                     stats["failed"],
-                    "falhas ao ler ou gravar",
+                    "falhas ao processar a faixa",
                     tom="vermelho" if stats["failed"] else "cinza",
                 ),
             ]
         blocos_resumo: list = [
             ap.resumo(
-                "Resumo da simulação" if dry else "Resumo",
+                "Resumo",
                 linhas_resumo,
                 conclusao=(
-                    "Simulação concluída -- nenhum arquivo foi alterado."
-                    if dry
-                    else "Letras retroativas concluídas."
+                    "Simulação concluída: nada foi gravado." if dry else "Verificação de letras concluída."
                 ),
                 status_conclusao="erro" if stats["failed"] else "alterado",
-                comando=(
-                    "tidal-dl lyrics"
-                    + (" --refazer-pausas" if refazer else "")
-                    + (
-                        " --no-only-synced-lyrics"
-                        if bool(getattr(args, "no_only_synced_lyrics", False))
-                        else " --only-synced-lyrics"
-                        if bool(getattr(args, "only_synced_lyrics", False))
-                        else ""
-                    )
-                    + (
-                        " --no-lyrics-auto-translation"
-                        if bool(getattr(args, "no_lyrics_auto_translation", False))
-                        else " --lyrics-auto-translation"
-                        if bool(getattr(args, "lyrics_auto_translation", False))
-                        else ""
-                    )
-                    + f" {root}"
-                )
-                if dry
-                else "",
+                comando="mesmo comando, sem --dry-run" if dry and atualizados else "",
                 rotulo_comando="Para aplicar de verdade",
             )
         ]
+        rotulos_categoria = [
+            ("plana_sincronizada", "texto simples → sincronizada"),
+            ("humana", "tradução automática → humana"),
+            ("novas", "letras novas"),
+            ("destinos", "destinos completados"),
+            ("pausas", "pausas refeitas"),
+        ]
+        detalhes_categoria = [
+            ui.LinhaResumo(rotulo, categorias[chave], tom="verde")
+            for chave, rotulo in rotulos_categoria
+            if categorias[chave]
+        ]
+        if detalhes_categoria:
+            blocos_resumo.append(ap.titulo_secao("Letras (o que houve em cada faixa)"))
+            blocos_resumo.append(ap.pares(detalhes_categoria))
         if diario is not None and diario.recorded:
             blocos_resumo.append(
                 ap.comando_sugerido(

@@ -413,7 +413,7 @@ def test_falha_de_escrita_apos_bytes_descarta_audio_e_nao_conta_sucesso(tmp_path
 
     sc = Scenario(tmp_path, tracks=1, lyrics=False)
 
-    async def escrita_parcial(_self, _stream, tmp, _name, capa=""):
+    async def escrita_parcial(_self, _stream, tmp, _name, capa="", **_kwargs):
         with open(tmp, "wb") as handle:
             handle.write(b"bytes parciais antes do disco cheio")
             handle.flush()

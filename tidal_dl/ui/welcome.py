@@ -36,13 +36,9 @@ _LOGO_FONT = {
 _BLOCK = "\u2588"
 
 COMMAND_DESCRIPTIONS_PT = {
-    "login": (
-        "Entra na sua conta Tidal: deslogado, menu navegador com servidor local "
-        "(Lossless/Hi-Res) ou QR/dispositivo (AAC), em qualquer perfil. "
-        "--navegador e --qr/--device vão direto."
-    ),
+    "login": "Entra na conta Tidal: navegador local (Lossless/Hi-Res) ou QR/dispositivo (AAC), em qualquer perfil.",
     "logout": "Apaga o login salvo neste aparelho (keyring e credentials.json), sem apagar preferências.",
-    "user": "Mostra a conta e a assinatura (país, plano, qualidade máxima; --json traz o bruto). Também responde por auth, account, profile, me e info.",
+    "user": "Mostra conta e assinatura (país, plano, qualidade máxima; --json p/ scripts).",
     "dl": "Baixa por URL de álbum, faixa, playlist, mix, artista ou vídeo do Tidal, ou um arquivo de texto com uma lista dessas URLs.",
     "search": "Busca um termo no catálogo e deixa escolher os resultados (sem termo, abre o modo interativo).",
     "interactive": "Abre o menu completo de busca e favoritos (atalhos: i, fun).",
@@ -53,16 +49,16 @@ COMMAND_DESCRIPTIONS_PT = {
     "import-playlist": "Importa uma playlist por link público (ListenBrainz, Deezer, Tidal) ou por arquivo exportado (TXT, CSV, JSON) e baixa as faixas.",
     "export-playlist": "Exporta uma playlist TIDAL para um manifesto Ultra que o qobuz-dl-ultra também importa.",
     "scan": "Casa sua pasta de música com o catálogo (tag de ID, UPC, nome, fuzzy) e grava sentinelas.",
-    "library": "Status e manutenção do catálogo local; review audita tags, capas, letras, temporários e pastas vazias sem API nem alterações. --duplicates e --catalog ativam análises locais opcionais.",
-    "doctor": "Diagnostica ambiente, config, bancos, sentinelas e a lixeira do iOS (--fix corrige o seguro e força a lixeira; --completo traz dispositivo, pastas nativas e terminal).",
+    "library": "Status e manutenção do catálogo local (review audita tags, capas e letras, sem alterar).",
+    "doctor": "Diagnostica ambiente, config, bancos e lixeira do iOS (--fix corrige o seguro).",
     "inspect": "Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras, diagnóstico e autenticidade (ou resume uma pasta).",
-    "tags": "Varre uma pasta já baixada e corrige as tags agrupando a exibição por álbum (painel ÁLBUM uma vez por álbum), pondo o gênero da cadeia faixa Tidal → álbum Tidal → Apple Music validada conforme o --multi-tags; --tags-only mantém a capa intacta, --covers-only só troca capas sem tocar no gênero. Use --dry-run, --undo, --resume/--incremental e --report conforme necessário.",
-    "lyrics": "Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.",
-    "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez; --por-isrc também junta a mesma gravação em lançamentos diferentes; --versoes só informa a mesma música em versões diferentes.",
+    "tags": "Corrige tags/capas de uma pasta já baixada, agrupado por álbum (--dry-run, --undo, --report).",
+    "lyrics": "Injeta letras/traduções faltantes numa pasta já baixada (plana vira sincronizada).",
+    "duplicates": "Acha faixas repetidas; --mover leva as sobras p/ _duplicatas (sem apagar), --desfazer devolve.",
     "cleanup": "Limpa temporários de download abandonados e pastas vazias e reporta a lixeira do iOS. Simula por padrão; --apagar remove de verdade (e força a lixeira).",
     "organize": "Reaplica folder_format/track_format aos arquivos existentes, sem rede; use --dry-run para revisar e --undo para restaurar a organização anterior.",
     "stats": "Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.",
-    "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam), perfis e backup/exportar sem segredos. Credenciais ficam ocultas.",
+    "config": "Mostra e altera o config.ini (show, get/set, completar, reset, perfis, backup sem segredos).",
     "fila": "Fila única compartilhada (udl, Qobuz e Tidal): adicionar, listar, nome, repetir, retry, limpar, remover e baixar (o mesmo que dl @fila).",
     "adicionar": "atalho p/ fila adicionar: coloca links do Tidal/Qobuz na fila única e confirma com o nome (Artista — Título), sem login; --simular não grava.",
     "completion": "Gera o script de autocompletar do shell (bash/zsh/fish/powershell).",
@@ -71,6 +67,7 @@ COMMAND_DESCRIPTIONS_PT = {
     "artists": "Lista artistas seguidos em ordem alfabética ou sorteia um para você conferir no Tidal e marcar como revisado.",
     "sync-db": "Restaura no banco de downloads os IDs das faixas que já estão numa pasta (o mesmo que --sync-db).",
     "watch": "Observa a pasta e injeta letras em arquivos novos (o mesmo que --watch).",
+    "help": "Mostra a tela inicial ou a ajuda completa de um comando (alias: ajuda).",
 }
 
 # Uso/exemplo por comando p/ a tabela da home (sem o nome do programa).
@@ -95,7 +92,7 @@ COMMAND_USAGE = {
     "doctor": ("doctor [--fix] [--json] [--completo]", "doctor"),
     "inspect": ("inspect [opções] [ARQUIVO_OU_PASTA]", "inspect ~/Music/faixa.flac --completo"),
     "tags": ("tags [--tags-only | --covers-only] [--dry-run] [DIR]", "tags --report"),
-    "lyrics": ("lyrics [opções] [DIR]", "lyrics --dry-run"),
+    "lyrics": ("lyrics [opções] [PASTA]", "lyrics --dry-run"),
     "duplicates": ("duplicates [PASTA] [opções]", "duplicates --mover"),
     "cleanup": ("cleanup [PASTA] [--apagar] [--force]", "cleanup"),
     "organize": ("organize [opções] [PASTA]", "organize --dry-run"),
@@ -112,6 +109,7 @@ COMMAND_USAGE = {
     "artists": ("artists [--modo alfabetica|sorteio] [opções]", "artists --modo sorteio"),
     "sync-db": ("sync-db [PASTA]", "sync-db"),
     "watch": ("watch [PASTA]", "watch"),
+    "help": ("help [COMANDO]", "help lyrics"),
 }
 
 FLAG_DESCRIPTIONS_PT = {

@@ -29,10 +29,20 @@ def test_playlist_avisa_capa_reutilizada_uma_vez_por_album(tmp_path, capsys):
     assert "capa Apple" not in out
 
 
-def test_faixa_avulsa_mantem_rotulo_da_capa(tmp_path, capsys):
+def test_faixa_avulsa_nao_espera_capa_nem_avisa_reuso(tmp_path, capsys):
+    # A largada não espera a capa (pipeline): sem prometer origem no
+    # anúncio se ela ainda não chegou. A capa entra nas tags/COMMENT
+    # e a avulsa nunca avisa "reutilizada".
     sc = Scenario(tmp_path, tracks=1, og_cover=False)
     res = run(sc.downloader().download_track(1))
     out = capsys.readouterr().out
     assert res.ok
-    assert "capa Tidal" in out
     assert "reutilizada" not in out
+    arquivos = list((tmp_path / "music").rglob("*.flac"))
+    assert len(arquivos) == 1
+    from mutagen.flac import FLAC
+
+    audio = FLAC(arquivos[0])
+    assert audio.pictures  # capa embutida chegou pelo pós
+    comentario = " ".join(audio.get("COMMENT") or [])
+    assert "Capa" in comentario and "Tidal" in comentario

@@ -328,21 +328,14 @@ def adicionar_args(parser: Any) -> None:
         dest="atalho",
         action="store_true",
         default=False,
-        help=(
-            "modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa "
-            "no banner do iOS, deixa o terminal silencioso e devolve um resumo "
-            "em texto puro no fim"
-        ),
+        help=("modo Atalho do iOS: etapas no banner, terminal silencioso, resumo em texto puro"),
     )
     grupo.add_argument(
         "--atalho-json",
         dest="atalho_json",
         action="store_true",
         default=False,
-        help=(
-            "com --atalho: acrescenta ao resumo final uma linha JSON "
-            '({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler'
-        ),
+        help=("com --atalho: linha JSON no resumo final p/ o Atalho ler"),
     )
 
 
