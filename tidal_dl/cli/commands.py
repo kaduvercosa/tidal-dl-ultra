@@ -418,10 +418,12 @@ def _add_provedor_arg(p) -> None:  # parser ou grupo de argumentos
 
 
 def _add_traducao_automatica_arg(p) -> None:  # parser ou grupo de argumentos
-    """--lyrics-auto-translation: opt-in explícito, com o aviso no help.
+    """--lyrics-auto-translation/--no-lyrics-auto-translation (par).
 
-    Mesmo padrão liga-só do ``--lyrics-word-sync``; desligar é pelo
-    config.ini (``lyrics_auto_translation = false``, o padrão).
+    Mesmo desenho do qobuz-dl-ultra: a positiva liga na sessão e a
+    negativa desliga na sessão mesmo com ``true`` no config.ini
+    (nenhuma linha vai ao Google). Se as duas vierem juntas, a
+    negativa vence (``apply_args``/``_settings_efetivo``).
     """
     p.add_argument(
         "--lyrics-auto-translation",
@@ -432,6 +434,41 @@ def _add_traducao_automatica_arg(p) -> None:  # parser ou grupo de argumentos
         "as linhas da letra são enviadas ao Google, e ela só entra quando "
         "nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true "
         "no config.ini; padrão: desligada)",
+    )
+    p.add_argument(
+        "--no-lyrics-auto-translation",
+        dest="no_lyrics_auto_translation",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="desliga a tradução automática só nesta sessão, mesmo com "
+        "lyrics_auto_translation = true no config.ini (nenhuma linha é "
+        "enviada ao Google)",
+    )
+
+
+def _add_only_synced_lyrics_args(p) -> None:  # parser ou grupo de argumentos
+    """--only-synced-lyrics/--no-only-synced-lyrics: padrão ligado.
+
+    Mesmo desenho do qobuz-dl-ultra: a positiva liga na sessão mesmo
+    com ``false`` no config.ini; a negativa desliga na sessão e a
+    letra plana volta a ser aceita. Se as duas vierem juntas, a
+    negativa vence.
+    """
+    p.add_argument(
+        "--only-synced-lyrics",
+        dest="only_synced_lyrics",
+        action="store_true",
+        default=False,
+        help="só grava letra sincronizada, descartando a plana "
+        "(já é o padrão: only_synced_lyrics = true; false no config.ini aceita a plana)",
+    )
+    p.add_argument(
+        "--no-only-synced-lyrics",
+        dest="no_only_synced_lyrics",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="desliga only_synced_lyrics só nesta sessão (o padrão é "
+        "ligado): a letra plana volta a ser aceita nesta rodada",
     )
 
 
@@ -662,14 +699,7 @@ def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> Non
         default=False,
         help="não completa letras faltantes no Tidal usando Musixmatch/LRCLIB",
     )
-    letras.add_argument(
-        "--only-synced-lyrics",
-        dest="only_synced_lyrics",
-        action="store_true",
-        default=False,
-        help="só grava letra sincronizada, descartando a plana "
-        "(já é o padrão: only_synced_lyrics = true; false no config.ini aceita a plana)",
-    )
+    _add_only_synced_lyrics_args(letras)
     letras.add_argument(
         "--no-lrc-files",
         action="store_true",
@@ -688,6 +718,14 @@ def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> Non
     _add_traducao_automatica_arg(letras)
     letras.add_argument(
         "-e", "--embed-art", action="store_true", default=False, help="embute a capa no arquivo de áudio"
+    )
+    letras.add_argument(
+        "--no-embed-art",
+        dest="no_embed_art",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="não embute a capa nesta sessão, mesmo com embed_art = true "
+        "no config.ini (o cover.jpg da pasta continua)",
     )
     letras.add_argument(
         "--embedded-art-size",
@@ -716,6 +754,13 @@ def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> Non
         action="store_true",
         default=False,
         help="busca a capa Apple HQ com prova de identidade; sem correspondência, a do Tidal no tamanho configurado (embedded/saved_art_size)",
+    )
+    letras.add_argument(
+        "--no-og-cover",
+        dest="no_og_cover",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="só capa do Tidal nesta sessão, mesmo com og_cover = true no config.ini (não consulta a Apple)",
     )
     letras.add_argument(
         "--animated-cover",
@@ -1500,6 +1545,7 @@ def lyrics_args(sub):
     )
     _add_provedor_arg(p)
     _add_traducao_automatica_arg(p)
+    _add_only_synced_lyrics_args(p)
     _add_lyrics_format_args(p)
     _add_lyrics_word_sync_arg(p)
     p.add_argument("--force", action="store_true", default=False, help="substitui letras já existentes")
@@ -2291,6 +2337,7 @@ def watch_args(sub):
         "DIR", metavar="PASTA", nargs="?", default=None, help="pasta a observar (padrão: a do config.ini)"
     )
     _add_traducao_automatica_arg(p)
+    _add_only_synced_lyrics_args(p)
     _add_provedor_arg(p)
     _add_lyrics_format_args(p)
     _add_lyrics_word_sync_arg(p)

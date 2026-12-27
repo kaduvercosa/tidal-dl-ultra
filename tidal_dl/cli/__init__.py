@@ -1166,6 +1166,16 @@ def _sem_herdadas_conflitantes(herdadas: list[str], flags_item: list[str]) -> li
             return "multi-tags"
         if nome.startswith(("--so", "--sem")):
             return "videos"
+        # Pares liga/desliga da sessão: prioridade fixa no apply_args,
+        # então a herdada sai quando o item define qualquer lado.
+        if nome in ("--embed-art", "--no-embed-art"):
+            return "embed-art"
+        if nome in ("--og-cover", "--no-og-cover"):
+            return "og-cover"
+        if nome in ("--only-synced-lyrics", "--no-only-synced-lyrics"):
+            return "only-synced"
+        if nome in ("--lyrics-auto-translation", "--no-lyrics-auto-translation"):
+            return "auto-translation"
         return ""
 
     definidos = {grupo(str(flag).partition("=")[0]) for flag in flags_item} - {""}

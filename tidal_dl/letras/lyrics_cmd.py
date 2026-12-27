@@ -383,6 +383,9 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
     """
     provedores = getattr(args, "lyrics_providers", None)
     automatica = bool(getattr(args, "lyrics_auto_translation", False))
+    sem_automatica = bool(getattr(args, "no_lyrics_auto_translation", False))
+    so_sincronizada_flag = bool(getattr(args, "only_synced_lyrics", False))
+    plana_flag = bool(getattr(args, "no_only_synced_lyrics", False))
     formato = getattr(args, "lyrics_format", None)
     local = getattr(args, "lyrics_location", None)
     ttml_legado = bool(getattr(args, "lyrics_ttml", False))
@@ -390,6 +393,9 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
     if (
         not provedores
         and not automatica
+        and not sem_automatica
+        and not so_sincronizada_flag
+        and not plana_flag
         and formato is None
         and local is None
         and not ttml_legado
@@ -407,8 +413,16 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
         from tidal_dl.letras.lyrics import normalizar_provedores_tidal  # noqa: PLC0415
 
         efetivo.lyrics_providers = ",".join(normalizar_provedores_tidal(provedores))
-    if automatica:
+    # Pares liga/desliga da sessão: a negativa vence se as duas
+    # vierem juntas (mesmo desenho do apply_args/qobuz).
+    if sem_automatica:
+        efetivo.lyrics_auto_translation = False
+    elif automatica:
         efetivo.lyrics_auto_translation = True
+    if plana_flag:
+        efetivo.only_synced_lyrics = False
+    elif so_sincronizada_flag:
+        efetivo.only_synced_lyrics = True
     if ttml_legado:
         efetivo.lyrics_ttml = True
         efetivo.lyrics_format = "ambos"
@@ -1245,7 +1259,9 @@ async def cmd_lyrics(
                     "tidal-dl lyrics"
                     + (" --refazer-pausas" if refazer else "")
                     + (
-                        " --lyrics-auto-translation"
+                        " --no-lyrics-auto-translation"
+                        if bool(getattr(args, "no_lyrics_auto_translation", False))
+                        else " --lyrics-auto-translation"
                         if bool(getattr(args, "lyrics_auto_translation", False))
                         else ""
                     )

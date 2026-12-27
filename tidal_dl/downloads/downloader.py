@@ -3393,6 +3393,22 @@ class Downloader:
             titulo_fim = titulo
             if result.success and not result.skipped:
                 titulo_fim = ui.tail(titulo, rotulo_qualidade_faixa(result))
+                # Ramos Capa/Qualidade da árvore (desenho único do
+                # núcleo, igual qobuz/deezer): no paralelo entram no
+                # bloco atômico depois de Arquivo/Origem/Letras; no
+                # sequencial saem ao vivo antes do fechamento. Capa
+                # diz a fonte real (Apple HQ/Tidal) ou por que não
+                # embutiu; Qualidade é a real entregue, nunca a pedida.
+                # Capa reutilizada do álbum/playlist já foi avisada
+                # uma vez (mostrar_capa=False): o ramo não repete a
+                # fonte em cada faixa.
+                if mostrar_capa and cover and self.settings.embed_art:
+                    ui.anotar_ramo("Capa", self._capa_meta(cover, cover_source))
+                elif mostrar_capa and cover:
+                    ui.anotar_ramo("Capa", "não embutida (embed_art desligado)")
+                elif mostrar_capa:
+                    ui.anotar_ramo("Capa", "sem capa")
+                ui.anotar_ramo("Qualidade", rotulo_qualidade_faixa(result))
             ui.finish_track_view(titulo_fim, success=result.success)
             events.faixa(
                 folder,
@@ -3633,7 +3649,10 @@ class Downloader:
             if self.settings.lyrics:
 
                 async def buscar_letra() -> Any:
-                    async with vigiar_async("buscando letra", item=str(track.title or "")):
+                    # Pré-busca junto do áudio: a linha viva (só em
+                    # demora real) mostra a fonte corrente da cascata
+                    # via on_provider, sem linha permanente repetida.
+                    async with vigiar_async("buscando letra", item=str(track.title or "")) as espera_letra:
                         data = await self.api.get_lyrics(track.id)
                         return await self._letras.buscar(
                             resposta_tidal=data,
@@ -3643,6 +3662,7 @@ class Downloader:
                             isrc=track.isrc,
                             duration=track.duration,
                             fallback=self.settings.lyrics_fallback,
+                            on_provider=lambda fonte: espera_letra.atualizar(servico=str(fonte or "")),
                         )
 
                 letra_task = asyncio.ensure_future(self._com_aux(buscar_letra))

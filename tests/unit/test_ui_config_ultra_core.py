@@ -78,11 +78,15 @@ def test_snapshot_paralelo_bloco_atomico(tmp_path, tela):
     res = asyncio.run(sc.downloader().download_album(10))
     assert res.ok
     texto = _normalizar(tela.getvalue())
-    # Bloco atômico: largada, um único └─ e os ramos Arquivo/Origem/Letras.
+    # Bloco atômico: largada, um único └─ e os ramos
+    # Arquivo/Origem/Letras/Qualidade (Capa reutilizada do álbum é
+    # avisada uma vez, sem repetir a fonte por faixa).
     assert texto.count("└─ Concluído: Song") == 2  # + o Digital Booklet
     assert texto.count("├─ Arquivo") == 2
     assert re.search(r"├─ Origem\s+via Tidal", texto)
-    assert "└─ Letras" in texto
+    assert "├─ Letras" in texto
+    assert texto.count("└─ Qualidade") == 2
+    assert "capa Tidal" not in texto
     # Sem ramos ao vivo no paralelo.
     assert "Áudio transferido" not in texto
     assert "Procurando letras" not in texto
