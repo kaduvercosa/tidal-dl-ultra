@@ -3461,7 +3461,12 @@ class Downloader:
         # casa com o arquivo gravado. Com placeholder de qualidade no
         # formato, a identidade (TIDALTRACKID) localiza o existente --
         # sem prova de ID, nada é reutilizado.
-        formato = str(getattr(self.settings, "track_format", "") or "")
+        try:
+            formato = str(getattr(self.settings, "track_format", "") or "") + str(
+                getattr(self.settings, "multiple_disc_track_format", "") or ""
+            )
+        except AttributeError:
+            formato = ""
         if track_id is not None and any(
             placeholder in formato
             for placeholder in (
