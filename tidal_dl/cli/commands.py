@@ -1426,16 +1426,19 @@ def doctor_args(sub):
         aliases=["check"],
         usage="tidal-dl doctor [--fix] [--json] [--completo]",
         help="verifica a saúde da instalação e da biblioteca",
-        description="Diagnostica ambiente, config, login, bancos e sentinelas, sem "
-        "rede e sem nunca mostrar segredos. Somente leitura, a não ser com "
-        "--fix, que corrige só o seguro: chmod 600 no config.ini e no token "
-        "e criar a pasta de downloads que falta.",
+        description="Diagnostica ambiente, config, login, bancos, sentinelas e a "
+        "lixeira do iOS, sem rede e sem nunca mostrar segredos. No iOS/a-Shell "
+        "também varre a lixeira automática (1x/24h; --fix força). Somente "
+        "leitura no resto, a não ser com --fix, que corrige só o seguro: "
+        "chmod 600 no config.ini e no token e criar a pasta de downloads "
+        "que falta.",
     )
     p.add_argument(
         "--fix",
         action="store_true",
         default=False,
-        help="corrige o que é seguro (permissão do config/token, pasta de downloads)",
+        help="corrige o que é seguro (permissão do config/token, pasta de downloads, "
+        "limpeza da lixeira do iOS sem throttle)",
     )
     p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
     p.add_argument(
@@ -1716,12 +1719,14 @@ def cleanup_args(sub):
     p = sub.add_parser(
         "cleanup",
         aliases=["clean"],
-        usage="tidal-dl cleanup [PASTA] [--apagar] [--idade HORAS]",
+        usage="tidal-dl cleanup [PASTA] [--apagar] [--force] [--idade HORAS]",
         help="limpa temporários abandonados e pastas vazias (simula por padrão)",
         description="Remove temporários de download abandonados (.part, ~tmp_* e similares, "
         "parados há mais de 24 h) e pastas que ficaram vazias. Por padrão só "
-        "mostra o que seria removido; --apagar remove de verdade. Nunca toca "
-        "em áudio, capas, letras ou relatórios.",
+        "mostra o que seria removido; --apagar remove de verdade. O painel "
+        "também reporta a lixeira do a-Shell/iOS (só no iOS): --apagar força "
+        "a limpeza automática dela e --force sozinho nunca apaga nada. "
+        "Nunca toca em áudio, capas, letras ou relatórios.",
     )
     p.add_argument(
         "DIR",
@@ -1732,6 +1737,13 @@ def cleanup_args(sub):
     )
     p.add_argument(
         "--apagar", action="store_true", default=False, help="remove de verdade (sem isto, só simula)"
+    )
+    p.add_argument(
+        "--force",
+        action="store_true",
+        default=False,
+        help="força a varredura da lixeira do iOS sem o throttle de 24h; "
+        "sozinho nunca apaga nada (apagar continua exigindo --apagar)",
     )
     p.add_argument(
         "--idade",

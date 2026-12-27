@@ -157,7 +157,13 @@ def test_ajuda_em_portugues(capsys):
 def test_doctor_json_sem_login(capsys):
     rc = run(["doctor", "--json"])
     data = json.loads(capsys.readouterr().out)
-    assert isinstance(data, list) and any(d["name"] == "Login" for d in data)
+    # Objeto com verificações + `trash` (lixeira do iOS), mesmo desenho
+    # dos irmãos; fora do iOS o trash é no-op com motivo.
+    assert isinstance(data, dict)
+    assert any(d["name"] == "Login" for d in data["verificacoes"])
+    assert any(d["name"] == "Lixeira" for d in data["verificacoes"])
+    assert data["trash"]["motivo"] == "fora do iOS/a-Shell"
+    assert data["trash"]["trash_auto_clean"] is True
     assert rc in (0, 1)  # 1 só se faltar httpx/mutagen no ambiente de teste
 
 

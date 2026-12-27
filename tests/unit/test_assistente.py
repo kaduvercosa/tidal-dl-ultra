@@ -49,7 +49,7 @@ def _rodar(paths, http=None):
 
 # Boas-vindas, cor (escolha+confirmar), login pulado, pastas, qualidade,
 # nomes, preferências e resumo: tudo no padrão.
-_PADRAO = ["", "", "", "3"] + [""] * 15  # + só sincronizada/formato/local
+_PADRAO = ["", "", "", "3"] + [""] * 16  # + só sincronizada/formato/local/lixeira
 
 
 def test_fluxo_completo_pulando_login(tmp_path, monkeypatch, capsys):
@@ -121,7 +121,8 @@ def test_login_pkce_embutido_com_armazenamento(tmp_path, monkeypatch, capsys):
         "",
         "",
         "",
-        "",  # etapas 3-6 (só sincronizada/formato/local) + resumo
+        "",
+        "",  # etapas 3-6 (só sincronizada/formato/local/lixeira) + resumo
     ]
     _responder(monkeypatch, respostas)
     assert _rodar(paths, http=client) == 0
@@ -149,7 +150,7 @@ def test_login_existente_mantido_sem_rede(tmp_path, monkeypatch, capsys):
         Credentials("t", "r", time.time() + 7200, "7", "BR", "pkce")
     )
     # Boas-vindas, cor, manter login (Enter), resto no padrão.
-    _responder(monkeypatch, [""] * 19)
+    _responder(monkeypatch, [""] * 20)
     assert _rodar(paths) == 0
     out = capsys.readouterr().out
     assert "Conta: usuário 7 · país BR" in out
@@ -183,7 +184,7 @@ def test_interrupcao_apos_cor_retoma_sem_repetir(tmp_path, monkeypatch, capsys):
     # Retomada: sem etapa 1, direto ao login (pulado) e ao resto.
     _responder(
         monkeypatch,
-        ["", "3"] + [""] * 15,
+        ["", "3"] + [""] * 16,
     )
     assert _rodar(paths) == 0
     out = capsys.readouterr().out
@@ -242,7 +243,8 @@ def test_pasta_e_formato_invalidos_repetem(tmp_path, monkeypatch, capsys):
         "",
         "",
         "",
-        "",  # preferências (letras, só sincronizada, tradução, formato, local, capa, paralelos, layout)
+        "",
+        "",  # preferências (letras, só sincronizada, tradução, formato, local, capa, lixeira, paralelos, layout)
         "",  # resumo
     ]
     _responder(monkeypatch, respostas)

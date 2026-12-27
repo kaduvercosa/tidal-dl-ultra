@@ -110,6 +110,15 @@ Notificação ao fim: instale o Termux:API e ligue o opt-in
 - `tidal-dl doctor --completo [--json]` — dispositivo, pastas
   nativas, terminal (UTF-8/VT), fila e se a regra cross-platform já
   vem do núcleo ou da ponte local.
+- Lixeira do a-Shell/iOS (master não lançada; PyPI 0.6.1 ainda não
+  tem): só no iOS, `~/Documents/.Trash` é varrida automaticamente
+  1x/24h no início do download (direto/fila/retry/delegado) e no
+  `doctor` (`--fix` e `cleanup --apagar` forçam; espaço livre < 2 GiB
+  também). Retenção `trash_retention_days = 7`, teto
+  `trash_max_size_mb = 1024` (0 = sem teto, graça de 1 hora),
+  `trash_auto_clean = true` desliga em `false` ou com
+  `ULTRA_TRASH_AUTO_CLEAN=0`. Fora do iOS é no-op; o `doctor` mostra
+  o item `Lixeira` e o `--json` traz o objeto `trash`.
 - `tidal-dl hooks exemplos` — exemplos por shell.
 - SIGTERM (kill/systemd/fechar o Termux) encerra limpo com código
   143 e a dica de retomar; Ctrl+C continua 130.

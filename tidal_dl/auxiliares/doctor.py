@@ -521,17 +521,60 @@ def check_sentinels(directory: Optional[str]) -> list[Check]:
     return [Check(PASS, "Sentinelas", f"{len(records)} álbum(ns) com sentinela consistente")]
 
 
+def check_lixeira(resultado: Any = None, settings: Any = None) -> list[Check]:
+    """Item ``Lixeira``: tamanho/itens/automática/retenção/teto/liberou.
+
+    ``resultado`` é o da varredura do gatilho do doctor (a CLI já
+    limpou, com ``--fix`` forçando o throttle); sem ele, só inspeciona
+    (mede, nunca apaga). Fora do iOS/a-Shell é PASS informativo: a
+    limpeza automática não toca em lixeira de outro sistema.
+    """
+    from tidal_dl.auxiliares import lixeira
+
+    if resultado is None:
+        habilitado, retencao, teto = lixeira._config(settings)
+        resultado = lixeira.inspecionar_lixeira(
+            habilitado=habilitado, retention_days=retencao, max_size_mb=teto
+        )
+    detalhe = lixeira.detalhe_doctor(resultado, settings)
+    _habilitado, _retencao, teto = lixeira._config(settings)
+    nivel = PASS
+    if resultado.erros or (teto and resultado.bytes_restantes > teto * 1024**2):
+        nivel = WARN
+    return [Check(nivel, "Lixeira", detalhe)]
+
+
+def trash_json(resultado: Any, settings: Any = None) -> dict:
+    """Objeto ``trash`` do ``doctor --json`` (resultado + config)."""
+    from tidal_dl.auxiliares import lixeira
+
+    habilitado, retencao, teto = lixeira._config(settings)
+    dados = dict(resultado.como_dict())
+    dados.update(
+        {
+            "trash_auto_clean": habilitado,
+            "trash_retention_days": retencao,
+            "trash_max_size_mb": teto,
+        }
+    )
+    return dados
+
+
 def apply_fixes(
     *,
     config_file: str,
     directory: Optional[str],
     credentials_file: Optional[str] = None,
+    lixeira_resultado: Any = None,
+    settings: Any = None,
 ) -> list[Fix]:
     """Corrige só o que é seguro e não perde nada (``doctor --fix``).
 
     Mesmo padrão do qobuz-dl-ultra: chmod 600 no config.ini (e no token,
-    que aqui é arquivo próprio) e criar a pasta de downloads que falta.
-    Nada é apagado nem reescrito.
+    que aqui é arquivo próprio), criar a pasta de downloads que falta e
+    forçar a limpeza da lixeira do iOS (``lixeira_resultado`` é a
+    varredura já feita pela CLI, ignorando o throttle de 24h; a
+    retenção/teto/graça e o ``trash_auto_clean`` continuam valendo).
     """
     fixes: list[Fix] = []
     for nome, caminho in (("Permissão do config", config_file), ("Permissão do token", credentials_file)):
@@ -552,6 +595,16 @@ def apply_fixes(
                 fixes.append(Fix("Pasta de downloads", True, f"criada: {pasta}"))
             except OSError as exc:
                 fixes.append(Fix("Pasta de downloads", False, f"{pasta}: {exc}"))
+    if lixeira_resultado is not None and lixeira_resultado.motivo != "fora do iOS/a-Shell":
+        from tidal_dl.auxiliares import lixeira
+
+        fixes.append(
+            Fix(
+                "Lixeira",
+                not lixeira_resultado.erros,
+                lixeira.detalhe_doctor(lixeira_resultado, settings),
+            )
+        )
     return fixes
 
 
@@ -566,6 +619,8 @@ def run_checks(
     completo: bool = False,
     fila_dir: Optional[str] = None,
     ffmpeg_location: str = "",
+    lixeira_resultado: Any = None,
+    settings: Any = None,
 ) -> list[Check]:
     results: list[Check] = [check_python()]
     results += check_platform()
@@ -585,6 +640,7 @@ def run_checks(
     results += check_downloads_db(downloads_db)
     results += check_library_db(library_db)
     results += check_sentinels(directory)
+    results += check_lixeira(lixeira_resultado, settings)
     return results
 
 
@@ -621,6 +677,7 @@ _ACOES = (
     ("tidal_dl.db", "é criado no primeiro download; nada a fazer"),
     ("Sentinelas", "rode `tidal-dl library reconcile --fix`"),
     ("Álbuns presos", "rode `tidal-dl library reset-stuck`"),
+    ("Lixeira", "rode `tidal-dl doctor --fix` ou `tidal-dl cleanup --apagar`"),
 )
 
 
