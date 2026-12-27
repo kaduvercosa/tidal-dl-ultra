@@ -197,16 +197,20 @@ class FakeBackend:
             return
         data = self.files[url]
         rng = (headers or {}).get("Range", "")
-        start, status, hdrs = 0, 200, {}
+        start, end, status, hdrs = 0, len(data) - 1, 200, {}
         if rng.startswith("bytes=") and self.honor_range:
-            start = int(rng.split("=")[1].split("-")[0])
+            inicio, _, fim = rng.split("=", 1)[1].partition("-")
+            start = int(inicio) if inicio else 0
             if start >= len(data):
                 yield FakeStream(416, b"", {"content-range": f"bytes */{len(data)}"})
                 return
+            # CDN de verdade honra o fim do Range (206 exato da faixa).
+            end = min(int(fim), len(data) - 1) if fim else len(data) - 1
             status = 206
-            hdrs["content-range"] = f"bytes {start}-{len(data) - 1}/{len(data)}"
-        hdrs["content-length"] = str(len(data) - start)
-        yield FakeStream(status, data[start:], hdrs, cut_after=self.cut.pop(url, None))
+            hdrs["content-range"] = f"bytes {start}-{end}/{len(data)}"
+        corpo = data[start : end + 1]
+        hdrs["content-length"] = str(len(corpo))
+        yield FakeStream(status, corpo, hdrs, cut_after=self.cut.pop(url, None))
 
     async def aclose(self):
         pass

@@ -40,7 +40,18 @@ from tidal_dl.nucleo.exceptions import (
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "tidal-dl-ultra/0.1"
+
+def _user_agent() -> str:
+    """UA honesto com a versão instalada (não um ``0.1`` congelado)."""
+    try:
+        from importlib.metadata import version
+
+        return f"tidal-dl-ultra/{version('tidal-dl-ultra')}"
+    except Exception:
+        return "tidal-dl-ultra"
+
+
+USER_AGENT = _user_agent()
 
 
 class NetworkError(TidalDLException):

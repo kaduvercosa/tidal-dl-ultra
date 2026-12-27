@@ -153,13 +153,21 @@ MAX_COVER_BYTES = 16 * 1024 * 1024
 # escrever por chunk no loop bloqueava as outras faixas; o estado de
 # retomada (bytes/seg) só avança com o que já gravou.
 _BUFFER_ESCRITA = 1024 * 1024
-_APPLE_COVER_SIZES = (
-    "10000x10000bb",
-    "6000x6000bb",
-    "3000x3000bb",
-    "1200x1200bb",
-    "600x600bb",
-)
+# Segmento/arquivo de mídia no CDN (CloudFront) vai sem compressão de
+# transporte, como no app: ``Range`` sobre representação gzip/br
+# devolveria bytes de outra representação e o Content-Length deixaria
+# de fechar com o áudio. Sem Authorization p/ o CDN: a URL assinada do
+# manifesto já carrega a autorização dela, token não vaza p/ terceiro.
+_HEADERS_MIDIA = {"Accept-Encoding": "identity"}
+
+
+class _RangeIgnorado(Exception):
+    """CDN respondeu 200 (arquivo inteiro) a um Range de parte: voltar
+    para a conexão única em vez de gravar o início do arquivo no
+    deslocamento da parte e corromper o áudio."""
+
+
+_APPLE_COVER_SIZES = ("10000x10000bb", "6000x6000bb", "3000x3000bb", "1200x1200bb", "600x600bb")
 FATAL = (AuthenticationError, PreviewOnly)
 
 
@@ -958,12 +966,7 @@ def _arquivo_e_da_faixa(caminho: str, track_id: Any) -> bool:
 
 class Downloader:
     def __init__(
-        self,
-        api: Any,
-        settings: TidalDLSettings,
-        *,
-        db_path: Optional[str] = None,
-        sleep=asyncio.sleep,
+        self, api: Any, settings: TidalDLSettings, *, db_path: Optional[str] = None, sleep=asyncio.sleep
     ):
         self.api = api
         # Partida do download: directory/video_directory normalizadas
@@ -1201,10 +1204,7 @@ class Downloader:
         """
         local_settings, token = self._settings_operation()
         try:
-            old_audio, old_video = (
-                local_settings.directory,
-                local_settings.video_directory,
-            )
+            old_audio, old_video = local_settings.directory, local_settings.video_directory
             video_preflight_error = ""
             if prefetched_items is None:
                 prefetched = await self.api.get_album_with_items(album_id)
@@ -1346,11 +1346,7 @@ class Downloader:
         de vídeos; a pasta é só o 1º artista principal (arquivo/tags
         continuam com todos).
         """
-        return os.path.join(
-            self._video_root(),
-            "Artists",
-            sanitize_component(video.artista_principal_pasta),
-        )
+        return os.path.join(self._video_root(), "Artists", sanitize_component(video.artista_principal_pasta))
 
     async def _album_do_video(self, video: Video) -> Optional[Album]:
         """Álbum do vídeo direto: o que a resposta trouxe ou ``get_album``.
@@ -1505,6 +1501,19 @@ class Downloader:
                 return str(value)
         return ""
 
+    @classmethod
+    def _content_range(cls, headers: dict) -> Optional[tuple[int, int, Optional[int]]]:
+        """``Content-Range: bytes inicio-fim/total`` -> tupla ou ``None``."""
+        bruto = cls._hdr(headers, "content-range").strip().lower()
+        casamento = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+|\*)", bruto)
+        if not casamento:
+            return None
+        inicio, fim = int(casamento.group(1)), int(casamento.group(2))
+        total = None if casamento.group(3) == "*" else int(casamento.group(3))
+        if fim < inicio or (total is not None and fim >= total):
+            return None
+        return inicio, fim, total
+
     def _partes_efetivas(self) -> int:
         """Conexões por arquivo BTS, no orçamento total de ~16 conexões."""
         pedido = max(1, min(int(self.settings.download_parts or 1), 4))
@@ -1529,24 +1538,23 @@ class Downloader:
         """Download BTS em faixas de bytes paralelas (--download-parts).
 
         Sonda com ``Range: bytes=0-0``; sem 206/total, devolve False e
-        quem chama volta para a conexão única. Cada parte escreve no
-        seu deslocamento e corta no fim da faixa pedida (servidor que
-        ignora o fim do Range não corrompe o arquivo).
+        quem chama volta para a conexão única. Cada parte exige 206
+        com ``Content-Range`` exatamente da faixa pedida: 200 (CDN
+        ignorou o Range) gravaria o início do arquivo no deslocamento
+        da parte -- corrompe, então volta p/ conexão única. Parte que
+        passa do fim pedido é cortada na faixa.
         """
-        async with self.api.http.stream(url, headers={"Range": "bytes=0-0"}) as response:
+        async with self.api.http.stream(url, headers={**_HEADERS_MIDIA, "Range": "bytes=0-0"}) as response:
             if response.status in (401, 403, 404, 451):
                 raise PermanentDownloadError(
                     f"HTTP {response.status}: áudio indisponível (região, direitos ou sessão)"
                 )
             if response.status != 206:
                 return False
-            content_range = self._hdr(response.headers, "content-range")
-            total = 0
-            if "/" in content_range:
-                fim = content_range.rsplit("/", 1)[1].strip()
-                total = int(fim) if fim.isdigit() else 0
-            if total <= 0:
+            faixa = self._content_range(response.headers)
+            if faixa is None or faixa[0] != 0 or faixa[1] != 0 or not faixa[2]:
                 return False
+            total = faixa[2]
         state["total"] = total
         if not state.get("announced"):
             self._preencher_meta_capa(state)
@@ -1570,9 +1578,18 @@ class Downloader:
 
             async def uma_parte(inicio: int, fim: int) -> None:
                 esperado = fim - inicio + 1
-                async with self.api.http.stream(url, headers={"Range": f"bytes={inicio}-{fim}"}) as response:
-                    if response.status not in (200, 206):
+                async with self.api.http.stream(
+                    url, headers={**_HEADERS_MIDIA, "Range": f"bytes={inicio}-{fim}"}
+                ) as response:
+                    if response.status == 200:
+                        raise _RangeIgnorado
+                    if response.status != 206:
                         raise DownloadError(f"HTTP {response.status} ao baixar o áudio")
+                    faixa = self._content_range(response.headers)
+                    if faixa is None or faixa[0] != inicio or faixa[1] != fim:
+                        raise _RangeIgnorado
+                    if faixa[2] is not None and faixa[2] != total:
+                        raise DownloadError("arquivo mudou de tamanho durante o download")
                     recebidos = 0
                     escritos = 0
                     buffer: list[bytes] = []
@@ -1611,6 +1628,12 @@ class Downloader:
             tarefas = [asyncio.ensure_future(uma_parte(inicio, fim)) for inicio, fim in faixas]
             try:
                 await asyncio.gather(*tarefas)
+            except _RangeIgnorado:
+                for tarefa in tarefas:
+                    tarefa.cancel()
+                await asyncio.gather(*tarefas, return_exceptions=True)
+                state["bytes"] = 0
+                return False
             except BaseException:
                 for tarefa in tarefas:
                     tarefa.cancel()
@@ -1628,7 +1651,9 @@ class Downloader:
         if partes > 1 and not state["bytes"]:
             if await self._bts_em_partes(url, tmp, state, name, bar_on, partes):
                 return
-        headers = {"Range": f"bytes={state['bytes']}-"} if state["bytes"] else None
+        headers = dict(_HEADERS_MIDIA)
+        if state["bytes"]:
+            headers["Range"] = f"bytes={state['bytes']}-"
         async with self.api.http.stream(url, headers=headers) as response:
             if response.status in (401, 403, 404, 451):
                 raise PermanentDownloadError(
@@ -1644,22 +1669,31 @@ class Downloader:
                 raise DownloadError(f"HTTP {response.status} ao baixar o áudio")
 
             mode = "wb"
-            if state["bytes"] and response.status == 206:
-                content_range = self._hdr(response.headers, "content-range")
-                start = (
-                    content_range.split()[-1].split("-")[0]
-                    if content_range.lower().startswith("bytes ")
-                    else ""
-                )
-                if start.isdigit() and int(start) == state["bytes"]:
+            faixa = self._content_range(response.headers)
+            if state["bytes"] and response.status == 206 and faixa is not None:
+                # Retomada só anexa se o CDN confirma o mesmo arquivo:
+                # início exato e total igual ao já conhecido (URL nova
+                # de outro encode não cola no prefixo antigo).
+                total_conhecido = int(state.get("total") or 0)
+                if faixa[0] == state["bytes"] and (
+                    not total_conhecido or faixa[2] in (None, total_conhecido)
+                ):
                     mode = "ab"
                 else:
                     state["bytes"] = 0
             else:
                 state["bytes"] = 0
 
-            length = int(self._hdr(response.headers, "content-length") or 0)
+            if response.status == 206 and mode == "wb" and (faixa is None or faixa[0] != 0):
+                # Corpo parcial que não começa do zero não vira arquivo
+                # inteiro: descarta e a nova tentativa pede sem Range.
+                state["bytes"] = 0
+                raise DownloadError("CDN devolveu faixa parcial inesperada")
+            length_bruto = self._hdr(response.headers, "content-length")
+            length = int(length_bruto) if length_bruto.isdigit() else 0
             total = state["bytes"] + length if length else 0
+            if response.status == 206 and faixa is not None and faixa[2]:
+                total = faixa[2]
             state["total"] = total
             if not state.get("announced"):
                 self._preencher_meta_capa(state)
@@ -1689,14 +1723,7 @@ class Downloader:
             raise DownloadError("download incompleto")
 
     async def _bts_corpo(
-        self,
-        response: Any,
-        tmp: str,
-        mode: str,
-        state: dict,
-        total: int,
-        bar: Any,
-        ultimo_byte: list,
+        self, response: Any, tmp: str, mode: str, state: dict, total: int, bar: Any, ultimo_byte: list
     ) -> None:
         with open(tmp, mode) as out:
             buffer: list[bytes] = []
@@ -1738,22 +1765,77 @@ class Downloader:
                 raise
             await descarregar()
 
-    async def _fetch_segment(self, url: str) -> bytes:
+    async def _fetch_segment(self, url: str, faixa_bytes: Optional[tuple[int, int]] = None) -> bytes:
+        """Segmento DASH do CDN, íntegro ou erro (nunca pedaço silencioso).
+
+        Com faixa declarada no manifesto (SegmentList ``mediaRange``),
+        pede ``Range`` como o app e exige 206 exato -- 200 só vale
+        fatiando o arquivo inteiro localmente. Sem faixa, 206 só vale
+        cobrindo o segmento inteiro. ``Content-Length`` divergente,
+        corpo vazio e página de erro do CDN (HTML/JSON com 200) são
+        falha repetível, não segmento concatenado.
+        """
+        headers = dict(_HEADERS_MIDIA)
+        if faixa_bytes is not None:
+            headers["Range"] = f"bytes={faixa_bytes[0]}-{faixa_bytes[1]}"
         pedacos: list[bytes] = []
-        async with self.api.http.stream(url) as response:
+        recebidos = 0
+        async with self.api.http.stream(url, headers=headers) as response:
             if response.status in (401, 403, 404, 451):
                 raise PermanentDownloadError(f"HTTP {response.status} em segmento DASH")
             if response.status >= 400:
                 raise DownloadError(f"HTTP {response.status} em segmento DASH")
+            tipo = self._hdr(response.headers, "content-type").lower()
+            if tipo.startswith(("text/html", "application/json")):
+                raise DownloadError("CDN devolveu página de erro em vez do segmento DASH")
+            faixa = self._content_range(response.headers)
+            if faixa_bytes is not None:
+                if response.status == 206 and (faixa is None or (faixa[0], faixa[1]) != faixa_bytes):
+                    raise DownloadError("CDN devolveu faixa de bytes diferente da pedida")
+            elif response.status == 206 and (
+                faixa is None or faixa[0] != 0 or (faixa[2] is not None and faixa[1] != faixa[2] - 1)
+            ):
+                raise DownloadError("CDN devolveu segmento DASH parcial")
+            comprimento = self._hdr(response.headers, "content-length")
+            esperado = int(comprimento) if comprimento.isdigit() else None
             async for chunk in response.iter_chunks(CHUNK_SIZE):
-                pedacos.append(chunk)
+                if chunk:
+                    pedacos.append(chunk)
+                    recebidos += len(chunk)
                 await rede.consumir(len(chunk))
-        if not pedacos:
+        if esperado is not None and recebidos != esperado:
+            raise DownloadError("segmento DASH truncado")
+        if (
+            faixa_bytes is not None
+            and response.status == 206
+            and recebidos != faixa_bytes[1] - faixa_bytes[0] + 1
+        ):
+            # Content-Range anuncia a faixa, mas o corpo pode vir curto
+            # sem Content-Length: 206 incompleto não vira segmento
+            # (devin #182).
+            raise DownloadError("segmento DASH truncado")
+        if faixa_bytes is None and response.status == 206 and faixa is not None and recebidos != faixa[1] + 1:
+            raise DownloadError("segmento DASH truncado")
+        dados = pedacos[0] if len(pedacos) == 1 else b"".join(pedacos)
+        if faixa_bytes is not None and response.status == 200:
+            # CDN ignorou o Range: fatia localmente, nunca concatena
+            # o arquivo inteiro como se fosse o segmento.
+            dados = dados[faixa_bytes[0] : faixa_bytes[1] + 1]
+            if len(dados) != faixa_bytes[1] - faixa_bytes[0] + 1:
+                raise DownloadError("segmento DASH truncado")
+        if not dados:
             raise DownloadError("segmento DASH vazio")
-        # join de uma vez: sem bytearray + cópia bytes() do segmento.
-        return pedacos[0] if len(pedacos) == 1 else b"".join(pedacos)
+        return dados
 
-    async def _dash_attempt(self, urls: list, tmp: str, state: dict, name: str, bar_on: bool) -> None:
+    async def _dash_attempt(
+        self,
+        urls: list,
+        tmp: str,
+        state: dict,
+        name: str,
+        bar_on: bool,
+        faixas_bytes: Optional[list] = None,
+    ) -> None:
         done = state["seg"]
         if not state.get("announced"):
             self._preencher_meta_capa(state)
@@ -1773,7 +1855,7 @@ class Downloader:
                 else None
             )
             try:
-                await self._dash_corpo(urls, tmp, state, bar, ultimo_byte, done, trabalhadores)
+                await self._dash_corpo(urls, tmp, state, bar, ultimo_byte, done, trabalhadores, faixas_bytes)
             finally:
                 if tarefa_barra is not None:
                     await progress.cancelar_e_recolher(tarefa_barra)
@@ -1787,6 +1869,7 @@ class Downloader:
         ultimo_byte: list,
         done: int,
         trabalhadores: int,
+        faixas_bytes: Optional[list] = None,
     ) -> None:
         with open(tmp, "ab" if done else "wb") as out:
 
@@ -1804,8 +1887,16 @@ class Downloader:
                 # Fração por segmentos: o total em bytes só se sabe no fim.
                 progresso_bytes.registrar(tmp, state["seg"], len(urls))
 
+            faixas = faixas_bytes or []
+
+            def buscar(index: int):
+                faixa = faixas[index] if index < len(faixas) else None
+                if faixa is None:
+                    return self._fetch_segment(urls[index])
+                return self._fetch_segment(urls[index], faixa)
+
             await baixar_janela(
-                lambda index: self._fetch_segment(urls[index]),
+                buscar,
                 gravar,
                 total=len(urls),
                 inicio=done,
@@ -1846,9 +1937,11 @@ class Downloader:
         async def once() -> None:
             if progress.abort_event.is_set():
                 raise KeyboardInterrupt
-            if stream.is_dash:
-                await self._dash_attempt(stream.urls, tmp, state, name, bar_on)
+            if stream.is_dash and not stream.arquivo_unico:
+                await self._dash_attempt(stream.urls, tmp, state, name, bar_on, stream.faixas_bytes)
             else:
+                # BTS e DASH SegmentBase (MP4 único no CDN): streaming
+                # com Range/retomada/partes, sem o arquivo residente.
                 await self._bts_attempt(stream.urls[0], tmp, state, name, bar_on)
 
         try:
@@ -1858,11 +1951,7 @@ class Downloader:
                 base_delay=2.0,
                 max_delay=32.0,
                 retry_on=(NetworkError, DownloadError, OSError),
-                give_up_on=(
-                    asyncio.CancelledError,
-                    KeyboardInterrupt,
-                    PermanentDownloadError,
-                ),
+                give_up_on=(asyncio.CancelledError, KeyboardInterrupt, PermanentDownloadError),
                 sleep=self._sleep,
                 on_retry=warn_retry,
             )
@@ -1921,10 +2010,7 @@ class Downloader:
         if resultado.timeout:
             logger.debug("ffmpeg travou por mais de %ss; abortado", FFMPEG_TIMEOUT)
             remove_quiet(dst)
-            return (
-                False,
-                f"ffmpeg passou do prazo de {FFMPEG_TIMEOUT}s no remux e foi encerrado",
-            )
+            return False, f"ffmpeg passou do prazo de {FFMPEG_TIMEOUT}s no remux e foi encerrado"
         if not resultado.ok or not os.path.exists(dst) or os.path.getsize(dst) == 0:
             motivo = (
                 motivo_feature_ausente(resultado, "o remux para FLAC")
@@ -2028,11 +2114,7 @@ class Downloader:
         return await baixar_capa_apple_cascata(self._http_apple, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES)
 
     async def _capa_com_origem(
-        self,
-        album: Album,
-        tamanho: Any = None,
-        track: Optional[Track] = None,
-        faixas: Optional[list] = None,
+        self, album: Album, tamanho: Any = None, track: Optional[Track] = None, faixas: Optional[list] = None
     ) -> tuple:
         """(bytes|None, origem): Apple HQ quando og_cover, senão Tidal."""
         if not (self.settings.embed_art or self.settings.save_cover_file):
@@ -2134,11 +2216,7 @@ class Downloader:
             return self._cover_cache[chave]
 
     async def _salvar_cover_sol(
-        self,
-        pasta: str,
-        album: Album,
-        cover: Optional[bytes],
-        cover_source: Optional[str],
+        self, pasta: str, album: Album, cover: Optional[bytes], cover_source: Optional[str]
     ) -> bool:
         """Grava o ``cover.jpg`` solto em ``pasta``; True se gravou agora.
 
@@ -2940,10 +3018,7 @@ class Downloader:
         else:
             candidatas = self._candidatas_album(album, provisorias)
             with self._cache_lock:
-                self._pasta_album_cache[chave_cache] = (
-                    assinatura_pais,
-                    tuple(candidatas),
-                )
+                self._pasta_album_cache[chave_cache] = (assinatura_pais, tuple(candidatas))
 
         def prioridade(caminho: str) -> tuple:
             nome = os.path.basename(caminho)
@@ -3276,13 +3351,7 @@ class Downloader:
             formato = ""
         if track_id is not None and any(
             placeholder in formato
-            for placeholder in (
-                "{quality_tag}",
-                "{quality}",
-                "{format}",
-                "{bit_depth}",
-                "{sampling_rate}",
-            )
+            for placeholder in ("{quality_tag}", "{quality}", "{format}", "{bit_depth}", "{sampling_rate}")
         ):
             for nome in sorted(nomes):
                 if not nome.lower().endswith((".flac", ".m4a", ".mp4")):
@@ -3415,13 +3484,7 @@ class Downloader:
         if not any(
             "{" + chave + "}" in template
             for template in templates
-            for chave in (
-                "bit_depth",
-                "sampling_rate",
-                "format",
-                "quality_tag",
-                "quality",
-            )
+            for chave in ("bit_depth", "sampling_rate", "format", "quality_tag", "quality")
         ):
             return caminho
         base = self.track_basename(
@@ -3883,11 +3946,7 @@ class Downloader:
             aberto = abrir_audio(caminho)
             letra_atual = str(aberto.primeiro("LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS") or "")
             ttml_atual = str(aberto.primeiro("LYRICS_TTML") or "")
-            bilingue_atual = str(aberto.primeiro("LYRICS_BILINGUAL") or "") in (
-                "1",
-                "true",
-                "True",
-            )
+            bilingue_atual = str(aberto.primeiro("LYRICS_BILINGUAL") or "") in ("1", "true", "True")
             comentario_atual = list(aberto.tags.get("COMMENT") or [])
             marca_auto = lyr.tem_marca_traducao_automatica(" ".join(comentario_atual))
             if quer_capa:
@@ -3948,10 +4007,7 @@ class Downloader:
                 preserva = _preserva_traducao(bilingue_atual, marca_auto, resultado, humana)
                 preserva_ttml_embed = (
                     _preserva_traducao(
-                        _ttml_bilingue(ttml_atual),
-                        _ttml_automatico(ttml_atual),
-                        resultado,
-                        humana,
+                        _ttml_bilingue(ttml_atual), _ttml_automatico(ttml_atual), resultado, humana
                     )
                     if ttml_atual
                     else True
@@ -4505,10 +4561,7 @@ class Downloader:
             # do remux > campos reais do playback; o probe roda ANTES
             # das tags p/ o COMMENT sair com a real.
             qualidade_playback = qualidade_do_playback(stream, bit_depth=bit_depth, sample_rate=rate)
-            final = caminho_final(
-                folder,
-                truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}",
-            )
+            final = caminho_final(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
             if os.path.exists(final):
                 # Nome ocupado por outra faixa/lançamento (homônima):
                 # reserva sufixo em vez de falhar na publicação sem
@@ -4524,14 +4577,7 @@ class Downloader:
                     raiz_candidato = os.path.splitext(candidato)[0]
                     if not any(
                         os.path.exists(raiz_candidato + ext_outra)
-                        for ext_outra in (
-                            ".lrc",
-                            ".ttml",
-                            ".flac",
-                            ".m4a",
-                            ".mp4",
-                            ".mp3",
-                        )
+                        for ext_outra in (".lrc", ".ttml", ".flac", ".m4a", ".mp4", ".mp3")
                     ):
                         final = candidato
                         break
@@ -4633,10 +4679,7 @@ class Downloader:
                         with open(staged_lrc, "w", encoding="utf-8") as fh:
                             fh.write(
                                 lyr.conteudo_arquivo_lrc(
-                                    lrc,
-                                    lyrics_source,
-                                    lyrics_language,
-                                    lyrics_auto_translation,
+                                    lrc, lyrics_source, lyrics_language, lyrics_auto_translation
                                 )
                             )
                     except OSError as exc:
@@ -4731,14 +4774,7 @@ class Downloader:
                     )
                 elif any(
                     marca in motivo
-                    for marca in (
-                        "permiss",
-                        "forbidden",
-                        "403",
-                        "plano",
-                        "assinatura",
-                        "sem permissão",
-                    )
+                    for marca in ("permiss", "forbidden", "403", "plano", "assinatura", "sem permissão")
                 ):
                     result.quality_reason = (
                         f"tier pedido indisponível para a conta/plano; caminho efetivo: {chain}{detail}"
@@ -4748,12 +4784,7 @@ class Downloader:
                     and actual_rank <= catalog_rank
                     and any(
                         marca in motivo
-                        for marca in (
-                            "abaixo do solicitado",
-                            "sem url",
-                            "restrito",
-                            "indisponível",
-                        )
+                        for marca in ("abaixo do solicitado", "sem url", "restrito", "indisponível")
                     )
                 ):
                     result.quality_reason = (
@@ -5210,11 +5241,7 @@ class Downloader:
             vistos.add(str(video.id))
             resultados.append(feito)
         for index, item in enumerate(resultados, start=1):
-            item.item_kind, item.item_index, item.item_total = (
-                "vídeo",
-                index,
-                len(videos),
-            )
+            item.item_kind, item.item_index, item.item_total = "vídeo", index, len(videos)
             item.indice = ui.format_index(index, len(videos))
         return resultados
 
@@ -5262,10 +5289,7 @@ class Downloader:
             if videos:
                 header_rows.append(("Vídeos", f"{len(videos)} · fora da numeração das faixas"))
             header_rows += [
-                (
-                    "Duração",
-                    ui.format_clock(album.duration or sum(v.duration or 0 for v in videos)),
-                ),
+                ("Duração", ui.format_clock(album.duration or sum(v.duration or 0 for v in videos))),
                 ("Qualidade de vídeo", self.settings.video_quality),
                 ("Modo", mode),
                 ("Destino", rotulo_destino(video_dir, base_videos)),
@@ -5834,8 +5858,7 @@ class Downloader:
                 # V1 do modelo tem prioridade; a relação v2 completa o que falta.
                 with contextlib.suppress(Exception):
                     await self._genero_vigiado(
-                        self._genre_lookup.fill_tidal(None, album, faixas=tracks),
-                        album.title,
+                        self._genre_lookup.fill_tidal(None, album, faixas=tracks), album.title
                     )
 
         cover, cover_source = None, COVER_SOURCE_TIDAL
@@ -6032,11 +6055,7 @@ class Downloader:
             if feito.path.startswith(work):
                 feito.path = final_dir + feito.path[len(work) :]
         result.tracks = self._merged_results(
-            itens,
-            dict(zip(job_keys, feitos, strict=False)),
-            anteriores,
-            selecionado,
-            work,
+            itens, dict(zip(job_keys, feitos, strict=False)), anteriores, selecionado, work
         )
         # .missing.txt por faixa que não baixou (e remoção da que baixou
         # agora, no retry), igual ao qobuz. Na pasta de trabalho: o
@@ -6077,11 +6096,7 @@ class Downloader:
             if track.path.startswith(work):
                 track.path = final + track.path[len(work) :]
         for index, track in enumerate(result.tracks[: len(tracks)], start=1):
-            track.item_kind, track.item_index, track.item_total = (
-                "faixa",
-                index,
-                len(tracks),
-            )
+            track.item_kind, track.item_index, track.item_total = "faixa", index, len(tracks)
         for index, video_result in enumerate(result.tracks[len(tracks) :], start=1):
             video_result.item_kind, video_result.item_index, video_result.item_total = (
                 "vídeo",
@@ -6367,13 +6382,7 @@ class Downloader:
                 item_id=track.id,
                 url=_url_tidal("track", track.id, track.url),
                 completo=True,
-                resumo={
-                    "total": 1,
-                    "concluidas": 1,
-                    "puladas": 1,
-                    "falhas": 0,
-                    "pendentes": 0,
-                },
+                resumo={"total": 1, "concluidas": 1, "puladas": 1, "falhas": 0, "pendentes": 0},
             )
             return result
         track_quality = effective_quality(album, self.settings.quality)
@@ -6426,13 +6435,7 @@ class Downloader:
                     item_id=track.id,
                     url=_url_tidal("track", track.id, track.url),
                     completo=True,
-                    resumo={
-                        "total": 1,
-                        "concluidas": 1,
-                        "puladas": 1,
-                        "falhas": 0,
-                        "pendentes": 0,
-                    },
+                    resumo={"total": 1, "concluidas": 1, "puladas": 1, "falhas": 0, "pendentes": 0},
                 )
                 return result
         track_atmos = is_dolby_atmos(
@@ -7481,15 +7484,9 @@ class Downloader:
                 nostdin=True,
             )
         if resultado.timeout:
-            logger.debug(
-                "ffmpeg (vídeo) travou por mais de %ss no remux; abortado",
-                FFMPEG_TIMEOUT,
-            )
+            logger.debug("ffmpeg (vídeo) travou por mais de %ss no remux; abortado", FFMPEG_TIMEOUT)
             remove_quiet(dst)
-            return (
-                False,
-                f"ffmpeg passou do prazo de {FFMPEG_TIMEOUT}s no remux e foi encerrado",
-            )
+            return False, f"ffmpeg passou do prazo de {FFMPEG_TIMEOUT}s no remux e foi encerrado"
         if not resultado.ok or not os.path.exists(dst) or os.path.getsize(dst) == 0:
             motivo = (
                 motivo_feature_ausente(resultado, "o remux de vídeo")
@@ -7665,11 +7662,7 @@ class Downloader:
                 if str(_valor or "").strip() == str(video.id):
                     if self.db_path:
                         await dbm.a_mark_downloaded(
-                            self.db_path,
-                            video.id,
-                            "video",
-                            quality=0,
-                            saved_path=esperado,
+                            self.db_path, video.id, "video", quality=0, saved_path=esperado
                         )
                     ui.skip(f"Pulando: {label} (já existe)")
                     return TrackResult(
@@ -8010,11 +8003,7 @@ class Downloader:
             # apontarem p/ um destino onde nada foi gravado. Mover o
             # antigo é do organize retroativo.
             result.folder = os.path.dirname(track_result.path)
-        track_result.item_kind, track_result.item_index, track_result.item_total = (
-            "vídeo",
-            1,
-            1,
-        )
+        track_result.item_kind, track_result.item_index, track_result.item_total = "vídeo", 1, 1
         self._print_summary(
             "VÍDEO",
             video.full_title,
