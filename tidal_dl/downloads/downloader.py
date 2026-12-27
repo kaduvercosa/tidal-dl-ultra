@@ -2287,17 +2287,22 @@ class Downloader:
             )
             if not cover_sol or ja_existe():
                 return False
-            criado = False
+            # Gravação atômica: temporário na mesma pasta e só
+            # publica cover.jpg fechado -- Ctrl+C/disco cheio no
+            # meio não deixa capa truncada preservada (devin #184).
+            temporario = destino + f".tmp-{os.getpid()}"
             try:
                 os.makedirs(pasta, exist_ok=True)
-                with open(destino, "wb") as fh:
-                    criado = True
+                with open(temporario, "wb") as fh:
                     fh.write(cover_sol)
-            except OSError as exc:
-                if criado:
-                    # Escrita parcial (disco cheio) não vira cover.jpg
-                    # truncado preservado nas próximas execuções.
-                    remove_quiet(destino)
+                if ja_existe():
+                    remove_quiet(temporario)
+                    return False
+                os.replace(temporario, destino)
+            except BaseException as exc:
+                remove_quiet(temporario)
+                if not isinstance(exc, OSError):
+                    raise
                 falhas.add(chave)
                 ui.warn(f"Não consegui salvar a capa em {pasta}: {exc}")
                 return False
