@@ -206,7 +206,7 @@ async def _resolver_deezer_curto(url: str, *, proxy: str = "") -> str:
         async with _cliente_http(proxy) as cliente:
             resposta = await cliente.get(url)
     except httpx.HTTPError:
-        raise ValueError("Não consegui abrir o link curto do Deezer.") from None
+        raise ValueError("Link curto do Deezer não abriu.") from None
     return str(resposta.url)
 
 

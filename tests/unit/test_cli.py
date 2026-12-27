@@ -538,7 +538,7 @@ def test_login_qr_perfil_novo_marca_retomada_etapa_3(monkeypatch, tmp_path, caps
     ns = build_parser().parse_args(["login", "--qr"])
     assert asyncio.run(cli.cmd_login(ns, TidalDLSettings(disable_keyring=True), paths, http=client)) == 0
     assert assistente.etapa_pendente(paths["config_file"]) == 3
-    assert "continua da etapa 3, sem repetir o login" in capsys.readouterr().out
+    assert "segue da etapa 3, sem login" in capsys.readouterr().out
 
 
 def test_login_ja_logado_manter_e_flag_avisa_substituicao(monkeypatch, capsys):

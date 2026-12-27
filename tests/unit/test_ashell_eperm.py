@@ -293,7 +293,7 @@ def test_disk_usage_que_falha_vira_aviso_e_album_segue(tmp_path, monkeypatch, ca
     res = run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
     assert res.ok and res.successful == 2
-    assert "Não consegui verificar o espaço livre" in out
+    assert "Espaço livre não verificado" in out
 
 
 # ------------------------------------------------------ isolamento por item
@@ -422,8 +422,8 @@ def test_falha_no_destino_de_video_nao_bloqueia_audio_do_album(tmp_path, monkeyp
     videos = [item for item in result.tracks if item.item_kind == "vídeo"]
 
     assert len(audio) == 1 and audio[0].success and os.path.isfile(audio[0].path)
-    assert len(videos) == 1 and not videos[0].success and "default do dispositivo/runtime" in videos[0].error
-    assert "Destino de vídeo indisponível" in videos[0].error
+    assert len(videos) == 1 and not videos[0].success and "default" in videos[0].error
+    assert "Destino vídeo não gravável" in videos[0].error
     assert any("O vídeo não foi gravado" in message for message in errors)
     assert not target.exists() and not fallback.exists()
     assert sc.settings.video_directory == str(target)

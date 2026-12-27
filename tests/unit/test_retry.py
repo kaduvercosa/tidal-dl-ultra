@@ -558,7 +558,7 @@ def test_cli_retry_flag_do_item_nao_conclui_sem_baixar(tidal_falso, capsys):
 def test_home_linha_retry():
     from tidal_dl.ui import welcome
 
-    assert welcome.COMMAND_DESCRIPTIONS_PT["retry"].startswith("baixa de novo só o que faltou/falhou na fila")
+    assert welcome.COMMAND_DESCRIPTIONS_PT["retry"].startswith("Baixa de novo só o que faltou/falhou")
     assert "retry" in welcome.COMMAND_DESCRIPTIONS_PT["fila"]
 
 

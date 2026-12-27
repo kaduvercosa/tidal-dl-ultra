@@ -203,7 +203,7 @@ def test_resumo_recusado_guarda_cor_e_login(tmp_path, monkeypatch, capsys):
     _responder(monkeypatch, respostas)
     assert _rodar(paths) == 130
     out = capsys.readouterr().out
-    assert "Nada mais foi salvo" in out
+    assert "Nada mais salvo" in out
     # Cor/login (etapas 1-2) gravados; a pasta da etapa 3, não.
     assert assistente.etapa_pendente(paths["config_file"]) == 3
     st = TidalDLSettings.from_config(paths["config_file"])

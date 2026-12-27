@@ -69,7 +69,10 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   bytes fluindo sem aviso fantasma, flush e limpeza antes de linha
   permanente (fachada `ui`); a cópia local preserva desligado sem
   evento, resumo quiet ≥60 s, postfix por superfície e heartbeat só
-  no Atalho até o núcleo publicado incorporar tudo.
+  no Atalho até o núcleo publicado incorporar tudo. Conciso em tudo:
+  flag ≤72, comando da home ≤72, `description` ≤100, avisos de todos
+  os modos curtos (motivo+ação), home/ajuda sem estourar 37 células;
+  teto travado em `test_ajuda_inventario.py`, não afrouxar p/ texto novo.
 - **Canário** igual ao do qobuz, sem pedir `user_id`/`access_token`:
   caminho padrão sem conta nem secrets de sessão, camada com sessão
   opcional que pula sem sessão; nunca imprimir token.

@@ -684,7 +684,7 @@ async def cmd_lyrics(
         # confere pausas e não pode marcar como "feito" arquivos que o
         # lyrics normal ainda precisa analisar (mesmo aviso do qobuz).
         if getattr(args, "incremental", False) or getattr(args, "resume", False):
-            ui.warn("--resume e --incremental não valem com --refazer-pausas; pasta toda conferida.")
+            ui.warn("--resume/--incremental não valem com --refazer-pausas.")
         progresso = None
     else:
         progresso = abrir_progresso(
@@ -705,10 +705,7 @@ async def cmd_lyrics(
                 buscador.fechar()
             if own_http and http is not None:
                 await http.aclose()
-            ui.error(
-                f"Não foi possível criar o registro para desfazer ({exc}). "
-                "Nada foi alterado. Use --no-undo para rodar sem backup."
-            )
+            ui.error(f"Sem registro p/ desfazer ({exc}). Nada alterado; --no-undo roda sem backup.")
             return 1
     try:
         # arquivos_alvo (watch incremental): só os novos/alterados,

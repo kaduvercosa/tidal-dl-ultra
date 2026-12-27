@@ -145,20 +145,10 @@ def _assinatura(caminho: str, acustico: bool) -> Optional[str]:
 def _avisar_degradacao(motivo: str) -> None:
     """Aviso único, com a instrução exata do que falta (como o qobuz)."""
     if motivo in ("extra", "ambos"):
-        ui.warn(
-            "--find-duplicates sem o fingerprint de áudio: falta o pacote "
-            "extra 'duplicates'. Instale com: "
-            "pip install 'tidal-dl-ultra[duplicates]'"
-        )
+        ui.warn("Sem fingerprint: pip install 'tidal-dl-ultra[duplicates]'")
     if motivo in ("fpcalc", "ambos"):
-        ui.warn(
-            "fpcalc não encontrado (Chromaprint, fora do pip): "
-            "`apt install libchromaprint-tools` ou `brew install chromaprint`."
-        )
-    ui.info(
-        "Seguindo pelo híbrido (MD5 do áudio FLAC, ID/ISRC e metadados), "
-        "como o comando duplicates -- no a-Shell é o caminho normal."
-    )
+        ui.warn("fpcalc ausente: `apt install libchromaprint-tools` ou brew.")
+    ui.info("Híbrido (MD5 FLAC, ID/ISRC, metadados), como no duplicates.")
 
 
 async def cmd_find_duplicates(directory: str) -> int:

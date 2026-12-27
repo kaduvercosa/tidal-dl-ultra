@@ -341,11 +341,7 @@ async def cmd_watch(
         )
 
         if api is None and settings is not None and not getattr(settings, "lyrics_fallback", True):
-            ui.warn(
-                "lyrics_fallback = false e sem login: nenhuma fonte de letra "
-                "disponível no monitoramento (rode `tidal-dl login` ou ligue "
-                "o lyrics_fallback)."
-            )
+            ui.warn("Sem login e lyrics_fallback=false: sem letra. Rode `tidal-dl login`.")
 
         async def processar(pasta: str, arquivos: list[str] | None = None) -> None:
             await _processar_letras(

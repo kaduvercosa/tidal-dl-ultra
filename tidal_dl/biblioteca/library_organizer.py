@@ -2224,7 +2224,7 @@ async def cmd_organize(
         dry_run = bool(getattr(arguments, "dry_run", False))
         result = undo_run(journal_base, arguments.undo, dry_run=dry_run)
         if result is None:
-            ui.error("Nenhuma execução do organize encontrada para desfazer. Use --undo-list para consultar.")
+            ui.error("Nada p/ desfazer no organize. Veja --undo-list.")
             return 1
         ap = ui.apresentacao()
         ap.emitir(
@@ -2337,10 +2337,7 @@ async def cmd_organize(
             )
         except (OSError, ValueError) as exc:
             if isinstance(exc, (FileNotFoundError, NotADirectoryError)):
-                ui.error(
-                    "A pasta da biblioteca não existe ou não está acessível. "
-                    "Confira 'directory' no config.ini ou informe uma pasta no comando."
-                )
+                ui.error("Pasta da biblioteca inacessível: confira 'directory' ou informe uma.")
             else:
                 ui.error(f"Não foi possível organizar a biblioteca: {exc}")
             return 1

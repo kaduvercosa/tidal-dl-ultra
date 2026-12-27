@@ -640,10 +640,7 @@ def _perguntar_armazenamento(st: TidalDLSettings, config_file: str, ja_definido:
     """Keyring × credentials.json, como no qobuz (nota no a-Shell)."""
     if is_ios():
         st.disable_keyring = True
-        ui.emit_always(
-            "No a-Shell não há cofre de senhas: o token fica em "
-            "credentials.json (0600), dentro do sandbox do app."
-        )
+        ui.emit_always("a-Shell sem cofre: token em credentials.json (0600, sandbox).")
         ui.emit_always("")
         return
     # Só pergunta se a escolha ainda não foi feita (INI ou ambiente).
@@ -1126,9 +1123,7 @@ async def executar(
         _etapa_preferencias(st)
         if not _resumo(st, creds, metodo_login):
             ui.emit_always("")
-            ui.info(
-                "Nada mais foi salvo. Cor e login já feitos ficam guardados; rode tidal-dl -r para continuar."
-            )
+            ui.info("Nada mais salvo; cor/login guardados. Continue: tidal-dl -r")
             return 130
         try:
             st.validate()

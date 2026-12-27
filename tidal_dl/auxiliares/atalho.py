@@ -328,7 +328,7 @@ def adicionar_args(parser: Any) -> None:
         dest="atalho",
         action="store_true",
         default=False,
-        help=("modo Atalho do iOS: etapas no banner, terminal silencioso, resumo em texto puro"),
+        help=("Atalho iOS: banner por etapa, resumo em texto puro"),
     )
     grupo.add_argument(
         "--atalho-json",

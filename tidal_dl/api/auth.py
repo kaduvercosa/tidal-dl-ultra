@@ -835,7 +835,7 @@ async def login_pkce(
             if candidate is not None:
                 candidate.close()
             if on_error:
-                on_error(f"Não consegui abrir o servidor local ({exc}); use o retorno manual.")
+                on_error(f"Servidor local não abriu ({exc}); cole a URL manualmente.")
         if on_servidor:
             partes = urlsplit(PKCE_REDIRECT_URI)
             on_servidor(f"http://localhost:{partes.port}/" if callback else None, True)
@@ -876,7 +876,7 @@ async def login_pkce(
             if candidate_ajuda is not None:
                 candidate_ajuda.close()
             if on_error:
-                on_error(f"Não consegui abrir o servidor local ({exc}); use o retorno manual.")
+                on_error(f"Servidor local não abriu ({exc}); cole a URL manualmente.")
         if on_servidor:
             on_servidor(servidor.url if servidor else None, False)
         show_url(url)
@@ -900,7 +900,7 @@ async def login_pkce(
                             "O servidor local não recebeu o retorno; você ainda pode colar a URL final aqui."
                         )
                 elif on_error:
-                    on_error("Não consegui abrir o navegador; abra o link acima e cole a URL final aqui.")
+                    on_error("Navegador não abriu; abra o link e cole a URL final.")
             finally:
                 await asyncio.shield(asyncio.to_thread(servidor.close))
     else:

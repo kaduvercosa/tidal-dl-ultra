@@ -263,9 +263,7 @@ def test_cli_flag_sem_pasta_usa_a_do_config(tmp_path, monkeypatch, capsys):
 def test_home_lista_a_flag_como_no_qobuz():
     from tidal_dl.welcome import FLAG_DESCRIPTIONS_PT
 
-    assert FLAG_DESCRIPTIONS_PT["find_duplicates"] == (
-        "acha faixas duplicadas por fingerprint de áudio (Chromaprint), não só tag"
-    )
+    assert FLAG_DESCRIPTIONS_PT["find_duplicates"] == ("duplicadas por fingerprint de áudio (Chromaprint)")
 
 
 def test_doctor_conhece_acoustid_e_fpcalc(monkeypatch):
