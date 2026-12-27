@@ -415,3 +415,18 @@ def test_segmento_206_curto_sem_content_length_e_erro():
         run(dl._fetch_segment("https://cdn/um.mp4", (100, 199)))
     with pytest.raises(DownloadError):
         run(hls._get_bytes(client, "https://cdn/um.mp4", byte_range=(100, 199)))
+
+
+def test_mpd_timescale_invalida_e_erro_de_manifesto():
+    # devin #182: timescale presente mas ilegível não assume 1 (a lista
+    # de segmentos encolheria em silêncio).
+    xml = _mpd(
+        '<AdaptationSet mimeType="audio/mp4" codecs="flac">'
+        '<SegmentTemplate initialization="init.mp4" media="seg$Number$.m4s" '
+        'duration="5000" timescale="abc"/>'
+        '<Representation id="a1" bandwidth="3000000"/>'
+        "</AdaptationSet>",
+        attrs='mediaPresentationDuration="PT12S"',
+    )
+    with pytest.raises(ManifestError):
+        m.parse_dash_detalhe(xml)

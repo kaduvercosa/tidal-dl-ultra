@@ -244,13 +244,17 @@ def _segmentos_template(
             return padrao
         try:
             return int(str(bruto).strip())
-        except ValueError:
-            return None
+        except ValueError as exc:
+            # Atributo presente mas ilegível não vira padrão silencioso:
+            # timescale errada encolhe a lista de segmentos (devin #182).
+            raise ManifestError(f"MPD com {nome} inválido: {bruto!r}") from exc
 
     start = inteiro("startNumber", 1)
     if start is None or start < 0:
         raise ManifestError("MPD com startNumber inválido")
-    timescale = inteiro("timescale", 1) or 1
+    timescale = inteiro("timescale", 1)
+    if timescale is None or timescale <= 0:
+        raise ManifestError("MPD com timescale inválido")
     # t/$Time$ vivem na linha do tempo da mídia: o período começa em
     # presentationTimeOffset, não em zero (devin #182).
     pto = inteiro("presentationTimeOffset", 0) or 0
