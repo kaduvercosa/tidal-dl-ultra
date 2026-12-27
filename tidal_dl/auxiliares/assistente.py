@@ -429,7 +429,7 @@ async def _fazer_login_inner(
                 ui.painel_links([("Confirmar o código no Tidal", url)], cols=48, sempre=True)
                 ui.emit_always(f"  {_rotulo(f'Código: {code}')}")
                 ui.emit_always("")
-                ui.emit_always("Aguardando autorização... (Ctrl+C volta ao menu)")
+                ui.emit_always(_rotulo("Aguardando: autorização (Ctrl+C volta ao menu)"))
 
             creds = await login_device(http, show_code=show_code, sleep=asyncio.sleep)
         else:
@@ -490,7 +490,7 @@ async def _fazer_login_inner(
                 ui.painel_links(links, cols=48, sempre=True)
                 if servidor_url:
                     ui.emit_always(_rotulo(f"Servidor local: {servidor_url}"))
-                    ui.emit_always("Aguardando autorização... (até 5 min)")
+                    ui.emit_always(_rotulo("Aguardando: autorização (até 5 min)"))
                     ui.emit_always("Ctrl+C cancela e volta ao menu.")
                     ui.emit_always("")
                 elif not uses_local_pkce_callback():

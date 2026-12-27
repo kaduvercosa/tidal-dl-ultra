@@ -641,7 +641,7 @@ _BARRA_AVISO = re.compile(r"\d{1,3}\s*%\s*\|.*\||\|\s*[\d.,]+\s*[KMGT]?i?B\s*/")
 # motivo real entra pelo evento da faixa/link).
 _TRANSIENTE_AVISO = re.compile(
     r"(?i)\b(tentativa\s+\d+\s*/\s*\d+|reconectando|nova tentativa em|"
-    r"sem dados há|aguardando (?:autorização|tentativa)|esperando \d+\s*s)\b"
+    r"sem dados(?: há| ·)|aguardando (?:autorização|tentativa)|esperando \d+\s*s)\b"
 )
 # Duplicata do que o resumo já diz (instrução de retry da fila).
 _DUPLICADO_AVISO = re.compile(r"(?i)link\(s\) não baixaram|veja com:\s*`?tidal-dl fila listar")
