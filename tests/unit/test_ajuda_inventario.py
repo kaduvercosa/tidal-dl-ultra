@@ -28,6 +28,8 @@ def test_todo_comando_tem_descricao_uso_e_ajuda():
         sub = subs.choices[nome]
         assert sub.description, f"{nome} sem description"
         assert len(sub.description) <= 100, f"{nome} description longa"
+    for escolha in subs._choices_actions:
+        assert len(escolha.help or "") <= 72, f"{escolha.dest} help longo"
         assert nome in welcome.COMMAND_DESCRIPTIONS_PT, f"{nome} fora da home"
         assert nome in welcome.COMMAND_USAGE, f"{nome} sem uso na home"
         assert len(welcome.COMMAND_DESCRIPTIONS_PT[nome]) <= 72, f"{nome} descrição longa"

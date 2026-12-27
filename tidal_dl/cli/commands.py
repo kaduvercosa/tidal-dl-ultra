@@ -988,7 +988,7 @@ def search_args(sub):
     p = sub.add_parser(
         "search",
         usage="tidal-dl search [-t TIPO] [TERMO...]",
-        help="busca por termo e deixa escolher os resultados (sem termo, abre o interativo)",
+        help="busca por termo e escolhe resultados; sem termo, interativo",
         description=("Busca no Tidal por tipo e abre a tabela; sem termo, interativo."),
     )
     p.add_argument("QUERY", nargs="*", help="termo de busca (omita para abrir o modo interativo completo)")
@@ -1139,7 +1139,7 @@ def retry_args(sub):
         "retry",
         usage="tidal-dl retry [N|PASTA] [--atalho] [--simular]",
         description=("Baixa de novo só o que faltou/falhou; sem falho, pendências da sentinela."),
-        help="baixa de novo só o que faltou/falhou na fila (sem falho: álbuns já baixados)",
+        help="baixa de novo só o que faltou/falhou; sem falho, sentinela",
     )
     p.add_argument(
         "DIR",
@@ -1199,7 +1199,7 @@ def import_playlist_args(sub):
         "import-playlist",
         aliases=["ip"],
         usage="tidal-dl import-playlist [opções] <URL_OU_ARQUIVO>",
-        help="importa playlist por link (ListenBrainz, Deezer, Tidal) ou arquivo (TXT, CSV, JSON)",
+        help="importa playlist por link público ou arquivo (TXT/CSV/JSON)",
         description=("Importa playlist por link público ou arquivo, casa no Tidal e baixa."),
     )
     p.add_argument(
@@ -1316,7 +1316,7 @@ def library_args(sub):
         default="status",
         choices=LIBRARY_ACTIONS,
         metavar="ação",
-        help="status|missing|list|history|review|reconcile|reset|unmark",
+        help="status|missing|list|history|review|reconcile|reset-stuck|unmark",
     )
     p.add_argument("TARGET", nargs="?", default=None, help="pasta (reconcile) ou ID do álbum (unmark)")
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N itens do relatório")
@@ -1554,7 +1554,7 @@ def inspect_args(sub):
     p = sub.add_parser(
         "inspect",
         usage="tidal-dl inspect [opções] [ARQUIVO_OU_PASTA]",
-        help="inspeciona tags, capa, letras e autenticidade de um arquivo de áudio local",
+        help="inspeciona tags, capa, letras e autenticidade da faixa local",
         description="Faixa local: técnica, tags, capas, letras e autenticidade; pasta com --resumo.",
     )
     p.add_argument(
@@ -1888,7 +1888,7 @@ def config_args(sub):
         "config",
         aliases=["cfg"],
         usage="tidal-dl config [show|path|get|set|completar|reset|perfis|preferencias|backup|exportar] [CHAVE] [VALOR]",
-        help="mostra e altera o config.ini (show, path, get, set, completar, reset, perfis, preferencias, backup, exportar)",
+        help="mostra e altera o config.ini (show/get/set/reset/perfis)",
         description="Mostra/altera o config.ini: show, get/set, reset, perfis, backup.",
     )
     p.add_argument(
@@ -1944,7 +1944,7 @@ def fila_args(sub):
         "fila",
         usage="tidal-dl fila [adicionar|listar|nome|repetir|retry|limpar|remover|baixar] [LINK ...]",
         description=("Fila única de links (udl/Qobuz/Tidal): adicionar, listar, retry, baixar."),
-        help="fila única compartilhada: adicionar, listar, repetir, retry, limpar, remover e baixar",
+        help="fila única: adicionar, listar, repetir, retry, limpar, baixar",
     )
     p.add_argument(
         "action",
@@ -2016,7 +2016,7 @@ def adicionar_args(sub):
         aliases=["add"],
         usage="tidal-dl adicionar LINK [LINK ...] [--simular] [flags de download]",
         description=("Põe link na fila única e confirma com o nome, sem login."),
-        help="atalho p/ fila adicionar: coloca links do Tidal/Qobuz na fila única e confirma com o nome",
+        help="atalho p/ fila adicionar: link na fila única, confirma o nome",
     )
     p.add_argument(
         "items",
