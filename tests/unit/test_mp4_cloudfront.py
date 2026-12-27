@@ -346,3 +346,72 @@ def test_partes_bts_range_exato_grava_arquivo_certo(tmp_path):
     assert destino.read_bytes() == dados
     ranges = [(c[4] or {}).get("Range") for c in backend.calls if c[0] == "STREAM"]
     assert ranges[0] == "bytes=0-0" and len(ranges) == 4
+
+
+def test_mpd_segment_list_faixas_na_url_base():
+    # devin #182: sem sourceURL/media, init e segmentos são faixas do
+    # recurso da BaseURL.
+    xml = _mpd(
+        "<BaseURL>https://cdn.example/faixa.mp4</BaseURL>"
+        '<AdaptationSet mimeType="audio/mp4" codecs="flac">'
+        "<SegmentList>"
+        '<Initialization range="0-99"/>'
+        '<SegmentURL mediaRange="100-199"/>'
+        '<SegmentURL mediaRange="200-299"/>'
+        "</SegmentList>"
+        '<Representation id="a1" bandwidth="3000000"/>'
+        "</AdaptationSet>"
+    )
+    detalhe = m.parse_dash_detalhe(xml)
+    assert detalhe.urls == ["https://cdn.example/faixa.mp4"] * 3
+    assert detalhe.faixas_bytes == [(0, 99), (100, 199), (200, 299)]
+
+
+def test_mpd_template_sobrescrita_parcial_herda_pai():
+    # devin #182: Representation troca só startNumber; initialization,
+    # media e timeline vêm do AdaptationSet.
+    xml = _mpd(
+        '<AdaptationSet mimeType="audio/mp4" codecs="flac">'
+        '<SegmentTemplate initialization="init.mp4" media="seg$Number$.m4s" startNumber="1">'
+        '<SegmentTimeline><S d="10" r="1"/></SegmentTimeline></SegmentTemplate>'
+        '<Representation id="a1" bandwidth="3000000">'
+        '<SegmentTemplate startNumber="7"/></Representation>'
+        "</AdaptationSet>"
+    )
+    detalhe = m.parse_dash_detalhe(xml)
+    assert detalhe.urls == ["init.mp4", "seg7.m4s", "seg8.m4s"]
+
+
+def test_mpd_r_menos_um_com_presentation_time_offset():
+    # devin #182: fim do r=-1 no referencial de t (PTO + duração).
+    xml = _mpd(
+        '<AdaptationSet mimeType="audio/mp4" codecs="flac">'
+        '<SegmentTemplate initialization="init.mp4" media="seg$Time$.m4s" '
+        'presentationTimeOffset="10">'
+        '<SegmentTimeline><S t="10" d="10" r="-1"/></SegmentTimeline></SegmentTemplate>'
+        '<Representation id="a1" bandwidth="3000000"/>'
+        "</AdaptationSet>",
+        attrs='mediaPresentationDuration="PT30S"',
+    )
+    detalhe = m.parse_dash_detalhe(xml)
+    assert detalhe.urls == ["init.mp4", "seg10.m4s", "seg20.m4s", "seg30.m4s"]
+
+
+def test_segmento_206_curto_sem_content_length_e_erro():
+    # devin #182: Content-Range anuncia 100-199, corpo traz 90 bytes e
+    # nenhum Content-Length: DASH e HLS rejeitam, não concatenam.
+    import contextlib
+
+    from fakes import FakeStream
+
+    @contextlib.asynccontextmanager
+    async def stream_curto(url, *, headers=None, timeout=None):
+        yield FakeStream(206, b"x" * 90, {"content-range": "bytes 100-199/500"})
+
+    client, _backend = make_client()
+    dl = _downloader(client)
+    client.backend.stream = stream_curto
+    with pytest.raises(DownloadError):
+        run(dl._fetch_segment("https://cdn/um.mp4", (100, 199)))
+    with pytest.raises(DownloadError):
+        run(hls._get_bytes(client, "https://cdn/um.mp4", byte_range=(100, 199)))

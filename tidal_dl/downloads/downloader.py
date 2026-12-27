@@ -1805,6 +1805,17 @@ class Downloader:
                 await rede.consumir(len(chunk))
         if esperado is not None and recebidos != esperado:
             raise DownloadError("segmento DASH truncado")
+        if (
+            faixa_bytes is not None
+            and response.status == 206
+            and recebidos != faixa_bytes[1] - faixa_bytes[0] + 1
+        ):
+            # Content-Range anuncia a faixa, mas o corpo pode vir curto
+            # sem Content-Length: 206 incompleto não vira segmento
+            # (devin #182).
+            raise DownloadError("segmento DASH truncado")
+        if faixa_bytes is None and response.status == 206 and faixa is not None and recebidos != faixa[1] + 1:
+            raise DownloadError("segmento DASH truncado")
         dados = pedacos[0] if len(pedacos) == 1 else b"".join(pedacos)
         if faixa_bytes is not None and response.status == 200:
             # CDN ignorou o Range: fatia localmente, nunca concatena

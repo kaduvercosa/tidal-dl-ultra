@@ -342,6 +342,10 @@ async def _get_bytes(
             await rede.consumir(len(chunk))
     if esperado is not None and recebidos != esperado:
         raise DownloadError("segmento HLS truncado")
+    if byte_range is not None and response.status == 206 and recebidos != byte_range[1] - byte_range[0] + 1:
+        # Content-Range anuncia a faixa, mas o corpo pode vir curto sem
+        # Content-Length: 206 incompleto não vira segmento (devin #182).
+        raise DownloadError("segmento HLS truncado")
     dados = pedacos[0] if len(pedacos) == 1 else b"".join(pedacos)
     if byte_range is not None and response.status == 200:
         dados = dados[byte_range[0] : byte_range[1] + 1]

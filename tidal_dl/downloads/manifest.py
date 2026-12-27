@@ -217,22 +217,44 @@ def _resolver(base: str, url: str) -> str:
 
 
 def _segmentos_template(
-    tmpl: ET.Element,
+    templates: list[ET.Element],
     *,
     base: str,
     rep_id: str,
     bandwidth: int,
     duracao_total: Optional[float],
 ) -> tuple[list[str], list[Optional[tuple[int, int]]]]:
-    init, media = tmpl.get("initialization"), tmpl.get("media")
+    # Sobrescrita parcial é válida no DASH: a Representation pode trocar
+    # só startNumber e herdar initialization/media/timeline do pai.
+    # Funde do mais geral ao mais específico (devin #182).
+    atributos: dict[str, str] = {}
+    timeline = None
+    for tmpl in templates:
+        atributos.update(tmpl.attrib)
+        filha = _filho(tmpl, "SegmentTimeline")
+        if filha is not None:
+            timeline = filha
+    init, media = atributos.get("initialization"), atributos.get("media")
     if not init or not media:
         raise ManifestError("SegmentTemplate sem initialization/media")
-    start = _inteiro_attr(tmpl, "startNumber", 1)
+
+    def inteiro(nome: str, padrao: Optional[int] = None) -> Optional[int]:
+        bruto = atributos.get(nome)
+        if bruto is None:
+            return padrao
+        try:
+            return int(str(bruto).strip())
+        except ValueError:
+            return None
+
+    start = inteiro("startNumber", 1)
     if start is None or start < 0:
         raise ManifestError("MPD com startNumber inválido")
-    timescale = _inteiro_attr(tmpl, "timescale", 1) or 1
+    timescale = inteiro("timescale", 1) or 1
+    # t/$Time$ vivem na linha do tempo da mídia: o período começa em
+    # presentationTimeOffset, não em zero (devin #182).
+    pto = inteiro("presentationTimeOffset", 0) or 0
     tempos: list[int] = []
-    timeline = _filho(tmpl, "SegmentTimeline")
     if timeline is not None:
         entradas = _filhos(timeline, "S")
         if not entradas:
@@ -251,7 +273,7 @@ def _segmentos_template(
                 proximo = _inteiro_attr(entradas[indice + 1], "t") if indice + 1 < len(entradas) else None
                 fim = proximo
                 if fim is None and duracao_total:
-                    fim = int(round(duracao_total * timescale))
+                    fim = pto + int(round(duracao_total * timescale))
                 if fim is None or fim <= inicio:
                     raise ManifestError("SegmentTimeline com r=-1 sem fim conhecido")
                 repeticoes = math.ceil((fim - inicio) / duracao) - 1
@@ -260,13 +282,13 @@ def _segmentos_template(
             tempos.extend(inicio + i * duracao for i in range(repeticoes + 1))
             cursor = inicio + (repeticoes + 1) * duracao
     else:
-        duracao = _inteiro_attr(tmpl, "duration")
+        duracao = inteiro("duration")
         if not duracao or duracao <= 0 or not duracao_total:
             raise ManifestError("MPD sem SegmentTimeline nem duração utilizável")
         total = math.ceil(duracao_total * timescale / duracao)
         if total <= 0 or total > _MAX_SEGMENTOS:
             raise ManifestError("MPD com segmentos demais")
-        tempos = [i * duracao for i in range(total)]
+        tempos = [pto + i * duracao for i in range(total)]
     if not tempos:
         raise ManifestError("SegmentTimeline sem segmentos")
     urls = [
@@ -289,16 +311,31 @@ def _segmentos_lista(lista: ET.Element, *, base: str) -> tuple[list[str], list[O
     urls: list[str] = []
     faixas: list[Optional[tuple[int, int]]] = []
     inicializacao = _filho(lista, "Initialization")
-    if inicializacao is not None and inicializacao.get("sourceURL"):
-        urls.append(_resolver(base, str(inicializacao.get("sourceURL"))))
-        faixas.append(_faixa_bytes(inicializacao.get("range")))
+    if inicializacao is not None:
+        fonte = inicializacao.get("sourceURL")
+        faixa_init = _faixa_bytes(inicializacao.get("range"))
+        # Sem sourceURL, a inicialização é a faixa declarada do próprio
+        # recurso da BaseURL (devin #182).
+        if fonte:
+            urls.append(_resolver(base, str(fonte)))
+            faixas.append(faixa_init)
+        elif faixa_init is not None and base:
+            urls.append(base)
+            faixas.append(faixa_init)
+    segmentos = 0
     for segmento in _filhos(lista, "SegmentURL"):
         media = segmento.get("media")
-        if not media:
+        faixa = _faixa_bytes(segmento.get("mediaRange"))
+        if media:
+            urls.append(_resolver(base, str(media)))
+        elif faixa is not None and base:
+            # Sem media, o segmento é a faixa do recurso da BaseURL.
+            urls.append(base)
+        else:
             raise ManifestError("SegmentList com SegmentURL sem media")
-        urls.append(_resolver(base, str(media)))
-        faixas.append(_faixa_bytes(segmento.get("mediaRange")))
-    if len(urls) <= (1 if inicializacao is not None else 0):
+        faixas.append(faixa)
+        segmentos += 1
+    if not segmentos:
         raise ManifestError("SegmentList sem segmentos")
     if len(urls) > _MAX_SEGMENTOS:
         raise ManifestError("MPD com segmentos demais")
@@ -387,10 +424,14 @@ def parse_dash_detalhe(xml_text: str) -> DashInfo:
                 return elemento
         return None
 
-    tmpl = herdado("SegmentTemplate")
-    if tmpl is not None:
+    templates = [
+        elemento
+        for dono in (periodo, adaptacao, rep)
+        if (elemento := _filho(dono, "SegmentTemplate")) is not None
+    ]
+    if templates:
         urls, faixas = _segmentos_template(
-            tmpl,
+            templates,
             base=base,
             rep_id=str(rep.get("id") or ""),
             bandwidth=bandwidth,
