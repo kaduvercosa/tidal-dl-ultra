@@ -111,7 +111,7 @@ def test_snapshot_erro_e_ja_existe(tmp_path, tela):
     tela.seek(0)
     asyncio.run(sc2.downloader().download_album(10))
     texto = tela.getvalue()
-    assert "[01/01] Pulando: Song1 (já existe)" in texto
+    assert "[01/01] Pulando: Song1 (Já existe · " in texto
     assert "└─" not in texto.split("Pulando")[1].splitlines()[0]
 
 

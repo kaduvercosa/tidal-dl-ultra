@@ -1168,7 +1168,7 @@ def _sem_herdadas_conflitantes(herdadas: list[str], flags_item: list[str]) -> li
             return "videos"
         # Pares liga/desliga da sessão: prioridade fixa no apply_args,
         # então a herdada sai quando o item define qualquer lado.
-        if nome in ("--embed-art", "--no-embed-art"):
+        if nome in ("-e", "--embed-art", "--no-embed-art"):
             return "embed-art"
         if nome in ("--og-cover", "--no-og-cover"):
             return "og-cover"

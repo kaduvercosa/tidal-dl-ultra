@@ -16,7 +16,7 @@ antes de confiar; a arquitetura detalhada está na seção 3 do
 | Biblioteca | `biblioteca/` | catálogo compartilhado com o qobuz, scan, `organize`, retroativos |
 | Configuração | `configuracao/` | settings, perfis, caminhos por plataforma (a-Shell incluso) |
 | Playlists e mix | `playlists/` | playlist, favoritos, mix como coleção |
-| Terminal | `ui/` | painéis, árvore sequencial/paralela com ramos Capa/Qualidade reais, seletor, home com logo e versão em cinza |
+| Terminal | `ui/` | painéis, árvore sequencial/paralela com ramo Qualidade real, sem ramo Capa igual ao qobuz, seletor, home com logo e versão em cinza |
 | Auxiliares | `auxiliares/`, `nucleo/`, `compatibilidade/` | doctor, fila, Atalho, eventos/hooks, pontes para o ultra-core com reserva local |
 
 Pontes para o núcleo (COMMENT, demora, sinal etc.) consomem a API do

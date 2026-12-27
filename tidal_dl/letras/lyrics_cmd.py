@@ -1259,6 +1259,13 @@ async def cmd_lyrics(
                     "tidal-dl lyrics"
                     + (" --refazer-pausas" if refazer else "")
                     + (
+                        " --no-only-synced-lyrics"
+                        if bool(getattr(args, "no_only_synced_lyrics", False))
+                        else " --only-synced-lyrics"
+                        if bool(getattr(args, "only_synced_lyrics", False))
+                        else ""
+                    )
+                    + (
                         " --no-lyrics-auto-translation"
                         if bool(getattr(args, "no_lyrics_auto_translation", False))
                         else " --lyrics-auto-translation"

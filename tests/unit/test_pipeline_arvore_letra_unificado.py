@@ -233,3 +233,39 @@ def test_buscador_repassa_on_provider_e_aceita_engine_antiga():
         )
     )
     assert resultado.plain == "plana"
+
+
+def test_fila_item_menos_e_remove_negativa_da_rodada():
+    # devin #178: item com -e redefine o par; --no-embed-art da
+    # rodada não pode sobreviver e desligar a capa do item.
+    from tidal_dl.cli import _sem_herdadas_conflitantes
+
+    herdadas = ["--no-embed-art", "--quality", "4"]
+    assert _sem_herdadas_conflitantes(herdadas, ["-e"]) == ["--quality", "4"]
+    assert _sem_herdadas_conflitantes(herdadas, ["--embed-art"]) == ["--quality", "4"]
+
+
+def test_sem_ramo_capa_na_arvore():
+    # Desenho do qobuz provado na fatia deezer: Qualidade sim, Capa não.
+    import inspect
+
+    from tidal_dl.downloads.downloader import Downloader
+
+    fonte = inspect.getsource(Downloader._download_one)
+    assert 'anotar_ramo("Qualidade"' in fonte
+    assert 'anotar_ramo("Capa"' not in fonte
+
+
+def test_resumo_album_com_videos_e_um_so(capsys):
+    from tidal_dl.downloads.downloader import AlbumResult, Downloader, TrackResult
+
+    dl = Downloader.__new__(Downloader)
+    dl.settings = TidalDLSettings()
+    faixa = TrackResult(1, "Faixa", success=True, indice="01/01")
+    video = TrackResult(2, "Clipe", success=True, indice="01/01", item_kind="vídeo")
+    resultado = AlbumResult(1, tracks=[faixa, video])
+    dl._print_summary("ÁLBUM", "Disco", resultado, elapsed=1.0)
+    saida = capsys.readouterr().out
+    assert saida.count("RESUMO") == 1
+    assert "DOS VÍDEOS" not in saida
+    assert "[VIDEO] Clipe" in saida
