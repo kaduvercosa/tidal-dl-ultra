@@ -2528,20 +2528,23 @@ class Downloader:
             return None
 
     # -- arquivos auxiliares (lote 4, iguais aos do qobuz) ----------------
-    def _gerar_tracklist(self, album: Album, tracks: list, pasta: str) -> None:
+    def _gerar_tracklist(self, album: Album, tracks: list, pasta: str) -> bool:
         """``<Álbum> - Tracklist.txt`` na pasta (desliga com no_credits).
 
         Mesmo formato do qobuz (geração no ultra-core); o Tidal não expõe
         gênero/compositor/descrição, então valem os textos de ausência de
         lá ("Unknown Genre" etc.) -- divergência que a plataforma impõe.
+        O arquivo nasce cedo (morte no meio não perde o booklet), mas o
+        anúncio sai depois da informação da capa e antes do áudio
+        (`_anunciar_booklet`): capa primeira, acima do booklet, igual
+        ao qobuz. Devolve True só quando gerou agora (anunciável).
         """
         if getattr(self.settings, "no_credits", False):
-            return
+            return False
         from ultra_core.auxiliares import tracklist as _tracklist
 
         if os.path.isfile(_tracklist.caminho_tracklist(pasta, album.full_title, sanitize_component)):
-            return
-        ui.step("Gerando Digital Booklet...")
+            return False
         # Nasce com a qualidade PEDIDA, rotulada como pedida (nunca a
         # estimativa como se fosse do conteúdo); no fim do download a
         # linha é corrigida p/ o agregado real
@@ -2573,10 +2576,22 @@ class Downloader:
             ],
         }
         try:
-            if _tracklist.gerar_tracklist(pasta, dados, sanitizar=sanitize_component):
-                ui.ok("└─ Concluído: Digital Booklet.txt")
+            return bool(_tracklist.gerar_tracklist(pasta, dados, sanitizar=sanitize_component))
         except Exception:
             logger.debug("Falha ao gerar o Tracklist.txt", exc_info=True)
+            return False
+
+    def _anunciar_booklet(self, album: Album, pasta: str) -> None:
+        """Anúncio do booklet: depois da capa, antes do áudio.
+
+        Mesmo desenho do qobuz (`Gerando...` + `└─ Concluído: <arquivo>`),
+        com o nome real do arquivo no tidal (`<Álbum> - Tracklist.txt`,
+        não `Digital Booklet.txt`)."""
+        from ultra_core.auxiliares import tracklist as _tracklist
+
+        nome = os.path.basename(_tracklist.caminho_tracklist(pasta, album.full_title, sanitize_component))
+        ui.step("Gerando booklet...")
+        ui.ok(f"└─ Concluído: {nome}")
 
     def _atualizar_qualidade_tracklist(self, album: Album, pasta: str, agregado: AgregadoQualidade) -> None:
         """Corrige a linha QUALIDADE do Tracklist p/ o agregado real."""
@@ -2613,7 +2628,10 @@ class Downloader:
                 sanitizar=sanitize_component,
                 extensoes=(".flac", ".m4a", ".mp4", ".mp3"),
             ):
-                ui.ok("Letras formatadas e anexadas ao Digital Booklet.")
+                nome = os.path.basename(
+                    _tracklist.caminho_tracklist(pasta, album.full_title, sanitize_component)
+                )
+                ui.ok(f"Letras no booklet: {nome}")
         except Exception:
             logger.debug("Falha ao anexar letras ao Digital Booklet", exc_info=True)
 
@@ -4523,8 +4541,10 @@ class Downloader:
                     and (destinos_letra.ttml_embutida or destinos_letra.ttml_arquivo)
                 )
                 if lrc or lyrics_plain or ttml_gravavel:
+                    sincronizada = bool(lrc or lyr.ttml_tem_tempos(lyrics_ttml))
                     _fase(
-                        "letra_sync" if (lrc or lyr.ttml_tem_tempos(lyrics_ttml)) else "letra_sem_sync",
+                        ("letra_sync" if sincronizada else "letra_sem_sync")
+                        + ("_bilingue" if lyrics_bilingual else ""),
                         lyrics_source,
                     )
                     if lyrics_auto_translation:
@@ -5809,7 +5829,9 @@ class Downloader:
         # Arquivos auxiliares iguais aos do qobuz (lote 4): Tracklist.txt
         # e .report.json nascem na pasta de trabalho e acompanham o rename
         # p/ a pasta final/[INCOMPLETE]; o report.html sai a cada atualização.
-        self._gerar_tracklist(album, tracks, work)
+        # O booklet nasce aqui, mas só é ANUNCIADO depois da informação
+        # da capa e antes do áudio (capa acima do booklet).
+        booklet_gerado = self._gerar_tracklist(album, tracks, work)
         try:
             await postprocess.init_report(
                 work,
@@ -6030,11 +6052,14 @@ class Downloader:
         inicio_album = time.monotonic()
         try:
             with progress.sigint_guard():
-                if jobs:
+                if jobs or booklet_gerado:
                     # Dentro do mesmo try/guard dos jobs: Ctrl+C na
                     # espera da capa deixa [INCOMPLETE] p/ o retry,
                     # nunca [IN PROGRESS] invisível (devin PR #184).
                     await self._aguardar_capa_antes_audio(capa_finalizador, album)
+                if booklet_gerado:
+                    # Capa primeira, acima do booklet, antes dos áudios.
+                    self._anunciar_booklet(album, work)
                 feitos = await self._rodar_jobs(jobs, _executar_job)
         except BaseException:
             progress.abort_event.set()
