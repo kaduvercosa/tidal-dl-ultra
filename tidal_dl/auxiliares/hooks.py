@@ -281,10 +281,7 @@ def adicionar_args(parser: Any) -> None:
         dest="rescan",
         metavar="SERVIDORES",
         default=None,
-        help=(
-            "pede ao servidor de música que reescaneie a biblioteca se baixou "
-            "arquivo novo: navidrome, subsonic, plex, jellyfin (separe com vírgula)"
-        ),
+        help=("reescaneia a biblioteca: navidrome|subsonic|plex|jellyfin (vírgula)"),
     )
 
 

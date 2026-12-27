@@ -102,7 +102,13 @@ def test_flags_cli_e_apply_args():
     for comando in (["dl", "https://tidal.com/track/1"], ["lyrics"], ["tags"], ["watch"]):
         args = parser.parse_args([*comando, "--lyrics-format", "ambos", "--lyrics-location", "arquivo"])
         assert (args.lyrics_format, args.lyrics_location) == ("ambos", "arquivo")
-    args = parser.parse_args(["lyrics", "--lyrics-ttml", "--lyrics-word-sync"])
+    # Extras que o qobuz não tem no lyrics saem: --lyrics-ttml legado e
+    # --lyrics-word-sync só valem no download/config, não aqui.
+    with pytest.raises(SystemExit):
+        parser.parse_args(["lyrics", "--lyrics-ttml"])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["lyrics", "--lyrics-word-sync"])
+    args = parser.parse_args(["dl", "https://tidal.com/track/1", "--lyrics-ttml", "--lyrics-word-sync"])
     st = TidalDLSettings()
     st.apply_args(args)
     assert (st.lyrics_format, st.lyrics_location, st.lyrics_word_sync) == ("ambos", "ambos", True)

@@ -1,0 +1,249 @@
+"""Lyrics igual ao qobuz: plana existente vira sincronizada do provedor.
+
+Sem --force, sem apagar se não achar sincronizada, sem rebaixar letra
+boa (sincronizada/bilíngue), COMMENT coerente com a nova fonte.
+Tradução do provedor primeiro; Google (opt-in) por último e nunca
+chamado quando já há tradução humana. UPC/ISRC chegam à cascata.
+"""
+
+import asyncio
+import struct
+from types import SimpleNamespace
+
+from tidal_dl.metadata import vocabulario_tidal
+from ultra_core.tags import gravar_tags, ler_tags
+
+from tidal_dl import lyrics_cmd
+from tidal_dl.configuracao.settings import TidalDLSettings
+from tidal_dl.letras import lyrics as ly
+from tidal_dl.letras.lyrics_cmd import cmd_lyrics
+
+SINCRONIZADA = ly.ResultadoLetra("verso novo", "[00:01.00] verso novo", "LrcRed", language="pt")
+
+
+def _flac(caminho):
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+    return str(caminho)
+
+
+class _BuscadorFalso:
+    resultado = SINCRONIZADA
+    chamadas = []
+
+    def __init__(self, settings=None, http=None, **_kwargs):
+        self.settings = settings
+
+    async def buscar(self, **kwargs):
+        _BuscadorFalso.chamadas.append(kwargs)
+        return _BuscadorFalso.resultado
+
+    def fechar(self):
+        pass
+
+
+def _rodar(tmp_path, monkeypatch, *, existentes=None, force=False, dry=False, settings=None):
+    path = _flac(tmp_path / "a.flac")
+    tags = {
+        "TITLE": "Faixa",
+        "ARTIST": "Artista",
+        "ALBUM": "Álbum",
+        "ALBUMARTIST": "Artista",
+        "ISRC": "BRXXX2600001",
+        "UPC": "123456789012",
+    }
+    tags.update(existentes or {})
+    gravar_tags(path, tags, vocabulario=vocabulario_tidal())
+    _BuscadorFalso.chamadas = []
+    monkeypatch.setattr(lyrics_cmd.lyrics, "BuscadorLetras", _BuscadorFalso)
+    args = SimpleNamespace(
+        DIR=str(tmp_path),
+        dry_run=dry,
+        limit=None,
+        max_workers=1,
+        resume=False,
+        incremental=False,
+        no_undo=False,
+        undo=None,
+        undo_list=False,
+        undo_force=False,
+        force=force,
+        lyrics_providers=None,
+    )
+    rc = asyncio.run(
+        cmd_lyrics(
+            args,
+            directory=str(tmp_path),
+            settings=settings or TidalDLSettings(max_workers=1),
+            journal_base=str(tmp_path / "cfg"),
+            http=object(),
+        )
+    )
+    return rc, path
+
+
+def test_plana_existente_vira_sincronizada_sem_force(tmp_path, monkeypatch, capsys):
+    _BuscadorFalso.resultado = SINCRONIZADA
+    rc, path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={"UNSYNCEDLYRICS": "verso velho sem tempos", "LYRICS_SOURCE": "Manual"},
+    )
+    assert rc == 0
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert "[00:01.00] verso novo" in (lidas.get("LYRICS") or [""])[0]
+    assert lidas.get("LYRICS_SOURCE") == ["LrcRed"]
+    comentario = " ".join(lidas.get("COMMENT") or [])
+    assert "LrcRed" in comentario and "Manual" not in comentario
+    out = " ".join(capsys.readouterr().out.split())
+    assert "letra sem sincronia substituída por sincronizada" in out
+    assert "Antes" in out and "sem sincronia" in out
+    assert "Agora" in out and "sincronizada" in out
+    assert "texto simples → sincronizada" in out
+    assert "ÁLBUM" in out and "[1/1]" in out
+    # UPC/ISRC da faixa chegam à cascata (letra certa).
+    assert _BuscadorFalso.chamadas[0]["isrc"] == "BRXXX2600001"
+    assert _BuscadorFalso.chamadas[0]["upc"] == "123456789012"
+
+
+def test_plana_existente_sem_sincronizada_encontrada_fica(tmp_path, monkeypatch, capsys):
+    _BuscadorFalso.resultado = ly.ResultadoLetra("", None, "")
+    rc, path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={"UNSYNCEDLYRICS": "verso velho sem tempos"},
+    )
+    assert rc == 0
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert lidas.get("UNSYNCEDLYRICS") == ["verso velho sem tempos"]
+    assert "letra existente mantida" in " ".join(capsys.readouterr().out.split())
+
+
+def test_force_sobrescreve_sem_sync_mas_nao_apaga_sem_achar(tmp_path, monkeypatch):
+    _BuscadorFalso.resultado = SINCRONIZADA
+    rc, path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={"UNSYNCEDLYRICS": "verso velho sem tempos"},
+        force=True,
+    )
+    assert rc == 0
+    assert "[00:01.00] verso novo" in (ler_tags(path, vocabulario_tidal()).get("LYRICS") or [""])[0]
+
+
+def test_sincronizada_boa_nao_e_rebaixada_sem_force(tmp_path, monkeypatch):
+    _BuscadorFalso.resultado = ly.ResultadoLetra("outro", "[00:02.00] outro", "LRCLIB")
+    rc, path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={"LYRICS": "[00:01.00] verso bom", "LYRICS_SOURCE": "Tidal"},
+    )
+    assert rc == 0
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert lidas.get("LYRICS") == ["[00:01.00] verso bom"]
+    assert _BuscadorFalso.chamadas == []  # nem busca: destino completo
+
+
+def test_bilingue_plana_so_sai_por_bilingue(tmp_path, monkeypatch):
+    _BuscadorFalso.resultado = SINCRONIZADA  # sincronizada, sem tradução
+    rc, path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={
+            "UNSYNCEDLYRICS": "hello\nolá",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_SOURCE": "Musixmatch",
+        },
+    )
+    assert rc == 0
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert not lidas.get("LYRICS")  # não trocou bilíngue por monolíngue
+    assert lidas.get("UNSYNCEDLYRICS") == ["hello\nolá"]
+
+
+def test_dry_run_upgrade_nao_grava_e_conta_simulado(tmp_path, monkeypatch, capsys):
+    _BuscadorFalso.resultado = SINCRONIZADA
+    rc, path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={"UNSYNCEDLYRICS": "verso velho sem tempos"},
+        dry=True,
+    )
+    assert rc == 0
+    assert not ler_tags(path, vocabulario_tidal()).get("LYRICS")
+    out = capsys.readouterr().out
+    assert "seria substituída" in out
+    assert "Simulação concluída: nada foi gravado." in out
+    assert "mesmo comando, sem --dry-run" in out
+
+
+def test_google_nao_e_chamado_com_traducao_humana(monkeypatch):
+    # Provedor primeiro, Google por último: candidata já bilíngue
+    # (humana) entrega sem tocar o Google; sem tradução, ele entra.
+    import ultra_core.letras.engine as engine_core
+
+    chamadas = []
+    monkeypatch.setattr(
+        engine_core,
+        "traduzir_lrc_automatico",
+        lambda *a, **k: chamadas.append(1),
+    )
+    settings = TidalDLSettings(lyrics_auto_translation=True, lyrics_translation_lang="pt")
+    import httpx
+
+    engine = ly._criar_engine(settings, session=httpx.Client(trust_env=False))
+    try:
+        humana = SimpleNamespace(
+            text="[00:01.00] hello\n[00:01.00] olá",
+            source="Musixmatch",
+            synchronized=True,
+            bilingual=True,
+            language="en+pt",
+            translation_kind="humana",
+            estruturada=None,
+        )
+        assert engine._com_traducao_automatica(humana) is humana
+        assert chamadas == []
+        # Ação da cascata: humana entrega; automática fica de reserva
+        # p/ uma humana seguinte vencer.
+        assert engine._acao_da_candidata(humana, "_provider_musixmatch", True, False) == "entregar"
+        automatica = SimpleNamespace(
+            text="[00:01.00] hello",
+            bilingual=True,
+            translation_kind="automatica",
+        )
+        assert engine._acao_da_candidata(automatica, "_provider_binilyrics", True, False) == "reserva"
+    finally:
+        engine.close()
+
+
+def test_buscador_passa_upc_e_isrc_para_engine():
+    recebidos = {}
+
+    class _Engine:
+        def buscar(self, *args, **kwargs):
+            recebidos.update(kwargs)
+            recebidos["args"] = args
+            return None
+
+        def close(self):
+            pass
+
+    buscador = ly.BuscadorLetras(settings=TidalDLSettings(), engine=_Engine())
+    asyncio.run(
+        buscador.buscar(
+            artist="A",
+            title="T",
+            album="Alb",
+            isrc="BRXXX2600001",
+            upc="123456789012",
+        )
+    )
+    assert recebidos["upc"] == "123456789012"
+    assert "BRXXX2600001" in recebidos["args"]

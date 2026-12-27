@@ -192,8 +192,8 @@ def test_lyrics_refazer_pausas_desenho_unico(tmp_path, capsys):
     assert "╭─ LETRAS RETROATIVAS " in out
     assert "Legenda das cores:" in out
     assert "[1/1]" in out
-    assert "Resumo da simulação:" in out
-    assert "Para aplicar de verdade:" in out
+    assert "Resumo:" in out
+    assert "Simulação concluída: nada foi gravado." in out
 
 
 def test_duplicates_e_stats_paineis_com_conteudo(tmp_path, capsys):

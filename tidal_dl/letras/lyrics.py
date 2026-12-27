@@ -362,6 +362,11 @@ def so_sincronizada(settings: Any) -> bool:
     return bool(getattr(settings, "only_synced_lyrics", True))
 
 
+def tem_sincronia(texto: Any) -> bool:
+    """Texto LRC traz marca de tempo (``[mm:ss.xx]``) em alguma linha?"""
+    return any(_LRC_LINE.match(linha.strip()) for linha in str(texto or "").splitlines())
+
+
 def ttml_tem_tempos(ttml: Any) -> bool:
     """TTML traz tempos (``begin=``) ou é só texto sem sincronia?"""
     return bool(re.search(r"\bbegin\s*=", str(ttml or "")))
@@ -970,6 +975,7 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
             isrc: str = "",
             duration: int = 0,
             on_provider: Any = None,
+            upc: str = "",
         ) -> Any:
             """Roda a cascata e devolve a candidata (ou None), sem gravar.
 
@@ -998,6 +1004,11 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
                     parametros = {}
                 if "network_budget" in parametros:
                     extras["network_budget"] = LYRICS_NETWORK_BUDGET
+                # UPC do álbum + ISRC da faixa validam a letra certa
+                # na cascata (igual ao qobuz); núcleo antigo sem o
+                # parâmetro simplesmente não recebe.
+                if "upc" in parametros and upc:
+                    extras["upc"] = upc
                 if on_provider is not None and "on_provider" in parametros:
                     extras["on_provider"] = on_provider
                 try:
@@ -1109,6 +1120,7 @@ class BuscadorLetras:
         duration: int = 0,
         fallback: bool = True,
         on_provider: Any = None,
+        upc: str = "",
     ) -> ResultadoLetra:
         """Letra da faixa: Tidal primeiro, cascata depois, plana de reserva.
 
@@ -1151,12 +1163,20 @@ class BuscadorLetras:
                 )
             except (TypeError, ValueError):  # pragma: no cover
                 aceita_provedor = False
+            # UPC só p/ engine que aceita (a nossa e substitutas novas);
+            # engine antiga/substituta sem o parâmetro busca como antes.
+            aceita_upc = "upc" in parametros or any(
+                parametro.kind is _inspect.Parameter.VAR_KEYWORD for parametro in parametros.values()
+            )
+            extras_busca = {"upc": upc} if aceita_upc and upc else {}
             if aceita_provedor:
                 candidata = await asyncio.to_thread(
-                    engine.buscar, data, artist, title, album, isrc, duration, on_provider
+                    engine.buscar, data, artist, title, album, isrc, duration, on_provider, **extras_busca
                 )
             else:
-                candidata = await asyncio.to_thread(engine.buscar, data, artist, title, album, isrc, duration)
+                candidata = await asyncio.to_thread(
+                    engine.buscar, data, artist, title, album, isrc, duration, **extras_busca
+                )
         except Exception as exc:  # cascata opcional: cai para a reserva
             logger.debug("cascata de letras indisponível para %s - %s: %s", artist, title, exc)
         if (

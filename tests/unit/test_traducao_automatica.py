@@ -506,7 +506,9 @@ def test_dry_run_comando_sugerido_preserva_flag(tmp_path, monkeypatch, capsys):
     )
     assert _rodar_retro(tmp_path, monkeypatch, automatica, dry_run=True, lyrics_auto_translation=True) == 0
     out = capsys.readouterr().out
-    assert "tidal-dl lyrics --lyrics-auto-translation" in out
+    # Igual ao qobuz: a sugestão é repetir o mesmo comando sem --dry-run
+    # (a flag de tradução já estava nele).
+    assert "Para aplicar de verdade: mesmo comando, sem --dry-run" in out
 
 
 def test_retro_embutida_humana_com_lrc_automatico_so_troca_lrc(tmp_path, monkeypatch):

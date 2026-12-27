@@ -2528,6 +2528,30 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     ui.install_logging(level=getattr(logging, nivel_log) if nivel_log else None, atalho=atalho_saida)
 
     command = args.command
+    if command in ("help", "ajuda"):
+        # Ajuda sem login/config pesada: sem alvo, a home; com alvo
+        # (comando ou alias), o painel dele; alvo desconhecido é erro
+        # limpo (código 2) listando os comandos, sem traceback.
+        import argparse as _argparse
+
+        sub = next(
+            (a for a in parser._actions if isinstance(a, _argparse._SubParsersAction)),
+            None,
+        )
+        alvo = getattr(args, "alvo", None)
+        if not alvo:
+            parser.print_help()
+            return 0
+        destino = sub.choices.get(alvo) if sub is not None else None
+        if destino is None:
+            nomes = [escolha.dest for escolha in sub._choices_actions] if sub else []
+            ui.error(f"comando inválido: '{alvo}'")
+            if nomes:
+                ui.detail("Comandos: " + ", ".join(nomes))
+            ui.detail("Ajuda de um comando: tidal-dl help COMANDO")
+            return 2
+        destino.print_help()
+        return 0
     paths = get_config_paths()
     _startup_timing("parser e caminhos prontos", _inicio)
 

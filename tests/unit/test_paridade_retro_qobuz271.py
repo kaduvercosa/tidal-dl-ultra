@@ -616,7 +616,7 @@ def test_refazer_pausas_filtro_local_sem_rede(tmp_path, capsys):
     api = ApiFalsa(letra={"subtitles": SUBTITLES_PAUSA})
     assert _rodar_refazer(tmp_path, api) == 0
     assert api.chamadas == []  # sem símbolo / outro provedor: sem consulta
-    out = capsys.readouterr().out
+    out = " ".join(capsys.readouterr().out.split())
     assert "A letra não tem ♪ ♪ ♪" in out
     assert "só letras do Tidal são refeitas" in out
 
