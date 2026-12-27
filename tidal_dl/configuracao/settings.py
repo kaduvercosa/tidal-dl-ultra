@@ -270,6 +270,34 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
         "true",
         descricao="só grava letra sincronizada (padrão; false aceita a plana)",
     ),
+    # Lixeira do a-Shell/iOS (tidal_dl/auxiliares/lixeira.py): limpeza automática
+    # segura de ~/Documents/.Trash só no iOS, 1x/24h (espaço livre
+    # baixo ou doctor --fix/cleanup --apagar destravam). Nasceram
+    # locais porque o ultra-core publicado (0.10.6) ainda não as traz
+    # na tabela comum; completar só acrescenta a faltante, nunca
+    # sobrescreve a escolha gravada.
+    ChaveConfig(
+        "trash_auto_clean",
+        "bool",
+        "true",
+        descricao="limpar a lixeira do a-Shell/iOS automaticamente (só no iOS)",
+    ),
+    ChaveConfig(
+        "trash_retention_days",
+        "int",
+        "7",
+        minimo=0,
+        maximo=365,
+        descricao="dias na lixeira do iOS antes de apagar (0 = sem espera)",
+    ),
+    ChaveConfig(
+        "trash_max_size_mb",
+        "int",
+        "1024",
+        minimo=0,
+        maximo=1048576,
+        descricao="teto da lixeira do iOS em MB (0 = sem teto; graça de 1 hora)",
+    ),
     ChaveConfig(
         "og_cover", "bool", "true", descricao="capa Apple HQ; no Tidal, respeita embedded/saved_art_size"
     ),
@@ -343,26 +371,34 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
 )
 
 
+# Extras locais com o mesmo nome/padrão que a tabela comum do núcleo
+# pode passar a trazer (feature detection sem duplicar a chave).
+_EXTRAS_QUE_O_NUCLEO_PODE_TRAZER = frozenset(
+    {"only_synced_lyrics", "trash_auto_clean", "trash_retention_days", "trash_max_size_mb"}
+)
+
+
 def _deduplicar_extras(
     extras: tuple[ChaveConfig, ...], comuns: tuple[ChaveConfig, ...]
 ) -> tuple[ChaveConfig, ...]:
     """Extras sem duplicar chave que a tabela comum já traz no padrão.
 
-    ``only_synced_lyrics`` nasceu local (o ultra-core publicado ainda
-    não a conhece); quando o núcleo passar a trazê-la na tabela comum
-    já com padrão ``true``, a cópia local sai -- completar/get/set
-    enxergam uma chave só. Se a comum vier com outro padrão, a local
-    fica e substitui a comum na ``tabela_completa`` (também uma só),
-    mantendo o padrão ``true`` deste programa.
+    ``only_synced_lyrics`` e as chaves ``trash_*`` nasceram locais (o
+    ultra-core publicado ainda não as conhece); quando o núcleo
+    passar a trazê-las na tabela comum já com o mesmo padrão, a cópia
+    local sai -- completar/get/set enxergam uma chave só. Se a comum
+    vier com outro padrão, a local fica e substitui a comum na
+    ``tabela_completa`` (também uma só), mantendo o padrão deste
+    programa.
     """
     comuns_por_nome = {chave.nome: chave for chave in comuns}
     resultado = []
     for chave in extras:
         comum = comuns_por_nome.get(chave.nome)
         if (
-            chave.nome == "only_synced_lyrics"
+            chave.nome in _EXTRAS_QUE_O_NUCLEO_PODE_TRAZER
             and comum is not None
-            and str(comum.padrao).strip().lower() == "true"
+            and str(comum.padrao).strip().lower() == str(chave.padrao).strip().lower()
         ):
             continue
         resultado.append(chave)
@@ -539,6 +575,11 @@ class TidalDLSettings:
     # Padrão (2026-12-26): só letra sincronizada; plana só com
     # only_synced_lyrics = false explícito no config.ini.
     only_synced_lyrics: bool = True
+    # Lixeira do a-Shell/iOS: limpeza automática só no iOS (fora é
+    # no-op); ULTRA_TRASH_AUTO_CLEAN=0/1 sobrescreve na rodada.
+    trash_auto_clean: bool = True
+    trash_retention_days: int = 7  # 0-365; mais velho que isto sai
+    trash_max_size_mb: int = 1024  # teto em MB; 0 = sem teto
     embed_art: bool = True
     save_cover_file: bool = True  # cover.jpg na pasta do álbum
     # Capa Apple HQ + links Apple Music (mesma chave/default do qobuz):
@@ -789,6 +830,8 @@ class TidalDLSettings:
                 f"interactive_layout inválido: {self.interactive_layout} "
                 "(use auto, cartao, compacto ou tabela)"
             )
+        self.trash_retention_days = max(0, min(int(self.trash_retention_days), 365))
+        self.trash_max_size_mb = max(0, min(int(self.trash_max_size_mb), 1048576))
         self.max_workers = max(1, min(int(self.max_workers), 16))
         self.retries = max(1, min(int(self.retries), 10))
         for name, tpl, allowed in (

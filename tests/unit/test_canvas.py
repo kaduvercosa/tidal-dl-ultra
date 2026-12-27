@@ -105,12 +105,12 @@ def _etapa(monkeypatch, st, respostas):
 def test_assistente_padrao_nao_e_preserva(monkeypatch, capsys):
     st = TidalDLSettings()
     # letras, só sincronizada, tradução, formato, local, capa, paralelos, layout
-    _etapa(monkeypatch, st, ["", "", "", "", "", "", "", ""])
+    _etapa(monkeypatch, st, ["", "", "", "", "", "", "", "", ""])
     assert "Capa animada: [ Não ] Sim" in capsys.readouterr().out
     assert st.animated_cover is False
-    _etapa(monkeypatch, st, ["", "", "", "", "", "s", "", ""])
+    _etapa(monkeypatch, st, ["", "", "", "", "", "s", "", "", ""])
     assert st.animated_cover is True
-    _etapa(monkeypatch, st, ["", "", "", "", "", "", "", ""])  # Enter preserva
+    _etapa(monkeypatch, st, ["", "", "", "", "", "", "", "", ""])  # Enter preserva
     assert "Capa animada: [ Sim ] Não" in capsys.readouterr().out
     assert st.animated_cover is True
 

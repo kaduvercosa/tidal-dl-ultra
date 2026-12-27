@@ -17,7 +17,7 @@ antes de confiar; a arquitetura detalhada está na seção 3 do
 | Configuração | `configuracao/` | settings, perfis, caminhos por plataforma (a-Shell incluso) |
 | Playlists e mix | `playlists/` | playlist, favoritos, mix como coleção |
 | Terminal | `ui/` | painéis, árvore sequencial/paralela com ramo Qualidade real, sem ramo Capa igual ao qobuz, seletor, home com logo e versão em cinza |
-| Auxiliares | `auxiliares/`, `nucleo/`, `compatibilidade/` | doctor, fila, Atalho, eventos/hooks, pontes para o ultra-core com reserva local |
+| Auxiliares | `auxiliares/`, `nucleo/`, `compatibilidade/` | doctor (item `Lixeira` do iOS), fila, Atalho, eventos/hooks, lixeira automática do a-Shell/iOS (`auxiliares/lixeira.py`, cópia local do contrato `ultra_core.lixeira` enquanto o pin 0.10.6 não o traz), pontes para o ultra-core com reserva local |
 
 Pontes para o núcleo (COMMENT, demora, sinal etc.) consomem a API do
 ultra-core e só caem para reserva local mínima testada com núcleo anterior
@@ -38,6 +38,8 @@ tdl organize / inspect / library / scan / stats / duplicates / cleanup
 tdl sync-favorites / sync-playlist / import-playlist / export-playlist
 tdl fila / adicionar "LINK" / retry   # fila única entre portas
 tdl doctor / config / logout / watch / update / completion / hooks
+# lixeira do iOS: automática 1x/24h no dl/fila/retry/delegado/doctor
+# (trash_auto_clean/trash_retention_days/trash_max_size_mb; cleanup --apagar força)
 ```
 
 Toda porta vale igual: `tdl`, `tidal-dl`, `python -m tidal_dl` e o

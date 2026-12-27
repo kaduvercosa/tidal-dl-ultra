@@ -926,6 +926,16 @@ def _etapa_preferencias(st: TidalDLSettings) -> None:
         padrao_sim=atual_canvas,
     )
     ui.emit_always("")
+    # Lixeira do a-Shell/iOS: padrão Sim; fora do iOS é no-op, e o
+    # Enter preserva a escolha já gravada na reconfiguração.
+    atual_lixeira = bool(getattr(st, "trash_auto_clean", True))
+    st.trash_auto_clean = _sim_nao(
+        f"Limpar a lixeira do iOS automaticamente (só no iOS/a-Shell): "
+        f"{'[ Sim ] Não' if atual_lixeira else '[ Não ] Sim'} "
+        f"(s/n) [Enter = {'s' if atual_lixeira else 'n'}]",
+        padrao_sim=atual_lixeira,
+    )
+    ui.emit_always("")
     while True:
         bruto = _perguntar(
             "Downloads ao mesmo tempo (1 a 16)",
@@ -1028,6 +1038,15 @@ def _resumo(st: TidalDLSettings, creds: Optional[Credentials], metodo_login: str
         (
             "Capa animada:",
             "sim" if getattr(st, "animated_cover", False) else "não",
+        ),
+        (
+            "Lixeira iOS:",
+            (
+                f"automática · retenção {getattr(st, 'trash_retention_days', 7)} dia(s) · "
+                f"teto {getattr(st, 'trash_max_size_mb', 1024)} MB"
+                if getattr(st, "trash_auto_clean", True)
+                else "manual"
+            ),
         ),
         ("Paralelos:", str(st.max_workers)),
         ("Layout:", st.interactive_layout),

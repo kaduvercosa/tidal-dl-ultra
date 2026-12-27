@@ -305,6 +305,7 @@ def test_wizard_grava_accent_color(tmp_path, monkeypatch):
             "",  # formato da letra: lrc (padrão)
             "",  # local da letra: embutida (padrão)
             "",  # capa animada: Não (padrão)
+            "",  # lixeira do iOS: Sim (padrão)
             "1",  # workers
             "",  # layout do seletor (auto)
             "",  # resumo: salvar

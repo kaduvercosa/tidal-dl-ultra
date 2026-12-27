@@ -6,7 +6,7 @@ Mesmas flags e comportamento do `cleanup` do qobuz-dl-ultra:
   cleanup [PASTA] --apagar   remove de verdade
   cleanup --idade HORAS      idade mínima dos temporários (padrão: 24)
 
-Remove dois tipos de lixo, e nada além deles:
+Remove dois tipos de lixo da biblioteca, e nada além deles:
   1. temporários de download abandonados (`*.part`, `~tmp_*`, `*.atomic.tmp`
      e o tmp da sentinela); só entram os parados há mais de `--idade`
      horas, então um download em andamento nunca é tocado;
@@ -14,6 +14,12 @@ Remove dois tipos de lixo, e nada além deles:
 
 Nunca apaga áudio, capa, letra, relatório nem a própria pasta raiz.
 Links simbólicos nunca são seguidos nem apagados.
+
+O painel também reporta a lixeira do a-Shell/iOS (``~/Documents/.Trash``,
+só no iOS; fora é no-op): na simulação diz o que liberaria, e com
+``--apagar`` força a limpeza automática dela (ignora o throttle de
+24h, respeitando retenção/teto/graça de 1 hora e ``trash_auto_clean``).
+``--force`` sozinho nunca apaga nada: só força a simulação da lixeira.
 """
 
 from __future__ import annotations
@@ -93,14 +99,26 @@ def _remover_pastas(pastas: list[str]) -> list[str]:
     return removidas
 
 
-async def cmd_cleanup(args: Any, *, directory: str) -> int:
+async def cmd_cleanup(args: Any, *, directory: str, settings: Any = None) -> int:
     """Executa ``cleanup``; devolve 0 (ok) ou 1 (pasta inexistente)."""
     raiz = os.path.abspath(os.path.expanduser(directory))
+    apagar = bool(getattr(args, "apagar", False))
     if not os.path.isdir(raiz):
+        # A lixeira tem caminho independente da biblioteca (ex.: a
+        # pasta de downloads foi movida para ela): reporta/força a
+        # lixeira mesmo assim, sem mudar o código de saída.
+        from tidal_dl.auxiliares import lixeira
+
+        resultado_lixeira = await lixeira.executar_async(
+            settings,
+            forcar=apagar or bool(getattr(args, "force", False)),
+            dry_run=not apagar,
+            mostrar_linha=False,
+        )
         ui.error(f"Pasta não encontrada: {raiz}")
+        ui.emit(ui.colorir_rotulo(f"Lixeira: {lixeira.detalhe_curto(resultado_lixeira)}", ui.padrao))
         return 1
 
-    apagar = bool(getattr(args, "apagar", False))
     horas = getattr(args, "idade", None)
     horas = IDADE_PADRAO_HORAS if horas is None else float(horas)
 
@@ -123,6 +141,18 @@ async def cmd_cleanup(args: Any, *, directory: str) -> int:
 
     temporarios, vazias = await asyncio.to_thread(_limpar)
 
+    # Lixeira do iOS: simulação reporta o que liberaria; --apagar
+    # força a varredura (sem throttle). --force sozinho continua
+    # simulação -- apagar exige --apagar, como sempre.
+    from tidal_dl.auxiliares import lixeira
+
+    resultado_lixeira = await lixeira.executar_async(
+        settings,
+        forcar=apagar or bool(getattr(args, "force", False)),
+        dry_run=not apagar,
+        mostrar_linha=False,
+    )
+
     titulo = "LIMPEZA" if apagar else "LIMPEZA (simulação)"
     verbo = "Removidos" if apagar else "A remover"
     ap = ui.apresentacao()
@@ -133,10 +163,11 @@ async def cmd_cleanup(args: Any, *, directory: str) -> int:
                 ("Pasta", raiz),
                 (f"{verbo}: temporários", len(temporarios)),
                 (f"{verbo}: pastas vazias", len(vazias)),
+                ("Lixeira", lixeira.detalhe_curto(resultado_lixeira)),
             ],
         )
     ]
-    if not temporarios and not vazias:
+    if not temporarios and not vazias and not resultado_lixeira.bytes_liberados:
         blocos.append(ap.conclusao("Nada para limpar."))
     for rotulo, itens in (("Temporários", temporarios), ("Pastas vazias", vazias)):
         if not itens:
@@ -145,7 +176,7 @@ async def cmd_cleanup(args: Any, *, directory: str) -> int:
         if len(itens) > _LISTA_MAX:
             lista.append(f"… e mais {len(itens) - _LISTA_MAX}")
         blocos.append(ap.painel(rotulo.upper(), linhas=lista))
-    if (temporarios or vazias) and not apagar:
+    if (temporarios or vazias or resultado_lixeira.bytes_liberados) and not apagar:
         blocos.append(
             ap.comando_sugerido(
                 "tidal-dl cleanup --apagar",

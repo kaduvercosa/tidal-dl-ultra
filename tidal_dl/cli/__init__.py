@@ -148,6 +148,38 @@ def _persistir_offline(command: str, args) -> bool:
     return True
 
 
+def _superficie_silenciosa(args, settings=None) -> bool:
+    """Superfície sem linha solta: --quiet/--json/--atalho/progress_json."""
+    return bool(
+        getattr(args, "quiet", False)
+        or getattr(args, "json", False)
+        or getattr(args, "atalho", False)
+        or getattr(args, "atalho_json", False)
+        or getattr(args, "progress_json", False)
+        or getattr(settings, "progress_json", False)
+        or ui.is_quiet()
+        or ui.atalho_ativo()
+    )
+
+
+async def _gatilho_lixeira(args, settings, *, forcar: bool = False):
+    """Limpeza automática da lixeira do iOS no início do comando.
+
+    Vale p/ dl direto/fila/retry/delegado e doctor (``--fix`` força o
+    throttle). ``--dry-run`` nunca apaga; superfície silenciosa
+    (--quiet/--json/--atalho/progress_json) limpa sem linha solta.
+    Fora do iOS é no-op. Nunca derruba o comando principal.
+    """
+    from tidal_dl.auxiliares import lixeira
+
+    return await lixeira.executar_async(
+        settings,
+        forcar=forcar,
+        dry_run=bool(getattr(args, "dry_run", False) or getattr(settings, "dry_run", False)),
+        mostrar_linha=not _superficie_silenciosa(args, settings),
+    )
+
+
 def _load_settings(paths: dict, args) -> TidalDLSettings:
     # --dry-run simula sem gravar nada: nem a autocorreção de
     # container iOS antigo regrava o config (vale só em memória).
@@ -669,6 +701,12 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
         "rotulo": "Gravar tags ReplayGain",
         "chave": "no_replaygain_tag",
         "opcoes": (("false", "Sim"), ("true", "Não")),
+    },
+    {
+        "grupo": "Biblioteca e nomes",
+        "rotulo": "Limpar a lixeira do iOS automaticamente (só no iOS/a-Shell)",
+        "chave": "trash_auto_clean",
+        "opcoes": (("true", "Sim (padrão)"), ("false", "Não")),
     },
     {
         "grupo": "Interface",
@@ -2883,7 +2921,9 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             if kind == "cleanup":
                 from tidal_dl.biblioteca.library_cleanup import cmd_cleanup
 
-                return await cmd_cleanup(args, directory=getattr(args, "DIR", None) or directory)
+                return await cmd_cleanup(
+                    args, directory=getattr(args, "DIR", None) or directory, settings=settings
+                )
             if kind == "organize":
                 from tidal_dl.biblioteca.library_organizer import cmd_organize
 
@@ -2944,12 +2984,20 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             from tidal_dl.biblioteca.library_cmd import cmd_library, cmd_scan
 
             if kind == "doctor":
+                # Gatilho da lixeira do iOS: doctor varre (1x/24h) e
+                # --fix força sem throttle; --json não recebe linha
+                # solta, o resultado vai no objeto `trash`.
+                resultado_lixeira = await _gatilho_lixeira(
+                    args, settings, forcar=bool(getattr(args, "fix", False))
+                )
                 fixes = []
                 if getattr(args, "fix", False):
                     fixes = doctor.apply_fixes(
                         config_file=paths["config_file"],
                         directory=directory,
                         credentials_file=paths["credentials_file"],
+                        lixeira_resultado=resultado_lixeira,
+                        settings=settings,
                     )
                 results = doctor.run_checks(
                     config_file=paths["config_file"],
@@ -2961,11 +3009,16 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
                     completo=bool(getattr(args, "completo", False)),
                     fila_dir=paths.get("fila_dir"),
                     ffmpeg_location=settings.ffmpeg_location,
+                    lixeira_resultado=resultado_lixeira,
+                    settings=settings,
                 )
                 if getattr(args, "json", False):
-                    saida = doctor.to_json(results)
+                    saida = {
+                        "verificacoes": doctor.to_json(results),
+                        "trash": doctor.trash_json(resultado_lixeira, settings),
+                    }
                     if getattr(args, "fix", False):
-                        saida = {"verificacoes": saida, "correcoes": [vars(f) for f in fixes]}
+                        saida["correcoes"] = [vars(f) for f in fixes]
                     print(json.dumps(saida, ensure_ascii=False, indent=2))
                     return 1 if any(r.level == doctor.FAIL for r in results) else 0
                 codigo = doctor.render(results)
@@ -3054,6 +3107,14 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
             sessao_ok = False
             interrompida = False
             try:
+                # Lixeira do iOS no início do download (direto, fila,
+                # retry e delegado -- o delegado chega como `dl`):
+                # 1x/24h, sem linha em quiet/json/atalho/progress_json
+                # e sem apagar em --dry-run. Fora do iOS, no-op.
+                if command in ("dl", "retry") or (
+                    command == "fila" and getattr(args, "action", "listar") in ("baixar", "retry")
+                ):
+                    await _gatilho_lixeira(args, settings)
                 codigo = await run_online(command, args, settings, paths)
                 sessao_ok = codigo == 0
                 if modo is not None and codigo == 1 and modo.processou():
