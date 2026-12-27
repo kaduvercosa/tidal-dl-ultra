@@ -19,7 +19,10 @@ ela já chegou a 13 GB ocupando o aparelho. Este módulo é o contrato
   velho que a retenção (padrão 7 dias); se o total restante passar
   do teto (padrão 1024 MB, ``0`` = sem teto), apaga as mais antigas
   até caber -- mas nunca entrada com menos de 1 hora (graça para
-  recuperação e para operação do Arquivos em curso).
+  recuperação e para operação do Arquivos em curso). A graça vale
+  também para a retenção via ``ctime``: mover para a lixeira
+  preserva o ``mtime`` antigo, mas renomear atualiza o ``ctime``,
+  então arquivo antigo recém-jogado na lixeira não some na hora.
 - **Throttle**: marcador compartilhado
   ``~/Documents/.ultra-dl/.trash-auto-clean`` (o ``mtime`` dele);
   varredura automática no máximo 1x/24h, exceto espaço livre baixo
@@ -126,6 +129,7 @@ class _Entrada:
     caminho: str
     mtime: float
     tamanho: int
+    ctime: float = 0.0
 
 
 def _eh_ios(env: Mapping[str, str], sistema: str | None, casa: str) -> bool:
@@ -220,11 +224,11 @@ def _entradas(pastas: list[str], erros: list[str]) -> list[_Entrada]:
             continue
         for filho in filhos:
             try:
-                mtime = filho.stat(follow_symlinks=False).st_mtime
+                info = filho.stat(follow_symlinks=False)
             except OSError as erro:
                 erros.append(f"{filho.path}: {erro}")
                 continue
-            entradas.append(_Entrada(filho.path, mtime, _tamanho(filho.path)))
+            entradas.append(_Entrada(filho.path, info.st_mtime, _tamanho(filho.path), info.st_ctime))
     entradas.sort(key=lambda entrada: entrada.mtime)
     return entradas
 
@@ -368,12 +372,14 @@ def limpar_lixeira_automatica(
     teto = max(0, max_size_mb) * 1024**2
     total = sum(entrada.tamanho for entrada in entradas)
 
-    # 1) Retenção: mais velho que o prazo sai (sem graça de 1h aqui:
-    # retenção 0 é escolha explícita de esvaziar o que já venceu).
+    # 1) Retenção: mais velho que o prazo sai -- mas nunca na
+    # primeira hora após chegar à lixeira: mover preserva o mtime
+    # antigo e atualiza o ctime, então ctime fresco é entrada
+    # recém-movida (graça de recuperação, devin PR #179).
     sair: list[_Entrada] = []
     restantes: list[_Entrada] = []
     for entrada in entradas:
-        if entrada.mtime < limite_idade:
+        if entrada.mtime < limite_idade and instante - entrada.ctime >= GRACA_SEGUNDOS:
             sair.append(entrada)
         else:
             restantes.append(entrada)
@@ -382,7 +388,11 @@ def limpar_lixeira_automatica(
         sobrando = total - sum(entrada.tamanho for entrada in sair)
         ainda: list[_Entrada] = []
         for entrada in restantes:  # já ordenadas da mais velha p/ nova
-            if sobrando > teto and instante - entrada.mtime >= GRACA_SEGUNDOS:
+            if (
+                sobrando > teto
+                and instante - entrada.mtime >= GRACA_SEGUNDOS
+                and instante - entrada.ctime >= GRACA_SEGUNDOS
+            ):
                 sair.append(entrada)
                 sobrando -= entrada.tamanho
             else:

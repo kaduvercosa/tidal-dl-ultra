@@ -514,3 +514,23 @@ def test_assistente_pergunta_lixeira_padrao_sim(monkeypatch, capsys):
     monkeypatch.setattr(builtins, "input", lambda prompt="": next(fila))
     assistente._etapa_preferencias(st)
     assert st.trash_auto_clean is False
+
+
+def test_arquivo_antigo_recem_jogado_na_lixeira_tem_graca(tmp_path):
+    # Mover p/ a lixeira preserva o mtime antigo e atualiza o ctime:
+    # retenção vencida pelo mtime não apaga na primeira hora (devin).
+    casa = _casa(tmp_path)
+    caminho = casa / "Documents" / ".Trash" / "antigo.bin"
+    caminho.write_bytes(b"x" * 10)
+    velho = time.time() - 90 * DIA
+    os.utime(caminho, (velho, velho))  # mtime velho, ctime = agora
+    resultado = lixeira.limpar_lixeira_automatica(
+        casa=str(casa),
+        sistema="ios",
+        env={},
+        agora=time.time(),
+        espaco_livre=100 * 1024**3,
+        retention_days=7,
+        max_size_mb=0,
+    )
+    assert resultado.itens_removidos == 0 and caminho.exists()
