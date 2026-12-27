@@ -41,6 +41,25 @@ def test_album_capa_acima_do_booklet_antes_dos_audios(tmp_path, capsys):
     assert "Digital Booklet.txt" not in out
 
 
+def test_booklet_falha_nao_anuncia_nem_derruba(tmp_path, monkeypatch):
+    import ultra_core.auxiliares.tracklist as tracklist_core
+
+    def explode(*_args, **_kwargs):
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(tracklist_core, "gerar_tracklist", explode)
+    sc = Scenario(tmp_path, tracks=1, og_cover=False)
+    album = SimpleNamespace(
+        full_title="Alb",
+        album_artist="Art",
+        label="",
+        release_date="2020-01-02",
+        explicit=False,
+        number_of_volumes=1,
+    )
+    assert sc.downloader()._gerar_tracklist(album, [], str(tmp_path)) is False
+
+
 def test_download_sequencial_rotulo_bilingue(tmp_path, capsys):
     sc = Scenario(tmp_path, tracks=1, og_cover=False, max_workers=1)
     res = run(_bilingue(sc.downloader()).download_album(10))
