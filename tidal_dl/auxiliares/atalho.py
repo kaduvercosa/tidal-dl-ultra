@@ -503,8 +503,10 @@ FASES: dict[str, tuple[str, str]] = {
     "esperando": ("Esperando", "esperando"),
     "letra_fonte": ("Letra", "na letra"),
     "letra_sync": ("Sincronizada", "na letra"),
+    "letra_sync_bilingue": ("BILINGUAL sincronizada", "na letra"),
     "sem_letra": ("Sem letra", "sem letra"),
     "letra_sem_sync": ("Não sincronizada", "na letra"),
+    "letra_sem_sync_bilingue": ("BILINGUAL sem sincronia", "na letra"),
 }
 # Rótulo da tela escalonada por fase: etapa INTEIRA, nome corta.
 ETAPAS_ESCALONADAS: dict[str, str] = {
@@ -513,8 +515,10 @@ ETAPAS_ESCALONADAS: dict[str, str] = {
     "capa": "Capa",
     "letra": "Letra",
     "letra_sync": "Sincronizada",
+    "letra_sync_bilingue": "BILINGUAL sincronizada",
     "sem_letra": "Sem letra",
     "letra_sem_sync": "Não sincronizada",
+    "letra_sem_sync_bilingue": "BILINGUAL sem sincronia",
     "tags": "Tags",
     "convertendo": "Convertendo",
     "verificando": "Verificando",
@@ -555,13 +559,21 @@ def provedor_letra(detalhe: Any) -> str:
     return texto[:13].rstrip(" -·|,;()")
 
 
-def etapa_letra(provedor: Any, sincronizada: bool) -> str:
+def etapa_letra(provedor: Any, sincronizada: bool, bilingue: bool = False) -> str:
     """Etapa única do resultado da letra: provedor + sincronia.
 
     ``LrcRed - sincronizada`` / ``Musixmatch - não sincronizada``; sem
     provedor conhecido, só ``Sincronizada``/``Não sincronizada`` --
-    nunca um provedor inventado."""
+    nunca um provedor inventado. Bilíngue leva o mesmo ``BILINGUAL``
+    do terminal (``BILINGUAL · sincronizadas · via X``), conciso p/
+    caber em 32 com provedor e sincronia: ``Musixmatch BILINGUAL
+    sync`` / ``Musixmatch BILINGUAL sem sync``; sem provedor,
+    ``BILINGUAL sincronizada`` / ``BILINGUAL sem sincronia``."""
     nome = provedor_letra(provedor)
+    if bilingue:
+        if not nome:
+            return "BILINGUAL sincronizada" if sincronizada else "BILINGUAL sem sincronia"
+        return f"{nome} BILINGUAL sync" if sincronizada else f"{nome} BILINGUAL sem sync"
     estado = "sincronizada" if sincronizada else "não sincronizada"
     return f"{nome} - {estado}" if nome else estado.capitalize()
 
@@ -1261,12 +1273,21 @@ class Atalho:
                 self._provedor_letra_pendente[chave_faixa] = provedor
             etapa = ""
             self._etapa = "Letra"
-        elif fase in ("letra_sync", "letra_sem_sync"):
+        elif fase in (
+            "letra_sync",
+            "letra_sem_sync",
+            "letra_sync_bilingue",
+            "letra_sem_sync_bilingue",
+        ):
             # Uma tela só: provedor real vencedor (detalhe do evento ou
-            # o pendente legado) + sincronia, inteira.
+            # o pendente legado) + sincronia (+ BILINGUAL), inteira.
             provedor = provedor_letra(ev.get("detalhe")) or self._provedor_letra_pendente.pop(chave_faixa, "")
             self._provedor_letra_pendente.pop(chave_faixa, None)
-            etapa = etapa_letra(provedor, fase == "letra_sync")
+            etapa = etapa_letra(
+                provedor,
+                fase in ("letra_sync", "letra_sync_bilingue"),
+                bilingue=fase.endswith("_bilingue"),
+            )
             self._etapa = etapa
         elif fase == "sem_letra":
             # Sem letra: nenhum provedor, nem o pendente de uma busca

@@ -180,7 +180,8 @@ def _reiniciar_superficie_global() -> None:
 
     Além do vigia padrão, um teste pode deixar para o próximo: Atalho
     ativo/coleta/resumo emitido (`auxiliares/atalho.py`), assinantes e
-    destino de eventos (`auxiliares/events.py`, o canal do banner) e o
+    destino de eventos (`auxiliares/events.py`, o canal do banner), os
+    bytes em voo (`ui/progresso_bytes.py`, o `%` da tela do Atalho) e o
     limite de banda global (`rede.definir_limite`). Todos são estado do
     processo que a CLI reconfigura a cada boot; nos testes, cada um
     nasce no padrão de fábrica.
@@ -188,8 +189,14 @@ def _reiniciar_superficie_global() -> None:
     from tidal_dl import rede
     from tidal_dl.auxiliares import atalho, events
     from tidal_dl.auxiliares.demora import reiniciar_demora_para_testes
+    from tidal_dl.ui import progresso_bytes
 
     reiniciar_demora_para_testes()
+    # Bytes em voo também são superfície global: sem zerar, a fração
+    # de um teste anterior (ex.: 99 %) colava no `Download %` da tela
+    # escalonada do próximo (falha pós-merge do #184, Python 3.11,
+    # dependente da ordem sob pytest-randomly).
+    progresso_bytes.reiniciar()
     if atalho._ATIVO is not None:
         atalho._ATIVO.parar()
     atalho._COLETA_PROFUNDIDADE = 0

@@ -548,52 +548,64 @@ def _nome_exibicao(info: Any, path: str) -> str:
     return titulo or artista or os.path.splitext(os.path.basename(path))[0]
 
 
+def _rotulo_letra(
+    *,
+    bilingue: bool,
+    automatica: bool,
+    sincronizada: bool,
+    fonte: str,
+    idioma: str = "",
+    extras: tuple[str, ...] = (),
+) -> str:
+    """Rótulo único da letra, igual ao download (qobuz/núcleo).
+
+    Bilíngue sincronizada: ``BILINGUAL · sincronizadas · via X``;
+    monolíngue: ``sincronizadas · via X``. Idioma/formato são extras
+    depois da fonte, nunca antes do BILINGUAL/sincronia."""
+    partes: list[str] = []
+    if bilingue:
+        partes.append("BILINGUAL (tradução automática)" if automatica else "BILINGUAL")
+    partes.append("sincronizadas" if sincronizada else "sem sincronia")
+    if fonte:
+        partes.append(f"via {fonte}")
+    if idioma and idioma.lower() != "unknown":
+        partes.append(idioma)
+    partes.extend(extra for extra in extras if extra)
+    return " · ".join(partes)
+
+
 def _descricao_atual(info: Any) -> str:
     """Resumo conciso da letra que o arquivo tem hoje (Antes/Atual)."""
     texto = str(getattr(info, "lyrics_text", "") or "")
     ttml = str(getattr(info, "ttml_text", "") or "")
     if not texto and not ttml:
         return "sem letra"
-    sincronizada = lyrics.tem_sincronia(texto) or lyrics.ttml_tem_tempos(ttml)
-    partes = ["sincronizada" if sincronizada else "sem sincronia"]
-    idioma = str(getattr(info, "lyrics_lang", "") or "").strip()
-    if idioma and idioma.lower() != "unknown":
-        partes.append(idioma)
-    if getattr(info, "lyrics_bilingual", False):
-        partes.append(
-            "tradução automática"
-            if lyrics.tem_marca_traducao_automatica(getattr(info, "comment", ""))
-            else "bilíngue"
-        )
-    fonte = str(getattr(info, "lyrics_source", "") or "").strip()
-    if fonte:
-        partes.append(f"via {fonte}")
-    if ttml:
-        partes.append("TTML embutido")
-    if getattr(info, "campo_traducao", ""):
-        partes.append(str(info.campo_traducao))
-    return " · ".join(partes)
+    bilingue = bool(getattr(info, "lyrics_bilingual", False))
+    return _rotulo_letra(
+        bilingue=bilingue,
+        automatica=bilingue and lyrics.tem_marca_traducao_automatica(getattr(info, "comment", "")),
+        sincronizada=lyrics.tem_sincronia(texto) or lyrics.ttml_tem_tempos(ttml),
+        fonte=str(getattr(info, "lyrics_source", "") or "").strip(),
+        idioma=str(getattr(info, "lyrics_lang", "") or "").strip(),
+        extras=(
+            "TTML embutido" if ttml else "",
+            str(getattr(info, "campo_traducao", "") or ""),
+        ),
+    )
 
 
 def _descricao_nova(resultado: Any, plain: str, synced: str, ttml: str) -> str:
     """Resumo conciso da letra encontrada (Agora), sem prometer destino."""
     if not plain and not synced and not ttml:
         return "sem letra"
-    sincronizada = bool(synced) or lyrics.ttml_tem_tempos(ttml)
-    partes = ["sincronizada" if sincronizada else "sem sincronia"]
-    idioma = str(getattr(resultado, "language", "") or "").strip()
-    if idioma and idioma.lower() != "unknown":
-        partes.append(idioma)
-    if getattr(resultado, "bilingual", False):
-        partes.append(
-            "tradução automática" if getattr(resultado, "traducao_automatica", False) else "bilíngue"
-        )
-    fonte = str(getattr(resultado, "source", "") or "").strip()
-    if fonte:
-        partes.append(f"via {fonte}")
-    if ttml:
-        partes.append("TTML")
-    return " · ".join(partes)
+    return _rotulo_letra(
+        bilingue=bool(getattr(resultado, "bilingual", False)),
+        automatica=bool(getattr(resultado, "traducao_automatica", False)),
+        sincronizada=bool(synced) or lyrics.ttml_tem_tempos(ttml),
+        fonte=str(getattr(resultado, "source", "") or "").strip(),
+        idioma=str(getattr(resultado, "language", "") or "").strip(),
+        extras=("TTML" if ttml else "",),
+    )
 
 
 def _sidecar_sincronizado(path: str, extensao: str) -> bool:

@@ -223,6 +223,7 @@ def test_isolamento_demora_entre_testes_e_postfix_do_padrao(monkeypatch):
     """
     from tidal_dl import rede
     from tidal_dl.auxiliares import events
+    from tidal_dl.ui import progresso_bytes
 
     caminho = Path(__file__).resolve().parent.parent / "conftest.py"
     conftest = next(
@@ -254,6 +255,10 @@ def test_isolamento_demora_entre_testes_e_postfix_do_padrao(monkeypatch):
     )
     events.assinar(recebidos_velhos.append)
     rede.definir_limite(1024)
+    # Bytes em voo do "teste anterior": 99 % colava no `Download %`
+    # da tela escalonada seguinte (pós-merge do #184, Python 3.11).
+    progresso_bytes.registrar("faixa-velha", 99, 100)
+    assert progresso_bytes.fracao_maior() == 0.99  # a poluição morde
     assert postfix_sem_dados(100.0, agora=112.0) == ""  # a poluição morde
 
     with conftest.demora_isolada():
@@ -271,6 +276,8 @@ def test_isolamento_demora_entre_testes_e_postfix_do_padrao(monkeypatch):
         events.espera_demora(motivo="pausa", espera_s=20)
         assert recebidos_velhos == []
         assert rede._limitador is None
+        assert progresso_bytes.fracao_maior() == 0.0
+        assert progresso_bytes.em_andamento() == 0
 
         # No padrão, a espera conhecida avisa de imediato e o postfix
         # da espera do vigia padrão aparece aos 12 s sem bytes.

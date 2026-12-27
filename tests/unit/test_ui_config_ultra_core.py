@@ -45,7 +45,7 @@ def _linhas_arvore(texto: str) -> list[str]:
     return [
         linha.rstrip()
         for linha in _normalizar(texto).splitlines()
-        # Só a árvore indexada; "[*] Gerando Digital Booklet..." (lote 4)
+        # Só a árvore indexada; "[*] Gerando booklet..." (lote 4)
         # é linha de etapa, não da árvore.
         if re.match(r"\[\d", linha)
     ]
@@ -81,7 +81,7 @@ def test_snapshot_paralelo_bloco_atomico(tmp_path, tela):
     # Bloco atômico: largada, um único └─ e os ramos
     # Arquivo/Origem/Letras/Qualidade (Capa reutilizada do álbum é
     # avisada uma vez, sem repetir a fonte por faixa).
-    assert texto.count("└─ Concluído: Song") == 2  # + o Digital Booklet
+    assert texto.count("└─ Concluído: Song") == 2  # + o booklet (Tracklist.txt)
     assert texto.count("├─ Arquivo") == 2
     assert re.search(r"├─ Origem\s+via Tidal", texto)
     assert "├─ Letras" in texto
