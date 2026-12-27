@@ -144,8 +144,9 @@ def test_completar_mesmo_caminho_em_paralelo_serializa(tmp_path):
 
 def test_completar_ttml_preserva_metadados_da_principal(tmp_path):
     """Devin #181: TTML novo não reatribui o LRC bilíngue preservado."""
-    from tidal_dl.letras import lyrics as lyr
     from ultra_core.tags import gravar_tags
+
+    from tidal_dl.letras import lyrics as lyr
 
     sc = Scenario(tmp_path, tracks=1, og_cover=False)
     res = asyncio.run(sc.downloader().download_album(10))
@@ -167,9 +168,7 @@ def test_completar_ttml_preserva_metadados_da_principal(tmp_path):
 
     class _Buscador:
         async def buscar(self, **_kwargs):
-            return lyr.ResultadoLetra(
-                "hello", "[00:01.00] hello", "Tidal", language="en", ttml=ttml
-            )
+            return lyr.ResultadoLetra("hello", "[00:01.00] hello", "Tidal", language="en", ttml=ttml)
 
         def fechar(self):
             pass
@@ -178,9 +177,7 @@ def test_completar_ttml_preserva_metadados_da_principal(tmp_path):
 
     async def rodar():
         album, tracks = await sc.api.get_album_with_tracks(10)
-        return await dl._completar_existente(
-            tracks[0], album, caminho, dl._faltas_existente(caminho)
-        )
+        return await dl._completar_existente(tracks[0], album, caminho, dl._faltas_existente(caminho))
 
     completadas, restantes = asyncio.run(rodar())
     assert completadas == ["letra"] and restantes == []
