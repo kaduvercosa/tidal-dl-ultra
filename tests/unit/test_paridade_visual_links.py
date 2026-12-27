@@ -261,7 +261,7 @@ def test_inspect_abrir_erro_e_sucesso_sem_url_solta(tmp_path, monkeypatch, capsy
     assert inspect_cmd.abrir_link_do_arquivo(str(arquivo), "apple", abridor=lambda url: False) == 1
     bruto = capsys.readouterr().out
     out = _sem_ansi(bruto)
-    assert "Não consegui abrir o link" in out
+    assert "Link não abriu" in out
     assert "╭─ LINKS " in out and "Faixa na Apple Music:" in out
     assert _trechos_clicaveis(bruto, URL_APPLE) == URL_APPLE
 

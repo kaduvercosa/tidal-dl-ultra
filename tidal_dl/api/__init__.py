@@ -282,10 +282,7 @@ class TidalAPI:
         from tidal_dl.auxiliares import fuzzy
 
         ui.step(
-            "Correspondência de faixas com o catálogo do Tidal "
-            "(ISRC exato antes do fuzzy; duvidosas "
-            + ("aceitas com --auto" if auto else "perguntadas")
-            + ")..."
+            f"Correspondência no Tidal (ISRC antes do fuzzy; duvidosas {'aceitas com --auto' if auto else 'perguntadas'})..."
         )
         valid_track_ids: list[int] = []
         isrc_hits = 0
@@ -352,10 +349,7 @@ class TidalAPI:
                     ui.warn("Faixa ignorada manualmente.")
             else:
                 ui.warn(f"Pulando: '{query}' (melhor correspondência: {highest * 100:.0f}% de semelhança)")
-        ui.ok(
-            f"Correspondência: {len(valid_track_ids)} de {len(tracks_list)} faixas "
-            f"encontradas no Tidal; {isrc_hits} por ISRC exato."
-        )
+        ui.ok(f"Correspondência: {len(valid_track_ids)}/{len(tracks_list)} no Tidal; {isrc_hits} por ISRC.")
         return valid_track_ids
 
     # -- favoritos ---------------------------------------------------------

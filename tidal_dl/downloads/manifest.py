@@ -573,7 +573,7 @@ async def resolve_stream(
                 stream.atmos = True
                 return stream
             logger.debug(
-                "faixa %s: solicitação Atmos retornou stream não-Atmos; usando fallback PCM",
+                "faixa %s: Atmos pedido, stream não-Atmos; fallback PCM",
                 track_id,
             )
             last = QualityUnavailable("a solicitação Atmos retornou stream não-Atmos")

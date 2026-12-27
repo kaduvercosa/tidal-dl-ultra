@@ -330,7 +330,7 @@ async def refresh_artist_catalog(
     atualiza a data de sincronização daquele artista (vai em ``failures``).
     """
     if progress:
-        progress("Consultando artistas seguidos no Tidal; a primeira resposta pode demorar...")
+        progress("Consultando artistas seguidos (pode demorar)...")
     artists = await fetch_followed_artists(api)
 
     await asyncio.to_thread(lib.sync_followed_artists, SOURCE, artists)
@@ -730,7 +730,7 @@ async def cmd_artist_review(
 
     artists = await asyncio.to_thread(lib.get_followed_artists, SOURCE)
     if not artists:
-        ui.info("Nenhum artista disponível. Sincronize os artistas seguidos no Tidal primeiro.")
+        ui.info("Nenhum artista: sincronize os seguidos no Tidal antes.")
         return 1 if falhou else 0
 
     mode = getattr(arguments, "modo", "alfabetica")

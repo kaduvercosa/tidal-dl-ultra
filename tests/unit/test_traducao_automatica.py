@@ -584,7 +584,7 @@ def test_watch_passa_api_e_avisa_sem_fonte(tmp_path, monkeypatch, capsys):
         )
     )
     assert rc == 0
-    assert "nenhuma fonte de letra" in capsys.readouterr().out
+    assert "sem letra" in capsys.readouterr().out
 
 
 def test_retro_revisita_automatica_preserva_lrc_manual(tmp_path, monkeypatch):

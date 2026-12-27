@@ -2029,10 +2029,7 @@ def _handle_report(root: str, destination: str) -> int:
     try:
         written = library_report.write_report(records, destination, root)
     except OSError as exc:
-        ui.error(
-            f"Não foi possível gravar o relatório em '{destination}': {exc}. "
-            "Escolha outro local, por exemplo: --report ~/relatorio.html"
-        )
+        ui.error(f"Relatório não gravado em '{destination}': {exc}. Ex.: --report ~/relatorio.html")
         return 1
     summary = library_report.summarize(records)
     ap.emitir(
@@ -2346,16 +2343,14 @@ async def cmd_tags(
         ui.warn("--replaygain-tolerante exige --calcular-replaygain; opção ignorada.")
         replaygain_tolerante = False
     if modo == "covers" and calcular_replaygain:
-        ui.warn("--calcular-replaygain não se aplica a --covers-only; as tags ficarão intactas.")
+        ui.warn("--calcular-replaygain não vale com --covers-only.")
         calcular_replaygain = False
         replaygain_tolerante = False
     if force_covers:
         if modo == "tags":
-            ui.warn(
-                "--force-covers não troca a capa em --tags-only; Apple pode ser consultada só para gênero."
-            )
+            ui.warn("--force-covers não troca capa em --tags-only (Apple só gênero).")
         else:
-            ui.warn("Capas forçadas: a Apple substitui a atual, mesmo se pior (--undo desfaz).")
+            ui.warn("Capas forçadas: Apple substitui mesmo se pior (--undo).")
     dry = bool(getattr(args, "dry_run", False))
     offline = bool(getattr(args, "offline", False))
     limit = int(getattr(args, "limit", None) or 0)
@@ -2386,10 +2381,7 @@ async def cmd_tags(
         try:
             diario = DiarioRetro.create(journal_base, "tags", root, incluir_lrc=True)
         except OSError as exc:
-            ui.error(
-                f"Não foi possível criar o registro para desfazer ({exc}). "
-                "Nada foi alterado. Use --no-undo para rodar sem backup."
-            )
+            ui.error(f"Sem registro p/ desfazer ({exc}). Nada alterado; --no-undo roda sem backup.")
             return 1
 
     stats = {

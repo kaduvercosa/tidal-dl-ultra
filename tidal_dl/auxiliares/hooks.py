@@ -237,9 +237,7 @@ def adicionar_args(parser: Any) -> None:
         dest="events_file",
         metavar="ARQUIVO",
         default=None,
-        help=(
-            "grava um evento JSON por linha (progresso de faixas e álbuns) em ARQUIVO; use - para o stderr"
-        ),
+        help=("evento JSON por linha em ARQUIVO (- = stderr)"),
     )
     grupo.add_argument(
         "--on-complete",

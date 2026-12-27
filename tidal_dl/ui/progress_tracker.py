@@ -172,7 +172,7 @@ async def cancelar_e_recolher(tarefa: object) -> None:
 
 
 async def vigiar_sem_dados(bar: object, ultimo_byte: object) -> None:
-    """Redesenha o postfix ``sem dados há Xs`` 1x/s durante a pausa.
+    """Redesenha o postfix ``sem dados · Xs`` 1x/s durante a pausa.
 
     ``ultimo_byte`` é um callable que devolve o ``time.monotonic()``
     do último byte/segmento (desde a criação da barra: barra que

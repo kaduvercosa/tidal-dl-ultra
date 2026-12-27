@@ -280,7 +280,7 @@ def test_force_covers_com_tags_only_avisa_sem_efeito(tmp_path, capsys):
         )
     )
     assert rc == 0
-    assert "--force-covers não troca a capa em --tags-only" in capsys.readouterr().out
+    assert "--force-covers não troca capa em --tags-only" in capsys.readouterr().out
 
 
 # ----------------------------------------------------------------- só capas
@@ -627,4 +627,4 @@ def test_refazer_pausas_dry_run_e_resume_ignorado(tmp_path, capsys):
     api = ApiFalsa(letra={"lyrics": "Verso 1\nVerso 2", "subtitles": SUBTITLES_PAUSA})
     assert _rodar_refazer(tmp_path, api, dry_run=True, resume=True) == 0
     assert (tmp_path / "a.flac").read_bytes() == antes
-    assert "--resume e --incremental não valem com --refazer-pausas" in capsys.readouterr().out
+    assert "--resume/--incremental não valem com --refazer-pausas" in capsys.readouterr().out

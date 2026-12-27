@@ -1003,10 +1003,7 @@ def _mostrar_diagnostico(problemas: Any) -> None:
         for problema in problemas:
             painel.warn(problema["rotulo"])
             painel.detail(problema["dica"], indent=2)
-        painel.detail(
-            "Para normalizar em lote, simule com o comando abaixo e depois "
-            "rode sem --dry-run (offline, sem buscar metadado novo)."
-        )
+        painel.detail("Em lote: simule abaixo, depois rode sem --dry-run (offline).")
     painel.emit(lead=False)
 
 
@@ -1683,10 +1680,7 @@ def abrir_link_do_arquivo(caminho: str, destino: str, abridor: Any = None) -> in
         return 1
     url = inspect_data.link_do_arquivo(campos, destino)
     if not url:
-        ui.warn(
-            f"Este arquivo não tem o link '{destino}'. Rode `tidal-dl tags` nele "
-            "para derivar as link tags do COMMENT."
-        )
+        ui.warn(f"Sem o link '{destino}'. Rode `tidal-dl tags` nele p/ derivar as link tags.")
         return 1
     rotulo = {
         "tidal": "Faixa no Tidal",
@@ -1700,7 +1694,7 @@ def abrir_link_do_arquivo(caminho: str, destino: str, abridor: Any = None) -> in
         ui.info("Link aberto.")
         ui.painel_links([(rotulo, url)])
         return 0
-    ui.error("Não consegui abrir o link. Abra manualmente:")
+    ui.error("Link não abriu. Abra manualmente:")
     # Erro sai mesmo com --quiet (como o ui.error); sem OSC 8 a URL
     # sai inteira fora da caixa, copiável: é o caminho manual que resta.
     ui.painel_links([(rotulo, url)], sempre=True)
@@ -1806,7 +1800,7 @@ async def comparar_com_tidal(caminho: Any, api: Any = None, como_json: bool = Fa
         ui.error("--comparar precisa de um ARQUIVO de áudio (não de uma pasta).")
         return 1
     if os.path.splitext(caminho)[1].lower() not in EXTENSOES:
-        ui.error("--comparar só funciona com arquivos FLAC, MP3 e M4A (os que o `tags` corrige).")
+        ui.error("--comparar: só FLAC, MP3 e M4A (os que o `tags` corrige).")
         return 1
 
     comparacao: Optional[dict] = None
@@ -1902,10 +1896,7 @@ async def cmd_inspect(args: Any, *, directory: str, api: Any = None, ffmpeg_loca
             )
         if Application is None or not _terminal_interativo():
             # Script/cron/sem prompt_toolkit: resumo com aviso, sem travar.
-            ui.warn(
-                "Sem terminal interativo para o navegador de arquivos; "
-                "mostrando o resumo da pasta (use --resumo para silenciar)."
-            )
+            ui.warn("Sem terminal interativo: resumo da pasta (--resumo silencia).")
             from tidal_dl.auxiliares import executores
 
             return await executores.rodar(

@@ -150,7 +150,7 @@ def test_video_direto_falha_ao_confirmar_album_degrada_para_artista(tmp_path, ca
     res = run(dl.download_video(99))
     esperado = tmp_path / "Videos" / "Artists" / "Artist"
     assert res.ok and os.path.dirname(res.tracks[0].path) == str(esperado)
-    assert "Não consegui confirmar o álbum" in capsys.readouterr().out
+    assert "Álbum do vídeo não confirmado" in capsys.readouterr().out
 
 
 def test_video_direto_ja_baixado_solto_aponta_pasta_efetiva(tmp_path):

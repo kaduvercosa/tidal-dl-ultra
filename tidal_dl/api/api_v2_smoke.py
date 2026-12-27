@@ -90,7 +90,7 @@ async def run_smoke(query: str) -> int:
             title: Any = resource.attributes.get("title") or "(sem título)"
             print(f"{name}: {resource.id} — {title}", flush=True)
         print(
-            "Smoke test concluído. Os endpoints de catálogo usaram somente GET; nenhum download foi iniciado.",
+            "Smoke test concluído: só GET no catálogo, sem download.",
             flush=True,
         )
         return 0

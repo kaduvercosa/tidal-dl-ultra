@@ -62,6 +62,17 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
 - **API v2 experimental** é somente leitura e separada
   ([docs/TIDAL_API_V2.md](../../docs/TIDAL_API_V2.md)): não promover a
   caminho principal sem prova com conta real.
+- **Demora concisa**: linha viva/permanente/fechamento/resumo no
+  formato do ultra-core PR #91 (`[*] 2 esperas: MusicBrainz · 17s`),
+  sem repetir etapa/provedor/título, sem última coluna em nenhuma
+  largura, segmentos inteiros caindo antes de etapa/provedor/tempo,
+  bytes fluindo sem aviso fantasma, flush e limpeza antes de linha
+  permanente (fachada `ui`); a cópia local preserva desligado sem
+  evento, resumo quiet ≥60 s, postfix por superfície e heartbeat só
+  no Atalho até o núcleo publicado incorporar tudo. Conciso em tudo:
+  flag ≤72, comando da home ≤72, `description` ≤100, avisos de todos
+  os modos curtos (motivo+ação), home/ajuda sem estourar 37 células;
+  teto travado em `test_ajuda_inventario.py`, não afrouxar p/ texto novo.
 - **Canário** igual ao do qobuz, sem pedir `user_id`/`access_token`:
   caminho padrão sem conta nem secrets de sessão, camada com sessão
   opcional que pula sem sessão; nunca imprimir token.

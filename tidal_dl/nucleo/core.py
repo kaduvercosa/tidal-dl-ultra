@@ -1401,10 +1401,7 @@ class TidalDL:
                 ]
             ),
         )
-        ui.warn(
-            "Copiar p/ sua conta Tidal indisponível: a API só lê "
-            "playlists/favoritos; destino é a pasta local (.m3u8)."
-        )
+        ui.warn("Sem copiar p/ conta Tidal (API só lê): destino local (.m3u8).")
         while True:
             try:
                 choice = perguntar("  Escolha (0-1): ").strip()
@@ -1568,10 +1565,7 @@ class TidalDL:
                 break
         items = items[:limite]
         if report_truncation and truncada:
-            ui.warn(
-                f"A busca tem mais resultados; exibindo os primeiros {limite}. "
-                f"O limite máximo configurado é {TETO_BUSCA}."
-            )
+            ui.warn(f"Mais resultados: exibindo os primeiros {limite}. Limite configurado: {TETO_BUSCA}.")
         if self.settings.filter_label and kind in ("album", "track"):
             # --filter-label na busca: só descarta gravadora conhecida e
             # diferente; resultado sem label na listagem continua (o

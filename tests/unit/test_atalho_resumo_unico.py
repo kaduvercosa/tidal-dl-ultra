@@ -755,11 +755,11 @@ def test_dl_atalho_abrir_pasta_preserva_e_dobra_aviso(tidal_falso, tmp_path, mon
     assert saida.err == ""
     assert_so_resumo(saida.out)
     if abriu:
-        assert "Não consegui abrir a pasta" not in saida.out
+        assert "Não abri a pasta" not in saida.out
     else:
         # Aviso dobrado no resumo, uma vez, sem saída depois dele.
-        assert saida.out.count("Não consegui abrir a pasta") == 1
-        assert "Não consegui abrir a pasta" in saida.out.splitlines()[-1]
+        assert saida.out.count("Não abri a pasta") == 1
+        assert "Não abri a pasta" in saida.out.splitlines()[-1]
 
 
 @pytest.mark.parametrize(
@@ -810,8 +810,8 @@ def test_dl_atalho_abrir_pasta_destino_efetivo_matriz(
     assert saida.err == ""
     assert_so_resumo(saida.out)
     # Falha (iOS sem rota) dobra num aviso só, última linha do resumo.
-    assert saida.out.count("Não consegui abrir") == 1
-    assert "Não consegui abrir" in saida.out.splitlines()[-1]
+    assert saida.out.count("Não abri") == 1
+    assert "Não abri" in saida.out.splitlines()[-1]
 
 
 def test_dl_atalho_abrir_pasta_fila_video_e_retry_video(tidal_falso, tmp_path, monkeypatch, capsys):
@@ -852,8 +852,8 @@ def test_dl_atalho_abrir_pasta_delegado_sem_pastas_nao_inventa_raiz(
     saida = capsys.readouterr()
     assert saida.err == ""
     assert_so_resumo(saida.out)
-    assert saida.out.count("Não consegui abrir a pasta do item delegado") == 1
-    assert "item delegado" in saida.out.splitlines()[-1]
+    assert saida.out.count("Não abri a pasta do delegado") == 1
+    assert "dono sem destino" in saida.out.splitlines()[-1]
 
 
 def test_sessao_externa_nao_abre_e_json_leva_pastas(tidal_falso, tmp_path, monkeypatch, capsys):
@@ -1117,8 +1117,8 @@ def test_delegado_sem_pastas_avisa_mesmo_abrindo_outros(tidal_falso, tmp_path, m
     assert destinos == [str(pasta_t)]
     saida = capsys.readouterr()
     assert_so_resumo(saida.out)
-    assert saida.out.count("Não consegui abrir a pasta do item delegado") == 1
-    assert "item delegado" in saida.out.splitlines()[-1]
+    assert saida.out.count("Não abri a pasta do delegado") == 1
+    assert "dono sem destino" in saida.out.splitlines()[-1]
 
 
 def test_destinos_abrir_pasta_dedup_subpasta_e_fallback(tmp_path):

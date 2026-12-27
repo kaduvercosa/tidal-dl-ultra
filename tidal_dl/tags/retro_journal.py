@@ -282,14 +282,11 @@ def abrir_progresso(
             ui.step("Retomando: pulando o que já foi feito e refazendo o pendente...")
             progresso.start(keep_done=True)
         else:
-            ui.warn("Não há execução interrompida nem arquivo pendente nesta pasta: processando tudo.")
+            ui.warn("Sem execução interrompida nesta pasta: processando tudo.")
             progresso.start(keep_done=False)
     else:
         if progresso.interrupted:
-            ui.warn(
-                f"A última execução do {comando} nesta pasta foi interrompida. "
-                "Para continuar de onde parou, rode de novo com --resume."
-            )
+            ui.warn(f"Última execução do {comando} interrompida: rode com --resume.")
         progresso.start(keep_done=False)
     return progresso
 

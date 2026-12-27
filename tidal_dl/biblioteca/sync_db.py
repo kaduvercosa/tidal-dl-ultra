@@ -204,9 +204,7 @@ async def sync_database(
                             api = await obter_api()
                         except Exception as exc:
                             api_indisponivel = True
-                            ui.warn(
-                                f"Sem login no Tidal para buscar por ISRC ({exc}); restaurando só pelas tags."
-                            )
+                            ui.warn(f"Sem login p/ ISRC ({exc}); restaurando só pelas tags.")
                     if api is not None:
                         chave_isrc = dados["isrc"].casefold()
                         if chave_isrc in cache_isrc:
@@ -285,10 +283,7 @@ async def sync_database(
 
     await descarregar_marcas()
     resumo["albuns"] = len(added_albums)
-    ui.ok(
-        f"Sincronização concluída! Restauradas {resumo['faixas']} faixas e "
-        f"{resumo['albuns']} álbuns no banco de dados local com metadados completos."
-    )
+    ui.ok(f"Sincronizado: restauradas {resumo['faixas']} faixas e {resumo['albuns']} álbuns no banco local.")
     if resumo["sem_id"]:
         ui.warn(
             f"{resumo['sem_id']} arquivo(s) sem tag de ID nem ISRC localizado; nada foi gravado para eles."

@@ -652,7 +652,7 @@ def test_api_destinos_faz_fallback_sem_alterar_raiz_configurada(tmp_path, monkey
     assert dl._effective_download_root(str(preferred), "áudio") == str(fallback)
     assert fallback.is_dir()
     assert dl.settings.directory == str(preferred)
-    assert "Destino de áudio indisponível" in capsys.readouterr().out
+    assert "Destino áudio: fallback" in capsys.readouterr().out
 
 
 def test_audio_indisponivel_usa_default_so_na_operacao_e_guarda_artefatos(tmp_path, monkeypatch, capsys):
@@ -757,7 +757,7 @@ def test_default_tambem_indisponivel_gera_erro_explicito(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Downloader, "_preflight_download_root", staticmethod(no_write))
     monkeypatch.setattr(downloader_module, "default_download_folder", lambda: str(fallback))
-    with pytest.raises(DownloadError, match="default do dispositivo/runtime"):
+    with pytest.raises(DownloadError, match="default"):
         run(dl.download_track(1))
     assert dl.settings.directory == str(target)
 

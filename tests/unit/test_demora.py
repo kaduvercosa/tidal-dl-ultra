@@ -56,8 +56,9 @@ def test_nada_ate_4s_linha_viva_aos_5s():
     relogio.avancar(1)
     vigia.tick()
     assert len(saida) == 1
-    assert saida[0].startswith("\r\033[K[*] Aguardando: buscando capa · Apple · Álbum X")
-    assert "há 5s" in saida[0]
+    # Curta e sem repetir: etapa+provedor uma vez, título da largada fora.
+    assert saida[0] == "\r\033[K[*] Capa: Apple · 5s"
+    assert "Álbum X" not in saida[0] and "buscando" not in saida[0]
     espera.concluir()
     assert saida[-1] == "\r\033[K"  # limpa a viva, sem permanente
 
@@ -73,11 +74,10 @@ def test_espera_conhecida_avisa_de_imediato_com_regressiva():
         total_tentativas=4,
         espera_conhecida=30,
     )
-    assert saida and "limite de requisições (429)" in saida[0]
-    assert "próxima tentativa em 30s" in saida[0]
+    assert saida and saida[0] == "\r\033[K[*] Aguardando: api.exemplo · limite (429) · 2/4 · tenta em 30s"
     relogio.avancar(10)
     vigia.tick()
-    assert "próxima tentativa em 20s" in saida[-1]
+    assert saida[-1].endswith("tenta em 20s") and "próxima tentativa" not in saida[-1]
     espera.concluir()
 
 
@@ -99,7 +99,7 @@ def test_permanente_aos_30_depois_1_por_minuto_e_fechamento_resumo():
     vigia.tick()
     assert len(saida) == 2
     espera.concluir()
-    assert "Demora encerrada" in saida[-1]
+    assert saida[-1] == "[!] Encerrada: Capa Apple · 1min31s\n"
     resumo = vigia.resumo()
     assert resumo and "Apple" in resumo[0] and "sem resposta" in resumo[0]
 
@@ -111,14 +111,15 @@ def test_paralelo_agregado_uma_linha():
     relogio.avancar(42)
     vigia.tick()
     vivas = [linha for linha in saida if linha.startswith("\r")]
-    assert vivas and "3 esperas" in vivas[-1] and "mais antiga" in vivas[-1]
+    assert vivas and vivas[-1] == "\r\033[K[*] 3 esperas: Capa Apple · 42s"
+    assert "Álbum" not in vivas[-1] and "mais antiga" not in vivas[-1]
     for espera in esperas:
         espera.concluir()
 
 
 def test_estreita_iphone_uma_linha_abreviada():
     texto = formatar_espera("buscando capa", servico="Apple", decorrido=12, proxima_em=6, largura=48)
-    assert texto == "[*] Apple: aguardando · 12s · tenta em 6s"
+    assert texto == "[*] Capa: Apple · tenta em 6s"
     assert "\n" not in texto
 
 
@@ -166,7 +167,7 @@ def test_accent_so_no_rotulo():
     relogio.avancar(6)
     vigia.tick()
     linha = saida[-1]
-    assert "\033[38;2;255;0;0m[*] Aguardando: \033[0mbuscando capa" in linha
+    assert linha == "\r\033[K\033[38;2;255;0;0m[*] Capa: \033[0mApple · 6s"
     espera.concluir()
 
 
@@ -183,7 +184,7 @@ def test_login_usuario_nao_e_demora_incomum_mas_conta_validade():
     relogio.avancar(120)
     vigia.tick()
     assert not any(linha.startswith("[!]") for linha in saida)
-    assert "válido por mais 3min" in saida[-1]
+    assert saida[-1] == "\r\033[K[*] Login: Tidal · válido 3min"
     espera.concluir()
     assert vigia.resumo() == []
 
@@ -199,12 +200,12 @@ def test_nunca_token_url_query():
     )
     assert "segredo123" not in texto and "abc123" not in texto
     assert "https://" not in texto and "?" not in texto
-    assert "aguardando" in texto  # motivo fora do vocabulário fechado degrada
+    assert texto == "[*] Aguardando: api.exemplo · 40s"  # motivo inventado degrada, item fora
 
 
 def test_postfix_sem_dados_e_bytes_fluindo():
     assert postfix_sem_dados(100.0, agora=104.0) == ""
-    assert postfix_sem_dados(100.0, agora=112.0) == "sem dados há 12s"
+    assert postfix_sem_dados(100.0, agora=112.0) == "sem dados · 12s"
     assert postfix_sem_dados(None, agora=112.0) == ""
 
 
@@ -216,7 +217,7 @@ def test_isolamento_demora_entre_testes_e_postfix_do_padrao(monkeypatch):
     (módulo já carregado pelo pytest; recarregá-lo pelo caminho
     repetiria o isolamento de ambiente do topo dele). Antes da fixture,
     a configuração herdada fazia `postfix_sem_dados(100.0, agora=112.0)`
-    devolver ``""`` em vez de ``"sem dados há 12s"`` (pós-merge do
+    devolver ``""`` em vez de ``"sem dados · 12s"`` (pós-merge do
     PR #160). Mesma classe do ultra-core PR #64, adaptada: aqui o
     ambiente tem `TIDAL_DL_DEMORA` e `ULTRA_CORE_DEMORA`.
     """
@@ -265,7 +266,7 @@ def test_isolamento_demora_entre_testes_e_postfix_do_padrao(monkeypatch):
         assert vigia.config.ativo is True
         assert vigia.config.escrever is None
         assert vigia.config.limiar_viva == 5.0
-        assert postfix_sem_dados(100.0, agora=112.0) == "sem dados há 12s"
+        assert postfix_sem_dados(100.0, agora=112.0) == "sem dados · 12s"
         # Mesma classe: assinante e limite de banda não atravessam.
         events.espera_demora(motivo="pausa", espera_s=20)
         assert recebidos_velhos == []
@@ -279,7 +280,7 @@ def test_isolamento_demora_entre_testes_e_postfix_do_padrao(monkeypatch):
         assert saida and "Apple" in saida[0]
         espera.registrar_bytes()
         relogio.avancar(12)
-        assert espera.postfix() == "sem dados há 12s"
+        assert espera.postfix() == "sem dados · 12s"
         espera.concluir()
         assert saida_velha == []
 
@@ -298,7 +299,7 @@ def test_isolamento_demora_entre_testes_e_postfix_do_padrao(monkeypatch):
     assert vigia.config.json_modo is False
     assert vigia.config.ativo is True
     assert vigia.config.limiar_viva == 5.0
-    assert postfix_sem_dados(100.0, agora=112.0) == "sem dados há 12s"
+    assert postfix_sem_dados(100.0, agora=112.0) == "sem dados · 12s"
 
 
 def test_atalho_texto_puro_32():
@@ -398,8 +399,8 @@ def test_http_retry_avisa_motivo_e_tentativa():
         resp = asyncio.run(cenario())
         assert resp.status == 200
         junto = "".join(saida)
-        assert "limite de requisições (429)" in junto
-        assert "tentativa 2/5" in junto
+        assert "limite (429)" in junto and "limite de requisições" not in junto
+        assert "2/5" in junto and "tentativa 2/5" not in junto
         assert "segredo" not in junto and "token=" not in junto
     finally:
         reiniciar_demora_para_testes()
@@ -412,10 +413,10 @@ def test_paralelo_permanente_agregado_um_so():
     relogio.avancar(35)
     vigia.tick()
     permanentes = [linha for linha in saida if linha.startswith("[!]")]
-    assert len(permanentes) == 1 and "3 esperas longas" in permanentes[0]
+    assert len(permanentes) == 1 and permanentes[0] == "[!] 3 esperas: Capa Apple · 35s\n"
     for espera in esperas:
         espera.concluir()
-    fechamentos = [linha for linha in saida if "Demora encerrada" in linha]
+    fechamentos = [linha for linha in saida if "Encerrada:" in linha]
     assert len(fechamentos) == 1
 
 
@@ -488,7 +489,7 @@ def test_accent_rotulo_e_resto_padrao():
     relogio, saida = Relogio(), []
     vigia = _vigia(relogio, saida, cor=True, accent=(10, 20, 30))
     espera = vigia.iniciar("buscando capa", servico="Apple", espera_conhecida=30)
-    assert saida[0].startswith("\r\033[K\033[38;2;10;20;30m[*] Aguardando: \033[0m")
+    assert saida[0].startswith("\r\033[K\033[38;2;10;20;30m[*] Capa: \033[0mApple")
     espera.concluir()
     # Accent como texto "R;G;B" e objeto com escape.
     for accent in ("1;2;3", type("A", (), {"escape": "\033[35m"})(), "lixo"):
@@ -503,7 +504,7 @@ def test_sem_unicode_e_estreita_e_truncamento():
     texto = formatar_espera("consultando serviço", servico="Tidal", decorrido=65, largura=40)
     assert len(texto) <= 40 and "1min05s" in texto
     ascii_txt = formatar_espera("consultando serviço", servico="Tidal", decorrido=65, unicode=False)
-    assert "servico" in ascii_txt
+    assert ascii_txt == "[*] Aguardando: Tidal | 1min05s"
     relogio, saida = Relogio(), []
     vigia = _vigia(relogio, saida, largura=40, unicode=False)
     espera = vigia.iniciar(
@@ -512,7 +513,7 @@ def test_sem_unicode_e_estreita_e_truncamento():
         item="Item também bem longo demais",
         espera_conhecida=90,
     )
-    assert saida and len(saida[0].replace("\r\033[K", "")) <= 40
+    assert saida and len(saida[0].replace("\r\033[K", "")) <= 39  # nunca a última coluna
     espera.concluir()
 
 
@@ -533,14 +534,14 @@ def test_atualizar_campos_e_postfix_e_falha():
     espera.registrar_bytes()
     assert espera.postfix() == ""
     relogio.avancar(9)
-    assert espera.postfix() == "sem dados há 9s"
+    assert espera.postfix() == "sem dados · 9s"
     relogio.avancar(30)
     vigia.tick()
     espera.concluir(falhou=True)
     espera.concluir()  # idempotente
     junto = "".join(saida)
     assert "segredo" not in junto and "exemplo" not in junto
-    assert "Demora interrompida" in junto
+    assert "Interrompida:" in junto
     assert vigia.resumo()
 
 
@@ -571,7 +572,7 @@ def test_resumo_emitido_e_eventos():
     vigia.tick()
     espera.concluir()
     linhas = vigia.emitir_resumo()
-    assert linhas and "Espera longa: Apple" in linhas[0]
+    assert linhas and linhas[0] == "Espera longa: Capa Apple · sem resposta · 45s"
     assert any(e["tipo"] == "resumo" for e in eventos)
     assert any("Espera longa" in linha for linha in saida)
 
@@ -819,7 +820,7 @@ def test_barra_postfix_durante_pausa_sem_bytes():
         asyncio.run(cenario())
     finally:
         reiniciar_demora_para_testes()
-    assert barra.postfixes[0].startswith("sem dados há ")
+    assert barra.postfixes[0].startswith("sem dados · ")
     assert barra.postfixes[-1] == ""
 
 
@@ -829,12 +830,12 @@ def test_postfix_respeita_desligado_e_quiet():
     reiniciar_demora_para_testes()
     try:
         agora = _time.monotonic()
-        assert postfix_sem_dados(agora - 12, agora=agora) == "sem dados há 12s"
+        assert postfix_sem_dados(agora - 12, agora=agora) == "sem dados · 12s"
         configurar_demora(ativo=False)
         assert postfix_sem_dados(agora - 12, agora=agora) == ""
         configurar_demora(ativo=True, quiet=True)
         assert postfix_sem_dados(agora - 12, agora=agora) == ""
-        assert postfix_sem_dados(agora - 70, agora=agora) == "sem dados há 1min10s"
+        assert postfix_sem_dados(agora - 70, agora=agora) == "sem dados · 1min10s"
     finally:
         reiniciar_demora_para_testes()
 
@@ -1056,7 +1057,7 @@ def test_terminal_sem_heartbeat_processando_fila_intercalado_com_arvore():
     real = vigia.iniciar("aguardando resposta", servico="Tidal", motivo="rede")
     relogio.avancar(6)
     vigia.tick()
-    assert any("Tidal: aguardando" in linha for linha in saida)
+    assert any("Aguardando: Tidal · 6s" in linha for linha in saida)
     real.concluir()
     modo.concluir()
 
@@ -1097,3 +1098,267 @@ def test_vigia_liberar_fila_so_marca_do_proprio_processo(monkeypatch):
     monkeypatch.setattr(fila_mod, "token_consumidor_processo", lambda: "")
     vigia_mod._liberar_fila()
     assert chamadas == [("limpar_andamento", "")]
+
+
+def _celulas(texto: str) -> int:
+    import unicodedata
+
+    return sum(
+        0 if unicodedata.combining(c) else (2 if unicodedata.east_asian_width(c) in {"W", "F"} else 1)
+        for c in texto
+    )
+
+
+def test_linhas_concisas_larguras_sem_ultima_coluna_nem_repeticao():
+    # Reclamação do Eduardo (2026-12-27): linha longa repetindo
+    # etapa/provedor/título/tempo e estourando o terminal do iPhone.
+    # Formato do ultra-core PR #91/deezer PR #38 em toda largura:
+    # segmentos inteiros caem (motivo/tentativa), etapa/provedor/
+    # tempo sobrevivem e a última coluna nunca é ocupada.
+    casos = [
+        (
+            "consultando MusicBrainz",
+            {"servico": "MusicBrainz", "item": "Faixa Longa", "motivo": "aguardando_vaga"},
+            17,
+            ("Aguardando:", "MusicBrainz", "17s"),
+        ),
+        ("buscando capa", {"servico": "Apple", "item": "Álbum X"}, 5, ("Capa:", "Apple", "5s")),
+        ("buscando letra", {"servico": "Musixmatch", "item": "Faixa"}, 6, ("Letra:", "Musixmatch", "6s")),
+        ("buscando gênero", {"servico": "Apple", "item": "Faixa"}, 9, ("Gênero:", "Apple", "9s")),
+        ("aguardando vaga", {"motivo": "aguardando_vaga"}, 12, ("Aguardando:", "vaga", "12s")),
+        ("convertendo áudio", {"motivo": "processando"}, 21, ("Conversão:", "áudio", "21s")),
+        ("convertendo vídeo", {"motivo": "processando"}, 21, ("Conversão:", "vídeo", "21s")),
+        ("limpando a lixeira", {"motivo": "processando"}, 8, ("Lixeira:", "limpando", "8s")),
+        ("acessando biblioteca", {"motivo": "banco"}, 8, ("Biblioteca:", "aguardando", "8s")),
+        ("aguardando autorização", {"servico": "Tidal", "motivo": "usuario"}, 30, ("Login:", "Tidal", "30s")),
+    ]
+    for largura in (79, 60, 48, 40, 37):
+        for operacao, kwargs, decorrido, trechos in casos:
+            texto = formatar_espera(operacao, decorrido=decorrido, largura=largura, **kwargs)
+            assert _celulas(texto) <= largura - 1, (largura, texto)
+            assert "\n" not in texto
+            for trecho in trechos:
+                assert trecho in texto, (largura, texto)
+            assert "Faixa" not in texto and "Álbum" not in texto
+            assert texto.count("MusicBrainz") <= 1 and "aguardando vaga ·" not in texto
+    # Retry estreito: motivo/tentativa caem inteiros, provedor e
+    # contagem ficam; host longo encurta com reticências.
+    texto = formatar_espera(
+        "aguardando nova tentativa",
+        servico="Tidal",
+        motivo="limite",
+        tentativa=2,
+        total_tentativas=4,
+        decorrido=8,
+        proxima_em=20,
+        largura=37,
+    )
+    assert texto == "[*] Aguardando: Tidal · tenta em 20s"
+    texto = formatar_espera(
+        "consultando serviço",
+        servico="api.exemplo.com.br",
+        motivo="limite",
+        tentativa=2,
+        total_tentativas=4,
+        decorrido=10,
+        proxima_em=20,
+        largura=37,
+    )
+    assert _celulas(texto) <= 36 and texto.endswith("tenta em 20s") and "…" in texto
+    # Provedor CJK conta 2 células por caractere, sem estourar.
+    texto = formatar_espera("buscando letra", servico="音楽音楽音楽音楽音楽", decorrido=6, largura=37)
+    assert _celulas(texto) <= 36 and texto.endswith("· 6s")
+
+
+def test_agregado_paralelo_curto_e_some_ao_terminar():
+    for largura in (79, 60, 48, 40, 37):
+        relogio, saida = Relogio(), []
+        vigia = _vigia(relogio, saida, largura=largura)
+        esperas = [
+            vigia.iniciar(
+                "consultando MusicBrainz",
+                servico="MusicBrainz",
+                item="hate that i made you love me",
+                motivo="aguardando_vaga",
+            )
+            for _ in range(2)
+        ]
+        relogio.avancar(17)
+        vigia.tick()
+        assert saida[-1] == "\r\033[K[*] 2 esperas: MusicBrainz · 17s", largura
+        for espera in esperas:
+            espera.concluir()
+        assert saida[-1] == "\r\033[K"  # viva some, sem permanente
+
+
+def test_bytes_fluindo_sem_fantasma_e_stall_avisa_e_some():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=48)
+    espera = vigia.iniciar("baixando faixa", servico="Tidal", item="Faixa", motivo="rede")
+    for _ in range(20):
+        relogio.avancar(2)
+        espera.registrar_bytes()
+        vigia.tick()
+    assert saida == []  # 40 s fluindo: sem Aguardando/permanente
+    espera.concluir()
+    assert saida == [] and vigia.resumo() == []
+    # Stall real avisa curto e some quando o fluxo volta.
+    espera = vigia.iniciar("baixando faixa", servico="Tidal", motivo="rede")
+    espera.registrar_bytes()
+    relogio.avancar(6)
+    vigia.tick()
+    assert saida[-1] == "\r\033[K[*] Download: Tidal · 6s"
+    espera.registrar_bytes()
+    vigia.tick()
+    assert saida[-1] == "\r\033[K"
+    espera.concluir()
+    assert not any(linha.startswith("[!]") for linha in saida)
+
+
+def test_stall_nao_tty_continua_no_fechamento_e_resumo():
+    # Sem TTY não há linha viva; o stall observado ainda assim entra
+    # no fechamento/resumo (não some como se o fluxo fosse saudável).
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=48, tty=False)
+    espera = vigia.iniciar("baixando faixa", servico="Tidal", motivo="rede")
+    espera.registrar_bytes()
+    relogio.avancar(35)
+    vigia.tick()
+    assert saida == ["[!] Download: Tidal · 35s\n"]
+    espera.concluir()
+    assert saida[-1] == "[!] Encerrada: Download Tidal · 35s\n"
+    assert vigia.resumo() == ["Espera longa: Download Tidal · 35s"]
+
+
+def test_permanente_fechamento_resumo_curtos_accent_so_rotulo():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=37, cor=True, accent="255;0;0")
+    esperas = [
+        vigia.iniciar("consultando MusicBrainz", servico="MusicBrainz", item="stay", motivo="aguardando_vaga")
+        for _ in range(2)
+    ]
+    relogio.avancar(37)
+    vigia.tick()
+    permanentes = [linha for linha in saida if "[!]" in linha]
+    assert permanentes == ["\033[38;2;255;0;0m[!] 2 esperas: \033[0mMusicBrainz · 37s\n"]
+    for espera in esperas:
+        espera.concluir()
+    assert saida[-1] == "\033[38;2;255;0;0m[!] Encerrada: \033[0mMusicBrainz · 37s\n"
+    assert vigia.resumo() == ["Espera: MusicBrainz · 1min14s"]
+
+
+def test_limpar_linha_viva_redesenha_e_ui_limpa_antes_de_permanente(monkeypatch, capsys):
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=48)
+    espera = vigia.iniciar("buscando letra", servico="Musixmatch", item="Faixa")
+    relogio.avancar(6)
+    vigia.tick()
+    assert saida[-1] == "\r\033[K[*] Letra: Musixmatch · 6s"
+    vigia.limpar_linha_viva()  # linha permanente entra aqui
+    assert saida[-1] == "\r\033[K"
+    vigia.tick()  # redesenha já, abaixo da permanente
+    assert saida[-1] == "\r\033[K[*] Letra: Musixmatch · 6s"
+    espera.concluir()
+
+    # Fachada ui: permanente não cola no fim da viva do vigia padrão.
+    from tidal_dl import ui
+    from tidal_dl.auxiliares import demora as demora_mod
+
+    reiniciar_demora_para_testes()
+    saida_padrao: list[str] = []
+    configurar_demora(escrever=saida_padrao.append, tty=True, cor=False, largura=48, limiar_viva=0)
+    try:
+        with demora_mod.vigiar("buscando capa", servico="Apple"):
+            vigia_padrao().tick()
+            assert saida_padrao and "[*] Capa: Apple" in saida_padrao[-1]
+            ui.emit_always("linha permanente")
+            assert saida_padrao[-1] == "\r\033[K"  # limpou antes de imprimir
+        assert "linha permanente" in capsys.readouterr().out
+    finally:
+        reiniciar_demora_para_testes()
+
+
+def test_flush_imediato_no_stderr_real(monkeypatch):
+    escritas: list[tuple[str, bool]] = []
+
+    class _StderrFalso:
+        encoding = "utf-8"
+
+        def isatty(self):
+            return True
+
+        def write(self, texto):
+            escritas.append((texto, False))
+
+        def flush(self):
+            if escritas:
+                escritas[-1] = (escritas[-1][0], True)
+
+    monkeypatch.setattr(sys, "stderr", _StderrFalso())
+    relogio = Relogio()
+    vigia = VigiaDemora(ConfigDemora(largura=48, tty=True, cor=False, relogio=relogio))
+    espera = vigia.iniciar("buscando capa", servico="Apple")
+    relogio.avancar(6)
+    vigia.tick()
+    assert escritas and escritas[-1] == ("\r\033[K[*] Capa: Apple · 6s", True)
+    espera.concluir()
+    assert escritas[-1] == ("\r\033[K", True)
+
+
+def test_quiet_json_atalho_sem_poluicao_com_linha_curta():
+    # quiet: nada até 60 s; JSON: só evento; Atalho: nenhum texto.
+    relogio, saida, eventos = Relogio(), [], []
+    vigia = _vigia(relogio, saida, largura=37, quiet=True)
+    espera = vigia.iniciar("consultando MusicBrainz", servico="MusicBrainz", item="Faixa")
+    relogio.avancar(59)
+    vigia.tick()
+    assert saida == []
+    relogio.avancar(2)
+    vigia.tick()
+    assert saida[-1].endswith("· 1min01s") and "MusicBrai" in saida[-1]
+    espera.concluir()
+
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=37, json_modo=True, eventos=eventos.append)
+    espera = vigia.iniciar("consultando MusicBrainz", servico="MusicBrainz", item="Faixa")
+    relogio.avancar(35)
+    vigia.tick()
+    espera.concluir()
+    assert saida == [] and eventos and eventos[-1]["item"] == "Faixa"
+
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=37, atalho=True)
+    espera = vigia.iniciar("consultando MusicBrainz", servico="MusicBrainz", item="Faixa")
+    relogio.avancar(35)
+    vigia.tick()
+    espera.concluir()
+    assert saida == []
+
+
+def test_truncar_celulas_segmentos_inteiros_e_tempo_intacto():
+    from tidal_dl.auxiliares.demora import _etapa_curta, _montar_curta, _truncar_celulas
+
+    assert _truncar_celulas("curto", 10) == "curto"
+    assert _truncar_celulas("qualquer", 0) == ""
+    cortado = _truncar_celulas("um · dois · três · tenta em 20s", 18)
+    assert cortado.endswith("tenta em 20s") and _celulas(cortado) <= 18
+    ascii_cortado = _truncar_celulas("aguardando | 0s | tenta em 5s", 14, unicode=False)
+    assert "tenta em 5s" in ascii_cortado and len(ascii_cortado) <= 14
+    # Montagem extrema: rótulo/tempo abreviam antes do provedor sumir.
+    assert _montar_curta(
+        "Espera longa",
+        "MusicBrainz",
+        [],
+        "total 1min14s · 2x",
+        20,
+        rotulo_curto="Espera",
+        tempo_curto="1min14s",
+    ).endswith("1min14s")
+    assert _celulas(_montar_curta("Aguardando", "provedor", ["extra"], "20s", 12)) <= 12
+    # Etapas do tidal e degradações.
+    assert _etapa_curta("verificando áudio", "", "processando") == ("Verificação", "áudio")
+    assert _etapa_curta("aguardando o limite de banda", "", "pausa") == ("Aguardando", "limite de banda")
+    assert _etapa_curta("pausa entre faixas", "", "pausa") == ("Aguardando", "pausa")
+    assert _etapa_curta("monitorando a pasta", "", "usuario") == ("Monitorando", "pasta")
+    assert _etapa_curta("executando comando configurado", "", "hook") == ("Hook", "executando")
+    assert _etapa_curta("organizando", "", "processando")[0] == "Organizando"
