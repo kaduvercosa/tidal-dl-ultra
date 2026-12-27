@@ -174,12 +174,18 @@ def _pasta_valida(candidato: str, casa: str) -> bool:
     if os.path.islink(candidato) or not os.path.isdir(candidato):
         return False
     pai = os.path.dirname(os.path.abspath(candidato))
-    esperado = (
-        os.path.join(casa, "Documents")
-        if os.path.abspath(candidato) == os.path.join(os.path.abspath(casa), "Documents", ".Trash")
-        else os.path.abspath(casa)
-    )
-    return os.path.realpath(pai) == os.path.realpath(esperado)
+    casa_real = os.path.realpath(casa)
+    if os.path.abspath(candidato) == os.path.join(os.path.abspath(casa), "Documents", ".Trash"):
+        documentos = os.path.join(casa, "Documents")
+        # Documents redirecionado por symlink é outra pasta (ex.:
+        # compartilhada com .Trash própria): não é a lixeira do
+        # a-Shell, mesmo resolvendo igual dos dois lados.
+        if os.path.islink(documentos):
+            return False
+        esperado = os.path.join(casa_real, "Documents")
+    else:
+        esperado = casa_real
+    return os.path.realpath(pai) == esperado
 
 
 def _tamanho(caminho: str) -> int:

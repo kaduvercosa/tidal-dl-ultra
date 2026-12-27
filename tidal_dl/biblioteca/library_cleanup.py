@@ -102,11 +102,23 @@ def _remover_pastas(pastas: list[str]) -> list[str]:
 async def cmd_cleanup(args: Any, *, directory: str, settings: Any = None) -> int:
     """Executa ``cleanup``; devolve 0 (ok) ou 1 (pasta inexistente)."""
     raiz = os.path.abspath(os.path.expanduser(directory))
+    apagar = bool(getattr(args, "apagar", False))
     if not os.path.isdir(raiz):
+        # A lixeira tem caminho independente da biblioteca (ex.: a
+        # pasta de downloads foi movida para ela): reporta/força a
+        # lixeira mesmo assim, sem mudar o código de saída.
+        from tidal_dl.auxiliares import lixeira
+
+        resultado_lixeira = await lixeira.executar_async(
+            settings,
+            forcar=apagar or bool(getattr(args, "force", False)),
+            dry_run=not apagar,
+            mostrar_linha=False,
+        )
         ui.error(f"Pasta não encontrada: {raiz}")
+        ui.emit(ui.colorir_rotulo(f"Lixeira: {lixeira.detalhe_curto(resultado_lixeira)}", ui.padrao))
         return 1
 
-    apagar = bool(getattr(args, "apagar", False))
     horas = getattr(args, "idade", None)
     horas = IDADE_PADRAO_HORAS if horas is None else float(horas)
 

@@ -534,3 +534,34 @@ def test_arquivo_antigo_recem_jogado_na_lixeira_tem_graca(tmp_path):
         max_size_mb=0,
     )
     assert resultado.itens_removidos == 0 and caminho.exists()
+
+
+def test_documents_symlink_recusa_lixeira_do_destino(tmp_path):
+    casa = tmp_path / "casa"
+    casa.mkdir()
+    destino = tmp_path / "compartilhada"
+    (destino / ".Trash").mkdir(parents=True)
+    intocado = destino / ".Trash" / "intocado.bin"
+    intocado.write_bytes(b"x" * 10)
+    os.utime(intocado, (AGORA - 90 * DIA,) * 2)
+    (casa / "Documents").symlink_to(destino, target_is_directory=True)
+    resultado = _limpar(casa)
+    assert resultado.pastas == []
+    assert intocado.exists()
+
+
+def test_cleanup_sem_pasta_ainda_forca_lixeira(tmp_path, monkeypatch, capsys):
+    from tidal_dl.biblioteca.library_cleanup import cmd_cleanup
+
+    casa = _casa(tmp_path)
+    velho = _entrada(casa, "velho.bin", idade_dias=90, tamanho=2048)
+    monkeypatch.setattr(
+        lixeira,
+        "executar_async",
+        lambda settings, **kw: _executar_fake(casa, settings, kw),
+    )
+    args = SimpleNamespace(apagar=True, idade=None, force=False)
+    rc = asyncio.run(cmd_cleanup(args, directory=str(tmp_path / "sumiu"), settings=_settings()))
+    assert rc == 1  # pasta inexistente continua erro
+    assert not velho.exists()  # mas a lixeira foi forçada
+    assert "Lixeira:" in capsys.readouterr().out
