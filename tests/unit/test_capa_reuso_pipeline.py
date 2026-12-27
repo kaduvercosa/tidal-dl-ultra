@@ -25,7 +25,7 @@ def test_album_busca_capa_uma_vez_para_todas_as_faixas(tmp_path, capsys):
     assert res.ok
     assert len(_buscas_capa(sc)) == 1
     out = capsys.readouterr().out
-    assert out.count("Capa do álbum reutilizada em todas as faixas") == 1
+    assert out.count("Capa salva") == 1 and "reutilizada" not in out
     assert "Capa\n" not in out  # sem ramo Capa na árvore (igual ao qobuz)
 
 

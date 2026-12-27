@@ -141,9 +141,9 @@ from tidal_dl.ui import progresso_bytes, selecao
 
 logger = logging.getLogger(__name__)
 # Capa primeiro: o áudio só larga depois de a capa resolver (e a
-# informação dela sair), mas capa demorada não trava o lote --
-# vencido este prazo nomeado, o áudio começa e a busca segue.
-PRAZO_CAPA_ANTES_AUDIO_S = 30.0
+# informação dela sair). Para não demorar, o prazo vale para a Apple
+# (busca + download): vencido, entra a capa do Tidal.
+PRAZO_CAPA_APPLE_S = 15.0
 
 AUDIO_EXTENSIONS = (".flac", ".m4a", ".mp3")
 FFMPEG_TIMEOUT = 120
@@ -1843,7 +1843,7 @@ class Downloader:
         done = state["seg"]
         if not state.get("announced"):
             self._preencher_meta_capa(state)
-            meta = ui.join_meta(f"{len(urls)} segmentos", state.get("capa", ""))
+            meta = state.get("capa", "")
             ui.progress(ui.tail(f"Baixando: {name}", meta))
             state["announced"] = True
         trabalhadores = self._segmentos_efetivos()
@@ -2065,7 +2065,15 @@ class Downloader:
         async with self._apple_locks.setdefault(album.id, asyncio.Lock()):
             if album.id in self._apple_cache:
                 return self._apple_cache[album.id]
-            return await self._capa_apple_buscar(album, track, faixas)
+            try:
+                return await asyncio.wait_for(
+                    self._capa_apple_buscar(album, track, faixas), timeout=PRAZO_CAPA_APPLE_S
+                )
+            except asyncio.TimeoutError:
+                # Desiste de vez neste álbum: as faixas não repetem a busca.
+                self._apple_cache[album.id] = None
+                logger.debug("Capa Apple passou de %gs; usando a do Tidal", PRAZO_CAPA_APPLE_S)
+                return None
 
     async def _capa_apple_buscar(
         self, album: Album, track: Optional[Track] = None, faixas: Optional[list] = None
@@ -2170,17 +2178,13 @@ class Downloader:
         """Capa primeiro: espera o finalizador antes do áudio.
 
         A informação da capa (``Capa salva``/reuso, uma vez) sai
-        antes da largada; falha não derruba e demora além de
-        ``PRAZO_CAPA_ANTES_AUDIO_S`` avisa uma vez e libera o áudio
-        (a busca segue em paralelo e entra nas tags). A linha viva
-        da demora já vem da busca (``buscando capa``).
+        antes da largada; falha não derruba. A demora é limitada na
+        origem (``PRAZO_CAPA_APPLE_S`` e os timeouts HTTP do Tidal).
         """
         if finalizador is None or finalizador.done():
             return
         try:
-            await asyncio.wait_for(asyncio.shield(finalizador), timeout=PRAZO_CAPA_ANTES_AUDIO_S)
-        except asyncio.TimeoutError:
-            ui.warn(f"Capa: demorou mais de {PRAZO_CAPA_ANTES_AUDIO_S:g}s; áudio começou sem esperar")
+            await asyncio.shield(finalizador)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -5916,11 +5920,8 @@ class Downloader:
                     capa_tarefa,
                     album,
                     pasta_cover=work,
-                    aviso_reuso=(
-                        "Capa do álbum reutilizada nos vídeos · {origem}"
-                        if so_videos
-                        else "Capa do álbum reutilizada em todas as faixas · {origem}"
-                    ),
+                    # Álbum com áudio: só "Capa salva", como no qobuz.
+                    aviso_reuso="Capa do álbum reutilizada nos vídeos · {origem}" if so_videos else "",
                 )
             )
         # Jobs como partial (descritor), não coroutine: o pool só
@@ -6060,6 +6061,9 @@ class Downloader:
                 if booklet_gerado:
                     # Capa primeira, acima do booklet, antes dos áudios.
                     self._anunciar_booklet(album, work)
+                if jobs:
+                    # Separa a preparação das faixas, como no qobuz.
+                    ui.separator()
                 feitos = await self._rodar_jobs(jobs, _executar_job)
         except BaseException:
             progress.abort_event.set()

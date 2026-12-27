@@ -161,7 +161,16 @@ def configure(
         # Rótulo do aviso de demora na mesma accent_color do resto.
         from tidal_dl.auxiliares.demora import configurar_demora
 
-        configurar_demora(accent=padrao.accent)
+        # Sem avisos de espera no meio da saída: no terminal, só a linha
+        # viva transitória quando a demora já parece travamento. Em
+        # pipe/log (sem linha viva) resta um aviso aos 60 s.
+        terminal = bool(getattr(sys.stderr, "isatty", lambda: False)())
+        configurar_demora(
+            accent=padrao.accent,
+            limiar_viva=30.0,
+            limiar_conhecida=30.0,
+            limiar_permanente=float("inf") if terminal else 60.0,
+        )
 
 
 def is_quiet() -> bool:

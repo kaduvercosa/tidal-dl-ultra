@@ -9,12 +9,14 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def test_album_avisa_capa_reutilizada_uma_vez(tmp_path, capsys):
+def test_album_mostra_so_capa_salva(tmp_path, capsys):
     sc = Scenario(tmp_path, tracks=3, og_cover=False)
     res = run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
     assert res.ok
-    assert out.count("Capa do álbum reutilizada em todas as faixas") == 1
+    assert out.count("Capa salva") == 1 and "reutilizada" not in out
+    assert "segmentos" not in out
+    assert "\n\n[01/03] Baixando:" in out
     assert "capa Tidal" not in out
     assert "capa Apple" not in out
 
@@ -47,10 +49,7 @@ def test_faixa_avulsa_nao_espera_capa_nem_avisa_reuso(tmp_path, capsys):
     assert "Capa" in comentario and "Tidal" in comentario
 
 
-def test_aguardar_capa_antes_audio_prazo_e_falha(tmp_path, monkeypatch, capsys):
-    import tidal_dl.downloads.downloader as dl_mod
-
-    monkeypatch.setattr(dl_mod, "PRAZO_CAPA_ANTES_AUDIO_S", 0.05)
+def test_aguardar_capa_antes_audio_espera_ate_o_fim_e_tolera_falha(tmp_path, capsys):
     sc = Scenario(tmp_path, tracks=1, og_cover=False)
     downloader = sc.downloader()
 
@@ -63,12 +62,11 @@ def test_aguardar_capa_antes_audio_prazo_e_falha(tmp_path, monkeypatch, capsys):
 
         tarefa = asyncio.ensure_future(capa_lenta())
         await downloader._aguardar_capa_antes_audio(tarefa, None)
-        ordem.append("audio")  # prazo venceu: áudio não fica refém
-        await tarefa
+        ordem.append("audio")
         return ordem
 
-    assert run(cenario()) == ["audio", "capa"]
-    assert "áudio começou sem esperar" in capsys.readouterr().out
+    assert run(cenario()) == ["capa", "audio"]
+    assert "sem esperar" not in capsys.readouterr().out
 
     async def cenario_falha():
         async def capa_falha():
@@ -80,10 +78,43 @@ def test_aguardar_capa_antes_audio_prazo_e_falha(tmp_path, monkeypatch, capsys):
     run(cenario_falha())
 
 
+def test_capa_apple_lenta_cai_na_do_tidal_antes_do_audio(tmp_path, monkeypatch, capsys):
+    import tidal_dl.downloads.downloader as dl_mod
+
+    buscas = []
+
+    async def apple_lenta(**kwargs):
+        buscas.append(1)
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(dl_mod, "PRAZO_CAPA_APPLE_S", 0.05)
+    monkeypatch.setattr(dl_mod, "get_apple_hq_cover", apple_lenta)
+    sc = Scenario(tmp_path, tracks=3, og_cover=True)
+    res = run(sc.downloader().download_album(10))
+    out = capsys.readouterr().out
+    assert res.ok
+    assert len(buscas) == 1  # desistiu uma vez, ninguém repete a busca
+    assert "Capa salva   cover.jpg · Tidal" in out and "passou de" not in out
+    assert out.index("Capa salva") < out.index("Baixando:")
+
+
 def test_album_info_capa_antes_das_faixas(tmp_path, capsys):
     sc = Scenario(tmp_path, tracks=3, og_cover=False)
     res = run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
     assert res.ok
     # Informação da capa primeiro: antes da primeira faixa baixar.
-    assert out.index("Capa do álbum reutilizada") < out.index("Song1")
+    assert out.index("Capa salva") < out.index("Baixando:")
+
+
+def test_cli_nao_mostra_espera_curta_nem_aviso_permanente_no_terminal(monkeypatch):
+    import sys
+
+    from tidal_dl import ui
+    from tidal_dl.auxiliares.demora import vigia_padrao
+
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    ui.configure(accent="95;168;211")
+    config = vigia_padrao().config
+    assert config.limiar_viva == 30.0 and config.limiar_conhecida == 30.0
+    assert config.limiar_permanente == float("inf")

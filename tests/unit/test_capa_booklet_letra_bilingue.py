@@ -34,7 +34,7 @@ def test_album_capa_acima_do_booklet_antes_dos_audios(tmp_path, capsys):
     out = capsys.readouterr().out
     assert res.ok
     # Informação da capa primeira, acima do booklet, antes do áudio.
-    assert out.index("Capa do álbum reutilizada") < out.index("Gerando booklet...")
+    assert out.index("Capa salva") < out.index("Gerando booklet...")
     assert out.index("Gerando booklet...") < out.index("Song1")
     # Nome real do arquivo no tidal, não o do qobuz.
     assert "└─ Concluído: Alb - Tracklist.txt" in out
