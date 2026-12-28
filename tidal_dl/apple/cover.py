@@ -428,15 +428,17 @@ async def baixar_capa_apple_cascata(http: Any, url: str, tamanhos: Any, teto: in
 async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
     """Busca da capa Apple com o vocabulário do Tidal (ver núcleo)."""
     kwargs.setdefault("vocabulario", VOCABULARIO_TIDAL)
-    if kwargs.get("album_video_count"):
-        # Núcleo publicado antigo (sem album_video_count): volta ao
-        # total só de áudio em vez de quebrar a busca da capa.
+    if "album_video_count" in kwargs:
+        # Núcleo publicado antigo (sem album_video_count): tira o
+        # parâmetro -- mesmo None, que o núcleo antigo recusa como
+        # kwarg desconhecida -- e volta ao total só de áudio em vez
+        # de quebrar a busca da capa.
         import inspect as _inspect
 
         if "album_video_count" not in _inspect.signature(_nucleo.get_apple_hq_cover).parameters:
             videos = int(kwargs.pop("album_video_count") or 0)
             total = kwargs.get("album_track_count")
-            if total:
+            if videos and total:
                 kwargs["album_track_count"] = max(0, int(total) - videos) or None
     return await _nucleo.get_apple_hq_cover(*args, **kwargs)
 
