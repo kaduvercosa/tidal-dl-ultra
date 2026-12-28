@@ -175,7 +175,8 @@ def test_busca_apple_remove_video_album_e_ignora_videos(tmp_path, monkeypatch):
     esperadas = [faixa.full_title for faixa in faixas]
     assert capturado["album"] == "Hurry Up Tomorrow"
     assert capturado["album_tracks"] == esperadas
-    assert capturado["album_track_count"] == len(faixas)
+    assert capturado["album_track_count"] == len(faixas) + 1
+    assert capturado["album_video_count"] == 1
     assert album.title == "Hurry Up Tomorrow (Video Album)"
 
     capturado.clear()
@@ -189,13 +190,15 @@ def test_busca_apple_remove_video_album_e_ignora_videos(tmp_path, monkeypatch):
     assert run(_buscar_capa_apple(sc.api, album, None, [*faixas, video]))[0] is None
     assert capturado["album"] == "Hurry Up Tomorrow"
     assert capturado["album_tracks"] == esperadas
-    assert capturado["album_track_count"] == len(faixas)
+    assert capturado["album_track_count"] == len(faixas) + 1
+    assert capturado["album_video_count"] == 1
 
     capturado.clear()
     assert run(_buscar_genero_apple(sc.api, album, None, [*faixas, video])) == ""
     assert capturado["album"] == "Hurry Up Tomorrow"
     assert capturado["album_tracks"] == esperadas
-    assert capturado["album_track_count"] == len(faixas)
+    assert capturado["album_track_count"] == len(faixas) + 1
+    assert capturado["album_video_count"] == 1
 
 
 def test_no_credits_desliga_tracklist_mas_report_fica(tmp_path):
@@ -314,3 +317,25 @@ def test_stream_apple_repete_apos_429(tmp_path):
     assert status == 200
     assert b"resultCount" in corpo
     assert len(chamadas) == 2
+
+
+def test_shim_nucleo_antigo_sem_album_video_count(monkeypatch):
+    """Núcleo publicado antigo recusa a kwarg nova mesmo com None:
+    o shim tira o parâmetro e volta ao total só de áudio."""
+    import asyncio
+
+    from tidal_dl.apple import cover
+
+    recebidos: list[dict] = []
+
+    async def nucleo_antigo(*args, **kwargs):
+        recebidos.append(kwargs)
+        return "url", "Apple/iTunes", None
+
+    monkeypatch.setattr(cover._nucleo, "get_apple_hq_cover", nucleo_antigo)
+    asyncio.run(cover.get_apple_hq_cover(album_track_count=12, album_video_count=None))
+    asyncio.run(cover.get_apple_hq_cover(album_track_count=14, album_video_count=2))
+    assert "album_video_count" not in recebidos[0]
+    assert recebidos[0]["album_track_count"] == 12
+    assert "album_video_count" not in recebidos[1]
+    assert recebidos[1]["album_track_count"] == 12

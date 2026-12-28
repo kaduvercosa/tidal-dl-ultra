@@ -142,24 +142,36 @@ _SUFIXO_ALBUM_DE_VIDEO = _re.compile(
 
 def preparar_album_apple(
     titulo: Any, faixas: Any, total_catalogo: Any
-) -> tuple[str, list[str] | None, int | None]:
-    """Prepara nome e lista só de faixas para busca/prova na Apple Music.
+) -> tuple[str, list[str] | None, int | None, int | None]:
+    """Prepara nome, lista de áudio e totais p/ busca/prova na Apple Music.
 
+    Devolve (nome, títulos de áudio, total com vídeos, nº de vídeos).
     Alguns álbuns do Tidal acrescentam "(Video Album)" ao título. Isso é
-    uma descrição de formato, não parte do nome da edição musical. Os itens
-    também podem trazer vídeos; apenas objetos Track entram na comparação e
-    na contagem usada para validar o álbum Apple.
+    uma descrição de formato, não parte do nome da edição musical. Os
+    itens também podem trazer vídeos: só objetos Track entram na lista
+    comparada, e os vídeos vão contados à parte -- a Apple conta os
+    clipes no `trackCount` em alguns álbuns e só o áudio em outros, e
+    o núcleo aceita as duas leituras com o total + vídeos separados.
+    Sem a lista de itens, o total do catálogo (`numberOfTracks`) já é
+    só áudio e vídeos ficam desconhecidos (None).
     """
-    from tidal_dl.api.models import Track
+    from tidal_dl.api.models import Track, Video
 
     nome = _SUFIXO_ALBUM_DE_VIDEO.sub("", str(titulo or "")).strip()
     faixas_audio = [item for item in (faixas or []) if isinstance(item, Track)]
+    videos = [item for item in (faixas or []) if isinstance(item, Video)]
     titulos = [item.full_title for item in faixas_audio]
     if faixas is not None:
-        total = len(titulos) or None
+        total = (len(titulos) + len(videos)) or None
+        total_videos = len(videos) or None
+        if not titulos:
+            # Só vídeos em mãos: sem lista de áudio não há prova de
+            # contagem para cobrar da Apple.
+            total, total_videos = None, None
     else:
         total = int(total_catalogo or 0) or None
-    return nome, titulos or None, total
+        total_videos = None
+    return nome, titulos or None, total, total_videos
 
 
 class _Resposta:
@@ -416,6 +428,18 @@ async def baixar_capa_apple_cascata(http: Any, url: str, tamanhos: Any, teto: in
 async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
     """Busca da capa Apple com o vocabulário do Tidal (ver núcleo)."""
     kwargs.setdefault("vocabulario", VOCABULARIO_TIDAL)
+    if "album_video_count" in kwargs:
+        # Núcleo publicado antigo (sem album_video_count): tira o
+        # parâmetro -- mesmo None, que o núcleo antigo recusa como
+        # kwarg desconhecida -- e volta ao total só de áudio em vez
+        # de quebrar a busca da capa.
+        import inspect as _inspect
+
+        if "album_video_count" not in _inspect.signature(_nucleo.get_apple_hq_cover).parameters:
+            videos = int(kwargs.pop("album_video_count") or 0)
+            total = kwargs.get("album_track_count")
+            if videos and total:
+                kwargs["album_track_count"] = max(0, int(total) - videos) or None
     return await _nucleo.get_apple_hq_cover(*args, **kwargs)
 
 

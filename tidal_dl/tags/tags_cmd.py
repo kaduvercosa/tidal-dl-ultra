@@ -1444,7 +1444,7 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
     http = ClienteHttpTidal(getattr(api, "http", None))
     captura = apple_links.iniciar_captura()
     try:
-        titulo_apple, faixas_apple, total_faixas_apple = preparar_album_apple(
+        titulo_apple, faixas_apple, total_faixas_apple, videos_apple = preparar_album_apple(
             album.full_title, faixas, album.number_of_tracks
         )
         url, fonte, motivo = await get_apple_hq_cover(
@@ -1463,6 +1463,7 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
             track_number=(track.track_number or None) if track else None,
             disc_number=(track.volume_number or None) if track else None,
             album_track_count=total_faixas_apple,
+            album_video_count=videos_apple,
             reference_cover_url=cover_url(album.cover, 1280) or None,
         )
     finally:

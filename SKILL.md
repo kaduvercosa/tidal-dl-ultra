@@ -843,3 +843,5 @@ ReplayGain local no consumidor TIDAL desta fatia.
 | 2026-12-13 | **Release 0.2.3 preparada:** versão 0.2.2 → 0.2.3 reunindo as Fases 1 e 2 do núcleo compartilhado (cascata de letras e tags pelo `ultra-core`, comando `tags` novo); seção do `CHANGELOG.md` datada | `tidal_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 
 - Capa primeiro (2026-12-27, sem publicar): capa do álbum (uma vez; playlist agrupa por álbum, avulsa só a dela) resolve e a informação dela sai antes do primeiro byte de áudio, com prazo nomeado de 15 s na Apple -- vencido, entra a capa do Tidal sem aviso na tela, sempre antes do áudio; letra em paralelo sem serializar, existente completo não paga a espera, sem ramo Capa na árvore (origem no COMMENT), painel/resumo idênticos ao qobuz.
+
+- Capa Apple vídeos/Deluxe (2026-12-28, sem publicar): `preparar_album_apple` devolve total com vídeos + contagem de vídeos separada p/ download/tags/gênero (`album_video_count` do núcleo; shim volta ao total só de áudio com núcleo publicado antigo); canonização de sufixo de edição e reserva Deluxe/padrão com imagem provada igual moram no ultra-core master. PyPI segue 0.6.1, validação no aparelho pendente.
