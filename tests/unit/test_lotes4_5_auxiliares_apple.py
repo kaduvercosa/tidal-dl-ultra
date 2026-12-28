@@ -175,7 +175,8 @@ def test_busca_apple_remove_video_album_e_ignora_videos(tmp_path, monkeypatch):
     esperadas = [faixa.full_title for faixa in faixas]
     assert capturado["album"] == "Hurry Up Tomorrow"
     assert capturado["album_tracks"] == esperadas
-    assert capturado["album_track_count"] == len(faixas)
+    assert capturado["album_track_count"] == len(faixas) + 1
+    assert capturado["album_video_count"] == 1
     assert album.title == "Hurry Up Tomorrow (Video Album)"
 
     capturado.clear()
@@ -189,13 +190,15 @@ def test_busca_apple_remove_video_album_e_ignora_videos(tmp_path, monkeypatch):
     assert run(_buscar_capa_apple(sc.api, album, None, [*faixas, video]))[0] is None
     assert capturado["album"] == "Hurry Up Tomorrow"
     assert capturado["album_tracks"] == esperadas
-    assert capturado["album_track_count"] == len(faixas)
+    assert capturado["album_track_count"] == len(faixas) + 1
+    assert capturado["album_video_count"] == 1
 
     capturado.clear()
     assert run(_buscar_genero_apple(sc.api, album, None, [*faixas, video])) == ""
     assert capturado["album"] == "Hurry Up Tomorrow"
     assert capturado["album_tracks"] == esperadas
-    assert capturado["album_track_count"] == len(faixas)
+    assert capturado["album_track_count"] == len(faixas) + 1
+    assert capturado["album_video_count"] == 1
 
 
 def test_no_credits_desliga_tracklist_mas_report_fica(tmp_path):

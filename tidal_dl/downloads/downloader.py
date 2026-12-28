@@ -2081,7 +2081,7 @@ class Downloader:
         resultado: Optional[tuple] = None
         captura = apple_links.iniciar_captura()
         try:
-            titulo_apple, faixas_apple, total_faixas_apple = preparar_album_apple(
+            titulo_apple, faixas_apple, total_faixas_apple, videos_apple = preparar_album_apple(
                 album.full_title, faixas, album.number_of_tracks
             )
             async with vigiar_async("buscando capa", servico="Apple", item=str(album.full_title or "")):
@@ -2102,6 +2102,7 @@ class Downloader:
                     track_number=(track.track_number or None) if track else None,
                     disc_number=(track.volume_number or None) if track else None,
                     album_track_count=total_faixas_apple,
+                    album_video_count=videos_apple,
                     reference_cover_url=cover_url(album.cover, 1280) or None,
                 )
             if url:

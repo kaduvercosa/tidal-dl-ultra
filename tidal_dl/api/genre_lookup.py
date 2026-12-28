@@ -67,7 +67,7 @@ async def _genero_apple(api: Any, album: Any, track: Any, faixas: Any) -> list[s
         getattr(api, "http", None),
         generos_por_capa=generos_por_capa,
     )
-    titulo_apple, faixas_apple, total_faixas_apple = preparar_album_apple(
+    titulo_apple, faixas_apple, total_faixas_apple, videos_apple = preparar_album_apple(
         album.full_title, faixas, album.number_of_tracks
     )
     url, _fonte, _motivo = await get_apple_hq_cover(
@@ -86,6 +86,7 @@ async def _genero_apple(api: Any, album: Any, track: Any, faixas: Any) -> list[s
         track_number=(track.track_number or None) if track else None,
         disc_number=(track.volume_number or None) if track else None,
         album_track_count=total_faixas_apple,
+        album_video_count=videos_apple,
         reference_cover_url=None,
     )
     return generos_validos([http.genero_da_capa(url)]) if url else []
