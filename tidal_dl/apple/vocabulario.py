@@ -32,7 +32,7 @@ def _vocabulario() -> VocabularioApple:
             env_modo="TIDAL_DL_APPLE_COVER_MATCH",
             env_erros="TIDAL_DL_APPLE_COVER_ERROS",
             pasta_config=_pasta_config,
-            env_diario="TIDAL_DL_DIARIO_ERROS",  # type: ignore[call-arg]
+            env_diario="TIDAL_DL_DIARIO_ERROS",
         )
     except TypeError:  # ultra-core 0.10.6 publicado, sem env_diario
         return VocabularioApple(

@@ -50,7 +50,16 @@ existente fica (só o manifesto de playback o traz, e retaguear não baixa
 Campo factual que a API devolve vazio/ausente (BPM, ISRC,
 BARCODE, COPYRIGHT, LABEL, DATE, totais, RELEASETYPE, MEDIATYPE, sorts,
 IDs, ReplayGain de faixa) NÃO apaga o valor existente: ausência
-preserva, só valor novo substitui -- igual ao qobuz. Remoção automática
+preserva, só valor novo substitui -- igual ao qobuz. Exceção de
+ordenação: ``TITLESORT``/``ALBUMSORT`` são cópia exata do
+``TITLE``/``ALBUM`` que fica no arquivo (API, ou local quando a API
+não traz título/álbum; na normalização local, o do arquivo) -- código
+antigo errado/duplicado ou só em representação velha
+(``TXXX:<campo>``/freeform) é corrigido/migrado, senão o player
+ordena pela letra errada (ex.: "Die" como artigo alemão) p/ sempre.
+Toggle de título ligado remove título e sort juntos; vazio nunca
+apaga o sort existente. ``--covers-only`` não toca em metadado, sort
+inclusive. Remoção automática
 só nos booleanos explícito/coletânea (ausência é o valor) e no ``YEAR``
 quando há ``DATE``. Sem mudança real de valor (e sem troca de capa) o
 arquivo não é regravado: o diff parte do que já está no arquivo e
@@ -120,7 +129,16 @@ from typing import Any, Mapping, Optional
 from tidal_dl import ui
 from tidal_dl.api.genre_lookup import GenreLookup, generos_validos
 from tidal_dl.auxiliares import executores
-from tidal_dl.tags.metadata import CAMPOS_BOOLEANOS, campos_desligados, vocabulario_tidal
+from tidal_dl.tags.metadata import (
+    CAMPOS_BOOLEANOS,
+    CAMPOS_ORDENACAO,
+    campos_desligados,
+    completar_sort_fonte_local,
+    estado_ordenacao,
+    gravar_tags_com_ordenacao,
+    snapshot_ordenacao,
+    vocabulario_tidal,
+)
 
 # Nome histórico interno; o mapa de toggles mora em metadata (download e
 # retroativo removem os mesmos campos de arquivo existente).
@@ -217,6 +235,8 @@ CAMPOS_DA_API = frozenset(
         "COMPILATION",
         "ARTISTSORT",
         "ALBUMARTISTSORT",
+        "TITLESORT",
+        "ALBUMSORT",
         "GENRE",
         "TIDALTRACKID",
         "TIDALALBUMID",
@@ -229,7 +249,7 @@ _RE_TRACK_URL = re.compile(r"tidal\.com/(?:browse/)?track/(\d+)")
 _RE_ALBUM_URL = re.compile(r"tidal\.com/(?:browse/)?album/(\d+)")
 
 
-def _opcoes(settings: Any, remover: frozenset = frozenset()):
+def _opcoes(settings: Any, remover: frozenset = frozenset(), *, preservar_desligados: bool = False):
     """``OpcoesTags`` do retroativo: remoção + link tags + multi-tags.
 
     Multi-tags desligado (padrão) passa ``multi_value_fields`` vazio,
@@ -247,12 +267,30 @@ def _opcoes(settings: Any, remover: frozenset = frozenset()):
     from tidal_dl.configuracao.settings import nomes_com_virgula  # noqa: PLC0415
 
     multi = bool(getattr(settings, "multi_value_tags", False))
+    if preservar_desligados:
+        # --covers-only preserva metadado (toggle de título não apaga
+        # TITLE/ALBUM/sort); a derivação de link segue ligada só p/ a
+        # tag Apple acompanhar o COMMENT na representação do formato
+        # (WXXX no MP3), com vocabulário reduzido na gravação -- link
+        # Tidal ativo gravado só em tag (sem COMMENT) não some, e link
+        # desativado por toggle sai (remover_chaves abaixo).
+        from tidal_dl.tags.metadata import vocabulario_tidal  # noqa: PLC0415
+
+        links_desligados = _campos_desligados(settings) & set(vocabulario_tidal().campos_link)
+        remover_chaves = frozenset(remover) | links_desligados
+    else:
+        remover_chaves = frozenset(remover) | _campos_desligados(settings)
     return OpcoesTags(
         multi_value_fields=CAMPOS_MULTI_VALOR_PADRAO if multi else frozenset(),
         nomes_com_virgula=frozenset(NOMES_COM_VIRGULA_PADRAO) | frozenset(nomes_com_virgula(settings)),
-        remover_chaves=frozenset(remover) | _campos_desligados(settings),
+        remover_chaves=remover_chaves,
         aplicar_link_tags=not getattr(settings, "no_link_tags", False),
     )
+
+
+def _snapshot(diario: Any, path: str, antes: dict) -> Any:
+    """Snapshot de undo com canônica mandando (ver snapshot_ordenacao)."""
+    return diario.snapshot(path, snapshot_ordenacao(path, antes))
 
 
 def resolve_mode(covers_only: bool = False, tags_only: bool = False) -> str:
@@ -433,13 +471,21 @@ def _preencher_info_local(resultado: ResultadoArquivo, antes: dict[str, list[str
     resultado.genero_fonte = "arquivo" if resultado.generos else ""
 
 
-def _dicionario_normalizacao(antes: dict[str, list[str]], settings: Any = None) -> dict[str, Any]:
+def _dicionario_normalizacao(
+    antes: dict[str, list[str]], settings: Any = None, fontes: Any = None, representacoes: Any = None
+) -> dict[str, Any]:
     """Dicionário a regravar: só campos conhecidos, prontos p/ normalizar.
 
     Campo multivalorado com UM valor vai como texto (``"A, B"``), não como
     lista: o núcleo grava sequência como está, e é o texto que ele quebra em
     valores múltiplos protegendo nomes com vírgula. Com vários valores, a
     lista vai como está (já é multivalorado de verdade).
+
+    ``TITLESORT``/``ALBUMSORT`` viram cópia exata do ``TITLE``/``ALBUM``
+    local (``fontes`` de ``estado_ordenacao``: canônica manda, sem ela
+    a última tag livre; sem ``fontes``, o dicionário ``antes``) --
+    código antigo errado sai; sem título/álbum local, o sort existente
+    fica como está (vazio nunca apaga) e só migra de representação.
 
     O ``GENRE`` é convertido de verdade conforme o ``multi_tags`` (é o
     desenho aprovado p/ offline/sem ID: nenhum gênero inventado, o
@@ -481,7 +527,103 @@ def _dicionario_normalizacao(antes: dict[str, list[str]], settings: Any = None) 
             dicionario[chave] = valores[0]
         else:
             dicionario[chave] = list(valores)
+    for campo_sort, campo_fonte in (("TITLESORT", "TITLE"), ("ALBUMSORT", "ALBUM")):
+        if fontes is not None:
+            fonte = str(fontes.get(campo_sort) or "")
+        else:
+            fonte = next((str(v).strip() for v in antes.get(campo_fonte, []) if str(v).strip()), "")
+        if fonte:
+            dicionario[campo_sort] = fonte
+            # Leitura comum funde canônica+legado: se o TITLE do
+            # ``antes`` veio da tag livre divergente, o final é o da
+            # canônica (o que o player vê) e o sort copia ele.
+            atual = next((str(v).strip() for v in antes.get(campo_fonte, []) if str(v).strip()), "")
+            if atual != fonte:
+                dicionario[campo_fonte] = fonte
+    # ARTISTSORT/ALBUMARTISTSORT: valor como está, mas da representação
+    # canônica quando ela existe -- a leitura comum funde canônica+
+    # legado e o legado divergente posterior sobrescrevia o nativo
+    # na migração (TSOP="Bowie, David" virando "David Bowie").
+    for campo, campo_artista in (("ARTISTSORT", "ARTIST"), ("ALBUMARTISTSORT", "ALBUMARTIST")):
+        canonicas, _velhas = (representacoes or {}).get(campo, ([], []))
+        if canonicas:
+            valores = [str(v) for grupo in canonicas for v in grupo]
+            # Um valor só vai como texto (igual ao laço principal) só
+            # quando o artista correspondente também vem unido com
+            # vírgula ("Ana, Bruno" separa com --multi-tags); chave de
+            # um artista só ("Beatles, The", artista "The Beatles")
+            # fica lista, senão o separador parte a chave em duas.
+            artista_unido = any("," in str(v) for v in antes.get(campo_artista, []))
+            dicionario[campo] = valores[0] if len(valores) == 1 and artista_unido else valores
     return dicionario
+
+
+def _fontes_e_representacoes(path: str, antes: dict, ext: str, conhecida: Any = None) -> tuple:
+    """(fontes, representações) de ordenação sem reler à toa.
+
+    Da pré-varredura quando ``conhecida`` (assinatura conferida por
+    quem chama); FLAC sai do ``antes`` (a chave Vorbis é a canônica,
+    sem representação velha); MP3/M4A leem as representações físicas
+    uma vez (a leitura comum funde canônica+legado).
+    """
+    if conhecida is not None:
+        return conhecida
+    if ext == ".flac":
+        fontes = {
+            campo: next((str(v).strip() for v in antes.get(fonte, []) if str(v).strip()), "")
+            for campo, fonte in (("TITLESORT", "TITLE"), ("ALBUMSORT", "ALBUM"))
+        }
+        representacoes: dict[str, tuple[list[list[str]], list[list[str]]]] = {
+            campo: ([list(antes[campo])] if antes.get(campo) else [], [])
+            for campo in (*CAMPOS_ORDENACAO, "TITLE", "ALBUM")
+        }
+        return fontes, representacoes
+    return estado_ordenacao(path)
+
+
+def _acrescentar_legado_ordenacao(
+    mudancas: list[str],
+    diffs: list,
+    representacoes: Any,
+    dicionario: dict[str, Any],
+    remover: frozenset = frozenset(),
+    settings: Any = None,
+) -> None:
+    """Diff da migração de legado que a leitura comum esconde.
+
+    Canônica já certa + ``TXXX:<campo>``/freeform velho (ou legado
+    sozinho com o texto certo) não aparece no antes x esperado --
+    sem esta linha o arquivo não regravava e o player continuava
+    lendo as duas representações. Só campo gravado/removido nesta
+    execução; valor já divergente tem a linha dele e não duplica.
+    """
+    from ultra_core.ui import DiffCampo  # noqa: PLC0415
+
+    desligados = _campos_desligados(settings)
+    for campo in CAMPOS_ORDENACAO:
+        _canonicas, velhas = (representacoes or {}).get(campo, ([], []))
+        if not velhas:
+            continue
+        if campo not in dicionario and campo not in remover and campo not in desligados:
+            continue
+        if any(mudanca.startswith(f"{campo}:") for mudanca in mudancas):
+            continue
+        valores_velhos = [str(v) for representacao in velhas for v in representacao]
+        bruto = dicionario.get(campo)
+        esperado = ""
+        if campo not in remover and campo not in desligados:
+            valores = bruto if isinstance(bruto, (list, tuple)) else [bruto]
+            esperado = next((str(v).strip() for v in valores if v and str(v).strip()), "")
+        mudancas.append(
+            f"{campo}: {_resumo(valores_velhos)} (legado) -> {_resumo([esperado] if esperado else None)}"
+        )
+        diffs.append(
+            DiffCampo(
+                campo,
+                antigos=[_resumo([valor]) for valor in valores_velhos],
+                novos=[_resumo([esperado])] if esperado else [],
+            )
+        )
 
 
 def _zero_tag(valor: Any) -> bool:
@@ -1002,6 +1144,7 @@ def processar_arquivo(
     calcular_replaygain: bool = False,
     replaygain_tolerante: bool = False,
     antes_conhecido: dict | None = None,
+    ordenacao_conhecida: Any = None,
 ) -> ResultadoArquivo:
     """Normalização local (sem rede) de um arquivo: lê, diffa e regrava.
 
@@ -1011,14 +1154,15 @@ def processar_arquivo(
     + padrão de preservação). Campo desligado por toggle ``no_*_tag``
     do config sai do arquivo (e conta como mudança).
     """
-    from ultra_core.tags import gravar_tags, ler_tags  # noqa: PLC0415
+    from ultra_core.tags import ler_tags  # noqa: PLC0415
 
     vocabulario = vocabulario_tidal()
     # Pré-varredura já leu (assinatura conferida por quem chama):
     # não reler o arquivo só p/ normalizar.
     antes = antes_conhecido if antes_conhecido is not None else ler_tags(path, vocabulario)
     ext = os.path.splitext(path)[1].lower()
-    dicionario = _dicionario_normalizacao(antes, settings)
+    fontes, representacoes = _fontes_e_representacoes(path, antes, ext, ordenacao_conhecida)
+    dicionario = _dicionario_normalizacao(antes, settings, fontes, representacoes)
     for chave in _campos_desligados(settings):
         dicionario.pop(chave, None)
     # Sentinela de gênero (None/Unknown/...) sai também offline; gênero
@@ -1039,12 +1183,15 @@ def processar_arquivo(
     )
     derivados, sidecars = _prever_derivados_letra(path, antes, dicionario, settings)
     dicionario.update(derivados)
-    mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings) + _sidecar_mudancas(sidecars)
+    mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings)
+    diffs = _diffs(antes, dicionario, ext, remover, settings=settings)
+    _acrescentar_legado_ordenacao(mudancas, diffs, representacoes, dicionario, remover, settings)
+    mudancas += _sidecar_mudancas(sidecars)
     resultado = ResultadoArquivo(
         path=path,
         rotulo=_rotulo(antes, path),
         mudancas=mudancas,
-        diffs=_diffs(antes, dicionario, ext, remover, settings=settings) + _sidecar_diffs(sidecars),
+        diffs=diffs + _sidecar_diffs(sidecars),
         fonte="local",
         replaygain_detalhe=replaygain_detalhe,
         gravado=bool(mudancas),
@@ -1053,7 +1200,9 @@ def processar_arquivo(
     if getattr(settings, "no_genre_tag", False):
         resultado.generos, resultado.genero_fonte = [], "removido"
     if not dry_run and mudancas:
-        gravar_tags(path, dicionario, capa=None, opcoes=_opcoes(settings, remover), vocabulario=vocabulario)
+        gravar_tags_com_ordenacao(
+            path, dicionario, capa=None, opcoes=_opcoes(settings, remover), vocabulario=vocabulario
+        )
         from tidal_dl.tags.comentario import restaurar_excedentes
 
         restaurar_excedentes(path, dicionario.get("COMMENT"), remover_link_tags=_campos_desligados(settings))
@@ -1079,6 +1228,7 @@ def _comentario_com_capa(
     capa_fonte: str,
     capa_bytes: bytes,
     linhas_apple: Any = (),
+    slots_apple: Any = None,
 ) -> str:
     """COMMENT com capa/links Apple trocados nos slots 05/06, no lugar.
 
@@ -1097,7 +1247,7 @@ def _comentario_com_capa(
         servico="Tidal",
         capa_embutida=_tamanho_legivel(len(capa_bytes)),
         capa=capa_fonte,
-        **_slots_apple(linhas_apple),
+        **(slots_apple if slots_apple is not None else _slots_apple(linhas_apple)),
     )
 
 
@@ -1621,9 +1771,10 @@ async def _processar_com_api(
     replaygain_tolerante: bool = False,
     antes_conhecido: dict | None = None,
     dimensoes_capas: list | None = None,
+    ordenacao_conhecida: Any = None,
 ) -> ResultadoArquivo:
     """Retagueia um arquivo pela API; sem ID identificável, normaliza local."""
-    from ultra_core.tags import gravar_tags, ler_tags  # noqa: PLC0415
+    from ultra_core.tags import ler_tags  # noqa: PLC0415
 
     vocabulario = vocabulario_tidal()
     # Tags da pré-varredura (assinatura conferida por quem chama):
@@ -1659,7 +1810,7 @@ async def _processar_com_api(
 
         async def _gravar_local() -> ResultadoArquivo:
             snap = (
-                await executores.rodar("pos", diario.snapshot, path, antes)
+                await executores.rodar("pos", _snapshot, diario, path, antes)
                 if diario is not None and not dry_run
                 else None
             )
@@ -1672,6 +1823,7 @@ async def _processar_com_api(
                 calcular_replaygain=calcular_replaygain,
                 replaygain_tolerante=replaygain_tolerante,
                 antes_conhecido=antes,
+                ordenacao_conhecida=ordenacao_conhecida,
             )
             if diario is not None and not dry_run:
                 await executores.rodar("pos", diario.record, snap)
@@ -1684,6 +1836,10 @@ async def _processar_com_api(
         return resultado
     album = await cache.album(album_id)
     ext = os.path.splitext(path)[1].lower()
+    # --covers-only não regrava metadado: nem lê representações.
+    fontes, representacoes = (
+        ({}, {}) if modo == "covers" else _fontes_e_representacoes(path, antes, ext, ordenacao_conhecida)
+    )
 
     # Lista de faixas do álbum: p/ a numeração contínua, p/ o
     # TRACKTOTAL por disco no multi (também sem contínua -- antes o
@@ -1795,25 +1951,36 @@ async def _processar_com_api(
         # (forçar a ordem canônica é do ``tags`` completo/offline).
         dicionario: dict[str, Any] = {}
         comentario = antes.get("COMMENT") or []
+        from tidal_dl.tags.comentario import valor_do_slot_comentario
+
+        slots_apple = _slots_apple(linhas_apple)
+        # Edição Apple mudou e a faixa não foi confirmada na nova: o
+        # link de faixa antigo sai (slot + tag) p/ não apontar p/ a
+        # edição velha com o álbum já na nova.
+        edicao_sem_faixa = bool(
+            slots_apple.get("album_apple")
+            and valor_do_slot_comentario(comentario, "album_apple")
+            and slots_apple["album_apple"] != valor_do_slot_comentario(comentario, "album_apple")
+            and "faixa_apple" not in slots_apple
+            and valor_do_slot_comentario(comentario, "faixa_apple")
+        )
+        if edicao_sem_faixa:
+            slots_apple = {**slots_apple, "faixa_apple": ""}
         if trocar:
             dicionario["COVER_SOURCE"] = capa_fonte
             dicionario["COMMENT"] = _comentario_com_capa(
-                "\n".join(comentario), capa_fonte, capa_bytes, linhas_apple
+                "\n".join(comentario), capa_fonte, capa_bytes, linhas_apple, slots_apple
             )
         elif linhas_apple:
-            from tidal_dl.tags.comentario import (
-                atualizar_comentario,
-                valor_do_slot_comentario,
-            )
+            from tidal_dl.tags.comentario import atualizar_comentario
 
-            slots_apple = _slots_apple(linhas_apple)
             # linhas_apple já vem mesclada com o que o arquivo tinha:
             # só é mudança se algum valor de slot 05 é novo de verdade.
             if any(
                 valor_do_slot_comentario(comentario, slot) != valor for slot, valor in slots_apple.items()
             ):
                 dicionario["COMMENT"] = atualizar_comentario(comentario, servico="Tidal", **slots_apple)
-        remover: frozenset = frozenset()
+        remover = frozenset({"APPLE_MUSIC_TRACK_URL"}) if edicao_sem_faixa and dicionario else frozenset()
         gravado = bool(dicionario or trocar)
         replaygain_detalhe = ""
     else:
@@ -1828,6 +1995,11 @@ async def _processar_com_api(
             capa_fonte=capa_fonte,
             linhas_apple=linhas_apple if modo == "both" else (),
             generos=generos_fonte,
+        )
+        # Sort exato do TITLE/ALBUM final: API manda; API sem
+        # título/álbum não apaga o local e o sort copia o local.
+        dicionario = completar_sort_fonte_local(
+            dicionario, fontes, frozenset(remover) | _campos_desligados(settings)
         )
         remover, replaygain_detalhe = _completar_replaygain_local(
             path,
@@ -1846,8 +2018,12 @@ async def _processar_com_api(
         for chave, valor in derivados.items():
             if chave in ("COMMENT", "LYRICS_LANG") or chave not in dicionario:
                 dicionario[chave] = valor
-    mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings) + _sidecar_mudancas(sidecars)
-    diffs = _diffs(antes, dicionario, ext, remover, settings=settings) + _sidecar_diffs(sidecars)
+    mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings)
+    diffs = _diffs(antes, dicionario, ext, remover, settings=settings)
+    if modo != "covers":
+        _acrescentar_legado_ordenacao(mudancas, diffs, representacoes, dicionario, remover, settings)
+    mudancas += _sidecar_mudancas(sidecars)
+    diffs += _sidecar_diffs(sidecars)
     if gravado is None:
         # Sem mudança real de valor e sem troca de capa, não regrava:
         # arquivo já correto fica intacto (nada de "regravado" à toa).
@@ -1917,15 +2093,36 @@ async def _processar_com_api(
     if not dry_run and gravado:
 
         async def _gravar_api() -> None:
-            snap = await executores.rodar("pos", diario.snapshot, path, antes) if diario is not None else None
+            snap = (
+                await executores.rodar("pos", _snapshot, diario, path, antes) if diario is not None else None
+            )
+            vocabulario_gravar = vocabulario
+            if modo == "covers":
+                # Derivação restrita aos links Apple: com o vocabulário
+                # completo o núcleo apaga tag de link Tidal que não está
+                # no COMMENT (podia ser o único identificador do arquivo).
+                from dataclasses import replace as _replace  # noqa: PLC0415
+
+                # Apple sempre (deriva/sincroniza) + link desativado
+                # (p/ o núcleo achar o WXXX e remover); link Tidal ativo
+                # fora do vocabulário = desconhecido preservado.
+                links_desligados = _campos_desligados(settings) & set(vocabulario.campos_link)
+                vocabulario_gravar = _replace(
+                    vocabulario,
+                    links=tuple(
+                        link
+                        for link in vocabulario.links
+                        if link[1].startswith("APPLE_MUSIC_") or link[1] in links_desligados
+                    ),
+                )
             await executores.rodar(
                 "pos",
-                gravar_tags,
+                gravar_tags_com_ordenacao,
                 path,
                 dicionario,
                 capa=capa_bytes,
-                opcoes=_opcoes(settings, remover),
-                vocabulario=vocabulario,
+                opcoes=_opcoes(settings, remover, preservar_desligados=modo == "covers"),
+                vocabulario=vocabulario_gravar,
             )
             from tidal_dl.tags.comentario import restaurar_excedentes
 
@@ -1934,7 +2131,12 @@ async def _processar_com_api(
                 restaurar_excedentes,
                 path,
                 dicionario.get("COMMENT"),
-                remover_link_tags=frozenset(remover) | _campos_desligados(settings),
+                remover_link_tags=(
+                    frozenset(remover) | (_campos_desligados(settings) & set(vocabulario.campos_link))
+                    if modo == "covers"
+                    else frozenset(remover) | _campos_desligados(settings)
+                ),
+                aplicar_link_tags=not getattr(settings, "no_link_tags", False),
             )
             if sidecars:
                 await executores.rodar("pos", _aplicar_derivados, path, settings)
@@ -2142,6 +2344,7 @@ class _ItemRetro:
     tags: dict = field(default_factory=dict)  # tags da pré-varredura
     assinatura: tuple | None = None  # (mtime_ns, tamanho) da pré-varredura
     dimensoes_capas: list | None = None  # dimensões das capas (bytes fora)
+    ordenacao: Any = None  # (fontes, representações) da pré-varredura
     track_id: Optional[int] = None
     album_id: Optional[int] = None
     disco: int = 999
@@ -2182,9 +2385,10 @@ async def _pre_varredura(files: list[str], cache: Any, workers: int, run_limited
     """
     vocabulario = vocabulario_tidal()
 
-    def _sondar_sync(path: str) -> tuple[dict, tuple | None, list]:
+    def _sondar_sync(path: str) -> tuple[dict, tuple | None, list, Any]:
         # Um parse: tags + dimensões das capas (bytes descartados p/
-        # não reter a capa de todos os arquivos em memória).
+        # não reter a capa de todos os arquivos em memória) + estado
+        # de ordenação (fontes/representações do mesmo objeto).
         from ultra_core.tags import dimensoes_imagem  # noqa: PLC0415
 
         from tidal_dl.tags.sessao import abrir_audio  # noqa: PLC0415
@@ -2192,12 +2396,13 @@ async def _pre_varredura(files: list[str], cache: Any, workers: int, run_limited
         info = os.stat(path)
         aberto = abrir_audio(path, vocabulario=vocabulario)
         dimensoes = [dimensoes_imagem(capa) for capa in aberto.capas]
-        return aberto.tags, (info.st_mtime_ns, info.st_size), dimensoes
+        ordenacao = estado_ordenacao(path, aberto.audio)
+        return aberto.tags, (info.st_mtime_ns, info.st_size), dimensoes, ordenacao
 
     async def sondar(ordem: int, path: str) -> _ItemRetro:
         item = _ItemRetro(path=path, ordem=ordem)
         try:
-            item.tags, item.assinatura, item.dimensoes_capas = await executores.rodar(
+            item.tags, item.assinatura, item.dimensoes_capas, item.ordenacao = await executores.rodar(
                 "scan", _sondar_sync, path
             )
         except Exception:
@@ -2436,6 +2641,11 @@ async def cmd_tags(
         incremental=bool(getattr(args, "incremental", False)),
         dry_run=dry,
         ui=ui,
+        # Checkpoint anterior ao TITLESORT/ALBUMSORT exato não prova
+        # arquivo feito: sem a geração, o --incremental pulava o já
+        # processado e o código de ordenação errado nunca corrigia.
+        # --covers-only não mexe em metadado: geração nenhuma.
+        geracao=None if modo == "covers" else "sort-exato",
     )
     files = list(iter_tag_files(root))
     pulados = 0
@@ -2619,12 +2829,14 @@ async def cmd_tags(
         # mudou desde lá (mtime+tamanho); mudou, o processamento relê.
         antes_conhecido: dict | None = None
         dimensoes_capas: list | None = None
+        ordenacao_conhecida: Any = None
         if item.assinatura is not None:
             try:
                 info = os.stat(path)
                 if (info.st_mtime_ns, info.st_size) == item.assinatura:
                     antes_conhecido = item.tags
                     dimensoes_capas = item.dimensoes_capas
+                    ordenacao_conhecida = item.ordenacao
             except OSError:
                 pass
         try:
@@ -2644,6 +2856,7 @@ async def cmd_tags(
                     replaygain_tolerante=replaygain_tolerante,
                     antes_conhecido=antes_conhecido,
                     dimensoes_capas=dimensoes_capas,
+                    ordenacao_conhecida=ordenacao_conhecida,
                 )
             elif modo == "covers":
                 # Só capas sem API: nenhuma tag é regravada e a capa
@@ -2668,7 +2881,7 @@ async def cmd_tags(
 
                 async def _gravar_offline() -> ResultadoArquivo:
                     snap = (
-                        await executores.rodar("pos", diario.snapshot, path, antes_conhecido)
+                        await executores.rodar("pos", _snapshot, diario, path, antes_conhecido)
                         if diario is not None and not dry
                         else None
                     )
@@ -2681,6 +2894,7 @@ async def cmd_tags(
                         calcular_replaygain=calcular_replaygain,
                         replaygain_tolerante=replaygain_tolerante,
                         antes_conhecido=antes_conhecido,
+                        ordenacao_conhecida=ordenacao_conhecida,
                     )
                     if diario is not None and not dry:
                         await executores.rodar("pos", diario.record, snap)

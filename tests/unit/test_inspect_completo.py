@@ -50,9 +50,11 @@ def flac_minimo(caminho, tags=None):
 
 TAGS_COMPLETAS = {
     "TITLE": "Um",
+    "TITLESORT": "Um",
     "ARTIST": "Art",
     "ALBUMARTIST": "Art",
     "ALBUM": "Alb",
+    "ALBUMSORT": "Alb",
     "TRACKNUMBER": "1",
     "TRACKTOTAL": "1",
     "DISCNUMBER": "1",

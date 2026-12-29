@@ -42,6 +42,28 @@ gravado só é convertido conforme o `multi_tags` (quebra `"Rock, Pop"`
 em valores com a opção ligada, junta os valores com ela desligada) e
 não há painel nem busca.
 
+## Ordenação exata (TITLESORT/ALBUMSORT)
+
+Na master não lançada (PyPI segue 0.6.1; esta página só publica após
+o lançamento), `TITLESORT`/`ALBUMSORT` são cópia exata do
+`TITLE`/`ALBUM` que fica no arquivo, sem código de ordenação próprio:
+player que trata palavra inicial como artigo (ex.: "Die On This
+Hill" na letra O) ordena pela letra real. Vale no `tags` pela API e
+na normalização local/offline/sem ID, em FLAC, MP3 (`TSOT`/`TSOA`) e
+M4A (`sonm`/`soal`); código antigo errado/duplicado ou só em
+representação legada (`TXXX:<campo>`/freeform) é corrigido/migrado,
+o legado sai e a segunda execução não muda nada. API sem
+título/álbum não apaga o local: o sort copia o título/álbum do
+arquivo, e vazio nunca apaga o sort existente. Toggle
+`no_track_title_tag`/`no_album_title_tag` remove título/álbum e o
+sort junto; `ARTISTSORT`/`ALBUMARTISTSORT` seguem como sempre (só a
+representação legada deles migra/sai). `--dry-run` mostra a correção
+e a migração de legado sem gravar, `--undo` restaura o valor de
+antes e checkpoint `--incremental`/`--resume` anterior a esta
+correção não pula arquivo já processado. `--covers-only` não toca
+em metadado, sort inclusive. O download (inclusive existente
+completado e `--tag-only`) e o vídeo MP4 gravam o mesmo sort exato.
+
 ## COMMENT com endereço fixo
 
 Cada parte do COMMENT mora num slot que nunca muda (01 ORIGEM,

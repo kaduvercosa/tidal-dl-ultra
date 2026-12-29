@@ -128,8 +128,10 @@ def _tags(path, *, ganho="0.0 dB", pico="0.0"):
         path,
         {
             "TITLE": "Faixa",
+            "TITLESORT": "Faixa",
             "ARTIST": "Artista",
             "ALBUM": "Álbum",
+            "ALBUMSORT": "Álbum",
             "TRACKNUMBER": "1",
             "TIDALTRACKID": "123",
             "TIDALALBUMID": "999",

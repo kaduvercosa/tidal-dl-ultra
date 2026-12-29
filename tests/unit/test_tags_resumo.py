@@ -199,7 +199,11 @@ def test_tags_converge_sem_regravar_cover_source(tmp_path, capsys, monkeypatch):
 
 def test_normalizacao_local_sem_mudanca_nao_regrava(tmp_path):
     path = _flac_minimo(tmp_path / "a.flac")
-    gravar_tags(path, {"TITLE": "Faixa", "COVER_SOURCE": "Apple/iTunes"}, vocabulario=vocabulario_tidal())
+    gravar_tags(
+        path,
+        {"TITLE": "Faixa", "TITLESORT": "Faixa", "COVER_SOURCE": "Apple/iTunes"},
+        vocabulario=vocabulario_tidal(),
+    )
     bytes_antes = Path(path).read_bytes()
     resultado = processar_arquivo(path)
     assert resultado.mudancas == []

@@ -1708,9 +1708,11 @@ def abrir_link_do_arquivo(caminho: str, destino: str, abridor: Any = None) -> in
 # stream (COMMENT/letra/ReplayGain dependem da entrega; ficam fora).
 _CAMPOS_COMPARAVEIS = (
     "TITLE",
+    "TITLESORT",
     "ARTIST",
     "ALBUMARTIST",
     "ALBUM",
+    "ALBUMSORT",
     "TRACKNUMBER",
     "TRACKTOTAL",
     "DISCNUMBER",
