@@ -5360,7 +5360,7 @@ class Downloader:
                     )
                 )
 
-        qualidade = agregado.texto_resumo()
+        qualidade = agregado.linhas_resumo()
         # Diagnóstico em frase única, sem repetir grupo + exemplo igual;
         # o ajuste automático entra na mesma frase.
         frases = []

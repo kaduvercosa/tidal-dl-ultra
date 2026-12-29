@@ -377,3 +377,24 @@ def test_album_misto_existente_agrupa_sem_teto_do_catalogo(tmp_path, capsys):
     payload = sentinel.read_sentinel(res2.folder)
     assert payload["quality"]["misto"] is True
     assert [(g["bit_depth"], g["faixas"]) for g in payload["quality"]["grupos"]] == [(24, 2), (16, 2)]
+
+
+def test_resumo_qualidade_mista_escalonada_larguras(capsys):
+    """Árvore escalonada indentada em 79/60/48/40/37, sem corte."""
+    from tidal_dl import ui
+
+    grupos = ("FLAC 24bit/96kHz · 10 faixas", "FLAC 16bit/44,1kHz · 5 faixas")
+    try:
+        for largura in (79, 60, 48, 40, 37):
+            ui.configure(quiet=False, verbose=False, color=False, largura=largura)
+            ui.summary_downloads("DO ÁLBUM", "Alb", 15, 15, qualidade=grupos)
+            out = capsys.readouterr().out
+            assert "Qualidade entregue:" in out
+            assert "   ├─ FLAC 24bit/96kHz" in out
+            assert "   └─ FLAC 16bit/44,1kHz" in out
+            assert "Máx." not in out
+            assert "\n\n\n" not in out
+            for linha in out.splitlines():
+                assert len(linha) <= largura, (largura, linha)
+    finally:
+        ui.configure(quiet=False, verbose=False, color=None, largura=None)
