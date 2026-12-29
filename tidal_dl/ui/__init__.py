@@ -510,6 +510,10 @@ def summary(*args: Any, **kwargs: Any) -> None:
         return
     grupos = _qualidade_escalonada(kwargs.get("qualidade", ""))
     if grupos is None:
+        qualidade = kwargs.get("qualidade", "")
+        if isinstance(qualidade, (list, tuple)):
+            # Grupo único: frase inline, nunca repr de tupla.
+            kwargs = {**kwargs, "qualidade": str(qualidade[0]) if qualidade else ""}
         _term.summary(*args, **kwargs)
         return
     # Mesmo caminho do núcleo, só a seção de qualidade escalonada.
@@ -551,6 +555,9 @@ def summary_downloads(*args: Any, **kwargs: Any) -> None:
         return
     grupos = _qualidade_escalonada(kwargs.get("qualidade", ""))
     if grupos is None:
+        qualidade = kwargs.get("qualidade", "")
+        if isinstance(qualidade, (list, tuple)):
+            kwargs = {**kwargs, "qualidade": str(qualidade[0]) if qualidade else ""}
         _term.summary_downloads(*args, **kwargs)
         return
     kind, name, success, total = args[:4]

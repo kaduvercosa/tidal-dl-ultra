@@ -398,3 +398,16 @@ def test_resumo_qualidade_mista_escalonada_larguras(capsys):
                 assert len(linha) <= largura, (largura, linha)
     finally:
         ui.configure(quiet=False, verbose=False, color=None, largura=None)
+
+
+def test_resumo_qualidade_uniforme_sem_pontuacao_de_tupla(capsys):
+    from tidal_dl import ui
+
+    try:
+        ui.configure(quiet=False, verbose=False, color=False, largura=60)
+        ui.summary_downloads("DO ÁLBUM", "Alb", 2, 2, qualidade=("FLAC 24bit/96kHz · 2 faixas",))
+        out = capsys.readouterr().out
+        assert "Qualidade entregue: FLAC 24bit/96kHz · 2 faixas" in out
+        assert "('" not in out and "',)" not in out
+    finally:
+        ui.configure(quiet=False, verbose=False, color=None, largura=None)
