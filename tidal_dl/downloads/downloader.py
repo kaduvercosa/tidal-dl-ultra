@@ -1163,6 +1163,7 @@ class Downloader:
         # Diário de erros que aprende (preguiçoso: só resolve a pasta
         # de config no primeiro download).
         self._diario: Any = None
+        self._diario_tarefas: set = set()
 
     def _diario_erros(self) -> Any:
         if self._diario is None:
@@ -1178,18 +1179,28 @@ class Downloader:
         vira só registro no log (motivo nomeado, sem segredo) e a
         tentativa acontece igual, na qualidade pedida -- pular
         esconderia erro novo e rebaixar trocaria qualidade sem ordem.
+        A consulta roda em segundo plano: esperar o executor aqui
+        reordenava as linhas ``Baixando:`` do paralelo (devin/CI).
         """
         if not chave:
             return
         diario = self._diario_erros()
-        decisao = await executores.rodar("pos", diario.decisao, "download", "tidal", chave)
-        if decisao.acao != "tentar":
-            logger.debug(
-                "Diário de erros: download já falhou %sx (%s: %s); tentando mesmo assim",
-                decisao.vezes,
-                decisao.tipo or "falha",
-                decisao.motivo or "sem resposta",
-            )
+        if getattr(diario, "desligado", False):
+            return
+
+        async def consultar() -> None:
+            decisao = await executores.rodar("pos", diario.decisao, "download", "tidal", chave)
+            if decisao.acao != "tentar":
+                logger.debug(
+                    "Diário de erros: download já falhou %sx (%s: %s); tentando mesmo assim",
+                    decisao.vezes,
+                    decisao.tipo or "falha",
+                    decisao.motivo or "sem resposta",
+                )
+
+        tarefa = asyncio.ensure_future(consultar())
+        self._diario_tarefas.add(tarefa)
+        tarefa.add_done_callback(self._diario_tarefas.discard)
 
     async def _diario_registrar_download(self, chave: str, resultado: TrackResult) -> None:
         """Aprende com o desfecho: sucesso limpa, falha temporária anota.
@@ -1202,6 +1213,8 @@ class Downloader:
         if not chave or resultado.skipped:
             return
         diario = self._diario_erros()
+        if getattr(diario, "desligado", False):
+            return
 
         def anotar() -> None:
             if resultado.success:
