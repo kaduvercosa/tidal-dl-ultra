@@ -156,17 +156,21 @@ CAMPOS_ORDENACAO = ("TITLESORT", "ALBUMSORT", "ARTISTSORT", "ALBUMARTISTSORT")
 # TITLE/ALBUM entram na limpeza de legado: TXXX:TITLE/freeform ao lado
 # do TIT2/©nam divergente fazia a leitura comum fundir os dois e o
 # retroativo regravar p/ sempre (diff fantasma, sem idempotência).
-CAMPOS_LEGADO_LIMPAR = CAMPOS_ORDENACAO + (
-    "TITLE",
-    "ALBUM",
-    # Link tag explícita em MP3/M4A vira TXXX/freeform; remover pelo
-    # vocabulário só acha o WXXX -- a representação velha sai aqui.
-    "TIDAL_TRACK_URL",
-    "TIDAL_ALBUM_URL",
-    "TIDAL_ARTIST_URL",
-    "APPLE_MUSIC_TRACK_URL",
-    "APPLE_MUSIC_ALBUM_URL",
+# Link tag explícita em MP3/M4A vira TXXX/freeform; remover pelo
+# vocabulário só acha o WXXX -- a representação velha sai na limpeza,
+# mas só em remoção explícita: gravar a link tag é gravar o próprio
+# TXXX/freeform, e limpar depois apagaria o que acabou de gravar
+# (undo restaurando URL só em tag).
+CAMPOS_LINK = frozenset(
+    {
+        "TIDAL_TRACK_URL",
+        "TIDAL_ALBUM_URL",
+        "TIDAL_ARTIST_URL",
+        "APPLE_MUSIC_TRACK_URL",
+        "APPLE_MUSIC_ALBUM_URL",
+    }
 )
+CAMPOS_LEGADO_LIMPAR = CAMPOS_ORDENACAO + ("TITLE", "ALBUM") + tuple(CAMPOS_LINK)
 _FONTE_ORDENACAO = {"TITLESORT": "TITLE", "ALBUMSORT": "ALBUM"}
 _QUADROS_ORDENACAO_MP3 = {
     "TITLESORT": "TSOT",
@@ -457,8 +461,11 @@ def gravar_tags_com_ordenacao(
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
     gravar_tags(path, tags, capa=capa, opcoes=opcoes, vocabulario=vocabulario)
-    campos = {str(chave).upper() for chave in tags}
-    campos |= {str(chave).upper() for chave in getattr(opcoes, "remover_chaves", ()) or ()}
+    gravados = {str(chave).upper() for chave in tags}
+    removidos = {str(chave).upper() for chave in getattr(opcoes, "remover_chaves", ()) or ()}
+    # Link gravado explicitamente é o próprio TXXX/freeform: só limpa
+    # em remoção explícita, nunca logo após gravar.
+    campos = (gravados - CAMPOS_LINK) | removidos
     limpar_legado_ordenacao(path, campos)
 
 

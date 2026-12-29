@@ -967,3 +967,50 @@ def test_covers_only_remove_link_desativado_e_preserva_ativo(tmp_path, monkeypat
         assert "TIDAL_ALBUM_URL" not in lidas, nome
         assert not [v for k, v in lidas.items() if "ÁLBUM" in k], nome
         assert any("tidal.com/track/123" in v[0] for v in lidas.values() if v), nome
+
+
+def test_undo_preserva_link_so_em_tag_mp3_m4a(tmp_path, monkeypatch):
+    """Devin #192: undo não apaga TIDAL_TRACK_URL gravada só em tag
+    (TXXX/freeform) em MP3/M4A."""
+    from tidal_dl.apple import links as apple_links
+
+    monkeypatch.setattr(apple_links, "linhas_para", lambda album_id, item, comentario=None: [])
+
+    async def buscador(album, track):
+        return _png_capa(), "Apple/iTunes", None
+
+    for nome, fabrica in (("a.mp3", _mp3), ("b.m4a", _m4a)):
+        pasta = tmp_path / nome.split(".")[0]
+        pasta.mkdir()
+        caminho = fabrica(pasta / nome)
+        gravar_tags(
+            caminho,
+            {
+                "TITLE": TITULO,
+                "TITLESORT": TITULO,
+                "TIDALTRACKID": "123",
+                "TIDAL_TRACK_URL": "https://tidal.com/track/123",
+            },
+            opcoes=OpcoesTags(aplicar_link_tags=False),
+            vocabulario=md.vocabulario_tidal(),
+        )
+        cfg = str(pasta / "cfg")
+        assert (
+            asyncio.run(
+                cmd_tags(
+                    _args(DIR=str(pasta), covers_only=True, force_covers=True),
+                    directory=str(pasta),
+                    settings=TidalDLSettings(),
+                    api=_ApiFalsa(),
+                    buscador_capa=buscador,
+                    journal_base=cfg,
+                )
+            )
+            == 0
+        )
+        assert (
+            asyncio.run(cmd_tags(_args(DIR=str(pasta), undo="last"), directory=str(pasta), journal_base=cfg))
+            == 0
+        )
+        lidas = ler_tags(caminho)
+        assert any("tidal.com/track/123" in v[0] for v in lidas.values() if v), nome
