@@ -269,13 +269,11 @@ def _opcoes(settings: Any, remover: frozenset = frozenset(), *, preservar_deslig
     multi = bool(getattr(settings, "multi_value_tags", False))
     if preservar_desligados:
         # --covers-only preserva metadado (toggle de título não apaga
-        # TITLE/ALBUM/sort), mas a derivação de link segue ligada p/ a
+        # TITLE/ALBUM/sort); a derivação de link segue ligada só p/ a
         # tag Apple acompanhar o COMMENT na representação do formato
-        # (WXXX no MP3); só link desativado por toggle bloqueia/sai.
-        from tidal_dl.tags.metadata import vocabulario_tidal  # noqa: PLC0415
-
-        links_desligados = _campos_desligados(settings) & set(vocabulario_tidal().campos_link)
-        remover_chaves = frozenset(remover) | links_desligados
+        # (WXXX no MP3), com vocabulário reduzido a Apple na gravação
+        # -- link Tidal gravado só em tag (sem COMMENT) não some.
+        remover_chaves = frozenset(remover)
     else:
         remover_chaves = frozenset(remover) | _campos_desligados(settings)
     return OpcoesTags(
@@ -2094,6 +2092,17 @@ async def _processar_com_api(
             snap = (
                 await executores.rodar("pos", _snapshot, diario, path, antes) if diario is not None else None
             )
+            vocabulario_gravar = vocabulario
+            if modo == "covers":
+                # Derivação restrita aos links Apple: com o vocabulário
+                # completo o núcleo apaga tag de link Tidal que não está
+                # no COMMENT (podia ser o único identificador do arquivo).
+                from dataclasses import replace as _replace  # noqa: PLC0415
+
+                vocabulario_gravar = _replace(
+                    vocabulario,
+                    links=tuple(link for link in vocabulario.links if link[1].startswith("APPLE_MUSIC_")),
+                )
             await executores.rodar(
                 "pos",
                 gravar_tags_com_ordenacao,
@@ -2101,7 +2110,7 @@ async def _processar_com_api(
                 dicionario,
                 capa=capa_bytes,
                 opcoes=_opcoes(settings, remover, preservar_desligados=modo == "covers"),
-                vocabulario=vocabulario,
+                vocabulario=vocabulario_gravar,
             )
             from tidal_dl.tags.comentario import restaurar_excedentes
 

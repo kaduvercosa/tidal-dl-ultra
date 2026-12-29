@@ -881,3 +881,42 @@ def test_covers_only_edicao_apple_sem_faixa_remove_link_faixa(tmp_path, monkeypa
     assert lidas["APPLE_MUSIC_ALBUM_URL"] == ["https://music.apple.com/album/9"]
     assert "APPLE_MUSIC_TRACK_URL" not in lidas
     assert "song/8" not in lidas["COMMENT"][0] and "album/9" in lidas["COMMENT"][0]
+
+
+def test_covers_only_preserva_link_tidal_so_em_tag(tmp_path, monkeypatch):
+    """Devin #192: TIDAL_TRACK_URL sem COMMENT (único ID) não some na
+    troca de capa."""
+    caminho = _flac(tmp_path / "a.flac")
+    gravar_tags(
+        caminho,
+        {
+            "TITLE": TITULO,
+            "TITLESORT": TITULO,
+            "TIDAL_TRACK_URL": "https://tidal.com/track/123",
+        },
+        opcoes=OpcoesTags(aplicar_link_tags=False),
+        vocabulario=md.vocabulario_tidal(),
+    )
+    from tidal_dl.apple import links as apple_links
+
+    monkeypatch.setattr(apple_links, "linhas_para", lambda album_id, item, comentario=None: [])
+
+    async def buscador(album, track):
+        return _png_capa(), "Apple/iTunes", None
+
+    assert (
+        asyncio.run(
+            cmd_tags(
+                _args(DIR=str(tmp_path), covers_only=True, force_covers=True),
+                directory=str(tmp_path),
+                settings=TidalDLSettings(),
+                api=_ApiFalsa(),
+                buscador_capa=buscador,
+                journal_base=str(tmp_path / "cfg"),
+            )
+        )
+        == 0
+    )
+    lidas = ler_tags(caminho)
+    assert lidas["TIDAL_TRACK_URL"] == ["https://tidal.com/track/123"]
+    assert lidas["COVER_SOURCE"] == ["Apple/iTunes"]
