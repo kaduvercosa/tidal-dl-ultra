@@ -246,7 +246,20 @@ def _gravar_bytes_atomico(pasta: str, destino: str, dados: bytes, nome: str) -> 
             remove_quiet(temporario)
             return False
         except OSError:
-            os.replace(temporario, destino)
+            # Volume sem hardlink (devin #191): criação exclusiva e
+            # cópia -- replace sobrescreveria capa/canvas personalizado
+            # que aparecesse na corrida. Falha no meio apaga só o que
+            # esta chamada criou.
+            try:
+                with open(destino, "xb") as fh:
+                    fh.write(dados)
+            except FileExistsError:
+                remove_quiet(temporario)
+                return False
+            except BaseException:
+                remove_quiet(destino)
+                raise
+            remove_quiet(temporario)
         else:
             remove_quiet(temporario)
     except BaseException:
@@ -267,12 +280,16 @@ def _limpar_temporarios(raizes: Iterable[str], prefixo: str) -> None:
 
 
 def _gravar_json_atomico(caminho: str, dados: Any) -> None:
-    """JSON atômico (temporário + replace); roda fora do laço."""
-    temporario = caminho + f".tmp-{os.getpid()}-{threading.get_ident()}"
+    """JSON atômico (temporário + replace); roda fora do laço.
+
+    Symlink do dono é preservado: grava no destino real dele.
+    """
+    destino = os.path.realpath(caminho) if os.path.islink(caminho) else caminho
+    temporario = destino + f".tmp-{os.getpid()}-{threading.get_ident()}"
     try:
         with open(temporario, "w", encoding="utf-8") as fh:
             json.dump(dados, fh, ensure_ascii=False, indent=2)
-        os.replace(temporario, caminho)
+        os.replace(temporario, destino)
     except BaseException:
         remove_quiet(temporario)
         raise
@@ -2247,8 +2264,12 @@ class Downloader:
             if album.id in self._apple_cache:
                 return self._apple_cache[album.id]
             try:
+                # Folga sobre o teto interno (busca+transferência já
+                # limitados e registrados no diário em _capa_apple_buscar):
+                # o corte externo é só rede de segurança, não a regra.
                 return await asyncio.wait_for(
-                    self._capa_apple_buscar(album, track, faixas), timeout=PRAZO_CAPA_APPLE_S
+                    self._capa_apple_buscar(album, track, faixas),
+                    timeout=PRAZO_CAPA_APPLE_S + 10,
                 )
             except asyncio.TimeoutError:
                 # Desiste de vez neste álbum: as faixas não repetem a busca.
@@ -2260,6 +2281,7 @@ class Downloader:
         self, album: Album, track: Optional[Track] = None, faixas: Optional[list] = None
     ) -> Optional[tuple]:
         resultado: Optional[tuple] = None
+        limite = time.monotonic() + PRAZO_CAPA_APPLE_S
         captura = apple_links.iniciar_captura()
         try:
             titulo_apple, faixas_apple, total_faixas_apple, videos_apple = preparar_album_apple(
@@ -2290,13 +2312,42 @@ class Downloader:
                     album_track_count=total_faixas_apple,
                     album_video_count=videos_apple,
                     reference_cover_url=cover_url(album.cover, 1280) or None,
-                    prazo_s=PRAZO_CAPA_APPLE_S,
+                    prazo_s=max(0.0, limite - time.monotonic()),
                     fallback_capa="tidal",
                 )
             if url:
-                dados = await self._baixar_capa_apple(url)
+                # Sucesso só com os bytes (devin #191): URL válida sem
+                # transferência dentro do teto é falha aprendida, com
+                # fallback Tidal nomeado -- não limpa penalidade à toa.
+                from tidal_dl.apple.cover import registrar_diario_capa
+                from tidal_dl.nucleo.diario import diario_tidal
+
+                identidade = {
+                    "upc": album.upc or None,
+                    "isrc": track.isrc if track else None,
+                    "artist": album.album_artist,
+                    "album": titulo_apple,
+                    "track_title": track.full_title if track else None,
+                    "fallback_capa": "tidal",
+                }
+                restante = limite - time.monotonic()
+                dados = None
+                if restante > 0:
+                    try:
+                        dados = await asyncio.wait_for(self._baixar_capa_apple(url), timeout=restante)
+                    except (asyncio.TimeoutError, TimeoutError):
+                        dados = None
                 if dados:
                     resultado = (dados, COVER_SOURCE_APPLE)
+                    await registrar_diario_capa(diario_tidal(), identidade, sucesso=True)
+                else:
+                    await registrar_diario_capa(
+                        diario_tidal(),
+                        identidade,
+                        sucesso=False,
+                        motivo=(f"transferência da capa Apple excedeu o prazo de {PRAZO_CAPA_APPLE_S:g}s"),
+                    )
+                    logger.debug("Capa Apple sem bytes p/ %s; usando a do Tidal", album.id)
             elif _motivo:
                 # Fallback nomeado no log; na tela, a origem real sai
                 # uma vez ("Capa salva · Tidal"), igual ao qobuz.

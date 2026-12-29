@@ -67,7 +67,7 @@ def test_capa_apple_lenta_dentro_do_teto_entrega_e_fora_cai(tmp_path, monkeypatc
     album = run(sc.api.get_album(10))
 
     async def busca_lenta(**kwargs):
-        assert kwargs["prazo_s"] == dl_mod.PRAZO_CAPA_APPLE_S
+        assert 0 < kwargs["prazo_s"] <= dl_mod.PRAZO_CAPA_APPLE_S
         assert kwargs["fallback_capa"] == "tidal"
         await asyncio.sleep(0.2)
         return "https://apple/capa.jpg", "Apple/iTunes", None
@@ -491,3 +491,110 @@ def test_cancelamento_na_escrita_nao_deixa_parcial(tmp_path, monkeypatch):
     run(cenario())
     assert (tmp_path / "album" / "cover.jpg").read_bytes() == b"\xff\xd8capa-inteira"
     assert not list(tmp_path.rglob("*.tmp-*"))
+
+
+def test_devin191_diario_nao_move_pasta_nem_quebra_symlink(tmp_path, monkeypatch):
+    from tidal_dl.nucleo.diario import chave_segura
+
+    monkeypatch.delenv("TIDAL_DL_DIARIO_ERROS", raising=False)
+    monkeypatch.delenv("ULTRA_DIARIO_ERROS", raising=False)
+    pasta = tmp_path / "Music"
+    pasta.mkdir()
+    (pasta / "faixa.flac").write_bytes(b"x")
+    from tidal_dl.nucleo.diario import diario_tidal
+
+    monkeypatch.setenv("TIDAL_DL_DIARIO_ERROS", str(pasta))
+    diario = diario_tidal()
+    chave = chave_segura("faixa-1")
+    assert diario.decisao("download", "tidal", chave).acao == "tentar"
+    diario.registrar_falha("download", "tidal", chave, tipo="rede", motivo="503")
+    assert pasta.is_dir() and (pasta / "faixa.flac").exists()
+    assert not (tmp_path / "Music.corrompido").exists()
+
+    real = tmp_path / "real.json"
+    link = tmp_path / "diario_erros.json"
+    link.symlink_to(real)
+    monkeypatch.setenv("TIDAL_DL_DIARIO_ERROS", str(link))
+    diario = diario_tidal()
+    assert diario.registrar_falha("download", "tidal", chave, tipo="rede", motivo="503")
+    assert link.is_symlink() and json.loads(real.read_text(encoding="utf-8"))["entradas"]
+
+
+def test_devin191_sem_hardlink_nao_sobrescreve_existente(tmp_path, monkeypatch):
+    import os as _os
+
+    import tidal_dl.downloads.downloader as dl_mod
+
+    pasta = tmp_path / "album"
+    pasta.mkdir()
+    destino = pasta / "canvas.mp4"
+
+    def link_sem_suporte(origem, alvo):
+        # Personalizado aparece na corrida e o volume não tem hardlink.
+        destino.write_bytes(b"do-dono")
+        raise OSError(95, "Operation not supported")
+
+    monkeypatch.setattr(_os, "link", link_sem_suporte)
+    assert not dl_mod._gravar_bytes_atomico(str(pasta), str(destino), b"novo", "canvas.mp4")
+    assert destino.read_bytes() == b"do-dono"
+    assert not list(tmp_path.rglob("*.tmp-*"))
+
+
+def test_devin191_segunda_busca_respeita_prazo_reduzido(tmp_path, monkeypatch):
+    import tidal_dl.apple.cover as cover_mod
+    from tidal_dl.nucleo.diario import DiarioErros, chave_segura
+
+    monkeypatch.delenv("TIDAL_DL_DIARIO_ERROS", raising=False)
+    monkeypatch.delenv("ULTRA_DIARIO_ERROS", raising=False)
+    diario = DiarioErros(caminho=str(tmp_path / "diario_erros.json"), env="TIDAL_DL_DIARIO_ERROS")
+    chave = chave_segura(None, None, "Art", "Alb", None)
+    diario.registrar_falha("capa_apple", "apple", chave, tipo="prazo", motivo="timeout", prazo_s=30.0)
+    recebidos = {}
+
+    async def nucleo(*args, prazo_s=None, diario=None, fallback_capa="", **kwargs):
+        recebidos["prazo_s"] = prazo_s
+        return None, None, "sem candidata"
+
+    monkeypatch.setattr(cover_mod._nucleo, "get_apple_hq_cover", nucleo)
+    run(cover_mod.get_apple_hq_cover(artist="Art", album="Alb", diario=diario))
+    assert recebidos["prazo_s"] == 15.0
+
+
+def test_devin191_transferencia_capa_vencida_aprende(tmp_path, monkeypatch):
+    import tidal_dl.downloads.downloader as dl_mod
+    from tidal_dl.nucleo.diario import DiarioErros
+
+    caminho = str(tmp_path / "diario_erros.json")
+    monkeypatch.setenv("TIDAL_DL_DIARIO_ERROS", caminho)
+    monkeypatch.delenv("ULTRA_DIARIO_ERROS", raising=False)
+    monkeypatch.setattr(dl_mod, "PRAZO_CAPA_APPLE_S", 0.05)
+
+    async def busca(**kwargs):
+        return "https://apple/capa.jpg", "Apple/iTunes", None
+
+    async def transferencia_lenta(url):
+        await asyncio.sleep(30)
+
+    sc = Scenario(tmp_path, tracks=1, og_cover=True)
+    dl = sc.downloader()
+    album = run(sc.api.get_album(10))
+    monkeypatch.setattr(dl_mod, "get_apple_hq_cover", busca)
+    monkeypatch.setattr(dl, "_baixar_capa_apple", transferencia_lenta)
+    assert run(dl._capa_apple(album)) is None
+    diario = DiarioErros(caminho=caminho, env="TIDAL_DL_DIARIO_ERROS")
+    entradas = diario.listar()
+    assert any(
+        e["operacao"] == "capa_apple" and e["fallback"] == "tidal" and e["tipo"] == "prazo" for e in entradas
+    )
+
+
+def test_devin191_scan_preserva_symlink_do_relatorio(tmp_path):
+    from tidal_dl import library_cmd as lc
+
+    real = tmp_path / "real.json"
+    real.write_text("{}", encoding="utf-8")
+    link = tmp_path / "relatorio.json"
+    link.symlink_to(real)
+    lc._gravar_relatorio_json(str(link), {"ok": True})
+    assert link.is_symlink()
+    assert json.loads(real.read_text(encoding="utf-8")) == {"ok": True}

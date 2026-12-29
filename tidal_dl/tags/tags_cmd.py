@@ -1483,24 +1483,33 @@ async def _buscar_capa_apple(
     if not url:
         return None, None, motivo or "nenhum candidato passou pelos filtros", "not_found"
     restante = limite - _time.monotonic()
-    if restante <= 0:
-        return (
-            None,
-            None,
-            f"busca de capa Apple excedeu o prazo de {PRAZO_BUSCA_CAPA_APPLE_S:g}s",
-            "download_failed",
-        )
-    try:
-        dados = await asyncio.wait_for(
-            baixar_capa_apple_cascata(http, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES),
-            timeout=restante,
-        )
-    except (asyncio.TimeoutError, TimeoutError):
-        return (
-            None,
-            None,
-            f"transferência da capa Apple excedeu o prazo de {PRAZO_BUSCA_CAPA_APPLE_S:g}s",
-            "download_failed",
+    dados = None
+    if restante > 0:
+        try:
+            dados = await asyncio.wait_for(
+                baixar_capa_apple_cascata(http, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES),
+                timeout=restante,
+            )
+        except (asyncio.TimeoutError, TimeoutError):
+            dados = None
+    if not dados and not forcar:
+        # Bytes não chegaram dentro do teto: aprende com fallback
+        # capa-atual (URL válida sozinha não é sucesso da capa).
+        from tidal_dl.apple.cover import registrar_diario_capa
+        from tidal_dl.nucleo.diario import diario_tidal
+
+        await registrar_diario_capa(
+            diario_tidal(),
+            {
+                "upc": album.upc or None,
+                "isrc": track.isrc if track else None,
+                "artist": album.album_artist,
+                "album": titulo_apple,
+                "track_title": track.full_title if track else None,
+                "fallback_capa": "capa-atual",
+            },
+            sucesso=False,
+            motivo=f"transferência da capa Apple excedeu o prazo de {PRAZO_BUSCA_CAPA_APPLE_S:g}s",
         )
     if dados:
         return dados, fonte or COVER_SOURCE_APPLE, None, None

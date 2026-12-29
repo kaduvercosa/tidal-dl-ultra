@@ -434,7 +434,9 @@ async def baixar_capa_apple_cascata(http: Any, url: str, tamanhos: Any, teto: in
     return None
 
 
-async def _registrar_diario_capa(diario: Any, kwargs: dict, *, sucesso: bool, motivo: str = "") -> None:
+async def registrar_diario_capa(
+    diario: Any, kwargs: dict, *, sucesso: bool, motivo: str = "", tipo: str = "prazo"
+) -> None:
     """Aprendizado da busca no diário, fora do laço (grava arquivo)."""
     from tidal_dl.auxiliares import executores
     from tidal_dl.nucleo.diario import chave_segura
@@ -459,7 +461,7 @@ async def _registrar_diario_capa(diario: Any, kwargs: dict, *, sucesso: bool, mo
                     operacao,
                     "apple",
                     chave_op,
-                    tipo="prazo",
+                    tipo=tipo,
                     motivo=motivo,
                     prazo_s=PRAZO_BUSCA_CAPA_APPLE_S,
                     fallback=str(kwargs.get("fallback_capa") or ""),
@@ -493,6 +495,38 @@ async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
     kwargs["diario"] = diario_sem_pulo() if forcar else diario_real
     kwargs.setdefault("fallback_capa", "")
     parametros = _inspect.signature(_nucleo.get_apple_hq_cover).parameters
+    if not forcar and kwargs.get("trace") is None and not getattr(diario_real, "desligado", False):
+        # Primeira falha temporária reduz o prazo da próxima busca
+        # (devin #191): o núcleo só pula na repetida; o orçamento
+        # menor vale aqui p/ os dois núcleos, sem pular identidade nova
+        # além do desenho da fonte fora do ar (3+ seguidas, backoff).
+        from tidal_dl.auxiliares import executores
+        from tidal_dl.nucleo.diario import chave_segura
+
+        chave = chave_segura(
+            kwargs.get("upc"),
+            kwargs.get("isrc"),
+            kwargs.get("artist"),
+            kwargs.get("album"),
+            kwargs.get("track_title"),
+        )
+        if chave:
+
+            def consultar_reducao() -> Any:
+                sugeridos = []
+                for operacao, chave_op, limiar in (
+                    ("capa_apple", chave, 2),
+                    ("capa_apple_fonte", chave_segura("apple"), 3),
+                ):
+                    decisao = diario_real.decisao(operacao, "apple", chave_op, min_vezes_pular=limiar)
+                    if decisao.acao == "reduzir_prazo" and decisao.prazo_sugerido_s:
+                        sugeridos.append(float(decisao.prazo_sugerido_s))
+                return min(sugeridos) if sugeridos else None
+
+            sugerido = await executores.rodar("pos", consultar_reducao)
+            if sugerido:
+                prazo = min(prazo, sugerido)
+                kwargs["prazo_s"] = prazo
     if "album_video_count" in kwargs and "album_video_count" not in parametros:
         # Núcleo publicado antigo (sem album_video_count): tira o
         # parâmetro -- mesmo None, que o núcleo antigo recusa como
@@ -551,15 +585,15 @@ async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
         except (_asyncio.TimeoutError, TimeoutError):
             motivo = f"busca de capa Apple excedeu o prazo de {prazo:g}s"
             if not forcar:
-                await _registrar_diario_capa(diario_real, kwargs, sucesso=False, motivo=motivo)
+                await registrar_diario_capa(diario_real, kwargs, sucesso=False, motivo=motivo)
             return None, None, motivo
         if resultado and resultado[0]:
-            await _registrar_diario_capa(diario_real, kwargs, sucesso=True)
+            await registrar_diario_capa(diario_real, kwargs, sucesso=True)
         return resultado
     resultado = await _nucleo.get_apple_hq_cover(*args, **kwargs)
     if forcar and resultado and resultado[0]:
         # Pedido expresso que entregou limpa a penalidade aprendida.
-        await _registrar_diario_capa(diario_real, kwargs, sucesso=True)
+        await registrar_diario_capa(diario_real, kwargs, sucesso=True)
     return resultado
 
 

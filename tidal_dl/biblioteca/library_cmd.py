@@ -51,15 +51,17 @@ def _gravar_relatorio_json(caminho: str, report: dict) -> None:
     """Grava o relatório do scan de forma atômica; roda fora do laço.
 
     Temporário na mesma pasta + replace: cancelamento/disco cheio no
-    meio não deixa JSON truncado fingindo relatório completo.
+    meio não deixa JSON truncado fingindo relatório completo. Symlink
+    do dono é preservado: grava no destino real dele (devin #191).
     """
     import threading
 
-    temporario = caminho + f".tmp-{os.getpid()}-{threading.get_ident()}"
+    destino = os.path.realpath(caminho) if os.path.islink(caminho) else caminho
+    temporario = destino + f".tmp-{os.getpid()}-{threading.get_ident()}"
     try:
         with open(temporario, "w", encoding="utf-8") as fh:
             json.dump(report, fh, ensure_ascii=False, indent=2, default=str)
-        os.replace(temporario, caminho)
+        os.replace(temporario, destino)
     except BaseException:
         try:
             os.remove(temporario)

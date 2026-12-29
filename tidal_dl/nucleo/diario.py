@@ -65,6 +65,21 @@ def diario_tidal() -> Any:
     de uma vez). Mesma pasta e mesmo arquivo em qualquer caso.
     """
     env = ENV_DIARIO if ENV_DIARIO in os.environ or ENV_DIARIO_NUCLEO not in os.environ else ENV_DIARIO_NUCLEO
+    valor = os.environ.get(env, "").strip()
+    if valor and os.path.isdir(valor):
+        # Variável apontando p/ pasta existente (devin #191): nunca
+        # deixar o diário tratar a pasta como arquivo corrompido.
+        logger.warning("Diário de erros ignorado: %s aponta p/ uma pasta", env)
+        return diario_sem_pulo()
+    if valor and os.path.islink(valor):
+        # Symlink do dono preservado nos dois núcleos: o destino real
+        # é o arquivo, sem replace por cima do link.
+        return DiarioErros(caminho=os.path.realpath(valor), env="TIDAL_DL_DIARIO_ERROS_PEDIDO_EXPRESSO")
+    if not valor:
+        pasta = pasta_config_tidal()
+        padrao = os.path.join(pasta, ARQUIVO) if pasta else ""
+        if padrao and os.path.islink(padrao):
+            return DiarioErros(caminho=os.path.realpath(padrao), env="TIDAL_DL_DIARIO_ERROS_PEDIDO_EXPRESSO")
     return diario_compartilhado(pasta_config_tidal, env=env)
 
 
@@ -202,6 +217,11 @@ if not _NUCLEO_TEM_DIARIO:
         def _ler(self, arquivo: Optional[str]) -> dict:
             if arquivo is None:
                 return self._memoria
+            # Destino que não é arquivo regular (pasta posta por
+            # engano na variável, devin #191) nunca é movido nem
+            # apagado: diário é ajuda, não dono do caminho.
+            if not os.path.isfile(arquivo):
+                return {"formato": 1, "entradas": {}}
             try:
                 with open(arquivo, encoding="utf-8") as fh:
                     dados = json.load(fh)
@@ -209,12 +229,17 @@ if not _NUCLEO_TEM_DIARIO:
                     return dados
             except FileNotFoundError:
                 return {"formato": 1, "entradas": {}}
-            except (OSError, ValueError) as exc:
+            except OSError as exc:
+                # Erro de E/S não é corrupção: nada é renomeado.
                 logger.debug("Diário de erros ilegível (%s): %s", arquivo, exc)
-            try:
-                os.replace(arquivo, arquivo + ".corrompido")
-            except OSError:
-                pass
+                return {"formato": 1, "entradas": {}}
+            except ValueError as exc:
+                logger.debug("Diário de erros corrompido (%s): %s", arquivo, exc)
+            if not os.path.islink(arquivo):
+                try:
+                    os.replace(arquivo, arquivo + ".corrompido")
+                except OSError:
+                    pass
             return {"formato": 1, "entradas": {}}
 
         def _gravar(self, arquivo: Optional[str], dados: dict) -> None:
@@ -235,15 +260,19 @@ if not _NUCLEO_TEM_DIARIO:
             if arquivo is None:
                 self._memoria = dados
                 return
-            pasta = os.path.dirname(arquivo) or "."
+            if os.path.isdir(arquivo) and not os.path.islink(arquivo):
+                raise IsADirectoryError(arquivo)
+            # Symlink do dono preservado: grava no destino real.
+            destino = os.path.realpath(arquivo) if os.path.islink(arquivo) else arquivo
+            pasta = os.path.dirname(destino) or "."
             os.makedirs(pasta, exist_ok=True)
-            temporario = arquivo + f".tmp-{os.getpid()}-{threading.get_ident()}"
+            temporario = destino + f".tmp-{os.getpid()}-{threading.get_ident()}"
             try:
                 with open(temporario, "w", encoding="utf-8") as fh:
                     json.dump(dados, fh, ensure_ascii=False, sort_keys=True)
                     fh.flush()
                     os.fsync(fh.fileno())
-                os.replace(temporario, arquivo)
+                os.replace(temporario, destino)
             except BaseException:
                 try:
                     os.remove(temporario)
