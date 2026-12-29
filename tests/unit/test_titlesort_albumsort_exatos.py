@@ -746,3 +746,138 @@ def test_covers_only_sincroniza_link_tag_apple_nova(tmp_path, monkeypatch):
     lidas = ler_tags(caminho)
     assert lidas["APPLE_MUSIC_ALBUM_URL"] == ["https://music.apple.com/album/9"]
     assert "album/9" in lidas["COMMENT"][0]
+
+
+def test_offline_multi_tags_nao_parte_chave_de_um_artista(tmp_path):
+    """Devin #192: ARTISTSORT 'Beatles, The' (artista único) não vira
+    ['Beatles', 'The'] com --multi-tags; idem ALBUMARTISTSORT."""
+    caminho = _flac(tmp_path / "a.flac")
+    gravar_tags(
+        caminho,
+        {
+            "TITLE": TITULO,
+            "ARTIST": "The Beatles",
+            "ARTISTSORT": "Beatles, The",
+            "ALBUMARTIST": "The Beatles",
+            "ALBUMARTISTSORT": "Beatles, The",
+        },
+        opcoes=OpcoesTags(multi_value_fields=frozenset()),
+        vocabulario=md.vocabulario_tidal(),
+    )
+    settings = TidalDLSettings()
+    settings.multi_value_tags = True
+    processar_arquivo(caminho, settings=settings)
+    lidas = ler_tags(caminho)
+    assert lidas["ARTISTSORT"] == ["Beatles, The"]
+    assert lidas["ALBUMARTISTSORT"] == ["Beatles, The"]
+
+
+def _png_capa():
+    import struct
+    import zlib
+
+    def chunk(tipo, dados):
+        corpo = struct.pack(">I", len(dados)) + tipo + dados
+        return corpo + struct.pack(">I", zlib.crc32(tipo + dados) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", 1500, 1500, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
+
+
+def test_covers_only_mp3_link_apple_continua_wxxx(tmp_path, monkeypatch):
+    """Devin #192: link Apple novo em MP3 fica em WXXX, não TXXX; URL
+    Tidal desativada não volta."""
+    from mutagen.mp3 import MP3
+
+    caminho = _mp3(tmp_path / "a.mp3")
+    gravar_tags(
+        caminho,
+        {
+            "TITLE": TITULO,
+            "TITLESORT": TITULO,
+            "TIDALTRACKID": "123",
+            "COMMENT": "Álbum Tidal: https://tidal.com/browse/album/10\n"
+            "Álbum Apple Music: https://music.apple.com/album/8",
+        },
+        opcoes=OpcoesTags(aplicar_link_tags=False),
+        vocabulario=md.vocabulario_tidal(),
+    )
+    from tidal_dl.apple import links as apple_links
+
+    monkeypatch.setattr(
+        apple_links,
+        "linhas_para",
+        lambda album_id, item, comentario=None: ["Álbum Apple Music: https://music.apple.com/album/9"],
+    )
+
+    async def buscador(album, track):
+        return _png_capa(), "Apple/iTunes", None
+
+    settings = TidalDLSettings()
+    settings.no_album_url_tag = True
+    assert (
+        asyncio.run(
+            cmd_tags(
+                _args(DIR=str(tmp_path), covers_only=True, force_covers=True),
+                directory=str(tmp_path),
+                settings=settings,
+                api=_ApiFalsa(),
+                buscador_capa=buscador,
+                journal_base=str(tmp_path / "cfg"),
+            )
+        )
+        == 0
+    )
+    tags = MP3(caminho).tags
+    wxxx = [q for q in tags.getall("WXXX") if q.desc == "Apple Music (álbum)"]
+    assert [q.url for q in wxxx] == ["https://music.apple.com/album/9"]
+    assert not [q for q in tags.getall("TXXX") if q.desc.upper() == "APPLE_MUSIC_ALBUM_URL"]
+    assert not [q for q in tags.getall("WXXX") if "Tidal" in q.desc]
+
+
+def test_covers_only_edicao_apple_sem_faixa_remove_link_faixa(tmp_path, monkeypatch):
+    """Devin #192: álbum Apple mudou de edição sem confirmar a faixa:
+    link de faixa antigo sai do COMMENT e da tag."""
+    caminho = _m4a(tmp_path / "a.m4a")
+    gravar_tags(
+        caminho,
+        {
+            "TITLE": TITULO,
+            "TITLESORT": TITULO,
+            "TIDALTRACKID": "123",
+            "APPLE_MUSIC_TRACK_URL": "https://music.apple.com/song/8",
+            "APPLE_MUSIC_ALBUM_URL": "https://music.apple.com/album/8",
+            "COMMENT": "Faixa Apple Music: https://music.apple.com/song/8\n"
+            "Álbum Apple Music: https://music.apple.com/album/8",
+        },
+        opcoes=OpcoesTags(aplicar_link_tags=False),
+        vocabulario=md.vocabulario_tidal(),
+    )
+    from tidal_dl.apple import links as apple_links
+
+    monkeypatch.setattr(
+        apple_links,
+        "linhas_para",
+        lambda album_id, item, comentario=None: ["Álbum Apple Music: https://music.apple.com/album/9"],
+    )
+
+    async def buscador(album, track):
+        return _png_capa(), "Apple/iTunes", None
+
+    assert (
+        asyncio.run(
+            cmd_tags(
+                _args(DIR=str(tmp_path), covers_only=True, force_covers=True),
+                directory=str(tmp_path),
+                settings=TidalDLSettings(),
+                api=_ApiFalsa(),
+                buscador_capa=buscador,
+                journal_base=str(tmp_path / "cfg"),
+            )
+        )
+        == 0
+    )
+    lidas = ler_tags(caminho)
+    assert lidas["APPLE_MUSIC_ALBUM_URL"] == ["https://music.apple.com/album/9"]
+    assert "APPLE_MUSIC_TRACK_URL" not in lidas
+    assert "song/8" not in lidas["COMMENT"][0] and "album/9" in lidas["COMMENT"][0]

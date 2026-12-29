@@ -267,17 +267,22 @@ def _opcoes(settings: Any, remover: frozenset = frozenset(), *, preservar_deslig
     from tidal_dl.configuracao.settings import nomes_com_virgula  # noqa: PLC0415
 
     multi = bool(getattr(settings, "multi_value_tags", False))
+    if preservar_desligados:
+        # --covers-only preserva metadado (toggle de título não apaga
+        # TITLE/ALBUM/sort), mas a derivação de link segue ligada p/ a
+        # tag Apple acompanhar o COMMENT na representação do formato
+        # (WXXX no MP3); só link desativado por toggle bloqueia/sai.
+        from tidal_dl.tags.metadata import vocabulario_tidal  # noqa: PLC0415
+
+        links_desligados = _campos_desligados(settings) & set(vocabulario_tidal().campos_link)
+        remover_chaves = frozenset(remover) | links_desligados
+    else:
+        remover_chaves = frozenset(remover) | _campos_desligados(settings)
     return OpcoesTags(
         multi_value_fields=CAMPOS_MULTI_VALOR_PADRAO if multi else frozenset(),
         nomes_com_virgula=frozenset(NOMES_COM_VIRGULA_PADRAO) | frozenset(nomes_com_virgula(settings)),
-        # --covers-only preserva todo metadado: toggle de título não
-        # apaga TITLE/ALBUM nem o sort numa troca só de capa.
-        remover_chaves=frozenset(remover)
-        if preservar_desligados
-        else frozenset(remover) | _campos_desligados(settings),
-        # Preservar (covers-only): nem derivar link tag do COMMENT --
-        # URL desativada por toggle não volta numa troca só de capa.
-        aplicar_link_tags=not preservar_desligados and not getattr(settings, "no_link_tags", False),
+        remover_chaves=remover_chaves,
+        aplicar_link_tags=not getattr(settings, "no_link_tags", False),
     )
 
 
@@ -537,14 +542,17 @@ def _dicionario_normalizacao(
     # canônica quando ela existe -- a leitura comum funde canônica+
     # legado e o legado divergente posterior sobrescrevia o nativo
     # na migração (TSOP="Bowie, David" virando "David Bowie").
-    for campo in ("ARTISTSORT", "ALBUMARTISTSORT"):
+    for campo, campo_artista in (("ARTISTSORT", "ARTIST"), ("ALBUMARTISTSORT", "ALBUMARTIST")):
         canonicas, _velhas = (representacoes or {}).get(campo, ([], []))
         if canonicas:
             valores = [str(v) for grupo in canonicas for v in grupo]
-            # Um valor só vai como texto (igual ao laço principal): é o
-            # texto que o núcleo separa com --multi-tags; lista de um
-            # item ele trata como já separado e não divide.
-            dicionario[campo] = valores[0] if len(valores) == 1 else valores
+            # Um valor só vai como texto (igual ao laço principal) só
+            # quando o artista correspondente também vem unido com
+            # vírgula ("Ana, Bruno" separa com --multi-tags); chave de
+            # um artista só ("Beatles, The", artista "The Beatles")
+            # fica lista, senão o separador parte a chave em duas.
+            artista_unido = any("," in str(v) for v in antes.get(campo_artista, []))
+            dicionario[campo] = valores[0] if len(valores) == 1 and artista_unido else valores
     return dicionario
 
 
@@ -563,7 +571,11 @@ def _fontes_e_representacoes(path: str, antes: dict, ext: str, conhecida: Any = 
             campo: next((str(v).strip() for v in antes.get(fonte, []) if str(v).strip()), "")
             for campo, fonte in (("TITLESORT", "TITLE"), ("ALBUMSORT", "ALBUM"))
         }
-        return fontes, {campo: ([], []) for campo in CAMPOS_ORDENACAO}
+        representacoes: dict[str, tuple[list[list[str]], list[list[str]]]] = {
+            campo: ([list(antes[campo])] if antes.get(campo) else [], [])
+            for campo in (*CAMPOS_ORDENACAO, "TITLE", "ALBUM")
+        }
+        return fontes, representacoes
     return estado_ordenacao(path)
 
 
@@ -1214,6 +1226,7 @@ def _comentario_com_capa(
     capa_fonte: str,
     capa_bytes: bytes,
     linhas_apple: Any = (),
+    slots_apple: Any = None,
 ) -> str:
     """COMMENT com capa/links Apple trocados nos slots 05/06, no lugar.
 
@@ -1232,7 +1245,7 @@ def _comentario_com_capa(
         servico="Tidal",
         capa_embutida=_tamanho_legivel(len(capa_bytes)),
         capa=capa_fonte,
-        **_slots_apple(linhas_apple),
+        **(slots_apple if slots_apple is not None else _slots_apple(linhas_apple)),
     )
 
 
@@ -1936,37 +1949,36 @@ async def _processar_com_api(
         # (forçar a ordem canônica é do ``tags`` completo/offline).
         dicionario: dict[str, Any] = {}
         comentario = antes.get("COMMENT") or []
+        from tidal_dl.tags.comentario import valor_do_slot_comentario
+
+        slots_apple = _slots_apple(linhas_apple)
+        # Edição Apple mudou e a faixa não foi confirmada na nova: o
+        # link de faixa antigo sai (slot + tag) p/ não apontar p/ a
+        # edição velha com o álbum já na nova.
+        edicao_sem_faixa = bool(
+            slots_apple.get("album_apple")
+            and valor_do_slot_comentario(comentario, "album_apple")
+            and slots_apple["album_apple"] != valor_do_slot_comentario(comentario, "album_apple")
+            and "faixa_apple" not in slots_apple
+            and valor_do_slot_comentario(comentario, "faixa_apple")
+        )
+        if edicao_sem_faixa:
+            slots_apple = {**slots_apple, "faixa_apple": ""}
         if trocar:
             dicionario["COVER_SOURCE"] = capa_fonte
             dicionario["COMMENT"] = _comentario_com_capa(
-                "\n".join(comentario), capa_fonte, capa_bytes, linhas_apple
+                "\n".join(comentario), capa_fonte, capa_bytes, linhas_apple, slots_apple
             )
         elif linhas_apple:
-            from tidal_dl.tags.comentario import (
-                atualizar_comentario,
-                valor_do_slot_comentario,
-            )
+            from tidal_dl.tags.comentario import atualizar_comentario
 
-            slots_apple = _slots_apple(linhas_apple)
             # linhas_apple já vem mesclada com o que o arquivo tinha:
             # só é mudança se algum valor de slot 05 é novo de verdade.
             if any(
                 valor_do_slot_comentario(comentario, slot) != valor for slot, valor in slots_apple.items()
             ):
                 dicionario["COMMENT"] = atualizar_comentario(comentario, servico="Tidal", **slots_apple)
-        # Link tags Apple acompanham o COMMENT novo (só elas, explícito):
-        # a derivação geral fica desligada p/ URL Tidal desativada por
-        # toggle não voltar, mas a tag Apple não pode ficar na edição
-        # antiga com o comentário já apontando p/ a nova.
-        if "COMMENT" in dicionario and not getattr(settings, "no_link_tags", False):
-            for slot, tag_url in (
-                ("faixa_apple", "APPLE_MUSIC_TRACK_URL"),
-                ("album_apple", "APPLE_MUSIC_ALBUM_URL"),
-            ):
-                valor = _slots_apple(linhas_apple).get(slot)
-                if valor:
-                    dicionario[tag_url] = valor
-        remover: frozenset = frozenset()
+        remover = frozenset({"APPLE_MUSIC_TRACK_URL"}) if edicao_sem_faixa and dicionario else frozenset()
         gravado = bool(dicionario or trocar)
         replaygain_detalhe = ""
     else:
@@ -2098,9 +2110,12 @@ async def _processar_com_api(
                 restaurar_excedentes,
                 path,
                 dicionario.get("COMMENT"),
-                remover_link_tags=frozenset()
-                if modo == "covers"
-                else frozenset(remover) | _campos_desligados(settings),
+                remover_link_tags=(
+                    frozenset(remover) | (_campos_desligados(settings) & set(vocabulario.campos_link))
+                    if modo == "covers"
+                    else frozenset(remover) | _campos_desligados(settings)
+                ),
+                aplicar_link_tags=not getattr(settings, "no_link_tags", False),
             )
             if sidecars:
                 await executores.rodar("pos", _aplicar_derivados, path, settings)
