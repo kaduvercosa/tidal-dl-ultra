@@ -348,47 +348,78 @@ def _content_length(headers: Any) -> int | None:
     return None
 
 
-async def _baixar_get_com_teto(http: Any, url: str, teto: int) -> bytes | None:
-    """GET único conferindo o teto no corpo (fallback sem stream)."""
+def _tipo_status_capa(status: int) -> str:
+    """Tipo da falha HTTP da capa: ausência não penaliza a fonte."""
+    if status == 429:
+        return "limite"
+    if status >= 500 or status == 408:
+        return "rede"
+    return ""
+
+
+async def _baixar_get_com_teto_detalhado(http: Any, url: str, teto: int) -> tuple:
+    """GET único: (bytes|None, tipo_falha, motivo)."""
     try:
         resp = await http.get(url, timeout=30)
-    except Exception:
-        return None
+    except Exception as exc:
+        return None, "rede", f"transferência da capa Apple falhou ({type(exc).__name__})"
     dados = getattr(resp, "content", b"") or b""
-    if int(getattr(resp, "status_code", 0) or 0) == 200 and 0 < len(dados) <= teto:
-        return dados
-    return None
+    status = int(getattr(resp, "status_code", 0) or 0)
+    if status == 200 and 0 < len(dados) <= teto:
+        return dados, "", ""
+    tipo = _tipo_status_capa(status)
+    return None, tipo, f"CDN da Apple respondeu HTTP {status}" if tipo else ""
 
 
-async def _baixar_com_teto(http: Any, url: str, teto: int) -> bytes | None:
-    """Baixa ``url`` em streaming abortando acima de ``teto`` (sem corpo inteiro)."""
+async def _baixar_get_com_teto(http: Any, url: str, teto: int) -> bytes | None:
+    """GET único conferindo o teto no corpo (fallback sem stream)."""
+    dados, _tipo, _motivo = await _baixar_get_com_teto_detalhado(http, url, teto)
+    return dados
+
+
+async def _baixar_com_teto_detalhado(http: Any, url: str, teto: int) -> tuple:
+    """Streaming com teto: (bytes|None, tipo_falha, motivo).
+
+    Ausência/tamanho incompatível devolve tipo vazio (não penaliza);
+    429/5xx/rede devolve tipo temporário p/ o diário aprender.
+    """
     try:
         async with http.stream(url, timeout=30) as resp:
-            if int(getattr(resp, "status", 0) or 0) != 200:
+            status = int(getattr(resp, "status", 0) or 0)
+            if status != 200:
                 # Stream indisponível p/ esta URL mas o HEAD confirmou
                 # que existe: um GET resolve (cliente/fake sem stream
                 # de CDN). 404 de verdade também cai aqui uma vez só.
-                return await _baixar_get_com_teto(http, url, teto)
+                dados, tipo, motivo = await _baixar_get_com_teto_detalhado(http, url, teto)
+                if dados or tipo:
+                    return dados, tipo, motivo
+                tipo = _tipo_status_capa(status)
+                return None, tipo, f"CDN da Apple respondeu HTTP {status}" if tipo else ""
             anunciado = _content_length(getattr(resp, "headers", {}))
             if anunciado is not None and not (0 < anunciado <= teto):
-                return None  # nem lê o corpo: já se sabe que não cabe
+                return None, "", ""  # nem lê o corpo: já se sabe que não cabe
             pedacos: list[bytes] = []
             total = 0
             async for chunk in resp.iter_chunks(128 * 1024):
                 total += len(chunk)
                 if total > teto:
-                    return None
+                    return None, "", ""
                 pedacos.append(chunk)
     except RuntimeError:
         # Cliente sem stream (fakes/embeds antigos).
-        return await _baixar_get_com_teto(http, url, teto)
-    except Exception:
-        return None
+        return await _baixar_get_com_teto_detalhado(http, url, teto)
+    except Exception as exc:
+        return None, "rede", f"transferência da capa Apple falhou ({type(exc).__name__})"
     dados = pedacos[0] if len(pedacos) == 1 else b"".join(pedacos)
-    return dados or None
+    return (dados or None), "", ""
 
 
-async def baixar_capa_apple_cascata(http: Any, url: str, tamanhos: Any, teto: int) -> bytes | None:
+async def _baixar_com_teto(http: Any, url: str, teto: int) -> bytes | None:
+    dados, _tipo, _motivo = await _baixar_com_teto_detalhado(http, url, teto)
+    return dados
+
+
+async def baixar_capa_apple_cascata_detalhada(http: Any, url: str, tamanhos: Any, teto: int) -> tuple:
     """Maior capa Apple que couber no teto, sem descartar corpos em série.
 
     Antes cada tamanho era baixado inteiro (``resp.content``) do maior
@@ -405,13 +436,13 @@ async def baixar_capa_apple_cascata(http: Any, url: str, tamanhos: Any, teto: in
         if candidata not in candidatos:
             candidatos.append(candidata)
     if not candidatos:
-        return None
+        return None, "", ""
 
     async def sondar(candidata: str) -> tuple[int, int | None]:
         try:
             resp = await http.head(candidata, timeout=30)
         except Exception:
-            return 0, None
+            return -1, None
         return int(getattr(resp, "status_code", 0) or 0), _content_length(getattr(resp, "headers", {}))
 
     sondagens = await _asyncio.gather(*(sondar(c) for c in candidatos))
@@ -423,15 +454,27 @@ async def baixar_capa_apple_cascata(http: Any, url: str, tamanhos: Any, teto: in
     # sabe que não serve (grande demais, vazio, inexistente). Tamanho
     # sem Content-Length continua candidato na posição dele, e falha
     # de um tamanho não pula os seguintes que cabem.
+    falha_tipo = ""
+    falha_motivo = ""
     for candidata, status, tamanho in conhecidos:
         if status == 200 and tamanho is not None and not (0 < tamanho <= teto):
             continue
         if status in (401, 403, 404, 451):
             continue
-        dados = await _baixar_com_teto(http, candidata, teto)
+        if status == -1:
+            falha_tipo, falha_motivo = "rede", "HEAD da capa Apple falhou (rede)"
+            continue
+        dados, tipo, motivo = await _baixar_com_teto_detalhado(http, candidata, teto)
         if dados:
-            return dados
-    return None
+            return dados, "", ""
+        if tipo and not falha_tipo:
+            falha_tipo, falha_motivo = tipo, motivo
+    return None, falha_tipo, falha_motivo
+
+
+async def baixar_capa_apple_cascata(http: Any, url: str, tamanhos: Any, teto: int) -> bytes | None:
+    dados, _tipo, _motivo = await baixar_capa_apple_cascata_detalhada(http, url, tamanhos, teto)
+    return dados
 
 
 async def registrar_diario_capa(

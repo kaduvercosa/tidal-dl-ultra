@@ -61,7 +61,7 @@ from tidal_dl.apple import links as apple_links
 from tidal_dl.apple.cover import (
     PRAZO_BUSCA_CAPA_APPLE_S,
     ClienteHttpTidal,
-    baixar_capa_apple_cascata,
+    baixar_capa_apple_cascata_detalhada,
     get_apple_hq_cover,
     preparar_album_apple,
 )
@@ -2332,24 +2332,34 @@ class Downloader:
                 }
                 restante = limite - time.monotonic()
                 dados = None
-                expirou = restante <= 0
-                if restante > 0:
+                falha_tipo = ""
+                falha_motivo = ""
+                if restante <= 0:
+                    falha_tipo = "prazo"
+                    falha_motivo = f"transferência da capa Apple excedeu o prazo de {PRAZO_CAPA_APPLE_S:g}s"
+                else:
                     try:
-                        dados = await asyncio.wait_for(self._baixar_capa_apple(url), timeout=restante)
+                        dados, falha_tipo, falha_motivo = await asyncio.wait_for(
+                            self._baixar_capa_apple(url), timeout=restante
+                        )
                     except (asyncio.TimeoutError, TimeoutError):
                         dados = None
-                        expirou = True
+                        falha_tipo = "prazo"
+                        falha_motivo = (
+                            f"transferência da capa Apple excedeu o prazo de {PRAZO_CAPA_APPLE_S:g}s"
+                        )
                 if dados:
                     resultado = (dados, COVER_SOURCE_APPLE)
                     await registrar_diario_capa(diario_tidal(), identidade, sucesso=True)
-                elif expirou:
-                    # 404/tamanho incompatível da cascata não é prazo
-                    # vencido: não penaliza a fonte (devin #191).
+                elif falha_tipo:
+                    # 404/tamanho incompatível não penaliza; 429/5xx/
+                    # rede/prazo aprendem com o tipo real (devin #191).
                     await registrar_diario_capa(
                         diario_tidal(),
                         identidade,
                         sucesso=False,
-                        motivo=(f"transferência da capa Apple excedeu o prazo de {PRAZO_CAPA_APPLE_S:g}s"),
+                        motivo=falha_motivo,
+                        tipo=falha_tipo,
                     )
                     logger.debug("Capa Apple sem bytes p/ %s; usando a do Tidal", album.id)
             elif _motivo:
@@ -2364,14 +2374,16 @@ class Downloader:
         self._apple_cache[album.id] = resultado
         return resultado
 
-    async def _baixar_capa_apple(self, url: str) -> Optional[bytes]:
+    async def _baixar_capa_apple(self, url: str) -> tuple:
         """Baixa a capa Apple na maior resolução que couber no teto.
 
         HEADs em paralelo escolhem o maior tamanho <= 16 MiB e só ele é
         baixado, em streaming com aborto no teto — sem baixar o corpo
         inteiro dos tamanhos grandes para descartar em série.
         """
-        return await baixar_capa_apple_cascata(self._http_apple, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES)
+        return await baixar_capa_apple_cascata_detalhada(
+            self._http_apple, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES
+        )
 
     async def _capa_com_origem(
         self, album: Album, tamanho: Any = None, track: Optional[Track] = None, faixas: Optional[list] = None

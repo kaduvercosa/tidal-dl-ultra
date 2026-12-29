@@ -73,7 +73,7 @@ def test_capa_apple_lenta_dentro_do_teto_entrega_e_fora_cai(tmp_path, monkeypatc
         return "https://apple/capa.jpg", "Apple/iTunes", None
 
     async def baixar(url):
-        return b"\xff\xd8capa-apple"
+        return b"\xff\xd8capa-apple", "", ""
 
     monkeypatch.setattr(dl_mod, "get_apple_hq_cover", busca_lenta)
     monkeypatch.setattr(dl, "_baixar_capa_apple", baixar)
@@ -623,7 +623,7 @@ def test_devin191_cascata_404_nao_penaliza_fonte(tmp_path, monkeypatch):
         return "https://apple/capa.jpg", "Apple/iTunes", None
 
     async def cascata_404(url):
-        return None
+        return None, "", ""
 
     sc = Scenario(tmp_path, tracks=1, og_cover=True)
     dl = sc.downloader()
@@ -633,3 +633,27 @@ def test_devin191_cascata_404_nao_penaliza_fonte(tmp_path, monkeypatch):
     assert run(dl._capa_apple(album)) is None
     diario = DiarioErros(caminho=caminho, env="TIDAL_DL_DIARIO_ERROS")
     assert diario.listar() == []
+
+
+def test_devin191_cascata_503_aprende_como_rede(tmp_path, monkeypatch):
+    import tidal_dl.downloads.downloader as dl_mod
+    from tidal_dl.nucleo.diario import DiarioErros
+
+    caminho = str(tmp_path / "diario_erros.json")
+    monkeypatch.setenv("TIDAL_DL_DIARIO_ERROS", caminho)
+    monkeypatch.delenv("ULTRA_DIARIO_ERROS", raising=False)
+
+    async def busca(**kwargs):
+        return "https://apple/capa.jpg", "Apple/iTunes", None
+
+    async def cascata_503(url):
+        return None, "rede", "CDN da Apple respondeu HTTP 503"
+
+    sc = Scenario(tmp_path, tracks=1, og_cover=True)
+    dl = sc.downloader()
+    album = run(sc.api.get_album(10))
+    monkeypatch.setattr(dl_mod, "get_apple_hq_cover", busca)
+    monkeypatch.setattr(dl, "_baixar_capa_apple", cascata_503)
+    assert run(dl._capa_apple(album)) is None
+    diario = DiarioErros(caminho=caminho, env="TIDAL_DL_DIARIO_ERROS")
+    assert any(e["operacao"] == "capa_apple" and e["tipo"] == "rede" for e in diario.listar())

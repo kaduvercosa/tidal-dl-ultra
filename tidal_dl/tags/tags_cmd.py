@@ -1441,7 +1441,7 @@ async def _buscar_capa_apple(
     from tidal_dl.apple.cover import (  # noqa: PLC0415
         PRAZO_BUSCA_CAPA_APPLE_S,
         ClienteHttpTidal,
-        baixar_capa_apple_cascata,
+        baixar_capa_apple_cascata_detalhada,
         get_apple_hq_cover,
         preparar_album_apple,
     )
@@ -1484,17 +1484,22 @@ async def _buscar_capa_apple(
         return None, None, motivo or "nenhum candidato passou pelos filtros", "not_found"
     restante = limite - _time.monotonic()
     dados = None
-    expirou = restante <= 0
-    if restante > 0:
+    falha_tipo = ""
+    falha_motivo = ""
+    if restante <= 0:
+        falha_tipo = "prazo"
+        falha_motivo = f"transferência da capa Apple excedeu o prazo de {PRAZO_BUSCA_CAPA_APPLE_S:g}s"
+    else:
         try:
-            dados = await asyncio.wait_for(
-                baixar_capa_apple_cascata(http, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES),
+            dados, falha_tipo, falha_motivo = await asyncio.wait_for(
+                baixar_capa_apple_cascata_detalhada(http, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES),
                 timeout=restante,
             )
         except (asyncio.TimeoutError, TimeoutError):
             dados = None
-            expirou = True
-    if not dados and expirou and not forcar:
+            falha_tipo = "prazo"
+            falha_motivo = f"transferência da capa Apple excedeu o prazo de {PRAZO_BUSCA_CAPA_APPLE_S:g}s"
+    if not dados and falha_tipo and not forcar:
         # Bytes não chegaram dentro do teto: aprende com fallback
         # capa-atual (URL válida sozinha não é sucesso da capa).
         from tidal_dl.apple.cover import registrar_diario_capa
@@ -1511,7 +1516,8 @@ async def _buscar_capa_apple(
                 "fallback_capa": "capa-atual",
             },
             sucesso=False,
-            motivo=f"transferência da capa Apple excedeu o prazo de {PRAZO_BUSCA_CAPA_APPLE_S:g}s",
+            motivo=falha_motivo,
+            tipo=falha_tipo,
         )
     if dados:
         return dados, fonte or COVER_SOURCE_APPLE, None, None
