@@ -2350,7 +2350,7 @@ class Downloader:
                         )
                 if dados:
                     resultado = (dados, COVER_SOURCE_APPLE)
-                    await registrar_diario_capa(diario_tidal(), identidade, sucesso=True)
+                    await registrar_diario_capa(diario_tidal(), identidade, sucesso=True, transferencia=True)
                 elif falha_tipo:
                     # 404/tamanho incompatível não penaliza; 429/5xx/
                     # rede/prazo aprendem com o tipo real (devin #191).
@@ -2360,6 +2360,7 @@ class Downloader:
                         sucesso=False,
                         motivo=falha_motivo,
                         tipo=falha_tipo,
+                        transferencia=True,
                     )
                     logger.debug("Capa Apple sem bytes p/ %s; usando a do Tidal", album.id)
             elif _motivo:

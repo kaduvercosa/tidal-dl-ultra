@@ -461,9 +461,8 @@ async def baixar_capa_apple_cascata_detalhada(http: Any, url: str, tamanhos: Any
             continue
         if status in (401, 403, 404, 451):
             continue
-        if status == -1:
-            falha_tipo, falha_motivo = "rede", "HEAD da capa Apple falhou (rede)"
-            continue
+        # HEAD que lançou (status -1) não prova ausência: candidata
+        # segue na ordem e o GET em streaming decide (devin #191).
         dados, tipo, motivo = await _baixar_com_teto_detalhado(http, candidata, teto)
         if dados:
             return dados, "", ""
@@ -478,7 +477,13 @@ async def baixar_capa_apple_cascata(http: Any, url: str, tamanhos: Any, teto: in
 
 
 async def registrar_diario_capa(
-    diario: Any, kwargs: dict, *, sucesso: bool, motivo: str = "", tipo: str = "prazo"
+    diario: Any,
+    kwargs: dict,
+    *,
+    sucesso: bool,
+    motivo: str = "",
+    tipo: str = "prazo",
+    transferencia: bool = False,
 ) -> None:
     """Aprendizado da busca no diário, fora do laço (grava arquivo)."""
     from tidal_dl.auxiliares import executores
@@ -493,7 +498,13 @@ async def registrar_diario_capa(
     )
     if not chave:
         return
-    chaves = (("capa_apple", chave), ("capa_apple_fonte", chave_segura("apple")))
+    # Transferência tem contagem própria: sucesso da busca (URL) não
+    # apaga falhas repetidas da CDN, e vice-versa (devin #191).
+    sufixo = "_transferencia" if transferencia else ""
+    chaves = (
+        (f"capa_apple{sufixo}", chave),
+        (f"capa_apple_fonte{sufixo}", chave_segura("apple")),
+    )
 
     def anotar() -> None:
         for operacao, chave_op in chaves:

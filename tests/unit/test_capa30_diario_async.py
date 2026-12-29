@@ -584,7 +584,8 @@ def test_devin191_transferencia_capa_vencida_aprende(tmp_path, monkeypatch):
     diario = DiarioErros(caminho=caminho, env="TIDAL_DL_DIARIO_ERROS")
     entradas = diario.listar()
     assert any(
-        e["operacao"] == "capa_apple" and e["fallback"] == "tidal" and e["tipo"] == "prazo" for e in entradas
+        e["operacao"] == "capa_apple_transferencia" and e["fallback"] == "tidal" and e["tipo"] == "prazo"
+        for e in entradas
     )
 
 
@@ -656,4 +657,60 @@ def test_devin191_cascata_503_aprende_como_rede(tmp_path, monkeypatch):
     monkeypatch.setattr(dl, "_baixar_capa_apple", cascata_503)
     assert run(dl._capa_apple(album)) is None
     diario = DiarioErros(caminho=caminho, env="TIDAL_DL_DIARIO_ERROS")
-    assert any(e["operacao"] == "capa_apple" and e["tipo"] == "rede" for e in diario.listar())
+    assert any(e["operacao"] == "capa_apple_transferencia" and e["tipo"] == "rede" for e in diario.listar())
+
+
+def test_devin191_head_falha_mas_get_entrega_capa():
+    from tidal_dl.apple.cover import baixar_capa_apple_cascata_detalhada
+
+    class Resp:
+        status = 200
+        status_code = 200
+        headers = {"content-length": "4"}
+        content = b"\xff\xd8ok"
+
+        async def iter_chunks(self, tamanho):
+            yield b"\xff\xd8ok"
+
+    class Ctx:
+        async def __aenter__(self):
+            return Resp()
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Http:
+        async def head(self, url, timeout=30):
+            raise ConnectionError("head caiu")
+
+        def stream(self, url, timeout=30):
+            return Ctx()
+
+    dados, tipo, _motivo = run(
+        baixar_capa_apple_cascata_detalhada(Http(), "https://apple/1000x1000bb.jpg", ["1000x1000bb"], 1024)
+    )
+    assert dados == b"\xff\xd8ok" and tipo == ""
+
+
+def test_devin191_sucesso_busca_nao_apaga_falha_transferencia(tmp_path, monkeypatch):
+    import tidal_dl.apple.cover as cover_mod
+    from tidal_dl.nucleo.diario import DiarioErros, chave_segura
+
+    monkeypatch.delenv("TIDAL_DL_DIARIO_ERROS", raising=False)
+    monkeypatch.delenv("ULTRA_DIARIO_ERROS", raising=False)
+    diario = DiarioErros(caminho=str(tmp_path / "diario_erros.json"), env="TIDAL_DL_DIARIO_ERROS")
+    identidade = {"artist": "Art", "album": "Alb", "fallback_capa": "tidal"}
+    for _ in range(3):
+        run(
+            cover_mod.registrar_diario_capa(
+                diario, identidade, sucesso=False, motivo="HTTP 503", tipo="rede", transferencia=True
+            )
+        )
+        # URL válida da busca seguinte não reinicia a contagem da CDN.
+        run(cover_mod.registrar_diario_capa(diario, identidade, sucesso=True))
+    chave = chave_segura(None, None, "Art", "Alb", None)
+    decisao = diario.decisao(
+        "capa_apple_fonte_transferencia", "apple", chave_segura("apple"), min_vezes_pular=3
+    )
+    assert decisao.pular and decisao.vezes == 3
+    assert diario.decisao("capa_apple", "apple", chave).acao == "tentar"

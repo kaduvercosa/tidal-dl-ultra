@@ -1518,8 +1518,25 @@ async def _buscar_capa_apple(
             sucesso=False,
             motivo=falha_motivo,
             tipo=falha_tipo,
+            transferencia=True,
         )
     if dados:
+        from tidal_dl.apple.cover import registrar_diario_capa
+        from tidal_dl.nucleo.diario import diario_tidal
+
+        await registrar_diario_capa(
+            diario_tidal(),
+            {
+                "upc": album.upc or None,
+                "isrc": track.isrc if track else None,
+                "artist": album.album_artist,
+                "album": titulo_apple,
+                "track_title": track.full_title if track else None,
+                "fallback_capa": "capa-atual",
+            },
+            sucesso=True,
+            transferencia=True,
+        )
         return dados, fonte or COVER_SOURCE_APPLE, None, None
     return None, None, "a imagem encontrada na Apple não pôde ser baixada", "download_failed"
 
