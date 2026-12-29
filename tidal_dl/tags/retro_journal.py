@@ -86,10 +86,14 @@ def _atomic_write(path: str, text: str) -> None:
 class ProgressoRetro:
     """Estado de uma pasta para um comando retroativo. Use :meth:`open`."""
 
-    def __init__(self, base_dir: str, comando: str, root: str):
+    def __init__(self, base_dir: str, comando: str, root: str, geracao: Optional[str] = None):
         self.state_path = os.path.join(base_dir, f"{comando}_progress.json")
         self.comando = comando
         self.root = os.path.abspath(root)
+        # Geração do comportamento: checkpoint de geração anterior
+        # (ou sem geração) não prova arquivo feito nesta -- os feitos
+        # são refeitos uma vez (ex.: TITLESORT/ALBUMSORT exato).
+        self.geracao = geracao
         self.files: dict[str, dict[str, Any]] = {}
         self.complete = True
         self.known = False
@@ -99,13 +103,14 @@ class ProgressoRetro:
         self._diario_handle: Any = None
 
     @classmethod
-    def open(cls, base_dir: str, comando: str, root: str) -> "ProgressoRetro":
-        progresso = cls(base_dir, comando, root)
+    def open(cls, base_dir: str, comando: str, root: str, geracao: Optional[str] = None) -> "ProgressoRetro":
+        progresso = cls(base_dir, comando, root, geracao)
         entry = progresso._load().get("roots", {}).get(progresso.root, {})
         if isinstance(entry, dict) and isinstance(entry.get("files"), dict):
-            progresso.files = {k: v for k, v in entry["files"].items() if isinstance(v, dict)}
             progresso.complete = bool(entry.get("complete", False))
             progresso.known = True
+            if geracao is None or entry.get("geracao") == geracao:
+                progresso.files = {k: v for k, v in entry["files"].items() if isinstance(v, dict)}
         progresso._replay_diario()
         return progresso
 
@@ -132,6 +137,8 @@ class ProgressoRetro:
             except ValueError:
                 continue  # linha rasgada de um crash: o arquivo é refeito
             if not isinstance(item, dict) or item.get("root") != self.root:
+                continue
+            if self.geracao is not None and item.get("geracao") != self.geracao:
                 continue
             if item.get("complete") is not None:
                 self.complete = bool(item["complete"])
@@ -225,7 +232,15 @@ class ProgressoRetro:
         chave = self._key(path)
         with self._lock:
             self.files[chave] = {"sig": assinatura, "status": status}
-            self._anexar({"root": self.root, "key": chave, "sig": assinatura, "status": status})
+            linha: dict[str, Any] = {
+                "root": self.root,
+                "key": chave,
+                "sig": assinatura,
+                "status": status,
+            }
+            if self.geracao is not None:
+                linha["geracao"] = self.geracao
+            self._anexar(linha)
 
     def finish(self) -> None:
         with self._lock:
@@ -236,11 +251,14 @@ class ProgressoRetro:
         """Compacta: snapshot JSON de sempre e diário desta pasta vazio."""
         data = self._load() or {"version": 1, "roots": {}}
         with self._lock:
-            data.setdefault("roots", {})[self.root] = {
+            entrada: dict[str, Any] = {
                 "complete": self.complete,
                 "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "files": dict(self.files),
             }
+            if self.geracao is not None:
+                entrada["geracao"] = self.geracao
+            data.setdefault("roots", {})[self.root] = entrada
             try:
                 _atomic_write(self.state_path, json.dumps(data, ensure_ascii=False))
             except OSError as exc:
@@ -264,6 +282,7 @@ def abrir_progresso(
     incremental: bool,
     dry_run: bool,
     ui: Any,
+    geracao: Optional[str] = None,
 ) -> Optional[ProgressoRetro]:
     """Abre o progresso e aplica a semântica --resume/--incremental do qobuz.
 
@@ -272,7 +291,7 @@ def abrir_progresso(
     """
     if not base_dir or dry_run:
         return None
-    progresso = ProgressoRetro.open(base_dir, comando, root)
+    progresso = ProgressoRetro.open(base_dir, comando, root, geracao)
     if incremental:
         progresso.enable_skip()
         progresso.start(keep_done=True)
@@ -519,12 +538,15 @@ def list_runs(base_dir: str, comando: str) -> list[dict[str, Any]]:
 
 
 def _restaurar(entrada: dict[str, Any]) -> None:
-    from ultra_core.tags import OpcoesTags, gravar_tags  # noqa: PLC0415
+    from ultra_core.tags import OpcoesTags  # noqa: PLC0415
 
-    from tidal_dl.tags.metadata import vocabulario_tidal  # noqa: PLC0415
+    from tidal_dl.tags.metadata import gravar_tags_com_ordenacao, vocabulario_tidal  # noqa: PLC0415
 
     path = entrada["path"]
-    gravar_tags(
+    # Valor de antes volta como estava (sort errado inclusive: undo
+    # restaura, não corrige); a representação sai canônica e o legado
+    # de ordenação não ressuscita ao lado dela.
+    gravar_tags_com_ordenacao(
         path,
         {k: list(v) for k, v in (entrada.get("tags") or {}).items()},
         capa=_unpack(entrada.get("capa")),

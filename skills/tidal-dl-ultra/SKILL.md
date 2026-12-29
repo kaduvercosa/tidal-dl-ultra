@@ -68,6 +68,13 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   explícito; shim local com o mesmo contrato p/ o ultra-core 0.10.6.
   Escrita de capa/canvas, walks de temporários e JSON do scan fora do
   event loop, atômicos.
+- **Ordenação exata** (master não lançada; PyPI 0.6.1):
+  `TITLESORT`/`ALBUMSORT` cópia exata de `TITLE`/`ALBUM`, sem código
+  ("Die" não vira artigo), download/existente completado/vídeo MP4/
+  `tags` API+local, FLAC/MP3 TSOT/TSOA/M4A sonm/soal, legado
+  TXXX/freeform migrado/removido, toggle de título remove sort,
+  ARTISTSORT/ALBUMARTISTSORT inalterados, checkpoint incremental
+  geração `sort-exato`; detalhe no SKILL.md da raiz.
 - **API v2 experimental** é somente leitura e separada
   ([docs/TIDAL_API_V2.md](../../docs/TIDAL_API_V2.md)): não promover a
   caminho principal sem prova com conta real.

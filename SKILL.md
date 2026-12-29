@@ -83,6 +83,22 @@ Versão do pacote: `0.6.1` (declarada no código, publicada no PyPI em 2026-12-2
   Divergência do 0.10.0: o `ordenar_comentario` do núcleo preserva
   duplicata de slot como nota; a ponte deduplica antes de delegar
   (duplicata fica a primeira, desenho aprovado).
+- **TITLESORT/ALBUMSORT exatos** (2026-12-29, master não lançada;
+  PyPI 0.6.1): cópia exata do `TITLE`/`ALBUM` final, sem código de
+  ordenação (player trata "Die" como artigo e ordenava na letra
+  errada), em download sequencial/paralelo/fila/retry/delegado/
+  Atalho/`--force`/`--tag-only`, existente completado (falta
+  `ordenação desatualizada`, corrige sem buscar capa/letra), vídeo
+  MP4 (`sonm`/`soal`) e `tags` API+local/offline, FLAC/MP3
+  (`TSOT`/`TSOA`)/M4A (`sonm`/`soal`); legado `TXXX:<campo>`/freeform
+  migrado/removido na escrita (`metadata.gravar_tags_com_ordenacao`:
+  o núcleo grava a canônica mas não apaga a velha), idempotente,
+  vazio nunca apaga, toggle de título remove sort junto,
+  `ARTISTSORT`/`ALBUMARTISTSORT` inalterados (só legado migra/sai),
+  dry-run mostra migração, undo restaura valor, checkpoint
+  incremental com geração `sort-exato` (anterior não pula),
+  `--covers-only`/`lyrics`/`organize` não regravam sort, sem visual
+  novo além de diff/estado existentes. Aparelho pendente.
 - **Numeração de disco/faixa igual ao qobuz** (fatia 2026-12-15): um
   índice só em toda exibição (árvore, barra paralela e resumo, pelo
   `format_index` do ultra-core, zero à esquerda) — álbum 1 disco
@@ -716,6 +732,7 @@ ReplayGain local no consumidor TIDAL desta fatia.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-29 | **TITLESORT/ALBUMSORT exatos (master não lançada; PyPI 0.6.1):** cópia exata de TITLE/ALBUM sem código ("Die" não vira artigo) em download/fila/retry/delegado/Atalho/force/tag-only, existente completado (falta ordenação), vídeo MP4 sonm/soal e tags API+local/offline FLAC/MP3 TSOT/TSOA/M4A sonm/soal; legado TXXX/freeform migrado/removido, idempotente, vazio nunca apaga, toggle de título remove sort, ARTISTSORT/ALBUMARTISTSORT inalterados, dry-run/undo/checkpoint geração sort-exato, covers-only/lyrics/organize sem regravar sort, sem visual novo; 15 testes novos em `test_titlesort_albumsort_exatos.py`, sem tag/release/PyPI/wiki, aparelho pendente | `tidal_dl/tags/metadata.py`, `tidal_dl/tags/tags_cmd.py`, `tidal_dl/tags/retro_journal.py`, `tidal_dl/downloads/downloader.py`, `tidal_dl/auxiliares/inspect_cmd.py`, `tests/unit/test_titlesort_albumsort_exatos.py`, README/CHANGELOG/SKILL/skills/docs/wiki-fonte |
 | 2026-12-28 | **Modelo ci-colavel ressincronizado (send-mail v25, sem lançamento):** Dependabot PR #188 subiu `dawidd6/action-send-mail` v24→v25 só no ativo `canary.yaml` e o pós-merge (Tests/cross-platform) ficou vermelho no teste byte a byte; modelo `docs/ci-colavel/canary.yaml` ressincronizado com o ativo, única divergência dos 12, teste intacto; PyPI segue 0.6.1, sem tag/release/PyPI/wiki | `docs/ci-colavel/canary.yaml`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-27 | **Linhas de demora concisas (master não lançada; PyPI 0.6.1):** formato do ultra-core PR #91/deezer PR #38 na cópia local — `[*] 2 esperas: MusicBrainz · 17s`, sem repetir etapa/provedor/título/tempo, 79/60/48/40/37 células sem última coluna, segmentos inteiros (motivo/tentativa caem, etapa/provedor/tempo ficam), bytes fluindo sem fantasma e stall some ao retomar (pipe/JSON inclusive), flush, viva limpa antes de permanente via fachada `ui` e some ao terminar, accent só no rótulo, postfix `sem dados · Xs`; preservadas correções locais (desligado sem evento, resumo quiet ≥60 s, postfix por superfície, heartbeat só Atalho, tela Atalho `tenta N/M`); ampliação “concisos todos”: flag ≤72, comando home ≤72, description ≤100, home/ajuda sem estourar 79/60/48/40/37, avisos de todos os modos encurtados motivo+ação, teto em teste; sem tag/release/PyPI/wiki, aparelho pendente | `tidal_dl/auxiliares/demora.py`, `tidal_dl/ui/__init__.py`, `tidal_dl/auxiliares/atalho.py`, `tidal_dl/auxiliares/assistente.py`, `tests/unit/test_demora.py`, README/CHANGELOG/skills |
 | 2026-12-27 | **Segmento MP4 no CDN igual ao app (master não lançada; PyPI 0.6.1):** MPD com BaseURL hierárquica, Representation de áudio de maior banda, herança AdaptationSet/Period, identificadores formatados, r=-1/duração, SegmentList/mediaRange e SegmentBase (MP4 único streaming Range/retomada); DRM no MPD sem encryptionType é protegido, sem descriptografia; segmentos DASH/HLS/partes BTS identity sem Authorization p/ CDN, Range 206 exato (ignorado volta p/ única/fatia local), HLS EXT-X-BYTERANGE segmento/MAP, Content-Length/página de erro não viram segmento; qualidade real do manifesto (audioSamplingRate, bandwidth só com perda, implausível fora, AAC como Lossless nomeado HIGH/LOW); UA com versão instalada; sem tag/release/PyPI/wiki, conta real/aparelho pendentes | `tidal_dl/downloads/manifest.py`, `tidal_dl/downloads/downloader.py`, `tidal_dl/downloads/hls.py`, `tidal_dl/api/models.py`, `tidal_dl/rede/net.py`, `tests/unit/test_mp4_cloudfront.py`, `tests/unit/fakes.py`, CHANGELOG/skills |

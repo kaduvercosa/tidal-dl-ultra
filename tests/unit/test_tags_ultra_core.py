@@ -284,7 +284,10 @@ def test_dry_run_mostra_e_nao_altera(arquivo):
 
 def test_ja_normalizado_sem_mudancas(tmp_path):
     path = flac_minimo(tmp_path / "a.flac")
-    gravar_tags(path, {"TITLE": "Faixa", "ARTIST": ["A", "B"], "DATE": "2020-05-01", "YEAR": "2020"})
+    gravar_tags(
+        path,
+        {"TITLE": "Faixa", "TITLESORT": "Faixa", "ARTIST": ["A", "B"], "DATE": "2020-05-01", "YEAR": "2020"},
+    )
     assert processar_arquivo(path).mudancas == []
     lidas = ler_tags(path)
     assert lidas["DATE"] == ["2020-05-01"] and lidas["YEAR"] == ["2020"]

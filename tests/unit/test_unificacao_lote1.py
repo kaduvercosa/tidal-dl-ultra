@@ -97,11 +97,13 @@ def test_contrato_chaves_e_formato_do_album_ficticio():
     tags = _tags()
     assert set(tags) == {
         "TITLE",
+        "TITLESORT",
         "ARTIST",
         "ARTISTSORT",
         "ALBUMARTIST",
         "ALBUMARTISTSORT",
         "ALBUM",
+        "ALBUMSORT",
         "TRACKNUMBER",
         "TRACKTOTAL",
         "DISCNUMBER",

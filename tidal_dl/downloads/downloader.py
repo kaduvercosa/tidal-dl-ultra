@@ -150,6 +150,9 @@ logger = logging.getLogger(__name__)
 PRAZO_CAPA_APPLE_S = PRAZO_BUSCA_CAPA_APPLE_S
 
 AUDIO_EXTENSIONS = (".flac", ".m4a", ".mp3")
+# Falta do existente completado: TITLESORT/ALBUMSORT ausente/errado/
+# legado (cópia exata de TITLE/ALBUM é o certo; ver metadata).
+FALTA_ORDENACAO = "ordenação desatualizada"
 FFMPEG_TIMEOUT = 120
 
 # Capa Apple HQ (lote 5, igual ao qobuz): cascata de tamanhos do CDN da
@@ -4069,13 +4072,16 @@ class Downloader:
             self._letras.fechar()
 
     def _faltas_existente(self, caminho: str) -> list[str]:
-        """O que falta num existente p/ estar completo (capa/letra).
+        """O que falta num existente p/ estar completo (capa/letra/ordenação).
 
         Só o que a configuração pede, por destino: capa embutida com
         ``embed_art`` e letra nos destinos formato/local pedidos
         (embutida e/ou sidecar .lrc/.ttml). Letra plana com
-        ``only_synced_lyrics`` não prova completude. Leitura que falha
-        não inventa falta (devolve o que provou).
+        ``only_synced_lyrics`` não prova completude. Ordenação
+        desatualizada (TITLESORT/ALBUMSORT ausente, código errado ou
+        representação legada) também é falta: existente baixado antes
+        da cópia exata se corrige no próximo download, sem ``--force``.
+        Leitura que falha não inventa falta (devolve o que provou).
         """
         faltas: list[str] = []
 
@@ -4089,6 +4095,9 @@ class Downloader:
             aberto = abrir_audio(caminho)
         except Exception:
             return faltas
+        plano_sort, remover_sort = metadata.plano_ordenacao_existente(caminho, self.settings, aberto.audio)
+        if plano_sort or remover_sort:
+            _add(FALTA_ORDENACAO)
         if self.settings.embed_art and not aberto.capas:
             _add("sem capa embutida")
         if self.settings.lyrics:
@@ -4190,8 +4199,9 @@ class Downloader:
         download (o existente continua válido, a falta é nomeada).
         """
         quer_capa = "sem capa embutida" in faltas
-        quer_letra = any(f != "sem capa embutida" for f in faltas)
-        if not quer_capa and not quer_letra:
+        quer_ordenacao = FALTA_ORDENACAO in faltas
+        quer_letra = any(f not in ("sem capa embutida", FALTA_ORDENACAO) for f in faltas)
+        if not quer_capa and not quer_letra and not quer_ordenacao:
             return [], list(faltas)
 
         async def _buscar_capa() -> tuple:
@@ -4250,8 +4260,13 @@ class Downloader:
             from tidal_dl.tags.sessao import abrir_audio
 
             completadas: list[str] = []
-            restantes: list[str] = []
             aberto = abrir_audio(caminho)
+            # Ordenação exata do existente (plano relido sob a trava):
+            # entra na mesma gravação da capa quando há capa nova.
+            plano_sort, remover_sort = metadata.plano_ordenacao_existente(
+                caminho, self.settings, aberto.audio
+            )
+            sort_gravado = False
             letra_atual = str(aberto.primeiro("LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS") or "")
             ttml_atual = str(aberto.primeiro("LYRICS_TTML") or "")
             bilingue_atual = str(aberto.primeiro("LYRICS_BILINGUAL") or "") in ("1", "true", "True")
@@ -4260,7 +4275,7 @@ class Downloader:
             if quer_capa:
                 if capa_bytes:
                     try:
-                        from ultra_core.tags import gravar_tags
+                        from ultra_core.tags import OpcoesTags
 
                         tamanho = metadata._tamanho_legivel(len(capa_bytes))
                         solicitada = self.settings.embedded_art_size
@@ -4269,7 +4284,7 @@ class Downloader:
                                 f"{solicitada}x{solicitada}" if str(solicitada).isdigit() else str(solicitada)
                             )
                             tamanho += f" | Solicitada: {rotulo}"
-                        gravar_tags(
+                        metadata.gravar_tags_com_ordenacao(
                             caminho,
                             {
                                 metadata.COVER_SOURCE_TAG: capa_origem or COVER_SOURCE_TIDAL,
@@ -4279,16 +4294,32 @@ class Downloader:
                                     capa=capa_origem or COVER_SOURCE_TIDAL,
                                     capa_embutida=tamanho,
                                 ),
+                                **plano_sort,
                             },
                             capa=capa_bytes,
+                            opcoes=OpcoesTags(remover_chaves=remover_sort),
                             vocabulario=metadata.vocabulario_tidal(),
                         )
                         completadas.append("capa")
+                        sort_gravado = bool(plano_sort or remover_sort)
                     except Exception:
                         logger.debug("completar existente: capa não gravou", exc_info=True)
-                        restantes.append("sem capa embutida")
-                else:
-                    restantes.append("sem capa embutida")
+            if (plano_sort or remover_sort) and not sort_gravado:
+                try:
+                    from ultra_core.tags import OpcoesTags
+
+                    metadata.gravar_tags_com_ordenacao(
+                        caminho,
+                        dict(plano_sort),
+                        capa=None,
+                        opcoes=OpcoesTags(remover_chaves=remover_sort),
+                        vocabulario=metadata.vocabulario_tidal(),
+                    )
+                    sort_gravado = True
+                except Exception:
+                    logger.debug("completar existente: ordenação não gravou", exc_info=True)
+            if sort_gravado:
+                completadas.append("ordenação")
             if quer_letra:
                 destinos = lyr.destinos_de_settings(self.settings)
                 plain = str(getattr(resultado, "plain", "") or "")
@@ -4418,10 +4449,9 @@ class Downloader:
                     gravou = False
                 if gravou:
                     completadas.append("letra")
-                # Restantes por destino, relidos do disco: gravar um
-                # formato não apaga a falta do outro (devin #181).
-                restantes.extend(f for f in self._faltas_existente(caminho) if f != "sem capa embutida")
-            return completadas, restantes
+            # Restantes relidos do disco (capa/letra/ordenação):
+            # gravar um destino não apaga a falta do outro (devin #181).
+            return completadas, self._faltas_existente(caminho)
 
         def _ler_texto(caminho_texto: str) -> str:
             try:
