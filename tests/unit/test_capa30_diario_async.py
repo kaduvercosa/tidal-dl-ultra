@@ -714,3 +714,27 @@ def test_devin191_sucesso_busca_nao_apaga_falha_transferencia(tmp_path, monkeypa
     )
     assert decisao.pular and decisao.vezes == 3
     assert diario.decisao("capa_apple", "apple", chave).acao == "tentar"
+
+
+def test_devin191_transferencia_respeita_prazo_reduzido_e_pulo(tmp_path, monkeypatch):
+    from tidal_dl.apple.cover import prazo_transferencia_capa, registrar_diario_capa
+    from tidal_dl.nucleo.diario import DiarioErros
+
+    monkeypatch.delenv("TIDAL_DL_DIARIO_ERROS", raising=False)
+    monkeypatch.delenv("ULTRA_DIARIO_ERROS", raising=False)
+    diario = DiarioErros(caminho=str(tmp_path / "diario_erros.json"), env="TIDAL_DL_DIARIO_ERROS")
+    identidade = {"artist": "Art", "album": "Alb", "fallback_capa": "tidal"}
+    run(
+        registrar_diario_capa(
+            diario, identidade, sucesso=False, motivo="timeout", tipo="prazo", transferencia=True
+        )
+    )
+    # Segunda transferência: espera reduzida (30 -> 15), sem pular.
+    assert run(prazo_transferencia_capa(diario, identidade, 28.0)) == 15.0
+    run(
+        registrar_diario_capa(
+            diario, identidade, sucesso=False, motivo="timeout", tipo="prazo", transferencia=True
+        )
+    )
+    # Repetida no backoff: transferência pulada, fallback do fluxo entra.
+    assert run(prazo_transferencia_capa(diario, identidade, 28.0)) == 0.0

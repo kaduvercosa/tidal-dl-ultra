@@ -1482,11 +1482,27 @@ async def _buscar_capa_apple(
         apple_links.finalizar_captura(captura, album.id, track.id if track else None)
     if not url:
         return None, None, motivo or "nenhum candidato passou pelos filtros", "not_found"
-    restante = limite - _time.monotonic()
+    identidade = {
+        "upc": album.upc or None,
+        "isrc": track.isrc if track else None,
+        "artist": album.album_artist,
+        "album": titulo_apple,
+        "track_title": track.full_title if track else None,
+        "fallback_capa": "capa-atual",
+    }
+    restante_total = limite - _time.monotonic()
+    restante = restante_total
+    if not forcar:
+        from tidal_dl.apple.cover import prazo_transferencia_capa
+        from tidal_dl.nucleo.diario import diario_tidal
+
+        restante = await prazo_transferencia_capa(diario_tidal(), identidade, restante)
     dados = None
     falha_tipo = ""
     falha_motivo = ""
-    if restante <= 0:
+    if restante <= 0 and restante_total > 0:
+        pass  # pulada pelo diário: capa atual fica, sem falha nova
+    elif restante <= 0:
         falha_tipo = "prazo"
         falha_motivo = f"transferência da capa Apple excedeu o prazo de {PRAZO_BUSCA_CAPA_APPLE_S:g}s"
     else:
@@ -1507,14 +1523,7 @@ async def _buscar_capa_apple(
 
         await registrar_diario_capa(
             diario_tidal(),
-            {
-                "upc": album.upc or None,
-                "isrc": track.isrc if track else None,
-                "artist": album.album_artist,
-                "album": titulo_apple,
-                "track_title": track.full_title if track else None,
-                "fallback_capa": "capa-atual",
-            },
+            identidade,
             sucesso=False,
             motivo=falha_motivo,
             tipo=falha_tipo,
@@ -1526,14 +1535,7 @@ async def _buscar_capa_apple(
 
         await registrar_diario_capa(
             diario_tidal(),
-            {
-                "upc": album.upc or None,
-                "isrc": track.isrc if track else None,
-                "artist": album.album_artist,
-                "album": titulo_apple,
-                "track_title": track.full_title if track else None,
-                "fallback_capa": "capa-atual",
-            },
+            identidade,
             sucesso=True,
             transferencia=True,
         )

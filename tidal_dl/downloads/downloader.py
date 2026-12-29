@@ -2319,7 +2319,7 @@ class Downloader:
                 # Sucesso só com os bytes (devin #191): URL válida sem
                 # transferência dentro do teto é falha aprendida, com
                 # fallback Tidal nomeado -- não limpa penalidade à toa.
-                from tidal_dl.apple.cover import registrar_diario_capa
+                from tidal_dl.apple.cover import prazo_transferencia_capa, registrar_diario_capa
                 from tidal_dl.nucleo.diario import diario_tidal
 
                 identidade = {
@@ -2330,11 +2330,16 @@ class Downloader:
                     "track_title": track.full_title if track else None,
                     "fallback_capa": "tidal",
                 }
-                restante = limite - time.monotonic()
+                restante_total = limite - time.monotonic()
+                restante = await prazo_transferencia_capa(diario_tidal(), identidade, restante_total)
                 dados = None
                 falha_tipo = ""
                 falha_motivo = ""
-                if restante <= 0:
+                if restante <= 0 and restante_total > 0:
+                    # Pulada pelo diário no backoff: fallback entra sem
+                    # registrar falha nova (não estende a penalidade).
+                    logger.debug("Capa Apple pulada pelo diário p/ %s; usando a do Tidal", album.id)
+                elif restante <= 0:
                     falha_tipo = "prazo"
                     falha_motivo = f"transferência da capa Apple excedeu o prazo de {PRAZO_CAPA_APPLE_S:g}s"
                 else:

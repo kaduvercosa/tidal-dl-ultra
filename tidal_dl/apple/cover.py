@@ -524,6 +524,44 @@ async def registrar_diario_capa(
     await executores.rodar("pos", anotar)
 
 
+async def prazo_transferencia_capa(diario: Any, identidade: dict, restante: float) -> float:
+    """Prazo da transferência conforme o diário (devin #191).
+
+    Falha repetida da CDN reduz a espera e, no backoff, pula a
+    transferência (0) sem tocar na busca/gênero. Quem chama mantém o
+    teto total e o fallback do fluxo.
+    """
+    if restante <= 0 or getattr(diario, "desligado", False):
+        return max(0.0, restante)
+    from tidal_dl.auxiliares import executores
+    from tidal_dl.nucleo.diario import chave_segura
+
+    chave = chave_segura(
+        identidade.get("upc"),
+        identidade.get("isrc"),
+        identidade.get("artist"),
+        identidade.get("album"),
+        identidade.get("track_title"),
+    )
+    if not chave:
+        return restante
+
+    def consultar() -> float:
+        prazo = restante
+        for operacao, chave_op, limiar in (
+            ("capa_apple_transferencia", chave, 2),
+            ("capa_apple_fonte_transferencia", chave_segura("apple"), 3),
+        ):
+            decisao = diario.decisao(operacao, "apple", chave_op, min_vezes_pular=limiar)
+            if decisao.pular:
+                return 0.0
+            if decisao.acao == "reduzir_prazo" and decisao.prazo_sugerido_s:
+                prazo = min(prazo, float(decisao.prazo_sugerido_s))
+        return prazo
+
+    return await executores.rodar("pos", consultar)
+
+
 async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
     """Busca da capa Apple com o vocabulário do Tidal (ver núcleo).
 
