@@ -479,7 +479,13 @@ if not _NUCLEO_TEM_DIARIO:
     _compartilhados: dict = {}
     _trava_compartilhados = threading.Lock()
 
-    def diario_compartilhado(pasta_config: Any = None, *, env: str = ENV_DIARIO_NUCLEO) -> Any:
+    # Assinatura idêntica à do núcleo: variantes condicionais com
+    # assinatura diferente reprovam no mypy (misc).
+    def diario_compartilhado(
+        pasta_config: Callable[[], str | None] | str | None = None,
+        *,
+        env: str = ENV_DIARIO_NUCLEO,
+    ) -> DiarioErros:
         """Diário do programa (cacheado pela pasta de config/env)."""
         try:
             pasta = pasta_config() if callable(pasta_config) else pasta_config

@@ -283,6 +283,34 @@ def estado_ordenacao(
     return fontes, representacoes
 
 
+def snapshot_ordenacao(path: Any, antes: dict) -> dict:
+    """``antes`` p/ o diário de undo com a representação canônica mandando.
+
+    A leitura comum funde canônica+legado na mesma chave (TIT2 e
+    TXXX:TITLE viram TITLE, ordem-dependente): snapshot com o valor
+    legado divergente faria o ``--undo`` gravar o legado no campo
+    canônico e perder o título original. Fonte (TITLE/ALBUM) e sort
+    entram pelo valor canônico quando existe, senão pelo legado --
+    o valor que o player via. A representação legada em si não
+    ressuscita no undo (documentado).
+    """
+    fontes, representacoes = estado_ordenacao(path)
+    snapshot = dict(antes)
+    for campo_sort, fonte in fontes.items():
+        if fonte:
+            snapshot[_FONTE_ORDENACAO[campo_sort]] = [fonte]
+    for campo, (canonicas, velhas) in representacoes.items():
+        valores = [
+            str(valor)
+            for grupo in (canonicas or velhas)
+            for valor in (grupo if isinstance(grupo, (list, tuple)) else [grupo])
+            if str(valor).strip()
+        ]
+        if valores:
+            snapshot[campo] = valores
+    return snapshot
+
+
 def completar_sort_fonte_local(tags: dict[str, Any], fontes: Any = None, remover: Any = ()) -> dict[str, Any]:
     """Dicionário com TITLESORT/ALBUMSORT exatos do TITLE/ALBUM final.
 

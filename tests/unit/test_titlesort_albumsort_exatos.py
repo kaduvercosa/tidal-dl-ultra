@@ -458,3 +458,93 @@ def test_local_canonica_manda_sobre_txxx_title_divergente(tmp_path):
     assert [str(v) for v in tags["TIT2"].text] == [TITULO]
     assert [str(v) for v in tags["TSOT"].text] == [TITULO]
     assert processar_arquivo(caminho).mudancas == []
+
+
+def test_undo_offline_mp3_canonica_nao_perde_titulo_original(tmp_path):
+    """Devin #192: TIT2 canônico + TXXX:TITLE divergente depois dele;
+    o snapshot fundido guardava o legado e o undo perdia o original."""
+    from mutagen.id3 import TIT2, TSOT, TXXX
+    from mutagen.mp3 import MP3
+
+    caminho = _mp3(tmp_path / "a.mp3")
+    audio = MP3(caminho)
+    audio.add_tags()
+    audio.tags.add(TIT2(encoding=3, text=TITULO))
+    audio.tags.add(TSOT(encoding=3, text="On This Hill"))
+    audio.tags.add(TXXX(encoding=3, desc="TITLE", text="On This Hill (legado)"))
+    audio.save()
+    cfg = str(tmp_path / "cfg")
+    assert (
+        asyncio.run(
+            cmd_tags(
+                _args(DIR=str(tmp_path), offline=True),
+                directory=str(tmp_path),
+                journal_base=cfg,
+            )
+        )
+        == 0
+    )
+    tags = MP3(caminho).tags
+    assert [str(v) for v in tags["TIT2"].text] == [TITULO]
+    assert [str(v) for v in tags["TSOT"].text] == [TITULO]
+    assert (
+        asyncio.run(
+            cmd_tags(_args(DIR=str(tmp_path), undo="last"), directory=str(tmp_path), journal_base=cfg)
+        )
+        == 0
+    )
+    tags = MP3(caminho).tags
+    assert [str(v) for v in tags["TIT2"].text] == [TITULO]  # original, não o legado
+    assert [str(v) for v in tags["TSOT"].text] == ["On This Hill"]  # sort de antes volta
+
+
+def test_covers_only_com_toggle_preserva_titulo_e_sort(tmp_path):
+    """Devin #192: troca só de capa com no_album_title_tag não apaga
+    ALBUM/ALBUMSORT (nem TITLE/TITLESORT) do arquivo."""
+    import struct
+    import zlib
+
+    def png(largura, altura):
+        def chunk(tipo, dados):
+            corpo = struct.pack(">I", len(dados)) + tipo + dados
+            return corpo + struct.pack(">I", zlib.crc32(tipo + dados) & 0xFFFFFFFF)
+
+        ihdr = struct.pack(">IIBBBBB", largura, altura, 8, 2, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
+
+    caminho = _m4a(tmp_path / "a.m4a")
+    gravar_tags(
+        caminho,
+        {
+            "TITLE": TITULO,
+            "TITLESORT": TITULO,
+            "ALBUM": ALBUM,
+            "ALBUMSORT": ALBUM,
+            "TIDALTRACKID": "123",
+        },
+        vocabulario=md.vocabulario_tidal(),
+    )
+
+    async def buscador(album, track):
+        return png(1500, 1500), "Apple/iTunes", None
+
+    settings = TidalDLSettings()
+    settings.no_album_title_tag = True
+    settings.no_track_title_tag = True
+    assert (
+        asyncio.run(
+            cmd_tags(
+                _args(DIR=str(tmp_path), covers_only=True, force_covers=True),
+                directory=str(tmp_path),
+                settings=settings,
+                api=_ApiFalsa(),
+                buscador_capa=buscador,
+                journal_base=str(tmp_path / "cfg"),
+            )
+        )
+        == 0
+    )
+    lidas = ler_tags(caminho)
+    assert lidas["TITLE"] == [TITULO] and lidas["TITLESORT"] == [TITULO]
+    assert lidas["ALBUM"] == [ALBUM] and lidas["ALBUMSORT"] == [ALBUM]
+    assert lidas["COVER_SOURCE"] == ["Apple/iTunes"]  # capa trocou de verdade

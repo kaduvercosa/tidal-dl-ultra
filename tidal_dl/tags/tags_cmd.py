@@ -136,6 +136,7 @@ from tidal_dl.tags.metadata import (
     completar_sort_fonte_local,
     estado_ordenacao,
     gravar_tags_com_ordenacao,
+    snapshot_ordenacao,
     vocabulario_tidal,
 )
 
@@ -248,7 +249,7 @@ _RE_TRACK_URL = re.compile(r"tidal\.com/(?:browse/)?track/(\d+)")
 _RE_ALBUM_URL = re.compile(r"tidal\.com/(?:browse/)?album/(\d+)")
 
 
-def _opcoes(settings: Any, remover: frozenset = frozenset()):
+def _opcoes(settings: Any, remover: frozenset = frozenset(), *, preservar_desligados: bool = False):
     """``OpcoesTags`` do retroativo: remoção + link tags + multi-tags.
 
     Multi-tags desligado (padrão) passa ``multi_value_fields`` vazio,
@@ -269,9 +270,18 @@ def _opcoes(settings: Any, remover: frozenset = frozenset()):
     return OpcoesTags(
         multi_value_fields=CAMPOS_MULTI_VALOR_PADRAO if multi else frozenset(),
         nomes_com_virgula=frozenset(NOMES_COM_VIRGULA_PADRAO) | frozenset(nomes_com_virgula(settings)),
-        remover_chaves=frozenset(remover) | _campos_desligados(settings),
+        # --covers-only preserva todo metadado: toggle de título não
+        # apaga TITLE/ALBUM nem o sort numa troca só de capa.
+        remover_chaves=frozenset(remover)
+        if preservar_desligados
+        else frozenset(remover) | _campos_desligados(settings),
         aplicar_link_tags=not getattr(settings, "no_link_tags", False),
     )
+
+
+def _snapshot(diario: Any, path: str, antes: dict) -> Any:
+    """Snapshot de undo com canônica mandando (ver snapshot_ordenacao)."""
+    return diario.snapshot(path, snapshot_ordenacao(path, antes))
 
 
 def resolve_mode(covers_only: bool = False, tags_only: bool = False) -> str:
@@ -1771,7 +1781,7 @@ async def _processar_com_api(
 
         async def _gravar_local() -> ResultadoArquivo:
             snap = (
-                await executores.rodar("pos", diario.snapshot, path, antes)
+                await executores.rodar("pos", _snapshot, diario, path, antes)
                 if diario is not None and not dry_run
                 else None
             )
@@ -2043,14 +2053,16 @@ async def _processar_com_api(
     if not dry_run and gravado:
 
         async def _gravar_api() -> None:
-            snap = await executores.rodar("pos", diario.snapshot, path, antes) if diario is not None else None
+            snap = (
+                await executores.rodar("pos", _snapshot, diario, path, antes) if diario is not None else None
+            )
             await executores.rodar(
                 "pos",
                 gravar_tags_com_ordenacao,
                 path,
                 dicionario,
                 capa=capa_bytes,
-                opcoes=_opcoes(settings, remover),
+                opcoes=_opcoes(settings, remover, preservar_desligados=modo == "covers"),
                 vocabulario=vocabulario,
             )
             from tidal_dl.tags.comentario import restaurar_excedentes
@@ -2060,7 +2072,9 @@ async def _processar_com_api(
                 restaurar_excedentes,
                 path,
                 dicionario.get("COMMENT"),
-                remover_link_tags=frozenset(remover) | _campos_desligados(settings),
+                remover_link_tags=frozenset()
+                if modo == "covers"
+                else frozenset(remover) | _campos_desligados(settings),
             )
             if sidecars:
                 await executores.rodar("pos", _aplicar_derivados, path, settings)
@@ -2805,7 +2819,7 @@ async def cmd_tags(
 
                 async def _gravar_offline() -> ResultadoArquivo:
                     snap = (
-                        await executores.rodar("pos", diario.snapshot, path, antes_conhecido)
+                        await executores.rodar("pos", _snapshot, diario, path, antes_conhecido)
                         if diario is not None and not dry
                         else None
                     )
