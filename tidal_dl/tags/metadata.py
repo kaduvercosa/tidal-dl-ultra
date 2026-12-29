@@ -156,7 +156,17 @@ CAMPOS_ORDENACAO = ("TITLESORT", "ALBUMSORT", "ARTISTSORT", "ALBUMARTISTSORT")
 # TITLE/ALBUM entram na limpeza de legado: TXXX:TITLE/freeform ao lado
 # do TIT2/©nam divergente fazia a leitura comum fundir os dois e o
 # retroativo regravar p/ sempre (diff fantasma, sem idempotência).
-CAMPOS_LEGADO_LIMPAR = CAMPOS_ORDENACAO + ("TITLE", "ALBUM")
+CAMPOS_LEGADO_LIMPAR = CAMPOS_ORDENACAO + (
+    "TITLE",
+    "ALBUM",
+    # Link tag explícita em MP3/M4A vira TXXX/freeform; remover pelo
+    # vocabulário só acha o WXXX -- a representação velha sai aqui.
+    "TIDAL_TRACK_URL",
+    "TIDAL_ALBUM_URL",
+    "TIDAL_ARTIST_URL",
+    "APPLE_MUSIC_TRACK_URL",
+    "APPLE_MUSIC_ALBUM_URL",
+)
 _FONTE_ORDENACAO = {"TITLESORT": "TITLE", "ALBUMSORT": "ALBUM"}
 _QUADROS_ORDENACAO_MP3 = {
     "TITLESORT": "TSOT",

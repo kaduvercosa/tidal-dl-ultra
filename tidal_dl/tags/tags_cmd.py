@@ -271,9 +271,13 @@ def _opcoes(settings: Any, remover: frozenset = frozenset(), *, preservar_deslig
         # --covers-only preserva metadado (toggle de título não apaga
         # TITLE/ALBUM/sort); a derivação de link segue ligada só p/ a
         # tag Apple acompanhar o COMMENT na representação do formato
-        # (WXXX no MP3), com vocabulário reduzido a Apple na gravação
-        # -- link Tidal gravado só em tag (sem COMMENT) não some.
-        remover_chaves = frozenset(remover)
+        # (WXXX no MP3), com vocabulário reduzido na gravação -- link
+        # Tidal ativo gravado só em tag (sem COMMENT) não some, e link
+        # desativado por toggle sai (remover_chaves abaixo).
+        from tidal_dl.tags.metadata import vocabulario_tidal  # noqa: PLC0415
+
+        links_desligados = _campos_desligados(settings) & set(vocabulario_tidal().campos_link)
+        remover_chaves = frozenset(remover) | links_desligados
     else:
         remover_chaves = frozenset(remover) | _campos_desligados(settings)
     return OpcoesTags(
@@ -2099,9 +2103,17 @@ async def _processar_com_api(
                 # no COMMENT (podia ser o único identificador do arquivo).
                 from dataclasses import replace as _replace  # noqa: PLC0415
 
+                # Apple sempre (deriva/sincroniza) + link desativado
+                # (p/ o núcleo achar o WXXX e remover); link Tidal ativo
+                # fora do vocabulário = desconhecido preservado.
+                links_desligados = _campos_desligados(settings) & set(vocabulario.campos_link)
                 vocabulario_gravar = _replace(
                     vocabulario,
-                    links=tuple(link for link in vocabulario.links if link[1].startswith("APPLE_MUSIC_")),
+                    links=tuple(
+                        link
+                        for link in vocabulario.links
+                        if link[1].startswith("APPLE_MUSIC_") or link[1] in links_desligados
+                    ),
                 )
             await executores.rodar(
                 "pos",

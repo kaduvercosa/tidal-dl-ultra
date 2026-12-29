@@ -920,3 +920,50 @@ def test_covers_only_preserva_link_tidal_so_em_tag(tmp_path, monkeypatch):
     lidas = ler_tags(caminho)
     assert lidas["TIDAL_TRACK_URL"] == ["https://tidal.com/track/123"]
     assert lidas["COVER_SOURCE"] == ["Apple/iTunes"]
+
+
+def test_covers_only_remove_link_desativado_e_preserva_ativo(tmp_path, monkeypatch):
+    """Devin #192: no_album_url_tag remove TIDAL_ALBUM_URL já gravada
+    (FLAC e WXXX MP3) sem apagar TIDAL_TRACK_URL ativa."""
+    from tidal_dl.apple import links as apple_links
+
+    monkeypatch.setattr(apple_links, "linhas_para", lambda album_id, item, comentario=None: [])
+
+    async def buscador(album, track):
+        return _png_capa(), "Apple/iTunes", None
+
+    settings = TidalDLSettings()
+    settings.no_album_url_tag = True
+    for nome, fabrica in (("a.flac", _flac), ("b.mp3", _mp3)):
+        pasta = tmp_path / nome.split(".")[0]
+        pasta.mkdir()
+        caminho = fabrica(pasta / nome)
+        gravar_tags(
+            caminho,
+            {
+                "TITLE": TITULO,
+                "TITLESORT": TITULO,
+                "TIDALTRACKID": "123",
+                "TIDAL_TRACK_URL": "https://tidal.com/track/123",
+                "TIDAL_ALBUM_URL": "https://tidal.com/browse/album/10",
+            },
+            opcoes=OpcoesTags(aplicar_link_tags=False),
+            vocabulario=md.vocabulario_tidal(),
+        )
+        assert (
+            asyncio.run(
+                cmd_tags(
+                    _args(DIR=str(pasta), covers_only=True, force_covers=True),
+                    directory=str(pasta),
+                    settings=settings,
+                    api=_ApiFalsa(),
+                    buscador_capa=buscador,
+                    journal_base=str(pasta / "cfg"),
+                )
+            )
+            == 0
+        )
+        lidas = ler_tags(caminho)
+        assert "TIDAL_ALBUM_URL" not in lidas, nome
+        assert not [v for k, v in lidas.items() if "ÁLBUM" in k], nome
+        assert any("tidal.com/track/123" in v[0] for v in lidas.values() if v), nome
