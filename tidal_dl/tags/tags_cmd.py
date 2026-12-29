@@ -1422,16 +1422,24 @@ def _decidir_capa(
     return False, "kept", "Capa existente preservada (candidata não é superior)"
 
 
-async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> tuple:
+async def _buscar_capa_apple(
+    api: Any, album: Any, track: Any, faixas: list, *, forcar: bool = False
+) -> tuple:
     """Busca/baixa a capa Apple validada: (bytes|None, fonte, motivo, falha).
 
     Mesma busca/prova de identidade do download (``Downloader._capa_apple``):
     UPC do álbum, ISRC/duração/posição da faixa, lista de faixas, capa
     1280 do Tidal como referência e cascata de tamanhos do CDN da Apple.
+    Mesmo teto total de 30 s (busca + transferência) e mesmo diário de
+    erros que aprende; ``forcar`` (``--force-covers``) nunca é pulado
+    pelo diário e a capa atual é o fallback preservado.
     ``falha`` é o outcome quando não há bytes (not_found/download_failed).
     """
+    import time as _time  # noqa: PLC0415
+
     from tidal_dl.apple import links as apple_links  # noqa: PLC0415
     from tidal_dl.apple.cover import (  # noqa: PLC0415
+        PRAZO_BUSCA_CAPA_APPLE_S,
         ClienteHttpTidal,
         baixar_capa_apple_cascata,
         get_apple_hq_cover,
@@ -1443,6 +1451,7 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
 
     http = ClienteHttpTidal(getattr(api, "http", None))
     captura = apple_links.iniciar_captura()
+    limite = _time.monotonic() + PRAZO_BUSCA_CAPA_APPLE_S
     try:
         titulo_apple, faixas_apple, total_faixas_apple, videos_apple = preparar_album_apple(
             album.full_title, faixas, album.number_of_tracks
@@ -1465,12 +1474,34 @@ async def _buscar_capa_apple(api: Any, album: Any, track: Any, faixas: list) -> 
             album_track_count=total_faixas_apple,
             album_video_count=videos_apple,
             reference_cover_url=cover_url(album.cover, 1280) or None,
+            prazo_s=max(0.0, limite - _time.monotonic()),
+            fallback_capa="capa-atual",
+            forcar=forcar,
         )
     finally:
         apple_links.finalizar_captura(captura, album.id, track.id if track else None)
     if not url:
         return None, None, motivo or "nenhum candidato passou pelos filtros", "not_found"
-    dados = await baixar_capa_apple_cascata(http, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES)
+    restante = limite - _time.monotonic()
+    if restante <= 0:
+        return (
+            None,
+            None,
+            f"busca de capa Apple excedeu o prazo de {PRAZO_BUSCA_CAPA_APPLE_S:g}s",
+            "download_failed",
+        )
+    try:
+        dados = await asyncio.wait_for(
+            baixar_capa_apple_cascata(http, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES),
+            timeout=restante,
+        )
+    except (asyncio.TimeoutError, TimeoutError):
+        return (
+            None,
+            None,
+            f"transferência da capa Apple excedeu o prazo de {PRAZO_BUSCA_CAPA_APPLE_S:g}s",
+            "download_failed",
+        )
     if dados:
         return dados, fonte or COVER_SOURCE_APPLE, None, None
     return None, None, "a imagem encontrada na Apple não pôde ser baixada", "download_failed"
@@ -2495,7 +2526,7 @@ async def cmd_tags(
         else:
 
             async def _buscador(album: Any, track: Any, faixas: list) -> tuple:
-                return await _buscar_capa_apple(api, album, track, faixas)
+                return await _buscar_capa_apple(api, album, track, faixas, forcar=force_covers)
 
         cache_capas = _CacheCapas(_buscador)
     if modo in ("tags", "both") and usar_api:

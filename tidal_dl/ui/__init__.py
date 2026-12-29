@@ -128,6 +128,30 @@ for _nome_metodo in ("emit", "emit_always", "step_inline"):
     setattr(padrao, _nome_metodo, _envolver(_metodo_original))
 del _nome_metodo, _metodo_original
 
+# Painel com exatamente um respiro antes e um depois, nos dois núcleos:
+# o publicado (0.10.6) já põe a linha em branco depois da caixa; o novo
+# tirou esse respiro do ``emit_box`` (quem emite o bloco seguinte poria
+# o dele), e a linha seguinte do download (``Capa salva``) colava na
+# borda. ``separator()`` só emite se a última linha não foi em branco,
+# então no núcleo antigo é no-op e no novo devolve o respiro único --
+# sem branco duplo em nenhum dos dois. Vale p/ header, painel do
+# inspect (``lead=False`` em sequência) e caixa solta, pois todos
+# passam pelo ``emit_box`` da instância padrão.
+_emit_box_original = padrao.emit_box
+
+
+def _emit_box_com_respiro(*args: Any, **kwargs: Any) -> Any:
+    resultado = _emit_box_original(*args, **kwargs)
+    if kwargs.get("always"):
+        if not getattr(padrao, "_ultima_linha_vazia", False):
+            padrao.emit_always("")
+    else:
+        padrao.separator()
+    return resultado
+
+
+padrao.emit_box = _emit_box_com_respiro  # type: ignore[method-assign]
+
 
 def configure(
     quiet: bool | None = None,

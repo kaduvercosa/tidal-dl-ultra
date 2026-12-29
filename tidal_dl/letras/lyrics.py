@@ -845,6 +845,17 @@ def opcoes_de_settings(settings: Any) -> Any:
         object.__setattr__(opcoes, "only_synced_lyrics", so_sincronizada(settings))
     except (AttributeError, TypeError):
         pass
+    # Diário de erros que aprende: mesma instância/arquivo da capa e
+    # dos downloads (pasta de config do programa, TIDAL_DL_DIARIO_ERROS).
+    # Atributo à parte, como acima: núcleo novo lê, antigo ignora.
+    try:
+        from tidal_dl.nucleo.diario import ENV_DIARIO, diario_tidal, pasta_config_tidal
+
+        object.__setattr__(opcoes, "diario_erros", diario_tidal())
+        object.__setattr__(opcoes, "diario_erros_pasta_config", pasta_config_tidal)
+        object.__setattr__(opcoes, "diario_erros_env", ENV_DIARIO)
+    except (AttributeError, TypeError):
+        pass
     return opcoes
 
 
@@ -898,11 +909,19 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
         )
 
         def __init__(self, opcoes: Any) -> None:
+            # Diário que aprende só p/ núcleo que aceita o parâmetro;
+            # no antigo ele já vai em opcoes.diario_erros (ignorado).
+            import inspect as _inspect
+
+            extras_engine: dict[str, Any] = {}
+            if "diario_erros" in _inspect.signature(LyricsEngine.__init__).parameters:
+                extras_engine["diario_erros"] = getattr(opcoes, "diario_erros", None)
             super().__init__(
                 session=session,
                 settings=opcoes,
                 user_agent=(f"tidal-dl-ultra/{__version__} (https://github.com/kaduvercosa/tidal-dl-ultra)"),
                 terminal=_TerminalTidal,
+                **extras_engine,
             )
             # Resposta do Tidal e candidata da busca corrente, por
             # thread: downloads paralelos (inclusive o prefetch de
@@ -976,6 +995,7 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
             duration: int = 0,
             on_provider: Any = None,
             upc: str = "",
+            forcar: bool = False,
         ) -> Any:
             """Roda a cascata e devolve a candidata (ou None), sem gravar.
 
@@ -1011,6 +1031,10 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
                     extras["upc"] = upc
                 if on_provider is not None and "on_provider" in parametros:
                     extras["on_provider"] = on_provider
+                # --force: pedido expresso nunca é pulado pelo diário
+                # de erros que aprende (a cascata consulta de verdade).
+                if forcar and "forcar" in parametros:
+                    extras["forcar"] = True
                 try:
                     self.fetch_and_inject(
                         "",
@@ -1121,6 +1145,7 @@ class BuscadorLetras:
         fallback: bool = True,
         on_provider: Any = None,
         upc: str = "",
+        forcar: bool = False,
     ) -> ResultadoLetra:
         """Letra da faixa: Tidal primeiro, cascata depois, plana de reserva.
 
@@ -1168,7 +1193,9 @@ class BuscadorLetras:
             aceita_upc = "upc" in parametros or any(
                 parametro.kind is _inspect.Parameter.VAR_KEYWORD for parametro in parametros.values()
             )
-            extras_busca = {"upc": upc} if aceita_upc and upc else {}
+            extras_busca: dict[str, Any] = {"upc": upc} if aceita_upc and upc else {}
+            if forcar and "forcar" in parametros:
+                extras_busca["forcar"] = True
             if aceita_provedor:
                 candidata = await asyncio.to_thread(
                     engine.buscar, data, artist, title, album, isrc, duration, on_provider, **extras_busca

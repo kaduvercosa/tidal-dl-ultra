@@ -134,6 +134,15 @@ from tidal_dl.apple.vocabulario import VOCABULARIO_TIDAL
 
 globals().update({nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")})
 
+# Prazo da busca de capa Apple, igual nos três programas (constante do
+# núcleo; 15 s cortava busca lenta que entregaria). Núcleo publicado
+# antigo (0.10.6) ainda não tem a constante nem aplica o teto na busca:
+# vale o mesmo número aqui e o wrapper abaixo impõe o prazo.
+try:
+    from ultra_core.pipeline import PRAZO_BUSCA_CAPA_APPLE_S
+except ImportError:  # ultra-core 0.10.6 publicado
+    PRAZO_BUSCA_CAPA_APPLE_S = 30.0
+
 _SUFIXO_ALBUM_DE_VIDEO = _re.compile(
     r"\s*(?:\(\s*video\s+album\s*\)|\[\s*video\s+album\s*\])\s*$",
     _re.IGNORECASE,
@@ -425,22 +434,133 @@ async def baixar_capa_apple_cascata(http: Any, url: str, tamanhos: Any, teto: in
     return None
 
 
+async def _registrar_diario_capa(diario: Any, kwargs: dict, *, sucesso: bool, motivo: str = "") -> None:
+    """Aprendizado da busca no diário, fora do laço (grava arquivo)."""
+    from tidal_dl.auxiliares import executores
+    from tidal_dl.nucleo.diario import chave_segura
+
+    chave = chave_segura(
+        kwargs.get("upc"),
+        kwargs.get("isrc"),
+        kwargs.get("artist"),
+        kwargs.get("album"),
+        kwargs.get("track_title"),
+    )
+    if not chave:
+        return
+    chaves = (("capa_apple", chave), ("capa_apple_fonte", chave_segura("apple")))
+
+    def anotar() -> None:
+        for operacao, chave_op in chaves:
+            if sucesso:
+                diario.registrar_sucesso(operacao, "apple", chave_op)
+            else:
+                diario.registrar_falha(
+                    operacao,
+                    "apple",
+                    chave_op,
+                    tipo="prazo",
+                    motivo=motivo,
+                    prazo_s=PRAZO_BUSCA_CAPA_APPLE_S,
+                    fallback=str(kwargs.get("fallback_capa") or ""),
+                )
+
+    await executores.rodar("pos", anotar)
+
+
 async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
-    """Busca da capa Apple com o vocabulário do Tidal (ver núcleo)."""
+    """Busca da capa Apple com o vocabulário do Tidal (ver núcleo).
+
+    Prazo único de ``PRAZO_BUSCA_CAPA_APPLE_S`` (30 s, igual nos três
+    programas) e diário de erros que aprende do programa entram aqui,
+    para download, retroativo ``tags`` e gênero compartilharem o mesmo
+    teto e o mesmo aprendizado. ``fallback_capa`` nomeia o que o
+    programa usará se a Apple falhar (``"tidal"`` no download); com
+    ``forcar=True`` (``--force-covers``) o diário não pula a busca.
+    Núcleo publicado antigo (0.10.6), sem prazo/diário na busca: o teto
+    é imposto aqui e o aprendizado fica no diário local do programa.
+    """
+    import inspect as _inspect
+
+    from tidal_dl.nucleo.diario import diario_sem_pulo, diario_tidal
+
+    forcar = bool(kwargs.pop("forcar", False))
     kwargs.setdefault("vocabulario", VOCABULARIO_TIDAL)
-    if "album_video_count" in kwargs:
+    prazo = kwargs.get("prazo_s")
+    prazo = PRAZO_BUSCA_CAPA_APPLE_S if prazo is None else max(0.0, float(prazo))
+    kwargs["prazo_s"] = prazo
+    diario_real = kwargs.get("diario") or diario_tidal()
+    kwargs["diario"] = diario_sem_pulo() if forcar else diario_real
+    kwargs.setdefault("fallback_capa", "")
+    parametros = _inspect.signature(_nucleo.get_apple_hq_cover).parameters
+    if "album_video_count" in kwargs and "album_video_count" not in parametros:
         # Núcleo publicado antigo (sem album_video_count): tira o
         # parâmetro -- mesmo None, que o núcleo antigo recusa como
         # kwarg desconhecida -- e volta ao total só de áudio em vez
         # de quebrar a busca da capa.
-        import inspect as _inspect
+        videos = int(kwargs.pop("album_video_count") or 0)
+        total = kwargs.get("album_track_count")
+        if videos and total:
+            kwargs["album_track_count"] = max(0, int(total) - videos) or None
+    if "prazo_s" not in parametros:
+        # Núcleo antigo: sem teto nem diário na busca. O prazo vale
+        # aqui (motivo nomeado, sem travar quem chama) e o diário do
+        # programa decide/aprende do mesmo jeito que o núcleo novo:
+        # pular só falha temporária repetida no backoff (pedido
+        # expresso nunca pula), sucesso limpa.
+        if not forcar and kwargs.get("trace") is None:
+            from tidal_dl.auxiliares import executores
+            from tidal_dl.nucleo.diario import chave_segura
 
-        if "album_video_count" not in _inspect.signature(_nucleo.get_apple_hq_cover).parameters:
-            videos = int(kwargs.pop("album_video_count") or 0)
-            total = kwargs.get("album_track_count")
-            if videos and total:
-                kwargs["album_track_count"] = max(0, int(total) - videos) or None
-    return await _nucleo.get_apple_hq_cover(*args, **kwargs)
+            chave = chave_segura(
+                kwargs.get("upc"),
+                kwargs.get("isrc"),
+                kwargs.get("artist"),
+                kwargs.get("album"),
+                kwargs.get("track_title"),
+            )
+            if chave:
+
+                def consultar() -> Any:
+                    for operacao, chave_op, limiar in (
+                        ("capa_apple", chave, 2),
+                        ("capa_apple_fonte", chave_segura("apple"), 3),
+                    ):
+                        decisao = diario_real.decisao(operacao, "apple", chave_op, min_vezes_pular=limiar)
+                        if decisao.pular:
+                            return decisao
+                    return None
+
+                decisao = await executores.rodar("pos", consultar)
+                if decisao is not None:
+                    motivo = (
+                        f"capa Apple pulada pelo diário de erros ({decisao.vezes}x "
+                        f"{decisao.tipo or 'falha'}: {decisao.motivo or 'sem resposta'})"
+                    )
+                    fallback = kwargs.get("fallback_capa") or decisao.fallback_que_funcionou
+                    if fallback:
+                        motivo += f"; fallback: {fallback}"
+                    return None, None, motivo
+        chamada = {
+            nome: valor
+            for nome, valor in kwargs.items()
+            if nome not in ("prazo_s", "diario", "fallback_capa")
+        }
+        try:
+            resultado = await _asyncio.wait_for(_nucleo.get_apple_hq_cover(*args, **chamada), timeout=prazo)
+        except (_asyncio.TimeoutError, TimeoutError):
+            motivo = f"busca de capa Apple excedeu o prazo de {prazo:g}s"
+            if not forcar:
+                await _registrar_diario_capa(diario_real, kwargs, sucesso=False, motivo=motivo)
+            return None, None, motivo
+        if resultado and resultado[0]:
+            await _registrar_diario_capa(diario_real, kwargs, sucesso=True)
+        return resultado
+    resultado = await _nucleo.get_apple_hq_cover(*args, **kwargs)
+    if forcar and resultado and resultado[0]:
+        # Pedido expresso que entregou limpa a penalidade aprendida.
+        await _registrar_diario_capa(diario_real, kwargs, sucesso=True)
+    return resultado
 
 
 # Wrappers deste shim: atribuição neles NÃO propaga p/ o núcleo

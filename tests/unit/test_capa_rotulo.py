@@ -78,7 +78,7 @@ def test_aguardar_capa_antes_audio_espera_ate_o_fim_e_tolera_falha(tmp_path, cap
     run(cenario_falha())
 
 
-def test_capa_apple_lenta_cai_na_do_tidal_antes_do_audio(tmp_path, monkeypatch, capsys):
+def test_capa_apple_lenta_cai_na_do_tidal_sem_travar_audio(tmp_path, monkeypatch, capsys):
     import tidal_dl.downloads.downloader as dl_mod
 
     buscas = []
@@ -94,8 +94,10 @@ def test_capa_apple_lenta_cai_na_do_tidal_antes_do_audio(tmp_path, monkeypatch, 
     out = capsys.readouterr().out
     assert res.ok
     assert len(buscas) == 1  # desistiu uma vez, ninguém repete a busca
-    assert "Capa salva   cover.jpg · Tidal" in out and "passou de" not in out
-    assert out.index("Capa salva") < out.index("Baixando:")
+    # Teto vencido avisa igual ao qobuz e libera o áudio; o fallback
+    # Tidal ainda é salvo e nomeado pela origem (capa tardia).
+    assert "Capa: demorou mais de 0.05s; seguindo sem esperar" in out
+    assert "Capa salva   cover.jpg · Tidal" in out
 
 
 def test_album_info_capa_antes_das_faixas(tmp_path, capsys):

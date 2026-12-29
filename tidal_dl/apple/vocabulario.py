@@ -20,12 +20,30 @@ def _pasta_config() -> Optional[str]:
     return get_config_paths()["config_path"]
 
 
-VOCABULARIO_TIDAL = VocabularioApple(
-    nome_servico="Tidal",
-    artigo="do",
-    artigo_definido="o",
-    preposicao="no",
-    env_modo="TIDAL_DL_APPLE_COVER_MATCH",
-    env_erros="TIDAL_DL_APPLE_COVER_ERROS",
-    pasta_config=_pasta_config,
-)
+def _vocabulario() -> VocabularioApple:
+    try:
+        # Diário de erros que aprende (núcleo novo): arquivo na mesma
+        # pasta de config, ao lado do apple_cover_erros.json.
+        return VocabularioApple(
+            nome_servico="Tidal",
+            artigo="do",
+            artigo_definido="o",
+            preposicao="no",
+            env_modo="TIDAL_DL_APPLE_COVER_MATCH",
+            env_erros="TIDAL_DL_APPLE_COVER_ERROS",
+            pasta_config=_pasta_config,
+            env_diario="TIDAL_DL_DIARIO_ERROS",  # type: ignore[call-arg]
+        )
+    except TypeError:  # ultra-core 0.10.6 publicado, sem env_diario
+        return VocabularioApple(
+            nome_servico="Tidal",
+            artigo="do",
+            artigo_definido="o",
+            preposicao="no",
+            env_modo="TIDAL_DL_APPLE_COVER_MATCH",
+            env_erros="TIDAL_DL_APPLE_COVER_ERROS",
+            pasta_config=_pasta_config,
+        )
+
+
+VOCABULARIO_TIDAL = _vocabulario()

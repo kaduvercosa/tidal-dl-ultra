@@ -996,6 +996,7 @@ async def cmd_lyrics(
                         duration=getattr(info, "duration", 0) or 0,
                         fallback=fallback,
                         upc=getattr(info, "upc", "") or "",
+                        forcar=force,
                     )
                 )
                 _cache_busca[chave] = tarefa

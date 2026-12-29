@@ -88,6 +88,8 @@ async def _genero_apple(api: Any, album: Any, track: Any, faixas: Any) -> list[s
         album_track_count=total_faixas_apple,
         album_video_count=videos_apple,
         reference_cover_url=None,
+        # Mesmo teto/diário da capa: gênero é bônus e não trava o lote.
+        fallback_capa="sem-genero",
     )
     return generos_validos([http.genero_da_capa(url)]) if url else []
 
