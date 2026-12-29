@@ -69,6 +69,11 @@ clicável como um só, em terminal estreito ou largo.
 - `--tags-only`: só tags, capa intacta (a Apple pode ser consultada
   apenas para o gênero).
 - `--covers-only`: só a capa; nenhuma tag de metadado é regravada.
+  A busca/transferência da capa Apple tem o mesmo teto de 30 s do
+  download; vencido ou sem candidata, a capa atual fica preservada.
+  Falha temporária repetida entra no diário de erros que aprende
+  (`diario_erros.json` na pasta de config; `TIDAL_DL_DIARIO_ERROS=off`
+  desliga) e `--force-covers` nunca é pulado por ele.
 - `--dry-run` mostra o mesmo desenho com "regravaria", sem gravar;
   `--limit N` corta os arquivos antes de agrupar; `--max-workers`
   (máximo efetivo 3), `--resume`/`--incremental` e

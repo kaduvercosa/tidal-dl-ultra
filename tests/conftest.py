@@ -48,6 +48,11 @@ os.environ["TIDAL_DL_NO_IOS_AUTODETECT"] = "1"
 os.environ["NO_COLOR"] = "1"
 os.environ["TIDAL_DL_NO_UPDATE_CHECK"] = "1"
 os.environ["TIDAL_DL_DISABLE_KEYRING"] = "1"
+# Diário de erros que aprende desligado na suíte: falha de um teste não
+# pode pular a busca de outro (instância compartilhada). Quem testa o
+# diário aponta a variável para um arquivo temporário próprio.
+os.environ["TIDAL_DL_DIARIO_ERROS"] = "off"
+os.environ["ULTRA_DIARIO_ERROS"] = "off"
 # Nunca o cofre real do sistema, mesmo se um teste religar o keyring.
 os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
 

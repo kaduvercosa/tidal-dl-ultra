@@ -128,6 +128,30 @@ for _nome_metodo in ("emit", "emit_always", "step_inline"):
     setattr(padrao, _nome_metodo, _envolver(_metodo_original))
 del _nome_metodo, _metodo_original
 
+# Painel com exatamente um respiro antes e um depois, nos dois núcleos:
+# o publicado (0.10.6) já põe a linha em branco depois da caixa; o novo
+# tirou esse respiro do ``emit_box`` (quem emite o bloco seguinte poria
+# o dele), e a linha seguinte do download (``Capa salva``) colava na
+# borda. ``separator()`` só emite se a última linha não foi em branco,
+# então no núcleo antigo é no-op e no novo devolve o respiro único --
+# sem branco duplo em nenhum dos dois. Vale p/ header, painel do
+# inspect (``lead=False`` em sequência) e caixa solta, pois todos
+# passam pelo ``emit_box`` da instância padrão.
+_emit_box_original = padrao.emit_box
+
+
+def _emit_box_com_respiro(*args: Any, **kwargs: Any) -> Any:
+    resultado = _emit_box_original(*args, **kwargs)
+    if kwargs.get("always"):
+        if not getattr(padrao, "_ultima_linha_vazia", False):
+            padrao.emit_always("")
+    else:
+        padrao.separator()
+    return resultado
+
+
+padrao.emit_box = _emit_box_com_respiro  # type: ignore[method-assign]
+
 
 def configure(
     quiet: bool | None = None,
@@ -439,16 +463,149 @@ def header(
     padrao.emit_box(str(kind), linhas, cols=cols, lead=lead)
 
 
+def _qualidade_escalonada(qualidade: Any) -> list[str] | None:
+    """Grupos de qualidade mista p/ árvore escalonada, ou None.
+
+    Desenho do Eduardo (igual ao qobuz): rótulo em accent na própria
+    linha e cada grupo real descendo indentado (``├─``/``└─``), sem
+    linha gigante nem corte em tela menor. Grupo único continua na
+    frase inline de sempre.
+    """
+    if isinstance(qualidade, (list, tuple)):
+        grupos = [str(g).strip() for g in qualidade if str(g).strip()]
+    elif isinstance(qualidade, str) and "\n" in qualidade:
+        grupos = [linha.strip() for linha in qualidade.splitlines() if linha.strip()]
+    else:
+        return None
+    if len(grupos) < 2:
+        return None
+    return grupos
+
+
+def _resumo_com_qualidade_escalonada(grupos: list[str], montar: Any, *, lead: bool = True) -> None:
+    """Monta o resumo do núcleo com a qualidade em árvore indentada."""
+    apresentacao = padrao.apresentacao()
+    original = apresentacao._linhas_rotulo_texto
+
+    def linhas_rotulo_texto(rotulo: str, texto: str, interno: int) -> list[str]:
+        if str(texto).strip() != "\n".join(grupos):
+            return original(rotulo, texto, interno)
+        linhas = [apresentacao._accent(f"{str(rotulo).rstrip(':')}:")]
+        for indice, grupo in enumerate(grupos):
+            ramo = "└─" if indice == len(grupos) - 1 else "├─"
+            prefixo = f"   {ramo} "
+            partes = quebrar_linhas(grupo, max(8, interno - len(prefixo)))
+            linhas.append(prefixo + partes[0])
+            linhas += ["      " + parte for parte in partes[1:]]
+        return linhas
+
+    apresentacao._linhas_rotulo_texto = linhas_rotulo_texto  # type: ignore[method-assign]
+    linhas = montar(apresentacao)
+    if linhas:
+        padrao.emit(("\n" if lead else "") + "\n".join(linhas) + "\n")
+
+
 def summary(*args: Any, **kwargs: Any) -> None:
-    if not _suprimir_atalho(args[0] if args else ""):
+    if _suprimir_atalho(args[0] if args else ""):
+        return
+    grupos = _qualidade_escalonada(kwargs.get("qualidade", ""))
+    if grupos is None:
+        qualidade = kwargs.get("qualidade", "")
+        if isinstance(qualidade, (list, tuple)):
+            # Grupo único: frase inline, nunca repr de tupla.
+            kwargs = {**kwargs, "qualidade": str(qualidade[0]) if qualidade else ""}
         _term.summary(*args, **kwargs)
+        return
+    # Mesmo caminho do núcleo, só a seção de qualidade escalonada.
+    titulo = args[0] if args else kwargs.get("title", "")
+    rows = args[1] if len(args) > 1 else kwargs.get("rows", ())
+    notes = list(kwargs.get("notes", ()))
+    todas = list(rows) + [tuple(n) for n in notes if isinstance(n, (tuple, list)) and len(n) == 3]
+    if kwargs.get("elapsed") is not None:
+        todas.append(padrao.elapsed_row(kwargs["elapsed"]))
+    tom_map = {"ok": "verde", "warn": "amarelo", "err": "vermelho", "info": ""}
+    pares = [
+        (str(rotulo), valor, "", tom_map.get(str(tom), str(tom) if str(tom) in tom_map.values() else ""))
+        for rotulo, valor, tom in todas
+    ]
+
+    def montar(apresentacao: Any) -> list[str]:
+        return apresentacao.resumo_download(
+            str(titulo),
+            subtitulo=str(kwargs.get("subtitle", "") or ""),
+            pares=pares,
+            itens=kwargs.get("itens", ()),
+            rotulo_itens=kwargs.get("rotulo_itens", "Itens"),
+            unidade_itens=kwargs.get("unidade_itens", "faixas"),
+            max_itens=kwargs.get("max_itens", 5),
+            qualidade="\n".join(grupos),
+            rotulo_qualidade=kwargs.get("rotulo_qualidade", "Qualidade entregue"),
+            diagnostico=kwargs.get("diagnostico", ""),
+            rotulo_diagnostico=kwargs.get("rotulo_diagnostico", "Diagnóstico"),
+            notas=[n for n in notes if n and isinstance(n, str)],
+        )
+
+    _resumo_com_qualidade_escalonada(grupos, montar, lead=kwargs.get("lead", True))
 
 
 def summary_downloads(*args: Any, **kwargs: Any) -> None:
     # Resumo de terminal por lançamento é intermediário no Atalho: só o
     # resumo total da fila sai no fim.
-    if not _suprimir_atalho(""):
+    if _suprimir_atalho(""):
+        return
+    grupos = _qualidade_escalonada(kwargs.get("qualidade", ""))
+    if grupos is None:
+        qualidade = kwargs.get("qualidade", "")
+        if isinstance(qualidade, (list, tuple)):
+            kwargs = {**kwargs, "qualidade": str(qualidade[0]) if qualidade else ""}
         _term.summary_downloads(*args, **kwargs)
+        return
+    kind, name, success, total = args[:4]
+    skipped = kwargs.get("skipped", 0)
+    failed = kwargs.get("failed", 0)
+    existing = kwargs.get("existing", 0)
+    total_bytes = kwargs.get("total_bytes")
+    elapsed = kwargs.get("elapsed")
+    rows: list[tuple[Any, Any, str]] = [
+        ("Baixadas", f"{success}/{total}", "ok" if success else ("err" if failed else "info"))
+    ]
+    if existing:
+        rows.append(("Já existentes", str(existing), "warn"))
+    if skipped:
+        rows.append(("Puladas / indisponíveis", str(skipped), "warn"))
+    if failed:
+        rows.append(("Falhas", str(failed), "err"))
+    if total_bytes:
+        rows.append(("Tamanho baixado", padrao.format_bytes(total_bytes), "info"))
+        if elapsed:
+            rows.append(("Velocidade média", padrao.format_speed(total_bytes, elapsed), "info"))
+    notes = list(kwargs.get("notes", ()))
+    for par in kwargs.get("pares", ()):
+        if hasattr(par, "rotulo") and hasattr(par, "valor"):
+            rows.append((par.rotulo, par.valor, getattr(par, "tom", "") or "info"))
+        elif isinstance(par, (tuple, list)) and len(par) == 3:
+            rows.append((par[0], par[1], par[2]))
+        elif isinstance(par, (tuple, list)) and len(par) >= 2:
+            rows.append((par[0], par[1], "info"))
+        else:
+            notes.append(par)
+    summary(
+        f"RESUMO {kind}",
+        rows,
+        notes=notes,
+        cols=kwargs.get("cols"),
+        subtitle=name,
+        elapsed=elapsed,
+        lead=kwargs.get("lead", True),
+        itens=kwargs.get("itens", ()),
+        rotulo_itens=kwargs.get("rotulo_itens", "Itens"),
+        unidade_itens=kwargs.get("unidade_itens", "faixas"),
+        max_itens=kwargs.get("max_itens", 5),
+        qualidade=grupos,
+        rotulo_qualidade=kwargs.get("rotulo_qualidade", "Qualidade entregue"),
+        diagnostico=kwargs.get("diagnostico", ""),
+        rotulo_diagnostico=kwargs.get("rotulo_diagnostico", "Diagnóstico"),
+    )
 
 
 stats_text = _term.stats_text

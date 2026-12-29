@@ -59,8 +59,9 @@ from tidal_dl.api.genre_lookup import GenreLookup
 from tidal_dl.api.models import Album, Stream, Track, Video, join_artists
 from tidal_dl.apple import links as apple_links
 from tidal_dl.apple.cover import (
+    PRAZO_BUSCA_CAPA_APPLE_S,
     ClienteHttpTidal,
-    baixar_capa_apple_cascata,
+    baixar_capa_apple_cascata_detalhada,
     get_apple_hq_cover,
     preparar_album_apple,
 )
@@ -128,7 +129,6 @@ from tidal_dl.tags.qualidade import (
     dict_qualidade,
     qualidade_de_dict,
     qualidade_do_playback,
-    rotulo_catalogo,
     rotulo_pedido,
     sondar_qualidade,
     tier_da_qualidade,
@@ -141,9 +141,13 @@ from tidal_dl.ui import progresso_bytes, selecao
 
 logger = logging.getLogger(__name__)
 # Capa primeiro: o áudio só larga depois de a capa resolver (e a
-# informação dela sair). Para não demorar, o prazo vale para a Apple
-# (busca + download): vencido, entra a capa do Tidal.
-PRAZO_CAPA_APPLE_S = 15.0
+# informação dela sair), mas capa demorada não trava o lote. O prazo é
+# o do núcleo, igual nos três programas (30 s; 15 s cortava busca lenta
+# que entregaria) e vale para a Apple inteira (busca + transferência):
+# vencido, entra a capa do Tidal, avisada pela origem. A espera antes
+# do áudio usa o mesmo teto (aviso igual ao qobuz) e a capa tardia
+# segue para as tags sem rebaixar.
+PRAZO_CAPA_APPLE_S = PRAZO_BUSCA_CAPA_APPLE_S
 
 AUDIO_EXTENSIONS = (".flac", ".m4a", ".mp3")
 FFMPEG_TIMEOUT = 120
@@ -197,6 +201,116 @@ def _gravar_pedacos(out: Any, pedacos: list[bytes], confirmado: Optional[int] = 
                 out.seek(confirmado)
         raise
     return total
+
+
+def _arquivo_ja_existe(pasta: str, destino: str, nome: str) -> bool:
+    """Destino (ou variante de caixa) já existe; roda fora do laço.
+
+    ``lexists``: symlink (mesmo quebrado) também é escolha do dono.
+    Variante de caixa (``Cover.JPG``): no filesystem do iOS (a-Shell)
+    e do Windows, gravar por cima dela sobrescreveria o mesmo arquivo.
+    """
+    if os.path.lexists(destino):
+        return True
+    try:
+        return any(item.lower() == nome for item in os.listdir(pasta))
+    except OSError:
+        return False
+
+
+def _gravar_bytes_atomico(pasta: str, destino: str, dados: bytes, nome: str) -> bool:
+    """Grava ``dados`` em ``destino`` sem sobrescrever existente.
+
+    Roda no pool de escrita: temporário na mesma pasta e só publica o
+    arquivo fechado -- cancelamento/disco cheio no meio não deixa
+    arquivo truncado fingindo completo (devin #184). False = já
+    existia (inclusive variante de caixa) e nada foi tocado.
+    """
+    os.makedirs(pasta, exist_ok=True)
+    if _arquivo_ja_existe(pasta, destino, nome):
+        return False
+    temporario = destino + f".tmp-{os.getpid()}-{threading.get_ident()}"
+    try:
+        with open(temporario, "wb") as fh:
+            fh.write(dados)
+        if _arquivo_ja_existe(pasta, destino, nome):
+            remove_quiet(temporario)
+            return False
+        try:
+            # Publica sem sobrescrever nem em corrida com outro
+            # escritor; filesystem sem hardlink cai p/ o replace
+            # conferido acima.
+            os.link(temporario, destino)
+        except FileExistsError:
+            remove_quiet(temporario)
+            return False
+        except OSError:
+            # Volume sem hardlink (devin #191): criação exclusiva e
+            # cópia -- replace sobrescreveria capa/canvas personalizado
+            # que aparecesse na corrida. Falha no meio apaga só o que
+            # esta chamada criou.
+            try:
+                with open(destino, "xb") as fh:
+                    fh.write(dados)
+            except FileExistsError:
+                remove_quiet(temporario)
+                return False
+            except BaseException:
+                remove_quiet(destino)
+                raise
+            remove_quiet(temporario)
+        else:
+            remove_quiet(temporario)
+    except BaseException:
+        remove_quiet(temporario)
+        raise
+    return True
+
+
+def _limpar_temporarios(raizes: Iterable[str], prefixo: str) -> None:
+    """Apaga temporários ``prefixo*`` das raízes; roda fora do laço."""
+    for raiz in raizes:
+        if not raiz or not os.path.isdir(raiz):
+            continue
+        for pasta, _dirs, arquivos in os.walk(raiz):
+            for nome in arquivos:
+                if nome.startswith(prefixo):
+                    remove_quiet(os.path.join(pasta, nome))
+
+
+def _gravar_json_atomico(caminho: str, dados: Any) -> None:
+    """JSON atômico (temporário + replace); roda fora do laço.
+
+    Symlink do dono é preservado: grava no destino real dele.
+    """
+    destino = os.path.realpath(caminho) if os.path.islink(caminho) else caminho
+    temporario = destino + f".tmp-{os.getpid()}-{threading.get_ident()}"
+    try:
+        with open(temporario, "w", encoding="utf-8") as fh:
+            json.dump(dados, fh, ensure_ascii=False, indent=2)
+        os.replace(temporario, destino)
+    except BaseException:
+        remove_quiet(temporario)
+        raise
+
+
+def _tipo_falha_download(erro: str) -> Optional[str]:
+    """Tipo da falha p/ o diário; None = ausência legítima, não aprende.
+
+    Indisponível na conta/região e preview são resposta definitiva da
+    fonte, não falha temporária: registrar penalizaria a faixa à toa.
+    """
+    texto = str(erro or "").casefold()
+    if any(
+        marca in texto
+        for marca in ("indisponível", "indisponivel", "não disponível", "preview", "região/conta")
+    ):
+        return None
+    if "429" in texto or "limite" in texto or "rate" in texto:
+        return "limite"
+    if "timeout" in texto or "prazo" in texto or "demorou" in texto:
+        return "prazo"
+    return "rede"
 
 
 @dataclass
@@ -1062,6 +1176,89 @@ class Downloader:
         # descarrega a cada 10 faixas ou 2 s, e sempre antes de fechar.
         self._report_pendente: list[tuple] = []
         self._report_ultimo_flush = time.monotonic()
+        # Diário de erros que aprende (preguiçoso: só resolve a pasta
+        # de config no primeiro download).
+        self._diario: Any = None
+        self._diario_tarefas: set = set()
+
+    def _diario_erros(self) -> Any:
+        if self._diario is None:
+            from tidal_dl.nucleo.diario import diario_tidal
+
+            self._diario = diario_tidal()
+        return self._diario
+
+    async def _diario_decisao_download(self, chave: str) -> None:
+        """Consulta o diário antes de baixar; nunca pula nem rebaixa.
+
+        Download é pedido expresso do usuário: falha repetida aprendida
+        vira só registro no log (motivo nomeado, sem segredo) e a
+        tentativa acontece igual, na qualidade pedida -- pular
+        esconderia erro novo e rebaixar trocaria qualidade sem ordem.
+        A consulta roda em segundo plano: esperar o executor aqui
+        reordenava as linhas ``Baixando:`` do paralelo (devin/CI).
+        """
+        if not chave:
+            return
+        diario = self._diario_erros()
+        if getattr(diario, "desligado", False):
+            return
+
+        async def consultar() -> None:
+            decisao = await executores.rodar("pos", diario.decisao, "download", "tidal", chave)
+            if decisao.acao != "tentar":
+                logger.debug(
+                    "Diário de erros: download já falhou %sx (%s: %s); tentando mesmo assim",
+                    decisao.vezes,
+                    decisao.tipo or "falha",
+                    decisao.motivo or "sem resposta",
+                )
+
+        tarefa = asyncio.ensure_future(consultar())
+        self._diario_tarefas.add(tarefa)
+        tarefa.add_done_callback(self._diario_tarefas.discard)
+
+    async def _diario_registrar_download(self, chave: str, resultado: TrackResult) -> None:
+        """Aprende com o desfecho: sucesso limpa, falha temporária anota.
+
+        Fallback de tier que entregou fica registrado com o tier que
+        funcionou; ausência legítima (indisponível/preview) e arquivo
+        já existente não viram penalidade. Motivo sanitizado pelo
+        diário (sem URL/token) e gravação fora do laço.
+        """
+        if not chave or resultado.skipped:
+            return
+        diario = self._diario_erros()
+        if getattr(diario, "desligado", False):
+            return
+
+        def anotar() -> None:
+            if resultado.success:
+                for origem, destino, motivo in resultado.fallback_steps:
+                    diario.registrar_falha(
+                        "download",
+                        f"tidal-{origem}",
+                        chave,
+                        tipo="qualidade",
+                        motivo=motivo,
+                        fallback=destino,
+                    )
+                diario.registrar_sucesso("download", "tidal", chave)
+                return
+            tipo = _tipo_falha_download(resultado.error)
+            if tipo is None:
+                return
+            fallback = resultado.fallback_steps[-1][1] if resultado.fallback_steps else ""
+            diario.registrar_falha(
+                "download",
+                "tidal",
+                chave,
+                tipo=tipo,
+                motivo=resultado.error,
+                fallback=fallback,
+            )
+
+        await executores.rodar("pos", anotar)
 
     @property
     def settings(self) -> TidalDLSettings:
@@ -2066,8 +2263,12 @@ class Downloader:
             if album.id in self._apple_cache:
                 return self._apple_cache[album.id]
             try:
+                # Folga sobre o teto interno (busca+transferência já
+                # limitados e registrados no diário em _capa_apple_buscar):
+                # o corte externo é só rede de segurança, não a regra.
                 return await asyncio.wait_for(
-                    self._capa_apple_buscar(album, track, faixas), timeout=PRAZO_CAPA_APPLE_S
+                    self._capa_apple_buscar(album, track, faixas),
+                    timeout=PRAZO_CAPA_APPLE_S + 10,
                 )
             except asyncio.TimeoutError:
                 # Desiste de vez neste álbum: as faixas não repetem a busca.
@@ -2079,12 +2280,18 @@ class Downloader:
         self, album: Album, track: Optional[Track] = None, faixas: Optional[list] = None
     ) -> Optional[tuple]:
         resultado: Optional[tuple] = None
+        limite = time.monotonic() + PRAZO_CAPA_APPLE_S
         captura = apple_links.iniciar_captura()
         try:
             titulo_apple, faixas_apple, total_faixas_apple, videos_apple = preparar_album_apple(
                 album.full_title, faixas, album.number_of_tracks
             )
-            async with vigiar_async("buscando capa", servico="Apple", item=str(album.full_title or "")):
+            async with vigiar_async(
+                "buscando capa",
+                servico="Apple",
+                item=str(album.full_title or ""),
+                validade=PRAZO_CAPA_APPLE_S,
+            ):
                 url, _fonte, _motivo = await get_apple_hq_cover(
                     session=self._http_apple,
                     upc=album.upc or None,
@@ -2104,11 +2311,66 @@ class Downloader:
                     album_track_count=total_faixas_apple,
                     album_video_count=videos_apple,
                     reference_cover_url=cover_url(album.cover, 1280) or None,
+                    prazo_s=max(0.0, limite - time.monotonic()),
+                    fallback_capa="tidal",
                 )
             if url:
-                dados = await self._baixar_capa_apple(url)
+                # Sucesso só com os bytes (devin #191): URL válida sem
+                # transferência dentro do teto é falha aprendida, com
+                # fallback Tidal nomeado -- não limpa penalidade à toa.
+                from tidal_dl.apple.cover import prazo_transferencia_capa, registrar_diario_capa
+                from tidal_dl.nucleo.diario import diario_tidal
+
+                identidade = {
+                    "upc": album.upc or None,
+                    "isrc": track.isrc if track else None,
+                    "artist": album.album_artist,
+                    "album": titulo_apple,
+                    "track_title": track.full_title if track else None,
+                    "fallback_capa": "tidal",
+                }
+                restante_total = limite - time.monotonic()
+                restante = await prazo_transferencia_capa(diario_tidal(), identidade, restante_total)
+                dados = None
+                falha_tipo = ""
+                falha_motivo = ""
+                if restante <= 0 and restante_total > 0:
+                    # Pulada pelo diário no backoff: fallback entra sem
+                    # registrar falha nova (não estende a penalidade).
+                    logger.debug("Capa Apple pulada pelo diário p/ %s; usando a do Tidal", album.id)
+                elif restante <= 0:
+                    falha_tipo = "prazo"
+                    falha_motivo = f"transferência da capa Apple excedeu o prazo de {PRAZO_CAPA_APPLE_S:g}s"
+                else:
+                    try:
+                        dados, falha_tipo, falha_motivo = await asyncio.wait_for(
+                            self._baixar_capa_apple(url), timeout=restante
+                        )
+                    except (asyncio.TimeoutError, TimeoutError):
+                        dados = None
+                        falha_tipo = "prazo"
+                        falha_motivo = (
+                            f"transferência da capa Apple excedeu o prazo de {PRAZO_CAPA_APPLE_S:g}s"
+                        )
                 if dados:
                     resultado = (dados, COVER_SOURCE_APPLE)
+                    await registrar_diario_capa(diario_tidal(), identidade, sucesso=True, transferencia=True)
+                elif falha_tipo:
+                    # 404/tamanho incompatível não penaliza; 429/5xx/
+                    # rede/prazo aprendem com o tipo real (devin #191).
+                    await registrar_diario_capa(
+                        diario_tidal(),
+                        identidade,
+                        sucesso=False,
+                        motivo=falha_motivo,
+                        tipo=falha_tipo,
+                        transferencia=True,
+                    )
+                    logger.debug("Capa Apple sem bytes p/ %s; usando a do Tidal", album.id)
+            elif _motivo:
+                # Fallback nomeado no log; na tela, a origem real sai
+                # uma vez ("Capa salva · Tidal"), igual ao qobuz.
+                logger.debug("Capa Apple não serviu p/ %s: %s", album.id, _motivo)
         except Exception:
             logger.debug("Capa Apple indisponível p/ %s", album.id, exc_info=True)
             resultado = None
@@ -2117,14 +2379,16 @@ class Downloader:
         self._apple_cache[album.id] = resultado
         return resultado
 
-    async def _baixar_capa_apple(self, url: str) -> Optional[bytes]:
+    async def _baixar_capa_apple(self, url: str) -> tuple:
         """Baixa a capa Apple na maior resolução que couber no teto.
 
         HEADs em paralelo escolhem o maior tamanho <= 16 MiB e só ele é
         baixado, em streaming com aborto no teto — sem baixar o corpo
         inteiro dos tamanhos grandes para descartar em série.
         """
-        return await baixar_capa_apple_cascata(self._http_apple, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES)
+        return await baixar_capa_apple_cascata_detalhada(
+            self._http_apple, url, _APPLE_COVER_SIZES, MAX_COVER_BYTES
+        )
 
     async def _capa_com_origem(
         self, album: Album, tamanho: Any = None, track: Optional[Track] = None, faixas: Optional[list] = None
@@ -2176,16 +2440,20 @@ class Downloader:
             return None, COVER_SOURCE_TIDAL
 
     async def _aguardar_capa_antes_audio(self, finalizador: Optional[asyncio.Task], album: Album) -> None:
-        """Capa primeiro: espera o finalizador antes do áudio.
+        """Capa primeiro: espera o finalizador antes do áudio, com prazo.
 
-        A informação da capa (``Capa salva``/reuso, uma vez) sai
-        antes da largada; falha não derruba. A demora é limitada na
-        origem (``PRAZO_CAPA_APPLE_S`` e os timeouts HTTP do Tidal).
+        A informação da capa (``Capa salva``/reuso, uma vez) sai antes
+        da largada; falha não derruba e demora além de
+        ``PRAZO_CAPA_APPLE_S`` avisa uma vez e libera o áudio -- a
+        tarefa segue e cada faixa a aguarda nas tags (capa tardia sem
+        rebaixar), igual ao qobuz.
         """
         if finalizador is None or finalizador.done():
             return
         try:
-            await asyncio.shield(finalizador)
+            await asyncio.wait_for(asyncio.shield(finalizador), timeout=PRAZO_CAPA_APPLE_S)
+        except asyncio.TimeoutError:
+            ui.skip(f"Capa: demorou mais de {PRAZO_CAPA_APPLE_S:g}s; seguindo sem esperar")
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -2262,19 +2530,6 @@ class Downloader:
         if not self.settings.save_cover_file:
             return False
         destino = os.path.join(pasta, "cover.jpg")
-
-        def ja_existe() -> bool:
-            # lexists: symlink (mesmo quebrado) também é escolha do dono.
-            # Variante de caixa (``Cover.JPG``): no filesystem do iOS
-            # (a-Shell) e do Windows, gravar ``cover.jpg`` por cima dela
-            # sobrescreveria o mesmo arquivo.
-            if os.path.lexists(destino):
-                return True
-            try:
-                return any(nome.lower() == "cover.jpg" for nome in os.listdir(pasta))
-            except OSError:
-                return False
-
         chave = os.path.abspath(destino)
         locks = getattr(self, "_cover_file_locks", None)
         if locks is None:
@@ -2283,35 +2538,29 @@ class Downloader:
         if falhas is None:
             falhas = self._cover_file_falhas = set()
         async with locks.setdefault(chave, asyncio.Lock()):
-            if chave in falhas or ja_existe():
+            # Conferência e gravação fora do laço: bytes da capa Apple
+            # (até 16 MiB) gravados no event loop travavam as outras
+            # faixas no a-Shell. Publicação atômica sem sobrescrever
+            # existente (``_gravar_bytes_atomico``).
+            if chave in falhas or await executores.rodar(
+                "pos", _arquivo_ja_existe, pasta, destino, "cover.jpg"
+            ):
                 return False
             cover_sol = (
                 cover
                 if cover_source == COVER_SOURCE_APPLE
                 else await self._cover(album, self.settings.saved_art_size)
             )
-            if not cover_sol or ja_existe():
+            if not cover_sol:
                 return False
-            # Gravação atômica: temporário na mesma pasta e só
-            # publica cover.jpg fechado -- Ctrl+C/disco cheio no
-            # meio não deixa capa truncada preservada (devin #184).
-            temporario = destino + f".tmp-{os.getpid()}"
             try:
-                os.makedirs(pasta, exist_ok=True)
-                with open(temporario, "wb") as fh:
-                    fh.write(cover_sol)
-                if ja_existe():
-                    remove_quiet(temporario)
-                    return False
-                os.replace(temporario, destino)
-            except BaseException as exc:
-                remove_quiet(temporario)
-                if not isinstance(exc, OSError):
-                    raise
+                return await executores.rodar(
+                    "escrita", _gravar_bytes_atomico, pasta, destino, cover_sol, "cover.jpg"
+                )
+            except OSError as exc:
                 falhas.add(chave)
                 ui.warn(f"Não consegui salvar a capa em {pasta}: {exc}")
                 return False
-            return True
 
     async def _canvas_bytes(self, album: Album) -> Optional[bytes]:
         """Bytes do canvas do álbum, deduplicados só enquanto baixam.
@@ -2453,39 +2702,29 @@ class Downloader:
         if not getattr(album, "video_cover", None):
             return False
         destino = os.path.join(pasta, "canvas.mp4")
-
-        def ja_existe() -> bool:
-            if os.path.lexists(destino):
-                return True
-            try:
-                return any(nome.lower() == "canvas.mp4" for nome in os.listdir(pasta))
-            except OSError:
-                return False
-
         chave = os.path.abspath(destino)
         async with self._canvas_file_locks.setdefault(chave, asyncio.Lock()):
-            if chave in self._canvas_falhas or ja_existe():
+            # Conferência e gravação fora do laço (pool de escrita),
+            # publicação atômica sem sobrescrever: cancelamento no
+            # meio não deixa canvas truncado preservado.
+            if chave in self._canvas_falhas or await executores.rodar(
+                "pos", _arquivo_ja_existe, pasta, destino, "canvas.mp4"
+            ):
                 return False
             dados = await self._canvas_bytes(album)
             if not dados:
                 self._canvas_falhas.add(chave)
                 ui.warn(f"Não consegui baixar a capa animada do álbum {album.full_title}")
                 return False
-            if ja_existe():
-                return False
-            criado = False
             try:
-                os.makedirs(pasta, exist_ok=True)
-                with open(destino, "xb") as fh:
-                    criado = True
-                    fh.write(dados)
-            except FileExistsError:
-                return False
+                gravou = await executores.rodar(
+                    "escrita", _gravar_bytes_atomico, pasta, destino, dados, "canvas.mp4"
+                )
             except OSError as exc:
-                if criado:
-                    remove_quiet(destino)
                 self._canvas_falhas.add(chave)
                 ui.warn(f"Não consegui salvar a capa animada em {pasta}: {exc}")
+                return False
+            if not gravou:
                 return False
             ui.ok("CAPA ANIMADA: canvas.mp4 (uma vez no álbum)")
             return True
@@ -2620,10 +2859,14 @@ class Downloader:
         except OSError:
             logger.debug("Falha ao atualizar qualidade do Tracklist", exc_info=True)
 
-    def _anexar_letras_tracklist(self, album: Album, pasta: str) -> None:
-        """Anexa as letras baixadas ao Tracklist.txt (extra, nunca falha)."""
+    def _anexar_letras_tracklist(self, album: Album, pasta: str) -> Optional[str]:
+        """Anexa as letras ao Tracklist.txt; devolve o nome se anexou.
+
+        Varre a pasta e lê as letras: quem chama roda fora do laço e
+        imprime o aviso (UI não sai de thread de executor).
+        """
         if getattr(self.settings, "no_credits", False):
-            return
+            return None
         from ultra_core.auxiliares import tracklist as _tracklist
 
         try:
@@ -2633,12 +2876,17 @@ class Downloader:
                 sanitizar=sanitize_component,
                 extensoes=(".flac", ".m4a", ".mp4", ".mp3"),
             ):
-                nome = os.path.basename(
+                return os.path.basename(
                     _tracklist.caminho_tracklist(pasta, album.full_title, sanitize_component)
                 )
-                ui.ok(f"Letras no booklet: {nome}")
         except Exception:
             logger.debug("Falha ao anexar letras ao Digital Booklet", exc_info=True)
+        return None
+
+    def _fechar_tracklist(self, album: Album, pasta: str, agregado: AgregadoQualidade) -> Optional[str]:
+        """Qualidade real + letras no booklet, numa ida ao executor."""
+        self._atualizar_qualidade_tracklist(album, pasta, agregado)
+        return self._anexar_letras_tracklist(album, pasta)
 
     async def _report_faixa(
         self,
@@ -3292,6 +3540,12 @@ class Downloader:
             payload["quality"] = _qualidade_sentinela(agregado)
         sentinel.write_sentinel(pasta, payload)
 
+    def _agregado_e_sentinela_parcial(self, pasta: str) -> AgregadoQualidade:
+        """Agregado da pasta + sentinela parcial (executor, fora do laço)."""
+        agregado = self._agregado_pasta(pasta, [])
+        self._sentinela_parcial(pasta, agregado)
+        return agregado
+
     def _pasta_faixa(self, base_dir: str, track: Track, multi_disc: bool) -> str:
         """Pasta da faixa: subpasta de disco (prefixo configurável), ou a
         base direto com multiple_disc_one_dir / disco único."""
@@ -3662,6 +3916,10 @@ class Downloader:
                 titulo=titulo,
                 artista=track.artist_names,
             )
+        from tidal_dl.nucleo.diario import chave_segura
+
+        chave_diario = chave_segura(track.id, getattr(track, "isrc", ""), album.id)
+        await self._diario_decisao_download(chave_diario)
         try:
             result = await self._download_one_inner(
                 track,
@@ -3693,6 +3951,7 @@ class Downloader:
             # do título -- nunca a configurada.
             # O resumo mostra este mesmo índice (pronto, por item) e a
             # sentinela guarda o disco ao lado do número da faixa.
+            await self._diario_registrar_download(chave_diario, result)
             result.indice = indice
             result.disc = track.volume_number or 1
             if not result.number and track.track_number:
@@ -5101,7 +5360,7 @@ class Downloader:
                     )
                 )
 
-        qualidade = agregado.texto_resumo()
+        qualidade = agregado.linhas_resumo()
         # Diagnóstico em frase única, sem repetir grupo + exemplo igual;
         # o ajuste automático entra na mesma frase.
         frases = []
@@ -5437,11 +5696,9 @@ class Downloader:
                 tarefa.cancel()
             if pendentes:
                 await asyncio.gather(*pendentes, return_exceptions=True)
-            if not video_preflight_error and os.path.isdir(self._video_root()):
-                for root, _dirs, files in os.walk(self._video_root()):
-                    for filename in files:
-                        if filename.startswith(TMP_PREFIX):
-                            remove_quiet(os.path.join(root, filename))
+            if not video_preflight_error:
+                # Varredura da pasta de vídeos fora do laço.
+                await executores.rodar("pos", _limpar_temporarios, [self._video_root()], TMP_PREFIX)
             raise
         if capa_finalizador is not None:
             with contextlib.suppress(Exception):
@@ -5759,12 +6016,12 @@ class Downloader:
                 return result
 
         # Cabeçalho pré-download: qualidade PEDIDA nomeada como pedida
-        # (sem 192) + máximo do catálogo quando ele anuncia menos.
-        # Álbum não sonda o playback de todas as faixas; Atmos do
+        # (sem 192); a real entregue sai na árvore/resumo/tags, sem
+        # rótulo de teto do catálogo. Álbum não sonda o playback de
+        # todas as faixas; Atmos do
         # catálogo é disponibilidade por faixa, não rótulo do álbum
         # inteiro (1 faixa Atmos não rotula as outras).
         video_dir = self.album_video_folder(album)
-        catalogo_rank = album.max_quality_rank
         if not suppress_header:
             # Cabeçalho completo do qobuz: tipo/gravadora/duração/destino
             # e discos na linha de faixas. Sem gênero: o modelo não o
@@ -5795,8 +6052,6 @@ class Downloader:
                 header_rows.append(("Vídeos", f"{videos_ignorados} · ignorados (--sem-videos)"))
             header_rows.append(("Duração", ui.format_clock(duracao_album)))
             header_rows.append(("Qualidade pedida", rotulo_pedido(album_quality)))
-            if catalogo_rank is not None and catalogo_rank < album_quality:
-                header_rows.append(("Máx. no catálogo", rotulo_catalogo(catalogo_rank)))
             if album_atmos:
                 header_rows.append(("Atmos", "disponível no catálogo (por faixa)"))
             header_rows += [
@@ -6081,21 +6336,17 @@ class Downloader:
                 await asyncio.gather(*pendentes, return_exceptions=True)
             # Parcial também corrige a pasta: agregado pelo probe do
             # áudio que já está na pasta de trabalho.
-            agregado_parcial = self._agregado_pasta(work, [])
-            self._sentinela_parcial(work, agregado_parcial)
+            # Agregado (varredura + probe da pasta) e sentinela fora
+            # do laço, numa ida só ao executor.
+            agregado_parcial = await executores.rodar("pos", self._agregado_e_sentinela_parcial, work)
             # Sem qualidade conhecida, a tag provisória sai (sem [FLAC]
             # órfão no [INCOMPLETE]), como no fechamento normal.
             destino_parcial = self.album_folder(album, agregado=agregado_parcial)
             await executores.rodar("pos", self._finish_workdir, work, destino_parcial, False, final_dir)
-            for root, _dirs, files in os.walk(os.path.dirname(work)):
-                for filename in files:
-                    if filename.startswith(TMP_PREFIX):
-                        remove_quiet(os.path.join(root, filename))
-            if not video_preflight_error and os.path.isdir(self._video_root()):
-                for root, _dirs, files in os.walk(self._video_root()):
-                    for filename in files:
-                        if filename.startswith(TMP_PREFIX):
-                            remove_quiet(os.path.join(root, filename))
+            raizes_tmp = [os.path.dirname(work)]
+            if not video_preflight_error:
+                raizes_tmp.append(self._video_root())
+            await executores.rodar("pos", _limpar_temporarios, raizes_tmp, TMP_PREFIX)
             raise
 
         # Capa/gênero de fundo fecham antes da renomeação: o
@@ -6164,8 +6415,9 @@ class Downloader:
         # Fecha os auxiliares na pasta final (lote 4): letras no booklet,
         # .report.json/report.html finalizados e a linha no
         # collection_index.jsonl ao lado do banco, como no qobuz.
-        self._atualizar_qualidade_tracklist(album, final, agregado)
-        self._anexar_letras_tracklist(album, final)
+        nome_booklet = await executores.rodar("pos", self._fechar_tracklist, album, final, agregado)
+        if nome_booklet:
+            ui.ok(f"Letras no booklet: {nome_booklet}")
         try:
             await self._descarregar_report()
             await self._descarregar_indice()
@@ -6580,9 +6832,6 @@ class Downloader:
             faixa_label = f"{track.track_number} de {album.number_of_tracks}"
         else:
             faixa_label = str(track.track_number) if track.track_number else ""
-        catalogo_rank = album.max_quality_rank
-        track_rank = QUALITY_BY_NAME.get((track.audio_quality or "").upper())
-        ranks_catalogo = [r for r in (catalogo_rank, track_rank) if r is not None]
         header_rows = [
             ("Título", track.full_title),
             ("Artista", track.artist_names),
@@ -6601,8 +6850,6 @@ class Downloader:
                     qualidade_cabecalho,
                 )
             )
-        if ranks_catalogo and max(ranks_catalogo) < track_quality:
-            header_rows.append(("Máx. no catálogo", rotulo_catalogo(max(ranks_catalogo))))
         if track_atmos and not (stream_pronto is not None and stream_pronto.atmos):
             header_rows.append(("Atmos", "disponível no catálogo"))
         header_rows += [
@@ -6666,7 +6913,7 @@ class Downloader:
         # Pasta corrigida p/ a qualidade real (agregado da pasta
         # inteira: faixa nova + o que já morava nela), antes do
         # resumo/banco/evento apontarem p/ ela.
-        agregado = self._agregado_pasta(folder, [single])
+        agregado = await executores.rodar("pos", self._agregado_pasta, folder, [single])
         # Report pendente grava ANTES da renomeação, p/ acompanhar a
         # pasta (flush depois recriaria a pasta antiga).
         await self._descarregar_report()
@@ -6846,10 +7093,9 @@ class Downloader:
                 )
             )
         # Playlist não sonda todas as faixas: cabeçalho é a qualidade
-        # pedida (sem 192) + máximo do catálogo quando TODAS as faixas
-        # anunciam menos; a real de cada uma vai na árvore/resumo.
-        # Pasta de playlist normal continua sem qualidade no nome.
-        ranks_playlist = [QUALITY_BY_NAME.get((t.audio_quality or "").upper()) for t in tracks]
+        # pedida (sem 192); a real de cada uma vai na árvore/resumo,
+        # sem rótulo de teto do catálogo. Pasta de playlist normal
+        # continua sem qualidade no nome.
         linhas_qualidade = (
             [("Qualidade pedida", rotulo_pedido(self.settings.quality))]
             if tracks
@@ -6857,17 +7103,6 @@ class Downloader:
             if videos
             else []
         )
-        if (
-            ranks_playlist
-            and all(r is not None for r in ranks_playlist)
-            and max(r for r in ranks_playlist if r is not None) < self.settings.quality
-        ):
-            linhas_qualidade.append(
-                (
-                    "Máx. no catálogo",
-                    rotulo_catalogo(max(r for r in ranks_playlist if r is not None)),
-                )
-            )
         if any(is_dolby_atmos(t.audio_quality, t.audio_modes, t.media_metadata_tags) for t in tracks):
             linhas_qualidade.append(("Atmos", "disponível no catálogo (por faixa)"))
         if videos and pasta_videos:
@@ -7228,7 +7463,7 @@ class Downloader:
             await self._descarregar_report()
             await self._descarregar_indice()
             for album_item, pasta_item, resultados in grupos.values():
-                agregado_album = self._agregado_pasta(pasta_item, resultados)
+                agregado_album = await executores.rodar("pos", self._agregado_pasta, pasta_item, resultados)
                 pasta_final = pasta_item
                 if any(r.success for r in resultados):
                     pasta_final = self._corrigir_pasta(album_item, pasta_item, agregado_album, resultados)
@@ -7631,6 +7866,10 @@ class Downloader:
             posicao_geral=posicao_geral,
             tipo_item="video",
         )
+        from tidal_dl.nucleo.diario import chave_segura
+
+        chave_diario = chave_segura("video", video.id, album.id if album else "")
+        await self._diario_decisao_download(chave_diario)
         try:
             trava = self._video_locks.setdefault((os.path.abspath(dest_dir), str(video.id)), asyncio.Lock())
             async with trava:
@@ -7645,6 +7884,7 @@ class Downloader:
                     posicao_geral=posicao_geral,
                     capa_tarefa=capa_tarefa,
                 )
+            await self._diario_registrar_download(chave_diario, result)
             result.indice = indice
             ui.finish_track_view(label, success=result.success)
             events.faixa(
@@ -7896,8 +8136,9 @@ class Downloader:
                     "tidal_video_id": video.id,
                 }
                 try:
-                    with open(final + ".json", "w", encoding="utf-8") as fh:
-                        json.dump(sidecar, fh, ensure_ascii=False, indent=2)
+                    # Fora do laço e atômico: cancelamento não deixa
+                    # sidecar truncado fingindo completo.
+                    await executores.rodar("escrita", _gravar_json_atomico, final + ".json", sidecar)
                 except OSError as exc:
                     remove_quiet(final + ".json")
                     falhas_pos.append(f"falha ao gravar o sidecar do vídeo ({exc})")

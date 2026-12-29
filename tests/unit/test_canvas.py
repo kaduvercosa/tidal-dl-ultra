@@ -214,7 +214,7 @@ def test_oserror_ao_gravar_vira_aviso_e_nao_derruba(tmp_path, monkeypatch, capsy
     abrir = builtins.open
 
     def falso(caminho, modo="r", *args, **kwargs):
-        if str(caminho).endswith("canvas.mp4") and any(c in str(modo) for c in "wx"):
+        if "canvas.mp4" in str(caminho) and any(c in str(modo) for c in "wx"):  # temporário atômico incluso
             raise PermissionError(1, "Operation not permitted (simulado)")
         return abrir(caminho, modo, *args, **kwargs)
 

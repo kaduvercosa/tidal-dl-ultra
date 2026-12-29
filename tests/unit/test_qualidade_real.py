@@ -344,3 +344,70 @@ def test_falha_publicar_audio_preserva_lrc_preexistente(tmp_path, monkeypatch):
     assert len(lrcs) == 1
     assert Path(lrcs[0]).read_text(encoding="utf-8") == letra_anterior
     assert not any(".tidal-stage-" in nome for nome in achados)
+
+
+def test_cabecalhos_sem_rotulo_de_teto_do_catalogo(tmp_path, capsys):
+    """Álbum/faixa/playlist: só pedida + real entregue, sem teto."""
+    for metodo, arg in (("download_album", 10), ("download_track", 1), ("download_playlist", "pl-1")):
+        sc = Scenario(tmp_path / metodo, tracks=2, og_cover=False)
+        res = run(getattr(sc.downloader(), metodo)(arg))
+        out = capsys.readouterr().out
+        assert res.ok
+        assert "Máx. no catálogo" not in out
+        assert "máximo do catálogo" not in out.lower()
+        assert "QUALIDADE PEDIDA" in out
+
+
+def test_album_misto_existente_agrupa_sem_teto_do_catalogo(tmp_path, capsys):
+    """Existente misto: agrupamento real por faixa, sem teto prometido."""
+    sc = Scenario(tmp_path, tracks=4, max_workers=1)
+    for t in (3, 4):
+        sc.backend.files[f"https://cdn/{t}/init.mp4"] = fakes.make_init(44100, 2, 16)
+    res = run(sc.downloader().download_album(10))
+    out = _sem_quebras(capsys.readouterr().out)
+    assert res.ok and res.folder.endswith("[FLAC 24／96 · 16／44.1]")
+    assert "FLAC 24bit/96kHz · 2 faixas" in out
+    assert "FLAC 16bit/44,1kHz · 2 faixas" in out
+    assert "Máx." not in out and "catálogo" not in out.lower().split("qualidade pedida")[0]
+    capsys.readouterr()
+    res2 = run(sc.downloader().download_album(10))
+    out2 = _sem_quebras(capsys.readouterr().out)
+    assert res2.ok
+    assert "Máx. no catálogo" not in out2
+    payload = sentinel.read_sentinel(res2.folder)
+    assert payload["quality"]["misto"] is True
+    assert [(g["bit_depth"], g["faixas"]) for g in payload["quality"]["grupos"]] == [(24, 2), (16, 2)]
+
+
+def test_resumo_qualidade_mista_escalonada_larguras(capsys):
+    """Árvore escalonada indentada em 79/60/48/40/37, sem corte."""
+    from tidal_dl import ui
+
+    grupos = ("FLAC 24bit/96kHz · 10 faixas", "FLAC 16bit/44,1kHz · 5 faixas")
+    try:
+        for largura in (79, 60, 48, 40, 37):
+            ui.configure(quiet=False, verbose=False, color=False, largura=largura)
+            ui.summary_downloads("DO ÁLBUM", "Alb", 15, 15, qualidade=grupos)
+            out = capsys.readouterr().out
+            assert "Qualidade entregue:" in out
+            assert "   ├─ FLAC 24bit/96kHz" in out
+            assert "   └─ FLAC 16bit/44,1kHz" in out
+            assert "Máx." not in out
+            assert "\n\n\n" not in out
+            for linha in out.splitlines():
+                assert len(linha) <= largura, (largura, linha)
+    finally:
+        ui.configure(quiet=False, verbose=False, color=None, largura=None)
+
+
+def test_resumo_qualidade_uniforme_sem_pontuacao_de_tupla(capsys):
+    from tidal_dl import ui
+
+    try:
+        ui.configure(quiet=False, verbose=False, color=False, largura=60)
+        ui.summary_downloads("DO ÁLBUM", "Alb", 2, 2, qualidade=("FLAC 24bit/96kHz · 2 faixas",))
+        out = capsys.readouterr().out
+        assert "Qualidade entregue: FLAC 24bit/96kHz · 2 faixas" in out
+        assert "('" not in out and "',)" not in out
+    finally:
+        ui.configure(quiet=False, verbose=False, color=None, largura=None)

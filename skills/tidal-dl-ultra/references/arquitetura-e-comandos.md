@@ -17,7 +17,7 @@ antes de confiar; a arquitetura detalhada está na seção 3 do
 | Configuração | `configuracao/` | settings, perfis, caminhos por plataforma (a-Shell incluso) |
 | Playlists e mix | `playlists/` | playlist, favoritos, mix como coleção |
 | Terminal | `ui/` | painéis, árvore sequencial/paralela com ramo Qualidade real, sem ramo Capa igual ao qobuz, seletor, home com logo e versão em cinza |
-| Auxiliares | `auxiliares/`, `nucleo/`, `compatibilidade/` | doctor (item `Lixeira` do iOS), fila, Atalho, eventos/hooks, lixeira automática do a-Shell/iOS (`auxiliares/lixeira.py`, cópia local do contrato `ultra_core.lixeira` enquanto o pin 0.10.6 não o traz), pontes para o ultra-core com reserva local |
+| Auxiliares | `auxiliares/`, `nucleo/`, `compatibilidade/` | doctor (item `Lixeira` do iOS), fila, Atalho, eventos/hooks, lixeira automática do a-Shell/iOS (`auxiliares/lixeira.py`, cópia local do contrato `ultra_core.lixeira` enquanto o pin 0.10.6 não o traz), diário de erros que aprende (`nucleo/diario.py`, capa Apple 30 s + letras + downloads, shim p/ núcleo 0.10.6), pontes para o ultra-core com reserva local |
 
 Pontes para o núcleo (COMMENT, demora, sinal etc.) consomem a API do
 ultra-core e só caem para reserva local mínima testada com núcleo anterior
@@ -54,7 +54,7 @@ estrutura aninhada do qobuz e redige segredo de proxy.
 
 - Biblioteca compartilhada com o qobuz: mudar `library.db`/sentinela de um
   lado só quebra a biblioteca misturada.
-- Qualidade pedida, máxima do catálogo e real entregue são três valores;
+- Qualidade pedida e real entregue são valores distintos; sem rótulo de teto do catálogo;
   cabeçalho mostra a pedida sem prometer taxa, pasta e tags mostram a real
   sondada, e dedup consulta na qualidade pedida.
 - Vídeo conta na numeração geral do Atalho e na organização; vídeo sem

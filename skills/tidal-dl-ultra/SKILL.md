@@ -58,7 +58,16 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   autenticada, não DRM a contornar.
 - **Canvas/capa animada** é opt-in (`animated_cover=false` por padrão,
   `canvas.mp4` uma vez por álbum, nunca sobrescreve); capa estática segue
-  a cadeia comum com reaproveitamento por álbum/playlist/faixa.
+  a cadeia comum com reaproveitamento por álbum/playlist/faixa. Capa
+  Apple com teto de 30 s do núcleo (busca + transferência; download,
+  `tags --covers-only` e gênero), teto na linha viva e fallback nomeado.
+- **Diário de erros que aprende** (`tidal_dl/nucleo/diario.py`):
+  `diario_erros.json` na pasta de config (`TIDAL_DL_DIARIO_ERROS=off` ou
+  caminho; `ULTRA_DIARIO_ERROS` também vale) p/ capa, letras e downloads,
+  sem esconder erro novo, sem rebaixar e sem pular `--force`/provedor
+  explícito; shim local com o mesmo contrato p/ o ultra-core 0.10.6.
+  Escrita de capa/canvas, walks de temporários e JSON do scan fora do
+  event loop, atômicos.
 - **API v2 experimental** é somente leitura e separada
   ([docs/TIDAL_API_V2.md](../../docs/TIDAL_API_V2.md)): não promover a
   caminho principal sem prova com conta real.

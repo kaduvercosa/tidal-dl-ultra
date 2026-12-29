@@ -47,6 +47,29 @@ def _fmt_quality(a: dict) -> str:
     return f"{bd}bit/{float(sr):g}kHz" if sr else f"{bd}bit"
 
 
+def _gravar_relatorio_json(caminho: str, report: dict) -> None:
+    """Grava o relatório do scan de forma atômica; roda fora do laço.
+
+    Temporário na mesma pasta + replace: cancelamento/disco cheio no
+    meio não deixa JSON truncado fingindo relatório completo. Symlink
+    do dono é preservado: grava no destino real dele (devin #191).
+    """
+    import threading
+
+    destino = os.path.realpath(caminho) if os.path.islink(caminho) else caminho
+    temporario = destino + f".tmp-{os.getpid()}-{threading.get_ident()}"
+    try:
+        with open(temporario, "w", encoding="utf-8") as fh:
+            json.dump(report, fh, ensure_ascii=False, indent=2, default=str)
+        os.replace(temporario, destino)
+    except BaseException:
+        try:
+            os.remove(temporario)
+        except OSError:
+            pass
+        raise
+
+
 def _interactive() -> bool:
     try:
         return sys.stdin.isatty() and sys.stdout.isatty()
@@ -211,8 +234,10 @@ async def cmd_scan(
 
     json_path = getattr(args, "json", None)
     if json_path:
-        with open(json_path, "w", encoding="utf-8") as fh:
-            json.dump(report, fh, ensure_ascii=False, indent=2, default=str)
+        # Serializar/gravar relatório grande fora do laço (pool scan).
+        from tidal_dl.auxiliares import executores
+
+        await executores.rodar("scan", _gravar_relatorio_json, json_path, report)
         ui.ok(f"Relatório salvo em {json_path}")
     elif report["review"] and not _interactive():
         ui.info("Dica: use --json ARQUIVO para salvar os itens de revisão.")
