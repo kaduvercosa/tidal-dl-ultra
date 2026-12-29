@@ -47,8 +47,6 @@ from ultra_core.biblioteca.nomes import classificar_release_type
 from tidal_dl.api.models import Album, Stream, Track, Video
 from tidal_dl.configuracao.constants import (
     DEFAULT_VARIOUS_ARTISTS_ALIASES,
-    QUALITY_BY_NAME,
-    QUALITY_NAMES,
 )
 from tidal_dl.tags.qualidade import QualidadeReal, qualidade_do_playback
 
@@ -242,8 +240,7 @@ def comentario_tecnico(
     """COMMENT técnico no mesmo formato do qobuz-dl-ultra, vocabulário Tidal.
 
     Uma linha por item, cada parte no slot do endereço fixo dela
-    (``montar_comentario``): fonte (01), qualidade entregue/máximo no
-    serviço (só quando o catálogo oferece tier acima do entregue)/hi-res
+    (``montar_comentario``): fonte (01), qualidade entregue/hi-res
     (02), duração/tipo/lançamento/ID (03), URLs da faixa/álbum/artista
     (04, das quais o núcleo deriva as link tags), links Apple (05),
     capa embutida/fonte (06) e letra (07). O que o modelo não tem não é
@@ -255,10 +252,9 @@ def comentario_tecnico(
     (``qualidade_real`` do probe/remux/playback, ``rotulo_longo`` do
     núcleo): AAC sai ``AAC 320 kbps``, Atmos só com sinal real de
     Atmos, e sem fonte confiável sai ``qualidade desconhecida`` --
-    nunca bits/taxa assumidos do tier. ``Máx. no Tidal:`` é só o nome
-    do tier do catálogo, sem taxa prometida.
+    nunca bits/taxa assumidos do tier, e sem rótulo de teto do
+    catálogo: só a qualidade real entregue.
     """
-    qualidade = (stream.quality or "").upper()
     real = qualidade_real or qualidade_do_playback(stream, bit_depth=bit_depth, sample_rate=sample_rate)
     atmos = real.atmos
     if atmos:
@@ -278,14 +274,6 @@ def comentario_tecnico(
     from tidal_dl.tags.comentario import montar_comentario, valor_do_slot_comentario
 
     valores: dict[str, Any] = {"fonte": "Tidal", "qualidade": linha_qualidade}
-    rank_entregue = QUALITY_BY_NAME.get(qualidade)
-    ranks_max = [
-        r
-        for r in (album.max_quality_rank, QUALITY_BY_NAME.get((track.audio_quality or "").upper()))
-        if r is not None
-    ]
-    if not atmos and rank_entregue is not None and ranks_max and max(ranks_max) > rank_entregue:
-        valores["maximo_servico"] = QUALITY_NAMES[max(ranks_max)]
     dur = int(track.duration or 0)
     rel = album.release_date or ""
     if len(rel) >= 10 and rel[4] == "-" and rel[7] == "-":

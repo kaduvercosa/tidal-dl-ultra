@@ -129,7 +129,6 @@ from tidal_dl.tags.qualidade import (
     dict_qualidade,
     qualidade_de_dict,
     qualidade_do_playback,
-    rotulo_catalogo,
     rotulo_pedido,
     sondar_qualidade,
     tier_da_qualidade,
@@ -6017,12 +6016,12 @@ class Downloader:
                 return result
 
         # Cabeçalho pré-download: qualidade PEDIDA nomeada como pedida
-        # (sem 192) + máximo do catálogo quando ele anuncia menos.
-        # Álbum não sonda o playback de todas as faixas; Atmos do
+        # (sem 192); a real entregue sai na árvore/resumo/tags, sem
+        # rótulo de teto do catálogo. Álbum não sonda o playback de
+        # todas as faixas; Atmos do
         # catálogo é disponibilidade por faixa, não rótulo do álbum
         # inteiro (1 faixa Atmos não rotula as outras).
         video_dir = self.album_video_folder(album)
-        catalogo_rank = album.max_quality_rank
         if not suppress_header:
             # Cabeçalho completo do qobuz: tipo/gravadora/duração/destino
             # e discos na linha de faixas. Sem gênero: o modelo não o
@@ -6053,8 +6052,6 @@ class Downloader:
                 header_rows.append(("Vídeos", f"{videos_ignorados} · ignorados (--sem-videos)"))
             header_rows.append(("Duração", ui.format_clock(duracao_album)))
             header_rows.append(("Qualidade pedida", rotulo_pedido(album_quality)))
-            if catalogo_rank is not None and catalogo_rank < album_quality:
-                header_rows.append(("Máx. no catálogo", rotulo_catalogo(catalogo_rank)))
             if album_atmos:
                 header_rows.append(("Atmos", "disponível no catálogo (por faixa)"))
             header_rows += [
@@ -6835,9 +6832,6 @@ class Downloader:
             faixa_label = f"{track.track_number} de {album.number_of_tracks}"
         else:
             faixa_label = str(track.track_number) if track.track_number else ""
-        catalogo_rank = album.max_quality_rank
-        track_rank = QUALITY_BY_NAME.get((track.audio_quality or "").upper())
-        ranks_catalogo = [r for r in (catalogo_rank, track_rank) if r is not None]
         header_rows = [
             ("Título", track.full_title),
             ("Artista", track.artist_names),
@@ -6856,8 +6850,6 @@ class Downloader:
                     qualidade_cabecalho,
                 )
             )
-        if ranks_catalogo and max(ranks_catalogo) < track_quality:
-            header_rows.append(("Máx. no catálogo", rotulo_catalogo(max(ranks_catalogo))))
         if track_atmos and not (stream_pronto is not None and stream_pronto.atmos):
             header_rows.append(("Atmos", "disponível no catálogo"))
         header_rows += [
@@ -7101,10 +7093,9 @@ class Downloader:
                 )
             )
         # Playlist não sonda todas as faixas: cabeçalho é a qualidade
-        # pedida (sem 192) + máximo do catálogo quando TODAS as faixas
-        # anunciam menos; a real de cada uma vai na árvore/resumo.
-        # Pasta de playlist normal continua sem qualidade no nome.
-        ranks_playlist = [QUALITY_BY_NAME.get((t.audio_quality or "").upper()) for t in tracks]
+        # pedida (sem 192); a real de cada uma vai na árvore/resumo,
+        # sem rótulo de teto do catálogo. Pasta de playlist normal
+        # continua sem qualidade no nome.
         linhas_qualidade = (
             [("Qualidade pedida", rotulo_pedido(self.settings.quality))]
             if tracks
@@ -7112,17 +7103,6 @@ class Downloader:
             if videos
             else []
         )
-        if (
-            ranks_playlist
-            and all(r is not None for r in ranks_playlist)
-            and max(r for r in ranks_playlist if r is not None) < self.settings.quality
-        ):
-            linhas_qualidade.append(
-                (
-                    "Máx. no catálogo",
-                    rotulo_catalogo(max(r for r in ranks_playlist if r is not None)),
-                )
-            )
         if any(is_dolby_atmos(t.audio_quality, t.audio_modes, t.media_metadata_tags) for t in tracks):
             linhas_qualidade.append(("Atmos", "disponível no catálogo (por faixa)"))
         if videos and pasta_videos:

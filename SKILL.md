@@ -31,7 +31,7 @@ Versão do pacote: `0.6.1` (declarada no código, publicada no PyPI em 2026-12-2
   playback, sem default inventado (desconhecida sai desconhecida; AAC
   por bitrate do tier quando o probe não sabe, nunca bits/taxa PCM;
   Atmos só com sinal real, `ec-3` é EAC3). Cabeçalho mostra a pedida
-  ("taxa por faixa", sem 192) e o máx. do catálogo; faixa única sonda
+  ("taxa por faixa", sem 192), sem rótulo de teto do catálogo; faixa única sonda
   o playback 1x e reaproveita. Pasta corrigida no fim sempre com ≥1
   conhecida (completo/parcial/avulsa/retry/`--playlist-as-albums`),
   `[FLAC 24／96]` (barra fullwidth no disco), misto explícito,
@@ -173,7 +173,7 @@ Versão do pacote: `0.6.1` (declarada no código, publicada no PyPI em 2026-12-2
   `YEAR`, sem `GENRE` — o modelo/API v1 não captura gênero e campo não
   verificado não se inventa) continua local e puro e monta o COMMENT
   técnico no mesmo formato do qobuz (`comentario_tecnico`: fonte,
-  qualidade, máximo no Tidal, hi-res, duração, tipo, lançamento, Trk ID,
+  qualidade real entregue, hi-res, duração, tipo, lançamento, Trk ID,
   URLs faixa/álbum/artista, capa, letra); a gravação
   (`tag_flac`/`tag_m4a`/`tag_file`) delega ao `ultra_core.tags.gravar_tags`
   com `vocabulario_tidal()` (IDs + link tags `TIDAL_*_URL` derivadas do

@@ -162,7 +162,7 @@ def test_contrato_chaves_e_formato_do_album_ficticio():
     ]
 
 
-def test_comment_maximo_so_quando_catalogo_oferece_acima():
+def test_comment_sem_rotulo_de_teto_do_catalogo():
     entregue_menor = md.build_tags(
         _track(),
         _album(),
@@ -170,8 +170,8 @@ def test_comment_maximo_so_quando_catalogo_oferece_acima():
     )
     linhas = entregue_menor["COMMENT"].splitlines()
     assert "Qualidade: FLAC 16-bit / 44,1 kHz / Estéreo" in linhas
-    # Máx. é só o nome do tier do catálogo, sem taxa prometida.
-    assert "Máx. no Tidal: Hi-Res Lossless" in linhas
+    # Só a qualidade real entregue, sem rótulo de teto do catálogo.
+    assert not any("Máx." in linha or "catálogo" in linha for linha in linhas)
     assert "Hi-res: Não" in linhas
     # Sem capa/letra novas, sem as linhas equivalentes (nada inventado).
     assert not any(linha.startswith(("Capa", "Letra:")) for linha in linhas)

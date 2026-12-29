@@ -54,7 +54,7 @@ estrutura aninhada do qobuz e redige segredo de proxy.
 
 - Biblioteca compartilhada com o qobuz: mudar `library.db`/sentinela de um
   lado só quebra a biblioteca misturada.
-- Qualidade pedida, máxima do catálogo e real entregue são três valores;
+- Qualidade pedida e real entregue são valores distintos; sem rótulo de teto do catálogo;
   cabeçalho mostra a pedida sem prometer taxa, pasta e tags mostram a real
   sondada, e dedup consulta na qualidade pedida.
 - Vídeo conta na numeração geral do Atalho e na organização; vídeo sem

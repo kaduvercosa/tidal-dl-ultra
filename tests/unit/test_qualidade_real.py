@@ -344,3 +344,15 @@ def test_falha_publicar_audio_preserva_lrc_preexistente(tmp_path, monkeypatch):
     assert len(lrcs) == 1
     assert Path(lrcs[0]).read_text(encoding="utf-8") == letra_anterior
     assert not any(".tidal-stage-" in nome for nome in achados)
+
+
+def test_cabecalhos_sem_rotulo_de_teto_do_catalogo(tmp_path, capsys):
+    """Álbum/faixa/playlist: só pedida + real entregue, sem teto."""
+    for metodo, arg in (("download_album", 10), ("download_track", 1), ("download_playlist", "pl-1")):
+        sc = Scenario(tmp_path / metodo, tracks=2, og_cover=False)
+        res = run(getattr(sc.downloader(), metodo)(arg))
+        out = capsys.readouterr().out
+        assert res.ok
+        assert "Máx. no catálogo" not in out
+        assert "máximo do catálogo" not in out.lower()
+        assert "QUALIDADE PEDIDA" in out

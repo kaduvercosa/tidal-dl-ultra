@@ -56,7 +56,6 @@ __all__ = [
     "formato_do_codec",
     "qualidade_de_dict",
     "qualidade_do_playback",
-    "rotulo_catalogo",
     "rotulo_pedido",
     "sondar_qualidade",
     "template_sem_vazios",
@@ -83,11 +82,6 @@ def rotulo_pedido(rank: Any) -> str:
     if not nome:
         return "?"
     return f"{nome} ({descricao})" if descricao else nome
-
-
-def rotulo_catalogo(rank: Any) -> str:
-    """Máximo que o catálogo anuncia: ``Lossless (FLAC 16-bit/44,1 kHz)``."""
-    return rotulo_pedido(rank)
 
 
 def formato_do_codec(codec: Any) -> Optional[str]:
