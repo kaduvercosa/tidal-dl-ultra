@@ -548,3 +548,129 @@ def test_covers_only_com_toggle_preserva_titulo_e_sort(tmp_path):
     assert lidas["TITLE"] == [TITULO] and lidas["TITLESORT"] == [TITULO]
     assert lidas["ALBUM"] == [ALBUM] and lidas["ALBUMSORT"] == [ALBUM]
     assert lidas["COVER_SOURCE"] == ["Apple/iTunes"]  # capa trocou de verdade
+
+
+def test_offline_artistsort_canonico_manda_sobre_legado(tmp_path):
+    """Devin #192: TSOP canônico + TXXX:ARTISTSORT divergente depois;
+    a migração não troca o nativo pelo legado."""
+    from mutagen.id3 import TIT2, TSOP, TXXX
+    from mutagen.mp3 import MP3
+
+    caminho = _mp3(tmp_path / "a.mp3")
+    audio = MP3(caminho)
+    audio.add_tags()
+    audio.tags.add(TIT2(encoding=3, text=TITULO))
+    audio.tags.add(TSOP(encoding=3, text="Bowie, David"))
+    audio.tags.add(TXXX(encoding=3, desc="ARTISTSORT", text="David Bowie"))
+    audio.save()
+    processar_arquivo(caminho)
+    tags = MP3(caminho).tags
+    assert [str(v) for v in tags["TSOP"].text] == ["Bowie, David"]
+    assert not [q for q in tags.getall("TXXX") if q.desc.upper() == "ARTISTSORT"]
+    assert processar_arquivo(caminho).mudancas == []
+
+
+def test_undo_flac_titulo_multivalorado_nao_perde_valores(tmp_path):
+    """Devin #192: snapshot não reduz TITLE multivalorado ao primeiro."""
+    caminho = _flac(tmp_path / "a.flac")
+    gravar_tags(
+        caminho,
+        {"TITLE": [TITULO, "Título em português"], "TITLESORT": "On This Hill"},
+        vocabulario=md.vocabulario_tidal(),
+    )
+    cfg = str(tmp_path / "cfg")
+    assert (
+        asyncio.run(
+            cmd_tags(_args(DIR=str(tmp_path), offline=True), directory=str(tmp_path), journal_base=cfg)
+        )
+        == 0
+    )
+    assert ler_tags(caminho)["TITLESORT"] == [TITULO]
+    assert (
+        asyncio.run(
+            cmd_tags(_args(DIR=str(tmp_path), undo="last"), directory=str(tmp_path), journal_base=cfg)
+        )
+        == 0
+    )
+    lidas = ler_tags(caminho)
+    assert lidas["TITLE"] == [TITULO, "Título em português"]
+    assert lidas["TITLESORT"] == ["On This Hill"]
+
+
+def test_covers_only_nao_recria_link_tag_desativada(tmp_path):
+    """Devin #192: no_album_url_tag + covers-only não deriva
+    TIDAL_ALBUM_URL do COMMENT."""
+    import struct
+    import zlib
+
+    def png(largura, altura):
+        def chunk(tipo, dados):
+            corpo = struct.pack(">I", len(dados)) + tipo + dados
+            return corpo + struct.pack(">I", zlib.crc32(tipo + dados) & 0xFFFFFFFF)
+
+        ihdr = struct.pack(">IIBBBBB", largura, altura, 8, 2, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
+
+    caminho = _m4a(tmp_path / "a.m4a")
+    gravar_tags(
+        caminho,
+        {
+            "TITLE": TITULO,
+            "TITLESORT": TITULO,
+            "ALBUM": ALBUM,
+            "ALBUMSORT": ALBUM,
+            "TIDALTRACKID": "123",
+            "COMMENT": "Álbum Tidal: https://tidal.com/browse/album/10",
+        },
+        opcoes=OpcoesTags(aplicar_link_tags=False),
+        vocabulario=md.vocabulario_tidal(),
+    )
+    assert "TIDAL_ALBUM_URL" not in ler_tags(caminho)
+
+    async def buscador(album, track):
+        return png(1500, 1500), "Apple/iTunes", None
+
+    settings = TidalDLSettings()
+    settings.no_album_url_tag = True
+    assert (
+        asyncio.run(
+            cmd_tags(
+                _args(DIR=str(tmp_path), covers_only=True, force_covers=True),
+                directory=str(tmp_path),
+                settings=settings,
+                api=_ApiFalsa(),
+                buscador_capa=buscador,
+                journal_base=str(tmp_path / "cfg"),
+            )
+        )
+        == 0
+    )
+    lidas = ler_tags(caminho)
+    assert "TIDAL_ALBUM_URL" not in lidas
+    assert lidas["COVER_SOURCE"] == ["Apple/iTunes"]
+
+
+def test_existente_sort_nao_recria_link_tag_desativada(tmp_path):
+    """Devin #192: corrigir só ordenação não deriva TIDAL_TRACK_URL
+    do COMMENT com no_link_tags."""
+    sc = Scenario(tmp_path, tracks=1, lyrics=False, embed_art=False, og_cover=False)
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    caminho = sorted(
+        os.path.join(res.folder, nome) for nome in os.listdir(res.folder) if nome.endswith(".flac")
+    )[0]
+    comentario = ler_tags(caminho).get("COMMENT", [""])[0]
+    assert "tidal.com" in comentario
+    gravar_tags(
+        caminho,
+        {"TITLESORT": "Código Errado"},
+        opcoes=OpcoesTags(remover_chaves=frozenset({"TIDAL_TRACK_URL", "TIDAL_ALBUM_URL"})),
+        vocabulario=md.vocabulario_tidal(),
+    )
+    assert "TIDAL_TRACK_URL" not in ler_tags(caminho)
+    sc.settings.no_link_tags = True
+    dl = Downloader(sc.api, sc.settings, db_path=None)
+    assert asyncio.run(dl.download_album(10)).ok
+    lidas = ler_tags(caminho)
+    assert lidas["TITLESORT"] == lidas["TITLE"]
+    assert "TIDAL_TRACK_URL" not in lidas

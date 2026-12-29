@@ -200,8 +200,10 @@ def estado_ordenacao(
     Erro de leitura devolve tudo vazio: quem chama não inventa falta.
     """
     fontes = {campo: "" for campo in _FONTE_ORDENACAO}
+    # TITLE/ALBUM entram nas representações (lista completa) p/ o
+    # snapshot de undo não reduzir título multivalorado ao primeiro.
     representacoes: dict[str, tuple[list[list[str]], list[list[str]]]] = {
-        campo: ([], []) for campo in CAMPOS_ORDENACAO
+        campo: ([], []) for campo in (*CAMPOS_ORDENACAO, "TITLE", "ALBUM")
     }
     ext = os.path.splitext(path)[1].lower()
     try:
@@ -231,17 +233,20 @@ def estado_ordenacao(
                 for campo, fonte_campo in _FONTE_ORDENACAO.items():
                     quadro_id = "TIT2" if fonte_campo == "TITLE" else "TALB"
                     quadro = id3.get(quadro_id)
+                    livres = [
+                        [str(v) for v in q.text]
+                        for q in id3.getall("TXXX")
+                        if str(getattr(q, "desc", "")).upper() == fonte_campo
+                    ]
                     if quadro is not None:
                         valores = [str(v) for v in quadro.text]
+                        representacoes[fonte_campo][0].append(valores)
                     else:
-                        livres = [
-                            [str(v) for v in q.text]
-                            for q in id3.getall("TXXX")
-                            if str(getattr(q, "desc", "")).upper() == fonte_campo
-                        ]
                         valores = livres[-1] if livres else []
+                    representacoes[fonte_campo][1].extend(livres)
                     fontes[campo] = _primeiro_valor(valores)
-                for campo, (canonicas, velhas) in representacoes.items():
+                for campo in CAMPOS_ORDENACAO:
+                    canonicas, velhas = representacoes[campo]
                     for quadro in id3.getall(_QUADROS_ORDENACAO_MP3[campo]):
                         canonicas.append([str(v) for v in quadro.text])
                     for quadro in id3.getall("TXXX"):
@@ -266,20 +271,25 @@ def estado_ordenacao(
 
             for campo, fonte_campo in _FONTE_ORDENACAO.items():
                 atomo = "\xa9nam" if fonte_campo == "TITLE" else "\xa9alb"
+                livres = _livres(fonte_campo)
                 if atomo in tags_mp4:
                     valores = [str(v) for v in tags_mp4[atomo]]
+                    representacoes[fonte_campo][0].append(valores)
                 else:
-                    livres = _livres(fonte_campo)
                     valores = livres[-1] if livres else []
+                representacoes[fonte_campo][1].extend(livres)
                 fontes[campo] = _primeiro_valor(valores)
-            for campo, (canonicas, velhas) in representacoes.items():
+            for campo in CAMPOS_ORDENACAO:
+                canonicas, velhas = representacoes[campo]
                 atomo_sort = _ATOMOS_ORDENACAO_M4A[campo]
                 if atomo_sort in tags_mp4:
                     canonicas.append([str(v) for v in tags_mp4[atomo_sort]])
                 velhas.extend(_livres(campo))
     except Exception:
         logger.debug("Sem estado de ordenação legível em %s", path, exc_info=True)
-        return {campo: "" for campo in _FONTE_ORDENACAO}, {campo: ([], []) for campo in CAMPOS_ORDENACAO}
+        return {campo: "" for campo in _FONTE_ORDENACAO}, {
+            campo: ([], []) for campo in (*CAMPOS_ORDENACAO, "TITLE", "ALBUM")
+        }
     return fontes, representacoes
 
 
@@ -294,11 +304,8 @@ def snapshot_ordenacao(path: Any, antes: dict) -> dict:
     o valor que o player via. A representação legada em si não
     ressuscita no undo (documentado).
     """
-    fontes, representacoes = estado_ordenacao(path)
+    _fontes, representacoes = estado_ordenacao(path)
     snapshot = dict(antes)
-    for campo_sort, fonte in fontes.items():
-        if fonte:
-            snapshot[_FONTE_ORDENACAO[campo_sort]] = [fonte]
     for campo, (canonicas, velhas) in representacoes.items():
         valores = [
             str(valor)

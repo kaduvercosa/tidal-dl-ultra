@@ -275,7 +275,9 @@ def _opcoes(settings: Any, remover: frozenset = frozenset(), *, preservar_deslig
         remover_chaves=frozenset(remover)
         if preservar_desligados
         else frozenset(remover) | _campos_desligados(settings),
-        aplicar_link_tags=not getattr(settings, "no_link_tags", False),
+        # Preservar (covers-only): nem derivar link tag do COMMENT --
+        # URL desativada por toggle não volta numa troca só de capa.
+        aplicar_link_tags=not preservar_desligados and not getattr(settings, "no_link_tags", False),
     )
 
 
@@ -463,7 +465,7 @@ def _preencher_info_local(resultado: ResultadoArquivo, antes: dict[str, list[str
 
 
 def _dicionario_normalizacao(
-    antes: dict[str, list[str]], settings: Any = None, fontes: Any = None
+    antes: dict[str, list[str]], settings: Any = None, fontes: Any = None, representacoes: Any = None
 ) -> dict[str, Any]:
     """Dicionário a regravar: só campos conhecidos, prontos p/ normalizar.
 
@@ -531,6 +533,14 @@ def _dicionario_normalizacao(
             atual = next((str(v).strip() for v in antes.get(campo_fonte, []) if str(v).strip()), "")
             if atual != fonte:
                 dicionario[campo_fonte] = fonte
+    # ARTISTSORT/ALBUMARTISTSORT: valor como está, mas da representação
+    # canônica quando ela existe -- a leitura comum funde canônica+
+    # legado e o legado divergente posterior sobrescrevia o nativo
+    # na migração (TSOP="Bowie, David" virando "David Bowie").
+    for campo in ("ARTISTSORT", "ALBUMARTISTSORT"):
+        canonicas, _velhas = (representacoes or {}).get(campo, ([], []))
+        if canonicas:
+            dicionario[campo] = [str(v) for grupo in canonicas for v in grupo]
     return dicionario
 
 
@@ -1134,7 +1144,7 @@ def processar_arquivo(
     antes = antes_conhecido if antes_conhecido is not None else ler_tags(path, vocabulario)
     ext = os.path.splitext(path)[1].lower()
     fontes, representacoes = _fontes_e_representacoes(path, antes, ext, ordenacao_conhecida)
-    dicionario = _dicionario_normalizacao(antes, settings, fontes)
+    dicionario = _dicionario_normalizacao(antes, settings, fontes, representacoes)
     for chave in _campos_desligados(settings):
         dicionario.pop(chave, None)
     # Sentinela de gênero (None/Unknown/...) sai também offline; gênero

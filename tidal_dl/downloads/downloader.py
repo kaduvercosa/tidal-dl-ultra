@@ -4297,7 +4297,9 @@ class Downloader:
                                 **plano_sort,
                             },
                             capa=capa_bytes,
-                            opcoes=OpcoesTags(remover_chaves=remover_sort),
+                            # Completar existente não deriva link tag do COMMENT:
+                            # URL desativada (no_link_tags) não volta ao corrigir sort/capa.
+                            opcoes=OpcoesTags(remover_chaves=remover_sort, aplicar_link_tags=False),
                             vocabulario=metadata.vocabulario_tidal(),
                         )
                         completadas.append("capa")
@@ -4312,7 +4314,7 @@ class Downloader:
                         caminho,
                         dict(plano_sort),
                         capa=None,
-                        opcoes=OpcoesTags(remover_chaves=remover_sort),
+                        opcoes=OpcoesTags(remover_chaves=remover_sort, aplicar_link_tags=False),
                         vocabulario=metadata.vocabulario_tidal(),
                     )
                     sort_gravado = True
