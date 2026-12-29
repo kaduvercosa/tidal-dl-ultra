@@ -598,3 +598,38 @@ def test_devin191_scan_preserva_symlink_do_relatorio(tmp_path):
     lc._gravar_relatorio_json(str(link), {"ok": True})
     assert link.is_symlink()
     assert json.loads(real.read_text(encoding="utf-8")) == {"ok": True}
+
+
+def test_devin191_symlink_diario_instancia_compartilhada(tmp_path, monkeypatch):
+    from tidal_dl.nucleo.diario import diario_tidal
+
+    real = tmp_path / "real.json"
+    link = tmp_path / "diario_erros.json"
+    link.symlink_to(real)
+    monkeypatch.setenv("TIDAL_DL_DIARIO_ERROS", str(link))
+    monkeypatch.delenv("ULTRA_DIARIO_ERROS", raising=False)
+    assert diario_tidal() is diario_tidal()
+
+
+def test_devin191_cascata_404_nao_penaliza_fonte(tmp_path, monkeypatch):
+    import tidal_dl.downloads.downloader as dl_mod
+    from tidal_dl.nucleo.diario import DiarioErros
+
+    caminho = str(tmp_path / "diario_erros.json")
+    monkeypatch.setenv("TIDAL_DL_DIARIO_ERROS", caminho)
+    monkeypatch.delenv("ULTRA_DIARIO_ERROS", raising=False)
+
+    async def busca(**kwargs):
+        return "https://apple/capa.jpg", "Apple/iTunes", None
+
+    async def cascata_404(url):
+        return None
+
+    sc = Scenario(tmp_path, tracks=1, og_cover=True)
+    dl = sc.downloader()
+    album = run(sc.api.get_album(10))
+    monkeypatch.setattr(dl_mod, "get_apple_hq_cover", busca)
+    monkeypatch.setattr(dl, "_baixar_capa_apple", cascata_404)
+    assert run(dl._capa_apple(album)) is None
+    diario = DiarioErros(caminho=caminho, env="TIDAL_DL_DIARIO_ERROS")
+    assert diario.listar() == []

@@ -2332,15 +2332,19 @@ class Downloader:
                 }
                 restante = limite - time.monotonic()
                 dados = None
+                expirou = restante <= 0
                 if restante > 0:
                     try:
                         dados = await asyncio.wait_for(self._baixar_capa_apple(url), timeout=restante)
                     except (asyncio.TimeoutError, TimeoutError):
                         dados = None
+                        expirou = True
                 if dados:
                     resultado = (dados, COVER_SOURCE_APPLE)
                     await registrar_diario_capa(diario_tidal(), identidade, sucesso=True)
-                else:
+                elif expirou:
+                    # 404/tamanho incompatível da cascata não é prazo
+                    # vencido: não penaliza a fonte (devin #191).
                     await registrar_diario_capa(
                         diario_tidal(),
                         identidade,

@@ -57,6 +57,20 @@ def pasta_config_tidal() -> Optional[str]:
     return get_config_paths()["config_path"]
 
 
+_diarios_symlink: dict = {}
+
+
+def _diario_symlink(destino_real: str) -> Any:
+    """Instância única por destino real (trava compartilhada)."""
+    diario = _diarios_symlink.get(destino_real)
+    if diario is None:
+        diario = DiarioErros(caminho=destino_real, env="TIDAL_DL_DIARIO_ERROS_PEDIDO_EXPRESSO")
+        _diarios_symlink[destino_real] = diario
+        while len(_diarios_symlink) > 8:
+            _diarios_symlink.pop(next(iter(_diarios_symlink)))
+    return diario
+
+
 def diario_tidal() -> Any:
     """Diário compartilhado do programa (capa, letras e downloads).
 
@@ -72,14 +86,21 @@ def diario_tidal() -> Any:
         logger.warning("Diário de erros ignorado: %s aponta p/ uma pasta", env)
         return diario_sem_pulo()
     if valor and os.path.islink(valor):
-        # Symlink do dono preservado nos dois núcleos: o destino real
-        # é o arquivo, sem replace por cima do link.
-        return DiarioErros(caminho=os.path.realpath(valor), env="TIDAL_DL_DIARIO_ERROS_PEDIDO_EXPRESSO")
+        # Symlink do dono preservado nos dois núcleos, instância
+        # compartilhada p/ a trava serializar gravações paralelas.
+        return _diario_symlink(os.path.realpath(valor))
+    if valor and os.path.isfile(valor) and not os.access(valor, os.R_OK):
+        # Arquivo ilegível: mutação não apaga histórico não lido.
+        logger.warning("Diário de erros ignorado: %s sem leitura", env)
+        return diario_sem_pulo()
     if not valor:
         pasta = pasta_config_tidal()
         padrao = os.path.join(pasta, ARQUIVO) if pasta else ""
         if padrao and os.path.islink(padrao):
-            return DiarioErros(caminho=os.path.realpath(padrao), env="TIDAL_DL_DIARIO_ERROS_PEDIDO_EXPRESSO")
+            return _diario_symlink(os.path.realpath(padrao))
+        if padrao and os.path.isfile(padrao) and not os.access(padrao, os.R_OK):
+            logger.warning("Diário de erros ignorado: arquivo sem leitura")
+            return diario_sem_pulo()
     return diario_compartilhado(pasta_config_tidal, env=env)
 
 
@@ -214,7 +235,7 @@ if not _NUCLEO_TEM_DIARIO:
                 return None
             return os.path.join(pasta, ARQUIVO) if pasta else None
 
-        def _ler(self, arquivo: Optional[str]) -> dict:
+        def _ler(self, arquivo: Optional[str], *, mutacao: bool = False) -> dict:
             if arquivo is None:
                 return self._memoria
             # Destino que não é arquivo regular (pasta posta por
@@ -230,8 +251,12 @@ if not _NUCLEO_TEM_DIARIO:
             except FileNotFoundError:
                 return {"formato": 1, "entradas": {}}
             except OSError as exc:
-                # Erro de E/S não é corrupção: nada é renomeado.
+                # Erro de E/S não é corrupção: nada é renomeado. Em
+                # mutação, propaga p/ desistir sem substituir o
+                # histórico que não foi lido (devin #191).
                 logger.debug("Diário de erros ilegível (%s): %s", arquivo, exc)
+                if mutacao:
+                    raise
                 return {"formato": 1, "entradas": {}}
             except ValueError as exc:
                 logger.debug("Diário de erros corrompido (%s): %s", arquivo, exc)
@@ -360,7 +385,7 @@ if not _NUCLEO_TEM_DIARIO:
                 agora = self._agora()
                 arquivo = self.caminho()
                 with self._trava:
-                    dados = copy.deepcopy(self._ler(arquivo))
+                    dados = copy.deepcopy(self._ler(arquivo, mutacao=True))
                     entradas = dados.setdefault("entradas", {})
                     composta = "|".join(identidade)
                     atual = entradas.get(composta)
@@ -405,7 +430,7 @@ if not _NUCLEO_TEM_DIARIO:
             try:
                 arquivo = self.caminho()
                 with self._trava:
-                    dados = copy.deepcopy(self._ler(arquivo))
+                    dados = copy.deepcopy(self._ler(arquivo, mutacao=True))
                     entrada = (dados.get("entradas") or {}).get("|".join(identidade))
                     if not isinstance(entrada, dict):
                         return False
@@ -425,7 +450,7 @@ if not _NUCLEO_TEM_DIARIO:
             try:
                 arquivo = self.caminho()
                 with self._trava:
-                    dados = copy.deepcopy(self._ler(arquivo))
+                    dados = copy.deepcopy(self._ler(arquivo, mutacao=True))
                     entradas = dados.get("entradas") or {}
                     if entradas.pop("|".join(identidade), None) is None:
                         return False

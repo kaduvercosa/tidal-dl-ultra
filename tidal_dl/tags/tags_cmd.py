@@ -1484,6 +1484,7 @@ async def _buscar_capa_apple(
         return None, None, motivo or "nenhum candidato passou pelos filtros", "not_found"
     restante = limite - _time.monotonic()
     dados = None
+    expirou = restante <= 0
     if restante > 0:
         try:
             dados = await asyncio.wait_for(
@@ -1492,7 +1493,8 @@ async def _buscar_capa_apple(
             )
         except (asyncio.TimeoutError, TimeoutError):
             dados = None
-    if not dados and not forcar:
+            expirou = True
+    if not dados and expirou and not forcar:
         # Bytes não chegaram dentro do teto: aprende com fallback
         # capa-atual (URL válida sozinha não é sucesso da capa).
         from tidal_dl.apple.cover import registrar_diario_capa
