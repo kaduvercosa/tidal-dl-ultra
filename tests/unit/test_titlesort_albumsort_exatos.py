@@ -674,3 +674,75 @@ def test_existente_sort_nao_recria_link_tag_desativada(tmp_path):
     lidas = ler_tags(caminho)
     assert lidas["TITLESORT"] == lidas["TITLE"]
     assert "TIDAL_TRACK_URL" not in lidas
+
+
+def test_offline_multi_tags_separa_artistsort_texto_unico(tmp_path):
+    """Devin #192: ARTISTSORT 'Ana, Bruno' separa com --multi-tags."""
+    caminho = _flac(tmp_path / "a.flac")
+    gravar_tags(
+        caminho,
+        {"TITLE": TITULO, "ARTIST": "Ana, Bruno", "ARTISTSORT": "Ana, Bruno"},
+        vocabulario=md.vocabulario_tidal(),
+    )
+    settings = TidalDLSettings()
+    settings.multi_value_tags = True
+    processar_arquivo(caminho, settings=settings)
+    assert ler_tags(caminho)["ARTISTSORT"] == ["Ana", "Bruno"]
+
+
+def test_covers_only_sincroniza_link_tag_apple_nova(tmp_path, monkeypatch):
+    """Devin #192: COMMENT Apple novo no covers-only atualiza também
+    APPLE_MUSIC_ALBUM_URL (derivação geral segue desligada)."""
+    import struct
+    import zlib
+
+    def png(largura, altura):
+        def chunk(tipo, dados):
+            corpo = struct.pack(">I", len(dados)) + tipo + dados
+            return corpo + struct.pack(">I", zlib.crc32(tipo + dados) & 0xFFFFFFFF)
+
+        ihdr = struct.pack(">IIBBBBB", largura, altura, 8, 2, 0, 0, 0)
+        return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
+
+    caminho = _m4a(tmp_path / "a.m4a")
+    gravar_tags(
+        caminho,
+        {
+            "TITLE": TITULO,
+            "TITLESORT": TITULO,
+            "ALBUM": ALBUM,
+            "ALBUMSORT": ALBUM,
+            "TIDALTRACKID": "123",
+            "APPLE_MUSIC_ALBUM_URL": "https://music.apple.com/album/8",
+            "COMMENT": "Álbum Apple Music: https://music.apple.com/album/8",
+        },
+        opcoes=OpcoesTags(aplicar_link_tags=False),
+        vocabulario=md.vocabulario_tidal(),
+    )
+    from tidal_dl.apple import links as apple_links
+
+    monkeypatch.setattr(
+        apple_links,
+        "linhas_para",
+        lambda album_id, item, comentario=None: ["Álbum Apple Music: https://music.apple.com/album/9"],
+    )
+
+    async def buscador(album, track):
+        return png(1500, 1500), "Apple/iTunes", None
+
+    assert (
+        asyncio.run(
+            cmd_tags(
+                _args(DIR=str(tmp_path), covers_only=True, force_covers=True),
+                directory=str(tmp_path),
+                settings=TidalDLSettings(),
+                api=_ApiFalsa(),
+                buscador_capa=buscador,
+                journal_base=str(tmp_path / "cfg"),
+            )
+        )
+        == 0
+    )
+    lidas = ler_tags(caminho)
+    assert lidas["APPLE_MUSIC_ALBUM_URL"] == ["https://music.apple.com/album/9"]
+    assert "album/9" in lidas["COMMENT"][0]

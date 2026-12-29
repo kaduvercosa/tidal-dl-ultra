@@ -540,7 +540,11 @@ def _dicionario_normalizacao(
     for campo in ("ARTISTSORT", "ALBUMARTISTSORT"):
         canonicas, _velhas = (representacoes or {}).get(campo, ([], []))
         if canonicas:
-            dicionario[campo] = [str(v) for grupo in canonicas for v in grupo]
+            valores = [str(v) for grupo in canonicas for v in grupo]
+            # Um valor só vai como texto (igual ao laço principal): é o
+            # texto que o núcleo separa com --multi-tags; lista de um
+            # item ele trata como já separado e não divide.
+            dicionario[campo] = valores[0] if len(valores) == 1 else valores
     return dicionario
 
 
@@ -1950,6 +1954,18 @@ async def _processar_com_api(
                 valor_do_slot_comentario(comentario, slot) != valor for slot, valor in slots_apple.items()
             ):
                 dicionario["COMMENT"] = atualizar_comentario(comentario, servico="Tidal", **slots_apple)
+        # Link tags Apple acompanham o COMMENT novo (só elas, explícito):
+        # a derivação geral fica desligada p/ URL Tidal desativada por
+        # toggle não voltar, mas a tag Apple não pode ficar na edição
+        # antiga com o comentário já apontando p/ a nova.
+        if "COMMENT" in dicionario and not getattr(settings, "no_link_tags", False):
+            for slot, tag_url in (
+                ("faixa_apple", "APPLE_MUSIC_TRACK_URL"),
+                ("album_apple", "APPLE_MUSIC_ALBUM_URL"),
+            ):
+                valor = _slots_apple(linhas_apple).get(slot)
+                if valor:
+                    dicionario[tag_url] = valor
         remover: frozenset = frozenset()
         gravado = bool(dicionario or trocar)
         replaygain_detalhe = ""
