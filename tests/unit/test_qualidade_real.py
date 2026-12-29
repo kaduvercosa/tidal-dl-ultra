@@ -356,3 +356,24 @@ def test_cabecalhos_sem_rotulo_de_teto_do_catalogo(tmp_path, capsys):
         assert "Máx. no catálogo" not in out
         assert "máximo do catálogo" not in out.lower()
         assert "QUALIDADE PEDIDA" in out
+
+
+def test_album_misto_existente_agrupa_sem_teto_do_catalogo(tmp_path, capsys):
+    """Existente misto: agrupamento real por faixa, sem teto prometido."""
+    sc = Scenario(tmp_path, tracks=4, max_workers=1)
+    for t in (3, 4):
+        sc.backend.files[f"https://cdn/{t}/init.mp4"] = fakes.make_init(44100, 2, 16)
+    res = run(sc.downloader().download_album(10))
+    out = _sem_quebras(capsys.readouterr().out)
+    assert res.ok and res.folder.endswith("[FLAC 24／96 · 16／44.1]")
+    assert "FLAC 24bit/96kHz · 2 faixas" in out
+    assert "FLAC 16bit/44,1kHz · 2 faixas" in out
+    assert "Máx." not in out and "catálogo" not in out.lower().split("qualidade pedida")[0]
+    capsys.readouterr()
+    res2 = run(sc.downloader().download_album(10))
+    out2 = _sem_quebras(capsys.readouterr().out)
+    assert res2.ok
+    assert "Máx. no catálogo" not in out2
+    payload = sentinel.read_sentinel(res2.folder)
+    assert payload["quality"]["misto"] is True
+    assert [(g["bit_depth"], g["faixas"]) for g in payload["quality"]["grupos"]] == [(24, 2), (16, 2)]

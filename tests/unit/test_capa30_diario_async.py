@@ -738,3 +738,23 @@ def test_devin191_transferencia_respeita_prazo_reduzido_e_pulo(tmp_path, monkeyp
     )
     # Repetida no backoff: transferência pulada, fallback do fluxo entra.
     assert run(prazo_transferencia_capa(diario, identidade, 28.0)) == 0.0
+
+
+def test_devin191_consulta_diario_consume_do_teto_total(tmp_path, monkeypatch):
+    import tidal_dl.auxiliares.executores as executores
+    from tidal_dl.apple.cover import prazo_transferencia_capa
+    from tidal_dl.nucleo.diario import DiarioErros
+
+    monkeypatch.delenv("TIDAL_DL_DIARIO_ERROS", raising=False)
+    monkeypatch.delenv("ULTRA_DIARIO_ERROS", raising=False)
+    diario = DiarioErros(caminho=str(tmp_path / "diario_erros.json"), env="TIDAL_DL_DIARIO_ERROS")
+    rodar_real = executores.rodar
+
+    async def rodar_lento(pool, funcao, *args):
+        await asyncio.sleep(0.2)
+        return await rodar_real(pool, funcao, *args)
+
+    monkeypatch.setattr(executores, "rodar", rodar_lento)
+    identidade = {"artist": "Art", "album": "Alb", "fallback_capa": "tidal"}
+    prazo = run(prazo_transferencia_capa(diario, identidade, 0.25))
+    assert 0 < prazo <= 0.06

@@ -533,6 +533,9 @@ async def prazo_transferencia_capa(diario: Any, identidade: dict, restante: floa
     """
     if restante <= 0 or getattr(diario, "desligado", False):
         return max(0.0, restante)
+    import time as _time
+
+    inicio_consulta = _time.monotonic()
     from tidal_dl.auxiliares import executores
     from tidal_dl.nucleo.diario import chave_segura
 
@@ -559,7 +562,13 @@ async def prazo_transferencia_capa(diario: Any, identidade: dict, restante: floa
                 prazo = min(prazo, float(decisao.prazo_sugerido_s))
         return prazo
 
-    return await executores.rodar("pos", consultar)
+    prazo = await executores.rodar("pos", consultar)
+    if prazo <= 0:
+        return 0.0
+    # A consulta consome do mesmo teto total (devin #191): saldo
+    # recalculado, nunca prazo velho liberando transferência nova.
+    saldo = restante - (_time.monotonic() - inicio_consulta)
+    return max(0.0, min(prazo, saldo))
 
 
 async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
