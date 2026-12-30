@@ -6,19 +6,26 @@ COMMENT), sem baixar o áudio de novo.
 
 ## Agrupamento por álbum
 
-A exibição é agrupada por álbum, uma vez só, sem intercalar: uma
-pré-varredura lê os IDs gravados, o pool paralelo processa e os blocos
-são bufferizados até fechar cada álbum. Cada álbum abre com o painel
-**ÁLBUM** (Título, Artista, Tipo, Faixas encontradas N de M, Gênero com
-a fonte e Capa reaproveitada com aviso único) e as faixas saem em ordem
-de disco/faixa, com posição `[01/12]` ou `[CD1 01/10]` no multi-CD.
-Álbum parcial mostra "3 de 12 encontradas"; compilação mostra o artista
-do álbum (Various Artists) e cada faixa mantém o seu. Quem não tem ID
-do Tidal vai ao grupo final **SEM ID DO TIDAL**, só com normalização
-local. Erro numa faixa é um bloco vermelho dentro do álbum e o resto
-continua. Na tela estreita (iPhone/a-Shell) o painel é curto: título,
-artista · N de M faixas, gênero e capa. O resumo final traz Álbuns e
-"Gênero posto em N faixas (X Tidal, Y Apple)".
+A exibição é em streaming (master não lançada; PyPI segue 0.6.1): uma
+pré-varredura lê os IDs gravados só para o índice e o grupo de cada
+arquivo, o pool paralelo (`--max-workers`) processa e o bloco de cada
+arquivo sai com flush assim que ele conclui -- também com API, sem
+esperar o álbum fechar -- na ordem de conclusão, com índice `[03/16]`
+da posição no lote e sem posição no título. O painel **ÁLBUM** (Título,
+Artista, Tipo, Faixas encontradas N de M, Gênero com a fonte e Capa
+reaproveitada com aviso único) sai uma vez, junto do primeiro item
+concluído do grupo. Álbum parcial mostra "3 de 12 encontradas";
+compilação mostra o artista do álbum (Various Artists) e cada faixa
+mantém o seu. Quem não tem ID do Tidal ganha o painel **SEM ID DO
+TIDAL** no primeiro item dele, só com normalização local e atenção
+amarela (capa não achada também). Erro numa faixa é um bloco vermelho
+sem caminho e o resto continua. Sem bloco há 5 s, uma linha viva
+transitória mostra etapa/provedor/tempo (e o teto, quando há) e some
+no bloco seguinte, sem linha permanente; `--quiet`, Atalho e JSON não
+recebem a apresentação nem a viva. Na tela estreita (iPhone/a-Shell) o
+painel é curto: título, artista · N de M faixas, gênero e capa. O
+resumo final é enxuto: arquivos, regravados, atualizados, já corretos,
+pulados, sem ID e erros.
 
 ## Gênero posto de verdade
 

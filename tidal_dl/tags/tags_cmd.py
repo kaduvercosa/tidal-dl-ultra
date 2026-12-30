@@ -26,15 +26,23 @@ não é pesquisada (sem o álbum da API não há prova de identidade; o
 qobuz exige login no ``tags`` inteiro -- aqui a degradação local de
 sempre continua valendo para as tags). Vocabulário alheio (Qobuz/
 desconhecidas) é preservado pelo núcleo; letras existentes ficam
-(quem mexe em letra é o ``lyrics``). A exibição é agrupada por álbum
-(desenho aprovado, como o painel ÁLBUM do qobuz, sem intercalar): uma
-pré-varredura leve lê os IDs gravados, ordena a exibição por álbum
-(ordem de primeira aparição; dentro, disco/faixa) e o pool paralelo
-bufferiza os blocos até fechar cada álbum -- painel ÁLBUM uma vez por
-álbum (Título/Artista/Tipo/Faixas N de M/Gênero com a fonte/Capa
-reaproveitada com aviso único; tela estreita, painel curto) e grupo
-final ``SEM ID DO TIDAL`` para quem não tem ID. ``--offline``/sem login
-não mostra painel nem busca nada, só converte o existente. O gênero é
+(quem mexe em letra é o ``lyrics``). A exibição é em streaming
+(desenho aprovado em vídeo, igual nos três programas): uma
+pré-varredura leve lê os IDs gravados e ordena os índices por álbum
+(ordem de primeira aparição; dentro, disco/faixa), mas cada bloco sai
+com flush assim que o arquivo conclui -- também com API, sem esperar
+o álbum fechar -- na ordem de conclusão do pool (``--max-workers``),
+com a emissão serializada e o índice ``[03/16]`` da posição no lote.
+O painel ÁLBUM sai uma vez, junto do primeiro item concluído do grupo
+(Título/Artista/Tipo/Faixas N de M/Gênero com a fonte/Capa
+reaproveitada com aviso único; tela estreita, painel curto), e quem
+não tem ID ganha o painel ``SEM ID DO TIDAL`` no primeiro item dele.
+Sem bloco há 5 s, uma linha viva transitória no stderr mostra
+etapa/provedor/tempo (e o teto, quando há, ex.: capa Apple 30 s) e
+some no bloco seguinte, sem linha permanente de demora; ``--quiet``,
+Atalho e JSON não recebem a apresentação nem a viva. Sem ID e capa
+não achada são atenção amarela. ``--offline``/sem login não mostra
+painel nem busca nada, só converte o existente. O gênero é
 posto de verdade nos modos padrão e ``--tags-only``: fonte faixa Tidal
 -> álbum Tidal -> Apple (vários, sem repetir, ordem da fonte),
 substituindo o existente; ``multi_tags`` ligado grava valores separados
@@ -123,6 +131,8 @@ import logging
 import math
 import os
 import re
+import sys
+import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
 
@@ -339,6 +349,22 @@ def iter_tag_files(root: str):
         for name in sorted(names):
             if os.path.splitext(name)[1].lower() in EXTENSOES:
                 yield os.path.join(folder, name)
+
+
+def _varrer_arquivos(root: str, progresso: Any, limit: int) -> tuple[list[str], int]:
+    """Scan da pasta + filtro de progresso + ``--limit`` (fora do loop).
+
+    Roda no pool de scan: ``os.walk`` e o ``stat`` de cada arquivo do
+    filtro não travam o laço principal (nem a linha viva) numa
+    biblioteca grande no a-Shell.
+    """
+    files = list(iter_tag_files(root))
+    pulados = 0
+    if progresso is not None:
+        files, pulados = progresso.filter_pending(files)
+    if limit > 0:
+        files = files[:limit]
+    return files, pulados
 
 
 def _resumo(valores: list[str] | None) -> str:
@@ -1499,16 +1525,9 @@ _CAPA_LINHAS = {
     "not_searched": "não pesquisada",
 }
 
-_CAPA_RESUMO = (
-    ("replaced", "capa trocada"),
-    ("kept", "mantida (a atual já era igual ou maior)"),
-    ("kept_shape", "mantida (a da Apple não é quadrada)"),
-    ("no_compare", "mantida (não deu para comparar resoluções)"),
-    ("not_found", "não encontrada na Apple"),
-    ("download_failed", "achada, mas o download falhou"),
-    ("embed_failed", "baixada, mas não deu para embutir"),
-    ("error", "erro na etapa da Apple"),
-)
+# Desfechos de capa que são atenção amarela no bloco, como o
+# ``_COVER_ATTENTION`` do qobuz (capa não achada inclusive).
+_CAPA_ATENCAO = frozenset({"not_found", "download_failed", "embed_failed", "error", "no_compare"})
 
 
 def _linha_capa(resultado: ResultadoArquivo) -> str:
@@ -1772,8 +1791,19 @@ async def _processar_com_api(
     antes_conhecido: dict | None = None,
     dimensoes_capas: list | None = None,
     ordenacao_conhecida: Any = None,
+    etapa: Any = None,
 ) -> ResultadoArquivo:
-    """Retagueia um arquivo pela API; sem ID identificável, normaliza local."""
+    """Retagueia um arquivo pela API; sem ID identificável, normaliza local.
+
+    ``etapa(etapa, provedor, teto=None)`` alimenta a linha viva do
+    streaming (só após 5 s sem bloco); sem ela, nada muda.
+    """
+
+    def _etapa(nome: str, provedor: str, teto: float | None = None) -> None:
+        if etapa is not None:
+            etapa(nome, provedor, teto)
+
+    _etapa("Tags", "Tidal")
     from ultra_core.tags import ler_tags  # noqa: PLC0415
 
     vocabulario = vocabulario_tidal()
@@ -1807,6 +1837,8 @@ async def _processar_com_api(
             )
             _preencher_info_local(resultado_sem_id, antes)
             return resultado_sem_id
+
+        _etapa("Gravação", "local")
 
         async def _gravar_local() -> ResultadoArquivo:
             snap = (
@@ -1884,6 +1916,7 @@ async def _processar_com_api(
         and not getattr(settings, "no_genre_tag", False)
     )
     if modo == "both" and quer_genero:
+        _etapa("Gênero", "Tidal")
         try:
             # Cadeia Tidal antes da capa; a Apple de gênero só entra
             # depois dela, se nenhuma fonte Tidal trouxer gênero.
@@ -1893,6 +1926,7 @@ async def _processar_com_api(
     if modo == "tags":
         detalhe = "capa não pesquisada nem alterada"
         if quer_genero:
+            _etapa("Gênero", "Tidal/Apple")
             try:
                 generos_fonte, fonte_genero = await cache_generos.resolver(track, album, faixas)
                 detalhe = (
@@ -1906,6 +1940,9 @@ async def _processar_com_api(
     elif cache_capas is None:
         detalhe = "não pesquisada (sem login/API)"
     else:
+        from tidal_dl.apple.cover import PRAZO_BUSCA_CAPA_APPLE_S  # noqa: PLC0415
+
+        _etapa("Capa", "Apple", PRAZO_BUSCA_CAPA_APPLE_S)
         try:
             dados, fonte, motivo, falha = await cache_capas.obter(album, track, faixas)
         except Exception as exc:  # noqa: BLE001 -- capa é bônus, não derruba
@@ -1929,6 +1966,7 @@ async def _processar_com_api(
             linhas_apple = []
 
     if modo == "both" and quer_genero and not generos_fonte:
+        _etapa("Gênero", "Apple")
         try:
             # Se nenhuma fonte Tidal trouxe gênero, usa a Apple sem
             # baixar outra imagem; o fallback é cacheado por álbum.
@@ -2091,6 +2129,7 @@ async def _processar_com_api(
         resultado.genero_fonte = "arquivo" if generos_anteriores else ""
         resultado.genero_sem_fonte = quer_genero
     if not dry_run and gravado:
+        _etapa("Gravação", "local")
 
         async def _gravar_api() -> None:
             snap = (
@@ -2335,6 +2374,133 @@ def _sem_marcador_no_indice(linhas: list[str]) -> list[str]:
     return [primeira, *linhas[1:]]
 
 
+_LIMIAR_VIVA_TAGS_S = 5.0
+
+
+class _VivaTags:
+    """Linha viva do ``tags`` em streaming: só após 5 s sem bloco.
+
+    Mostra etapa/provedor/tempo da etapa ativa há mais tempo (e o teto
+    dela, quando há -- capa Apple, 30 s), em uma linha física no
+    stderr sem ocupar a última coluna (guia de 40 colunas no
+    iPhone/a-Shell), com accent só no rótulo. Some no bloco seguinte
+    (:meth:`registrar_bloco` limpa e reinicia a contagem) e nunca vira
+    linha permanente: o vigia de demora geral fica desligado durante
+    o comando (ver ``cmd_tags``). ``--quiet``/Atalho/JSON e pipe/log
+    (sem TTY) não recebem linha nenhuma. Sem thread nova: uma tarefa
+    do laço principal, como o vigia de demora.
+    """
+
+    def __init__(
+        self,
+        *,
+        limiar: float = _LIMIAR_VIVA_TAGS_S,
+        escrever: Any = None,
+        tty: bool | None = None,
+        largura: int = 80,
+        cor: bool = False,
+        accent: str = "",
+        unicode_: bool = True,
+        relogio: Any = time.monotonic,
+        ativa: bool = True,
+    ) -> None:
+        if tty is None:
+            tty = bool(getattr(sys.stderr, "isatty", lambda: False)())
+        self._ativa = bool(ativa and tty)
+        self._limiar = max(0.0, float(limiar))
+        self._escrever = escrever
+        self._largura = max(20, int(largura or 80))
+        self._cor = bool(cor)
+        self._accent = accent or ""
+        self._unicode = bool(unicode_)
+        self._relogio = relogio
+        self._ultimo_bloco = float(relogio())
+        self._etapas: dict[Any, tuple[str, str, float | None, float]] = {}
+        self._linha = False
+        self._parada = False
+        self._tarefa: asyncio.Task | None = None
+
+    def iniciar(self) -> None:
+        """Arma a tarefa do laço principal (no-op fora da superfície)."""
+        if not self._ativa or self._parada or self._tarefa is not None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._tarefa = loop.create_task(self._vigiar())
+
+    async def _vigiar(self) -> None:
+        intervalo = max(0.01, min(1.0, self._limiar / 5 if self._limiar else 1.0))
+        try:
+            while not self._parada:
+                self.tick()
+                await asyncio.sleep(intervalo)
+        except asyncio.CancelledError:
+            return
+
+    def etapa(self, chave: Any, etapa: str, provedor: str, teto: float | None = None) -> None:
+        """Registra a etapa corrente de um item (tempo zera ao trocar)."""
+        atual = self._etapas.get(chave)
+        if atual is not None and atual[:3] == (etapa, provedor, teto):
+            return
+        self._etapas[chave] = (etapa, provedor, teto, float(self._relogio()))
+
+    def concluir_etapa(self, chave: Any) -> None:
+        self._etapas.pop(chave, None)
+
+    def registrar_bloco(self) -> None:
+        """Bloco permanente saiu: a viva some e a contagem recomeça."""
+        self._limpar()
+        self._ultimo_bloco = float(self._relogio())
+
+    def parar(self) -> None:
+        """Encerra sem resíduo (fim, Ctrl+C, pipe fechado)."""
+        self._parada = True
+        self._limpar()
+        tarefa, self._tarefa = self._tarefa, None
+        if tarefa is not None and not tarefa.done():
+            tarefa.cancel()
+
+    def _limpar(self) -> None:
+        if self._linha:
+            self._emitir("\r\033[K")
+            self._linha = False
+
+    def _emitir(self, texto: str) -> None:
+        if self._escrever is not None:
+            self._escrever(texto)
+            return
+        sys.stderr.write(texto)
+        sys.stderr.flush()
+
+    def tick(self, agora: float | None = None) -> None:
+        """Redesenha a viva se venceu o limiar sem bloco; senão, limpa."""
+        if not self._ativa or self._parada:
+            return
+        instante = float(self._relogio()) if agora is None else float(agora)
+        if not self._etapas or instante - self._ultimo_bloco < self._limiar:
+            self._limpar()
+            return
+        from tidal_dl.auxiliares.demora import _duracao, _montar_curta, _sem_acento
+
+        etapa, provedor, teto, inicio = min(self._etapas.values(), key=lambda item: item[3])
+        tempo = _duracao(instante - inicio)
+        if teto:
+            tempo = f"{tempo}/{teto:g}s"
+        # Nunca a última coluna: o prefixo ``[*] `` conta na largura.
+        texto = _montar_curta(
+            etapa, provedor, [], tempo, max(1, self._largura - 1 - 4), unicode=self._unicode
+        )
+        if not self._unicode:
+            texto = _sem_acento(texto)
+        cabeca, _, resto = texto.partition(": ")
+        rotulo = f"[*] {cabeca}: "
+        linha = f"{self._accent}{rotulo}\033[0m{resto}" if self._cor and self._accent else f"{rotulo}{resto}"
+        self._emitir("\r\033[K" + linha)
+        self._linha = True
+
+
 @dataclass
 class _ItemRetro:
     """Arquivo na ordem de exibição agrupada por álbum."""
@@ -2360,11 +2526,7 @@ class _GrupoRetro:
 
     album_id: Optional[int]
     itens: list = field(default_factory=list)
-    emitido: bool = False
-
-    @property
-    def completo(self) -> bool:
-        return all(item.resultado is not None for item in self.itens)
+    emitido: bool = False  # painel já saiu, com o primeiro item do grupo
 
 
 async def _pre_varredura(files: list[str], cache: Any, workers: int, run_limited: Any) -> list[_GrupoRetro]:
@@ -2481,16 +2643,20 @@ def _genero_painel(resultados: list, modo: str) -> str:
     return f"{texto} ({sufixo})" if sufixo else texto
 
 
-def _capa_painel(resultados: list, modo: str) -> str:
-    """Linha Capa do painel: busca única reaproveitada, aviso uma vez."""
-    total = len(resultados)
+def _capa_painel(resultados: list, modo: str, total_grupo: int | None = None) -> str:
+    """Linha Capa do painel: busca única reaproveitada, aviso uma vez.
+
+    No streaming o painel sai com o primeiro item do grupo: o total
+    reaproveitado é o do grupo inteiro, não o dos já concluídos.
+    """
+    total = total_grupo or len(resultados)
     if modo == "tags":
         return "não pesquisada nem alterada (--tags-only)"
     trocadas = sum(1 for resultado in resultados if resultado.capa_trocada)
     if trocadas:
         if total > 1:
             texto = f"Apple única, reaproveitada nas {total} faixas"
-            if trocadas < total:
+            if len(resultados) >= total and trocadas < total:
                 texto += f" ({trocadas} trocada(s), decisão por faixa)"
             return texto
         return "Apple (faixa única do álbum)"
@@ -2503,14 +2669,21 @@ def _capa_painel(resultados: list, modo: str) -> str:
     return "não pesquisada"
 
 
-def _painel_grupo(ap: Any, grupo: _GrupoRetro, modo: str) -> list:
+def _painel_grupo(ap: Any, grupo: _GrupoRetro, modo: str, primeiro: Any = None) -> list:
     """Painel ÁLBUM (ou SEM ID DO TIDAL) do grupo, uma vez só.
 
-    Tela estreita (iPhone/a-Shell): painel curto -- título, artista ·
-    N de M faixas, gênero e capa, sem espremer. Larga: Título, Artista,
-    Tipo, Faixas N de M, Gênero com a fonte e Capa reaproveitada.
+    Sai junto do primeiro item concluído do grupo (streaming, sem
+    esperar o álbum fechar): gênero/capa são os desse item, com o
+    total de faixas do grupo. Tela estreita (iPhone/a-Shell): painel
+    curto -- título, artista · N de M faixas, gênero e capa, sem
+    espremer. Larga: Título, Artista, Tipo, Faixas N de M, Gênero com
+    a fonte e Capa reaproveitada.
     """
-    resultados = [item.resultado for item in grupo.itens if item.resultado is not None]
+    resultados = (
+        [primeiro]
+        if primeiro is not None
+        else [item.resultado for item in grupo.itens if item.resultado is not None]
+    )
     total = len(grupo.itens)
     estreito = ap.largura < 60
     if grupo.album_id is None:
@@ -2557,7 +2730,7 @@ def _painel_grupo(ap: Any, grupo: _GrupoRetro, modo: str) -> list:
         faixas_texto = f"{total} encontrada(s)"
         faixas_curto = f"{total} faixa(s)"
     genero = _genero_painel(resultados, modo)
-    capa = _capa_painel(resultados, modo)
+    capa = _capa_painel(resultados, modo, total)
     if estreito:
         linhas = [titulo]
         linhas.append(f"{artista} · {faixas_curto}" if artista else faixas_curto)
@@ -2584,7 +2757,68 @@ async def cmd_tags(
     journal_base: Optional[str] = None,
     buscador_capa: Any = None,
 ) -> int:
+    """``tags`` em streaming (ver docstring do módulo).
+
+    O vigia de demora geral fica desligado durante o comando: a
+    espera aqui é a linha viva própria (5 s sem bloco, some no bloco)
+    e nenhuma linha permanente de demora sai no meio dos blocos. O
+    estado anterior volta no fim, inclusive em Ctrl+C/pipe fechado.
+    """
+    from tidal_dl.auxiliares.demora import vigia_padrao  # noqa: PLC0415
+
+    vigia = vigia_padrao()
+    anterior = vigia.config.ativo
+    vigia.config.ativo = False
+    try:
+        return await _cmd_tags_impl(
+            args,
+            directory=directory,
+            settings=settings,
+            api=api,
+            journal_base=journal_base,
+            buscador_capa=buscador_capa,
+        )
+    finally:
+        vigia.config.ativo = anterior
+        vigia.limpar_linha_viva()
+
+
+async def _cmd_tags_impl(
+    args: Any,
+    *,
+    directory: str,
+    settings: Any = None,
+    api: Any = None,
+    journal_base: Optional[str] = None,
+    buscador_capa: Any = None,
+) -> int:
     from tidal_dl.tags.retro_journal import DiarioRetro, abrir_progresso, cmd_undo  # noqa: PLC0415
+
+    # Superfície limpa: Atalho e JSON explícito não recebem
+    # apresentação nem linha viva (o resultado é o resumo dele / o
+    # canal estruturado); --quiet cala a apresentação pelo terminal e
+    # a viva aqui. `progress_json` persistente do perfil e
+    # TIDAL_DL_DEMORA=json são do progresso de download/dos avisos de
+    # espera — não pedem JSON do tags e não calam a prévia/resumo
+    # (senão o --dry-run terminaria sem mostrar o que mudaria).
+    json_modo = bool(
+        getattr(args, "json", False)
+        or getattr(args, "progress_json", False)
+        or getattr(args, "atalho_json", False)
+    )
+    suprimir = json_modo or ui.atalho_ativo() or bool(getattr(args, "atalho", False))
+    # A viva é aviso de espera: o modo do ambiente (off/quiet/json)
+    # desliga a linha em texto sem calar a apresentação em stdout.
+    modo_env = (os.environ.get("TIDAL_DL_DEMORA") or os.environ.get("ULTRA_CORE_DEMORA", "")).strip().lower()
+    viva_env_off = modo_env in {"off", "0", "nao", "não", "false", "quiet", "json"}
+
+    def avisar(mensagem: str) -> None:
+        if not json_modo:
+            ui.warn(mensagem)
+
+    def errar(mensagem: str) -> None:
+        if not json_modo:
+            ui.error(mensagem)
 
     root = os.path.expanduser(getattr(args, "DIR", None) or directory)
     desfazer = cmd_undo(journal_base, "tags", args, ui)
@@ -2593,7 +2827,7 @@ async def cmd_tags(
     try:
         settings = _settings_efetivo(args, settings)
     except Exception as exc:
-        ui.error(str(exc))
+        errar(str(exc))
         return 1
     # Só leitura das tags locais: também não precisa de login (como no qobuz,
     # suggest-names tem precedência sobre report).
@@ -2602,7 +2836,7 @@ async def cmd_tags(
     if getattr(args, "report", None):
         return _handle_report(root, args.report)
     if not os.path.isdir(root):
-        ui.error(f"A pasta não existe no dispositivo: '{root}'")
+        errar(f"A pasta não existe no dispositivo: '{root}'")
         return 1
     _escolher_modo(args)
     modo = resolve_mode(
@@ -2613,17 +2847,17 @@ async def cmd_tags(
     calcular_replaygain = bool(getattr(args, "calcular_replaygain", False))
     replaygain_tolerante = bool(getattr(args, "replaygain_tolerante", False))
     if replaygain_tolerante and not calcular_replaygain:
-        ui.warn("--replaygain-tolerante exige --calcular-replaygain; opção ignorada.")
+        avisar("--replaygain-tolerante exige --calcular-replaygain; opção ignorada.")
         replaygain_tolerante = False
     if modo == "covers" and calcular_replaygain:
-        ui.warn("--calcular-replaygain não vale com --covers-only.")
+        avisar("--calcular-replaygain não vale com --covers-only.")
         calcular_replaygain = False
         replaygain_tolerante = False
     if force_covers:
         if modo == "tags":
-            ui.warn("--force-covers não troca capa em --tags-only (Apple só gênero).")
+            avisar("--force-covers não troca capa em --tags-only (Apple só gênero).")
         else:
-            ui.warn("Capas forçadas: Apple substitui mesmo se pior (--undo).")
+            avisar("Capas forçadas: Apple substitui mesmo se pior (--undo).")
     dry = bool(getattr(args, "dry_run", False))
     offline = bool(getattr(args, "offline", False))
     limit = int(getattr(args, "limit", None) or 0)
@@ -2647,35 +2881,69 @@ async def cmd_tags(
         # --covers-only não mexe em metadado: geração nenhuma.
         geracao=None if modo == "covers" else "sort-exato",
     )
-    files = list(iter_tag_files(root))
-    pulados = 0
-    if progresso is not None:
-        files, pulados = progresso.filter_pending(files)
-    if limit > 0:
-        files = files[:limit]
+    ap = ui.apresentacao()
+    viva = _VivaTags(
+        limiar=_LIMIAR_VIVA_TAGS_S,
+        ativa=not suprimir and not ui.is_quiet() and not viva_env_off,
+        largura=ap.largura,
+        cor=ui.color_enabled(),
+        accent=ui.padrao.accent.escape,
+        unicode_=ui.unicode_enabled(),
+    )
+
+    def emitir(*blocos: Any) -> None:
+        """Bloco permanente do streaming: respiro 1, flush, viva some.
+
+        Um respiro antes de cada bloco (cabeçalho inclusive: 1 antes e
+        1 depois, pois a legenda/bloco seguinte traz o dele), flush
+        mesmo em pipe p/ o bloco concluído aparecer na hora e a linha
+        viva limpa antes de imprimir. Atalho/JSON não recebem nada;
+        --quiet cala pelo terminal.
+        """
+        if suprimir:
+            return
+        try:
+            viva.registrar_bloco()
+            ui.blank()
+            ap.emitir(*blocos)
+            if not ui.is_quiet():
+                sys.stdout.flush()
+        except BaseException:
+            viva.parar()  # pipe fechado/Ctrl+C: sem viva órfã no stderr
+            raise
+
+    # Scan fora do loop (pool de scan): biblioteca grande não trava a
+    # tela nem a linha viva antes do cabeçalho.
+    viva.etapa("scan", "Varredura", "local")
+    viva.iniciar()
+    try:
+        files, pulados = await executores.rodar("scan", _varrer_arquivos, root, progresso, limit)
+    except KeyboardInterrupt:
+        viva.parar()
+        avisar("Interrompido. Rode de novo com --resume para continuar.")
+        return 130
+    except BaseException:
+        viva.parar()
+        raise
+    finally:
+        viva.concluir_etapa("scan")
 
     diario = None
     if journal_base and not dry and not getattr(args, "no_undo", False):
         try:
             diario = DiarioRetro.create(journal_base, "tags", root, incluir_lrc=True)
         except OSError as exc:
-            ui.error(f"Sem registro p/ desfazer ({exc}). Nada alterado; --no-undo roda sem backup.")
+            viva.parar()
+            errar(f"Sem registro p/ desfazer ({exc}). Nada alterado; --no-undo roda sem backup.")
             return 1
 
     stats = {
         "regravados": 0,
-        "api": 0,
-        "local": 0,
         "com_mudancas": 0,
         "sem_mudancas": 0,
         "sem_id": 0,
         "falhas": 0,
-        "genero_tidal": 0,
-        "genero_apple": 0,
-        "genero_sem_fonte": 0,
     }
-    capas: dict[str, int] = {}
-    campos_alterados: dict[str, int] = {}
     if dry:
         rotulo_modo = "simulação (--dry-run)"
     elif modo == "covers":
@@ -2710,13 +2978,6 @@ async def cmd_tags(
         )
         if getattr(settings, "continuous_track_numbers", False):
             pares_cabecalho.append(("Numeração", "contínua 1..N em multi-disco"))
-        pares_cabecalho.append(
-            (
-                "Letras",
-                f"formato {getattr(settings, 'lyrics_format', 'lrc')} · "
-                f"local {getattr(settings, 'lyrics_location', 'embutida')}",
-            )
-        )
     if modo != "tags":
         pares_cabecalho.append(
             (
@@ -2732,8 +2993,7 @@ async def cmd_tags(
         if replaygain_tolerante:
             descricao_replaygain += "; recuperação tolerante ativada (pode medir áudio parcial)"
         pares_cabecalho.append(("ReplayGain local", descricao_replaygain))
-    ap = ui.apresentacao()
-    ap.emitir(
+    emitir(
         ap.painel("TAGS RETROATIVAS", pares=pares_cabecalho),
         ap.legenda_cores(
             [
@@ -2745,12 +3005,13 @@ async def cmd_tags(
         ),
     )
     if not files:
-        ap.emitir(
+        emitir(
             ap.conclusao(
                 "Nenhum arquivo de áudio encontrado nesta pasta.",
                 status="atencao",
             )
         )
+        viva.parar()
         if diario is not None:
             diario.fechar()
         if progresso is not None:
@@ -2778,53 +3039,52 @@ async def cmd_tags(
     if modo in ("tags", "both") and usar_api:
         cache_generos = GenreLookup(api)
 
-    # Agrupamento por álbum (desenho aprovado): pré-varredura dos IDs,
-    # pool paralelo sobre a ordem de exibição e blocos bufferizados até
-    # fechar cada álbum -- painel ÁLBUM uma vez, sem intercalar. Sem
-    # API (--offline/sem login) não há painel nem busca; a ordem
-    # agrupada vale igual, mas a emissão é item a item (prefixo pronto
-    # em ordem): bufferizar o grupo inteiro gravaria tudo antes de
-    # imprimir e um pipe fechado (BrokenPipe) só seria detectado no
-    # fim, depois de regravar a pasta toda sem leitor.
+    # Streaming (desenho aprovado): pré-varredura dos IDs só p/ índice
+    # e grupo de cada arquivo; o pool processa em paralelo
+    # (--max-workers) e cada bloco sai com flush assim que o arquivo
+    # conclui, na ordem de conclusão, com a emissão serializada pela
+    # trava -- também com API, sem esperar o álbum fechar. O painel
+    # ÁLBUM (ou SEM ID DO TIDAL) sai uma vez, junto do primeiro item
+    # concluído do grupo. Sem API (--offline/sem login) não há painel
+    # nem busca. Um pipe fechado (BrokenPipe) é detectado no primeiro
+    # bloco e para o lote, em vez de regravar a pasta toda sem leitor.
     from tidal_dl.downloads.downloader import run_limited  # noqa: PLC0415
 
+    viva.etapa("pre", "Pré-varredura", "Tidal" if usar_api else "local")
     try:
         grupos = await _pre_varredura(files, cache, workers, run_limited)
     except KeyboardInterrupt:
-        ui.warn("Interrompido. Rode de novo com --resume para continuar.")
+        viva.parar()
+        avisar("Interrompido. Rode de novo com --resume para continuar.")
         return 130
+    except BaseException:
+        viva.parar()
+        raise
+    finally:
+        viva.concluir_etapa("pre")
     itens_exibicao = [item for grupo in grupos for item in grupo.itens]
+    grupo_do_item = {id(item): grupo for grupo in grupos for item in grupo.itens}
     trava_emissao = asyncio.Lock()
-    proximo_grupo = 0
-    proximo_item = 0
 
-    async def emitir_grupos_prontos() -> None:
-        """Emite em ordem: com API, álbuns fechados (painel + blocos);
-        sem API, o prefixo de itens já prontos, um a um."""
-        nonlocal proximo_grupo, proximo_item
+    async def emitir_item(item: _ItemRetro) -> None:
+        """Emite o bloco concluído agora (painel no 1º item do grupo)."""
         async with trava_emissao:
-            if not usar_api:
-                while (
-                    proximo_item < len(itens_exibicao) and itens_exibicao[proximo_item].resultado is not None
-                ):
-                    item = itens_exibicao[proximo_item]
-                    proximo_item += 1
-                    ui.blank()
-                    ap.emitir(item.bloco)
-                return
-            while proximo_grupo < len(grupos) and grupos[proximo_grupo].completo:
-                grupo = grupos[proximo_grupo]
+            grupo = grupo_do_item.get(id(item))
+            if usar_api and grupo is not None and not grupo.emitido:
                 grupo.emitido = True
-                proximo_grupo += 1
-                ui.blank()
-                ap.emitir(_painel_grupo(ap, grupo, modo))
-                for item in grupo.itens:
-                    ui.blank()
-                    ap.emitir(item.bloco)
+                emitir(_painel_grupo(ap, grupo, modo, primeiro=item.resultado), item.bloco)
+            else:
+                emitir(item.bloco)
 
     async def processar(item: _ItemRetro) -> None:
         path = item.path
         index = item.indice
+        chave_viva = f"item-{index}"
+
+        def etapa_item(nome: str, provedor: str, teto: float | None = None) -> None:
+            viva.etapa(chave_viva, nome, provedor, teto)
+
+        etapa_item("Tags", "Tidal" if usar_api else "local")
         # Tags/dimensões da pré-varredura só valem se o arquivo não
         # mudou desde lá (mtime+tamanho); mudou, o processamento relê.
         antes_conhecido: dict | None = None
@@ -2857,6 +3117,7 @@ async def cmd_tags(
                     antes_conhecido=antes_conhecido,
                     dimensoes_capas=dimensoes_capas,
                     ordenacao_conhecida=ordenacao_conhecida,
+                    etapa=etapa_item,
                 )
             elif modo == "covers":
                 # Só capas sem API: nenhuma tag é regravada e a capa
@@ -2878,6 +3139,7 @@ async def cmd_tags(
                 )
                 _preencher_info_local(resultado, antes)
             else:
+                etapa_item("Gravação", "local")
 
                 async def _gravar_offline() -> ResultadoArquivo:
                     snap = (
@@ -2921,26 +3183,20 @@ async def cmd_tags(
                     ui.BlocoItem(
                         os.path.basename(path),
                         status="erro",
-                        indice=(index, len(files)),
-                        detalhes=[("Erro", str(exc)), ("Arquivo", path)],
+                        indice=f"[{ui.format_index(index, len(files))}]",
+                        detalhes=[("Erro", str(exc))],
                     )
                 )
             )
             if progresso is not None:
                 progresso.record(path, "falha")
-            await emitir_grupos_prontos()
+            try:
+                await emitir_item(item)
+            finally:
+                viva.concluir_etapa(chave_viva)
             return
-        stats[resultado.fonte] += 1
         if resultado.status == "sem_id":
             stats["sem_id"] += 1
-        if resultado.genero_posto and resultado.genero_fonte in ("Tidal", "Apple"):
-            stats[f"genero_{resultado.genero_fonte.lower()}"] += 1
-        if resultado.genero_sem_fonte:
-            stats["genero_sem_fonte"] += 1
-        if modo != "tags":
-            capas[resultado.capa_outcome] = capas.get(resultado.capa_outcome, 0) + 1
-        for diff in resultado.diffs:
-            campos_alterados[diff.campo] = campos_alterados.get(diff.campo, 0) + 1
         alterado = bool(resultado.mudancas or resultado.capa_trocada)
         if alterado:
             stats["com_mudancas"] += 1
@@ -2971,16 +3227,17 @@ async def cmd_tags(
                 detalhes.append(("Detalhe da capa", resultado.capa_detalhe))
         if resultado.replaygain_detalhe:
             detalhes.append(("ReplayGain", resultado.replaygain_detalhe))
-        titulo_bloco = resultado.rotulo or os.path.basename(path)
-        if resultado.posicao:
-            titulo_bloco = f"{resultado.posicao} {titulo_bloco}"
+        # Sem posição [01/12] no título: o índice do lote [03/16] já
+        # diz onde o arquivo está; sem ID e capa não achada são
+        # atenção amarela, mesmo quando algo foi alterado.
+        atencao = resultado.status == "sem_id" or resultado.capa_outcome in _CAPA_ATENCAO
         item.resultado = resultado
         item.bloco = _sem_marcador_no_indice(
             ap.bloco_item(
                 ui.BlocoItem(
-                    titulo_bloco,
-                    status="alterado" if alterado else "inalterado",
-                    indice=(index, len(files)),
+                    resultado.rotulo or os.path.basename(path),
+                    status="atencao" if atencao else "alterado" if alterado else "inalterado",
+                    indice=f"[{ui.format_index(index, len(files))}]",
                     detalhes=detalhes,
                     diffs=resultado.diffs,
                 )
@@ -2990,7 +3247,10 @@ async def cmd_tags(
             stats["regravados"] += 1
         if progresso is not None:
             progresso.record(path, resultado.status)
-        await emitir_grupos_prontos()
+        try:
+            await emitir_item(item)
+        finally:
+            viva.concluir_etapa(chave_viva)
 
     async def executar(indice: int, item: _ItemRetro) -> None:
         await processar(item)
@@ -3003,26 +3263,25 @@ async def cmd_tags(
         # leitor do pipe fechado) é fatal via is_fatal do pool do
         # ultra-core 0.9.1: cancela os arquivos ainda
         # na fila em vez de continuar gravando sem conseguir imprimir,
-        # e sobe aqui. Ctrl+C idem, como KeyboardInterrupt (130).
+        # e sobe aqui. Ctrl+C idem, como KeyboardInterrupt (130), com
+        # os blocos já concluídos na tela e sem resumo.
         await run_limited(itens_exibicao, executar, workers)
-        await emitir_grupos_prontos()
     except KeyboardInterrupt:
-        ui.warn("Interrompido. Rode de novo com --resume para continuar.")
+        viva.parar()
+        avisar("Interrompido. Rode de novo com --resume para continuar.")
         return 130
+    except BaseException:
+        viva.parar()
+        raise
     if diario is not None:
         diario.fechar()
     if progresso is not None:
         progresso.finish()
-    total_albuns = sum(1 for grupo in grupos if grupo.album_id is not None)
+    # Resumo igual ao do qobuz, sem os extras que ele não tem aqui:
+    # nada de Álbuns/API/local/Gênero/Campos/Capas -- o painel de cada
+    # álbum e o bloco de cada arquivo já disseram isso em streaming.
     linhas_resumo: list = [
         ui.LinhaResumo("Arquivos analisados", len(files), "faixas encontradas na pasta"),
-        ui.LinhaResumo(
-            "Álbuns",
-            total_albuns,
-            "agrupados pelo ID do álbum, painel uma vez por álbum"
-            if usar_api
-            else "pelo ID do álbum gravado",
-        ),
         ui.LinhaResumo(
             "Seriam atualizados" if dry else "Atualizados",
             stats["com_mudancas"],
@@ -3030,8 +3289,17 @@ async def cmd_tags(
             tom="verde" if stats["com_mudancas"] else "cinza",
         ),
         ui.LinhaResumo("Já corretos", stats["sem_mudancas"], "nada a alterar", tom="cinza"),
-        ui.LinhaResumo("Pela API", stats["api"], "retagueados com os dados do Tidal"),
-        ui.LinhaResumo("Só normalização local", stats["local"], "sem login, --offline ou sem ID"),
+    ]
+    if pulados:
+        linhas_resumo.append(
+            ui.LinhaResumo(
+                "Pulados (já feitos)",
+                pulados,
+                "processados antes e sem alteração (--incremental/--resume)",
+                tom="cinza",
+            )
+        )
+    linhas_resumo += [
         ui.LinhaResumo(
             "Sem ID do Tidal",
             stats["sem_id"],
@@ -3047,34 +3315,7 @@ async def cmd_tags(
     ]
     if not dry:
         linhas_resumo.insert(
-            2, ui.LinhaResumo("Regravados", stats["regravados"], "arquivos gravados de fato")
-        )
-    if usar_api and modo != "covers":
-        posto = stats["genero_tidal"] + stats["genero_apple"]
-        linhas_resumo.append(
-            ui.LinhaResumo(
-                "Gênero que seria posto" if dry else "Gênero posto",
-                f"{posto} faixas",
-                f"{stats['genero_tidal']} Tidal, {stats['genero_apple']} Apple",
-                tom="verde" if posto else "cinza",
-            )
-        )
-        if stats["genero_sem_fonte"]:
-            linhas_resumo.append(
-                ui.LinhaResumo(
-                    "Sem gênero na fonte",
-                    stats["genero_sem_fonte"],
-                    "existente mantido (vazio nunca apaga)",
-                    tom="amarelo",
-                )
-            )
-    if campos_alterados:
-        mais = sorted(campos_alterados.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
-        linhas_resumo.append(
-            ui.LinhaResumo(
-                "Campos mais alterados",
-                ", ".join(f"{campo} ({n})" for campo, n in mais),
-            )
+            1, ui.LinhaResumo("Regravados", stats["regravados"], "arquivos gravados de fato")
         )
     blocos_resumo: list = [
         ap.resumo(
@@ -3092,13 +3333,6 @@ async def cmd_tags(
             rotulo_comando="Para aplicar de verdade",
         )
     ]
-    if modo != "tags" and capas:
-        linhas_capas = [
-            ui.LinhaResumo(label, capas[outcome]) for outcome, label in _CAPA_RESUMO if capas.get(outcome)
-        ]
-        if capas.get("not_searched"):
-            linhas_capas.append(ui.LinhaResumo("não pesquisada", capas["not_searched"]))
-        blocos_resumo.append(ap.resumo("Capas", linhas_capas))
     if diario is not None and diario.recorded:
         blocos_resumo.append(
             ap.comando_sugerido(
@@ -3107,6 +3341,8 @@ async def cmd_tags(
                 sufixo=f"({diario.recorded} arquivo(s) guardados)",
             )
         )
-    ui.blank()
-    ap.emitir(*blocos_resumo)
+    try:
+        emitir(*blocos_resumo)
+    finally:
+        viva.parar()
     return 1 if stats["falhas"] else 0

@@ -301,7 +301,9 @@ def test_covers_only_troca_capa_sem_regravar_tags(tmp_path, capsys):
     assert dimensoes_imagem(ler_capa(path)) == (1500, 1500)
     assert lidas["COVER_SOURCE"] == ["Apple/iTunes"]
     assert "Capa: Apple/iTunes" in lidas["COMMENT"][0]
-    assert "capa trocada" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "substituída pela capa da Apple/iTunes" in out  # no bloco
+    assert "capa trocada" not in out  # resumo sem o extra Capas
 
 
 def test_covers_only_mantem_capa_maior_e_force_troca(tmp_path, capsys):

@@ -1,15 +1,18 @@
-"""Retroativo de tags agrupado por álbum + gênero posto (desenho aprovado).
+"""Retroativo de tags em streaming por álbum + gênero posto.
 
-Cobre a proposta de 2026-12-23: pré-varredura de IDs, exibição por
-álbum uma vez só (pool paralelo bufferizado, sem intercalar), painel
-ÁLBUM Título/Artista/Tipo/Faixas N de M/Gênero+fonte/Capa reaproveitada
-com aviso único, grupo SEM ID DO TIDAL, gênero da cadeia faixa Tidal ->
-álbum Tidal -> Apple substituindo o existente conforme o ``multi_tags``
+Cobre o desenho aprovado em vídeo (2026-12-29): pré-varredura de IDs
+só p/ índice/grupo, bloco com flush na ordem de conclusão do pool
+(também com API, sem esperar o álbum fechar), painel ÁLBUM uma vez
+junto do primeiro item do grupo (Título/Artista/Tipo/Faixas N de
+M/Gênero+fonte/Capa reaproveitada com aviso único), painel SEM ID DO
+TIDAL, índice ``[03/16]`` sem posição no título, resumo sem os extras
+Álbuns/API/Gênero/Campos/Capas, gênero da cadeia faixa Tidal -> álbum
+Tidal -> Apple substituindo o existente conforme o ``multi_tags``
 (FLAC/MP3/M4A), vazio nunca apagando, offline/sem ID convertendo o
 existente, ``--covers-only`` sem tocar no gênero, ``no_genre_tag``,
 sentinelas, single/multi-CD/compilação/parcial/erro/já correto/dry-run/
-limit, resumo com Álbuns e gênero posto por fonte e tela estreita.
-Sem rede real: API do Tidal, v2 de gênero e Apple são dublês.
+limit e tela estreita. Sem rede real: API do Tidal, v2 de gênero e
+Apple são dublês.
 """
 
 import asyncio
@@ -200,9 +203,9 @@ def _rodar(tmp_path, api=None, settings=None, **kwargs):
 
 
 # --------------------------------------------------------------- agrupamento
-def test_agrupa_por_album_uma_vez_sem_intercalar_e_sem_id_no_fim(tmp_path, capsys):
-    # Arquivos intercalados A B A + sem ID; álbum A demora mais na API,
-    # mas a exibição bufferizada mostra A inteiro antes de B.
+def test_streaming_painel_no_primeiro_item_do_grupo_e_sem_id(tmp_path, capsys):
+    # Arquivos intercalados A B A + sem ID: cada bloco sai ao concluir,
+    # o painel de cada grupo sai uma vez, com o primeiro item dele.
     album_a = _album(999, title="Álbum A", genres=["Rock", "Alternative"])
     album_b = _album(888, title="Álbum B", number_of_tracks=10)
     tracks = [
@@ -221,17 +224,17 @@ def test_agrupa_por_album_uma_vez_sem_intercalar_e_sem_id_no_fim(tmp_path, capsy
     out = capsys.readouterr().out
     assert out.count("╭─ ÁLBUM") == 2  # um painel por álbum
     assert out.count("SEM ID DO TIDAL") == 1
-    pos_a = out.index("Álbum A")
-    pos_a2 = out.index("[02/12]")
-    pos_b = out.index("Álbum B")
-    pos_sem = out.index("SEM ID DO TIDAL")
-    assert pos_a < pos_a2 < pos_b < pos_sem  # A fecha antes de B; sem ID por último
+    # Painel antes do primeiro bloco do grupo, sem posição no título.
+    assert out.index("Álbum A") < min(out.index("[01/04]"), out.index("[02/04]"))
+    assert out.index("Álbum B") < out.index("[03/04]")
+    assert out.index("SEM ID DO TIDAL") < out.index("[04/04]")
+    assert "[01/12]" not in out and "[02/12]" not in out
     assert "Faixas : 2 de 12 encontradas" in out  # parcial: N de M
     assert "Gênero : Rock · Alternative (Tidal)" in out
     assert "Tipo   : álbum" in out
-    assert "[1/4] [01/12]" in out and "[2/4] [02/12]" in out
-    assert "Álbuns" in out and "Gênero posto" in out
-    assert "2 Tidal, 0 Apple" in out
+    # Resumo sem os extras Álbuns/API/Gênero/Campos/Capas.
+    assert "Álbuns" not in out and "Gênero posto" not in out
+    assert "Pela API" not in out and "Campos mais alterados" not in out
     # Sem ID: gênero existente convertido (multi ligado), nenhum inventado.
     assert ler_tags(solto)["GENRE"] == ["Jazz", "Fusion"]
 
@@ -280,10 +283,10 @@ def test_single_compilacao_parcial(tmp_path, capsys):
     assert "Artista: Various Artists" in out  # artista do álbum
     assert "Tipo   : compilação" in out
     assert "Faixas : 1 de 12 encontradas" in out
-    assert "[03/12] Cantora - Velha 101" in out  # faixa mantém o seu artista
+    assert "[01/01] Cantora - Velha 101" in out  # sem posição; faixa mantém o artista
 
 
-def test_multi_cd_um_painel_e_posicoes_por_disco(tmp_path, capsys):
+def test_multi_cd_um_painel_e_indices_do_lote(tmp_path, capsys):
     album = _album(999, number_of_tracks=3, number_of_volumes=2, genres=["Rock"])
     tracks = [
         _track(101, 999, track_number=1, volume_number=1),
@@ -301,7 +304,8 @@ def test_multi_cd_um_painel_e_posicoes_por_disco(tmp_path, capsys):
     assert _rodar(tmp_path, ApiFalsa([album], tracks)) == 0
     out = capsys.readouterr().out
     assert out.count("╭─ ÁLBUM") == 1
-    assert "[CD1 01/02]" in out and "[CD1 02/02]" in out and "[CD2 01/01]" in out
+    assert "[01/03]" in out and "[02/03]" in out and "[03/03]" in out
+    assert "[CD1" not in out and "[CD2" not in out  # sem posição no título
 
 
 def test_erro_numa_faixa_bloco_vermelho_dentro_do_album(tmp_path, capsys):
@@ -313,7 +317,9 @@ def test_erro_numa_faixa_bloco_vermelho_dentro_do_album(tmp_path, capsys):
     rc = _rodar(tmp_path, api)
     assert rc == 1
     out = capsys.readouterr().out
-    assert out.index("╭─ ÁLBUM") < out.index("faixa indisponível") < out.index("[02/12]")
+    assert out.index("╭─ ÁLBUM") < out.index("faixa indisponível")
+    assert "[01/02]" in out and "[02/02]" in out
+    assert str(tmp_path / "a.flac") not in out  # erro sem caminho
     assert "faixa indisponível" in out
     assert ler_tags(str(tmp_path / "b.flac"))["GENRE"] == ["Rock"]  # resto continua
 
@@ -327,11 +333,11 @@ def test_limit_corta_antes_de_agrupar_e_dry_run(tmp_path, capsys):
     assert rc == 0
     out = capsys.readouterr().out
     assert "Faixas : 1 de 12 encontradas" in out  # painel diz quantas entraram
-    assert "regravaria" in out and "Gênero que seria posto" in out
+    assert "regravaria" in out and "Gênero que seria posto" not in out
     assert [Path(p).read_bytes() for p in paths] == antes  # dry-run não grava
 
 
-def test_ja_correto_nao_regrava_nem_conta_genero_posto(tmp_path, capsys):
+def test_ja_correto_nao_regrava(tmp_path, capsys):
     album = _album(999, genres=["Rock"])
     track = _track(101, 999, track_number=1)
     path = _semear(flac_minimo(tmp_path / "a.flac"), 101, 999, GENRE="Jazz")
@@ -343,7 +349,7 @@ def test_ja_correto_nao_regrava_nem_conta_genero_posto(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "já normalizado" in out
     assert Path(path).read_bytes() == bytes_antes
-    assert "0 faixas" in out  # gênero já estava: nada posto de novo
+    assert "Gênero posto" not in out  # resumo sem o extra de gênero
 
 
 def test_tela_estreita_painel_curto(tmp_path, capsys):
@@ -443,7 +449,7 @@ def test_cadeia_album_tidal_e_depois_apple_varios(tmp_path, monkeypatch, capsys)
     )
     assert ler_tags(path2)["GENRE"] == ["Soul", "Funk"]
     out = capsys.readouterr().out
-    assert "(Apple)" in out and "0 Tidal, 1 Apple" in out
+    assert "(Apple)" in out and "0 Tidal, 1 Apple" not in out
 
 
 def test_sem_fonte_mantem_existente_e_sentinela_sai(tmp_path, capsys):
@@ -454,7 +460,8 @@ def test_sem_fonte_mantem_existente_e_sentinela_sai(tmp_path, capsys):
     assert _rodar(tmp_path, ApiFalsa([album], [track]), TidalDLSettings(multi_value_tags=True)) == 0
     assert ler_tags(path)["GENRE"] == ["Rock", "Pop"]  # convertido, não apagado
     out = capsys.readouterr().out
-    assert "Sem gênero na fonte" in out
+    assert "Rock · Pop (arquivo)" in out  # existente mantido, no painel
+    assert "Sem gênero na fonte" not in out
 
     gravar_tags(path, {"GENRE": ["Unknown"]}, opcoes=SEM_QUEBRA)
     assert _rodar(tmp_path, ApiFalsa([_album(999)], [_track(101, 999, track_number=1)])) == 0
@@ -589,7 +596,9 @@ def test_genero_apple_repetido_continua_apple(tmp_path, capsys, monkeypatch):
     rc = _rodar(tmp_path, ApiFalsa([album], [track]), max_workers=1)
     assert rc == 0
     out = capsys.readouterr().out
-    assert "0 Tidal, 2 Apple" in out
+    assert "(Apple)" in out and "0 Tidal, 2 Apple" not in out
+    assert ler_tags(str(tmp_path / "a.flac"))["GENRE"] == ["Jazz"]
+    assert ler_tags(str(tmp_path / "b.flac"))["GENRE"] == ["Jazz"]
 
 
 def test_tracknumber_unicode_invalido_nao_aborta_lote(tmp_path, capsys):
