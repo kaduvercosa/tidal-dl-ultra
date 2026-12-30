@@ -143,3 +143,5 @@ qobuz pinado por SHA).
 - `--force` em todos os modos: sobrescreve pela config atual só com substituto válido; destrutivos exigem flag própria. Matriz completa em `docs/FORCE.md` (master não lançada; PyPI segue 0.6.1).
 
 - Todas as chaves do `config.ini` explicadas em `docs/CONFIGURACAO.md` (inventário testado); no programa: `config show/get/set/completar/preferencias`.
+
+- Versão 0.7.0 preparada na master em 2026-12-30, **não lançada** (sem tag/release/PyPI/wiki); PyPI segue 0.6.1.

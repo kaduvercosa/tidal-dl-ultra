@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - não lançada (preparada em 2026-12-30; PyPI segue 0.6.1)
+
 - Inventário completo do `config.ini` em `docs/CONFIGURACAO.md`, com teste garantindo explicação p/ toda chave (17 sem descrição na tabela comum, incluindo `requests_per_minute` sem explicação em nenhum lugar).
 
 - `--force` em todos os modos (master não lançada; PyPI segue 0.6.1): download/fila/retry/delegado/Atalho/sync/import ganham `--force` com substituto válido; `tags --force`, `scan/library/doctor --force` (= rescan/fix), `organize/duplicates/config/login/watch/update --force`; destrutivos seguem com flag própria. Matriz em `docs/FORCE.md`.

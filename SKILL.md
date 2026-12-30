@@ -13,7 +13,7 @@ Downloader de terminal para o Tidal (Lossless/Hi-Res, FLAC 16-bit/44,1 kHz
 ou 24-bit com taxa por faixa), irmão do qobuz-dl-ultra: mesma organização de pastas/nomes, mesmo
 catálogo local (`library.db`), mesma sentinela `.streamrip.json`. Uma
 biblioteca que mistura os dois serviços funciona com os dois programas.
-Versão do pacote: `0.6.1` (declarada no código, publicada no PyPI em 2026-12-25 sobre o pin `ultra-core>=0.10.6,<0.11`, na coordenação ultra-core 0.10.6 (já no PyPI) → qobuz 2.8.3 → tidal 0.6.1, núcleo primeiro) (`tidal_dl/__init__.py`). O `CHANGELOG.md` fecha na seção datada 0.6.1 todas as fatias posteriores à 0.6.0 (mix/sinal, timeout/Atalho com anel cumulativo, progresso escalonado, provedor da letra + sincronia, diff do COMMENT, buffer ordenado/numeração geral no álbum misto e warnings zerados e `lyrics_format`×`lyrics_location` sobre ultra-core 0.10.6), com `[Unreleased]` trazendo as fatias não lançadas (only-synced padrão, `skills/` e pipeline/árvore/letra unificados).
+Versão do pacote: `0.7.0` (preparada em 2026-12-30, não lançada; PyPI segue 0.6.1; pin ultra-core>=0.10.6,<0.11 mantido, publicado é 0.10.8)
 
 ## 2. Regras que não se quebram
 
