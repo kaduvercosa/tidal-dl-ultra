@@ -216,7 +216,7 @@ async def cmd_login(args, settings: TidalDLSettings, paths: dict, http=None) -> 
     # (navegador/PKCE pedindo a URL de retorno, sem abrir nada sozinho).
     metodo = explicito or (None if interativo else METHOD_PKCE)
     try:
-        if existente is not None and explicito is None and interativo:
+        if existente is not None and explicito is None and interativo and not getattr(args, "force", False):
             if assistente.confirmar_manter_login(existente):
                 assistente.registrar_login_existente(settings, paths, existente)
                 return 0
@@ -1088,7 +1088,11 @@ async def cmd_config(args, paths: dict, http=None) -> int:
     # Assistente (reset): confirma antes de sobrescrever um config
     # completo, como o qobuz; -y/--yes pula, arquivo inexistente ou
     # assistente incompleto (retomada) não pergunta nada.
-    confirmar = not getattr(args, "yes", False) and getattr(args, "acao", None) == "reset"
+    confirmar = (
+        not getattr(args, "yes", False)
+        and not getattr(args, "force", False)
+        and getattr(args, "acao", None) == "reset"
+    )
     return await assistente.executar(paths, confirmar_reset=confirmar, http=http)
 
 
@@ -1292,6 +1296,8 @@ def _contexto_fila(
         extra.append("--dry-run")
     if getattr(getattr(tidal, "settings", None), "tag_only", False):
         extra.append("--tag-only")
+    if getattr(getattr(tidal, "settings", None), "force_download", False):
+        extra.append("--force")
     # Seleção da rodada vai junto na delegação e fica gravada no item
     # que falhar: o retry repete a MESMA seleção (ex.: só vídeos).
     selecao: list[str] = []

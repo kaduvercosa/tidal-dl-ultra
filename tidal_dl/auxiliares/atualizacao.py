@@ -192,6 +192,7 @@ def cmd_update(
     como_json = bool(getattr(args, "json", False))
     so_conferir = bool(getattr(args, "check", False))
     sim = bool(getattr(args, "yes", False))
+    forcar = bool(getattr(args, "force", False))
     modo = modo or como_instalado()
 
     try:
@@ -238,9 +239,9 @@ def cmd_update(
     else:
         painel.ok("Você já está na versão mais nova.")
     painel.emit()
-    if not nova:
+    if not nova and not forcar:
         return 0
-    if so_conferir:
+    if so_conferir and not forcar:
         ui.info(_orientacao(modo))
         return CODIGO_HA_VERSAO_NOVA
     if comando is None:

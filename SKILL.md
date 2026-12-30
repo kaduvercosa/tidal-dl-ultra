@@ -868,3 +868,7 @@ ReplayGain local no consumidor TIDAL desta fatia.
 
 - **Letras LRC/Neutron (2026-12-30, sem publicar):** `_completar_resultado` reconstrói principal/plain intercaladas da estruturada bilíngue (campo `LYRICS-<LANG>` acompanha, nunca substitui), remove word-sync no padrão `lyrics_word_sync=false` e preserva só no explícito; `estruturada_de_existentes` converte campo/TTML/sidecar e `--force` pareia timestamps diferentes por ordem inequívoca; download/existente, `lyrics` e `tags` completam monolíngue→bilíngue e sidecar, preservando `ttml`/`ambos` e destino fora da escolha. PyPI segue 0.6.1.
 - Linha da capa em todo caminho (2026-12-30, sem publicar): `_finalizar_capa` anuncia uma vez por álbum antes do áudio/booklet (`Capa salva   cover.jpg · Apple (HQ)`/`· Tidal`, existente `Pulando cover art: cover.jpg (Já baixado)` sem origem inventada, só embutida, playlist comum nome/reuso, sem capa); álbum/faixa pulados pelo banco completam ou nomeiam o `cover.jpg`, faixa/vídeo avulso só criam o finalizador depois do painel, playlist reivindica a linha 1x/álbum no paralelo e a barra não duplica origem (`mostrar_capa=False`). Atalho suprime pela fachada `ui`. PyPI segue 0.6.1; aparelho pendente.
+
+- `--force` em todos os modos: sobrescreve pela config atual só com substituto válido; destrutivos exigem flag própria. Matriz completa em `docs/FORCE.md` (master não lançada; PyPI segue 0.6.1).
+
+- Todas as chaves do `config.ini` explicadas em `docs/CONFIGURACAO.md` (inventário testado); no programa: `config show/get/set/completar/preferencias`.

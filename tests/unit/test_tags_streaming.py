@@ -197,7 +197,7 @@ def _tres_albuns(tmp_path):
 
 
 # ------------------------------------------------------------ streaming
-def test_bloco_sai_antes_do_album_lento_fechar_com_flush(tmp_path, monkeypatch):
+def test_bloco_posterior_bufferiza_ate_predecessor_sair_com_flush(tmp_path, monkeypatch):
     albums, tracks = _tres_albuns(tmp_path)
     liberar_a = asyncio.Event()
     api = ApiFalsa(albums[:2], tracks[:2], eventos={901: liberar_a})
@@ -215,21 +215,21 @@ def test_bloco_sai_antes_do_album_lento_fechar_com_flush(tmp_path, monkeypatch):
                 settings=TidalDLSettings(),
             )
         )
-        # O bloco do álbum rápido sai (com flush) sem esperar o lento.
-        await _esperar(lambda: "[02/02]" in saida.texto)
+        # Álbum rápido conclui, mas bufferiza: ordem certa por álbum.
+        await asyncio.sleep(0.3)
+        assert "[02/02]" not in saida.texto
         assert "[01/02]" not in saida.texto
-        assert "Resumo" not in saida.texto
-        assert saida.flushes >= 2  # cabeçalho + bloco, em pipe
         liberar_a.set()
         return await tarefa
 
     assert asyncio.run(rodar()) == 0
     out = saida.texto
-    assert out.index("[02/02]") < out.index("[01/02]") < out.index("Resumo")
+    assert out.index("[01/02]") < out.index("[02/02]") < out.index("Resumo")
+    assert saida.flushes >= 2
     assert out.count("╭─ ÁLBUM") == 2
 
 
-def test_ordem_de_conclusao_serializada_e_indice_zero(tmp_path, monkeypatch):
+def test_fora_de_ordem_emite_na_ordem_certa_e_indice_zero(tmp_path, monkeypatch):
     albums, tracks = _tres_albuns(tmp_path)
     eventos = {album.id: asyncio.Event() for album in albums}
     api = ApiFalsa(albums, tracks, eventos=eventos)
@@ -247,15 +247,19 @@ def test_ordem_de_conclusao_serializada_e_indice_zero(tmp_path, monkeypatch):
             )
         )
         await _esperar(lambda: api.ativos == 3)  # os 3 workers em voo
-        for album_id, indice in ((903, "[03/03]"), (901, "[01/03]"), (902, "[02/03]")):
-            eventos[album_id].set()
-            await _esperar(lambda indice=indice: indice in saida.texto)
+        eventos[903].set()  # conclui fora de ordem: bufferiza
+        await asyncio.sleep(0.3)
+        assert "[03/03]" not in saida.texto
+        eventos[901].set()
+        await _esperar(lambda: "[01/03]" in saida.texto)
+        assert "[03/03]" not in saida.texto  # ainda falta o 02
+        eventos[902].set()
         return await tarefa
 
     assert asyncio.run(rodar()) == 0
     out = saida.texto
-    posicoes = [out.index(indice) for indice in ("[03/03]", "[01/03]", "[02/03]")]
-    assert posicoes == sorted(posicoes)  # ordem de conclusão, não a do lote
+    posicoes = [out.index(indice) for indice in ("[01/03]", "[02/03]", "[03/03]")]
+    assert posicoes == sorted(posicoes)  # ordem certa, não a de conclusão
     assert api.max_ativos == 3
 
 
