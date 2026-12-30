@@ -355,3 +355,16 @@ def test_mp3_multi_uslt_sem_force_nao_converte(tmp_path, monkeypatch):
     textos = sorted(str(q.text) for q in depois.getall("USLT"))
     assert any("hola" in t for t in textos)
     assert any(t == MONO for t in textos)
+
+
+def test_force_offset_preservado_na_conversao():
+    """Devin #197: [offset:] entra nos tempos convertidos."""
+    estruturada = ly.estruturada_de_existentes(
+        "[offset:+750]\n[00:10.00]hello\n[00:20.00]world",
+        campo="[00:11.00]olá\n[00:21.00]mundo",
+        campo_nome="LYRICS-PT",
+        idioma="en",
+        forcar=True,
+    )
+    assert estruturada is not None
+    assert [linha.inicio_ms for linha in estruturada.linhas] == [10750, 20750]

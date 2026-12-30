@@ -1389,14 +1389,16 @@ async def cmd_lyrics(
                             # Busca vazia/monolíngue/automática não
                             # impede a conversão local bilíngue humana;
                             # automática local só entra com --force.
-                            if (not resultado.bilingual or not resultado.lrc) and (
-                                force or not local.traducao_automatica
-                            ):
+                            if (
+                                not resultado.bilingual
+                                or not resultado.lrc
+                                or getattr(resultado, "traducao_automatica", False)
+                            ) and (force or not local.traducao_automatica):
                                 resultado = local
                         elif (
                             local is not None
                             and local.lrc
-                            and not resultado.lrc
+                            and not resultado.bilingual
                             and lyrics.tem_sincronia_palavra(info.lyrics_text)
                             and not getattr(settings, "lyrics_word_sync", False)
                         ):
@@ -1568,6 +1570,12 @@ async def cmd_lyrics(
                                 and not getattr(settings, "lyrics_word_sync", False)
                                 and lyrics.tem_sincronia_palavra(sidecar_atual)
                                 and not lyrics.tem_sincronia_palavra(synced)
+                                and (
+                                    humana
+                                    or marca_lrc
+                                    or force
+                                    or getattr(resultado, "local_existente", False)
+                                )
                             )
                         )
                     )

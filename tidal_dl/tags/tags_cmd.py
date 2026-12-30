@@ -1208,6 +1208,7 @@ def _aplicar_derivados(path: str, settings: Any) -> None:
             if (
                 principal
                 and tem_sincronia(principal)
+                and (not atual or atual.lstrip().startswith("[by:"))
                 and (
                     not atual
                     or not tem_sincronia(atual)

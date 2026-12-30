@@ -655,6 +655,10 @@ def tem_sincronia_palavra(texto: Any) -> bool:
 def _linhas_lrc(texto: Any) -> list[tuple[int, str]]:
     """``[(ms, texto)]`` das linhas sincronizadas úteis do LRC."""
     linhas: list[tuple[int, str]] = []
+    deslocamento = 0
+    m_offset = re.search(r"^\[offset:\s*([+-]?\d+)\]", str(texto or ""), re.M)
+    if m_offset:
+        deslocamento = int(m_offset.group(1))
     for bruta in str(texto or "").splitlines():
         linha = remover_sincronia_palavra(bruta).strip()
         marca = re.match(r"^\[(\d{1,3}):(\d{2})(?:[.:](\d+))?\]\s*(.*)$", linha)
@@ -662,7 +666,7 @@ def _linhas_lrc(texto: Any) -> list[tuple[int, str]]:
             continue
         fracao = (marca.group(3) or "0").ljust(3, "0")[:3]
         ms = int(marca.group(1)) * 60000 + int(marca.group(2)) * 1000 + int(fracao)
-        linhas.append((ms, marca.group(4).strip()))
+        linhas.append((max(0, ms + deslocamento), marca.group(4).strip()))
     return linhas
 
 
