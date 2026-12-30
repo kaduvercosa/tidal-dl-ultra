@@ -663,6 +663,7 @@ class TidalDLSettings:
     limit_rate: str = ""
     # Só de sessão (flags do dl, sem chave de config, como no qobuz):
     dry_run: bool = False
+    force_download: bool = False  # --force da sessão: sobrescreve pela config atual
     so_videos: bool = False  # --so-videos: álbum/playlist/artista só vídeos
     sem_videos: bool = False  # --sem-videos: ignora os vídeos, só as músicas
     abrir_pasta: bool = False  # --abrir-pasta: abre o destino ao terminar
@@ -1116,6 +1117,7 @@ class TidalDLSettings:
             "abrir_pasta",
             "notificar",
             "tag_only",
+            "force_download",
         ):
             if getattr(args, nome, False):
                 setattr(self, nome, True)
@@ -1187,6 +1189,7 @@ class TidalDLSettings:
             if f.name.startswith("_") or f.name in (
                 "proxy_cli",
                 "dry_run",
+                "force_download",
                 "tag_only",
                 "no_pipeline",
                 "sem_videos",

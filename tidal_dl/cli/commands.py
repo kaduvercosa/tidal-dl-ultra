@@ -547,6 +547,13 @@ def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> Non
     _add_ffmpeg_location_arg(qualidade)
     qualidade.add_argument("--no-db", action="store_true", default=False, help="ignora o banco de dedup")
     qualidade.add_argument(
+        "--force",
+        dest="force_download",
+        action="store_true",
+        default=False,
+        help="sobrescreve existente pela config atual (só com substituto válido)",
+    )
+    qualidade.add_argument(
         "--no-progress",
         action="store_true",
         default=False,
@@ -888,6 +895,12 @@ def login_args(sub):
         default=False,
         help="login por código de dispositivo (AAC apenas)",
     )
+    p.add_argument(
+        "--force",
+        action="store_true",
+        default=False,
+        help="força login novo, ignorando a sessão salva",
+    )
     grupo.add_argument(
         "--qr",
         action="store_true",
@@ -1155,6 +1168,13 @@ def retry_args(sub):
         help="lista os falhos que o retry tentaria, sem baixar nem mexer na fila",
     )
     p.add_argument(
+        "--force",
+        dest="force_download",
+        action="store_true",
+        default=False,
+        help="sobrescreve existente pela config atual (só com substituto válido)",
+    )
+    p.add_argument(
         "--abrir-pasta",
         dest="abrir_pasta",
         action="store_true",
@@ -1229,6 +1249,13 @@ def import_playlist_args(sub):
         default=False,
         help="mostra correspondências sem baixar nem criar arquivos",
     )
+    p.add_argument(
+        "--force",
+        dest="force_download",
+        action="store_true",
+        default=False,
+        help="sobrescreve existente pela config atual ao baixar",
+    )
     return p
 
 
@@ -1283,7 +1310,14 @@ def scan_args(sub):
         help="não adota pastas com tag de ID que não estão nos favoritos",
     )
     p.add_argument("--no-review", action="store_true", default=False, help="não pergunta sobre dúvidas")
-    p.add_argument("--rescan", action="store_true", default=False, help="reexamina pastas com sentinela")
+    p.add_argument(
+        "--rescan",
+        "--force",
+        dest="rescan",
+        action="store_true",
+        default=False,
+        help="reexamina pastas com sentinela (--force = --rescan)",
+    )
     p.add_argument(
         "--max-depth",
         type=_inteiro_na_faixa("--max-depth", 0),
@@ -1320,7 +1354,14 @@ def library_args(sub):
     )
     p.add_argument("TARGET", nargs="?", default=None, help="pasta (reconcile) ou ID do álbum (unmark)")
     p.add_argument("--limit", type=int, default=None, metavar="N", help="limita a N itens do relatório")
-    p.add_argument("--fix", action="store_true", default=False, help="corrige o que a ação permite corrigir")
+    p.add_argument(
+        "--fix",
+        "--force",
+        dest="fix",
+        action="store_true",
+        default=False,
+        help="corrige o que a ação permite (--force = --fix; não apaga catálogo)",
+    )
     p.add_argument("--dry-run", action="store_true", default=False, help="simula sem gravar nada")
     p.add_argument(
         "--json",
@@ -1362,9 +1403,11 @@ def doctor_args(sub):
     )
     p.add_argument(
         "--fix",
+        "--force",
+        dest="fix",
         action="store_true",
         default=False,
-        help="corrige o seguro: permissão config/token, pasta, lixeira iOS",
+        help="corrige o seguro: permissão config/token, pasta, lixeira iOS (--force = --fix)",
     )
     p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
     p.add_argument(
@@ -1658,6 +1701,9 @@ def duplicates_args(sub):
         help="também agrupa pelo mesmo ISRC (mesma gravação, outro lançamento)",
     )
     p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
+    p.add_argument(
+        "--force", action="store_true", default=False, help="reexamina tudo; mover continua exigindo --mover"
+    )
     return p
 
 
@@ -1731,6 +1777,12 @@ def organize_args(sub):
         action="store_true",
         default=False,
         help="prévia somente leitura; não move arquivos nem cria journal",
+    )
+    p.add_argument(
+        "--force",
+        action="store_true",
+        default=False,
+        help="reaplica formatos pela config atual (destino ocupado não sobrescreve)",
     )
     p.add_argument(
         "--show-files",
@@ -1850,6 +1902,13 @@ def tags_args(sub):
         help="só troca a capa (Apple validada e maior); nenhuma tag muda",
     )
     p.add_argument(
+        "--force",
+        dest="force_tags",
+        action="store_true",
+        default=False,
+        help="reaplica tags/capa/letra pela config atual (inclui --force-covers)",
+    )
+    p.add_argument(
         "--force-covers",
         dest="force_covers",
         action="store_true",
@@ -1927,6 +1986,12 @@ def config_args(sub):
     p.add_argument(
         "-y", "--yes", dest="yes", action="store_true", default=False, help="com reset: não pede confirmação"
     )
+    p.add_argument(
+        "--force",
+        action="store_true",
+        default=False,
+        help="com reset/completar: reaplica sem confirmação (backup antes)",
+    )
     p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
     return p
 
@@ -1995,6 +2060,13 @@ def fila_args(sub):
         action="store_true",
         default=False,
         help="simula adicionar/retry sem gravar, consultar nome ou baixar",
+    )
+    p.add_argument(
+        "--force",
+        dest="force_download",
+        action="store_true",
+        default=False,
+        help="com baixar/retry: sobrescreve pela config atual",
     )
     p.add_argument(
         "--abrir-pasta",
@@ -2184,6 +2256,12 @@ def watch_args(sub):
     _add_provedor_arg(p)
     _add_lyrics_format_args(p)
     _add_lyrics_word_sync_arg(p)
+    p.add_argument(
+        "--force",
+        action="store_true",
+        default=False,
+        help="substitui letras existentes nos arquivos novos observados",
+    )
     return p
 
 
@@ -2210,6 +2288,12 @@ def update_args(sub):
         help="não pergunta antes de rodar a atualização",
     )
     p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
+    p.add_argument(
+        "--force",
+        action="store_true",
+        default=False,
+        help="reinstala a versão atual mesmo já em dia (exige confirmação ou -y)",
+    )
     return p
 
 

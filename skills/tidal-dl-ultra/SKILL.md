@@ -139,3 +139,7 @@ seguem os gates da skill compartilhada: merge só com tudo verde e devin
 resolvido; tag/release/PyPI/wiki só com decisão do dono, núcleo primeiro,
 corpo vazio e changelog automático integral (workflow reutilizável do
 qobuz pinado por SHA).
+
+- `--force` em todos os modos: sobrescreve pela config atual só com substituto válido; destrutivos exigem flag própria. Matriz completa em `docs/FORCE.md` (master não lançada; PyPI segue 0.6.1).
+
+- Todas as chaves do `config.ini` explicadas em `docs/CONFIGURACAO.md` (inventário testado); no programa: `config show/get/set/completar/preferencias`.

@@ -31,7 +31,7 @@ desconhecidas) é preservado pelo núcleo; letras existentes ficam
 pré-varredura leve lê os IDs gravados e ordena os índices por álbum
 (ordem de primeira aparição; dentro, disco/faixa), mas cada bloco sai
 com flush assim que o arquivo conclui -- também com API, sem esperar
-o álbum fechar -- na ordem de conclusão do pool (``--max-workers``),
+o álbum fechar -- com flush na ordem certa por álbum/faixa (paralelo bufferiza),
 com a emissão serializada e o índice ``[03/16]`` da posição no lote.
 O painel ÁLBUM sai uma vez, junto do primeiro item concluído do grupo
 (Título/Artista/Tipo/Faixas N de M/Gênero com a fonte/Capa
@@ -2962,7 +2962,7 @@ async def _cmd_tags_impl(
         bool(getattr(args, "covers_only", False)),
         bool(getattr(args, "tags_only", False)),
     )
-    force_covers = bool(getattr(args, "force_covers", False))
+    force_covers = bool(getattr(args, "force_covers", False) or getattr(args, "force_tags", False))
     calcular_replaygain = bool(getattr(args, "calcular_replaygain", False))
     replaygain_tolerante = bool(getattr(args, "replaygain_tolerante", False))
     if replaygain_tolerante and not calcular_replaygain:
@@ -3158,11 +3158,11 @@ async def _cmd_tags_impl(
     if modo in ("tags", "both") and usar_api:
         cache_generos = GenreLookup(api)
 
-    # Streaming (desenho aprovado): pré-varredura dos IDs só p/ índice
-    # e grupo de cada arquivo; o pool processa em paralelo
-    # (--max-workers) e cada bloco sai com flush assim que o arquivo
-    # conclui, na ordem de conclusão, com a emissão serializada pela
-    # trava -- também com API, sem esperar o álbum fechar. O painel
+    # Streaming: pré-varredura dos IDs só p/ índice e grupo; o pool
+    # processa em paralelo (--max-workers), mas os blocos saem com
+    # flush na ordem certa (álbuns na ordem da varredura, faixas na
+    # ordem dentro do álbum): concluído posterior bufferiza até os
+    # predecessores saírem. O painel
     # ÁLBUM (ou SEM ID DO TIDAL) sai uma vez, junto do primeiro item
     # concluído do grupo. Sem API (--offline/sem login) não há painel
     # nem busca. Um pipe fechado (BrokenPipe) é detectado no primeiro
@@ -3184,16 +3184,29 @@ async def _cmd_tags_impl(
     itens_exibicao = [item for grupo in grupos for item in grupo.itens]
     grupo_do_item = {id(item): grupo for grupo in grupos for item in grupo.itens}
     trava_emissao = asyncio.Lock()
+    ordem_emissao = {id(item): pos for pos, item in enumerate(itens_exibicao)}
+    prontos: dict[int, _ItemRetro] = {}
+    proxima_posicao = [0]
 
     async def emitir_item(item: _ItemRetro) -> None:
-        """Emite o bloco concluído agora (painel no 1º item do grupo)."""
+        """Bufferiza e emite com flush na ordem álbum/faixa.
+
+        Paralelo continua; bloco posterior só sai depois dos
+        predecessores. Ctrl+C mantém os já emitidos e não emite
+        fantasma dos bufferizados. Painel do álbum uma vez, no
+        início do grupo.
+        """
         async with trava_emissao:
-            grupo = grupo_do_item.get(id(item))
-            if usar_api and grupo is not None and not grupo.emitido:
-                grupo.emitido = True
-                emitir(_painel_grupo(ap, grupo, modo, primeiro=item.resultado), item.bloco)
-            else:
-                emitir(item.bloco)
+            prontos[ordem_emissao[id(item)]] = item
+            while proxima_posicao[0] in prontos:
+                atual = prontos.pop(proxima_posicao[0])
+                proxima_posicao[0] += 1
+                grupo = grupo_do_item.get(id(atual))
+                if usar_api and grupo is not None and not grupo.emitido:
+                    grupo.emitido = True
+                    emitir(_painel_grupo(ap, grupo, modo, primeiro=atual.resultado), atual.bloco)
+                else:
+                    emitir(atual.bloco)
 
     async def processar(item: _ItemRetro) -> None:
         path = item.path

@@ -228,7 +228,7 @@ async def _processar_letras(
     await cmd_lyrics(
         argparse.Namespace(
             DIR=None,
-            force=False,
+            force=bool(getattr(args_letra, "force", False)),
             dry_run=False,
             limit=None,
             lyrics_providers=getattr(args_letra, "lyrics_providers", None),

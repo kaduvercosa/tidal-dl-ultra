@@ -241,7 +241,9 @@ def _arquivo_ja_existe(pasta: str, destino: str, nome: str) -> bool:
         return False
 
 
-def _gravar_bytes_atomico(pasta: str, destino: str, dados: bytes, nome: str) -> bool:
+def _gravar_bytes_atomico(
+    pasta: str, destino: str, dados: bytes, nome: str, *, substituir: bool = False
+) -> bool:
     """Grava ``dados`` em ``destino`` sem sobrescrever existente.
 
     Roda no pool de escrita: temporário na mesma pasta e só publica o
@@ -250,12 +252,17 @@ def _gravar_bytes_atomico(pasta: str, destino: str, dados: bytes, nome: str) -> 
     existia (inclusive variante de caixa) e nada foi tocado.
     """
     os.makedirs(pasta, exist_ok=True)
-    if _arquivo_ja_existe(pasta, destino, nome):
+    if not substituir and _arquivo_ja_existe(pasta, destino, nome):
         return False
     temporario = destino + f".tmp-{os.getpid()}-{threading.get_ident()}"
     try:
         with open(temporario, "wb") as fh:
             fh.write(dados)
+        if substituir:
+            # --force: substituto válido já gravado no temporário;
+            # troca atômica, existente só sai agora.
+            os.replace(temporario, destino)
+            return True
         if _arquivo_ja_existe(pasta, destino, nome):
             remove_quiet(temporario)
             return False
@@ -1083,12 +1090,18 @@ def _publish_track_files(
     final: str,
     staged_lrc: str | None,
     staged_ttml: str | None,
+    *,
+    substituir: bool = False,
 ) -> None:
     """Publica áudio e sidecars atomicamente, restaurando em falha."""
     audio_publicado = False
     backups: list[tuple[str, str]] = []
     publicados: list[str] = []
     try:
+        if substituir and os.path.isfile(final):
+            backup = final + ".~backup"
+            os.replace(final, backup)
+            backups.append((final, backup))
         _publish_no_replace(staged_audio, final)
         audio_publicado = True
         for staged, extensao in ((staged_lrc, ".lrc"), (staged_ttml, ".ttml")):
@@ -1111,6 +1124,12 @@ def _publish_track_files(
                 pass
         if audio_publicado:
             remove_quiet(final)
+        for destino, backup in backups:
+            if destino == final and os.path.isfile(backup):
+                try:
+                    os.replace(backup, destino)
+                except OSError:
+                    pass
         raise
     for _destino, backup in backups:
         remove_quiet(backup)
@@ -2685,8 +2704,9 @@ class Downloader:
             # (até 16 MiB) gravados no event loop travavam as outras
             # faixas no a-Shell. Publicação atômica sem sobrescrever
             # existente (``_gravar_bytes_atomico``).
-            if chave in falhas or await executores.rodar(
-                "pos", _arquivo_ja_existe, pasta, destino, "cover.jpg"
+            if chave in falhas or (
+                not getattr(self.settings, "force_download", False)
+                and await executores.rodar("pos", _arquivo_ja_existe, pasta, destino, "cover.jpg")
             ):
                 return False
             cover_sol = (
@@ -2698,7 +2718,14 @@ class Downloader:
                 return False
             try:
                 return await executores.rodar(
-                    "escrita", _gravar_bytes_atomico, pasta, destino, cover_sol, "cover.jpg"
+                    "escrita",
+                    lambda: _gravar_bytes_atomico(
+                        pasta,
+                        destino,
+                        cover_sol,
+                        "cover.jpg",
+                        substituir=bool(getattr(self.settings, "force_download", False)),
+                    ),
                 )
             except OSError as exc:
                 falhas.add(chave)
@@ -2850,8 +2877,9 @@ class Downloader:
             # Conferência e gravação fora do laço (pool de escrita),
             # publicação atômica sem sobrescrever: cancelamento no
             # meio não deixa canvas truncado preservado.
-            if chave in self._canvas_falhas or await executores.rodar(
-                "pos", _arquivo_ja_existe, pasta, destino, "canvas.mp4"
+            if chave in self._canvas_falhas or (
+                not getattr(self.settings, "force_download", False)
+                and await executores.rodar("pos", _arquivo_ja_existe, pasta, destino, "canvas.mp4")
             ):
                 return False
             dados = await self._canvas_bytes(album)
@@ -2861,7 +2889,14 @@ class Downloader:
                 return False
             try:
                 gravou = await executores.rodar(
-                    "escrita", _gravar_bytes_atomico, pasta, destino, dados, "canvas.mp4"
+                    "escrita",
+                    lambda: _gravar_bytes_atomico(
+                        pasta,
+                        destino,
+                        dados,
+                        "canvas.mp4",
+                        substituir=bool(getattr(self.settings, "force_download", False)),
+                    ),
                 )
             except OSError as exc:
                 self._canvas_falhas.add(chave)
@@ -2930,7 +2965,8 @@ class Downloader:
             return False
         from ultra_core.auxiliares import tracklist as _tracklist
 
-        if os.path.isfile(_tracklist.caminho_tracklist(pasta, album.full_title, sanitize_component)):
+        caminho_booklet = _tracklist.caminho_tracklist(pasta, album.full_title, sanitize_component)
+        if os.path.isfile(caminho_booklet) and not getattr(self.settings, "force_download", False):
             return False
         # Nasce com a qualidade PEDIDA, rotulada como pedida (nunca a
         # estimativa como se fosse do conteúdo); no fim do download a
@@ -2962,9 +2998,23 @@ class Downloader:
                 for indice, track in enumerate(tracks, start=1)
             ],
         }
+        backup_booklet = ""
         try:
-            return bool(_tracklist.gerar_tracklist(pasta, dados, sanitizar=sanitize_component))
+            if os.path.isfile(caminho_booklet):
+                backup_booklet = caminho_booklet + ".~backup"
+                os.replace(caminho_booklet, backup_booklet)
+            gerou = bool(_tracklist.gerar_tracklist(pasta, dados, sanitizar=sanitize_component))
+            if gerou and backup_booklet:
+                remove_quiet(backup_booklet)
+            elif backup_booklet:
+                os.replace(backup_booklet, caminho_booklet)
+            return gerou
         except Exception:
+            if backup_booklet and os.path.isfile(backup_booklet):
+                try:
+                    os.replace(backup_booklet, caminho_booklet)
+                except OSError:
+                    pass
             logger.debug("Falha ao gerar o Tracklist.txt", exc_info=True)
             return False
 
@@ -4864,7 +4914,8 @@ class Downloader:
         try:
             await executores.rodar_concluindo("escrita", os.makedirs, folder, exist_ok=True)
             found = await executores.rodar("scan", self._existing, folder, base, getattr(track, "id", None))
-            if found:
+            existente_forcado = found if getattr(self.settings, "force_download", False) else None
+            if found and not existente_forcado:
                 if self.settings.verify_after_download and not await self._verificar_audio(found, label):
                     # Existente corrompido: guarda como .corrupt e baixa de novo.
                     with contextlib.suppress(OSError):
@@ -5195,7 +5246,9 @@ class Downloader:
             # das tags p/ o COMMENT sair com a real.
             qualidade_playback = qualidade_do_playback(stream, bit_depth=bit_depth, sample_rate=rate)
             final = caminho_final(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
-            if await executores.rodar("scan", os.path.exists, final):
+            if existente_forcado and existente_forcado.lower().endswith(f".{ext}"):
+                final = existente_forcado
+            if await executores.rodar("scan", os.path.exists, final) and final != existente_forcado:
                 # Nome ocupado por outra faixa/lançamento (homônima):
                 # reserva sufixo em vez de falhar na publicação sem
                 # sobrescrita. O sufixo também precisa estar livre p/
@@ -5357,12 +5410,18 @@ class Downloader:
 
             await executores.rodar_concluindo(
                 "escrita",
-                _publish_track_files,
-                staged_audio,
-                final,
-                staged_lrc,
-                staged_ttml,
+                lambda: _publish_track_files(
+                    staged_audio,
+                    final,
+                    staged_lrc,
+                    staged_ttml,
+                    substituir=bool(existente_forcado and final == existente_forcado),
+                ),
             )
+            if existente_forcado and os.path.realpath(existente_forcado) != os.path.realpath(final):
+                # Config atual mudou a extensão: antigo da mesma faixa
+                # só sai depois do substituto publicado com sucesso.
+                await executores.rodar_concluindo("escrita", remove_quiet, existente_forcado)
             staged_audio = None
             staged_lrc = None
             staged_ttml = None
@@ -6209,7 +6268,12 @@ class Downloader:
             # sentinela/report os contam); o álbum de músicas entra no
             # banco normalmente, como num download sem vídeos.
             videos = []
-        if self.db_path and not retry_mode and not so_videos:
+        if (
+            self.db_path
+            and not retry_mode
+            and not so_videos
+            and not getattr(self.settings, "force_download", False)
+        ):
             prev = await dbm.a_is_downloaded(self.db_path, album.id, "album", album_quality)
             if prev is not None:
                 # Álbum já no disco: só o canvas que falta entra (opt-in
@@ -7030,7 +7094,7 @@ class Downloader:
             )
             return result
         track_quality = effective_quality(album, self.settings.quality)
-        if self.db_path:
+        if self.db_path and not getattr(self.settings, "force_download", False):
             previous = await dbm.a_is_downloaded(self.db_path, track.id, "track", track_quality)
             if previous:
                 previous_is_file = await executores.rodar("scan", os.path.isfile, previous)
@@ -7570,6 +7634,7 @@ class Downloader:
             )
             precisa_capa = (
                 not existente
+                or getattr(self.settings, "force_download", False)
                 or self.settings.verify_after_download
                 or (como_albuns and self.settings.save_cover_file and not cover_existe)
             )
@@ -8303,7 +8368,7 @@ class Downloader:
             await executores.rodar_concluindo("escrita", os.makedirs, dest_dir, exist_ok=True)
             base = self.video_filename(video)
             registro_sem_arquivo = False
-            if self.db_path:
+            if self.db_path and not getattr(self.settings, "force_download", False):
                 # Registro cru antes do is_downloaded (que descarta
                 # caminho sumido): ele prova que o vídeo já foi baixado
                 # e o arquivo pode ter sido movido pelo organize.
@@ -8323,7 +8388,12 @@ class Downloader:
             # TIDALVIDEOID (ex.: organize moveu e o banco apontava p/ o
             # caminho antigo) é reaproveitado, nunca sobrescrito.
             esperado = os.path.join(dest_dir, f"{base}.mp4")
-            if registro_sem_arquivo and os.path.isfile(esperado) and not os.path.islink(esperado):
+            if (
+                registro_sem_arquivo
+                and not getattr(self.settings, "force_download", False)
+                and os.path.isfile(esperado)
+                and not os.path.islink(esperado)
+            ):
                 try:
                     from mutagen.mp4 import MP4 as _MP4
 
