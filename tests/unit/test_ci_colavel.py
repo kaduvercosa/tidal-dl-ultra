@@ -101,11 +101,11 @@ def test_filtro_deprecation_reprova_pacote_e_nao_dependencia(tmp_path):
 
 
 def test_todos_os_workflows_ativos_tem_modelo_byte_a_byte():
-    """Os 12 workflows ativos têm modelo em docs/ci-colavel idêntico."""
+    """Os 13 workflows ativos têm modelo em docs/ci-colavel idêntico."""
     import os as _os
 
     ativos = sorted(_os.listdir(_os.path.join(RAIZ, ".github", "workflows")))
-    assert len(ativos) == 12, ativos
+    assert len(ativos) == 13, ativos
     for nome in ativos:
         with open(_os.path.join(RAIZ, ".github", "workflows", nome), "rb") as f:
             ativo = f.read()
