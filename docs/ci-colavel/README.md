@@ -1,6 +1,9 @@
 # Workflows coláveis
 
-Os 12 workflows de `.github/workflows/` estão **ativos**; esta pasta
+Os 13 workflows de `.github/workflows/` estão **ativos** (inclui o
+chamador `auditoria-semanal.yml` da auditoria compartilhada do
+ultra-core, foco em assincronicidade, reutilizável fixado por SHA,
+segunda 09:00 America/Recife + manual); esta pasta
 guarda o modelo de cada um, idêntico byte a byte ao ativo (o modelo,
 sozinho, não roda — quem roda é a cópia em `.github/workflows/`).
 Divergência entre modelo e ativo é defeito de documentação, e o
