@@ -2794,16 +2794,17 @@ async def _cmd_tags_impl(
 ) -> int:
     from tidal_dl.tags.retro_journal import DiarioRetro, abrir_progresso, cmd_undo  # noqa: PLC0415
 
-    # Superfície limpa: Atalho e JSON não recebem apresentação nem
-    # linha viva (o resultado é o resumo dele / o canal estruturado);
-    # --quiet cala a apresentação pelo terminal e a viva aqui.
-    modo_env = (os.environ.get("TIDAL_DL_DEMORA") or os.environ.get("ULTRA_CORE_DEMORA", "")).strip().lower()
+    # Superfície limpa: Atalho e JSON explícito não recebem
+    # apresentação nem linha viva (o resultado é o resumo dele / o
+    # canal estruturado); --quiet cala a apresentação pelo terminal e
+    # a viva aqui. `progress_json` persistente do perfil e
+    # TIDAL_DL_DEMORA=json são do progresso de download/dos avisos de
+    # espera — não pedem JSON do tags e não calam a prévia/resumo
+    # (senão o --dry-run terminaria sem mostrar o que mudaria).
     json_modo = bool(
         getattr(args, "json", False)
         or getattr(args, "progress_json", False)
         or getattr(args, "atalho_json", False)
-        or getattr(settings, "progress_json", False)
-        or modo_env == "json"
     )
     suprimir = json_modo or ui.atalho_ativo() or bool(getattr(args, "atalho", False))
 

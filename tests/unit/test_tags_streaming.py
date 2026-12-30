@@ -419,6 +419,24 @@ def test_quiet_atalho_json_limpos(tmp_path, monkeypatch, capsys, superficie):
     assert ler_tags(str(tmp_path / "a.flac"))["GENRE"] == ["Rock"]  # processou igual
 
 
+def test_progress_json_do_perfil_e_env_demora_nao_calam_tags(tmp_path, capsys, monkeypatch):
+    """Devin #193: progress_json persistente e TIDAL_DL_DEMORA=json são
+    do download/dos avisos de espera; a prévia do --dry-run aparece."""
+    _semear(flac_minimo(tmp_path / "a.flac"), 101, 901)
+    monkeypatch.setenv("TIDAL_DL_DEMORA", "json")
+    rc = asyncio.run(
+        cmd_tags(
+            _args(DIR=str(tmp_path), dry_run=True),
+            directory=str(tmp_path),
+            api=ApiFalsa([_album(901)], [_track(101, 901)]),
+            settings=TidalDLSettings(progress_json=True),
+        )
+    )
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "[01/01]" in out and "Seriam atualizados" in out
+
+
 def test_ctrl_c_mantem_blocos_e_nao_resume(tmp_path, capsys):
     albums, tracks = _tres_albuns(tmp_path)
     (tmp_path / "c.flac").unlink()
