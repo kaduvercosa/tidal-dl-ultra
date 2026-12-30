@@ -2807,6 +2807,10 @@ async def _cmd_tags_impl(
         or getattr(args, "atalho_json", False)
     )
     suprimir = json_modo or ui.atalho_ativo() or bool(getattr(args, "atalho", False))
+    # A viva é aviso de espera: o modo do ambiente (off/quiet/json)
+    # desliga a linha em texto sem calar a apresentação em stdout.
+    modo_env = (os.environ.get("TIDAL_DL_DEMORA") or os.environ.get("ULTRA_CORE_DEMORA", "")).strip().lower()
+    viva_env_off = modo_env in {"off", "0", "nao", "não", "false", "quiet", "json"}
 
     def avisar(mensagem: str) -> None:
         if not json_modo:
@@ -2880,7 +2884,7 @@ async def _cmd_tags_impl(
     ap = ui.apresentacao()
     viva = _VivaTags(
         limiar=_LIMIAR_VIVA_TAGS_S,
-        ativa=not suprimir and not ui.is_quiet(),
+        ativa=not suprimir and not ui.is_quiet() and not viva_env_off,
         largura=ap.largura,
         cor=ui.color_enabled(),
         accent=ui.padrao.accent.escape,
