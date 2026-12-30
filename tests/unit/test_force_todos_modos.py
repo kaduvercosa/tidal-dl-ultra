@@ -83,3 +83,28 @@ def test_duplicates_force_nao_move_sozinho():
     args = build_parser().parse_args(["duplicates", "--force"])
     assert args.force is True
     assert args.mover is False
+
+
+def test_publish_force_falha_sidecar_restaura_original(tmp_path, monkeypatch):
+    """Devin #198: rollback não apaga o original restaurado."""
+    import tidal_dl.downloads.downloader as dl
+
+    final = tmp_path / "faixa.flac"
+    final.write_bytes(b"antigo")
+    staged = tmp_path / "novo.flac"
+    staged.write_bytes(b"novo")
+    staged_lrc = tmp_path / "staged.lrc"
+    staged_lrc.write_text("[00:01.00]x", encoding="utf-8")
+    real_replace = dl.os.replace
+
+    def replace_falha_lrc(origem, destino):
+        if str(destino).endswith(".lrc"):
+            raise OSError("falha sidecar")
+        return real_replace(origem, destino)
+
+    monkeypatch.setattr(dl.os, "replace", replace_falha_lrc)
+    try:
+        _publish_track_files(str(staged), str(final), str(staged_lrc), None, substituir=True)
+    except OSError:
+        pass
+    assert final.read_bytes() == b"antigo"

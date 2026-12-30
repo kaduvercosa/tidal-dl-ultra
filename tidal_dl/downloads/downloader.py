@@ -1117,19 +1117,13 @@ def _publish_track_files(
     except OSError:
         for destino in publicados:
             remove_quiet(destino)
+        if audio_publicado:
+            remove_quiet(final)
         for destino, backup in backups:
             try:
                 os.replace(backup, destino)
             except OSError:
                 pass
-        if audio_publicado:
-            remove_quiet(final)
-        for destino, backup in backups:
-            if destino == final and os.path.isfile(backup):
-                try:
-                    os.replace(backup, destino)
-                except OSError:
-                    pass
         raise
     for _destino, backup in backups:
         remove_quiet(backup)
@@ -5305,6 +5299,42 @@ class Downloader:
                     await asyncio.shield(tarefa_pre)
             if numeracao_tarefa is not None:
                 numero_continuo, total_tag = await asyncio.shield(numeracao_tarefa)
+            if existente_forcado and not (lrc or lyrics_plain or lyrics_ttml):
+                # --force sem letra nova válida: a embutida existente
+                # acompanha o substituto (vazio nunca apaga).
+                try:
+                    from ultra_core.tags import ler_tags as _ler_tags_existentes
+
+                    _tags_existentes = await executores.rodar(
+                        "scan", _ler_tags_existentes, existente_forcado
+                    )
+                    _principal = next(
+                        (v for v in _tags_existentes.get("LYRICS", []) if str(v).strip()), ""
+                    )
+                    if _principal:
+                        lrc = _principal if lyr.tem_sincronia(_principal) else None
+                        lyrics_plain = "" if lrc else _principal
+                        lyrics_source = next(
+                            (v for v in _tags_existentes.get("LYRICS_SOURCE", []) if str(v).strip()),
+                            lyrics_source,
+                        )
+                        lyrics_language = next(
+                            (v for v in _tags_existentes.get("LYRICS_LANG", []) if str(v).strip()),
+                            lyrics_language,
+                        )
+                        lyrics_bilingual = next(
+                            iter(_tags_existentes.get("LYRICS_BILINGUAL", [])), ""
+                        ) in ("1", "true", "True")
+                        lyrics_ttml = next(
+                            (v for v in _tags_existentes.get("LYRICS_TTML", []) if str(v).strip()), ""
+                        )
+                        for _chave, _valores in _tags_existentes.items():
+                            if str(_chave).upper().startswith("LYRICS-") and _valores:
+                                lyrics_campo = str(_chave).upper()
+                                lyrics_texto_traducao = str(_valores[0])
+                                break
+                except Exception:
+                    logger.debug("Falha ao preservar letra existente no --force", exc_info=True)
             embutir_lrc = bool(destinos_letra and destinos_letra.lrc_embutida)
             embutir_ttml = bool(destinos_letra and destinos_letra.ttml_embutida and lyrics_ttml)
             embutir = embutir_lrc or embutir_ttml
@@ -8499,6 +8529,11 @@ class Downloader:
                 pos_presa = True
 
             final = caminho_final(dest_dir, f"{base}.mp4")
+            backup_video = ""
+            if getattr(self.settings, "force_download", False) and os.path.isfile(final):
+                # --force: original guardado até tags/sidecar passarem.
+                backup_video = final + ".~backup"
+                await executores.rodar_concluindo("escrita", os.replace, final, backup_video)
             if stats["fragmented"]:
                 await executores.rodar_concluindo("escrita", os.replace, tmp, final)
             else:
@@ -8584,6 +8619,18 @@ class Downloader:
                 except OSError as exc:
                     await executores.rodar_concluindo("escrita", remove_quiet, final + ".json")
                     falhas_pos.append(f"falha ao gravar o sidecar do vídeo ({exc})")
+            if falhas_pos and backup_video and os.path.isfile(backup_video):
+                # Pós falhou: original volta, novo vira .incompleto.
+                guardado = final + ".incompleto"
+                try:
+                    await executores.rodar_concluindo("escrita", os.replace, final, guardado)
+                    await executores.rodar_concluindo("escrita", os.replace, backup_video, final)
+                    detalhe = "vídeo original restaurado; novo guardado como .incompleto"
+                except OSError as exc:
+                    detalhe = f"não foi possível restaurar o vídeo ({exc})"
+                raise DownloadError("; ".join(falhas_pos) + f" ({detalhe}; rode de novo para retomar)")
+            if backup_video:
+                await executores.rodar_concluindo("escrita", remove_quiet, backup_video)
             if falhas_pos:
                 guardado = final + ".incompleto"
                 try:

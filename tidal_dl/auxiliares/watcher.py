@@ -229,7 +229,7 @@ async def _processar_letras(
         argparse.Namespace(
             DIR=None,
             force=bool(getattr(args_letra, "force", False)),
-            dry_run=False,
+            dry_run=bool(getattr(args_letra, "dry_run", False)),
             limit=None,
             lyrics_providers=getattr(args_letra, "lyrics_providers", None),
             lyrics_auto_translation=bool(lyrics_auto_translation),
