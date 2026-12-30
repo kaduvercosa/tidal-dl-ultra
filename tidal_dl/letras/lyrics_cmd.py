@@ -538,6 +538,80 @@ def _estado_ttml(path: str) -> tuple[bool, bool, bool]:
     return bool(conteudo.strip()), _ttml_automatico(conteudo), _ttml_bilingue(conteudo)
 
 
+def _ler_sidecar_letra(path: str, extensao: str = ".lrc") -> str:
+    try:
+        with open(os.path.splitext(path)[0] + extensao, encoding="utf-8", errors="replace") as handle:
+            return handle.read(262144)
+    except OSError:
+        return ""
+
+
+def _resultado_local_existente(info: Any, path: str, settings: Any, *, forcar: bool = False):
+    """Conversão local do existente, sem rede e sem trocar a fonte.
+
+    Principal monolíngue + tradução em campo/TTML/sidecar bilíngue
+    vira principal LRC intercalada (mesmo timestamp, Neutron);
+    ``--force`` também pareia campo com timestamps diferentes por
+    ordem. Word-sync só fica com escolha explícita: sem ela, as
+    marcas por palavra/letra saem e sobra LRC linha por linha.
+    """
+    sidecar = _ler_sidecar_letra(path, ".lrc")
+    tipo = (
+        "automatica"
+        if lyrics.tem_marca_traducao_automatica(info.comment)
+        or lyrics.tem_marca_traducao_automatica(sidecar[:4096])
+        else ""
+    )
+    estruturada = lyrics.estruturada_de_existentes(
+        info.lyrics_text,
+        campo=info.texto_traducao,
+        campo_nome=info.campo_traducao,
+        ttml=info.ttml_text,
+        sidecar_lrc=sidecar,
+        idioma=info.lyrics_lang or "unknown",
+        tipo_traducao=tipo,
+        forcar=forcar,
+    )
+    if estruturada is None or not getattr(estruturada, "sincronizada", False):
+        return None
+    fonte = info.lyrics_source
+    if not fonte and sidecar:
+        cabecalho = re.search(r"^\[by:([^\]]+)\]", sidecar, flags=re.MULTILINE)
+        fonte = cabecalho.group(1).strip() if cabecalho else ""
+    resultado = lyrics.ResultadoLetra(
+        plain="",
+        lrc=info.lyrics_text or None,
+        source=fonte,
+        language=info.lyrics_lang or "unknown",
+        bilingual=bool(info.lyrics_bilingual or getattr(estruturada, "bilingue", False)),
+        traducao_automatica=bool(tipo),
+    )
+    lyrics._completar_resultado(
+        resultado,
+        estruturada,
+        word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
+    )
+    if info.ttml_text:
+        resultado.ttml = info.ttml_text  # TTML existente não é reescrito à toa
+    resultado.local_existente = True  # type: ignore[attr-defined]
+    return resultado
+
+
+def _alvo_traducao(settings: Any) -> str:
+    return str(getattr(settings, "lyrics_translation_lang", "pt") or "").strip().lower().split("-")[0]
+
+
+def _precisa_upgrade_bilingue(texto: str, idioma: str, settings: Any) -> bool:
+    """Sincronizada monolíngue que pode subir p/ bilíngue no alvo."""
+    alvo = _alvo_traducao(settings)
+    if not alvo or not texto or not lyrics.tem_sincronia(texto):
+        return False
+    if lyrics.principal_bilingue_intercalada(texto):
+        return False
+    base = str(idioma or "").strip().lower().split("+")[0].split("-")[0]
+    return base != alvo
+
+
 def _nome_exibicao(info: Any, path: str) -> str:
     """``artista - título`` (+ 🅴 se explícita e o título ainda não traz)."""
     titulo = str(getattr(info, "title", "") or "").strip()
@@ -1175,6 +1249,21 @@ async def cmd_lyrics(
                     return False
                 if info.lyrics_bilingual and not info.campo_traducao:
                     return False
+                # Principal só original (tradução em campo/TTML/
+                # sidecar) não é a intercalada do Neutron: converte.
+                if (info.lyrics_bilingual or info.campo_traducao) and not (
+                    lyrics.principal_bilingue_intercalada(info.lyrics_text)
+                ):
+                    return False
+                # Monolíngue sincronizada sobe p/ bilíngue no idioma
+                # alvo sem --force (busca; sem candidata, fica).
+                if _precisa_upgrade_bilingue(info.lyrics_text, info.lyrics_lang, settings):
+                    return False
+                # Padrão linha por linha: word-sync existente converte.
+                if not getattr(settings, "lyrics_word_sync", False) and lyrics.tem_sincronia_palavra(
+                    info.lyrics_text
+                ):
+                    return False
             if destinos.ttml_embutida and (
                 not info.ttml_text
                 or _ttml_automatico(info.ttml_text)
@@ -1187,6 +1276,17 @@ async def cmd_lyrics(
                     not existe
                     or marca
                     or not await executores.rodar("scan", _sidecar_sincronizado, path, ".lrc")
+                ):
+                    return False
+                conteudo_sidecar = await executores.rodar("scan", _ler_sidecar_letra, path, ".lrc")
+                if not getattr(settings, "lyrics_word_sync", False) and lyrics.tem_sincronia_palavra(
+                    conteudo_sidecar
+                ):
+                    return False
+                if _precisa_upgrade_bilingue(conteudo_sidecar, info.lyrics_lang, settings) and (
+                    lyrics.principal_bilingue_intercalada(info.lyrics_text)
+                    or info.lyrics_bilingual
+                    or info.campo_traducao
                 ):
                     return False
             if destinos.ttml_arquivo:
@@ -1233,50 +1333,76 @@ async def cmd_lyrics(
                         "já tem letra nos destinos pedidos (use --force para substituir)",
                     )
                 else:
-                    # Derivado da principal preservada dispensa busca e
-                    # nunca atribui outra fonte/idioma a ela (devin #174).
+                    # Conversão local primeiro (sem rede): principal
+                    # monolíngue + campo/TTML/sidecar bilíngue vira a
+                    # intercalada do Neutron e word-sync sai no padrão
+                    # linha por linha. Com --force a busca vem antes e
+                    # o local é a reserva que converte timestamps
+                    # diferentes se nenhuma candidata bilíngue vier.
+                    local = _resultado_local_existente(info, path, settings, forcar=force)
                     resultado = None
+                    # Automática não dispensa a busca: humana pode
+                    # substituí-la (nunca o contrário).
                     if (
-                        info.lyrics_text
+                        local is not None
                         and not force
-                        and not lyrics.tem_marca_traducao_automatica(info.comment)
+                        and not local.traducao_automatica
                         and destinos is not None
-                        # Word-sync pedido e texto local só por linha:
-                        # busca a versão por palavra (devin #174).
-                        and not (getattr(settings, "lyrics_word_sync", False) and "<" not in info.lyrics_text)
                     ):
-                        derivado = lyrics.ResultadoLetra(
-                            plain="",
-                            lrc=info.lyrics_text,
-                            source=info.lyrics_source,
-                            language=info.lyrics_lang or "unknown",
-                            bilingual=info.lyrics_bilingual,
-                        )
-                        lyrics._completar_resultado(derivado)
                         faltas = []
-                        if destinos.lrc_embutida and info.lyrics_bilingual and not info.campo_traducao:
-                            faltas.append(bool(derivado.campo_traducao))
+                        if destinos.lrc_embutida:
+                            faltas.append(
+                                bool(local.lrc)
+                                and (
+                                    not info.lyrics_text
+                                    or lyrics.principal_bilingue_intercalada(local.lrc or "")
+                                    or not _precisa_upgrade_bilingue(
+                                        info.lyrics_text, info.lyrics_lang, settings
+                                    )
+                                )
+                            )
+                            if info.lyrics_bilingual and not info.campo_traducao:
+                                faltas.append(bool(local.campo_traducao))
                         if destinos.ttml_embutida and not info.ttml_text:
-                            faltas.append(bool(derivado.ttml))
+                            faltas.append(bool(local.ttml))
                         if (
                             destinos.lrc_arquivo
                             and not (await executores.rodar("scan", _estado_lrc, path))[0]
                         ):
-                            # ttml derivado só existe com tempos válidos:
-                            # plana embutida não vira .lrc (devin #174).
-                            faltas.append(bool(derivado.ttml))
+                            faltas.append(bool(local.lrc))
                         if (
                             destinos.ttml_arquivo
                             and not (await executores.rodar("scan", _estado_ttml, path))[0]
                         ):
-                            faltas.append(bool(derivado.ttml))
+                            faltas.append(bool(local.ttml))
+                        # Word-sync pedido e local só por linha: busca.
+                        if getattr(settings, "lyrics_word_sync", False) and "<" not in (local.lrc or ""):
+                            faltas = []
                         if faltas and all(faltas):
-                            resultado = derivado
+                            resultado = local
                     if resultado is None:
                         resposta = None
                         if api is not None and info.track_id:
                             resposta = await _resposta_tidal(info.track_id)
                         resultado = await _buscar_letra(info, resposta)
+                        if local is not None and local.bilingual and local.lrc:
+                            # Busca vazia/monolíngue/automática não
+                            # impede a conversão local bilíngue humana;
+                            # automática local só entra com --force.
+                            if (
+                                not resultado.bilingual
+                                or not resultado.lrc
+                                or getattr(resultado, "traducao_automatica", False)
+                            ) and (force or not local.traducao_automatica):
+                                resultado = local
+                        elif (
+                            local is not None
+                            and local.lrc
+                            and not resultado.bilingual
+                            and lyrics.tem_sincronia_palavra(info.lyrics_text)
+                            and not getattr(settings, "lyrics_word_sync", False)
+                        ):
+                            resultado = local
                     plain, synced = resultado.plain, resultado.lrc or ""
                     ttml = str(getattr(resultado, "ttml", "") or "")
                     campo = str(getattr(resultado, "campo_traducao", "") or "")
@@ -1333,14 +1459,39 @@ async def cmd_lyrics(
                     )
                     # MP3 com vários USLT: sem --force, a principal não
                     # é substituída (as outras versões ficam intactas).
-                    multi_uslt = bool(not force and existente_plana and getattr(info, "uslt_quadros", 0) > 1)
+                    multi_uslt = bool(not force and getattr(info, "uslt_quadros", 0) > 1)
                     if multi_uslt:
+                        # Vários USLT = outros idiomas: sem --force,
+                        # nenhuma conversão apaga quadro alheio.
                         upgrade_plana = False
+                    upgrade_bilingue = bool(
+                        synced
+                        and resultado.bilingual
+                        and lyrics.principal_bilingue_intercalada(synced)
+                        and not lyrics.principal_bilingue_intercalada(info.lyrics_text)
+                        and (humana or getattr(resultado, "local_existente", False))
+                        and not multi_uslt
+                    )
+                    conversao_palavra = bool(
+                        synced
+                        and not getattr(settings, "lyrics_word_sync", False)
+                        and lyrics.tem_sincronia_palavra(info.lyrics_text)
+                        and not lyrics.tem_sincronia_palavra(synced)
+                        and _preserva_traducao(info.lyrics_bilingual, marca_audio, resultado, humana)
+                        and not multi_uslt
+                    )
                     escreve_lrc_embed = bool(
                         destinos
                         and destinos.lrc_embutida
                         and (plain or synced)
-                        and (force or not info.lyrics_text or (marca_audio and humana) or upgrade_plana)
+                        and (
+                            force
+                            or not info.lyrics_text
+                            or (marca_audio and humana)
+                            or upgrade_plana
+                            or upgrade_bilingue
+                            or conversao_palavra
+                        )
                     )
                     ttml_sem_tempos = bool(info.ttml_text and not lyrics.ttml_tem_tempos(info.ttml_text))
                     escreve_ttml_embed = bool(
@@ -1366,16 +1517,10 @@ async def cmd_lyrics(
                     if not escreve_lrc_embed and info.lyrics_text:
                         # Campo acompanha a principal preservada, nunca
                         # outra versão da busca (devin #174).
-                        derivado_campo = lyrics.ResultadoLetra(
-                            plain="",
-                            lrc=info.lyrics_text,
-                            source=info.lyrics_source,
-                            language=info.lyrics_lang or "unknown",
-                            bilingual=info.lyrics_bilingual,
-                        )
-                        lyrics._completar_resultado(derivado_campo)
-                        campo = derivado_campo.campo_traducao
-                        texto_campo = derivado_campo.texto_traducao
+                        derivado_campo = _resultado_local_existente(info, path, settings, forcar=force)
+                        if derivado_campo is not None:
+                            campo = derivado_campo.campo_traducao
+                            texto_campo = derivado_campo.texto_traducao
                     escreve_campo = bool(
                         destinos
                         and destinos.lrc_embutida
@@ -1386,6 +1531,11 @@ async def cmd_lyrics(
                         )
                     )
                     escreve_embed = bool(escreve_lrc_embed or escreve_ttml_embed or escreve_campo)
+                    sidecar_atual = (
+                        await executores.rodar("scan", _ler_sidecar_letra, path, ".lrc")
+                        if save_lrc and _lrc_existe
+                        else ""
+                    )
                     escreve_lrc = bool(
                         save_lrc
                         and synced
@@ -1395,8 +1545,37 @@ async def cmd_lyrics(
                             or (marca_lrc and humana)
                             or (
                                 _lrc_existe
-                                and not await executores.rodar("scan", _sidecar_sincronizado, path, ".lrc")
+                                and not lyrics.tem_sincronia(sidecar_atual)
                                 and _preserva_traducao(lrc_bilingue, marca_lrc, resultado, humana)
+                            )
+                            or (
+                                _lrc_existe
+                                and resultado.bilingual
+                                and lyrics.principal_bilingue_intercalada(synced)
+                                and not lyrics.principal_bilingue_intercalada(sidecar_atual)
+                                and (sidecar_atual.lstrip().startswith("[by:") or marca_lrc or force)
+                                and (
+                                    humana
+                                    or (
+                                        getattr(resultado, "local_existente", False)
+                                        and not resultado.traducao_automatica
+                                    )
+                                    or marca_lrc
+                                    or force
+                                )
+                            )
+                            or (
+                                _lrc_existe
+                                and (sidecar_atual.lstrip().startswith("[by:") or force)
+                                and not getattr(settings, "lyrics_word_sync", False)
+                                and lyrics.tem_sincronia_palavra(sidecar_atual)
+                                and not lyrics.tem_sincronia_palavra(synced)
+                                and (
+                                    humana
+                                    or marca_lrc
+                                    or force
+                                    or getattr(resultado, "local_existente", False)
+                                )
                             )
                         )
                     )
@@ -1474,7 +1653,13 @@ async def cmd_lyrics(
                             else "letra encontrada, mas nenhum destino "
                             "formato/local pede gravação nova; nada gravado",
                             agora=_descricao_nova(resultado, plain, synced, ttml),
-                            motivo="" if multi_uslt else "embed_lyrics/save_lrc legados desligados",
+                            motivo=(
+                                ""
+                                if multi_uslt
+                                else "nenhuma tradução bilíngue encontrada; existente mantida"
+                                if info.lyrics_text and not resultado.bilingual
+                                else "embed_lyrics/save_lrc legados desligados"
+                            ),
                         )
                     else:
                         stats["found"] += 1

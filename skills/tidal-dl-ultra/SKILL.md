@@ -102,6 +102,11 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   caminho padrão sem conta nem secrets de sessão, camada com sessão
   opcional que pula sem sessão; nunca imprimir token.
 
+- **Letras LRC/Neutron:** principal intercalada mesmo timestamp, linha por
+  linha no padrão (`lyrics_word_sync=false` remove `<mm:ss.xx>`); campo/TTML/
+  sidecar convertem localmente, monolíngue sobe bilíngue, `--force` pareia
+  timestamps diferentes por ordem inequívoca, `ttml`/`ambos` preservados.
+
 ## Validar
 
 ```sh

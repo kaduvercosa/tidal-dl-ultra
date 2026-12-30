@@ -4303,6 +4303,36 @@ class Downloader:
                         _add("sem letra")
                     elif so_sync and not lyr.tem_sincronia(letra):
                         _add("letra sem sincronia")
+                    elif lyr.tem_sincronia(letra):
+                        # Existente não prova completude: tradução só
+                        # em campo/TTML/sidecar não é a principal
+                        # intercalada do Neutron, monolíngue sobe p/
+                        # bilíngue e word-sync sai no padrão por linha.
+                        bilingue = str(aberto.primeiro("LYRICS_BILINGUAL") or "") in (
+                            "1",
+                            "true",
+                            "True",
+                        )
+                        campo = any(
+                            str(chave).upper().startswith("LYRICS-") and str(chave).upper() != "LYRICS-TTML"
+                            for chave in aberto.tags
+                        )
+                        idioma = str(aberto.primeiro("LYRICS_LANG") or "")
+                        alvo = (
+                            str(getattr(self.settings, "lyrics_translation_lang", "pt") or "")
+                            .strip()
+                            .lower()
+                            .split("-")[0]
+                        )
+                        base = idioma.strip().lower().split("+")[0].split("-")[0]
+                        if (bilingue or campo) and not lyr.principal_bilingue_intercalada(letra):
+                            _add("tradução fora da principal")
+                        elif alvo and base != alvo and not lyr.principal_bilingue_intercalada(letra):
+                            _add("letra monolíngue")
+                        if not getattr(
+                            self.settings, "lyrics_word_sync", False
+                        ) and lyr.tem_sincronia_palavra(letra):
+                            _add("sincronização por palavra")
                 if destinos.ttml_embutida:
                     if not ttml_tag:
                         _add("sem letra")
@@ -4330,6 +4360,12 @@ class Downloader:
                         )
                         if not sincronizado:
                             _add("letra sem sincronia")
+                        elif (
+                            rotulo == ".lrc"
+                            and not getattr(self.settings, "lyrics_word_sync", False)
+                            and lyr.tem_sincronia_palavra(conteudo)
+                        ):
+                            _add("sincronização por palavra")
         return faltas
 
     async def _completar_existente(
@@ -4412,12 +4448,32 @@ class Downloader:
                     upc=getattr(album, "upc", "") or "",
                 )
 
+        # Conversão local dispensa rede: campo/TTML/sidecar bilíngue
+        # vira principal intercalada e word-sync sai por linha.
+        resultado_local = None
+        if quer_letra:
+            try:
+                from tidal_dl.letras.lyrics_cmd import _resultado_local_existente, read_audio_info
+
+                resultado_local = _resultado_local_existente(read_audio_info(caminho), caminho, self.settings)
+            except Exception:
+                resultado_local = None
+            if (
+                resultado_local is not None
+                and not (resultado_local.bilingual and resultado_local.lrc)
+                and not (
+                    resultado_local.lrc
+                    and "sincronização por palavra" in faltas
+                    and not lyr.tem_sincronia_palavra(resultado_local.lrc)
+                )
+            ):
+                resultado_local = None
         tarefas: dict[str, asyncio.Task] = {}
         if quer_capa:
             tarefas["capa"] = asyncio.ensure_future(self._com_aux(_buscar_capa))
-        if quer_letra:
+        if quer_letra and resultado_local is None:
             tarefas["letra"] = asyncio.ensure_future(self._com_aux(_buscar_letra))
-        capa_bytes, capa_origem, resultado = None, COVER_SOURCE_TIDAL, None
+        capa_bytes, capa_origem, resultado = None, COVER_SOURCE_TIDAL, resultado_local
         for nome, tarefa in tarefas.items():
             try:
                 achado = await tarefa
@@ -4559,6 +4615,20 @@ class Downloader:
                         )
                     except Exception:
                         multi_uslt = False
+                upgrade_bilingue = bool(
+                    synced
+                    and bilingue
+                    and lyr.principal_bilingue_intercalada(synced)
+                    and not lyr.principal_bilingue_intercalada(letra_atual)
+                    and (humana or getattr(resultado, "local_existente", False))
+                )
+                conversao_palavra = bool(
+                    synced
+                    and not getattr(self.settings, "lyrics_word_sync", False)
+                    and lyr.tem_sincronia_palavra(letra_atual)
+                    and not lyr.tem_sincronia_palavra(synced)
+                    and preserva
+                )
                 escreve_embed = bool(
                     destinos
                     and destinos.lrc_embutida
@@ -4568,6 +4638,8 @@ class Downloader:
                         not letra_atual
                         or (marca_auto and humana)
                         or (not lyr.tem_sincronia(letra_atual) and synced and preserva)
+                        or upgrade_bilingue
+                        or conversao_palavra
                     )
                 )
                 escreve_ttml_embed = bool(
@@ -4583,13 +4655,28 @@ class Downloader:
                         )
                     )
                 )
+                sidecar_atual = _ler_texto(raiz + ".lrc")
                 escreve_lrc = bool(
                     destinos
                     and destinos.lrc_arquivo
                     and synced
                     and preserva_lrc
                     and (
-                        not os.path.isfile(raiz + ".lrc") or not lyr.tem_sincronia(_ler_texto(raiz + ".lrc"))
+                        not os.path.isfile(raiz + ".lrc")
+                        or not lyr.tem_sincronia(sidecar_atual)
+                        or (
+                            sidecar_atual.lstrip().startswith("[by:")
+                            and bilingue
+                            and lyr.principal_bilingue_intercalada(synced)
+                            and not lyr.principal_bilingue_intercalada(sidecar_atual)
+                            and (humana or getattr(resultado, "local_existente", False))
+                        )
+                        or (
+                            sidecar_atual.lstrip().startswith("[by:")
+                            and not getattr(self.settings, "lyrics_word_sync", False)
+                            and lyr.tem_sincronia_palavra(sidecar_atual)
+                            and not lyr.tem_sincronia_palavra(synced)
+                        )
                     )
                 )
                 escreve_ttml = bool(
