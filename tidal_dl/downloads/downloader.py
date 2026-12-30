@@ -1208,6 +1208,7 @@ class Downloader:
         self._indice_cache: dict[str, dict[str, str]] = {}
         self._indice_assinatura: dict[str, tuple[int, int] | None] = {}
         self._indice_sujo: dict[str, int] = {}
+        self._indice_versao: dict[str, int] = {}
         self._http_apple = ClienteHttpTidal(getattr(api, "http", None))
         self._genre_lookup = GenreLookup(api)
         self._warned_tags = False
@@ -3265,6 +3266,7 @@ class Downloader:
             self._indice_cache = {}
             self._indice_assinatura = {}
             self._indice_sujo = {}
+            self._indice_versao = {}
             self._indice_locks = {}
 
     def _nomes_pasta(self, pasta: str) -> tuple[str, ...]:
@@ -3768,12 +3770,17 @@ class Downloader:
         except OSError:
             assinatura = None
         with self._cache_lock:
+            versao = self._indice_versao.get(chave, 0)
             if chave in self._indice_cache and (
                 self._indice_sujo.get(chave) or self._indice_assinatura.get(chave) == assinatura
             ):
                 return dict(self._indice_cache[chave])
         indice = self._indice_faixas(folder)
         with self._cache_lock:
+            # A leitura pode ter esperado enquanto outra thread registrou uma
+            # faixa. Nunca reinstale no cache o JSON antigo que acabou de ler.
+            if self._indice_versao.get(chave, 0) != versao or self._indice_sujo.get(chave):
+                return dict(self._indice_cache.get(chave, indice))
             self._indice_cache[chave] = dict(indice)
             self._indice_assinatura[chave] = assinatura
         return indice
@@ -3794,6 +3801,7 @@ class Downloader:
             self._indice_cache.setdefault(chave, {})[str(track_id)] = os.path.basename(caminho)
             sujo = self._indice_sujo.get(chave, 0) + 1
             self._indice_sujo[chave] = sujo
+            self._indice_versao[chave] = self._indice_versao.get(chave, 0) + 1
         self._invalidar_pasta(folder)
         if sujo >= 8:
             await self._descarregar_indice(folder)
@@ -3832,6 +3840,11 @@ class Downloader:
                 with self._cache_lock:
                     if assinatura is not None:
                         self._indice_assinatura[chave] = assinatura
+                        if not self._indice_sujo.get(chave):
+                            # A leitura concorrente pode ter reinstalado a
+                            # versão anterior enquanto o replace estava em voo.
+                            self._indice_cache[chave] = dict(indice)
+                        self._indice_versao[chave] = self._indice_versao.get(chave, 0) + 1
                     elif not self._indice_sujo.get(chave):
                         # Gravação falhou: volta a ficar sujo p/ tentar
                         # no próximo flush, sem perder o registro.
@@ -5342,6 +5355,31 @@ class Downloader:
             return fallback
         return work
 
+    async def _finalizar_interrupcao_album(
+        self,
+        work: str,
+        album: Album,
+        final_dir: str,
+        video_preflight_error: str,
+        tarefas: tuple[Optional[asyncio.Task], ...] = (),
+    ) -> None:
+        """Deixa uma pasta interrompida em estado recuperável pelo retry."""
+        if not work:
+            return
+        progress.abort_event.set()
+        pendentes = [tarefa for tarefa in tarefas if tarefa is not None and not tarefa.done()]
+        for tarefa in pendentes:
+            tarefa.cancel()
+        if pendentes:
+            await asyncio.gather(*pendentes, return_exceptions=True)
+        agregado = await executores.rodar("pos", self._agregado_e_sentinela_parcial, work)
+        destino_parcial = self.album_folder(album, agregado=agregado)
+        await executores.rodar("pos", self._finish_workdir, work, destino_parcial, False, final_dir)
+        raizes_tmp = [os.path.dirname(work)]
+        if not video_preflight_error:
+            raizes_tmp.append(self._video_root())
+        await executores.rodar("pos", _limpar_temporarios, raizes_tmp, TMP_PREFIX)
+
     def _print_summary(
         self, kind: str, title: str, result: AlbumResult, elapsed: float | None = None
     ) -> None:
@@ -6187,78 +6225,82 @@ class Downloader:
         # Sentinela "tudo pendente" antes de baixar: se o processo morrer no
         # meio, a pasta [INCOMPLETE] continua dizendo o que falta (o `retry`
         # acha); no fim ela é regravada com o resultado real de cada faixa.
-        await self._write_album_sentinel(
-            album,
-            self._merged_results(itens, {}, anteriores, selecionado, work),
-            work,
-        )
-        # Arquivos auxiliares iguais aos do qobuz (lote 4): Tracklist.txt
-        # e .report.json nascem na pasta de trabalho e acompanham o rename
-        # p/ a pasta final/[INCOMPLETE]; o report.html sai a cada atualização.
-        # O booklet nasce aqui, mas só é ANUNCIADO depois da informação
-        # da capa e antes do áudio (capa acima do booklet).
-        booklet_gerado = self._gerar_tracklist(album, tracks, work)
         try:
-            await postprocess.init_report(
+            await self._write_album_sentinel(
+                album,
+                self._merged_results(itens, {}, anteriores, selecionado, work),
                 work,
-                tipo="album",
-                titulo=album.full_title,
-                artista=album.album_artist,
-                tipo_lancamento=album.release_type,
-                item_id=str(album.id),
-                extra={
-                    "rotulo": album.label or "",
-                    "genero": "",
-                    "upc": album.upc or "",
-                    "url": _url_tidal("album", album.id, album.url),
-                },
-                # Sem estimativa pré-download: a qualidade do report
-                # nasce vazia e é preenchida no fim com o agregado
-                # real (postprocess.atualizar_qualidade_report).
-                qualidade={},
-                faixas_previstas=[
-                    {
-                        # Disco embutido no multi ("01.01"): report sem
-                        # intercalar 01, 01, 02, 02 (numero_do_report).
-                        "numero": numero_do_report(track, album, fallback=indice),
-                        "id": track.id,
-                        "titulo": track.full_title,
-                        "artista": track.artist_names,
-                        "artista_album": album.album_artist,
-                        "tipo_lancamento": album.release_type,
-                        "isrc": track.isrc or "",
-                        "compositor": "",
-                    }
-                    for indice, track in enumerate(tracks, start=1)
-                ],
             )
-        except Exception:
-            logger.debug("Falha ao iniciar o relatório", exc_info=True)
-        # Pré-checagem já-existe ANTES de buscar capa/gênero: álbum
-        # inteiro no disco (sem vídeo novo e sem cover.jpg faltando)
-        # não paga busca Apple/v2 à toa. Com --verify-download o
-        # existente pode ser rebaixado, então a capa continua buscada.
-        selecionadas = [t for t in tracks if selecionado("faixa", t)]
-        videos_selecionados = [v for v in videos if selecionado("vídeo", v)]
-        tudo_existe = await executores.rodar(
-            "scan",
-            lambda: (
-                bool(selecionadas)
-                and all(
-                    self._existing(
-                        self._pasta_faixa(work, t, multi),
-                        self.track_basename(t, album, multi_disc=multi),
-                        t.id,
-                    )
-                    for t in selecionadas
+            # Arquivos auxiliares iguais aos do qobuz (lote 4): Tracklist.txt
+            # e .report.json nascem na pasta de trabalho e acompanham o rename
+            # p/ a pasta final/[INCOMPLETE]; o report.html sai a cada atualização.
+            # O booklet nasce aqui, mas só é ANUNCIADO depois da informação
+            # da capa e antes do áudio (capa acima do booklet).
+            booklet_gerado = self._gerar_tracklist(album, tracks, work)
+            try:
+                await postprocess.init_report(
+                    work,
+                    tipo="album",
+                    titulo=album.full_title,
+                    artista=album.album_artist,
+                    tipo_lancamento=album.release_type,
+                    item_id=str(album.id),
+                    extra={
+                        "rotulo": album.label or "",
+                        "genero": "",
+                        "upc": album.upc or "",
+                        "url": _url_tidal("album", album.id, album.url),
+                    },
+                    # Sem estimativa pré-download: a qualidade do report
+                    # nasce vazia e é preenchida no fim com o agregado
+                    # real (postprocess.atualizar_qualidade_report).
+                    qualidade={},
+                    faixas_previstas=[
+                        {
+                            # Disco embutido no multi ("01.01"): report sem
+                            # intercalar 01, 01, 02, 02 (numero_do_report).
+                            "numero": numero_do_report(track, album, fallback=indice),
+                            "id": track.id,
+                            "titulo": track.full_title,
+                            "artista": track.artist_names,
+                            "artista_album": album.album_artist,
+                            "tipo_lancamento": album.release_type,
+                            "isrc": track.isrc or "",
+                            "compositor": "",
+                        }
+                        for indice, track in enumerate(tracks, start=1)
+                    ],
                 )
-            ),
-        )
-        cover_existe = (
-            await executores.rodar("scan", os.path.exists, os.path.join(work, "cover.jpg"))
-            if self.settings.save_cover_file
-            else True
-        )
+            except Exception:
+                logger.debug("Falha ao iniciar o relatório", exc_info=True)
+            # Pré-checagem já-existe ANTES de buscar capa/gênero: álbum
+            # inteiro no disco (sem vídeo novo e sem cover.jpg faltando)
+            # não paga busca Apple/v2 à toa. Com --verify-download o
+            # existente pode ser rebaixado, então a capa continua buscada.
+            selecionadas = [t for t in tracks if selecionado("faixa", t)]
+            videos_selecionados = [v for v in videos if selecionado("vídeo", v)]
+            tudo_existe = await executores.rodar(
+                "scan",
+                lambda: (
+                    bool(selecionadas)
+                    and all(
+                        self._existing(
+                            self._pasta_faixa(work, t, multi),
+                            self.track_basename(t, album, multi_disc=multi),
+                            t.id,
+                        )
+                        for t in selecionadas
+                    )
+                ),
+            )
+            cover_existe = (
+                await executores.rodar("scan", os.path.exists, os.path.join(work, "cover.jpg"))
+                if self.settings.save_cover_file
+                else True
+            )
+        except BaseException:
+            await self._finalizar_interrupcao_album(work, album, final_dir, video_preflight_error)
+            raise
         precisa_capa = (
             not tudo_existe
             or bool(videos_selecionados)
@@ -6438,62 +6480,41 @@ class Downloader:
                     # Separa a preparação das faixas, como no qobuz.
                     ui.separator()
                 feitos = await self._rodar_jobs(jobs, _executar_job)
+            # A proteção cobre também o fechamento do resultado. Cancelar
+            # durante os marcadores de pendência precisa deixar o álbum
+            # recuperável pelo retry, sem [IN PROGRESS] órfão.
+            for tarefa in (capa_finalizador, genero_tarefa):
+                if tarefa is not None:
+                    with contextlib.suppress(Exception):
+                        await tarefa
+            for feito in feitos:
+                if feito.path.startswith(work):
+                    feito.path = final_dir + feito.path[len(work) :]
+            result.tracks = self._merged_results(
+                itens, dict(zip(job_keys, feitos, strict=False)), anteriores, selecionado, work
+            )
+            for track, feito in zip(tracks, result.tracks[: len(tracks)], strict=False):
+                if feito.success:
+                    await executores.rodar_concluindo("escrita", remover_missing_placeholder, work, track)
+                else:
+                    await executores.rodar_concluindo(
+                        "escrita",
+                        criar_missing_placeholder,
+                        track,
+                        work,
+                        feito.error or "Faixa indisponível para streaming na conta/região.",
+                        album.number_of_volumes,
+                    )
         except BaseException:
-            progress.abort_event.set()
-            # Tarefas de fundo da capa/gênero não vazam no aborto nem
-            # gravam cover.jpg numa pasta que já vai ser renomeada.
-            pendentes = [
-                tarefa
-                for tarefa in (capa_finalizador, capa_tarefa, genero_tarefa)
-                if tarefa is not None and not tarefa.done()
-            ]
-            for tarefa in pendentes:
-                tarefa.cancel()
-            if pendentes:
-                await asyncio.gather(*pendentes, return_exceptions=True)
-            # Parcial também corrige a pasta: agregado pelo probe do
-            # áudio que já está na pasta de trabalho.
-            # Agregado (varredura + probe da pasta) e sentinela fora
-            # do laço, numa ida só ao executor.
-            agregado_parcial = await executores.rodar("pos", self._agregado_e_sentinela_parcial, work)
-            # Sem qualidade conhecida, a tag provisória sai (sem [FLAC]
-            # órfão no [INCOMPLETE]), como no fechamento normal.
-            destino_parcial = self.album_folder(album, agregado=agregado_parcial)
-            await executores.rodar("pos", self._finish_workdir, work, destino_parcial, False, final_dir)
-            raizes_tmp = [os.path.dirname(work)]
-            if not video_preflight_error:
-                raizes_tmp.append(self._video_root())
-            await executores.rodar("pos", _limpar_temporarios, raizes_tmp, TMP_PREFIX)
+            await self._finalizar_interrupcao_album(
+                work,
+                album,
+                final_dir,
+                video_preflight_error,
+                (capa_finalizador, capa_tarefa, genero_tarefa),
+            )
             raise
 
-        # Capa/gênero de fundo fecham antes da renomeação: o
-        # cover.jpg nasce na pasta de trabalho e acompanha o rename;
-        # o aviso único de reuso sai antes do resumo.
-        for tarefa in (capa_finalizador, genero_tarefa):
-            if tarefa is not None:
-                with contextlib.suppress(Exception):
-                    await tarefa
-        for feito in feitos:
-            if feito.path.startswith(work):
-                feito.path = final_dir + feito.path[len(work) :]
-        result.tracks = self._merged_results(
-            itens, dict(zip(job_keys, feitos, strict=False)), anteriores, selecionado, work
-        )
-        # .missing.txt por faixa que não baixou (e remoção da que baixou
-        # agora, no retry), igual ao qobuz. Na pasta de trabalho: o
-        # marcador acompanha a renomeação p/ [INCOMPLETE]/final.
-        for track, feito in zip(tracks, result.tracks[: len(tracks)], strict=False):
-            if feito.success:
-                await executores.rodar_concluindo("escrita", remover_missing_placeholder, work, track)
-            else:
-                await executores.rodar_concluindo(
-                    "escrita",
-                    criar_missing_placeholder,
-                    track,
-                    work,
-                    feito.error or "Faixa indisponível para streaming na conta/região.",
-                    album.number_of_volumes,
-                )
         ok = bool(result.tracks) and result.failed == 0
         # Pasta corrigida SEMPRE pelo agregado real: completo, parcial,
         # retry (force_album_dir incluído) -- agregado de TODAS as

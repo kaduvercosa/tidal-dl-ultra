@@ -188,6 +188,77 @@ def test_falha_marca_incomplete_e_retoma(tmp_path):
     assert not [f for f in files(sc.dir) if "[INCOMPLETE]" in f or "[IN PROGRESS]" in f]
 
 
+def test_cancelamento_na_prechecagem_deixa_album_visivel_para_retry(tmp_path, monkeypatch):
+    from tidal_dl import progress
+
+    sc = Scenario(tmp_path, tracks=1)
+    dl = sc.downloader()
+    import threading
+
+    aguardando = threading.Event()
+    liberar = threading.Event()
+    existente_original = dl._existing
+
+    def interromper_prechecagem(*args, **kwargs):
+        aguardando.set()
+        assert liberar.wait(timeout=5)
+        return existente_original(*args, **kwargs)
+
+    monkeypatch.setattr(dl, "_existing", interromper_prechecagem)
+
+    async def cenario():
+        task = asyncio.create_task(dl.download_album(10))
+        assert await asyncio.to_thread(aguardando.wait, 5)
+        task.cancel()
+        liberar.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    try:
+        run(cenario())
+        pastas = [raiz for raiz, _dirs, nomes in os.walk(sc.dir) if ".streamrip.json" in nomes]
+        assert pastas
+        pasta = pastas[0]
+        assert os.path.basename(pasta).startswith("[INCOMPLETE] ")
+        assert sentinel.has_sentinel(pasta)
+    finally:
+        progress.abort_event.clear()
+
+
+def test_cancelamento_durante_fechamento_deixa_album_recuperavel(tmp_path, monkeypatch):
+    from tidal_dl import progress
+    from tidal_dl.downloads import downloader as downloader_mod
+
+    sc = Scenario(tmp_path, tracks=1)
+    dl = sc.downloader()
+    aguardando = asyncio.Event()
+    rodar_concluindo_original = downloader_mod.executores.rodar_concluindo
+
+    async def interromper_no_marcador(nome, funcao, *args, **kwargs):
+        if funcao is downloader_mod.remover_missing_placeholder:
+            aguardando.set()
+            await asyncio.Event().wait()
+        return await rodar_concluindo_original(nome, funcao, *args, **kwargs)
+
+    monkeypatch.setattr(downloader_mod.executores, "rodar_concluindo", interromper_no_marcador)
+
+    async def cenario():
+        task = asyncio.create_task(dl.download_album(10))
+        await aguardando.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    try:
+        run(cenario())
+        pastas = [raiz for raiz, _dirs, nomes in os.walk(sc.dir) if ".streamrip.json" in nomes]
+        assert pastas
+        assert os.path.basename(pastas[0]).startswith("[INCOMPLETE] ")
+        assert sentinel.has_sentinel(pastas[0])
+    finally:
+        progress.abort_event.clear()
+
+
 def test_fallback_de_qualidade_quando_protegido(tmp_path):
     sc = Scenario(tmp_path)
     sc.protected = {(1, "HI_RES_LOSSLESS"), (1, "HI_RES")}
