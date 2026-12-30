@@ -993,7 +993,6 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
     try:
         from ultra_core.letras import comentario as letra_comentario
         from ultra_core.letras.ttml import (
-            derivar_de_principal,
             eh_campo_traducao,
             idioma_do_campo,
             letra_de_ttml,
@@ -1018,13 +1017,23 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
 
         idioma = idioma_real(principal, idioma, bilingue=bool(campos))
     estruturada = None
-    if principal:
-        estruturada = derivar_de_principal(
+    sidecar_lrc = ""
+    try:
+        with open(os.path.splitext(path)[0] + ".lrc", encoding="utf-8", errors="replace") as handle:
+            sidecar_lrc = handle.read(262144)
+    except OSError:
+        sidecar_lrc = ""
+    if principal or sidecar_lrc:
+        from tidal_dl.letras.lyrics import estruturada_de_existentes
+
+        estruturada = estruturada_de_existentes(
             principal,
+            campo=campos.get(campo_existente or "") or "",
+            campo_nome=campo_existente or "",
+            ttml=ttml_existente,
+            sidecar_lrc=sidecar_lrc,
             idioma=idioma,
             tipo_traducao=tipo,
-            traducao=campos.get(campo_existente or "") or None,
-            idioma_traducao=idioma_do_campo(campo_existente or ""),
         )
     if estruturada is None and ttml_existente:
         destino_idioma = idioma.split("+")[-1] if "+" in idioma else idioma_do_campo(campo_existente or "")
@@ -1057,10 +1066,37 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
         # relê LYRICS_LANG do arquivo p/ [la:] do .lrc e xml:lang.
         novas["LYRICS_LANG"] = idioma
     campo = campo_existente
-    if destinos.lrc_embutida and not principal and estruturada.sincronizada:
+    if destinos.lrc_embutida and estruturada.sincronizada:
+        from tidal_dl.letras.lyrics import (
+            principal_bilingue_intercalada,
+            remover_sincronia_palavra,
+            tem_sincronia_palavra,
+        )
+
         texto_principal = texto_principal_lrc(estruturada)
-        if texto_principal:
+        if not getattr(settings, "lyrics_word_sync", False):
+            texto_principal = remover_sincronia_palavra(texto_principal)
+        if texto_principal and (
+            not principal
+            or (
+                estruturada.bilingue
+                and principal_bilingue_intercalada(texto_principal)
+                and not principal_bilingue_intercalada(principal)
+            )
+            or (
+                not getattr(settings, "lyrics_word_sync", False)
+                and tem_sincronia_palavra(principal)
+                and not tem_sincronia_palavra(texto_principal)
+            )
+        ):
             novas["LYRICS"] = texto_principal
+            if estruturada.bilingue:
+                novas["LYRICS_BILINGUAL"] = "1"
+                original = str(getattr(estruturada, "idioma_original", "") or "").split("-")[0]
+                traducao = str(getattr(estruturada, "idioma_traducao", "") or "").split("-")[0]
+                if original and traducao and original != traducao:
+                    novas["LYRICS_LANG"] = f"{original}+{traducao}"
+                    idioma = novas["LYRICS_LANG"]
     ttml_embutido = bool(ttml_existente)
     if destinos.ttml_embutida and not ttml_embutido:
         novas["LYRICS_TTML"] = renderizar_ttml(estruturada)
@@ -1077,8 +1113,34 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
     if destinos.ttml_arquivo and not ttml_presente and estruturada.sincronizada:
         sidecars.append(".ttml")
         ttml_presente = True
-    if destinos.lrc_arquivo and not os.path.isfile(base + ".lrc") and estruturada.sincronizada:
-        sidecars.append(".lrc")
+    if destinos.lrc_arquivo and estruturada.sincronizada:
+        if not os.path.isfile(base + ".lrc"):
+            sidecars.append(".lrc")
+        else:
+            from tidal_dl.letras.lyrics import (
+                principal_bilingue_intercalada,
+                tem_sincronia,
+                tem_sincronia_palavra,
+            )
+
+            principal_final = novas.get("LYRICS") or principal
+            if (
+                tipo != "automatica"
+                and sidecar_lrc.lstrip().startswith("[by:")
+                and (
+                    not tem_sincronia(sidecar_lrc)
+                    or (
+                        estruturada.bilingue
+                        and principal_bilingue_intercalada(principal_final)
+                        and not principal_bilingue_intercalada(sidecar_lrc)
+                    )
+                    or (
+                        not getattr(settings, "lyrics_word_sync", False)
+                        and tem_sincronia_palavra(sidecar_lrc)
+                    )
+                )
+            ):
+                sidecars.append(".lrc: completado")
     fonte = letra_comentario.source_from_comment(comentario) or next(
         (v for v in antes.get("LYRICS_SOURCE", []) if str(v).strip()), ""
     )
@@ -1121,6 +1183,50 @@ def _aplicar_derivados(path: str, settings: Any) -> None:
     sidecar = os.path.splitext(path)[0] + ".ttml"
     existia = os.path.isfile(sidecar)
     aplicar_derivados_letra(path, formato=destinos.formato, local=destinos.local)
+    if destinos.lrc_arquivo:
+        # Sidecar .lrc existente monolíngue/com word-sync sobe p/ a
+        # principal intercalada linha por linha (o núcleo só acrescenta
+        # ausente); destino fora da escolha nunca é apagado.
+        try:
+            from ultra_core.tags import ler_tags
+
+            from tidal_dl.letras.lyrics import (
+                conteudo_arquivo_lrc,
+                principal_bilingue_intercalada,
+                remover_sincronia_palavra,
+                tem_sincronia,
+                tem_sincronia_palavra,
+            )
+
+            tags = ler_tags(path)
+            principal = next((v for v in tags.get("LYRICS", []) if str(v).strip()), "")
+            caminho_lrc = os.path.splitext(path)[0] + ".lrc"
+            atual = ""
+            if os.path.isfile(caminho_lrc):
+                with open(caminho_lrc, encoding="utf-8", errors="replace") as handle:
+                    atual = handle.read(262144)
+            if (
+                principal
+                and tem_sincronia(principal)
+                and (
+                    not atual
+                    or not tem_sincronia(atual)
+                    or (
+                        principal_bilingue_intercalada(principal)
+                        and not principal_bilingue_intercalada(atual)
+                    )
+                    or (not getattr(settings, "lyrics_word_sync", False) and tem_sincronia_palavra(atual))
+                )
+            ):
+                fonte = next((v for v in tags.get("LYRICS_SOURCE", []) if str(v).strip()), "")
+                idioma = next((v for v in tags.get("LYRICS_LANG", []) if str(v).strip()), "unknown")
+                texto = principal
+                if not getattr(settings, "lyrics_word_sync", False):
+                    texto = remover_sincronia_palavra(texto)
+                with open(caminho_lrc, "w", encoding="utf-8") as handle:
+                    handle.write(conteudo_arquivo_lrc(texto, fonte, idioma) + "\n")
+        except Exception:
+            pass
     # O sidecar do núcleo herda o LYRICS_LANG gravado (pt vira
     # xml:lang="pt"): corrige a raiz do TTML CRIADO nesta operação
     # p/ o idioma entregue, PT como pt-BR. TTML pré-existente do
@@ -1153,13 +1259,25 @@ def _aplicar_derivados(path: str, settings: Any) -> None:
 
 
 def _sidecar_mudancas(sidecars: list[str]) -> list[str]:
-    return [f"{nome}: ausente -> acrescentado" for nome in sidecars]
+    return [
+        f"{nome}: monolíngue/word-sync -> bilíngue linha por linha"
+        if nome.endswith(": completado")
+        else f"{nome}: ausente -> acrescentado"
+        for nome in sidecars
+    ]
 
 
 def _sidecar_diffs(sidecars: list[str]) -> list:
     from ultra_core.ui import DiffCampo
 
-    return [DiffCampo(nome, antigos=["ausente"], novos=["acrescentado"]) for nome in sidecars]
+    return [
+        DiffCampo(
+            nome.split(":")[0],
+            antigos=["monolíngue/word-sync" if nome.endswith(": completado") else "ausente"],
+            novos=["bilíngue linha por linha" if nome.endswith(": completado") else "acrescentado"],
+        )
+        for nome in sidecars
+    ]
 
 
 def processar_arquivo(

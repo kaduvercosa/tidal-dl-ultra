@@ -124,8 +124,8 @@ def test_resultado_bilingue_timestamps_iguais_ttml_e_campo():
     assert resultado.campo_traducao == "LYRICS-PT"
     assert "[00:01.000]olá" in resultado.texto_traducao
     assert "<tt" in resultado.ttml and "olá" in resultado.ttml
-    # Principal intercalada intacta: mesmo timestamp original/tradução.
-    assert resultado.lrc == LRC_BILINGUE
+    # Principal intercalada canônica: mesmo timestamp original/tradução.
+    assert resultado.lrc == "[00:01.000]hello\n[00:01.000]olá\n[00:02.000]world\n[00:02.000]mundo"
 
 
 @pytest.mark.parametrize(

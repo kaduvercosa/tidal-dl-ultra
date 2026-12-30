@@ -147,7 +147,7 @@ def test_sincronizada_boa_nao_e_rebaixada_sem_force(tmp_path, monkeypatch):
     assert rc == 0
     lidas = ler_tags(path, vocabulario_tidal())
     assert lidas.get("LYRICS") == ["[00:01.00] verso bom"]
-    assert _BuscadorFalso.chamadas == []  # nem busca: destino completo
+    assert len(_BuscadorFalso.chamadas) == 1  # busca bilíngue; monolíngue não rebaixa
 
 
 def test_bilingue_plana_so_sai_por_bilingue(tmp_path, monkeypatch):

@@ -109,7 +109,7 @@ def plain_lyrics(resp: dict) -> str:
     lrc = synced_lyrics(resp)
     if not lrc:
         return ""
-    lines = [re.sub(r"^\[[^\]]*\]\s*", "", ln) for ln in lrc.splitlines()]
+    lines = [remover_sincronia_palavra(re.sub(r"^\[[^\]]*\]\s*", "", ln)) for ln in lrc.splitlines()]
     return "\n".join(ln for ln in lines if not ln.startswith("[") or ln.strip())
 
 
@@ -634,7 +634,185 @@ def _ttml_raiz_idioma(ttml: str, codigo_xml: str) -> str:
     return ttml[: abertura.start()] + novo + ttml[abertura.end() :]
 
 
-def _completar_resultado(resultado: "ResultadoLetra", estruturada: Any = None) -> "ResultadoLetra":
+_SINCRONIA_PALAVRA = re.compile(r"<\d{1,3}:\d{2}(?:[.:]\d+)?>")
+
+
+def remover_sincronia_palavra(texto: Any) -> str:
+    """LRC linha por linha: tira ``<mm:ss.xx>`` de palavra/letra.
+
+    O Neutron só reconhece LRC por linha; sincronização por palavra
+    (ou por letra) só fica com ``lyrics_word_sync=true`` explícito.
+    Os timestamps de linha ``[mm:ss.xx]`` ficam intactos.
+    """
+    return _SINCRONIA_PALAVRA.sub("", str(texto or ""))
+
+
+def tem_sincronia_palavra(texto: Any) -> bool:
+    """Texto traz marcas ``<mm:ss.xx>`` de sincronização por palavra?"""
+    return bool(_SINCRONIA_PALAVRA.search(str(texto or "")))
+
+
+def _linhas_lrc(texto: Any) -> list[tuple[int, str]]:
+    """``[(ms, texto)]`` das linhas sincronizadas úteis do LRC."""
+    linhas: list[tuple[int, str]] = []
+    for bruta in str(texto or "").splitlines():
+        linha = remover_sincronia_palavra(bruta).strip()
+        marca = re.match(r"^\[(\d{1,3}):(\d{2})(?:[.:](\d+))?\]\s*(.*)$", linha)
+        if not marca or not marca.group(4).strip():
+            continue
+        fracao = (marca.group(3) or "0").ljust(3, "0")[:3]
+        ms = int(marca.group(1)) * 60000 + int(marca.group(2)) * 1000 + int(fracao)
+        linhas.append((ms, marca.group(4).strip()))
+    return linhas
+
+
+def principal_bilingue_intercalada(texto: Any) -> bool:
+    """Principal já é LRC intercalada (original+tradução, mesmo tempo)?
+
+    É o formato que o Neutron lê. Principal só original com a
+    tradução em campo separado/TTML/sidecar devolve ``False``: ela
+    ainda precisa ser convertida, mesmo declarada bilíngue.
+    """
+    grupos: dict[int, int] = {}
+    for ms, _texto in _linhas_lrc(texto):
+        grupos[ms] = grupos.get(ms, 0) + 1
+    return bool(grupos) and any(n == 2 for n in grupos.values()) and all(n <= 2 for n in grupos.values())
+
+
+def _estruturada_forcada_campo(principal: str, campo: str, idioma: str, idioma_traducao: str, tipo: str):
+    """``--force``: campo com timestamps diferentes pareia por ordem.
+
+    Só quando o número de linhas úteis é o mesmo dos dois lados --
+    pareamento inequívoco, tradução recebe o timestamp do original
+    correspondente. Contagem divergente não troca versos: ``None``.
+    """
+    originais = _linhas_lrc(principal)
+    traducoes = _linhas_lrc(campo)
+    if not originais or len(originais) != len(traducoes):
+        return None
+    try:
+        from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra
+    except Exception:
+        return None
+    return LetraEstruturada(
+        linhas=tuple(
+            LinhaLetra(texto=texto, inicio_ms=ms, traducao=traducao)
+            for (ms, texto), (_ms_traducao, traducao) in zip(originais, traducoes, strict=True)
+        ),
+        idioma_original=str(idioma or "").split("+")[0],
+        idioma_traducao=idioma_traducao,
+        tipo_traducao=tipo,
+        traducao_completa=True,
+    )
+
+
+def estruturada_de_existentes(
+    principal: str = "",
+    *,
+    campo: str = "",
+    campo_nome: str = "",
+    ttml: str = "",
+    sidecar_lrc: str = "",
+    idioma: str = "",
+    tipo_traducao: str = "",
+    forcar: bool = False,
+):
+    """Estruturada do que já está gravado, sem rede e sem rebaixar.
+
+    Ordem: principal+campo (timestamp exato; com ``forcar``, também
+    timestamps diferentes pareados por ordem), TTML bilíngue,
+    sidecar ``.lrc`` bilíngue intercalado e, por fim, a principal
+    como está. É o que converte a principal monolíngue com tradução
+    só em campo/TTML/sidecar para a intercalada do Neutron.
+    """
+    try:
+        from ultra_core.letras.ttml import derivar_de_principal, idioma_do_campo, letra_de_ttml
+    except Exception:
+        return None
+    idioma_traducao = idioma_do_campo(campo_nome) if campo_nome else ""
+    if "+" in str(idioma or "") and not idioma_traducao:
+        idioma_traducao = str(idioma).split("+")[-1]
+    if principal and principal_bilingue_intercalada(principal):
+        derivada = derivar_de_principal(
+            principal, idioma=idioma, tipo_traducao=tipo_traducao, idioma_traducao=idioma_traducao
+        )
+        if derivada is not None and derivada.bilingue:
+            return derivada
+    if principal and campo:
+        derivada = derivar_de_principal(
+            principal,
+            idioma=idioma,
+            tipo_traducao=tipo_traducao,
+            traducao=campo,
+            idioma_traducao=idioma_traducao,
+        )
+        if derivada is not None and derivada.bilingue:
+            return derivada
+        if forcar:
+            forcada = _estruturada_forcada_campo(
+                principal, campo, idioma, idioma_traducao or "pt", tipo_traducao
+            )
+            if forcada is not None:
+                return forcada
+    if ttml:
+        try:
+            derivada = letra_de_ttml(ttml, idioma_traducao=idioma_traducao, tipo_traducao=tipo_traducao)
+        except Exception:
+            derivada = None
+        if derivada is not None and derivada.bilingue and derivada.sincronizada:
+            return derivada
+    if sidecar_lrc and principal_bilingue_intercalada(sidecar_lrc):
+        cabecalho = re.search(r"^\[la:([^\]]+)\]", sidecar_lrc, flags=re.MULTILINE)
+        idioma_sidecar = cabecalho.group(1).strip() if cabecalho else idioma
+        derivada = derivar_de_principal(sidecar_lrc, idioma=idioma_sidecar, tipo_traducao=tipo_traducao)
+        if derivada is not None and derivada.bilingue:
+            return derivada
+    if principal:
+        return derivar_de_principal(
+            principal,
+            idioma=idioma,
+            tipo_traducao=tipo_traducao,
+            traducao=campo or None,
+            idioma_traducao=idioma_traducao,
+        )
+    if ttml:
+        try:
+            return letra_de_ttml(ttml, idioma_traducao=idioma_traducao, tipo_traducao=tipo_traducao)
+        except Exception:
+            return None
+    return None
+
+
+def _principal_com_palavras(estruturada: Any) -> str:
+    """Principal intercalada preservando word-sync explícito."""
+    linhas: list[str] = []
+    for linha in getattr(estruturada, "linhas", ()) or ():
+        if not linha.texto or linha.inicio_ms is None:
+            continue
+        marca = f"[{linha.inicio_ms // 60000:02d}:{(linha.inicio_ms % 60000) / 1000:06.3f}]"
+        palavras = getattr(linha, "palavras", ()) or ()
+        if palavras:
+            partes = []
+            for palavra in palavras:
+                if palavra.inicio_ms is not None:
+                    partes.append(
+                        f"<{palavra.inicio_ms // 60000:02d}:{(palavra.inicio_ms % 60000) / 1000:06.3f}>"
+                    )
+                partes.append(palavra.texto)
+                if palavra.espaco_apos:
+                    partes.append(" ")
+            texto = "".join(partes).strip() or linha.texto
+        else:
+            texto = linha.texto
+        linhas.append(f"{marca}{texto}")
+        if linha.traducao and estruturada.bilingue:
+            linhas.append(f"{marca}{linha.traducao}")
+    return "\n".join(linhas)
+
+
+def _completar_resultado(
+    resultado: "ResultadoLetra", estruturada: Any = None, *, word_sync: bool = False
+) -> "ResultadoLetra":
     """Preenche ttml/campo_traducao da estruturada (sem inventar).
 
     O idioma gravado (COMMENT, ``LYRICS_LANG``, ``[la:]``, campo
@@ -642,6 +820,12 @@ def _completar_resultado(resultado: "ResultadoLetra", estruturada: Any = None) -
     metadado do provedor que contradiz detecção forte do texto é
     corrigido aqui, no ponto central de download e retroativo.
     """
+    if resultado.lrc and not word_sync:
+        # Padrão linha por linha (Neutron): candidata/existente com
+        # sincronização por palavra/letra perde as marcas <...>.
+        resultado.lrc = remover_sincronia_palavra(resultado.lrc)
+    if resultado.plain:
+        resultado.plain = remover_sincronia_palavra(resultado.plain)
     texto_entregue = resultado.lrc or resultado.plain
     if texto_entregue:
         resultado.language = idioma_real(texto_entregue, resultado.language, bilingue=resultado.bilingual)
@@ -674,16 +858,40 @@ def _completar_resultado(resultado: "ResultadoLetra", estruturada: Any = None) -
                 pass
     if estruturada is not None and getattr(estruturada, "sincronizada", False):
         try:
-            from ultra_core.letras.ttml import renderizar_ttml
+            from ultra_core.letras.ttml import renderizar_ttml, texto_principal_lrc
 
             resultado.ttml = renderizar_ttml(estruturada)
+            if getattr(estruturada, "bilingue", False):
+                # Principal é a intercalada (mesmo timestamp original/
+                # tradução), nunca só o original com a tradução apenas
+                # no campo separado -- o Neutron ignora o campo.
+                resultado.bilingual = True
+                resultado.lrc = (
+                    _principal_com_palavras(estruturada) if word_sync else texto_principal_lrc(estruturada)
+                )
+                resultado.plain = "\n".join(
+                    parte
+                    for linha in estruturada.linhas
+                    for parte in (linha.texto, linha.traducao if estruturada.bilingue else None)
+                    if parte
+                )
+                if "+" not in str(resultado.language or ""):
+                    original = str(getattr(estruturada, "idioma_original", "") or "").split("-")[0]
+                    traducao = str(getattr(estruturada, "idioma_traducao", "") or "").split("-")[0]
+                    if original and traducao and original != traducao:
+                        resultado.language = f"{original}+{traducao}"
+                resultado.language = idioma_real(resultado.lrc, resultado.language, bilingue=True)
+            elif not resultado.lrc:
+                resultado.lrc = (
+                    _principal_com_palavras(estruturada) if word_sync else texto_principal_lrc(estruturada)
+                )
         except Exception:
-            resultado.ttml = ""
+            resultado.ttml = resultado.ttml or ""
         campo = getattr(estruturada, "campo_traducao", None)
         texto = estruturada.texto_traducao() if hasattr(estruturada, "texto_traducao") else None
         if campo and texto:
             resultado.campo_traducao = str(campo)
-            resultado.texto_traducao = str(texto)
+            resultado.texto_traducao = remover_sincronia_palavra(str(texto))
     elif resultado.ttml and texto_entregue:
         # TTML já renderizado pelo provedor com xml:lang errado
         # (PT como "en"): a raiz passa a dizer o idioma entregue.
@@ -1172,7 +1380,8 @@ class BuscadorLetras:
             if lrc and not duracao_cabe(lrc, duration):
                 lrc = None
             return _completar_resultado(
-                ResultadoLetra(plain_tidal, lrc, "Tidal" if plain_tidal or lrc else "")
+                ResultadoLetra(plain_tidal, lrc, "Tidal" if plain_tidal or lrc else ""),
+                word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
             )  # idioma: a API do Tidal não o informa (unknown)
         candidata = None
         try:
@@ -1258,6 +1467,7 @@ class BuscadorLetras:
                     traducao_automatica=candidata_traducao_automatica(candidata),
                 ),
                 getattr(candidata, "estruturada", None) if sincronizada else None,
+                word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
             )
         lrc_tidal = synced_lyrics(data) if permite("tidal") else None
         if lrc_tidal and not duracao_cabe(lrc_tidal, duration):
@@ -1266,9 +1476,15 @@ class BuscadorLetras:
             # A cascata entrega a reserva do Tidal quando roda; chegar aqui
             # com LRC do Tidal significa que ela nem rodou (falha ao criar a
             # engine/sessão) — a letra sincronizada não pode se perder.
-            return _completar_resultado(ResultadoLetra(plain_tidal, lrc_tidal, "Tidal"))
+            return _completar_resultado(
+                ResultadoLetra(plain_tidal, lrc_tidal, "Tidal"),
+                word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+            )
         if plain_tidal:
-            return _completar_resultado(ResultadoLetra(plain_tidal, None, "Tidal"))
+            return _completar_resultado(
+                ResultadoLetra(plain_tidal, None, "Tidal"),
+                word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+            )
         if self.http is not None and self._musixmatch is not None:
             if permite("musixmatch"):
                 reserva = await self._musixmatch.fetch(artist, title)
@@ -1277,11 +1493,15 @@ class BuscadorLetras:
                     plain, lrc = "", None
                 if plain or lrc:
                     return _completar_resultado(
-                        ResultadoLetra(plain, lrc, str(reserva.get("_source") or "Musixmatch"))
+                        ResultadoLetra(plain, lrc, str(reserva.get("_source") or "Musixmatch")),
+                        word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
                     )
             if permite("lrclib"):
                 reserva = await fetch_lrclib_lyrics(self.http, artist, title, album, duration)
                 plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
                 if plain or lrc:
-                    return _completar_resultado(ResultadoLetra(plain, lrc, "LRCLIB"))
+                    return _completar_resultado(
+                        ResultadoLetra(plain, lrc, "LRCLIB"),
+                        word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+                    )
         return ResultadoLetra()

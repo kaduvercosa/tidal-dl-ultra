@@ -180,7 +180,7 @@ def test_completar_ttml_preserva_metadados_da_principal(tmp_path):
         return await dl._completar_existente(tracks[0], album, caminho, dl._faltas_existente(caminho))
 
     completadas, restantes = asyncio.run(rodar())
-    assert completadas == ["letra"] and restantes == []
+    assert completadas == ["letra"] and restantes == ["tradução fora da principal"]
     tags = ler_tags(caminho, vocabulario_tidal())
     assert tags.get("LYRICS_TTML")
     assert tags.get("LYRICS_SOURCE") == ["Musixmatch"]
