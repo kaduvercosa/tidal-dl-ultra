@@ -148,3 +148,49 @@ def test_sem_capa_ligada_nenhuma_linha(tmp_path, capsys):
     out = capsys.readouterr().out
     assert res.ok
     assert _linhas_capa(out) == []
+
+
+def test_playlist_titulo_com_chaves_nao_quebra_linha_capa(tmp_path, capsys, monkeypatch):
+    # Título do catálogo com chaves literais: a linha nomeia, sem
+    # interpretar {Live} como campo de formatação (devin PR #196).
+    import tidal_dl.downloads.downloader as dl_mod
+
+    album_real = dl_mod.Album.from_dict
+
+    def album_chaves(data):
+        album = album_real(data)
+        album.title = "Sessions {Live}"
+        return album
+
+    monkeypatch.setattr(dl_mod.Album, "from_dict", classmethod(lambda cls, data: album_chaves(data)))
+    sc = Scenario(tmp_path, tracks=1, og_cover=False, max_workers=1)
+    res = run(sc.downloader().download_playlist("pl-1"))
+    out = capsys.readouterr().out
+    assert res.ok
+    assert out.count("Capa do álbum Sessions {Live} · Tidal") == 1
+
+
+def test_playlist_como_albuns_sem_cover_sol_existente_nao_suprime_embutida(tmp_path, capsys):
+    # --playlist-as-albums --no-cover: faixa existente não reserva a
+    # linha; a faixa nova anuncia Capa embutida (devin PR #196).
+    sc = Scenario(
+        tmp_path, tracks=2, og_cover=False, playlist_as_albums=True, save_cover_file=False, max_workers=1
+    )
+    res = run(sc.downloader().download_playlist("pl-1"))
+    assert res.ok
+    capsys.readouterr()
+    # Apaga a segunda faixa: primeira existe, segunda baixa de novo.
+    import glob
+
+    flacs = sorted(glob.glob(str(tmp_path / "**" / "*.flac"), recursive=True))
+    assert len(flacs) == 2
+    os.remove(flacs[1])
+    sc2 = Scenario(
+        tmp_path, tracks=2, og_cover=False, playlist_as_albums=True, save_cover_file=False, max_workers=1
+    )
+    downloader2 = sc2.downloader()
+    downloader2.db_path = ""
+    res2 = run(downloader2.download_playlist("pl-1"))
+    out = capsys.readouterr().out
+    assert res2.ok
+    assert out.count("Capa embutida · Tidal") == 1

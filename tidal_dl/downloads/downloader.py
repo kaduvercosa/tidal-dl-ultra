@@ -2616,7 +2616,7 @@ class Downloader:
             return
         if aviso_reuso:
             if cover:
-                _ok(aviso_reuso.format(origem=origem))
+                _ok(aviso_reuso.replace("{origem}", origem))
             else:
                 _skip("Pulando capa: nenhuma fonte disponível")
         elif cover and self.settings.embed_art:
@@ -7545,7 +7545,12 @@ class Downloader:
                 numeracao_tarefa = None
                 cover, cover_source = None, COVER_SOURCE_TIDAL
                 numero_continuo, total_tag = None, None
-                if como_albuns and cover_existe and album.id not in capas_anunciadas:
+                if (
+                    como_albuns
+                    and self.settings.save_cover_file
+                    and cover_existe
+                    and album.id not in capas_anunciadas
+                ):
                     capas_anunciadas.add(album.id)
                     self._anunciar_cover_existente()
             if precisa_capa:
