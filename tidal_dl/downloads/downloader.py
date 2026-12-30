@@ -5305,12 +5305,8 @@ class Downloader:
                 try:
                     from ultra_core.tags import ler_tags as _ler_tags_existentes
 
-                    _tags_existentes = await executores.rodar(
-                        "scan", _ler_tags_existentes, existente_forcado
-                    )
-                    _principal = next(
-                        (v for v in _tags_existentes.get("LYRICS", []) if str(v).strip()), ""
-                    )
+                    _tags_existentes = await executores.rodar("scan", _ler_tags_existentes, existente_forcado)
+                    _principal = next((v for v in _tags_existentes.get("LYRICS", []) if str(v).strip()), "")
                     if _principal:
                         lrc = _principal if lyr.tem_sincronia(_principal) else None
                         lyrics_plain = "" if lrc else _principal
@@ -5322,9 +5318,11 @@ class Downloader:
                             (v for v in _tags_existentes.get("LYRICS_LANG", []) if str(v).strip()),
                             lyrics_language,
                         )
-                        lyrics_bilingual = next(
-                            iter(_tags_existentes.get("LYRICS_BILINGUAL", [])), ""
-                        ) in ("1", "true", "True")
+                        lyrics_bilingual = next(iter(_tags_existentes.get("LYRICS_BILINGUAL", [])), "") in (
+                            "1",
+                            "true",
+                            "True",
+                        )
                         lyrics_ttml = next(
                             (v for v in _tags_existentes.get("LYRICS_TTML", []) if str(v).strip()), ""
                         )
