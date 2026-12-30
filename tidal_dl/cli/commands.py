@@ -1407,7 +1407,7 @@ def doctor_args(sub):
         dest="fix",
         action="store_true",
         default=False,
-        help="corrige o seguro: permissão config/token, pasta, lixeira iOS (--force = --fix)",
+        help="corrige o seguro (permissões, pasta, lixeira; --force = --fix)",
     )
     p.add_argument("--json", action="store_true", default=False, help="saída em JSON")
     p.add_argument(
