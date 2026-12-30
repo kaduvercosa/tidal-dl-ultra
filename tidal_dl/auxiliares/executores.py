@@ -40,6 +40,41 @@ from typing import Any, Callable
 _TETOS = {"escrita": 8, "pos": 8, "scan": 4}
 _pools: dict[str, ThreadPoolExecutor] = {}
 _trava = threading.Lock()
+_TRAVA_PROMPT = threading.Lock()
+
+
+def _ler_prompt(prompt: str) -> str:
+    with _TRAVA_PROMPT:
+        return input(prompt)
+
+
+async def perguntar_async(prompt: str = "") -> str:
+    """Executa input fora do event loop, sem ocupar os pools de trabalho."""
+    laco = asyncio.get_running_loop()
+    futuro = laco.create_future()
+
+    def entregar(valor: Any = None, erro: BaseException | None = None) -> None:
+        if futuro.done():
+            return
+        if erro is not None:
+            futuro.set_exception(erro)
+        else:
+            futuro.set_result(valor)
+
+    def ler_e_entregar() -> None:
+        try:
+            valor = _ler_prompt(prompt)
+        except BaseException as erro:
+            laco.call_soon_threadsafe(entregar, None, erro)
+        else:
+            laco.call_soon_threadsafe(entregar, valor)
+
+    threading.Thread(
+        target=isolada(ler_e_entregar),
+        name="tidal-prompt",
+        daemon=True,
+    ).start()
+    return await futuro
 
 
 def executor(nome: str) -> ThreadPoolExecutor:
@@ -104,6 +139,22 @@ async def rodar(nome: str, funcao: Callable[..., Any], /, *args: Any, **kwargs: 
 
     async with vigiar_async("processando no aparelho", motivo="processando"):
         return await loop.run_in_executor(executor(nome), chamada)
+
+
+async def rodar_concluindo(nome: str, funcao: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+    """Não abandona mutação em thread quando o chamador é cancelado."""
+    tarefa = asyncio.create_task(rodar(nome, funcao, *args, **kwargs))
+    try:
+        return await asyncio.shield(tarefa)
+    except asyncio.CancelledError:
+        while not tarefa.done():
+            try:
+                await asyncio.shield(tarefa)
+            except asyncio.CancelledError:
+                continue
+            except BaseException:
+                break
+        raise
 
 
 async def mapear_scan(funcao: Callable[[Any], Any], itens: list, *, limite: int = 4) -> list:

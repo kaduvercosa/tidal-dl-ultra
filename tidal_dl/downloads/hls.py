@@ -381,6 +381,45 @@ def _gravar(output: Any, data: bytes, confirmado: int) -> None:
         raise
 
 
+async def _rodar_escrita_concluindo(funcao: Callable[..., Any], *args: Any) -> Any:
+    """Executa I/O no pool sem deixar uma gravação sobreviver ao cancelamento."""
+    loop = asyncio.get_running_loop()
+    futuro = loop.run_in_executor(executores.executor("escrita"), funcao, *args)
+    try:
+        return await asyncio.shield(futuro)
+    except asyncio.CancelledError:
+        while not futuro.done():
+            try:
+                await asyncio.shield(futuro)
+            except asyncio.CancelledError:
+                continue
+            except BaseException:
+                break
+        raise
+
+
+@contextlib.asynccontextmanager
+async def _abrir_saida_async(dest_path: str):
+    """Abre/fecha arquivo fora do loop e não vaza handle ao cancelar."""
+    holder: dict[str, Any] = {}
+
+    def abrir():
+        holder["arquivo"] = open(dest_path, "wb")
+        return holder["arquivo"]
+
+    try:
+        output = await _rodar_escrita_concluindo(abrir)
+    except asyncio.CancelledError:
+        output = holder.get("arquivo")
+        if output is not None:
+            await _rodar_escrita_concluindo(output.close)
+        raise
+    try:
+        yield output
+    finally:
+        await _rodar_escrita_concluindo(output.close)
+
+
 async def download_hls(
     api_http: Any,
     top_url: str,
@@ -511,17 +550,17 @@ async def _baixar_hls_aberto(
     total_bytes: int,
 ) -> dict:
     gravado = 0
-    with open(dest_path, "wb") as output:
+    async with _abrir_saida_async(dest_path) as output:
         if playlist.init_url:
             init = await _get_bytes(api_http, playlist.init_url, on_activity, playlist.init_byte_range)
-            await executores.rodar("escrita", _gravar, output, init, 0)
+            await _rodar_escrita_concluindo(_gravar, output, init, 0)
             gravado += len(init)
 
         async def gravar(indice: int, data: bytes) -> None:
             nonlocal gravado, total_bytes
             # Escritora separada (janela.py): grava em ordem no
             # executor de escrita, sem segurar as buscas.
-            await executores.rodar("escrita", _gravar, output, data, gravado)
+            await _rodar_escrita_concluindo(_gravar, output, data, gravado)
             gravado += len(data)
             total_bytes += len(data)
             ultimo_byte[0] = time.monotonic()

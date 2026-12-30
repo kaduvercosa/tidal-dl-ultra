@@ -10,6 +10,8 @@ import asyncio
 import json
 import os
 import struct
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 from mutagen import id3
 
@@ -168,6 +170,50 @@ def test_indice_mp4_flush_em_lote_e_fim(tmp_path):
         assert dados == {"100": "0.mp4", "101": "1.mp4", "102": "2.mp4"}
 
     asyncio.run(cenario())
+
+
+def test_leitura_mp4_antiga_nao_apaga_registro_concorrente(tmp_path, monkeypatch):
+    from tidal_dl.configuracao.settings import TidalDLSettings
+    from tidal_dl.downloads.downloader import Downloader
+
+    settings = TidalDLSettings()
+    settings.directory = str(tmp_path)
+    dl = Downloader(api=__import__("types").SimpleNamespace(http=None), settings=settings)
+    pasta = tmp_path / "album"
+    pasta.mkdir()
+    (pasta / ".tidal-faixas.json").write_text(json.dumps({"anterior": "antiga.mp4"}), encoding="utf-8")
+
+    carregado = threading.Event()
+    liberar = threading.Event()
+    chamadas = 0
+    chamadas_lock = threading.Lock()
+    leitura_real = dl._indice_faixas
+
+    def leitura_lenta(folder):
+        nonlocal chamadas
+        indice = leitura_real(folder)
+        with chamadas_lock:
+            chamadas += 1
+            primeira = chamadas == 1
+        if primeira:
+            carregado.set()
+            assert liberar.wait(timeout=5)
+        return indice
+
+    monkeypatch.setattr(dl, "_indice_faixas", leitura_lenta)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        leitura_antiga = pool.submit(dl._indice_memoria, str(pasta))
+        assert carregado.wait(timeout=5)
+
+        asyncio.run(dl._registrar_faixa_pasta(str(pasta), "nova", str(pasta / "nova.mp4")))
+        liberar.set()
+
+        assert leitura_antiga.result(timeout=5) == {
+            "anterior": "antiga.mp4",
+            "nova": "nova.mp4",
+        }
+
+    assert dl._indice_memoria(str(pasta))["nova"] == "nova.mp4"
 
 
 # --- relatório: coalescência real -------------------------------------------

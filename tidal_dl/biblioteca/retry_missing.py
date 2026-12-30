@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from tidal_dl import ui
+from tidal_dl.auxiliares import executores
 from tidal_dl.biblioteca import sentinel
 
 if TYPE_CHECKING:
@@ -77,6 +78,28 @@ def _situacao(faixa: dict) -> str:
     if "indisponível" in motivo.lower():
         return "pulada"
     return "falha"
+
+
+def _pastas_vizinhas_e_filhas(pai: str) -> list[str]:
+    """Lista no máximo dois níveis de pastas para recuperar a sentinela."""
+    candidatas: list[str] = []
+    try:
+        for nome in sorted(os.listdir(pai)):
+            candidata = os.path.join(pai, nome)
+            if not os.path.isdir(candidata):
+                continue
+            candidatas.append(candidata)
+            try:
+                candidatas.extend(
+                    os.path.join(candidata, sub)
+                    for sub in sorted(os.listdir(candidata))
+                    if os.path.isdir(os.path.join(candidata, sub))
+                )
+            except OSError:
+                pass
+    except OSError:
+        return []
+    return candidatas
 
 
 def read_pending(folder: str) -> PendingAlbum | None:
@@ -176,30 +199,14 @@ async def retry_album_folder(app: TidalDL, pending: PendingAlbum) -> dict[str, i
     # pelo caminho limpo, pelo original e, se nenhum existir, procura
     # a irmã cuja sentinela é deste álbum.
     clean = album_folder_for_retry(pending.folder)
-    folder_now = clean if os.path.isdir(clean) else pending.folder
-    if not os.path.isdir(folder_now):
+    folder_now = clean if await executores.rodar("scan", os.path.isdir, clean) else pending.folder
+    if not await executores.rodar("scan", os.path.isdir, folder_now):
         # Irmãs e sobrinhas (formato Artista/álbum: a pasta pode ter
         # mudado de diretório de artista): a sentinela é a identidade.
         pai = os.path.dirname(os.path.abspath(pending.folder))
-        candidatas = []
-        try:
-            for nome in sorted(os.listdir(pai)):
-                candidata = os.path.join(pai, nome)
-                if not os.path.isdir(candidata):
-                    continue
-                candidatas.append(candidata)
-                try:
-                    candidatas.extend(
-                        os.path.join(candidata, sub)
-                        for sub in sorted(os.listdir(candidata))
-                        if os.path.isdir(os.path.join(candidata, sub))
-                    )
-                except OSError:
-                    pass
-        except OSError:
-            candidatas = []
+        candidatas = await executores.rodar("scan", _pastas_vizinhas_e_filhas, pai)
         for candidata in candidatas:
-            payload = sentinel.read_sentinel(candidata)
+            payload = await executores.rodar("scan", sentinel.read_sentinel, candidata)
             if (
                 payload
                 and payload.get("source") == "tidal"

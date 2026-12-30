@@ -570,7 +570,7 @@ def _painel_versoes(diretorio: str, grupos: list[dict[str, Any]]) -> None:
 
 async def _mostrar_versoes(diretorio: str, como_json: bool, leitor: Optional[Callable[[str], Any]]) -> int:
     """`--versoes`: a mesma música em gravações diferentes. Só informa."""
-    if not os.path.isdir(diretorio):
+    if not await executores.rodar("scan", os.path.isdir, diretorio):
         ui.error(f"Pasta não encontrada: {diretorio}")
         return 1
     leituras = await identidade.ler_pasta(diretorio, leitor or identidade.ler_faixa)
@@ -678,7 +678,7 @@ async def cmd_duplicates(
         return 1
 
     if getattr(args, "desfazer", False):
-        devolvidos, avisos = desfazer_movimentos(diretorio)
+        devolvidos, avisos = await executores.rodar_concluindo("escrita", desfazer_movimentos, diretorio)
         ap = ui.apresentacao()
         ap.emitir(
             ap.painel(
@@ -720,7 +720,7 @@ async def cmd_duplicates(
             )
         return 0
 
-    movidos, erros = mover_sobras(diretorio, plano)
+    movidos, erros = await executores.rodar_concluindo("escrita", mover_sobras, diretorio, plano)
     ap.emitir(
         ap.painel(
             "SOBRAS MOVIDAS",

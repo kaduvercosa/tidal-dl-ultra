@@ -35,6 +35,7 @@ from ultra_core.biblioteca.scan import (
     unmark_album_downloaded,
 )
 
+from tidal_dl.auxiliares import executores
 from tidal_dl.biblioteca.library_db import LibraryDB
 from tidal_dl.biblioteca.vocabulario import VOCABULARIO_BIBLIOTECA
 
@@ -89,7 +90,7 @@ async def run_scan(
         and stop_event.is_set()
         and relatorio.get("status") == "complete"
         and not relatorio.get("scanned")
-        and Path(root).is_dir()
+        and await executores.rodar("scan", Path(root).is_dir)
     ):
         relatorio["status"] = "interrupted"
     return relatorio

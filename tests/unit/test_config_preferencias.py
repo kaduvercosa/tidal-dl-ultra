@@ -1,5 +1,7 @@
 import argparse
+import asyncio
 import os
+import threading
 
 from tidal_dl.commands import build_parser
 
@@ -70,3 +72,18 @@ def test_preferencias_rejeita_json_sem_escrever(tmp_path, capsys):
     assert cli._cmd_config_acao(args, {"config_file": str(cfg)}) == 1
     assert not cfg.exists()
     assert "não aceita --json" in capsys.readouterr().out
+
+
+def test_cmd_config_roda_prompt_no_thread_principal(tmp_path, monkeypatch):
+    cfg = tmp_path / "config.ini"
+    original = "[tidal]\nquality = 2\n"
+    cfg.write_text(original, encoding="utf-8")
+    thread_principal = threading.get_ident()
+
+    def interromper(_prompt):
+        assert threading.get_ident() == thread_principal
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", interromper)
+    assert asyncio.run(cli.cmd_config(_args(), {"config_file": str(cfg)})) == 0
+    assert cfg.read_text(encoding="utf-8") == original

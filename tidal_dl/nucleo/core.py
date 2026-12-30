@@ -30,6 +30,7 @@ from tidal_dl import ui
 from tidal_dl.api import TidalAPI
 from tidal_dl.api.auth import Credentials, CredentialStore
 from tidal_dl.api.models import Album, Artist, Playlist, Track
+from tidal_dl.auxiliares import executores
 from tidal_dl.auxiliares.utils import get_config_paths, human_duration, parse_url
 from tidal_dl.configuracao.constants import QUALITY_BY_NAME, QUALITY_LABELS, QUALITY_MAP
 from tidal_dl.configuracao.settings import TidalDLSettings
@@ -1854,12 +1855,15 @@ class TidalDL:
         # ao lado do config.ini (o núcleo não grava arquivo).
         historico = HistoricoBusca()
         arquivo_hist = os.path.join(get_config_paths()["config_path"], "search-history.txt")
-        termos: list[str] = []
-        try:
-            with open(arquivo_hist, encoding="utf-8") as arquivo:
-                termos = [linha.strip() for linha in arquivo if linha.strip()]
-        except OSError:
-            termos = []
+
+        def _ler_termos() -> list[str]:
+            try:
+                with open(arquivo_hist, encoding="utf-8") as arquivo:
+                    return [linha.strip() for linha in arquivo if linha.strip()]
+            except OSError:
+                return []
+
+        termos = await executores.rodar("scan", _ler_termos)
         for termo in termos:
             historico.registrar(termo)
 

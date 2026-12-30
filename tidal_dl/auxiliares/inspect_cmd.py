@@ -43,6 +43,7 @@ from collections import Counter
 from typing import Any, Optional, TypedDict
 
 from tidal_dl import ui
+from tidal_dl.auxiliares import executores as _executores
 from tidal_dl.auxiliares import inspect_data
 from tidal_dl.auxiliares.ffmpeg import (
     descobrir_ffmpeg,
@@ -1869,7 +1870,10 @@ async def comparar_com_tidal(caminho: Any, api: Any = None, como_json: bool = Fa
 async def cmd_inspect(args: Any, *, directory: str, api: Any = None, ffmpeg_location: str = "") -> int:
     """Ponto de entrada do `tidal-dl inspect` (ver docstring do módulo)."""
     alvo_bruto = getattr(args, "caminho", None) or getattr(args, "DIR", None)
-    alvo = os.path.expanduser(alvo_bruto or directory or _detectar_pasta_padrao())
+    alvo_base = alvo_bruto or directory
+    if not alvo_base:
+        alvo_base = await _executores.rodar("scan", _detectar_pasta_padrao)
+    alvo = os.path.expanduser(alvo_base)
     como_json = bool(getattr(args, "json", False))
     completo = bool(getattr(args, "completo", False))
     espectro = not bool(getattr(args, "sem_espectro", False))

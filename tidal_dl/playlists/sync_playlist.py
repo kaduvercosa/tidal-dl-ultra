@@ -38,6 +38,7 @@ from ultra_core.biblioteca.nomes import caminho_playlist
 
 from tidal_dl import ui
 from tidal_dl.api.models import Track
+from tidal_dl.auxiliares import executores
 from tidal_dl.auxiliares.utils import parse_url
 from tidal_dl.biblioteca.identidade import chave_texto, normalizar_isrc
 from tidal_dl.nucleo.exceptions import DownloadError, TidalDLException
@@ -425,13 +426,13 @@ async def sync_playlist(
             return False
     ap.emitir(ap.pares([("Pasta", target)]))
     try:
-        os.makedirs(target, exist_ok=True)
+        await executores.rodar_concluindo("escrita", os.makedirs, target, exist_ok=True)
     except OSError as exc:
         ui.error(f"Não criei a pasta da playlist em {target}: {exc}. Nada foi removido.")
         return False
 
     ui.step("[2/4] Escaneando pasta local...")
-    _scan = await asyncio.to_thread(_scan_local_tracks, target)
+    _scan = await executores.rodar("scan", _scan_local_tracks, target)
     local_tracks, sem_tag = _scan[0], _scan[1]
     infos_sem_tag = _scan[2] if len(_scan) > 2 else None
     ui.detail(
@@ -490,9 +491,11 @@ async def sync_playlist(
     ordem = list(remote.values())
 
     if not to_download_ids and not orphan_files:
-        _remove_links(target, orphan_links)
+        await executores.rodar_concluindo("escrita", _remove_links, target, orphan_links)
         if not tidal.settings.no_m3u:
-            tidal.downloader.escrever_m3u8(
+            await executores.rodar_concluindo(
+                "escrita",
+                tidal.downloader.escrever_m3u8,
                 target,
                 playlist.title,
                 [(item, existentes[item.id]) for item in ordem if item.id in existentes],
@@ -564,7 +567,9 @@ async def sync_playlist(
         downloads_ok = result.failed == 0
     else:
         if not tidal.settings.no_m3u:
-            tidal.downloader.escrever_m3u8(
+            await executores.rodar_concluindo(
+                "escrita",
+                tidal.downloader.escrever_m3u8,
                 target,
                 playlist.title,
                 [(item, existentes[item.id]) for item in ordem if item.id in existentes],
@@ -578,17 +583,20 @@ async def sync_playlist(
         destino_dir = os.path.join(target, PASTA_REMOVIDAS)
         from tidal_dl.compatibilidade.plataforma import chave_colisao
 
-        try:
-            ocupados = {chave_colisao(nome) for nome in os.listdir(destino_dir)}
-        except OSError:
-            ocupados = set()
+        def _ler_destino() -> set[str]:
+            try:
+                return {chave_colisao(nome) for nome in os.listdir(destino_dir)}
+            except OSError:
+                return set()
+
+        ocupados = await executores.rodar("scan", _ler_destino)
         for path in orphan_files:
-            if _mover_para_removidas(target, path, ocupados):
+            if await executores.rodar_concluindo("escrita", _mover_para_removidas, target, path, ocupados):
                 removed += 1
             else:
                 removals_ok = False
-        _remove_links(target, orphan_links)
-        await asyncio.to_thread(_clean_empty_dirs, target)
+        await executores.rodar_concluindo("escrita", _remove_links, target, orphan_links)
+        await executores.rodar_concluindo("escrita", _clean_empty_dirs, target)
 
     ap.emitir(
         ap.painel(

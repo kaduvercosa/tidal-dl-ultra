@@ -238,3 +238,60 @@ def test_mp4_bruto_retomada_pelo_indice_da_pasta(tmp_path):
     assert json.loads((pasta / ".tidal-faixas.json").read_text()) == {"999": "Ana - Encontro.mp4"}
     assert dl._existing(str(pasta), "Ana - Encontro", track_id=999) == str(arquivo)
     assert dl._existing(str(pasta), "Ana - Encontro", track_id=111) is None
+
+
+def test_mp4_flush_concorrente_preserva_registros_entre_lotes(tmp_path, monkeypatch):
+    import asyncio
+    import json
+
+    from tidal_dl.downloads import downloader as downloader_mod
+
+    dl = _downloader(tmp_path)
+    pasta = tmp_path / "Playlist" / "Lista"
+    pasta.mkdir(parents=True)
+    primeira_iniciada = asyncio.Event()
+    liberar_primeira = asyncio.Event()
+    segunda_iniciada = asyncio.Event()
+    liberar_segunda = asyncio.Event()
+    original_rodar = downloader_mod.executores.rodar
+    gravacoes = 0
+
+    async def controlar_flush(nome, funcao, /, *args, **kwargs):
+        nonlocal gravacoes
+        if getattr(funcao, "__name__", "") == "gravar":
+            gravacoes += 1
+            if gravacoes == 1:
+                primeira_iniciada.set()
+                await liberar_primeira.wait()
+            elif gravacoes == 2:
+                segunda_iniciada.set()
+                await liberar_segunda.wait()
+        return await original_rodar(nome, funcao, *args, **kwargs)
+
+    monkeypatch.setattr(downloader_mod.executores, "rodar", controlar_flush)
+
+    async def cenario():
+        for track_id in range(1, 8):
+            await dl._registrar_faixa_pasta(str(pasta), track_id, f"{track_id}.mp4")
+        primeiro = asyncio.create_task(dl._registrar_faixa_pasta(str(pasta), 8, "8.mp4"))
+        await primeira_iniciada.wait()
+        for track_id in range(9, 16):
+            await dl._registrar_faixa_pasta(str(pasta), track_id, f"{track_id}.mp4")
+        segundo = asyncio.create_task(dl._registrar_faixa_pasta(str(pasta), 16, "16.mp4"))
+        await asyncio.sleep(0)
+        liberar_primeira.set()
+        await primeiro
+        await segunda_iniciada.wait()
+        # Registro durante o segundo replace precisa sobreviver ao último flush.
+        await dl._registrar_faixa_pasta(str(pasta), 17, "17.mp4")
+        liberar_segunda.set()
+        await segundo
+        await dl._descarregar_indice(str(pasta))
+
+    try:
+        asyncio.run(cenario())
+    finally:
+        liberar_primeira.set()
+        liberar_segunda.set()
+    indice = json.loads((pasta / ".tidal-faixas.json").read_text(encoding="utf-8"))
+    assert set(indice) == {str(track_id) for track_id in range(1, 18)}

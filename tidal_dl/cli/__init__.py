@@ -25,7 +25,7 @@ from typing import Any, Optional
 
 from tidal_dl import ui
 from tidal_dl.api.auth import METHOD_DEVICE, METHOD_PKCE, CredentialStore
-from tidal_dl.auxiliares import assistente
+from tidal_dl.auxiliares import assistente, executores
 from tidal_dl.auxiliares.utils import (
     clean_leftovers,
     deduplicar_pastas,
@@ -731,30 +731,14 @@ def _rotulo_preferencia(item: dict[str, Any], valor: str) -> str:
     return valor or "(vazio)"
 
 
-def _preferencias(cfg_file: str, como_json: bool) -> int:
-    """Menu guiado; mantém a edição pendente até a confirmação explícita."""
-    if como_json:
-        ui.error("A ação preferencias é interativa e não aceita --json.")
-        return 1
+def _carregar_valores_preferencias(cfg_file: str) -> dict[str, str]:
+    """Lê o config sem persistir migrações antes de abrir o menu."""
+    settings = TidalDLSettings.from_config(cfg_file, persistir=False)
+    return _opcoes_visiveis(settings)
 
-    import configparser
 
-    from ultra_core.configuracao import (
-        ErroConfig,
-        definir_no_texto,
-        gravar_texto,
-        validar_valor,
-    )
-
-    from tidal_dl.configuracao.settings import CHAVES_EXTRAS, SECTION
-
-    try:
-        settings = TidalDLSettings.from_config(cfg_file)
-        valores = _opcoes_visiveis(settings)
-    except ConfigError as exc:
-        ui.error(f"Configuração inválida; nada foi alterado: {exc}")
-        return 1
-
+def _menu_preferencias(valores: dict[str, str]) -> dict[str, str] | None:
+    """Executa prompts no thread principal; None significa sem gravação."""
     pendentes: dict[str, str] = {}
     ui.emit_always("PREFERÊNCIAS DO TIDAL-DL-ULTRA")
     ui.emit_always("Escolha pelo número; grava só após confirmar.")
@@ -776,10 +760,10 @@ def _preferencias(cfg_file: str, como_json: bool) -> int:
             escolha = input("Opção: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             ui.emit_always("Preferências canceladas; nada foi alterado.")
-            return 0
+            return None
         if escolha in {"q", "sair"}:
             ui.emit_always("Preferências canceladas; nada foi alterado.")
-            return 0
+            return None
         if escolha == "0":
             break
         if not escolha.isdigit() or not 1 <= int(escolha) <= len(_PREFERENCIAS):
@@ -798,10 +782,10 @@ def _preferencias(cfg_file: str, como_json: bool) -> int:
             resposta = input("Escolha: ").strip().lower()
         except (EOFError, KeyboardInterrupt):
             ui.emit_always("Preferências canceladas; nada foi alterado.")
-            return 0
+            return None
         if resposta in {"q", "sair"}:
             ui.emit_always("Preferências canceladas; nada foi alterado.")
-            return 0
+            return None
         if resposta == "0" or not resposta:
             continue
         if not resposta.isdigit() or not 1 <= int(resposta) <= len(item["opcoes"]):
@@ -813,7 +797,7 @@ def _preferencias(cfg_file: str, como_json: bool) -> int:
 
     if not pendentes:
         ui.emit_always("Nenhuma preferência foi alterada.")
-        return 0
+        return {}
 
     ui.emit_always("")
     ui.emit_always("Alterações selecionadas:")
@@ -826,18 +810,25 @@ def _preferencias(cfg_file: str, como_json: bool) -> int:
         confirmar = ""
     if confirmar not in {"s", "sim", "y", "yes"}:
         ui.emit_always("Preferências não gravadas.")
-        return 0
+        return None
+
+    return pendentes
+
+
+def _gravar_preferencias(cfg_file: str, pendentes: dict[str, str]) -> str | None:
+    """Valida e grava em lote; chamada apenas após confirmação explícita."""
+    import configparser
+
+    from ultra_core.configuracao import (
+        ErroConfig,
+        definir_no_texto,
+        gravar_texto,
+        validar_valor,
+    )
+
+    from tidal_dl.configuracao.settings import CHAVES_EXTRAS, SECTION
 
     try:
-        import configparser
-
-        from ultra_core.configuracao import (
-            ErroConfig,
-            definir_no_texto,
-            gravar_texto,
-            validar_valor,
-        )
-
         if os.path.isfile(cfg_file):
             with open(cfg_file, encoding="utf-8") as arquivo:
                 texto = arquivo.read()
@@ -848,23 +839,70 @@ def _preferencias(cfg_file: str, como_json: bool) -> int:
         cfg = configparser.ConfigParser(interpolation=None)
         cfg.read_string(texto)
         secao = SECTION if cfg.has_section(SECTION) else "DEFAULT"
-        for item in itens_pendentes:
+        for item in _PREFERENCIAS:
             chave = item["chave"]
+            if chave not in pendentes:
+                continue
             valor = pendentes[chave]
             validar_valor(chave, valor, extras=CHAVES_EXTRAS)
             texto, _ = definir_no_texto(texto, secao, chave, valor, criar=True)
         gravar_texto(cfg_file, texto)
     except (ErroConfig, OSError, configparser.Error) as exc:
-        ui.error(f"Não alterei nada: {exc}")
-        return 1
+        return str(exc)
+    return None
 
-    # Igual ao qobuz: painel PREFERÊNCIAS SALVAS, sem linhas soltas.
+
+def _emitir_preferencias_salvas(cfg_file: str, pendentes: dict[str, str]) -> None:
     painel = ui.painel("PREFERÊNCIAS SALVAS")
     painel.kv("Arquivo", cfg_file)
-    painel.kv("Opções alteradas", str(len(itens_pendentes)))
-    for item in itens_pendentes:
-        painel.kv(item["rotulo"], _rotulo_preferencia(item, pendentes[item["chave"]]))
+    painel.kv("Opções alteradas", str(len(pendentes)))
+    for item in _PREFERENCIAS:
+        chave = item["chave"]
+        if chave in pendentes:
+            painel.kv(item["rotulo"], _rotulo_preferencia(item, pendentes[chave]))
     painel.emit()
+
+
+def _preferencias(cfg_file: str, como_json: bool) -> int:
+    """Caminho síncrono mantido para consumidores internos e testes."""
+    if como_json:
+        ui.error("A ação preferencias é interativa e não aceita --json.")
+        return 1
+    try:
+        valores = _carregar_valores_preferencias(cfg_file)
+    except ConfigError as exc:
+        ui.error(f"Configuração inválida; nada foi alterado: {exc}")
+        return 1
+    pendentes = _menu_preferencias(valores)
+    if not pendentes:
+        return 0
+    erro = _gravar_preferencias(cfg_file, pendentes)
+    if erro:
+        ui.error(f"Não alterei nada: {erro}")
+        return 1
+    _emitir_preferencias_salvas(cfg_file, pendentes)
+    return 0
+
+
+async def _preferencias_async(cfg_file: str, como_json: bool) -> int:
+    """Mantém input no thread principal e faz leitura/gravação fora do loop."""
+    if como_json:
+        ui.error("A ação preferencias é interativa e não aceita --json.")
+        return 1
+    try:
+        valores = await executores.rodar("scan", _carregar_valores_preferencias, cfg_file)
+    except ConfigError as exc:
+        ui.error(f"Configuração inválida; nada foi alterado: {exc}")
+        return 1
+    # async-audit: accept[async-bloqueio-indireto] — terminal input fica na thread principal para Ctrl+C.
+    pendentes = _menu_preferencias(valores)
+    if not pendentes:
+        return 0
+    erro = await executores.rodar_concluindo("escrita", _gravar_preferencias, cfg_file, pendentes)
+    if erro:
+        ui.error(f"Não alterei nada: {erro}")
+        return 1
+    _emitir_preferencias_salvas(cfg_file, pendentes)
     return 0
 
 
@@ -1038,7 +1076,13 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
 
 async def cmd_config(args, paths: dict, http=None) -> int:
     """`config`: ações scriptáveis ou o assistente de 6 etapas (reset)."""
-    acao_rc = _cmd_config_acao(args, paths)
+    if (
+        getattr(args, "acao", None) == "preferencias"
+        and not getattr(args, "show", False)
+        and not getattr(args, "reset", False)
+    ):
+        return await _preferencias_async(paths["config_file"], bool(getattr(args, "json", False)))
+    acao_rc = await executores.rodar_concluindo("escrita", _cmd_config_acao, args, paths)
     if acao_rc is not None:
         return acao_rc
     # Assistente (reset): confirma antes de sobrescrever um config
@@ -2746,7 +2790,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # confirmação, igual ao qobuz-dl-ultra -- é reversível, só perde o dedup).
     if getattr(args, "purge", False):
         try:
-            os.remove(paths["tidal_db"])
+            await executores.rodar("escrita", os.remove, paths["tidal_db"])
             ui.ok("O banco de dados de downloads foi apagado.")
         except FileNotFoundError:
             ui.info("Não havia banco de dados para apagar.")
