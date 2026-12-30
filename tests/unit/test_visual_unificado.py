@@ -126,9 +126,12 @@ def test_tags_dry_run_desenho_unico(tmp_path, capsys):
     assert "SIMULAÇÃO" in out
     # Legenda de cores e bloco por faixa com respiro (sem [+]/[-] antes do índice no tags).
     assert "Legenda das cores:" in out
-    assert "[1/2]" in out and "[+] [1/2]" not in out
-    assert "[2/2]" in out and "[-] [2/2]" not in out and "[+] [2/2]" not in out
-    assert "\n\n[1/2]" in out or "\n\n[2/2]" in out
+    # Cabeçalho no início, um respiro antes e um depois do painel.
+    assert out.startswith("\n╭─ TAGS RETROATIVAS ")
+    assert "╯\n\n Legenda das cores:" in out
+    assert "[01/02]" in out and "[+] [01/02]" not in out
+    assert "[02/02]" in out and "[-] [02/02]" not in out and "[+] [02/02]" not in out
+    assert "\n\n[01/02]" in out or "\n\n[02/02]" in out
     # Diff por campo do desenho único.
     assert "~ ARTIST:" in out
     assert "- 'A, B'" in out

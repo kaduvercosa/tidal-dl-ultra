@@ -173,7 +173,7 @@ def test_tags_retagueia_pela_api_preservando_o_resto(tmp_path, capsys):
     assert lidas["LYRICS"] == ["[00:01.00] letra guardada"]
     assert "Qualidade: FLAC 16-bit" in lidas["COMMENT"][0]
     out = capsys.readouterr().out
-    assert "Pela API" in out and "TITLE:" in out
+    assert "• Pela API" not in out and "TITLE:" in out  # resumo sem o extra API
 
 
 def test_tags_so_com_album_casa_numero_e_sem_id_normaliza(tmp_path, capsys):

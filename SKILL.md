@@ -241,20 +241,26 @@ Versão do pacote: `0.6.1` (declarada no código, publicada no PyPI em 2026-12-2
   parcial preserva o total gravado); capa, letras, ReplayGain de
   álbum, COMMENT existente por slot (qualidade entregue; ganha links
   que faltam em 04/05 e força a ordem canônica mesmo só reordenando)
-  e vocabulário alheio são preservados. Exibição agrupada por
-  álbum (desenho aprovado 2026-12-23, painel ÁLBUM do qobuz sem
-  intercalar): `_pre_varredura` lê os IDs gravados e resolve a faixa
-  pela API (cache `_CacheAlbuns` com trava por chave, faixa
-  reaproveitada no processamento), grupos na ordem de primeira
-  aparição e disco/faixa dentro, pool paralelo bufferizando até
-  fechar cada álbum (`emitir_grupos_prontos`), painel uma vez
-  (Título/Artista/Tipo/Faixas N de M/Gênero+fonte/Capa reaproveitada
-  com aviso único; estreito <60 painel curto), posição
-  `[01/12]`/`[CD1 01/10]`, grupo final `SEM ID DO TIDAL`, erro vira
-  bloco vermelho dentro do álbum, `--limit` corta antes de agrupar e
-  o resumo ganha Álbuns + gênero posto por fonte. Sem API
-  (`--offline`/sem login) não há painel nem busca, só a ordem
-  agrupada. Gênero posto de verdade (padrão e `--tags-only`):
+  e vocabulário alheio são preservados. Exibição em streaming
+  (desenho aprovado em vídeo 2026-12-29, igual nos três programas;
+  master não lançada, PyPI 0.6.1): cabeçalho com respiro 1/1,
+  `_pre_varredura` lê os IDs gravados e resolve a faixa pela API
+  (cache `_CacheAlbuns` com trava por chave, faixa reaproveitada no
+  processamento) só p/ índice/grupo (primeira aparição, disco/faixa
+  dentro), scan da pasta fora do loop (pool de scan) e bloco de cada
+  arquivo com flush ao concluir -- também com API, sem esperar o
+  álbum fechar -- na ordem de conclusão do pool (`--max-workers`),
+  emissão serializada (`emitir_item`), índice `[03/16]` sem posição
+  no título, painel ÁLBUM/`SEM ID DO TIDAL` uma vez junto do primeiro
+  item do grupo (Título/Artista/Tipo/Faixas N de M/Gênero+fonte/Capa
+  reaproveitada com aviso único; estreito <60 painel curto), erro sem
+  caminho, atenção amarela sem ID/capa não achada, linha viva
+  `_VivaTags` só após 5 s sem bloco (etapa/provedor/tempo/teto, some
+  no bloco, sem permanente; vigia de demora desligado no comando),
+  `--quiet`/Atalho/JSON sem apresentação nem viva, resumo enxuto sem
+  Álbuns/API/Gênero/Campos/Capas e cabeçalho sem Letras, `--limit`
+  corta antes de agrupar. Sem API (`--offline`/sem login) não há
+  painel nem busca. Gênero posto de verdade (padrão e `--tags-only`):
   `GenreLookup.resolver` na cadeia faixa Tidal -> álbum Tidal ->
   Apple devolve `(gêneros, fonte)`, vários sem repetir
   (`generos_validos` quebra `"Rock, Pop"` e tira sentinela incl.
@@ -732,6 +738,7 @@ ReplayGain local no consumidor TIDAL desta fatia.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-29 | **`tags` em streaming (master não lançada; PyPI 0.6.1):** desenho aprovado em vídeo igual nos três -- cabeçalho respiro 1/1, bloco com flush ao concluir (API inclusive, sem esperar álbum fechar), ordem de conclusão do `--max-workers` serializada, índice `[03/16]` sem posição no título, painel ÁLBUM/`SEM ID DO TIDAL` no primeiro item do grupo, erro sem caminho, atenção amarela sem ID/capa não achada, scan fora do loop, viva `_VivaTags` só 5 s sem bloco (etapa/provedor/tempo/teto, some no bloco, sem permanente, vigia geral desligado no comando), quiet/Atalho/JSON limpos, 40 colunas, accent só rótulo, resumo sem Álbuns/API/Gênero/Campos/Capas e cabeçalho sem Letras; gravação/gênero/capa/COMMENT/undo intactos, ultra-core intacto; testes novos em `test_tags_streaming.py`, sem tag/release/PyPI/wiki, aparelho pendente | `tidal_dl/tags/tags_cmd.py`, `tests/unit/test_tags_streaming.py`, `tests/unit/test_retro_tags_album_genero.py`, README/CHANGELOG/SKILL/skills/docs/wiki-fonte |
 | 2026-12-29 | **TITLESORT/ALBUMSORT exatos (master não lançada; PyPI 0.6.1):** cópia exata de TITLE/ALBUM sem código ("Die" não vira artigo) em download/fila/retry/delegado/Atalho/force/tag-only, existente completado (falta ordenação), vídeo MP4 sonm/soal e tags API+local/offline FLAC/MP3 TSOT/TSOA/M4A sonm/soal; legado TXXX/freeform migrado/removido, idempotente, vazio nunca apaga, toggle de título remove sort, ARTISTSORT/ALBUMARTISTSORT inalterados, dry-run/undo/checkpoint geração sort-exato, covers-only/lyrics/organize sem regravar sort, sem visual novo; 29 testes novos em `test_titlesort_albumsort_exatos.py`, sem tag/release/PyPI/wiki, aparelho pendente | `tidal_dl/tags/metadata.py`, `tidal_dl/tags/tags_cmd.py`, `tidal_dl/tags/retro_journal.py`, `tidal_dl/downloads/downloader.py`, `tidal_dl/auxiliares/inspect_cmd.py`, `tests/unit/test_titlesort_albumsort_exatos.py`, README/CHANGELOG/SKILL/skills/docs/wiki-fonte |
 | 2026-12-28 | **Modelo ci-colavel ressincronizado (send-mail v25, sem lançamento):** Dependabot PR #188 subiu `dawidd6/action-send-mail` v24→v25 só no ativo `canary.yaml` e o pós-merge (Tests/cross-platform) ficou vermelho no teste byte a byte; modelo `docs/ci-colavel/canary.yaml` ressincronizado com o ativo, única divergência dos 12, teste intacto; PyPI segue 0.6.1, sem tag/release/PyPI/wiki | `docs/ci-colavel/canary.yaml`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-27 | **Linhas de demora concisas (master não lançada; PyPI 0.6.1):** formato do ultra-core PR #91/deezer PR #38 na cópia local — `[*] 2 esperas: MusicBrainz · 17s`, sem repetir etapa/provedor/título/tempo, 79/60/48/40/37 células sem última coluna, segmentos inteiros (motivo/tentativa caem, etapa/provedor/tempo ficam), bytes fluindo sem fantasma e stall some ao retomar (pipe/JSON inclusive), flush, viva limpa antes de permanente via fachada `ui` e some ao terminar, accent só no rótulo, postfix `sem dados · Xs`; preservadas correções locais (desligado sem evento, resumo quiet ≥60 s, postfix por superfície, heartbeat só Atalho, tela Atalho `tenta N/M`); ampliação “concisos todos”: flag ≤72, comando home ≤72, description ≤100, home/ajuda sem estourar 79/60/48/40/37, avisos de todos os modos encurtados motivo+ação, teto em teste; sem tag/release/PyPI/wiki, aparelho pendente | `tidal_dl/auxiliares/demora.py`, `tidal_dl/ui/__init__.py`, `tidal_dl/auxiliares/atalho.py`, `tidal_dl/auxiliares/assistente.py`, `tests/unit/test_demora.py`, README/CHANGELOG/skills |

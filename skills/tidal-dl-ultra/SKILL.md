@@ -89,6 +89,15 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   flag ≤72, comando da home ≤72, `description` ≤100, avisos de todos
   os modos curtos (motivo+ação), home/ajuda sem estourar 37 células;
   teto travado em `test_ajuda_inventario.py`, não afrouxar p/ texto novo.
+- **`tags` em streaming** (master não lançada; PyPI 0.6.1): bloco com
+  flush ao concluir cada arquivo, também com API, na ordem de
+  conclusão do `--max-workers` (emissão serializada, índice
+  `[03/16]`, sem posição no título), painel ÁLBUM/`SEM ID DO TIDAL`
+  uma vez no primeiro item do grupo, cabeçalho com respiro 1/1, scan
+  fora do loop, linha viva só após 5 s sem bloco
+  (etapa/provedor/tempo/teto, some no bloco, sem permanente),
+  quiet/Atalho/JSON limpos, atenção amarela sem ID/capa não achada e
+  resumo sem Álbuns/API/Gênero/Campos/Capas.
 - **Canário** igual ao do qobuz, sem pedir `user_id`/`access_token`:
   caminho padrão sem conta nem secrets de sessão, camada com sessão
   opcional que pula sem sessão; nunca imprimir token.
