@@ -2523,6 +2523,41 @@ class Downloader:
         except Exception:
             logger.debug("Capa antes do áudio falhou", exc_info=True)
 
+    @staticmethod
+    def _rotulo_origem_capa(cover_source: Optional[str]) -> str:
+        """Origem da capa na tela, igual ao qobuz (tag guarda Apple/iTunes)."""
+        if cover_source == COVER_SOURCE_APPLE:
+            return "Apple (HQ)"
+        return str(cover_source or COVER_SOURCE_TIDAL)
+
+    def _anunciar_cover_existente(self) -> None:
+        """Linha única do ``cover.jpg`` que já estava na pasta (qobuz)."""
+        if self.settings.save_cover_file:
+            ui.skip("Pulando cover art: cover.jpg (Já baixado)")
+
+    async def _completar_cover_sol_existente(
+        self, pasta: str, album: Album, track: Optional[Track] = None
+    ) -> None:
+        """``cover.jpg`` do álbum já existente: completa ou nomeia, 1 vez.
+
+        Álbum/faixa que o banco pula não passava pelo finalizador da
+        capa: faltando o solto, ele nunca entrava; existindo, nenhuma
+        linha dizia isso (foto do single pela fila). Existente nunca
+        é sobrescrito (pode ser personalizado) nem ganha origem
+        inventada; faltando, busca única e ``Capa salva`` com a
+        origem real (fallback Tidal nomeado). Só o destino solto:
+        capa embutida faltante é completada e nomeada pelo fluxo de
+        existente, sem anunciar como nova uma que já estava lá.
+        """
+        if not self.settings.save_cover_file:
+            return
+        if await executores.rodar("scan", os.path.exists, os.path.join(pasta, "cover.jpg")):
+            self._anunciar_cover_existente()
+            return
+        cover, cover_source = await self._capa_com_origem(album, self.settings.embedded_art_size, track=track)
+        tarefa = asyncio.ensure_future(asyncio.sleep(0, result=(cover, cover_source)))
+        await self._finalizar_capa(tarefa, album, pasta_cover=pasta)
+
     async def _finalizar_capa(
         self,
         tarefa: asyncio.Task,
@@ -2530,20 +2565,64 @@ class Downloader:
         *,
         pasta_cover: Optional[str] = None,
         aviso_reuso: str = "",
+        anunciar: bool = True,
     ) -> None:
-        """Fecha a capa do álbum em paralelo com os downloads.
+        """Fecha a capa do álbum e anuncia o desfecho uma vez só.
 
         Espera a busca única, grava o ``cover.jpg`` solto (regra única:
-        existente/personalizado fica) e avisa o reuso uma vez só, com a
-        origem real. Quem chama aguarda esta tarefa antes da largada
-        do áudio (capa primeiro, com prazo) e de novo antes de
-        renomear a pasta/resumir, p/ o ``cover.jpg`` acompanhar.
+        existente/personalizado fica) e diz o que houve antes do
+        áudio e acima do booklet, em todo caminho (álbum, faixa
+        avulsa, playlist, fila, retry, delegado, sequencial e
+        paralelo -- todos caem aqui): ``Capa salva   cover.jpg ·
+        Apple (HQ)``/``· Tidal`` quando gravou agora, ``Pulando
+        cover art: cover.jpg (Já baixado)`` quando já existia (sem
+        origem inventada p/ arquivo de outra rodada), ``Capa
+        embutida · <origem>`` quando só embute (``save_cover_file``
+        desligado ou playlist comum, sem pasta do álbum p/ o solto)
+        e ``Pulando capa: nenhuma fonte disponível`` sem capa.
+        ``aviso_reuso`` (playlist comum/vídeos) substitui a linha do
+        solto, nunca soma com ela: uma linha por álbum. Quem chama
+        aguarda esta tarefa antes da largada do áudio (capa
+        primeiro, com prazo) e de novo antes de renomear a
+        pasta/resumir, p/ o ``cover.jpg`` acompanhar. No Atalho a
+        fachada ``ui`` suprime a linha (só o resumo total atravessa).
         """
         cover, cover_source = await self._aguardar_capa(tarefa)
-        if pasta_cover is not None and await self._salvar_cover_sol(pasta_cover, album, cover, cover_source):
-            ui.ok(f"Capa salva   cover.jpg · {cover_source or 'Tidal'}")
-        if cover and aviso_reuso:
-            ui.ok(aviso_reuso.format(origem=cover_source or "Tidal"))
+        if not (self.settings.save_cover_file or self.settings.embed_art):
+            return
+
+        def _ok(mensagem: str) -> None:
+            if anunciar:
+                ui.ok(mensagem)
+
+        def _skip(mensagem: str) -> None:
+            if anunciar:
+                ui.skip(mensagem)
+
+        origem = self._rotulo_origem_capa(cover_source)
+        if pasta_cover is not None and self.settings.save_cover_file:
+            destino = os.path.join(pasta_cover, "cover.jpg")
+            if await self._salvar_cover_sol(pasta_cover, album, cover, cover_source):
+                _ok(f"Capa salva   cover.jpg · {origem}")
+            elif await executores.rodar("scan", os.path.exists, destino):
+                _skip("Pulando cover art: cover.jpg (Já baixado)")
+            elif cover and self.settings.embed_art:
+                # Solto não gravou (falha já avisada uma vez por
+                # destino em _salvar_cover_sol): a embutida é o
+                # desfecho real, nomeado sem repetir o erro.
+                _ok(f"Capa embutida · {origem}")
+            elif not cover:
+                _skip("Pulando capa: nenhuma fonte disponível")
+            return
+        if aviso_reuso:
+            if cover:
+                _ok(aviso_reuso.replace("{origem}", origem))
+            else:
+                _skip("Pulando capa: nenhuma fonte disponível")
+        elif cover and self.settings.embed_art:
+            _ok(f"Capa embutida · {origem}")
+        elif not cover:
+            _skip("Pulando capa: nenhuma fonte disponível")
 
     async def _cover(self, album: Album, tamanho: Any = None) -> Optional[bytes]:
         """Capa no tamanho pedido (``embedded_art_size``/``saved_art_size``).
@@ -5790,9 +5869,9 @@ class Downloader:
                 completo=False,
             )
             return result
-        # Capa do álbum buscada 1x e reutilizada nos vídeos (tags),
-        # em tarefa de fundo: a largada dos vídeos não espera a capa;
-        # cada vídeo só a aguarda nas tags. cover.jpg solto, quando
+        # Capa do álbum buscada 1x e reutilizada nos vídeos (tags);
+        # a largada espera o finalizador com prazo (capa primeiro,
+        # linha única antes dos vídeos). cover.jpg solto, quando
         # pedido, vai p/ a pasta de vídeos -- nunca p/ a de áudio
         # (existente/personalizado fica, regra única).
         cover = None
@@ -5807,7 +5886,6 @@ class Downloader:
                     capa_tarefa,
                     album,
                     pasta_cover=video_dir,
-                    aviso_reuso="Capa do álbum reutilizada nos vídeos · {origem}",
                 )
             )
         jobs = []
@@ -5855,6 +5933,7 @@ class Downloader:
         inicio = time.monotonic()
         try:
             with progress.sigint_guard():
+                await self._aguardar_capa_antes_audio(capa_finalizador, album)
                 feitos = await self._rodar_jobs(jobs, _executar_job)
         except BaseException:
             progress.abort_event.set()
@@ -6053,6 +6132,7 @@ class Downloader:
                 linhas_completude: list[str] = []
                 if os.path.isdir(pasta_prev):
                     result.folder = pasta_prev
+                    await self._completar_cover_sol_existente(pasta_prev, album)
                     await self._salvar_canvas(pasta_prev, album)
                     # Existente no banco não prova completude: capa/
                     # letra que faltam entram agora, sem rebaixar.
@@ -6362,8 +6442,6 @@ class Downloader:
                     capa_tarefa,
                     album,
                     pasta_cover=work,
-                    # Álbum com áudio: só "Capa salva", como no qobuz.
-                    aviso_reuso="Capa do álbum reutilizada nos vídeos · {origem}" if so_videos else "",
                 )
             )
         # Jobs como partial (descritor), não coroutine: o pool só
@@ -6500,6 +6578,8 @@ class Downloader:
                     # espera da capa deixa [INCOMPLETE] p/ o retry,
                     # nunca [IN PROGRESS] invisível (devin PR #184).
                     await self._aguardar_capa_antes_audio(capa_finalizador, album)
+                    if capa_finalizador is None and cover_existe:
+                        self._anunciar_cover_existente()
                 if booklet_gerado:
                     # Capa primeira, acima do booklet, antes dos áudios.
                     self._anunciar_booklet(album, work)
@@ -6877,6 +6957,7 @@ class Downloader:
                     )
                 )
                 if pasta_album and await executores.rodar("scan", os.path.isdir, pasta_album):
+                    await self._completar_cover_sol_existente(pasta_album, album, track)
                     await self._salvar_canvas(pasta_album, album)
                 ui.skip(f"Pulando: {track.artist_names} - {track.full_title} (já existe: {previous})")
                 if previous_is_file:
@@ -6963,10 +7044,9 @@ class Downloader:
             numeracao_tarefa = asyncio.ensure_future(self._numeracao_tag(track, album))
             # cover.jpg solta também na faixa avulsa (save_cover_file),
             # na raiz da pasta do álbum, pela regra única (existente
-            # fica; EPERM vira aviso, não derruba a faixa).
-            capa_finalizador = asyncio.ensure_future(
-                self._finalizar_capa(capa_tarefa, album, pasta_cover=folder)
-            )
+            # fica; EPERM vira aviso, não derruba a faixa). O
+            # finalizador nasce depois do painel, p/ a linha da capa
+            # sair entre o painel e o áudio, nunca antes dele.
         # Faixa única: sonda o playback ANTES do cabeçalho (1 chamada,
         # reaproveitada no download -- sem baixar/sondar 2x) e mostra a
         # qualidade real quando conhecida. Já-existe não sonda: vale o
@@ -7035,8 +7115,15 @@ class Downloader:
             ui.warn(_aviso_fallback(track.full_title, frm, to))
         events.lancamento_iniciado(folder, "track", track.full_title, track.artist_names, track.id, 1)
 
-        if not existente or self.settings.verify_after_download:
+        if capa_tarefa is not None:
+            capa_finalizador = asyncio.ensure_future(
+                self._finalizar_capa(capa_tarefa, album, pasta_cover=folder)
+            )
+            # Existente com cover.jpg faltando também espera: a linha
+            # da capa sai antes do "Pulando" da faixa, uma vez só.
             await self._aguardar_capa_antes_audio(capa_finalizador, album)
+        elif cover_existe:
+            self._anunciar_cover_existente()
         inicio = time.monotonic()
         with progress.sigint_guard():
             single = await self._download_one_com_report(
@@ -7062,6 +7149,7 @@ class Downloader:
                 stream_pronto=stream_pronto,
                 fallback_pronto=fallback_pronto,
                 erro_stream=erro_stream,
+                mostrar_capa=False,
                 capa_tarefa=capa_tarefa,
                 tarefas_pre_tags=(genero_tarefa,) if genero_tarefa is not None else (),
                 numeracao_tarefa=numeracao_tarefa,
@@ -7349,6 +7437,10 @@ class Downloader:
         # Liberação do áudio por álbum: prazo e aviso uma vez só,
         # mesmo com faixas chegando à espera em momentos diferentes.
         capas_liberacao: dict[Any, asyncio.Task] = {}
+        # Linha da capa reivindicada 1x por álbum: faixa existente
+        # (cover.jpg já lá) e finalizador de faixa faltante não
+        # anunciam duas vezes, em qualquer ordem no paralelo.
+        capas_anunciadas: set[Any] = set()
 
         async def _one(index: int, item: Track) -> TrackResult:
             album = await self._album_for(item)
@@ -7425,17 +7517,21 @@ class Downloader:
                 if album.id not in capas_finalizadores:
                     # Finalizador único do álbum: cover.jpg (só
                     # --playlist-as-albums; existente/personalizado
-                    # fica) e aviso de reuso uma vez, quando a capa
-                    # chega -- em paralelo com os downloads.
+                    # fica) e linha da capa uma vez, antes do áudio.
+                    anunciar_capa = album.id not in capas_anunciadas
+                    capas_anunciadas.add(album.id)
                     capas_finalizadores[album.id] = asyncio.ensure_future(
                         self._finalizar_capa(
                             tarefa_capa,
                             album,
+                            anunciar=anunciar_capa,
                             pasta_cover=pasta_album if como_albuns else None,
                             aviso_reuso=(
-                                f"Capa reutilizada do álbum {album.full_title} · {{origem}}"
+                                ""
+                                if como_albuns
+                                else f"Capa reutilizada do álbum {album.full_title} · {{origem}}"
                                 if len(grupo) > 1
-                                else ""
+                                else f"Capa do álbum {album.full_title} · {{origem}}"
                             ),
                         )
                     )
@@ -7449,6 +7545,14 @@ class Downloader:
                 numeracao_tarefa = None
                 cover, cover_source = None, COVER_SOURCE_TIDAL
                 numero_continuo, total_tag = None, None
+                if (
+                    como_albuns
+                    and self.settings.save_cover_file
+                    and cover_existe
+                    and album.id not in capas_anunciadas
+                ):
+                    capas_anunciadas.add(album.id)
+                    self._anunciar_cover_existente()
             if precisa_capa:
                 # Capa do álbum primeiro: liberação compartilhada
                 # por álbum (prazo/aviso únicos; faixa seguinte não
@@ -7473,7 +7577,7 @@ class Downloader:
                 indice=ui.format_index(index, total),
                 titulo=titulo,
                 cover_source=cover_source,
-                mostrar_capa=len(grupos_album.get(item.album_id) or [item]) <= 1,
+                mostrar_capa=False,
                 numero_continuo=numero_continuo,
                 total_tag=total_tag,
                 report_pasta=folder,
@@ -8434,16 +8538,13 @@ class Downloader:
                 completo=False,
             )
             return result
-        # Capa do álbum em tarefa de fundo: cabeçalho e download do
-        # vídeo não esperam; só as tags aguardam a busca única.
+        # Busca da capa em fundo já; o finalizador (linha única)
+        # nasce depois do painel e a largada o espera com prazo.
         cover = None
         capa_tarefa: Optional[asyncio.Task] = None
         capa_finalizador: Optional[asyncio.Task] = None
         if album is not None:
             capa_tarefa = asyncio.ensure_future(self._capa_com_origem(album, self.settings.embedded_art_size))
-            capa_finalizador = asyncio.ensure_future(
-                self._finalizar_capa(capa_tarefa, album, pasta_cover=video_dir)
-            )
         mode = self._configure_mode(1)
         linhas_cabecalho = [
             ("Título", video.full_title),
@@ -8470,6 +8571,11 @@ class Downloader:
         # Vídeo avulso também sob o guard: limpa abort_event de uma
         # operação anterior no mesmo processo (fila) e instala o
         # handler de Ctrl+C, como álbum/faixa/playlist já faziam.
+        if album is not None and capa_tarefa is not None:
+            capa_finalizador = asyncio.ensure_future(
+                self._finalizar_capa(capa_tarefa, album, pasta_cover=video_dir)
+            )
+            await self._aguardar_capa_antes_audio(capa_finalizador, album)
         with progress.sigint_guard():
             track_result = await self._download_video_one(
                 video,
