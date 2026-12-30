@@ -259,6 +259,81 @@ def test_cancelamento_durante_fechamento_deixa_album_recuperavel(tmp_path, monke
         progress.abort_event.clear()
 
 
+def test_cancelamento_durante_primeira_sentinela_espera_escrita_antes_do_rename(tmp_path, monkeypatch):
+    import threading
+
+    from tidal_dl import progress
+
+    sc = Scenario(tmp_path, tracks=1)
+    dl = sc.downloader()
+    iniciou = threading.Event()
+    liberar = threading.Event()
+    escrever_original = sentinel.write_sentinel
+    primeira = True
+
+    def atrasar_primeira_escrita(folder, payload):
+        nonlocal primeira
+        if primeira:
+            primeira = False
+            iniciou.set()
+            assert liberar.wait(timeout=5)
+        escrever_original(folder, payload)
+
+    monkeypatch.setattr(sentinel, "write_sentinel", atrasar_primeira_escrita)
+
+    async def cenario():
+        task = asyncio.create_task(dl.download_album(10))
+        assert await asyncio.to_thread(iniciou.wait, 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        liberar.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    try:
+        run(cenario())
+        pastas = [raiz for raiz, _dirs, nomes in os.walk(sc.dir) if ".streamrip.json" in nomes]
+        assert pastas
+        assert os.path.basename(pastas[0]).startswith("[INCOMPLETE] ")
+        assert sentinel.has_sentinel(pastas[0])
+    finally:
+        liberar.set()
+        progress.abort_event.clear()
+
+
+def test_sentinela_parcial_multidisco_nao_confunde_numeros_iguais(tmp_path, monkeypatch):
+    from tidal_dl.downloads import downloader as downloader_mod
+
+    sc = Scenario(tmp_path)
+    dl = sc.downloader()
+    pasta = tmp_path / "album"
+    (pasta / "CD 01").mkdir(parents=True)
+    (pasta / "CD 02").mkdir()
+    primeiro = pasta / "CD 01" / "01. Primeiro.flac"
+    primeiro.write_bytes(b"audio")
+    (pasta / "CD 02" / "01. Segundo.flac").write_bytes(b"audio")
+    payload = {
+        "source": "tidal",
+        "tracks": [
+            {"id": "101", "number": "01", "disc": 1, "disc_total": 2, "success": False},
+            {"id": "202", "number": "01", "disc": 2, "disc_total": 2, "success": False},
+        ],
+    }
+    gravado = {}
+    monkeypatch.setattr(downloader_mod.sentinel, "read_sentinel", lambda _folder: payload)
+    monkeypatch.setattr(
+        downloader_mod.sentinel, "write_sentinel", lambda _folder, dados: gravado.update(dados)
+    )
+    monkeypatch.setattr(dl, "_identidade", lambda caminho: "101" if caminho == str(primeiro) else "")
+    monkeypatch.setattr(downloader_mod, "sondar_qualidade", lambda _caminho: None)
+
+    dl._sentinela_parcial(str(pasta), downloader_mod.AgregadoQualidade())
+
+    assert [faixa["success"] for faixa in gravado["tracks"]] == [True, False]
+    assert gravado["tracks_downloaded"] == 1
+
+
 def test_fallback_de_qualidade_quando_protegido(tmp_path):
     sc = Scenario(tmp_path)
     sc.protected = {(1, "HI_RES_LOSSLESS"), (1, "HI_RES")}

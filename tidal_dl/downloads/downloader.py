@@ -3582,25 +3582,47 @@ class Downloader:
     def _sentinela_parcial(self, pasta: str, agregado: AgregadoQualidade) -> None:
         """Erro fatal no meio: sentinela marca as faixas já no disco.
 
-        Sem os TrackResult (a exceção os levou), o sucesso de cada
-        faixa é o arquivo de áudio presente (número no nome) e a
-        qualidade é o probe dele -- o retry repete só as pendentes.
+        Sem os TrackResult (a exceção os levou), identifica faixas pela
+        tag TIDALTRACKID. O nome/número é fallback apenas em álbum de
+        disco único: em multi-disco, números repetem e nomes podem
+        incluir o disco no prefixo, então um arquivo não prova sucesso
+        de outra faixa. A qualidade vem do probe do áudio identificado.
         """
         if not getattr(self.settings, "write_sentinel", True):
             return
         payload = sentinel.read_sentinel(pasta)
         if not payload or payload.get("source") != "tidal":
             return
-        arquivos: dict[str, str] = {}
+        arquivos_por_id: dict[str, str] = {}
+        arquivos_por_numero: dict[str, str] = {}
         for raiz, _dirs, nomes in os.walk(pasta):
             for nome in nomes:
                 if nome.lower().endswith(AUDIO_EXTENSIONS):
-                    arquivos.setdefault(nome.split(".", 1)[0], os.path.join(raiz, nome))
+                    caminho = os.path.join(raiz, nome)
+                    identidade = self._identidade(caminho)
+                    if identidade:
+                        arquivos_por_id.setdefault(identidade, caminho)
+                    arquivos_por_numero.setdefault(nome.split(".", 1)[0], caminho)
+        faixas = [faixa for faixa in payload.get("tracks") or [] if isinstance(faixa, dict)]
+        multidisco = any(int(faixa.get("disc_total") or 1) > 1 for faixa in faixas)
+        contagem_numero: dict[str, int] = {}
+        for faixa in faixas:
+            numero = str(faixa.get("number") or "")
+            if numero:
+                contagem_numero[numero] = contagem_numero.get(numero, 0) + 1
         concluidas = 0
-        for faixa in payload.get("tracks") or []:
-            if not isinstance(faixa, dict):
-                continue
-            caminho = arquivos.get(str(faixa.get("number") or ""))
+        for faixa in faixas:
+            caminho = ""
+            caminho_salvo = faixa.get("path")
+            if isinstance(caminho_salvo, str) and caminho_salvo:
+                candidato = os.path.join(pasta, caminho_salvo)
+                if os.path.isfile(candidato) and candidato.lower().endswith(AUDIO_EXTENSIONS):
+                    caminho = candidato
+            if not caminho:
+                caminho = arquivos_por_id.get(str(faixa.get("id") or ""), "")
+            numero = str(faixa.get("number") or "")
+            if not caminho and not multidisco and numero and contagem_numero.get(numero) == 1:
+                caminho = arquivos_por_numero.get(numero, "")
             if caminho:
                 faixa["success"] = True
                 qualidade = sondar_qualidade(caminho)
@@ -6762,7 +6784,11 @@ class Downloader:
             # contagem e tier MIXED -- nunca 1ª faixa/mínimo disfarçado.
             quality=_qualidade_sentinela(agregado) if agregado.total else None,
         )
-        await executores.rodar("pos", sentinel.write_sentinel, folder, payload)
+        # A escrita síncrona continua na thread mesmo se a coroutine for
+        # cancelada. Esperar sua conclusão evita renomear `work` enquanto
+        # o worker ainda grava a sentinela no caminho antigo (retry sem
+        # .streamrip.json).
+        await executores.rodar_concluindo("pos", sentinel.write_sentinel, folder, payload)
 
     async def _record_album(
         self, album: Album, result: AlbumResult, final: str, *, complete: bool = True
