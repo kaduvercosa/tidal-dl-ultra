@@ -1457,8 +1457,10 @@ async def cmd_lyrics(
                     )
                     # MP3 com vários USLT: sem --force, a principal não
                     # é substituída (as outras versões ficam intactas).
-                    multi_uslt = bool(not force and existente_plana and getattr(info, "uslt_quadros", 0) > 1)
+                    multi_uslt = bool(not force and getattr(info, "uslt_quadros", 0) > 1)
                     if multi_uslt:
+                        # Vários USLT = outros idiomas: sem --force,
+                        # nenhuma conversão apaga quadro alheio.
                         upgrade_plana = False
                     upgrade_bilingue = bool(
                         synced
@@ -1466,6 +1468,7 @@ async def cmd_lyrics(
                         and lyrics.principal_bilingue_intercalada(synced)
                         and not lyrics.principal_bilingue_intercalada(info.lyrics_text)
                         and (humana or getattr(resultado, "local_existente", False))
+                        and not multi_uslt
                     )
                     conversao_palavra = bool(
                         synced
@@ -1473,6 +1476,7 @@ async def cmd_lyrics(
                         and lyrics.tem_sincronia_palavra(info.lyrics_text)
                         and not lyrics.tem_sincronia_palavra(synced)
                         and _preserva_traducao(info.lyrics_bilingual, marca_audio, resultado, humana)
+                        and not multi_uslt
                     )
                     escreve_lrc_embed = bool(
                         destinos

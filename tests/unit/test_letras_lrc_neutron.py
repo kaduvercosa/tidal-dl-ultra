@@ -310,3 +310,48 @@ def test_tags_retroativo_converte_campo_e_completa_sidecar(tmp_path):
     assert "olá" in (tmp_path / "a.lrc").read_text(encoding="utf-8")
     de_novo = processar_arquivo(path, dry_run=True, settings=settings)
     assert not any("LYRICS" in mudanca or ".lrc" in mudanca for mudanca in de_novo.mudancas)
+
+
+def test_mp3_multi_uslt_sem_force_nao_converte(tmp_path, monkeypatch):
+    """Devin #197: conversão não apaga USLT de outro idioma."""
+    from mutagen.id3 import ID3, TXXX, USLT
+
+    path = tmp_path / "a.mp3"
+    tags = ID3()
+    tags.add(USLT(encoding=3, lang="eng", desc="Manual", text=MONO))
+    tags.add(USLT(encoding=3, lang="por", desc="Manual", text=CAMPO))
+    tags.add(USLT(encoding=3, lang="spa", desc="Manual", text="[00:01.00]hola\n[00:02.00]mundo"))
+    tags.add(TXXX(encoding=3, desc="LYRICS-PT", text=CAMPO))
+    tags.add(TXXX(encoding=3, desc="LYRICS_LANG", text="en"))
+    tags.add(TXXX(encoding=3, desc="LYRICS_SOURCE", text="Manual"))
+    tags.save(str(path))
+    _BuscadorFalso.resultado = ly.ResultadoLetra()
+    _BuscadorFalso.chamadas = 0
+    monkeypatch.setattr("tidal_dl.letras.lyrics_cmd.lyrics.BuscadorLetras", _BuscadorFalso)
+    args = SimpleNamespace(
+        DIR=str(tmp_path),
+        dry_run=False,
+        limit=None,
+        max_workers=1,
+        resume=False,
+        incremental=False,
+        no_undo=False,
+        undo=None,
+        undo_list=False,
+        undo_force=False,
+        force=False,
+        lyrics_providers=None,
+    )
+    asyncio.run(
+        cmd_lyrics(
+            args,
+            directory=str(tmp_path),
+            settings=TidalDLSettings(max_workers=1),
+            journal_base=str(tmp_path / "cfg"),
+            http=object(),
+        )
+    )
+    depois = ID3(str(path))
+    textos = sorted(str(q.text) for q in depois.getall("USLT"))
+    assert any("hola" in t for t in textos)
+    assert any(t == MONO for t in textos)
