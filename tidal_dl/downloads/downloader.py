@@ -242,7 +242,7 @@ def _arquivo_ja_existe(pasta: str, destino: str, nome: str) -> bool:
 
 
 def _gravar_bytes_atomico(
-    pasta: str, destino: str, dados: bytes, nome: str, *, substituir: bool = False
+    pasta: str, destino: str, dados: bytes, nome: str, substituir: bool = False
 ) -> bool:
     """Grava ``dados`` em ``destino`` sem sobrescrever existente.
 
@@ -2724,7 +2724,7 @@ class Downloader:
                         destino,
                         cover_sol,
                         "cover.jpg",
-                        substituir=bool(getattr(self.settings, "force_download", False)),
+                        bool(getattr(self.settings, "force_download", False)),
                     ),
                 )
             except OSError as exc:
@@ -2895,7 +2895,7 @@ class Downloader:
                         destino,
                         dados,
                         "canvas.mp4",
-                        substituir=bool(getattr(self.settings, "force_download", False)),
+                        bool(getattr(self.settings, "force_download", False)),
                     ),
                 )
             except OSError as exc:
