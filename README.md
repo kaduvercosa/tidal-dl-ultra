@@ -4,7 +4,7 @@
 
 __Baixe músicas Lossless e Hi-Res do [Tidal](https://tidal.com/) direto do terminal — inclusive no iPhone/iPad com o [a-Shell](https://holzschu.github.io/a-Shell_iOS/).__
 
-> **Versões:** a versão atual é a **0.6.1** (2026-12-25, publicada no PyPI em 2026-12-25), sobre o `ultra-core>=0.10.6,<0.11` (pin final da coordenação ultra-core 0.10.6 (já no PyPI) → qobuz 2.8.3 → tidal 0.6.1, núcleo primeiro), reunindo as fatias posteriores à 0.6.0 (mix como coleção + handler de sinal, anel do Atalho cumulativo na rodada sem zerar entre links da fila/retry/delegado, progresso escalonado nome+etapa com provedor da letra e sincronia numa tela só, buffer ordenado por item com numeração geral no álbum misto 22 faixas + 5 vídeos a 1 s/tela, diff do COMMENT só com slots alterados e warnings próprios zerados no CI; ver [CHANGELOG](CHANGELOG.md)); quem instala do PyPI recebe a versão publicada lá (badge acima), quem usa a `master`/editável recebe esta. A [wiki](https://github.com/kaduvercosa/tidal-dl-ultra/wiki) descreve o conjunto, distinguindo PyPI × master quando importa.
+> **Versões:** **0.7.0 preparada na master em 2026-12-30, não lançada** (sem tag/release/PyPI/wiki publicada); quem instala do PyPI recebe **0.6.1** (2026-12-25). Pin `ultra-core>=0.10.6,<0.11` mantido (publicado: 0.10.8). Ver [CHANGELOG](CHANGELOG.md).
 
 Irmão do **qobuz-dl-ultra**: mesma organização de código, mesma pasta/nome de arquivo, mesmos marcadores `[IN PROGRESS]`/`[INCOMPLETE]`, mesmo catálogo local (`library.db`), scan, sync de favoritos e `doctor`. Uma biblioteca que mistura os dois serviços funciona com os dois programas.
 
@@ -445,3 +445,5 @@ Licença: GPL-3.0-or-later (ver `LICENSE`).
 - `--force` em todos os modos: sobrescreve pela config atual só com substituto válido; destrutivos exigem flag própria. Matriz completa em `docs/FORCE.md` (master não lançada; PyPI segue 0.6.1).
 
 - Todas as chaves do `config.ini` explicadas em `docs/CONFIGURACAO.md` (inventário testado); no programa: `config show/get/set/completar/preferencias`.
+
+- Versão 0.7.0 preparada na master em 2026-12-30, **não lançada** (sem tag/release/PyPI/wiki); PyPI segue 0.6.1.
