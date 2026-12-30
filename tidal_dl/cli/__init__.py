@@ -894,6 +894,7 @@ async def _preferencias_async(cfg_file: str, como_json: bool) -> int:
     except ConfigError as exc:
         ui.error(f"Configuração inválida; nada foi alterado: {exc}")
         return 1
+    # async-audit: accept[async-bloqueio-indireto] — terminal input fica na thread principal para Ctrl+C.
     pendentes = _menu_preferencias(valores)
     if not pendentes:
         return 0
