@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   auditoria:
-    uses: kaduvercosa/ultra-core/.github/workflows/auditoria-reutilizavel.yml@e2a5a60a773ccf3f112a5ce16d371d4b1c5d47c0
+    uses: kaduvercosa/ultra-core/.github/workflows/auditoria-reutilizavel.yml@e24c3103f59c17693c3eb3ae1c977d40ea286c6c
     with:
       python-version: "3.12"
       abrir-pr: true
