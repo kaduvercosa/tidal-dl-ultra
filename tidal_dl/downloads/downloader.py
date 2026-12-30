@@ -3836,13 +3836,18 @@ class Downloader:
                 for chave, sujo in self._indice_sujo.items()
                 if sujo and (folder is None or chave == os.path.abspath(folder))
             ]
-            lotes = []
-            for chave in pastas:
-                lotes.append((chave, dict(self._indice_cache.get(chave, {}))))
-                self._indice_sujo[chave] = 0
-        for chave, indice in lotes:
+        for chave in pastas:
             trava = self._indice_locks.setdefault(chave, asyncio.Lock())
             async with trava:
+                # Só snapshot depois da trava por pasta. Se duas bateladas
+                # capturarem antes dela, a segunda zera o dirty-count enquanto
+                # espera e a primeira pode reinstalar um mapa velho em memória.
+                with self._cache_lock:
+                    if not self._indice_sujo.get(chave):
+                        continue
+                    indice = dict(self._indice_cache.get(chave, {}))
+                    versao = self._indice_versao.get(chave, 0)
+                    self._indice_sujo[chave] = 0
 
                 def gravar(chave=chave, indice=indice) -> tuple[int, int] | None:
                     destino = os.path.join(chave, ".tidal-faixas.json")
@@ -3862,9 +3867,9 @@ class Downloader:
                 with self._cache_lock:
                     if assinatura is not None:
                         self._indice_assinatura[chave] = assinatura
-                        if not self._indice_sujo.get(chave):
-                            # A leitura concorrente pode ter reinstalado a
-                            # versão anterior enquanto o replace estava em voo.
+                        if self._indice_versao.get(chave, 0) == versao and not self._indice_sujo.get(chave):
+                            # Uma leitura concorrente pode ter reinstalado o
+                            # JSON anterior enquanto o replace estava em voo.
                             self._indice_cache[chave] = dict(indice)
                         self._indice_versao[chave] = self._indice_versao.get(chave, 0) + 1
                     elif not self._indice_sujo.get(chave):
