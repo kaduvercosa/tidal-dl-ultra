@@ -692,6 +692,67 @@ def test_devin191_head_falha_mas_get_entrega_capa():
     assert dados == b"\xff\xd8ok" and tipo == ""
 
 
+def test_sondagens_de_capa_apple_respeitam_lote_limitado():
+    from tidal_dl.apple.cover import baixar_capa_apple_cascata_detalhada
+
+    class Resp:
+        status_code = 404
+        headers = {}
+
+    class Http:
+        ativos = 0
+        max_ativos = 0
+
+        async def head(self, url, timeout=30):
+            self.ativos += 1
+            self.max_ativos = max(self.max_ativos, self.ativos)
+            await asyncio.sleep(0)
+            self.ativos -= 1
+            return Resp()
+
+    http = Http()
+    tamanhos = [f"{lado}x{lado}bb" for lado in range(1, 13)]
+    resultado = run(
+        baixar_capa_apple_cascata_detalhada(http, "https://apple/1000x1000bb.jpg", tamanhos, 1024)
+    )
+
+    assert resultado == (None, "", "")
+    assert http.max_ativos <= 4
+
+
+def test_completar_faixas_existentes_limita_tasks_aos_workers(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from scenario import Scenario
+
+    scenario = Scenario(tmp_path, tracks=12)
+    downloader = scenario.downloader()
+    downloader._workers = 3
+    monkeypatch.setattr(downloader, "track_basename", lambda track, _album, multi_disc: track.full_title)
+    monkeypatch.setattr(downloader, "_pasta_faixa", lambda _pasta, _track, _multi: "/music")
+    monkeypatch.setattr(downloader, "_existing", lambda _pasta, _base, track_id: f"/music/{track_id}.flac")
+    monkeypatch.setattr(downloader, "_faltas_existente", lambda _path: ["capa"])
+    ativos = 0
+    max_ativos = 0
+
+    async def completar(_track, _album, _caminho, _faltas):
+        nonlocal ativos, max_ativos
+        ativos += 1
+        max_ativos = max(max_ativos, ativos)
+        await asyncio.sleep(0)
+        ativos -= 1
+        return ["capa"], []
+
+    monkeypatch.setattr(downloader, "_completar_existente", completar)
+    album = SimpleNamespace(number_of_volumes=1)
+    tracks = [SimpleNamespace(id=n, full_title=f"Faixa {n}") for n in range(12)]
+
+    linhas = run(downloader._completar_existentes_album(album, tracks, "/music"))
+
+    assert len(linhas) == 12
+    assert max_ativos == 3
+
+
 def test_devin191_sucesso_busca_nao_apaga_falha_transferencia(tmp_path, monkeypatch):
     import tidal_dl.apple.cover as cover_mod
     from tidal_dl.nucleo.diario import DiarioErros, chave_segura

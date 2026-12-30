@@ -3377,7 +3377,7 @@ async def simular(
                 )
                 await asyncio.sleep(pausa)
             events.lancamento_concluido(
-                pasta.replace("[IN PROGRESS] ", ""),
+                f"/teste/{titulo}",
                 falha is None,
                 tipo=tipo,
                 titulo=titulo,

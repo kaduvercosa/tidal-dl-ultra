@@ -58,6 +58,7 @@ from ultra_core.biblioteca.scan import is_disc_folder
 from ultra_core.tags import NOMES_COM_VIRGULA_PADRAO, dividir_multi
 
 from tidal_dl import ui
+from tidal_dl.auxiliares import executores
 from tidal_dl.auxiliares.utils import sanitize_component
 from tidal_dl.tags.qualidade import (
     QualidadeReal,
@@ -2198,7 +2199,7 @@ async def cmd_organize(
     db_path: str | None = None,
 ) -> int:
     if getattr(arguments, "undo_list", False):
-        runs = list_runs(journal_base)
+        runs = await executores.rodar("scan", list_runs, journal_base)
         ap = ui.apresentacao()
         if not runs:
             ap.emitir(
@@ -2222,7 +2223,9 @@ async def cmd_organize(
 
     if getattr(arguments, "undo", None):
         dry_run = bool(getattr(arguments, "dry_run", False))
-        result = undo_run(journal_base, arguments.undo, dry_run=dry_run)
+        result = await executores.rodar_concluindo(
+            "escrita", undo_run, journal_base, arguments.undo, dry_run=dry_run
+        )
         if result is None:
             ui.error("Nada p/ desfazer no organize. Veja --undo-list.")
             return 1
@@ -2280,14 +2283,10 @@ async def cmd_organize(
         if os.path.normcase(video_root) == os.path.normcase(directory_abs):
             video_root = os.path.join(directory_abs, "Videos")
     target_e_video = bool(video_root and os.path.normcase(target_abs) == os.path.normcase(video_root))
+    video_root_existe = await executores.rodar("scan", os.path.isdir, video_root) if video_root else False
     segunda_raiz = (
         video_root
-        if (
-            video_root
-            and not getattr(arguments, "DIR", None)
-            and not target_e_video
-            and os.path.isdir(video_root)
-        )
+        if (video_root and not getattr(arguments, "DIR", None) and not target_e_video and video_root_existe)
         else None
     )
     ap = ui.apresentacao()
@@ -2313,7 +2312,7 @@ async def cmd_organize(
     raizes: list[tuple[str, bool | None]] = [(target, True if target_e_video else None)]
     if segunda_raiz:
         raizes.append((segunda_raiz, True))
-    if segunda_raiz and not os.path.isdir(target_abs):
+    if segunda_raiz and not await executores.rodar("scan", os.path.isdir, target_abs):
         # Biblioteca só de vídeos: raiz de áudio ainda não criada não
         # impede arrumar a de vídeos (devin PR #163). Pasta explícita
         # inválida continua erro (segunda_raiz só existe sem DIR).
@@ -2322,7 +2321,9 @@ async def cmd_organize(
     erros_total = 0
     for raiz, organizar_videos in raizes:
         try:
-            result = organize_directory(
+            result = await executores.rodar_concluindo(
+                "escrita",
+                organize_directory,
                 raiz,
                 folder_format=folder_format,
                 track_format=track_format,

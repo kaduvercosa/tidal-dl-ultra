@@ -48,6 +48,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from tidal_dl import ui
+from tidal_dl.auxiliares import executores
 from tidal_dl.letras import lyrics
 
 AUDIO_EXTENSIONS = {".flac", ".m4a", ".mp3", ".mp4"}
@@ -722,7 +723,11 @@ async def cmd_lyrics(
     try:
         # arquivos_alvo (watch incremental): só os novos/alterados,
         # sem varrer a biblioteca inteira; raiz/progresso são os mesmos.
-        files = list(arquivos_alvo) if arquivos_alvo is not None else list(iter_audio_files(root))
+        files = (
+            list(arquivos_alvo)
+            if arquivos_alvo is not None
+            else await executores.rodar("scan", lambda: list(iter_audio_files(root)))
+        )
         pulados = 0
         if progresso is not None:
             files, pulados = progresso.filter_pending(files)
@@ -1155,7 +1160,7 @@ async def cmd_lyrics(
             bloco(titulo, indice, "alterado", f"Pausas ♪ ♪ ♪ refeitas: {len(pausas_atuais)} → {len(novas)}")
             return "pausas_refeitas"
 
-        def _destinos_completos(info: Any, path: str) -> bool:
+        async def _destinos_completos(info: Any, path: str) -> bool:
             """Todos os destinos pedidos já existem (sem marca automática)."""
             if destinos is None or force:
                 return False
@@ -1177,12 +1182,20 @@ async def cmd_lyrics(
             ):
                 return False
             if destinos.lrc_arquivo:
-                existe, marca, _bil = _estado_lrc(path)
-                if not existe or marca or not _sidecar_sincronizado(path, ".lrc"):
+                existe, marca, _bil = await executores.rodar("scan", _estado_lrc, path)
+                if (
+                    not existe
+                    or marca
+                    or not await executores.rodar("scan", _sidecar_sincronizado, path, ".lrc")
+                ):
                     return False
             if destinos.ttml_arquivo:
-                existe, marca, _bil = _estado_ttml(path)
-                if not existe or marca or not _sidecar_sincronizado(path, ".ttml"):
+                existe, marca, _bil = await executores.rodar("scan", _estado_ttml, path)
+                if (
+                    not existe
+                    or marca
+                    or not await executores.rodar("scan", _sidecar_sincronizado, path, ".ttml")
+                ):
                     return False
             return True
 
@@ -1207,7 +1220,7 @@ async def cmd_lyrics(
                     stats["missing"] += 1
                     status = "sem_tags"
                     bloco(titulo, index, "atencao", "tags ARTIST/TITLE ausentes")
-                elif _destinos_completos(info, path):
+                elif await _destinos_completos(info, path):
                     # Só pula se TODOS os destinos da matriz já existem;
                     # faltando .ttml/TTML embutido/campo, preenche o que falta.
                     # Bilíngue automática não pula: pode virar humana.
@@ -1245,11 +1258,17 @@ async def cmd_lyrics(
                             faltas.append(bool(derivado.campo_traducao))
                         if destinos.ttml_embutida and not info.ttml_text:
                             faltas.append(bool(derivado.ttml))
-                        if destinos.lrc_arquivo and not _estado_lrc(path)[0]:
+                        if (
+                            destinos.lrc_arquivo
+                            and not (await executores.rodar("scan", _estado_lrc, path))[0]
+                        ):
                             # ttml derivado só existe com tempos válidos:
                             # plana embutida não vira .lrc (devin #174).
                             faltas.append(bool(derivado.ttml))
-                        if destinos.ttml_arquivo and not _estado_ttml(path)[0]:
+                        if (
+                            destinos.ttml_arquivo
+                            and not (await executores.rodar("scan", _estado_ttml, path))[0]
+                        ):
                             faltas.append(bool(derivado.ttml))
                         if faltas and all(faltas):
                             resultado = derivado
@@ -1284,10 +1303,14 @@ async def cmd_lyrics(
                     # ou .lrc) pode ser preenchido sem bloquear o outro.
                     marca_audio = lyrics.tem_marca_traducao_automatica(info.comment)
                     _lrc_existe, marca_lrc, lrc_bilingue = (
-                        _estado_lrc(path) if save_lrc else (False, False, False)
+                        await executores.rodar("scan", _estado_lrc, path)
+                        if save_lrc
+                        else (False, False, False)
                     )
                     _ttml_existe, marca_ttml, ttml_bilingue = (
-                        _estado_ttml(path) if save_ttml else (False, False, False)
+                        await executores.rodar("scan", _estado_ttml, path)
+                        if save_ttml
+                        else (False, False, False)
                     )
                     humana = bool(
                         resultado.bilingual
@@ -1372,7 +1395,7 @@ async def cmd_lyrics(
                             or (marca_lrc and humana)
                             or (
                                 _lrc_existe
-                                and not _sidecar_sincronizado(path, ".lrc")
+                                and not await executores.rodar("scan", _sidecar_sincronizado, path, ".lrc")
                                 and _preserva_traducao(lrc_bilingue, marca_lrc, resultado, humana)
                             )
                         )
@@ -1387,7 +1410,7 @@ async def cmd_lyrics(
                             or (
                                 _ttml_existe
                                 and lyrics.ttml_tem_tempos(ttml)
-                                and not _sidecar_sincronizado(path, ".ttml")
+                                and not await executores.rodar("scan", _sidecar_sincronizado, path, ".ttml")
                                 and _preserva_traducao(ttml_bilingue, marca_ttml, resultado, humana)
                             )
                         )

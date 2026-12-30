@@ -25,7 +25,7 @@ from typing import Any, Optional
 
 from tidal_dl import ui
 from tidal_dl.api.auth import METHOD_DEVICE, METHOD_PKCE, CredentialStore
-from tidal_dl.auxiliares import assistente
+from tidal_dl.auxiliares import assistente, executores
 from tidal_dl.auxiliares.utils import (
     clean_leftovers,
     deduplicar_pastas,
@@ -1038,7 +1038,7 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
 
 async def cmd_config(args, paths: dict, http=None) -> int:
     """`config`: ações scriptáveis ou o assistente de 6 etapas (reset)."""
-    acao_rc = _cmd_config_acao(args, paths)
+    acao_rc = await executores.rodar_concluindo("escrita", _cmd_config_acao, args, paths)
     if acao_rc is not None:
         return acao_rc
     # Assistente (reset): confirma antes de sobrescrever um config
@@ -2746,7 +2746,7 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     # confirmação, igual ao qobuz-dl-ultra -- é reversível, só perde o dedup).
     if getattr(args, "purge", False):
         try:
-            os.remove(paths["tidal_db"])
+            await executores.rodar("escrita", os.remove, paths["tidal_db"])
             ui.ok("O banco de dados de downloads foi apagado.")
         except FileNotFoundError:
             ui.info("Não havia banco de dados para apagar.")

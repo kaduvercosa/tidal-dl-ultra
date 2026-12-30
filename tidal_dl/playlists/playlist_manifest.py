@@ -7,6 +7,7 @@ import os
 import tempfile
 from typing import Any
 
+from tidal_dl.auxiliares import executores
 from tidal_dl.auxiliares.utils import parse_url
 
 FORMAT = "ultra-playlist"
@@ -99,7 +100,7 @@ async def export_tidal_playlist(
         "tracks": entries,
     }
     try:
-        _write_manifest(output_path, payload, force=force)
+        await executores.rodar_concluindo("escrita", _write_manifest, output_path, payload, force=force)
     except FileExistsError:
         raise ValueError(f"O arquivo já existe: {output_path}. Use --force para substituí-lo.") from None
     return payload

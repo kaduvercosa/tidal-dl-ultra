@@ -55,26 +55,17 @@ def test_modelos_sem_mascara_utf8_forcada():
 def test_filtro_deprecation_reprova_pacote_e_nao_dependencia(tmp_path):
     # filterwarnings (ini) do pytest trata o módulo como regex;
     # PYTHONWARNINGS/-W tratam como literal e tidal_dl.* não
-    # casaria tidal_dl.cli. Prova em subprocesso com pacote falso:
+    # casaria tidal_dl.cli. Prova em subprocesso com módulo explícito:
     # aviso de tidal_dl.cli reprova, o de dependência não.
     import subprocess
     import sys
 
-    pacote = tmp_path / "tidal_dl"
-    pacote.mkdir()
-    (pacote / "__init__.py").write_text("", encoding="utf-8")
-    (pacote / "cli.py").write_text(
-        "import warnings\nwarnings.warn('x', DeprecationWarning)\n",
-        encoding="utf-8",
-    )
-    dep = tmp_path / "httpx"
-    dep.mkdir()
-    (dep / "__init__.py").write_text(
-        "import warnings\nwarnings.warn('y', DeprecationWarning)\n",
-        encoding="utf-8",
-    )
     (tmp_path / "test_aviso.py").write_text(
-        "def test_pacote():\n    import tidal_dl.cli\ndef test_dep():\n    import httpx\n",
+        "import warnings\n"
+        "def test_pacote():\n"
+        "    warnings.warn_explicit('x', DeprecationWarning, 'tidal_dl/cli.py', 1, module='tidal_dl.cli')\n"
+        "def test_dep():\n"
+        "    warnings.warn_explicit('y', DeprecationWarning, 'httpx/__init__.py', 1, module='httpx')\n",
         encoding="utf-8",
     )
     resultado = subprocess.run(

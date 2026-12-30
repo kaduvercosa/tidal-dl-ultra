@@ -35,6 +35,7 @@ from tidal_dl.api.auth import (
     login_pkce,
     uses_local_pkce_callback,
 )
+from tidal_dl.auxiliares import executores
 from tidal_dl.auxiliares.utils import (
     is_ios,
     normalizar_pasta_download,
@@ -188,6 +189,23 @@ def _perguntar(*linhas: str, voltar_no_ctrl_c: bool = False) -> str:
     token = _PROMPT_LOGIN_ATIVO.set(True) if voltar_no_ctrl_c else None
     try:
         return input(f"{ui.padrao.accent.escape}- {ui.c(ui_reset())}").strip()
+    except KeyboardInterrupt as exc:
+        if voltar_no_ctrl_c:
+            raise VoltarMenuLogin from exc
+        raise _Interrompido from exc
+    except EOFError as exc:
+        raise _Interrompido from exc
+    finally:
+        if token is not None:
+            _PROMPT_LOGIN_ATIVO.reset(token)
+
+
+async def _perguntar_async(*linhas: str, voltar_no_ctrl_c: bool = False) -> str:
+    for linha in linhas:
+        ui.emit_always(linha)
+    token = _PROMPT_LOGIN_ATIVO.set(True) if voltar_no_ctrl_c else None
+    try:
+        return (await executores.perguntar_async(f"{ui.padrao.accent.escape}- {ui.c(ui_reset())}")).strip()
     except KeyboardInterrupt as exc:
         if voltar_no_ctrl_c:
             raise VoltarMenuLogin from exc
@@ -507,7 +525,10 @@ async def _fazer_login_inner(
                 ui.emit_always("")
 
             async def ask() -> str:
-                return _perguntar("Se necessário, cole a URL completa do retorno", voltar_no_ctrl_c=True)
+                return await _perguntar_async(
+                    "Se necessário, cole a URL completa do retorno",
+                    voltar_no_ctrl_c=True,
+                )
 
             creds = await login_pkce(
                 http,
@@ -1103,7 +1124,7 @@ async def executar(
         _boas_vindas(retomando)
         if retomando <= 1:
             st.accent_color = escolher_cor(st.accent_color)
-            _gravar_parcial(st, cfg_file, proxima_etapa=2)
+            await executores.rodar_concluindo("escrita", _gravar_parcial, st, cfg_file, 2)
         if retomando <= 2:
             creds, metodo_login = await _etapa_login(
                 st,
@@ -1111,7 +1132,7 @@ async def executar(
                 http=http,
                 armazenamento_definido=armazenamento_definido,
             )
-            _gravar_parcial(st, cfg_file, proxima_etapa=3)
+            await executores.rodar_concluindo("escrita", _gravar_parcial, st, cfg_file, 3)
         else:
             # Retomada depois do login: reconhece o que já está salvo
             # para o resumo, sem pedir login de novo.
@@ -1130,8 +1151,8 @@ async def executar(
         except ConfigError as exc:
             ui.error(str(exc))
             return 1
-        st.save(cfg_file)
-        _limpar_marca(cfg_file)
+        await executores.rodar_concluindo("escrita", st.save, cfg_file)
+        await executores.rodar_concluindo("escrita", _limpar_marca, cfg_file)
         ui.configure(accent=st.accent_color, layout_interativo=st.interactive_layout)
         _proximos_passos(cfg_file)
         return 0

@@ -2223,7 +2223,7 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
     return efetivo
 
 
-def _escolher_modo(args: Any) -> None:
+async def _escolher_modo(args: Any) -> None:
     """Pergunta o que o ``tags`` deve atualizar quando não foi dito (só TTY).
 
     Espelho do ``_choose_tags_mode`` do qobuz: sem terminal interativo
@@ -2250,7 +2250,7 @@ def _escolher_modo(args: Any) -> None:
     ui.emit_always("  2) só tags        (capa intacta; gênero Apple pode ser consultado)")
     ui.emit_always("  3) só capas       (nenhuma tag é regravada)")
     try:
-        resposta = input("Escolha [1-3, Enter = 1]: ").strip()
+        resposta = (await executores.perguntar_async("Escolha [1-3, Enter = 1]: ")).strip()
     except (EOFError, KeyboardInterrupt):
         resposta = ""
         ui.emit_always("")
@@ -2838,7 +2838,7 @@ async def _cmd_tags_impl(
     if not os.path.isdir(root):
         errar(f"A pasta não existe no dispositivo: '{root}'")
         return 1
-    _escolher_modo(args)
+    await _escolher_modo(args)
     modo = resolve_mode(
         bool(getattr(args, "covers_only", False)),
         bool(getattr(args, "tags_only", False)),

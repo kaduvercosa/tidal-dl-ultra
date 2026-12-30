@@ -206,6 +206,26 @@ def _gravar_pedacos(out: Any, pedacos: list[bytes], confirmado: Optional[int] = 
     return total
 
 
+async def _rodar_escrita_concluindo(funcao: Callable[..., Any], *args: Any) -> Any:
+    """Aguarda a escrita já iniciada antes de propagar cancelamento."""
+    return await executores.rodar_concluindo("escrita", funcao, *args)
+
+
+def _prealocar_arquivo(path: str, tamanho: int) -> None:
+    with open(path, "wb") as arquivo:
+        arquivo.truncate(tamanho)
+
+
+@contextlib.asynccontextmanager
+async def _abrir_arquivo_async(path: str, mode: str):
+    """Abre e fecha arquivos de mídia no pool dedicado de escrita."""
+    arquivo = await _rodar_escrita_concluindo(open, path, mode)
+    try:
+        yield arquivo
+    finally:
+        await _rodar_escrita_concluindo(arquivo.close)
+
+
 def _arquivo_ja_existe(pasta: str, destino: str, nome: str) -> bool:
     """Destino (ou variante de caixa) já existe; roda fora do laço.
 
@@ -1058,6 +1078,44 @@ def _publish_no_replace(staged: str, destination: str) -> None:
         raise
 
 
+def _publish_track_files(
+    staged_audio: str,
+    final: str,
+    staged_lrc: str | None,
+    staged_ttml: str | None,
+) -> None:
+    """Publica áudio e sidecars atomicamente, restaurando em falha."""
+    audio_publicado = False
+    backups: list[tuple[str, str]] = []
+    publicados: list[str] = []
+    try:
+        _publish_no_replace(staged_audio, final)
+        audio_publicado = True
+        for staged, extensao in ((staged_lrc, ".lrc"), (staged_ttml, ".ttml")):
+            if not staged:
+                continue
+            destino = os.path.splitext(final)[0] + extensao
+            if os.path.isfile(destino):
+                backup = destino + ".~backup"
+                os.replace(destino, backup)
+                backups.append((destino, backup))
+            os.replace(staged, destino)
+            publicados.append(destino)
+    except OSError:
+        for destino in publicados:
+            remove_quiet(destino)
+        for destino, backup in backups:
+            try:
+                os.replace(backup, destino)
+            except OSError:
+                pass
+        if audio_publicado:
+            remove_quiet(final)
+        raise
+    for _destino, backup in backups:
+        remove_quiet(backup)
+
+
 def _qualidade_sentinela(agregado: AgregadoQualidade) -> dict:
     """Agregado nas chaves da sentinela (``format`` + extras explícitos)."""
     dados = dict_agregado(agregado)
@@ -1769,8 +1827,7 @@ class Downloader:
         tamanho = (total + partes - 1) // partes
         for inicio in range(0, total, tamanho):
             faixas.append((inicio, min(total, inicio + tamanho) - 1))
-        with open(tmp, "wb") as out:
-            out.truncate(total)
+        await _rodar_escrita_concluindo(_prealocar_arquivo, tmp, total)
 
         with progress.track_bar(total, " ⬇️", enabled=bar_on) as bar:
             ultimo_byte = [time.monotonic()]
@@ -1798,14 +1855,14 @@ class Downloader:
                     escritos = 0
                     buffer: list[bytes] = []
                     buffer_bytes = 0
-                    with open(tmp, "r+b") as out:
-                        out.seek(inicio)
+                    async with _abrir_arquivo_async(tmp, "r+b") as out:
+                        await _rodar_escrita_concluindo(out.seek, inicio)
 
                         async def descarregar() -> None:
                             nonlocal escritos, buffer, buffer_bytes
                             if not buffer:
                                 return
-                            gravados = await executores.rodar("escrita", _gravar_pedacos, out, buffer)
+                            gravados = await _rodar_escrita_concluindo(_gravar_pedacos, out, buffer)
                             buffer = []
                             buffer_bytes = 0
                             escritos += gravados
@@ -1929,7 +1986,7 @@ class Downloader:
     async def _bts_corpo(
         self, response: Any, tmp: str, mode: str, state: dict, total: int, bar: Any, ultimo_byte: list
     ) -> None:
-        with open(tmp, mode) as out:
+        async with _abrir_arquivo_async(tmp, mode) as out:
             buffer: list[bytes] = []
             buffer_bytes = 0
 
@@ -1937,7 +1994,7 @@ class Downloader:
                 nonlocal buffer, buffer_bytes
                 if not buffer:
                     return
-                gravados = await executores.rodar("escrita", _gravar_pedacos, out, buffer, state["bytes"])
+                gravados = await _rodar_escrita_concluindo(_gravar_pedacos, out, buffer, state["bytes"])
                 buffer = []
                 buffer_bytes = 0
                 # Retomada só conta o já gravado: buffer perdido
@@ -2075,13 +2132,13 @@ class Downloader:
         trabalhadores: int,
         faixas_bytes: Optional[list] = None,
     ) -> None:
-        with open(tmp, "ab" if done else "wb") as out:
+        async with _abrir_arquivo_async(tmp, "ab" if done else "wb") as out:
 
             async def gravar(index: int, data: bytes) -> None:
                 # Escritora separada da janela: state["seg"]/bytes só
                 # avançam no prefixo contíguo já gravado, então a
                 # retomada continua por contagem, como no sequencial.
-                await executores.rodar("escrita", _gravar_pedacos, out, [data], state["bytes"])
+                await _rodar_escrita_concluindo(_gravar_pedacos, out, [data], state["bytes"])
                 state["seg"] = index + 1
                 state["bytes"] += len(data)
                 ultimo_byte[0] = time.monotonic()
@@ -2215,13 +2272,16 @@ class Downloader:
             logger.debug("ffmpeg travou por mais de %ss; abortado", FFMPEG_TIMEOUT)
             remove_quiet(dst)
             return False, f"ffmpeg passou do prazo de {FFMPEG_TIMEOUT}s no remux e foi encerrado"
-        if not resultado.ok or not os.path.exists(dst) or os.path.getsize(dst) == 0:
+        arquivo_valido = await executores.rodar(
+            "scan", lambda: os.path.exists(dst) and os.path.getsize(dst) > 0
+        )
+        if not resultado.ok or not arquivo_valido:
             motivo = (
                 motivo_feature_ausente(resultado, "o remux para FLAC")
                 or f"ffmpeg falhou no remux de áudio: {resultado.motivo_curto()}"
             )
             logger.debug("%s (código %s)", motivo, resultado.returncode)
-            remove_quiet(dst)
+            await executores.rodar_concluindo("escrita", remove_quiet, dst)
             return False, motivo
         return True, ""
 
@@ -2946,18 +3006,25 @@ class Downloader:
         pendentes = list(self._report_pendente)
         self._report_pendente.clear()
         self._report_ultimo_flush = time.monotonic()
-        # Coalescência REAL: as atualizações vão concorrentes e o
-        # núcleo agrupa as da mesma pasta numa leitura/gravação só
-        # (com fsync do lote). Await um a um, como antes, fazia cada
-        # faixa virar um lote de um: regravava .report.json+html por
-        # faixa apesar do acúmulo. Ordem de chegada = ordem da lista.
-        resultados = await asyncio.gather(
-            *(postprocess.update_track_status(pasta, **kwargs) for pasta, kwargs in pendentes),
-            return_exceptions=True,
-        )
-        for resultado in resultados:
-            if isinstance(resultado, Exception):
-                logger.debug("Falha ao atualizar o relatório", exc_info=resultado)
+        # Coalescência REAL: lotes de no máximo 10 atualizações vão
+        # concorrentes e o núcleo agrupa as da mesma pasta numa leitura/
+        # gravação só (com fsync). A janela explícita também protege
+        # contra um flush maior causado por vários chamadores próximos.
+        limite = asyncio.Semaphore(10)
+
+        async def atualizar(pasta: str, kwargs: dict) -> Any:
+            async with limite:
+                return await postprocess.update_track_status(pasta, **kwargs)
+
+        for inicio in range(0, len(pendentes), 10):
+            lote = pendentes[inicio : inicio + 10]
+            resultados = await asyncio.gather(
+                *(atualizar(pasta, kwargs) for pasta, kwargs in lote),
+                return_exceptions=True,
+            )
+            for resultado in resultados:
+                if isinstance(resultado, Exception):
+                    logger.debug("Falha ao atualizar o relatório", exc_info=resultado)
 
     async def _album_for(self, track: Track) -> Album:
         if track.album_id in self._album_cache:
@@ -4488,9 +4555,27 @@ class Downloader:
                     alvos.append((track, caminho, faltas))
         if not alvos:
             return []
-        desfechos = await asyncio.gather(
-            *(self._completar_existente(track, album, caminho, faltas) for track, caminho, faltas in alvos)
-        )
+        # O álbum pode ter milhares de faixas; crie no máximo um lote
+        # do tamanho do orçamento de workers para não acumular tasks e
+        # requests auxiliares no event loop.
+        limite_lote = max(1, int(self._workers))
+        sem_completar = asyncio.Semaphore(limite_lote)
+
+        async def completar(track: Track, caminho: str, faltas: list[str]) -> Any:
+            async with sem_completar:
+                return await self._completar_existente(track, album, caminho, faltas)
+
+        desfechos = []
+        for inicio in range(0, len(alvos), limite_lote):
+            lote = alvos[inicio : inicio + limite_lote]
+            resultados = await asyncio.gather(
+                *(completar(track, caminho, faltas) for track, caminho, faltas in lote),
+                return_exceptions=True,
+            )
+            erro = next((resultado for resultado in resultados if isinstance(resultado, BaseException)), None)
+            if erro is not None:
+                raise erro
+            desfechos.extend(resultados)
         linhas = []
         for (track, _caminho, faltas), (completadas, restantes) in zip(alvos, desfechos, strict=True):
             if completadas and not restantes:
@@ -4571,13 +4656,13 @@ class Downloader:
         # moram DENTRO do try da faixa -- um EPERM aqui é falha desta
         # faixa (resumo + [INCOMPLETE]), não a morte do álbum inteiro.
         try:
-            os.makedirs(folder, exist_ok=True)
-            found = self._existing(folder, base, getattr(track, "id", None))
+            await executores.rodar_concluindo("escrita", os.makedirs, folder, exist_ok=True)
+            found = await executores.rodar("scan", self._existing, folder, base, getattr(track, "id", None))
             if found:
                 if self.settings.verify_after_download and not await self._verificar_audio(found, label):
                     # Existente corrompido: guarda como .corrupt e baixa de novo.
                     with contextlib.suppress(OSError):
-                        os.replace(found, found + ".corrupt")
+                        await executores.rodar_concluindo("escrita", os.replace, found, found + ".corrupt")
                     ui.warn(f"{label}: arquivo existente corrompido; baixando de novo")
                 else:
                     result.success = result.skipped = True
@@ -4904,7 +4989,7 @@ class Downloader:
             # das tags p/ o COMMENT sair com a real.
             qualidade_playback = qualidade_do_playback(stream, bit_depth=bit_depth, sample_rate=rate)
             final = caminho_final(folder, truncate_name(base, OK_MAX_CHARACTER_LENGTH, f".{ext}") + f".{ext}")
-            if os.path.exists(final):
+            if await executores.rodar("scan", os.path.exists, final):
                 # Nome ocupado por outra faixa/lançamento (homônima):
                 # reserva sufixo em vez de falhar na publicação sem
                 # sobrescrita. O sufixo também precisa estar livre p/
@@ -4917,19 +5002,33 @@ class Downloader:
                 while True:
                     candidato = resolver_colisao(final, ocupados)
                     raiz_candidato = os.path.splitext(candidato)[0]
-                    if not any(
-                        os.path.exists(raiz_candidato + ext_outra)
-                        for ext_outra in (".lrc", ".ttml", ".flac", ".m4a", ".mp4", ".mp3")
+                    if not await executores.rodar(
+                        "scan",
+                        lambda raiz=raiz_candidato: any(
+                            os.path.exists(raiz + ext_outra)
+                            for ext_outra in (
+                                ".lrc",
+                                ".ttml",
+                                ".flac",
+                                ".m4a",
+                                ".mp4",
+                                ".mp3",
+                            )
+                        ),
                     ):
                         final = candidato
                         break
                     ocupados.append(candidato)
-            staged_audio = _staging_path(final)
-            os.replace(audio_path, staged_audio)
+            staged_audio = await executores.rodar_concluindo("escrita", _staging_path, final)
+            await executores.rodar_concluindo("escrita", os.replace, audio_path, staged_audio)
             if lrc and destinos_letra is not None and destinos_letra.lrc_arquivo:
-                staged_lrc = _staging_path(os.path.splitext(final)[0] + ".lrc")
+                staged_lrc = await executores.rodar_concluindo(
+                    "escrita", _staging_path, os.path.splitext(final)[0] + ".lrc"
+                )
             if lyrics_ttml and destinos_letra is not None and destinos_letra.ttml_arquivo:
-                staged_ttml = _staging_path(os.path.splitext(final)[0] + ".ttml")
+                staged_ttml = await executores.rodar_concluindo(
+                    "escrita", _staging_path, os.path.splitext(final)[0] + ".ttml"
+                )
             musicbrainz_ids = None
             if mb_task is not None:
                 with contextlib.suppress(Exception):
@@ -5050,42 +5149,17 @@ class Downloader:
                     "; ".join(falhas_pos) + " (staging descartado; rode de novo para retomar)"
                 )
 
-            audio_publicado = False
-            backups: list[tuple[str, str]] = []  # (destino, backup do anterior)
-            publicados: list[str] = []
-            try:
-                _publish_no_replace(staged_audio, final)
-                staged_audio = None
-                audio_publicado = True
-                for staged, extensao in ((staged_lrc, ".lrc"), (staged_ttml, ".ttml")):
-                    if not staged:
-                        continue
-                    destino = os.path.splitext(final)[0] + extensao
-                    if os.path.isfile(destino):
-                        backup = destino + ".~backup"
-                        os.replace(destino, backup)
-                        backups.append((destino, backup))
-                    os.replace(staged, destino)
-                    publicados.append(destino)
-                    if extensao == ".lrc":
-                        staged_lrc = None
-                    else:
-                        staged_ttml = None
-            except OSError:
-                # Restaura sidecar anterior substituído e remove o
-                # criado nesta tentativa (devin #174).
-                for destino in publicados:
-                    remove_quiet(destino)
-                for destino, backup in backups:
-                    try:
-                        os.replace(backup, destino)
-                    except OSError:
-                        pass
-                if audio_publicado:
-                    remove_quiet(final)
-                raise
-            for _destino, backup in backups:
-                remove_quiet(backup)
+            await executores.rodar_concluindo(
+                "escrita",
+                _publish_track_files,
+                staged_audio,
+                final,
+                staged_lrc,
+                staged_ttml,
+            )
+            staged_audio = None
+            staged_lrc = None
+            staged_ttml = None
             result.success = True
             result.path = final
             result.quality = stream.quality
@@ -6166,19 +6240,30 @@ class Downloader:
         # existente pode ser rebaixado, então a capa continua buscada.
         selecionadas = [t for t in tracks if selecionado("faixa", t)]
         videos_selecionados = [v for v in videos if selecionado("vídeo", v)]
-        tudo_existe = bool(selecionadas) and all(
-            self._existing(
-                self._pasta_faixa(work, t, multi),
-                self.track_basename(t, album, multi_disc=multi),
-                t.id,
-            )
-            for t in selecionadas
+        tudo_existe = await executores.rodar(
+            "scan",
+            lambda: (
+                bool(selecionadas)
+                and all(
+                    self._existing(
+                        self._pasta_faixa(work, t, multi),
+                        self.track_basename(t, album, multi_disc=multi),
+                        t.id,
+                    )
+                    for t in selecionadas
+                )
+            ),
+        )
+        cover_existe = (
+            await executores.rodar("scan", os.path.exists, os.path.join(work, "cover.jpg"))
+            if self.settings.save_cover_file
+            else True
         )
         precisa_capa = (
             not tudo_existe
             or bool(videos_selecionados)
             or self.settings.verify_after_download
-            or (self.settings.save_cover_file and not os.path.exists(os.path.join(work, "cover.jpg")))
+            or (self.settings.save_cover_file and not cover_existe)
         )
 
         # Capa e gênero do álbum são buscados 1x, em tarefas lançadas
@@ -6399,9 +6484,11 @@ class Downloader:
         # marcador acompanha a renomeação p/ [INCOMPLETE]/final.
         for track, feito in zip(tracks, result.tracks[: len(tracks)], strict=False):
             if feito.success:
-                remover_missing_placeholder(work, track)
+                await executores.rodar_concluindo("escrita", remover_missing_placeholder, work, track)
             else:
-                criar_missing_placeholder(
+                await executores.rodar_concluindo(
+                    "escrita",
+                    criar_missing_placeholder,
                     track,
                     work,
                     feito.error or "Faixa indisponível para streaming na conta/região.",
@@ -6727,6 +6814,7 @@ class Downloader:
         if self.db_path:
             previous = await dbm.a_is_downloaded(self.db_path, track.id, "track", track_quality)
             if previous:
+                previous_is_file = await executores.rodar("scan", os.path.isfile, previous)
                 # Faixa já no disco: só o canvas que falta entra, na
                 # raiz real do álbum (nunca na subpasta de disco).
                 pasta_album = self._raiz_album_do_arquivo(previous, album) or (
@@ -6736,11 +6824,11 @@ class Downloader:
                         self.track_basename(track, album, multi_disc=album.number_of_volumes > 1),
                     )
                 )
-                if pasta_album and os.path.isdir(pasta_album):
+                if pasta_album and await executores.rodar("scan", os.path.isdir, pasta_album):
                     await self._salvar_canvas(pasta_album, album)
                 ui.skip(f"Pulando: {track.artist_names} - {track.full_title} (já existe: {previous})")
-                if previous and os.path.isfile(previous):
-                    faltas = self._faltas_existente(previous)
+                if previous_is_file:
+                    faltas = await executores.rodar("scan", self._faltas_existente, previous)
                     if faltas:
                         completadas, restantes = await self._completar_existente(
                             track, album, previous, faltas
@@ -6757,11 +6845,7 @@ class Downloader:
                         else:
                             ui.detail(f"└─ Estado  existente incompleto: {', '.join(restantes or faltas)}")
                 result.skipped = True
-                pasta = (
-                    os.path.dirname(previous)
-                    if previous and os.path.isfile(previous)
-                    else self.album_folder(album)
-                )
+                pasta = os.path.dirname(previous) if previous_is_file else self.album_folder(album)
                 result.folder = pasta
                 _emitir_concluido(
                     result,
@@ -6788,16 +6872,21 @@ class Downloader:
         result.folder = folder
         mode = self._configure_mode(1)
         sub = self._pasta_faixa(folder, track, multi)
-        existente = self._existing(sub, base, track.id)
+        existente = await executores.rodar("scan", self._existing, sub, base, track.id)
         # Pré-checagem já-existe antes de capa/gênero/numeração: faixa
         # no disco não paga busca nenhuma (só a dela, quando baixa).
         # Com --verify-download pode rebaixar: busca continua. As
         # tarefas nascem já aqui, em paralelo com a sondagem do
         # playback/cabeçalho/download; só as tags aguardam por elas.
+        cover_existe = (
+            await executores.rodar("scan", os.path.exists, os.path.join(folder, "cover.jpg"))
+            if self.settings.save_cover_file
+            else True
+        )
         precisa_capa = (
             not existente
             or self.settings.verify_after_download
-            or (self.settings.save_cover_file and not os.path.exists(os.path.join(folder, "cover.jpg")))
+            or (self.settings.save_cover_file and not cover_existe)
         )
 
         async def genero_faixa() -> None:
@@ -6934,9 +7023,11 @@ class Downloader:
         result.tracks = [single]
         single.item_kind, single.item_index, single.item_total = "faixa", 1, 1
         if single.success:
-            remover_missing_placeholder(folder, track)
+            await executores.rodar_concluindo("escrita", remover_missing_placeholder, folder, track)
         else:
-            criar_missing_placeholder(
+            await executores.rodar_concluindo(
+                "escrita",
+                criar_missing_placeholder,
                 track,
                 folder,
                 single.error or "Faixa indisponível para streaming na conta/região.",
@@ -7144,7 +7235,7 @@ class Downloader:
         # Pasta antes do cabeçalho, como no álbum: erro nomeando o
         # caminho em vez de cabeçalho + "[Errno 1]" pelado (a-Shell).
         try:
-            os.makedirs(folder, exist_ok=True)
+            await executores.rodar_concluindo("escrita", os.makedirs, folder, exist_ok=True)
         except OSError as exc:
             ui.error(
                 f"Pasta da playlist não criada: {folder} ({exc}) · directory {self.settings.directory} · a-Shell: ~/Documents"
@@ -7240,15 +7331,16 @@ class Downloader:
                     }
                 )
             # Pré-checagem já-existe antes de capa/numeração.
-            existente = self._existing(destino, base, item.id)
+            existente = await executores.rodar("scan", self._existing, destino, base, item.id)
+            cover_existe = (
+                await executores.rodar("scan", os.path.exists, os.path.join(pasta_album, "cover.jpg"))
+                if como_albuns and self.settings.save_cover_file
+                else True
+            )
             precisa_capa = (
                 not existente
                 or self.settings.verify_after_download
-                or (
-                    como_albuns
-                    and self.settings.save_cover_file
-                    and not os.path.exists(os.path.join(pasta_album, "cover.jpg"))
-                )
+                or (como_albuns and self.settings.save_cover_file and not cover_existe)
             )
             cover, cover_source = None, COVER_SOURCE_TIDAL
             numero_continuo, total_tag = None, None
@@ -7543,7 +7635,7 @@ class Downloader:
                 if path:
                     entradas.append((item, path))
             if entradas:
-                self.escrever_m3u8(folder, title, entradas)
+                await executores.rodar_concluindo("escrita", self.escrever_m3u8, folder, title, entradas)
         _emitir_concluido(
             result,
             pasta=folder,
@@ -7818,15 +7910,18 @@ class Downloader:
             )
         if resultado.timeout:
             logger.debug("ffmpeg (vídeo) travou por mais de %ss no remux; abortado", FFMPEG_TIMEOUT)
-            remove_quiet(dst)
+            await executores.rodar_concluindo("escrita", remove_quiet, dst)
             return False, f"ffmpeg passou do prazo de {FFMPEG_TIMEOUT}s no remux e foi encerrado"
-        if not resultado.ok or not os.path.exists(dst) or os.path.getsize(dst) == 0:
+        arquivo_valido = await executores.rodar(
+            "scan", lambda: os.path.exists(dst) and os.path.getsize(dst) > 0
+        )
+        if not resultado.ok or not arquivo_valido:
             motivo = (
                 motivo_feature_ausente(resultado, "o remux de vídeo")
                 or f"ffmpeg falhou no remux de vídeo: {resultado.motivo_curto()}"
             )
             logger.debug("%s (código %s)", motivo, resultado.returncode)
-            remove_quiet(dst)
+            await executores.rodar_concluindo("escrita", remove_quiet, dst)
             return False, motivo
         return True, ""
 
@@ -7962,17 +8057,17 @@ class Downloader:
             # Isolamento por item (igual ao qobuz): criar a pasta e o
             # dedup dentro do try -- EPERM aqui é falha deste vídeo
             # (resumo + [INCOMPLETE] no álbum), não a morte do álbum.
-            os.makedirs(dest_dir, exist_ok=True)
+            await executores.rodar_concluindo("escrita", os.makedirs, dest_dir, exist_ok=True)
             base = self.video_filename(video)
             registro_sem_arquivo = False
             if self.db_path:
                 # Registro cru antes do is_downloaded (que descarta
                 # caminho sumido): ele prova que o vídeo já foi baixado
                 # e o arquivo pode ter sido movido pelo organize.
-                registro = await asyncio.to_thread(dbm.get_record, self.db_path, video.id, "video")
+                registro = await executores.rodar("pos", dbm.get_record, self.db_path, video.id, "video")
                 registro_sem_arquivo = bool(registro and registro.get("saved_path"))
                 saved = await dbm.a_is_downloaded(self.db_path, video.id, "video")
-                if saved and os.path.isfile(saved):
+                if saved and await executores.rodar("scan", os.path.isfile, saved):
                     ui.skip(f"Pulando: {label} (já existe)")
                     return TrackResult(
                         video.id,
@@ -8092,7 +8187,7 @@ class Downloader:
 
             final = caminho_final(dest_dir, f"{base}.mp4")
             if stats["fragmented"]:
-                os.replace(tmp, final)
+                await executores.rodar_concluindo("escrita", os.replace, tmp, final)
             else:
                 events.faixa_fase(
                     dest_dir,
@@ -8115,15 +8210,15 @@ class Downloader:
                     await executores.rodar("pos", ts_mp4.remux_ts_mp4, tmp, remuxed)
                 except Exception as exc:
                     erro_python = str(exc)
-                    remove_quiet(remuxed)
+                    await executores.rodar_concluindo("escrita", remove_quiet, remuxed)
                     ok_ffmpeg, motivo_ffmpeg = await self._ffmpeg_remux_generic(tmp, remuxed)
                     if not ok_ffmpeg:
                         raise DownloadError(
                             "não foi possível converter o vídeo TS para MP4 "
                             f"(Python puro: {erro_python}; ffmpeg: {motivo_ffmpeg})"
                         ) from exc
-                os.replace(remuxed, final)
-                remove_quiet(tmp)
+                await executores.rodar_concluindo("escrita", os.replace, remuxed, final)
+                await executores.rodar_concluindo("escrita", remove_quiet, tmp)
 
             # Mesma regra do áudio: falha ao gravar tags/sidecar não
             # conta sucesso nem entra no banco; o vídeo sai do nome
@@ -8170,14 +8265,16 @@ class Downloader:
                 try:
                     # Fora do laço e atômico: cancelamento não deixa
                     # sidecar truncado fingindo completo.
-                    await executores.rodar("escrita", _gravar_json_atomico, final + ".json", sidecar)
+                    await executores.rodar_concluindo(
+                        "escrita", _gravar_json_atomico, final + ".json", sidecar
+                    )
                 except OSError as exc:
-                    remove_quiet(final + ".json")
+                    await executores.rodar_concluindo("escrita", remove_quiet, final + ".json")
                     falhas_pos.append(f"falha ao gravar o sidecar do vídeo ({exc})")
             if falhas_pos:
                 guardado = final + ".incompleto"
                 try:
-                    os.replace(final, guardado)
+                    await executores.rodar_concluindo("escrita", os.replace, final, guardado)
                     detalhe = f"vídeo guardado como {os.path.basename(guardado)}"
                 except OSError as exc:
                     detalhe = f"não foi possível renomear o vídeo ({exc})"
@@ -8257,7 +8354,7 @@ class Downloader:
         try:
             # Pasta antes do cabeçalho; erro nomeando o caminho (EPERM
             # do a-Shell não sai pelado depois da caixa).
-            os.makedirs(video_dir, exist_ok=True)
+            await executores.rodar_concluindo("escrita", os.makedirs, video_dir, exist_ok=True)
         except OSError as exc:
             erro = (
                 f"Não consegui criar a pasta de vídeo em {video_dir}: "

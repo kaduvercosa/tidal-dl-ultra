@@ -183,6 +183,9 @@ def preparar_album_apple(
     return nome, titulos or None, total, total_videos
 
 
+_MAX_HEAD_WORKERS = 4
+
+
 class _Resposta:
     """Resposta no formato que a busca/MusicBrainz esperam (estilo httpx)."""
 
@@ -438,14 +441,21 @@ async def baixar_capa_apple_cascata_detalhada(http: Any, url: str, tamanhos: Any
     if not candidatos:
         return None, "", ""
 
-    async def sondar(candidata: str) -> tuple[int, int | None]:
-        try:
-            resp = await http.head(candidata, timeout=30)
-        except Exception:
-            return -1, None
-        return int(getattr(resp, "status_code", 0) or 0), _content_length(getattr(resp, "headers", {}))
+    limite_head = _asyncio.Semaphore(_MAX_HEAD_WORKERS)
 
-    sondagens = await _asyncio.gather(*(sondar(c) for c in candidatos))
+    async def sondar(candidata: str) -> tuple[int, int | None]:
+        async with limite_head:
+            try:
+                resp = await http.head(candidata, timeout=30)
+            except Exception:
+                return -1, None
+            return int(getattr(resp, "status_code", 0) or 0), _content_length(getattr(resp, "headers", {}))
+
+    sondagens: list[tuple[int, int | None]] = []
+    for inicio in range(0, len(candidatos), _MAX_HEAD_WORKERS):
+        sondagens.extend(
+            await _asyncio.gather(*(sondar(c) for c in candidatos[inicio : inicio + _MAX_HEAD_WORKERS]))
+        )
     conhecidos = [
         (candidata, status, tamanho)
         for candidata, (status, tamanho) in zip(candidatos, sondagens, strict=False)

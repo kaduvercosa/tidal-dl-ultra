@@ -46,6 +46,53 @@ def test_executores_pools_distintos_e_contexto():
         executores.executor("rede")
 
 
+def test_perguntar_async_nao_bloqueia_o_event_loop(monkeypatch):
+    iniciou = threading.Event()
+    liberar = threading.Event()
+
+    def entrada(prompt):
+        iniciou.set()
+        liberar.wait(timeout=2)
+        return prompt
+
+    monkeypatch.setattr("builtins.input", entrada)
+
+    async def main():
+        tarefa = asyncio.create_task(executores.perguntar_async("prompt"))
+        await asyncio.sleep(0.02)
+        assert iniciou.is_set()
+        assert not tarefa.done()
+        liberar.set()
+        return await tarefa
+
+    assert rodar(main()) == "prompt"
+
+
+def test_rodar_concluindo_espera_mutacao_antes_de_sair_cancelado():
+    iniciou = threading.Event()
+    liberar = threading.Event()
+    terminou = threading.Event()
+
+    def mutacao():
+        iniciou.set()
+        liberar.wait(timeout=2)
+        terminou.set()
+
+    async def main():
+        tarefa = asyncio.create_task(executores.rodar_concluindo("escrita", mutacao))
+        await asyncio.sleep(0.02)
+        assert iniciou.is_set()
+        tarefa.cancel()
+        await asyncio.sleep(0.02)
+        assert not tarefa.done()
+        liberar.set()
+        with pytest.raises(asyncio.CancelledError):
+            await tarefa
+        assert terminou.is_set()
+
+    rodar(main())
+
+
 def test_mapear_scan_ordem_e_janela():
     em_voo = 0
     pico = 0
