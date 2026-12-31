@@ -281,3 +281,22 @@ def test_partida_delegado_continua_da_base_do_anel(monkeypatch) -> None:
     assert _partida.fracao() == (20001, 40000)
     monkeypatch.delenv("ULTRA_DL_FILA_ANEL")
     assert _partida.fracao()[1] == len(_partida.ETAPAS) + 1
+
+
+def test_delegado_escreve_telas_no_arquivo_do_pai(tmp_path, monkeypatch) -> None:
+    # Rota udl -> tidal: o banner é do pai (primeira thread);
+    # partida e emissor anexam cada `progress` no arquivo do
+    # consumidor, que reemite na thread principal. Sem arquivo, o
+    # nativo da thread do filho se perdia (0% com timeout).
+    from tidal_dl.auxiliares.atalho import _executar_progress
+
+    arquivo = tmp_path / "progresso.log"
+    monkeypatch.setenv("ULTRA_DL_FILA_PROGRESSO", str(arquivo))
+    _limpo()
+    assert _partida.ligar() is True  # arquivo herdado liga fora do iOS
+    assert _executar_progress("progress --title '[01/01] Nome - Download'") == 0
+    linhas = arquivo.read_text(encoding="utf-8").splitlines()
+    assert linhas[0].startswith("progress --title 'Tidal · carregando")
+    assert f"progress 1/{len(_partida.ETAPAS) + 1}" in linhas
+    assert linhas[-1] == "progress --title '[01/01] Nome - Download'"
+    _limpo()

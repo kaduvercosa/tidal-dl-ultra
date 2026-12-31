@@ -690,7 +690,22 @@ def limpar_aviso(texto: Any) -> list[str]:
 
 
 def _executar_progress(comando: str) -> int:
-    """Roda um comando nativo do a-Shell (o iOS não abre processos)."""
+    """Roda um comando nativo do a-Shell (o iOS não abre processos).
+
+    Delegado pelo udl/irmão, anexa no arquivo de progresso do
+    consumidor (``ULTRA_DL_FILA_PROGRESSO``), que reemite na thread
+    principal -- a única registrada pelo ios_system; da thread deste
+    filho o comando nativo não chega ao banner (0% com timeout).
+    """
+    caminho = os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip()
+    if caminho:
+        try:
+            with open(caminho, "a", encoding="utf-8") as arquivo:
+                arquivo.write(comando + "\n")
+                arquivo.flush()
+        except OSError:
+            return 1
+        return 0
     return int(os.system(f"{comando} >/dev/null 2>&1") or 0)
 
 
@@ -792,7 +807,9 @@ class Atalho:
         self._t0 = self._inicio if inicio_processo is None else inicio_processo
         self.fase = "lendo o link"  # etapa mostrada até o 1º lançamento
         # Fora do iOS não há `progress`: o modo só muda o texto.
-        if executar is None and sys.platform == "ios":
+        if executar is None and (
+            sys.platform == "ios" or os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip()
+        ):
             executar = _executar_progress
         self._executar = executar
         self._trava = threading.Lock()

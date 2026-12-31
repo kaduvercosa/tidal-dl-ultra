@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Atalho delegado pelo udl sem timeout em 0% (master não lançada):** delegado, partida e emissor escrevem cada tela `progress ...` no arquivo do consumidor (`ULTRA_DL_FILA_PROGRESSO`), que reemite na thread principal -- da thread do filho o comando nativo não chegava ao banner (ios_system só registra a primeira thread). Partida também liga com `--atalho-json`/`TIDAL_DL_ATALHO=1`, igual deezer. Direto inalterado; sem tag/release/PyPI/wiki.
+
 ## [0.7.0] - não lançada (preparada em 2026-12-30; PyPI segue 0.6.1)
 
 - Inventário completo do `config.ini` em `docs/CONFIGURACAO.md`, com teste garantindo explicação p/ toda chave (17 sem descrição na tabela comum, incluindo `requests_per_minute` sem explicação em nenhum lugar).
