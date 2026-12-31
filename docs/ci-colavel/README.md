@@ -2,7 +2,7 @@
 
 Os 13 workflows de `.github/workflows/` estão **ativos** (inclui o
 chamador `auditoria-semanal.yml` da auditoria compartilhada do
-ultra-core, foco em assincronicidade, reutilizável fixado por SHA,
+ultra-core, foco em assincronicidade + novidades deduplicadas em issue única, reutilizável fixado por SHA,
 segunda 09:00 America/Recife + manual); esta pasta
 guarda o modelo de cada um, idêntico byte a byte ao ativo (o modelo,
 sozinho, não roda — quem roda é a cópia em `.github/workflows/`).
