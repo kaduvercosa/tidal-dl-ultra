@@ -660,3 +660,42 @@ def test_resumo_sem_download_dry_run_tag_only_nao_e_falha():
     a = atalho_mod.Atalho(executar=lambda c: 0, sem_download=True)
     _texto, dados = a.resumo(ok=True)
     assert dados["ok"] is True and dados["albuns"] == 0
+
+
+def test_done_vinculado_ao_canal_nao_so_a_sessao(monkeypatch, capsys):
+    # Protocolo do arquivo é do ultra-core novo ainda não publicado
+    # (PR coordenado): sessão externa SEM canal = consumidor antigo,
+    # que não fecha o banner -- o dono manda o `--done` como antes.
+    # Com canal, quem fecha é o pai no fim da rodada.
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+    comandos: list[str] = []
+    a = atalho_mod.Atalho(
+        executar=lambda c: comandos.append(c) or 0,
+        com_json=True,
+        sessao_externa_fila=True,
+        posicao_fila="1/2",
+    )
+    a.finalizar(ok=True)
+    capsys.readouterr()
+    assert comandos[-1] == "progress --done"
+
+    # Consumidor real (ultra-core com o protocolo): o ambiente vem
+    # dele, sem injetar a variável na mão. Núcleo publicado antigo
+    # não tem a ponta consumidora -- pula até publicar/coordenar.
+    programas = pytest.importorskip("ultra_core.orquestrador.programas")
+    arquivo_progresso = getattr(programas, "arquivo_progresso", None)
+    if arquivo_progresso is None:
+        pytest.skip("ultra-core publicado sem o canal de progresso (PR coordenado)")
+    with arquivo_progresso("tidal") as ambiente:
+        for chave, valor in ambiente.items():
+            monkeypatch.setenv(chave, valor)
+        comandos.clear()
+        a = atalho_mod.Atalho(
+            executar=lambda c: comandos.append(c) or 0,
+            com_json=True,
+            sessao_externa_fila=True,
+            posicao_fila="1/2",
+        )
+        a.finalizar(ok=True)
+        capsys.readouterr()
+        assert "progress --done" not in comandos

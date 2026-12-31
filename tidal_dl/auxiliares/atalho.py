@@ -66,7 +66,8 @@
 #   desliga o avanço de 8 s.
 #
 # Regras de segurança do download
-#   * Só o iOS chama `progress` (sys.platform == "ios"); em outros sistemas o
+#   * Só o iOS chama `progress` (critério `eh_ios` da partida: `ios` ou
+#     a-Shell `darwin` com HOME no container; macOS comum não); fora dele o
 #     modo só muda o texto final, o que ajuda a testar fora do iPhone.
 #   * `progress` só é chamado pela thread do laço de eventos (nunca por thread
 #     de download): o ios_system guarda diretório e pid do processo inteiro.
@@ -284,6 +285,8 @@ def ligado(arguments: Any, ambiente: Mapping[str, str] | None = None) -> bool:
 def aplicavel(arguments: Any, ambiente: Mapping[str, str] | None = None) -> bool:
     """Ligado E num comando que baixa (um `stats` nunca fica mudo por causa do
     ambiente)."""
+    if getattr(arguments, "simular", False):
+        return False  # simulação é só leitura: sem banner/andamento
     comando = getattr(arguments, "command", None)
     if comando == "fila":
         # Só baixar/retry baixam; listar/adicionar nunca ficam mudos.
@@ -689,8 +692,68 @@ def limpar_aviso(texto: Any) -> list[str]:
     return linhas
 
 
+def canal_progresso() -> str:
+    """Arquivo de progresso do consumidor, se o protocolo novo vale.
+
+    O canal (`ULTRA_DL_FILA_PROGRESSO`) é a outra ponta do PR
+    coordenado do ultra-core (ainda não publicado): só com ele o
+    pai reemite as telas e fecha o banner. Sessão externa sem canal
+    é consumidor antigo -- quem fecha é este dono, como antes.
+    """
+    return os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip()
+
+
+def _consumidor_fecha_banner() -> bool:
+    """O consumidor fecha o banner só no fim da rodada?
+
+    Canal de progresso (`ULTRA_DL_FILA_PROGRESSO`) ou
+    `ULTRA_DL_FILA_SEM_DONE=1`: o pai é dono do banner e fecha no
+    fim -- o `--done` daqui encerraria no meio da rodada.
+    `ULTRA_DL_FILA_EXECUTADOS=i/N` (consumidor novo) diz a posição
+    na rodada EXECUTADA: `i < N` ainda tem item depois, não fecha.
+    Sem canal/sem-done/sinal é consumidor antigo: a posição
+    `ULTRA_DL_FILA_POSICAO=i/N` dele é ambígua -- `retry 1` com 2
+    falhas manda `1/2` executando um só, igual ao primeiro de uma
+    fila de 2 -- e confiar nela deixava o banner pendurado no
+    retry único (pai antigo também não fecha). Menor dano: fecha
+    aqui; no multi-item antigo o banner fecha entre itens e o
+    próximo reabre com as telas dele (validar no aparelho).
+    """
+    if os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip():
+        return True
+    if os.environ.get("ULTRA_DL_FILA_SEM_DONE", "").strip().lower() in {
+        "1",
+        "true",
+        "sim",
+    }:
+        return True
+    if os.environ.get("ULTRA_DL_FILA_SESSAO", "").strip().lower() in {
+        "1",
+        "true",
+        "sim",
+    }:
+        indice, _, total = os.environ.get("ULTRA_DL_FILA_EXECUTADOS", "").strip().partition("/")
+        return indice.isdigit() and total.isdigit() and int(indice) < int(total)
+    return False
+
+
 def _executar_progress(comando: str) -> int:
-    """Roda um comando nativo do a-Shell (o iOS não abre processos)."""
+    """Roda um comando nativo do a-Shell (o iOS não abre processos).
+
+    Delegado pelo udl/irmão, anexa no arquivo de progresso do
+    consumidor (``ULTRA_DL_FILA_PROGRESSO``), que reemite na thread
+    principal -- a única registrada pelo ios_system; da thread deste
+    filho o comando nativo não chega ao banner (0% com timeout).
+    """
+    caminho = canal_progresso()
+    if caminho:
+        try:
+            with open(caminho, "a", encoding="utf-8") as arquivo:
+                arquivo.write(comando + "\n")
+                arquivo.flush()
+        except OSError:
+            return 1
+        return 0
     return int(os.system(f"{comando} >/dev/null 2>&1") or 0)
 
 
@@ -779,7 +842,12 @@ class Atalho:
         sem_download: bool = False,
         modo_retry: bool = False,
         anel_base: tuple[int, int] | None = None,
+        banner: bool = True,
     ) -> None:
+        # Dry-run/simulação: resumo preservado, sem banner, telas,
+        # andamento nem --done (igual qobuz).
+        self.banner = banner
+        self._finalizado = False  # finalizar() idempotente (resumo/--done 1x)
         self.esperados = max(0, int(esperados))  # lançamentos prometidos pelos links
         self.faixas_esperadas = max(0, int(faixas_esperadas))
         self.com_json = com_json
@@ -792,7 +860,10 @@ class Atalho:
         self._t0 = self._inicio if inicio_processo is None else inicio_processo
         self.fase = "lendo o link"  # etapa mostrada até o 1º lançamento
         # Fora do iOS não há `progress`: o modo só muda o texto.
-        if executar is None and sys.platform == "ios":
+        # Mesmo critério da partida (`eh_ios`): a-Shell `darwin` com
+        # HOME no container também emite, senão o banner congelava
+        # depois da partida (devin); macOS comum não emite.
+        if executar is None and (_partida.eh_ios() or os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip()):
             executar = _executar_progress
         self._executar = executar
         self._trava = threading.Lock()
@@ -2358,7 +2429,7 @@ class Atalho:
         dono (sessão externa, prefixo `Fila i/N`): o consumidor não
         sobrescreve título, anel nem andamento ao vivo.
         """
-        if self.delegando:
+        if self.delegando or not self.banner:
             return
         with self._trava:
             titulo = self._titulo_locked()
@@ -2419,6 +2490,11 @@ class Atalho:
     async def _laco(self) -> None:
         while True:
             await asyncio.sleep(self.intervalo)
+            # Vigia pediu saída forçada e o laço está vivo (tarefa
+            # travada, laço não): fecha o banner daqui, thread do
+            # laço/principal -- da thread do vigia o --done se
+            # perderia no ios_system. Laço bloqueado é o sinal.
+            vigia.executar_saida_forcada_na_principal()
             try:
                 self._enviar()
             except Exception as exc:
@@ -2484,13 +2560,39 @@ class Atalho:
                 self._tela_desde = self._relogio() - TELA_ETAPA_S - 1
             self._enviar(forcar=True, publicar=False)
 
+    def _fechar_banner(self) -> None:
+        """Manda o --done (se dono) e confirma a posse p/ a partida.
+
+        Banner desligado (dry-run/simulação) NÃO confirma: se a
+        partida abriu antes da detecção, quem fecha é o fechamento
+        final (`main`/`atexit`), exatamente uma vez. Consumidor
+        dono (canal/SEM_DONE) confirma sem mandar --done.
+        """
+        if _consumidor_fecha_banner():
+            _partida.confirmar_fechado()
+            return
+        if self.banner and self._executar is not None:
+            try:
+                self._executar("progress --done")
+            except Exception as exc:
+                logger.debug("atalho: progress --done falhou: %s", exc)
+            _partida.confirmar_fechado()
+
     def finalizar(self, ok: bool, interrompida: bool = False) -> None:
         """Último envio ao banner, resumo em texto e `progress --done`.
 
         Em sessão externa (delegado da fila única) o resumo do link é
-        suprimido -- sai só a linha JSON, quando `--atalho-json` -- e o
-        banner NÃO fecha (`--done` é do consumidor, dono da rodada).
+        suprimido -- sai só a linha JSON, quando `--atalho-json`. O
+        `--done` é do consumidor com o canal de progresso presente
+        (`ULTRA_DL_FILA_PROGRESSO`), com `ULTRA_DL_FILA_SEM_DONE=1`
+        (consumidor em modo Atalho sem canal: fecha só no fim da
+        rodada) ou antes do último item (`i/N`, `i < N`): sessão
+        sem nada disso é consumidor antigo, que não fecha o banner
+        -- aí quem fecha é este dono.
         """
+        if self._finalizado:
+            return
+        self._finalizado = True
         self.parar()
         try:
             self._drenar_terminais()
@@ -2502,6 +2604,7 @@ class Atalho:
             if self.com_json:
                 with emissao_final():
                     ui.emit_always(json.dumps(dados, separators=(",", ":")))
+            self._fechar_banner()
             return
         encerrar_andamento()
         global _RESUMO_EMITIDO
@@ -2509,27 +2612,15 @@ class Atalho:
         if self.texto_final and not interrompida:
             with emissao_final():
                 ui.emit_always(self.texto_final)
-            if self._executar is not None:
-                try:
-                    self._executar("progress --done")
-                except Exception as exc:
-                    logger.debug("atalho: progress --done falhou: %s", exc)
+            self._fechar_banner()
             return
         if self.sem_resumo and not interrompida:
-            if self._executar is not None:
-                try:
-                    self._executar("progress --done")
-                except Exception as exc:
-                    logger.debug("atalho: progress --done falhou: %s", exc)
+            self._fechar_banner()
             return
         texto, _ = self.resumo(ok and not interrompida, interrompida)
         with emissao_final():
             ui.emit_always(texto)
-        if self._executar is not None:
-            try:
-                self._executar("progress --done")
-            except Exception as exc:
-                logger.debug("atalho: progress --done falhou: %s", exc)
+        self._fechar_banner()
 
     # -- resumo final ------------------------------------------------------
     @staticmethod
@@ -3234,6 +3325,7 @@ def preparar(
         ),
         sem_download=bool(getattr(arguments, "dry_run", False) or getattr(arguments, "tag_only", False)),
         anel_base=base_anel_do_ambiente(ambiente) if externa else None,
+        banner=not getattr(arguments, "dry_run", False) and not getattr(arguments, "simular", False),
     )
     for linha in list(_PENDENTES):
         atalho.registrar_aviso(linha)
@@ -3285,6 +3377,7 @@ def _ligar_vigia(atalho: Atalho, ambiente: Mapping[str, str] | None = None) -> N
             "Encerrado à força; o que estava baixando volta à fila.",
         )
 
+    vigia.instalar_fechamento_principal()
     vigia.pulso()  # o relógio do vigia começa agora
     atalho.vigia = vigia.Vigia(ao_travar, ao_forcar, limite=limite)
     atalho.vigia.iniciar()
@@ -3420,7 +3513,7 @@ def main(argv: list[str] | None = None) -> int:
         help="segundos entre as etapas simuladas (padrão: 1)",
     )
     argumentos = parser.parse_args(argv)
-    if sys.platform != "ios":
+    if not _partida.eh_ios():
         print(
             "Fora do iOS não há banner (`progress`): só o texto final aparece.", file=sys.stderr, flush=True
         )

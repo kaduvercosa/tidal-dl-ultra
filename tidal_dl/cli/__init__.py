@@ -1449,7 +1449,9 @@ def _contexto_fila(
         summary = await tidal.download_urls(links, include_eps=include_eps)
         problemas[0] += summary["failed"]
 
-    async def baixar_item(link, item, indice: int, total: int, *, retry: bool = False) -> None:
+    async def baixar_item(
+        link, item, indice: int, total: int, *, retry: bool = False, executados: str = ""
+    ) -> None:
         comeco = _time.monotonic()
         programa = item.dono if item is not None else (_fila.programa_do_link(link) or "tidal")
         perfil_item = item.perfil if item is not None else perfil_ativo
@@ -1584,6 +1586,7 @@ def _contexto_fila(
                         programa,
                         perfil=perfil_item,
                         posicao=f"{indice}/{total}",
+                        executados=executados or f"{indice}/{total}",
                         atalho=capturar,
                         diretorio=fila_obj.dir,
                         extra=extra_delegado,
@@ -1597,6 +1600,7 @@ def _contexto_fila(
                         programa,
                         perfil=perfil_item,
                         posicao=f"{indice}/{total}",
+                        executados=executados or f"{indice}/{total}",
                         atalho=capturar,
                         diretorio=fila_obj.dir,
                         extra=extra_delegado,
@@ -1697,7 +1701,14 @@ async def _retry_fila(
     )
 
     async def baixar_falho(item, posicao: int, total: int) -> None:
-        await baixar_item(item.link, item, posicao, total, retry=True)
+        await baixar_item(
+            item.link,
+            item,
+            posicao,
+            total,
+            retry=True,
+            executados="1/1" if somente is not None else f"{posicao}/{total}",
+        )
 
     async def ao_link(item, posicao: int, total: int) -> None:
         # Cache vazio + link sem trecho legível (entrou por outra
@@ -2106,7 +2117,19 @@ async def _api_retro(args, settings: TidalDLSettings, paths: dict):
 
 
 _FLAGS_COM_VALOR_GLOBAIS = frozenset(
-    {"--perfil", "--profile", "--proxy", "--ui", "--log-level", "--sync-db", "--find-duplicates", "--watch"}
+    {
+        "--perfil",
+        "--profile",
+        "--proxy",
+        "--ui",
+        "--layout",
+        "--interactive-layout",
+        "--log-level",
+        "--limit-rate",
+        "--sync-db",
+        "--find-duplicates",
+        "--watch",
+    }
 )
 
 
@@ -2125,8 +2148,8 @@ def _find_command(argv: list) -> str | None:
         if pula:
             pula = False
             continue
-        if arg in _FLAGS_COM_VALOR_GLOBAIS:
-            pula = True
+        if arg.partition("=")[0] in _FLAGS_COM_VALOR_GLOBAIS:
+            pula = "=" not in arg
             continue
         if arg in names:
             return arg
@@ -2166,8 +2189,8 @@ def _indice_comando(argv: list[str], comando: str) -> int:
         if pula:
             pula = False
             continue
-        if arg in _FLAGS_COM_VALOR_GLOBAIS:
-            pula = True
+        if arg.partition("=")[0] in _FLAGS_COM_VALOR_GLOBAIS:
+            pula = "=" not in arg
             continue
         if arg == comando:
             return i
@@ -2228,28 +2251,18 @@ def _normalizar_adicionar(argv: list[str]) -> list[str]:
 
 
 def _atalho_pedido(argv: list[str]) -> bool:
-    """O modo Atalho foi pedido (flag ou ambiente) para um comando que baixa?"""
+    """O modo Atalho foi pedido (flag ou ambiente) para um comando que baixa?
+
+    Mesmo filtro leve da partida (`_partida.comando_baixa`, alinhado
+    ao parser real): referência pelada sem subcomando, `--` antes
+    dele, fila que o parser rejeita e simulação
+    (`--simular`/`--dry-run` antes do `--`) não ligam banner.
+    """
+    from tidal_dl.auxiliares import _partida
     from tidal_dl.auxiliares import atalho as _atalho
 
     pedido = _atalho.ligado(argparse.Namespace(atalho="--atalho" in argv))
-    comando = _find_command(argv)
-    if comando == "fila":
-        # A ação é o primeiro posicional depois de `fila` (valor de flag
-        # guardada chamado "baixar" não liga o banner do adicionar).
-        indice = _indice_comando(argv, "fila")
-        pula = False
-        for arg in argv[indice + 1 :]:
-            if pula:
-                pula = False
-                continue
-            if arg in _OPCOES_ANTES_DA_ACAO_COM_VALOR:
-                pula = True
-                continue
-            if arg.startswith("-"):
-                continue
-            return pedido and arg in ("baixar", "retry")
-        return False
-    return pedido and comando in _atalho.COMANDOS_DE_DOWNLOAD
+    return pedido and _partida.comando_baixa(argv)
 
 
 def _partida_antecipada(argv: list[str]) -> None:
@@ -2258,13 +2271,13 @@ def _partida_antecipada(argv: list[str]) -> None:
     Sem isto o título ficava em "carregando" até a leitura do config terminar
     (o batimento só nascia mais adiante). Vale também para `TIDAL_DL_ATALHO=1`
     sem `--atalho` na linha de comando (o aviso da importação só ouve a flag).
-    Comando que não baixa nunca liga o batimento (a importação pode ter
-    ligado o primeiro aviso com `--atalho` num comando errado).
+    Comando que não baixa/simulação fecha o banner que a importação
+    possa ter aberto, em vez de pendurar.
     """
     from tidal_dl.auxiliares import _partida
 
     if not _atalho_pedido(argv):
-        _partida.parar()
+        _partida.fechar()
         return
     if not _partida.ligado():
         _partida.ligar()
@@ -2277,6 +2290,7 @@ def _partida_antecipada(argv: list[str]) -> None:
 # ---------------------------------------------------------------------------
 # Aviso de demora: superfície + vigia do modo (todos os modos, uma vez)
 # ---------------------------------------------------------------------------
+
 
 _OPERACOES_DEMORA = {
     "dl": "baixando",
@@ -2542,10 +2556,13 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     from tidal_dl.auxiliares import atalho as _atalho
 
     modo_atalho = _atalho.aplicavel(args)  # --atalho ou TIDAL_DL_ATALHO=1
-    if modo_atalho:
+    if modo_atalho and not getattr(args, "dry_run", False) and not getattr(args, "simular", False):
         # Avisa o iOS desde já (o login pode demorar e o Long Command é
         # cancelado se ficar muito tempo sem progresso); o `--atalho` na linha
-        # de comando já ligou isto na importação do pacote.
+        # de comando já ligou isto na importação do pacote. Dry-run/
+        # simulação detectável aqui não abre banner (resumo preservado,
+        # sem telas); se a partida já abriu, o fechamento final manda
+        # o --done exatamente uma vez.
         from tidal_dl.auxiliares import _partida
 
         _partida.ligar()
@@ -3369,6 +3386,11 @@ def main() -> None:
             ui.error(f"Erro inesperado: {exc}")
         codigo = 1
     finally:
+        # Erro inicial depois da partida fecha o banner (idempotente;
+        # delegado com canal/SEM_DONE não fecha no meio da rodada).
+        from tidal_dl.auxiliares import _partida as _partida_main
+
+        _partida_main.fechar()
         _armar_saida_do_atalho(codigo)
     sys.exit(codigo)
 

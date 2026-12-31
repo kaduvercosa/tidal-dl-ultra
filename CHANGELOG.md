@@ -5,6 +5,32 @@
 - **Capa Apple no `tags`:** resultado sem capa, timeout e exceção são
   cacheados por álbum; após uma tentativa, as faixas mantêm as capas
   atuais sem repetir a busca Apple individualmente.
+- **Atalho: vigia fecha o banner pela thread principal (master
+  não lançada):** download direto travado, o fechamento forçado
+  do vigia (thread de fundo) mandava `progress --done` da thread
+  errada -- o ios_system só registra a primeira e o banner ficava
+  pendurado, com `os._exit` pulando a limpeza principal. Agora o
+  pedido acorda a principal (sinal dirigido a ela; `raise_signal`
+  da thread de fundo iria p/ ela mesma) e o tique do emissor
+  também consome o pedido com o laço vivo: `--done` sai da
+  principal antes de sair, uma vez, respeitando canal/SEM_DONE
+  (banner do pai quem fecha é o pai). Só sem resposta da
+  principal na graça curta é que sai direto, como antes.
+  Corrida do fechamento fechada: reivindicar o pedido não o
+  retira mais -- ele fica pendente enquanto o `--done` roda e o
+  vigia só encerra depois do evento de conclusão, sinalizado com
+  o `--done` já terminado (antes via a lista vazia e matava no
+  meio, banner aberto); principal travada antes/durante o
+  fechamento cai no timeout da graça limitada e encerra direto,
+  sem prender infinito.
+  Cancelamento auditado: `finalizar(interrompida=True)` já não
+  drenava com espera nem fechava o anel em 100% (regressão nova).
+
+- **Atalho: filtro alinhado ao parser, `fila --force baixar`, `-vv` e `--done` do retry único (master não lançada):** referência pelada sem subcomando (host sem esquema/app/prefixo/`@fila`) é erro de uso do parser e não abre banner (forma sem `dl` é só do udl); `--` antes do subcomando idem, `dl --atalho -- LINK` baixa, termo de `search` depois do `--` é dado e opção da `fila` depois da ação com item atrás é erro do argparse; opção válida da `fila` antes/depois da ação conforme o parser (`fila --force baixar --atalho`, `--limit-rate`, `--abrir-pasta`); `-v`/`-vv`/`-vvv` combinados valem, com ação global (`-vr`) não; `--dry-run` não abre banner. Consumidor passa `ULTRA_DL_FILA_EXECUTADOS=i/N` e dono sem canal/SEM_DONE decide o `--done` por ele -- sem sinal de consumidor antigo (posição ambígua do `retry 1` com 2 falhas) fecha em vez de pendurar; no multi-item antigo fecha entre itens e o próximo reabre (validar no aparelho).
+
+- **Atalho direto/delegado sem banner congelado nem fechamento no meio (master não lançada):** emissor usa o mesmo critério `eh_ios` da partida (a-Shell `darwin` com HOME no container emite; macOS comum não); opção global com valor antes do subcomando (`--ui compact dl`, `--layout x dl`) não suprime a partida; simulação (`retry --simular`) não liga banner nem grava andamento; fila delegando item com opções próprias (mesmo processo ou subprocesso, sem canal de arquivo) passa `ULTRA_DL_FILA_SEM_DONE=1` e o `--done` só sai no fim da rodada (antes do último item, posição `i/N` também suprime; consumidor antigo sem coordenação fecha no dono como antes). Letras: shim compatível com o núcleo publicado (≤0.10.8) p/ `_inject_metadata` sem `settings`.
+
+- **Atalho delegado pelo udl sem timeout em 0% (master não lançada):** delegado, partida e emissor escrevem cada tela `progress ...` no arquivo do consumidor (`ULTRA_DL_FILA_PROGRESSO`), que reemite na thread principal -- da thread do filho o comando nativo não chegava ao banner (ios_system só registra a primeira thread). Partida também liga com `--atalho-json`/`TIDAL_DL_ATALHO=1`, igual deezer, mas só em comando que baixa: consulta (`fila listar`) com o ambiente herdado não liga a partida nem grava andamento falso (devin); partida aceita o a-Shell `darwin` com HOME no container (critério leve igual ultra-core). O `--done` só passa ao consumidor com o canal presente: sessão sem canal (ultra-core publicado antigo, outra ponta no PR coordenado ainda não lançado) fecha aqui como antes. Direto inalterado; sem tag/release/PyPI/wiki.
 
 ## [0.7.0] - não lançada (preparada em 2026-12-30; PyPI segue 0.6.1)
 
@@ -81,6 +107,16 @@
 - **Correções devin-ai do PR #158, 3ª rodada + CI Windows (sem lançamento):** discografia delegada com `--abrir-pasta` não fecha mais sucesso quando um álbum falha antes de emitir evento (metadados indisponíveis): a falha é registrada com nome+motivo, entra na conta do resumo/JSON como item falho/parcial, o código de saída especial do Atalho (0 p/ o iOS) fica separado do resultado real e a fila guarda o link p/ o `retry` — inclusive defesa no pai p/ JSON multi-item com `ok=false` explícito sem falha contada (um item só 13/13 continua completo); destinos do `--abrir-pasta`/`--playlist-as-albums` deduplicam resolvendo cada pasta distinta uma vez só (antes quadrático: 500 pastas ≈ 9,5 s mesmo sem abrir pasta), com ancestralidade por conjunto; `--tag-only --abrir-pasta` na fila abre a raiz do perfil ativo do item local junto com a pasta do delegado de outro perfil (antes só a do delegado abria), sem abrir a raiz local em fila só de delegados/vazia; comando manual `ULTRA_DL_<PROGRAMA>_CMD` com caminho Windows (`C:\...\tdl-falso.bat`) não perde mais as barras no parse (regra `CommandLineToArgvW` da ponte cross-platform) — era a falha dos jobs Windows 3.10/3.13 do CI, com Linux verde. Sem tag/release/PyPI nesta fatia.
 - **Correções devin-ai do PR #158, 4ª rodada (sem lançamento):** `--tag-only --abrir-pasta` de álbum local com `--so-videos` guardada no item abre a raiz de **áudio** do perfil ativo (tag-only só reaplica tags em música já baixada), não a de vídeos — na fila mista, raiz de áudio do item local e pasta do delegado abrem separadas; mesma regra no fallback direto e no JSON do delegado sem lançamento. Álbum delegado que falhou antes dos metadados (`total=0` explícito, 1 falha do álbum) não tem a falha somada como faixa no resumo: 4/4 prontas e parcial, nunca 4/5; inferência de total só p/ campo omitido/``None`` (JSON antigo), também no detalhe da fila. Sem tag/release/PyPI nesta fatia.
 ### Adicionado
+- **Atalho: banner aberto sempre fecha, exatamente uma vez (sem
+  publicar):** posse do banner sobrevive à transferência p/ o
+  emissor; qualquer saída -- erro de sintaxe/validação, dry-run/
+  simulação, exceção, ajuda tardia, `SystemExit`, saída forçada
+  do vigia -- fecha com `progress --done` uma vez (`finally` do
+  `main` + `atexit`), sem fechar o banner do pai delegado/canal/
+  `SEM_DONE`. `dl --atalho --dry-run LINK` não abre banner após o
+  config (resumo preservado, sem telas); se já abriu, fecha no
+  fim. Abreviação longa única do argparse (`--dry`, `--sim`,
+  `--per`, `--max`) reconhecida pelo filtro da partida.
 - **Artifact do changelog automático (sem lançamento):** o `changelog.yml` fixou o reutilizável do qobuz-dl-ultra no commit `e83b2578` (pin SHA, nunca `@master`; já com `job.workflow_sha` no checkout do gerador e provedor muse primeiro na cadeia, `MODEL_API_KEY`), que publica o resultado como artifact `changelog-<tag>` com um único arquivo `changelog.md` integral na execução daqui, antes do passo da release; na próxima versão, release com corpo vazio, esperar o workflow terminar e colar o `changelog.md` do artifact inteiro, sem descrição manual. Sem tag/release/PyPI nesta fatia; prova real só na próxima tag.
 - **`adicionar` top-level (paridade ultra-core/qobuz, sem lançamento):** `tidal-dl adicionar LINK...` e `python3 -m tidal_dl adicionar LINK...` (apelido `add`; também `fila add` e porta leve `add`) são exatamente o `fila adicionar` — mesma fila única compartilhada, confirmação em texto puro com o nome (`[ TIDAL · ÁLBUM ] Artista — Título`), sem login, assistente nem ler config. Flags de download depois do link (ex.: `-q 4`, `--max-workers 1`) ficam guardadas no item p/ o programa dono baixar com elas (item próprio com flags delega ao dono mesmo no mesmo perfil, herdando o destino da sessão se não pediu pasta própria; opções da rodada (`--eps`, `--limit-rate`...) valem como base e as do item vencem, delegado não abre o assistente com configuração pendente, flag que não baixa (inclusive abreviada, como `--dry-r`) falha o item com instrução em vez de sucesso sem baixar, e o arquivo do item é gravado só do dono (0600) porque flags podem trazer proxy/webhook); `--perfil NOME` fica gravado no item (mesmo link em perfis diferentes são pedidos distintos) e `--simular` mostra o que entraria sem gravar, migrar nem consultar o nome. `--help` antes do link mostra a ajuda; depois do link é flag guardada. Link inválido sai 2 sem devolver query/token, `--proxy` explícito vale só p/ consultar o nome (inválido sai 2 sem adicionar) e o `listar` indica `(flags guardadas)` sem mostrar valores. Home/ajuda/completion/README/docs do Atalho/wiki atualizados; sem tag/release/PyPI nesta fatia.
 - **Thread de fundo sem herdar contexto (canário 3.15t, sem lançamento):** auditoria da mesma classe dos achados do canário do qobuz — aqui não havia `os.path.commonprefix` (só `commonpath`, o correto) nem `asyncio.get_event_loop_policy`/`set_event_loop_policy`/`get_event_loop()` em produção (guarda de teste ampliada com `commonprefix` e `get_event_loop_policy`), e `DeprecationWarning` do pacote já é erro no modelo colável de Python novo. O vazamento existia na forma: no build free-threaded (3.15t) thread nova herda cópia do `contextvars` de quem a criou e no build com GIL nasce vazia, então orçamento HTTP/settings da operação vazariam para thread de fundo só num dos builds. Servidor local do login, prazo da consulta de nome da fila, vigia do Atalho (thread e timer), sonda de atualização da home e pools avulsos de `inspect`/relatório agora rodam com contexto vazio explícito (`auxiliares/executores.py`: `isolada`/`thread_isolada`/`iniciar_isolada`, compatível 3.10+); quem precisa do contexto continua propagando de propósito (`rodar`/`asyncio.to_thread`, vista/settings). Sem mudança de uso/config; sem tag/release/PyPI nesta fatia.

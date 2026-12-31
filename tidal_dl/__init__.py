@@ -16,9 +16,16 @@ if any(a.startswith(("--perfil", "--profile")) for a in _sys.argv) or (
 
     _perfil.preparar_ou_sair(_sys.argv[1:])
 
-if "--atalho" in _sys.argv:  # modo Atalho do iOS: avisar o iOS já na partida
+if (
+    "--atalho" in _sys.argv
+    or "--atalho-json" in _sys.argv
+    or _os.environ.get("TIDAL_DL_ATALHO", "").strip() == "1"
+):  # modo Atalho do iOS: avisar o iOS já na partida
     from tidal_dl.auxiliares import _partida
 
-    _partida.ligar()
+    # Só comando que baixa liga na importação: com o ambiente
+    # herdado, consulta (`fila listar`) gravava andamento falso.
+    if _partida.comando_baixa(_sys.argv[1:]):
+        _partida.ligar()
 
 __version__ = "0.7.0"
