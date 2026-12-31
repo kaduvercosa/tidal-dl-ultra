@@ -2,7 +2,7 @@
 # Espelha as dependências obrigatórias do pyproject.toml (teste de sincronia
 # em tests/unit/test_versao_sincronia.py impede divergir de novo).
 ultra-core>=0.10.6,<0.11
-httpx[http2,socks]
+httpx[http2,socks]>=0.29,<1
 segno
 packaging
 mutagen

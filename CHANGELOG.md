@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Dependências seguras da auditoria #117 (sem publicar):** `httpx>=0.29,<1`, `pytest>=9,<10`, `setuptools>=77,<85`, `vulture<3`, tetos sem piso compilado (`cryptography<52`), compilados fora do iOS e action de publicação fixada por SHA; sem afetar o a-Shell.
+
 - **Auditoria semanal: novidades deduplicadas (sem publicar):**
   chamador atualizado p/ o reutilizável do ultra-core com relatório
   de novidades em issue única (PyPI/OSV, Python/EOL, Actions,

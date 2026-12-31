@@ -24,7 +24,7 @@ sem runner; em PR e push os dois jobs macOS são pulados
 (`skipped`), sem consumir runner. O `tests.yml` continua cobrindo
 3.10–3.15 no Linux, com cobertura.
 
-A instalação é `.[video]` + `pytest>=8` + `pytest-randomly>=3.15`
+A instalação é `.[video]` + `pytest>=9,<10` + `pytest-randomly>=3.15`
 (pisos espelhando o extra `dev` do `pyproject.toml`, sem
 `pytest-cov`/`coverage`: aqui não há `--cov`, cobertura é gate do
 `tests.yml`), sem atualizar o pip. Se o extra `dev` mudar no

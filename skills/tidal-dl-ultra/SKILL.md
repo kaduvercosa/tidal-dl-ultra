@@ -110,7 +110,7 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
 ## Validar
 
 ```sh
-pip install -e ".[dev,video,keyring]" mypy "vulture>=2.11" "ruff>=0.17.8"
+pip install -e ".[dev,video,keyring]" mypy "vulture>=2.11,<3" "ruff>=0.17.8"
 pytest -q -p no:randomly
 pytest --cov=tidal_dl
 ruff check .

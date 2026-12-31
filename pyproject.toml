@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61", "wheel"]
+requires = ["setuptools>=77,<85", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -27,7 +27,7 @@ dependencies = [
     # Núcleo compartilhado com o qobuz-dl-ultra (letras, tags, biblioteca, UI e config); faixa
     # estreita porque a API ainda é 0.x. Python puro, instala no a-Shell.
     "ultra-core>=0.10.6,<0.11",
-    "httpx[http2,socks]",
+    "httpx[http2,socks]>=0.29,<1",
     "segno",
     "packaging",
     "mutagen",
@@ -37,12 +37,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-speed = ["rapidfuzz", "brotli"]
+speed = ["rapidfuzz; sys_platform != 'ios'", "brotli; sys_platform != 'ios'"]
 # Análise espectral do `inspect` (numpy é compilado: no a-Shell pode não
 # existir; sem ele o inspect avisa e mostra o resto do relatório).
 analyze = ["numpy"]
 keyring = ["keyring"]
-video = ["cryptography"]
+video = ["cryptography<52"]
 # Fingerprint de áudio do --find-duplicates (Chromaprint/AcoustID): o
 # pyacoustid é Python puro, mas chama o programa fpcalc, que o pip não
 # instala e não existe no a-Shell; sem os dois a flag degrada para o
@@ -50,8 +50,8 @@ video = ["cryptography"]
 duplicates = ["pyacoustid"]
 enhanced = ["aiolimiter>=1.2"]
 all = ["tidal-dl-ultra[speed,keyring,video,analyze,duplicates,enhanced]", "platformdirs"]
-dev = ["pytest>=8", "pytest-cov>=5", "pytest-randomly>=3.15"]
-dev-full = ["tidal-dl-ultra[dev]", "ruff>=0.17.8", "mypy", "vulture>=2.11"]
+dev = ["pytest>=9,<10", "pytest-cov>=5", "pytest-randomly>=3.15"]
+dev-full = ["tidal-dl-ultra[dev]", "ruff>=0.17.8", "mypy", "vulture>=2.11,<3"]
 
 [project.scripts]
 tidal-dl = "tidal_dl.cli:main"
