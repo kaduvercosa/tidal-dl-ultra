@@ -37,6 +37,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# O marcador cobre a-Shell que reporta ios; no legado darwin, instalar sem o extra speed.
 speed = ["rapidfuzz; sys_platform != 'ios'", "brotli; sys_platform != 'ios'"]
 # Análise espectral do `inspect` (numpy é compilado: no a-Shell pode não
 # existir; sem ele o inspect avisa e mostra o resto do relatório).
