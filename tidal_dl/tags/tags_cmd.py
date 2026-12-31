@@ -1838,13 +1838,13 @@ async def _buscar_genero_apple(api: Any, album: Any, track: Any, faixas: list) -
 
 
 class _CacheCapas:
-    """Capa Apple decidida uma vez por álbum, com reserva por faixa.
+    """Capa Apple decidida uma vez por álbum, inclusive quando falha.
 
-    Como o ``_decide_album_cover`` do qobuz: a primeira busca do álbum
-    vale para todas as faixas dele; sem capa do álbum, cada faixa é
-    avaliada sozinha (com a prova de identidade dela). O consenso por
-    maioria do qobuz não é feito aqui -- no modo estrito (padrão) ele
-    também não roda lá.
+    Uma ausência, timeout ou erro também é resultado do álbum e é
+    reaproveitado nas outras faixas. Sem capa Apple validada, cada
+    arquivo mantém a própria capa atual; não repetimos a espera de
+    rede por faixa. A comparação de uma capa encontrada continua
+    individual por arquivo.
     """
 
     def __init__(self, buscador: Any):
@@ -1855,17 +1855,31 @@ class _CacheCapas:
 
     async def obter(self, album: Any, track: Any, faixas: list) -> tuple:
         async with self._locks.setdefault(album.id, asyncio.Lock()):
-            achada = self._album.get(album.id)
-            if achada:
-                return achada
             if track.id in self._faixa:
                 return self._faixa[track.id]
-            resultado = await self._buscador(album, track, faixas)
+
+            if album.id in self._album:
+                resultado_album = self._album[album.id]
+                if resultado_album[0]:
+                    resultado = resultado_album
+                else:
+                    resultado = (
+                        None,
+                        None,
+                        "busca única do álbum sem capa Apple válida; "
+                        "capa atual mantida (sem nova busca por faixa)",
+                        resultado_album[3] or "not_found",
+                    )
+                self._faixa[track.id] = resultado
+                return resultado
+
+            try:
+                resultado = await self._buscador(album, track, faixas)
+            except Exception as exc:
+                logger.debug("Busca de capa Apple falhou para o álbum %s", album.id, exc_info=True)
+                resultado = (None, None, f"{type(exc).__name__}: {exc}", "error")
             self._faixa[track.id] = resultado
-            if album.id not in self._album:
-                # Primeira busca do álbum: o resultado (hit ou miss) é o
-                # do álbum; miss libera a avaliação por faixa nas demais.
-                self._album[album.id] = resultado if resultado[0] else None
+            self._album[album.id] = resultado
             return resultado
 
 
