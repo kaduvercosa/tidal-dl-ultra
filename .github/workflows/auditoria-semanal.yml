@@ -17,15 +17,22 @@ on:
     # Toda segunda-feira, 09:00 em America/Recife (12:00 UTC).
     - cron: "0 12 * * 1"
   workflow_dispatch:
+    inputs:
+      somente-relatorio:
+        description: "Dry-run: só o relatório no resumo, sem issue nem PR"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
   pull-requests: write
+  issues: write
   actions: write
 
 jobs:
   auditoria:
-    uses: kaduvercosa/ultra-core/.github/workflows/auditoria-reutilizavel.yml@a85f472667454da2dde3dacbb5217a25f542c7eb
+    uses: kaduvercosa/ultra-core/.github/workflows/auditoria-reutilizavel.yml@2dee90af4d1f2ebbffef97eec813633956e2c44c
     with:
       python-version: "3.12"
-      abrir-pr: true
+      abrir-pr: ${{ !inputs.somente-relatorio }}
+      relatar-novidades: ${{ !inputs.somente-relatorio }}
