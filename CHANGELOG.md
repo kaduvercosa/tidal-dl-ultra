@@ -13,6 +13,13 @@
   principal antes de sair, uma vez, respeitando canal/SEM_DONE
   (banner do pai quem fecha é o pai). Só sem resposta da
   principal na graça curta é que sai direto, como antes.
+  Corrida do fechamento fechada: reivindicar o pedido não o
+  retira mais -- ele fica pendente enquanto o `--done` roda e o
+  vigia só encerra depois do evento de conclusão, sinalizado com
+  o `--done` já terminado (antes via a lista vazia e matava no
+  meio, banner aberto); principal travada antes/durante o
+  fechamento cai no timeout da graça limitada e encerra direto,
+  sem prender infinito.
   Cancelamento auditado: `finalizar(interrompida=True)` já não
   drenava com espera nem fechava o anel em 100% (regressão nova).
 

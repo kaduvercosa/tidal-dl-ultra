@@ -25,6 +25,11 @@
 #     a principal não responder na graça é que o vigia sai com `os._exit`
 #     direto (último recurso, igual antes). Delegado/canal/SEM_DONE quem
 #     fecha é o pai, no fim da rodada -- aqui não se manda `--done`.
+#   * Sem corrida no fechamento: reivindicar o pedido NÃO o retira --
+#     ele fica pendente enquanto o `progress --done` roda e o evento de
+#     conclusão só é sinalizado depois que ele termina; o vigia espera
+#     esse evento (nunca mata no meio do `--done`) ou o timeout da graça
+#     limitada, p/ principal travada antes/durante não prender infinito.
 #
 # Só usa a biblioteca padrão. O modo Atalho é quem liga tudo isto.
 # ==============================================================================
@@ -91,10 +96,39 @@ def _liberar_fila() -> None:
 
 
 # Pedido de saída forçada p/ a thread principal fechar o banner:
-# (codigo,) quando pendente. O handler de sinal e o tique do emissor
-# consomem; o vigia só sai direto se ninguém consumir na graça.
+# (codigo,) enquanto pendente OU fechando -- reivindicar não retira
+# o pedido, senão o vigia via a lista vazia e matava o processo no
+# meio do `progress --done`, com o banner aberto (corrida devin).
+# Só `_concluir_fechamento`, depois do `--done` terminar, limpa o
+# pedido e sinaliza o evento que o vigia espera (com timeout da
+# graça). O handler de sinal e o tique do emissor reivindicam; o
+# vigia só sai direto se a conclusão não chegar na graça.
 _pedido_forcar: list[int] = []
+_fechamento_reivindicado: list[bool] = [False]
+_fechamento_concluido = threading.Event()
 _handler_instalado = False
+
+
+def _concluir_fechamento() -> None:
+    """Fecha o estado DEPOIS do `--done` terminar e acorda o vigia."""
+    _pedido_forcar.clear()
+    _fechamento_reivindicado[0] = False
+    _fechamento_concluido.set()
+
+
+def _reivindicar_fechamento() -> int | None:
+    """Principal assume o pedido sem retirá-lo (uma vez só).
+
+    Handler de sinal e tique do emissor rodam na mesma thread
+    (principal/laço); a marca impede o sinal aninhado de fechar de
+    novo no meio do fechamento do tique, e o pedido continua
+    pendente até `_concluir_fechamento` -- é o que tira a corrida
+    com o vigia, que espera o evento de conclusão, não lista vazia.
+    """
+    if not _pedido_forcar or _fechamento_reivindicado[0]:
+        return None
+    _fechamento_reivindicado[0] = True
+    return _pedido_forcar[0]
 
 
 def _sinal_fechamento() -> int | None:
@@ -110,12 +144,15 @@ def _fechar_banner_e_sair(codigo: int) -> None:
     o ios_system só registra a primeira thread do processo.
     """
     with contextlib.suppress(Exception):
-        from . import _partida
+        from tidal_dl.auxiliares import _partida
 
         _partida.fechar()
     with contextlib.suppress(Exception):
         sys.stdout.flush()
         sys.stderr.flush()
+    # Conclusão só agora, com o `--done` já terminado: é este evento
+    # que libera o vigia p/ encerrar sem cortar o fechamento.
+    _concluir_fechamento()
     os._exit(codigo)
 
 
@@ -123,9 +160,13 @@ def _ao_sinal_fechamento(_numero: int, _quadro: object) -> None:
     # Roda na thread principal, interrompendo o que ela fazia
     # (inclusive espera bloqueante): fecha o banner e sai já --
     # o cancelamento limpo já teve a graça dele e não destravou.
-    if not _pedido_forcar:
-        return  # sinal sem pedido do vigia: não é fechamento forçado
-    _fechar_banner_e_sair(_pedido_forcar.pop())
+    codigo = _reivindicar_fechamento()
+    if codigo is None:
+        return  # sinal sem pedido (ou já fechando): não é p/ fechar
+    try:
+        _fechar_banner_e_sair(codigo)
+    finally:
+        _concluir_fechamento()
 
 
 def instalar_fechamento_principal() -> bool:
@@ -153,7 +194,11 @@ def instalar_fechamento_principal() -> bool:
 
 
 def saida_forcada_pendente() -> int | None:
-    """Código da saída forçada pedida pelo vigia, se houver."""
+    """Código da saída forçada pedida pelo vigia, se houver.
+
+    Continua pendente enquanto a principal fecha o banner: só sai
+    daqui quando o `--done` termina (`_concluir_fechamento`).
+    """
     return _pedido_forcar[0] if _pedido_forcar else None
 
 
@@ -163,15 +208,19 @@ def executar_saida_forcada_na_principal() -> bool:
     Cobre o laço vivo com a tarefa de download travada (o sinal é
     p/ o laço bloqueado); devolve False sem pedido pendente.
     """
-    if not _pedido_forcar:
+    codigo = _reivindicar_fechamento()
+    if codigo is None:
         return False
-    _fechar_banner_e_sair(_pedido_forcar.pop())
+    try:
+        _fechar_banner_e_sair(codigo)
+    finally:
+        _concluir_fechamento()
     return True  # pragma: no cover - _fechar_banner_e_sair não volta
 
 
 def _banner_e_deste_processo() -> bool:
     try:
-        from . import _partida
+        from tidal_dl.auxiliares import _partida
 
         return _partida.dono_banner()
     except Exception:
@@ -184,11 +233,14 @@ def forcar_saida(codigo: int, mensagem: str = "") -> None:
     Com banner aberto deste processo e chamada fora da thread
     principal (vigia/timer), o `--done` precisa sair da principal
     p/ chegar ao banner no a-Shell: registra o pedido, sinaliza a
-    principal (handler) e espera a graça curta -- o tique do
-    emissor também consome o pedido se o laço estiver vivo. Só se
-    a principal não responder é que sai direto daqui (banner pode
-    ficar, mas o processo não segura o Long Command). Banner do
-    pai (delegado/canal/SEM_DONE) não recebe `--done` daqui.
+    principal (handler) e espera o evento de conclusão -- que só
+    vem depois do `progress --done` terminar, então encerrar daqui
+    nunca corta o fechamento no meio (o tique do emissor também
+    reivindica o pedido se o laço estiver vivo). Só se a principal
+    travar antes/durante o fechamento e a graça curta esgotar é
+    que sai direto daqui (banner pode ficar, mas o processo não
+    segura o Long Command nem prende infinito). Banner do pai
+    (delegado/canal/SEM_DONE) não recebe `--done` daqui.
     """
     try:
         if mensagem:
@@ -201,7 +253,13 @@ def forcar_saida(codigo: int, mensagem: str = "") -> None:
     na_principal = threading.current_thread() is threading.main_thread()
     numero = _sinal_fechamento()
     if not na_principal and _banner_e_deste_processo():
-        _pedido_forcar[:] = [codigo]
+        if not _pedido_forcar:
+            # Primeiro pedido manda; um segundo vigia/timer espera o
+            # mesmo fechamento, sem zerar o evento nem trocar o código
+            # no meio do `--done` da principal.
+            _fechamento_concluido.clear()
+            _fechamento_reivindicado[0] = False
+            _pedido_forcar[:] = [codigo]
         if numero is not None and _handler_instalado:
             # pthread_kill na principal: raise_signal daqui mandaria
             # o sinal p/ esta thread de fundo e o handler (que só
@@ -212,20 +270,23 @@ def forcar_saida(codigo: int, mensagem: str = "") -> None:
                     signal.pthread_kill(principal, numero)
                 else:
                     os.kill(os.getpid(), numero)
-        # Espera a principal fechar o banner e sair (handler ou
-        # tique do emissor); processo vivo depois da graça = ela
-        # está presa de verdade e o _exit direto é o último recurso.
-        limite = time.monotonic() + GRACA_FECHAR_BANNER_S
-        while _pedido_forcar and time.monotonic() < limite:
-            time.sleep(0.05)
-        _pedido_forcar.clear()
+        # Espera a CONCLUSÃO do fechamento (evento sinalizado só
+        # depois do `--done` terminar), nunca lista vazia: lista
+        # vazia era a corrida -- a principal retirava o pedido ao
+        # começar e o vigia matava no meio do `--done`. Timeout da
+        # graça = principal travada antes/durante o fechamento:
+        # revoga o pedido (p/ não começar tarde, disputando com o
+        # _exit) e sai direto, sem prender infinito.
+        if not _fechamento_concluido.wait(GRACA_FECHAR_BANNER_S):
+            _pedido_forcar.clear()
+            _fechamento_reivindicado[0] = False
     elif na_principal:
         _fechar_banner_e_sair(codigo)
     else:
         # Sem banner deste processo (já fechado ou do pai): o
         # fechar() aqui é no-op p/ o --done e só limpa o estado.
         with contextlib.suppress(Exception):
-            from . import _partida
+            from tidal_dl.auxiliares import _partida
 
             _partida.fechar()
     os._exit(codigo)
