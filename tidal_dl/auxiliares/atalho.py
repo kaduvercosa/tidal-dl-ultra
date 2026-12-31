@@ -689,6 +689,17 @@ def limpar_aviso(texto: Any) -> list[str]:
     return linhas
 
 
+def canal_progresso() -> str:
+    """Arquivo de progresso do consumidor, se o protocolo novo vale.
+
+    O canal (`ULTRA_DL_FILA_PROGRESSO`) é a outra ponta do PR
+    coordenado do ultra-core (ainda não publicado): só com ele o
+    pai reemite as telas e fecha o banner. Sessão externa sem canal
+    é consumidor antigo -- quem fecha é este dono, como antes.
+    """
+    return os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip()
+
+
 def _executar_progress(comando: str) -> int:
     """Roda um comando nativo do a-Shell (o iOS não abre processos).
 
@@ -697,7 +708,7 @@ def _executar_progress(comando: str) -> int:
     principal -- a única registrada pelo ios_system; da thread deste
     filho o comando nativo não chega ao banner (0% com timeout).
     """
-    caminho = os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip()
+    caminho = canal_progresso()
     if caminho:
         try:
             with open(caminho, "a", encoding="utf-8") as arquivo:
@@ -2505,8 +2516,11 @@ class Atalho:
         """Último envio ao banner, resumo em texto e `progress --done`.
 
         Em sessão externa (delegado da fila única) o resumo do link é
-        suprimido -- sai só a linha JSON, quando `--atalho-json` -- e o
-        banner NÃO fecha (`--done` é do consumidor, dono da rodada).
+        suprimido -- sai só a linha JSON, quando `--atalho-json`. O
+        `--done` é do consumidor só com o canal de progresso presente
+        (`ULTRA_DL_FILA_PROGRESSO`, protocolo do ultra-core novo ainda
+        não publicado, PR coordenado): sessão sem canal é consumidor
+        antigo, que não fecha o banner -- aí quem fecha é este dono.
         """
         self.parar()
         try:
@@ -2519,6 +2533,11 @@ class Atalho:
             if self.com_json:
                 with emissao_final():
                     ui.emit_always(json.dumps(dados, separators=(",", ":")))
+            if not canal_progresso() and self._executar is not None:
+                try:
+                    self._executar("progress --done")
+                except Exception as exc:
+                    logger.debug("atalho: progress --done falhou: %s", exc)
             return
         encerrar_andamento()
         global _RESUMO_EMITIDO
@@ -2526,14 +2545,14 @@ class Atalho:
         if self.texto_final and not interrompida:
             with emissao_final():
                 ui.emit_always(self.texto_final)
-            if self._executar is not None:
+            if self._executar is not None and not canal_progresso():
                 try:
                     self._executar("progress --done")
                 except Exception as exc:
                     logger.debug("atalho: progress --done falhou: %s", exc)
             return
         if self.sem_resumo and not interrompida:
-            if self._executar is not None:
+            if self._executar is not None and not canal_progresso():
                 try:
                     self._executar("progress --done")
                 except Exception as exc:
@@ -2542,7 +2561,7 @@ class Atalho:
         texto, _ = self.resumo(ok and not interrompida, interrompida)
         with emissao_final():
             ui.emit_always(texto)
-        if self._executar is not None:
+        if self._executar is not None and not canal_progresso():
             try:
                 self._executar("progress --done")
             except Exception as exc:

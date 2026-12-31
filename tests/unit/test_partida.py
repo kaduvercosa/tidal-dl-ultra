@@ -300,3 +300,87 @@ def test_delegado_escreve_telas_no_arquivo_do_pai(tmp_path, monkeypatch) -> None
     assert f"progress 1/{len(_partida.ETAPAS) + 1}" in linhas
     assert linhas[-1] == "progress --title '[01/01] Nome - Download'"
     _limpo()
+
+
+def test_comando_baixa_filtra_consulta_e_aceita_download() -> None:
+    # Filtro leve da importação (devin): só comando que baixa liga a
+    # partida; consulta com o ambiente herdado não grava andamento.
+    assert _partida.comando_baixa(["dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["--perfil", "casa", "dl", "LINK"])
+    assert _partida.comando_baixa(["fila", "baixar"])
+    assert _partida.comando_baixa(["fila", "retry"])
+    assert _partida.comando_baixa(["retry"])
+    assert not _partida.comando_baixa(["fila", "listar"])
+    assert not _partida.comando_baixa(["fila", "adicionar", "LINK"])
+    assert not _partida.comando_baixa(["stats"])
+    assert not _partida.comando_baixa(["dl", "--help"])
+    assert not _partida.comando_baixa(["--version"])
+
+
+def test_partida_darwin_do_ashell_liga_e_macos_comum_nao(monkeypatch) -> None:
+    # a-Shell `darwin` com HOME no container é iOS (critério leve
+    # igual ultra-core); macOS comum não liga.
+    _limpo()
+    comandos: list[str] = []
+    monkeypatch.setattr(_partida, "_executar_padrao", lambda c: comandos.append(c) or 0)
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+    casa_ios = "/var/mobile/Containers/Data/Application/ABC-123"
+    assert _partida.ligar(plataforma="darwin", casa=casa_ios)
+    assert comandos and "Tidal · carregando" in comandos[0]
+    _limpo()
+    comandos.clear()
+    assert not _partida.ligar(plataforma="darwin", casa="/Users/eduardo")
+    assert comandos == []
+    _limpo()
+
+
+@pytest.mark.skipif(
+    sys.platform == "ios",
+    reason="abre um processo python; no iOS/a-Shell o filho roda dentro do pytest e encerra o app",
+)
+def test_import_consulta_com_ambiente_nao_grava_andamento(tmp_path) -> None:
+    # Regressão (devin): `TIDAL_DL_ATALHO=1 fila listar` importava o pacote,
+    # ligava a partida e gravava andamento falso na fila. Consulta
+    # não emite progress nem andamento; download liga a partida.
+    for argv, esperado in (
+        (["fila", "listar"], False),
+        (["dl", "LINK"], True),
+    ):
+        registro = tmp_path / ("download.txt" if esperado else "consulta.txt")
+        fila_dir = tmp_path / ("fila-download" if esperado else "fila-consulta")
+        codigo = (
+            "import os, sys\n"
+            "sys.platform = 'ios'\n"
+            "def _sistema(c):\n"
+            f"    open({str(registro)!r}, 'a', encoding='utf-8').write(c + chr(10))\n"
+            "    return 0\n"
+            "os.system = _sistema\n"
+            f"sys.argv = {['tidal-dl', *argv]!r}\n"
+            "import tidal_dl\n"
+            "from tidal_dl import _partida\n"
+            "print(_partida.ligado())\n"
+        )
+        ambiente = {
+            **os.environ,
+            "TIDAL_DL_ATALHO": "1",
+            "ULTRA_DL_FILA_DIR": str(fila_dir),
+            "HOME": str(tmp_path),
+        }
+        ambiente.pop("ULTRA_DL_FILA_PROGRESSO", None)
+        resultado = subprocess.run(
+            [sys.executable, "-c", codigo],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=ambiente,
+            cwd=os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+            timeout=60,
+            check=False,
+        )
+        assert resultado.returncode == 0, resultado.stderr
+        assert resultado.stdout.strip() == str(esperado), (argv, resultado.stdout)
+        linhas = registro.read_text(encoding="utf-8").splitlines() if registro.exists() else []
+        assert bool(linhas) is esperado, (argv, linhas)
+        andamento = list(fila_dir.rglob("*andamento*")) if fila_dir.exists() else []
+        assert bool(andamento) is esperado, (argv, andamento)

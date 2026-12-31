@@ -66,6 +66,90 @@ def arquivo_progresso() -> str:
     return os.environ.get(ENV_PROGRESSO, "").strip()
 
 
+def eh_ios(plataforma: str | None = None, casa: str | None = None) -> bool:
+    """iOS/a-Shell pelo critério leve (igual ultra-core `_partida`).
+
+    ``sys.platform`` é ``ios`` nos builds novos, mas no a-Shell também
+    aparece ``darwin`` com o ``HOME`` dentro do container do app
+    (``/var/mobile/Containers/Data/Application/<uuid>``). macOS comum
+    (``darwin`` com casa fora do container) não é iOS.
+    """
+    sistema = sys.platform if plataforma is None else plataforma
+    if sistema == "ios":
+        return True
+    if sistema != "darwin":
+        return False
+    lar = (os.path.expanduser("~") if casa is None else casa).replace("\\", "/")
+    return "/Containers/Data/Application/" in lar
+
+
+# Comandos que baixam (mesma lista de `atalho.COMANDOS_DE_DOWNLOAD`,
+# sem importar o módulo pesado na partida). A importação do pacote só
+# liga a partida neles: com `TIDAL_DL_ATALHO=1` herdado, uma consulta
+# (`fila listar`, `stats`) ligava a partida e gravava andamento falso
+# na fila antes de a CLI filtrar (devin).
+COMANDOS_BAIXA = frozenset(
+    {
+        "dl",
+        "lucky",
+        "search",
+        "interactive",
+        "i",
+        "fun",
+        "sync-playlist",
+        "sp",
+        "import-playlist",
+        "ip",
+        "sync-favorites",
+        "sf",
+        "retry",
+    }
+)
+_FLAGS_COM_VALOR = frozenset(
+    {"--perfil", "--profile", "--proxy", "--ui", "--log-level", "--sync-db", "--find-duplicates", "--watch"}
+)
+
+
+def comando_baixa(argv: list[str]) -> bool:
+    """O argv é de um comando que baixa? (filtro leve, pré-argparse).
+
+    O primeiro posicional decide (valor de flag global não é
+    comando): comando de download ou link solto baixa; `fila` só
+    com ação `baixar`/`retry`; consulta/ajuda/versão nunca. False_TEXTO
+    """
+    if any(a in ("-h", "--help", "--version") for a in argv):
+        return False
+    pula = False
+    for indice, token in enumerate(argv):
+        if pula:
+            pula = False
+            continue
+        if token in _FLAGS_COM_VALOR:
+            pula = True
+            continue
+        if token.startswith("-"):
+            continue
+        if token in COMANDOS_BAIXA:
+            return True
+        if token == "fila":
+            pula_acao = False
+            for acao in argv[indice + 1 :]:
+                if pula_acao:
+                    pula_acao = False
+                    continue
+                if acao in _FLAGS_COM_VALOR:
+                    pula_acao = True
+                    continue
+                if acao.startswith("-"):
+                    continue
+                return acao in ("baixar", "retry")
+            return False
+        return (
+            "://" in token or token.startswith(("www.", "tidal.com", "listen.tidal")) or token.startswith("@")
+        )
+    return False
+
+
 def _executar_padrao(comando: str) -> int:
     # Delegado pelo udl/irmão: o banner é do pai (primeira thread do
     # processo no a-Shell; a deste filho não é registrada pelo
@@ -128,12 +212,16 @@ def ligado() -> bool:
     return bool(_estado["ligado"])
 
 
-def ligar(executar: Callable[[str], int] | None = None, plataforma: str | None = None) -> bool:
+def ligar(
+    executar: Callable[[str], int] | None = None,
+    plataforma: str | None = None,
+    casa: str | None = None,
+) -> bool:
     """Começa a avisar o iOS. Só age no iOS (ou com `executar` injetado)."""
     if _estado["ligado"]:
         return True
     if executar is None:
-        if not arquivo_progresso() and (plataforma or sys.platform) != "ios":
+        if not arquivo_progresso() and not eh_ios(plataforma, casa):
             return False
         executar = _executar_padrao
     _estado["executar"] = executar

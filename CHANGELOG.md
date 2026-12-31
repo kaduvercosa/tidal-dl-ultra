@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- **Atalho delegado pelo udl sem timeout em 0% (master não lançada):** delegado, partida e emissor escrevem cada tela `progress ...` no arquivo do consumidor (`ULTRA_DL_FILA_PROGRESSO`), que reemite na thread principal -- da thread do filho o comando nativo não chegava ao banner (ios_system só registra a primeira thread). Partida também liga com `--atalho-json`/`TIDAL_DL_ATALHO=1`, igual deezer. Direto inalterado; sem tag/release/PyPI/wiki.
+- **Atalho delegado pelo udl sem timeout em 0% (master não lançada):** delegado, partida e emissor escrevem cada tela `progress ...` no arquivo do consumidor (`ULTRA_DL_FILA_PROGRESSO`), que reemite na thread principal -- da thread do filho o comando nativo não chegava ao banner (ios_system só registra a primeira thread). Partida também liga com `--atalho-json`/`TIDAL_DL_ATALHO=1`, igual deezer, mas só em comando que baixa: consulta (`fila listar`) com o ambiente herdado não liga a partida nem grava andamento falso (devin); partida aceita o a-Shell `darwin` com HOME no container (critério leve igual ultra-core). O `--done` só passa ao consumidor com o canal presente: sessão sem canal (ultra-core publicado antigo, outra ponta no PR coordenado ainda não lançado) fecha aqui como antes. Direto inalterado; sem tag/release/PyPI/wiki.
 
 ## [0.7.0] - não lançada (preparada em 2026-12-30; PyPI segue 0.6.1)
 
