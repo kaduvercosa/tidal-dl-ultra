@@ -75,7 +75,7 @@ jobs:
       # pyproject.toml sem esse pacote. Sem atualizar o pip também.
       # Manter os três jobs com a mesma linha de instalação.
       - name: Instala o pacote e as dependências de teste
-        run: python -m pip install -e ".[video]" "pytest>=8" "pytest-randomly>=3.15"
+        run: python -m pip install -e ".[video]" "pytest>=9,<10" "pytest-randomly>=3.15"
 
       - name: Testes
         # -ra/--tb=short: nome e erro de cada falha no log (o -q puro
@@ -124,7 +124,7 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - name: Instala o pacote e as dependências de teste
-        run: python -m pip install -e ".[video]" "pytest>=8" "pytest-randomly>=3.15"
+        run: python -m pip install -e ".[video]" "pytest>=9,<10" "pytest-randomly>=3.15"
 
       - name: Testes
         run: python -m pytest -q -ra --tb=short --junitxml=test-results.xml
@@ -156,7 +156,7 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - name: Instala o pacote e as dependências de teste
-        run: python -m pip install -e ".[video]" "pytest>=8" "pytest-randomly>=3.15"
+        run: python -m pip install -e ".[video]" "pytest>=9,<10" "pytest-randomly>=3.15"
 
       - name: Testes
         run: python -m pytest -q -ra --tb=short --junitxml=test-results.xml
