@@ -2,7 +2,7 @@
 
 Os 13 workflows de `.github/workflows/` estão **ativos** (inclui o
 chamador `auditoria-semanal.yml` da auditoria compartilhada do
-ultra-core, foco em assincronicidade, reutilizável fixado por SHA,
+ultra-core, foco em assincronicidade + novidades deduplicadas em issue única, reutilizável fixado por SHA,
 segunda 09:00 America/Recife + manual); esta pasta
 guarda o modelo de cada um, idêntico byte a byte ao ativo (o modelo,
 sozinho, não roda — quem roda é a cópia em `.github/workflows/`).
@@ -24,7 +24,7 @@ sem runner; em PR e push os dois jobs macOS são pulados
 (`skipped`), sem consumir runner. O `tests.yml` continua cobrindo
 3.10–3.15 no Linux, com cobertura.
 
-A instalação é `.[video]` + `pytest>=8` + `pytest-randomly>=3.15`
+A instalação é `.[video]` + `pytest>=9,<10` + `pytest-randomly>=3.15`
 (pisos espelhando o extra `dev` do `pyproject.toml`, sem
 `pytest-cov`/`coverage`: aqui não há `--cov`, cobertura é gate do
 `tests.yml`), sem atualizar o pip. Se o extra `dev` mudar no
