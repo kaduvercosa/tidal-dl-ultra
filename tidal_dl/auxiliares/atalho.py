@@ -706,15 +706,20 @@ def canal_progresso() -> str:
 def _consumidor_fecha_banner() -> bool:
     """O consumidor fecha o banner só no fim da rodada?
 
-    Canal de progresso presente, `ULTRA_DL_FILA_SEM_DONE=1`
-    (consumidor em modo Atalho sem canal de arquivo -- delegação
-    mesmo processo/subprocesso da fila) ou posição `i/N` com
-    `i < N` (consumidor antigo multi-item: não é o último link)
-    significam que o `--done` daqui encerraria o banner
-    compartilhado antes do fim (devin). Sessão sem canal/sem-done
-    no último item é consumidor antigo que não fecha: fecha aqui.
+    Canal de progresso (`ULTRA_DL_FILA_PROGRESSO`) ou
+    `ULTRA_DL_FILA_SEM_DONE=1`: o pai é dono do banner e fecha no
+    fim -- o `--done` daqui encerraria no meio da rodada.
+    `ULTRA_DL_FILA_EXECUTADOS=i/N` (consumidor novo) diz a posição
+    na rodada EXECUTADA: `i < N` ainda tem item depois, não fecha.
+    Sem canal/sem-done/sinal é consumidor antigo: a posição
+    `ULTRA_DL_FILA_POSICAO=i/N` dele é ambígua -- `retry 1` com 2
+    falhas manda `1/2` executando um só, igual ao primeiro de uma
+    fila de 2 -- e confiar nela deixava o banner pendurado no
+    retry único (pai antigo também não fecha). Menor dano: fecha
+    aqui; no multi-item antigo o banner fecha entre itens e o
+    próximo reabre com as telas dele (validar no aparelho).
     """
-    if canal_progresso():
+    if os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip():
         return True
     if os.environ.get("ULTRA_DL_FILA_SEM_DONE", "").strip().lower() in {
         "1",
@@ -722,9 +727,12 @@ def _consumidor_fecha_banner() -> bool:
         "sim",
     }:
         return True
-    externa, posicao = sessao_externa()
-    if externa and posicao:
-        indice, _, total = posicao.partition("/")
+    if os.environ.get("ULTRA_DL_FILA_SESSAO", "").strip().lower() in {
+        "1",
+        "true",
+        "sim",
+    }:
+        indice, _, total = os.environ.get("ULTRA_DL_FILA_EXECUTADOS", "").strip().partition("/")
         return indice.isdigit() and total.isdigit() and int(indice) < int(total)
     return False
 

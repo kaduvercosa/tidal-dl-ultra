@@ -1449,7 +1449,9 @@ def _contexto_fila(
         summary = await tidal.download_urls(links, include_eps=include_eps)
         problemas[0] += summary["failed"]
 
-    async def baixar_item(link, item, indice: int, total: int, *, retry: bool = False) -> None:
+    async def baixar_item(
+        link, item, indice: int, total: int, *, retry: bool = False, executados: str = ""
+    ) -> None:
         comeco = _time.monotonic()
         programa = item.dono if item is not None else (_fila.programa_do_link(link) or "tidal")
         perfil_item = item.perfil if item is not None else perfil_ativo
@@ -1584,6 +1586,7 @@ def _contexto_fila(
                         programa,
                         perfil=perfil_item,
                         posicao=f"{indice}/{total}",
+                        executados=executados or f"{indice}/{total}",
                         atalho=capturar,
                         diretorio=fila_obj.dir,
                         extra=extra_delegado,
@@ -1597,6 +1600,7 @@ def _contexto_fila(
                         programa,
                         perfil=perfil_item,
                         posicao=f"{indice}/{total}",
+                        executados=executados or f"{indice}/{total}",
                         atalho=capturar,
                         diretorio=fila_obj.dir,
                         extra=extra_delegado,
@@ -1697,7 +1701,14 @@ async def _retry_fila(
     )
 
     async def baixar_falho(item, posicao: int, total: int) -> None:
-        await baixar_item(item.link, item, posicao, total, retry=True)
+        await baixar_item(
+            item.link,
+            item,
+            posicao,
+            total,
+            retry=True,
+            executados="1/1" if somente is not None else f"{posicao}/{total}",
+        )
 
     async def ao_link(item, posicao: int, total: int) -> None:
         # Cache vazio + link sem trecho legível (entrou por outra

@@ -132,6 +132,7 @@ ENV_FILA_DIR = "ULTRA_DL_FILA_DIR"  # muda o lugar da fila única p/ os três
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"  # "1": sessão externa do Atalho
 ENV_DELEGADO = "ULTRA_DL_FILA_DELEGADO"  # "1": dl de um item da fila (sem assistente)
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"  # "i/N": posição na rodada da fila
+ENV_EXECUTADOS = "ULTRA_DL_FILA_EXECUTADOS"  # posição na rodada executada
 ENV_MODO = "ULTRA_DL_FILA_MODO"  # "retry": posição é entre os falhos
 ENV_ANEL = "ULTRA_DL_FILA_ANEL"  # "feito/total": base cumulativa do anel do Atalho
 MODO_RETRY = "retry"
@@ -2717,6 +2718,7 @@ def _ambiente_delegado(
     diretorio: str,
     modo: str = "",
     anel_base: tuple[int, int] | None = None,
+    executados: str = "",
 ) -> dict[str, str]:
     """Ambiente do delegado: sessão externa só no modo Atalho (no terminal
     ela ligaria o modo Atalho no filho e o código de saída deixaria de
@@ -2739,6 +2741,9 @@ def _ambiente_delegado(
         ambiente["ULTRA_DL_FILA_SEM_DONE"] = "1"
         if posicao:
             ambiente[ENV_POSICAO] = posicao
+        # Executados: `retry 1` com 2 falhos roda 1/1 (POSICAO 1/2
+        # é só o título); dono novo decide o `--done` por isto.
+        ambiente[ENV_EXECUTADOS] = executados or posicao
         if modo:
             ambiente[ENV_MODO] = modo
         else:
@@ -2754,6 +2759,7 @@ def _ambiente_delegado(
         ambiente.pop("ULTRA_DL_FILA_SEM_DONE", None)
         ambiente.pop(ENV_SESSAO, None)
         ambiente.pop(ENV_POSICAO, None)
+        ambiente.pop(ENV_EXECUTADOS, None)
         ambiente.pop(ENV_MODO, None)
         ambiente.pop(ENV_ANEL, None)
     if diretorio:
@@ -2854,6 +2860,7 @@ def delegar(
     modo: str = "",
     executar: Callable[..., Any] | None = None,
     anel_base: tuple[int, int] | None = None,
+    executados: str = "",
 ) -> dict[str, Any]:
     """Chama o programa dono e devolve o resultado da delegação.
 
@@ -2873,7 +2880,7 @@ def delegar(
     if comando is None:
         raise ProgramaAusente(instrucao_instalacao(programa))
     argv = [*comando, *_argv_delegado(link, perfil, atalho, extra)]
-    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio, modo, anel_base)
+    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio, modo, anel_base, executados)
     rodar = executar or subprocess.run
     try:
         if atalho:
@@ -3014,6 +3021,7 @@ async def delegar_no_processo(
     extra: Iterable[str] = (),
     modo: str = "",
     anel_base: tuple[int, int] | None = None,
+    executados: str = "",
 ) -> dict[str, Any]:
     """Delegação sem subprocesso (iOS/a-Shell): o dono roda neste processo.
 
@@ -3032,7 +3040,7 @@ async def delegar_no_processo(
     if importlib.util.find_spec(modulo) is None:
         raise ProgramaAusente(instrucao_instalacao(programa))
     argv = _argv_delegado(link, perfil, atalho, extra)
-    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio, modo, anel_base)
+    ambiente = _ambiente_delegado(perfil, posicao, atalho, diretorio, modo, anel_base, executados)
     env_antigo = dict(os.environ)
     argv_antigo = list(sys.argv)
     foto: dict[str, Any] = {}

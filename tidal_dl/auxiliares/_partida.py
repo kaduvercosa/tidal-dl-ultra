@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shlex
 import sys
 import time
@@ -116,7 +117,6 @@ _FLAGS_COM_VALOR = frozenset(
         "--perfil",
         "--profile",
         "--proxy",
-        "--limit-rate",
         "--ui",
         "--layout",
         "--interactive-layout",
@@ -138,15 +138,58 @@ _FLAGS_ACAO_GLOBAL = frozenset(
     }
 )
 
+# Opções próprias da `fila` (parser dela) p/ aceitar opção válida
+# antes da ação (`fila --force baixar --atalho` no tidal): com valor
+# pula o valor, sem valor pula o token. O que o parser da fila não
+# aceita antes da ação continua erro de uso, sem banner.
+_FILA_COM_VALOR = frozenset(
+    {"--max-workers", "--concurrency", "--segment-workers", "--download-parts", "--limit-rate"}
+)
+_FILA_SEM_VALOR = frozenset({"--force", "--abrir-pasta", "--atalho", "--atalho-json"})
+
 
 def _eh_link(token: str) -> bool:
-    return "://" in token or token.startswith(("www.", "tidal.com", "listen.tidal")) or token.startswith("@")
+    """Referência pelada equivalente à do roteador/fila única.
+
+    Host com ou sem esquema (www/open/play/listen/link e demais
+    subdomínios de qobuz/tidal/deezer.com, link curto do Deezer),
+    link do app (`tidal://`/`deezer://`), prefixo
+    `qobuz:`/`tidal:`/`deezer:<id>` e `@fila`/`@lista`. Link de
+    outro dono vale igual: a fila única delega. Host estranho não
+    abre banner.
+    """
+    bruto = token.strip().lower()
+    if bruto.startswith("@") and len(bruto) > 1:
+        return True
+    if re.match(r"^(qobuz|tidal|deezer):.+", bruto):
+        return True
+    if re.match(
+        r"^tidal://(?:browse/)?(?:album/\d+/)?"
+        r"(?:album|track|playlist|mix|artist|video)/[0-9a-z-]+",
+        bruto,
+    ):
+        return True
+    if re.match(r"^deezer://(?:[a-z]{2}/)?(?:album|track|playlist|artist)/\d+", bruto):
+        return True
+    host = bruto.split("://", 1)[-1].split("/", 1)[0].split(":")[0].rsplit("@", 1)[-1]
+    return any(
+        host == dominio or host.endswith("." + dominio)
+        for dominio in ("qobuz.com", "tidal.com", "deezer.com", "deezer.page.link", "dzr.page.link")
+    )
 
 
-def _primeiro_posicional(argv: list[str]) -> tuple[str, int] | None:
-    """Primeiro posicional pulando opções globais; None = não baixa.
+def _primeiro_posicional(
+    argv: list[str],
+    com_valor_extra: frozenset[str] = frozenset(),
+    sem_valor_extra: frozenset[str] = frozenset(),
+    proibidas: frozenset[str] = frozenset(),
+) -> tuple[str, int] | None:
+    """Primeiro posicional pulando opções válidas; None = não baixa.
 
     Devolve também o índice (a ação da `fila` vem depois dele).
+    `-v`/`-vv`/`-vvv` são o verbose repetido do argparse (e combina
+    com `--verbose`/`--quiet`); combinado com ação global (`-vr`
+    reset, `-vp` purge, `-sc` show-config) nunca baixa.
     """
     pula = False
     for indice, token in enumerate(argv):
@@ -157,16 +200,44 @@ def _primeiro_posicional(argv: list[str]) -> tuple[str, int] | None:
             continue
         if token.startswith("-") and token != "-":
             nome = token.split("=", 1)[0]
-            if nome in _FLAGS_ACAO_GLOBAL:
+            if nome in _FLAGS_ACAO_GLOBAL or nome in proibidas or re.fullmatch(r"-v*[rp]", nome):
                 return None
-            if nome in _FLAGS_COM_VALOR:
+            if nome in _FLAGS_COM_VALOR or nome in com_valor_extra:
                 pula = "=" not in token
                 continue
-            if nome in _FLAGS_SEM_VALOR:
+            if nome in _FLAGS_SEM_VALOR or nome in sem_valor_extra or re.fullmatch(r"-v+", nome):
                 continue
             return None  # opção desconhecida: erro de uso, sem banner
         return token, indice
     return None
+
+
+def _opcoes_da_fila_validas(tokens: list[str]) -> bool:
+    """Opções depois da ação da `fila` são as do parser dela?
+
+    Parser plano: opção válida vale antes e depois da ação
+    (`fila baixar --force` no tidal); a que ele não tem
+    (`fila baixar --force` no qobuz) é erro de uso, sem banner.
+    Posicional (link/N do retry) e o que vem depois de `--` valem.
+    """
+    pula = False
+    for token in tokens:
+        if pula:
+            pula = False
+            continue
+        if token == "--":
+            return True
+        if token.startswith("-") and token != "-":
+            nome = token.split("=", 1)[0]
+            if nome in _FLAGS_ACAO_GLOBAL or re.fullmatch(r"-v*[rp]", nome):
+                return False
+            if nome in _FLAGS_COM_VALOR or nome in _FILA_COM_VALOR:
+                pula = "=" not in token
+                continue
+            if nome in _FLAGS_SEM_VALOR or nome in _FILA_SEM_VALOR or re.fullmatch(r"-v+", nome):
+                continue
+            return False
+    return not pula
 
 
 def comando_baixa(argv: list[str]) -> bool:
@@ -181,7 +252,7 @@ def comando_baixa(argv: list[str]) -> bool:
     """
     if any(a in ("-h", "--help", "--version") for a in argv):
         return False
-    if "--simular" in argv:
+    if "--simular" in argv or "--dry-run" in argv:
         return False
     achado = _primeiro_posicional(argv)
     if achado is None:
@@ -195,6 +266,7 @@ def comando_baixa(argv: list[str]) -> bool:
         if any(
             t.startswith("-")
             and t.split("=", 1)[0] not in (_FLAGS_COM_VALOR | _FLAGS_SEM_VALOR)
+            and not re.fullmatch(r"-v+", t)
             and t != "--"
             for t in argv
         ):
@@ -204,8 +276,10 @@ def comando_baixa(argv: list[str]) -> bool:
     if token in COMANDOS_BAIXA:
         return True
     if token == "fila":
-        acao = _primeiro_posicional(argv[indice + 1 :])
-        return acao is not None and acao[0] in ("baixar", "retry")
+        acao = _primeiro_posicional(argv[indice + 1 :], _FILA_COM_VALOR, _FILA_SEM_VALOR)
+        if acao is None or acao[0] not in ("baixar", "retry"):
+            return False
+        return _opcoes_da_fila_validas(argv[indice + 1 + acao[1] + 1 :])
     return _eh_link(token)
 
 

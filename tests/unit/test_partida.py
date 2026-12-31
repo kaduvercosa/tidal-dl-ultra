@@ -409,6 +409,39 @@ def test_comando_baixa_opcoes_globais_e_simulacao() -> None:
     assert not _partida.comando_baixa(["retry", "--simular"])
     assert not _partida.comando_baixa(["fila", "retry", "--simular", "--atalho"])
     assert not _partida.comando_baixa(["--ui"])  # valor faltando: erro de uso
+    # Verbose repetido/combinado do argparse; com ação global não.
+    assert _partida.comando_baixa(["-vv", "dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["-vvv", "--verbose", "-v", "dl", "LINK"])
+    assert not _partida.comando_baixa(["-vr", "dl", "LINK"])
+    assert not _partida.comando_baixa(["-vp", "dl", "LINK"])
+    assert not _partida.comando_baixa(["-vsc"])
+    assert not _partida.comando_baixa(["dl", "LINK", "--dry-run", "--atalho"])
+    # Referência pelada equivalente (host sem esquema/app/prefixo).
+    for ref in (
+        "tidal.com/browse/track/9",
+        "open.tidal.com/track/9",
+        "play.qobuz.com/track/1",
+        "open.qobuz.com/track/1",
+        "qobuz.com/track/1",
+        "open.deezer.com/track/3135556",
+        "deezer.page.link/abc",
+        "deezer://track/3135556",
+        "tidal://track/9",
+        "qobuz:123",
+        "tidal:9",
+        "deezer:3135556",
+        "@fila",
+    ):
+        assert _partida.comando_baixa([ref, "--atalho"]), ref
+    assert not _partida.comando_baixa(["https://example.com/track/1", "--atalho"])
+    # Fila: opção válida antes/depois da ação (parser plano).
+    assert _partida.comando_baixa(["fila", "--force", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["fila", "baixar", "--force", "--atalho"])
+    assert _partida.comando_baixa(["fila", "--limit-rate", "1M", "baixar"])
+    assert _partida.comando_baixa(["fila", "--abrir-pasta", "retry", "--atalho"])
+    assert _partida.comando_baixa(["fila", "-vv", "baixar"])
+    assert not _partida.comando_baixa(["fila", "--simular", "baixar", "--atalho"])
+    assert not _partida.comando_baixa(["fila", "--desconhecida", "baixar"])
 
 
 def test_emissor_darwin_do_ashell_emite_e_macos_comum_nao(monkeypatch) -> None:
@@ -426,11 +459,11 @@ def test_emissor_darwin_do_ashell_emite_e_macos_comum_nao(monkeypatch) -> None:
 
 
 def test_finalizar_delegado_so_fecha_no_fim_da_rodada(monkeypatch) -> None:
-    # Fila com opções próprias delega sem canal de arquivo: o
-    # `--done` do filho encerrava o banner compartilhado antes do
-    # último link (devin). SEM_DONE do consumidor e posição i<N
-    # suprimem; último item sem coordenação (consumidor antigo)
-    # fecha aqui, como antes.
+    # Fila com opções próprias delega sem canal de arquivo.
+    # SEM_DONE do consumidor e EXECUTADOS i<N (rodada executada)
+    # suprimem o `--done`; posição i<N sozinha é ambígua (retry 1
+    # com 2 falhas manda 1/2 executando um) e sem sinal o dono
+    # fecha, p/ o banner não pendurar com pai antigo.
     from tidal_dl.auxiliares import atalho as atalho_mod
 
     monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
@@ -446,8 +479,14 @@ def test_finalizar_delegado_so_fecha_no_fim_da_rodada(monkeypatch) -> None:
 
     monkeypatch.setenv("ULTRA_DL_FILA_SESSAO", "1")
     monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "1/3")
+    monkeypatch.setenv("ULTRA_DL_FILA_EXECUTADOS", "1/3")
     monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
-    assert "progress --done" not in finalizar()  # não é o último
+    assert "progress --done" not in finalizar()  # não é o último executado
+    monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "1/2")
+    monkeypatch.setenv("ULTRA_DL_FILA_EXECUTADOS", "1/1")
+    assert "progress --done" in finalizar()  # retry único: fecha
+    monkeypatch.delenv("ULTRA_DL_FILA_EXECUTADOS", raising=False)
+    assert "progress --done" in finalizar()  # consumidor antigo, sem sinal
     monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "3/3")
     monkeypatch.setenv("ULTRA_DL_FILA_SEM_DONE", "1")
     assert "progress --done" not in finalizar()  # consumidor fecha
