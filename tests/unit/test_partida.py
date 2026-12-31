@@ -281,3 +281,295 @@ def test_partida_delegado_continua_da_base_do_anel(monkeypatch) -> None:
     assert _partida.fracao() == (20001, 40000)
     monkeypatch.delenv("ULTRA_DL_FILA_ANEL")
     assert _partida.fracao()[1] == len(_partida.ETAPAS) + 1
+
+
+def test_delegado_escreve_telas_no_arquivo_do_pai(tmp_path, monkeypatch) -> None:
+    # Rota udl -> tidal: o banner é do pai (primeira thread);
+    # partida e emissor anexam cada `progress` no arquivo do
+    # consumidor, que reemite na thread principal. Sem arquivo, o
+    # nativo da thread do filho se perdia (0% com timeout).
+    from tidal_dl.auxiliares.atalho import _executar_progress
+
+    arquivo = tmp_path / "progresso.log"
+    monkeypatch.setenv("ULTRA_DL_FILA_PROGRESSO", str(arquivo))
+    _limpo()
+    assert _partida.ligar() is True  # arquivo herdado liga fora do iOS
+    assert _executar_progress("progress --title '[01/01] Nome - Download'") == 0
+    linhas = arquivo.read_text(encoding="utf-8").splitlines()
+    assert linhas[0].startswith("progress --title 'Tidal · carregando")
+    assert f"progress 1/{len(_partida.ETAPAS) + 1}" in linhas
+    assert linhas[-1] == "progress --title '[01/01] Nome - Download'"
+    _limpo()
+
+
+def test_comando_baixa_filtra_consulta_e_aceita_download() -> None:
+    # Filtro leve da importação (devin): só comando que baixa liga a
+    # partida; consulta com o ambiente herdado não grava andamento.
+    assert _partida.comando_baixa(["dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["--perfil", "casa", "dl", "LINK"])
+    assert _partida.comando_baixa(["fila", "baixar"])
+    assert _partida.comando_baixa(["fila", "retry"])
+    assert _partida.comando_baixa(["retry"])
+    assert not _partida.comando_baixa(["fila", "listar"])
+    assert not _partida.comando_baixa(["fila", "adicionar", "LINK"])
+    assert not _partida.comando_baixa(["stats"])
+    assert not _partida.comando_baixa(["dl", "--help"])
+    assert not _partida.comando_baixa(["--version"])
+    # Ajuda/versão global antes do comando: terminal, sem banner
+    # (igual ao repasse do udl; abreviação --he/--vers idem).
+    assert not _partida.comando_baixa(["--help", "dl", "--atalho", "LINK"])
+    assert not _partida.comando_baixa(["--version", "dl", "--atalho", "LINK"])
+    assert not _partida.comando_baixa(["--he", "dl", "--atalho", "LINK"])
+    assert not _partida.comando_baixa(["--vers", "dl", "--atalho", "LINK"])
+
+
+def test_partida_darwin_do_ashell_liga_e_macos_comum_nao(monkeypatch) -> None:
+    # a-Shell `darwin` com HOME no container é iOS (critério leve
+    # igual ultra-core); macOS comum não liga.
+    _limpo()
+    comandos: list[str] = []
+    monkeypatch.setattr(_partida, "_executar_padrao", lambda c: comandos.append(c) or 0)
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+    casa_ios = "/var/mobile/Containers/Data/Application/ABC-123"
+    assert _partida.ligar(plataforma="darwin", casa=casa_ios)
+    assert comandos and "Tidal · carregando" in comandos[0]
+    _limpo()
+    comandos.clear()
+    assert not _partida.ligar(plataforma="darwin", casa="/Users/eduardo")
+    assert comandos == []
+    _limpo()
+
+
+@pytest.mark.skipif(
+    sys.platform == "ios",
+    reason="abre um processo python; no iOS/a-Shell o filho roda dentro do pytest e encerra o app",
+)
+def test_import_consulta_com_ambiente_nao_grava_andamento(tmp_path) -> None:
+    # Regressão (devin): `TIDAL_DL_ATALHO=1 fila listar` importava o pacote,
+    # ligava a partida e gravava andamento falso na fila. Consulta
+    # não emite progress nem andamento; download liga a partida.
+    for argv, esperado in (
+        (["fila", "listar"], False),
+        (["dl", "LINK"], True),
+    ):
+        registro = tmp_path / ("download.txt" if esperado else "consulta.txt")
+        fila_dir = tmp_path / ("fila-download" if esperado else "fila-consulta")
+        # iOS simulado como o a-Shell `darwin` real (HOME no
+        # container): `sys.platform='ios'` quebra no Python 3.13+
+        # fora do iOS (`platform.ios_ver` carrega libobjc no uuid).
+        codigo = (
+            "import os, sys\n"
+            "import platform, urllib.request, uuid\n"
+            "sys.platform = 'darwin'\n"
+            "def _sistema(c):\n"
+            f"    open({str(registro)!r}, 'a', encoding='utf-8').write(c + chr(10))\n"
+            "    return 0\n"
+            "os.system = _sistema\n"
+            f"sys.argv = {['tidal-dl', *argv]!r}\n"
+            "import tidal_dl\n"
+            "from tidal_dl import _partida\n"
+            "print(_partida.ligado())\n"
+        )
+        ambiente = {
+            **os.environ,
+            "TIDAL_DL_ATALHO": "1",
+            "ULTRA_DL_FILA_DIR": str(fila_dir),
+            "HOME": str(tmp_path / "Containers" / "Data" / "Application" / "ABC-123"),
+            "USERPROFILE": str(tmp_path / "Containers" / "Data" / "Application" / "ABC-123"),
+        }
+        ambiente.pop("ULTRA_DL_FILA_PROGRESSO", None)
+        resultado = subprocess.run(
+            [sys.executable, "-c", codigo],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=ambiente,
+            cwd=os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+            timeout=60,
+            check=False,
+        )
+        assert resultado.returncode == 0, resultado.stderr
+        assert resultado.stdout.strip() == str(esperado), (argv, resultado.stdout)
+        linhas = registro.read_text(encoding="utf-8").splitlines() if registro.exists() else []
+        assert bool(linhas) is esperado, (argv, linhas)
+        andamento = list(fila_dir.rglob("*andamento*")) if fila_dir.exists() else []
+        assert bool(andamento) is esperado, (argv, andamento)
+
+
+def test_comando_baixa_opcoes_globais_e_simulacao() -> None:
+    # Opção global com valor antes do subcomando não é comando
+    # (`--ui compact dl` suprimia a partida); `--opt=valor` idem;
+    # ação global/desconhecida/consulta não liga; simulação é só
+    # leitura, sem banner nem andamento falso (devin).
+    assert _partida.comando_baixa(["--ui", "compact", "dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["--ui=compact", "dl", "LINK"])
+    assert _partida.comando_baixa(["--layout", "stats", "dl", "LINK"])
+    assert _partida.comando_baixa(["--perfil", "stats", "dl", "LINK"])
+    assert _partida.comando_baixa(["-v", "--quiet", "dl", "LINK"])
+    assert _partida.comando_baixa(["--log-level", "debug", "fila", "baixar"])
+    assert not _partida.comando_baixa(["--ui", "compact", "stats"])
+    assert not _partida.comando_baixa(["--sync-db", "pasta"])
+    assert not _partida.comando_baixa(["--reset"])
+    assert not _partida.comando_baixa(["--desconhecida", "dl", "LINK"])
+    assert not _partida.comando_baixa(["retry", "--simular"])
+    assert not _partida.comando_baixa(["fila", "retry", "--simular", "--atalho"])
+    assert not _partida.comando_baixa(["--ui"])  # valor faltando: erro de uso
+    # Verbose repetido/combinado do argparse; com ação global não.
+    assert _partida.comando_baixa(["-vv", "dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["-vvv", "--verbose", "-v", "dl", "LINK"])
+    assert not _partida.comando_baixa(["-vr", "dl", "LINK"])
+    assert not _partida.comando_baixa(["-vp", "dl", "LINK"])
+    assert not _partida.comando_baixa(["-vsc"])
+    assert not _partida.comando_baixa(["dl", "LINK", "--dry-run", "--atalho"])
+    # Referência pelada sem subcomando é erro de uso do parser
+    # (quem aceita forma sem `dl` é o udl): sem banner (devin).
+    for ref in (
+        "tidal.com/browse/track/9",
+        "open.tidal.com/track/9",
+        "play.qobuz.com/track/1",
+        "open.qobuz.com/track/1",
+        "qobuz.com/track/1",
+        "open.deezer.com/track/3135556",
+        "deezer.page.link/abc",
+        "deezer://track/3135556",
+        "tidal://track/9",
+        "qobuz:123",
+        "tidal:9",
+        "deezer:3135556",
+        "@fila",
+    ):
+        assert not _partida.comando_baixa([ref, "--atalho"]), ref
+    assert not _partida.comando_baixa(["https://example.com/track/1", "--atalho"])
+    # `--` conforme o parser plano: antes do subcomando é erro de
+    # uso; antes da ação da fila a ação continua; opção depois da
+    # ação com item atrás é erro do argparse (items nargs="*").
+    assert _partida.comando_baixa(["dl", "--atalho", "--", "LINK"])
+    assert not _partida.comando_baixa(["--", "dl", "LINK", "--atalho"])
+    assert not _partida.comando_baixa(["--atalho", "dl", "LINK"])
+    assert _partida.comando_baixa(["fila", "--", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["fila", "baixar", "--", "https://open.qobuz.com/track/1"])
+    assert _partida.comando_baixa(["fila", "retry", "--", "1"])
+    assert not _partida.comando_baixa(["fila", "retry", "--", "1", "--atalho"])
+    assert not _partida.comando_baixa(["fila", "baixar", "--atalho", "LINK"])
+    assert not _partida.comando_baixa(["fila", "baixar", "--atalho", "--", "LINK"])
+    assert not _partida.comando_baixa(["dl", "LINK", "--simular", "--atalho"])
+    # Termo de search depois do `--` é dado, não simulação/ajuda.
+    assert _partida.comando_baixa(["search", "--atalho", "--", "--dry-run", "termo"])
+    assert _partida.comando_baixa(["search", "--atalho", "--", "--help"])
+    # Fila: opção válida antes/depois da ação (parser plano).
+    assert _partida.comando_baixa(["fila", "--force", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["fila", "baixar", "--force", "--atalho"])
+    assert _partida.comando_baixa(["fila", "--limit-rate", "1M", "baixar"])
+    assert _partida.comando_baixa(["fila", "--abrir-pasta", "retry", "--atalho"])
+    assert _partida.comando_baixa(["fila", "-vv", "baixar"])
+    assert not _partida.comando_baixa(["fila", "--simular", "baixar", "--atalho"])
+    assert not _partida.comando_baixa(["fila", "--desconhecida", "baixar"])
+
+
+def test_emissor_darwin_do_ashell_emite_e_macos_comum_nao(monkeypatch) -> None:
+    from tidal_dl.auxiliares import atalho as atalho_mod
+
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    casa = "/var/mobile/Containers/Data/Application/ABC-123"
+    monkeypatch.setenv("HOME", casa)
+    monkeypatch.setenv("USERPROFILE", casa)
+    assert atalho_mod.Atalho()._executar is not None
+    monkeypatch.setenv("HOME", "/Users/eduardo")
+    monkeypatch.setenv("USERPROFILE", "/Users/eduardo")
+    assert atalho_mod.Atalho()._executar is None
+
+
+def test_finalizar_delegado_so_fecha_no_fim_da_rodada(monkeypatch) -> None:
+    # Fila com opções próprias delega sem canal de arquivo.
+    # SEM_DONE do consumidor e EXECUTADOS i<N (rodada executada)
+    # suprimem o `--done`; posição i<N sozinha é ambígua (retry 1
+    # com 2 falhas manda 1/2 executando um) e sem sinal o dono
+    # fecha, p/ o banner não pendurar com pai antigo.
+    from tidal_dl.auxiliares import atalho as atalho_mod
+
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+
+    def finalizar() -> list[str]:
+        comandos: list[str] = []
+        a = atalho_mod.Atalho(
+            executar=lambda c: comandos.append(c) or 0,
+            sessao_externa_fila=True,
+        )
+        a.finalizar(True)
+        return comandos
+
+    monkeypatch.setenv("ULTRA_DL_FILA_SESSAO", "1")
+    monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "1/3")
+    monkeypatch.setenv("ULTRA_DL_FILA_EXECUTADOS", "1/3")
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    assert "progress --done" not in finalizar()  # não é o último executado
+    monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "1/2")
+    monkeypatch.setenv("ULTRA_DL_FILA_EXECUTADOS", "1/1")
+    assert "progress --done" in finalizar()  # retry único: fecha
+    monkeypatch.delenv("ULTRA_DL_FILA_EXECUTADOS", raising=False)
+    assert "progress --done" in finalizar()  # consumidor antigo, sem sinal
+    monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "3/3")
+    monkeypatch.setenv("ULTRA_DL_FILA_SEM_DONE", "1")
+    assert "progress --done" not in finalizar()  # consumidor fecha
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    assert "progress --done" in finalizar()  # consumidor antigo
+
+
+def test_fechar_partida_erro_inicial_e_dry_sem_telas(monkeypatch) -> None:
+    # Erro inicial depois da partida: fechar manda --done uma vez;
+    # delegado (SEM_DONE) não fecha no meio da rodada.
+    from tidal_dl.auxiliares import atalho as atalho_mod
+
+    _partida.reiniciar()
+    comandos: list[str] = []
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    assert _partida.ligar(executar=lambda c: comandos.append(c) or 0)
+    _partida.fechar()
+    _partida.fechar()
+    assert comandos.count("progress --done") == 1
+    monkeypatch.setenv("ULTRA_DL_FILA_SEM_DONE", "1")
+    comandos.clear()
+    assert _partida.ligar(executar=lambda c: comandos.append(c) or 0)
+    _partida.fechar()
+    assert "progress --done" not in comandos
+    _partida.reiniciar()
+    # Dry-run: banner=False não emite tela/andamento/done.
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    comandos.clear()
+    a = atalho_mod.Atalho(executar=lambda c: comandos.append(c) or 0, banner=False)
+    a.sem_resumo = True
+    a.finalizar(True)
+    assert comandos == []
+
+
+def test_abreviacao_longa_e_banner_aberto_fecha_uma_vez(monkeypatch) -> None:
+    # allow_abbrev do argparse: --dry/--sim/--per/--max/--limit-r
+    # valem como as formas cheias (dry-run abreviado não abre).
+    assert not _partida.comando_baixa(["dl", "--atalho", "--dry", "LINK"])
+    assert not _partida.comando_baixa(["fila", "retry", "--sim", "--atalho"])
+    assert _partida.comando_baixa(["--per", "casa", "dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["fila", "--max", "2", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["fila", "--limit-r", "1M", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["fila", "baixar", "--atalho-j"])
+    # Banner já aberto + emissor dry-run (banner=False): finalizar
+    # não confirma a posse; o fechamento final manda --done 1x.
+    from tidal_dl.auxiliares import atalho as atalho_mod
+
+    _partida.reiniciar()
+    comandos: list[str] = []
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    assert _partida.ligar(executar=lambda c: comandos.append(c) or 0)
+    _partida.parar()  # modo completo assume (dry-run: sem banner)
+    a = atalho_mod.Atalho(executar=lambda c: comandos.append(c) or 0, banner=False)
+    a.sem_resumo = True
+    a.finalizar(True)
+    a.finalizar(True)  # idempotente
+    assert "progress --done" not in comandos
+    _partida.fechar()
+    _partida.fechar()
+    assert comandos.count("progress --done") == 1
+    _partida.reiniciar()

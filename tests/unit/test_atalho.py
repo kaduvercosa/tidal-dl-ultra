@@ -570,6 +570,28 @@ def test_resumo_de_album_que_nao_terminou() -> None:
     assert dados["ok"] is False
 
 
+def test_finalizar_interrompida_sem_100_done_uma_vez(capsys) -> None:
+    # Cancelamento (auditoria do Ctrl+C do deezer): finalizar não
+    # espera telas, não fecha o anel em 100% com item pendente,
+    # resumo diz interrompido e o --done sai exatamente uma vez.
+    gravador = _Gravador()
+    a = _novo(executar=gravador)
+    events.lancamento_iniciado("/m/A", "album", "A", "X", "1", 5)
+    events.faixa("/m/A", 1, "t1", "Um", "X", "concluido")
+    a.finalizar(ok=False, interrompida=True)
+    a.finalizar(ok=False, interrompida=True)
+    events.desassinar(a.ao_evento)
+    comandos = gravador.comandos
+    assert comandos.count("progress --done") == 1
+    fracoes = [
+        c.removeprefix("progress ")
+        for c in comandos
+        if c.startswith("progress ") and "/" in c and "--" not in c
+    ]
+    assert all(int(f.split("/")[0]) < int(f.split("/")[1]) for f in fracoes), comandos
+    assert "Interrompido" in capsys.readouterr().out
+
+
 def test_lista_de_falhas_e_limitada() -> None:
     a = _novo(executar=_Gravador())
     events.lancamento_iniciado("/m/A", "album", "A", "X", "1", 9)
