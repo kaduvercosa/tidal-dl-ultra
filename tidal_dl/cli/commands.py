@@ -1906,7 +1906,7 @@ def tags_args(sub):
         dest="force_tags",
         action="store_true",
         default=False,
-        help="reaplica tags/capa/letra pela config atual (inclui --force-covers)",
+        help="recalcula tags pela config; capas não substituem uma melhor",
     )
     p.add_argument(
         "--force-covers",

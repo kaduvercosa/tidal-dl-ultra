@@ -10,6 +10,10 @@
   espaço antes do próximo resultado.
 - **Derivados de letras em `tags`:** leitura e previsão de sidecars LRC
   passam pelo pool limitado de scan, sem bloquear o event loop.
+- **`--force` em tags/letras:** tags ignoram checkpoints para reprocessar
+  o lote, mas a capa segue a comparação normal; troca sem melhoria exige
+  `--force-covers`. Em letras, só candidata válida e de rank igual/melhor
+  substitui a atual; origem desconhecida e valor vazio ficam preservados.
 
 - **Dependências seguras da auditoria #117 (sem publicar):** `httpx>=0.29,<1`, `pytest>=9,<10`, `setuptools>=77,<85`, `vulture<3`, tetos sem piso compilado (`cryptography<52`), compilados fora do iOS e action de publicação fixada por SHA; sem afetar o a-Shell.
 

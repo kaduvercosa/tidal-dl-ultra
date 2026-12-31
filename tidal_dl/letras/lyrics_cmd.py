@@ -528,6 +528,111 @@ def _preserva_traducao(bilingue: bool, marca_automatica: bool, resultado: Any, h
     return humana
 
 
+def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -> bool:
+    """`--force` só publica letra externa válida e de nível conhecido.
+
+    Uma conversão local do que já existe é segura: ela aplica o formato
+    configurado sem trocar a fonte. Para candidatas de rede, qualquer
+    saída sincronizada existente com origem desconhecida protege o arquivo;
+    fontes conhecidas só aceitam empate/melhoria, nunca rebaixamento.
+    """
+    if getattr(resultado, "local_existente", False):
+        return True
+
+    fonte_nova = str(getattr(resultado, "source", "") or "").strip()
+    texto_lrc = str(getattr(resultado, "lrc", "") or "")
+    texto_ttml = str(getattr(resultado, "ttml", "") or "")
+    texto_plano = str(getattr(resultado, "plain", "") or "")
+    if not any(texto.strip() for texto in (texto_lrc, texto_ttml, texto_plano)):
+        return False
+    if getattr(settings, "only_synced_lyrics", True) and not (
+        (texto_lrc and lyrics.tem_sincronia(texto_lrc))
+        or (texto_ttml and lyrics.ttml_tem_tempos(texto_ttml))
+    ):
+        return False
+    tipo_novo = (
+        "automatica"
+        if getattr(resultado, "traducao_automatica", False)
+        else "humana"
+        if getattr(resultado, "bilingual", False)
+        else "nenhuma"
+    )
+    from ultra_core.letras.engine import lyrics_source_rank
+
+    def _rank(fonte: str, bilingue: bool, tipo: str):
+        rank = lyrics_source_rank(fonte, bilingual=bilingue, translation_kind=tipo)
+        # Compatibilidade com o núcleo publicado antes do alias Tidal:
+        # a engine do Tidal usa o mesmo rank nativo do Qobuz.
+        if rank is None and "tidal" in fonte.lower():
+            rank = lyrics_source_rank("Qobuz", bilingual=bilingue, translation_kind=tipo)
+        return rank
+
+    rank_novo = _rank(fonte_nova, bool(getattr(resultado, "bilingual", False)), tipo_novo)
+    if rank_novo is None:
+        return False
+
+    existentes: list[tuple[str, bool, str]] = []
+    fonte_atual = str(getattr(info, "lyrics_source", "") or "").strip()
+    comentario = str(getattr(info, "comment", "") or "")
+    tipo_atual = (
+        "automatica"
+        if lyrics.tem_marca_traducao_automatica(comentario)
+        else "humana"
+        if getattr(info, "lyrics_bilingual", False)
+        else "nenhuma"
+    )
+    formato = str(getattr(settings, "lyrics_format", "lrc") or "lrc")
+    local = str(getattr(settings, "lyrics_location", "embutida") or "embutida")
+    texto_audio = str(getattr(info, "lyrics_text", "") or "")
+    if (
+        formato in ("lrc", "ambos")
+        and local in ("embutida", "ambos")
+        and texto_audio
+        and lyrics.tem_sincronia(texto_audio)
+    ):
+        existentes.append((fonte_atual, bool(info.lyrics_bilingual), tipo_atual))
+    texto_ttml = str(getattr(info, "ttml_text", "") or "")
+    if (
+        formato in ("ttml", "ambos")
+        and local in ("embutida", "ambos")
+        and texto_ttml
+        and lyrics.ttml_tem_tempos(texto_ttml)
+    ):
+        bilingue_ttml = _ttml_bilingue(texto_ttml)
+        tipo_ttml = "automatica" if _ttml_automatico(texto_ttml) else "humana" if bilingue_ttml else "nenhuma"
+        existentes.append((fonte_atual, bilingue_ttml, tipo_ttml))
+
+    if formato in ("lrc", "ambos") and local in ("arquivo", "ambos"):
+        sidecar = _ler_sidecar_letra(info.path, ".lrc")
+        if sidecar and lyrics.tem_sincronia(sidecar):
+            match = re.search(r"^\[by:([^\]]+)\]", sidecar, re.IGNORECASE | re.MULTILINE)
+            fonte_lrc = match.group(1).strip() if match else ""
+            _existe, marca_auto, bilingue = _estado_lrc(info.path)
+            tipo_lrc = "automatica" if marca_auto else "humana" if bilingue else "nenhuma"
+            existentes.append((fonte_lrc, bilingue, tipo_lrc))
+    if formato in ("ttml", "ambos") and local in ("arquivo", "ambos"):
+        sidecar_ttml = _ler_sidecar_letra(info.path, ".ttml")
+        if sidecar_ttml and lyrics.ttml_tem_tempos(sidecar_ttml):
+            fonte_ttml = fonte_atual if sidecar_ttml == texto_ttml else ""
+            bilingue_ttml = _ttml_bilingue(sidecar_ttml)
+            tipo_ttml = (
+                "automatica"
+                if _ttml_automatico(sidecar_ttml)
+                else "humana"
+                if bilingue_ttml
+                else "nenhuma"
+            )
+            existentes.append((fonte_ttml, bilingue_ttml, tipo_ttml))
+
+    for fonte_antiga, bilingue_antiga, tipo_antigo in existentes:
+        rank_antigo = _rank(fonte_antiga, bilingue_antiga, tipo_antigo)
+        if rank_antigo is None or rank_novo > rank_antigo:
+            return False
+        if tipo_antigo == "humana" and tipo_novo != "humana":
+            return False
+    return True
+
+
 def _estado_ttml(path: str) -> tuple[bool, bool, bool]:
     """``(existe, marca_automatica, bilingue)`` do ``.ttml`` ao lado."""
     try:
@@ -1385,6 +1490,10 @@ async def cmd_lyrics(
                         if api is not None and info.track_id:
                             resposta = await _resposta_tidal(info.track_id)
                         resultado = await _buscar_letra(info, resposta)
+                        if force and not _force_resultado_pode_substituir(info, resultado, settings):
+                            # Preserva o que já existe e ainda permite
+                            # normalização/conversão local pela configuração.
+                            resultado = local or lyrics.ResultadoLetra("", None, "")
                         if local is not None and local.bilingual and local.lrc:
                             # Busca vazia/monolíngue/automática não
                             # impede a conversão local bilíngue humana;

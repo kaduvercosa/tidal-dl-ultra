@@ -125,6 +125,65 @@ def test_plana_existente_sem_sincronizada_encontrada_fica(tmp_path, monkeypatch,
     assert "letra existente mantida" in " ".join(capsys.readouterr().out.split())
 
 
+def test_force_preserva_origem_desconhecida_e_nao_rebaixa(tmp_path):
+    from tidal_dl.letras.lyrics_cmd import _force_resultado_pode_substituir
+
+    info = SimpleNamespace(
+        path=str(tmp_path / "faixa.flac"),
+        lyrics_text="[00:01.00] atual",
+        lyrics_source="Tidal",
+        lyrics_bilingual=False,
+        comment="",
+        ttml_text="",
+    )
+    settings = TidalDLSettings()
+    inferior = ly.ResultadoLetra("pior", "[00:02.00] pior", "LRCLIB")
+    igual = ly.ResultadoLetra("refresh", "[00:02.00] refresh", "Tidal")
+    vazio = ly.ResultadoLetra("", "", "Tidal")
+    assert not _force_resultado_pode_substituir(info, inferior, settings)
+    assert _force_resultado_pode_substituir(info, igual, settings)
+    assert not _force_resultado_pode_substituir(info, vazio, settings)
+    settings.lyrics_format = "ttml"
+    ttml = ly.ResultadoLetra(
+        "nova",
+        None,
+        "LRCLIB",
+        ttml='<tt><body><p begin="00:00:01.000">nova</p></body></tt>',
+    )
+    assert _force_resultado_pode_substituir(info, ttml, settings)
+    info.lyrics_source = ""
+    settings.lyrics_format = "lrc"
+    assert not _force_resultado_pode_substituir(info, igual, settings)
+
+
+def test_force_nao_rebaixa_origem_conhecida(tmp_path, monkeypatch):
+    _BuscadorFalso.resultado = ly.ResultadoLetra("pior", "[00:02.00] pior", "LRCLIB")
+    rc, path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={"LYRICS": "[00:01.00] atual", "LYRICS_SOURCE": "Tidal"},
+        force=True,
+    )
+    assert rc == 0
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert lidas.get("LYRICS") == ["[00:01.00] atual"]
+    assert lidas.get("LYRICS_SOURCE") == ["Tidal"]
+
+
+def test_force_preserva_origem_desconhecida_no_arquivo(tmp_path, monkeypatch):
+    _BuscadorFalso.resultado = SINCRONIZADA
+    rc, path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={"LYRICS": "[00:01.00] manual"},
+        force=True,
+    )
+    assert rc == 0
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert lidas.get("LYRICS") == ["[00:01.00] manual"]
+    assert not lidas.get("LYRICS_SOURCE")
+
+
 def test_force_sobrescreve_sem_sync_mas_nao_apaga_sem_achar(tmp_path, monkeypatch):
     _BuscadorFalso.resultado = SINCRONIZADA
     rc, path = _rodar(

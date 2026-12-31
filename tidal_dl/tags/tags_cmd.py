@@ -310,6 +310,20 @@ def resolve_mode(covers_only: bool = False, tags_only: bool = False) -> str:
     return "covers" if covers_only else "tags" if tags_only else "both"
 
 
+def _force_covers_requested(args: Any) -> bool:
+    """Somente a opção explícita autoriza trocar capa sem comparação."""
+    return bool(getattr(args, "force_covers", False))
+
+
+def _retomada_tags(args: Any) -> tuple[bool, bool]:
+    """`--force` invalida checkpoint para reaplicar tags ao lote inteiro."""
+    force_tags = bool(getattr(args, "force_tags", False))
+    return (
+        bool(getattr(args, "resume", False)) and not force_tags,
+        bool(getattr(args, "incremental", False)) and not force_tags,
+    )
+
+
 @dataclass
 class ResultadoArquivo:
     path: str
@@ -2982,7 +2996,8 @@ async def _cmd_tags_impl(
         bool(getattr(args, "covers_only", False)),
         bool(getattr(args, "tags_only", False)),
     )
-    force_covers = bool(getattr(args, "force_covers", False) or getattr(args, "force_tags", False))
+    force_covers = _force_covers_requested(args)
+    resume, incremental = _retomada_tags(args)
     calcular_replaygain = bool(getattr(args, "calcular_replaygain", False))
     replaygain_tolerante = bool(getattr(args, "replaygain_tolerante", False))
     if replaygain_tolerante and not calcular_replaygain:
@@ -3010,8 +3025,8 @@ async def _cmd_tags_impl(
         journal_base,
         "tags" if modo == "both" else f"tags_{modo}",
         root,
-        resume=bool(getattr(args, "resume", False)),
-        incremental=bool(getattr(args, "incremental", False)),
+        resume=resume,
+        incremental=incremental,
         dry_run=dry,
         ui=ui,
         # Checkpoint anterior ao TITLESORT/ALBUMSORT exato não prova
