@@ -528,6 +528,16 @@ def _preserva_traducao(bilingue: bool, marca_automatica: bool, resultado: Any, h
     return humana
 
 
+def _fonte_ttml_sidecar(texto: str) -> str:
+    """Lê a proveniência gravada pelo Tidal-DL Ultra no comentário XML."""
+    match = re.search(r"<!--\s*tidal-dl-ultra:source=([^\r\n]*?)\s*-->", texto, re.IGNORECASE)
+    return match.group(1).strip() if match else ""
+
+
+def _ttml_sem_fonte_sidecar(texto: str) -> str:
+    return re.sub(r"<!--\s*tidal-dl-ultra:source=.*?-->\s*", "", texto, flags=re.IGNORECASE).strip()
+
+
 def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -> bool:
     """`--force` só publica letra externa válida e de nível conhecido.
 
@@ -536,9 +546,6 @@ def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -
     saída sincronizada existente com origem desconhecida protege o arquivo;
     fontes conhecidas só aceitam empate/melhoria, nunca rebaixamento.
     """
-    if getattr(resultado, "local_existente", False):
-        return True
-
     fonte_nova = str(getattr(resultado, "source", "") or "").strip()
     texto_lrc = str(getattr(resultado, "lrc", "") or "")
     texto_ttml = str(getattr(resultado, "ttml", "") or "")
@@ -546,10 +553,43 @@ def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -
     if not any(texto.strip() for texto in (texto_lrc, texto_ttml, texto_plano)):
         return False
     if getattr(settings, "only_synced_lyrics", True) and not (
-        (texto_lrc and lyrics.tem_sincronia(texto_lrc))
-        or (texto_ttml and lyrics.ttml_tem_tempos(texto_ttml))
+        (texto_lrc and lyrics.tem_sincronia(texto_lrc)) or (texto_ttml and lyrics.ttml_tem_tempos(texto_ttml))
     ):
         return False
+    formato = str(getattr(settings, "lyrics_format", "lrc") or "lrc")
+    local = str(getattr(settings, "lyrics_location", "embutida") or "embutida")
+    if getattr(resultado, "local_existente", False):
+        # Conversão local só atualiza sidecar existente quando conhece
+        # a mesma origem; sidecar manual/desconhecido fica intacto.
+        for ext, candidato in ((".lrc", texto_lrc), (".ttml", texto_ttml)):
+            if not candidato or formato not in (ext[1:], "ambos") or local not in ("arquivo", "ambos"):
+                continue
+            atual = _ler_sidecar_letra(info.path, ext)
+            if not atual:
+                continue
+            fonte_atual_sidecar = ""
+            if ext == ".ttml":
+                iguais = _ttml_sem_fonte_sidecar(atual) == _ttml_sem_fonte_sidecar(candidato)
+                fonte_atual_sidecar = _fonte_ttml_sidecar(atual)
+                if not fonte_atual_sidecar and atual == str(getattr(info, "ttml_text", "") or ""):
+                    fonte_atual_sidecar = str(getattr(info, "lyrics_source", "") or "").strip()
+            else:
+                iguais = atual.strip() == candidato.strip()
+                match = re.search(r"^\[by:([^\]]+)\]", atual, re.IGNORECASE | re.MULTILINE)
+                fonte_atual_sidecar = match.group(1).strip() if match else ""
+                if (
+                    not fonte_atual_sidecar
+                    and atual.strip() == str(getattr(info, "lyrics_text", "") or "").strip()
+                ):
+                    fonte_atual_sidecar = str(getattr(info, "lyrics_source", "") or "").strip()
+            if not iguais and (
+                not fonte_atual_sidecar
+                or not fonte_nova
+                or fonte_atual_sidecar.casefold() != fonte_nova.casefold()
+            ):
+                return False
+        return True
+
     tipo_novo = (
         "automatica"
         if getattr(resultado, "traducao_automatica", False)
@@ -581,8 +621,6 @@ def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -
         if getattr(info, "lyrics_bilingual", False)
         else "nenhuma"
     )
-    formato = str(getattr(settings, "lyrics_format", "lrc") or "lrc")
-    local = str(getattr(settings, "lyrics_location", "embutida") or "embutida")
     texto_audio = str(getattr(info, "lyrics_text", "") or "")
     if (
         formato in ("lrc", "ambos")
@@ -613,14 +651,12 @@ def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -
     if formato in ("ttml", "ambos") and local in ("arquivo", "ambos"):
         sidecar_ttml = _ler_sidecar_letra(info.path, ".ttml")
         if sidecar_ttml and lyrics.ttml_tem_tempos(sidecar_ttml):
-            fonte_ttml = fonte_atual if sidecar_ttml == texto_ttml else ""
+            fonte_ttml = _fonte_ttml_sidecar(sidecar_ttml)
+            if not fonte_ttml and sidecar_ttml == texto_ttml:
+                fonte_ttml = fonte_atual
             bilingue_ttml = _ttml_bilingue(sidecar_ttml)
             tipo_ttml = (
-                "automatica"
-                if _ttml_automatico(sidecar_ttml)
-                else "humana"
-                if bilingue_ttml
-                else "nenhuma"
+                "automatica" if _ttml_automatico(sidecar_ttml) else "humana" if bilingue_ttml else "nenhuma"
             )
             existentes.append((fonte_ttml, bilingue_ttml, tipo_ttml))
 
@@ -1330,7 +1366,9 @@ async def cmd_lyrics(
                         idioma,
                     )
                 if escreve_ttml_arquivo:
-                    await asyncio.to_thread(_gravar_ttml, os.path.splitext(path)[0] + ".ttml", ttml_refeito)
+                    await asyncio.to_thread(
+                        _gravar_ttml, os.path.splitext(path)[0] + ".ttml", ttml_refeito, "Tidal"
+                    )
                 if diario is not None:
                     depois = await asyncio.to_thread(_estado_depois, info)
                     await asyncio.to_thread(diario.record, snap, depois)
@@ -1857,6 +1895,7 @@ async def cmd_lyrics(
                                         _gravar_ttml,
                                         os.path.splitext(path)[0] + ".ttml",
                                         ttml,
+                                        resultado.source,
                                     )
                                 if diario is not None:
                                     depois = await asyncio.to_thread(_estado_depois, info)
@@ -2052,8 +2091,17 @@ async def cmd_lyrics(
             await http.aclose()
 
 
-def _gravar_ttml(path: str, ttml: str) -> None:
-    """Sidecar ``.ttml`` integral, com quebra final."""
+def _gravar_ttml(path: str, ttml: str, source: str = "") -> None:
+    """Sidecar ``.ttml`` integral, com origem em comentário XML válido."""
+    fonte = re.sub(r"[^A-Za-z0-9_. -]", "", str(source or "")).strip()
+    if fonte and not _fonte_ttml_sidecar(ttml):
+        marca = f"<!-- tidal-dl-ultra:source={fonte} -->\n"
+        inicio_xml = ttml.find("?>") if ttml.lstrip().startswith("<?xml") else -1
+        if inicio_xml >= 0:
+            pos = inicio_xml + 2
+            ttml = ttml[:pos] + "\n" + marca + ttml[pos:].lstrip("\r\n")
+        else:
+            ttml = marca + ttml
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(ttml if ttml.endswith("\n") else ttml + "\n")
 

@@ -184,6 +184,70 @@ def test_force_preserva_origem_desconhecida_no_arquivo(tmp_path, monkeypatch):
     assert not lidas.get("LYRICS_SOURCE")
 
 
+def test_force_preserva_ttml_manual_na_conversao_local(tmp_path):
+    from tidal_dl.letras.lyrics_cmd import _force_resultado_pode_substituir
+
+    path = tmp_path / "faixa.flac"
+    sidecar = path.with_suffix(".ttml")
+    sidecar.write_text(
+        '<tt><body><p begin="00:00:01.000">letra manual</p></body></tt>',
+        encoding="utf-8",
+    )
+    info = SimpleNamespace(
+        path=str(path),
+        lyrics_text="",
+        lyrics_source="",
+        lyrics_bilingual=False,
+        comment="",
+        ttml_text="",
+    )
+    local = SimpleNamespace(
+        plain="nova",
+        lrc=None,
+        ttml='<tt><body><p begin="00:00:01.000">letra convertida</p></body></tt>',
+        source="",
+        bilingual=False,
+        traducao_automatica=False,
+        local_existente=True,
+    )
+    settings = TidalDLSettings(lyrics_format="ttml", lyrics_location="arquivo")
+
+    assert not _force_resultado_pode_substituir(info, local, settings)
+    assert "letra manual" in sidecar.read_text(encoding="utf-8")
+
+
+def test_sidecar_ttml_registra_fonte_e_permite_refresh_da_mesma_fonte(tmp_path):
+    from tidal_dl.letras.lyrics_cmd import (
+        _fonte_ttml_sidecar,
+        _force_resultado_pode_substituir,
+        _gravar_ttml,
+    )
+
+    path = tmp_path / "faixa.flac"
+    sidecar = path.with_suffix(".ttml")
+    antigo = '<tt><body><p begin="00:00:01.000">antiga</p></body></tt>'
+    _gravar_ttml(str(sidecar), antigo, "Tidal")
+    gravado = sidecar.read_text(encoding="utf-8")
+    assert _fonte_ttml_sidecar(gravado) == "Tidal"
+
+    info = SimpleNamespace(
+        path=str(path),
+        lyrics_text="",
+        lyrics_source="",
+        lyrics_bilingual=False,
+        comment="",
+        ttml_text="",
+    )
+    candidata = ly.ResultadoLetra(
+        "nova",
+        None,
+        "Tidal",
+        ttml='<tt><body><p begin="00:00:01.000">nova</p></body></tt>',
+    )
+    settings = TidalDLSettings(lyrics_format="ttml", lyrics_location="arquivo")
+    assert _force_resultado_pode_substituir(info, candidata, settings)
+
+
 def test_force_sobrescreve_sem_sync_mas_nao_apaga_sem_achar(tmp_path, monkeypatch):
     _BuscadorFalso.resultado = SINCRONIZADA
     rc, path = _rodar(
