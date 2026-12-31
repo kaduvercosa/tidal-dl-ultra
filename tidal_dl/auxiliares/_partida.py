@@ -123,7 +123,7 @@ _FLAGS_COM_VALOR = frozenset(
         "--log-level",
     }
 )
-_FLAGS_SEM_VALOR = frozenset({"-v", "--verbose", "--quiet", "--no-color", "--atalho", "--atalho-json"})
+_FLAGS_SEM_VALOR = frozenset({"-v", "--verbose", "--quiet", "--no-color"})
 _FLAGS_ACAO_GLOBAL = frozenset(
     {
         "-r",
@@ -148,34 +148,16 @@ _FILA_COM_VALOR = frozenset(
 _FILA_SEM_VALOR = frozenset({"--force", "--abrir-pasta", "--atalho", "--atalho-json"})
 
 
-def _eh_link(token: str) -> bool:
-    """Referência pelada equivalente à do roteador/fila única.
+def _vetado(argv: list[str]) -> bool:
+    """Ajuda/versão/simulação é flag (não dado) neste argv?
 
-    Host com ou sem esquema (www/open/play/listen/link e demais
-    subdomínios de qobuz/tidal/deezer.com, link curto do Deezer),
-    link do app (`tidal://`/`deezer://`), prefixo
-    `qobuz:`/`tidal:`/`deezer:<id>` e `@fila`/`@lista`. Link de
-    outro dono vale igual: a fila única delega. Host estranho não
-    abre banner.
+    Só antes do `--`: depois dele `--help`/`--dry-run` é
+    termo/posicional (`search --atalho -- --dry-run termo`
+    baixa; `dl LINK -- --dry-run` é referência inválida e o
+    banner fecha no erro inicial).
     """
-    bruto = token.strip().lower()
-    if bruto.startswith("@") and len(bruto) > 1:
-        return True
-    if re.match(r"^(qobuz|tidal|deezer):.+", bruto):
-        return True
-    if re.match(
-        r"^tidal://(?:browse/)?(?:album/\d+/)?"
-        r"(?:album|track|playlist|mix|artist|video)/[0-9a-z-]+",
-        bruto,
-    ):
-        return True
-    if re.match(r"^deezer://(?:[a-z]{2}/)?(?:album|track|playlist|artist)/\d+", bruto):
-        return True
-    host = bruto.split("://", 1)[-1].split("/", 1)[0].split(":")[0].rsplit("@", 1)[-1]
-    return any(
-        host == dominio or host.endswith("." + dominio)
-        for dominio in ("qobuz.com", "tidal.com", "deezer.com", "deezer.page.link", "dzr.page.link")
-    )
+    antes = argv[: argv.index("--")] if "--" in argv else argv
+    return any(a in ("-h", "--help", "--version", "--simular", "--dry-run") for a in antes)
 
 
 def _primeiro_posicional(
@@ -183,6 +165,7 @@ def _primeiro_posicional(
     com_valor_extra: frozenset[str] = frozenset(),
     sem_valor_extra: frozenset[str] = frozenset(),
     proibidas: frozenset[str] = frozenset(),
+    separador_ok: bool = False,
 ) -> tuple[str, int] | None:
     """Primeiro posicional pulando opções válidas; None = não baixa.
 
@@ -197,7 +180,12 @@ def _primeiro_posicional(
             pula = False
             continue
         if token == "--":
-            continue
+            # `--` antes do subcomando é erro de uso do parser
+            # (`-- dl LINK`); antes da ação da `fila` plana
+            # (qobuz/tidal) a ação continua sendo o posicional.
+            if separador_ok:
+                continue
+            return None
         if token.startswith("-") and token != "-":
             nome = token.split("=", 1)[0]
             if nome in _FLAGS_ACAO_GLOBAL or nome in proibidas or re.fullmatch(r"-v*[rp]", nome):
@@ -212,75 +200,84 @@ def _primeiro_posicional(
     return None
 
 
-def _opcoes_da_fila_validas(tokens: list[str]) -> bool:
-    """Opções depois da ação da `fila` são as do parser dela?
+def _opcoes_da_fila_validas(tokens: list[str], acao: str) -> bool:
+    """Depois da ação da `fila`, o parser plano aceita e baixa?
 
-    Parser plano: opção válida vale antes e depois da ação
-    (`fila baixar --force` no tidal); a que ele não tem
-    (`fila baixar --force` no qobuz) é erro de uso, sem banner.
-    Posicional (link/N do retry) e o que vem depois de `--` valem.
+    Opção válida vale antes da ação (`fila --atalho baixar`) e
+    depois dela sem item atrás (`fila baixar --atalho`); opção
+    depois da ação com item atrás (`fila baixar --atalho LINK`,
+    `fila baixar --atalho -- LINK`) é erro de uso do argparse
+    (items `nargs="*"`), sem banner. `--` sem opção antes dele
+    separa os itens (`fila baixar -- LINK`, `fila retry -- 1`);
+    item flag-like depois do `--` (`-- --atalho`) e retry com
+    item não numérico/duplicado não baixam.
     """
+    items: list[str] = []
+    opcao_vista = False
+    depois_separador = False
     pula = False
     for token in tokens:
         if pula:
             pula = False
             continue
-        if token == "--":
-            return True
-        if token.startswith("-") and token != "-":
+        if token == "--" and not depois_separador:
+            if opcao_vista:
+                return False
+            depois_separador = True
+            continue
+        if not depois_separador and token.startswith("-") and token != "-":
             nome = token.split("=", 1)[0]
             if nome in _FLAGS_ACAO_GLOBAL or re.fullmatch(r"-v*[rp]", nome):
                 return False
             if nome in _FLAGS_COM_VALOR or nome in _FILA_COM_VALOR:
+                opcao_vista = True
                 pula = "=" not in token
                 continue
             if nome in _FLAGS_SEM_VALOR or nome in _FILA_SEM_VALOR or re.fullmatch(r"-v+", nome):
+                opcao_vista = True
                 continue
             return False
-    return not pula
+        if opcao_vista and not depois_separador:
+            return False
+        items.append(token)
+    if pula:
+        return False
+    if acao == "retry":
+        return len(items) <= 1 and all(item.isdigit() for item in items)
+    return all(not item.startswith("-") for item in items)
 
 
 def comando_baixa(argv: list[str]) -> bool:
     """O argv é de um comando que baixa? (filtro leve, pré-argparse).
 
     O primeiro posicional decide, pulando opções globais com/sem
-    valor (`--ui compact dl`, `--ui=compact dl`, `--perfil casa dl`):
-    comando de download ou link solto baixa; `fila` só com ação
-    `baixar`/`retry`; consulta/ajuda/versão/ação global nunca.
-    `--simular` é só leitura: não liga partida, banner nem grava
-    andamento falso na fila (devin), mesmo com `TIDAL_DL_ATALHO=1` herdado.
+    valor (`--ui compact dl`, `--ui=compact dl`, `--perfil casa
+    dl`, `-vv dl`): comando de download baixa; `fila` só com
+    ação `baixar`/`retry` e opções/itens que o parser dela
+    aceita; consulta/ajuda/versão/ação global nunca. Referência
+    pelada sem subcomando (URL com/sem esquema, host
+    www/open/play, app link, prefixo `programa:<id>`, ID,
+    `@fila`) é erro de uso do parser -- quem aceita forma sem
+    `dl` é o udl -- e não abre banner. `--atalho` antes do
+    subcomando e `--` antes dele também são erro de uso.
+    Simulação (`--simular`/`--dry-run`) é só leitura: não liga
+    partida, banner nem grava andamento falso na fila, mesmo
+    com o ambiente do Atalho herdado.
     """
-    if any(a in ("-h", "--help", "--version") for a in argv):
-        return False
-    if "--simular" in argv or "--dry-run" in argv:
+    if _vetado(argv):
         return False
     achado = _primeiro_posicional(argv)
     if achado is None:
-        if argv and argv[-1] in _FLAGS_COM_VALOR:
-            return False  # opção com valor sem valor: erro de uso
-        # Sem posicional: só opções globais conhecidas (ou ação
-        # global/desconhecida, que _primeiro_posicional já vetou
-        # devolvendo None com token presente -- distingue abaixo).
-        if any(t.startswith("-") and t.split("=", 1)[0] in _FLAGS_ACAO_GLOBAL for t in argv):
-            return False
-        if any(
-            t.startswith("-")
-            and t.split("=", 1)[0] not in (_FLAGS_COM_VALOR | _FLAGS_SEM_VALOR)
-            and not re.fullmatch(r"-v+", t)
-            and t != "--"
-            for t in argv
-        ):
-            return False
-        return False
+        return False  # sem comando é a home, não baixa
     token, indice = achado
     if token in COMANDOS_BAIXA:
         return True
     if token == "fila":
-        acao = _primeiro_posicional(argv[indice + 1 :], _FILA_COM_VALOR, _FILA_SEM_VALOR)
+        acao = _primeiro_posicional(argv[indice + 1 :], _FILA_COM_VALOR, _FILA_SEM_VALOR, separador_ok=True)
         if acao is None or acao[0] not in ("baixar", "retry"):
             return False
-        return _opcoes_da_fila_validas(argv[indice + 1 + acao[1] + 1 :])
-    return _eh_link(token)
+        return _opcoes_da_fila_validas(argv[indice + 1 + acao[1] + 1 :], acao[0])
+    return False
 
 
 def _executar_padrao(comando: str) -> int:
@@ -431,6 +428,49 @@ def parar() -> None:
         tarefa.cancel()
     _estado["tarefa"] = None
     _estado["ligado"] = False
+
+
+def _consumidor_fecha_banner() -> bool:
+    """O consumidor fecha o banner só no fim da rodada?
+
+    Mesmo contrato do emissor completo: canal de progresso ou
+    `ULTRA_DL_FILA_SEM_DONE=1` (pai dono do banner) e sessão com
+    `ULTRA_DL_FILA_EXECUTADOS=i/N`, `i < N` (ainda tem item).
+    Sem sinal é direto/consumidor antigo: quem fecha é aqui.
+    """
+    if arquivo_progresso():
+        return True
+    if os.environ.get("ULTRA_DL_FILA_SEM_DONE", "").strip().lower() in {
+        "1",
+        "true",
+        "sim",
+    }:
+        return True
+    if os.environ.get("ULTRA_DL_FILA_SESSAO", "").strip().lower() in {
+        "1",
+        "true",
+        "sim",
+    }:
+        indice, _, total = os.environ.get("ULTRA_DL_FILA_EXECUTADOS", "").strip().partition("/")
+        return indice.isdigit() and total.isdigit() and int(indice) < int(total)
+    return False
+
+
+def fechar() -> None:
+    """Fecha o banner da partida (`progress --done`), se ela ligou.
+
+    Erro inicial (uso/validação/login) depois da partida e antes
+    do modo completo não pode pendurar o Long Command: o `main`
+    chama isto no fim, sempre. Idempotente; delegado com canal/
+    SEM_DONE não fecha no meio da rodada (o consumidor fecha).
+    """
+    executar = _estado["executar"]
+    if _estado["ligado"] and executar is not None and not _consumidor_fecha_banner():
+        try:
+            executar("progress --done")
+        except Exception:
+            pass
+    parar()
 
 
 def reiniciar() -> None:

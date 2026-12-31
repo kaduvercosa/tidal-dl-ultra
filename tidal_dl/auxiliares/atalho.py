@@ -842,7 +842,11 @@ class Atalho:
         sem_download: bool = False,
         modo_retry: bool = False,
         anel_base: tuple[int, int] | None = None,
+        banner: bool = True,
     ) -> None:
+        # Dry-run/simulação: resumo preservado, sem banner, telas,
+        # andamento nem --done (igual qobuz).
+        self.banner = banner
         self.esperados = max(0, int(esperados))  # lançamentos prometidos pelos links
         self.faixas_esperadas = max(0, int(faixas_esperadas))
         self.com_json = com_json
@@ -2424,7 +2428,7 @@ class Atalho:
         dono (sessão externa, prefixo `Fila i/N`): o consumidor não
         sobrescreve título, anel nem andamento ao vivo.
         """
-        if self.delegando:
+        if self.delegando or not self.banner:
             return
         with self._trava:
             titulo = self._titulo_locked()
@@ -2573,7 +2577,7 @@ class Atalho:
             if self.com_json:
                 with emissao_final():
                     ui.emit_always(json.dumps(dados, separators=(",", ":")))
-            if not _consumidor_fecha_banner() and self._executar is not None:
+            if self.banner and not _consumidor_fecha_banner() and self._executar is not None:
                 try:
                     self._executar("progress --done")
                 except Exception as exc:
@@ -2585,14 +2589,14 @@ class Atalho:
         if self.texto_final and not interrompida:
             with emissao_final():
                 ui.emit_always(self.texto_final)
-            if self._executar is not None and not _consumidor_fecha_banner():
+            if self.banner and self._executar is not None and not _consumidor_fecha_banner():
                 try:
                     self._executar("progress --done")
                 except Exception as exc:
                     logger.debug("atalho: progress --done falhou: %s", exc)
             return
         if self.sem_resumo and not interrompida:
-            if self._executar is not None and not _consumidor_fecha_banner():
+            if self.banner and self._executar is not None and not _consumidor_fecha_banner():
                 try:
                     self._executar("progress --done")
                 except Exception as exc:
@@ -2601,7 +2605,7 @@ class Atalho:
         texto, _ = self.resumo(ok and not interrompida, interrompida)
         with emissao_final():
             ui.emit_always(texto)
-        if self._executar is not None and not _consumidor_fecha_banner():
+        if self.banner and self._executar is not None and not _consumidor_fecha_banner():
             try:
                 self._executar("progress --done")
             except Exception as exc:
@@ -3310,6 +3314,7 @@ def preparar(
         ),
         sem_download=bool(getattr(arguments, "dry_run", False) or getattr(arguments, "tag_only", False)),
         anel_base=base_anel_do_ambiente(ambiente) if externa else None,
+        banner=not getattr(arguments, "dry_run", False) and not getattr(arguments, "simular", False),
     )
     for linha in list(_PENDENTES):
         atalho.registrar_aviso(linha)

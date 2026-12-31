@@ -2251,30 +2251,18 @@ def _normalizar_adicionar(argv: list[str]) -> list[str]:
 
 
 def _atalho_pedido(argv: list[str]) -> bool:
-    """O modo Atalho foi pedido (flag ou ambiente) para um comando que baixa?"""
+    """O modo Atalho foi pedido (flag ou ambiente) para um comando que baixa?
+
+    Mesmo filtro leve da partida (`_partida.comando_baixa`, alinhado
+    ao parser real): referência pelada sem subcomando, `--` antes
+    dele, fila que o parser rejeita e simulação
+    (`--simular`/`--dry-run` antes do `--`) não ligam banner.
+    """
+    from tidal_dl.auxiliares import _partida
     from tidal_dl.auxiliares import atalho as _atalho
 
-    if "--simular" in argv:
-        return False  # simulação é só leitura: sem banner/andamento
     pedido = _atalho.ligado(argparse.Namespace(atalho="--atalho" in argv))
-    comando = _find_command(argv)
-    if comando == "fila":
-        # A ação é o primeiro posicional depois de `fila` (valor de flag
-        # guardada chamado "baixar" não liga o banner do adicionar).
-        indice = _indice_comando(argv, "fila")
-        pula = False
-        for arg in argv[indice + 1 :]:
-            if pula:
-                pula = False
-                continue
-            if arg in _OPCOES_ANTES_DA_ACAO_COM_VALOR:
-                pula = True
-                continue
-            if arg.startswith("-"):
-                continue
-            return pedido and arg in ("baixar", "retry")
-        return False
-    return pedido and comando in _atalho.COMANDOS_DE_DOWNLOAD
+    return pedido and _partida.comando_baixa(argv)
 
 
 def _partida_antecipada(argv: list[str]) -> None:
@@ -2283,13 +2271,13 @@ def _partida_antecipada(argv: list[str]) -> None:
     Sem isto o título ficava em "carregando" até a leitura do config terminar
     (o batimento só nascia mais adiante). Vale também para `TIDAL_DL_ATALHO=1`
     sem `--atalho` na linha de comando (o aviso da importação só ouve a flag).
-    Comando que não baixa nunca liga o batimento (a importação pode ter
-    ligado o primeiro aviso com `--atalho` num comando errado).
+    Comando que não baixa/simulação fecha o banner que a importação
+    possa ter aberto, em vez de pendurar.
     """
     from tidal_dl.auxiliares import _partida
 
     if not _atalho_pedido(argv):
-        _partida.parar()
+        _partida.fechar()
         return
     if not _partida.ligado():
         _partida.ligar()
@@ -2302,6 +2290,7 @@ def _partida_antecipada(argv: list[str]) -> None:
 # ---------------------------------------------------------------------------
 # Aviso de demora: superfície + vigia do modo (todos os modos, uma vez)
 # ---------------------------------------------------------------------------
+
 
 _OPERACOES_DEMORA = {
     "dl": "baixando",
@@ -3394,6 +3383,11 @@ def main() -> None:
             ui.error(f"Erro inesperado: {exc}")
         codigo = 1
     finally:
+        # Erro inicial depois da partida fecha o banner (idempotente;
+        # delegado com canal/SEM_DONE não fecha no meio da rodada).
+        from tidal_dl.auxiliares import _partida as _partida_main
+
+        _partida_main.fechar()
         _armar_saida_do_atalho(codigo)
     sys.exit(codigo)
 

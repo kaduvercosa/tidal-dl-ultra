@@ -416,7 +416,8 @@ def test_comando_baixa_opcoes_globais_e_simulacao() -> None:
     assert not _partida.comando_baixa(["-vp", "dl", "LINK"])
     assert not _partida.comando_baixa(["-vsc"])
     assert not _partida.comando_baixa(["dl", "LINK", "--dry-run", "--atalho"])
-    # Referência pelada equivalente (host sem esquema/app/prefixo).
+    # Referência pelada sem subcomando é erro de uso do parser
+    # (quem aceita forma sem `dl` é o udl): sem banner (devin).
     for ref in (
         "tidal.com/browse/track/9",
         "open.tidal.com/track/9",
@@ -432,8 +433,24 @@ def test_comando_baixa_opcoes_globais_e_simulacao() -> None:
         "deezer:3135556",
         "@fila",
     ):
-        assert _partida.comando_baixa([ref, "--atalho"]), ref
+        assert not _partida.comando_baixa([ref, "--atalho"]), ref
     assert not _partida.comando_baixa(["https://example.com/track/1", "--atalho"])
+    # `--` conforme o parser plano: antes do subcomando é erro de
+    # uso; antes da ação da fila a ação continua; opção depois da
+    # ação com item atrás é erro do argparse (items nargs="*").
+    assert _partida.comando_baixa(["dl", "--atalho", "--", "LINK"])
+    assert not _partida.comando_baixa(["--", "dl", "LINK", "--atalho"])
+    assert not _partida.comando_baixa(["--atalho", "dl", "LINK"])
+    assert _partida.comando_baixa(["fila", "--", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["fila", "baixar", "--", "https://open.qobuz.com/track/1"])
+    assert _partida.comando_baixa(["fila", "retry", "--", "1"])
+    assert not _partida.comando_baixa(["fila", "retry", "--", "1", "--atalho"])
+    assert not _partida.comando_baixa(["fila", "baixar", "--atalho", "LINK"])
+    assert not _partida.comando_baixa(["fila", "baixar", "--atalho", "--", "LINK"])
+    assert not _partida.comando_baixa(["dl", "LINK", "--simular", "--atalho"])
+    # Termo de search depois do `--` é dado, não simulação/ajuda.
+    assert _partida.comando_baixa(["search", "--atalho", "--", "--dry-run", "termo"])
+    assert _partida.comando_baixa(["search", "--atalho", "--", "--help"])
     # Fila: opção válida antes/depois da ação (parser plano).
     assert _partida.comando_baixa(["fila", "--force", "baixar", "--atalho"])
     assert _partida.comando_baixa(["fila", "baixar", "--force", "--atalho"])
@@ -492,3 +509,31 @@ def test_finalizar_delegado_so_fecha_no_fim_da_rodada(monkeypatch) -> None:
     assert "progress --done" not in finalizar()  # consumidor fecha
     monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
     assert "progress --done" in finalizar()  # consumidor antigo
+
+
+def test_fechar_partida_erro_inicial_e_dry_sem_telas(monkeypatch) -> None:
+    # Erro inicial depois da partida: fechar manda --done uma vez;
+    # delegado (SEM_DONE) não fecha no meio da rodada.
+    from tidal_dl.auxiliares import atalho as atalho_mod
+
+    _partida.reiniciar()
+    comandos: list[str] = []
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    assert _partida.ligar(executar=lambda c: comandos.append(c) or 0)
+    _partida.fechar()
+    _partida.fechar()
+    assert comandos.count("progress --done") == 1
+    monkeypatch.setenv("ULTRA_DL_FILA_SEM_DONE", "1")
+    comandos.clear()
+    assert _partida.ligar(executar=lambda c: comandos.append(c) or 0)
+    _partida.fechar()
+    assert "progress --done" not in comandos
+    _partida.reiniciar()
+    # Dry-run: banner=False não emite tela/andamento/done.
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    comandos.clear()
+    a = atalho_mod.Atalho(executar=lambda c: comandos.append(c) or 0, banner=False)
+    a.sem_resumo = True
+    a.finalizar(True)
+    assert comandos == []
