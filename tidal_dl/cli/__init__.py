@@ -2106,7 +2106,19 @@ async def _api_retro(args, settings: TidalDLSettings, paths: dict):
 
 
 _FLAGS_COM_VALOR_GLOBAIS = frozenset(
-    {"--perfil", "--profile", "--proxy", "--ui", "--log-level", "--sync-db", "--find-duplicates", "--watch"}
+    {
+        "--perfil",
+        "--profile",
+        "--proxy",
+        "--ui",
+        "--layout",
+        "--interactive-layout",
+        "--log-level",
+        "--limit-rate",
+        "--sync-db",
+        "--find-duplicates",
+        "--watch",
+    }
 )
 
 
@@ -2125,8 +2137,8 @@ def _find_command(argv: list) -> str | None:
         if pula:
             pula = False
             continue
-        if arg in _FLAGS_COM_VALOR_GLOBAIS:
-            pula = True
+        if arg.partition("=")[0] in _FLAGS_COM_VALOR_GLOBAIS:
+            pula = "=" not in arg
             continue
         if arg in names:
             return arg
@@ -2166,8 +2178,8 @@ def _indice_comando(argv: list[str], comando: str) -> int:
         if pula:
             pula = False
             continue
-        if arg in _FLAGS_COM_VALOR_GLOBAIS:
-            pula = True
+        if arg.partition("=")[0] in _FLAGS_COM_VALOR_GLOBAIS:
+            pula = "=" not in arg
             continue
         if arg == comando:
             return i
@@ -2231,6 +2243,8 @@ def _atalho_pedido(argv: list[str]) -> bool:
     """O modo Atalho foi pedido (flag ou ambiente) para um comando que baixa?"""
     from tidal_dl.auxiliares import atalho as _atalho
 
+    if "--simular" in argv:
+        return False  # simulação é só leitura: sem banner/andamento
     pedido = _atalho.ligado(argparse.Namespace(atalho="--atalho" in argv))
     comando = _find_command(argv)
     if comando == "fila":

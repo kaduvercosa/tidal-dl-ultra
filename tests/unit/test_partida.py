@@ -348,9 +348,13 @@ def test_import_consulta_com_ambiente_nao_grava_andamento(tmp_path) -> None:
     ):
         registro = tmp_path / ("download.txt" if esperado else "consulta.txt")
         fila_dir = tmp_path / ("fila-download" if esperado else "fila-consulta")
+        # iOS simulado como o a-Shell `darwin` real (HOME no
+        # container): `sys.platform='ios'` quebra no Python 3.13+
+        # fora do iOS (`platform.ios_ver` carrega libobjc no uuid).
         codigo = (
             "import os, sys\n"
-            "sys.platform = 'ios'\n"
+            "import platform, urllib.request, uuid\n"
+            "sys.platform = 'darwin'\n"
             "def _sistema(c):\n"
             f"    open({str(registro)!r}, 'a', encoding='utf-8').write(c + chr(10))\n"
             "    return 0\n"
@@ -364,7 +368,8 @@ def test_import_consulta_com_ambiente_nao_grava_andamento(tmp_path) -> None:
             **os.environ,
             "TIDAL_DL_ATALHO": "1",
             "ULTRA_DL_FILA_DIR": str(fila_dir),
-            "HOME": str(tmp_path),
+            "HOME": str(tmp_path / "Containers" / "Data" / "Application" / "ABC-123"),
+            "USERPROFILE": str(tmp_path / "Containers" / "Data" / "Application" / "ABC-123"),
         }
         ambiente.pop("ULTRA_DL_FILA_PROGRESSO", None)
         resultado = subprocess.run(
@@ -384,3 +389,67 @@ def test_import_consulta_com_ambiente_nao_grava_andamento(tmp_path) -> None:
         assert bool(linhas) is esperado, (argv, linhas)
         andamento = list(fila_dir.rglob("*andamento*")) if fila_dir.exists() else []
         assert bool(andamento) is esperado, (argv, andamento)
+
+
+def test_comando_baixa_opcoes_globais_e_simulacao() -> None:
+    # Opção global com valor antes do subcomando não é comando
+    # (`--ui compact dl` suprimia a partida); `--opt=valor` idem;
+    # ação global/desconhecida/consulta não liga; simulação é só
+    # leitura, sem banner nem andamento falso (devin).
+    assert _partida.comando_baixa(["--ui", "compact", "dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["--ui=compact", "dl", "LINK"])
+    assert _partida.comando_baixa(["--layout", "stats", "dl", "LINK"])
+    assert _partida.comando_baixa(["--perfil", "stats", "dl", "LINK"])
+    assert _partida.comando_baixa(["-v", "--quiet", "dl", "LINK"])
+    assert _partida.comando_baixa(["--log-level", "debug", "fila", "baixar"])
+    assert not _partida.comando_baixa(["--ui", "compact", "stats"])
+    assert not _partida.comando_baixa(["--sync-db", "pasta"])
+    assert not _partida.comando_baixa(["--reset"])
+    assert not _partida.comando_baixa(["--desconhecida", "dl", "LINK"])
+    assert not _partida.comando_baixa(["retry", "--simular"])
+    assert not _partida.comando_baixa(["fila", "retry", "--simular", "--atalho"])
+    assert not _partida.comando_baixa(["--ui"])  # valor faltando: erro de uso
+
+
+def test_emissor_darwin_do_ashell_emite_e_macos_comum_nao(monkeypatch) -> None:
+    from tidal_dl.auxiliares import atalho as atalho_mod
+
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    casa = "/var/mobile/Containers/Data/Application/ABC-123"
+    monkeypatch.setenv("HOME", casa)
+    monkeypatch.setenv("USERPROFILE", casa)
+    assert atalho_mod.Atalho()._executar is not None
+    monkeypatch.setenv("HOME", "/Users/eduardo")
+    monkeypatch.setenv("USERPROFILE", "/Users/eduardo")
+    assert atalho_mod.Atalho()._executar is None
+
+
+def test_finalizar_delegado_so_fecha_no_fim_da_rodada(monkeypatch) -> None:
+    # Fila com opções próprias delega sem canal de arquivo: o
+    # `--done` do filho encerrava o banner compartilhado antes do
+    # último link (devin). SEM_DONE do consumidor e posição i<N
+    # suprimem; último item sem coordenação (consumidor antigo)
+    # fecha aqui, como antes.
+    from tidal_dl.auxiliares import atalho as atalho_mod
+
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+
+    def finalizar() -> list[str]:
+        comandos: list[str] = []
+        a = atalho_mod.Atalho(
+            executar=lambda c: comandos.append(c) or 0,
+            sessao_externa_fila=True,
+        )
+        a.finalizar(True)
+        return comandos
+
+    monkeypatch.setenv("ULTRA_DL_FILA_SESSAO", "1")
+    monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "1/3")
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    assert "progress --done" not in finalizar()  # não é o último
+    monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "3/3")
+    monkeypatch.setenv("ULTRA_DL_FILA_SEM_DONE", "1")
+    assert "progress --done" not in finalizar()  # consumidor fecha
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    assert "progress --done" in finalizar()  # consumidor antigo

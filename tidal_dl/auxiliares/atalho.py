@@ -66,7 +66,8 @@
 #   desliga o avanço de 8 s.
 #
 # Regras de segurança do download
-#   * Só o iOS chama `progress` (sys.platform == "ios"); em outros sistemas o
+#   * Só o iOS chama `progress` (critério `eh_ios` da partida: `ios` ou
+#     a-Shell `darwin` com HOME no container; macOS comum não); fora dele o
 #     modo só muda o texto final, o que ajuda a testar fora do iPhone.
 #   * `progress` só é chamado pela thread do laço de eventos (nunca por thread
 #     de download): o ios_system guarda diretório e pid do processo inteiro.
@@ -284,6 +285,8 @@ def ligado(arguments: Any, ambiente: Mapping[str, str] | None = None) -> bool:
 def aplicavel(arguments: Any, ambiente: Mapping[str, str] | None = None) -> bool:
     """Ligado E num comando que baixa (um `stats` nunca fica mudo por causa do
     ambiente)."""
+    if getattr(arguments, "simular", False):
+        return False  # simulação é só leitura: sem banner/andamento
     comando = getattr(arguments, "command", None)
     if comando == "fila":
         # Só baixar/retry baixam; listar/adicionar nunca ficam mudos.
@@ -700,6 +703,32 @@ def canal_progresso() -> str:
     return os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip()
 
 
+def _consumidor_fecha_banner() -> bool:
+    """O consumidor fecha o banner só no fim da rodada?
+
+    Canal de progresso presente, `ULTRA_DL_FILA_SEM_DONE=1`
+    (consumidor em modo Atalho sem canal de arquivo -- delegação
+    mesmo processo/subprocesso da fila) ou posição `i/N` com
+    `i < N` (consumidor antigo multi-item: não é o último link)
+    significam que o `--done` daqui encerraria o banner
+    compartilhado antes do fim (devin). Sessão sem canal/sem-done
+    no último item é consumidor antigo que não fecha: fecha aqui.
+    """
+    if canal_progresso():
+        return True
+    if os.environ.get("ULTRA_DL_FILA_SEM_DONE", "").strip().lower() in {
+        "1",
+        "true",
+        "sim",
+    }:
+        return True
+    externa, posicao = sessao_externa()
+    if externa and posicao:
+        indice, _, total = posicao.partition("/")
+        return indice.isdigit() and total.isdigit() and int(indice) < int(total)
+    return False
+
+
 def _executar_progress(comando: str) -> int:
     """Roda um comando nativo do a-Shell (o iOS não abre processos).
 
@@ -818,9 +847,10 @@ class Atalho:
         self._t0 = self._inicio if inicio_processo is None else inicio_processo
         self.fase = "lendo o link"  # etapa mostrada até o 1º lançamento
         # Fora do iOS não há `progress`: o modo só muda o texto.
-        if executar is None and (
-            sys.platform == "ios" or os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip()
-        ):
+        # Mesmo critério da partida (`eh_ios`): a-Shell `darwin` com
+        # HOME no container também emite, senão o banner congelava
+        # depois da partida (devin); macOS comum não emite.
+        if executar is None and (_partida.eh_ios() or os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip()):
             executar = _executar_progress
         self._executar = executar
         self._trava = threading.Lock()
@@ -2517,10 +2547,12 @@ class Atalho:
 
         Em sessão externa (delegado da fila única) o resumo do link é
         suprimido -- sai só a linha JSON, quando `--atalho-json`. O
-        `--done` é do consumidor só com o canal de progresso presente
-        (`ULTRA_DL_FILA_PROGRESSO`, protocolo do ultra-core novo ainda
-        não publicado, PR coordenado): sessão sem canal é consumidor
-        antigo, que não fecha o banner -- aí quem fecha é este dono.
+        `--done` é do consumidor com o canal de progresso presente
+        (`ULTRA_DL_FILA_PROGRESSO`), com `ULTRA_DL_FILA_SEM_DONE=1`
+        (consumidor em modo Atalho sem canal: fecha só no fim da
+        rodada) ou antes do último item (`i/N`, `i < N`): sessão
+        sem nada disso é consumidor antigo, que não fecha o banner
+        -- aí quem fecha é este dono.
         """
         self.parar()
         try:
@@ -2533,7 +2565,7 @@ class Atalho:
             if self.com_json:
                 with emissao_final():
                     ui.emit_always(json.dumps(dados, separators=(",", ":")))
-            if not canal_progresso() and self._executar is not None:
+            if not _consumidor_fecha_banner() and self._executar is not None:
                 try:
                     self._executar("progress --done")
                 except Exception as exc:
@@ -2545,14 +2577,14 @@ class Atalho:
         if self.texto_final and not interrompida:
             with emissao_final():
                 ui.emit_always(self.texto_final)
-            if self._executar is not None and not canal_progresso():
+            if self._executar is not None and not _consumidor_fecha_banner():
                 try:
                     self._executar("progress --done")
                 except Exception as exc:
                     logger.debug("atalho: progress --done falhou: %s", exc)
             return
         if self.sem_resumo and not interrompida:
-            if self._executar is not None and not canal_progresso():
+            if self._executar is not None and not _consumidor_fecha_banner():
                 try:
                     self._executar("progress --done")
                 except Exception as exc:
@@ -2561,7 +2593,7 @@ class Atalho:
         texto, _ = self.resumo(ok and not interrompida, interrompida)
         with emissao_final():
             ui.emit_always(texto)
-        if self._executar is not None and not canal_progresso():
+        if self._executar is not None and not _consumidor_fecha_banner():
             try:
                 self._executar("progress --done")
             except Exception as exc:
@@ -3456,7 +3488,7 @@ def main(argv: list[str] | None = None) -> int:
         help="segundos entre as etapas simuladas (padrão: 1)",
     )
     argumentos = parser.parse_args(argv)
-    if sys.platform != "ios":
+    if not _partida.eh_ios():
         print(
             "Fora do iOS não há banner (`progress`): só o texto final aparece.", file=sys.stderr, flush=True
         )

@@ -105,49 +105,108 @@ COMANDOS_BAIXA = frozenset(
         "retry",
     }
 )
+# Opções globais (parser principal) p/ o filtro leve não ler o valor
+# como subcomando: `--ui compact dl LINK --atalho` suprimia a partida
+# porque `compact` virava o "comando" (devin). Com valor pula o valor
+# (inclusive `--opt=valor`); sem valor pula só o token; ação global
+# terminal (reset/purge/show-config/sync-db/...) nunca baixa; opção
+# desconhecida antes do comando é erro de uso e não abre banner.
 _FLAGS_COM_VALOR = frozenset(
-    {"--perfil", "--profile", "--proxy", "--ui", "--log-level", "--sync-db", "--find-duplicates", "--watch"}
+    {
+        "--perfil",
+        "--profile",
+        "--proxy",
+        "--limit-rate",
+        "--ui",
+        "--layout",
+        "--interactive-layout",
+        "--log-level",
+    }
+)
+_FLAGS_SEM_VALOR = frozenset({"-v", "--verbose", "--quiet", "--no-color", "--atalho", "--atalho-json"})
+_FLAGS_ACAO_GLOBAL = frozenset(
+    {
+        "-r",
+        "--reset",
+        "-p",
+        "--purge",
+        "-sc",
+        "--show-config",
+        "--sync-db",
+        "--find-duplicates",
+        "--watch",
+    }
 )
 
 
-def comando_baixa(argv: list[str]) -> bool:
-    """O argv é de um comando que baixa? (filtro leve, pré-argparse).
+def _eh_link(token: str) -> bool:
+    return "://" in token or token.startswith(("www.", "tidal.com", "listen.tidal")) or token.startswith("@")
 
-    O primeiro posicional decide (valor de flag global não é
-    comando): comando de download ou link solto baixa; `fila` só
-    com ação `baixar`/`retry`; consulta/ajuda/versão nunca. False_TEXTO
+
+def _primeiro_posicional(argv: list[str]) -> tuple[str, int] | None:
+    """Primeiro posicional pulando opções globais; None = não baixa.
+
+    Devolve também o índice (a ação da `fila` vem depois dele).
     """
-    if any(a in ("-h", "--help", "--version") for a in argv):
-        return False
     pula = False
     for indice, token in enumerate(argv):
         if pula:
             pula = False
             continue
-        if token in _FLAGS_COM_VALOR:
-            pula = True
+        if token == "--":
             continue
-        if token.startswith("-"):
-            continue
-        if token in COMANDOS_BAIXA:
-            return True
-        if token == "fila":
-            pula_acao = False
-            for acao in argv[indice + 1 :]:
-                if pula_acao:
-                    pula_acao = False
-                    continue
-                if acao in _FLAGS_COM_VALOR:
-                    pula_acao = True
-                    continue
-                if acao.startswith("-"):
-                    continue
-                return acao in ("baixar", "retry")
+        if token.startswith("-") and token != "-":
+            nome = token.split("=", 1)[0]
+            if nome in _FLAGS_ACAO_GLOBAL:
+                return None
+            if nome in _FLAGS_COM_VALOR:
+                pula = "=" not in token
+                continue
+            if nome in _FLAGS_SEM_VALOR:
+                continue
+            return None  # opção desconhecida: erro de uso, sem banner
+        return token, indice
+    return None
+
+
+def comando_baixa(argv: list[str]) -> bool:
+    """O argv é de um comando que baixa? (filtro leve, pré-argparse).
+
+    O primeiro posicional decide, pulando opções globais com/sem
+    valor (`--ui compact dl`, `--ui=compact dl`, `--perfil casa dl`):
+    comando de download ou link solto baixa; `fila` só com ação
+    `baixar`/`retry`; consulta/ajuda/versão/ação global nunca.
+    `--simular` é só leitura: não liga partida, banner nem grava
+    andamento falso na fila (devin), mesmo com `TIDAL_DL_ATALHO=1` herdado.
+    """
+    if any(a in ("-h", "--help", "--version") for a in argv):
+        return False
+    if "--simular" in argv:
+        return False
+    achado = _primeiro_posicional(argv)
+    if achado is None:
+        if argv and argv[-1] in _FLAGS_COM_VALOR:
+            return False  # opção com valor sem valor: erro de uso
+        # Sem posicional: só opções globais conhecidas (ou ação
+        # global/desconhecida, que _primeiro_posicional já vetou
+        # devolvendo None com token presente -- distingue abaixo).
+        if any(t.startswith("-") and t.split("=", 1)[0] in _FLAGS_ACAO_GLOBAL for t in argv):
             return False
-        return (
-            "://" in token or token.startswith(("www.", "tidal.com", "listen.tidal")) or token.startswith("@")
-        )
-    return False
+        if any(
+            t.startswith("-")
+            and t.split("=", 1)[0] not in (_FLAGS_COM_VALOR | _FLAGS_SEM_VALOR)
+            and t != "--"
+            for t in argv
+        ):
+            return False
+        return False
+    token, indice = achado
+    if token in COMANDOS_BAIXA:
+        return True
+    if token == "fila":
+        acao = _primeiro_posicional(argv[indice + 1 :])
+        return acao is not None and acao[0] in ("baixar", "retry")
+    return _eh_link(token)
 
 
 def _executar_padrao(comando: str) -> int:

@@ -2733,6 +2733,10 @@ def _ambiente_delegado(
         ambiente.pop(nome, None)
     if atalho:
         ambiente[ENV_SESSAO] = "1"
+        # Quem fecha o banner é este consumidor, só no fim da
+        # rodada: o delegado (mesmo processo ou subprocesso, sem
+        # canal de arquivo) não manda `--done` no meio (devin).
+        ambiente["ULTRA_DL_FILA_SEM_DONE"] = "1"
         if posicao:
             ambiente[ENV_POSICAO] = posicao
         if modo:
@@ -2747,6 +2751,7 @@ def _ambiente_delegado(
         else:
             ambiente.pop(ENV_ANEL, None)
     else:
+        ambiente.pop("ULTRA_DL_FILA_SEM_DONE", None)
         ambiente.pop(ENV_SESSAO, None)
         ambiente.pop(ENV_POSICAO, None)
         ambiente.pop(ENV_MODO, None)

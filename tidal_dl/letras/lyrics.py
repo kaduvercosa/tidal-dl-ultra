@@ -27,6 +27,7 @@ import json
 import logging
 import re
 import threading
+import types
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -1119,6 +1120,17 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
         TRANSLATING_PROVIDERS: tuple[str, ...] = tuple(
             nome for nome in LyricsEngine.TRANSLATING_PROVIDERS if nome != "_provider_qobuz"
         )
+
+        def _inject_metadata(self, *args: Any, **kwargs: Any) -> Any:
+            # Compat. núcleo publicado (<=0.10.8) sem guarda em
+            # `self.settings.lyrics_word_sync` (igual qobuz/deezer):
+            # sem instância completa, padrão linha por linha.
+            if getattr(self, "settings", None) is None:
+                shim = object.__new__(_EngineTidal)
+                shim.settings = types.SimpleNamespace(lyrics_word_sync=False)
+                shim.terminal = _TerminalTidal
+                return LyricsEngine._inject_metadata(shim, *args, **kwargs)
+            return super()._inject_metadata(*args, **kwargs)
 
         def __init__(self, opcoes: Any) -> None:
             # Diário que aprende só p/ núcleo que aceita o parâmetro;
