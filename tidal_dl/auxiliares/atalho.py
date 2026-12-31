@@ -847,6 +847,7 @@ class Atalho:
         # Dry-run/simulação: resumo preservado, sem banner, telas,
         # andamento nem --done (igual qobuz).
         self.banner = banner
+        self._finalizado = False  # finalizar() idempotente (resumo/--done 1x)
         self.esperados = max(0, int(esperados))  # lançamentos prometidos pelos links
         self.faixas_esperadas = max(0, int(faixas_esperadas))
         self.com_json = com_json
@@ -2554,6 +2555,24 @@ class Atalho:
                 self._tela_desde = self._relogio() - TELA_ETAPA_S - 1
             self._enviar(forcar=True, publicar=False)
 
+    def _fechar_banner(self) -> None:
+        """Manda o --done (se dono) e confirma a posse p/ a partida.
+
+        Banner desligado (dry-run/simulação) NÃO confirma: se a
+        partida abriu antes da detecção, quem fecha é o fechamento
+        final (`main`/`atexit`), exatamente uma vez. Consumidor
+        dono (canal/SEM_DONE) confirma sem mandar --done.
+        """
+        if _consumidor_fecha_banner():
+            _partida.confirmar_fechado()
+            return
+        if self.banner and self._executar is not None:
+            try:
+                self._executar("progress --done")
+            except Exception as exc:
+                logger.debug("atalho: progress --done falhou: %s", exc)
+            _partida.confirmar_fechado()
+
     def finalizar(self, ok: bool, interrompida: bool = False) -> None:
         """Último envio ao banner, resumo em texto e `progress --done`.
 
@@ -2566,6 +2585,9 @@ class Atalho:
         sem nada disso é consumidor antigo, que não fecha o banner
         -- aí quem fecha é este dono.
         """
+        if self._finalizado:
+            return
+        self._finalizado = True
         self.parar()
         try:
             self._drenar_terminais()
@@ -2577,11 +2599,7 @@ class Atalho:
             if self.com_json:
                 with emissao_final():
                     ui.emit_always(json.dumps(dados, separators=(",", ":")))
-            if self.banner and not _consumidor_fecha_banner() and self._executar is not None:
-                try:
-                    self._executar("progress --done")
-                except Exception as exc:
-                    logger.debug("atalho: progress --done falhou: %s", exc)
+            self._fechar_banner()
             return
         encerrar_andamento()
         global _RESUMO_EMITIDO
@@ -2589,27 +2607,15 @@ class Atalho:
         if self.texto_final and not interrompida:
             with emissao_final():
                 ui.emit_always(self.texto_final)
-            if self.banner and self._executar is not None and not _consumidor_fecha_banner():
-                try:
-                    self._executar("progress --done")
-                except Exception as exc:
-                    logger.debug("atalho: progress --done falhou: %s", exc)
+            self._fechar_banner()
             return
         if self.sem_resumo and not interrompida:
-            if self.banner and self._executar is not None and not _consumidor_fecha_banner():
-                try:
-                    self._executar("progress --done")
-                except Exception as exc:
-                    logger.debug("atalho: progress --done falhou: %s", exc)
+            self._fechar_banner()
             return
         texto, _ = self.resumo(ok and not interrompida, interrompida)
         with emissao_final():
             ui.emit_always(texto)
-        if self.banner and self._executar is not None and not _consumidor_fecha_banner():
-            try:
-                self._executar("progress --done")
-            except Exception as exc:
-                logger.debug("atalho: progress --done falhou: %s", exc)
+        self._fechar_banner()
 
     # -- resumo final ------------------------------------------------------
     @staticmethod

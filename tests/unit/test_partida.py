@@ -537,3 +537,33 @@ def test_fechar_partida_erro_inicial_e_dry_sem_telas(monkeypatch) -> None:
     a.sem_resumo = True
     a.finalizar(True)
     assert comandos == []
+
+
+def test_abreviacao_longa_e_banner_aberto_fecha_uma_vez(monkeypatch) -> None:
+    # allow_abbrev do argparse: --dry/--sim/--per/--max/--limit-r
+    # valem como as formas cheias (dry-run abreviado não abre).
+    assert not _partida.comando_baixa(["dl", "--atalho", "--dry", "LINK"])
+    assert not _partida.comando_baixa(["fila", "retry", "--sim", "--atalho"])
+    assert _partida.comando_baixa(["--per", "casa", "dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["fila", "--max", "2", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["fila", "--limit-r", "1M", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["fila", "baixar", "--atalho-j"])
+    # Banner já aberto + emissor dry-run (banner=False): finalizar
+    # não confirma a posse; o fechamento final manda --done 1x.
+    from tidal_dl.auxiliares import atalho as atalho_mod
+
+    _partida.reiniciar()
+    comandos: list[str] = []
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    assert _partida.ligar(executar=lambda c: comandos.append(c) or 0)
+    _partida.parar()  # modo completo assume (dry-run: sem banner)
+    a = atalho_mod.Atalho(executar=lambda c: comandos.append(c) or 0, banner=False)
+    a.sem_resumo = True
+    a.finalizar(True)
+    a.finalizar(True)  # idempotente
+    assert "progress --done" not in comandos
+    _partida.fechar()
+    _partida.fechar()
+    assert comandos.count("progress --done") == 1
+    _partida.reiniciar()

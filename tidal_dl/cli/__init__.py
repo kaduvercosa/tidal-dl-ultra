@@ -2556,10 +2556,15 @@ async def _async_main(argv: Optional[list[str]] = None) -> int:
     from tidal_dl.auxiliares import atalho as _atalho
 
     modo_atalho = _atalho.aplicavel(args)  # --atalho ou TIDAL_DL_ATALHO=1
-    if modo_atalho:
+    if modo_atalho and not getattr(args, "dry_run", False) and not getattr(
+        args, "simular", False
+    ):
         # Avisa o iOS desde já (o login pode demorar e o Long Command é
         # cancelado se ficar muito tempo sem progresso); o `--atalho` na linha
-        # de comando já ligou isto na importação do pacote.
+        # de comando já ligou isto na importação do pacote. Dry-run/
+        # simulação detectável aqui não abre banner (resumo preservado,
+        # sem telas); se a partida já abriu, o fechamento final manda
+        # o --done exatamente uma vez.
         from tidal_dl.auxiliares import _partida
 
         _partida.ligar()

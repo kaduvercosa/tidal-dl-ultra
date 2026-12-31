@@ -83,6 +83,14 @@ def forcar_saida(codigo: int, mensagem: str = "") -> None:
     try:
         if mensagem:
             print(mensagem, flush=True)
+        # os._exit não roda finally/atexit: fecha o banner aberto
+        # aqui (respeita canal/SEM_DONE; idempotente).
+        try:
+            from . import _partida
+
+            _partida.fechar()
+        except Exception:
+            pass
         _liberar_fila()
         sys.stdout.flush()
         sys.stderr.flush()
