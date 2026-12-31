@@ -1174,6 +1174,11 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
     return novas, sidecars
 
 
+async def _prever_derivados_letra_async(path: str, antes: dict, dicionario: dict, settings: Any):
+    """Prevê derivados sem bloquear o event loop com leitura de sidecar."""
+    return await executores.rodar("scan", _prever_derivados_letra, path, antes, dicionario, settings)
+
+
 def _aplicar_derivados(path: str, settings: Any) -> None:
     destinos = _destinos_tags(settings)
     if destinos is None:
@@ -2184,7 +2189,7 @@ async def _processar_com_api(
         gravado = None  # decide pelo diff abaixo
     sidecars: list[str] = []
     if modo != "covers":
-        derivados, sidecars = _prever_derivados_letra(path, antes, dicionario, settings)
+        derivados, sidecars = await _prever_derivados_letra_async(path, antes, dicionario, settings)
         # Derivado só acrescenta o que falta; não sobrescreve a API.
         for chave, valor in derivados.items():
             if chave in ("COMMENT", "LYRICS_LANG") or chave not in dicionario:
@@ -2597,7 +2602,7 @@ class _VivaTags:
 
     def _limpar(self) -> None:
         if self._linha:
-            self._emitir("\r\033[K")
+            self._emitir("\r\033[K\n")
             self._linha = False
 
     def _emitir(self, texto: str) -> None:
@@ -2630,7 +2635,8 @@ class _VivaTags:
         cabeca, _, resto = texto.partition(": ")
         rotulo = f"[*] {cabeca}: "
         linha = f"{self._accent}{rotulo}\033[0m{resto}" if self._cor and self._accent else f"{rotulo}{resto}"
-        self._emitir("\r\033[K" + linha)
+        prefixo = "" if self._linha else "\n"
+        self._emitir(prefixo + "\r\033[K" + linha)
         self._linha = True
 
 

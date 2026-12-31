@@ -5,6 +5,11 @@
 - **Capa Apple no `tags`:** resultado sem capa, timeout e exceção são
   cacheados por álbum; após uma tentativa, as faixas mantêm as capas
   atuais sem repetir a busca Apple individualmente.
+- **Linha viva de `tags`:** primeira atualização fica separada do bloco
+  anterior; ticks seguintes atualizam a mesma linha e a limpeza deixa
+  espaço antes do próximo resultado.
+- **Derivados de letras em `tags`:** leitura e previsão de sidecars LRC
+  passam pelo pool limitado de scan, sem bloquear o event loop.
 - **Atalho: vigia fecha o banner pela thread principal (master
   não lançada):** download direto travado, o fechamento forçado
   do vigia (thread de fundo) mandava `progress --done` da thread

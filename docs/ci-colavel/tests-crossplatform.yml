@@ -63,12 +63,22 @@ jobs:
       - name: Checkout do código
         uses: actions/checkout@v7
 
+      - name: Checkout do ultra-core editável
+        uses: actions/checkout@v7
+        with:
+          repository: kaduvercosa/ultra-core
+          ref: master
+          path: .ultra-core
+          persist-credentials: false
+
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            .ultra-core/pyproject.toml
 
       # Sem pytest-cov/coverage: aqui não há --cov (cobertura é gate
       # do tests.yml no Ubuntu); os pisos espelham o extra dev do
@@ -76,6 +86,9 @@ jobs:
       # Manter os três jobs com a mesma linha de instalação.
       - name: Instala o pacote e as dependências de teste
         run: python -m pip install -e ".[video]" "pytest>=8" "pytest-randomly>=3.15"
+
+      - name: Instala o ultra-core editável
+        run: python -m pip install --no-deps -e ./.ultra-core
 
       - name: Testes
         # -ra/--tb=short: nome e erro de cada falha no log (o -q puro
@@ -116,15 +129,28 @@ jobs:
       - name: Checkout do código
         uses: actions/checkout@v7
 
+      - name: Checkout do ultra-core editável
+        uses: actions/checkout@v7
+        with:
+          repository: kaduvercosa/ultra-core
+          ref: master
+          path: .ultra-core
+          persist-credentials: false
+
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.10"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            .ultra-core/pyproject.toml
 
       - name: Instala o pacote e as dependências de teste
         run: python -m pip install -e ".[video]" "pytest>=8" "pytest-randomly>=3.15"
+
+      - name: Instala o ultra-core editável
+        run: python -m pip install --no-deps -e ./.ultra-core
 
       - name: Testes
         run: python -m pytest -q -ra --tb=short --junitxml=test-results.xml
@@ -148,15 +174,28 @@ jobs:
       - name: Checkout do código
         uses: actions/checkout@v7
 
+      - name: Checkout do ultra-core editável
+        uses: actions/checkout@v7
+        with:
+          repository: kaduvercosa/ultra-core
+          ref: master
+          path: .ultra-core
+          persist-credentials: false
+
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.13"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            .ultra-core/pyproject.toml
 
       - name: Instala o pacote e as dependências de teste
         run: python -m pip install -e ".[video]" "pytest>=8" "pytest-randomly>=3.15"
+
+      - name: Instala o ultra-core editável
+        run: python -m pip install --no-deps -e ./.ultra-core
 
       - name: Testes
         run: python -m pytest -q -ra --tb=short --junitxml=test-results.xml

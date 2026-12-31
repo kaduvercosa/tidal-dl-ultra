@@ -326,7 +326,7 @@ def test_viva_so_apos_5s_sem_bloco_e_some_no_bloco():
     viva.tick()
     assert len(escritas) == 1
     linha = escritas[0]
-    assert linha.startswith("\r\033[K")
+    assert linha.startswith("\n\r\033[K")
     limpa = ANSI.sub("", linha)
     assert "Capa: Apple" in limpa and "5s/30s" in limpa  # etapa/provedor/tempo/teto
     assert len(limpa.strip()) <= 39  # nunca a última das 40 colunas
@@ -335,15 +335,15 @@ def test_viva_so_apos_5s_sem_bloco_e_some_no_bloco():
     # Bloco sai: a viva some e a contagem recomeça do bloco.
     relogio[0] = 108.0
     viva.registrar_bloco()
-    assert escritas[-1] == "\r\033[K"
+    assert escritas[-1] == "\r\033[K\n"
     relogio[0] = 112.9
     viva.tick()
-    assert escritas[-1] == "\r\033[K"  # ainda sem 5 s do bloco
+    assert escritas[-1] == "\r\033[K\n"  # ainda sem 5 s do bloco
     relogio[0] = 113.0
     viva.tick()
     assert "13s/30s" in ANSI.sub("", escritas[-1])
     viva.parar()
-    assert escritas[-1] == "\r\033[K"  # sem resíduo, sem permanente
+    assert escritas[-1] == "\r\033[K\n"  # sem resíduo, sem permanente
     assert "[!]" not in "".join(escritas)
 
 
