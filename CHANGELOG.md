@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+- **Atalho: vigia fecha o banner pela thread principal (master
+  não lançada):** download direto travado, o fechamento forçado
+  do vigia (thread de fundo) mandava `progress --done` da thread
+  errada -- o ios_system só registra a primeira e o banner ficava
+  pendurado, com `os._exit` pulando a limpeza principal. Agora o
+  pedido acorda a principal (sinal dirigido a ela; `raise_signal`
+  da thread de fundo iria p/ ela mesma) e o tique do emissor
+  também consome o pedido com o laço vivo: `--done` sai da
+  principal antes de sair, uma vez, respeitando canal/SEM_DONE
+  (banner do pai quem fecha é o pai). Só sem resposta da
+  principal na graça curta é que sai direto, como antes.
+  Cancelamento auditado: `finalizar(interrompida=True)` já não
+  drenava com espera nem fechava o anel em 100% (regressão nova).
+
 - **Atalho: filtro alinhado ao parser, `fila --force baixar`, `-vv` e `--done` do retry único (master não lançada):** referência pelada sem subcomando (host sem esquema/app/prefixo/`@fila`) é erro de uso do parser e não abre banner (forma sem `dl` é só do udl); `--` antes do subcomando idem, `dl --atalho -- LINK` baixa, termo de `search` depois do `--` é dado e opção da `fila` depois da ação com item atrás é erro do argparse; opção válida da `fila` antes/depois da ação conforme o parser (`fila --force baixar --atalho`, `--limit-rate`, `--abrir-pasta`); `-v`/`-vv`/`-vvv` combinados valem, com ação global (`-vr`) não; `--dry-run` não abre banner. Consumidor passa `ULTRA_DL_FILA_EXECUTADOS=i/N` e dono sem canal/SEM_DONE decide o `--done` por ele -- sem sinal de consumidor antigo (posição ambígua do `retry 1` com 2 falhas) fecha em vez de pendurar; no multi-item antigo fecha entre itens e o próximo reabre (validar no aparelho).
 
 - **Atalho direto/delegado sem banner congelado nem fechamento no meio (master não lançada):** emissor usa o mesmo critério `eh_ios` da partida (a-Shell `darwin` com HOME no container emite; macOS comum não); opção global com valor antes do subcomando (`--ui compact dl`, `--layout x dl`) não suprime a partida; simulação (`retry --simular`) não liga banner nem grava andamento; fila delegando item com opções próprias (mesmo processo ou subprocesso, sem canal de arquivo) passa `ULTRA_DL_FILA_SEM_DONE=1` e o `--done` só sai no fim da rodada (antes do último item, posição `i/N` também suprime; consumidor antigo sem coordenação fecha no dono como antes). Letras: shim compatível com o núcleo publicado (≤0.10.8) p/ `_inject_metadata` sem `settings`.

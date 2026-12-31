@@ -2490,6 +2490,11 @@ class Atalho:
     async def _laco(self) -> None:
         while True:
             await asyncio.sleep(self.intervalo)
+            # Vigia pediu saída forçada e o laço está vivo (tarefa
+            # travada, laço não): fecha o banner daqui, thread do
+            # laço/principal -- da thread do vigia o --done se
+            # perderia no ios_system. Laço bloqueado é o sinal.
+            vigia.executar_saida_forcada_na_principal()
             try:
                 self._enviar()
             except Exception as exc:
@@ -3372,6 +3377,7 @@ def _ligar_vigia(atalho: Atalho, ambiente: Mapping[str, str] | None = None) -> N
             "Encerrado à força; o que estava baixando volta à fila.",
         )
 
+    vigia.instalar_fechamento_principal()
     vigia.pulso()  # o relógio do vigia começa agora
     atalho.vigia = vigia.Vigia(ao_travar, ao_forcar, limite=limite)
     atalho.vigia.iniciar()

@@ -16,14 +16,25 @@
 #   * `armar_saida()` é a rede de segurança do FIM: terminada a sessão, se o
 #     Python não sair em `graca` segundos (thread presa no desligamento), sai à
 #     força.
+#   * O fechamento forçado fecha o banner NA THREAD PRINCIPAL: o vigia roda
+#     em thread de fundo e o ios_system do a-Shell só registra a primeira
+#     thread do processo -- `progress --done` daqui se perdia e o banner
+#     ficava pendurado (devin). O pedido vai por sinal (handler instalado
+#     na principal por `instalar_fechamento_principal`) e pelo laço do
+#     emissor, que consulta `saida_forcada_pendente()` a cada tique; só se
+#     a principal não responder na graça é que o vigia sai com `os._exit`
+#     direto (último recurso, igual antes). Delegado/canal/SEM_DONE quem
+#     fecha é o pai, no fim da rodada -- aqui não se manda `--done`.
 #
 # Só usa a biblioteca padrão. O modo Atalho é quem liga tudo isto.
 # ==============================================================================
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+import signal
 import sys
 import threading
 import time
@@ -36,6 +47,7 @@ LIMITE_PADRAO_S = 420.0  # sem nenhum sinal de vida por tanto tempo = travado
 GRACA_CANCELAMENTO_S = 20.0  # tempo para o cancelamento limpo antes de matar
 GRACA_SAIDA_S = 15.0  # tempo para o Python sair sozinho depois do fim
 INTERVALO_S = 5.0  # de quanto em quanto tempo o vigia olha
+GRACA_FECHAR_BANNER_S = 5.0  # principal fechar o banner antes do _exit direto
 
 _pulso: list[float] = [time.monotonic()]
 
@@ -78,24 +90,144 @@ def _liberar_fila() -> None:
         logger.debug("vigia: não consegui soltar a fila: %s", exc)
 
 
+# Pedido de saída forçada p/ a thread principal fechar o banner:
+# (codigo,) quando pendente. O handler de sinal e o tique do emissor
+# consomem; o vigia só sai direto se ninguém consumir na graça.
+_pedido_forcar: list[int] = []
+_handler_instalado = False
+
+
+def _sinal_fechamento() -> int | None:
+    """Sinal dedicado ao fechamento forçado (sem SIGUSR1 no Windows)."""
+    numero = getattr(signal, "SIGUSR1", None)
+    return int(numero) if numero is not None else None
+
+
+def _fechar_banner_e_sair(codigo: int) -> None:
+    """Na thread principal: ``progress --done`` (se dono) e sai.
+
+    É o único caminho em que o `--done` chega ao banner no a-Shell:
+    o ios_system só registra a primeira thread do processo.
+    """
+    with contextlib.suppress(Exception):
+        from . import _partida
+
+        _partida.fechar()
+    with contextlib.suppress(Exception):
+        sys.stdout.flush()
+        sys.stderr.flush()
+    os._exit(codigo)
+
+
+def _ao_sinal_fechamento(_numero: int, _quadro: object) -> None:
+    # Roda na thread principal, interrompendo o que ela fazia
+    # (inclusive espera bloqueante): fecha o banner e sai já --
+    # o cancelamento limpo já teve a graça dele e não destravou.
+    if not _pedido_forcar:
+        return  # sinal sem pedido do vigia: não é fechamento forçado
+    _fechar_banner_e_sair(_pedido_forcar.pop())
+
+
+def instalar_fechamento_principal() -> bool:
+    """Instala o handler do fechamento forçado (só thread principal).
+
+    Chamado ao ligar o vigia e ao armar a saída do fim, sempre da
+    principal/laço. Sem sinal no sistema (Windows) ou fora da
+    principal, devolve False e o fechamento cai no caminho direto
+    (fora do iOS o `progress` nem existe). Idempotente; o handler
+    fica pelo resto do processo (a saída armada do fim também pode
+    precisar dele) e só age com pedido pendente do vigia.
+    """
+    global _handler_instalado
+    numero = _sinal_fechamento()
+    if numero is None or threading.current_thread() is not threading.main_thread():
+        return False
+    if _handler_instalado:
+        return True
+    try:
+        signal.signal(numero, _ao_sinal_fechamento)
+    except (OSError, ValueError, AttributeError):
+        return False
+    _handler_instalado = True
+    return True
+
+
+def saida_forcada_pendente() -> int | None:
+    """Código da saída forçada pedida pelo vigia, se houver."""
+    return _pedido_forcar[0] if _pedido_forcar else None
+
+
+def executar_saida_forcada_na_principal() -> bool:
+    """Consome o pedido no tique do emissor (thread do laço).
+
+    Cobre o laço vivo com a tarefa de download travada (o sinal é
+    p/ o laço bloqueado); devolve False sem pedido pendente.
+    """
+    if not _pedido_forcar:
+        return False
+    _fechar_banner_e_sair(_pedido_forcar.pop())
+    return True  # pragma: no cover - _fechar_banner_e_sair não volta
+
+
+def _banner_e_deste_processo() -> bool:
+    try:
+        from . import _partida
+
+        return _partida.dono_banner()
+    except Exception:
+        return False
+
+
 def forcar_saida(codigo: int, mensagem: str = "") -> None:
-    """Escreve o motivo, solta a fila e encerra o processo SEM esperar ninguém."""
+    """Escreve o motivo, solta a fila e encerra o processo SEM esperar ninguém.
+
+    Com banner aberto deste processo e chamada fora da thread
+    principal (vigia/timer), o `--done` precisa sair da principal
+    p/ chegar ao banner no a-Shell: registra o pedido, sinaliza a
+    principal (handler) e espera a graça curta -- o tique do
+    emissor também consome o pedido se o laço estiver vivo. Só se
+    a principal não responder é que sai direto daqui (banner pode
+    ficar, mas o processo não segura o Long Command). Banner do
+    pai (delegado/canal/SEM_DONE) não recebe `--done` daqui.
+    """
     try:
         if mensagem:
             print(mensagem, flush=True)
-        # os._exit não roda finally/atexit: fecha o banner aberto
-        # aqui (respeita canal/SEM_DONE; idempotente).
-        try:
-            from . import _partida
-
-            _partida.fechar()
-        except Exception:
-            pass
         _liberar_fila()
         sys.stdout.flush()
         sys.stderr.flush()
     except Exception as exc:  # o que importa é sair
         logger.debug("vigia: falha ao descarregar a saída: %s", exc)
+    na_principal = threading.current_thread() is threading.main_thread()
+    numero = _sinal_fechamento()
+    if not na_principal and _banner_e_deste_processo():
+        _pedido_forcar[:] = [codigo]
+        if numero is not None and _handler_instalado:
+            # pthread_kill na principal: raise_signal daqui mandaria
+            # o sinal p/ esta thread de fundo e o handler (que só
+            # roda na principal) nunca acordaria o laço bloqueado.
+            principal = threading.main_thread().ident
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                if principal is not None and hasattr(signal, "pthread_kill"):
+                    signal.pthread_kill(principal, numero)
+                else:
+                    os.kill(os.getpid(), numero)
+        # Espera a principal fechar o banner e sair (handler ou
+        # tique do emissor); processo vivo depois da graça = ela
+        # está presa de verdade e o _exit direto é o último recurso.
+        limite = time.monotonic() + GRACA_FECHAR_BANNER_S
+        while _pedido_forcar and time.monotonic() < limite:
+            time.sleep(0.05)
+        _pedido_forcar.clear()
+    elif na_principal:
+        _fechar_banner_e_sair(codigo)
+    else:
+        # Sem banner deste processo (já fechado ou do pai): o
+        # fechar() aqui é no-op p/ o --done e só limpa o estado.
+        with contextlib.suppress(Exception):
+            from . import _partida
+
+            _partida.fechar()
     os._exit(codigo)
 
 
@@ -177,6 +309,7 @@ def armar_saida(
 
     O timer é daemon: se o Python sair sozinho, ele some junto, sem custo.
     """
+    instalar_fechamento_principal()
     from tidal_dl.auxiliares.executores import isolada
 
     temporizador = threading.Timer(graca, isolada(forcar), args=(codigo,))

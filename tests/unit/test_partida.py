@@ -315,6 +315,12 @@ def test_comando_baixa_filtra_consulta_e_aceita_download() -> None:
     assert not _partida.comando_baixa(["stats"])
     assert not _partida.comando_baixa(["dl", "--help"])
     assert not _partida.comando_baixa(["--version"])
+    # Ajuda/versão global antes do comando: terminal, sem banner
+    # (igual ao repasse do udl; abreviação --he/--vers idem).
+    assert not _partida.comando_baixa(["--help", "dl", "--atalho", "LINK"])
+    assert not _partida.comando_baixa(["--version", "dl", "--atalho", "LINK"])
+    assert not _partida.comando_baixa(["--he", "dl", "--atalho", "LINK"])
+    assert not _partida.comando_baixa(["--vers", "dl", "--atalho", "LINK"])
 
 
 def test_partida_darwin_do_ashell_liga_e_macos_comum_nao(monkeypatch) -> None:

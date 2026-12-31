@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import os
+import signal
+import subprocess
+import sys
 import threading
+
+import pytest
 
 from tidal_dl import events, vigia
 
@@ -123,3 +129,63 @@ def test_todo_evento_conta_como_sinal_de_vida() -> None:
     vigia._pulso[0] = 0.0
     events.emitir("teste")
     assert vigia.segundos_parado() < 5.0
+
+
+def test_pedido_saida_forcada_consumido_na_principal(monkeypatch) -> None:
+    # Tique do emissor (laço vivo, tarefa travada) consome o pedido
+    # e fecha o banner da thread principal, uma vez só.
+    codigos: list[int] = []
+    monkeypatch.setattr(vigia, "_fechar_banner_e_sair", codigos.append)
+    vigia._pedido_forcar[:] = [7]
+    try:
+        assert vigia.saida_forcada_pendente() == 7
+        assert vigia.executar_saida_forcada_na_principal()
+        assert codigos == [7]
+        assert vigia.saida_forcada_pendente() is None
+        assert not vigia.executar_saida_forcada_na_principal()
+    finally:
+        vigia._pedido_forcar.clear()
+
+
+@pytest.mark.skipif(
+    not hasattr(signal, "SIGUSR1") or sys.platform == "ios",
+    reason="sem SIGUSR1 ou processo filho dentro do app no iOS",
+)
+def test_forcar_saida_fecha_banner_na_principal(tmp_path) -> None:
+    # Regressão (devin): download direto travado, vigia em thread de
+    # fundo chamava progress --done da thread errada (ios_system só
+    # registra a primeira) e os._exit pulava a limpeza principal --
+    # banner pendurado. Agora o pedido acorda a principal (sinal
+    # dirigido a ela), que manda o --done e sai com o código.
+    registro = tmp_path / "progress.txt"
+    codigo = (
+        "import os, threading, time\n"
+        "for chave in list(os.environ):\n"
+        "    if chave.startswith('ULTRA_DL_FILA'):\n"
+        "        del os.environ[chave]\n"
+        "from tidal_dl.auxiliares import _partida, vigia\n"
+        "def executar(comando):\n"
+        f"    open({str(registro)!r}, 'a', encoding='utf-8').write("
+        "str(threading.current_thread() is threading.main_thread())"
+        " + ' ' + comando + chr(10))\n"
+        "    return 0\n"
+        "_partida.ligar(executar=executar)\n"
+        "assert vigia.instalar_fechamento_principal()\n"
+        "def forcar():\n"
+        "    time.sleep(0.3)\n"
+        "    vigia.forcar_saida(7, 'travou')\n"
+        "threading.Thread(target=forcar, daemon=True).start()\n"
+        "time.sleep(30)\n"
+    )
+    resultado = subprocess.run(
+        [sys.executable, "-c", codigo],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+        env={**os.environ},
+    )
+    assert resultado.returncode == 7, resultado.stderr
+    linhas = registro.read_text(encoding="utf-8").splitlines()
+    assert linhas[-1] == "True progress --done"
+    assert sum("--done" in linha for linha in linhas) == 1

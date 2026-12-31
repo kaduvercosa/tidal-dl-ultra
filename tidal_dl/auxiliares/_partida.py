@@ -187,9 +187,7 @@ def _vetado(argv: list[str]) -> bool:
     banner fecha no erro inicial).
     """
     antes = argv[: argv.index("--")] if "--" in argv else argv
-    return any(
-        _eh_veto(a, ("--help", "--version", "--simular", "--dry-run")) for a in antes
-    )
+    return any(_eh_veto(a, ("--help", "--version", "--simular", "--dry-run")) for a in antes)
 
 
 def _primeiro_posicional(
@@ -219,10 +217,18 @@ def _primeiro_posicional(
                 continue
             return None
         if token.startswith("-") and token != "-":
-            nome = _resolver_longa(
-                token.split("=", 1)[0],
-                _FLAGS_COM_VALOR | _FLAGS_SEM_VALOR | _FLAGS_ACAO_GLOBAL | com_valor_extra | sem_valor_extra | proibidas,
-            ) or token.split("=", 1)[0]
+            nome = (
+                _resolver_longa(
+                    token.split("=", 1)[0],
+                    _FLAGS_COM_VALOR
+                    | _FLAGS_SEM_VALOR
+                    | _FLAGS_ACAO_GLOBAL
+                    | com_valor_extra
+                    | sem_valor_extra
+                    | proibidas,
+                )
+                or token.split("=", 1)[0]
+            )
             if nome in _FLAGS_ACAO_GLOBAL or nome in proibidas or re.fullmatch(r"-v*[rp]", nome):
                 return None
             if nome in _FLAGS_COM_VALOR or nome in com_valor_extra:
@@ -261,14 +267,17 @@ def _opcoes_da_fila_validas(tokens: list[str], acao: str) -> bool:
             depois_separador = True
             continue
         if not depois_separador and token.startswith("-") and token != "-":
-            nome = _resolver_longa(
-                token.split("=", 1)[0],
-                _FLAGS_COM_VALOR
-                | _FLAGS_SEM_VALOR
-                | _FLAGS_ACAO_GLOBAL
-                | _FILA_COM_VALOR
-                | _FILA_SEM_VALOR,
-            ) or token.split("=", 1)[0]
+            nome = (
+                _resolver_longa(
+                    token.split("=", 1)[0],
+                    _FLAGS_COM_VALOR
+                    | _FLAGS_SEM_VALOR
+                    | _FLAGS_ACAO_GLOBAL
+                    | _FILA_COM_VALOR
+                    | _FILA_SEM_VALOR,
+                )
+                or token.split("=", 1)[0]
+            )
             if nome in _FLAGS_ACAO_GLOBAL or re.fullmatch(r"-v*[rp]", nome):
                 return False
             if nome in _FLAGS_COM_VALOR or nome in _FILA_COM_VALOR:
@@ -515,6 +524,11 @@ def _consumidor_fecha_banner() -> bool:
     return False
 
 
+def dono_banner() -> bool:
+    """Banner aberto e o ``--done`` é deste processo (não do pai)."""
+    return aberto() and not _consumidor_fecha_banner()
+
+
 def fechar() -> None:
     """Fecha o banner aberto, exatamente uma vez (só o dono manda --done).
 
@@ -538,6 +552,7 @@ def confirmar_fechado() -> None:
     """O emissor completo já mandou o --done (ou o pai vai mandar)."""
     _estado["aberto"] = False
     parar()
+
 
 def reiniciar() -> None:
     """Volta ao estado inicial (testes)."""
