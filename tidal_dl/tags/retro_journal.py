@@ -623,7 +623,7 @@ def _devolver_referencia_playlist(
 def _restaurar(entrada: dict[str, Any]) -> None:
     from ultra_core.tags import OpcoesTags  # noqa: PLC0415
 
-    from tidal_dl.auxiliares.marcador_explicito import preparar_temporario  # noqa: PLC0415
+    from tidal_dl.auxiliares.marcador_explicito import gravar_atomico, preparar_temporario  # noqa: PLC0415
     from tidal_dl.tags.metadata import gravar_tags_com_ordenacao, vocabulario_tidal  # noqa: PLC0415
 
     path = entrada["path"]
@@ -644,7 +644,7 @@ def _restaurar(entrada: dict[str, Any]) -> None:
     # Temporários das playlists ANTES de tags/nome: pasta sem escrita
     # recusa aqui, com tudo intacto p/ tentar de novo (Devin). Modo
     # da playlist preservado no temporário.
-    playlists_preparadas: list[tuple[str, str]] = []
+    playlists_preparadas: list[tuple[str, str, bytes]] = []
     try:
         for playlist in entrada.get("playlists") or []:
             caminho_playlist = playlist.get("path", "")
@@ -668,9 +668,11 @@ def _restaurar(entrada: dict[str, Any]) -> None:
                 if restaurado is None:
                     continue
             assert restaurado is not None
-            playlists_preparadas.append((caminho_playlist, preparar_temporario(caminho_playlist, restaurado)))
+            playlists_preparadas.append(
+                (caminho_playlist, preparar_temporario(caminho_playlist, restaurado), atual_playlist)
+            )
     except BaseException:
-        for _caminho, tmp_pre in playlists_preparadas:
+        for _caminho, tmp_pre, _lido in playlists_preparadas:
             try:
                 os.remove(tmp_pre)
             except OSError:
@@ -740,10 +742,28 @@ def _restaurar(entrada: dict[str, Any]) -> None:
     # Publica as playlists preparadas; se falhar, devolve o nome com
     # marcador p/ o diário continuar válido numa nova tentativa.
     try:
-        for caminho_playlist, tmp_pre in playlists_preparadas:
-            os.replace(tmp_pre, caminho_playlist)
+        for caminho_playlist, tmp_pre, lido_antes in playlists_preparadas:
+            # Editada durante o undo: não apaga a edição -- recalcula
+            # só a troca de referência a partir da versão atual.
+            try:
+                with open(caminho_playlist, "rb") as handle:
+                    atual_agora = handle.read()
+            except OSError:
+                atual_agora = lido_antes
+            if atual_agora == lido_antes:
+                os.replace(tmp_pre, caminho_playlist)
+            else:
+                try:
+                    os.remove(tmp_pre)
+                except OSError:
+                    pass
+                recalculado = _devolver_referencia_playlist(
+                    atual_agora, caminho_playlist, path, entrada.get("renomeado_de")
+                )
+                if recalculado is not None:
+                    gravar_atomico(caminho_playlist, recalculado)
     except OSError:
-        for _caminho, tmp_pre in playlists_preparadas:
+        for _caminho, tmp_pre, _lido in playlists_preparadas:
             try:
                 os.remove(tmp_pre)
             except OSError:
