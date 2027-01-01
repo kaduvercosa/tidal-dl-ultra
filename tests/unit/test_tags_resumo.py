@@ -372,11 +372,11 @@ def test_lyrics_mp3_nao_grava_plana_nova_e_remove_velha_com_substituta(tmp_path)
     from mutagen.id3 import ID3
 
     path = _mp3_minimo(tmp_path / "faixa.mp3")  # TXXX UNSYNCEDLYRICS "plana velha"
-    write_lyrics(path, "plana nova", "[00:02.00] nova", source="Tidal")
+    write_lyrics(path, "plana nova", "[00:02.00] plana velha", source="Tidal")
     tags = ID3(path)
-    assert str(tags.getall("USLT")[0].text) == "[00:02.00] nova"
+    assert str(tags.getall("USLT")[0].text) == "[00:02.00] plana velha"
     plana = [f for f in tags.getall("TXXX") if f.desc == "UNSYNCEDLYRICS"]
-    assert plana == []  # nova não grava; velha sai com substituta sincronizada
+    assert plana == []  # nova não grava; velha sai coberta pela substituta sincronizada
 
 
 def test_lyrics_mp3_le_plana_guardada(tmp_path):

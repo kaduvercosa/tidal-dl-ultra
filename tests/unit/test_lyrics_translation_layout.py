@@ -567,3 +567,50 @@ def test_tags_force_migra_layout_offline(tmp_path):
     tags = ler_tags(path, vocabulario_tidal())
     assert tags["LYRICS"] == [ORIGINAL]
     assert tags["LYRICS-PT"] == [TRADUCAO]
+
+
+def test_offset_preservado_na_migracao():
+    """Devin #209: [offset:] não se perde ao separar/juntar."""
+    from tidal_dl.letras.layout import juntar_principal, separar_principal
+
+    principal = "[offset:+750]\n[00:01.000]hello\n[00:01.000]olá"
+    original, traducao = separar_principal(principal)
+    assert original.startswith("[offset:+750]")
+    assert traducao.startswith("[offset:+750]")
+    juntas = juntar_principal(original, traducao)
+    assert juntas.startswith("[offset:+750]")
+
+
+def test_unsynced_sem_cobertura_fica(tmp_path):
+    """Devin #209: plana com versos fora da sync não sai."""
+    path = _flac_com(
+        tmp_path,
+        {"LYRICS": "[00:01.000]refrão", "UNSYNCEDLYRICS": "refrão\nverso só na plana"},
+    )
+    aplicar_layout_arquivo(path, "juntas", forcar=True)
+    assert "UNSYNCEDLYRICS" in ler_tags(path, vocabulario_tidal())
+    path2 = _flac_com(tmp_path, {"LYRICS": JUNTAS, "UNSYNCEDLYRICS": "hello\nolá\nworld\nmundo"})
+    aplicar_layout_arquivo(path2, "juntas", forcar=True)
+    assert "UNSYNCEDLYRICS" not in ler_tags(path2, vocabulario_tidal())
+
+
+def test_duplicata_com_alternativa_sai_no_force(tmp_path):
+    """Devin #209: alternativa 1ª + duplicata 2ª, duplicata sai."""
+    path = _flac_com(tmp_path, {"LYRICS": JUNTAS})
+    from mutagen.flac import FLAC
+
+    audio = FLAC(path)
+    audio["LYRICS-PT"] = ["[00:01.000]oi\n[00:02.000]mundo", TRADUCAO]
+    audio.save()
+    write_lyrics(
+        path,
+        "",
+        JUNTAS,
+        source="Tidal",
+        campo_traducao="LYRICS-PT",
+        texto_traducao="[00:01.000]oi\n[00:02.000]mundo",
+        layout="juntas",
+        forcar=True,
+    )
+    valores = ler_tags(path, vocabulario_tidal())["LYRICS-PT"]
+    assert valores == ["[00:01.000]oi\n[00:02.000]mundo"]

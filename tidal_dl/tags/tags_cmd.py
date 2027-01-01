@@ -1221,7 +1221,13 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
                 )
             ):
                 sidecars.append(".lrc: completado")
-    if getattr(settings, "force_tags_layout", False) and destinos.lrc_embutida and principal:
+    principais_multi = [v for v in antes.get("LYRICS", []) if str(v).strip()]
+    if (
+        getattr(settings, "force_tags_layout", False)
+        and destinos.lrc_embutida
+        and principal
+        and len(principais_multi) == 1
+    ):
         # --force migra o layout existente com prova exata (duplicata
         # sai nas juntas; tradução sai da principal nas separadas),
         # preservando alternativa/outro idioma/multivalor. Lista
@@ -1254,10 +1260,13 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
                     campo = nome_campo
                 elif campo == nome_campo:
                     campo = None
+        from tidal_dl.letras.layout import _unsynced_sai
+
         unsynced_antes = [str(v) for v in antes.get("UNSYNCEDLYRICS", []) if str(v).strip()]
-        if unsynced_antes and tem_sincronia(novas.get("LYRICS") or principal):
-            if not any(tem_sincronia(v) for v in unsynced_antes):
-                novas["UNSYNCEDLYRICS"] = []
+        if unsynced_antes:
+            ficam_unsynced = _unsynced_sai(novas.get("LYRICS") or principal, unsynced_antes)
+            if ficam_unsynced != unsynced_antes:
+                novas["UNSYNCEDLYRICS"] = ficam_unsynced
     fonte = letra_comentario.source_from_comment(comentario) or next(
         (v for v in antes.get("LYRICS_SOURCE", []) if str(v).strip()), ""
     )

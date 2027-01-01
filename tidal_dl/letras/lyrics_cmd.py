@@ -229,6 +229,12 @@ def _plano_escrita_letra(
                 ]
                 if duplicados:
                     plano["remover_campos"][nome] = duplicados
+        # Lista final do campo exclui duplicatas removidas (alternativa
+        # em 1º + duplicata em 2º não repõe a duplicata).
+        if plano["campo"] in plano["remover_campos"]:
+            removidos = plano["remover_campos"][plano["campo"]]
+            plano["valores_campo"] = [v for v in plano["valores_campo"] if v not in removidos]
+        plano["principal_final"] = resultado.lrc
         plano["remover_unsynced"] = tem_sincronia(resultado.lrc)
         return plano
     if campo_traducao and texto_traducao and layout == SEPARADAS:
@@ -263,6 +269,7 @@ def _plano_escrita_letra(
                 removidos = [v for v in antigos if v not in valores]
                 if removidos:
                     plano["remover_campos"][nome] = removidos
+        plano["principal_final"] = plano["principal"] or existente_principal
         plano["remover_unsynced"] = True
     return plano
 
@@ -349,9 +356,12 @@ def write_lyrics(
         elif gravar_principal and plain and not synced:
             audio["LYRICS"] = [plain]
         if plano["remover_unsynced"]:
-            from tidal_dl.letras.layout import tem_sincronia as _tem_sincronia
+            from tidal_dl.letras.layout import _unsynced_sai
 
-            ficam = [v for v in audio.get("UNSYNCEDLYRICS", []) if _tem_sincronia(str(v))]
+            ficam = _unsynced_sai(
+                plano.get("principal_final") or "",
+                [str(v) for v in audio.get("UNSYNCEDLYRICS", [])],
+            )
             if ficam:
                 audio["UNSYNCEDLYRICS"] = ficam
             elif "UNSYNCEDLYRICS" in audio:
@@ -406,14 +416,15 @@ def write_lyrics(
         elif gravar_principal and plain and not synced:
             audio["\xa9lyr"] = [plain]
         if plano["remover_unsynced"]:
-            from tidal_dl.letras.layout import tem_sincronia as _tem_sincronia
-
             atomo_unsynced = "----:com.apple.iTunes:UNSYNCEDLYRICS"
-            ficam = [
-                v
-                for v in (audio.tags or {}).get(atomo_unsynced, [])
-                if _tem_sincronia(bytes(v).decode("utf-8", "replace"))
-            ]
+            from tidal_dl.letras.layout import _unsynced_sai
+
+            atuais = list((audio.tags or {}).get(atomo_unsynced, []))
+            textos_ficam = _unsynced_sai(
+                plano.get("principal_final") or "",
+                [bytes(v).decode("utf-8", "replace") for v in atuais],
+            )
+            ficam = [v for v in atuais if bytes(v).decode("utf-8", "replace") in textos_ficam]
             if ficam:
                 audio[atomo_unsynced] = ficam
             elif atomo_unsynced in audio:
@@ -506,16 +517,18 @@ def write_lyrics(
                 )
             )
         if plano["remover_unsynced"]:
-            from tidal_dl.letras.layout import tem_sincronia as _tem_sincronia
+            from tidal_dl.letras.layout import _unsynced_sai, unsynced_coberto
 
             for quadro in list(tags.getall("TXXX")):
                 if str(quadro.desc or "").upper() == "UNSYNCEDLYRICS":
-                    ficam = [str(v) for v in quadro.text if _tem_sincronia(str(v))]
+                    ficam = _unsynced_sai(plano.get("principal_final") or "", [str(v) for v in quadro.text])
                     tags.delall("TXXX:UNSYNCEDLYRICS")
                     if ficam:
                         tags.add(TXXX(encoding=3, desc="UNSYNCEDLYRICS", text=ficam))
             for quadro in list(tags.getall("USLT")):
-                if str(quadro.desc or "") == "UNSYNCEDLYRICS" and not _tem_sincronia(str(quadro.text)):
+                if str(quadro.desc or "") == "UNSYNCEDLYRICS" and unsynced_coberto(
+                    plano.get("principal_final") or "", str(quadro.text)
+                ):
                     tags.delall(f"USLT:{quadro.desc}:{quadro.lang}")
         if ttml:
             tags.delall("TXXX:LYRICS_TTML")

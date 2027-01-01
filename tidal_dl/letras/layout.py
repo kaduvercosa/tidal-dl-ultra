@@ -51,6 +51,7 @@ LAYOUTS = (JUNTAS, SEPARADAS)
 _MARCA_LINHA = re.compile(r"^\s*((?:\[\d{1,3}:\d{2}(?:[.:]\d+)?\])+)\s*(.*)$")
 _MARCA_TEMPO = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d+))?\]")
 _MARCA_PALAVRA = re.compile(r"<\d{1,3}:\d{2}(?:[.:]\d+)?>")
+_MARCA_OFFSET = re.compile(r"^\s*\[offset:\s*([+-]?\d+)\s*\]\s*$", re.IGNORECASE | re.MULTILINE)
 
 
 def normalizar_layout(valor: Any) -> str:
@@ -82,15 +83,41 @@ def resolver_layout(origem: Any = None) -> str:
     return JUNTAS
 
 
+def _offset_ms(texto: Any) -> int:
+    casamento = _MARCA_OFFSET.search(str(texto or ""))
+    return int(casamento.group(1)) if casamento else 0
+
+
+def _linha_offset(texto: Any) -> str:
+    casamento = _MARCA_OFFSET.search(str(texto or ""))
+    return casamento.group(0).strip() if casamento else ""
+
+
+def _com_offset(texto: str, origem: Any) -> str:
+    """Prepende o ``[offset:]`` de ``origem`` (tempos crus preservados)."""
+    linha = _linha_offset(origem)
+    if linha and not _linha_offset(texto):
+        return linha + "\n" + texto
+    return texto
+
+
 def _linhas(texto: Any) -> list[tuple[tuple[int, ...], str, str]]:
-    """``[(tempos_ms, texto_util, linha_crua)]`` das linhas sincronizadas."""
+    """``[(tempos_ms_efetivos, texto_util, linha_crua)]`` sincronizadas.
+
+    Tempos já incluem o ``[offset:]`` global: principal e campo com
+    offsets diferentes comparam pelo tempo que o player mostra.
+    """
+    offset = _offset_ms(texto)
     resultado = []
     for bruta in str(texto or "").splitlines():
         casamento = _MARCA_LINHA.match(bruta.rstrip())
         if not casamento:
             continue
         tempos = tuple(
-            int(m.group(1)) * 60000 + int(m.group(2)) * 1000 + int((m.group(3) or "0").ljust(3, "0")[:3])
+            int(m.group(1)) * 60000
+            + int(m.group(2)) * 1000
+            + int((m.group(3) or "0").ljust(3, "0")[:3])
+            + offset
             for m in _MARCA_TEMPO.finditer(casamento.group(1))
         )
         util = _MARCA_PALAVRA.sub("", casamento.group(2)).strip()
@@ -161,7 +188,7 @@ def separar_principal(principal: Any, campo: Any = "") -> tuple[str, str] | None
             original.append(linha[2])
         if not original:
             return None
-        return "\n".join(original), str(campo).strip()
+        return _com_offset("\n".join(original), principal), str(campo).strip()
     if campo:
         return None
     grupos: dict[tuple[int, ...], list[tuple[tuple[int, ...], str, str]]] = {}
@@ -183,7 +210,7 @@ def separar_principal(principal: Any, campo: Any = "") -> tuple[str, str] | None
             traducao.append(grupo[1][2])
     if not traducao:
         return None
-    return "\n".join(original), "\n".join(traducao)
+    return _com_offset("\n".join(original), principal), _com_offset("\n".join(traducao), principal)
 
 
 def juntar_principal(original: Any, campo: Any) -> str | None:
@@ -202,9 +229,32 @@ def juntar_principal(original: Any, campo: Any) -> str | None:
         return None
     if len(linhas_campo) > len(linhas_original):
         return None
+    diferenca = _offset_ms(campo) - _offset_ms(original)
+    if diferenca and _MARCA_PALAVRA.search(str(campo or "")):
+        return None  # deslocar marcas por palavra não é inequívoco
+
+    def _deslocada(crua: str) -> str:
+        if not diferenca:
+            return crua
+
+        def _troca(m: re.Match) -> str:
+            total = (
+                int(m.group(1)) * 60000
+                + int(m.group(2)) * 1000
+                + int((m.group(3) or "0").ljust(3, "0")[:3])
+                + diferenca
+            )
+            total = max(total, 0)
+            return f"[{total // 60000:02d}:{(total // 1000) % 60:02d}.{total % 1000:03d}]"
+
+        casamento = _MARCA_LINHA.match(crua)
+        if not casamento:
+            return crua
+        return _MARCA_TEMPO.sub(_troca, casamento.group(1)) + casamento.group(2)
+
     por_tempo: dict[tuple[int, ...], list[str]] = {}
     for linha in linhas_campo:
-        por_tempo.setdefault(linha[0], []).append(linha[2])
+        por_tempo.setdefault(linha[0], []).append(_deslocada(linha[2]))
     resultado = []
     for linha in linhas_original:
         resultado.append(linha[2])
@@ -213,7 +263,7 @@ def juntar_principal(original: Any, campo: Any) -> str | None:
             resultado.append(fila.pop(0))
     if any(por_tempo.values()):
         return None
-    return "\n".join(resultado)
+    return _com_offset("\n".join(resultado), original)
 
 
 def aplicar_layout_resultado(resultado: Any, layout: str) -> Any:
@@ -394,11 +444,25 @@ def _campo_novo_de_idioma(idioma: str, bilingue: bool) -> str:
     return f"LYRICS-{traducao.upper()}" if traducao and traducao != "unknown" else ""
 
 
+def unsynced_coberto(principal: str, valor: str) -> bool:
+    """Plano é redundante: todo verso dele existe na principal sync."""
+    if not tem_sincronia(principal) or tem_sincronia(valor):
+        return False
+    disponiveis = Counter(linha[1] for linha in _linhas(principal))
+    for bruta in str(valor or "").splitlines():
+        texto = _MARCA_PALAVRA.sub("", bruta).strip()
+        texto = re.sub(r"^\[[^\]]+\]\s*", "", texto).strip()
+        if not texto:
+            continue
+        if disponiveis[texto] <= 0:
+            return False
+        disponiveis[texto] -= 1
+    return True
+
+
 def _unsynced_sai(principal: str, valores: list[str]) -> list[str]:
-    """Valores UNSYNCED que ficam (plano sai só com principal sincronizada)."""
-    if not tem_sincronia(principal):
-        return list(valores)
-    return [v for v in valores if tem_sincronia(v)]
+    """Valores UNSYNCED que ficam (plano só sai coberto pela principal)."""
+    return [v for v in valores if not unsynced_coberto(principal, v)]
 
 
 def _aplicar_flac(caminho, layout, forcar, word_sync, remover_unsynced) -> bool:
