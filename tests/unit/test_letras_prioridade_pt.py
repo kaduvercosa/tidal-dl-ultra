@@ -370,3 +370,70 @@ def test_download_existente_es_en_e_falta(tmp_path):
     assert "tradução fora do idioma alvo" in dl._faltas_existente(path)
     gravar_tags(path, {"LYRICS": LETRA_ES_PT, "LYRICS_LANG": "es+pt", "LYRICS-PT": "[00:01.000]olá"})
     assert "tradução fora do idioma alvo" not in dl._faltas_existente(path)
+
+
+# ---------------------------------------------------------------------------
+# Nível por destino (devin #205): automática PT não sai por EN humana,
+# TTML/sidecar melhores ficam, só-.lrc es+en faz upgrade
+# ---------------------------------------------------------------------------
+
+TTML_PT_HUMANO = (
+    '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="es"><head>'
+    '<ttm:translation type="subtitle" xml:lang="pt-BR"/></head>'
+    '<body><div><p begin="00:00:01.000" end="00:00:02.000">hola</p>'
+    "</div></body></tt>"
+)
+
+
+def test_retro_auto_pt_nao_sai_por_en_humana(tmp_path, monkeypatch):
+    path = flac_minimo(tmp_path / "a.flac")
+    gravar_tags(
+        path,
+        {
+            "TITLE": "Faixa",
+            "ARTIST": "Artista",
+            "LYRICS": LETRA_ES_PT,
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_SOURCE": "LRCLIB",
+            "LYRICS_LANG": "es+pt",
+            "LYRICS-PT": "[00:01.000]olá",
+            "COMMENT": "Letra: LRCLIB (sincronizada, bilíngue ES+PT, tradução automática)",
+        },
+    )
+    en = ly.ResultadoLetra("hola\nhello", LETRA_ES_EN, "Musixmatch", language="es+en", bilingual=True)
+    settings = TidalDLSettings(max_workers=1, lyrics_auto_translation=True)
+    assert _rodar_retro(tmp_path, monkeypatch, en, settings=settings) == 0
+    assert ler_tags(path)["LYRICS"] == [LETRA_ES_PT]
+
+
+def test_retro_so_lrc_es_en_upgrade_pt(tmp_path, monkeypatch):
+    path = flac_minimo(tmp_path / "a.flac")
+    gravar_tags(path, {"TITLE": "Faixa", "ARTIST": "Artista"})
+    sidecar = tmp_path / "a.lrc"
+    sidecar.write_text("[by:Musixmatch]\n[la:es+en]\n" + LETRA_ES_EN + "\n", encoding="utf-8")
+    pt = ly.ResultadoLetra("hola\nolá", LETRA_ES_PT, "Musixmatch", language="es+pt", bilingual=True)
+    settings = TidalDLSettings(max_workers=1, lyrics_location="arquivo")
+    assert _rodar_retro(tmp_path, monkeypatch, pt, settings=settings) == 0
+    assert _BuscadorFixo.buscas == 1
+    texto = sidecar.read_text(encoding="utf-8")
+    assert "olá" in texto and "hello" not in texto
+
+
+def test_retro_ttml_pt_humano_preservado_no_upgrade_auto(tmp_path, monkeypatch):
+    path = _semear_es_en(tmp_path)
+    gravar_tags(path, {"LYRICS_TTML": TTML_PT_HUMANO})
+    auto = ly.ResultadoLetra(
+        "hola\nolá",
+        LETRA_ES_PT,
+        "LRCLIB",
+        language="es+pt",
+        bilingual=True,
+        traducao_automatica=True,
+        ttml=TTML_PT_HUMANO.replace("hola", "hola auto"),
+    )
+    settings = TidalDLSettings(max_workers=1, lyrics_auto_translation=True, lyrics_format="ambos")
+    settings.sincronizar_destinos_letra()
+    assert _rodar_retro(tmp_path, monkeypatch, auto, settings=settings) == 0
+    lidas = ler_tags(path)
+    assert "olá" in lidas["LYRICS"][0]  # principal subiu p/ PT automática
+    assert lidas["LYRICS_TTML"] == [TTML_PT_HUMANO]  # TTML humano ficou
