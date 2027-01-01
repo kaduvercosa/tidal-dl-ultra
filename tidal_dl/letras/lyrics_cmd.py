@@ -641,19 +641,6 @@ def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -
                 return False
         return True
 
-    if formato in ("lrc", "ambos") and local in ("arquivo", "ambos"):
-        sidecar_lrc = _ler_sidecar_letra(info.path, ".lrc")
-        _existe_lrc, marca_lrc, bilingue_lrc = _estado_lrc(info.path)
-        if (
-            bilingue_lrc
-            and not marca_lrc
-            and sidecar_lrc
-            and not _lrc_cobre_texto_existente(texto_lrc, sidecar_lrc)
-        ):
-            # --force não apaga versos/traduções humanas de um LRC
-            # intercalado sem marcador só porque a nova fonte é aceita.
-            return False
-
     tipo_novo = (
         "automatica"
         if getattr(resultado, "traducao_automatica", False)
@@ -1788,9 +1775,13 @@ async def cmd_lyrics(
                         if save_lrc and _lrc_existe
                         else ""
                     )
+                    sidecar_lrc_candidato_pode_gravar = not (
+                        save_lrc and _lrc_existe and lrc_bilingue and not marca_lrc
+                    ) or _lrc_cobre_texto_existente(synced, sidecar_atual)
                     escreve_lrc = bool(
                         save_lrc
                         and local_lrc_pode_gravar
+                        and sidecar_lrc_candidato_pode_gravar
                         and synced
                         and (
                             force

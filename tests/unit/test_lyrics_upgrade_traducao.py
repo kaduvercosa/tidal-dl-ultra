@@ -217,6 +217,42 @@ def test_force_preserva_traducao_manual_intercalada_no_sidecar(tmp_path, monkeyp
     assert sidecar.read_text(encoding="utf-8") == manual
 
 
+def test_force_destinos_ambos_atualiza_embutida_sem_tocar_lrc_manual(tmp_path, monkeypatch):
+    sidecar = tmp_path / "a.lrc"
+    manual = (
+        "[by:Tidal]\n"
+        "[00:01.00]hello\n[00:01.00]minha tradução manual\n"
+        "[00:05.00]world\n[00:05.00]outro verso manual\n"
+    )
+    sidecar.write_text(manual, encoding="utf-8")
+    _BuscadorFalso.resultado = ly.ResultadoLetra(
+        "hello\ntradução humana nova\nworld\ntradução humana 2",
+        "[00:01.00]hello\n[00:01.00]tradução humana nova\n[00:05.00]world\n[00:05.00]tradução humana 2",
+        "Tidal",
+        language="en+pt",
+        bilingual=True,
+    )
+    settings = TidalDLSettings(lyrics_format="lrc", lyrics_location="ambos")
+    rc, path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={
+            "LYRICS": "[00:01.00]hello\n[00:01.00]olá automática\n"
+            "[00:05.00]world\n[00:05.00]mundo automático",
+            "LYRICS_SOURCE": "Tidal",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "COMMENT": "tradução automática",
+        },
+        force=True,
+        settings=settings,
+    )
+
+    assert rc == 0
+    assert sidecar.read_text(encoding="utf-8") == manual
+    assert "tradução humana nova" in (ler_tags(path, vocabulario_tidal()).get("LYRICS") or [""])[0]
+
+
 def test_force_preserva_ttml_manual_na_conversao_local(tmp_path):
     from tidal_dl.letras.lyrics_cmd import (
         _force_resultado_pode_substituir,
