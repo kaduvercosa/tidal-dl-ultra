@@ -1522,6 +1522,88 @@ class BuscadorLetras:
             self._engine_en = _criar_engine(settings_en, session=self._sessao)
         return self._engine_en
 
+    async def _buscar_lrcred_forte(
+        self, *, artist: str, title: str, album: str, isrc: str
+    ) -> Optional[ResultadoLetra]:
+        """Reserva LrcRed com identidade forte (caso HIGH 2:12 x 2:28).
+
+        O ultra-core publicado filtra a busca do LrcRed por duração
+        antes de criar a candidata, então a exceção por identidade
+        nunca vê a faixa. Esta reserva local repete a busca sem
+        pré-filtro de duração e só aceita ISRC exato ou
+        título+artista+álbum conferindo; homônimo continua recusado.
+        Nunca levanta.
+        """
+        import re as _re  # noqa: PLC0415
+
+        def _url(codigo: str) -> str:
+            limpo = _re.sub(r"[\s-]", "", str(codigo or "")).upper()
+            return (
+                f"https://lrc.red/s/{limpo}.ttml" if _re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", limpo) else ""
+            )
+
+        async def _get(url: str, params: Any = None) -> Any:
+            if self.http is not None:
+                return await self.http.request("GET", url, params=params)
+            import httpx  # noqa: PLC0415
+
+            kwargs: dict[str, Any] = {"follow_redirects": True, "timeout": 10.0}
+            if self.proxy:
+                kwargs["proxy"] = self.proxy
+            async with httpx.AsyncClient(**kwargs) as cliente:
+                resp = await cliente.get(url, params=params)
+            return types.SimpleNamespace(status=resp.status_code, text=resp.text, json=lambda: resp.json())
+
+        try:
+            url = _url(isrc)
+            if not url:
+                resp = await _get("https://lrc.red/search.json", params={"q": f"{title} {artist}".strip()})
+                if getattr(resp, "status", 0) != 200:
+                    return None
+                hits = resp.json().get("hits", []) if isinstance(resp.json(), dict) else []
+                for hit in hits if isinstance(hits, list) else []:
+                    if not isinstance(hit, dict):
+                        continue
+                    candidata = types.SimpleNamespace(
+                        track=hit.get("title") or hit.get("track_name") or "",
+                        artist=hit.get("artist") or hit.get("artist_name") or "",
+                        album=hit.get("album") or hit.get("album_name") or "",
+                        isrc=hit.get("isrc") or "",
+                    )
+                    if identidade_forte_candidata(
+                        candidata, artist=artist, title=title, album=album, isrc=isrc
+                    ):
+                        url = _url(str(candidata.isrc))
+                        if url:
+                            break
+                if not url:
+                    return None
+            resp = await _get(url)
+            if getattr(resp, "status", 0) != 200 or not ttml_tem_tempos(resp.text):
+                return None
+            from ultra_core.letras.ttml import letra_de_ttml, texto_principal_lrc  # noqa: PLC0415
+
+            estruturada = letra_de_ttml(resp.text)
+            if estruturada is None or not getattr(estruturada, "sincronizada", False):
+                return None
+            lrc = texto_principal_lrc(estruturada)
+            if not tem_sincronia(lrc):
+                return None
+            return _completar_resultado(
+                ResultadoLetra(
+                    plain_lyrics({"subtitles": lrc}),
+                    lrc,
+                    "LrcRed",
+                    language=str(getattr(estruturada, "idioma", "") or "unknown"),
+                    bilingual=bool(getattr(estruturada, "bilingue", False)),
+                ),
+                estruturada,
+                word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+            )
+        except Exception as exc:  # reserva opcional: sem letra, sem derrubar
+            logger.debug("reserva LrcRed indisponível para %s - %s: %s", artist, title, exc)
+            return None
+
     def fechar(self) -> None:
         if self._engine_en is not None and self._engine_en is not self._engine:
             self._engine_en.close()
@@ -1711,6 +1793,10 @@ class BuscadorLetras:
                     return reserva_en
         if resultado is not None:
             return resultado
+        if permite("lrcred"):
+            forte = await self._buscar_lrcred_forte(artist=artist, title=title, album=album, isrc=isrc)
+            if forte is not None:
+                return forte
         lrc_tidal = synced_lyrics(data) if permite("tidal") else None
         if lrc_tidal and not duracao_cabe(lrc_tidal, duration):
             lrc_tidal = None

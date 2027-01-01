@@ -1016,6 +1016,10 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
                     return 2
                 valor = aplicado
             if chave.lower() == "only_synced_lyrics":
+                # Valida o booleano antes: inválido é erro, não vira true.
+                from ultra_core.configuracao import validar_valor
+
+                validar_valor(chave, valor, extras=CHAVES_EXTRAS)
                 # Regra absoluta: false gravado vira true.
                 valor = "true"
             antigo = definir(

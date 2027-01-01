@@ -523,7 +523,8 @@ def test_lrcred_high_identidade_forte_vence_duracao_e_vira_linha():
 
 def test_lrcred_homonimo_sem_identidade_forte_recusa_duracao():
     buscador = ly.BuscadorLetras(
-        settings=TidalDLSettings(),
+        # Sem a reserva LrcRed local: teste não toca a rede.
+        settings=TidalDLSettings(lyrics_providers="tidal"),
         engine=_EngineFalsa(_candidata_lrcred(album="Outro Álbum")),
     )
     resultado = asyncio.run(
@@ -572,3 +573,53 @@ def test_plana_do_tidal_sem_fallback_nunca_entra():
         )
     )
     assert resultado.plain == "" and resultado.lrc is None and resultado.source == ""
+
+
+def test_reserva_lrcred_local_aceita_high_e_recusa_homonimo():
+    # Núcleo publicado filtra por duração antes da candidata: a
+    # reserva local busca sem pré-filtro e exige identidade forte.
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml"><body><div>'
+        '<p begin="00:00:08.130" end="00:00:11.760">'
+        '<span begin="00:00:08.130">I\'ve</span> '
+        '<span begin="00:00:08.460">promised</span></p>'
+        '<p begin="00:02:20.000" end="00:02:24.000">Again</p>'
+        "</div></body></tt>"
+    )
+
+    class _Http:
+        def __init__(self, album_hit):
+            self.album_hit = album_hit
+
+        async def request(self, _method, url, params=None):
+            if "search.json" in url:
+                return SimpleNamespace(
+                    status=200,
+                    text="",
+                    json=lambda: {
+                        "hits": [
+                            {
+                                "title": "HIGH",
+                                "artist": "PRISCILLA",
+                                "album": self.album_hit,
+                                "isrc": "BRABC2600001",
+                                "duration": 148,
+                            }
+                        ]
+                    },
+                )
+            return SimpleNamespace(status=200, text=ttml, json=lambda: {})
+
+    for album_hit, esperado in (("PRISCILLA", True), ("Outro Álbum", False)):
+        buscador = ly.BuscadorLetras(
+            settings=TidalDLSettings(),
+            http=_Http(album_hit),
+            engine=_EngineFalsa(None),
+        )
+        resultado = asyncio.run(
+            buscador.buscar(artist="PRISCILLA", title="HIGH", album="PRISCILLA", duration=132)
+        )
+        assert (resultado.lrc is not None) is esperado
+        if esperado:
+            assert resultado.source == "LrcRed"
+            assert "<00:08.46>" not in (resultado.lrc or "")
