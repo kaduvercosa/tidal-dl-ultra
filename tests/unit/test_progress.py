@@ -175,3 +175,14 @@ def test_ncols_barra_mede_stderr_com_stdout_redirecionado(monkeypatch):
 def test_barra_tqdm_sem_ncols_ajustavel_nao_quebra():
     barra = progress._BarraTqdm(object())
     barra._ajustar()  # sem atributo gravável: segue sem ajustar
+
+
+def test_ncols_barra_fluxo_quebrado_cai_para_ui(monkeypatch):
+    class _Quebrado:
+        def isatty(self):
+            raise OSError("sem fd")
+
+    monkeypatch.setattr(ui, "progress_ncols", lambda: 57)
+    assert progress._ncols_barra(_Quebrado()) == 57
+    barra = progress._BarraTqdm(FakeTqdm(initial=7))
+    assert barra.n == 7
