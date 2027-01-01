@@ -338,16 +338,16 @@ def test_viva_so_apos_5s_sem_bloco_e_some_no_bloco():
     assert "\x1b[38;2;1;2;3m[*] Capa: \x1b[0mApple" in linha
     # Bloco sai: a viva some e a contagem recomeça do bloco.
     relogio[0] = 108.0
-    viva.registrar_bloco()
-    assert escritas[-1] == "\r\033[K\n"
+    assert viva.registrar_bloco() is True  # bloco ocupa o lugar, sem blank extra
+    assert escritas[-1] == "\r\033[K"
     relogio[0] = 112.9
     viva.tick()
-    assert escritas[-1] == "\r\033[K\n"  # ainda sem 5 s do bloco
+    assert escritas[-1] == "\r\033[K"  # ainda sem 5 s do bloco
     relogio[0] = 113.0
     viva.tick()
     assert "13s/30s" in ANSI.sub("", escritas[-1])
     viva.parar()
-    assert escritas[-1] == "\r\033[K\n"  # sem resíduo, sem permanente
+    assert escritas[-1] == "\r\033[K"  # sem resíduo, sem permanente
     assert "[!]" not in "".join(escritas)
 
 
@@ -392,10 +392,10 @@ def test_viva_integracao_some_no_bloco_sem_permanente(tmp_path, monkeypatch):
     assert asyncio.run(rodar()) == 0
     assert "[01/01]" in saida.texto and "Resumo" in saida.texto
     assert erros.texto.startswith("\n\r\033[K")  # linha própria
-    assert "\r\033[K\n" in erros.texto  # apagada antes do próximo bloco
+    assert erros.texto.endswith("\r\033[K")  # apagada, bloco no lugar dela
     combinado = "".join(texto for _, texto in eventos)
     viva = combinado.index("\n\r\033[K[*]")
-    apagada = combinado.index("\r\033[K\n", viva)
+    apagada = combinado.rindex("\r\033[K", viva)
     bloco = combinado.index("[01/01]", apagada)
     assert viva < apagada < bloco
     assert "[!]" not in erros.texto  # nenhuma linha permanente de demora
@@ -548,3 +548,25 @@ def test_cabecalho_respiro_accent_so_rotulo_e_resumo_sem_extras(tmp_path, capsys
     ):
         assert extra not in out
     assert "Arquivos analisados" in out and "Sem ID do Tidal" in out and "Erros" in out
+
+
+def test_viva_tags_largura_ao_vivo_ao_girar():
+    relogio = [100.0]
+    largura = [80]
+    escritas = []
+    viva = _VivaTags(
+        escrever=escritas.append,
+        tty=True,
+        largura=lambda: largura[0],
+        relogio=lambda: relogio[0],
+    )
+    viva.etapa("item-1", "Capa", "Apple Music Servico Bem Longo", 30.0)
+    relogio[0] = 106.0
+    viva.tick()
+    largura[0] = 40  # girou/dividiu a janela no a-Shell
+    relogio[0] = 107.0
+    viva.tick()
+    linha = ANSI.sub("", escritas[-1]).removeprefix("\r\033[K")
+    assert len(linha) <= 39  # redesenha no lugar, sem quebrar/duplicar
+    assert viva.registrar_bloco() is True
+    assert viva.registrar_bloco() is False

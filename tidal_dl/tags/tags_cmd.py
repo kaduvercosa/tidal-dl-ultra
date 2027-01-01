@@ -2601,7 +2601,10 @@ class _VivaTags:
     Mostra etapa/provedor/tempo da etapa ativa há mais tempo (e o teto
     dela, quando há -- capa Apple, 30 s), em uma linha física no
     stderr sem ocupar a última coluna (guia de 40 colunas no
-    iPhone/a-Shell), com accent só no rótulo. Some no bloco seguinte
+    iPhone/a-Shell; largura consultada a cada desenho, girar o
+    iPad não quebra nem duplica), com accent só no rótulo. Um
+    branco antes e o bloco seguinte ocupa o lugar dela -- um
+    branco entre blocos, nunca três. Some no bloco seguinte
     (:meth:`registrar_bloco` limpa e reinicia a contagem) e nunca vira
     linha permanente: o vigia de demora geral fica desligado durante
     o comando (ver ``cmd_tags``). ``--quiet``/Atalho/JSON e pipe/log
@@ -2615,7 +2618,7 @@ class _VivaTags:
         limiar: float = _LIMIAR_VIVA_TAGS_S,
         escrever: Any = None,
         tty: bool | None = None,
-        largura: int = 80,
+        largura: Any = 80,
         cor: bool = False,
         accent: str = "",
         unicode_: bool = True,
@@ -2627,7 +2630,7 @@ class _VivaTags:
         self._ativa = bool(ativa and tty)
         self._limiar = max(0.0, float(limiar))
         self._escrever = escrever
-        self._largura = max(20, int(largura or 80))
+        self._largura = largura
         self._cor = bool(cor)
         self._accent = accent or ""
         self._unicode = bool(unicode_)
@@ -2667,10 +2670,15 @@ class _VivaTags:
     def concluir_etapa(self, chave: Any) -> None:
         self._etapas.pop(chave, None)
 
-    def registrar_bloco(self) -> None:
-        """Bloco permanente saiu: a viva some e a contagem recomeça."""
-        self._limpar()
+    def registrar_bloco(self) -> bool:
+        """Bloco permanente saiu: a viva some e a contagem recomeça.
+
+        True se a viva estava na tela: o branco dela já separa e o
+        bloco ocupa o lugar dela, sem ``blank`` somando outro.
+        """
+        estava = self._limpar()
         self._ultimo_bloco = float(self._relogio())
+        return estava
 
     def parar(self) -> None:
         """Encerra sem resíduo (fim, Ctrl+C, pipe fechado)."""
@@ -2680,10 +2688,14 @@ class _VivaTags:
         if tarefa is not None and not tarefa.done():
             tarefa.cancel()
 
-    def _limpar(self) -> None:
-        if self._linha:
-            self._emitir("\r\033[K\n")
-            self._linha = False
+    def _limpar(self) -> bool:
+        if not self._linha:
+            return False
+        # Sem avançar: cursor no lugar da viva, branco dela acima;
+        # o bloco/aviso seguinte escreve aí (um branco, não três).
+        self._emitir("\r\033[K")
+        self._linha = False
+        return True
 
     def _emitir(self, texto: str) -> None:
         if self._escrever is not None:
@@ -2707,8 +2719,14 @@ class _VivaTags:
         if teto:
             tempo = f"{tempo}/{teto:g}s"
         # Nunca a última coluna: o prefixo ``[*] `` conta na largura.
+        largura = self._largura() if callable(self._largura) else self._largura
         texto = _montar_curta(
-            etapa, provedor, [], tempo, max(1, self._largura - 1 - 4), unicode=self._unicode
+            etapa,
+            provedor,
+            [],
+            tempo,
+            max(1, max(20, int(largura or 80)) - 1 - 4),
+            unicode=self._unicode,
         )
         if not self._unicode:
             texto = _sem_acento(texto)
@@ -3118,7 +3136,7 @@ async def _cmd_tags_impl(
     viva = _VivaTags(
         limiar=_LIMIAR_VIVA_TAGS_S,
         ativa=not suprimir and not ui.is_quiet() and not viva_env_off,
-        largura=ap.largura,
+        largura=ui.raw_width,
         cor=ui.color_enabled(),
         accent=ui.padrao.accent.escape,
         unicode_=ui.unicode_enabled(),
@@ -3136,8 +3154,8 @@ async def _cmd_tags_impl(
         if suprimir:
             return
         try:
-            viva.registrar_bloco()
-            ui.blank()
+            if not viva.registrar_bloco():
+                ui.blank()
             ap.emitir(*blocos)
             if not ui.is_quiet():
                 sys.stdout.flush()

@@ -47,7 +47,10 @@ class SimpleBar:
 
     def _line(self) -> str:
         elapsed = self._clock() - self._start
-        columns = max(ui.progress_ncols(), 30)
+        # Nunca a última coluna nem piso acima da tela: no a-Shell
+        # (iPhone estreito) linha que ocupa a largura toda quebra e
+        # cada redesenho vira uma linha repetida da barra.
+        columns = ui.progress_ncols()
         if self.total:
             percentage = min(self.n / self.total, 1.0)
             tail = f" {self._count(self.n)}/{self._count(self.total)}"
@@ -72,7 +75,7 @@ class SimpleBar:
         if now - self._last < 0.25:
             return
         self._last = now
-        self._stream.write("\r" + self._line().ljust(min(ui.progress_ncols(), 120)))
+        self._stream.write("\r" + self._line().ljust(ui.progress_ncols()))
         self._stream.flush()
         self._drawn = True
 
@@ -86,7 +89,7 @@ class SimpleBar:
 
     def close(self) -> None:
         if self._drawn:
-            self._stream.write("\r" + " " * min(ui.progress_ncols(), 120) + "\r")
+            self._stream.write("\r" + " " * ui.progress_ncols() + "\r")
             self._stream.flush()
             self._drawn = False
 
@@ -113,6 +116,41 @@ def _load_tqdm():
         return None
 
 
+class _BarraTqdm:
+    """tqdm sem ocupar a última coluna, mesmo girando o aparelho.
+
+    ``dynamic_ncols=True`` usa a largura cheia: no a-Shell a barra
+    encosta na última coluna, o terminal avança e cada redesenho
+    vira uma linha nova (duplicada/saltos). Aqui ``ncols`` é o
+    seguro do terminal (largura-1, fd ao vivo) recalculado antes
+    de cada desenho -- rotação/split no iPad acompanha sem quebrar.
+    """
+
+    def __init__(self, barra: object) -> None:
+        self._barra = barra
+
+    @property
+    def n(self) -> int:
+        return int(getattr(self._barra, "n", 0) or 0)
+
+    def _ajustar(self) -> None:
+        try:
+            self._barra.ncols = ui.progress_ncols()  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+    def update(self, n: int = 1) -> None:
+        self._ajustar()
+        self._barra.update(n)  # type: ignore[attr-defined]
+
+    def set_postfix_str(self, text: str, **kwargs: object) -> None:
+        self._ajustar()
+        self._barra.set_postfix_str(text, **kwargs)  # type: ignore[attr-defined]
+
+    def close(self) -> None:
+        self._barra.close()  # type: ignore[attr-defined]
+
+
 @contextmanager
 def track_bar(
     total: int, desc: str, *, unit: str = "B", enabled: bool = True, initial: int = 0, tqdm_cls=None
@@ -137,22 +175,32 @@ def track_bar(
             "desc": desc,
             "initial": initial,
             "leave": False,
-            "dynamic_ncols": True,
+            "ncols": ui.progress_ncols(),
+            "dynamic_ncols": False,
             "bar_format": BAR_FORMAT_SEQ if total else BAR_FORMAT_UNKNOWN,
         }
         if bytes_mode:
             kwargs.update(unit="iB", unit_scale=True, unit_divisor=1024)
         else:
             kwargs.update(unit=f" {unit}")
-        bar = tqdm_type(**kwargs)
+        bar = _BarraTqdm(tqdm_type(**kwargs))
     else:
         bar = SimpleBar(total, desc, unit)
         if initial:
             bar.n = initial
+    # Barra dona da linha: a linha viva da demora não desenha por
+    # cima dela (alternavam no mesmo stderr); quem avisa a pausa
+    # durante a barra é o postfix "sem dados" dela.
+    from tidal_dl.auxiliares.demora import definir_barra_ativa
+
+    definir_barra_ativa(True)
     try:
         yield bar
     finally:
-        bar.close()
+        try:
+            bar.close()
+        finally:
+            definir_barra_ativa(False)
 
 
 async def cancelar_e_recolher(tarefa: object) -> None:

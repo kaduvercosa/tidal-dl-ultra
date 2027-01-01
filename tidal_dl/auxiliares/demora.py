@@ -59,7 +59,15 @@ Regras de exibição:
   Linha permanente limpa a viva antes (:func:`limpar_linha_viva`,
   chamada pela fachada ``ui``) e a espera redesenha abaixo dela;
   toda escrita sai com flush imediato e a viva some ao terminar,
-  sem resíduo nem linha repetida.
+  sem resíduo nem linha repetida. Sem branco próprio: dentro do
+  bloco (``Baixando``/ramos/``Concluído``) a viva cola na linha
+  seguinte e a permanente seguinte (``Capa salva``, ramo,
+  ``Concluído``) ocupa o lugar dela, sem ``\n`` extra nem salto;
+  respiro é só entre blocos/painel, pelos mecanismos deles. A
+  largura vem do fd do TTY a cada redesenho
+  (``COLUMNS`` velho de rotação/split no a-Shell/iPad fazia a viva
+  quebrar e duplicar a cada tick); com a barra de progresso dona
+  da linha, a viva não desenha (o postfix da barra avisa).
 - Motivo é vocabulário fechado pt-BR (:data:`MOTIVOS`); operação,
   serviço e item são limpos de URL/query/token/ANSI antes de exibir.
   Nunca token, URL com código/query ou segredo na linha.
@@ -156,6 +164,7 @@ __all__ = [
     "EventoDemora",
     "VigiaDemora",
     "configurar_demora",
+    "definir_barra_ativa",
     "dormir_async",
     "dormir_sync",
     "formatar_espera",
@@ -655,6 +664,7 @@ class VigiaDemora:
         self._historico: list[_Registro] = []  # esperas >= permanente
         self._duracoes: list[float] = []
         self._linha_viva = False
+        self._barra_ativa = 0
         self._ultima_viva_em = 0.0
         self._ultimo_permanente_em: float | None = None
         self._tarefa: asyncio.Task[None] | None = None
@@ -668,6 +678,16 @@ class VigiaDemora:
     def _largura(self) -> int:
         if self.config.largura:
             return max(20, int(self.config.largura))
+        # Fd do TTY primeiro, a cada redesenho: ``shutil`` lê
+        # ``COLUMNS`` antes do fd, e no a-Shell/iPad o COLUMNS do
+        # shell fica velho ao girar/dividir a janela -- viva maior
+        # que a tela quebra e cada redesenho vira linha repetida.
+        for fluxo in (sys.stderr, sys.stdout):
+            try:
+                if fluxo.isatty():
+                    return max(20, os.get_terminal_size(fluxo.fileno()).columns)
+            except Exception:
+                continue
         try:
             return max(20, shutil.get_terminal_size().columns)
         except Exception:
@@ -873,6 +893,9 @@ class VigiaDemora:
 
     def _limpar_viva(self) -> None:
         if self._linha_viva and self._tty() and not self.config.json_modo:
+            # Sem avançar: o cursor fica no lugar da viva e a
+            # permanente seguinte escreve aí, na mesma linha --
+            # sem \n extra, sem salto, sem branco dentro do bloco.
             self._escrever("\r\033[K")
         self._linha_viva = False
         # Redesenho imediato no próximo tick: quem limpa p/ imprimir
@@ -889,6 +912,21 @@ class VigiaDemora:
         seguinte, abaixo da linha permanente: uma linha só, sempre.
         """
         self._limpar_viva()
+
+    def definir_barra_ativa(self, ativa: bool) -> None:
+        """Barra de progresso dona da linha: a viva não desenha.
+
+        Barra e viva no mesmo stderr se sobrescreviam alternando
+        (salto/duplicada); durante a barra quem avisa a pausa é o
+        postfix ``sem dados`` dela. Ao fechar, a barra apaga a
+        própria linha e a permanente seguinte ocupa o lugar dela.
+        """
+        if ativa:
+            if self._barra_ativa == 0:
+                self._limpar_viva()  # barra ocupa o lugar da viva
+            self._barra_ativa += 1
+        elif self._barra_ativa:
+            self._barra_ativa -= 1
 
     def _linha_permanente(
         self,
@@ -1023,6 +1061,8 @@ class VigiaDemora:
             return
         if not self._tty():
             return  # pipe/log: só permanentes, sem transitória nem ANSI
+        if self._barra_ativa:
+            return  # barra dona da linha; postfix dela avisa a pausa
         if instante - self._ultima_viva_em < 0.9 and self._linha_viva:
             return
         self._ultima_viva_em = instante
@@ -1033,6 +1073,8 @@ class VigiaDemora:
             if registro.ultimo_byte is not None:
                 registro.teve_stall = True
         linha = self._decorar(texto, permanente=False)
+        # Sem branco próprio e sempre no mesmo lugar: dentro do
+        # bloco a viva é a próxima linha dele, não uma separação.
         self._escrever("\r\033[K" + linha)
         self._linha_viva = True
 
@@ -1303,6 +1345,11 @@ def tela_espera_atalho(
 def limpar_linha_viva() -> None:
     """Limpa a linha viva do vigia padrão (antes de linha permanente)."""
     vigia_padrao().limpar_linha_viva()
+
+
+def definir_barra_ativa(ativa: bool) -> None:
+    """Barra de progresso dona da linha: viva do vigia não desenha."""
+    vigia_padrao().definir_barra_ativa(ativa)
 
 
 def resumo_esperas() -> list[str]:

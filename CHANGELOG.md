@@ -24,9 +24,19 @@
 - **Capa Apple no `tags`:** resultado sem capa, timeout e exceção são
   cacheados por álbum; após uma tentativa, as faixas mantêm as capas
   atuais sem repetir a busca Apple individualmente.
-- **Linha viva de `tags`:** primeira atualização fica separada do bloco
-  anterior; ticks seguintes atualizam a mesma linha e a limpeza deixa
-  espaço antes do próximo resultado.
+- **Linha viva de `tags`:** um branco antes, ticks seguintes atualizam
+  a mesma linha e o bloco seguinte ocupa o lugar dela -- um branco
+  entre blocos, nunca três. A largura é consultada a cada desenho
+  (girar/dividir a janela no a-Shell/iPad não quebra nem duplica).
+- **Linha viva da demora e barra (sem publicar):** sem branco próprio
+  dentro do bloco -- a viva cola depois do `Baixando` e a permanente
+  seguinte (`Capa salva`, ramo, `Concluído`) ocupa o lugar dela, sem
+  `\n` extra nem salto; respiro só entre blocos/painel. Largura do
+  fd do TTY a cada redesenho em vez do
+  `COLUMNS` velho do shell, barra sequencial sem ocupar a última
+  coluna (`ncols` seguro recalculado ao girar; SimpleBar idem) e viva
+  sem desenhar por cima da barra -- durante ela, o postfix
+  `sem dados` avisa a pausa.
 - **Derivados de letras em `tags`:** leitura e previsão de sidecars LRC
   passam pelo pool limitado de scan, sem bloquear o event loop.
 - **`--force` em tags/letras:** tags ignoram checkpoints para reprocessar
