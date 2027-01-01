@@ -363,6 +363,114 @@ def so_sincronizada(settings: Any) -> bool:
     return bool(getattr(settings, "only_synced_lyrics", True))
 
 
+def _base_idioma(valor: Any) -> str:
+    texto = str(valor or "").strip().lower().replace("_", "-")
+    if texto in ("", "unknown", "und"):
+        return ""
+    return texto.split("-")[0]
+
+
+def idiomas_original_traducao(valor: Any) -> tuple[str, str]:
+    """``(original, tradução)`` em bases (``es+en`` -> ``("es", "en")``).
+
+    Sem ``+`` não há tradução declarada; ``unknown`` vira vazio (não
+    prova idioma nenhum, nunca vira EN chutado).
+    """
+    partes = str(valor or "").strip().lower().split("+")
+    original = _base_idioma(partes[0]) if partes else ""
+    traducao = _base_idioma(partes[1]) if len(partes) > 1 else ""
+    return original, traducao
+
+
+def alvo_traducao(settings: Any) -> str:
+    """Base do idioma alvo (padrão ausente = pt-BR; explícito fica)."""
+    return _base_idioma(getattr(settings, "lyrics_translation_lang", "pt-BR"))
+
+
+def nivel_traducao(
+    idioma: Any,
+    *,
+    bilingue: bool,
+    automatica: bool,
+    alvo: str,
+    automatica_opt_in: bool = False,
+) -> int:
+    """Nível na hierarquia de tradução (maior = melhor).
+
+    Alvo humana (5) > alvo automática com opt-in (4) > EN humana (3)
+    > outra tradução humana (2) > automática sem opt-in/fora do alvo
+    (1) > monolíngue (0). Original já no alvo é completo (5): não
+    precisa de tradução. Com o padrão pt-BR lê-se: PT humana > PT
+    automática opt-in > EN humana > monolíngue.
+    """
+    original, traducao = idiomas_original_traducao(idioma)
+    if alvo and original == alvo and not bilingue:
+        return 5
+    if not bilingue:
+        return 0
+    if alvo and traducao == alvo:
+        if not automatica:
+            return 5
+        return 4 if automatica_opt_in else 1
+    if traducao == "en" and not automatica:
+        return 3
+    if not automatica:
+        return 2
+    return 1
+
+
+def nivel_resultado(resultado: Any, settings: Any) -> int:
+    """Nível de uma candidata/existente na hierarquia do alvo atual."""
+    return nivel_traducao(
+        getattr(resultado, "language", ""),
+        bilingue=bool(getattr(resultado, "bilingual", False)),
+        automatica=bool(getattr(resultado, "traducao_automatica", False)),
+        alvo=alvo_traducao(settings),
+        automatica_opt_in=bool(getattr(settings, "lyrics_auto_translation", False)),
+    )
+
+
+def traducao_fora_do_alvo(idioma: Any, *, bilingue: bool, alvo: str) -> bool:
+    """Bilíngue cuja tradução não é o alvo (ex.: es+en com alvo pt)."""
+    original, traducao = idiomas_original_traducao(idioma)
+    return bool(bilingue and alvo and traducao and traducao != alvo and original != alvo)
+
+
+def precisa_upgrade_idioma(
+    idioma: Any,
+    *,
+    bilingue: bool,
+    automatica: bool,
+    settings: Any,
+) -> bool:
+    """Existente abaixo do topo da hierarquia: vale buscar upgrade.
+
+    Monolíngue fora do alvo, bilíngue fora do alvo (es+en) e alvo
+    automática (pode virar humana) precisam; alvo humana e original
+    já no alvo estão completos. Sem alvo explícito (vazio), nada.
+    """
+    alvo = alvo_traducao(settings)
+    if not alvo:
+        return False
+    original, traducao = idiomas_original_traducao(idioma)
+    if original == alvo:
+        return False
+    if bilingue and not traducao and not automatica:
+        # Bilíngue humana sem idioma declarado: não dá p/ provar que
+        # está fora do alvo; não busca nem rebaixa no escuro.
+        return False
+    return (
+        nivel_traducao(
+            idioma,
+            bilingue=bilingue,
+            automatica=automatica,
+            alvo=alvo,
+            automatica_opt_in=bool(getattr(settings, "lyrics_auto_translation", False)),
+        )
+        < 5
+    )
+
+
 def tem_sincronia(texto: Any) -> bool:
     """Texto LRC traz marca de tempo (``[mm:ss.xx]``) em alguma linha?"""
     return any(_LRC_LINE.match(linha.strip()) for linha in str(texto or "").splitlines())
@@ -1033,14 +1141,14 @@ def opcoes_de_settings(settings: Any) -> Any:
         opcoes = OpcoesLetra(
             lyrics_providers=provedores,
             lyrics_word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
-            lyrics_translation_lang=str(getattr(settings, "lyrics_translation_lang", "pt") or ""),
+            lyrics_translation_lang=str(getattr(settings, "lyrics_translation_lang", "pt-BR") or ""),
             **kwargs,
         )
     except TypeError:  # núcleo antigo sem formato/local: atributo à parte
         opcoes = OpcoesLetra(
             lyrics_providers=provedores,
             lyrics_word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
-            lyrics_translation_lang=str(getattr(settings, "lyrics_translation_lang", "pt") or ""),
+            lyrics_translation_lang=str(getattr(settings, "lyrics_translation_lang", "pt-BR") or ""),
         )
         for nome, valor in kwargs.items():
             try:
@@ -1335,6 +1443,8 @@ class BuscadorLetras:
         self.settings = settings
         self.http = http
         self._engine = engine
+        self._engine_injetada = engine is not None
+        self._engine_en: Any = None
         self._sessao: Any = None
         if proxy:
             self.proxy = proxy
@@ -1353,7 +1463,35 @@ class BuscadorLetras:
             self._engine = _criar_engine(self.settings, session=self._sessao)
         return self._engine
 
+    def _engine_reserva_en(self) -> Any:
+        """Engine da cascata reserva fora do alvo (tradução EN humana).
+
+        Mesma configuração, só o alvo vira ``en`` e a automática
+        desliga (reserva é humana, nunca Google). Engine injetada
+        (teste/substituta) é reutilizada como está.
+        """
+        if self._engine_injetada:
+            return self._engine_ou_cria()
+        if self._engine_en is None:
+            import copy as _copy  # noqa: PLC0415
+
+            if self.settings is None:
+                settings_en: Any = types.SimpleNamespace(
+                    lyrics_translation_lang="en", lyrics_auto_translation=False
+                )
+            else:
+                settings_en = _copy.copy(self.settings)
+                settings_en.lyrics_translation_lang = "en"
+                settings_en.lyrics_auto_translation = False
+            if self.proxy and self._sessao is None:
+                self._sessao = sessao_com_proxy(self.proxy)
+            self._engine_en = _criar_engine(settings_en, session=self._sessao)
+        return self._engine_en
+
     def fechar(self) -> None:
+        if self._engine_en is not None and self._engine_en is not self._engine:
+            self._engine_en.close()
+        self._engine_en = None
         if self._engine is not None:
             self._engine.close()
             self._engine = None
@@ -1404,92 +1542,136 @@ class BuscadorLetras:
                 ResultadoLetra(plain_tidal, lrc, "Tidal" if plain_tidal or lrc else ""),
                 word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
             )  # idioma: a API do Tidal não o informa (unknown)
-        candidata = None
-        try:
-            engine = self._engine_ou_cria()
-            # Engine substituta/antiga sem on_provider: mesma busca,
-            # sem repetir a cascata por TypeError interno dela.
-            import inspect as _inspect  # noqa: PLC0415
 
-            try:
-                parametros = _inspect.signature(engine.buscar).parameters
-                aceita_provedor = "on_provider" in parametros or any(
-                    parametro.kind is _inspect.Parameter.VAR_POSITIONAL for parametro in parametros.values()
-                )
-            except (TypeError, ValueError):  # pragma: no cover
-                aceita_provedor = False
-            # UPC só p/ engine que aceita (a nossa e substitutas novas);
-            # engine antiga/substituta sem o parâmetro busca como antes.
-            aceita_upc = "upc" in parametros or any(
-                parametro.kind is _inspect.Parameter.VAR_KEYWORD for parametro in parametros.values()
-            )
-            extras_busca: dict[str, Any] = {"upc": upc} if aceita_upc and upc else {}
-            if forcar and "forcar" in parametros:
-                extras_busca["forcar"] = True
-            if aceita_provedor:
-                candidata = await asyncio.to_thread(
-                    engine.buscar, data, artist, title, album, isrc, duration, on_provider, **extras_busca
-                )
-            else:
-                candidata = await asyncio.to_thread(
-                    engine.buscar, data, artist, title, album, isrc, duration, **extras_busca
-                )
-        except Exception as exc:  # cascata opcional: cai para a reserva
-            logger.debug("cascata de letras indisponível para %s - %s: %s", artist, title, exc)
-        if (
-            candidata is not None
-            and candidata.text
-            and not duracao_cabe(
-                candidata.text,
-                duration,
-                next(
-                    (
-                        getattr(candidata, nome, None)
-                        for nome in ("duration", "duracao", "track_duration", "length")
-                        if getattr(candidata, nome, None)
-                    ),
-                    None,
-                ),
-            )
-        ):
-            # Duração divergente da faixa (outra versão): a candidata
-            # não vence como certa; segue p/ Tidal/reserva validados.
-            logger.debug(
-                "candidata %s rejeitada por duração divergente: %s - %s",
-                getattr(candidata, "source", ""),
-                artist,
-                title,
-            )
+        async def _rodar_cascata(criar_engine: Any, *, notificar: bool = True) -> Optional[ResultadoLetra]:
             candidata = None
-        if candidata is not None and candidata.text:
-            # Candidata sem sincronia da cascata é letra plana, não
-            # LRC: sem isto o texto plano entrava como "sincronizado"
-            # e escapava do only_synced_lyrics (padrão ligado).
-            sincronizada = bool(getattr(candidata, "synchronized", True)) and bool(
-                synced_lyrics({"subtitles": candidata.text})
-            )
-            # Bilíngue: a plana deriva da candidata (com a tradução), não
-            # do texto plano original do Tidal -- UNSYNCEDLYRICS também
-            # tem que mostrar a tradução que o COMMENT anuncia.
-            plain = (
-                str(candidata.text).strip()
-                if not sincronizada
-                else plain_lyrics({"subtitles": candidata.text})
-                if getattr(candidata, "bilingual", False)
-                else plain_tidal or plain_lyrics({"subtitles": candidata.text})
-            )
-            return _completar_resultado(
-                ResultadoLetra(
-                    plain,
-                    candidata.text if sincronizada else None,
-                    candidata.source,
-                    language=str(getattr(candidata, "language", "") or "unknown"),
-                    bilingual=bool(getattr(candidata, "bilingual", False)),
-                    traducao_automatica=candidata_traducao_automatica(candidata),
-                ),
-                getattr(candidata, "estruturada", None) if sincronizada else None,
-                word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
-            )
+            try:
+                engine = criar_engine()
+                # Engine substituta/antiga sem on_provider: mesma busca,
+                # sem repetir a cascata por TypeError interno dela.
+                import inspect as _inspect  # noqa: PLC0415
+
+                try:
+                    parametros = _inspect.signature(engine.buscar).parameters
+                    aceita_provedor = "on_provider" in parametros or any(
+                        parametro.kind is _inspect.Parameter.VAR_POSITIONAL
+                        for parametro in parametros.values()
+                    )
+                except (TypeError, ValueError):  # pragma: no cover
+                    aceita_provedor = False
+                # UPC só p/ engine que aceita (a nossa e substitutas novas);
+                # engine antiga/substituta sem o parâmetro busca como antes.
+                aceita_upc = "upc" in parametros or any(
+                    parametro.kind is _inspect.Parameter.VAR_KEYWORD for parametro in parametros.values()
+                )
+                extras_busca: dict[str, Any] = {"upc": upc} if aceita_upc and upc else {}
+                if forcar and "forcar" in parametros:
+                    extras_busca["forcar"] = True
+                if aceita_provedor:
+                    candidata = await asyncio.to_thread(
+                        engine.buscar,
+                        data,
+                        artist,
+                        title,
+                        album,
+                        isrc,
+                        duration,
+                        on_provider if notificar else None,
+                        **extras_busca,
+                    )
+                else:
+                    candidata = await asyncio.to_thread(
+                        engine.buscar, data, artist, title, album, isrc, duration, **extras_busca
+                    )
+            except Exception as exc:  # cascata opcional: cai para a reserva
+                logger.debug("cascata de letras indisponível para %s - %s: %s", artist, title, exc)
+            if (
+                candidata is not None
+                and candidata.text
+                and not duracao_cabe(
+                    candidata.text,
+                    duration,
+                    next(
+                        (
+                            getattr(candidata, nome, None)
+                            for nome in ("duration", "duracao", "track_duration", "length")
+                            if getattr(candidata, nome, None)
+                        ),
+                        None,
+                    ),
+                )
+            ):
+                # Duração divergente da faixa (outra versão): a candidata
+                # não vence como certa; segue p/ Tidal/reserva validados.
+                logger.debug(
+                    "candidata %s rejeitada por duração divergente: %s - %s",
+                    getattr(candidata, "source", ""),
+                    artist,
+                    title,
+                )
+                candidata = None
+            if candidata is not None and candidata.text:
+                # Candidata sem sincronia da cascata é letra plana, não
+                # LRC: sem isto o texto plano entrava como "sincronizado"
+                # e escapava do only_synced_lyrics (padrão ligado).
+                sincronizada = bool(getattr(candidata, "synchronized", True)) and bool(
+                    synced_lyrics({"subtitles": candidata.text})
+                )
+                # Bilíngue: a plana deriva da candidata (com a tradução), não
+                # do texto plano original do Tidal -- UNSYNCEDLYRICS também
+                # tem que mostrar a tradução que o COMMENT anuncia.
+                plain = (
+                    str(candidata.text).strip()
+                    if not sincronizada
+                    else plain_lyrics({"subtitles": candidata.text})
+                    if getattr(candidata, "bilingual", False)
+                    else plain_tidal or plain_lyrics({"subtitles": candidata.text})
+                )
+                return _completar_resultado(
+                    ResultadoLetra(
+                        plain,
+                        candidata.text if sincronizada else None,
+                        candidata.source,
+                        language=str(getattr(candidata, "language", "") or "unknown"),
+                        bilingual=bool(getattr(candidata, "bilingual", False)),
+                        traducao_automatica=candidata_traducao_automatica(candidata),
+                    ),
+                    getattr(candidata, "estruturada", None) if sincronizada else None,
+                    word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+                )
+            return None
+
+        resultado = await _rodar_cascata(self._engine_ou_cria)
+        # Hierarquia de tradução: alvo humana > alvo automática
+        # opt-in > EN humana > monolíngue. A cascata do alvo não
+        # entrega EN humana; sem alvo humano/automática opt-in, a
+        # cascata reserva fora do alvo (alvo=en, automática desligada)
+        # procura a EN humana e só ela substitui o resultado do alvo.
+        alvo = alvo_traducao(self.settings)
+        nivel_atual = nivel_resultado(resultado, self.settings) if resultado is not None else -1
+        original_atual, _trad_atual = idiomas_original_traducao(
+            getattr(resultado, "language", "") if resultado is not None else ""
+        )
+        if alvo not in ("", "en") and nivel_atual < 3 and original_atual not in ("en", alvo):
+            try:
+                # Reserva silenciosa: provedor repetido não vira etapa nova.
+                reserva_en = await _rodar_cascata(self._engine_reserva_en, notificar=False)
+            except Exception as exc:  # reserva opcional: fica o do alvo
+                logger.debug("cascata reserva EN indisponível para %s - %s: %s", artist, title, exc)
+                reserva_en = None
+            if reserva_en is not None:
+                original_en, traducao_en = idiomas_original_traducao(reserva_en.language)
+                if (
+                    reserva_en.bilingual
+                    and not reserva_en.traducao_automatica
+                    and traducao_en == "en"
+                    and original_en not in ("", "en")
+                    and nivel_resultado(reserva_en, self.settings) > nivel_atual
+                    and (not so_sincronizada(self.settings) or tem_sincronia(reserva_en.lrc or ""))
+                ):
+                    return reserva_en
+        if resultado is not None:
+            return resultado
         lrc_tidal = synced_lyrics(data) if permite("tidal") else None
         if lrc_tidal and not duracao_cabe(lrc_tidal, duration):
             lrc_tidal = None

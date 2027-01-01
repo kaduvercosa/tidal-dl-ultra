@@ -168,7 +168,7 @@ def test_opcoes_com_slots_sem_campo_nao_quebra(monkeypatch):
 
     monkeypatch.setattr(provedores, "OpcoesLetra", OpcoesAntiga)
     opcoes = ly.opcoes_de_settings(TidalDLSettings(lyrics_auto_translation=True))
-    assert opcoes.lyrics_translation_lang == "pt"  # sem o recurso, sem erro
+    assert opcoes.lyrics_translation_lang == "pt-BR"  # padrão novo, sem erro
 
 
 def test_candidata_automatica_marca_resultado_e_comentario():

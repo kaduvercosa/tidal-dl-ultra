@@ -264,6 +264,16 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
     ChaveConfig(
         "continuous_track_numbers", "bool", "false", descricao="TRACKNUMBER seguido 1..N em multi-disco"
     ),
+    # Padrão deste programa é pt-BR (a tabela comum do núcleo diz
+    # "pt"): chave ausente lê pt-BR e completar grava pt-BR; valor
+    # explícito no config.ini (pt, pt-PT, es, vazio = sem tradução)
+    # é escolha do usuário e fica como está.
+    ChaveConfig(
+        "lyrics_translation_lang",
+        "texto",
+        "pt-BR",
+        descricao="idioma alvo da tradução da letra (padrão pt-BR; vazio = sem tradução)",
+    ),
     ChaveConfig(
         "only_synced_lyrics",
         "bool",
@@ -374,7 +384,13 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
 # Extras locais com o mesmo nome/padrão que a tabela comum do núcleo
 # pode passar a trazer (feature detection sem duplicar a chave).
 _EXTRAS_QUE_O_NUCLEO_PODE_TRAZER = frozenset(
-    {"only_synced_lyrics", "trash_auto_clean", "trash_retention_days", "trash_max_size_mb"}
+    {
+        "only_synced_lyrics",
+        "trash_auto_clean",
+        "trash_retention_days",
+        "trash_max_size_mb",
+        "lyrics_translation_lang",
+    }
 )
 
 
@@ -603,7 +619,7 @@ class TidalDLSettings:
     lyrics_fallback: bool = True  # cascata do ultra-core quando o Tidal não tem letra sincronizada
     lyrics_providers: str = ""  # fontes da cascata separadas por vírgula; "" = todas
     lyrics_word_sync: bool = False  # sincronização por palavra quando a fonte oferece
-    lyrics_translation_lang: str = "pt"  # idioma da tradução bilíngue; "" = sem tradução
+    lyrics_translation_lang: str = "pt-BR"  # idioma alvo da tradução; "" explícito = sem tradução
     # Opt-in desligado por padrão: Google Tradutor web não oficial, linhas
     # da letra enviadas ao Google, só sem tradução humana (motor no núcleo).
     lyrics_auto_translation: bool = False

@@ -126,4 +126,10 @@ clicável como um só, em terminal estreito ou largo.
 
 > Desempenho (2026-12-23, na 0.6.0): leitura em sessão única (um parse por arquivo), progresso append-only com resume após crash e varreduras em lote/inventário único — mesmo comportamento e mesma saída, menos releituras em bibliotecas grandes.
 
+> Na master não lançada, o `tags` sinaliza no bloco tradução bilíngue
+> fora do idioma alvo (ex.: es+en com alvo pt-BR, padrão quando
+> `lyrics_translation_lang` está ausente) e orienta rodar
+> `tidal-dl lyrics`, sem alterar a letra; quem faz o upgrade é o
+> `lyrics` (hierarquia PT humana > PT automática opt-in > EN humana).
+
 > Letras na 0.6.1 publicada no PyPI: `lyrics_format` (`lrc|ttml|ambos`) × `lyrics_location` (`embutida|arquivo|ambos`), padrão `lrc + embutida`; o `tags` acrescenta só os derivados que faltam (campo `LYRICS-<LANG>`, `LYRICS_TTML`, `.lrc`/`.ttml`) sem apagar valor existente, com dry-run e undo cobrindo sidecars. TTML é opcional e não desloca a principal LRC intercalada.

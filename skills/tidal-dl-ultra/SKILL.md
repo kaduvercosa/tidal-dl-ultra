@@ -112,6 +112,11 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   linha no padrão (`lyrics_word_sync=false` remove `<mm:ss.xx>`); campo/TTML/
   sidecar convertem localmente, monolíngue sobe bilíngue, `--force` pareia
   timestamps diferentes por ordem inequívoca, `ttml`/`ambos` preservados.
+- **Prioridade PT (master não lançada):** `lyrics_translation_lang` ausente
+  = `pt-BR` (explícita preservada); hierarquia alvo humana > alvo
+  automática opt-in > EN humana > monolíngue, com cascata reserva EN fora
+  do alvo; es+en faz upgrade no `lyrics`/download, `--force` não rebaixa
+  de nível e o `tags` sinaliza tradução fora do alvo sem mexer na letra.
 
 ## Validar
 
