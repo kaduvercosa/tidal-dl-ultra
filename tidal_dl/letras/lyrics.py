@@ -653,7 +653,7 @@ def tem_sincronia_palavra(texto: Any) -> bool:
     return bool(_SINCRONIA_PALAVRA.search(str(texto or "")))
 
 
-def _linhas_lrc(texto: Any) -> list[tuple[int, str]]:
+def _linhas_lrc(texto: Any, *, aplicar_deslocamento: bool = True) -> list[tuple[int, str]]:
     """``[(ms, texto)]`` das linhas sincronizadas úteis do LRC."""
     linhas: list[tuple[int, str]] = []
     deslocamento = 0
@@ -667,7 +667,9 @@ def _linhas_lrc(texto: Any) -> list[tuple[int, str]]:
             continue
         fracao = (marca.group(3) or "0").ljust(3, "0")[:3]
         ms = int(marca.group(1)) * 60000 + int(marca.group(2)) * 1000 + int(fracao)
-        linhas.append((max(0, ms + deslocamento), marca.group(4).strip()))
+        if aplicar_deslocamento:
+            ms = max(0, ms + deslocamento)
+        linhas.append((ms, marca.group(4).strip()))
     return linhas
 
 
@@ -679,7 +681,10 @@ def principal_bilingue_intercalada(texto: Any) -> bool:
     ainda precisa ser convertida, mesmo declarada bilíngue.
     """
     grupos: dict[int, int] = {}
-    for ms, _texto in _linhas_lrc(texto):
+    # A detecção de tradução deve comparar tempos escritos no LRC.
+    # O offset é uma correção global, e o clamp em zero não pode fazer
+    # duas linhas monolíngues de instantes distintos parecerem pareadas.
+    for ms, _texto in _linhas_lrc(texto, aplicar_deslocamento=False):
         grupos[ms] = grupos.get(ms, 0) + 1
     return bool(grupos) and any(n == 2 for n in grupos.values()) and all(n <= 2 for n in grupos.values())
 
