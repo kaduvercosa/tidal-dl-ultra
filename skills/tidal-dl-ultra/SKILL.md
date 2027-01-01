@@ -97,7 +97,13 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   fora do loop, linha viva só após 5 s sem bloco
   (etapa/provedor/tempo/teto, some no bloco, sem permanente),
   quiet/Atalho/JSON limpos, atenção amarela sem ID/capa não achada e
-  resumo sem Álbuns/API/Gênero/Campos/Capas.
+  resumo sem Álbuns/API/Gênero/Campos/Capas. Pergunta de modo
+  (tags e capas/só tags/só capas) só em TTY sem flag e com capa
+  pesquisável: quiet/dry-run/offline/report/JSON/Atalho não
+  perguntam, offline/sem login não oferece só-capas sem API, Enter é
+  o único padrão vazio, inválida repergunta, Ctrl+C/EOF cancelam sem
+  gravar, vigia desligado durante a pergunta e só depois dela;
+  só-capas preserva tags salvo COMMENT da capa, ordem por álbum.
 - **Canário** igual ao do qobuz, sem pedir `user_id`/`access_token`:
   caminho padrão sem conta nem secrets de sessão, camada com sessão
   opcional que pula sem sessão; nunca imprimir token.
