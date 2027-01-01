@@ -733,7 +733,7 @@ def test_completar_faixas_existentes_limita_tasks_aos_workers(tmp_path, monkeypa
     monkeypatch.setattr(
         downloader, "_existing", lambda _pasta, _base, track_id, *_a: f"/music/{track_id}.flac"
     )
-    monkeypatch.setattr(downloader, "_faltas_existente", lambda _path: ["capa"])
+    monkeypatch.setattr(downloader, "_faltas_existente", lambda _path, *_a: ["capa"])
     ativos = 0
     max_ativos = 0
 

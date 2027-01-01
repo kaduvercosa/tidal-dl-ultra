@@ -96,6 +96,12 @@ def test_faixa_avulsa_capa_salva_apple_hq_antes_do_audio(tmp_path, monkeypatch, 
     assert out.index("Capa salva") < out.index("Baixando:")
     # Painel primeiro: a linha nunca sai antes dele.
     assert out.index("FAIXA") < out.index("Capa salva")
+    # Exatamente um branco entre a borda do painel e a capa salva:
+    # nem agarrada na caixa, nem respiro duplo.
+    linhas = out.splitlines()
+    capa = next(i for i, linha in enumerate(linhas) if "Capa salva" in linha)
+    fim = max(i for i, linha in enumerate(linhas[:capa]) if linha.startswith("╰"))
+    assert capa == fim + 2 and not linhas[fim + 1].strip()
 
 
 def test_album_sem_cover_sol_so_embutida_nomeia_origem(tmp_path, capsys):

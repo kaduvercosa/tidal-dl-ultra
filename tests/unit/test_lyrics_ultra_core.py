@@ -184,3 +184,65 @@ def test_engine_sem_bilingue_entrega_reserva_do_tidal(monkeypatch):
     )
     assert candidata.source == "Tidal"
     engine.close()
+
+
+def test_overrides_da_engine_aceitam_assinatura_do_nucleo():
+    """Override divergente quebra a cascata (mesma classe do qobuz).
+
+    O núcleo chama os métodos pelo nome/posição da assinatura dele
+    (``_provedor_pode_melhorar(provider, teto, tipo, forcar, classe)``,
+    ``_deliver(..., lyrics_separate_translation=, forcar=)``): todo
+    override da subclasse tem de aceitar todos os parâmetros da base
+    instalada (ou ``**kwargs``). ``__init__`` é a exceção declarada:
+    só ``_criar_engine`` o chama, com as opções do tidal.
+    """
+    import inspect
+
+    from ultra_core.letras.engine import LyricsEngine
+
+    engine = ly._criar_engine(TidalDLSettings(), session=object())
+    try:
+        for nome, metodo in vars(type(engine)).items():
+            if nome == "__init__" or nome not in vars(LyricsEngine):
+                continue
+            if not callable(metodo):
+                continue
+            parametros = inspect.signature(metodo).parameters
+            if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parametros.values()):
+                continue
+            da_base = set(inspect.signature(getattr(LyricsEngine, nome)).parameters)
+            assert da_base <= set(parametros), f"{nome}: faltam {da_base - set(parametros)}"
+        # _provedor_pode_melhorar não é override: herdado, assinatura nova.
+        assert "_provedor_pode_melhorar" not in vars(type(engine))
+        # Núcleo publicado antigo ainda sem ``classe``: chama só com
+        # os parâmetros que a base instalada declara.
+        args = ("_provider_tidal", 5, "", False, None)
+        n = len(inspect.signature(LyricsEngine._provedor_pode_melhorar).parameters) - 1
+        assert engine._provedor_pode_melhorar(*args[:n])
+    finally:
+        engine.close()
+
+
+def test_deliver_aceita_kwargs_do_nucleo_novo():
+    """Entrega do núcleo novo passa layout/force por nome: sem TypeError."""
+    engine = ly._criar_engine(TidalDLSettings(), session=object())
+    try:
+        candidata = _candidata()
+        resultado = {}
+        ok = engine._deliver(
+            "",
+            candidata,
+            resultado,
+            True,
+            False,
+            False,
+            save_ttml=False,
+            destinos=None,
+            lyrics_separate_translation=True,
+            forcar=True,
+        )
+        assert ok and resultado["success"] and resultado["source"] == "LRCLIB"
+        assert resultado["lyrics_separate_translation"] is True
+        assert engine.candidata is candidata
+    finally:
+        engine.close()

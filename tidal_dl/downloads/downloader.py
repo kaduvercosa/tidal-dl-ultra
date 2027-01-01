@@ -164,6 +164,23 @@ AUDIO_EXTENSIONS = (".flac", ".m4a", ".mp3")
 # Falta do existente completado: TITLESORT/ALBUMSORT ausente/errado/
 # legado (cópia exata de TITLE/ALBUM é o certo; ver metadata).
 FALTA_ORDENACAO = "ordenação desatualizada"
+# Tag essencial ausente/vazia (TITLE/ARTIST/ALBUM/...): existente não
+# prova completude; completa do modelo, sem rebaixar o áudio.
+FALTA_TAGS = "sem tags"
+# (chave, toggle --no-<nome>-tag) das tags essenciais do existente.
+_TAGS_ESSENCIAIS = (
+    ("TITLE", "track_title"),
+    ("ARTIST", "track_artist"),
+    ("ALBUM", "album_title"),
+    ("ALBUMARTIST", "album_artist"),
+    ("TRACKNUMBER", "track_number"),
+    ("TRACKTOTAL", "track_total"),
+    ("DISCNUMBER", "disc_number"),
+    ("DATE", "release_date"),
+    ("ISRC", "isrc"),
+    ("BARCODE", "upc"),
+    ("GENRE", "genre"),
+)
 FFMPEG_TIMEOUT = 120
 
 # Capa Apple HQ (lote 5, igual ao qobuz): cascata de tamanhos do CDN da
@@ -1174,6 +1191,44 @@ def _arquivo_e_da_faixa(caminho: str, track_id: Any) -> bool:
     except Exception:
         return False
     return any(str(valor) == str(track_id) for valor in valores)
+
+
+def _rank_qualidade_existente(caminho: str) -> Optional[int]:
+    """Tier aproximado do arquivo existente (probe), p/ upgrade.
+
+    AAC 320=1, AAC menor=0, FLAC 16=2, FLAC 24=4. Atmos/desconhecida
+    devolve None: sem prova, nunca rebaixa à toa.
+    """
+    try:
+        qualidade = sondar_qualidade(caminho)
+    except Exception:
+        return None
+    if qualidade is None or not qualidade.conhecida or qualidade.atmos:
+        return None
+    if qualidade.formato == "AAC":
+        return 1 if (qualidade.bitrate_kbps or 0) >= 256 else 0
+    if qualidade.formato == "FLAC" or qualidade.bits:
+        return 4 if (qualidade.bits or 0) > 16 else 2
+    return None
+
+
+def _precisa_upgrade_qualidade(track: Any, album: Any, caminho: str, pedido: int) -> bool:
+    """Existente abaixo do pedido E do catálogo anunciado: upgrade.
+
+    Sem catálogo maior que o existente, rebaixar só entregaria o
+    mesmo tier de novo (à toa, em loop a cada rodada): fica como
+    está e ``--force`` continua sendo a sondagem expressa.
+    """
+    catalogo = [
+        QUALITY_BY_NAME.get(str(getattr(fonte, "audio_quality", "") or "").upper())
+        for fonte in (track, album)
+    ]
+    catalogo = [rank for rank in catalogo if rank is not None]
+    if not catalogo:
+        return False
+    alvo = min(int(pedido), max(catalogo))
+    atual = _rank_qualidade_existente(caminho)
+    return atual is not None and atual < alvo
 
 
 class Downloader:
@@ -4402,7 +4457,7 @@ class Downloader:
         with contextlib.suppress(Exception):
             self._letras.fechar()
 
-    def _faltas_existente(self, caminho: str) -> list[str]:
+    def _faltas_existente(self, caminho: str, track: Any = None, album: Any = None) -> list[str]:
         """O que falta num existente p/ estar completo (capa/letra/ordenação).
 
         Só o que a configuração pede, por destino: capa embutida com
@@ -4429,6 +4484,28 @@ class Downloader:
         plano_sort, remover_sort = metadata.plano_ordenacao_existente(caminho, self.settings, aberto.audio)
         if plano_sort or remover_sort:
             _add(FALTA_ORDENACAO)
+        # Tags essenciais ausentes/vazias: só é falta o que a fonte
+        # (faixa/álbum) tem p/ completar e o toggle não desligou --
+        # sem fonte conhecida, só o núcleo (título/artista/álbum/nº).
+        fontes_tags = None
+        if track is not None and album is not None:
+            try:
+                fontes_tags = metadata.build_tags(
+                    track, album, None, settings=self.settings, incluir_comentario=False
+                )
+            except Exception:
+                fontes_tags = None
+        for chave, toggle in _TAGS_ESSENCIAIS:
+            if getattr(self.settings, f"no_{toggle}_tag", False):
+                continue
+            if fontes_tags is not None and chave not in fontes_tags:
+                continue
+            if fontes_tags is None and chave not in ("TITLE", "ARTIST", "ALBUM", "TRACKNUMBER"):
+                continue
+            valor = str(aberto.primeiro(chave) or "").strip()
+            if not valor or valor == "0":
+                _add(FALTA_TAGS)
+                break
         if self.settings.embed_art and not aberto.capas:
             _add("sem capa embutida")
         if self.settings.lyrics:
@@ -4560,7 +4637,7 @@ class Downloader:
         """
         trava = self._completar_locks.setdefault(os.path.realpath(caminho), asyncio.Lock())
         async with trava:
-            faltas_agora = self._faltas_existente(caminho)
+            faltas_agora = self._faltas_existente(caminho, track, album)
             if not faltas_agora:
                 return [], []
             return await self._completar_existente_travado(
@@ -4595,8 +4672,9 @@ class Downloader:
         """
         quer_capa = "sem capa embutida" in faltas
         quer_ordenacao = FALTA_ORDENACAO in faltas
-        quer_letra = any(f not in ("sem capa embutida", FALTA_ORDENACAO) for f in faltas)
-        if not quer_capa and not quer_letra and not quer_ordenacao:
+        quer_tags = FALTA_TAGS in faltas
+        quer_letra = any(f not in ("sem capa embutida", FALTA_ORDENACAO, FALTA_TAGS) for f in faltas)
+        if not quer_capa and not quer_letra and not quer_ordenacao and not quer_tags:
             return [], list(faltas)
 
         async def _buscar_capa() -> tuple:
@@ -4701,6 +4779,21 @@ class Downloader:
                 caminho, self.settings, aberto.audio
             )
             sort_gravado = False
+            # Tags essenciais que faltam, do modelo (sem stream: nada
+            # de COMMENT/qualidade inventada). Só preenche ausente/
+            # vazio: valor presente (inclusive personalizado) fica.
+            novas_tags: dict[str, Any] = {}
+            if quer_tags:
+                try:
+                    do_modelo = metadata.build_tags(
+                        track, album, None, settings=self.settings, incluir_comentario=False
+                    )
+                except Exception:
+                    do_modelo = {}
+                for chave, _toggle in _TAGS_ESSENCIAIS:
+                    if chave in do_modelo and not str(aberto.primeiro(chave) or "").strip():
+                        novas_tags[chave] = do_modelo[chave]
+            tags_gravadas = False
             letra_atual = str(aberto.primeiro("LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS") or "")
             ttml_atual = str(aberto.primeiro("LYRICS_TTML") or "")
             bilingue_atual = str(aberto.primeiro("LYRICS_BILINGUAL") or "") in ("1", "true", "True")
@@ -4728,6 +4821,7 @@ class Downloader:
                                     capa=capa_origem or COVER_SOURCE_TIDAL,
                                     capa_embutida=tamanho,
                                 ),
+                                **novas_tags,
                                 **plano_sort,
                             },
                             capa=capa_bytes,
@@ -4738,23 +4832,27 @@ class Downloader:
                         )
                         completadas.append("capa")
                         sort_gravado = bool(plano_sort or remover_sort)
+                        tags_gravadas = bool(novas_tags)
                     except Exception:
                         logger.debug("completar existente: capa não gravou", exc_info=True)
-            if (plano_sort or remover_sort) and not sort_gravado:
+            if (plano_sort or remover_sort or novas_tags) and not (sort_gravado and tags_gravadas):
                 try:
                     from ultra_core.tags import OpcoesTags
 
                     metadata.gravar_tags_com_ordenacao(
                         caminho,
-                        dict(plano_sort),
+                        {**novas_tags, **plano_sort},
                         capa=None,
                         opcoes=OpcoesTags(remover_chaves=remover_sort, aplicar_link_tags=False),
                         vocabulario=metadata.vocabulario_tidal(),
                     )
                     sort_gravado = True
+                    tags_gravadas = bool(novas_tags)
                 except Exception:
                     logger.debug("completar existente: ordenação não gravou", exc_info=True)
-            if sort_gravado:
+            if tags_gravadas:
+                completadas.append("tags")
+            if sort_gravado and (plano_sort or remover_sort):
                 completadas.append("ordenação")
             if quer_letra:
                 destinos = lyr.destinos_de_settings(self.settings)
@@ -5022,7 +5120,7 @@ class Downloader:
                     completadas.append("letra")
             # Restantes relidos do disco (capa/letra/ordenação):
             # gravar um destino não apaga a falta do outro (devin #181).
-            return completadas, self._faltas_existente(caminho)
+            return completadas, self._faltas_existente(caminho, track, album)
 
         def _ler_texto(caminho_texto: str) -> str:
             try:
@@ -5041,6 +5139,18 @@ class Downloader:
             logger.debug("completar existente falhou", exc_info=True)
             return [], list(faltas)
 
+    def _album_tem_upgrade(self, album: Album, tracks: list, pasta: str, pedido: int) -> bool:
+        """Alguma faixa existente abaixo do pedido/catálogo (upgrade)?"""
+        multi = album.number_of_volumes > 1
+        for track in tracks:
+            base = self.track_basename(track, album, multi_disc=multi)
+            caminho = self._existing(
+                self._pasta_faixa(pasta, track, multi), base, track.id, getattr(track, "isrc", None)
+            )
+            if caminho and _precisa_upgrade_qualidade(track, album, caminho, pedido):
+                return True
+        return False
+
     async def _completar_existentes_album(self, album: Album, tracks: list, pasta: str) -> list[str]:
         """Completa capa/letra das faixas existentes do álbum (banco).
 
@@ -5054,7 +5164,7 @@ class Downloader:
                 self._pasta_faixa(pasta, track, multi), base, track.id, getattr(track, "isrc", None)
             )
             if caminho:
-                faltas = self._faltas_existente(caminho)
+                faltas = self._faltas_existente(caminho, track, album)
                 if faltas:
                     alvos.append((track, caminho, faltas))
         if not alvos:
@@ -5165,6 +5275,18 @@ class Downloader:
                 "scan", self._existing, folder, base, getattr(track, "id", None), getattr(track, "isrc", None)
             )
             existente_forcado = found if getattr(self.settings, "force_download", False) else None
+            existente_upgrade = None
+            rank_original = _rank_qualidade_existente(found) if found else None
+            if (
+                found
+                and not existente_forcado
+                and _precisa_upgrade_qualidade(track, album, found, requested_quality)
+            ):
+                # Existente abaixo do pedido e do catálogo: completa
+                # com upgrade (substitui no lugar, sem duplicar e
+                # preservando a letra, como o --force).
+                existente_forcado = existente_upgrade = found
+                ui.detail(f"└─ Estado  qualidade menor que a pedida: upgrade de {label}")
             if found and not existente_forcado:
                 if self.settings.verify_after_download and not await self._verificar_audio(found, label):
                     # Existente corrompido: guarda como .corrupt e baixa de novo.
@@ -5183,7 +5305,7 @@ class Downloader:
                     # agora (sem rebaixar) e o ramo Estado diz o desfecho
                     # em linha concisa.
                     ui.skip(f"Pulando: {label} (Já existe · {rotulo_qualidade_faixa(result)})")
-                    faltas = self._faltas_existente(found)
+                    faltas = self._faltas_existente(found, track, album)
                     if faltas:
                         completadas, restantes = await self._completar_existente(
                             track,
@@ -5269,6 +5391,32 @@ class Downloader:
                     on_fallback=on_fallback,
                     preferred_tier=DOLBY_ATMOS_TIER if atmos_catalogo else None,
                 )
+            if existente_upgrade:
+                rank_stream = QUALITY_BY_NAME.get((stream.quality or "").upper())
+                if rank_stream is not None and rank_original is not None and rank_stream <= rank_original:
+                    # Catálogo anunciou mais, a conta entregou igual/
+                    # pior: original fica (nunca substitui por pior),
+                    # completa capa/letra/tags e não transfere à toa.
+                    ui.detail("└─ Estado  upgrade sem melhora na conta: original mantido")
+                    result.success = result.skipped = True
+                    result.path = existente_upgrade
+                    qualidade_existente = garantir_qualidade(result)
+                    faltas = self._faltas_existente(existente_upgrade, track, album)
+                    if faltas:
+                        await self._completar_existente(
+                            track,
+                            album,
+                            existente_upgrade,
+                            faltas,
+                            capa_tarefa=capa_tarefa,
+                            cover=cover,
+                            cover_source=cover_source,
+                        )
+                    if renomear_qualidade:
+                        result.path = self._renomear_faixa_qualidade(
+                            track, album, existente_upgrade, qualidade_existente
+                        )
+                    return result
             if self.settings.lyrics:
 
                 async def buscar_letra() -> Any:
@@ -5555,9 +5703,41 @@ class Downloader:
                     await asyncio.shield(tarefa_pre)
             if numeracao_tarefa is not None:
                 numero_continuo, total_tag = await asyncio.shield(numeracao_tarefa)
-            if existente_forcado and not (lrc or lyrics_plain or lyrics_ttml):
-                # --force sem letra nova válida: a embutida existente
-                # acompanha o substituto (vazio nunca apaga).
+            tags_originais: dict[str, Any] = {}
+            if existente_upgrade:
+                # Upgrade não é --force: tags/capa do original
+                # acompanham o substituto (personalizado fica).
+                try:
+                    from ultra_core.tags import ler_tags as _ler_tags_originais
+
+                    tags_originais = await executores.rodar("scan", _ler_tags_originais, existente_upgrade)
+                    if not cover and self.settings.embed_art:
+                        capas = await executores.rodar("scan", metadata.capas_embutidas, existente_upgrade)
+                        if capas:
+                            cover = capas[0]
+                            cover_source = next(
+                                (
+                                    str(v)
+                                    for v in tags_originais.get(metadata.COVER_SOURCE_TAG, [])
+                                    if str(v).strip()
+                                ),
+                                cover_source or COVER_SOURCE_TIDAL,
+                            )
+                except Exception:
+                    logger.debug("Falha ao ler tags do original p/ upgrade", exc_info=True)
+            _bilingue_original = next(iter(tags_originais.get("LYRICS_BILINGUAL", [])), "") in (
+                "1",
+                "true",
+                "True",
+            )
+            if existente_forcado and (
+                not (lrc or lyrics_plain or lyrics_ttml)
+                or (existente_upgrade and _bilingue_original and not lyrics_bilingual)
+            ):
+                # --force sem letra nova válida (e upgrade cuja busca
+                # voltou monolíngue sobre bilíngue existente): a
+                # embutida existente acompanha (vazio nunca apaga,
+                # tradução não sai por monolíngue).
                 try:
                     from ultra_core.tags import ler_tags as _ler_tags_existentes
 
@@ -5651,12 +5831,44 @@ class Downloader:
                             settings=settings_pos,
                             comentario_existente=comentario_existente,
                         )
+                        if tags_originais:
+                            # Personalizado/presente do original vence
+                            # o modelo; técnico do áudio novo fica.
+                            _tecnicas = {
+                                "COMMENT",
+                                "COVER_SOURCE",
+                                "TIDALTRACKID",
+                                "TIDALALBUMID",
+                                "REPLAYGAIN_TRACK_GAIN",
+                                "REPLAYGAIN_TRACK_PEAK",
+                                "REPLAYGAIN_ALBUM_GAIN",
+                                "REPLAYGAIN_ALBUM_PEAK",
+                                "EXPLICIT",
+                                "RATING",
+                                "ITUNESADVISORY",
+                            }
+                            _desligados = metadata.campos_desligados(settings_pos)
+                            preservadas = {
+                                str(chave).upper(): valores
+                                for chave, valores in tags_originais.items()
+                                if valores
+                                and str(chave).upper() not in _tecnicas
+                                and str(chave).upper() not in _desligados
+                                and not str(chave).upper().startswith("LYRICS")
+                                and not str(chave).upper().endswith("_URL")
+                            }
+                            if preservadas:
+                                metadata.gravar_tags_com_ordenacao(
+                                    staged_audio,
+                                    preservadas,
+                                    vocabulario=metadata.vocabulario_tidal(),
+                                )
                     except ImportError:
                         sem_mutagen = True
                         falhas.append("falha ao gravar tags (mutagen não instalado; pip install mutagen)")
                     except Exception as exc:
                         falhas.append(f"falha ao gravar tags ({exc})")
-                if staged_lrc:
+                if staged_lrc and lrc:
                     try:
                         # .lrc do qobuz/núcleo: cabeçalho [by:]/[la:] e
                         # marcas normalizadas (a tag guarda o texto da fonte).
@@ -5668,7 +5880,7 @@ class Downloader:
                             )
                     except OSError as exc:
                         falhas.append(f"falha ao gravar .lrc ({exc})")
-                if staged_ttml:
+                if staged_ttml and lyrics_ttml.strip():
                     try:
                         with open(staged_ttml, "w", encoding="utf-8") as fh:
                             fh.write(lyrics_ttml if lyrics_ttml.endswith("\n") else lyrics_ttml + "\n")
@@ -5691,7 +5903,28 @@ class Downloader:
                 raise DownloadError(
                     "; ".join(falhas_pos) + " (staging descartado; rode de novo para retomar)"
                 )
+            if existente_upgrade and rank_original is not None:
+                rank_novo = _rank_qualidade_existente(staged_audio)
+                if rank_novo is not None and rank_novo <= rank_original:
+                    # Sondagem do staging não provou melhora: original
+                    # fica, staging sai, nada é substituído por pior.
+                    ui.detail("└─ Estado  upgrade sem melhora no arquivo: original mantido")
+                    remove_quiet(staged_audio)
+                    staged_audio = None
+                    result.success = result.skipped = True
+                    result.path = existente_upgrade
+                    garantir_qualidade(result)
+                    return result
 
+            # Sidecar reservado p/ letra nova que a preservação
+            # trocou por vazia não publica: o .lrc/.ttml existente
+            # (bilíngue) fica, nunca sai arquivo vazio por cima.
+            if staged_lrc and not lrc:
+                remove_quiet(staged_lrc)
+                staged_lrc = None
+            if staged_ttml and not lyrics_ttml.strip():
+                remove_quiet(staged_ttml)
+                staged_ttml = None
             await executores.rodar_concluindo(
                 "escrita",
                 lambda: _publish_track_files(
@@ -6561,6 +6794,15 @@ class Downloader:
             and not getattr(self.settings, "force_download", False)
         ):
             prev = await dbm.a_is_downloaded(self.db_path, album.id, "album", album_quality)
+            if (
+                prev is not None
+                and os.path.isdir(prev)
+                and self._album_tem_upgrade(album, tracks, prev, album_quality)
+            ):
+                # Banco diz pronto na qualidade pedida, mas o arquivo
+                # real está abaixo dela e do catálogo (entrega menor
+                # numa rodada antiga): segue p/ o upgrade por faixa.
+                prev = None
             if prev is not None:
                 # Álbum já no disco: só o canvas que falta entra (opt-in
                 # ligado depois, ou falha da rodada anterior), sem
@@ -6775,6 +7017,15 @@ class Downloader:
                 self._merged_results(itens, {}, anteriores, selecionado, work),
                 work,
             )
+            if retry_mode and work:
+                # Retry completa também quem já estava incompleto
+                # (capa/letra/tags), sem rebaixar: só a pendente baixa
+                # áudio. Dentro do trecho protegido: Ctrl+C aqui
+                # restaura [INCOMPLETE] e o retry acha de novo.
+                nao_selecionadas = [t for t in tracks if not selecionado("faixa", t)]
+                if nao_selecionadas:
+                    for linha in await self._completar_existentes_album(album, nao_selecionadas, work):
+                        ui.detail(f"└─ Estado  {linha}")
             # Arquivos auxiliares iguais aos do qobuz (lote 4): Tracklist.txt
             # e .report.json nascem na pasta de trabalho e acompanham o rename
             # p/ a pasta final/[INCOMPLETE]; o report.html sai a cada atualização.
@@ -7385,6 +7636,12 @@ class Downloader:
         track_quality = effective_quality(album, self.settings.quality)
         if self.db_path and not getattr(self.settings, "force_download", False):
             previous = await dbm.a_is_downloaded(self.db_path, track.id, "track", track_quality)
+            if (
+                previous
+                and os.path.isfile(previous)
+                and _precisa_upgrade_qualidade(track, album, previous, track_quality)
+            ):
+                previous = None
             if previous:
                 previous_is_file = await executores.rodar("scan", os.path.isfile, previous)
                 # Faixa já no disco: só o canvas que falta entra, na
@@ -7403,7 +7660,7 @@ class Downloader:
                     f"Pulando: {track.artist_names} - {titulo_exibicao_de(track)} (já existe: {previous})"
                 )
                 if previous_is_file:
-                    faltas = await executores.rodar("scan", self._faltas_existente, previous)
+                    faltas = await executores.rodar("scan", self._faltas_existente, previous, track, album)
                     if faltas:
                         completadas, restantes = await self._completar_existente(
                             track, album, previous, faltas
