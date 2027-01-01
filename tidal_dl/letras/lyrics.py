@@ -1364,18 +1364,29 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
 
         def _deliver(  # noqa: ANN001, ANN202
             self,
-            _file_path,
+            file_path,
             candidate,
             result,
             embed_lyrics=True,
             save_lrc=False,
-            _dry_run=False,
+            dry_run=False,
             save_ttml=False,
             destinos=None,
+            lyrics_separate_translation=None,
+            forcar=False,
         ):
             # Só captura: quem grava (tags/sidecars) é o fluxo do tidal.
-            # A assinatura acompanha o ultra-core >=0.10.6 (save_ttml/
-            # destinos); sem isso a entrega quebrava e a candidata sumia.
+            # A assinatura acompanha a do ultra-core (save_ttml/destinos
+            # e, no núcleo novo, lyrics_separate_translation/forcar,
+            # passados por nome na entrega); sem isso a entrega
+            # quebrava com TypeError e a candidata sumia. O layout em
+            # si quem aplica é o fluxo do tidal, pela configuração.
+            _ = (file_path, dry_run, forcar)
+            result["lyrics_separate_translation"] = bool(
+                lyrics_separate_translation
+                if lyrics_separate_translation is not None
+                else getattr(destinos, "traducao_separada", False)
+            )
             self.candidata = candidate
             result["synchronized"] = candidate.synchronized
             result["bilingual"] = candidate.bilingual

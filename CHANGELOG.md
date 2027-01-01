@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+- **Assinatura da engine de letras igual à do núcleo (sem publicar):**
+  auditoria dos overrides de `LyricsEngine` na subclasse do tidal
+  (mesma classe do bug do qobuz): `_provedor_pode_melhorar` é herdado
+  (sem override, aceita `provider, teto, tipo, forcar, classe`) e
+  `_inject_metadata` já era `*args/**kwargs`, mas o `_deliver` não
+  aceitava `lyrics_separate_translation`/`forcar`, que o núcleo novo
+  passa por nome na entrega -- `TypeError` capturado pela cascata e a
+  candidata sumia (letra perdida com o ultra-core editável). Agora a
+  assinatura acompanha a base inteira, com teste que confere todo
+  override contra a assinatura instalada. Capa conferida no mesmo
+  caminho: exatamente um branco entre o painel e `Capa salva`
+  (teste no caminho real da faixa avulsa, além do respiro 1/1 já
+  travado), sem mudança de tela.
+- **Existente incompleto completa tags e upgrade guardado (sem
+  publicar):** tag essencial ausente/vazia (TITLE/ARTIST/ALBUM/
+  ALBUMARTIST/TRACKNUMBER/TRACKTOTAL/DISCNUMBER/DATE/ISRC/BARCODE/
+  GENRE, respeitando os toggles `--no-*-tag` e só o que a fonte tem)
+  vira falta nomeada (`sem tags`) e completa do modelo sem rebaixar
+  o áudio, preservando valor presente/personalizado -- junto de
+  capa/letra/ordenação, no download, no álbum/faixa pelo banco e no
+  `retry` (que agora completa também quem já estava, só a pendente
+  baixa). Pasta `[INCOMPLETE]` reconhecida retoma, completa o
+  existente, renomeia p/ a final e não duplica (retry/force idem).
+  Existente abaixo da qualidade pedida E da anunciada no catálogo
+  faz upgrade substituindo no lugar (letra preservada, pasta
+  renomeada p/ a qualidade real); catálogo que não passa do
+  existente não rebaixa à toa em loop -- `--force` segue a sondagem
+  expressa.
 - **Layout da tradução juntas/separadas (sem publicar):**
   `lyrics_translation_layout = juntas` é o padrão (padrão de fato dos
   players): principal bilíngue intercalada no mesmo timestamp, sem

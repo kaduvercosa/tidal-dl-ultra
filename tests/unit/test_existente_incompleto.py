@@ -186,3 +186,128 @@ def test_completar_ttml_preserva_metadados_da_principal(tmp_path):
     assert tags.get("LYRICS_SOURCE") == ["Musixmatch"]
     assert tags.get("LYRICS_BILINGUAL") == ["1"]
     assert tags.get("LYRICS_LANG") == ["en+pt"]
+
+
+def test_tags_essenciais_faltando_completam_sem_rebaixar(tmp_path, capsys):
+    """TITLE/ALBUM/ARTIST/DATE/... apagados: falta nomeada e completada.
+
+    Sem pedir áudio de novo (``asked`` intacto), preservando tag
+    personalizada e valor presente; segunda rodada não falta nada.
+    """
+    from mutagen.flac import FLAC
+
+    sc = Scenario(tmp_path, tracks=1, og_cover=False, max_workers=1)
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    caminho = _arquivos(res.folder)[0]
+    audio = FLAC(caminho)
+    for chave in ("title", "album", "artist", "albumartist", "date", "tracknumber", "genre"):
+        audio.pop(chave, None)
+    audio["minha_nota"] = ["fica"]
+    audio.save()
+    dl = Downloader(sc.api, sc.settings, db_path=None)
+    assert dl._faltas_existente(caminho) == ["sem tags"]
+    pedidos = list(sc.asked)
+    res2 = asyncio.run(dl.download_album(10))
+    assert res2.ok and sc.asked == pedidos  # completou sem rebaixar
+    tags = ler_tags(caminho, vocabulario_tidal())
+    assert tags["TITLE"] == ["Song1"] and tags["ALBUM"] == ["Alb"]
+    assert tags["ARTIST"] and tags["DATE"] and tags["TRACKNUMBER"]
+    assert FLAC(caminho)["minha_nota"] == ["fica"]
+    assert dl._faltas_existente(caminho) == []
+    out = " ".join(capsys.readouterr().out.split())
+    assert "completado: tags" in out
+
+
+def test_incomplete_retoma_completa_existente_e_renomeia(tmp_path):
+    """[INCOMPLETE] reconhecido: só a pendente baixa, existente completa.
+
+    A faixa que já estava (sem capa/letra) é completada no lugar, a
+    que faltava baixa, a pasta perde o [INCOMPLETE] e nada duplica.
+    """
+    sc = Scenario(tmp_path, tracks=2, retries=1, lyrics=False, embed_art=False, og_cover=False, max_workers=1)
+    sc.forbidden = {(2, q) for q in ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")}
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert not res.ok and os.path.basename(res.folder).startswith("[INCOMPLETE] ")
+    sc.forbidden.clear()
+    sc.settings.lyrics = True
+    sc.settings.embed_art = True
+    pedidos_faixa1 = [a for a in sc.asked if a[0] == 1]
+    res2 = asyncio.run(sc.downloader().download_album(10))
+    assert res2.ok and not os.path.basename(res2.folder).startswith("[")
+    assert [a for a in sc.asked if a[0] == 1] == pedidos_faixa1  # sem rebaixar
+    arquivos = _arquivos(res2.folder)
+    assert len(arquivos) == 2
+    for caminho in arquivos:
+        assert capas_embutidas(caminho)
+        assert ler_tags(caminho, vocabulario_tidal()).get("LYRICS")
+    assert not os.path.exists(res.folder)
+    pastas = [nome for _raiz, nomes, _f in os.walk(sc.dir) for nome in nomes]
+    assert not any("[INCOMPLETE]" in nome or "[IN PROGRESS]" in nome for nome in pastas)
+
+
+def test_upgrade_qualidade_substitui_sem_duplicar(tmp_path):
+    """Existente 16-bit com pedido/catálogo Hi-Res: upgrade no lugar."""
+    sc = Scenario(tmp_path, tracks=1, og_cover=False, max_workers=1)
+    sc.settings.quality = 2
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok and "[FLAC 16" in os.path.basename(res.folder)
+    sc.settings.quality = 4
+    sc.asked.clear()
+    res2 = asyncio.run(sc.downloader().download_album(10))
+    assert res2.ok and sc.asked == [(1, "HI_RES_LOSSLESS")]
+    assert "[FLAC 24" in os.path.basename(res2.folder)
+    assert len(_arquivos(res2.folder)) == 1
+    assert not os.path.exists(res.folder)  # pasta antiga renomeada, sem duplicar
+    # Já no tier pedido: não rebaixa de novo.
+    sc.asked.clear()
+    res3 = asyncio.run(sc.downloader().download_album(10))
+    assert res3.skipped and sc.asked == []
+
+
+def test_sem_upgrade_quando_catalogo_nao_passa_do_existente(tmp_path):
+    """Pedido 4 em catálogo só-LOSSLESS: existente 16 fica, sem loop."""
+    sc = Scenario(tmp_path, tracks=1, og_cover=False, max_workers=1, quality="LOSSLESS")
+    sc.settings.quality = 2
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    sc.settings.quality = 4
+    sc.asked.clear()
+    dl = Downloader(sc.api, sc.settings, db_path=None)
+    res2 = asyncio.run(dl.download_album(10))
+    assert res2.ok and sc.asked == []
+
+
+def test_force_em_incomplete_sem_duplicar(tmp_path):
+    """--force sobre [INCOMPLETE]: substitui no lugar, pasta final única."""
+    sc = Scenario(tmp_path, tracks=2, retries=1, og_cover=False, max_workers=1)
+    sc.forbidden = {(2, q) for q in ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")}
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert not res.ok and "[INCOMPLETE]" in res.folder
+    sc.forbidden.clear()
+    sc.settings.force_download = True
+    res2 = asyncio.run(sc.downloader().download_album(10))
+    assert res2.ok and "[INCOMPLETE]" not in res2.folder
+    assert len(_arquivos(res2.folder)) == 2
+    assert not os.path.exists(res.folder)
+
+
+def test_retry_completa_existente_sem_rebaixar_nem_duplicar(tmp_path):
+    """Retry: pendente baixa, existente incompleta completa no lugar."""
+    sc = Scenario(tmp_path, tracks=2, retries=1, lyrics=False, embed_art=False, og_cover=False, max_workers=1)
+    sc.forbidden = {(2, q) for q in ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")}
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert not res.ok and "[INCOMPLETE]" in res.folder
+    sc.forbidden.clear()
+    sc.settings.lyrics = True
+    sc.settings.embed_art = True
+    pedidos_faixa1 = [a for a in sc.asked if a[0] == 1]
+    dl = sc.downloader()
+    res2 = asyncio.run(dl.download_album(10, only_track_ids={"2"}))
+    assert res2.ok and "[INCOMPLETE]" not in res2.folder
+    assert [a for a in sc.asked if a[0] == 1] == pedidos_faixa1
+    arquivos = _arquivos(res2.folder)
+    assert len(arquivos) == 2 and not os.path.exists(res.folder)
+    for caminho in arquivos:
+        assert capas_embutidas(caminho)
+        assert ler_tags(caminho, vocabulario_tidal()).get("LYRICS")

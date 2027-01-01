@@ -134,6 +134,14 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   `--force` migra com prova exata preservando alternativa/outro idioma/
   multivalor/word-sync só no campo; sem force não reescreve. Sem
   `UNSYNCEDLYRICS` novo; plano existente só sai com substituta sincronizada.
+- **Existente incompleto:** `[INCOMPLETE]` retoma e renomeia sem
+  duplicar; capa/letra/tags essenciais/ordenação completam sem
+  rebaixar (retry inclusive); upgrade só abaixo do pedido e do
+  catálogo, substituindo no lugar.
+- **Engine de letras:** override de `LyricsEngine` acompanha a
+  assinatura inteira do núcleo (`_deliver` inclusive
+  `lyrics_separate_translation`/`forcar`); divergente quebra a
+  entrega e a candidata some -- teste confere todo override.
 - **Prioridade PT (master não lançada):** `lyrics_translation_lang` ausente
   = `pt-BR` (explícita preservada); hierarquia alvo humana > alvo
   automática opt-in > EN humana > monolíngue, com cascata reserva EN fora
