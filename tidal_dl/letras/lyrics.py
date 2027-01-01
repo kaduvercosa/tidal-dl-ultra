@@ -382,8 +382,8 @@ def identidade_forte_candidata(candidata: Any, *, artist: str, title: str, album
     """
     isrc_c = "".join(c for c in str(getattr(candidata, "isrc", "") or "").upper() if c.isalnum())
     isrc_q = "".join(c for c in str(isrc or "").upper() if c.isalnum())
-    if isrc_c and isrc_q:
-        return isrc_c == isrc_q
+    if isrc_c and isrc_q and isrc_c == isrc_q:
+        return True
     titulo_c = _norm_identidade(getattr(candidata, "track", ""))
     artista_c = _norm_identidade(getattr(candidata, "artist", ""))
     album_c = _norm_identidade(getattr(candidata, "album", ""))
@@ -1555,12 +1555,17 @@ class BuscadorLetras:
             return types.SimpleNamespace(status=resp.status_code, text=resp.text, json=lambda: resp.json())
 
         try:
-            url = _url(isrc)
-            if not url:
-                resp = await _get("https://lrc.red/search.json", params={"q": f"{title} {artist}".strip()})
-                if getattr(resp, "status", 0) != 200:
-                    return None
-                hits = resp.json().get("hits", []) if isinstance(resp.json(), dict) else []
+            # Direto por ISRC primeiro; sem TTML sincronizado lá, a
+            # busca por título/artista/álbum ainda pode achar a mesma
+            # gravação sob outro código (identidade forte decide).
+            urls: list[str] = []
+            direta = _url(isrc)
+            if direta:
+                urls.append(direta)
+            resp_busca = await _get("https://lrc.red/search.json", params={"q": f"{title} {artist}".strip()})
+            if getattr(resp_busca, "status", 0) == 200:
+                dados = resp_busca.json()
+                hits = dados.get("hits", []) if isinstance(dados, dict) else []
                 for hit in hits if isinstance(hits, list) else []:
                     if not isinstance(hit, dict):
                         continue
@@ -1573,33 +1578,36 @@ class BuscadorLetras:
                     if identidade_forte_candidata(
                         candidata, artist=artist, title=title, album=album, isrc=isrc
                     ):
-                        url = _url(str(candidata.isrc))
-                        if url:
-                            break
-                if not url:
-                    return None
-            resp = await _get(url)
-            if getattr(resp, "status", 0) != 200 or not ttml_tem_tempos(resp.text):
-                return None
+                        url_hit = _url(str(candidata.isrc))
+                        if url_hit and url_hit not in urls:
+                            urls.append(url_hit)
             from ultra_core.letras.ttml import letra_de_ttml, texto_principal_lrc  # noqa: PLC0415
 
-            estruturada = letra_de_ttml(resp.text)
-            if estruturada is None or not getattr(estruturada, "sincronizada", False):
-                return None
-            lrc = texto_principal_lrc(estruturada)
-            if not tem_sincronia(lrc):
-                return None
-            return _completar_resultado(
-                ResultadoLetra(
-                    plain_lyrics({"subtitles": lrc}),
-                    lrc,
-                    "LrcRed",
-                    language=str(getattr(estruturada, "idioma", "") or "unknown"),
-                    bilingual=bool(getattr(estruturada, "bilingue", False)),
-                ),
-                estruturada,
-                word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
-            )
+            alvo = str(getattr(self.settings, "lyrics_translation_lang", "pt-BR") or "").strip()
+            word_sync = bool(getattr(self.settings, "lyrics_word_sync", False))
+            for url in urls:
+                resp = await _get(url)
+                if getattr(resp, "status", 0) != 200 or not ttml_tem_tempos(resp.text):
+                    continue
+                # Só a tradução do alvo entra; alvo vazio = só original.
+                estruturada = letra_de_ttml(resp.text, idioma_traducao=alvo)
+                if estruturada is None or not getattr(estruturada, "sincronizada", False):
+                    continue
+                lrc = _principal_com_palavras(estruturada) if word_sync else texto_principal_lrc(estruturada)
+                if not tem_sincronia(lrc):
+                    continue
+                return _completar_resultado(
+                    ResultadoLetra(
+                        plain_lyrics({"subtitles": lrc}),
+                        lrc,
+                        "LrcRed",
+                        language=str(getattr(estruturada, "idioma", "") or "unknown"),
+                        bilingual=bool(getattr(estruturada, "bilingue", False)),
+                    ),
+                    estruturada,
+                    word_sync=word_sync,
+                )
+            return None
         except Exception as exc:  # reserva opcional: sem letra, sem derrubar
             logger.debug("reserva LrcRed indisponível para %s - %s: %s", artist, title, exc)
             return None
