@@ -114,6 +114,36 @@ def test_retroativo_resumo_rotulo_bilingue_e_monolingue():
     ).startswith("BILINGUAL · sincronizadas · via Musixmatch")
 
 
+def test_resumo_letra_mostra_destino_em_vez_de_ttml_auxiliar():
+    resultado = SimpleNamespace(
+        language="en+pt",
+        bilingual=True,
+        traducao_automatica=False,
+        source="Musixmatch",
+    )
+    ttml_auxiliar = '<tt><body><p begin="00:00:01.000">hello</p></body></tt>'
+
+    resumo_lrc = lyrics_cmd._descricao_nova(
+        resultado,
+        "hello\nolá",
+        "[00:01.00] hello\n[00:01.00] olá",
+        ttml_auxiliar,
+        destinos_saida=["LRC embutida"],
+    )
+    assert "saída: LRC embutida" in resumo_lrc
+    assert "TTML" not in resumo_lrc
+
+    resumo_arquivo = lyrics_cmd._descricao_nova(
+        resultado,
+        "hello\nolá",
+        "[00:01.00] hello\n[00:01.00] olá",
+        ttml_auxiliar,
+        destinos_saida=[".lrc"],
+    )
+    assert "saída: .lrc" in resumo_arquivo
+    assert "TTML" not in resumo_arquivo
+
+
 def test_atalho_etapa_bilingue_cabe_em_32():
     assert atalho.etapa_letra("Musixmatch", True, bilingue=True) == "Musixmatch BILINGUAL sync"
     assert atalho.etapa_letra("Musixmatch", False, bilingue=True) == "Musixmatch BILINGUAL sem sync"

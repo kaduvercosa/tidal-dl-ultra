@@ -842,17 +842,48 @@ def _descricao_atual(info: Any) -> str:
     )
 
 
-def _descricao_nova(resultado: Any, plain: str, synced: str, ttml: str) -> str:
-    """Resumo conciso da letra encontrada (Agora), sem prometer destino."""
+def _nomes_destinos_saida(
+    *,
+    lrc_embutida: bool,
+    campo_traducao: str,
+    ttml_embutido: bool,
+    lrc_arquivo: bool,
+    ttml_arquivo: bool,
+) -> list[str]:
+    """Saídas que esta execução realmente vai gravar."""
+    nomes = []
+    if lrc_embutida:
+        nomes.append("LRC embutida")
+    if campo_traducao:
+        nomes.append(campo_traducao)
+    if ttml_embutido:
+        nomes.append("TTML embutido")
+    if lrc_arquivo:
+        nomes.append(".lrc")
+    if ttml_arquivo:
+        nomes.append(".ttml")
+    return nomes
+
+
+def _descricao_nova(
+    resultado: Any,
+    plain: str,
+    synced: str,
+    ttml: str,
+    *,
+    destinos_saida: list[str] | None = None,
+) -> str:
+    """Resume a letra e as saídas selecionadas, não formatos auxiliares."""
     if not plain and not synced and not ttml:
         return "sem letra"
+    saida = " + ".join(destinos_saida or ())
     return _rotulo_letra(
         bilingue=bool(getattr(resultado, "bilingual", False)),
         automatica=bool(getattr(resultado, "traducao_automatica", False)),
         sincronizada=bool(synced) or lyrics.ttml_tem_tempos(ttml),
         fonte=str(getattr(resultado, "source", "") or "").strip(),
         idioma=str(getattr(resultado, "language", "") or "").strip(),
-        extras=("TTML" if ttml else "",),
+        extras=(f"saída: {saida}" if saida else "",),
     )
 
 
@@ -1863,20 +1894,22 @@ async def cmd_lyrics(
                         else:
                             categorias["destinos"] += 1
                         antes = _descricao_atual(info)
-                        agora = _descricao_nova(resultado, plain, synced, ttml)
+                        nomes_destino = _nomes_destinos_saida(
+                            lrc_embutida=escreve_lrc_embed,
+                            campo_traducao=campo if escreve_campo else "",
+                            ttml_embutido=escreve_ttml_embed,
+                            lrc_arquivo=escreve_lrc,
+                            ttml_arquivo=escreve_ttml,
+                        )
+                        agora = _descricao_nova(
+                            resultado,
+                            plain,
+                            synced,
+                            ttml,
+                            destinos_saida=nomes_destino,
+                        )
                         if dry:
                             stats["simulados"] += 1
-                            nomes_destino = []
-                            if escreve_lrc_embed:
-                                nomes_destino.append("LRC embutida")
-                            if escreve_campo:
-                                nomes_destino.append(campo)
-                            if escreve_ttml_embed:
-                                nomes_destino.append("TTML embutido")
-                            if escreve_lrc:
-                                nomes_destino.append(".lrc")
-                            if escreve_ttml:
-                                nomes_destino.append(".ttml")
                             destino = " + ".join(nomes_destino)
                             bloco(
                                 titulo,
