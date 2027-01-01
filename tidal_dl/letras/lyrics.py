@@ -413,7 +413,10 @@ def identidade_forte_candidata(candidata: Any, *, artist: str, title: str, album
     for maior, menor in ((album_c, album_q), (album_q, album_c)):
         if maior.startswith(menor + " "):
             resto = set(maior[len(menor) + 1 :].split())
-            return bool(resto) and resto <= edicao | {str(n) for n in range(1900, 2100)}
+            return bool(resto) and all(
+                tok in edicao or tok.isdigit() or tok[:-2].isdigit() and tok[-2:] in {"st", "nd", "rd", "th"}
+                for tok in resto
+            )
     return False
 
 
