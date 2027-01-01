@@ -301,9 +301,10 @@ def juntar_principal(original: Any, campo: Any) -> str | None:
         if not bruta.strip() or _MARCA_OFFSET.match(bruta.strip()):
             continue
         if _MARCA_LINHA.match(bruta.rstrip()):
-            linha = next(iter_linhas, None)
-            resultado.append(linha[2] if linha else bruta.rstrip())
-            if linha:
+            linha_junta = next(iter_linhas, None)
+            resultado.append(linha_junta[2] if linha_junta else bruta.rstrip())
+            if linha_junta:
+                linha = linha_junta
                 fila = por_tempo.get(linha[0])
                 if fila:
                     resultado.append(fila.pop(0))
