@@ -257,7 +257,7 @@ def test_lyrics_embed_false_sem_lrc_nao_grava_nada(tmp_path, monkeypatch, capsys
     assert rc == 0
     assert not ler_tags(path).get("LYRICS")
     assert not (tmp_path / "a.lrc").exists()
-    assert "embed_lyrics" in capsys.readouterr().out
+    assert "sincronizada" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------- 6

@@ -635,7 +635,7 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
         "grupo": "Tags, letras e capas",
         "rotulo": "Só letra sincronizada (descarta a plana)",
         "chave": "only_synced_lyrics",
-        "opcoes": (("true", "Sim (padrão)"), ("false", "Não, aceitar plana")),
+        "opcoes": (("true", "Sim, sempre"),),
     },
     {
         "grupo": "Tags, letras e capas",
@@ -1015,6 +1015,9 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
                     ui.error(aviso)
                     return 2
                 valor = aplicado
+            if chave.lower() == "only_synced_lyrics":
+                # Regra absoluta: false gravado vira true.
+                valor = "true"
             antigo = definir(
                 cfg_file,
                 SECTION,
@@ -1037,6 +1040,14 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
             # Canônico (igual ao qobuz): painel/JSON com o que entrou,
             # sem alterar nenhuma opção que já existia.
             acrescentadas = completar(cfg_file, SECTION, extras=CHAVES_EXTRAS)
+            # Regra absoluta: false antigo é corrigido p/ true.
+            try:
+                if str(
+                    obter(cfg_file, SECTION, "only_synced_lyrics", extras=CHAVES_EXTRAS)
+                ).strip().lower() in ("false", "0", "no", "não", "nao", "off"):
+                    definir(cfg_file, SECTION, "only_synced_lyrics", "true", extras=CHAVES_EXTRAS)
+            except Exception:
+                pass
             from ultra_core.configuracao import tabela_completa
 
             _tabela = tabela_completa(CHAVES_EXTRAS)

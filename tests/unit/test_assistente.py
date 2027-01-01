@@ -49,7 +49,7 @@ def _rodar(paths, http=None):
 
 # Boas-vindas, cor (escolha+confirmar), login pulado, pastas, qualidade,
 # nomes, preferências e resumo: tudo no padrão.
-_PADRAO = ["", "", "", "3"] + [""] * 16  # + só sincronizada/formato/local/lixeira
+_PADRAO = ["", "", "", "3"] + [""] * 15  # + formato/local/lixeira (só sincronizada não pergunta)
 
 
 def test_fluxo_completo_pulando_login(tmp_path, monkeypatch, capsys):
