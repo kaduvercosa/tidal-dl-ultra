@@ -503,17 +503,35 @@ def _estado_lrc(path: str) -> tuple[bool, bool, bool]:
 
 
 def _lrc_cobre_texto_existente(candidato: str, atual: str) -> bool:
-    """A candidata mantém todos os versos já gravados no sidecar."""
+    """A candidata mantém todos os versos já gravados no sidecar.
 
-    def cobertura(texto: str) -> dict[str, int]:
+    Verso existente sem timestamp também conta (bilíngue plana no
+    ``.lrc`` só ganha sincronia se a candidata sincronizada conservar
+    original e tradução, repetições incluídas); cabeçalho e linha
+    vazia não são verso. Na candidata só verso com tempo cobre.
+    """
+
+    def cobertura(texto: str, *, sem_tempo: bool = False) -> dict[str, int]:
         contagem: dict[str, int] = {}
-        for _tempo, linha in lyrics._linhas_lrc(texto, aplicar_deslocamento=False):
+
+        def contar(linha: str) -> None:
             chave = re.sub(r"\s+", " ", linha).strip().casefold()
             if chave:
                 contagem[chave] = contagem.get(chave, 0) + 1
+
+        for _tempo, linha in lyrics._linhas_lrc(texto, aplicar_deslocamento=False):
+            contar(linha)
+        if sem_tempo:
+            for bruta in str(texto or "").splitlines():
+                linha = lyrics.remover_sincronia_palavra(bruta).strip()
+                if not linha or re.match(r"^\[\d{1,3}:\d{2}(?:[.:]\d+)?\]", linha):
+                    continue
+                if re.fullmatch(r"\[[a-zA-Z][a-zA-Z0-9_-]*:[^\]]*\]", linha):
+                    continue
+                contar(linha)
         return contagem
 
-    existentes = cobertura(atual)
+    existentes = cobertura(atual, sem_tempo=True)
     novos = cobertura(candidato)
     return bool(existentes) and all(novos.get(texto, 0) >= total for texto, total in existentes.items())
 
@@ -1778,6 +1796,12 @@ async def cmd_lyrics(
                     sidecar_lrc_candidato_pode_gravar = not (
                         save_lrc and _lrc_existe and lrc_bilingue and not marca_lrc
                     ) or _lrc_cobre_texto_existente(synced, sidecar_atual)
+                    # Texto do destino .lrc pode divergir da candidata
+                    # dos outros destinos (conversão local abaixo).
+                    lrc_arquivo_texto = synced
+                    lrc_arquivo_fonte = resultado.source
+                    lrc_arquivo_idioma = resultado.language
+                    lrc_arquivo_automatica = bool(getattr(resultado, "traducao_automatica", False))
                     escreve_lrc = bool(
                         save_lrc
                         and local_lrc_pode_gravar
@@ -1823,6 +1847,29 @@ async def cmd_lyrics(
                             )
                         )
                     )
+                    if (
+                        not escreve_lrc
+                        and force
+                        and save_lrc
+                        and _lrc_existe
+                        and not sidecar_lrc_candidato_pode_gravar
+                        and local is not None
+                        and local.lrc
+                        and not resultado_local
+                        and not getattr(settings, "lyrics_word_sync", False)
+                        and lyrics.tem_sincronia_palavra(sidecar_atual)
+                        and not lyrics.tem_sincronia_palavra(local.lrc)
+                        and _sidecar_local_pode_substituir(info, local, settings, ".lrc")
+                    ):
+                        # Candidata de rede omitiu versos do .lrc: ela
+                        # segue nos outros destinos, mas a conversão
+                        # local (palavra -> linha, mesmos versos) ainda
+                        # vale só para este sidecar no --force.
+                        escreve_lrc = True
+                        lrc_arquivo_texto = local.lrc
+                        lrc_arquivo_fonte = local.source
+                        lrc_arquivo_idioma = local.language
+                        lrc_arquivo_automatica = bool(local.traducao_automatica)
                     escreve_ttml = bool(
                         save_ttml
                         and local_ttml_pode_gravar
@@ -1985,10 +2032,10 @@ async def cmd_lyrics(
                                     await asyncio.to_thread(
                                         _gravar_lrc,
                                         lrc_path,
-                                        synced,
-                                        resultado.source,
-                                        resultado.language,
-                                        bool(getattr(resultado, "traducao_automatica", False)),
+                                        lrc_arquivo_texto,
+                                        lrc_arquivo_fonte,
+                                        lrc_arquivo_idioma,
+                                        lrc_arquivo_automatica,
                                     )
                                 if escreve_ttml:
                                     await asyncio.to_thread(

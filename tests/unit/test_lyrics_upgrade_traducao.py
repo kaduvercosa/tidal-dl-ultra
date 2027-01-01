@@ -253,6 +253,187 @@ def test_force_destinos_ambos_atualiza_embutida_sem_tocar_lrc_manual(tmp_path, m
     assert "tradução humana nova" in (ler_tags(path, vocabulario_tidal()).get("LYRICS") or [""])[0]
 
 
+def test_lrc_bilingue_sem_tempos_ganha_sincronia_sem_force(tmp_path, monkeypatch):
+    sidecar = tmp_path / "a.lrc"
+    sidecar.write_text(
+        "[la:en+pt]\n\nhello\nolá\nworld\nmundo\n",
+        encoding="utf-8",
+    )
+    _BuscadorFalso.resultado = ly.ResultadoLetra(
+        "hello\nolá\nworld\nmundo",
+        "[00:01.00]hello\n[00:01.00]olá\n[00:05.00]world\n[00:05.00]mundo",
+        "Tidal",
+        language="en+pt",
+        bilingual=True,
+    )
+    settings = TidalDLSettings(lyrics_format="lrc", lyrics_location="arquivo")
+
+    rc, _path = _rodar(tmp_path, monkeypatch, settings=settings)
+
+    assert rc == 0
+    gravado = sidecar.read_text(encoding="utf-8")
+    assert "[00:01.000]hello" in gravado
+    assert "[00:01.000]olá" in gravado
+    assert "[00:05.000]mundo" in gravado
+
+
+def test_lrc_bilingue_sem_tempos_fica_se_candidata_omite_traducao(tmp_path, monkeypatch):
+    sidecar = tmp_path / "a.lrc"
+    manual = "[la:en+pt]\nhello\nolá\nworld\nmundo\n"
+    sidecar.write_text(manual, encoding="utf-8")
+    _BuscadorFalso.resultado = ly.ResultadoLetra(
+        "hello\nolá\nworld",
+        "[00:01.00]hello\n[00:01.00]olá\n[00:05.00]world",
+        "Tidal",
+        language="en+pt",
+        bilingual=True,
+    )
+    settings = TidalDLSettings(lyrics_format="lrc", lyrics_location="arquivo")
+
+    rc, _path = _rodar(tmp_path, monkeypatch, settings=settings)
+
+    assert rc == 0
+    assert sidecar.read_text(encoding="utf-8") == manual
+
+
+def test_cobertura_lrc_conta_versos_sem_tempo_e_repeticoes():
+    from tidal_dl.letras.lyrics_cmd import _lrc_cobre_texto_existente
+
+    atual = "[la:en+pt]\n[by:Manual]\n\nhello\nolá\nhello\nolá\n"
+    completa = "[00:01.00]hello\n[00:01.00]olá\n[00:05.00]hello\n[00:05.00]olá"
+    incompleta = "[00:01.00]hello\n[00:01.00]olá\n[00:05.00]hello"
+
+    assert _lrc_cobre_texto_existente(completa, atual)
+    assert not _lrc_cobre_texto_existente(incompleta, atual)
+
+
+def test_force_traducao_incompleta_nao_impede_conversao_local_do_lrc(tmp_path, monkeypatch):
+    sidecar = tmp_path / "a.lrc"
+    sidecar.write_text(
+        "[by:Tidal]\n[la:en+pt]\n"
+        "[00:01.00]<00:01.00>hello\n[00:01.00]<00:01.00>olá\n"
+        "[00:05.00]<00:05.00>world\n[00:05.00]<00:05.00>mundo\n",
+        encoding="utf-8",
+    )
+    _BuscadorFalso.resultado = ly.ResultadoLetra(
+        "hello\nnova tradução",
+        "[00:01.00]hello\n[00:01.00]nova tradução",
+        "Tidal",
+        language="en+pt",
+        bilingual=True,
+    )
+    settings = TidalDLSettings(
+        lyrics_format="lrc",
+        lyrics_location="ambos",
+        lyrics_word_sync=False,
+    )
+
+    rc, path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={
+            "LYRICS": "[00:01.00]hello\n[00:01.00]olá\n[00:05.00]world\n[00:05.00]mundo",
+            "LYRICS_SOURCE": "Tidal",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+        },
+        force=True,
+        settings=settings,
+    )
+
+    assert rc == 0
+    gravado = sidecar.read_text(encoding="utf-8")
+    assert "<00:" not in gravado
+    assert "olá" in gravado and "mundo" in gravado
+    assert "nova tradução" not in gravado
+    # A rejeição é só do destino .lrc: a embutida recebe a candidata.
+    assert "nova tradução" in (ler_tags(path, vocabulario_tidal()).get("LYRICS") or [""])[0]
+
+
+def test_sidecar_local_cobre_destinos_sem_arquivo_e_identicos(tmp_path):
+    from tidal_dl.letras.lyrics_cmd import _fonte_ttml_saida, _sidecar_local_pode_substituir
+
+    path = tmp_path / "faixa.flac"
+    info = SimpleNamespace(path=str(path), lyrics_text="[00:01.00]hello", lyrics_source="Tidal")
+    settings_lrc = TidalDLSettings(lyrics_format="lrc", lyrics_location="arquivo")
+    settings_ttml = TidalDLSettings(lyrics_format="ttml", lyrics_location="arquivo")
+
+    # Sem sidecar atual, a cópia local pode criar o destino.
+    assert _sidecar_local_pode_substituir(
+        info, SimpleNamespace(lrc="[00:01.00]hello", source="Tidal"), settings_lrc, ".lrc"
+    )
+    # Sidecar idêntico ao candidato pode ser regravado sem perda.
+    path.with_suffix(".lrc").write_text("[00:01.00]hello", encoding="utf-8")
+    assert _sidecar_local_pode_substituir(
+        info, SimpleNamespace(lrc="[00:01.00]hello", source=""), settings_lrc, ".lrc"
+    )
+    # Sem [by:], sidecar igual à embutida herda a fonte conhecida dela.
+    assert _sidecar_local_pode_substituir(
+        info,
+        SimpleNamespace(lrc="[00:02.00]hello", source="Tidal", bilingual=False),
+        settings_lrc,
+        ".lrc",
+    )
+    ttml = '<tt><body><p begin="00:00:01.000">hello</p></body></tt>'
+    path.with_suffix(".ttml").write_text(ttml, encoding="utf-8")
+    assert _sidecar_local_pode_substituir(
+        info, SimpleNamespace(ttml=ttml, source="", local_existente=True), settings_ttml, ".ttml"
+    )
+    # Cópia local diferente do sidecar não herda fonte nenhuma.
+    diferente = '<tt><body><p begin="00:00:02.000">outra</p></body></tt>'
+    local = SimpleNamespace(source="Tidal", local_existente=True)
+    assert _fonte_ttml_saida(info, local, diferente) == ""
+
+
+def test_force_local_e_ranks_protegem_traducao_humana(tmp_path):
+    from tidal_dl.letras.lyrics_cmd import _force_resultado_pode_substituir
+
+    path = tmp_path / "faixa.flac"
+    ttml_bilingue = (
+        '<tt><body><p begin="00:00:01.000">hello<span ttm:role="x-translation">olá</span></p></body></tt>'
+    )
+    info = SimpleNamespace(
+        path=str(path),
+        lyrics_text="",
+        lyrics_source="Tidal",
+        lyrics_bilingual=False,
+        comment="",
+        ttml_text=ttml_bilingue,
+    )
+    # Conversão local sem sidecar para proteger pode substituir.
+    local = ly.ResultadoLetra("hello", "[00:01.00]hello", "Tidal")
+    local.local_existente = True
+    assert _force_resultado_pode_substituir(info, local, TidalDLSettings())
+    # Fonte de rank desconhecido nunca substitui no --force.
+    desconhecida = ly.ResultadoLetra("hello", "[00:01.00]hello", "FonteInventadaXYZ")
+    assert not _force_resultado_pode_substituir(info, desconhecida, TidalDLSettings())
+    # TTML embutido bilíngue humano aceita candidata humana de mesmo rank.
+    settings_ambos = TidalDLSettings(lyrics_format="ambos", lyrics_location="embutida")
+    humana = ly.ResultadoLetra(
+        "hello\nolá",
+        "[00:01.00]hello\n[00:01.00]olá",
+        "Tidal",
+        language="en+pt",
+        bilingual=True,
+    )
+    assert _force_resultado_pode_substituir(info, humana, settings_ambos)
+    # Sidecar TTML sem fonte, igual ao embutido, usa a fonte conhecida.
+    path.with_suffix(".ttml").write_text(ttml_bilingue, encoding="utf-8")
+    settings_arquivo = TidalDLSettings(lyrics_format="ambos", lyrics_location="arquivo")
+    assert _force_resultado_pode_substituir(info, humana, settings_arquivo)
+    # Rank igual ou melhor monolíngue não apaga tradução humana existente.
+    info_humana = SimpleNamespace(
+        path=str(path),
+        lyrics_text="[00:01.00]hello\n[00:01.00]olá",
+        lyrics_source="Musixmatch",
+        lyrics_bilingual=True,
+        comment="",
+        ttml_text="",
+    )
+    monolingue = ly.ResultadoLetra("hello", "[00:01.00]hello", "LrcRed")
+    assert not _force_resultado_pode_substituir(info_humana, monolingue, TidalDLSettings())
+
+
 def test_force_preserva_ttml_manual_na_conversao_local(tmp_path):
     from tidal_dl.letras.lyrics_cmd import (
         _force_resultado_pode_substituir,
