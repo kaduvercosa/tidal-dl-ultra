@@ -467,3 +467,105 @@ def test_lyrics_force_migra_layout_sem_candidata(tmp_path, monkeypatch):
     lidas = ler_tags(path, vocabulario_tidal())
     assert lidas["LYRICS"] == [JUNTAS]
     assert "LYRICS-PT" not in lidas
+
+
+def test_ttml_only_force_juntas_nao_apaga_campo_sem_intercalar(tmp_path):
+    """Devin #209: gravar_principal=False não remove o campo da migração."""
+    path = _flac_com(tmp_path, {"LYRICS": ORIGINAL})
+    from mutagen.flac import FLAC
+
+    audio = FLAC(path)
+    audio["LYRICS-PT"] = [TRADUCAO]
+    audio.save()
+    write_lyrics(
+        path,
+        "",
+        "",
+        source="Tidal",
+        ttml="<tt/>",
+        gravar_principal=False,
+        layout="juntas",
+        forcar=True,
+    )
+    tags = ler_tags(path, vocabulario_tidal())
+    assert tags["LYRICS"] == [ORIGINAL]
+    assert tags["LYRICS-PT"] == [TRADUCAO]
+
+
+def test_alternativa_nao_mistura_na_principal_juntas():
+    """Devin #209: principal bilíngue + campo alternativo preserva campo."""
+    from types import SimpleNamespace
+
+    from tidal_dl.letras.layout import aplicar_layout_resultado
+
+    resultado = SimpleNamespace(
+        lrc=JUNTAS,
+        plain="",
+        campo_traducao="LYRICS-PT",
+        texto_traducao="[00:01.000]oi\n[00:02.000]mundo",
+        bilingual=True,
+        language="en+pt",
+    )
+    aplicar_layout_resultado(resultado, "juntas")
+    assert resultado.lrc == JUNTAS
+    assert resultado.campo_traducao == "LYRICS-PT"
+
+
+def test_word_sync_marca_so_no_original_nao_apaga_campo():
+    """Devin #209: marcas da tradução precisam estar na principal."""
+    from tidal_dl.letras.layout import campo_e_duplicata_exata
+
+    principal = "[00:01.000]<00:01.000>hello\n[00:01.000]olá"
+    campo = "[00:01.000]<00:01.300>olá"
+    assert campo_e_duplicata_exata(principal, campo, word_sync=True) is False
+    principal_com_marca = "[00:01.000]<00:01.000>hello\n[00:01.000]<00:01.300>olá"
+    assert campo_e_duplicata_exata(principal_com_marca, campo, word_sync=True) is True
+
+
+def test_fila_layout_do_item_vence_rodada():
+    """Devin #209: flags de layout herdadas saem quando o item define."""
+    from tidal_dl.cli import _sem_herdadas_conflitantes
+
+    herdadas = ["--lyrics-translation-layout=juntas", "--quality=3"]
+    assert _sem_herdadas_conflitantes(herdadas, ["--lyrics-separate-translation"]) == [
+        "--quality=3"
+    ]
+
+
+def test_tags_force_migra_layout_offline(tmp_path):
+    """Devin #209: tags --force migra duplicata (juntas) e separadas."""
+    from types import SimpleNamespace
+
+    from tidal_dl.configuracao.settings import TidalDLSettings
+    from tidal_dl.tags.tags_cmd import _settings_efetivo, processar_arquivo
+
+    path = _flac_com(
+        tmp_path,
+        {
+            "LYRICS": JUNTAS,
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_SOURCE": "Tidal",
+        },
+    )
+    from mutagen.flac import FLAC
+
+    audio = FLAC(path)
+    audio["LYRICS-PT"] = [TRADUCAO]
+    audio.save()
+    settings = _settings_efetivo(
+        SimpleNamespace(force_tags=True, lyrics_translation_layout="juntas"),
+        TidalDLSettings(),
+    )
+    resultado = processar_arquivo(path, settings=settings)
+    assert resultado.mudancas
+    assert "LYRICS-PT" not in ler_tags(path, vocabulario_tidal())
+    # Separadas: tradução sai da principal p/ o campo.
+    settings = _settings_efetivo(
+        SimpleNamespace(force_tags=True, lyrics_translation_layout="separadas"),
+        TidalDLSettings(),
+    )
+    processar_arquivo(path, settings=settings)
+    tags = ler_tags(path, vocabulario_tidal())
+    assert tags["LYRICS"] == [ORIGINAL]
+    assert tags["LYRICS-PT"] == [TRADUCAO]

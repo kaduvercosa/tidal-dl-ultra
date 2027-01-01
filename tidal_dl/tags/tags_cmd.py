@@ -1221,6 +1221,43 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
                 )
             ):
                 sidecars.append(".lrc: completado")
+    if getattr(settings, "force_tags_layout", False) and destinos.lrc_embutida and principal:
+        # --force migra o layout existente com prova exata (duplicata
+        # sai nas juntas; tradução sai da principal nas separadas),
+        # preservando alternativa/outro idioma/multivalor. Lista
+        # vazia = remoção (quem chama põe no conjunto remover).
+        from tidal_dl.letras.layout import _campo_novo_de_idioma, _plano_migracao, tem_sincronia
+
+        campos_multi = {
+            chave: [str(v) for v in valores if str(v).strip()]
+            for chave, valores in antes.items()
+            if eh_campo_traducao(chave) and any(str(v).strip() for v in valores)
+        }
+        bilingue_antes = next((v for v in antes.get("LYRICS_BILINGUAL", []) if str(v).strip()), "") in (
+            "1",
+            "true",
+            "True",
+        )
+        nova_principal, finais = _plano_migracao(
+            principal,
+            campos_multi,
+            layout,
+            word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
+            campo_novo=_campo_novo_de_idioma(idioma, bilingue_antes),
+        )
+        if nova_principal and nova_principal != principal:
+            novas["LYRICS"] = nova_principal
+        for nome_campo, valores_finais in finais.items():
+            if valores_finais != campos_multi.get(nome_campo, []):
+                novas[nome_campo] = valores_finais
+                if valores_finais:
+                    campo = nome_campo
+                elif campo == nome_campo:
+                    campo = None
+        unsynced_antes = [str(v) for v in antes.get("UNSYNCEDLYRICS", []) if str(v).strip()]
+        if unsynced_antes and tem_sincronia(novas.get("LYRICS") or principal):
+            if not any(tem_sincronia(v) for v in unsynced_antes):
+                novas["UNSYNCEDLYRICS"] = []
     fonte = letra_comentario.source_from_comment(comentario) or next(
         (v for v in antes.get("LYRICS_SOURCE", []) if str(v).strip()), ""
     )
@@ -1681,7 +1718,12 @@ def processar_arquivo(
         recuperar_erros=replaygain_tolerante,
     )
     derivados, sidecars = _prever_derivados_letra(path, antes, dicionario, settings)
-    dicionario.update(derivados)
+    for chave_derivada, valor_derivado in derivados.items():
+        if valor_derivado == []:
+            remover = remover | {chave_derivada}
+            dicionario.pop(chave_derivada, None)
+        else:
+            dicionario[chave_derivada] = valor_derivado
     mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings)
     diffs = _diffs(antes, dicionario, ext, remover, settings=settings)
     _acrescentar_legado_ordenacao(mudancas, diffs, representacoes, dicionario, remover, settings)
@@ -2596,7 +2638,14 @@ async def _processar_com_api(
         derivados, sidecars = await _prever_derivados_letra_async(path, antes, dicionario, settings)
         # Derivado só acrescenta o que falta; não sobrescreve a API.
         for chave, valor in derivados.items():
-            if chave in ("COMMENT", "LYRICS_LANG") or chave not in dicionario:
+            if valor == []:
+                remover = frozenset(remover) | {chave}
+                dicionario.pop(chave, None)
+            elif (
+                chave in ("COMMENT", "LYRICS_LANG", "LYRICS")
+                or chave not in dicionario
+                or (getattr(settings, "force_tags_layout", False) and chave.startswith("LYRICS-"))
+            ):
                 dicionario[chave] = valor
     mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings)
     diffs = _diffs(antes, dicionario, ext, remover, settings=settings)
@@ -2801,6 +2850,7 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
         efetivo.lyrics_translation_layout = "juntas"
     elif getattr(args, "lyrics_separate_translation", False):
         efetivo.lyrics_translation_layout = "separadas"
+    efetivo.force_tags_layout = bool(getattr(args, "force_tags", False))
     resolver = getattr(efetivo, "_resolver_layout_traducao", None)
     if callable(resolver):
         resolver()

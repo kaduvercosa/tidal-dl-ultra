@@ -1338,6 +1338,12 @@ def _sem_herdadas_conflitantes(herdadas: list[str], flags_item: list[str]) -> li
             return "only-synced"
         if nome in ("--lyrics-auto-translation", "--no-lyrics-auto-translation"):
             return "auto-translation"
+        if nome in (
+            "--lyrics-translation-layout",
+            "--lyrics-separate-translation",
+            "--no-lyrics-separate-translation",
+        ):
+            return "lyrics-layout"
         return ""
 
     definidos = {grupo(str(flag).partition("=")[0]) for flag in flags_item} - {""}

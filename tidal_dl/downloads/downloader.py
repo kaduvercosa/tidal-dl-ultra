@@ -4431,16 +4431,19 @@ class Downloader:
                         base = idioma.strip().lower().split("+")[0].split("-")[0]
                         from tidal_dl.letras.layout import resolver_layout as _layout
 
-                        if _layout(self.settings) == "separadas":
-                            if bilingue and not campo:
-                                _add("tradução fora da principal")
-                        elif (bilingue or campo) and not lyr.principal_bilingue_intercalada(letra):
+                        separadas = _layout(self.settings) == "separadas"
+                        intercalada = lyr.principal_bilingue_intercalada(letra)
+                        # Bilíngue nas separadas = original + campo.
+                        bilingue_efetivo = bilingue or campo or intercalada
+                        if separadas and bilingue and not campo:
                             _add("tradução fora da principal")
-                        elif alvo and base != alvo and not lyr.principal_bilingue_intercalada(letra):
+                        elif not separadas and (bilingue or campo) and not intercalada:
+                            _add("tradução fora da principal")
+                        elif alvo and base != alvo and not bilingue_efetivo:
                             _add("letra monolíngue")
                         elif lyr.precisa_upgrade_idioma(
                             idioma,
-                            bilingue=bilingue or campo or lyr.principal_bilingue_intercalada(letra),
+                            bilingue=bilingue_efetivo,
                             automatica=lyr.tem_marca_traducao_automatica(
                                 str(aberto.primeiro("COMMENT") or "")
                             ),

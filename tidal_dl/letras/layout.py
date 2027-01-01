@@ -119,12 +119,16 @@ def campo_e_duplicata_exata(principal: Any, campo: Any, *, word_sync: bool = Fal
     linhas_campo = _linhas(campo)
     if not linhas_principal or not linhas_campo:
         return False
-    if (
-        word_sync
-        and _MARCA_PALAVRA.search(str(campo or ""))
-        and not _MARCA_PALAVRA.search(str(principal or ""))
-    ):
-        return False
+    if word_sync and _MARCA_PALAVRA.search(str(campo or "")):
+        # Marcas do campo precisam estar representadas linha a linha
+        # na principal; marca só no original não protege a tradução.
+        brutas = Counter(linha.strip() for linha in str(principal or "").splitlines() if linha.strip())
+        for linha in str(campo or "").splitlines():
+            if not linha.strip():
+                continue
+            if brutas[linha.strip()] <= 0:
+                return False
+            brutas[linha.strip()] -= 1
     disponiveis = Counter(_chave_linha(linha) for linha in linhas_principal)
     for linha in linhas_campo:
         chave = _chave_linha(linha)
@@ -231,6 +235,11 @@ def aplicar_layout_resultado(resultado: Any, layout: str) -> Any:
         if campo_e_duplicata_exata(lrc, texto_campo):
             resultado.campo_traducao = ""
             resultado.texto_traducao = ""
+            return resultado
+        tempos = Counter(linha[0] for linha in _linhas(lrc))
+        if any(n > 1 for n in tempos.values()):
+            # Principal já bilíngue e campo é alternativa: preserva o
+            # campo separado, sem misturar três linhas por timestamp.
             return resultado
         juntas = juntar_principal(lrc, texto_campo)
         if juntas:

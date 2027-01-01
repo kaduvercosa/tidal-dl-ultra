@@ -215,7 +215,7 @@ def _plano_escrita_letra(
         )
         aplicar_layout_resultado(resultado, layout)
         plano["principal"] = resultado.lrc
-        if layout == SEPARADAS and resultado.campo_traducao and resultado.texto_traducao:
+        if resultado.campo_traducao and resultado.texto_traducao:
             nome = str(resultado.campo_traducao).upper()
             # Multivalor alternativo do mesmo campo fica; a tradução
             # nova entra sem duplicar valor igual.
@@ -248,6 +248,12 @@ def _plano_escrita_letra(
         )
         if nova_principal and gravar_principal:
             plano["principal"] = nova_principal
+        # Migração é inseparável: sem gravar a principal nova (ex.:
+        # --lyrics-format ttml), remover o campo apagaria a tradução
+        # que só existe nele. Duplicata exata (principal inalterada)
+        # pode sair; o resto fica como está.
+        if nova_principal and nova_principal != existente_principal and not gravar_principal:
+            finais = {}
         for nome, valores in finais.items():
             antigos = existentes_campos.get(nome, [])
             if valores != antigos:
