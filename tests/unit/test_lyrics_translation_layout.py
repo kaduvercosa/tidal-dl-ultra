@@ -527,9 +527,7 @@ def test_fila_layout_do_item_vence_rodada():
     from tidal_dl.cli import _sem_herdadas_conflitantes
 
     herdadas = ["--lyrics-translation-layout=juntas", "--quality=3"]
-    assert _sem_herdadas_conflitantes(herdadas, ["--lyrics-separate-translation"]) == [
-        "--quality=3"
-    ]
+    assert _sem_herdadas_conflitantes(herdadas, ["--lyrics-separate-translation"]) == ["--quality=3"]
 
 
 def test_tags_force_migra_layout_offline(tmp_path):

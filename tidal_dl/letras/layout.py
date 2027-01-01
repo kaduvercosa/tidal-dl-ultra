@@ -123,12 +123,12 @@ def campo_e_duplicata_exata(principal: Any, campo: Any, *, word_sync: bool = Fal
         # Marcas do campo precisam estar representadas linha a linha
         # na principal; marca só no original não protege a tradução.
         brutas = Counter(linha.strip() for linha in str(principal or "").splitlines() if linha.strip())
-        for linha in str(campo or "").splitlines():
-            if not linha.strip():
+        for bruta in str(campo or "").splitlines():
+            if not bruta.strip():
                 continue
-            if brutas[linha.strip()] <= 0:
+            if brutas[bruta.strip()] <= 0:
                 return False
-            brutas[linha.strip()] -= 1
+            brutas[bruta.strip()] -= 1
     disponiveis = Counter(_chave_linha(linha) for linha in linhas_principal)
     for linha in linhas_campo:
         chave = _chave_linha(linha)

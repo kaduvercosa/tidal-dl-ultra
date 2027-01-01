@@ -2850,7 +2850,7 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
         efetivo.lyrics_translation_layout = "juntas"
     elif getattr(args, "lyrics_separate_translation", False):
         efetivo.lyrics_translation_layout = "separadas"
-    efetivo.force_tags_layout = bool(getattr(args, "force_tags", False))
+    object.__setattr__(efetivo, "force_tags_layout", bool(getattr(args, "force_tags", False)))
     resolver = getattr(efetivo, "_resolver_layout_traducao", None)
     if callable(resolver):
         resolver()
