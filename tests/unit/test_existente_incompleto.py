@@ -409,3 +409,68 @@ def test_retry_cancelado_na_complementacao_volta_incomplete(tmp_path, monkeypatc
     pastas = [nome for _raiz, nomes, _f in os.walk(sc.dir) for nome in nomes]
     assert any("[INCOMPLETE]" in nome for nome in pastas)
     assert not any("[IN PROGRESS]" in nome for nome in pastas)
+
+
+def test_upgrade_nao_grava_ttml_vazio_nem_desfaz_toggle(tmp_path, monkeypatch):
+    """Devin #211: .ttml bilíngue fica; --no-genre-tag vale no upgrade."""
+    from ultra_core.tags import gravar_tags
+
+    from tidal_dl.letras import lyrics as lyr
+
+    sc = Scenario(
+        tmp_path,
+        tracks=1,
+        og_cover=False,
+        max_workers=1,
+        lyrics_format="ambos",
+        lyrics_location="ambos",
+    )
+    sc.settings.quality = 2
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    caminho = _arquivos(res.folder)[0]
+    gravar_tags(
+        caminho,
+        {
+            "LYRICS": "[00:01.00] hello\n[00:01.00] olá",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_SOURCE": "Musixmatch",
+            "LYRICS_LANG": "en+pt",
+            "GENRE": "Rock",
+        },
+        vocabulario=vocabulario_tidal(),
+    )
+    # Sem TTML embutido; sidecar bilíngue é o que não pode sumir.
+    from mutagen.flac import FLAC
+
+    audio = FLAC(caminho)
+    audio.pop("lyrics_ttml", None)
+    audio.save()
+    sidecar = os.path.splitext(caminho)[0] + ".ttml"
+    ttml_bilingue = "<tt><body><div><p>hello</p><p>olá</p></div></body></tt>\n"
+    with open(sidecar, "w", encoding="utf-8") as handle:
+        handle.write(ttml_bilingue)
+    dl = Downloader(sc.api, sc.settings, db_path=None)
+
+    class _Buscador:
+        async def buscar(self, **_kwargs):
+            return lyr.ResultadoLetra(
+                "hello",
+                "[00:01.00] hello",
+                "Tidal",
+                language="en",
+                ttml="<tt><body><div><p>hello</p></div></body></tt>",
+            )
+
+        def fechar(self):
+            pass
+
+    dl._letras = _Buscador()
+    sc.settings.quality = 4
+    sc.settings.no_genre_tag = True
+    res2 = asyncio.run(dl.download_album(10))
+    assert res2.ok
+    novo = _arquivos(res2.folder)[0]
+    with open(os.path.splitext(novo)[0] + ".ttml", encoding="utf-8") as handle:
+        assert handle.read() == ttml_bilingue
+    assert not ler_tags(novo, vocabulario_tidal()).get("GENRE")

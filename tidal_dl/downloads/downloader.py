@@ -5847,11 +5847,13 @@ class Downloader:
                                 "RATING",
                                 "ITUNESADVISORY",
                             }
+                            _desligados = metadata.campos_desligados(settings_pos)
                             preservadas = {
                                 str(chave).upper(): valores
                                 for chave, valores in tags_originais.items()
                                 if valores
                                 and str(chave).upper() not in _tecnicas
+                                and str(chave).upper() not in _desligados
                                 and not str(chave).upper().startswith("LYRICS")
                                 and not str(chave).upper().endswith("_URL")
                             }
@@ -5866,7 +5868,7 @@ class Downloader:
                         falhas.append("falha ao gravar tags (mutagen não instalado; pip install mutagen)")
                     except Exception as exc:
                         falhas.append(f"falha ao gravar tags ({exc})")
-                if staged_lrc:
+                if staged_lrc and lrc:
                     try:
                         # .lrc do qobuz/núcleo: cabeçalho [by:]/[la:] e
                         # marcas normalizadas (a tag guarda o texto da fonte).
@@ -5878,7 +5880,7 @@ class Downloader:
                             )
                     except OSError as exc:
                         falhas.append(f"falha ao gravar .lrc ({exc})")
-                if staged_ttml:
+                if staged_ttml and lyrics_ttml.strip():
                     try:
                         with open(staged_ttml, "w", encoding="utf-8") as fh:
                             fh.write(lyrics_ttml if lyrics_ttml.endswith("\n") else lyrics_ttml + "\n")
@@ -5914,6 +5916,15 @@ class Downloader:
                     garantir_qualidade(result)
                     return result
 
+            # Sidecar reservado p/ letra nova que a preservação
+            # trocou por vazia não publica: o .lrc/.ttml existente
+            # (bilíngue) fica, nunca sai arquivo vazio por cima.
+            if staged_lrc and not lrc:
+                remove_quiet(staged_lrc)
+                staged_lrc = None
+            if staged_ttml and not lyrics_ttml.strip():
+                remove_quiet(staged_ttml)
+                staged_ttml = None
             await executores.rodar_concluindo(
                 "escrita",
                 lambda: _publish_track_files(
