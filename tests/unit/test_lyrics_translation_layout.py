@@ -614,3 +614,16 @@ def test_duplicata_com_alternativa_sai_no_force(tmp_path):
     )
     valores = ler_tags(path, vocabulario_tidal())["LYRICS-PT"]
     assert valores == ["[00:01.000]oi\n[00:02.000]mundo"]
+
+
+def test_repeticoes_multi_tempo_pareamento_e_cobertura(tmp_path):
+    """Devin #209: marcas repetidas valem no pareamento e na cobertura."""
+    from tidal_dl.letras.layout import _plano_migracao, unsynced_coberto
+
+    principal = "[offset:+750]\n[00:01.000][00:20.000]hello"
+    campo = "[00:01.000][00:20.000]olá"
+    juntas, finais = _plano_migracao(principal, {"LYRICS-PT": [campo]}, "juntas")
+    assert "[00:01.000][00:20.000]olá" in juntas
+    assert finais["LYRICS-PT"] == []
+    assert unsynced_coberto("[00:01.000][00:10.000]refrão", "refrão\nrefrão")
+    assert not unsynced_coberto("[00:01.000][00:10.000]refrão", "refrão\nrefrão\nrefrão")

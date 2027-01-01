@@ -381,11 +381,14 @@ def _plano_migracao(
                     for (_tempos, _texto, crua), (_t, _x, crua_traducao) in zip(
                         originais, traducoes, strict=True
                     ):
-                        marca = crua[: crua.index("]") + 1]
+                        # Todas as marcas do original (repetições do
+                        # verso) valem p/ a tradução pareada.
+                        casamento = _MARCA_LINHA.match(crua)
+                        marcas = casamento.group(1) if casamento else crua[: crua.index("]") + 1]
                         texto_traducao = _MARCA_LINHA.match(crua_traducao)
                         linhas.append(crua)
-                        linhas.append(marca + (texto_traducao.group(2) if texto_traducao else ""))
-                    juntas = "\n".join(linhas)
+                        linhas.append(marcas + (texto_traducao.group(2) if texto_traducao else ""))
+                    juntas = _com_offset("\n".join(linhas), principal)
             if juntas:
                 finais[chave] = []
                 return juntas, finais
@@ -448,7 +451,7 @@ def unsynced_coberto(principal: str, valor: str) -> bool:
     """Plano é redundante: todo verso dele existe na principal sync."""
     if not tem_sincronia(principal) or tem_sincronia(valor):
         return False
-    disponiveis = Counter(linha[1] for linha in _linhas(principal))
+    disponiveis = Counter(texto for tempos, texto, _crua in _linhas(principal) for _tempo in set(tempos))
     for bruta in str(valor or "").splitlines():
         texto = _MARCA_PALAVRA.sub("", bruta).strip()
         texto = re.sub(r"^\[[^\]]+\]\s*", "", texto).strip()
