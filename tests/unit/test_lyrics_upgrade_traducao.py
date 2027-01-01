@@ -566,6 +566,39 @@ def test_ttml_local_identico_preserva_fonte_do_sidecar(tmp_path):
     assert _fonte_ttml_saida(info, local, ttml) == "Tidal"
 
 
+def test_force_regravacao_ttml_longo_preserva_fonte(tmp_path, monkeypatch):
+    from tidal_dl.letras.lyrics_cmd import _gravar_ttml
+
+    ttml = (
+        "<tt><body>"
+        + '<p begin="00:00:01.000">hello</p>' * 9000
+        + '<p begin="00:00:02.000">final</p></body></tt>'
+    )
+    assert len(ttml) > 262144
+    sidecar = tmp_path / "a.ttml"
+    _gravar_ttml(str(sidecar), ttml, "Tidal")
+    _BuscadorFalso.resultado = ly.ResultadoLetra()
+    settings = TidalDLSettings(lyrics_format="ttml", lyrics_location="arquivo")
+
+    rc, _path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={
+            "LYRICS": "[00:01.00]hello",
+            "LYRICS_TTML": ttml,
+            "LYRICS_SOURCE": "Tidal",
+            "LYRICS_LANG": "en",
+        },
+        force=True,
+        settings=settings,
+    )
+
+    assert rc == 0
+    gravado = sidecar.read_text(encoding="utf-8")
+    assert "tidal-dl-ultra:source=Tidal" in gravado
+    assert "final" in gravado and len(gravado) > 262144
+
+
 def test_sidecar_ttml_registra_fonte_e_permite_refresh_da_mesma_fonte(tmp_path):
     from tidal_dl.letras.lyrics_cmd import (
         _fonte_ttml_sidecar,

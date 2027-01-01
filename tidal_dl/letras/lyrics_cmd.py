@@ -590,7 +590,7 @@ def _fonte_ttml_saida(info: Any, resultado: Any, texto: str) -> str:
     fonte = _fonte_ttml_resultado(resultado, texto)
     if fonte or not getattr(resultado, "local_existente", False):
         return fonte
-    atual = _ler_sidecar_letra(info.path, ".ttml")
+    atual = _ler_sidecar_letra_inteiro(info.path, ".ttml")
     if atual and _ttml_sem_fonte_sidecar(atual).strip() == _ttml_sem_fonte_sidecar(texto).strip():
         return _fonte_ttml_sidecar(atual)
     return ""
@@ -713,7 +713,7 @@ def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -
         existentes.append((fonte_atual, bilingue_ttml, tipo_ttml))
 
     if formato in ("lrc", "ambos") and local in ("arquivo", "ambos"):
-        sidecar = _ler_sidecar_letra(info.path, ".lrc")
+        sidecar = _ler_sidecar_letra_inteiro(info.path, ".lrc")
         if sidecar and lyrics.tem_sincronia(sidecar):
             match = re.search(r"^\[by:([^\]]+)\]", sidecar, re.IGNORECASE | re.MULTILINE)
             fonte_lrc = match.group(1).strip() if match else ""
@@ -721,7 +721,7 @@ def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -
             tipo_lrc = "automatica" if marca_auto else "humana" if bilingue else "nenhuma"
             existentes.append((fonte_lrc, bilingue, tipo_lrc))
     if formato in ("ttml", "ambos") and local in ("arquivo", "ambos"):
-        sidecar_ttml = _ler_sidecar_letra(info.path, ".ttml")
+        sidecar_ttml = _ler_sidecar_letra_inteiro(info.path, ".ttml")
         if sidecar_ttml and lyrics.ttml_tem_tempos(sidecar_ttml):
             fonte_ttml = _fonte_ttml_sidecar(sidecar_ttml)
             if not fonte_ttml and sidecar_ttml == texto_ttml:
