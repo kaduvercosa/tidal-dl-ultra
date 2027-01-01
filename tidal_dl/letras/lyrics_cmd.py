@@ -484,16 +484,21 @@ def _estado_lrc(path: str) -> tuple[bool, bool, bool]:
     """``(existe, marca_automatica, bilingue)`` do ``.lrc`` ao lado do áudio.
 
     Bilíngue pelo cabeçalho ``[la:en+pt]`` ou pela marca de tradução
-    automática no ``[by:]`` -- é o que protege o sidecar de rebaixamento
-    sem confundir o destino dele com o da letra embutida.
+    automática no ``[by:]`` ou por linhas intercaladas no mesmo timestamp.
+    Isso protege traduções sem cabeçalho explícito de rebaixamento sem
+    confundir o destino do sidecar com o da letra embutida.
     """
     try:
         with open(os.path.splitext(path)[0] + ".lrc", encoding="utf-8", errors="replace") as handle:
-            cabecalho = handle.read(4096)
+            cabecalho = handle.read(262144)
     except OSError:
         return False, False, False
     marca = lyrics.tem_marca_traducao_automatica(cabecalho)
-    bilingue = marca or bool(re.search(r"^\[la:[^\]]*\+[^\]]*\]", cabecalho, re.MULTILINE))
+    bilingue = (
+        marca
+        or bool(re.search(r"^\[la:[^\]]*\+[^\]]*\]", cabecalho, re.MULTILINE))
+        or lyrics.principal_bilingue_intercalada(cabecalho)
+    )
     return True, marca, bilingue
 
 
