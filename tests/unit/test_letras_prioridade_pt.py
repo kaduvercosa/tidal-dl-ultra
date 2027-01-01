@@ -472,3 +472,11 @@ def test_cobre_original_traducao_identica_e_plano():
         "[00:01.00]hola\n[00:01.00](olá)\n[00:05.00]te busco\n[00:05.00](te procuro)\n",
         ambiguo,
     )
+
+
+def test_cobre_original_plano_pares_consecutivos():
+    from tidal_dl.letras.lyrics_cmd import _lrc_cobre_original
+
+    parcial = "[la:es+en]\nhola\n(hello)\n(ay, mi amor)\nte espero\n"
+    candidata = "[00:01.00]hola\n[00:01.00](olá)\n[00:05.00]te espero\n[00:05.00](te espero pt)\n"
+    assert not _lrc_cobre_original(candidata, parcial)

@@ -612,11 +612,19 @@ def _lrc_cobre_original(candidato: str, atual: str) -> bool:
             for linha in lyrics.remover_sincronia_palavra(atual).splitlines()
             if linha.strip() and not re.fullmatch(r"\[[a-zA-Z][^\]]*\]", linha.strip())
         ]
-        traducoes = [linha for linha in linhas if linha.startswith("(") and linha.endswith(")")]
-        versos = [linha for linha in linhas if linha not in traducoes]
-        if not traducoes or len(traducoes) != len(versos):
+        pares_ok = (
+            len(linhas) >= 2
+            and len(linhas) % 2 == 0
+            and all(
+                not (linhas[i].startswith("(") and linhas[i].endswith(")"))
+                and linhas[i + 1].startswith("(")
+                and linhas[i + 1].endswith(")")
+                for i in range(0, len(linhas), 2)
+            )
+        )
+        if not pares_ok:
             return _lrc_cobre_texto_existente(candidato, atual)
-        originais = Counter(normalizar(linha) for linha in versos if normalizar(linha))
+        originais = Counter(normalizar(linha) for linha in linhas[0::2] if normalizar(linha))
     novos = originais_sincronizados(candidato)
     return bool(originais) and all(novos.get(texto, 0) >= total for texto, total in originais.items())
 
