@@ -1445,3 +1445,17 @@ def test_barra_dona_da_linha_viva_nao_desenha_por_cima():
     vigia.tick()
     assert saida[-1].startswith("\r\033[K[*] Download: Tidal")
     espera.concluir()
+
+
+def test_largura_fluxo_quebrado_cai_para_o_proximo(monkeypatch):
+    class _Quebrado:
+        encoding = "utf-8"
+
+        def isatty(self):
+            raise OSError("sem fd")
+
+    monkeypatch.setattr(sys, "stderr", _Quebrado())
+    monkeypatch.setattr(sys, "stdout", _Quebrado())
+    monkeypatch.setenv("COLUMNS", "48")
+    vigia = VigiaDemora(ConfigDemora(tty=True, cor=False, escrever=lambda texto: None))
+    assert vigia._largura() == 48

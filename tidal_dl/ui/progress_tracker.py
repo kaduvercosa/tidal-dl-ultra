@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import signal
 import sys
 import threading
@@ -12,6 +13,27 @@ from typing import Iterator
 from tidal_dl import ui
 
 abort_event = threading.Event()
+
+
+def _ncols_barra(fluxo: object = None) -> int:
+    """Colunas seguras da barra, medidas no fluxo em que ela desenha.
+
+    O tqdm escreve no stderr e a SimpleBar no stdout: medir pelo
+    outro fluxo (ou pelo ``COLUMNS`` velho do shell, com stdout
+    redirecionado) estoura a tela e a barra quebra/duplica a cada
+    redesenho. Fd do fluxo primeiro, largura-1 com o teto do
+    terminal; sem TTY no fluxo, o cálculo geral da UI.
+    """
+    alvo = fluxo if fluxo is not None else sys.stderr
+    try:
+        if alvo.isatty():  # type: ignore[attr-defined]
+            colunas = os.get_terminal_size(alvo.fileno()).columns  # type: ignore[attr-defined]
+            return max(min(colunas - 1, 100), 20)
+    except Exception:
+        pass
+    return ui.progress_ncols()
+
+
 BAR_FORMAT_SEQ = "{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}] {postfix}"
 BAR_FORMAT_UNKNOWN = "{desc}: {n_fmt}{unit} [{elapsed}] {postfix}"
 
@@ -50,7 +72,7 @@ class SimpleBar:
         # Nunca a última coluna nem piso acima da tela: no a-Shell
         # (iPhone estreito) linha que ocupa a largura toda quebra e
         # cada redesenho vira uma linha repetida da barra.
-        columns = ui.progress_ncols()
+        columns = _ncols_barra(self._stream)
         if self.total:
             percentage = min(self.n / self.total, 1.0)
             tail = f" {self._count(self.n)}/{self._count(self.total)}"
@@ -75,7 +97,7 @@ class SimpleBar:
         if now - self._last < 0.25:
             return
         self._last = now
-        self._stream.write("\r" + self._line().ljust(ui.progress_ncols()))
+        self._stream.write("\r" + self._line().ljust(_ncols_barra(self._stream)))
         self._stream.flush()
         self._drawn = True
 
@@ -89,7 +111,7 @@ class SimpleBar:
 
     def close(self) -> None:
         if self._drawn:
-            self._stream.write("\r" + " " * ui.progress_ncols() + "\r")
+            self._stream.write("\r" + " " * _ncols_barra(self._stream) + "\r")
             self._stream.flush()
             self._drawn = False
 
@@ -135,7 +157,7 @@ class _BarraTqdm:
 
     def _ajustar(self) -> None:
         try:
-            self._barra.ncols = ui.progress_ncols()  # type: ignore[attr-defined]
+            self._barra.ncols = _ncols_barra()  # type: ignore[attr-defined]
         except Exception:
             pass
 
@@ -175,7 +197,7 @@ def track_bar(
             "desc": desc,
             "initial": initial,
             "leave": False,
-            "ncols": ui.progress_ncols(),
+            "ncols": _ncols_barra(),
             "dynamic_ncols": False,
             "bar_format": BAR_FORMAT_SEQ if total else BAR_FORMAT_UNKNOWN,
         }
