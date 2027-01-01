@@ -463,6 +463,12 @@ def test_cobre_original_traducao_identica_e_plano():
     atual = "[00:01.00]Ah\n[00:01.00](Ah)\n[01:01.00]Ah\n[01:01.00](Ah)\n"
     curta = "[00:01.00]Ah\n[00:01.00](Ah)\n"
     assert not _lrc_cobre_original(curta, atual)
-    plano = "[by:Musixmatch]\n[la:es+en]\nhola\nhello\n"
+    plano = "[by:Musixmatch]\n[la:es+en]\nhola\n(hello)\n"
     assert _lrc_cobre_original(LETRA_ES_PT, plano)
     assert not _lrc_cobre_original("[00:01.00]adios\n[00:01.00](adeus)\n", plano)
+    # Sem marca explícita a paridade é ambígua: cobertura integral.
+    ambiguo = "[by:Musixmatch]\n[la:es+en]\nhola\nhello\nte busco\nte espero\n"
+    assert not _lrc_cobre_original(
+        "[00:01.00]hola\n[00:01.00](olá)\n[00:05.00]te busco\n[00:05.00](te procuro)\n",
+        ambiguo,
+    )

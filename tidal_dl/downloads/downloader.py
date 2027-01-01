@@ -4574,6 +4574,7 @@ class Downloader:
                 _estado_ttml,
                 _idioma_ttml,
                 _lrc_cobre_original,
+                _lrc_cobre_texto_existente,
                 _nivel_existente,
                 _preserva_traducao,
                 _ttml_automatico,
@@ -4837,7 +4838,11 @@ class Downloader:
                     and preserva_lrc
                     and (
                         not (lrc_bilingue and not marca_lrc and os.path.isfile(raiz + ".lrc"))
-                        or _lrc_cobre_original(synced, sidecar_atual)
+                        or (
+                            _lrc_cobre_original(synced, sidecar_atual)
+                            if upgrade_idioma_lrc
+                            else _lrc_cobre_texto_existente(synced, sidecar_atual)
+                        )
                     )
                     and (
                         not os.path.isfile(raiz + ".lrc")

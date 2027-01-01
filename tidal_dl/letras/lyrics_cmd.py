@@ -582,9 +582,8 @@ def _lrc_cobre_original(candidato: str, atual: str) -> bool:
     timestamp nos dois textos, p/ tradução idêntica ao original não
     contar como ocorrência), com repetições contadas ocorrência a
     ocorrência e marcas por palavra removidas pelo mesmo parser.
-    Sidecar plano bilíngue alterna original/tradução linha a linha:
-    original é a linha par; contagem ímpar não separa com segurança
-    e cai na cobertura integral.
+    Sidecar plano bilíngue só separa original/tradução com a tradução
+    entre parênteses (marca explícita); sem ela, cobertura integral.
     """
     from collections import Counter  # noqa: PLC0415
 
@@ -605,14 +604,19 @@ def _lrc_cobre_original(candidato: str, atual: str) -> bool:
 
     originais = originais_sincronizados(atual)
     if not originais:
+        # Plano bilíngue só separa com marca explícita: tradução entre
+        # parênteses, uma p/ cada original. Paridade sozinha é
+        # ambígua (verso sem tradução viraria "tradução" descartável).
         linhas = [
             linha.strip()
             for linha in lyrics.remover_sincronia_palavra(atual).splitlines()
             if linha.strip() and not re.fullmatch(r"\[[a-zA-Z][^\]]*\]", linha.strip())
         ]
-        if len(linhas) < 2 or len(linhas) % 2:
+        traducoes = [linha for linha in linhas if linha.startswith("(") and linha.endswith(")")]
+        versos = [linha for linha in linhas if linha not in traducoes]
+        if not traducoes or len(traducoes) != len(versos):
             return _lrc_cobre_texto_existente(candidato, atual)
-        originais = Counter(normalizar(linha) for linha in linhas[0::2] if normalizar(linha))
+        originais = Counter(normalizar(linha) for linha in versos if normalizar(linha))
     novos = originais_sincronizados(candidato)
     return bool(originais) and all(novos.get(texto, 0) >= total for texto, total in originais.items())
 
