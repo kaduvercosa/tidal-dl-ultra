@@ -166,6 +166,18 @@ def campo_e_duplicata_exata(principal: Any, campo: Any, *, word_sync: bool = Fal
     return sum(disponiveis.values()) >= 1
 
 
+def _linhas_sem_tempo(texto: Any) -> list[str]:
+    """Linhas não cronometradas (verso falado/metadado), sem offset."""
+    resultado = []
+    for bruta in str(texto or "").splitlines():
+        if not bruta.strip() or _MARCA_LINHA.match(bruta.rstrip()):
+            continue
+        if _MARCA_OFFSET.match(bruta.strip()):
+            continue
+        resultado.append(bruta.rstrip())
+    return resultado
+
+
 def separar_principal(principal: Any, campo: Any = "") -> tuple[str, str] | None:
     """``(original, tradução)`` da principal intercalada, ou ``None``.
 
@@ -188,6 +200,7 @@ def separar_principal(principal: Any, campo: Any = "") -> tuple[str, str] | None
             original.append(linha[2])
         if not original:
             return None
+        original += _linhas_sem_tempo(principal)
         return _com_offset("\n".join(original), principal), str(campo).strip()
     if campo:
         return None
@@ -210,6 +223,7 @@ def separar_principal(principal: Any, campo: Any = "") -> tuple[str, str] | None
             traducao.append(grupo[1][2])
     if not traducao:
         return None
+    original += _linhas_sem_tempo(principal)
     return _com_offset("\n".join(original), principal), _com_offset("\n".join(traducao), principal)
 
 
@@ -263,6 +277,8 @@ def juntar_principal(original: Any, campo: Any) -> str | None:
             resultado.append(fila.pop(0))
     if any(por_tempo.values()):
         return None
+    resultado += _linhas_sem_tempo(original)
+    resultado += _linhas_sem_tempo(campo)
     return _com_offset("\n".join(resultado), original)
 
 

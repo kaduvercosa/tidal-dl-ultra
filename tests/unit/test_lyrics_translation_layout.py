@@ -718,3 +718,15 @@ def test_principal_juntas_sidecar_e_sem_pareamento():
     assert separar_principal("") is None
     assert juntar_principal(ORIGINAL, "[00:09.000]olá") is None
     assert juntar_principal("", TRADUCAO) is None
+
+
+def test_linhas_sem_timestamp_preservadas():
+    """Devin #209: verso falado não some ao separar/juntar."""
+    from tidal_dl.letras.layout import juntar_principal, separar_principal
+
+    principal = "[00:01.000]Hello\n[00:01.000]Olá\nverso falado"
+    original, traducao = separar_principal(principal)
+    assert "verso falado" in original
+    assert traducao == "[00:01.000]Olá"
+    juntas = juntar_principal(original, traducao)
+    assert "verso falado" in juntas
