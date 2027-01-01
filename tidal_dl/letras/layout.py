@@ -606,9 +606,23 @@ def _aplicar_mp3(caminho, layout, forcar, word_sync, remover_unsynced) -> bool:
         chave = str(quadro.desc or "").upper()
         if _eh_campo_traducao(chave):
             campos[chave] = [str(v) for v in quadro.text if str(v).strip()]
+    idioma = ""
+    bilingue = False
+    for quadro in tags.getall("TXXX"):
+        chave = str(quadro.desc or "").upper()
+        if chave == "LYRICS_LANG" and quadro.text:
+            idioma = str(quadro.text[0])
+        elif chave == "LYRICS_BILINGUAL" and quadro.text:
+            bilingue = str(quadro.text[0]) in ("1", "true", "True")
     nova_principal, finais = (None, campos)
     if forcar and len(principais) == 1:
-        nova_principal, finais = _plano_migracao(str(principais[0].text), campos, layout, word_sync=word_sync)
+        nova_principal, finais = _plano_migracao(
+            str(principais[0].text),
+            campos,
+            layout,
+            word_sync=word_sync,
+            campo_novo=_campo_novo_de_idioma(idioma, bilingue),
+        )
     principal_final = nova_principal or (str(principais[0].text) if principais else "")
     mudou = False
     if nova_principal and principais:
@@ -629,7 +643,7 @@ def _aplicar_mp3(caminho, layout, forcar, word_sync, remover_unsynced) -> bool:
         if tem_sincronia(principal_final):
             for quadro in list(tags.getall("TXXX")):
                 if str(quadro.desc or "").upper() == "UNSYNCEDLYRICS":
-                    ficam = [str(v) for v in quadro.text if tem_sincronia(str(v))]
+                    ficam = _unsynced_sai(principal_final, [str(v) for v in quadro.text])
                     if ficam != [str(v) for v in quadro.text]:
                         tags.delall("TXXX:UNSYNCEDLYRICS")
                         if ficam:
@@ -638,7 +652,9 @@ def _aplicar_mp3(caminho, layout, forcar, word_sync, remover_unsynced) -> bool:
                             tags.add(TXXX(encoding=3, desc="UNSYNCEDLYRICS", text=ficam))
                         mudou = True
             for quadro in list(tags.getall("USLT")):
-                if str(quadro.desc or "") == "UNSYNCEDLYRICS" and not tem_sincronia(str(quadro.text)):
+                if str(quadro.desc or "") == "UNSYNCEDLYRICS" and unsynced_coberto(
+                    principal_final, str(quadro.text)
+                ):
                     tags.delall(f"USLT:{quadro.desc}:{quadro.lang}")
                     mudou = True
     if mudou:

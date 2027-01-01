@@ -643,3 +643,78 @@ def test_unsynced_ordem_e_word_sync_offset_diferente():
     )
     assert juntas is None
     assert finais["LYRICS-PT"]
+
+
+def test_resolver_layout_fontes_e_invalido():
+    assert resolver_layout(None) == "juntas"
+    assert resolver_layout({"lyrics_separate_translation": "true"}) == "separadas"
+    assert resolver_layout({"lyrics_separate_translation": "false"}) == "juntas"
+    assert (
+        resolver_layout({"lyrics_translation_layout": "juntas", "lyrics_separate_translation": True})
+        == "juntas"
+    )
+    with pytest.raises(ValueError):
+        resolver_layout({"lyrics_translation_layout": "x"})
+
+
+def test_aplicar_layout_m4a_mp3_e_prever(tmp_path):
+    """Migração em arquivo nos três formatos + previsão p/ dry-run."""
+    # M4A separadas -> juntas
+    path = m4a_minimo(tmp_path / "a.m4a")
+    write_lyrics(
+        path,
+        "",
+        JUNTAS,
+        source="Tidal",
+        campo_traducao="LYRICS-PT",
+        texto_traducao=TRADUCAO,
+        layout="separadas",
+    )
+    assert prever_migracao_arquivo(path, "juntas") is True
+    assert aplicar_layout_arquivo(path, "juntas", forcar=True) is True
+    tags = ler_tags(path, vocabulario_tidal())
+    assert tags["LYRICS"] == [JUNTAS]
+    assert "LYRICS-PT" not in tags
+    assert prever_migracao_arquivo(path, "juntas") is False
+    # MP3 juntas -> separadas -> juntas
+    path = mp3_minimo(tmp_path / "a.mp3")
+    write_lyrics(
+        path,
+        "",
+        JUNTAS,
+        source="Tidal",
+        language="en+pt",
+        bilingual=True,
+        campo_traducao="LYRICS-PT",
+        texto_traducao=TRADUCAO,
+        layout="juntas",
+    )
+    assert prever_migracao_arquivo(path, "separadas") is True
+    assert aplicar_layout_arquivo(path, "separadas", forcar=True) is True
+    tags = ler_tags(path, vocabulario_tidal())
+    assert tags["LYRICS"] == [ORIGINAL]
+    assert tags["LYRICS-PT"] == [TRADUCAO]
+    assert aplicar_layout_arquivo(path, "juntas", forcar=True) is True
+    tags = ler_tags(path, vocabulario_tidal())
+    assert tags["LYRICS"] == [JUNTAS]
+    assert "LYRICS-PT" not in tags
+    # Sem force e sem substituta: não reescreve.
+    assert aplicar_layout_arquivo(path, "separadas") is False
+    # Extensão fora da matriz: nada.
+    outro = tmp_path / "a.ogg"
+    outro.write_bytes(b"x")
+    assert aplicar_layout_arquivo(str(outro), "juntas", forcar=True) is False
+    assert prever_migracao_arquivo(str(outro), "juntas") is False
+
+
+def test_principal_juntas_sidecar_e_sem_pareamento():
+    resultado = SimpleNamespace(lrc=ORIGINAL, texto_traducao=TRADUCAO, campo_traducao="LYRICS-PT")
+    assert principal_juntas(resultado) == JUNTAS
+    resultado = SimpleNamespace(lrc=JUNTAS, texto_traducao=TRADUCAO, campo_traducao="LYRICS-PT")
+    assert principal_juntas(resultado) == JUNTAS
+    from tidal_dl.letras.layout import juntar_principal, separar_principal
+
+    assert separar_principal(ORIGINAL) is None
+    assert separar_principal("") is None
+    assert juntar_principal(ORIGINAL, "[00:09.000]olá") is None
+    assert juntar_principal("", TRADUCAO) is None
