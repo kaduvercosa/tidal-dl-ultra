@@ -856,3 +856,26 @@ def test_organize_template_sufixo_e_titulo_legado(tmp_path):
         "{track_number}. {track_title_base} {explicit} [{isrc}]",
     )
     assert os.path.basename(destino) == "02. Song (Remix) [US123] 🅴.flac"
+
+
+def test_sync_sem_tag_isrc_divergente_nao_casa_pelo_titulo(tmp_path):
+    from tidal_dl.playlists.sync_playlist import _casar_sem_tag
+
+    faixa = _track(title="Song [E]", version="Live", explicit=True, isrc="USAAA0100001")
+    limpa = str(tmp_path / "Song (Live).flac")
+    infos = {limpa: {"title": "Song (Live)", "artist": "Ana", "isrc": "USAAA0100002"}}
+    assert _casar_sem_tag([limpa], {"99": faixa}, infos) == {}
+    # Sem ISRC de um lado, o fallback título+artista continua valendo.
+    infos[limpa]["isrc"] = ""
+    assert _casar_sem_tag([limpa], {"99": faixa}, infos) == {"99": limpa}
+
+
+def test_titulo_exibicao_de_duck_type_e_inspect_rtng():
+    from tidal_dl.auxiliares.inspect_data import _campos
+    from tidal_dl.auxiliares.marcador_explicito import titulo_exibicao_de
+
+    assert titulo_exibicao_de(SimpleNamespace(full_title="Song [E] (Live)")) == "Song (Live) 🅴"
+    assert titulo_exibicao_de(SimpleNamespace(title="Song", version="", explicit=True)) == "Song 🅴"
+    assert titulo_exibicao_de(SimpleNamespace()) == ""
+    campos = _campos({"TIT2": "Song", "rtng": "1", "TSOT": "Song"})
+    assert campos["titulo"] == "Song 🅴"
