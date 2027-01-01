@@ -75,6 +75,13 @@ from tidal_dl.auxiliares.ffmpeg import (
     motivo_feature_ausente,
     sondar_ffmpeg,
 )
+from tidal_dl.auxiliares.marcador_explicito import (
+    mesmo_stem_sem_marcador,
+    normalizar_isrc,
+    sem_marcador_final,
+    stem_com_marcador,
+    titulo_versao_canonico,
+)
 from tidal_dl.auxiliares.utils import (
     animated_cover_url,
     cover_url,
@@ -3323,15 +3330,18 @@ class Downloader:
         values = {
             "track_number": track.track_number,
             "disc_number": track.volume_number,
-            "track_title": track.full_title,
-            "track_title_base": track.title,
+            # Marcador único: {track_title} já canônico (um 🅴 se
+            # explícita, nenhum se limpa) e a base sem marcador p/
+            # "{track_title_base} {explicit}" somar exatamente um.
+            "track_title": titulo_versao_canonico(track.title, track.version, bool(track.explicit)),
+            "track_title_base": sem_marcador_final(track.title),
             "version": track.version,
             "track_artist": artista_arquivo,
             "artist": artista_arquivo,
             "album_artist": album.album_artist,
             "albumartist": album.album_artist,
-            "album_title": album.full_title,
-            "album_title_base": album.title,
+            "album_title": titulo_versao_canonico(album.title, album.version, False),
+            "album_title_base": sem_marcador_final(album.title),
             "explicit": track.explicit,
             "track_id": track.id,
             "isrc": track.isrc,
@@ -3354,7 +3364,13 @@ class Downloader:
             if multi_disc and self.settings.multiple_disc_one_dir
             else self.settings.track_format
         )
-        return nome_faixa(values, _template_sem_vazios(template, values))
+        # Exatamente um 🅴 final (nenhum se limpa), mesmo com template
+        # salvo antigo sem {explicit} (multi-disco/playlist) ou com
+        # {track_title} + {explicit} somando dois.
+        return stem_com_marcador(
+            nome_faixa(values, _template_sem_vazios(template, values)),
+            bool(track.explicit),
+        )
 
     @staticmethod
     def _artista_principal_para_arquivo(track: Track) -> str:
@@ -3771,7 +3787,7 @@ class Downloader:
         prefixo = getattr(self.settings, "multiple_disc_prefix", "CD") or "CD"
         return os.path.join(base_dir, pasta_disco(track.volume_number, prefixo))
 
-    def _existing(self, folder: str, base: str, track_id: Any = None) -> Optional[str]:
+    def _existing(self, folder: str, base: str, track_id: Any = None, isrc: Any = None) -> Optional[str]:
         # Um listdir indexado por pasta (cacheado pela assinatura):
         # candidato fora do índice nem stat recebe. Antes cada
         # extensão fazia caminho_final (listdir) + stat por candidato
@@ -3785,6 +3801,26 @@ class Downloader:
         for nome in nomes:
             presentes.setdefault(nome.casefold(), []).append(nome)
         indice_mp4: dict[str, str] | None = None
+        isrc_alvo = normalizar_isrc(isrc)
+
+        def prova_forte(caminho_real: str) -> bool:
+            # ID gravado igual ou ISRC válido igual: prova forte.
+            # Nome parecido/marcador sozinho nunca prova nada. ID
+            # gravado DIVERGENTE barra o ISRC: mesma gravação em outra
+            # edição não é adotada nem substituída pelo --force.
+            identidade = self._identidade(caminho_real) if track_id is not None else ""
+            if track_id is not None and identidade:
+                return identidade == str(track_id)
+            if len(isrc_alvo) == 12:
+                try:
+                    from tidal_dl.tags.sessao import abrir_audio
+
+                    valores = abrir_audio(caminho_real).tags.get("ISRC") or []
+                except Exception:
+                    valores = []
+                return any(normalizar_isrc(valor) == isrc_alvo for valor in valores)
+            return False
+
         for ext in ("flac", "m4a", "mp4"):
             # O nome gravado pode ter sido encurtado pelo orçamento de
             # caminho/colisão: procura também o nome final resolvido e
@@ -3840,7 +3876,7 @@ class Downloader:
                     # lançamentos homônimos do mesmo artista principal
                     # (parceiros diferentes) compartilham a pasta nova, e
                     # aceitar o arquivo do outro pulava a faixa pedida.
-                    if self._identidade(caminho_real) == str(track_id):
+                    if prova_forte(caminho_real):
                         return caminho_real
                     if ext == "mp4":
                         if indice_mp4 is None:
@@ -3858,6 +3894,29 @@ class Downloader:
                             # Sem registro p/ este ID, o MP4 pode ser de
                             # outra faixa homônima: não pula.
                             return caminho_real
+        # Existente só variante do marcador (sem 🅴, com 🅴 a mais ou
+        # [E]) na mesma pasta não baixa duplicado -- mas só é adotado
+        # com prova forte de ID/ISRC; sem prova, nome parecido não
+        # pula a faixa pedida.
+        if track_id is not None or len(isrc_alvo) == 12:
+            for nome in sorted(nomes):
+                stem, ext_nome = os.path.splitext(nome)
+                if ext_nome.lower() not in (".flac", ".m4a", ".mp4"):
+                    continue
+                if not mesmo_stem_sem_marcador(stem, base):
+                    continue
+                caminho_real = os.path.join(folder, nome)
+                try:
+                    if os.path.getsize(caminho_real) <= 0:
+                        continue
+                except OSError:
+                    continue
+                if prova_forte(caminho_real):
+                    return caminho_real
+                if ext_nome.lower() == ".mp4" and track_id is not None:
+                    indice_mp4 = indice_mp4 if indice_mp4 is not None else self._indice_memoria(folder)
+                    if indice_mp4.get(str(track_id)) == nome:
+                        return caminho_real
         # Nome com qualidade real ({quality_tag} etc.) só existe depois
         # do probe: antes de baixar o nome calculado vem sem ela e não
         # casa com o arquivo gravado. Com placeholder de qualidade no
@@ -4939,7 +4998,9 @@ class Downloader:
         alvos = []
         for track in tracks:
             base = self.track_basename(track, album, multi_disc=multi)
-            caminho = self._existing(self._pasta_faixa(pasta, track, multi), base, track.id)
+            caminho = self._existing(
+                self._pasta_faixa(pasta, track, multi), base, track.id, getattr(track, "isrc", None)
+            )
             if caminho:
                 faltas = self._faltas_existente(caminho)
                 if faltas:
@@ -5048,7 +5109,9 @@ class Downloader:
         # faixa (resumo + [INCOMPLETE]), não a morte do álbum inteiro.
         try:
             await executores.rodar_concluindo("escrita", os.makedirs, folder, exist_ok=True)
-            found = await executores.rodar("scan", self._existing, folder, base, getattr(track, "id", None))
+            found = await executores.rodar(
+                "scan", self._existing, folder, base, getattr(track, "id", None), getattr(track, "isrc", None)
+            )
             existente_forcado = found if getattr(self.settings, "force_download", False) else None
             if found and not existente_forcado:
                 if self.settings.verify_after_download and not await self._verificar_audio(found, label):
@@ -6715,6 +6778,7 @@ class Downloader:
                             self._pasta_faixa(work, t, multi),
                             self.track_basename(t, album, multi_disc=multi),
                             t.id,
+                            getattr(t, "isrc", None),
                         )
                         for t in selecionadas
                     )
@@ -7325,7 +7389,9 @@ class Downloader:
         result.folder = folder
         mode = self._configure_mode(1)
         sub = self._pasta_faixa(folder, track, multi)
-        existente = await executores.rodar("scan", self._existing, sub, base, track.id)
+        existente = await executores.rodar(
+            "scan", self._existing, sub, base, track.id, getattr(track, "isrc", None)
+        )
         # Pré-checagem já-existe antes de capa/gênero/numeração: faixa
         # no disco não paga busca nenhuma (só a dela, quando baixa).
         # Com --verify-download pode rebaixar: busca continua. As
@@ -7572,9 +7638,7 @@ class Downloader:
             duracao = int(item.duration or 0)
             # Formato único: "#EXTINF:{dur}, {artista} - {titulo}" com o
             # 🅴 do TITLE quando explícita, e newline no fim do arquivo.
-            titulo = item.full_title
-            if item.explicit and "🅴" not in titulo:
-                titulo = f"{titulo} 🅴"
+            titulo = titulo_versao_canonico(item.title, item.version, bool(item.explicit))
             linhas.append(f"#EXTINF:{duracao}, {item.artist_names} - {titulo}")
             # .m3u8 é formato portátil: separador sempre "/", mesmo no
             # Windows (relpath devolve "..\..\Single\..."; players
@@ -7782,20 +7846,30 @@ class Downloader:
                 # Igual ao qobuz: "artista - título", SEM índice numérico.
                 destino = folder
                 artista_arquivo = self._artista_principal_para_arquivo(item)
-                base = nome_faixa_playlist(
-                    {
-                        "artist": artista_arquivo,
-                        "track_artist": artista_arquivo,
-                        "track_title": item.full_title,
-                        "track_title_base": item.title,
-                        "album_title": album.full_title,
-                        "album_artist": album.album_artist,
-                        "explicit": item.explicit,
-                        "track_id": item.id,
-                    }
+                # Playlist não perde o marcador: o template do núcleo
+                # ("artista - título") não tem {explicit}, então o
+                # stem é garantido com exatamente um 🅴 (limpa: nenhum).
+                base = stem_com_marcador(
+                    nome_faixa_playlist(
+                        {
+                            "artist": artista_arquivo,
+                            "track_artist": artista_arquivo,
+                            "track_title": titulo_versao_canonico(
+                                item.title, item.version, bool(item.explicit)
+                            ),
+                            "track_title_base": sem_marcador_final(item.title),
+                            "album_title": titulo_versao_canonico(album.title, album.version, False),
+                            "album_artist": album.album_artist,
+                            "explicit": item.explicit,
+                            "track_id": item.id,
+                        }
+                    ),
+                    bool(item.explicit),
                 )
             # Pré-checagem já-existe antes de capa/numeração.
-            existente = await executores.rodar("scan", self._existing, destino, base, item.id)
+            existente = await executores.rodar(
+                "scan", self._existing, destino, base, item.id, getattr(item, "isrc", None)
+            )
             cover_existe = (
                 await executores.rodar("scan", os.path.exists, os.path.join(pasta_album, "cover.jpg"))
                 if como_albuns and self.settings.save_cover_file
@@ -8404,7 +8478,8 @@ class Downloader:
 
     def video_filename(self, video: Video) -> str:
         year = f" ({video.year})" if video.release_date else ""
-        nome = f"{video.artist_names} - {video.full_title}{year} [TIDAL ID {video.id}]"
+        titulo_video = titulo_versao_canonico(video.title, video.version, bool(video.explicit))
+        nome = f"{video.artist_names} - {titulo_video}{year} [TIDAL ID {video.id}]"
         return sanitize_component(nome)
 
     async def _video_sem_destino(

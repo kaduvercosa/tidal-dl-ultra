@@ -111,7 +111,7 @@ _PADROES_PROGRAMA: dict[str, Any] = {
     # sem o disco no nome faixas de discos diferentes colidiriam. Antes
     # a chave não nomeava arquivo nenhum no tidal (subpasta mandava),
     # então trocar o padrão não renomeia biblioteca existente.
-    "multiple_disc_track_format": "{disc_number}.{track_number} - {track_title_base}",
+    "multiple_disc_track_format": "{disc_number}.{track_number} - {track_title_base} {explicit}",
     "playlist_folder": DEFAULT_PLAYLIST_FOLDER,
 }
 
@@ -584,7 +584,7 @@ class TidalDLSettings:
     allow_quality_fallback: bool = True
     folder_format: str = DEFAULT_FOLDER
     track_format: str = DEFAULT_TRACK
-    multiple_disc_track_format: str = "{disc_number}.{track_number} - {track_title_base}"
+    multiple_disc_track_format: str = "{disc_number}.{track_number} - {track_title_base} {explicit}"
     multiple_disc_prefix: str = "CD"
     multiple_disc_one_dir: bool = False
     continuous_track_numbers: bool = False

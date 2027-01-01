@@ -379,11 +379,17 @@ def identidade_forte_candidata(candidata: Any, *, artist: str, title: str, album
     Identidade forte vence duração divergente: PRISCILLA -- HIGH tem
     2:12 no arquivo e 2:28 no LrcRed, mas é a mesma gravação. Sem
     ela, a tolerância de duração continua recusando homônimo.
+    ISRC válido dos dois lados manda sozinho: divergente é outra
+    gravação (explícita x limpa têm título/artista/álbum iguais e
+    ISRCs diferentes) e o nome não reabilita; nome só decide quando
+    falta ISRC válido de um dos lados.
     """
     isrc_c = "".join(c for c in str(getattr(candidata, "isrc", "") or "").upper() if c.isalnum())
     isrc_q = "".join(c for c in str(isrc or "").upper() if c.isalnum())
-    if isrc_c and isrc_q and isrc_c == isrc_q:
-        return True
+    if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", isrc_c) and re.fullmatch(
+        r"[A-Z]{2}[A-Z0-9]{3}\d{7}", isrc_q
+    ):
+        return isrc_c == isrc_q
     titulo_c = _norm_identidade(getattr(candidata, "track", ""))
     artista_c = _norm_identidade(getattr(candidata, "artist", ""))
     album_c = _norm_identidade(getattr(candidata, "album", ""))
@@ -1545,8 +1551,93 @@ class BuscadorLetras:
             self._engine_en = _criar_engine(settings_en, session=self._sessao)
         return self._engine_en
 
+    async def _entrega_com_traducao_automatica(
+        self,
+        resultado: ResultadoLetra,
+        estruturada: Any = None,
+        *,
+        on_provider: Any = None,
+    ) -> ResultadoLetra:
+        """Entrega compartilhada do núcleo p/ letra recuperada fora da cascata.
+
+        A reserva local (LrcRed forte e os retornos diretos depois da
+        cascata) devolvia a monolíngue direto, ignorando a tradução
+        automática opt-in (devin #207): quem traduz é a entrega da
+        engine do ultra-core (``_com_traducao_automatica``: mesma
+        sessão, mesmo orçamento de 15 s, bilíngue intercalada e
+        estruturada p/ campo/TTML), aqui só se monta a candidata e se
+        converte a entregue de volta -- nada do núcleo é duplicado.
+        Desligado, sem alvo, já bilíngue (humana vence), já no alvo ou
+        sem sincronia: devolve como veio, sem criar engine nem tocar
+        no Google. Falha da entrega mantém a original.
+        """
+        if (
+            resultado.bilingual
+            or not resultado.lrc
+            or not tem_sincronia(resultado.lrc)
+            or not getattr(self.settings, "lyrics_auto_translation", False)
+        ):
+            return resultado
+        alvo = alvo_traducao(self.settings)
+        if not alvo:
+            return resultado
+        # Idioma real do texto manda: PT rotulada EN não vira PT->PT
+        # nem no núcleo publicado, que ainda não reconcilia aqui.
+        idioma = idioma_real(resultado.lrc, resultado.language)
+        if _base_idioma(idioma) == alvo:
+            return resultado
+        try:
+            engine = self._engine_ou_cria()
+            entregar = getattr(engine, "_com_traducao_automatica", None)
+            if not callable(entregar):
+                return resultado
+            from ultra_core.letras.engine import LyricsCandidate  # noqa: PLC0415
+
+            candidata = LyricsCandidate(
+                resultado.lrc,
+                resultado.source,
+                True,
+                language=idioma,
+                bilingual=False,
+                estruturada=estruturada,
+            )
+
+            def _rodar() -> Any:
+                import inspect as _inspect  # noqa: PLC0415
+
+                extras: dict[str, Any] = {}
+                # Núcleo novo avisa a linha viva ("Google Tradutor");
+                # o publicado não aceita o parâmetro e busca como antes.
+                if on_provider is not None and "on_provider" in _inspect.signature(entregar).parameters:
+                    extras["on_provider"] = on_provider
+                return entregar(candidata, LYRICS_NETWORK_BUDGET, **extras)
+
+            entregue = await asyncio.to_thread(_rodar)
+        except Exception as exc:  # entrega opcional: original segue
+            logger.debug("tradução automática da reserva indisponível: %s", exc)
+            return resultado
+        if (
+            entregue is None
+            or not getattr(entregue, "bilingual", False)
+            or not getattr(entregue, "text", "")
+            or not tem_sincronia(entregue.text)
+        ):
+            return resultado
+        return _completar_resultado(
+            ResultadoLetra(
+                plain_lyrics({"subtitles": entregue.text}),
+                entregue.text,
+                entregue.source,
+                language=str(getattr(entregue, "language", "") or "unknown"),
+                bilingual=True,
+                traducao_automatica=candidata_traducao_automatica(entregue),
+            ),
+            getattr(entregue, "estruturada", None),
+            word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+        )
+
     async def _buscar_lrcred_forte(
-        self, *, artist: str, title: str, album: str, isrc: str
+        self, *, artist: str, title: str, album: str, isrc: str, on_provider: Any = None
     ) -> Optional[ResultadoLetra]:
         """Reserva LrcRed com identidade forte (caso HIGH 2:12 x 2:28).
 
@@ -1555,7 +1646,9 @@ class BuscadorLetras:
         nunca vê a faixa. Esta reserva local repete a busca sem
         pré-filtro de duração e só aceita ISRC exato ou
         título+artista+álbum conferindo; homônimo continua recusado.
-        Nunca levanta.
+        A recuperada passa pela mesma entrega da cascata (hierarquia:
+        alvo humana > alvo automática opt-in > EN humana >
+        monolíngue), sem duplicar o núcleo. Nunca levanta.
         """
         import re as _re  # noqa: PLC0415
 
@@ -1580,7 +1673,8 @@ class BuscadorLetras:
         try:
             # Direto por ISRC primeiro; sem TTML sincronizado lá, a
             # busca por título/artista/álbum ainda pode achar a mesma
-            # gravação sob outro código (identidade forte decide).
+            # gravação quando falta ISRC válido de um dos lados
+            # (identidade forte decide; ISRC válido divergente recusa).
             urls: list[str] = []
             direta = _url(isrc)
             if direta:
@@ -1606,30 +1700,66 @@ class BuscadorLetras:
                             urls.append(url_hit)
             from ultra_core.letras.ttml import letra_de_ttml, texto_principal_lrc  # noqa: PLC0415
 
-            alvo = str(getattr(self.settings, "lyrics_translation_lang", "pt-BR") or "").strip()
+            alvo_bruto = str(getattr(self.settings, "lyrics_translation_lang", "pt-BR") or "").strip()
+            alvo = _base_idioma(alvo_bruto)
             word_sync = bool(getattr(self.settings, "lyrics_word_sync", False))
-            for url in urls:
-                resp = await _get(url)
-                if getattr(resp, "status", 0) != 200 or not ttml_tem_tempos(resp.text):
-                    continue
-                # Só a tradução do alvo entra; alvo vazio = só original.
-                estruturada = letra_de_ttml(resp.text, idioma_traducao=alvo)
-                if estruturada is None or not getattr(estruturada, "sincronizada", False):
-                    continue
+
+            def _resultado(estruturada: Any) -> Optional[ResultadoLetra]:
                 lrc = _principal_com_palavras(estruturada) if word_sync else texto_principal_lrc(estruturada)
                 if not tem_sincronia(lrc):
-                    continue
+                    return None
+                original = str(getattr(estruturada, "idioma_original", "") or "")
+                traducao = str(getattr(estruturada, "idioma_traducao", "") or "")
+                bilingue = bool(getattr(estruturada, "bilingue", False))
+                idioma = f"{original}+{traducao}" if bilingue and original and traducao else original
                 return _completar_resultado(
                     ResultadoLetra(
                         plain_lyrics({"subtitles": lrc}),
                         lrc,
                         "LrcRed",
-                        language=str(getattr(estruturada, "idioma", "") or "unknown"),
-                        bilingual=bool(getattr(estruturada, "bilingue", False)),
+                        language=idioma or "unknown",
+                        bilingual=bilingue,
+                        traducao_automatica=(
+                            bilingue and str(getattr(estruturada, "tipo_traducao", "") or "") == "automatica"
+                        ),
                     ),
                     estruturada,
                     word_sync=word_sync,
                 )
+
+            for url in urls:
+                resp = await _get(url)
+                if getattr(resp, "status", 0) != 200 or not ttml_tem_tempos(resp.text):
+                    continue
+                # Só a tradução do alvo entra; alvo vazio = só original
+                # ("und" impede a única tradução do TTML de entrar só).
+                estruturada = letra_de_ttml(resp.text, idioma_traducao=alvo_bruto or "und")
+                if estruturada is None or not getattr(estruturada, "sincronizada", False):
+                    continue
+                resultado = _resultado(estruturada)
+                if resultado is None:
+                    continue
+                if resultado.bilingual:
+                    return resultado  # alvo humana (ou já automática): sem Google
+                # EN humana do mesmo TTML é a reserva abaixo da alvo
+                # automática opt-in; automática do TTML não conta.
+                reserva_en = None
+                original = _base_idioma(getattr(estruturada, "idioma_original", ""))
+                if alvo not in ("", "en") and original not in ("en", alvo):
+                    estruturada_en = letra_de_ttml(resp.text, idioma_traducao="en")
+                    if (
+                        estruturada_en is not None
+                        and getattr(estruturada_en, "sincronizada", False)
+                        and getattr(estruturada_en, "bilingue", False)
+                        and str(getattr(estruturada_en, "tipo_traducao", "") or "") != "automatica"
+                    ):
+                        reserva_en = _resultado(estruturada_en)
+                traduzido = await self._entrega_com_traducao_automatica(
+                    resultado, estruturada, on_provider=on_provider
+                )
+                if traduzido.bilingual:
+                    return traduzido
+                return reserva_en or resultado
             return None
         except Exception as exc:  # reserva opcional: sem letra, sem derrubar
             logger.debug("reserva LrcRed indisponível para %s - %s: %s", artist, title, exc)
@@ -1804,30 +1934,50 @@ class BuscadorLetras:
         original_atual, _trad_atual = idiomas_original_traducao(
             getattr(resultado, "language", "") if resultado is not None else ""
         )
+        reserva_en = None
         if alvo not in ("", "en") and nivel_atual < 3 and original_atual not in ("en", alvo):
             try:
                 # Reserva silenciosa: provedor repetido não vira etapa nova.
-                reserva_en = await _rodar_cascata(self._engine_reserva_en, notificar=False)
+                candidata_en = await _rodar_cascata(self._engine_reserva_en, notificar=False)
             except Exception as exc:  # reserva opcional: fica o do alvo
                 logger.debug("cascata reserva EN indisponível para %s - %s: %s", artist, title, exc)
-                reserva_en = None
-            if reserva_en is not None:
-                original_en, traducao_en = idiomas_original_traducao(reserva_en.language)
+                candidata_en = None
+            if candidata_en is not None:
+                original_en, traducao_en = idiomas_original_traducao(candidata_en.language)
                 if (
-                    reserva_en.bilingual
-                    and not reserva_en.traducao_automatica
+                    candidata_en.bilingual
+                    and not candidata_en.traducao_automatica
                     and traducao_en == "en"
                     and original_en not in ("", "en")
-                    and nivel_resultado(reserva_en, self.settings) > nivel_atual
-                    and (not so_sincronizada(self.settings) or tem_sincronia(reserva_en.lrc or ""))
+                    and nivel_resultado(candidata_en, self.settings) > nivel_atual
+                    and (not so_sincronizada(self.settings) or tem_sincronia(candidata_en.lrc or ""))
                 ):
-                    return reserva_en
+                    reserva_en = candidata_en
+        # A EN humana não retorna antes da reserva LrcRed forte quando
+        # ela ainda pode trazer alvo humana/automática opt-in (nível
+        # maior): a forte só é buscada sem resultado da cascata ou
+        # com EN humana prestes a vencer, sem busca extra no caminho
+        # comum. Empate EN x EN fica com a forte (identidade exata).
+        if permite("lrcred") and (resultado is None or reserva_en is not None):
+            forte = await self._buscar_lrcred_forte(
+                artist=artist, title=title, album=album, isrc=isrc, on_provider=on_provider
+            )
+            if forte is not None:
+                melhor = reserva_en or resultado
+                if (
+                    melhor is None
+                    or nivel_resultado(forte, self.settings) > nivel_resultado(melhor, self.settings)
+                    or (
+                        reserva_en is not None
+                        and nivel_resultado(forte, self.settings)
+                        == nivel_resultado(reserva_en, self.settings)
+                    )
+                ):
+                    return forte
+        if reserva_en is not None:
+            return reserva_en
         if resultado is not None:
             return resultado
-        if permite("lrcred"):
-            forte = await self._buscar_lrcred_forte(artist=artist, title=title, album=album, isrc=isrc)
-            if forte is not None:
-                return forte
         lrc_tidal = synced_lyrics(data) if permite("tidal") else None
         if lrc_tidal and not duracao_cabe(lrc_tidal, duration):
             lrc_tidal = None
@@ -1835,9 +1985,12 @@ class BuscadorLetras:
             # A cascata entrega a reserva do Tidal quando roda; chegar aqui
             # com LRC do Tidal significa que ela nem rodou (falha ao criar a
             # engine/sessão) — a letra sincronizada não pode se perder.
-            return _completar_resultado(
-                ResultadoLetra(plain_tidal, lrc_tidal, "Tidal"),
-                word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+            return await self._entrega_com_traducao_automatica(
+                _completar_resultado(
+                    ResultadoLetra(plain_tidal, lrc_tidal, "Tidal"),
+                    word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+                ),
+                on_provider=on_provider,
             )
         # Plana do Tidal nunca é reserva: só sincronizada entra.
         if self.http is not None and self._musixmatch is not None:
@@ -1847,16 +2000,22 @@ class BuscadorLetras:
                 if (plain or lrc) and not duracao_cabe(lrc or plain, duration, reserva.get("duration")):
                     plain, lrc = "", None
                 if lrc:
-                    return _completar_resultado(
-                        ResultadoLetra(plain, lrc, str(reserva.get("_source") or "Musixmatch")),
-                        word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+                    return await self._entrega_com_traducao_automatica(
+                        _completar_resultado(
+                            ResultadoLetra(plain, lrc, str(reserva.get("_source") or "Musixmatch")),
+                            word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+                        ),
+                        on_provider=on_provider,
                     )
             if permite("lrclib"):
                 reserva = await fetch_lrclib_lyrics(self.http, artist, title, album, duration)
                 plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
                 if lrc:
-                    return _completar_resultado(
-                        ResultadoLetra(plain, lrc, "LRCLIB"),
-                        word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+                    return await self._entrega_com_traducao_automatica(
+                        _completar_resultado(
+                            ResultadoLetra(plain, lrc, "LRCLIB"),
+                            word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+                        ),
+                        on_provider=on_provider,
                     )
         return ResultadoLetra()

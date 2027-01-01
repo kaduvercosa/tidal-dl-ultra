@@ -496,8 +496,20 @@ Versão do pacote: `0.7.0` (preparada em 2026-12-30, não lançada; PyPI segue 0
   limite (`-l`/`default_limit`, teto 500 com aviso; `core.PAGINA_BUSCA`/
   `TETO_BUSCA`), respeitando `page.has_more`; `lucky -n` validado
   (mínimo 1 no parser e no core, teto 100 com aviso).
-  Multi-disco: subpasta `CD 01` + nome normal (`track_format`);
-  `multiple_disc_track_format` é só compatibilidade de config.ini.
+  Multi-disco: subpasta `CD 01` + nome normal (`track_format`); com
+  `multiple_disc_one_dir`, o nome é o `multiple_disc_track_format`
+  (padrão `{disc_number}.{track_number} - {track_title_base} {explicit}`).
+  Marcador 🅴 único (fatia arquivo/TITLE/advisory): explícita com
+  exatamente um 🅴 final em filename/`TITLE`/`TITLESORT` (álbum,
+  faixa, playlist, multi, vídeo; template antigo incluso), limpa sem
+  🅴/`[E]` da API, `ALBUM` sem marcador; organize sem perder com só
+  RATING/só TITLE; tags online renomeia só o marcador (proteções,
+  dry-run, undo com playlist reapontada), offline reconcilia sem
+  inventar/rebaixar; existente variante só com prova ID/ISRC.
+  Helper local fino `auxiliares/marcador_explicito.py` até o
+  ultra-core ganhar `ultra_core.explicito` na base (import com
+  fallback). Busca/tracklist `[E]`, pasta/COMMENT/terminal/Atalho
+  fora da fatia.
   Pasta Atmos: `[ATMOS]`, sem espaço.
 
 - Hooks pós-download (`events.py` + `hooks.py`, equivalentes ao

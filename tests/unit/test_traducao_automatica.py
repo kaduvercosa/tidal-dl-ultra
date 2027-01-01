@@ -638,3 +638,263 @@ def test_api_retro_falha_de_rede_degrada_sem_api(tmp_path, monkeypatch):
     )
     assert (api, http) == (None, None)
     assert fechado == [True]
+
+
+# ---------------------------------------------------------------------------
+# Reserva LrcRed local (devin #207): mesma entrega da engine do núcleo
+# ---------------------------------------------------------------------------
+
+
+def _ttml_reserva(idioma, versos, traducoes=None):
+    blocos = ""
+    if traducoes:
+        itens = "".join(
+            f'<translation type="subtitle" xml:lang="{lang}">'
+            + "".join(f'<text for="L{i + 1}">{verso}</text>' for i, verso in enumerate(linhas))
+            + "</translation>"
+            for lang, linhas in traducoes.items()
+        )
+        blocos = (
+            "<head><metadata>"
+            '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+            f"<translations>{itens}</translations></iTunesMetadata>"
+            "</metadata></head>"
+        )
+    tempos = ("00:00:08.130", "00:02:20.000")
+    corpo = "".join(
+        f'<p begin="{tempos[i]}" end="{tempos[i]}" itunes:key="L{i + 1}">{verso}</p>'
+        for i, verso in enumerate(versos)
+    )
+    return (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        f'xml:lang="{idioma}">{blocos}<body><div>{corpo}</div></body></tt>'
+    )
+
+
+def _rodar_reserva_lrcred(monkeypatch, ttml, *, auto, traducao="pt", candidatas=None, lang="pt-BR"):
+    """Cascata rejeita (duração), reserva recupera; tradutor é simulado."""
+    import ultra_core.letras.engine as engine_mod
+    from ultra_core.http_resiliente import tempo_restante_orcamento
+
+    chamadas = []
+
+    def traduzir_falso(session, text, destino, **kwargs):
+        chamadas.append(
+            {
+                "session": session,
+                "text": text,
+                "destino": destino,
+                "restante": tempo_restante_orcamento(),
+            }
+        )
+        if traducao is None:
+            return None
+        return SimpleNamespace(
+            lrc="[00:08.130]Eu prometi meu coração a você esta noite\n"
+            "[02:20.000]De novo e de novo ficarei com você",
+            idioma_origem="en" if "promised" in text else "es",
+            idioma_destino=destino,
+        )
+
+    monkeypatch.setattr(engine_mod, "traduzir_lrc_automatico", traduzir_falso)
+    settings = TidalDLSettings(
+        lyrics_providers="lrcred", lyrics_auto_translation=auto, lyrics_translation_lang=lang
+    )
+    sessao = object()
+    engine = ly._criar_engine(settings, session=sessao)
+    fila = list(candidatas or [])
+    engine.buscar = lambda *args, **kwargs: fila.pop(0) if fila else None
+
+    class _Http:
+        async def request(self, _method, url, params=None):
+            if "search.json" in url:
+                return SimpleNamespace(
+                    status=200,
+                    text="",
+                    json=lambda: {
+                        "hits": [
+                            {
+                                "title": "HIGH",
+                                "artist": "PRISCILLA",
+                                "album": "PRISCILLA",
+                                "isrc": "BRABC2600001",
+                                "duration": 148,
+                            }
+                        ]
+                    },
+                )
+            return SimpleNamespace(status=200, text=ttml, json=lambda: {})
+
+    buscador = ly.BuscadorLetras(settings=settings, http=_Http(), engine=engine)
+    try:
+        resultado = asyncio.run(
+            buscador.buscar(artist="PRISCILLA", title="HIGH", album="PRISCILLA", duration=132)
+        )
+    finally:
+        buscador.fechar()
+    return resultado, chamadas, sessao
+
+
+_TTML_EN = _ttml_reserva(
+    "en",
+    ["I have promised you my heart tonight", "Again and again I will stay with you"],
+)
+_TTML_ES_EN = _ttml_reserva(
+    "es",
+    ["Te he prometido mi corazón esta noche", "Una y otra vez me quedaré contigo"],
+    {"en-US": ["I have promised you my heart tonight", "Again and again I will stay with you"]},
+)
+
+
+def test_reserva_lrcred_opt_in_traduz_pela_entrega_do_nucleo(monkeypatch):
+    # devin #207: monolíngue recuperada + opt-in = bilíngue automática,
+    # mesma sessão/orçamento da engine, estruturada/campo/TTML juntos.
+    resultado, chamadas, sessao = _rodar_reserva_lrcred(monkeypatch, _TTML_EN, auto=True)
+    assert len(chamadas) == 1
+    assert chamadas[0]["session"] is sessao
+    assert chamadas[0]["destino"] == "pt-br"
+    assert 0 < chamadas[0]["restante"] <= ly.LYRICS_NETWORK_BUDGET
+    assert resultado.source == "LrcRed"
+    assert resultado.bilingual is True and resultado.traducao_automatica is True
+    assert resultado.language == "en+pt-br"  # região do destino preservada
+    assert "[00:08.130]I have promised" in (resultado.lrc or "")
+    assert "Eu prometi meu coração" in (resultado.lrc or "")
+    assert "Eu prometi meu coração" in resultado.plain
+    assert resultado.campo_traducao == "LYRICS-PT"
+    assert "Eu prometi meu coração" in resultado.texto_traducao
+    assert "Eu prometi meu coração" in resultado.ttml
+
+
+def test_reserva_lrcred_sem_opt_in_nunca_chama_google(monkeypatch):
+    resultado, chamadas, _sessao = _rodar_reserva_lrcred(monkeypatch, _TTML_EN, auto=False)
+    assert chamadas == []
+    assert resultado.bilingual is False and resultado.traducao_automatica is False
+    assert resultado.lrc is not None and "promised" in resultado.lrc
+
+
+def test_reserva_lrcred_pt_humana_vence_sem_google(monkeypatch):
+    ttml = _ttml_reserva(
+        "en",
+        ["I have promised you my heart tonight", "Again and again I will stay with you"],
+        {"pt-BR": ["Prometi meu coração a você esta noite", "De novo ficarei com você"]},
+    )
+    resultado, chamadas, _sessao = _rodar_reserva_lrcred(monkeypatch, ttml, auto=True)
+    assert chamadas == []
+    assert resultado.bilingual is True and resultado.traducao_automatica is False
+    assert resultado.language == "en+pt-br"
+    assert "Prometi meu coração" in (resultado.lrc or "")
+
+
+def test_reserva_lrcred_hierarquia_pt_auto_sobre_en_humana(monkeypatch):
+    # ES+EN humana no TTML: sem opt-in vale a EN; com opt-in, PT
+    # automática vence; Google falhando, volta p/ a EN humana.
+    sem_opt_in, chamadas, _ = _rodar_reserva_lrcred(monkeypatch, _TTML_ES_EN, auto=False)
+    assert chamadas == []
+    assert sem_opt_in.bilingual is True and sem_opt_in.traducao_automatica is False
+    assert sem_opt_in.language == "es+en-us"
+
+    com_opt_in, chamadas, _ = _rodar_reserva_lrcred(monkeypatch, _TTML_ES_EN, auto=True)
+    assert len(chamadas) == 1
+    assert com_opt_in.bilingual is True and com_opt_in.traducao_automatica is True
+    assert com_opt_in.language == "es+pt-br"
+
+    google_falhou, chamadas, _ = _rodar_reserva_lrcred(monkeypatch, _TTML_ES_EN, auto=True, traducao=None)
+    assert len(chamadas) == 1
+    assert google_falhou.bilingual is True and google_falhou.traducao_automatica is False
+    assert google_falhou.language == "es+en-us"
+
+
+def test_reserva_en_humana_nao_vence_pt_automatica_da_forte(monkeypatch):
+    # Cascata do alvo monolíngue ES + reserva EN humana: a forte
+    # ainda é conferida e a PT automática opt-in (nível maior)
+    # vence; sem opt-in, a EN humana continua vencendo a monolíngue.
+    def candidata(text, language, bilingual=False):
+        return SimpleNamespace(
+            text=text,
+            source="Musixmatch",
+            synchronized=True,
+            bilingual=bilingual,
+            language=language,
+            estruturada=None,
+        )
+
+    es = "[00:01.00]Te he prometido mi corazón esta noche"
+    es_en = es + "\n[00:01.00]I have promised you my heart tonight"
+    ttml_es = _ttml_reserva(
+        "es",
+        ["Te he prometido mi corazón esta noche", "Una y otra vez me quedaré contigo"],
+    )
+    com_opt_in, chamadas, _ = _rodar_reserva_lrcred(
+        monkeypatch,
+        ttml_es,
+        auto=True,
+        candidatas=[candidata(es, "es"), candidata(es_en, "es+en", bilingual=True)],
+    )
+    assert len(chamadas) == 1
+    assert com_opt_in.source == "LrcRed" and com_opt_in.traducao_automatica is True
+    assert com_opt_in.language == "es+pt-br"
+
+    sem_opt_in, chamadas, _ = _rodar_reserva_lrcred(
+        monkeypatch,
+        ttml_es,
+        auto=False,
+        candidatas=[candidata(es, "es"), candidata(es_en, "es+en", bilingual=True)],
+    )
+    assert chamadas == []
+    assert sem_opt_in.source == "Musixmatch" and sem_opt_in.language == "es+en"
+
+
+def test_reserva_lrcred_alvo_vazio_so_original_sem_google(monkeypatch):
+    # Alvo vazio explícito = sem tradução: nem a humana do TTML entra.
+    ttml = _ttml_reserva(
+        "en",
+        ["I have promised you my heart tonight", "Again and again I will stay with you"],
+        {"pt-BR": ["Prometi meu coração a você esta noite", "De novo ficarei com você"]},
+    )
+    resultado, chamadas, _ = _rodar_reserva_lrcred(monkeypatch, ttml, auto=True, lang="")
+    assert chamadas == []
+    assert resultado.bilingual is False and resultado.language == "en"
+
+
+def test_reserva_lrcred_original_ja_no_alvo_sem_google(monkeypatch):
+    ttml = _ttml_reserva(
+        "pt-BR",
+        ["Eu prometi meu coração a você esta noite", "De novo e de novo ficarei com você"],
+    )
+    resultado, chamadas, _ = _rodar_reserva_lrcred(monkeypatch, ttml, auto=True)
+    assert chamadas == []
+    assert resultado.bilingual is False and resultado.language == "pt-br"
+
+
+def test_reserva_lrcred_engine_sem_entrega_mantem_original(monkeypatch):
+    # Engine substituta/antiga sem a entrega do núcleo: degrada p/ a
+    # monolíngue recuperada, sem erro e sem inventar tradução.
+    settings = TidalDLSettings(lyrics_providers="lrcred", lyrics_auto_translation=True)
+    engine = SimpleNamespace(buscar=lambda *args, **kwargs: None, close=lambda: None)
+
+    class _Http:
+        async def request(self, _method, url, params=None):
+            if "search.json" in url:
+                return SimpleNamespace(
+                    status=200,
+                    text="",
+                    json=lambda: {
+                        "hits": [
+                            {
+                                "title": "HIGH",
+                                "artist": "PRISCILLA",
+                                "album": "PRISCILLA",
+                                "isrc": "BRABC2600001",
+                            }
+                        ]
+                    },
+                )
+            return SimpleNamespace(status=200, text=_TTML_EN, json=lambda: {})
+
+    buscador = ly.BuscadorLetras(settings=settings, http=_Http(), engine=engine)
+    resultado = asyncio.run(
+        buscador.buscar(artist="PRISCILLA", title="HIGH", album="PRISCILLA", duration=132)
+    )
+    assert resultado.source == "LrcRed" and resultado.bilingual is False
+    assert resultado.lrc is not None and "promised" in resultado.lrc

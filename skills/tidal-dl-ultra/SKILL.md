@@ -49,6 +49,15 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   validado (206 exato; ignorado volta p/ conexão única/fatia local);
   HLS com `#EXT-X-BYTERANGE`. Qualidade do manifesto só real
   (`audioSamplingRate`; `bandwidth` só codec com perda).
+- **Marcador 🅴 único**: explícita com exatamente um 🅴 final em
+  filename/`TITLE`/`TITLESORT` (álbum/faixa/playlist/multi/vídeo,
+  template salvo antigo incluso), limpa sem 🅴/`[E]` da API; organize
+  idempotente (só RATING/só TITLE não perde), tags online renomeia
+  só o marcador com proteções/dry-run/undo, offline reconcilia sem
+  inventar/rebaixar, existente variante só com prova ID/ISRC.
+  Helper em `tidal_dl/auxiliares/marcador_explicito.py` (fallback até
+  o ultra-core publicar a regra). Busca/tracklist, pasta, COMMENT,
+  terminal e Atalho não mudam nesta fatia.
 - **Vídeo e mix**: `--so-videos`/`--sem-videos`, vídeo TS vira MP4 com
   remux em Python puro sem ffmpeg, URL de mix (`tidal.com/mix/<id>` e
   `browse/mix`) baixa como coleção com faixas e vídeos na ordem, numeração

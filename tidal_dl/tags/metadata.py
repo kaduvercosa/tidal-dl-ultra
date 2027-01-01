@@ -52,6 +52,7 @@ from typing import Any, Optional
 from ultra_core.biblioteca.nomes import classificar_release_type
 
 from tidal_dl.api.models import Album, Stream, Track, Video
+from tidal_dl.auxiliares.marcador_explicito import titulo_versao_canonico
 from tidal_dl.configuracao.constants import (
     DEFAULT_VARIOUS_ARTISTS_ALIASES,
 )
@@ -461,6 +462,26 @@ def gravar_tags_com_ordenacao(
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
     gravar_tags(path, tags, capa=capa, opcoes=opcoes, vocabulario=vocabulario)
+    # Advisory limpo/nenhum no M4A: o núcleo na base grava rtng com
+    # ``or 1`` ("0" virava explícito); até ele corrigir, o átomo é
+    # acertado aqui p/ o valor pedido (0 nenhum, 2 limpo, 1 explícito).
+    advisory = tags.get("ITUNESADVISORY")
+    if advisory is not None and os.path.splitext(path)[1].lower() in (".m4a", ".mp4"):
+        valor = advisory[0] if isinstance(advisory, (list, tuple)) else advisory
+        try:
+            numero = int(float(str(valor)))
+        except (TypeError, ValueError):
+            numero = None
+        if numero in (0, 1, 2):
+            try:
+                from mutagen.mp4 import MP4
+
+                audio = MP4(path)
+                if audio.tags is not None and list(audio.tags.get("rtng") or []) != [numero]:
+                    audio["rtng"] = [numero]
+                    audio.save()
+            except Exception:
+                logger.debug("Sem acerto de rtng em %s", path, exc_info=True)
     gravados = {str(chave).upper() for chave in tags}
     removidos = {str(chave).upper() for chave in getattr(opcoes, "remover_chaves", ()) or ()}
     # Link gravado explicitamente é o próprio TXXX/freeform: só limpa
@@ -798,11 +819,13 @@ def build_tags(
         """True se o toggle --no-<nome>-tag NÃO foi pedido."""
         return not getattr(settings, f"no_{nome}_tag", False)
 
-    # TITLE com 🅴 quando explícita, igual ao qobuz (o marcador também vai
-    # no nome do arquivo e no ITUNESADVISORY).
-    titulo = track.full_title
-    if track.explicit and "🅴" not in titulo:
-        titulo = f"{titulo} 🅴"
+    # TITLE com exatamente um 🅴 quando explícita, igual ao qobuz (o
+    # marcador também vai no nome do arquivo e no ITUNESADVISORY);
+    # título da API já com 🅴/[E] não duplica e limpa não mantém.
+    titulo = titulo_versao_canonico(track.title, track.version, bool(track.explicit))
+    # Marcador é da faixa, não do álbum: ALBUM/ALBUMSORT sem 🅴/[E]
+    # final vindo da API (pasta não é tocada aqui).
+    album_titulo = titulo_versao_canonico(album.title, album.version, False)
     tags: dict[str, Any] = {
         "TITLE": titulo if ligado("track_title") else None,
         # Ordenação exata: mesma grafia do título/álbum final (com
@@ -816,8 +839,8 @@ def build_tags(
         "ALBUMARTISTSORT": ", ".join(make_sort_name(n) for n in _nomes_album(album))
         if ligado("album_artist")
         else None,
-        "ALBUM": album.full_title if ligado("album_title") else None,
-        "ALBUMSORT": album.full_title if ligado("album_title") else None,
+        "ALBUM": album_titulo if ligado("album_title") else None,
+        "ALBUMSORT": album_titulo if ligado("album_title") else None,
         "TRACKNUMBER": ((track_number if track_number is not None else track.track_number) or None)
         if ligado("track_number")
         else None,
@@ -1169,9 +1192,7 @@ def tag_video_file(
     from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm  # noqa: PLC0415
 
     audio = MP4(path)
-    titulo_video = video.full_title
-    if video.explicit and "🅴" not in titulo_video:
-        titulo_video = f"{titulo_video} 🅴"
+    titulo_video = titulo_versao_canonico(video.title, video.version, bool(video.explicit))
     audio["\xa9nam"] = [titulo_video]
     # Ordenação exata também no vídeo: sonm/soal cópia de ©nam/©alb,
     # sem código que o player leia como artigo; legado freeform dos
@@ -1179,9 +1200,10 @@ def tag_video_file(
     audio["sonm"] = [titulo_video]
     audio["\xa9ART"] = [video.artist_names]
     if album:
-        audio["\xa9alb"] = [album.full_title]
-        if album.full_title:
-            audio["soal"] = [album.full_title]
+        album_titulo_video = titulo_versao_canonico(album.title, album.version, False)
+        audio["\xa9alb"] = [album_titulo_video]
+        if album_titulo_video:
+            audio["soal"] = [album_titulo_video]
         audio["aART"] = [album.album_artist]
         if album.release_date:
             audio["\xa9day"] = [album.release_date]
@@ -1190,13 +1212,14 @@ def tag_video_file(
 
         # Sem ©gen: o modelo não captura gênero (ver build_tags).
     audio["----:com.apple.iTunes:TIDALVIDEOID"] = [MP4FreeForm(str(video.id).encode("utf-8"))]
-    if video.explicit:
-        audio["rtng"] = [1]
+    # Advisory do vídeo reconciliado: explícito 1, limpo 0 (rtng
+    # velho 1 não sobrevive a um retag de vídeo limpo).
+    audio["rtng"] = [1 if video.explicit else 0]
     if cover:
         fmt = MP4Cover.FORMAT_PNG if image_mime(cover) == "image/png" else MP4Cover.FORMAT_JPEG
         audio["covr"] = [MP4Cover(cover, imageformat=fmt)]
     if audio.tags:
-        gravados = {"TITLESORT"} | ({"ALBUMSORT"} if album and album.full_title else set())
+        gravados = {"TITLESORT"} | ({"ALBUMSORT"} if album and album.title else set())
         for chave in list(audio.tags.keys()):
             if str(chave).startswith("----:") and str(chave).rsplit(":", 1)[-1].upper() in gravados:
                 del audio.tags[chave]

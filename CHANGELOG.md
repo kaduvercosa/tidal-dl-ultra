@@ -98,6 +98,34 @@
 
 - **Atalho delegado pelo udl sem timeout em 0% (master não lançada):** delegado, partida e emissor escrevem cada tela `progress ...` no arquivo do consumidor (`ULTRA_DL_FILA_PROGRESSO`), que reemite na thread principal -- da thread do filho o comando nativo não chegava ao banner (ios_system só registra a primeira thread). Partida também liga com `--atalho-json`/`TIDAL_DL_ATALHO=1`, igual deezer, mas só em comando que baixa: consulta (`fila listar`) com o ambiente herdado não liga a partida nem grava andamento falso (devin); partida aceita o a-Shell `darwin` com HOME no container (critério leve igual ultra-core). O `--done` só passa ao consumidor com o canal presente: sessão sem canal (ultra-core publicado antigo, outra ponta no PR coordenado ainda não lançado) fecha aqui como antes. Direto inalterado; sem tag/release/PyPI/wiki.
 
+- **Marcador 🅴 único (sem publicar):** explícita leva exatamente um
+  `🅴` final em nome de arquivo/`TITLE`/`TITLESORT` (álbum, faixa,
+  playlist, multi-disco e vídeo; template salvo antigo sem
+  `{explicit}` incluso) e limpa não mantém `🅴`/`[E]` vindo da API
+  (título já com marcador não duplica; `ALBUM`/`ALBUMSORT` sem
+  marcador). Padrão multi-disco numa pasta só corrigido p/
+  `{disc_number}.{track_number} - {track_title_base} {explicit}`
+  (a doc prometia outro formato e o nome perdia o marcador).
+  `organize` idempotente sem perder com só `RATING=Explicit` ou só
+  🅴 no `TITLE`; `tags` online renomeia só o marcador com proteções
+  (destino ocupado/symlink recusa, relacionados e playlists irmãs
+  acompanham, dry-run mostra, `--undo` devolve nome/tags/playlist),
+  offline reconcilia `TITLE`×advisory do arquivo sem inventar nem
+  rebaixar (`--force` idem). Existente sem marcador só é adotado
+  com prova forte de ID/ISRC, sem baixar duplicado; dedup/sync
+  ignoram o marcador. Busca/tracklist seguem `[E]`; pasta, COMMENT,
+  terminal e Atalho intactos.
+- **Letra de outra versão recusada (sem publicar):** identidade forte
+  do LrcRed com ISRC válido dos dois lados exige igualdade --
+  divergente (explícita x limpa, mesmo título/artista/álbum) não
+  vence duração nem entra pela reserva; nome só decide quando falta
+  ISRC válido de um dos lados (devin #207). A letra recuperada pela
+  reserva passa pela mesma entrega da engine do ultra-core (sessão,
+  orçamento de 15 s, bilíngue/estruturada): hierarquia alvo humana >
+  alvo automática opt-in > EN humana > monolíngue, Google desligado
+  nunca é chamado e só sincronizada entra -- idem nos retornos
+  diretos Tidal/Musixmatch/LRCLIB depois da cascata.
+
 ## [0.7.0] - não lançada (preparada em 2026-12-30; PyPI segue 0.6.1)
 
 - Inventário completo do `config.ini` em `docs/CONFIGURACAO.md`, com teste garantindo explicação p/ toda chave (17 sem descrição na tabela comum, incluindo `requests_per_minute` sem explicação em nenhum lugar).
