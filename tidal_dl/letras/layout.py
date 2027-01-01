@@ -376,7 +376,13 @@ def _plano_migracao(
                 # com contagens iguais (inequívoco).
                 originais = _linhas(principal)
                 traducoes = _linhas(valor)
-                if originais and len(originais) == len(traducoes):
+                if (
+                    originais
+                    and len(originais) == len(traducoes)
+                    and not (
+                        _offset_ms(principal) != _offset_ms(valor) and _MARCA_PALAVRA.search(str(valor or ""))
+                    )
+                ):
                     linhas = []
                     for (_tempos, _texto, crua), (_t, _x, crua_traducao) in zip(
                         originais, traducoes, strict=True
@@ -448,18 +454,30 @@ def _campo_novo_de_idioma(idioma: str, bilingue: bool) -> str:
 
 
 def unsynced_coberto(principal: str, valor: str) -> bool:
-    """Plano é redundante: todo verso dele existe na principal sync."""
+    """Plano é redundante: sequência dele é subsequência da principal.
+
+    Ocorrências expandem por horário distinto e ordenam pelo tempo
+    efetivo (empate = ordem das linhas); versos a mais na principal
+    não impedem, ordem diferente impede.
+    """
     if not tem_sincronia(principal) or tem_sincronia(valor):
         return False
-    disponiveis = Counter(texto for tempos, texto, _crua in _linhas(principal) for _tempo in set(tempos))
+    ocorrencias: list[tuple[int, int, str]] = []
+    for indice, (tempos, texto, _crua) in enumerate(_linhas(principal)):
+        for tempo in set(tempos):
+            ocorrencias.append((tempo, indice, texto))
+    sequencia = [texto for _tempo, _indice, texto in sorted(ocorrencias)]
+    posicao = 0
     for bruta in str(valor or "").splitlines():
         texto = _MARCA_PALAVRA.sub("", bruta).strip()
         texto = re.sub(r"^\[[^\]]+\]\s*", "", texto).strip()
         if not texto:
             continue
-        if disponiveis[texto] <= 0:
+        while posicao < len(sequencia) and sequencia[posicao] != texto:
+            posicao += 1
+        if posicao >= len(sequencia):
             return False
-        disponiveis[texto] -= 1
+        posicao += 1
     return True
 
 

@@ -627,3 +627,19 @@ def test_repeticoes_multi_tempo_pareamento_e_cobertura(tmp_path):
     assert finais["LYRICS-PT"] == []
     assert unsynced_coberto("[00:01.000][00:10.000]refrão", "refrão\nrefrão")
     assert not unsynced_coberto("[00:01.000][00:10.000]refrão", "refrão\nrefrão\nrefrão")
+
+
+def test_unsynced_ordem_e_word_sync_offset_diferente():
+    """Devin #209: ordem conta; word-sync + offset diferente não funde."""
+    from tidal_dl.letras.layout import _plano_migracao, unsynced_coberto
+
+    principal = "[00:01.000][00:20.000]refrão\n[00:10.000]verso"
+    assert unsynced_coberto(principal, "refrão\nverso\nrefrão")
+    assert not unsynced_coberto(principal, "refrão\nrefrão\nverso")
+    juntas, finais = _plano_migracao(
+        "[offset:+750]\n[00:01.000]hello",
+        {"LYRICS-PT": ["[00:01.750]<00:01.750>olá"]},
+        "juntas",
+    )
+    assert juntas is None
+    assert finais["LYRICS-PT"]
