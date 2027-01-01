@@ -672,7 +672,7 @@ def _ttml_reserva(idioma, versos, traducoes=None):
     )
 
 
-def _rodar_reserva_lrcred(monkeypatch, ttml, *, auto, traducao="pt", candidatas=None):
+def _rodar_reserva_lrcred(monkeypatch, ttml, *, auto, traducao="pt", candidatas=None, lang="pt-BR"):
     """Cascata rejeita (duração), reserva recupera; tradutor é simulado."""
     import ultra_core.letras.engine as engine_mod
     from ultra_core.http_resiliente import tempo_restante_orcamento
@@ -698,7 +698,9 @@ def _rodar_reserva_lrcred(monkeypatch, ttml, *, auto, traducao="pt", candidatas=
         )
 
     monkeypatch.setattr(engine_mod, "traduzir_lrc_automatico", traduzir_falso)
-    settings = TidalDLSettings(lyrics_providers="lrcred", lyrics_auto_translation=auto)
+    settings = TidalDLSettings(
+        lyrics_providers="lrcred", lyrics_auto_translation=auto, lyrics_translation_lang=lang
+    )
     sessao = object()
     engine = ly._criar_engine(settings, session=sessao)
     fila = list(candidatas or [])
@@ -841,3 +843,58 @@ def test_reserva_en_humana_nao_vence_pt_automatica_da_forte(monkeypatch):
     )
     assert chamadas == []
     assert sem_opt_in.source == "Musixmatch" and sem_opt_in.language == "es+en"
+
+
+def test_reserva_lrcred_alvo_vazio_so_original_sem_google(monkeypatch):
+    # Alvo vazio explícito = sem tradução: nem a humana do TTML entra.
+    ttml = _ttml_reserva(
+        "en",
+        ["I have promised you my heart tonight", "Again and again I will stay with you"],
+        {"pt-BR": ["Prometi meu coração a você esta noite", "De novo ficarei com você"]},
+    )
+    resultado, chamadas, _ = _rodar_reserva_lrcred(monkeypatch, ttml, auto=True, lang="")
+    assert chamadas == []
+    assert resultado.bilingual is False and resultado.language == "en"
+
+
+def test_reserva_lrcred_original_ja_no_alvo_sem_google(monkeypatch):
+    ttml = _ttml_reserva(
+        "pt-BR",
+        ["Eu prometi meu coração a você esta noite", "De novo e de novo ficarei com você"],
+    )
+    resultado, chamadas, _ = _rodar_reserva_lrcred(monkeypatch, ttml, auto=True)
+    assert chamadas == []
+    assert resultado.bilingual is False and resultado.language == "pt-br"
+
+
+def test_reserva_lrcred_engine_sem_entrega_mantem_original(monkeypatch):
+    # Engine substituta/antiga sem a entrega do núcleo: degrada p/ a
+    # monolíngue recuperada, sem erro e sem inventar tradução.
+    settings = TidalDLSettings(lyrics_providers="lrcred", lyrics_auto_translation=True)
+    engine = SimpleNamespace(buscar=lambda *args, **kwargs: None, close=lambda: None)
+
+    class _Http:
+        async def request(self, _method, url, params=None):
+            if "search.json" in url:
+                return SimpleNamespace(
+                    status=200,
+                    text="",
+                    json=lambda: {
+                        "hits": [
+                            {
+                                "title": "HIGH",
+                                "artist": "PRISCILLA",
+                                "album": "PRISCILLA",
+                                "isrc": "BRABC2600001",
+                            }
+                        ]
+                    },
+                )
+            return SimpleNamespace(status=200, text=_TTML_EN, json=lambda: {})
+
+    buscador = ly.BuscadorLetras(settings=settings, http=_Http(), engine=engine)
+    resultado = asyncio.run(
+        buscador.buscar(artist="PRISCILLA", title="HIGH", album="PRISCILLA", duration=132)
+    )
+    assert resultado.source == "LrcRed" and resultado.bilingual is False
+    assert resultado.lrc is not None and "promised" in resultado.lrc
