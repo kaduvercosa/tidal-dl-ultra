@@ -185,7 +185,10 @@ def test_force_preserva_origem_desconhecida_no_arquivo(tmp_path, monkeypatch):
 
 
 def test_force_preserva_ttml_manual_na_conversao_local(tmp_path):
-    from tidal_dl.letras.lyrics_cmd import _force_resultado_pode_substituir
+    from tidal_dl.letras.lyrics_cmd import (
+        _force_resultado_pode_substituir,
+        _sidecar_local_pode_substituir,
+    )
 
     path = tmp_path / "faixa.flac"
     sidecar = path.with_suffix(".ttml")
@@ -213,7 +216,17 @@ def test_force_preserva_ttml_manual_na_conversao_local(tmp_path):
     settings = TidalDLSettings(lyrics_format="ttml", lyrics_location="arquivo")
 
     assert not _force_resultado_pode_substituir(info, local, settings)
+    assert not _sidecar_local_pode_substituir(info, local, settings, ".ttml")
     assert "letra manual" in sidecar.read_text(encoding="utf-8")
+
+
+def test_ttml_local_nao_herda_origem_do_lrc(tmp_path):
+    from tidal_dl.letras.lyrics_cmd import _fonte_ttml_resultado
+
+    embutido = '<tt><body><p begin="00:00:01.000">manual</p></body></tt>'
+    local = SimpleNamespace(source="Tidal", local_existente=True)
+
+    assert _fonte_ttml_resultado(local, embutido) == ""
 
 
 def test_sidecar_ttml_registra_fonte_e_permite_refresh_da_mesma_fonte(tmp_path):
@@ -246,6 +259,22 @@ def test_sidecar_ttml_registra_fonte_e_permite_refresh_da_mesma_fonte(tmp_path):
     )
     settings = TidalDLSettings(lyrics_format="ttml", lyrics_location="arquivo")
     assert _force_resultado_pode_substituir(info, candidata, settings)
+
+
+def test_gravador_ttml_preserva_bom_e_declaracao_xml(tmp_path):
+    import xml.etree.ElementTree as ET
+
+    from tidal_dl.letras.lyrics_cmd import _gravar_ttml
+
+    path = tmp_path / "faixa.ttml"
+    ttml = (
+        '\ufeff<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<tt><body><p begin="00:00:01.000">letra</p></body></tt>'
+    )
+    _gravar_ttml(str(path), ttml, "Tidal")
+
+    ET.parse(path)
+    assert path.read_text(encoding="utf-8").startswith("\ufeff<?xml")
 
 
 def test_force_sobrescreve_sem_sync_mas_nao_apaga_sem_achar(tmp_path, monkeypatch):
