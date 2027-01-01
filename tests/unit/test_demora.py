@@ -57,7 +57,7 @@ def test_nada_ate_4s_linha_viva_aos_5s():
     vigia.tick()
     assert len(saida) == 1
     # Curta e sem repetir: etapa+provedor uma vez, título da largada fora.
-    assert saida[0] == "\r\033[K[*] Capa: Apple · 5s"
+    assert saida[0] == "\r\033[K[*] Capa: Apple · 5s"  # um branco antes
     assert "Álbum X" not in saida[0] and "buscando" not in saida[0]
     espera.concluir()
     assert saida[-1] == "\r\033[K"  # limpa a viva, sem permanente
@@ -110,7 +110,7 @@ def test_paralelo_agregado_uma_linha():
     esperas = [vigia.iniciar("buscando capa", servico="Apple", item=f"Álbum {i}") for i in range(3)]
     relogio.avancar(42)
     vigia.tick()
-    vivas = [linha for linha in saida if linha.startswith("\r")]
+    vivas = [linha for linha in saida if "[*]" in linha]
     assert vivas and vivas[-1] == "\r\033[K[*] 3 esperas: Capa Apple · 42s"
     assert "Álbum" not in vivas[-1] and "mais antiga" not in vivas[-1]
     for espera in esperas:
@@ -1369,3 +1369,93 @@ def test_truncar_celulas_segmentos_inteiros_e_tempo_intacto():
     assert _etapa_curta("monitorando a pasta", "", "usuario") == ("Monitorando", "pasta")
     assert _etapa_curta("executando comando configurado", "", "hook") == ("Hook", "executando")
     assert _etapa_curta("organizando", "", "processando")[0] == "Organizando"
+
+
+def test_viva_sem_branco_no_bloco_e_permanente_na_mesma_linha(capsys):
+    # Bloco Baixando/Concluído sem branco interno: a viva cola
+    # depois do Baixando, redesenha no mesmo lugar e a permanente
+    # seguinte (Capa salva/Concluído) ocupa a linha dela, sem salto.
+    from tidal_dl import ui
+    from tidal_dl.auxiliares import demora as demora_mod
+
+    reiniciar_demora_para_testes()
+    saida: list[str] = []
+    configurar_demora(escrever=saida.append, tty=True, cor=False, largura=48, limiar_viva=0)
+    try:
+        ui.emit_always("[01/03] Baixando: Faixa")
+        with demora_mod.vigiar("buscando capa", servico="Apple"):
+            vigia_padrao().tick()
+            vigia_padrao().tick()
+            assert saida[0].startswith("\r\033[K[*] Capa: Apple")  # sem branco antes
+            assert all("\n" not in linha for linha in saida)  # redesenho no lugar
+            ui.ok("Capa salva   cover.jpg · Apple (HQ)")  # mesma linha da viva
+            assert saida[-1] == "\r\033[K"  # limpou sem avançar
+        ui.emit_always("└─ Concluído: Faixa")
+        assert capsys.readouterr().out == (
+            "[01/03] Baixando: Faixa\n[+] Capa salva   cover.jpg · Apple (HQ)\n└─ Concluído: Faixa\n"
+        )
+    finally:
+        reiniciar_demora_para_testes()
+
+
+def test_largura_do_fd_antes_do_columns_velho(monkeypatch):
+    # a-Shell/iPad: COLUMNS do shell fica velho ao girar/dividir; a
+    # largura do fd do TTY manda, senão a viva quebra e duplica.
+    import os as _os
+
+    class _StderrTty:
+        encoding = "utf-8"
+
+        def isatty(self):
+            return True
+
+        def fileno(self):
+            return 2
+
+    monkeypatch.setenv("COLUMNS", "120")
+    monkeypatch.setattr(sys, "stderr", _StderrTty())
+    monkeypatch.setattr(_os, "get_terminal_size", lambda fd: _os.terminal_size((40, 24)))
+    relogio, saida = Relogio(), []
+    vigia = VigiaDemora(ConfigDemora(tty=True, cor=False, escrever=saida.append, relogio=relogio))
+    espera = vigia.iniciar("buscando capa", servico="Apple Music Servico Bem Longo")
+    relogio.avancar(6)
+    vigia.tick()
+    linha = saida[-1].removeprefix("\r\033[K")
+    assert len(linha) <= 39  # nunca a última das 40 colunas reais
+    espera.concluir()
+
+
+def test_barra_dona_da_linha_viva_nao_desenha_por_cima():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=48)
+    espera = vigia.iniciar("baixando faixa", servico="Tidal", motivo="rede")
+    relogio.avancar(6)
+    vigia.definir_barra_ativa(True)
+    vigia.tick()
+    assert saida == []  # barra na tela: viva não alterna com ela
+    vigia.definir_barra_ativa(False)
+    vigia.tick()
+    assert saida[-1].startswith("\r\033[K[*] Download: Tidal")
+    # Barra começando com a viva na tela: apaga a viva e ocupa o
+    # lugar dela; ao fechar, a viva volta na mesma linha.
+    vigia.definir_barra_ativa(True)
+    assert saida[-1] == "\r\033[K"
+    vigia.definir_barra_ativa(False)
+    relogio.avancar(1)
+    vigia.tick()
+    assert saida[-1].startswith("\r\033[K[*] Download: Tidal")
+    espera.concluir()
+
+
+def test_largura_fluxo_quebrado_cai_para_o_proximo(monkeypatch):
+    class _Quebrado:
+        encoding = "utf-8"
+
+        def isatty(self):
+            raise OSError("sem fd")
+
+    monkeypatch.setattr(sys, "stderr", _Quebrado())
+    monkeypatch.setattr(sys, "stdout", _Quebrado())
+    monkeypatch.setenv("COLUMNS", "48")
+    vigia = VigiaDemora(ConfigDemora(tty=True, cor=False, escrever=lambda texto: None))
+    assert vigia._largura() == 48
