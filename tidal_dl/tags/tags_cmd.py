@@ -132,6 +132,7 @@ import math
 import os
 import re
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -142,6 +143,7 @@ from tidal_dl.api.genre_lookup import GenreLookup, generos_validos
 from tidal_dl.auxiliares import executores
 from tidal_dl.auxiliares.marcador_explicito import (
     evidencia_explicita,
+    renomear_para_destino,
     renomear_so_marcador,
     titulo_com_marcador,
 )
@@ -1437,6 +1439,7 @@ def _reapontar_playlists(
     nome_novo = os.path.basename(destino)
     alvo = os.path.abspath(path)
     resultado: list[tuple[str, bytes, bytes]] = []
+    falhas: list[str] = []
     for caminho, conteudo in playlists:
         if os.path.islink(caminho):
             continue
@@ -1455,13 +1458,30 @@ def _reapontar_playlists(
                 linha = f"{prefixo}{novo_ref}{fim}"
             linhas.append(linha)
         depois = "".join(linhas).encode("utf-8", "surrogateescape")
+        # Atômico: temporário na mesma pasta + replace. Falha de
+        # escrita nunca trunca a playlist original (Devin).
+        tmp = ""
         try:
-            with open(caminho, "wb") as handle:
+            fd, tmp = tempfile.mkstemp(
+                dir=os.path.dirname(caminho) or ".", prefix=".~playlist_", suffix=".tmp"
+            )
+            with os.fdopen(fd, "wb") as handle:
                 handle.write(depois)
+            os.replace(tmp, caminho)
+            tmp = ""
         except OSError:
             logger.debug("Sem reapontar playlist %s", caminho, exc_info=True)
+            falhas.append(caminho)
             continue
+        finally:
+            if tmp:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
         resultado.append((caminho, conteudo, depois))
+    if falhas:
+        raise OSError(f"sem reapontar playlist(s): {', '.join(falhas)}")
     return resultado
 
 
@@ -1496,7 +1516,13 @@ def _renomear_marcador_tags(path: str, explicito: Any, *, dry_run: bool) -> tupl
         destino, relacionados, motivo = renomear_so_marcador(path, explicito)
         if not destino:
             return "", motivo, [], []
-        reapontadas = _reapontar_playlists(playlists, path, destino)
+        try:
+            reapontadas = _reapontar_playlists(playlists, path, destino)
+        except OSError as exc:
+            # Playlist não reapontou: devolve o nome original p/ não
+            # deixar referência quebrada nem playlist truncada.
+            renomear_para_destino(destino, path)
+            return "", f"renomeação desfeita ({exc})", [], []
         return destino, "", relacionados, reapontadas
 
 

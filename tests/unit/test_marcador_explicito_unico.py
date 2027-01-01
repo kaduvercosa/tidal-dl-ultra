@@ -533,3 +533,29 @@ def test_renomeios_paralelos_mesma_playlist(tmp_path):
         fio.join()
     texto = (tmp_path / "lista.m3u8").read_text(encoding="utf-8")
     assert "01. Song1 🅴.flac" in texto and "02. Song2 🅴.flac" in texto
+
+
+def test_falha_reapontar_preserva_playlist_e_nome(tmp_path, monkeypatch):
+    from tidal_dl.tags import tags_cmd as tags_mod
+
+    _flac(
+        tmp_path / "01. Song.flac",
+        {"TITLE": "Song", "ARTIST": "Ana", "ALBUM": "Alb", "RATING": "Explicit"},
+    )
+    original = "#EXTM3U\n01. Song.flac\n"
+    (tmp_path / "lista.m3u8").write_text(original, encoding="utf-8")
+    real_replace = os.replace
+
+    def replace_falha(origem, destino):
+        if str(destino).endswith(".m3u8"):
+            raise OSError("sem espaço")
+        return real_replace(origem, destino)
+
+    monkeypatch.setattr(tags_mod.os, "replace", replace_falha)
+    destino, motivo, _rel, _playlists = tags_mod._renomear_marcador_tags(
+        str(tmp_path / "01. Song.flac"), True, dry_run=False
+    )
+    assert not destino and "desfeita" in motivo
+    assert (tmp_path / "01. Song.flac").is_file()
+    assert not (tmp_path / "01. Song 🅴.flac").exists()
+    assert (tmp_path / "lista.m3u8").read_text(encoding="utf-8") == original

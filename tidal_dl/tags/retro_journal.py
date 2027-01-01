@@ -725,8 +725,20 @@ def _restaurar(entrada: dict[str, Any]) -> None:
             if restaurado is None:
                 continue
         assert restaurado is not None
-        with open(caminho_playlist, "wb") as handle:
-            handle.write(restaurado)
+        # Atômico também no undo: falha não trunca a playlist.
+        fd, tmp = tempfile.mkstemp(
+            dir=os.path.dirname(caminho_playlist) or ".", prefix=".~undo_", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(restaurado)
+            os.replace(tmp, caminho_playlist)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
 
 
 def undo(
