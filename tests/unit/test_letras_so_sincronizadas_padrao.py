@@ -7,6 +7,7 @@ Plana do Tidal/cascata e TTML sem tempos só entram com
 
 import asyncio
 import struct
+import threading
 from types import SimpleNamespace
 
 from scenario import Scenario
@@ -459,6 +460,24 @@ def test_tags_derivados_grava_idioma_corrigido_e_preserva_ttml_existente(tmp_pat
     sidecar.write_text(original, encoding="utf-8")
     _aplicar_derivados(str(faixa), settings)
     assert sidecar.read_text(encoding="utf-8") == original
+
+
+def test_tags_prever_derivados_roda_fora_do_event_loop(monkeypatch):
+    from tidal_dl.tags import tags_cmd
+
+    loop_thread = threading.get_ident()
+    executada_em = []
+
+    def prever(*_args):
+        executada_em.append(threading.get_ident())
+        return {"LYRICS_LANG": "pt"}, [".lrc"]
+
+    monkeypatch.setattr(tags_cmd, "_prever_derivados_letra", prever)
+    resultado = asyncio.run(tags_cmd._prever_derivados_letra_async("faixa.flac", {}, {}, None))
+
+    assert resultado == ({"LYRICS_LANG": "pt"}, [".lrc"])
+    assert len(executada_em) == 1
+    assert executada_em[0] != loop_thread
 
 
 def test_variante_regional_preservada_e_campo_separado_detecta_original():

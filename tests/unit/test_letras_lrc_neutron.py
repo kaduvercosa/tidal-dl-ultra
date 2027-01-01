@@ -260,6 +260,47 @@ def test_principal_bilingue_completa_sidecar_monolingue(tmp_path, monkeypatch):
     assert "olá" in conteudo and "mundo" in conteudo
 
 
+def test_force_preserva_sidecar_bilingue_intercalado_sem_cabecalho_la(tmp_path, monkeypatch):
+    sidecar = "[by:LRCLIB]\n[00:01.000]hello\n[00:01.000]bonjour\n[00:02.000]world\n[00:02.000]monde\n"
+    _BuscadorFalso.resultado = ly.ResultadoLetra()
+    rc, _path = _rodar(
+        tmp_path,
+        monkeypatch,
+        force=True,
+        settings=TidalDLSettings(lyrics_format="lrc", lyrics_location="arquivo"),
+        existentes={
+            "LYRICS": INTERCALADA,
+            "LYRICS_SOURCE": "Tidal",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+        },
+        sidecar=sidecar,
+    )
+
+    assert rc == 0
+    assert (tmp_path / "a.lrc").read_text(encoding="utf-8") == sidecar
+
+
+def test_offset_negativo_nao_inventa_bilingue_nem_bloqueia_refresh(tmp_path, monkeypatch):
+    sidecar = (
+        "[by:Tidal]\n[la:en]\n[offset:-2250]\n"
+        "[00:01.000]primeira linha\n[00:02.000]segunda linha\n[00:04.000]terceira linha\n"
+    )
+    _BuscadorFalso.resultado = ly.ResultadoLetra("linha atualizada", "[00:01.00]linha atualizada", "Tidal")
+    rc, _path = _rodar(
+        tmp_path,
+        monkeypatch,
+        force=True,
+        settings=TidalDLSettings(lyrics_format="lrc", lyrics_location="arquivo"),
+        sidecar=sidecar,
+    )
+
+    assert rc == 0
+    conteudo = (tmp_path / "a.lrc").read_text(encoding="utf-8")
+    assert "linha atualizada" in conteudo
+    assert "primeira linha" not in conteudo
+
+
 def test_word_sync_existente_sai_no_padrao_e_fica_no_explicito(tmp_path, monkeypatch):
     _BuscadorFalso.resultado = ly.ResultadoLetra()
     existentes = {

@@ -310,6 +310,20 @@ def resolve_mode(covers_only: bool = False, tags_only: bool = False) -> str:
     return "covers" if covers_only else "tags" if tags_only else "both"
 
 
+def _force_covers_requested(args: Any) -> bool:
+    """Somente a opção explícita autoriza trocar capa sem comparação."""
+    return bool(getattr(args, "force_covers", False))
+
+
+def _retomada_tags(args: Any) -> tuple[bool, bool]:
+    """`--force` invalida checkpoint para reaplicar tags ao lote inteiro."""
+    force_tags = bool(getattr(args, "force_tags", False))
+    return (
+        bool(getattr(args, "resume", False)) and not force_tags,
+        bool(getattr(args, "incremental", False)) and not force_tags,
+    )
+
+
 @dataclass
 class ResultadoArquivo:
     path: str
@@ -1174,6 +1188,11 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
     return novas, sidecars
 
 
+async def _prever_derivados_letra_async(path: str, antes: dict, dicionario: dict, settings: Any):
+    """Prevê derivados sem bloquear o event loop com leitura de sidecar."""
+    return await executores.rodar("scan", _prever_derivados_letra, path, antes, dicionario, settings)
+
+
 def _aplicar_derivados(path: str, settings: Any) -> None:
     destinos = _destinos_tags(settings)
     if destinos is None:
@@ -1838,13 +1857,13 @@ async def _buscar_genero_apple(api: Any, album: Any, track: Any, faixas: list) -
 
 
 class _CacheCapas:
-    """Capa Apple decidida uma vez por álbum, com reserva por faixa.
+    """Capa Apple decidida uma vez por álbum, inclusive quando falha.
 
-    Como o ``_decide_album_cover`` do qobuz: a primeira busca do álbum
-    vale para todas as faixas dele; sem capa do álbum, cada faixa é
-    avaliada sozinha (com a prova de identidade dela). O consenso por
-    maioria do qobuz não é feito aqui -- no modo estrito (padrão) ele
-    também não roda lá.
+    Uma ausência, timeout ou erro também é resultado do álbum e é
+    reaproveitado nas outras faixas. Sem capa Apple validada, cada
+    arquivo mantém a própria capa atual; não repetimos a espera de
+    rede por faixa. A comparação de uma capa encontrada continua
+    individual por arquivo.
     """
 
     def __init__(self, buscador: Any):
@@ -1855,17 +1874,31 @@ class _CacheCapas:
 
     async def obter(self, album: Any, track: Any, faixas: list) -> tuple:
         async with self._locks.setdefault(album.id, asyncio.Lock()):
-            achada = self._album.get(album.id)
-            if achada:
-                return achada
             if track.id in self._faixa:
                 return self._faixa[track.id]
-            resultado = await self._buscador(album, track, faixas)
+
+            if album.id in self._album:
+                resultado_album = self._album[album.id]
+                if resultado_album[0]:
+                    resultado = resultado_album
+                else:
+                    resultado = (
+                        None,
+                        None,
+                        "busca única do álbum sem capa Apple válida; "
+                        "capa atual mantida (sem nova busca por faixa)",
+                        resultado_album[3] or "not_found",
+                    )
+                self._faixa[track.id] = resultado
+                return resultado
+
+            try:
+                resultado = await self._buscador(album, track, faixas)
+            except Exception as exc:
+                logger.debug("Busca de capa Apple falhou para o álbum %s", album.id, exc_info=True)
+                resultado = (None, None, f"{type(exc).__name__}: {exc}", "error")
             self._faixa[track.id] = resultado
-            if album.id not in self._album:
-                # Primeira busca do álbum: o resultado (hit ou miss) é o
-                # do álbum; miss libera a avaliação por faixa nas demais.
-                self._album[album.id] = resultado if resultado[0] else None
+            self._album[album.id] = resultado
             return resultado
 
 
@@ -2170,7 +2203,7 @@ async def _processar_com_api(
         gravado = None  # decide pelo diff abaixo
     sidecars: list[str] = []
     if modo != "covers":
-        derivados, sidecars = _prever_derivados_letra(path, antes, dicionario, settings)
+        derivados, sidecars = await _prever_derivados_letra_async(path, antes, dicionario, settings)
         # Derivado só acrescenta o que falta; não sobrescreve a API.
         for chave, valor in derivados.items():
             if chave in ("COMMENT", "LYRICS_LANG") or chave not in dicionario:
@@ -2583,7 +2616,7 @@ class _VivaTags:
 
     def _limpar(self) -> None:
         if self._linha:
-            self._emitir("\r\033[K")
+            self._emitir("\r\033[K\n")
             self._linha = False
 
     def _emitir(self, texto: str) -> None:
@@ -2616,7 +2649,8 @@ class _VivaTags:
         cabeca, _, resto = texto.partition(": ")
         rotulo = f"[*] {cabeca}: "
         linha = f"{self._accent}{rotulo}\033[0m{resto}" if self._cor and self._accent else f"{rotulo}{resto}"
-        self._emitir("\r\033[K" + linha)
+        prefixo = "" if self._linha else "\n"
+        self._emitir(prefixo + "\r\033[K" + linha)
         self._linha = True
 
 
@@ -2962,7 +2996,8 @@ async def _cmd_tags_impl(
         bool(getattr(args, "covers_only", False)),
         bool(getattr(args, "tags_only", False)),
     )
-    force_covers = bool(getattr(args, "force_covers", False) or getattr(args, "force_tags", False))
+    force_covers = _force_covers_requested(args)
+    resume, incremental = _retomada_tags(args)
     calcular_replaygain = bool(getattr(args, "calcular_replaygain", False))
     replaygain_tolerante = bool(getattr(args, "replaygain_tolerante", False))
     if replaygain_tolerante and not calcular_replaygain:
@@ -2990,8 +3025,8 @@ async def _cmd_tags_impl(
         journal_base,
         "tags" if modo == "both" else f"tags_{modo}",
         root,
-        resume=bool(getattr(args, "resume", False)),
-        incremental=bool(getattr(args, "incremental", False)),
+        resume=resume,
+        incremental=incremental,
         dry_run=dry,
         ui=ui,
         # Checkpoint anterior ao TITLESORT/ALBUMSORT exato não prova

@@ -28,7 +28,7 @@ from tidal_dl.genre_lookup import GenreLookup, generos_validos
 from tidal_dl.metadata import vocabulario_tidal
 from tidal_dl.models import Album, Artist, Track
 from tidal_dl.settings import TidalDLSettings
-from tidal_dl.tags_cmd import _dicionario_da_api, cmd_tags, processar_arquivo
+from tidal_dl.tags_cmd import _CacheCapas, _dicionario_da_api, cmd_tags, processar_arquivo
 from ultra_core.tags import OpcoesTags, gravar_tags, ler_tags
 
 from tidal_dl import ui
@@ -264,6 +264,37 @@ def test_capa_reaproveitada_aviso_unico_no_painel(tmp_path, capsys):
     assert len(buscas) == 1  # busca única por álbum
     assert out.count("Apple única, reaproveitada") == 1  # aviso único, no painel
     assert "Capa   : Apple única, reaproveitada nas 2 faixas" in out
+
+
+@pytest.mark.parametrize("levanta_excecao", [False, True])
+def test_falha_da_capa_apple_e_reaproveitada_no_album(levanta_excecao):
+    album = _album(999)
+    tracks = [_track(101, 999, track_number=1), _track(102, 999, track_number=2)]
+    chamadas = []
+
+    async def buscar(album_, track, faixas):
+        chamadas.append(track.id)
+        await asyncio.sleep(0)
+        if levanta_excecao:
+            raise TimeoutError("prazo Apple")
+        return None, None, "busca Apple excedeu 30 s", "not_found"
+
+    cache = _CacheCapas(buscar)
+
+    async def executar():
+        return await asyncio.gather(*(cache.obter(album, track, tracks) for track in tracks))
+
+    resultados = asyncio.run(executar())
+    assert len(chamadas) == 1
+    assert sum("busca única do álbum" in resultado[2] for resultado in resultados) == 1
+    assert (
+        sum(
+            ("prazo Apple" in resultado[2]) or ("busca Apple excedeu 30 s" in resultado[2])
+            for resultado in resultados
+        )
+        == 1
+    )
+    assert all(resultado[0] is None for resultado in resultados)
 
 
 def test_single_compilacao_parcial(tmp_path, capsys):

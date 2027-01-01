@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from tidal_dl.cli.commands import build_parser
 from tidal_dl.configuracao.settings import TidalDLSettings
 from tidal_dl.downloads.downloader import _gravar_bytes_atomico, _publish_track_files
+from tidal_dl.tags.tags_cmd import _force_covers_requested, _retomada_tags
 
 
 def test_parser_force_todos_comandos_aplicaveis():
@@ -77,6 +80,17 @@ def test_cleanup_force_sozinho_nao_apaga():
     args = build_parser().parse_args(["cleanup", "--force"])
     assert args.force is True
     assert args.apagar is False
+
+
+def test_tags_force_nao_ativa_force_covers():
+    args = build_parser().parse_args(["tags", "--force"])
+    assert args.force_tags is True
+    assert args.force_covers is False
+    assert _force_covers_requested(args) is False
+    args_com_checkpoint = SimpleNamespace(force_tags=True, resume=True, incremental=True)
+    assert _retomada_tags(args_com_checkpoint) == (False, False)
+    args_explicitos = build_parser().parse_args(["tags", "--force-covers"])
+    assert _force_covers_requested(args_explicitos) is True
 
 
 def test_duplicates_force_nao_move_sozinho():

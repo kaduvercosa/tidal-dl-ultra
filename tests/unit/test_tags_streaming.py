@@ -159,13 +159,17 @@ class Coletor:
 
     encoding = "utf-8"
 
-    def __init__(self, tty=False):
+    def __init__(self, tty=False, eventos=None, nome=""):
         self.partes = []
         self.flushes = 0
         self._tty = tty
+        self._eventos = eventos
+        self._nome = nome
 
     def write(self, texto):
         self.partes.append(str(texto))
+        if self._eventos is not None:
+            self._eventos.append((self._nome, str(texto)))
         return len(str(texto))
 
     def flush(self):
@@ -326,7 +330,7 @@ def test_viva_so_apos_5s_sem_bloco_e_some_no_bloco():
     viva.tick()
     assert len(escritas) == 1
     linha = escritas[0]
-    assert linha.startswith("\r\033[K")
+    assert linha.startswith("\n\r\033[K")
     limpa = ANSI.sub("", linha)
     assert "Capa: Apple" in limpa and "5s/30s" in limpa  # etapa/provedor/tempo/teto
     assert len(limpa.strip()) <= 39  # nunca a última das 40 colunas
@@ -335,15 +339,15 @@ def test_viva_so_apos_5s_sem_bloco_e_some_no_bloco():
     # Bloco sai: a viva some e a contagem recomeça do bloco.
     relogio[0] = 108.0
     viva.registrar_bloco()
-    assert escritas[-1] == "\r\033[K"
+    assert escritas[-1] == "\r\033[K\n"
     relogio[0] = 112.9
     viva.tick()
-    assert escritas[-1] == "\r\033[K"  # ainda sem 5 s do bloco
+    assert escritas[-1] == "\r\033[K\n"  # ainda sem 5 s do bloco
     relogio[0] = 113.0
     viva.tick()
     assert "13s/30s" in ANSI.sub("", escritas[-1])
     viva.parar()
-    assert escritas[-1] == "\r\033[K"  # sem resíduo, sem permanente
+    assert escritas[-1] == "\r\033[K\n"  # sem resíduo, sem permanente
     assert "[!]" not in "".join(escritas)
 
 
@@ -363,7 +367,9 @@ def test_viva_integracao_some_no_bloco_sem_permanente(tmp_path, monkeypatch):
     (tmp_path / "c.flac").unlink()
     liberar = asyncio.Event()
     api = ApiFalsa(albums[:1], tracks[:1], eventos={901: liberar})
-    saida, erros = Coletor(), Coletor(tty=True)
+    eventos = []
+    saida = Coletor(eventos=eventos, nome="stdout")
+    erros = Coletor(tty=True, eventos=eventos, nome="stderr")
     monkeypatch.setattr(sys, "stdout", saida)
     monkeypatch.setattr(sys, "stderr", erros)
     monkeypatch.setattr(tags_cmd_mod, "_LIMIAR_VIVA_TAGS_S", 0.05)
@@ -378,14 +384,20 @@ def test_viva_integracao_some_no_bloco_sem_permanente(tmp_path, monkeypatch):
                 settings=TidalDLSettings(),
             )
         )
-        await _esperar(lambda: "Tidal" in erros.texto)
+        await _esperar(lambda: "\n\r\033[K[*]" in erros.texto)
         assert "[01/01]" not in saida.texto  # viva antes do bloco
         liberar.set()
         return await tarefa
 
     assert asyncio.run(rodar()) == 0
     assert "[01/01]" in saida.texto and "Resumo" in saida.texto
-    assert "\r\033[K" in erros.texto  # limpa ao sair o bloco
+    assert erros.texto.startswith("\n\r\033[K")  # linha própria
+    assert "\r\033[K\n" in erros.texto  # apagada antes do próximo bloco
+    combinado = "".join(texto for _, texto in eventos)
+    viva = combinado.index("\n\r\033[K[*]")
+    apagada = combinado.index("\r\033[K\n", viva)
+    bloco = combinado.index("[01/01]", apagada)
+    assert viva < apagada < bloco
     assert "[!]" not in erros.texto  # nenhuma linha permanente de demora
     for linha in saida.texto.splitlines():
         assert len(linha) <= 40 or "https://" in linha  # guia de 40 colunas

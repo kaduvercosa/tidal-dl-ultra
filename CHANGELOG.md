@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+- **Capa Apple no `tags`:** resultado sem capa, timeout e exceção são
+  cacheados por álbum; após uma tentativa, as faixas mantêm as capas
+  atuais sem repetir a busca Apple individualmente.
+- **Linha viva de `tags`:** primeira atualização fica separada do bloco
+  anterior; ticks seguintes atualizam a mesma linha e a limpeza deixa
+  espaço antes do próximo resultado.
+- **Derivados de letras em `tags`:** leitura e previsão de sidecars LRC
+  passam pelo pool limitado de scan, sem bloquear o event loop.
+- **`--force` em tags/letras:** tags ignoram checkpoints para reprocessar
+  o lote, mas a capa segue a comparação normal; troca sem melhoria exige
+  `--force-covers`. Em letras, só candidata válida e de rank igual/melhor
+  substitui a atual; origem desconhecida e valor vazio ficam preservados.
+- **Sidecars de letra protegidos por destino:** `.lrc`/`.ttml` bilíngue
+  manual não é rebaixado por candidata que omite versos (inclusive
+  bilíngue sem tempos, que só ganha sincronia conservando todos os
+  versos); no `--force`, tradução incompleta do provedor não impede a
+  conversão local do `.lrc` de sincronia por palavra para linha por
+  linha, sem trocar a candidata dos outros destinos.
+
 - **Dependências seguras da auditoria #117 (sem publicar):** `httpx>=0.29,<1`, `pytest>=9,<10`, `setuptools>=77,<85`, `vulture<3`, tetos sem piso compilado (`cryptography<52`), compilados fora do iOS e action de publicação fixada por SHA; sem afetar o a-Shell.
 
 - **Auditoria semanal: novidades deduplicadas (sem publicar):**
@@ -11,7 +30,6 @@
   como limitação), atualizado só quando o fingerprint muda, sem
   auto-update; manual com `somente-relatorio` é dry-run. Ruff
   seguro/PR `auditoria/semanal` preservados, nunca merge automático.
-
 - **Atalho: vigia fecha o banner pela thread principal (master
   não lançada):** download direto travado, o fechamento forçado
   do vigia (thread de fundo) mandava `progress --done` da thread

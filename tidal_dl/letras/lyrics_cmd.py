@@ -484,17 +484,57 @@ def _estado_lrc(path: str) -> tuple[bool, bool, bool]:
     """``(existe, marca_automatica, bilingue)`` do ``.lrc`` ao lado do áudio.
 
     Bilíngue pelo cabeçalho ``[la:en+pt]`` ou pela marca de tradução
-    automática no ``[by:]`` -- é o que protege o sidecar de rebaixamento
-    sem confundir o destino dele com o da letra embutida.
+    automática no ``[by:]`` ou por linhas intercaladas no mesmo timestamp.
+    Isso protege traduções sem cabeçalho explícito de rebaixamento sem
+    confundir o destino do sidecar com o da letra embutida.
     """
     try:
         with open(os.path.splitext(path)[0] + ".lrc", encoding="utf-8", errors="replace") as handle:
-            cabecalho = handle.read(4096)
+            cabecalho = handle.read(262144)
     except OSError:
         return False, False, False
     marca = lyrics.tem_marca_traducao_automatica(cabecalho)
-    bilingue = marca or bool(re.search(r"^\[la:[^\]]*\+[^\]]*\]", cabecalho, re.MULTILINE))
+    bilingue = (
+        marca
+        or bool(re.search(r"^\[la:[^\]]*\+[^\]]*\]", cabecalho, re.MULTILINE))
+        or lyrics.principal_bilingue_intercalada(cabecalho)
+    )
     return True, marca, bilingue
+
+
+def _lrc_cobre_texto_existente(candidato: str, atual: str) -> bool:
+    """A candidata mantém todos os versos já gravados no sidecar.
+
+    Verso existente sem timestamp também conta (bilíngue plana no
+    ``.lrc`` só ganha sincronia se a candidata sincronizada conservar
+    original e tradução, repetições incluídas); cabeçalho e linha
+    vazia não são verso. Na candidata só verso com tempo cobre.
+    """
+
+    def cobertura(texto: str, *, sem_tempo: bool = False) -> dict[str, int]:
+        texto = str(texto or "").removeprefix("\ufeff")
+        contagem: dict[str, int] = {}
+
+        def contar(linha: str) -> None:
+            chave = re.sub(r"\s+", " ", linha).strip().casefold()
+            if chave:
+                contagem[chave] = contagem.get(chave, 0) + 1
+
+        for _tempo, linha in lyrics._linhas_lrc(texto, aplicar_deslocamento=False):
+            contar(linha)
+        if sem_tempo:
+            for bruta in str(texto or "").splitlines():
+                linha = lyrics.remover_sincronia_palavra(bruta).strip()
+                if not linha or re.match(r"^\[\d{1,3}:\d{2}(?:[.:]\d+)?\]", linha):
+                    continue
+                if re.fullmatch(r"\[[a-zA-Z][a-zA-Z0-9_-]*:[^\]]*\]", linha):
+                    continue
+                contar(linha)
+        return contagem
+
+    existentes = cobertura(atual, sem_tempo=True)
+    novos = cobertura(candidato)
+    return bool(existentes) and all(novos.get(texto, 0) >= total for texto, total in existentes.items())
 
 
 def _ttml_automatico(texto: str) -> bool:
@@ -528,6 +568,179 @@ def _preserva_traducao(bilingue: bool, marca_automatica: bool, resultado: Any, h
     return humana
 
 
+def _fonte_ttml_sidecar(texto: str) -> str:
+    """Lê a proveniência gravada pelo Tidal-DL Ultra no comentário XML."""
+    match = re.search(r"<!--\s*tidal-dl-ultra:source=([^\r\n]*?)\s*-->", texto, re.IGNORECASE)
+    return match.group(1).strip() if match else ""
+
+
+def _ttml_sem_fonte_sidecar(texto: str) -> str:
+    return re.sub(r"<!--\s*tidal-dl-ultra:source=.*?-->\s*", "", texto, flags=re.IGNORECASE).strip()
+
+
+def _fonte_ttml_resultado(resultado: Any, texto: str) -> str:
+    """Não infere a fonte de TTML local a partir do LRC ou da tag geral."""
+    if getattr(resultado, "local_existente", False):
+        return _fonte_ttml_sidecar(texto)
+    return str(getattr(resultado, "source", "") or "").strip()
+
+
+def _fonte_ttml_saida(info: Any, resultado: Any, texto: str) -> str:
+    """Preserva a origem do sidecar ao regravar a mesma cópia local."""
+    fonte = _fonte_ttml_resultado(resultado, texto)
+    if fonte or not getattr(resultado, "local_existente", False):
+        return fonte
+    atual = _ler_sidecar_letra_inteiro(info.path, ".ttml")
+    if atual and _ttml_sem_fonte_sidecar(atual).strip() == _ttml_sem_fonte_sidecar(texto).strip():
+        return _fonte_ttml_sidecar(atual)
+    return ""
+
+
+def _sidecar_local_pode_substituir(info: Any, resultado: Any, settings: Any, ext: str) -> bool:
+    formato = str(getattr(settings, "lyrics_format", "lrc") or "lrc")
+    local = str(getattr(settings, "lyrics_location", "embutida") or "embutida")
+    if formato not in (ext[1:], "ambos") or local not in ("arquivo", "ambos"):
+        return True
+    candidato = str(getattr(resultado, "lrc" if ext == ".lrc" else "ttml", "") or "")
+    # Integral: validar contra leitura truncada rejeitaria ou aprovaria
+    # sem ver os versos após o limite (e a conversão regrava o arquivo).
+    atual = _ler_sidecar_letra_inteiro(info.path, ext) if candidato else ""
+    if not atual:
+        return True
+    if ext == ".ttml":
+        if _ttml_sem_fonte_sidecar(atual) == _ttml_sem_fonte_sidecar(candidato):
+            return True
+        fonte_atual = _fonte_ttml_sidecar(atual)
+        fonte_nova = _fonte_ttml_resultado(resultado, candidato)
+    else:
+        _existe_lrc, marca_lrc, bilingue_lrc = _estado_lrc(info.path)
+        if bilingue_lrc and not marca_lrc and not _lrc_cobre_texto_existente(candidato, atual):
+            return False
+        if atual.strip() == candidato.strip():
+            return True
+        atual_by = re.search(r"^\[by:([^\]]+)\]", atual, re.IGNORECASE | re.MULTILINE)
+        fonte_atual = atual_by.group(1).strip() if atual_by else ""
+        if not fonte_atual and atual.strip() == str(getattr(info, "lyrics_text", "") or "").strip():
+            fonte_atual = str(getattr(info, "lyrics_source", "") or "").strip()
+        fonte_nova = str(getattr(resultado, "source", "") or "").strip()
+        if (
+            fonte_atual
+            and fonte_nova
+            and bool(getattr(resultado, "bilingual", False))
+            and not bool(getattr(resultado, "traducao_automatica", False))
+            and not _estado_lrc(info.path)[2]
+        ):
+            return True
+    return bool(fonte_atual and fonte_nova and fonte_atual.casefold() == fonte_nova.casefold())
+
+
+def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -> bool:
+    """`--force` só publica letra externa válida e de nível conhecido.
+
+    Uma conversão local do que já existe é segura: ela aplica o formato
+    configurado sem trocar a fonte. Para candidatas de rede, qualquer
+    saída sincronizada existente com origem desconhecida protege o arquivo;
+    fontes conhecidas só aceitam empate/melhoria, nunca rebaixamento.
+    """
+    fonte_nova = str(getattr(resultado, "source", "") or "").strip()
+    texto_lrc = str(getattr(resultado, "lrc", "") or "")
+    texto_ttml = str(getattr(resultado, "ttml", "") or "")
+    texto_plano = str(getattr(resultado, "plain", "") or "")
+    if not any(texto.strip() for texto in (texto_lrc, texto_ttml, texto_plano)):
+        return False
+    if getattr(settings, "only_synced_lyrics", True) and not (
+        (texto_lrc and lyrics.tem_sincronia(texto_lrc)) or (texto_ttml and lyrics.ttml_tem_tempos(texto_ttml))
+    ):
+        return False
+    formato = str(getattr(settings, "lyrics_format", "lrc") or "lrc")
+    local = str(getattr(settings, "lyrics_location", "embutida") or "embutida")
+    if getattr(resultado, "local_existente", False):
+        # Conversão local só atualiza sidecar existente quando conhece
+        # a mesma origem; sidecar manual/desconhecido fica intacto.
+        for ext in (".lrc", ".ttml"):
+            if not _sidecar_local_pode_substituir(info, resultado, settings, ext):
+                return False
+        return True
+
+    tipo_novo = (
+        "automatica"
+        if getattr(resultado, "traducao_automatica", False)
+        else "humana"
+        if getattr(resultado, "bilingual", False)
+        else "nenhuma"
+    )
+    from ultra_core.letras.engine import lyrics_source_rank
+
+    def _rank(fonte: str, bilingue: bool, tipo: str):
+        rank = lyrics_source_rank(fonte, bilingual=bilingue, translation_kind=tipo)
+        # Compatibilidade com o núcleo publicado antes do alias Tidal:
+        # a engine do Tidal usa o mesmo rank nativo do Qobuz.
+        if rank is None and "tidal" in fonte.lower():
+            rank = lyrics_source_rank("Qobuz", bilingual=bilingue, translation_kind=tipo)
+        return rank
+
+    rank_novo = _rank(fonte_nova, bool(getattr(resultado, "bilingual", False)), tipo_novo)
+    if rank_novo is None:
+        return False
+
+    existentes: list[tuple[str, bool, str]] = []
+    fonte_atual = str(getattr(info, "lyrics_source", "") or "").strip()
+    comentario = str(getattr(info, "comment", "") or "")
+    tipo_atual = (
+        "automatica"
+        if lyrics.tem_marca_traducao_automatica(comentario)
+        else "humana"
+        if getattr(info, "lyrics_bilingual", False)
+        else "nenhuma"
+    )
+    texto_audio = str(getattr(info, "lyrics_text", "") or "")
+    if (
+        formato in ("lrc", "ambos")
+        and local in ("embutida", "ambos")
+        and texto_audio
+        and lyrics.tem_sincronia(texto_audio)
+    ):
+        existentes.append((fonte_atual, bool(info.lyrics_bilingual), tipo_atual))
+    texto_ttml = str(getattr(info, "ttml_text", "") or "")
+    if (
+        formato in ("ttml", "ambos")
+        and local in ("embutida", "ambos")
+        and texto_ttml
+        and lyrics.ttml_tem_tempos(texto_ttml)
+    ):
+        bilingue_ttml = _ttml_bilingue(texto_ttml)
+        tipo_ttml = "automatica" if _ttml_automatico(texto_ttml) else "humana" if bilingue_ttml else "nenhuma"
+        existentes.append((fonte_atual, bilingue_ttml, tipo_ttml))
+
+    if formato in ("lrc", "ambos") and local in ("arquivo", "ambos"):
+        sidecar = _ler_sidecar_letra_inteiro(info.path, ".lrc")
+        if sidecar and lyrics.tem_sincronia(sidecar):
+            match = re.search(r"^\[by:([^\]]+)\]", sidecar, re.IGNORECASE | re.MULTILINE)
+            fonte_lrc = match.group(1).strip() if match else ""
+            _existe, marca_auto, bilingue = _estado_lrc(info.path)
+            tipo_lrc = "automatica" if marca_auto else "humana" if bilingue else "nenhuma"
+            existentes.append((fonte_lrc, bilingue, tipo_lrc))
+    if formato in ("ttml", "ambos") and local in ("arquivo", "ambos"):
+        sidecar_ttml = _ler_sidecar_letra_inteiro(info.path, ".ttml")
+        if sidecar_ttml and lyrics.ttml_tem_tempos(sidecar_ttml):
+            fonte_ttml = _fonte_ttml_sidecar(sidecar_ttml)
+            if not fonte_ttml and sidecar_ttml == texto_ttml:
+                fonte_ttml = fonte_atual
+            bilingue_ttml = _ttml_bilingue(sidecar_ttml)
+            tipo_ttml = (
+                "automatica" if _ttml_automatico(sidecar_ttml) else "humana" if bilingue_ttml else "nenhuma"
+            )
+            existentes.append((fonte_ttml, bilingue_ttml, tipo_ttml))
+
+    for fonte_antiga, bilingue_antiga, tipo_antigo in existentes:
+        rank_antigo = _rank(fonte_antiga, bilingue_antiga, tipo_antigo)
+        if rank_antigo is None or rank_novo > rank_antigo:
+            return False
+        if tipo_antigo == "humana" and tipo_novo != "humana":
+            return False
+    return True
+
+
 def _estado_ttml(path: str) -> tuple[bool, bool, bool]:
     """``(existe, marca_automatica, bilingue)`` do ``.ttml`` ao lado."""
     try:
@@ -542,6 +755,15 @@ def _ler_sidecar_letra(path: str, extensao: str = ".lrc") -> str:
     try:
         with open(os.path.splitext(path)[0] + extensao, encoding="utf-8", errors="replace") as handle:
             return handle.read(262144)
+    except OSError:
+        return ""
+
+
+def _ler_sidecar_letra_inteiro(path: str, extensao: str = ".lrc") -> str:
+    """Sidecar completo p/ regravar sem perder versos após o limite de leitura."""
+    try:
+        with open(os.path.splitext(path)[0] + extensao, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
     except OSError:
         return ""
 
@@ -669,17 +891,48 @@ def _descricao_atual(info: Any) -> str:
     )
 
 
-def _descricao_nova(resultado: Any, plain: str, synced: str, ttml: str) -> str:
-    """Resumo conciso da letra encontrada (Agora), sem prometer destino."""
+def _nomes_destinos_saida(
+    *,
+    lrc_embutida: bool,
+    campo_traducao: str,
+    ttml_embutido: bool,
+    lrc_arquivo: bool,
+    ttml_arquivo: bool,
+) -> list[str]:
+    """Saídas que esta execução realmente vai gravar."""
+    nomes = []
+    if lrc_embutida:
+        nomes.append("LRC embutida")
+    if campo_traducao:
+        nomes.append(campo_traducao)
+    if ttml_embutido:
+        nomes.append("TTML embutido")
+    if lrc_arquivo:
+        nomes.append(".lrc")
+    if ttml_arquivo:
+        nomes.append(".ttml")
+    return nomes
+
+
+def _descricao_nova(
+    resultado: Any,
+    plain: str,
+    synced: str,
+    ttml: str,
+    *,
+    destinos_saida: list[str] | None = None,
+) -> str:
+    """Resume a letra e as saídas selecionadas, não formatos auxiliares."""
     if not plain and not synced and not ttml:
         return "sem letra"
+    saida = " + ".join(destinos_saida or ())
     return _rotulo_letra(
         bilingue=bool(getattr(resultado, "bilingual", False)),
         automatica=bool(getattr(resultado, "traducao_automatica", False)),
         sincronizada=bool(synced) or lyrics.ttml_tem_tempos(ttml),
         fonte=str(getattr(resultado, "source", "") or "").strip(),
         idioma=str(getattr(resultado, "language", "") or "").strip(),
-        extras=("TTML" if ttml else "",),
+        extras=(f"saída: {saida}" if saida else "",),
     )
 
 
@@ -1225,7 +1478,12 @@ async def cmd_lyrics(
                         idioma,
                     )
                 if escreve_ttml_arquivo:
-                    await asyncio.to_thread(_gravar_ttml, os.path.splitext(path)[0] + ".ttml", ttml_refeito)
+                    await asyncio.to_thread(
+                        _gravar_ttml,
+                        os.path.splitext(path)[0] + ".ttml",
+                        ttml_refeito,
+                        resultado_pausas.source,
+                    )
                 if diario is not None:
                     depois = await asyncio.to_thread(_estado_depois, info)
                     await asyncio.to_thread(diario.record, snap, depois)
@@ -1385,6 +1643,10 @@ async def cmd_lyrics(
                         if api is not None and info.track_id:
                             resposta = await _resposta_tidal(info.track_id)
                         resultado = await _buscar_letra(info, resposta)
+                        if force and not _force_resultado_pode_substituir(info, resultado, settings):
+                            # Preserva o que já existe e ainda permite
+                            # normalização/conversão local pela configuração.
+                            resultado = local or lyrics.ResultadoLetra("", None, "")
                         if local is not None and local.bilingual and local.lrc:
                             # Busca vazia/monolíngue/automática não
                             # impede a conversão local bilíngue humana;
@@ -1531,13 +1793,31 @@ async def cmd_lyrics(
                         )
                     )
                     escreve_embed = bool(escreve_lrc_embed or escreve_ttml_embed or escreve_campo)
+                    resultado_local = bool(getattr(resultado, "local_existente", False))
+                    local_lrc_pode_gravar = not resultado_local or _sidecar_local_pode_substituir(
+                        info, resultado, settings, ".lrc"
+                    )
+                    local_ttml_pode_gravar = not resultado_local or _sidecar_local_pode_substituir(
+                        info, resultado, settings, ".ttml"
+                    )
                     sidecar_atual = (
                         await executores.rodar("scan", _ler_sidecar_letra, path, ".lrc")
                         if save_lrc and _lrc_existe
                         else ""
                     )
+                    sidecar_lrc_candidato_pode_gravar = not (
+                        save_lrc and _lrc_existe and lrc_bilingue and not marca_lrc
+                    ) or _lrc_cobre_texto_existente(synced, sidecar_atual)
+                    # Texto do destino .lrc pode divergir da candidata
+                    # dos outros destinos (conversão local abaixo).
+                    lrc_arquivo_texto = synced
+                    lrc_arquivo_fonte = resultado.source
+                    lrc_arquivo_idioma = resultado.language
+                    lrc_arquivo_automatica = bool(getattr(resultado, "traducao_automatica", False))
                     escreve_lrc = bool(
                         save_lrc
+                        and local_lrc_pode_gravar
+                        and sidecar_lrc_candidato_pode_gravar
                         and synced
                         and (
                             force
@@ -1579,8 +1859,56 @@ async def cmd_lyrics(
                             )
                         )
                     )
+                    if (
+                        not escreve_lrc
+                        and force
+                        and save_lrc
+                        and _lrc_existe
+                        and not sidecar_lrc_candidato_pode_gravar
+                        and local is not None
+                        and local.lrc
+                        and not resultado_local
+                        and not getattr(settings, "lyrics_word_sync", False)
+                        and lyrics.tem_sincronia_palavra(sidecar_atual)
+                        and not lyrics.tem_sincronia_palavra(local.lrc)
+                        and _sidecar_local_pode_substituir(info, local, settings, ".lrc")
+                    ):
+                        # Candidata de rede omitiu versos do .lrc: ela
+                        # segue nos outros destinos, mas a conversão
+                        # local (palavra -> linha) ainda vale só para
+                        # este sidecar no --force. Converte o próprio
+                        # sidecar, não a embutida: tempos ajustados,
+                        # ordem e cabeçalhos dele ficam; [by:]/[la:]
+                        # saem do texto porque o gravador os repõe.
+                        # Valida e converte o conteúdo integral: a
+                        # leitura truncada de sidecar_atual apagaria
+                        # versos após 262.144 caracteres ao regravar.
+                        completo = await executores.rodar("scan", _ler_sidecar_letra_inteiro, path, ".lrc")
+                        if completo and _lrc_cobre_texto_existente(local.lrc, completo):
+                            escreve_lrc = True
+                            convertido = lyrics.remover_sincronia_palavra(completo.removeprefix("\ufeff"))
+                            fonte_sidecar = re.search(
+                                r"^\[by:([^\]]+)\]", convertido, re.IGNORECASE | re.MULTILINE
+                            )
+                            idioma_sidecar = re.search(
+                                r"^\[la:([^\]]+)\]", convertido, re.IGNORECASE | re.MULTILINE
+                            )
+                            lrc_arquivo_texto = re.sub(
+                                r"^\[(?:by|la):[^\]]*\]\s*\n?",
+                                "",
+                                convertido,
+                                flags=re.IGNORECASE | re.MULTILINE,
+                            )
+                            lrc_arquivo_fonte = (
+                                fonte_sidecar.group(1).strip() if fonte_sidecar else local.source
+                            )
+                            lrc_arquivo_idioma = (
+                                idioma_sidecar.group(1).strip() if idioma_sidecar else local.language
+                            )
+                            lrc_arquivo_automatica = bool(local.traducao_automatica)
                     escreve_ttml = bool(
                         save_ttml
+                        and local_ttml_pode_gravar
                         and ttml
                         and (
                             force
@@ -1672,20 +2000,22 @@ async def cmd_lyrics(
                         else:
                             categorias["destinos"] += 1
                         antes = _descricao_atual(info)
-                        agora = _descricao_nova(resultado, plain, synced, ttml)
+                        nomes_destino = _nomes_destinos_saida(
+                            lrc_embutida=escreve_lrc_embed,
+                            campo_traducao=campo if escreve_campo else "",
+                            ttml_embutido=escreve_ttml_embed,
+                            lrc_arquivo=escreve_lrc,
+                            ttml_arquivo=escreve_ttml,
+                        )
+                        agora = _descricao_nova(
+                            resultado,
+                            plain,
+                            synced,
+                            ttml,
+                            destinos_saida=nomes_destino,
+                        )
                         if dry:
                             stats["simulados"] += 1
-                            nomes_destino = []
-                            if escreve_lrc_embed:
-                                nomes_destino.append("LRC embutida")
-                            if escreve_campo:
-                                nomes_destino.append(campo)
-                            if escreve_ttml_embed:
-                                nomes_destino.append("TTML embutido")
-                            if escreve_lrc:
-                                nomes_destino.append(".lrc")
-                            if escreve_ttml:
-                                nomes_destino.append(".ttml")
                             destino = " + ".join(nomes_destino)
                             bloco(
                                 titulo,
@@ -1730,7 +2060,7 @@ async def cmd_lyrics(
                                         texto_traducao=(
                                             texto_campo if escreve_campo else info.texto_traducao
                                         ),
-                                        ttml_arquivo=bool(escreve_ttml or _ttml_existe),
+                                        ttml_arquivo=bool(escreve_ttml),
                                         gravar_principal=escreve_lrc_embed,
                                     )
                                 if escreve_lrc:
@@ -1738,16 +2068,17 @@ async def cmd_lyrics(
                                     await asyncio.to_thread(
                                         _gravar_lrc,
                                         lrc_path,
-                                        synced,
-                                        resultado.source,
-                                        resultado.language,
-                                        bool(getattr(resultado, "traducao_automatica", False)),
+                                        lrc_arquivo_texto,
+                                        lrc_arquivo_fonte,
+                                        lrc_arquivo_idioma,
+                                        lrc_arquivo_automatica,
                                     )
                                 if escreve_ttml:
                                     await asyncio.to_thread(
                                         _gravar_ttml,
                                         os.path.splitext(path)[0] + ".ttml",
                                         ttml,
+                                        _fonte_ttml_saida(info, resultado, ttml),
                                     )
                                 if diario is not None:
                                     depois = await asyncio.to_thread(_estado_depois, info)
@@ -1943,8 +2274,19 @@ async def cmd_lyrics(
             await http.aclose()
 
 
-def _gravar_ttml(path: str, ttml: str) -> None:
-    """Sidecar ``.ttml`` integral, com quebra final."""
+def _gravar_ttml(path: str, ttml: str, source: str = "") -> None:
+    """Sidecar ``.ttml`` integral, com origem em comentário XML válido."""
+    fonte = re.sub(r"[^A-Za-z0-9_. -]", "", str(source or "")).strip()
+    if fonte and not _fonte_ttml_sidecar(ttml):
+        marca = f"<!-- tidal-dl-ultra:source={fonte} -->\n"
+        inicio_declaracao = len(ttml) - len(ttml.lstrip("\ufeff \t\r\n"))
+        tem_declaracao = ttml[inicio_declaracao:].startswith("<?xml")
+        inicio_xml = ttml.find("?>", inicio_declaracao) if tem_declaracao else -1
+        if inicio_xml >= 0:
+            pos = inicio_xml + 2
+            ttml = ttml[:pos] + "\n" + marca + ttml[pos:].lstrip("\r\n")
+        else:
+            ttml = marca + ttml
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(ttml if ttml.endswith("\n") else ttml + "\n")
 
