@@ -18,6 +18,7 @@ import threading
 from typing import Any, Awaitable, Callable, Iterable, Optional
 
 from tidal_dl.api.models import Album
+from tidal_dl.auxiliares.marcador_explicito import titulo_versao_canonico
 from tidal_dl.auxiliares.utils import cover_url
 from tidal_dl.biblioteca import db as dbm
 from tidal_dl.biblioteca.library_db import (
@@ -75,7 +76,7 @@ def extract_album_data(entry: dict) -> Optional[dict]:
         return None
     return {
         "source_album_id": str(album.id),
-        "title": album.full_title,
+        "title": titulo_versao_canonico(album.title, album.version, False),
         "artist": album.album_artist,
         "track_count": album.number_of_tracks or None,
         # bit_depth/sample_rate ficam desconhecidos de propósito: o Tidal só diz

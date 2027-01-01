@@ -190,7 +190,7 @@ def test_playlist_mista_com_aac_pasta_sem_qualidade(tmp_path, capsys):
     assert "AAC" not in os.path.basename(res.folder)
     assert "AAC 320 kbps · 1 faixa" in out  # resumo com codec
     assert "FLAC 24bit/96kHz · 1 faixa" in out
-    assert "Concluído: Art - Song2 AAC 320 kbps" in out  # árvore
+    assert "Concluído: Art - Song2 🅴 AAC 320 kbps" in out  # árvore
     # AAC não vira FLAC em lugar nenhum.
     assert not any(n.endswith("Song2 🅴.flac") for n in os.listdir(res.folder))
     assert any(n.endswith("Song2 🅴.m4a") for n in os.listdir(res.folder))

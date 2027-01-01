@@ -39,6 +39,7 @@ from ultra_core.biblioteca.nomes import caminho_playlist
 from tidal_dl import ui
 from tidal_dl.api.models import Track
 from tidal_dl.auxiliares import executores
+from tidal_dl.auxiliares.marcador_explicito import titulo_exibicao_de
 from tidal_dl.auxiliares.utils import parse_url
 from tidal_dl.biblioteca.identidade import chave_texto, normalizar_isrc
 from tidal_dl.nucleo.exceptions import DownloadError, TidalDLException
@@ -128,7 +129,9 @@ def _casar_sem_tag(
     """``{id_remoto: caminho}`` dos sem-tag que já são faixas pendentes.
 
     1) ISRC igual (identifica a gravação). 2) Título E artista iguais
-    depois de normalizar: título sozinho não basta. Um arquivo só
+    depois de normalizar: título sozinho não basta, e candidato com
+    ISRC válido divergente do remoto nunca casa pelo título (edição
+    limpa x explícita são gravações diferentes; devin #210). Um arquivo só
     serve para uma faixa. Índices por ISRC e por título normalizado:
     o casamento é linear, não pendentes x arquivos com normalização
     repetida a cada par. A ordem de desempate é a de antes (arquivos
@@ -165,6 +168,9 @@ def _casar_sem_tag(
             # Desempate igual ao de antes: primeiro arquivo ordenado.
             for candidato in sorted(candidatos):
                 if candidato in usados:
+                    continue
+                isrc_local = normalizar_isrc((infos.get(candidato) or {}).get("isrc"))
+                if isrc and isrc_local and isrc_local != isrc:
                     continue
                 if _artista_confere((infos.get(candidato) or {}).get("artist", ""), artistas):
                     escolhido = candidato
@@ -518,7 +524,7 @@ async def sync_playlist(
         blocos_listas.append(
             ap.lista(
                 (
-                    f"{item.artist_names} - {item.full_title}"
+                    f"{item.artist_names} - {titulo_exibicao_de(item)}"
                     for item in ordem
                     if str(item.id) in to_download_ids
                 ),

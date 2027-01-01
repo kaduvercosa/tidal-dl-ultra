@@ -508,8 +508,12 @@ Versão do pacote: `0.7.0` (preparada em 2026-12-30, não lançada; PyPI segue 0
   inventar/rebaixar; existente variante só com prova ID/ISRC.
   Helper local fino `auxiliares/marcador_explicito.py` até o
   ultra-core ganhar `ultra_core.explicito` na base (import com
-  fallback). Busca/tracklist `[E]`, pasta/COMMENT/terminal/Atalho
-  fora da fatia.
+  fallback). 🅴 último token em toda saída (busca,
+  tracklist/booklet, terminal, Atalho/fila, inspect, playlists,
+  template com sufixo depois de `{explicit}`); nunca `[E]` novo
+  (`[E]` só legado de entrada dedup/move/remove); pasta de álbum
+  e COMMENT sem marcador. `titulo_exibicao` nos modelos é o
+  título de exibição; `full_title` cru p/ pasta/capa/gênero.
   Pasta Atmos: `[ATMOS]`, sem espaço.
 
 - Hooks pós-download (`events.py` + `hooks.py`, equivalentes ao

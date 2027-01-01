@@ -1,4 +1,4 @@
-"""Marcador 🅴 único: arquivo/TITLE/advisory/playlist/multi/organize/tags.
+"""Marcador 🅴 único, último token em toda saída (nunca [E] novo).
 
 Explícita leva exatamente um 🅴 final em filename/TITLE/TITLESORT
 (álbum, faixa, playlist, multi-disco e vídeo); limpa não mantém
@@ -183,7 +183,7 @@ def test_playlist_e_m3u_e_video(tmp_path):
     video = Video(
         id=7, title="Clipe [E]", artist=Artist(name="Ana"), explicit=True, release_date="2020-01-01"
     )
-    assert dl.video_filename(video) == "Ana - Clipe 🅴 (2020) [TIDAL ID 7]"
+    assert dl.video_filename(video) == "Ana - Clipe (2020) [TIDAL ID 7] 🅴"
     video_limpo = Video(id=7, title="Clipe 🅴", artist=Artist(name="Ana"), explicit=False)
     assert "🅴" not in dl.video_filename(video_limpo)
 
@@ -710,3 +710,172 @@ def test_journal_empacotar_e_devolver_referencia(tmp_path):
         _devolver_referencia_playlist(b"x\n", str(tmp_path / "a.m3u8"), str(tmp_path / "Song.flac"), None)
         is None
     )
+
+
+# ------------------------------------------------- último token/todas superfícies
+def test_marcador_move_para_o_fim_e_colado_a_separador():
+    assert titulo_com_marcador("Song [E] (Remix)", True) == "Song (Remix) 🅴"
+    assert titulo_com_marcador("Song 🅴 (Remix)", None) == "Song (Remix) 🅴"
+    assert titulo_com_marcador("Song [E] (Remix)", False) == "Song (Remix)"
+    assert stem_com_marcador("02. Song 🅴-[US123]", True) == "02. Song-[US123] 🅴"
+    assert stem_com_marcador("02. Song🅴_US123", True) == "02. Song_US123 🅴"
+    assert stem_com_marcador("02. Song [E] [FLAC]", False) == "02. Song [FLAC]"
+    # Evidência em qualquer posição do TITLE prova explícita.
+    assert evidencia_explicita({"TITLE": "Song [E] (Remix)"}) is True
+
+
+def test_template_customizado_sufixo_depois_do_explicit(tmp_path):
+    faixa = _track(title="Song [E]", explicit=True, isrc="US123")
+    for formato, esperado in [
+        ("{track_number}. {track_title_base} {explicit} [{isrc}]", "02. Song [US123] 🅴"),
+        ("{track_number}. {track_title}-[{isrc}]", "02. Song-[US123] 🅴"),
+        ("{track_number}. {track_title}_{isrc}", "02. Song_US123 🅴"),
+        ("{explicit} {track_number}. {track_title_base}", "02. Song 🅴"),
+    ]:
+        dl = _dl(tmp_path, track_format=formato)
+        nome = dl.track_basename(faixa, _album(), multi_disc=False)
+        assert nome == esperado, formato
+        assert "[E]" not in nome and nome.count("🅴") == 1
+    dl = _dl(tmp_path, track_format="{track_number}. {track_title_base} {explicit} [{isrc}]")
+    limpa = dl.track_basename(
+        _track(title="Song [E]", explicit=False, isrc="US123"), _album(), multi_disc=False
+    )
+    assert limpa == "02. Song [US123]"
+
+
+def test_busca_e_exibicao_sem_e_legado():
+    from tidal_dl.nucleo.core import TidalDL
+
+    album_item = {
+        "id": 10,
+        "title": "Alb [E]",
+        "explicit": True,
+        "releaseDate": "2020-01-01",
+        "artist": {"name": "Ana"},
+        "audioQuality": "LOSSLESS",
+    }
+    _id, texto = TidalDL.describe("album", album_item)
+    assert "Alb 🅴 (2020)" in texto and "[E]" not in texto
+    opcao = TidalDL._search_option("album", album_item)
+    assert opcao["meta"]["title"] == "Alb 🅴"
+    faixa_item = {
+        "id": 99,
+        "title": "Song [E]",
+        "version": "Live",
+        "explicit": True,
+        "artist": {"name": "Ana"},
+        "album": {"title": "Alb [E]"},
+        "duration": 61,
+    }
+    _id, texto = TidalDL.describe("track", faixa_item)
+    assert "Song (Live) 🅴 · Alb" in texto and "[E]" not in texto
+    opcao = TidalDL._search_option("track", faixa_item)
+    assert opcao["meta"]["title"] == "Song (Live) 🅴" and opcao["meta"]["album"] == "Alb"
+    limpa = dict(faixa_item, explicit=False)
+    assert TidalDL._search_option("track", limpa)["meta"]["title"] == "Song (Live)"
+
+
+def test_booklet_tracklist_sem_e_legado(tmp_path):
+    dl = _dl(tmp_path)
+    album = _album(title="Alb", explicit=True)
+    faixas = [_track(title="Song [E]", explicit=True), _track(id=100, title="Clean 🅴", explicit=False)]
+    assert dl._gerar_tracklist(album, faixas, str(tmp_path)) is True
+    texto = (tmp_path / "Alb - Tracklist.txt").read_text(encoding="utf-8")
+    assert "[E]" not in texto
+    assert "ÁLBUM : Alb 🅴" in texto
+    assert "Song 🅴" in texto and "Clean" in texto and "Clean 🅴" not in texto
+    # Nome do booklet estável: sem marcador novo; legado vira 🅴 final.
+    assert Downloader._nome_booklet(album) == "Alb"
+    assert Downloader._nome_booklet(_album(title="Alb [E]", explicit=True)) == "Alb 🅴"
+    assert Downloader._nome_booklet(_album(title="Alb [E]", explicit=False)) == "Alb"
+
+
+def test_fila_atalho_e_letras_nome_exibicao():
+    from tidal_dl.auxiliares.fila import _nome_da_resposta
+    from tidal_dl.letras.lyrics_cmd import _nome_exibicao
+
+    dados = {"title": "Song [E]", "version": "Live", "explicit": True, "artist": {"name": "Ana"}}
+    assert _nome_da_resposta("track", dados) == "Ana — Song (Live) 🅴"
+    assert _nome_da_resposta("track", dict(dados, explicit=False)) == "Ana — Song (Live)"
+    info = SimpleNamespace(title="Song [E] (Remix)", artist="Ana", explicit=True)
+    assert _nome_exibicao(info, "x.flac") == "Ana - Song (Remix) 🅴"
+    info_limpa = SimpleNamespace(title="Song [E]", artist="Ana", explicit=False)
+    assert _nome_exibicao(info_limpa, "x.flac") == "Ana - Song 🅴"
+
+
+def test_inspect_exibicao_canonica():
+    from tidal_dl.auxiliares.inspect_data import _campos, agrupar_tags
+
+    tags = {"TITLE": "Song [E] (Remix)", "ALBUM": "Alb [E]", "TITLESORT": "Song [E] (Remix)", "EXPLICIT": "1"}
+    campos = _campos(tags)
+    assert campos["titulo"] == "Song (Remix) 🅴" and campos["album"] == "Alb"
+    grupos = dict(agrupar_tags(campos, tags))
+    outras = dict(grupos[[k for k in grupos if k.startswith("📝")][0]])
+    assert outras["TITLESORT"] == "Song (Remix) 🅴"
+    # Contradição (marcador no TITLE x advisory limpo): explícita
+    # vence, nunca rebaixa; limpa sem marcador fica sem.
+    assert _campos({"TITLE": "Song [E]", "ITUNESADVISORY": "2"})["titulo"] == "Song 🅴"
+    assert _campos({"TITLE": "Song", "ITUNESADVISORY": "2"})["titulo"] == "Song"
+
+
+def test_missing_placeholder_marcador_final_e_legado(tmp_path):
+    from tidal_dl.downloads.downloader import criar_missing_placeholder, remover_missing_placeholder
+
+    faixa = _track(title="Song [E]", explicit=True)
+    criar_missing_placeholder(faixa, str(tmp_path), "indisponível")
+    nomes = os.listdir(tmp_path)
+    assert nomes == ["02. Song [INDISPONÍVEL] 🅴.missing.txt"]
+    assert "[E]" not in pathlib.Path(tmp_path, nomes[0]).read_text(encoding="utf-8")
+    assert remover_missing_placeholder(str(tmp_path), faixa) is True
+    # Legado [E] no meio também é removido no retry.
+    (tmp_path / "02. Song [E] [INDISPONÍVEL].missing.txt").write_text("x", encoding="utf-8")
+    assert remover_missing_placeholder(str(tmp_path), faixa) is True
+    assert os.listdir(tmp_path) == []
+
+
+def test_organize_template_sufixo_e_titulo_legado(tmp_path):
+    caminho = _flac(
+        tmp_path / "02. Song [E] (Remix).flac",
+        {
+            "TITLE": "Song [E] (Remix)",
+            "ALBUM": "Alb [E]",
+            "ARTIST": "Ana",
+            "ALBUMARTIST": "Ana",
+            "TRACKNUMBER": "2",
+            "ISRC": "US123",
+            "RATING": "Explicit",
+        },
+    )
+    attrs = metadata_for_file(caminho)
+    assert attrs["track_title"] == "Song (Remix) 🅴" and attrs["album"] == "Alb"
+    destino, _pasta = _destination(
+        str(tmp_path),
+        caminho,
+        attrs,
+        "{album_artist}/{album_title}",
+        "{track_number}. {track_title_base} {explicit} [{isrc}]",
+    )
+    assert os.path.basename(destino) == "02. Song (Remix) [US123] 🅴.flac"
+
+
+def test_sync_sem_tag_isrc_divergente_nao_casa_pelo_titulo(tmp_path):
+    from tidal_dl.playlists.sync_playlist import _casar_sem_tag
+
+    faixa = _track(title="Song [E]", version="Live", explicit=True, isrc="USAAA0100001")
+    limpa = str(tmp_path / "Song (Live).flac")
+    infos = {limpa: {"title": "Song (Live)", "artist": "Ana", "isrc": "USAAA0100002"}}
+    assert _casar_sem_tag([limpa], {"99": faixa}, infos) == {}
+    # Sem ISRC de um lado, o fallback título+artista continua valendo.
+    infos[limpa]["isrc"] = ""
+    assert _casar_sem_tag([limpa], {"99": faixa}, infos) == {"99": limpa}
+
+
+def test_titulo_exibicao_de_duck_type_e_inspect_rtng():
+    from tidal_dl.auxiliares.inspect_data import _campos
+    from tidal_dl.auxiliares.marcador_explicito import titulo_exibicao_de
+
+    assert titulo_exibicao_de(SimpleNamespace(full_title="Song [E] (Live)")) == "Song (Live) 🅴"
+    assert titulo_exibicao_de(SimpleNamespace(title="Song", version="", explicit=True)) == "Song 🅴"
+    assert titulo_exibicao_de(SimpleNamespace()) == ""
+    campos = _campos({"TIT2": "Song", "rtng": "1", "TSOT": "Song"})
+    assert campos["titulo"] == "Song 🅴"

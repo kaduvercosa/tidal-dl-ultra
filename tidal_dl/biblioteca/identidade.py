@@ -22,7 +22,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
-from tidal_dl.auxiliares.marcador_explicito import sem_marcador_final, tem_marcador_final
+from tidal_dl.auxiliares.marcador_explicito import sem_marcadores, tem_marcador
 
 EXTENSOES = (".flac", ".mp3", ".m4a")
 _ISRC_VALIDO = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}\d{7}$")
@@ -74,7 +74,7 @@ class LeituraFaixa:
 def chave_texto(texto: Any) -> str:
     """Minúsculas, sem acentos nem pontuação: 'Beyoncé - Halo!' == 'beyoncehalo'."""
     # Marcador final não distingue obra: "Song 🅴"/"Song [E]" == "Song".
-    base = unicodedata.normalize("NFKD", sem_marcador_final(texto))
+    base = unicodedata.normalize("NFKD", sem_marcadores(texto))
     sem_acento = "".join(c for c in base if not unicodedata.combining(c))
     return re.sub(r"[\W_]+", "", sem_acento.casefold())
 
@@ -106,9 +106,9 @@ def separar_titulo(titulo: Any) -> tuple[str, set[str]]:
     achados: set[str] = set()
     # Marcador 🅴/[E] final é advisory, não versão nem título-base:
     # "Song 🅴" e "Song" são a mesma obra p/ dedup/versões.
-    if tem_marcador_final(titulo):
+    if tem_marcador(titulo):
         achados.add("explícita")
-    titulo = sem_marcador_final(titulo)
+    titulo = sem_marcadores(titulo)
 
     def _trocar(m: re.Match[str]) -> str:
         marcas = _qualificadores_em(m.group(1))

@@ -49,6 +49,7 @@ from typing import Any, Optional
 
 from tidal_dl import ui
 from tidal_dl.auxiliares import executores
+from tidal_dl.auxiliares.marcador_explicito import titulo_com_marcador
 from tidal_dl.letras import lyrics
 
 AUDIO_EXTENSIONS = {".flac", ".m4a", ".mp3", ".mp4"}
@@ -1257,10 +1258,14 @@ def _precisa_upgrade_bilingue(
 
 
 def _nome_exibicao(info: Any, path: str) -> str:
-    """``artista - título`` (+ 🅴 se explícita e o título ainda não traz)."""
+    """``artista - título`` com 🅴 último token se explícita.
+
+    ``[E]``/🅴 legado no TITLE é deduplicado/movido p/ o fim; sem
+    evidência de explícita, marcador presente vira um 🅴 final.
+    """
     titulo = str(getattr(info, "title", "") or "").strip()
-    if titulo and getattr(info, "explicit", False) and "🅴" not in titulo:
-        titulo = f"{titulo} 🅴"
+    if titulo:
+        titulo = titulo_com_marcador(titulo, True if getattr(info, "explicit", False) else None)
     artista = str(getattr(info, "artist", "") or "").strip()
     if artista and titulo:
         return f"{artista} - {titulo}"

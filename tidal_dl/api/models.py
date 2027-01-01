@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 from ultra_core.biblioteca.nomes import rotulo_release_type
 
+from tidal_dl.auxiliares.marcador_explicito import titulo_versao_canonico
 from tidal_dl.configuracao.constants import QUALITY_BY_NAME
 
 
@@ -161,6 +162,17 @@ class Album:
         return with_version(self.title, self.version)
 
     @property
+    def titulo_exibicao(self) -> str:
+        """Título p/ exibição: 🅴 último token se explícito, nenhum se limpo.
+
+        Busca, painéis/árvore/resumo do terminal e nome do Atalho
+        mostram este; ``full_title`` continua cru p/ pasta, busca de
+        capa/gênero e identidade. ``[E]`` da API nunca sai: legado é
+        deduplicado/movido p/ ``🅴`` no fim ou removido se limpo.
+        """
+        return titulo_versao_canonico(self.title, self.version, bool(self.explicit))
+
+    @property
     def album_artist(self) -> str:
         main = [a for a in self.artists if (a.type or "").upper() == "MAIN"]
         return join_artists(main or self.artists, self.artist.name)
@@ -263,6 +275,17 @@ class Track:
         return with_version(self.title, self.version)
 
     @property
+    def titulo_exibicao(self) -> str:
+        """Título p/ exibição: 🅴 último token se explícito, nenhum se limpo.
+
+        Busca, painéis/árvore/resumo do terminal e nome do Atalho
+        mostram este; ``full_title`` continua cru p/ pasta, busca de
+        capa/gênero e identidade. ``[E]`` da API nunca sai: legado é
+        deduplicado/movido p/ ``🅴`` no fim ou removido se limpo.
+        """
+        return titulo_versao_canonico(self.title, self.version, bool(self.explicit))
+
+    @property
     def artist_names(self) -> str:
         return join_artists(self.artists, self.artist.name)
 
@@ -330,6 +353,17 @@ class Video:
     @property
     def full_title(self) -> str:
         return with_version(self.title, self.version)
+
+    @property
+    def titulo_exibicao(self) -> str:
+        """Título p/ exibição: 🅴 último token se explícito, nenhum se limpo.
+
+        Busca, painéis/árvore/resumo do terminal e nome do Atalho
+        mostram este; ``full_title`` continua cru p/ pasta, busca de
+        capa/gênero e identidade. ``[E]`` da API nunca sai: legado é
+        deduplicado/movido p/ ``🅴`` no fim ou removido se limpo.
+        """
+        return titulo_versao_canonico(self.title, self.version, bool(self.explicit))
 
     @property
     def artist_names(self) -> str:

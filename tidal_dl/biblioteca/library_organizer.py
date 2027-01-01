@@ -61,7 +61,6 @@ from tidal_dl import ui
 from tidal_dl.auxiliares import executores
 from tidal_dl.auxiliares.marcador_explicito import (
     evidencia_explicita,
-    sem_marcador_final,
     sem_marcadores,
     stem_com_marcador,
     titulo_com_marcador,
@@ -238,7 +237,7 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
         if sem_marcadores(stem_atual) != stem_atual.strip():
             evidencia = True
     title = titulo_com_marcador(_first(tags, "TITLE"), evidencia)
-    album = sem_marcador_final(_first(tags, "ALBUM"))
+    album = sem_marcadores(_first(tags, "ALBUM"))
     track_artist = _first(tags, "ARTIST")
     album_artist = _first(tags, "ALBUMARTIST", "ALBUM ARTIST", default=track_artist)
     track_raw, track_total = _split_total(_first(tags, "TRACKNUMBER", "TRACK"))
@@ -276,7 +275,7 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
     bit_depth_text = str(qualidade.bits) if qualidade.bits else ""
     sampling_rate = f"{qualidade.taxa_hz / 1000:g}" if qualidade.taxa_hz else ""
 
-    version = _first(tags, "VERSION", "ALBUM_VERSION")
+    version = sem_marcadores(_first(tags, "VERSION", "ALBUM_VERSION"))
     media_type = _first(tags, "MEDIATYPE", "RELEASETYPE")
     if not media_type:
         # O COMMENT técnico dos dois programas registra "Tipo: Album/EP/...".
@@ -298,9 +297,9 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
         "album": album,
         "albumartist": album_artist,
         "track_title": title,
-        "track_title_base": sem_marcador_final(titulo_sem_versao(title, version)),
+        "track_title_base": sem_marcadores(titulo_sem_versao(title, version)),
         "album_title": album,
-        "album_title_base": titulo_sem_versao(album, version),
+        "album_title_base": sem_marcadores(titulo_sem_versao(album, version)),
         "album_artist": album_artist,
         "track_artist": track_artist or album_artist,
         "track_composer": _first(tags, "COMPOSER"),

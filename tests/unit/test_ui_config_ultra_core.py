@@ -65,7 +65,7 @@ def test_snapshot_sequencial_ramos_ao_vivo(tmp_path, tela):
     # Um único fechamento └─ por faixa, sem emoji na árvore.
     assert [linha for linha in arvore if "└─" in linha] == [
         "[01/02] └─ Concluído: Song1   FLAC 24bit/96kHz",
-        "[02/02] └─ Concluído: Song2   FLAC 24bit/96kHz",
+        "[02/02] └─ Concluído: Song2 🅴   FLAC 24bit/96kHz",
     ]
     assert not any(emoji in tela.getvalue() for emoji in ("🔎", "📝", "⚠️", "🎵"))
     # Header e resumo em caixa accent (sem cor aqui, borda Unicode).
@@ -100,7 +100,7 @@ def test_snapshot_erro_e_ja_existe(tmp_path, tela):
     texto = tela.getvalue()
     # Falha antes da largada (playback negado): linha de erro com índice,
     # sem árvore pra fechar; o resumo conta a falha.
-    assert "[02/02] Song2: sem permissão" in texto
+    assert "[02/02] Song2 🅴: sem permissão" in texto
     assert "RESUMO DO ÁLBUM" in texto and "Falhas" in texto
 
     tela.truncate(0)
