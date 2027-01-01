@@ -379,11 +379,17 @@ def identidade_forte_candidata(candidata: Any, *, artist: str, title: str, album
     Identidade forte vence duração divergente: PRISCILLA -- HIGH tem
     2:12 no arquivo e 2:28 no LrcRed, mas é a mesma gravação. Sem
     ela, a tolerância de duração continua recusando homônimo.
+    ISRC válido dos dois lados manda sozinho: divergente é outra
+    gravação (explícita x limpa têm título/artista/álbum iguais e
+    ISRCs diferentes) e o nome não reabilita; nome só decide quando
+    falta ISRC válido de um dos lados.
     """
     isrc_c = "".join(c for c in str(getattr(candidata, "isrc", "") or "").upper() if c.isalnum())
     isrc_q = "".join(c for c in str(isrc or "").upper() if c.isalnum())
-    if isrc_c and isrc_q and isrc_c == isrc_q:
-        return True
+    if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", isrc_c) and re.fullmatch(
+        r"[A-Z]{2}[A-Z0-9]{3}\d{7}", isrc_q
+    ):
+        return isrc_c == isrc_q
     titulo_c = _norm_identidade(getattr(candidata, "track", ""))
     artista_c = _norm_identidade(getattr(candidata, "artist", ""))
     album_c = _norm_identidade(getattr(candidata, "album", ""))
@@ -1580,7 +1586,8 @@ class BuscadorLetras:
         try:
             # Direto por ISRC primeiro; sem TTML sincronizado lá, a
             # busca por título/artista/álbum ainda pode achar a mesma
-            # gravação sob outro código (identidade forte decide).
+            # gravação quando falta ISRC válido de um dos lados
+            # (identidade forte decide; ISRC válido divergente recusa).
             urls: list[str] = []
             direta = _url(isrc)
             if direta:

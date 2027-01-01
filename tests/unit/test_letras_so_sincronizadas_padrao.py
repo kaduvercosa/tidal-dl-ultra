@@ -550,6 +550,71 @@ def test_lrcred_isrc_exato_vence_duracao():
     assert resultado.lrc is not None
 
 
+def test_identidade_forte_isrc_valido_divergente_recusa_mesmo_com_nome_igual():
+    # Explícita x limpa: título/artista/álbum iguais, ISRCs válidos
+    # diferentes = outra gravação; o nome não reabilita (devin #207).
+    base = dict(track="Happier Than Ever", artist="Billie Eilish", album="Happier Than Ever")
+    consulta = dict(artist="Billie Eilish", title="Happier Than Ever", album="Happier Than Ever")
+    explicita = SimpleNamespace(**base, isrc="USUM72105936")
+    assert ly.identidade_forte_candidata(explicita, isrc="USUM72106987", **consulta) is False
+    # ISRC exato vence; faltando ISRC válido de um lado, o nome decide.
+    assert ly.identidade_forte_candidata(explicita, isrc="USUM72105936", **consulta) is True
+    assert ly.identidade_forte_candidata(explicita, isrc="", **consulta) is True
+    sem_isrc = SimpleNamespace(**base, isrc="")
+    assert ly.identidade_forte_candidata(sem_isrc, isrc="USUM72106987", **consulta) is True
+    invalido = SimpleNamespace(**base, isrc="USUM7210593")
+    assert ly.identidade_forte_candidata(invalido, isrc="USUM72106987", **consulta) is True
+
+
+def test_reserva_lrcred_nao_grava_explicita_na_limpa():
+    # Direta da limpa sem sincronia e busca listando a explícita
+    # (ISRC divergente) primeiro: a reserva recusa a divergente em
+    # vez de gravar o verso explícito no áudio limpo (devin #207).
+    def _ttml(verso):
+        return (
+            '<tt xmlns="http://www.w3.org/ns/ttml"><body><div>'
+            f'<p begin="00:00:08.130" end="00:00:11.760">{verso}</p>'
+            '<p begin="00:02:20.000" end="00:02:24.000">Again</p>'
+            "</div></body></tt>"
+        )
+
+    class _Http:
+        async def request(self, _method, url, params=None):
+            if "search.json" in url:
+                hits = [
+                    {
+                        "title": "Happier Than Ever",
+                        "artist": "Billie Eilish",
+                        "album": "Happier Than Ever",
+                        "isrc": codigo,
+                    }
+                    for codigo in ("USUM72105936", "USUM72106987")
+                ]
+                return SimpleNamespace(status=200, text="", json=lambda: {"hits": hits})
+            if "USUM72105936" in url:
+                return SimpleNamespace(status=200, text=_ttml("verso explicito"), json=lambda: {})
+            # Limpa existe, mas sem tempos: não entra (só sincronizada).
+            plana = '<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p>verso limpo</p></div></body></tt>'
+            return SimpleNamespace(status=200, text=plana, json=lambda: {})
+
+    buscador = ly.BuscadorLetras(
+        settings=TidalDLSettings(),
+        http=_Http(),
+        engine=_EngineFalsa(None),
+    )
+    resultado = asyncio.run(
+        buscador.buscar(
+            artist="Billie Eilish",
+            title="Happier Than Ever",
+            album="Happier Than Ever",
+            isrc="USUM72106987",
+            duration=132,
+        )
+    )
+    assert resultado.lrc is None
+    assert "verso explicito" not in (resultado.plain or "")
+
+
 def test_word_sync_explicito_preserva_palavra_a_palavra():
     buscador = ly.BuscadorLetras(
         settings=TidalDLSettings(lyrics_word_sync=True),

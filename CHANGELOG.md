@@ -115,6 +115,11 @@
   com prova forte de ID/ISRC, sem baixar duplicado; dedup/sync
   ignoram o marcador. Busca/tracklist seguem `[E]`; pasta, COMMENT,
   terminal e Atalho intactos.
+- **Letra de outra versão recusada (sem publicar):** identidade forte
+  do LrcRed com ISRC válido dos dois lados exige igualdade --
+  divergente (explícita x limpa, mesmo título/artista/álbum) não
+  vence duração nem entra pela reserva; nome só decide quando falta
+  ISRC válido de um dos lados (devin #207).
 
 ## [0.7.0] - não lançada (preparada em 2026-12-30; PyPI segue 0.6.1)
 
