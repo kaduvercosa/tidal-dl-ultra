@@ -256,8 +256,8 @@ def test_force_destinos_ambos_atualiza_embutida_sem_tocar_lrc_manual(tmp_path, m
 def test_lrc_bilingue_sem_tempos_ganha_sincronia_sem_force(tmp_path, monkeypatch):
     sidecar = tmp_path / "a.lrc"
     sidecar.write_text(
-        "[la:en+pt]\n\nhello\nolá\nworld\nmundo\n",
-        encoding="utf-8",
+        "[ti:Faixa]\n[la:en+pt]\n\nhello\nolá\nworld\nmundo\n",
+        encoding="utf-8-sig",
     )
     _BuscadorFalso.resultado = ly.ResultadoLetra(
         "hello\nolá\nworld\nmundo",
@@ -309,10 +309,12 @@ def test_cobertura_lrc_conta_versos_sem_tempo_e_repeticoes():
 
 def test_force_traducao_incompleta_nao_impede_conversao_local_do_lrc(tmp_path, monkeypatch):
     sidecar = tmp_path / "a.lrc"
+    # Tempos ajustados no sidecar diferem dos da embutida: a conversão
+    # local preserva os do arquivo, só tirando as marcas por palavra.
     sidecar.write_text(
-        "[by:Tidal]\n[la:en+pt]\n"
-        "[00:01.00]<00:01.00>hello\n[00:01.00]<00:01.00>olá\n"
-        "[00:05.00]<00:05.00>world\n[00:05.00]<00:05.00>mundo\n",
+        "[ti:Faixa]\n[by:Tidal]\n[la:en+pt]\n"
+        "[00:09.00]<00:09.00>hello\n[00:09.00]<00:09.00>olá\n"
+        "[00:12.00]<00:12.00>world\n[00:12.00]<00:12.00>mundo\n",
         encoding="utf-8",
     )
     _BuscadorFalso.resultado = ly.ResultadoLetra(
@@ -344,6 +346,10 @@ def test_force_traducao_incompleta_nao_impede_conversao_local_do_lrc(tmp_path, m
     assert rc == 0
     gravado = sidecar.read_text(encoding="utf-8")
     assert "<00:" not in gravado
+    assert "[00:09.000]hello" in gravado and "[00:12.000]mundo" in gravado
+    assert "[00:01.000]" not in gravado and "[00:05.000]" not in gravado
+    assert "[ti:Faixa]" in gravado
+    assert gravado.count("[by:") == 1 and gravado.count("[la:") == 1
     assert "olá" in gravado and "mundo" in gravado
     assert "nova tradução" not in gravado
     # A rejeição é só do destino .lrc: a embutida recebe a candidata.

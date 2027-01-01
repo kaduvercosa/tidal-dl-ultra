@@ -512,6 +512,7 @@ def _lrc_cobre_texto_existente(candidato: str, atual: str) -> bool:
     """
 
     def cobertura(texto: str, *, sem_tempo: bool = False) -> dict[str, int]:
+        texto = str(texto or "").removeprefix("\ufeff")
         contagem: dict[str, int] = {}
 
         def contar(linha: str) -> None:
@@ -1863,12 +1864,29 @@ async def cmd_lyrics(
                     ):
                         # Candidata de rede omitiu versos do .lrc: ela
                         # segue nos outros destinos, mas a conversão
-                        # local (palavra -> linha, mesmos versos) ainda
-                        # vale só para este sidecar no --force.
+                        # local (palavra -> linha) ainda vale só para
+                        # este sidecar no --force. Converte o próprio
+                        # sidecar, não a embutida: tempos ajustados,
+                        # ordem e cabeçalhos dele ficam; [by:]/[la:]
+                        # saem do texto porque o gravador os repõe.
                         escreve_lrc = True
-                        lrc_arquivo_texto = local.lrc
-                        lrc_arquivo_fonte = local.source
-                        lrc_arquivo_idioma = local.language
+                        convertido = lyrics.remover_sincronia_palavra(sidecar_atual.removeprefix("\ufeff"))
+                        fonte_sidecar = re.search(
+                            r"^\[by:([^\]]+)\]", convertido, re.IGNORECASE | re.MULTILINE
+                        )
+                        idioma_sidecar = re.search(
+                            r"^\[la:([^\]]+)\]", convertido, re.IGNORECASE | re.MULTILINE
+                        )
+                        lrc_arquivo_texto = re.sub(
+                            r"^\[(?:by|la):[^\]]*\]\s*\n?",
+                            "",
+                            convertido,
+                            flags=re.IGNORECASE | re.MULTILINE,
+                        )
+                        lrc_arquivo_fonte = fonte_sidecar.group(1).strip() if fonte_sidecar else local.source
+                        lrc_arquivo_idioma = (
+                            idioma_sidecar.group(1).strip() if idioma_sidecar else local.language
+                        )
                         lrc_arquivo_automatica = bool(local.traducao_automatica)
                     escreve_ttml = bool(
                         save_ttml
