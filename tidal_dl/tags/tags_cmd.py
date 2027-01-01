@@ -146,6 +146,7 @@ from tidal_dl.auxiliares.marcador_explicito import (
     preparar_temporario,
     renomear_so_marcador,
     titulo_com_marcador,
+    titulo_exibicao_de,
 )
 from tidal_dl.tags.metadata import (
     CAMPOS_BOOLEANOS,
@@ -2713,7 +2714,7 @@ async def _processar_com_api(
         api_release_type=album.type,
     )
     resultado.album_id = album_id
-    resultado.album_titulo = album.full_title
+    resultado.album_titulo = titulo_exibicao_de(album)
     resultado.album_artista = album.album_artist
     resultado.album_tipo = (
         "compilação"

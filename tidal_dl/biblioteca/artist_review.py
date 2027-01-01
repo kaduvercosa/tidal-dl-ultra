@@ -40,6 +40,7 @@ import webbrowser
 from typing import Any, Callable, Optional
 
 from tidal_dl import ui
+from tidal_dl.auxiliares.marcador_explicito import titulo_exibicao_de
 from tidal_dl.biblioteca.library_db import LibraryDB
 
 SOURCE = "tidal"
@@ -270,7 +271,7 @@ def _release_data(album: Any) -> Optional[dict]:
         return None
     return {
         "source_release_id": str(album.id),
-        "title": str(getattr(album, "full_title", "") or "Unknown"),
+        "title": str(titulo_exibicao_de(album) or "Unknown"),
         "release_date": str(getattr(album, "release_date", "") or "")[:10] or None,
         "release_type": str(getattr(album, "release_type", "") or "") or None,
     }

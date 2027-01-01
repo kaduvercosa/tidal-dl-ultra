@@ -31,6 +31,7 @@ from tidal_dl.api import TidalAPI
 from tidal_dl.api.auth import Credentials, CredentialStore
 from tidal_dl.api.models import Album, Artist, Playlist, Track
 from tidal_dl.auxiliares import executores
+from tidal_dl.auxiliares.marcador_explicito import sem_marcadores, titulo_exibicao_de
 from tidal_dl.auxiliares.utils import get_config_paths, human_duration, parse_url
 from tidal_dl.configuracao.constants import QUALITY_BY_NAME, QUALITY_LABELS, QUALITY_MAP
 from tidal_dl.configuracao.settings import TidalDLSettings
@@ -839,7 +840,7 @@ class TidalDL:
                     raise
                 except Exception as exc:
                     logger.debug("Erro inesperado no álbum %s", a.id, exc_info=True)
-                    ui.error(f"{a.full_title}: erro inesperado: {exc}")
+                    ui.error(f"{titulo_exibicao_de(a)}: erro inesperado: {exc}")
                     # Falhou antes de emitir evento (metadados): sem
                     # registro, o resumo/JSON do Atalho fechava a
                     # discografia completa só com os álbuns que
@@ -847,7 +848,9 @@ class TidalDL:
                     from tidal_dl.auxiliares import atalho as _atalho
 
                     _atalho.registrar_falha_sem_evento(
-                        f"{a.album_artist} — {a.full_title}" if a.album_artist else a.full_title,
+                        f"{a.album_artist} — {titulo_exibicao_de(a)}"
+                        if a.album_artist
+                        else titulo_exibicao_de(a),
                         f"erro inesperado: {exc}",
                     )
                     ok = False
@@ -873,22 +876,26 @@ class TidalDL:
             if kind == "album":
                 album, tracks, videos = await api.get_album_with_items(item_id)
                 motivo = dl._motivo_pular_album(album)
-                linha("Álbum", f"{album.album_artist} - {album.full_title}")
+                linha("Álbum", f"{album.album_artist} - {titulo_exibicao_de(album)}")
                 if motivo:
                     linha("pularia", motivo)
                     return True
                 linha("pasta", dl.album_folder(album))
                 for indice, track in enumerate(tracks, start=1):
-                    ui.progress(f"[{ui.format_index(indice, len(tracks))}] Simulando: {track.full_title}")
+                    ui.progress(
+                        f"[{ui.format_index(indice, len(tracks))}] Simulando: {titulo_exibicao_de(track)}"
+                    )
                 for indice, video in enumerate(videos, start=1):
-                    ui.progress(f"[{ui.format_index(indice, len(videos))}] Simulando: {video.full_title}")
+                    ui.progress(
+                        f"[{ui.format_index(indice, len(videos))}] Simulando: {titulo_exibicao_de(video)}"
+                    )
                 return True
             if kind == "track":
                 track = await api.get_track(item_id)
                 album = await dl._album_for(track)
                 linha(
                     "Faixa",
-                    f"{track.artist_names} - {track.full_title} (álbum: {album.full_title})",
+                    f"{track.artist_names} - {titulo_exibicao_de(track)} (álbum: {titulo_exibicao_de(album)})",
                 )
                 linha("pasta", dl.album_folder(album))
                 return True
@@ -904,7 +911,7 @@ class TidalDL:
                 for album in albums:
                     linha(
                         "álbum",
-                        f"{album.full_title} ({album.release_date or 'sem data'})",
+                        f"{titulo_exibicao_de(album)} ({album.release_date or 'sem data'})",
                     )
                 return True
             if kind == "playlist":
@@ -914,7 +921,7 @@ class TidalDL:
                 for indice, track in enumerate(tracks, start=1):
                     ui.progress(
                         f"[{ui.format_index(indice, len(tracks))}] Simulando: "
-                        f"{track.artist_names} - {track.full_title}"
+                        f"{track.artist_names} - {titulo_exibicao_de(track)}"
                     )
                 return True
             if kind == "mix":
@@ -926,14 +933,14 @@ class TidalDL:
                 for indice, item in enumerate(mix.items, start=1):
                     ui.progress(
                         f"[{ui.format_index(indice, len(mix.items))}] Simulando: "
-                        f"{item.artist_names} - {item.full_title}"
+                        f"{item.artist_names} - {titulo_exibicao_de(item)}"
                     )
                 return True
             if kind == "video":
                 # Resolve o ID como os outros tipos: vídeo inexistente
                 # é falha, não sucesso silencioso.
                 video = await api.get_video(item_id)
-                linha("Vídeo", f"{video.artist_names} - {video.full_title}")
+                linha("Vídeo", f"{video.artist_names} - {titulo_exibicao_de(video)}")
                 linha("pasta", dl._video_root())
                 if not video.available:
                     ui.warn("[dry-run] indisponível na sua região/conta; o download falharia")
@@ -1047,7 +1054,7 @@ class TidalDL:
         """
         caminho, tags_conhecidas = self._arquivo_e_tags_da_faixa(track, album, contexto)
         if not caminho:
-            ui.warn(f"Não encontrado no disco: {track.full_title} (pulando)")
+            ui.warn(f"Não encontrado no disco: {titulo_exibicao_de(track)} (pulando)")
             return False
         from ultra_core.tags import ler_tags
 
@@ -1617,13 +1624,16 @@ class TidalDL:
         """``(id, texto)`` de um resultado de busca."""
         if kind == "album":
             a = Album.from_dict(item)
-            return str(a.id), f"{a.album_artist} - {a.full_title} ({a.year}) [{a.audio_quality or '?'}]"
+            return str(
+                a.id
+            ), f"{a.album_artist} - {titulo_exibicao_de(a)} ({a.year}) [{a.audio_quality or '?'}]"
         if kind == "track":
             art = (item.get("artist") or {}).get("name", "?")
-            alb = (item.get("album") or {}).get("title", "")
+            alb = sem_marcadores((item.get("album") or {}).get("title", ""))
+            faixa = Track.from_dict(item)
             return str(
                 item.get("id")
-            ), f"{art} - {item.get('title')} · {alb} ({human_duration(item.get('duration'))})"
+            ), f"{art} - {faixa.titulo_exibicao} · {alb} ({human_duration(item.get('duration'))})"
         if kind == "artist":
             return str(item.get("id")), str(item.get("name", "?"))
         return str(item.get("uuid")), f"{item.get('title')} ({item.get('numberOfTracks', '?')} faixas)"
@@ -1691,7 +1701,7 @@ class TidalDL:
             return {
                 "id": str(a.id),
                 "meta": {
-                    "title": a.full_title,
+                    "title": titulo_exibicao_de(a),
                     "artist": a.album_artist,
                     "type": a.release_type,
                     "year": a.year,
@@ -1729,9 +1739,9 @@ class TidalDL:
             return {
                 "id": str(t.id),
                 "meta": {
-                    "title": t.full_title,
+                    "title": titulo_exibicao_de(t),
                     "artist": t.artist_names,
-                    "album": t.album_title,
+                    "album": sem_marcadores(t.album_title),
                     "type": "Faixa",
                     "role": role,
                     "duration": human_duration(t.duration),

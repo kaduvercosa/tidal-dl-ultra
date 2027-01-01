@@ -56,8 +56,13 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   só o marcador com proteções/dry-run/undo, offline reconcilia sem
   inventar/rebaixar, existente variante só com prova ID/ISRC.
   Helper em `tidal_dl/auxiliares/marcador_explicito.py` (fallback até
-  o ultra-core publicar a regra). Busca/tracklist, pasta, COMMENT,
-  terminal e Atalho não mudam nesta fatia.
+  o ultra-core publicar a regra). 🅴 último token em toda saída:
+  busca, tracklist/booklet (título canônico + bool desligado, o
+  núcleo publicado formata `[E]`), terminal/Atalho/fila
+  (`titulo_exibicao` nos modelos), inspect e playlists; nunca
+  `[E]` novo (`[E]` só legado de entrada dedup/move/remove),
+  template customizado com sufixo depois de `{explicit}` idem.
+  Pasta de álbum e COMMENT sem marcador.
 - **Vídeo e mix**: `--so-videos`/`--sem-videos`, vídeo TS vira MP4 com
   remux em Python puro sem ffmpeg, URL de mix (`tidal.com/mix/<id>` e
   `browse/mix`) baixa como coleção com faixas e vídeos na ordem, numeração

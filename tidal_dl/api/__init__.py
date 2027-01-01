@@ -16,6 +16,7 @@ from typing import Any, Callable, Optional
 
 from tidal_dl.api import auth as auth_mod
 from tidal_dl.api.models import Album, Mix, Page, Playlist, Track, Video
+from tidal_dl.auxiliares.marcador_explicito import titulo_exibicao_de
 from tidal_dl.configuracao.constants import API_URL, LISTEN_URL
 from tidal_dl.nucleo.exceptions import AuthenticationError, NonStreamable, ResourceNotFoundError
 from tidal_dl.rede.net import HttpClient, raise_for_status
@@ -332,12 +333,12 @@ class TidalAPI:
                     valid_track_ids.append(best.id)
                     ui.detail(
                         f"[+] Aceita com --auto ({highest * 100:.0f}%): "
-                        f"{artist} - {title} → {best.artist_names} - {best.full_title}"
+                        f"{artist} - {title} → {best.artist_names} - {titulo_exibicao_de(best)}"
                     )
                     continue
                 ui.warn(f"Correspondência limítrofe ({highest * 100:.0f}% de semelhança)")
                 ui.detail(f"Procurado: {artist} - {title}")
-                ui.detail(f"Achado no Tidal: {best.artist_names} - {best.full_title}")
+                ui.detail(f"Achado no Tidal: {best.artist_names} - {titulo_exibicao_de(best)}")
                 try:
                     choice = perguntar("  Baixar esta faixa mesmo assim? [s/N]: ")
                 except (EOFError, KeyboardInterrupt):

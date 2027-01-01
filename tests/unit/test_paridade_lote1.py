@@ -392,7 +392,7 @@ def test_missing_txt_no_album_e_remocao_no_retry(tmp_path):
     res = run(sc.downloader().download_album(10))
     assert not res.ok
     marcadores = [n for n in os.listdir(res.folder) if n.endswith(".missing.txt")]
-    assert marcadores == ["02. Song2 [INDISPONÍVEL].missing.txt"]
+    assert marcadores == ["02. Song2 [INDISPONÍVEL] 🅴.missing.txt"]
     conteudo = Path(os.path.join(res.folder, marcadores[0])).read_text(encoding="utf-8")
     assert "Faixa: 02. Song2" in conteudo
     assert "Artista: Art" in conteudo

@@ -32,6 +32,12 @@ import struct
 import time
 from typing import Any, Optional
 
+from tidal_dl.auxiliares.marcador_explicito import (
+    evidencia_explicita,
+    sem_marcadores,
+    titulo_com_marcador,
+)
+
 logger = logging.getLogger(__name__)
 
 AUDIO_EXTS = (
@@ -330,7 +336,39 @@ def _campos(tags: dict) -> dict:
             campos[item] = atual
             if total and f"{item}_total" not in campos:
                 campos[f"{item}_total"] = total
+    # Exibição canônica do marcador: título com 🅴 último token se a
+    # evidência do arquivo diz explícita (advisory/RATING/marcador),
+    # nenhum se limpa; álbum nunca leva marcador. [E] legado do
+    # arquivo é entrada: na saída vira 🅴 final ou sai. As tags cruas
+    # em ``tags`` continuam como estão (diagnóstico do arquivo).
+    evidencia = evidencia_explicita(_tags_evidencia(tags))
+    if campos.get("titulo"):
+        campos["titulo"] = titulo_com_marcador(campos["titulo"], evidencia)
+    if campos.get("album"):
+        campos["album"] = sem_marcadores(campos["album"])
     return campos
+
+
+def _tags_evidencia(tags: dict) -> dict:
+    """Tags cruas -> chaves que ``evidencia_explicita`` entende."""
+    saida: dict = {}
+    for chave, texto in tags.items():
+        bruto = str(chave).strip()
+        baixa = bruto.lower()
+        if baixa.startswith("txxx:"):
+            bruto = bruto[5:]
+        elif bruto.startswith("----:"):
+            bruto = bruto.rsplit(":", 1)[-1]
+        nome = bruto.upper()
+        if nome in ("TIT2", "©NAM"):
+            nome = "TITLE"
+        elif nome in ("TSOT", "SONM"):
+            nome = "TITLESORT"
+        elif nome == "RTNG":
+            nome = "ITUNESADVISORY"
+        if nome in ("TITLE", "TITLESORT", "EXPLICIT", "ITUNESADVISORY", "RATING"):
+            saida.setdefault(nome, texto)
+    return saida
 
 
 def agrupar_tags(campos: dict, tags: dict) -> list:
@@ -357,7 +395,17 @@ def agrupar_tags(campos: dict, tags: dict) -> list:
         canon = _chave_canonica(chave)
         if canon in _CAMPOS_AGRUPADOS or canon in ("letra", "letra_sinc", "letra_ttml"):
             usados.add(chave)
-    outras = [(chave, valor) for chave, valor in tags.items() if chave not in usados]
+    evidencia = evidencia_explicita(_tags_evidencia(tags))
+    outras = []
+    for chave, valor in tags.items():
+        if chave in usados:
+            continue
+        nome = str(chave).strip().upper().removeprefix("TXXX:")
+        if nome in ("TITLE", "TITLESORT", "TSOT", "SONM"):
+            valor = titulo_com_marcador(valor, evidencia)
+        elif nome in ("ALBUM", "ALBUMSORT", "TSOA", "SOAL"):
+            valor = sem_marcadores(valor)
+        outras.append((chave, valor))
     if outras:
         grupos.append((f"📝 OUTRAS TAGS ({len(outras)})", outras))
     return grupos

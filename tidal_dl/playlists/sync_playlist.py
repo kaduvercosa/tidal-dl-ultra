@@ -39,6 +39,7 @@ from ultra_core.biblioteca.nomes import caminho_playlist
 from tidal_dl import ui
 from tidal_dl.api.models import Track
 from tidal_dl.auxiliares import executores
+from tidal_dl.auxiliares.marcador_explicito import titulo_exibicao_de
 from tidal_dl.auxiliares.utils import parse_url
 from tidal_dl.biblioteca.identidade import chave_texto, normalizar_isrc
 from tidal_dl.nucleo.exceptions import DownloadError, TidalDLException
@@ -518,7 +519,7 @@ async def sync_playlist(
         blocos_listas.append(
             ap.lista(
                 (
-                    f"{item.artist_names} - {item.full_title}"
+                    f"{item.artist_names} - {titulo_exibicao_de(item)}"
                     for item in ordem
                     if str(item.id) in to_download_ids
                 ),

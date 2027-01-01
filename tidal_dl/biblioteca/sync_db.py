@@ -29,6 +29,7 @@ from typing import Any, Callable, Optional
 
 from tidal_dl import ui
 from tidal_dl.auxiliares import executores
+from tidal_dl.auxiliares.marcador_explicito import sem_marcadores, titulo_exibicao_de
 from tidal_dl.biblioteca import db as dbm
 
 logger = logging.getLogger(__name__)
@@ -126,8 +127,8 @@ async def _buscar_por_isrc(api: Any, isrc: str) -> Optional[dict]:
                 "track_id": str(track.id),
                 "album_id": str(track.album_id) if track.album_id else None,
                 "artist": track.artist_names,
-                "album": track.album_title,
-                "title": track.full_title,
+                "album": sem_marcadores(track.album_title),
+                "title": titulo_exibicao_de(track),
             }
     return None
 

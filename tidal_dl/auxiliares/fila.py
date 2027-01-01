@@ -121,6 +121,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Iterable
 
+from tidal_dl.auxiliares.marcador_explicito import titulo_com_marcador
+
 logger = logging.getLogger(__name__)
 
 TOKEN = "@fila"  # no lugar de um link: "esvazie a fila"
@@ -903,6 +905,10 @@ def _nome_da_resposta(tipo: str, dados: Any) -> str:
     versao = _texto_puro(dados.get("version"), 80)
     if titulo and versao and versao.lower() not in titulo.lower():
         titulo = titulo_puro(f"{titulo} ({versao})")
+    if tipo in ("album", "track", "video"):
+        # Nome do Atalho/fila: 🅴 último token se explícito, nenhum
+        # se limpo; [E] legado da API nunca sai.
+        titulo = titulo_puro(titulo_com_marcador(titulo, bool(dados.get("explicit"))))
     if tipo == "playlist":
         criador_bruto = dados.get("creator")
         criador = titulo_puro(criador_bruto.get("name")) if isinstance(criador_bruto, dict) else ""

@@ -132,8 +132,12 @@
   offline reconcilia `TITLE`×advisory do arquivo sem inventar nem
   rebaixar (`--force` idem). Existente sem marcador só é adotado
   com prova forte de ID/ISRC, sem baixar duplicado; dedup/sync
-  ignoram o marcador. Busca/tracklist seguem `[E]`; pasta, COMMENT,
-  terminal e Atalho intactos.
+  ignoram o marcador. 🅴 é sempre o último token em toda saída
+  (busca, tracklist/booklet, painéis/árvore/resumo do terminal,
+  nome do Atalho/fila, inspect, playlists e template customizado
+  com sufixo depois de `{explicit}`); nunca `[E]` novo -- `[E]` é
+  só legado de entrada, deduplicado/movido p/ 🅴 no fim ou
+  removido se limpo. Pasta de álbum e COMMENT sem marcador.
 - **Letra de outra versão recusada (sem publicar):** identidade forte
   do LrcRed com ISRC válido dos dois lados exige igualdade --
   divergente (explícita x limpa, mesmo título/artista/álbum) não

@@ -51,6 +51,7 @@ from tidal_dl.auxiliares.ffmpeg import (
     motivo_feature_ausente,
     sondar_ffmpeg,
 )
+from tidal_dl.auxiliares.marcador_explicito import stem_com_marcador
 from tidal_dl.auxiliares.utils import human_size
 from tidal_dl.biblioteca import sentinel
 from tidal_dl.biblioteca.library_scan import is_disc_folder
@@ -626,6 +627,9 @@ def _gerar_grafico_html(caminho_audio: Any, genuinidade: Any) -> Any:
     corte_khz = corte_hz / 1000
     nyquist_khz = nyquist_hz / 1000
     nome_faixa = os.path.splitext(os.path.basename(caminho_audio))[0]
+    # Exibição: 🅴 último token (legado [E]/meio dedup/move); o
+    # nome do HTML de saída continua o do arquivo.
+    nome_exibicao = stem_com_marcador(nome_faixa, None)
 
     largura = 1200
     margem_esq, margem_dir = 70, 40
@@ -811,7 +815,7 @@ def _gerar_grafico_html(caminho_audio: Any, genuinidade: Any) -> Any:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{_esc(nome_faixa)} -- Inspetor de Áudio</title>
+<title>{_esc(nome_exibicao)} -- Inspetor de Áudio</title>
 <style>
   :root {{ {_css(_CSS_VARS_ESCURO)} }}
   @media (prefers-color-scheme: light) {{
@@ -877,7 +881,7 @@ def _gerar_grafico_html(caminho_audio: Any, genuinidade: Any) -> Any:
 <body class="veredito-{veredito}">
 <div class="container">
   <h1>{_esc(manchete)}</h1>
-  <p class="subtitulo">{_esc(nome_faixa.upper())}</p>
+  <p class="subtitulo">{_esc(nome_exibicao.upper())}</p>
   <hr class="regua">
   <p class="intro">
     Este gráfico mostra o quanto de som existe em cada frequência -- graves à

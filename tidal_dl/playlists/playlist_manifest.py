@@ -8,6 +8,7 @@ import tempfile
 from typing import Any
 
 from tidal_dl.auxiliares import executores
+from tidal_dl.auxiliares.marcador_explicito import sem_marcadores, titulo_exibicao_de
 from tidal_dl.auxiliares.utils import parse_url
 
 FORMAT = "ultra-playlist"
@@ -15,7 +16,7 @@ VERSION = 1
 
 
 def _track_entry(track: Any) -> dict[str, str]:
-    title = str(getattr(track, "full_title", "") or getattr(track, "title", "")).strip()
+    title = titulo_exibicao_de(track).strip()
     if not title:
         return {}
     entry = {
@@ -25,7 +26,7 @@ def _track_entry(track: Any) -> dict[str, str]:
     isrc = str(getattr(track, "isrc", "") or "").strip().upper()
     if isrc:
         entry["isrc"] = isrc
-    album = str(getattr(track, "album_title", "") or "").strip()
+    album = sem_marcadores(getattr(track, "album_title", ""))
     if album:
         entry["album"] = album
     return entry
