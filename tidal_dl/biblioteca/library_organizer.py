@@ -59,6 +59,13 @@ from ultra_core.tags import NOMES_COM_VIRGULA_PADRAO, dividir_multi
 
 from tidal_dl import ui
 from tidal_dl.auxiliares import executores
+from tidal_dl.auxiliares.marcador_explicito import (
+    evidencia_explicita,
+    sem_marcador_final,
+    sem_marcadores,
+    stem_com_marcador,
+    titulo_com_marcador,
+)
 from tidal_dl.auxiliares.utils import sanitize_component
 from tidal_dl.tags.qualidade import (
     QualidadeReal,
@@ -219,8 +226,19 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
     from ultra_core.tags import ler_tags
 
     tags = ler_tags(path)
-    title = _first(tags, "TITLE").removesuffix("🅴").strip()
-    album = _first(tags, "ALBUM")
+    # Evidência completa do arquivo: só RATING=Explicit ou só o
+    # 🅴/[E] do TITLE também é explícita (antes o organize perdia o
+    # marcador nesses casos e renomeava p/ sem); sinal limpo sem
+    # marcador é limpa; sem sinal, marcador presente fica um só.
+    evidencia = evidencia_explicita(tags)
+    if evidencia is None:
+        # Sem sinal nas tags, o marcador já no nome do arquivo é a
+        # evidência que resta: preservar (um só), nunca apagar à toa.
+        stem_atual = os.path.splitext(os.path.basename(path))[0]
+        if sem_marcadores(stem_atual) != stem_atual.strip():
+            evidencia = True
+    title = titulo_com_marcador(_first(tags, "TITLE"), evidencia)
+    album = sem_marcador_final(_first(tags, "ALBUM"))
     track_artist = _first(tags, "ARTIST")
     album_artist = _first(tags, "ALBUMARTIST", "ALBUM ARTIST", default=track_artist)
     track_raw, track_total = _split_total(_first(tags, "TRACKNUMBER", "TRACK"))
@@ -271,12 +289,7 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
         version=version,
         duration_seconds=int(duration),
     )
-    is_explicit = _first(tags, "EXPLICIT", "ITUNESADVISORY").lower() in {
-        "1",
-        "true",
-        "yes",
-        "explicit",
-    }
+    is_explicit = evidencia is True
     album_id = _first(tags, "TIDALALBUMID", "QOBUZALBUMID", "ALBUM_ID")
     track_id = _first(tags, "TIDALTRACKID", "QOBUZTRACKID", "TRACK_ID")
     barcode = _first(tags, "BARCODE", "UPC")
@@ -285,7 +298,7 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
         "album": album,
         "albumartist": album_artist,
         "track_title": title,
-        "track_title_base": titulo_sem_versao(title, version),
+        "track_title_base": sem_marcador_final(titulo_sem_versao(title, version)),
         "album_title": album,
         "album_title_base": titulo_sem_versao(album, version),
         "album_artist": album_artist,
@@ -323,6 +336,7 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
         "release_type": release_type,
         "explicit": is_explicit,
         "ExplicitFlag": is_explicit,
+        "_evidencia_explicita": evidencia,
     }
 
 
@@ -375,6 +389,13 @@ def _destination(
         template_sem_vazios(track_format, attrs),
         extensao=Path(source).suffix,
     )
+    # Marcador único e idempotente: explícita ganha exatamente um 🅴
+    # mesmo com template salvo sem {explicit}; limpa com evidência
+    # perde o final; sem evidência só colapsa repetição.
+    evidencia = attrs.get("_evidencia_explicita", "ausente")
+    if evidencia not in (True, False, None):
+        evidencia = True if attrs.get("explicit") else None
+    stem = stem_com_marcador(stem, evidencia)
     if not stem or stem == "_":
         raise ValueError("o formato da faixa produziu um nome vazio")
     disc_count = _number(attrs.get("disc_count"), 1)

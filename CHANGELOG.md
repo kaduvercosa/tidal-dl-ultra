@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+- **Marcador 🅴 único (sem publicar):** explícita leva exatamente um
+  `🅴` final em nome de arquivo/`TITLE`/`TITLESORT` (álbum, faixa,
+  playlist, multi-disco e vídeo; template salvo antigo sem
+  `{explicit}` incluso) e limpa não mantém `🅴`/`[E]` vindo da API
+  (título já com marcador não duplica; `ALBUM`/`ALBUMSORT` sem
+  marcador). Padrão multi-disco numa pasta só corrigido p/
+  `{disc_number}.{track_number} - {track_title_base} {explicit}`
+  (a doc prometia outro formato e o nome perdia o marcador).
+  `organize` idempotente sem perder com só `RATING=Explicit` ou só
+  🅴 no `TITLE`; `tags` online renomeia só o marcador com proteções
+  (destino ocupado/symlink recusa, relacionados e playlists irmãs
+  acompanham, dry-run mostra, `--undo` devolve nome/tags/playlist),
+  offline reconcilia `TITLE`×advisory do arquivo sem inventar nem
+  rebaixar (`--force` idem). Existente sem marcador só é adotado
+  com prova forte de ID/ISRC, sem baixar duplicado; dedup/sync
+  ignoram o marcador. Busca/tracklist seguem `[E]`; pasta, COMMENT,
+  terminal e Atalho intactos.
+
 - **Prioridade PT nas letras (sem publicar):** `lyrics_translation_lang`
   ausente lê e completa `pt-BR` (explícita, inclusive vazia, fica).
   Hierarquia PT humana > PT automática opt-in > EN humana >

@@ -47,7 +47,7 @@ Onde ver/editar: `tidal-dl config show`, `config get CHAVE`, `config set CHAVE V
 | `multi_value_tags` | `false` | artistas como tags multivaloradas de verdade | extras do tidal |
 | `multiple_disc_one_dir` | `false` | multi-disco numa pasta só (nome pelo multiple_disc_track_format) | extras do tidal |
 | `multiple_disc_prefix` | `CD` | prefixo da subpasta de disco (CD 01, CD 02...) | extras do tidal |
-| `multiple_disc_track_format` | `{track_number}. {track_title_base} {explicit}` | formato do nome da faixa em álbuns multi-disco | comuns (ultra-core) |
+| `multiple_disc_track_format` | `{disc_number}.{track_number} - {track_title_base} {explicit}` | formato do nome da faixa em multi-disco numa pasta só (multiple_disc_one_dir); sem ele, subpasta CD + track_format | comuns (ultra-core) |
 | `musicbrainz` | `false` | gravar IDs do MusicBrainz quando título/versão/álbum/artista conferem | comuns (ultra-core) |
 | `no_album_artist_tag` | `false` | não gravar a tag (album artist) | extras do tidal |
 | `no_album_title_tag` | `false` | não gravar a tag (album title) | extras do tidal |

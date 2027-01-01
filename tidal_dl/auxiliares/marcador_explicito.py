@@ -1,0 +1,314 @@
+"""Marcador de explícito (🅴) único em título, tag e nome de arquivo.
+
+Regra da fatia: faixa explícita leva EXATAMENTE um ``🅴`` no fim do
+TITLE/TITLESORT e do nome do arquivo (álbum, faixa avulsa, playlist e
+multi-disco, vídeo aplicável); faixa limpa não leva marcador final
+nenhum, mesmo quando o título da API já vem com ``🅴``/``[E]`` colado.
+O ultra-core na base só tem ``marcador_explicito`` (placeholder
+``{explicit}``); se ele ganhar a canonicalização
+(``ultra_core.explicito``), ela é usada daqui -- até lá, esta é a
+versão local fina, igual à do qobuz-dl-ultra.
+
+Não mexe em terminal/busca/tracklist (lá o ``[E]`` continua), nem em
+nome de pasta, nem no COMMENT.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import unicodedata
+from typing import Any, Mapping, Optional
+
+try:  # ultra-core com a fatia 🅴 (ainda não na base): usa a regra dele
+    from ultra_core.explicito import (
+        tem_marcador_explicito as _tem_marcador_core,
+    )
+    from ultra_core.explicito import (
+        titulo_com_marcador_explicito as _titulo_core,
+    )
+    from ultra_core.explicito import (
+        titulo_sem_marcador_explicito as _sem_marcador_core,
+    )
+except Exception:  # núcleo publicado: regra local fina abaixo
+    _tem_marcador_core = None
+    _titulo_core = None
+    _sem_marcador_core = None
+
+MARCADOR = "🅴"
+
+# Marcador final repetido, nas duas grafias que a API/arquivo usam
+# (inclusive a fullwidth que a sanitização de nome produz).
+_MARCADOR_FINAL = re.compile(r"(?:\s*(?:🅴|\[\s*e\s*\]|［\s*ｅ\s*］))+\s*$", re.IGNORECASE)
+
+# Marcador conhecido em qualquer posição do stem: no fim ou antes de um
+# sufixo de nome (``X 🅴 (Álbum)``, ``X 🅴 [ISRC]``, ``X 🅴 [123]``).
+# Só token solto (seguido de espaço/fim/fecho): símbolo colado numa
+# palavra (``X🅴Y``) é conteúdo do título, não marcador.
+_MARCADOR_TOKEN = re.compile(
+    r"\s*(?:🅴|\[\s*e\s*\]|［\s*ｅ\s*］)(?=\s|$|[)\]）］])",
+    re.IGNORECASE,
+)
+
+# Relacionados da faixa que acompanham uma renomeação só de marcador
+# (mesmo stem; espelha SIDECAR_SUFFIXES do organize + capa da faixa).
+_SUFIXOS_RELACIONADOS = (
+    ".missing.txt",
+    ".lrc",
+    ".ttml",
+    ".txt",
+    ".cue",
+    ".log",
+    ".nfo",
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+)
+
+_VALORES_EXPLICITOS = {"1", "true", "yes", "sim", "explicit", "explicito", "🅴", "(explicit)"}
+_VALORES_LIMPOS = {"0", "false", "no", "nao", "não", "clean", "limpo", "edited", "not explicit"}
+
+
+def sem_marcador_final(texto: Any) -> str:
+    """Texto sem ``🅴``/``[E]`` final (repetido inclusive), sem espaços sobrando."""
+    if _sem_marcador_core is not None:
+        return str(_sem_marcador_core(texto))
+    return _MARCADOR_FINAL.sub("", str(texto or "")).rstrip()
+
+
+def tem_marcador_final(texto: Any) -> bool:
+    """True se o texto termina em ``🅴`` ou ``[E]``."""
+    if _tem_marcador_core is not None:
+        return bool(_tem_marcador_core(texto))
+    return bool(_MARCADOR_FINAL.search(str(texto or "")))
+
+
+def sem_marcadores(texto: Any) -> str:
+    """Texto sem marcador conhecido em posição nenhuma do stem.
+
+    Remove o token solto ``🅴``/``[E]`` também antes de sufixo de
+    nome (``Artista - X 🅴 (Álbum)`` -> ``Artista - X (Álbum)``).
+    Só o espaço adjacente ao marcador sai junto: espaçamento
+    personalizado do resto do nome é preservado. É a base sobre a
+    qual o marcador único final é recolocado (explícita) ou não.
+    """
+    return _MARCADOR_TOKEN.sub("", str(texto or "")).strip()
+
+
+def titulo_com_marcador(texto: Any, explicito: Optional[bool]) -> str:
+    """Título com exatamente um ``🅴`` final, ou nenhum.
+
+    ``explicito=None`` (sem evidência): não inventa nem apaga -- só
+    colapsa repetição/grafia ``[E]`` para um ``🅴`` único. Título
+    vazio continua vazio (nunca apagar nem inventar com vazio).
+    """
+    bruto = str(texto or "").strip()
+    if not bruto:
+        return bruto
+    if _titulo_core is not None:
+        return str(_titulo_core(bruto, explicito))
+    base = sem_marcador_final(bruto)
+    if explicito is True:
+        return f"{base} {MARCADOR}" if base else MARCADOR
+    if explicito is False:
+        return base
+    if tem_marcador_final(bruto):
+        return f"{base} {MARCADOR}" if base else MARCADOR
+    return bruto
+
+
+def titulo_versao_canonico(titulo: Any, versao: Any, explicito: Optional[bool]) -> str:
+    """``Título (Versão) 🅴``: marcador da API sai da base, um só no fim.
+
+    A versão só entra se ainda não estiver no título (mesma regra do
+    ``full_title`` dos modelos); marcador colado na versão também
+    não duplica, e marcador antes da versão (``X 🅴 (Live)``) sai da
+    base p/ voltar uma vez só no fim.
+    """
+    base = sem_marcador_final(titulo)
+    versao_limpa = sem_marcador_final(versao)
+    if versao_limpa and base.lower().endswith(f"({versao_limpa.lower()})"):
+        # ``X 🅴 (Live)``: o marcador antes da versão sai da base e
+        # volta uma vez só no fim (título completo não duplica).
+        antes = base[: -len(versao_limpa) - 2].rstrip()
+        base = f"{sem_marcador_final(antes)} ({versao_limpa})"
+    if versao_limpa and versao_limpa.lower() not in base.lower():
+        base = f"{base} ({versao_limpa})" if base else f"({versao_limpa})"
+    return titulo_com_marcador(base, explicito)
+
+
+def _valores(valor: Any) -> list[str]:
+    if isinstance(valor, (list, tuple)):
+        return [str(item).strip() for item in valor if str(item).strip()]
+    texto = str(valor or "").strip()
+    return [texto] if texto else []
+
+
+def evidencia_explicita(tags: Mapping[str, Any]) -> Optional[bool]:
+    """Evidência de explícito nas tags do arquivo, sem inventar.
+
+    True se qualquer sinal diz explícito (marcador final no
+    TITLE/TITLESORT, ``EXPLICIT``/``ITUNESADVISORY``=1,
+    ``RATING``=Explicit); False só com sinal limpo explícito
+    (0/false/clean, ITUNESADVISORY=2); None sem sinal nenhum.
+    Sinal explícito vence sinal limpo contraditório: reconciliar
+    nunca rebaixa. ``RATING`` estranho (nota de outro programa,
+    ex.: ``"5"``) não é evidência nenhuma.
+    """
+    limpo = False
+    for chave in ("TITLE", "TITLESORT"):
+        for valor in _valores(tags.get(chave)):
+            if tem_marcador_final(valor):
+                return True
+    for chave in ("EXPLICIT", "ITUNESADVISORY", "RATING"):
+        for valor in _valores(tags.get(chave)):
+            texto = valor.strip().lower()
+            if texto in _VALORES_EXPLICITOS:
+                return True
+            if texto in _VALORES_LIMPOS or (chave == "ITUNESADVISORY" and texto == "2"):
+                limpo = True
+    return False if limpo else None
+
+
+def stem_com_marcador(stem: Any, explicito: Optional[bool]) -> str:
+    """Stem de arquivo com exatamente um ``🅴`` final (ou nenhum).
+
+    O marcador vai DEPOIS de todos os sufixos do nome: candidato de
+    playlist ``Artista - X 🅴 (Álbum) [123]`` vira
+    ``Artista - X (Álbum) [123] 🅴``. Limpa perde o marcador
+    conhecido em qualquer posição. Sem evidência (``None``),
+    marcador presente é só recolocado no fim (um só); ausente,
+    nada é inventado nem apagado.
+    """
+    bruto = str(stem or "").rstrip()
+    if not bruto:
+        return bruto
+    if explicito is None and not _MARCADOR_TOKEN.search(bruto):
+        return bruto
+    base = sem_marcadores(bruto)
+    if explicito is True:
+        return f"{base} {MARCADOR}" if base else MARCADOR
+    if explicito is False:
+        return base
+    return f"{base} {MARCADOR}" if base else MARCADOR
+
+
+def mesmo_stem_sem_marcador(a: Any, b: Any) -> bool:
+    """Stems iguais a menos do marcador (caixa/NFC insensível)."""
+
+    def chave(texto: Any) -> str:
+        normalizado = unicodedata.normalize("NFC", sem_marcadores(texto))
+        return " ".join(normalizado.split()).casefold()
+
+    return bool(chave(a)) and chave(a) == chave(b)
+
+
+def caminho_com_marcador(caminho: str, explicito: Optional[bool]) -> str:
+    """Mesmo caminho com o stem canonicalizado (pasta/extensão intactas)."""
+    pasta, nome = os.path.split(str(caminho))
+    stem, extensao = os.path.splitext(nome)
+    novo_stem = stem_com_marcador(stem, explicito)
+    return os.path.join(pasta, novo_stem + extensao) if pasta else novo_stem + extensao
+
+
+def _relacionados(caminho: str, destino: str) -> list[tuple[str, str]]:
+    """Sidecars do mesmo stem que acompanhariam a renomeação."""
+    pasta = os.path.dirname(caminho)
+    stem = os.path.splitext(os.path.basename(caminho))[0]
+    destino_stem = os.path.splitext(destino)[0]
+    achados: list[tuple[str, str]] = []
+    try:
+        nomes = os.listdir(pasta or ".")
+    except OSError:
+        return achados
+    for nome in sorted(nomes):
+        dobrado = nome.casefold()
+        for sufixo in _SUFIXOS_RELACIONADOS:
+            if dobrado.endswith(sufixo) and len(nome) > len(sufixo):
+                resto = nome[len(nome) - len(sufixo) :]
+                if nome[: len(nome) - len(sufixo)].casefold() == stem.casefold():
+                    achados.append((os.path.join(pasta, nome), destino_stem + resto))
+                break
+    return achados
+
+
+def renomear_para_destino(
+    caminho: str, destino: str, *, dry_run: bool = False
+) -> tuple[Optional[str], list[tuple[str, str]], str]:
+    """Renomeia p/ ``destino`` (mesma pasta/extensão), com proteções.
+
+    Devolve ``(destino, relacionados_movidos, motivo)``: destino
+    ``None`` = nada a renomear (motivo vazio) ou renomeação recusada
+    (motivo explica; o arquivo fica como está). Proteções: origem
+    symlink nunca move; destino ocupado (inclusive sidecar) recusa
+    tudo sem mover nada; stem vazio/nome longo demais recusa;
+    falha no meio desfaz o que já moveu. ``dry_run`` só confere e
+    devolve o destino que seria usado, sem tocar no disco.
+    """
+    if os.path.normcase(os.path.abspath(destino)) == os.path.normcase(os.path.abspath(caminho)):
+        return None, [], ""
+    if (
+        os.path.dirname(os.path.abspath(destino)) != os.path.dirname(os.path.abspath(caminho))
+        or os.path.splitext(destino)[1].lower() != os.path.splitext(caminho)[1].lower()
+    ):
+        return None, [], "destino fora da pasta ou com outra extensão"
+    if os.path.islink(caminho):
+        return None, [], "arquivo é link simbólico"
+    if not os.path.isfile(caminho):
+        return None, [], "arquivo não encontrado para renomear"
+    stem_destino = os.path.splitext(os.path.basename(destino))[0]
+    if not stem_destino.strip():
+        return None, [], "nome ficaria vazio sem o marcador"
+    if len(os.path.basename(destino).encode("utf-8", "surrogateescape")) > 255:
+        return None, [], "nome com o marcador passaria do limite do sistema"
+    relacionados = _relacionados(caminho, destino)
+    for origem, alvo in [(caminho, destino), *relacionados]:
+        if os.path.islink(origem):
+            return None, [], f"relacionado é link simbólico: {os.path.basename(origem)}"
+        if os.path.lexists(alvo):
+            return None, [], f"destino já existe: {os.path.basename(alvo)}"
+    if dry_run:
+        return destino, relacionados, ""
+    movidos: list[tuple[str, str]] = []
+    try:
+        for origem, alvo in [*relacionados, (caminho, destino)]:
+            os.rename(origem, alvo)
+            movidos.append((origem, alvo))
+    except OSError as exc:
+        for origem, alvo in reversed(movidos):
+            try:
+                os.rename(alvo, origem)
+            except OSError:
+                pass  # melhor esforço: o erro original é o que importa
+        return None, [], f"falha ao renomear: {exc}"
+    return destino, relacionados, ""
+
+
+def renomear_so_marcador(
+    caminho: str, explicito: Optional[bool], *, dry_run: bool = False
+) -> tuple[Optional[str], list[tuple[str, str]], str]:
+    """Renomeia só o marcador final do stem (ver ``renomear_para_destino``)."""
+    return renomear_para_destino(caminho, caminho_com_marcador(caminho, explicito), dry_run=dry_run)
+
+
+def normalizar_isrc(valor: Any) -> str:
+    """ISRC comparável (só alfanumérico, maiúsculas); vazio se ausente."""
+    return "".join(ch for ch in str(valor or "") if ch.isalnum()).upper()
+
+
+__all__ = [
+    "MARCADOR",
+    "caminho_com_marcador",
+    "evidencia_explicita",
+    "mesmo_stem_sem_marcador",
+    "normalizar_isrc",
+    "renomear_para_destino",
+    "renomear_so_marcador",
+    "sem_marcador_final",
+    "sem_marcadores",
+    "stem_com_marcador",
+    "tem_marcador_final",
+    "titulo_com_marcador",
+    "titulo_versao_canonico",
+]

@@ -321,6 +321,13 @@ def _pack(data: Optional[bytes]) -> Optional[str]:
     return base64.b64encode(zlib.compress(data)).decode("ascii")
 
 
+def empacotar_playlists(playlists: list) -> list[dict[str, Any]]:
+    """``[(caminho, bytes_de_antes)]`` -> forma gravável no diário."""
+    return [
+        {"path": os.path.abspath(caminho), "conteudo": _pack(conteudo)} for caminho, conteudo in playlists
+    ]
+
+
 def _unpack(text: Optional[str]) -> Optional[bytes]:
     if text is None:
         return None
@@ -457,23 +464,46 @@ class DiarioRetro:
             logger.debug("Sem snapshot de %s: %s", aberto.caminho, exc)
             return None
 
-    def record(self, snap: Optional[dict[str, Any]], depois: Optional[dict[str, Any]] = None) -> bool:
+    def record(
+        self,
+        snap: Optional[dict[str, Any]],
+        depois: Optional[dict[str, Any]] = None,
+        *,
+        renomeado_para: Optional[str] = None,
+        relacionados: Optional[list] = None,
+        playlists: Optional[list] = None,
+    ) -> bool:
         """Depois de gravar: registra se algo mudou. True se registrou.
 
         ``depois`` é o estado pós-gravação já conhecido do chamador
         (mesma sessão que gravou); sem ele, relê num parse só.
+        Renomeação só de marcador (``renomeado_para`` = caminho novo,
+        ``snap`` tirado no antigo) registra mesmo sem mudança de tag: a
+        entrada aponta p/ o caminho novo e o undo devolve nome,
+        relacionados e playlists reapontadas (``playlists`` =
+        ``[{path, conteudo}]`` de antes, conteúdo empacotado).
         """
         if snap is None:
             return False
+        caminho_depois = os.path.abspath(renomeado_para) if renomeado_para else snap["path"]
         try:
             if depois is None:
-                depois = _estado(snap["path"], self.incluir_lrc)
+                depois = _estado(caminho_depois, self.incluir_lrc)
         except Exception as exc:
-            logger.debug("Sem estado pós-gravação de %s: %s", snap["path"], exc)
+            logger.debug("Sem estado pós-gravação de %s: %s", caminho_depois, exc)
             return False
-        if _hash_estado(depois) == _hash_estado(snap):
+        if _hash_estado(depois) == _hash_estado(snap) and not renomeado_para:
             return False
         entrada = dict(snap, depois_hash=_hash_estado(depois))
+        if renomeado_para:
+            entrada["path"] = caminho_depois
+            entrada["renomeado_de"] = os.path.abspath(snap["path"])
+            entrada["relacionados"] = [
+                [os.path.abspath(origem), os.path.abspath(destino)]
+                for origem, destino in (relacionados or [])
+            ]
+            if playlists:
+                entrada["playlists"] = playlists
         with self._lock:
             # Append-only com handle mantido + flush por entrada: crash
             # perde no máximo a linha em escrita, nunca as anteriores.
@@ -580,6 +610,35 @@ def _restaurar(entrada: dict[str, Any]) -> None:
                 raise
         elif os.path.exists(sidecar_path):
             os.remove(sidecar_path)
+    # Renomeação só de marcador: devolve nome e relacionados, e as
+    # playlists reapontadas voltam ao conteúdo de antes. Destino
+    # ocupado/link recusa (erro do arquivo, resto do undo segue).
+    renomeado_de = entrada.get("renomeado_de")
+    if renomeado_de and os.path.abspath(renomeado_de) != os.path.abspath(path):
+        pares = [(origem, destino) for origem, destino in entrada.get("relacionados") or []]
+        for origem, destino in [*pares, (renomeado_de, path)]:
+            if os.path.islink(destino):
+                raise OSError(f"não desfaço renomeação de link simbólico: {destino}")
+            if os.path.lexists(origem):
+                raise OSError(f"origem da renomeação ocupada: {origem}")
+        movidos: list[tuple[str, str]] = []
+        try:
+            for origem, destino in [*pares, (renomeado_de, path)]:
+                if os.path.lexists(destino):
+                    os.rename(destino, origem)
+                    movidos.append((origem, destino))
+        except OSError:
+            for origem, destino in reversed(movidos):
+                try:
+                    os.rename(origem, destino)
+                except OSError:
+                    pass
+            raise
+    for playlist in entrada.get("playlists") or []:
+        conteudo_playlist = _unpack(playlist.get("conteudo"))
+        if conteudo_playlist is not None and os.path.isfile(playlist.get("path", "")):
+            with open(playlist["path"], "wb") as handle:
+                handle.write(conteudo_playlist)
 
 
 def undo(

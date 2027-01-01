@@ -139,6 +139,11 @@ from typing import Any, Mapping, Optional
 from tidal_dl import ui
 from tidal_dl.api.genre_lookup import GenreLookup, generos_validos
 from tidal_dl.auxiliares import executores
+from tidal_dl.auxiliares.marcador_explicito import (
+    evidencia_explicita,
+    renomear_so_marcador,
+    titulo_com_marcador,
+)
 from tidal_dl.tags.metadata import (
     CAMPOS_BOOLEANOS,
     CAMPOS_ORDENACAO,
@@ -354,6 +359,12 @@ class ResultadoArquivo:
     genero_posto: bool = False  # gênero da fonte entrou (diff de GENRE)
     genero_sem_fonte: bool = False  # nenhuma fonte: existente mantido
     erro: str = ""  # falha do arquivo (bloco vermelho dentro do álbum)
+    # Renomeação só de marcador 🅴: destino (dry-run: o que faria),
+    # motivo de recusa e relacionados/playlists p/ o diário de undo.
+    renomeado_para: str = ""
+    renomeio_motivo: str = ""
+    renomeio_relacionados: list = field(default_factory=list)
+    renomeio_playlists: list = field(default_factory=list)
 
 
 def iter_tag_files(root: str):
@@ -595,6 +606,42 @@ def _dicionario_normalizacao(
             # fica lista, senão o separador parte a chave em duas.
             artista_unido = any("," in str(v) for v in antes.get(campo_artista, []))
             dicionario[campo] = valores[0] if len(valores) == 1 and artista_unido else valores
+    # Marcador único offline, só do que já está no arquivo: evidência
+    # explícita (advisory/RATING ou 🅴/[E] no TITLE) reconcilia
+    # TITLE/TITLESORT com exatamente um 🅴 e completa o trio
+    # EXPLICIT/ITUNESADVISORY/RATING; limpa com evidência perde o
+    # marcador do TITLE; sem evidência nada é inventado (só colapsa
+    # repetição) e sinal limpo nunca rebaixa um marcador presente
+    # (evidencia_explicita: explícito vence). ALBUM perde marcador
+    # final (é da faixa). Toggle desligado tira o campo depois, em
+    # processar_arquivo -- aqui o dicionário nasce completo.
+    evidencia = evidencia_explicita(antes)
+
+    def _canonizar(chave: str, explicito: Any) -> None:
+        valor = dicionario.get(chave)
+        if isinstance(valor, (list, tuple)):
+            valores = [str(item) for item in valor]
+            if valores and valores[0].strip():
+                valores[0] = titulo_com_marcador(valores[0], explicito)
+                dicionario[chave] = valores
+        elif valor is not None and str(valor).strip():
+            dicionario[chave] = titulo_com_marcador(valor, explicito)
+
+    _canonizar("TITLE", evidencia)
+    _canonizar("ALBUM", False)
+    if evidencia is True:
+        dicionario["EXPLICIT"] = "1"
+        dicionario["ITUNESADVISORY"] = "1"
+        dicionario["RATING"] = "Explicit"
+    # Sort continua cópia exata do título/álbum já canonicalizado.
+    for campo_sort, campo_fonte in (("TITLESORT", "TITLE"), ("ALBUMSORT", "ALBUM")):
+        fonte_bruta = dicionario.get(campo_fonte)
+        if isinstance(fonte_bruta, (list, tuple)):
+            fonte_texto = next((str(v) for v in fonte_bruta if str(v).strip()), "")
+        else:
+            fonte_texto = str(fonte_bruta or "")
+        if fonte_texto.strip():
+            dicionario[campo_sort] = fonte_texto
     return dicionario
 
 
@@ -827,11 +874,9 @@ def _esperado(
         for chave in ("BPM", "ITUNESADVISORY"):
             if chave in dicionario and novas.get(chave):
                 try:
-                    novas[chave] = [
-                        str(int(float(novas[chave][0])) or 1)
-                        if chave == "ITUNESADVISORY"
-                        else str(int(float(novas[chave][0])))
-                    ]
+                    # rtng 0 (nenhum) e 2 (limpo) ficam como estão:
+                    # "0" nunca vira 1 (explícito) na prévia nem no disco.
+                    novas[chave] = [str(int(float(novas[chave][0])))]
                 except ValueError:
                     pass
     comentario = dicionario.get("COMMENT")
@@ -1300,6 +1345,108 @@ def _sidecar_diffs(sidecars: list[str]) -> list:
     ]
 
 
+def _playlists_que_apontam(path: str) -> list[tuple[str, bytes]]:
+    """Playlists irmãs (.m3u/.m3u8) que referenciam ``path`` pelo nome.
+
+    Devolve ``[(playlist, bytes_de_antes)]`` p/ reapontar após a
+    renomeação e p/ o undo restaurar o conteúdo exato.
+    """
+    pasta = os.path.dirname(os.path.abspath(path))
+    nome = os.path.basename(path)
+    achadas: list[tuple[str, bytes]] = []
+    try:
+        nomes = sorted(os.listdir(pasta))
+    except OSError:
+        return achadas
+    for candidato in nomes:
+        if os.path.splitext(candidato)[1].lower() not in (".m3u", ".m3u8"):
+            continue
+        caminho = os.path.join(pasta, candidato)
+        if os.path.islink(caminho) or not os.path.isfile(caminho):
+            continue
+        try:
+            with open(caminho, "rb") as handle:
+                conteudo = handle.read()
+        except OSError:
+            continue
+        texto = conteudo.decode("utf-8", "surrogateescape")
+        for linha in texto.splitlines():
+            referencia = linha.strip()
+            if not referencia or referencia.startswith("#"):
+                continue
+            referencia = referencia.replace("\\", "/")
+            if os.path.basename(referencia) != nome:
+                continue
+            pai = os.path.dirname(referencia)
+            if not pai or os.path.abspath(os.path.join(pasta, pai)) == pasta:
+                achadas.append((caminho, conteudo))
+                break
+    return achadas
+
+
+def _reapontar_playlists(playlists: list[tuple[str, bytes]], path: str, destino: str) -> None:
+    """Troca o nome antigo pelo novo nas linhas que apontam p/ ele."""
+    nome_antigo = os.path.basename(path)
+    nome_novo = os.path.basename(destino)
+    for caminho, conteudo in playlists:
+        texto = conteudo.decode("utf-8", "surrogateescape")
+        linhas: list[str] = []
+        for linha in texto.splitlines(keepends=True):
+            corpo = linha.rstrip("\r\n")
+            fim = linha[len(corpo) :]
+            referencia = corpo.strip()
+            if referencia and not referencia.startswith("#"):
+                normalizada = referencia.replace("\\", "/")
+                if os.path.basename(normalizada) == nome_antigo:
+                    pai = os.path.dirname(normalizada)
+                    if not pai or os.path.abspath(
+                        os.path.join(os.path.dirname(caminho), pai)
+                    ) == os.path.dirname(os.path.abspath(path)):
+                        prefixo = corpo[: len(corpo) - len(corpo.lstrip())]
+                        novo_ref = f"{pai}/{nome_novo}" if pai else nome_novo
+                        linha = f"{prefixo}{novo_ref}{fim}"
+            linhas.append(linha)
+        try:
+            with open(caminho, "w", encoding="utf-8", errors="surrogateescape", newline="") as handle:
+                handle.write("".join(linhas))
+        except OSError:
+            logger.debug("Sem reapontar playlist %s", caminho, exc_info=True)
+
+
+def _registrar_diario(diario: Any, snap: Any, resultado: ResultadoArquivo) -> None:
+    """Registra no diário de undo, com a renomeação se houve."""
+    if diario is None:
+        return
+    from tidal_dl.tags.retro_journal import empacotar_playlists
+
+    diario.record(
+        snap,
+        renomeado_para=resultado.renomeado_para or None,
+        relacionados=resultado.renomeio_relacionados,
+        playlists=empacotar_playlists(resultado.renomeio_playlists),
+    )
+
+
+def _renomear_marcador_tags(path: str, explicito: Any, *, dry_run: bool) -> tuple[str, str, list, list]:
+    """Renomeia só o marcador, com proteções e playlists reapontadas.
+
+    Devolve ``(destino, motivo, relacionados, playlists_antes)``:
+    destino vazio = nada a renomear (motivo vazio) ou recusa
+    (motivo explica, arquivo fica). Dry-run só confere.
+    """
+    destino, relacionados, motivo = renomear_so_marcador(path, explicito, dry_run=True)
+    if not destino:
+        return "", motivo, [], []
+    playlists = _playlists_que_apontam(path)
+    if dry_run:
+        return destino, "", relacionados, playlists
+    destino, relacionados, motivo = renomear_so_marcador(path, explicito)
+    if not destino:
+        return "", motivo, [], []
+    _reapontar_playlists(playlists, path, destino)
+    return destino, "", relacionados, playlists
+
+
 def processar_arquivo(
     path: str,
     *,
@@ -1351,6 +1498,19 @@ def processar_arquivo(
     diffs = _diffs(antes, dicionario, ext, remover, settings=settings)
     _acrescentar_legado_ordenacao(mudancas, diffs, representacoes, dicionario, remover, settings)
     mudancas += _sidecar_mudancas(sidecars)
+    mudancas_tags = list(mudancas)
+    # Renomeia só o marcador pela evidência do arquivo: explícita
+    # ganha um 🅴; sem evidência/limpa nunca rebaixa (só colapsa
+    # repetição/[E] do nome). --force não muda isto: sem prova nova,
+    # marcador presente não sai.
+    evidencia = evidencia_explicita(antes)
+    destino_nome, motivo_nome, relacionados, playlists = _renomear_marcador_tags(
+        path, True if evidencia is True else None, dry_run=True
+    )
+    if destino_nome:
+        mudancas.append(
+            f"Arquivo: {os.path.basename(path)} -> {os.path.basename(destino_nome)} (só marcador)"
+        )
     resultado = ResultadoArquivo(
         path=path,
         rotulo=_rotulo(antes, path),
@@ -1359,11 +1519,15 @@ def processar_arquivo(
         fonte="local",
         replaygain_detalhe=replaygain_detalhe,
         gravado=bool(mudancas),
+        renomeado_para=destino_nome,
+        renomeio_motivo=motivo_nome,
+        renomeio_relacionados=relacionados,
+        renomeio_playlists=playlists,
     )
     _preencher_info_local(resultado, antes)
     if getattr(settings, "no_genre_tag", False):
         resultado.generos, resultado.genero_fonte = [], "removido"
-    if not dry_run and mudancas:
+    if not dry_run and mudancas_tags:
         gravar_tags_com_ordenacao(
             path, dicionario, capa=None, opcoes=_opcoes(settings, remover), vocabulario=vocabulario
         )
@@ -1372,6 +1536,20 @@ def processar_arquivo(
         restaurar_excedentes(path, dicionario.get("COMMENT"), remover_link_tags=_campos_desligados(settings))
         if sidecars:
             _aplicar_derivados(path, settings)
+    if not dry_run and destino_nome:
+        destino_real, motivo_real, relacionados, playlists = _renomear_marcador_tags(
+            path, True if evidencia is True else None, dry_run=False
+        )
+        if destino_real:
+            resultado.path = destino_real
+            resultado.renomeado_para = destino_real
+            resultado.renomeio_relacionados = relacionados
+            resultado.renomeio_playlists = playlists
+        else:
+            resultado.renomeado_para = ""
+            resultado.renomeio_motivo = motivo_real
+            resultado.mudancas = mudancas_tags
+            resultado.gravado = bool(mudancas_tags)
     return resultado
 
 
@@ -2034,7 +2212,7 @@ async def _processar_com_api(
                 ordenacao_conhecida=ordenacao_conhecida,
             )
             if diario is not None and not dry_run:
-                await executores.rodar("pos", diario.record, snap)
+                await executores.rodar("pos", _registrar_diario, diario, snap, resultado_local)
             return resultado_local
 
         resultado = await _aguardar_sem_perder(_gravar_local())
@@ -2238,6 +2416,21 @@ async def _processar_com_api(
         _acrescentar_legado_ordenacao(mudancas, diffs, representacoes, dicionario, remover, settings)
     mudancas += _sidecar_mudancas(sidecars)
     diffs += _sidecar_diffs(sidecars)
+    mudancas_tags = list(mudancas)
+    # Renomeia só o marcador pelo explicit da API (explícita: um 🅴;
+    # limpa: nenhum), com proteções/playlists. Só-capas não toca
+    # tags nem nome. Dry-run só mostra o que faria.
+    destino_nome, motivo_nome = "", ""
+    relacionados_nome: list = []
+    playlists_nome: list = []
+    if modo != "covers":
+        destino_nome, motivo_nome, relacionados_nome, playlists_nome = _renomear_marcador_tags(
+            path, bool(getattr(track, "explicit", False)), dry_run=True
+        )
+        if destino_nome:
+            mudancas.append(
+                f"Arquivo: {os.path.basename(path)} -> {os.path.basename(destino_nome)} (só marcador)"
+            )
     if gravado is None:
         # Sem mudança real de valor e sem troca de capa, não regrava:
         # arquivo já correto fica intacto (nada de "regravado" à toa).
@@ -2258,6 +2451,10 @@ async def _processar_com_api(
         capa_trocada=trocar,
         replaygain_detalhe=replaygain_detalhe,
         gravado=gravado,
+        renomeado_para=destino_nome,
+        renomeio_motivo=motivo_nome,
+        renomeio_relacionados=relacionados_nome,
+        renomeio_playlists=playlists_nome,
     )
     # Painel ÁLBUM + posição + gênero/fonte do agrupamento.
     from tidal_dl.tags.metadata import classificar_release_type  # noqa: PLC0415
@@ -2330,33 +2527,52 @@ async def _processar_com_api(
                         if link[1].startswith("APPLE_MUSIC_") or link[1] in links_desligados
                     ),
                 )
-            await executores.rodar(
-                "pos",
-                gravar_tags_com_ordenacao,
-                path,
-                dicionario,
-                capa=capa_bytes,
-                opcoes=_opcoes(settings, remover, preservar_desligados=modo == "covers"),
-                vocabulario=vocabulario_gravar,
-            )
-            from tidal_dl.tags.comentario import restaurar_excedentes
+            if mudancas_tags or trocar:
+                await executores.rodar(
+                    "pos",
+                    gravar_tags_com_ordenacao,
+                    path,
+                    dicionario,
+                    capa=capa_bytes,
+                    opcoes=_opcoes(settings, remover, preservar_desligados=modo == "covers"),
+                    vocabulario=vocabulario_gravar,
+                )
+                from tidal_dl.tags.comentario import restaurar_excedentes
 
-            await executores.rodar(
-                "pos",
-                restaurar_excedentes,
-                path,
-                dicionario.get("COMMENT"),
-                remover_link_tags=(
-                    frozenset(remover) | (_campos_desligados(settings) & set(vocabulario.campos_link))
-                    if modo == "covers"
-                    else frozenset(remover) | _campos_desligados(settings)
-                ),
-                aplicar_link_tags=not getattr(settings, "no_link_tags", False),
-            )
-            if sidecars:
-                await executores.rodar("pos", _aplicar_derivados, path, settings)
+                await executores.rodar(
+                    "pos",
+                    restaurar_excedentes,
+                    path,
+                    dicionario.get("COMMENT"),
+                    remover_link_tags=(
+                        frozenset(remover) | (_campos_desligados(settings) & set(vocabulario.campos_link))
+                        if modo == "covers"
+                        else frozenset(remover) | _campos_desligados(settings)
+                    ),
+                    aplicar_link_tags=not getattr(settings, "no_link_tags", False),
+                )
+                if sidecars:
+                    await executores.rodar("pos", _aplicar_derivados, path, settings)
+            if destino_nome:
+                destino_real, motivo_real, relacionados, playlists = await executores.rodar(
+                    "pos",
+                    _renomear_marcador_tags,
+                    path,
+                    bool(getattr(track, "explicit", False)),
+                    dry_run=False,
+                )
+                if destino_real:
+                    resultado.path = destino_real
+                    resultado.renomeado_para = destino_real
+                    resultado.renomeio_relacionados = relacionados
+                    resultado.renomeio_playlists = playlists
+                else:
+                    resultado.renomeado_para = ""
+                    resultado.renomeio_motivo = motivo_real
+                    resultado.mudancas = mudancas_tags
+                    resultado.gravado = bool(mudancas_tags or trocar)
             if diario is not None:
-                await executores.rodar("pos", diario.record, snap)
+                await executores.rodar("pos", _registrar_diario, diario, snap, resultado)
 
         await _aguardar_sem_perder(_gravar_api())
     return resultado
@@ -3194,6 +3410,7 @@ async def _cmd_tags_impl(
         "sem_mudancas": 0,
         "sem_id": 0,
         "falhas": 0,
+        "renomeados": 0,
     }
     if dry:
         rotulo_modo = "simulação (--dry-run)"
@@ -3423,7 +3640,7 @@ async def _cmd_tags_impl(
                         ordenacao_conhecida=ordenacao_conhecida,
                     )
                     if diario is not None and not dry:
-                        await executores.rodar("pos", diario.record, snap)
+                        await executores.rodar("pos", _registrar_diario, diario, snap, resultado_local)
                     return resultado_local
 
                 resultado = await _aguardar_sem_perder(_gravar_offline())
@@ -3485,6 +3702,17 @@ async def _cmd_tags_impl(
             )
         else:
             detalhes.append(("Resultado", "já normalizado"))
+        if resultado.renomeado_para:
+            stats["renomeados"] += 1
+            detalhes.append(
+                (
+                    "Arquivo",
+                    ("renomearia só o marcador: " if dry else "renomeado só o marcador: ")
+                    + f"{os.path.basename(path)} -> {os.path.basename(resultado.renomeado_para)}",
+                )
+            )
+        elif resultado.renomeio_motivo:
+            detalhes.append(("Arquivo", f"não renomeado ({resultado.renomeio_motivo})"))
         if modo != "tags":
             detalhes.append(("Capa", _linha_capa(resultado)))
             if resultado.capa_detalhe and resultado.capa_outcome != "replaced":
@@ -3497,7 +3725,12 @@ async def _cmd_tags_impl(
         # Sem posição [01/12] no título: o índice do lote [03/16] já
         # diz onde o arquivo está; sem ID e capa não achada são
         # atenção amarela, mesmo quando algo foi alterado.
-        atencao = resultado.status == "sem_id" or resultado.capa_outcome in _CAPA_ATENCAO or bool(sinal_letra)
+        atencao = (
+            resultado.status == "sem_id"
+            or resultado.capa_outcome in _CAPA_ATENCAO
+            or bool(sinal_letra)
+            or bool(resultado.renomeio_motivo)
+        )
         item.resultado = resultado
         item.bloco = _sem_marcador_no_indice(
             ap.bloco_item(
@@ -3513,7 +3746,8 @@ async def _cmd_tags_impl(
         if not dry and resultado.gravado:
             stats["regravados"] += 1
         if progresso is not None:
-            progresso.record(path, resultado.status)
+            # Renomeado marca pelo nome novo (incremental não repete).
+            progresso.record(resultado.path if not dry else path, resultado.status)
         try:
             await emitir_item(item)
         finally:
@@ -3557,6 +3791,15 @@ async def _cmd_tags_impl(
         ),
         ui.LinhaResumo("Já corretos", stats["sem_mudancas"], "nada a alterar", tom="cinza"),
     ]
+    if stats["renomeados"]:
+        linhas_resumo.append(
+            ui.LinhaResumo(
+                "Seriam renomeados (só marcador)" if dry else "Renomeados (só marcador)",
+                stats["renomeados"],
+                "nome ajustado p/ exatamente um 🅴 (ou nenhum, se limpa)",
+                tom="verde",
+            )
+        )
     if pulados:
         linhas_resumo.append(
             ui.LinhaResumo(

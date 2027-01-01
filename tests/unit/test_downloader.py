@@ -401,7 +401,7 @@ def test_playlist_sem_indice_e_gera_m3u8(tmp_path):
     # Igual ao qobuz: pasta "Playlist/" singular e faixa sem índice.
     assert res.folder.endswith(os.path.join("Playlist", "Minha Lista"))
     fs = files(res.folder)
-    assert "Art - Song1.flac" in fs and "Art - Song2.flac" in fs
+    assert "Art - Song1.flac" in fs and "Art - Song2 🅴.flac" in fs  # playlist não perde o 🅴
     assert "Minha Lista.m3u" not in fs  # só .m3u8, igual ao qobuz
     m3u = Path(os.path.join(res.folder, "Minha Lista.m3u8")).read_text(encoding="utf-8").splitlines()
     assert m3u[0] == "#EXTM3U" and len(m3u) == 5
