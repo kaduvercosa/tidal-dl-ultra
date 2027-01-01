@@ -641,3 +641,72 @@ def test_undo_sem_preparar_playlist_nao_toca_nada(tmp_path, monkeypatch):
     assert renomeado.is_file() and not (raiz / "01. Song.flac").exists()
     assert ler_tags(str(renomeado), vocabulario_tidal())["TITLE"] == ["Song 🅴"]
     assert "01. Song 🅴.flac" in (raiz / "lista.m3u8").read_text(encoding="utf-8")
+
+
+def test_helper_ramos_sem_evidencia_e_vazios(tmp_path):
+    from tidal_dl.auxiliares.marcador_explicito import (
+        caminho_com_marcador,
+        gravar_atomico,
+        normalizar_isrc,
+        preparar_temporario,
+        renomear_para_destino,
+        sem_marcadores,
+        tem_marcador_final,
+    )
+
+    assert sem_marcadores("Ana - Song 🅴 (Alb) [99]") == "Ana - Song (Alb) [99]"
+    assert tem_marcador_final("Song [E]") and not tem_marcador_final("Song")
+    assert stem_com_marcador("", True) == ""
+    assert stem_com_marcador("Song", None) == "Song"
+    assert stem_com_marcador("🅴", True) == "🅴"
+    assert titulo_com_marcador("", True) == ""
+    assert titulo_com_marcador("🅴", None) == "🅴"
+    assert titulo_versao_canonico("", "Live", True) == "(Live) 🅴"
+    assert caminho_com_marcador("Song.flac", True) == "Song 🅴.flac"
+    assert normalizar_isrc("us-rc1-23-45678") == "USRC12345678"
+    assert evidencia_explicita({"RATING": "5"}) is None
+    assert evidencia_explicita({"ITUNESADVISORY": "2"}) is False
+    assert evidencia_explicita({"EXPLICIT": ["0"], "TITLE": ["Song 🅴"]}) is True
+    assert evidencia_explicita({}) is None
+
+    # Recusas da renomeação: destino fora, extensão outra, ausente,
+    # stem vazio e nome longo demais -- arquivo fica como está.
+    caminho = _flac(tmp_path / "01. Song.flac", {"TITLE": "Song"})
+    assert renomear_para_destino(caminho, str(tmp_path / "outra" / "01. Song.flac"))[0] is None
+    assert renomear_para_destino(caminho, str(tmp_path / "01. Song.mp3"))[0] is None
+    assert renomear_para_destino(str(tmp_path / "nada.flac"), str(tmp_path / "nada 🅴.flac"))[0] is None
+    assert renomear_para_destino(caminho, str(tmp_path / ".flac"))[0] is None
+    longo = str(tmp_path / ("x" * 260 + ".flac"))
+    assert renomear_para_destino(caminho, longo)[0] is None
+    assert os.path.isfile(caminho)
+
+    # Escrita atômica preserva conteúdo/modo e limpa o temporário.
+    alvo = tmp_path / "lista.m3u8"
+    alvo.write_text("antes\n", encoding="utf-8")
+    gravar_atomico(str(alvo), b"depois\n")
+    assert alvo.read_text(encoding="utf-8") == "depois\n"
+    tmp = preparar_temporario(str(alvo), b"x\n")
+    os.remove(tmp)
+    assert not [n for n in os.listdir(tmp_path) if n.startswith(".~ultra_")]
+
+
+def test_journal_empacotar_e_devolver_referencia(tmp_path):
+    from tidal_dl.tags.retro_journal import _devolver_referencia_playlist, empacotar_playlists
+
+    empacotadas = empacotar_playlists(
+        [(str(tmp_path / "a.m3u8"), b"antes"), (str(tmp_path / "b.m3u8"), b"a", b"d")]
+    )
+    assert empacotadas[0]["depois"] is None and empacotadas[1]["depois"]
+    assert (
+        _devolver_referencia_playlist(
+            b"#EXTM3U\noutra.flac\n",
+            str(tmp_path / "a.m3u8"),
+            str(tmp_path / "Song 🅴.flac"),
+            str(tmp_path / "Song.flac"),
+        )
+        is None
+    )
+    assert (
+        _devolver_referencia_playlist(b"x\n", str(tmp_path / "a.m3u8"), str(tmp_path / "Song.flac"), None)
+        is None
+    )
