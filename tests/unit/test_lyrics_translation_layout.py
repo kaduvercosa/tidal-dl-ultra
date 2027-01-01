@@ -806,3 +806,27 @@ def test_assistente_separadas_com_aviso(monkeypatch, capsys):
     assert st.lyrics_translation_layout == "separadas"
     assert st.lyrics_separate_translation is True
     assert "player comum não lê o campo" in capsys.readouterr().out
+
+
+def test_sem_timestamp_ordem_e_desconto_do_campo():
+    """Devin #209: verso falado fica no lugar; traduzido sai do original."""
+    from tidal_dl.letras.layout import juntar_principal, separar_principal
+
+    original = "[00:01.000]Hello\nverse spoken\n[00:04.000]Goodbye"
+    juntas = juntar_principal(original, "[00:01.000]Olá\n[00:04.000]Adeus")
+    assert juntas.splitlines() == [
+        "[00:01.000]Hello",
+        "[00:01.000]Olá",
+        "verse spoken",
+        "[00:04.000]Goodbye",
+        "[00:04.000]Adeus",
+    ]
+    principal = "[00:01.000]Hello\n[00:01.000]Olá\nBoa noite!"
+    separado, _traducao = separar_principal(principal, "[00:01.000]Olá\nBoa noite!")
+    assert separado == "[00:01.000]Hello"
+    separado2, _ = separar_principal(juntas)
+    assert separado2.splitlines() == [
+        "[00:01.000]Hello",
+        "verse spoken",
+        "[00:04.000]Goodbye",
+    ]

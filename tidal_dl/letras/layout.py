@@ -191,16 +191,30 @@ def separar_principal(principal: Any, campo: Any = "") -> tuple[str, str] | None
         return None
     if campo and campo_e_duplicata_exata(principal, campo):
         restantes = Counter(_chave_linha(linha) for linha in _linhas(campo))
+        sem_tempo_campo = Counter(_linhas_sem_tempo(campo))
+        # Reconstrói na ordem de origem: sai a tradução cronometrada e
+        # a sem timestamp comprovadamente do campo; o resto fica no lugar.
+        iter_linhas = iter(linhas)
         original = []
-        for linha in linhas:
-            chave = _chave_linha(linha)
-            if restantes[chave] > 0:
-                restantes[chave] -= 1
+        for bruta in str(principal or "").splitlines():
+            if not bruta.strip() or _MARCA_OFFSET.match(bruta.strip()):
                 continue
-            original.append(linha[2])
-        if not original:
+            if _MARCA_LINHA.match(bruta.rstrip()):
+                linha = next(iter_linhas, None)
+                if linha is None:
+                    original.append(bruta.rstrip())
+                    continue
+                chave = _chave_linha(linha)
+                if restantes[chave] > 0:
+                    restantes[chave] -= 1
+                    continue
+                original.append(linha[2])
+            elif sem_tempo_campo[bruta.rstrip()] > 0:
+                sem_tempo_campo[bruta.rstrip()] -= 1
+            else:
+                original.append(bruta.rstrip())
+        if not any(_MARCA_LINHA.match(linha) for linha in original):
             return None
-        original += _linhas_sem_tempo(principal)
         return _com_offset("\n".join(original), principal), str(campo).strip()
     if campo:
         return None
@@ -215,15 +229,27 @@ def separar_principal(principal: Any, campo: Any = "") -> tuple[str, str] | None
         return None
     if any(len(grupo) > 2 for grupo in grupos.values()):
         return None
-    original, traducao = [], []
-    for tempos in ordem:
-        grupo = grupos[tempos]
-        original.append(grupo[0][2])
-        if len(grupo) == 2:
-            traducao.append(grupo[1][2])
+    traducao = [grupos[tempos][1][2] for tempos in ordem if len(grupos[tempos]) == 2]
     if not traducao:
         return None
-    original += _linhas_sem_tempo(principal)
+    # Original na ordem de origem, sem mover verso sem timestamp.
+    vistos: Counter = Counter()
+    iter_linhas = iter(linhas)
+    original = []
+    for bruta in str(principal or "").splitlines():
+        if not bruta.strip() or _MARCA_OFFSET.match(bruta.strip()):
+            continue
+        if _MARCA_LINHA.match(bruta.rstrip()):
+            linha = next(iter_linhas, None)
+            if linha is None:
+                original.append(bruta.rstrip())
+                continue
+            vistos[linha[0]] += 1
+            if vistos[linha[0]] == 2 and len(grupos[linha[0]]) == 2:
+                continue
+            original.append(linha[2])
+        else:
+            original.append(bruta.rstrip())
     return _com_offset("\n".join(original), principal), _com_offset("\n".join(traducao), principal)
 
 
@@ -270,14 +296,21 @@ def juntar_principal(original: Any, campo: Any) -> str | None:
     for linha in linhas_campo:
         por_tempo.setdefault(linha[0], []).append(_deslocada(linha[2]))
     resultado = []
-    for linha in linhas_original:
-        resultado.append(linha[2])
-        fila = por_tempo.get(linha[0])
-        if fila:
-            resultado.append(fila.pop(0))
+    iter_linhas = iter(linhas_original)
+    for bruta in str(original or "").splitlines():
+        if not bruta.strip() or _MARCA_OFFSET.match(bruta.strip()):
+            continue
+        if _MARCA_LINHA.match(bruta.rstrip()):
+            linha = next(iter_linhas, None)
+            resultado.append(linha[2] if linha else bruta.rstrip())
+            if linha:
+                fila = por_tempo.get(linha[0])
+                if fila:
+                    resultado.append(fila.pop(0))
+        else:
+            resultado.append(bruta.rstrip())
     if any(por_tempo.values()):
         return None
-    resultado += _linhas_sem_tempo(original)
     resultado += _linhas_sem_tempo(campo)
     return _com_offset("\n".join(resultado), original)
 
