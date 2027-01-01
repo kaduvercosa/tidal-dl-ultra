@@ -392,9 +392,29 @@ def identidade_forte_candidata(candidata: Any, *, artist: str, title: str, album
     if titulo_c != _norm_identidade(title) or artista_c != _norm_identidade(artist):
         return False
     album_q = _norm_identidade(album)
-    return bool(album_q) and (
-        album_c == album_q or album_c.startswith(album_q + " ") or album_q.startswith(album_c + " ")
-    )
+    if not album_q:
+        return False
+    if album_c == album_q:
+        return True
+    # Prefixo só vale p/ sufixo de edição (deluxe/remaster/...):
+    # "Álbum (Ao Vivo)" é outra gravação, não identidade forte.
+    edicao = {
+        "deluxe",
+        "remaster",
+        "remastered",
+        "expanded",
+        "anniversary",
+        "edition",
+        "explicit",
+        "clean",
+        "version",
+        "bonus",
+    }
+    for maior, menor in ((album_c, album_q), (album_q, album_c)):
+        if maior.startswith(menor + " "):
+            resto = set(maior[len(menor) + 1 :].split())
+            return bool(resto) and resto <= edicao | {str(n) for n in range(1900, 2100)}
+    return False
 
 
 def _base_idioma(valor: Any) -> str:
