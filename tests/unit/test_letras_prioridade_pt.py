@@ -455,3 +455,14 @@ def test_cobre_original_repeticao_e_marcas_palavra():
     pt = _candidata_resultado("es+pt")
     assert not _preserva_traducao(True, False, en, True, idioma_atual="", settings=st)
     assert _preserva_traducao(True, False, pt, True, idioma_atual="", settings=st)
+
+
+def test_cobre_original_traducao_identica_e_plano():
+    from tidal_dl.letras.lyrics_cmd import _lrc_cobre_original
+
+    atual = "[00:01.00]Ah\n[00:01.00](Ah)\n[01:01.00]Ah\n[01:01.00](Ah)\n"
+    curta = "[00:01.00]Ah\n[00:01.00](Ah)\n"
+    assert not _lrc_cobre_original(curta, atual)
+    plano = "[by:Musixmatch]\n[la:es+en]\nhola\nhello\n"
+    assert _lrc_cobre_original(LETRA_ES_PT, plano)
+    assert not _lrc_cobre_original("[00:01.00]adios\n[00:01.00](adeus)\n", plano)

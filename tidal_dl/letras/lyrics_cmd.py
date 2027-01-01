@@ -579,31 +579,42 @@ def _lrc_cobre_original(candidato: str, atual: str) -> bool:
 
     No upgrade de idioma a tradução antiga sai de propósito; a
     cobertura exigida é só do original (primeira linha de cada
-    timestamp), com repetições contadas ocorrência a ocorrência e
-    marcas por palavra removidas dos dois lados pelo mesmo parser.
+    timestamp nos dois textos, p/ tradução idêntica ao original não
+    contar como ocorrência), com repetições contadas ocorrência a
+    ocorrência e marcas por palavra removidas pelo mesmo parser.
+    Sidecar plano bilíngue alterna original/tradução linha a linha:
+    original é a linha par; contagem ímpar não separa com segurança
+    e cai na cobertura integral.
     """
     from collections import Counter  # noqa: PLC0415
 
     def normalizar(texto: str) -> str:
         return re.sub(r"\s+", " ", texto).strip().strip("()").casefold()
 
-    originais: Counter = Counter()
-    vistos: set[int] = set()
-    for ms, linha in lyrics._linhas_lrc(atual, aplicar_deslocamento=False):
-        if ms in vistos:
-            continue
-        vistos.add(ms)
-        chave = normalizar(linha)
-        if chave:
-            originais[chave] += 1
+    def originais_sincronizados(texto: str) -> Counter:
+        contagem: Counter = Counter()
+        vistos: set[int] = set()
+        for ms, linha in lyrics._linhas_lrc(texto, aplicar_deslocamento=False):
+            if ms in vistos:
+                continue
+            vistos.add(ms)
+            chave = normalizar(linha)
+            if chave:
+                contagem[chave] += 1
+        return contagem
+
+    originais = originais_sincronizados(atual)
     if not originais:
-        return _lrc_cobre_texto_existente(candidato, atual)
-    novos: Counter = Counter(
-        normalizar(linha)
-        for _ms, linha in lyrics._linhas_lrc(candidato, aplicar_deslocamento=False)
-        if normalizar(linha)
-    )
-    return all(novos.get(texto, 0) >= total for texto, total in originais.items())
+        linhas = [
+            linha.strip()
+            for linha in lyrics.remover_sincronia_palavra(atual).splitlines()
+            if linha.strip() and not re.fullmatch(r"\[[a-zA-Z][^\]]*\]", linha.strip())
+        ]
+        if len(linhas) < 2 or len(linhas) % 2:
+            return _lrc_cobre_texto_existente(candidato, atual)
+        originais = Counter(normalizar(linha) for linha in linhas[0::2] if normalizar(linha))
+    novos = originais_sincronizados(candidato)
+    return bool(originais) and all(novos.get(texto, 0) >= total for texto, total in originais.items())
 
 
 def _preserva_traducao(
