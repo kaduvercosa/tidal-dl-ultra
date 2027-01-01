@@ -113,6 +113,7 @@ from tidal_dl.downloads import fmp4, hls, ts_mp4
 from tidal_dl.downloads.janela import baixar_janela
 from tidal_dl.downloads.manifest import resolve_stream, resolve_video_playback
 from tidal_dl.letras import lyrics as lyr
+from tidal_dl.letras.layout import resolver_layout as lyr_layout
 from tidal_dl.nucleo.exceptions import (
     AuthenticationError,
     DownloadError,
@@ -4428,7 +4429,12 @@ class Downloader:
                             .split("-")[0]
                         )
                         base = idioma.strip().lower().split("+")[0].split("-")[0]
-                        if (bilingue or campo) and not lyr.principal_bilingue_intercalada(letra):
+                        from tidal_dl.letras.layout import resolver_layout as _layout
+
+                        if _layout(self.settings) == "separadas":
+                            if bilingue and not campo:
+                                _add("tradução fora da principal")
+                        elif (bilingue or campo) and not lyr.principal_bilingue_intercalada(letra):
                             _add("tradução fora da principal")
                         elif alvo and base != alvo and not lyr.principal_bilingue_intercalada(letra):
                             _add("letra monolíngue")
@@ -4953,6 +4959,8 @@ class Downloader:
                             texto_traducao=texto_campo if escreve_embed else "",
                             ttml_arquivo=bool(escreve_ttml or os.path.isfile(raiz + ".ttml")),
                             gravar_principal=escreve_embed,
+                            layout=lyr_layout(self.settings),
+                            word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
                         )
                         gravou = True
                     if escreve_lrc:

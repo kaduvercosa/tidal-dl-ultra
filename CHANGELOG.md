@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+- **Layout da tradução juntas/separadas (sem publicar):**
+  `lyrics_translation_layout = juntas` é o padrão (padrão de fato dos
+  players): principal bilíngue intercalada no mesmo timestamp, sem
+  campo `LYRICS-<LANG>` duplicando a tradução. `separadas` é opt-in:
+  principal só original + `LYRICS-<LANG>` só tradução -- nenhum
+  player comum lê o campo, a tradução fica invisível na maioria.
+  Compat `lyrics_separate_translation` (true = separadas, false =
+  juntas; layout vence com as duas; `config set/completar` e
+  preferências mantêm as duas consistentes) e flags
+  `--lyrics-translation-layout`/`--lyrics-separate-translation` em
+  download/`lyrics`/`tags`/`watch`. Matriz formato x local sem
+  duplicar no mesmo destino: LRC embutida segue o layout, sidecar
+  `.lrc` (arquivo único) segue juntas nos dois, TTML segue a
+  estrutura própria bilíngue. `--force` migra o existente com prova
+  exata (duplicata sai nas juntas; tradução sai da principal nas
+  separadas), preservando alternativa, outro idioma, multivalor e
+  word-sync só no campo; sem `--force` não reescreve à toa.
+  `UNSYNCEDLYRICS` novo não é gravado em nenhum caminho; o plano
+  existente só sai com substituta sincronizada segura.
 - **Letras somente sincronizadas, sem exceção (sem publicar):**
   letra plana nunca entra (download/fila/retry/delegado, `lyrics`,
   `tags`, `--force`, existente/sidecar): LRCLIB plain, TTML sem

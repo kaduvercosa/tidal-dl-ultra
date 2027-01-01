@@ -344,8 +344,10 @@ class ResultadoLetra:
     traducao_automatica: bool = False
     # Destinos formato x local: TTML renderizado da estruturada da
     # candidata (palavras preservadas mesmo com word_sync desligado) e
-    # campo só da tradução (LYRICS-<LANG>) com o texto dele, nos
-    # mesmos timestamps da principal intercalada.
+    # campo só da tradução (LYRICS-<LANG>) com o texto dele. Interno o
+    # resultado é juntas (principal intercalada + campo conhecido); a
+    # fronteira de gravação aplica o layout: juntas grava só a
+    # principal, separadas grava original + campo, nunca duplicado.
     ttml: str = ""
     campo_traducao: str = ""
     texto_traducao: str = ""
@@ -1230,6 +1232,16 @@ def opcoes_de_settings(settings: Any) -> Any:
     # núcleo publicado (sem o campo); o atributo posto assim é lido
     # pelo núcleo novo e ignorado pelo antigo -- quem descarta a plana
     # neste programa é o download/retroativo, nos dois casos.
+    # Layout da tradução idem: núcleo novo lê, antigo ignora; quem
+    # aplica juntas/separadas neste programa é a fronteira de gravação.
+    try:
+        from tidal_dl.letras.layout import resolver_layout
+
+        layout = resolver_layout(settings)
+        object.__setattr__(opcoes, "lyrics_translation_layout", layout)
+        object.__setattr__(opcoes, "lyrics_separate_translation", layout == "separadas")
+    except (AttributeError, TypeError, ValueError):
+        pass
     try:
         object.__setattr__(opcoes, "only_synced_lyrics", so_sincronizada(settings))
     except (AttributeError, TypeError):

@@ -919,6 +919,26 @@ def _etapa_preferencias(st: TidalDLSettings) -> None:
                 break
             ui.warn("Digite embutida, arquivo ou ambos.")
             ui.emit_always("")
+        while True:
+            layout_traducao = (
+                (
+                    _perguntar(
+                        "Tradução juntas na principal ou separadas em campo "
+                        "(player comum não lê o campo): juntas ou separadas "
+                        f"[Enter = {getattr(st, 'lyrics_translation_layout', 'juntas') or 'juntas'}]"
+                    )
+                    or getattr(st, "lyrics_translation_layout", "juntas")
+                    or "juntas"
+                )
+                .strip()
+                .lower()
+            )
+            if layout_traducao in ("juntas", "separadas"):
+                st.lyrics_translation_layout = layout_traducao
+                st.lyrics_separate_translation = layout_traducao == "separadas"
+                break
+            ui.warn("Digite juntas ou separadas.")
+            ui.emit_always("")
         if hasattr(st, "_letra_sem_destino"):
             st._letra_sem_destino = False
         sincronizar = getattr(st, "sincronizar_destinos_letra", None)
@@ -1040,6 +1060,8 @@ def _resumo(st: TidalDLSettings, creds: Optional[Credentials], metodo_login: str
                 + " · só sincronizada: sim"
                 + " · tradução automática: "
                 + ("sim" if getattr(st, "lyrics_auto_translation", False) else "não")
+                + " · tradução: "
+                + str(getattr(st, "lyrics_translation_layout", "juntas") or "juntas")
             )
             if st.lyrics
             else "não",

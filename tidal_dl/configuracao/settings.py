@@ -159,6 +159,26 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
         descricao="tradução automática opt-in via Google Tradutor web não oficial "
         "(linhas da letra enviadas ao Google; só quando nenhuma fonte traz tradução humana)",
     ),
+    # Layout da tradução (desenho 2027-01-01): juntas é o padrão de
+    # fato dos players (principal bilíngue no mesmo timestamp, sem
+    # campo duplicado); separadas é opt-in -- nenhum player comum lê
+    # LYRICS-<LANG>, a tradução fica invisível na maioria deles.
+    ChaveConfig(
+        "lyrics_translation_layout",
+        "escolha",
+        "juntas",
+        opcoes=("juntas", "separadas"),
+        descricao="tradução juntas na principal (padrão, mesmo timestamp, sem campo duplicado) "
+        "ou separadas em LYRICS-<LANG> (opt-in: nenhum player comum lê o campo, "
+        "tradução invisível na maioria)",
+    ),
+    ChaveConfig(
+        "lyrics_separate_translation",
+        "bool",
+        "false",
+        descricao="compatibilidade: true = lyrics_translation_layout separadas, "
+        "false = juntas; com as duas chaves, o layout vence",
+    ),
     ChaveConfig(
         "animated_cover",
         "bool",
@@ -390,6 +410,8 @@ _EXTRAS_QUE_O_NUCLEO_PODE_TRAZER = frozenset(
         "trash_retention_days",
         "trash_max_size_mb",
         "lyrics_translation_lang",
+        "lyrics_translation_layout",
+        "lyrics_separate_translation",
     }
 )
 
@@ -630,6 +652,13 @@ class TidalDLSettings:
     # lyrics_ttml é a chave legada: true migra p/ ambos/ambos.
     lyrics_format: str = "lrc"  # lrc | ttml | ambos
     lyrics_location: str = "embutida"  # embutida | arquivo | ambos
+    # Layout da tradução: juntas (padrão de fato dos players, principal
+    # bilíngue mesmo timestamp sem campo duplicado) ou separadas
+    # (opt-in; nenhum player comum lê LYRICS-<LANG>). None = não
+    # explícito: o __post_init__ resolve pela compat
+    # lyrics_separate_translation (true=separadas) ou pelo padrão.
+    lyrics_translation_layout: Optional[str] = None
+    lyrics_separate_translation: Optional[bool] = None
     lyrics_ttml: bool = False  # legada: migra p/ lyrics_format/location=ambos
     # Legados derivados de formato/local; None = não explícito na
     # construção (o __post_init__ resolve sem apagar destino).
@@ -717,6 +746,7 @@ class TidalDLSettings:
     _sem_lrc_arquivo: bool = field(default=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        self._resolver_layout_traducao()
         formato_padrao = str(self.lyrics_format or "lrc").strip().lower() == "lrc"
         local_padrao = str(self.lyrics_location or "embutida").strip().lower() == "embutida"
         embed_explicito = self.embed_lyrics is not None
@@ -746,6 +776,16 @@ class TidalDLSettings:
             elif embed_explicito and not self.embed_lyrics:
                 self.lyrics_location = "arquivo"  # .lrc era o padrão histórico
         self.sincronizar_destinos_letra()
+
+    def _resolver_layout_traducao(self) -> None:
+        """Layout explícito vence; compat decide sem ele; padrão juntas."""
+        from tidal_dl.letras.layout import resolver_layout
+
+        try:
+            self.lyrics_translation_layout = resolver_layout(self)
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
+        self.lyrics_separate_translation = self.lyrics_translation_layout == "separadas"
 
     def sincronizar_destinos_letra(self) -> None:
         """Valida formato/local e deriva embed_lyrics/save_lrc legados.
@@ -777,7 +817,14 @@ class TidalDLSettings:
             return None
         from ultra_core.letras.provedores import destinos_letra
 
-        destinos = destinos_letra(self.lyrics_format, self.lyrics_location)
+        try:
+            destinos = destinos_letra(
+                self.lyrics_format,
+                self.lyrics_location,
+                lyrics_translation_layout=self.lyrics_translation_layout,
+            )
+        except TypeError:  # núcleo sem layout: quem aplica é este programa
+            destinos = destinos_letra(self.lyrics_format, self.lyrics_location)
         if not self._sem_lrc_arquivo:
             return destinos
         from types import SimpleNamespace
@@ -790,6 +837,7 @@ class TidalDLSettings:
             ttml_embutida=destinos.ttml_embutida,
             ttml_arquivo=destinos.ttml_arquivo,
             algum=bool(destinos.lrc_embutida or destinos.ttml_embutida or destinos.ttml_arquivo),
+            lyrics_translation_layout=self.lyrics_translation_layout,
         )
 
     # Compatibilidade: o tamanho único antigo continua legível como o da
@@ -949,7 +997,16 @@ class TidalDLSettings:
             # no config.ini continua valendo (ler_valores só usa o
             # padrão do programa quando a chave está ausente).
             padroes["only_synced_lyrics"] = True
+            # Layout x compat: a tabela preenche padrões dos dois, mas
+            # só o que está no arquivo é explícito -- layout ausente
+            # não pode vencer lyrics_separate_translation=true gravado.
+            layout_explicito = cfg.has_option(secao, "lyrics_translation_layout")
+            separada_explicita = cfg.has_option(secao, "lyrics_separate_translation")
             valores = ler_valores(cfg, secao, extras=CHAVES_EXTRAS, padroes_programa=padroes)
+            if not layout_explicito:
+                valores.pop("lyrics_translation_layout", None)
+            if not separada_explicita:
+                valores.pop("lyrics_separate_translation", None)
             # Regra absoluta: false antigo não reabre a plana.
             valores["only_synced_lyrics"] = True
             video_configurado = valores.get("video_directory")
@@ -1101,6 +1158,17 @@ class TidalDLSettings:
         self.sincronizar_destinos_letra()
         if getattr(args, "lyrics_word_sync", False):
             self.lyrics_word_sync = True
+        # Layout da tradução: flag de layout vence a compat na sessão.
+        layout_flag = getattr(args, "lyrics_translation_layout", None)
+        if layout_flag is not None:
+            self.lyrics_translation_layout = str(layout_flag)
+            self._resolver_layout_traducao()
+        elif getattr(args, "no_lyrics_separate_translation", False):
+            self.lyrics_translation_layout = "juntas"
+            self._resolver_layout_traducao()
+        elif getattr(args, "lyrics_separate_translation", False):
+            self.lyrics_translation_layout = "separadas"
+            self._resolver_layout_traducao()
         if getattr(args, "no_lyrics_auto_translation", False):
             self.lyrics_auto_translation = False
         elif getattr(args, "lyrics_auto_translation", False):

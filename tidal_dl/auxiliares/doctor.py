@@ -273,6 +273,7 @@ def check_config(config_file: str) -> list[Check]:
                 "Letras (formato/local)",
                 f"lyrics_format={_cfg.lyrics_format} · lyrics_location={_cfg.lyrics_location}"
                 + f" · only_synced_lyrics={str(bool(getattr(_cfg, 'only_synced_lyrics', True))).lower()}"
+                + f" · lyrics_translation_layout={getattr(_cfg, 'lyrics_translation_layout', 'juntas')}"
                 + (" · lyrics_ttml legado migrado" if getattr(_cfg, "lyrics_ttml", False) else ""),
             )
         )

@@ -14,7 +14,7 @@ Repetir é idempotente no resultado.
 | `retry` (fila e sentinela) | sem `--force` | Não | `--force` nos falhos, mesmo critério |
 | `sync-playlist`/`sync-favorites`/`import-playlist` | sem `--force` no download | Não | `--force` no download interno; remoção segue exigindo `--yes` |
 | `tags` | só `--force-covers` | Parcial | `--force` reaplica tags/capa/letra pela config atual e inclui `--force-covers`; vazio/manual não apaga |
-| `lyrics` | `--force` substituía | Sim | mantido; converte TTML/campo/word-sync p/ LRC linha por linha no padrão |
+| `lyrics` | `--force` substituía | Sim | mantido; converte TTML/campo/word-sync p/ LRC linha por linha no padrão e migra o layout da tradução (juntas remove só duplicata exata do campo; separadas tira a tradução da principal), preservando alternativa/outro idioma/multivalor |
 | `organize` | reaplicava sem flag | Parcial | `--force` explícito; destino ocupado nunca sobrescreve |
 | `duplicates` | sem `--force` | Parcial | `--force` reexamina; mover continua exigindo `--mover` |
 | `cleanup` | `--force` só throttle | Sim | mantido; apagar continua exigindo `--apagar` |

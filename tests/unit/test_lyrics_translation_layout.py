@@ -1,0 +1,469 @@
+"""Layout da tradução: juntas (padrão) ou separadas, sem duplicar.
+
+Juntas é o padrão de fato dos players (principal bilíngue no mesmo
+timestamp, sem ``LYRICS-<LANG>`` duplicado); separadas é opt-in --
+nenhum player comum lê o campo, a tradução fica invisível na maioria.
+Compat ``lyrics_separate_translation`` e layout vencendo, matriz
+formato x local, ``--force`` migrando com prova exata (alternativa,
+outro idioma, multivalor e word-sync só no campo preservados), sem
+force sem reescrever à toa e ``UNSYNCEDLYRICS`` novo nunca gravado.
+"""
+
+import asyncio
+import struct
+from types import SimpleNamespace
+
+import mutagen.id3 as id3
+import pytest
+from ultra_core.tags import gravar_tags, ler_tags
+
+from tidal_dl.cli.commands import build_parser
+from tidal_dl.configuracao.settings import ConfigError, TidalDLSettings
+from tidal_dl.letras import lyrics as ly
+from tidal_dl.letras.layout import (
+    aplicar_layout_arquivo,
+    aplicar_layout_resultado,
+    prever_migracao_arquivo,
+    principal_juntas,
+    resolver_layout,
+)
+from tidal_dl.letras.lyrics_cmd import cmd_lyrics, write_lyrics
+from tidal_dl.tags.metadata import build_tags, vocabulario_tidal
+from tidal_dl.tags.tags_cmd import processar_arquivo
+
+pytestmark = pytest.mark.unit
+
+JUNTAS = "[00:01.000]hello\n[00:01.000]olá\n[00:02.000]world\n[00:02.000]mundo"
+ORIGINAL = "[00:01.000]hello\n[00:02.000]world"
+TRADUCAO = "[00:01.000]olá\n[00:02.000]mundo"
+
+
+def flac_minimo(caminho):
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+    return str(caminho)
+
+
+def _box(tipo, payload):
+    return struct.pack(">I", 8 + len(payload)) + tipo + payload
+
+
+def m4a_minimo(caminho):
+    caminho.write_bytes(_box(b"ftyp", b"M4A \x00\x00\x00\x00M4A mp42") + _box(b"moov", b""))
+    return str(caminho)
+
+
+def mp3_minimo(caminho):
+    id3.ID3().save(str(caminho))
+    return str(caminho)
+
+
+def _resultado():
+    resultado = ly.ResultadoLetra(
+        plain="hello\nolá\nworld\nmundo",
+        lrc=JUNTAS,
+        source="LRCLIB",
+        language="en+pt",
+        bilingual=True,
+    )
+    return ly._completar_resultado(resultado)
+
+
+def test_padrao_juntas_compat_e_layout_vence(tmp_path):
+    assert TidalDLSettings().lyrics_translation_layout == "juntas"
+    assert TidalDLSettings(lyrics_separate_translation=True).lyrics_translation_layout == "separadas"
+    assert TidalDLSettings(lyrics_separate_translation=False).lyrics_translation_layout == "juntas"
+    assert (
+        TidalDLSettings(
+            lyrics_translation_layout="juntas", lyrics_separate_translation=True
+        ).lyrics_translation_layout
+        == "juntas"
+    )
+    with pytest.raises(ConfigError, match="lyrics_translation_layout inválido"):
+        TidalDLSettings(lyrics_translation_layout="x")
+    cfg = tmp_path / "config.ini"
+    cfg.write_text("[tidal]\nlyrics_separate_translation = true\n", encoding="utf-8")
+    assert TidalDLSettings.from_config(str(cfg)).lyrics_translation_layout == "separadas"
+    cfg.write_text(
+        "[tidal]\nlyrics_separate_translation = true\nlyrics_translation_layout = juntas\n",
+        encoding="utf-8",
+    )
+    assert TidalDLSettings.from_config(str(cfg)).lyrics_translation_layout == "juntas"
+    assert resolver_layout(None) == "juntas"
+
+
+def test_flags_cli_layout_e_compat():
+    parser = build_parser()
+    for comando in (["dl", "https://tidal.com/track/1"], ["lyrics"], ["tags"], ["watch"]):
+        args = parser.parse_args([*comando, "--lyrics-translation-layout", "separadas"])
+        assert args.lyrics_translation_layout == "separadas"
+    args = parser.parse_args(["dl", "https://tidal.com/track/1", "--lyrics-separate-translation"])
+    st = TidalDLSettings()
+    st.apply_args(args)
+    assert st.lyrics_translation_layout == "separadas"
+    args = parser.parse_args(
+        [
+            "dl",
+            "https://tidal.com/track/1",
+            "--lyrics-separate-translation",
+            "--lyrics-translation-layout",
+            "juntas",
+        ]
+    )
+    st.apply_args(args)
+    assert st.lyrics_translation_layout == "juntas"
+
+
+def test_resultado_juntas_sem_campo_separadas_original_e_campo():
+    juntas = aplicar_layout_resultado(_resultado(), "juntas")
+    assert juntas.lrc == JUNTAS
+    assert juntas.campo_traducao == "" and juntas.texto_traducao == ""
+    separadas = aplicar_layout_resultado(_resultado(), "separadas")
+    assert separadas.lrc == ORIGINAL
+    assert separadas.campo_traducao == "LYRICS-PT"
+    assert separadas.texto_traducao == TRADUCAO
+    # Sidecar .lrc (arquivo único) continua juntas nas separadas.
+    assert principal_juntas(separadas) == JUNTAS
+
+
+@pytest.mark.parametrize(
+    "criador,nome", [(flac_minimo, "a.flac"), (m4a_minimo, "a.m4a"), (mp3_minimo, "a.mp3")]
+)
+@pytest.mark.parametrize("layout", ["juntas", "separadas"])
+def test_write_lyrics_layout_sem_unsynced_novo(tmp_path, criador, nome, layout):
+    path = criador(tmp_path / nome)
+    resultado = _resultado()
+    write_lyrics(
+        path,
+        resultado.plain,
+        resultado.lrc,
+        "LRCLIB",
+        "en+pt",
+        True,
+        ttml=resultado.ttml,
+        campo_traducao=resultado.campo_traducao,
+        texto_traducao=resultado.texto_traducao,
+        layout=layout,
+    )
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert "UNSYNCEDLYRICS" not in lidas
+    assert lidas["LYRICS_TTML"] and "olá" in lidas["LYRICS_TTML"][0]
+    if layout == "juntas":
+        assert lidas["LYRICS"] == [JUNTAS]
+        assert "LYRICS-PT" not in lidas
+    else:
+        assert lidas["LYRICS"] == [ORIGINAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
+
+
+def _flac_com(tmp_path, tags):
+    path = flac_minimo(tmp_path / "a.flac")
+    gravar_tags(path, {"TITLE": "Faixa", "ARTIST": "Artista", **tags}, vocabulario=vocabulario_tidal())
+    return path
+
+
+def test_force_juntas_remove_so_duplicata_exata(tmp_path):
+    path = _flac_com(
+        tmp_path,
+        {
+            "LYRICS": JUNTAS,
+            "LYRICS-PT": TRADUCAO,
+            "LYRICS-ES": "[00:01.000]hola\n[00:02.000]mundo",
+            "UNSYNCEDLYRICS": "hello\nolá",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+        },
+    )
+    # Sem force não reescreve à toa.
+    assert aplicar_layout_arquivo(path, "juntas") is False
+    assert "LYRICS-PT" in ler_tags(path, vocabulario_tidal())
+    assert prever_migracao_arquivo(path, "juntas") is True
+    assert aplicar_layout_arquivo(path, "juntas", forcar=True) is True
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert lidas["LYRICS"] == [JUNTAS]
+    assert "LYRICS-PT" not in lidas  # duplicata exata saiu
+    assert lidas["LYRICS-ES"]  # outro idioma fica
+    assert "UNSYNCEDLYRICS" not in lidas  # plano com substituta sincronizada
+
+
+def test_force_juntas_alternativa_multivalor_e_word_sync_ficam(tmp_path):
+    alternativa = "[00:01.000]oi\n[00:02.000]terra"
+    path = _flac_com(
+        tmp_path,
+        {"LYRICS": JUNTAS, "LYRICS-PT": [TRADUCAO, alternativa], "LYRICS_LANG": "en+pt"},
+    )
+    aplicar_layout_arquivo(path, "juntas", forcar=True)
+    lidas = ler_tags(path, vocabulario_tidal())
+    # Só o valor duplicado sai; a alternativa multivalor fica.
+    assert lidas["LYRICS-PT"] == [alternativa]
+
+    path2 = flac_minimo(tmp_path / "b.flac")
+    gravar_tags(
+        path2,
+        {"TITLE": "Faixa", "ARTIST": "Artista", "LYRICS": JUNTAS},
+        vocabulario=vocabulario_tidal(),
+    )
+    from mutagen.flac import FLAC
+
+    audio = FLAC(path2)
+    audio["LYRICS-PT"] = ["[00:01.000]<00:01.000>olá\n[00:02.000]<00:02.000>mundo"]
+    audio.save()
+    # Word-sync só no campo, com word_sync ligado: preserva.
+    aplicar_layout_arquivo(path2, "juntas", forcar=True, word_sync=True)
+    assert "LYRICS-PT" in ler_tags(path2, vocabulario_tidal())
+
+
+def test_force_separadas_tira_traducao_da_principal(tmp_path):
+    path = _flac_com(
+        tmp_path,
+        {
+            "LYRICS": JUNTAS,
+            "LYRICS-PT": TRADUCAO,
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+        },
+    )
+    assert aplicar_layout_arquivo(path, "separadas", forcar=True) is True
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert lidas["LYRICS"] == [ORIGINAL]
+    assert lidas["LYRICS-PT"] == [TRADUCAO]
+    # E volta p/ juntas intercalando e removendo a duplicata.
+    assert aplicar_layout_arquivo(path, "juntas", forcar=True) is True
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert lidas["LYRICS"] == [JUNTAS]
+    assert "LYRICS-PT" not in lidas
+
+
+def test_force_separadas_sem_campo_cria_do_idioma(tmp_path):
+    path = _flac_com(
+        tmp_path,
+        {"LYRICS": JUNTAS, "LYRICS_LANG": "en+pt", "LYRICS_BILINGUAL": "1"},
+    )
+    assert aplicar_layout_arquivo(path, "separadas", forcar=True) is True
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert lidas["LYRICS"] == [ORIGINAL]
+    assert lidas["LYRICS-PT"] == [TRADUCAO]
+
+
+def test_unsynced_existente_sem_substituta_fica(tmp_path):
+    path = _flac_com(tmp_path, {"UNSYNCEDLYRICS": "só plana guardada"})
+    assert aplicar_layout_arquivo(path, "juntas", forcar=True) is False
+    assert ler_tags(path, vocabulario_tidal())["UNSYNCEDLYRICS"] == ["só plana guardada"]
+
+
+def test_build_tags_layout_e_sem_unsynced():
+    track = SimpleNamespace(
+        title="Faixa",
+        version="",
+        explicit=False,
+        artist_names="Artista",
+        duration=120,
+        release_date="2026-01-01",
+        isrc="",
+        copyright="",
+        bpm=None,
+        id=1,
+        url="",
+        track_number=1,
+        volume_number=1,
+        replay_gain=None,
+        peak=None,
+        genres=[],
+        artist=SimpleNamespace(id=2, name="Artista"),
+        artists=[SimpleNamespace(id=2, name="Artista", type="MAIN")],
+    )
+    album = SimpleNamespace(
+        title="Álbum",
+        version="",
+        album_artist="Artista",
+        release_date="2026-01-01",
+        number_of_tracks=1,
+        number_of_volumes=1,
+        upc="",
+        copyright="",
+        label="",
+        type="ALBUM",
+        duration=120,
+        id=3,
+        url="",
+        artist=SimpleNamespace(id=2, name="Artista"),
+        artists=[SimpleNamespace(id=2, name="Artista", type="MAIN")],
+        genres=[],
+        release_type="album",
+    )
+    for layout, esperado_campo in (("juntas", False), ("separadas", True)):
+        tags = build_tags(
+            track,
+            album,
+            None,
+            lyrics="hello\nolá",
+            lyrics_synced=JUNTAS,
+            lyrics_source="LRCLIB",
+            lyrics_language="en+pt",
+            lyrics_bilingual=True,
+            lyrics_campo_traducao="LYRICS-PT",
+            lyrics_texto_traducao=TRADUCAO,
+            settings=TidalDLSettings(lyrics_translation_layout=layout),
+        )
+        assert "UNSYNCEDLYRICS" not in tags
+        assert ("LYRICS-PT" in tags) is esperado_campo
+        assert tags["LYRICS"] == (JUNTAS if layout == "juntas" else ORIGINAL)
+
+
+def test_tags_derivados_separadas_e_juntas(tmp_path):
+    for layout in ("juntas", "separadas"):
+        pasta = tmp_path / layout
+        pasta.mkdir()
+        path = flac_minimo(pasta / "a.flac")
+        gravar_tags(
+            path,
+            {
+                "TITLE": "Faixa",
+                "ARTIST": "Artista",
+                "ALBUM": "Álbum",
+                "LYRICS": JUNTAS,
+                "LYRICS_SOURCE": "LRCLIB",
+                "LYRICS_LANG": "en+pt",
+                "LYRICS_BILINGUAL": "1",
+            },
+            vocabulario=vocabulario_tidal(),
+        )
+        settings = TidalDLSettings(
+            lyrics_format="ambos", lyrics_location="ambos", lyrics_translation_layout=layout
+        )
+        processar_arquivo(path, dry_run=False, settings=settings)
+        lidas = ler_tags(path, vocabulario_tidal())
+        sidecar = (pasta / "a.lrc").read_text(encoding="utf-8")
+        assert "olá" in sidecar  # .lrc juntas nos dois layouts
+        if layout == "juntas":
+            assert lidas["LYRICS"] == [JUNTAS]
+            assert "LYRICS-PT" not in lidas
+        else:
+            assert lidas["LYRICS"] == [ORIGINAL]
+            assert lidas["LYRICS-PT"] == [TRADUCAO]
+
+
+class _BuscadorFalso:
+    def __init__(self, settings=None, http=None, **kwargs):
+        self.settings = settings
+
+    async def buscar(self, **kwargs):
+        return _resultado()
+
+    def fechar(self):
+        pass
+
+
+def _args(**extra):
+    base = dict(
+        DIR=None,
+        force=False,
+        dry_run=False,
+        limit=None,
+        max_workers=1,
+        refazer_pausas=False,
+        resume=False,
+        incremental=False,
+        no_undo=False,
+        undo=False,
+        undo_list=False,
+        undo_force=False,
+        lyrics_providers=None,
+        lyrics_auto_translation=False,
+        lyrics_format=None,
+        lyrics_location=None,
+        lyrics_translation_layout=None,
+        lyrics_separate_translation=False,
+        lyrics_ttml=False,
+        lyrics_word_sync=False,
+    )
+    base.update(extra)
+    return SimpleNamespace(**base)
+
+
+@pytest.mark.parametrize("layout", ["juntas", "separadas"])
+def test_lyrics_retroativo_layout_matriz_ambos(tmp_path, monkeypatch, layout):
+    path = flac_minimo(tmp_path / "a.flac")
+    gravar_tags(
+        path,
+        {"TITLE": "Faixa", "ARTIST": "Artista", "ALBUM": "Álbum"},
+        vocabulario=vocabulario_tidal(),
+    )
+    monkeypatch.setattr("tidal_dl.letras.lyrics_cmd.lyrics.BuscadorLetras", _BuscadorFalso)
+    settings = TidalDLSettings(
+        lyrics_format="ambos",
+        lyrics_location="ambos",
+        max_workers=1,
+        lyrics_translation_layout=layout,
+    )
+    rc = asyncio.run(
+        cmd_lyrics(
+            _args(DIR=str(tmp_path)),
+            directory=str(tmp_path),
+            settings=settings,
+            journal_base=str(tmp_path / "cfg"),
+            http=object(),
+        )
+    )
+    assert rc == 0
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert "UNSYNCEDLYRICS" not in lidas
+    assert "olá" in (tmp_path / "a.lrc").read_text(encoding="utf-8")
+    assert (tmp_path / "a.ttml").is_file()
+    if layout == "juntas":
+        assert lidas["LYRICS"] == [JUNTAS]
+        assert "LYRICS-PT" not in lidas
+    else:
+        assert lidas["LYRICS"] == [ORIGINAL]
+        assert lidas["LYRICS-PT"] == [TRADUCAO]
+    # Idempotente sem --force.
+    rc = asyncio.run(
+        cmd_lyrics(
+            _args(DIR=str(tmp_path)),
+            directory=str(tmp_path),
+            settings=settings,
+            journal_base=str(tmp_path / "cfg"),
+            http=object(),
+        )
+    )
+    assert rc == 0
+    assert ler_tags(path, vocabulario_tidal())["LYRICS"] == lidas["LYRICS"]
+
+
+def test_lyrics_force_migra_layout_sem_candidata(tmp_path, monkeypatch):
+    path = _flac_com(
+        tmp_path,
+        {
+            "LYRICS": JUNTAS,
+            "LYRICS-PT": TRADUCAO,
+            "LYRICS_SOURCE": "LRCLIB",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+        },
+    )
+
+    class _SemLetra(_BuscadorFalso):
+        async def buscar(self, **kwargs):
+            return ly.ResultadoLetra()
+
+    monkeypatch.setattr("tidal_dl.letras.lyrics_cmd.lyrics.BuscadorLetras", _SemLetra)
+    settings = TidalDLSettings(max_workers=1)  # juntas padrão
+    rc = asyncio.run(
+        cmd_lyrics(
+            _args(DIR=str(tmp_path), force=True),
+            directory=str(tmp_path),
+            settings=settings,
+            journal_base=str(tmp_path / "cfg"),
+            http=object(),
+        )
+    )
+    assert rc == 0
+    lidas = ler_tags(path, vocabulario_tidal())
+    assert lidas["LYRICS"] == [JUNTAS]
+    assert "LYRICS-PT" not in lidas

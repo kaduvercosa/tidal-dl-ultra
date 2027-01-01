@@ -479,6 +479,28 @@ def _add_lyrics_format_args(p, *, legado_ttml: bool = True) -> None:
         metavar="{embutida,arquivo,ambos}",
         help="letra: embutida (padrão), arquivo ou ambos (lyrics_location)",
     )
+    p.add_argument(
+        "--lyrics-translation-layout",
+        dest="lyrics_translation_layout",
+        choices=("juntas", "separadas"),
+        default=None,
+        metavar="{juntas,separadas}",
+        help="tradução juntas (padrão) ou separadas (player não lê o campo)",
+    )
+    p.add_argument(
+        "--lyrics-separate-translation",
+        dest="lyrics_separate_translation",
+        action="store_true",
+        default=False,
+        help="compat: equivale a --lyrics-translation-layout separadas",
+    )
+    p.add_argument(
+        "--no-lyrics-separate-translation",
+        dest="no_lyrics_separate_translation",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="compat: equivale a --lyrics-translation-layout juntas",
+    )
     if legado_ttml:
         p.add_argument(
             "--lyrics-ttml",

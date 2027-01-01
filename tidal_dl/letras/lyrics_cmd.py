@@ -166,6 +166,101 @@ def read_audio_info(path: str) -> AudioInfo:
     )
 
 
+def _plano_escrita_letra(
+    existente_principal: str,
+    existentes_campos: dict,
+    synced: str,
+    campo_traducao: str,
+    texto_traducao: str,
+    *,
+    layout: str,
+    forcar: bool,
+    gravar_principal: bool,
+    language: str = "",
+    bilingual: bool = False,
+    word_sync: bool = False,
+) -> dict:
+    """Plano de gravação pelo layout, sem tocar no disco.
+
+    Juntas grava só a principal intercalada (campo duplicado antigo só
+    sai com ``forcar``); separadas grava original + campo. Sem synced
+    novo, ``forcar`` migra o existente com prova exata. UNSYNCED plano
+    sai só com principal sincronizada final segura.
+    """
+    from types import SimpleNamespace
+
+    from tidal_dl.letras.layout import (
+        SEPARADAS,
+        _plano_migracao,
+        aplicar_layout_resultado,
+        campo_e_duplicata_exata,
+        tem_sincronia,
+    )
+
+    plano = {
+        "principal": None,
+        "campo": "",
+        "valores_campo": [],
+        "remover_campos": {},
+        "remover_unsynced": False,
+    }
+    if gravar_principal and synced:
+        resultado = SimpleNamespace(
+            lrc=synced,
+            plain="",
+            campo_traducao=campo_traducao,
+            texto_traducao=texto_traducao,
+            bilingual=bilingual,
+            language=language,
+        )
+        aplicar_layout_resultado(resultado, layout)
+        plano["principal"] = resultado.lrc
+        if layout == SEPARADAS and resultado.campo_traducao and resultado.texto_traducao:
+            nome = str(resultado.campo_traducao).upper()
+            # Multivalor alternativo do mesmo campo fica; a tradução
+            # nova entra sem duplicar valor igual.
+            valores = [v for v in existentes_campos.get(nome, []) if v != resultado.texto_traducao]
+            plano["campo"] = nome
+            plano["valores_campo"] = valores + [resultado.texto_traducao]
+        if forcar and layout != SEPARADAS:
+            for nome, valores in existentes_campos.items():
+                duplicados = [
+                    v for v in valores if campo_e_duplicata_exata(resultado.lrc, v, word_sync=word_sync)
+                ]
+                if duplicados:
+                    plano["remover_campos"][nome] = duplicados
+        plano["remover_unsynced"] = tem_sincronia(resultado.lrc)
+        return plano
+    if campo_traducao and texto_traducao and layout == SEPARADAS:
+        nome = str(campo_traducao).upper()
+        valores = [v for v in existentes_campos.get(nome, []) if v != texto_traducao]
+        plano["campo"] = nome
+        plano["valores_campo"] = valores + [texto_traducao]
+    if forcar and existente_principal and tem_sincronia(existente_principal):
+        from tidal_dl.letras.layout import _campo_novo_de_idioma
+
+        nova_principal, finais = _plano_migracao(
+            existente_principal,
+            existentes_campos,
+            layout,
+            word_sync=word_sync,
+            campo_novo=_campo_novo_de_idioma(language, bilingual),
+        )
+        if nova_principal and gravar_principal:
+            plano["principal"] = nova_principal
+        for nome, valores in finais.items():
+            antigos = existentes_campos.get(nome, [])
+            if valores != antigos:
+                if valores and not plano["campo"]:
+                    plano["campo"] = nome
+                    plano["valores_campo"] = valores
+                removidos = [v for v in antigos if v not in valores]
+                if removidos:
+                    plano["remover_campos"][nome] = removidos
+        plano["remover_unsynced"] = True
+    return plano
+
+
 def write_lyrics(
     path: str,
     plain: str,
@@ -180,6 +275,9 @@ def write_lyrics(
     texto_traducao: str = "",
     ttml_arquivo: bool = False,
     gravar_principal: bool = True,
+    layout: str = "juntas",
+    forcar: bool = False,
+    word_sync: bool = False,
 ) -> None:
     """Atualiza os campos de letra e preserva os demais metadados.
 
@@ -192,10 +290,11 @@ def write_lyrics(
     próximo caminho completo preenche no lugar certo. Sincronizada sem idioma conhecido grava
     ``LYRICS_LANG=unknown`` (candidatas Musixmatch/LRCLIB de lá); plana
     só grava idioma quando conhecido. No MP3, a fonte é a descrição do
-    frame USLT e o idioma dele é o ISO 639-2 do núcleo (``uslt_lang``);
-    a plana vai também no ``TXXX:UNSYNCEDLYRICS`` (como FLAC/M4A guardam
-    ``UNSYNCEDLYRICS`` à parte) e, sem plana nova, o frame existente é
-    preservado -- gravar a sincronizada não apaga a plana guardada.
+    frame USLT e o idioma dele é o ISO 639-2 do núcleo (``uslt_lang``).
+    ``UNSYNCEDLYRICS`` novo não é gravado; o plano existente só sai com
+    principal sincronizada segura. Layout juntas (padrão) grava só a
+    principal bilíngue, sem campo duplicado; separadas grava original
+    + ``LYRICS-<LANG>`` (opt-in: player comum não lê o campo).
     """
     from tidal_dl.tags.comentario import atualizar_comentario  # noqa: PLC0415
 
@@ -209,7 +308,7 @@ def write_lyrics(
             language=language,
             bilingual=bilingual,
             traducao_automatica=traducao_automatica,
-            campo_traducao=campo_traducao if texto_traducao else "",
+            campo_traducao=campo_traducao if texto_traducao and layout == "separadas" else "",
             ttml_embutido=bool(ttml),
             ttml_arquivo=ttml_arquivo,
         )
@@ -221,14 +320,46 @@ def write_lyrics(
         from mutagen.flac import FLAC  # noqa: PLC0415
 
         audio = audio if audio is not None else FLAC(path)
-        if gravar_principal and synced:
-            audio["LYRICS"] = [synced]
-        if gravar_principal and plain:
-            audio["UNSYNCEDLYRICS"] = [plain]
+        existentes_campos = {
+            str(chave).upper(): [str(v) for v in valores if str(v).strip()]
+            for chave, valores in (audio.tags or {}).items()
+            if str(chave).upper().startswith("LYRICS-") and str(chave).upper() != "LYRICS-TTML"
+        }
+        plano = _plano_escrita_letra(
+            _value(audio.tags or {}, "LYRICS"),
+            existentes_campos,
+            synced,
+            campo_traducao,
+            texto_traducao,
+            layout=layout,
+            forcar=forcar,
+            gravar_principal=gravar_principal,
+            language=language,
+            bilingual=bilingual,
+            word_sync=word_sync,
+        )
+        if plano["principal"]:
+            audio["LYRICS"] = [plano["principal"]]
+        elif gravar_principal and plain and not synced:
+            audio["LYRICS"] = [plain]
+        if plano["remover_unsynced"]:
+            from tidal_dl.letras.layout import tem_sincronia as _tem_sincronia
+
+            ficam = [v for v in audio.get("UNSYNCEDLYRICS", []) if _tem_sincronia(str(v))]
+            if ficam:
+                audio["UNSYNCEDLYRICS"] = ficam
+            elif "UNSYNCEDLYRICS" in audio:
+                del audio["UNSYNCEDLYRICS"]
         if ttml:
             audio["LYRICS_TTML"] = [ttml]
-        if campo_traducao and texto_traducao:
-            audio[campo_traducao] = [texto_traducao]
+        for nome, removidos in plano["remover_campos"].items():
+            restantes = [v for v in audio.get(nome, []) if str(v) not in removidos]
+            if restantes:
+                audio[nome] = restantes
+            elif nome in audio:
+                del audio[nome]
+        if plano["campo"] and plano["valores_campo"]:
+            audio[plano["campo"]] = plano["valores_campo"]
         if source:
             audio["LYRICS_SOURCE"] = [source]
             audio["LYRICS_BILINGUAL"] = ["1" if bilingual else "0"]
@@ -242,14 +373,62 @@ def write_lyrics(
         from mutagen.mp4 import MP4, MP4FreeForm  # noqa: PLC0415
 
         audio = audio if audio is not None else MP4(path)
-        if gravar_principal and (synced or plain):
-            audio["\xa9lyr"] = [synced or plain]
-        if gravar_principal and plain:
-            audio["----:com.apple.iTunes:UNSYNCEDLYRICS"] = [MP4FreeForm(plain.encode("utf-8"))]
+        existentes_campos = {}
+        for atomo, valores in list((audio.tags or {}).items()):
+            if atomo.startswith("----:"):
+                nome = atomo.rsplit(":", 1)[-1].upper()
+                if nome.startswith("LYRICS-") and nome != "LYRICS-TTML":
+                    existentes_campos[nome] = [
+                        bytes(v).decode("utf-8", "replace") for v in valores if bytes(v).strip()
+                    ]
+        principal_atual = next((str(v) for v in (audio.tags or {}).get("\xa9lyr", []) if str(v).strip()), "")
+        plano = _plano_escrita_letra(
+            principal_atual,
+            existentes_campos,
+            synced,
+            campo_traducao,
+            texto_traducao,
+            layout=layout,
+            forcar=forcar,
+            gravar_principal=gravar_principal,
+            language=language,
+            bilingual=bilingual,
+            word_sync=word_sync,
+        )
+        if plano["principal"]:
+            audio["\xa9lyr"] = [plano["principal"]]
+        elif gravar_principal and plain and not synced:
+            audio["\xa9lyr"] = [plain]
+        if plano["remover_unsynced"]:
+            from tidal_dl.letras.layout import tem_sincronia as _tem_sincronia
+
+            atomo_unsynced = "----:com.apple.iTunes:UNSYNCEDLYRICS"
+            ficam = [
+                v
+                for v in (audio.tags or {}).get(atomo_unsynced, [])
+                if _tem_sincronia(bytes(v).decode("utf-8", "replace"))
+            ]
+            if ficam:
+                audio[atomo_unsynced] = ficam
+            elif atomo_unsynced in audio:
+                del audio[atomo_unsynced]
         if ttml:
             audio["----:com.apple.iTunes:LYRICS_TTML"] = [MP4FreeForm(ttml.encode("utf-8"))]
-        if campo_traducao and texto_traducao:
-            audio[f"----:com.apple.iTunes:{campo_traducao}"] = [MP4FreeForm(texto_traducao.encode("utf-8"))]
+        for nome, removidos in plano["remover_campos"].items():
+            atomo = f"----:com.apple.iTunes:{nome}"
+            restantes = [
+                v
+                for v in (audio.tags or {}).get(atomo, [])
+                if bytes(v).decode("utf-8", "replace") not in removidos
+            ]
+            if restantes:
+                audio[atomo] = restantes
+            elif atomo in audio:
+                del audio[atomo]
+        if plano["campo"] and plano["valores_campo"]:
+            audio[f"----:com.apple.iTunes:{plano['campo']}"] = [
+                MP4FreeForm(v.encode("utf-8")) for v in plano["valores_campo"]
+            ]
         if source:
             audio["----:com.apple.iTunes:LYRICS_SOURCE"] = [MP4FreeForm(source.encode("utf-8"))]
             audio["----:com.apple.iTunes:LYRICS_BILINGUAL"] = [MP4FreeForm(b"1" if bilingual else b"0")]
@@ -273,7 +452,34 @@ def write_lyrics(
                 tags = ID3()
             if audio is not None:
                 audio.tags = tags
-        if gravar_principal and (synced or plain):
+        existentes_campos = {}
+        for quadro in tags.getall("TXXX"):
+            nome = str(quadro.desc or "").upper()
+            if nome.startswith("LYRICS-") and nome != "LYRICS-TTML":
+                existentes_campos[nome] = [str(v) for v in quadro.text if str(v).strip()]
+        principal_atual = next(
+            (
+                str(q.text)
+                for q in tags.getall("USLT")
+                if str(q.desc or "") != "UNSYNCEDLYRICS" and str(q.text).strip()
+            ),
+            "",
+        )
+        plano = _plano_escrita_letra(
+            principal_atual,
+            existentes_campos,
+            synced,
+            campo_traducao,
+            texto_traducao,
+            layout=layout,
+            forcar=forcar,
+            gravar_principal=gravar_principal,
+            language=language,
+            bilingual=bilingual,
+            word_sync=word_sync,
+        )
+        texto_principal = plano["principal"] or (plain if gravar_principal and plain and not synced else "")
+        if texto_principal:
             # Só o quadro principal é substituído (mesmo idioma ou
             # mesma fonte na descrição): USLT de outro idioma/fonte é
             # outra versão da letra e fica (devin #180).
@@ -290,27 +496,38 @@ def write_lyrics(
                     encoding=3,
                     lang=idioma_uslt,
                     desc=source or "",
-                    text=synced or plain,
+                    text=texto_principal,
                 )
             )
+        if plano["remover_unsynced"]:
+            from tidal_dl.letras.layout import tem_sincronia as _tem_sincronia
+
+            for quadro in list(tags.getall("TXXX")):
+                if str(quadro.desc or "").upper() == "UNSYNCEDLYRICS":
+                    ficam = [str(v) for v in quadro.text if _tem_sincronia(str(v))]
+                    tags.delall("TXXX:UNSYNCEDLYRICS")
+                    if ficam:
+                        tags.add(TXXX(encoding=3, desc="UNSYNCEDLYRICS", text=ficam))
+            for quadro in list(tags.getall("USLT")):
+                if str(quadro.desc or "") == "UNSYNCEDLYRICS" and not _tem_sincronia(str(quadro.text)):
+                    tags.delall(f"USLT:{quadro.desc}:{quadro.lang}")
         if ttml:
             tags.delall("TXXX:LYRICS_TTML")
             tags.add(TXXX(encoding=3, desc="LYRICS_TTML", text=ttml))
-        if campo_traducao and texto_traducao:
-            tags.delall(f"TXXX:{campo_traducao}")
-            tags.add(TXXX(encoding=3, desc=campo_traducao, text=texto_traducao))
-        if gravar_principal and plain:
-            # Plana à parte, como no FLAC/M4A; sem plana nova o
-            # TXXX:UNSYNCEDLYRICS existente fica (preservado acima, pois
-            # só os USLT foram apagados).
-            tags.delall("TXXX:UNSYNCEDLYRICS")
-            tags.add(
-                TXXX(
-                    encoding=3,
-                    desc="UNSYNCEDLYRICS",
-                    text=plain,
-                )
-            )
+        for nome, removidos in plano["remover_campos"].items():
+            restantes = [
+                str(v)
+                for quadro in tags.getall("TXXX")
+                if str(quadro.desc or "").upper() == nome
+                for v in quadro.text
+                if str(v) not in removidos
+            ]
+            tags.delall(f"TXXX:{nome}")
+            if restantes:
+                tags.add(TXXX(encoding=3, desc=nome, text=restantes))
+        if plano["campo"] and plano["valores_campo"]:
+            tags.delall(f"TXXX:{plano['campo']}")
+            tags.add(TXXX(encoding=3, desc=plano["campo"], text=plano["valores_campo"]))
         if source:
             if lang_tag:
                 tags.delall("TXXX:LYRICS_LANG")
@@ -425,6 +642,9 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
     plana_flag = bool(getattr(args, "no_only_synced_lyrics", False))
     formato = getattr(args, "lyrics_format", None)
     local = getattr(args, "lyrics_location", None)
+    layout_flag = getattr(args, "lyrics_translation_layout", None)
+    separada_flag = bool(getattr(args, "lyrics_separate_translation", False))
+    juntas_flag = bool(getattr(args, "no_lyrics_separate_translation", False))
     ttml_legado = bool(getattr(args, "lyrics_ttml", False))
     word_sync = bool(getattr(args, "lyrics_word_sync", False))
     if (
@@ -435,6 +655,9 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
         and not plana_flag
         and formato is None
         and local is None
+        and layout_flag is None
+        and not separada_flag
+        and not juntas_flag
         and not ttml_legado
         and not word_sync
     ):
@@ -468,6 +691,21 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
         efetivo.lyrics_location = str(local)
     if word_sync:
         efetivo.lyrics_word_sync = True
+    if layout_flag is not None:
+        efetivo.lyrics_translation_layout = str(layout_flag)
+    elif juntas_flag:
+        efetivo.lyrics_translation_layout = "juntas"
+    elif separada_flag:
+        efetivo.lyrics_translation_layout = "separadas"
+    if layout_flag is not None or separada_flag or juntas_flag:
+        resolver = getattr(efetivo, "_resolver_layout_traducao", None)
+        if callable(resolver):
+            resolver()
+        else:
+            from tidal_dl.letras.layout import resolver_layout
+
+            efetivo.lyrics_translation_layout = resolver_layout(efetivo)
+            efetivo.lyrics_separate_translation = efetivo.lyrics_translation_layout == "separadas"
     if hasattr(efetivo, "_letra_sem_destino"):
         efetivo._letra_sem_destino = False
     sincronizar = getattr(efetivo, "sincronizar_destinos_letra", None)
@@ -1164,6 +1402,9 @@ async def cmd_lyrics(
     # Destinos formato x local mandam; booleanos legados só derivam.
     save_lrc = bool(destinos and destinos.lrc_arquivo)
     save_ttml = bool(destinos and destinos.ttml_arquivo)
+    from tidal_dl.letras.layout import resolver_layout as _resolver_layout
+
+    layout = _resolver_layout(settings)
     fallback = bool(getattr(settings, "lyrics_fallback", True))
     only_synced = lyrics.so_sincronizada(settings)
     stats = {
@@ -1632,6 +1873,7 @@ async def cmd_lyrics(
                         texto_traducao=info.texto_traducao,
                         ttml_arquivo=escreve_ttml_arquivo,
                         gravar_principal=bool(destinos.lrc_embutida),
+                        layout=layout,
                     )
                 if save_lrc:
                     lrc_path = os.path.splitext(path)[0] + ".lrc"
@@ -1670,12 +1912,16 @@ async def cmd_lyrics(
                 # sincronizada do provedor (sem --force): não pula.
                 if not lyrics.tem_sincronia(info.lyrics_text):
                     return False
-                if info.lyrics_bilingual and not info.campo_traducao:
+                if layout == "separadas" and info.lyrics_bilingual and not info.campo_traducao:
                     return False
-                # Principal só original (tradução em campo/TTML/
-                # sidecar) não é a intercalada do Neutron: converte.
-                if (info.lyrics_bilingual or info.campo_traducao) and not (
-                    lyrics.principal_bilingue_intercalada(info.lyrics_text)
+                # Juntas: principal só original (tradução em campo/
+                # TTML/sidecar) não é a intercalada do Neutron: converte.
+                # Separadas com campo está completa mesmo se a principal
+                # antiga ainda é intercalada (sem --force não reescreve).
+                if (
+                    layout == "juntas"
+                    and (info.lyrics_bilingual or info.campo_traducao)
+                    and not lyrics.principal_bilingue_intercalada(info.lyrics_text)
                 ):
                     return False
                 # Monolíngue sincronizada sobe p/ bilíngue no idioma
@@ -1814,7 +2060,7 @@ async def cmd_lyrics(
                                     )
                                 )
                             )
-                            if info.lyrics_bilingual and not info.campo_traducao:
+                            if layout == "separadas" and info.lyrics_bilingual and not info.campo_traducao:
                                 faltas.append(bool(local.campo_traducao))
                         if destinos.ttml_embutida and not info.ttml_text:
                             faltas.append(bool(local.ttml))
@@ -2038,7 +2284,8 @@ async def cmd_lyrics(
                             campo = derivado_campo.campo_traducao
                             texto_campo = derivado_campo.texto_traducao
                     escreve_campo = bool(
-                        destinos
+                        layout == "separadas"
+                        and destinos
                         and destinos.lrc_embutida
                         and campo
                         and texto_campo
@@ -2254,7 +2501,67 @@ async def cmd_lyrics(
                             or (marca_ttml and escreve_ttml)
                         )
                     )
-                    if (
+                    migra_layout = bool(
+                        force
+                        and not escreve_embed
+                        and not escreve_lrc
+                        and not escreve_ttml
+                        and info.lyrics_text
+                        and lyrics.tem_sincronia(info.lyrics_text)
+                    )
+                    if migra_layout:
+                        from tidal_dl.letras.layout import prever_migracao_arquivo
+
+                        migra_layout = await executores.rodar(
+                            "scan",
+                            prever_migracao_arquivo,
+                            path,
+                            layout,
+                            word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
+                        )
+                    if migra_layout:
+                        stats["found"] += 1
+                        categorias["destinos"] += 1
+                        if dry:
+                            stats["simulados"] += 1
+                            bloco(
+                                titulo,
+                                index,
+                                "alterado",
+                                f"layout da tradução seria migrado p/ {layout} (--force)",
+                                antes=_descricao_atual(info),
+                            )
+                        else:
+
+                            async def _migrar_layout() -> None:
+                                from tidal_dl.letras.layout import aplicar_layout_arquivo
+
+                                snap = (
+                                    await asyncio.to_thread(diario.snapshot, path)
+                                    if diario is not None
+                                    else None
+                                )
+                                mudou = await asyncio.to_thread(
+                                    aplicar_layout_arquivo,
+                                    path,
+                                    layout,
+                                    forcar=True,
+                                    word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
+                                )
+                                if mudou:
+                                    if diario is not None:
+                                        await asyncio.to_thread(diario.record, snap)
+                                    stats["updated"] += 1
+
+                            await _gravar_sem_cancelar(index, _migrar_layout)
+                            bloco(
+                                titulo,
+                                index,
+                                "alterado",
+                                f"layout da tradução migrado p/ {layout} (--force)",
+                                antes=_descricao_atual(info),
+                            )
+                    elif (
                         (marca_audio or marca_lrc or marca_ttml)
                         and not escreve_embed
                         and not escreve_lrc
@@ -2387,6 +2694,9 @@ async def cmd_lyrics(
                                         ),
                                         ttml_arquivo=bool(escreve_ttml),
                                         gravar_principal=escreve_lrc_embed,
+                                        layout=layout,
+                                        forcar=force,
+                                        word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
                                     )
                                 if escreve_lrc:
                                     lrc_path = os.path.splitext(path)[0] + ".lrc"

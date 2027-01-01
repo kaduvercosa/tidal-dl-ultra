@@ -509,12 +509,12 @@ def test_assistente_pergunta_lixeira_padrao_sim(monkeypatch, capsys):
     from tidal_dl.configuracao.settings import TidalDLSettings
 
     st = TidalDLSettings()
-    fila = iter(["", "", "", "", "", "", "", ""])
+    fila = iter(["", "", "", "", "", "", "", "", ""])
     monkeypatch.setattr(builtins, "input", lambda prompt="": next(fila))
     assistente._etapa_preferencias(st)
     assert "Limpar a lixeira do iOS automaticamente" in capsys.readouterr().out
     assert st.trash_auto_clean is True
-    fila = iter(["", "", "", "", "", "n", "", ""])
+    fila = iter(["", "", "", "", "", "", "n", "", ""])
     monkeypatch.setattr(builtins, "input", lambda prompt="": next(fila))
     assistente._etapa_preferencias(st)
     assert st.trash_auto_clean is False

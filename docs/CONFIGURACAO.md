@@ -40,6 +40,8 @@ Onde ver/editar: `tidal-dl config show`, `config get CHAVE`, `config set CHAVE V
 | `lyrics_format` | `lrc` | formato da letra: lrc, ttml ou ambos | comuns (ultra-core) |
 | `lyrics_location` | `embutida` | local da letra: embutida, arquivo ou ambos | comuns (ultra-core) |
 | `lyrics_providers` | `` | ordem/filtro dos provedores de letra da cascata (vazio = padrão) | comuns (ultra-core) |
+| `lyrics_separate_translation` | `false` | compatibilidade: true = lyrics_translation_layout separadas, false = juntas; com as duas chaves, o layout vence | extras do tidal |
+| `lyrics_translation_layout` | `juntas` | tradução juntas na principal (padrão de fato dos players, mesmo timestamp, sem campo duplicado) ou separadas em LYRICS-<LANG> (opt-in: nenhum player comum lê o campo, tradução invisível na maioria) | extras do tidal |
 | `lyrics_translation_lang` | `pt-BR` | idioma-alvo da tradução da letra (padrão pt-BR quando ausente; explícita preservada, vazio = sem tradução) | extras do tidal |
 | `lyrics_ttml` | `false` | legada: migra para lyrics_format/lyrics_location=ambos | comuns (ultra-core) |
 | `lyrics_word_sync` | `false` | sincronização por palavra/letra; false = LRC linha por linha (Neutron) | comuns (ultra-core) |
