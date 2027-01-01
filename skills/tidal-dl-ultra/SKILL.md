@@ -121,6 +121,14 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   linha no padrão (`lyrics_word_sync=false` remove `<mm:ss.xx>`); campo/TTML/
   sidecar convertem localmente, monolíngue sobe bilíngue, `--force` pareia
   timestamps diferentes por ordem inequívoca, `ttml`/`ambos` preservados.
+- **Layout da tradução:** `lyrics_translation_layout=juntas` padrão (principal
+  bilíngue, sem `LYRICS-<LANG>` duplicado; padrão de fato dos players) ou
+  `separadas` opt-in (original + campo; nenhum player comum lê o campo,
+  tradução invisível na maioria). Compat `lyrics_separate_translation`,
+  layout vence. Sidecar `.lrc` juntas nos dois, TTML bilíngue próprio.
+  `--force` migra com prova exata preservando alternativa/outro idioma/
+  multivalor/word-sync só no campo; sem force não reescreve. Sem
+  `UNSYNCEDLYRICS` novo; plano existente só sai com substituta sincronizada.
 - **Prioridade PT (master não lançada):** `lyrics_translation_lang` ausente
   = `pt-BR` (explícita preservada); hierarquia alvo humana > alvo
   automática opt-in > EN humana > monolíngue, com cascata reserva EN fora

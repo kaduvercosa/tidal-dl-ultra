@@ -1121,6 +1121,9 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
         # Padrão só sincronizada: plana existente fica como está, mas
         # não vira TTML/campo/sidecar novo sem tempos.
         return {}, []
+    from tidal_dl.letras.layout import resolver_layout
+
+    layout = resolver_layout(settings)
     novas: dict[str, Any] = {}
     idioma_antes = next((v for v in antes.get("LYRICS_LANG", []) if str(v).strip()), "")
     if idioma and idioma != "unknown" and idioma != idioma_antes:
@@ -1128,6 +1131,7 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
         # relê LYRICS_LANG do arquivo p/ [la:] do .lrc e xml:lang.
         novas["LYRICS_LANG"] = idioma
     campo = campo_existente
+    texto_juntas = principal
     if destinos.lrc_embutida and estruturada.sincronizada:
         from tidal_dl.letras.lyrics import (
             principal_bilingue_intercalada,
@@ -1138,12 +1142,26 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
         texto_principal = texto_principal_lrc(estruturada)
         if not getattr(settings, "lyrics_word_sync", False):
             texto_principal = remover_sincronia_palavra(texto_principal)
+        texto_juntas = texto_principal
+        if layout == "separadas" and estruturada.bilingue:
+            from tidal_dl.letras.layout import separar_principal
+
+            separado = separar_principal(texto_principal, estruturada.texto_traducao() or "")
+            if separado:
+                texto_principal = separado[0]
         if texto_principal and (
             not principal
             or (
-                estruturada.bilingue
-                and principal_bilingue_intercalada(texto_principal)
+                layout == "juntas"
+                and estruturada.bilingue
+                and principal_bilingue_intercalada(texto_juntas)
                 and not principal_bilingue_intercalada(principal)
+            )
+            or (
+                layout == "separadas"
+                and estruturada.bilingue
+                and campo is None
+                and principal_bilingue_intercalada(principal)
             )
             or (
                 not getattr(settings, "lyrics_word_sync", False)
@@ -1163,7 +1181,7 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
     if destinos.ttml_embutida and not ttml_embutido:
         novas["LYRICS_TTML"] = renderizar_ttml(estruturada)
         ttml_embutido = True
-    if destinos.lrc_embutida and campo is None:
+    if layout == "separadas" and destinos.lrc_embutida and campo is None:
         texto_traducao = estruturada.texto_traducao()
         campo_novo = estruturada.campo_traducao
         if campo_novo and texto_traducao:
@@ -1185,7 +1203,7 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
                 tem_sincronia_palavra,
             )
 
-            principal_final = novas.get("LYRICS") or principal
+            principal_final = texto_juntas if layout == "separadas" else (novas.get("LYRICS") or principal)
             if (
                 tipo != "automatica"
                 and sidecar_lrc.lstrip().startswith("[by:")
@@ -1203,6 +1221,52 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
                 )
             ):
                 sidecars.append(".lrc: completado")
+    principais_multi = [v for v in antes.get("LYRICS", []) if str(v).strip()]
+    if (
+        getattr(settings, "force_tags_layout", False)
+        and destinos.lrc_embutida
+        and principal
+        and len(principais_multi) == 1
+    ):
+        # --force migra o layout existente com prova exata (duplicata
+        # sai nas juntas; tradução sai da principal nas separadas),
+        # preservando alternativa/outro idioma/multivalor. Lista
+        # vazia = remoção (quem chama põe no conjunto remover).
+        from tidal_dl.letras.layout import _campo_novo_de_idioma, _plano_migracao, tem_sincronia
+
+        campos_multi = {
+            chave: [str(v) for v in valores if str(v).strip()]
+            for chave, valores in antes.items()
+            if eh_campo_traducao(chave) and any(str(v).strip() for v in valores)
+        }
+        bilingue_antes = next((v for v in antes.get("LYRICS_BILINGUAL", []) if str(v).strip()), "") in (
+            "1",
+            "true",
+            "True",
+        )
+        nova_principal, finais = _plano_migracao(
+            principal,
+            campos_multi,
+            layout,
+            word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
+            campo_novo=_campo_novo_de_idioma(idioma, bilingue_antes),
+        )
+        if nova_principal and nova_principal != principal:
+            novas["LYRICS"] = nova_principal
+        for nome_campo, valores_finais in finais.items():
+            if valores_finais != campos_multi.get(nome_campo, []):
+                novas[nome_campo] = valores_finais
+                if valores_finais:
+                    campo = nome_campo
+                elif campo == nome_campo:
+                    campo = None
+        from tidal_dl.letras.layout import _unsynced_sai
+
+        unsynced_antes = [str(v) for v in antes.get("UNSYNCEDLYRICS", []) if str(v).strip()]
+        if unsynced_antes:
+            ficam_unsynced = _unsynced_sai(novas.get("LYRICS") or principal, unsynced_antes)
+            if ficam_unsynced != unsynced_antes:
+                novas["UNSYNCEDLYRICS"] = ficam_unsynced
     fonte = letra_comentario.source_from_comment(comentario) or next(
         (v for v in antes.get("LYRICS_SOURCE", []) if str(v).strip()), ""
     )
@@ -1221,7 +1285,7 @@ def _prever_derivados_letra(path: str, antes: dict, dicionario: dict, settings: 
             language=idioma,
             bilingual=bilingue,
             traducao_automatica=tipo == "automatica",
-            campo_traducao=campo or "",
+            campo_traducao=(campo or "") if layout == "separadas" or campo_existente else "",
             ttml_embutido=ttml_embutido,
             ttml_arquivo=ttml_presente,
         )
@@ -1249,7 +1313,58 @@ def _aplicar_derivados(path: str, settings: Any) -> None:
 
     sidecar = os.path.splitext(path)[0] + ".ttml"
     existia = os.path.isfile(sidecar)
-    aplicar_derivados_letra(path, formato=destinos.formato, local=destinos.local)
+    from tidal_dl.letras.layout import aplicar_layout_arquivo, resolver_layout
+
+    layout = resolver_layout(settings)
+    antes_principal = ""
+    antes_campos: set[str] = set()
+    try:
+        from ultra_core.tags import ler_tags as _ler_antes
+
+        _antes = _ler_antes(path)
+        antes_principal = next((v for v in _antes.get("LYRICS", []) if str(v).strip()), "")
+        antes_campos = {
+            str(k).upper()
+            for k, valores in _antes.items()
+            if str(k).upper().startswith("LYRICS-")
+            and str(k).upper() != "LYRICS-TTML"
+            and any(str(v).strip() for v in valores)
+        }
+    except Exception:
+        pass
+    try:
+        aplicar_derivados_letra(  # type: ignore[call-arg]
+            path,
+            formato=destinos.formato,
+            local=destinos.local,
+            lyrics_translation_layout=layout,
+        )
+    except TypeError:  # núcleo sem layout: limpeza abaixo aplica
+        aplicar_derivados_letra(path, formato=destinos.formato, local=destinos.local)
+    # Núcleo antigo grava campo acompanhando (juntas) ou intercala a
+    # principal (separadas): só desfaz/migra o que esta operação criou
+    # ou completou, sem reescrever estado antigo sem --force.
+    try:
+        from ultra_core.tags import ler_tags as _ler_depois
+
+        _depois = _ler_depois(path)
+        depois_principal = next((v for v in _depois.get("LYRICS", []) if str(v).strip()), "")
+        depois_campos = {
+            str(k).upper()
+            for k, valores in _depois.items()
+            if str(k).upper().startswith("LYRICS-")
+            and str(k).upper() != "LYRICS-TTML"
+            and any(str(v).strip() for v in valores)
+        }
+        if depois_campos - antes_campos or depois_principal != antes_principal:
+            aplicar_layout_arquivo(
+                path,
+                layout,
+                forcar=True,
+                word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
+            )
+    except Exception:
+        pass
     if destinos.lrc_arquivo:
         # Sidecar .lrc existente monolíngue/com word-sync sobe p/ a
         # principal intercalada linha por linha (o núcleo só acrescenta
@@ -1267,6 +1382,16 @@ def _aplicar_derivados(path: str, settings: Any) -> None:
 
             tags = ler_tags(path)
             principal = next((v for v in tags.get("LYRICS", []) if str(v).strip()), "")
+            # Sidecar .lrc é arquivo único: juntas nos dois layouts.
+            if layout == "separadas" and principal:
+                from tidal_dl.letras.layout import juntar_principal
+
+                for _chave, _valores in tags.items():
+                    if str(_chave).upper().startswith("LYRICS-") and _valores:
+                        juntas = juntar_principal(principal, str(_valores[0]))
+                        if juntas:
+                            principal = juntas
+                        break
             caminho_lrc = os.path.splitext(path)[0] + ".lrc"
             atual = ""
             if os.path.isfile(caminho_lrc):
@@ -1602,7 +1727,12 @@ def processar_arquivo(
         recuperar_erros=replaygain_tolerante,
     )
     derivados, sidecars = _prever_derivados_letra(path, antes, dicionario, settings)
-    dicionario.update(derivados)
+    for chave_derivada, valor_derivado in derivados.items():
+        if valor_derivado == []:
+            remover = remover | {chave_derivada}
+            dicionario.pop(chave_derivada, None)
+        else:
+            dicionario[chave_derivada] = valor_derivado
     mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings)
     diffs = _diffs(antes, dicionario, ext, remover, settings=settings)
     _acrescentar_legado_ordenacao(mudancas, diffs, representacoes, dicionario, remover, settings)
@@ -2517,7 +2647,14 @@ async def _processar_com_api(
         derivados, sidecars = await _prever_derivados_letra_async(path, antes, dicionario, settings)
         # Derivado só acrescenta o que falta; não sobrescreve a API.
         for chave, valor in derivados.items():
-            if chave in ("COMMENT", "LYRICS_LANG") or chave not in dicionario:
+            if valor == []:
+                remover = frozenset(remover) | {chave}
+                dicionario.pop(chave, None)
+            elif (
+                chave in ("COMMENT", "LYRICS_LANG", "LYRICS")
+                or chave not in dicionario
+                or (getattr(settings, "force_tags_layout", False) and chave.startswith("LYRICS-"))
+            ):
                 dicionario[chave] = valor
     mudancas = _mudancas(antes, dicionario, ext, remover, settings=settings)
     diffs = _diffs(antes, dicionario, ext, remover, settings=settings)
@@ -2716,6 +2853,16 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
         efetivo.lyrics_format = str(args.lyrics_format)
     if getattr(args, "lyrics_location", None) is not None:
         efetivo.lyrics_location = str(args.lyrics_location)
+    if getattr(args, "lyrics_translation_layout", None) is not None:
+        efetivo.lyrics_translation_layout = str(args.lyrics_translation_layout)
+    elif getattr(args, "no_lyrics_separate_translation", False):
+        efetivo.lyrics_translation_layout = "juntas"
+    elif getattr(args, "lyrics_separate_translation", False):
+        efetivo.lyrics_translation_layout = "separadas"
+    object.__setattr__(efetivo, "force_tags_layout", bool(getattr(args, "force_tags", False)))
+    resolver = getattr(efetivo, "_resolver_layout_traducao", None)
+    if callable(resolver):
+        resolver()
     if hasattr(efetivo, "_letra_sem_destino"):
         efetivo._letra_sem_destino = False
     sincronizar = getattr(efetivo, "sincronizar_destinos_letra", None)

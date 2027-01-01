@@ -148,6 +148,7 @@ def test_write_lyrics_ttml_campo_e_vazio_nao_apaga(tmp_path, criador, nome):
         campo_traducao=resultado.campo_traducao,
         texto_traducao=resultado.texto_traducao,
         ttml_arquivo=True,
+        layout="separadas",
     )
     lidas = ler_tags(path, vocabulario_tidal())
     assert lidas["LYRICS_TTML"] and "olá" in lidas["LYRICS_TTML"][0]
@@ -222,7 +223,9 @@ def test_lyrics_retroativo_ambos_ambos_e_idempotente(tmp_path, monkeypatch):
     assert rc == 0
     assert (tmp_path / "a.lrc").is_file() and (tmp_path / "a.ttml").is_file()
     lidas = ler_tags(path, vocabulario_tidal())
-    assert lidas["LYRICS_TTML"] and lidas["LYRICS-PT"]
+    # Juntas (padrão): principal bilíngue sem campo duplicado.
+    assert lidas["LYRICS_TTML"] and "LYRICS-PT" not in lidas
+    assert "[00:01.000]olá" in lidas["LYRICS"][0]
     # Segunda execução: destinos completos, pula sem --force.
     rc = asyncio.run(
         cmd_lyrics(
@@ -260,7 +263,7 @@ def test_tags_retroativo_derivados_dry_run_e_real(tmp_path):
     assert real.gravado
     assert (tmp_path / "a.lrc").is_file() and (tmp_path / "a.ttml").is_file()
     lidas = ler_tags(path, vocabulario_tidal())
-    assert lidas["LYRICS_TTML"] and "olá" in lidas["LYRICS-PT"][0]
+    assert lidas["LYRICS_TTML"] and "LYRICS-PT" not in lidas
     # Idempotente: segunda vez sem mudança de derivado.
     de_novo = processar_arquivo(path, dry_run=True, settings=settings)
     assert not any(".ttml" in m or "LYRICS_TTML" in m for m in de_novo.mudancas)

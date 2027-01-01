@@ -661,6 +661,15 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
     },
     {
         "grupo": "Tags, letras e capas",
+        "rotulo": "Tradução juntas ou separadas",
+        "chave": "lyrics_translation_layout",
+        "opcoes": (
+            ("juntas", "Juntas na principal (padrão)"),
+            ("separadas", "Separadas (player não lê o campo)"),
+        ),
+    },
+    {
+        "grupo": "Tags, letras e capas",
         "rotulo": "Tradução automática (Google Tradutor web não oficial; "
         "linhas da letra enviadas ao Google, só sem tradução humana)",
         "chave": "lyrics_auto_translation",
@@ -846,6 +855,14 @@ def _gravar_preferencias(cfg_file: str, pendentes: dict[str, str]) -> str | None
             valor = pendentes[chave]
             validar_valor(chave, valor, extras=CHAVES_EXTRAS)
             texto, _ = definir_no_texto(texto, secao, chave, valor, criar=True)
+            if chave == "lyrics_translation_layout":
+                texto, _ = definir_no_texto(
+                    texto,
+                    secao,
+                    "lyrics_separate_translation",
+                    "true" if valor == "separadas" else "false",
+                    criar=True,
+                )
         gravar_texto(cfg_file, texto)
     except (ErroConfig, OSError, configparser.Error) as exc:
         return str(exc)
@@ -1030,6 +1047,26 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
                 criar=bool(getattr(args, "nova", False)),
                 extras=CHAVES_EXTRAS,
             )
+            # Layout e compat sempre consistentes via CLI: quem seta um
+            # sincroniza o outro (edição manual conflitante: layout vence).
+            if chave.lower() == "lyrics_translation_layout":
+                definir(
+                    cfg_file,
+                    SECTION,
+                    "lyrics_separate_translation",
+                    "true" if valor.strip().lower() == "separadas" else "false",
+                    criar=True,
+                    extras=CHAVES_EXTRAS,
+                )
+            elif chave.lower() == "lyrics_separate_translation":
+                definir(
+                    cfg_file,
+                    SECTION,
+                    "lyrics_translation_layout",
+                    "separadas" if valor.strip().lower() in ("true", "1", "yes", "sim", "on") else "juntas",
+                    criar=True,
+                    extras=CHAVES_EXTRAS,
+                )
             if chave.lower() == "accent_color":
                 # Painel já na cor nova: o usuário vê o accent aplicado.
                 ui.configure(accent=valor)
@@ -1043,7 +1080,33 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
         if acao == "completar":
             # Canônico (igual ao qobuz): painel/JSON com o que entrou,
             # sem alterar nenhuma opção que já existia.
-            acrescentadas = completar(cfg_file, SECTION, extras=CHAVES_EXTRAS)
+            # Completar não cria a armadilha layout=juntas por cima de
+            # compat true já gravada, nem grava a compat à toa: entra
+            # só o layout (derivado da compat quando ela já existe).
+            import configparser as _cp
+
+            _cfg_atual = _cp.ConfigParser(interpolation=None)
+            _cfg_atual.read(cfg_file, encoding="utf-8")
+            _secao_atual = SECTION if _cfg_atual.has_section(SECTION) else "DEFAULT"
+            _tem_layout = _cfg_atual.has_option(_secao_atual, "lyrics_translation_layout")
+            _tem_compat = _cfg_atual.has_option(_secao_atual, "lyrics_separate_translation")
+            _extras_completar = tuple(c for c in CHAVES_EXTRAS if c.nome != "lyrics_separate_translation")
+            if _tem_compat and not _tem_layout:
+                _extras_completar = tuple(
+                    c for c in _extras_completar if c.nome != "lyrics_translation_layout"
+                )
+            acrescentadas = completar(cfg_file, SECTION, extras=_extras_completar)
+            if _tem_compat and not _tem_layout:
+                _compat = _cfg_atual.get(_secao_atual, "lyrics_separate_translation")
+                definir(
+                    cfg_file,
+                    SECTION,
+                    "lyrics_translation_layout",
+                    "separadas" if _compat.strip().lower() in ("true", "1", "yes", "sim", "on") else "juntas",
+                    criar=True,
+                    extras=CHAVES_EXTRAS,
+                )
+                acrescentadas = list(acrescentadas) + ["lyrics_translation_layout"]
             # Regra absoluta: false antigo é corrigido p/ true.
             try:
                 if str(
@@ -1056,6 +1119,10 @@ def _cmd_config_acao(args, paths: dict) -> int | None:
 
             _tabela = tabela_completa(CHAVES_EXTRAS)
             novas = {chave: (_tabela[chave].padrao or "") for chave in acrescentadas if chave in _tabela}
+            if _tem_compat and not _tem_layout and "lyrics_translation_layout" in novas:
+                novas["lyrics_translation_layout"] = (
+                    "separadas" if _compat.strip().lower() in ("true", "1", "yes", "sim", "on") else "juntas"
+                )
             if getattr(args, "json", False):
                 ui.emit_json(
                     {
@@ -1271,6 +1338,12 @@ def _sem_herdadas_conflitantes(herdadas: list[str], flags_item: list[str]) -> li
             return "only-synced"
         if nome in ("--lyrics-auto-translation", "--no-lyrics-auto-translation"):
             return "auto-translation"
+        if nome in (
+            "--lyrics-translation-layout",
+            "--lyrics-separate-translation",
+            "--no-lyrics-separate-translation",
+        ):
+            return "lyrics-layout"
         return ""
 
     definidos = {grupo(str(flag).partition("=")[0]) for flag in flags_item} - {""}

@@ -368,22 +368,15 @@ def _mp3_minimo(caminho):
     return str(caminho)
 
 
-def test_lyrics_mp3_guarda_plana_e_preserva_frame(tmp_path):
+def test_lyrics_mp3_nao_grava_plana_nova_e_remove_velha_com_substituta(tmp_path):
     from mutagen.id3 import ID3
 
-    path = _mp3_minimo(tmp_path / "faixa.mp3")
-    write_lyrics(path, "plana nova", "[00:02.00] nova", source="Tidal")
+    path = _mp3_minimo(tmp_path / "faixa.mp3")  # TXXX UNSYNCEDLYRICS "plana velha"
+    write_lyrics(path, "plana nova", "[00:02.00] plana velha", source="Tidal")
     tags = ID3(path)
-    assert str(tags.getall("USLT")[0].text) == "[00:02.00] nova"
+    assert str(tags.getall("USLT")[0].text) == "[00:02.00] plana velha"
     plana = [f for f in tags.getall("TXXX") if f.desc == "UNSYNCEDLYRICS"]
-    assert [str(f.text[0]) for f in plana] == ["plana nova"]
-
-    # Só sincronizada nova: a plana guardada não é apagada.
-    write_lyrics(path, "", "[00:03.00] outra", source="Tidal")
-    tags = ID3(path)
-    assert str(tags.getall("USLT")[0].text) == "[00:03.00] outra"
-    plana = [f for f in tags.getall("TXXX") if f.desc == "UNSYNCEDLYRICS"]
-    assert [str(f.text[0]) for f in plana] == ["plana nova"]
+    assert plana == []  # nova não grava; velha sai coberta pela substituta sincronizada
 
 
 def test_lyrics_mp3_le_plana_guardada(tmp_path):

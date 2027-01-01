@@ -116,7 +116,6 @@ def test_contrato_chaves_e_formato_do_album_ficticio():
         "LABEL",
         "BPM",
         "LYRICS",
-        "UNSYNCEDLYRICS",
         "LYRICS_SOURCE",
         "LYRICS_LANG",
         "LYRICS_BILINGUAL",

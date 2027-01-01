@@ -769,8 +769,11 @@ def build_tags(
     sincronia de graça. ANTES só a versão plana ia pra tag, mesmo quando uma
     versão sincronizada estava disponível (o ``.lrc`` avulso continua sendo
     a fonte "oficial" de sincronia pra quem prefere isso a um tag).
-    ``UNSYNCEDLYRICS`` guarda sempre a versão plana à parte, pros players/
-    taggers que procuram especificamente por ela.
+    ``UNSYNCEDLYRICS`` novo não é gravado (só sincronizada entra; o
+    existente plano sai na gravação quando há substituta sincronizada).
+    Layout da tradução: juntas (padrão) grava só a principal bilíngue
+    intercalada, sem campo duplicado; separadas (opt-in, player comum
+    não lê ``LYRICS-<LANG>``) grava original + campo.
     """
     # stream=None é o --tag-only: sem baixar o áudio não há manifesto;
     # replay gain vem da faixa e o COMMENT existente é preservado
@@ -814,6 +817,25 @@ def build_tags(
         corrigido = idioma_real(lyrics_synced or lyrics, idioma, bilingue=lyrics_bilingual)
         idioma = "" if corrigido == "unknown" else corrigido
     tem_letra = bool(lyrics_synced or lyrics or lyrics_ttml)
+    # Layout na fronteira: resultado interno é juntas; aqui vira o
+    # que grava (juntas sem campo, separadas original + campo).
+    if lyrics_synced and lyrics_texto_traducao:
+        from types import SimpleNamespace
+
+        from tidal_dl.letras.layout import aplicar_layout_resultado, resolver_layout
+
+        _layout_resultado = SimpleNamespace(
+            lrc=lyrics_synced,
+            plain=lyrics,
+            campo_traducao=lyrics_campo_traducao,
+            texto_traducao=lyrics_texto_traducao,
+            bilingual=lyrics_bilingual,
+            language=lyrics_language,
+        )
+        aplicar_layout_resultado(_layout_resultado, resolver_layout(settings))
+        lyrics_synced = _layout_resultado.lrc
+        lyrics_campo_traducao = _layout_resultado.campo_traducao
+        lyrics_texto_traducao = _layout_resultado.texto_traducao
 
     def ligado(nome: str) -> bool:
         """True se o toggle --no-<nome>-tag NÃO foi pedido."""
@@ -867,10 +889,8 @@ def build_tags(
         else None,
         "BPM": track.bpm,
         "LYRICS": lyrics_synced or lyrics or None,
-        "UNSYNCEDLYRICS": lyrics or None,
-        # TTML embutido e campo só da tradução: destinos independentes
-        # da principal intercalada (que continua em LYRICS, timestamps
-        # iguais). Vazio nunca apaga o existente (preservação do núcleo).
+        # TTML embutido segue a matriz; campo só nas separadas.
+        # Vazio nunca apaga o existente (preservação do núcleo).
         "LYRICS_TTML": lyrics_ttml or None,
         # Origem/idioma/bilinguismo da letra, como o núcleo grava no qobuz
         # (LYRICS_SOURCE/LANG/BILINGUAL; bilíngue sempre 1/0 quando há
@@ -1147,6 +1167,26 @@ def _gravar_download(
     gravar_tags_com_ordenacao(
         path, tags, capa=cover, opcoes=_opcoes_download(tags, settings), vocabulario=vocabulario_tidal()
     )
+    # UNSYNCED plano existente sai com substituta sincronizada segura;
+    # campo duplicado antigo só sai com --force (layout juntas).
+    try:
+        from tidal_dl.letras.layout import (
+            aplicar_layout_arquivo,
+            resolver_layout,
+            tem_sincronia,
+        )
+
+        principal = tags.get("LYRICS")
+        principal_texto = principal[0] if isinstance(principal, (list, tuple)) and principal else principal
+        aplicar_layout_arquivo(
+            path,
+            resolver_layout(settings),
+            forcar=bool(getattr(settings, "force_download", False)),
+            word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
+            remover_unsynced_com_substituta=bool(principal_texto and tem_sincronia(principal_texto)),
+        )
+    except Exception:
+        logger.debug("Layout/UNSYNCED não aplicado em %s", path, exc_info=True)
     from tidal_dl.tags.comentario import restaurar_excedentes
 
     restaurar_excedentes(path, tags.get("COMMENT"), remover_link_tags=remover)
