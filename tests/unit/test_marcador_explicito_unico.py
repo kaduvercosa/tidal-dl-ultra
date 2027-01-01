@@ -559,3 +559,85 @@ def test_falha_reapontar_preserva_playlist_e_nome(tmp_path, monkeypatch):
     assert (tmp_path / "01. Song.flac").is_file()
     assert not (tmp_path / "01. Song 🅴.flac").exists()
     assert (tmp_path / "lista.m3u8").read_text(encoding="utf-8") == original
+
+
+def test_duas_playlists_falha_numa_reverte_outra(tmp_path, monkeypatch):
+    from tidal_dl.tags import tags_cmd as tags_mod
+
+    _flac(
+        tmp_path / "01. Song.flac",
+        {"TITLE": "Song", "ARTIST": "Ana", "ALBUM": "Alb", "RATING": "Explicit"},
+    )
+    original = "#EXTM3U\n01. Song.flac\n"
+    (tmp_path / "a.m3u8").write_text(original, encoding="utf-8")
+    (tmp_path / "b.m3u8").write_text(original, encoding="utf-8")
+    real_replace = os.replace
+
+    def replace_falha(origem, destino):
+        if str(destino).endswith("b.m3u8"):
+            raise OSError("sem espaço")
+        return real_replace(origem, destino)
+
+    monkeypatch.setattr(tags_mod.os, "replace", replace_falha)
+    destino, motivo, _rel, _playlists = tags_mod._renomear_marcador_tags(
+        str(tmp_path / "01. Song.flac"), True, dry_run=False
+    )
+    assert not destino and "desfeita" in motivo
+    assert (tmp_path / "01. Song.flac").is_file()
+    # A já publicada voltou ao original: nenhuma referência quebrada.
+    assert (tmp_path / "a.m3u8").read_text(encoding="utf-8") == original
+    assert (tmp_path / "b.m3u8").read_text(encoding="utf-8") == original
+
+
+@pytest.mark.skipif(os.name != "posix", reason="modo POSIX")
+def test_playlist_preserva_modo_no_reapontar_e_undo(tmp_path):
+    import stat as stat_mod
+
+    raiz = tmp_path / "musica"
+    raiz.mkdir()
+    _flac(raiz / "01. Song.flac", {"TITLE": "Song", "ARTIST": "Ana", "ALBUM": "Alb", "RATING": "Explicit"})
+    lista = raiz / "lista.m3u8"
+    lista.write_text("#EXTM3U\n01. Song.flac\n", encoding="utf-8")
+    os.chmod(lista, 0o664)
+    asyncio.run(
+        cmd_tags(
+            _args_tags_offline(raiz),
+            directory=str(raiz),
+            settings=TidalDLSettings(),
+            journal_base=str(tmp_path / "cfg"),
+        )
+    )
+    assert stat_mod.S_IMODE(os.stat(lista).st_mode) == 0o664
+    resultado = undo(str(tmp_path / "cfg"), "tags")
+    assert resultado and resultado["restored"] == 1
+    assert stat_mod.S_IMODE(os.stat(lista).st_mode) == 0o664
+
+
+def test_undo_sem_preparar_playlist_nao_toca_nada(tmp_path, monkeypatch):
+    from tidal_dl.auxiliares import marcador_explicito as marcador_mod
+
+    raiz = tmp_path / "musica"
+    raiz.mkdir()
+    _flac(raiz / "01. Song.flac", {"TITLE": "Song", "ARTIST": "Ana", "ALBUM": "Alb", "RATING": "Explicit"})
+    (raiz / "lista.m3u8").write_text("#EXTM3U\n01. Song.flac\n", encoding="utf-8")
+    asyncio.run(
+        cmd_tags(
+            _args_tags_offline(raiz),
+            directory=str(raiz),
+            settings=TidalDLSettings(),
+            journal_base=str(tmp_path / "cfg"),
+        )
+    )
+    renomeado = raiz / "01. Song 🅴.flac"
+    assert renomeado.is_file()
+
+    def preparar_falha(caminho, conteudo):
+        raise OSError("pasta sem escrita")
+
+    monkeypatch.setattr(marcador_mod, "preparar_temporario", preparar_falha)
+    resultado = undo(str(tmp_path / "cfg"), "tags")
+    assert resultado and resultado["errors"] == 1 and resultado["restored"] == 0
+    # Nada tocado: nome e tags seguem os do tags, retry continua válido.
+    assert renomeado.is_file() and not (raiz / "01. Song.flac").exists()
+    assert ler_tags(str(renomeado), vocabulario_tidal())["TITLE"] == ["Song 🅴"]
+    assert "01. Song 🅴.flac" in (raiz / "lista.m3u8").read_text(encoding="utf-8")

@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import os
 import re
+import stat
+import tempfile
 import unicodedata
 from typing import Any, Mapping, Optional
 
@@ -297,12 +299,51 @@ def normalizar_isrc(valor: Any) -> str:
     return "".join(ch for ch in str(valor or "") if ch.isalnum()).upper()
 
 
+def preparar_temporario(caminho: str, conteudo: bytes) -> str:
+    """Grava ``conteudo`` em temporário na pasta de ``caminho``.
+
+    Preserva o modo (permissões) do arquivo original: playlist
+    compartilhada não perde leitura dos outros ao ser substituída.
+    Devolve o caminho do temporário; publicar é ``os.replace``.
+    """
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(caminho) or ".", prefix=".~ultra_", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(conteudo)
+        try:
+            os.chmod(tmp, stat.S_IMODE(os.stat(caminho).st_mode))
+        except OSError:
+            pass  # sem modo p/ preservar (ex.: Windows): segue
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    return tmp
+
+
+def gravar_atomico(caminho: str, conteudo: bytes) -> None:
+    """Substitui ``caminho`` sem truncar: temporário + replace."""
+    tmp = preparar_temporario(caminho, conteudo)
+    try:
+        os.replace(tmp, caminho)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
 __all__ = [
     "MARCADOR",
     "caminho_com_marcador",
     "evidencia_explicita",
+    "gravar_atomico",
     "mesmo_stem_sem_marcador",
     "normalizar_isrc",
+    "preparar_temporario",
     "renomear_para_destino",
     "renomear_so_marcador",
     "sem_marcador_final",

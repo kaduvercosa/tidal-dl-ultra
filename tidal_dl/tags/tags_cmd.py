@@ -132,7 +132,6 @@ import math
 import os
 import re
 import sys
-import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -143,7 +142,8 @@ from tidal_dl.api.genre_lookup import GenreLookup, generos_validos
 from tidal_dl.auxiliares import executores
 from tidal_dl.auxiliares.marcador_explicito import (
     evidencia_explicita,
-    renomear_para_destino,
+    gravar_atomico,
+    preparar_temporario,
     renomear_so_marcador,
     titulo_com_marcador,
 )
@@ -1428,61 +1428,74 @@ def _playlists_que_apontam(path: str) -> list[tuple[str, bytes]]:
     return achadas
 
 
+class _FalhaReapontar(OSError):
+    """Reapontar falhou; ``reapontadas`` = publicadas sem reversão."""
+
+    def __init__(self, mensagem: str, reapontadas: list) -> None:
+        super().__init__(mensagem)
+        self.reapontadas = reapontadas
+
+
 def _reapontar_playlists(
     playlists: list[tuple[str, bytes]], path: str, destino: str
 ) -> list[tuple[str, bytes, bytes]]:
     """Troca o nome antigo pelo novo nas linhas que apontam p/ ele.
 
-    Devolve ``[(playlist, antes, depois)]`` p/ o diário: o undo só
-    restaura o conteúdo inteiro se a playlist não mudou desde então.
+    Duas fases: prepara os temporários de TODAS (modo preservado) e
+    só então publica. Falha no meio reverte as já publicadas com os
+    bytes originais; o que não der p/ reverter vai em
+    ``_FalhaReapontar.reapontadas`` p/ o diário. Devolve
+    ``[(playlist, antes, depois)]``.
     """
     nome_novo = os.path.basename(destino)
     alvo = os.path.abspath(path)
-    resultado: list[tuple[str, bytes, bytes]] = []
-    falhas: list[str] = []
-    for caminho, conteudo in playlists:
-        if os.path.islink(caminho):
-            continue
-        texto = conteudo.decode("utf-8", "surrogateescape")
-        pasta_playlist = os.path.dirname(caminho)
-        linhas: list[str] = []
-        for linha in texto.splitlines(keepends=True):
-            corpo = linha.rstrip("\r\n")
-            fim = linha[len(corpo) :]
-            referencia = corpo.strip()
-            if _referencia_resolve(referencia, pasta_playlist, alvo):
-                normalizada = referencia.replace("\\", "/")
-                pai = os.path.dirname(normalizada)
-                prefixo = corpo[: len(corpo) - len(corpo.lstrip())]
-                novo_ref = f"{pai}/{nome_novo}" if pai else nome_novo
-                linha = f"{prefixo}{novo_ref}{fim}"
-            linhas.append(linha)
-        depois = "".join(linhas).encode("utf-8", "surrogateescape")
-        # Atômico: temporário na mesma pasta + replace. Falha de
-        # escrita nunca trunca a playlist original (Devin).
-        tmp = ""
-        try:
-            fd, tmp = tempfile.mkstemp(
-                dir=os.path.dirname(caminho) or ".", prefix=".~playlist_", suffix=".tmp"
-            )
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(depois)
+    preparadas: list[tuple[str, bytes, bytes, str]] = []
+    try:
+        for caminho, conteudo in playlists:
+            if os.path.islink(caminho):
+                continue
+            texto = conteudo.decode("utf-8", "surrogateescape")
+            pasta_playlist = os.path.dirname(caminho)
+            linhas: list[str] = []
+            for linha in texto.splitlines(keepends=True):
+                corpo = linha.rstrip("\r\n")
+                fim = linha[len(corpo) :]
+                referencia = corpo.strip()
+                if _referencia_resolve(referencia, pasta_playlist, alvo):
+                    normalizada = referencia.replace("\\", "/")
+                    pai = os.path.dirname(normalizada)
+                    prefixo = corpo[: len(corpo) - len(corpo.lstrip())]
+                    novo_ref = f"{pai}/{nome_novo}" if pai else nome_novo
+                    linha = f"{prefixo}{novo_ref}{fim}"
+                linhas.append(linha)
+            depois = "".join(linhas).encode("utf-8", "surrogateescape")
+            preparadas.append((caminho, conteudo, depois, preparar_temporario(caminho, depois)))
+    except OSError as exc:
+        for _caminho, _antes, _depois, tmp in preparadas:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        raise _FalhaReapontar(f"sem reapontar playlist(s): {exc}", []) from exc
+    publicadas: list[tuple[str, bytes, bytes]] = []
+    try:
+        for caminho, conteudo, depois, tmp in preparadas:
             os.replace(tmp, caminho)
-            tmp = ""
-        except OSError:
-            logger.debug("Sem reapontar playlist %s", caminho, exc_info=True)
-            falhas.append(caminho)
-            continue
-        finally:
-            if tmp:
-                try:
-                    os.remove(tmp)
-                except OSError:
-                    pass
-        resultado.append((caminho, conteudo, depois))
-    if falhas:
-        raise OSError(f"sem reapontar playlist(s): {', '.join(falhas)}")
-    return resultado
+            publicadas.append((caminho, conteudo, depois))
+    except OSError as exc:
+        for _caminho, _antes, _depois, tmp in preparadas[len(publicadas) :]:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        sem_reverter: list[tuple[str, bytes, bytes]] = []
+        for caminho, conteudo, depois in publicadas:
+            try:
+                gravar_atomico(caminho, conteudo)
+            except OSError:
+                sem_reverter.append((caminho, conteudo, depois))
+        raise _FalhaReapontar(f"sem reapontar playlist(s): {exc}", sem_reverter) from exc
+    return publicadas
 
 
 def _registrar_diario(diario: Any, snap: Any, resultado: ResultadoArquivo) -> None:
@@ -1518,11 +1531,28 @@ def _renomear_marcador_tags(path: str, explicito: Any, *, dry_run: bool) -> tupl
             return "", motivo, [], []
         try:
             reapontadas = _reapontar_playlists(playlists, path, destino)
-        except OSError as exc:
-            # Playlist não reapontou: devolve o nome original p/ não
-            # deixar referência quebrada nem playlist truncada.
-            renomear_para_destino(destino, path)
-            return "", f"renomeação desfeita ({exc})", [], []
+        except _FalhaReapontar as exc:
+            if exc.reapontadas:
+                # Alguma playlist publicada não reverteu: o nome novo
+                # fica (referência válida) e o diário guarda as
+                # reapontadas; motivo avisa a parcial.
+                return destino, f"playlist(s) sem reapontar ({exc})", relacionados, exc.reapontadas
+            # Nada publicado: devolve o nome original pelos pares
+            # EXATOS da renomeação (sem redescobrir relacionados) e
+            # confere o resultado antes de declarar desfeito.
+            revertido = True
+            for origem, alvo in reversed(relacionados):
+                try:
+                    os.rename(alvo, origem)
+                except OSError:
+                    revertido = False
+            try:
+                os.rename(destino, path)
+            except OSError:
+                revertido = False
+            if revertido and os.path.isfile(path):
+                return "", f"renomeação desfeita ({exc})", [], []
+            return destino, f"sem desfazer renomeação ({exc})", relacionados, []
         return destino, "", relacionados, reapontadas
 
 

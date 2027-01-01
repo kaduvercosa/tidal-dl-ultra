@@ -623,6 +623,7 @@ def _devolver_referencia_playlist(
 def _restaurar(entrada: dict[str, Any]) -> None:
     from ultra_core.tags import OpcoesTags  # noqa: PLC0415
 
+    from tidal_dl.auxiliares.marcador_explicito import preparar_temporario  # noqa: PLC0415
     from tidal_dl.tags.metadata import gravar_tags_com_ordenacao, vocabulario_tidal  # noqa: PLC0415
 
     path = entrada["path"]
@@ -640,6 +641,41 @@ def _restaurar(entrada: dict[str, Any]) -> None:
     for playlist_pre in entrada.get("playlists") or []:
         if os.path.islink(playlist_pre.get("path", "")):
             raise OSError(f"não desfaço playlist que virou link simbólico: {playlist_pre.get('path')}")
+    # Temporários das playlists ANTES de tags/nome: pasta sem escrita
+    # recusa aqui, com tudo intacto p/ tentar de novo (Devin). Modo
+    # da playlist preservado no temporário.
+    playlists_preparadas: list[tuple[str, str]] = []
+    try:
+        for playlist in entrada.get("playlists") or []:
+            caminho_playlist = playlist.get("path", "")
+            conteudo_playlist = _unpack(playlist.get("conteudo"))
+            if conteudo_playlist is None or os.path.islink(caminho_playlist):
+                continue
+            if not os.path.isfile(caminho_playlist):
+                continue
+            try:
+                with open(caminho_playlist, "rb") as handle:
+                    atual_playlist = handle.read()
+            except OSError:
+                continue
+            depois_playlist = _unpack(playlist.get("depois"))
+            if depois_playlist is not None and atual_playlist == depois_playlist:
+                restaurado: Optional[bytes] = conteudo_playlist
+            else:
+                restaurado = _devolver_referencia_playlist(
+                    atual_playlist, caminho_playlist, path, entrada.get("renomeado_de")
+                )
+                if restaurado is None:
+                    continue
+            assert restaurado is not None
+            playlists_preparadas.append((caminho_playlist, preparar_temporario(caminho_playlist, restaurado)))
+    except BaseException:
+        for _caminho, tmp_pre in playlists_preparadas:
+            try:
+                os.remove(tmp_pre)
+            except OSError:
+                pass
+        raise
     # Valor de antes volta como estava (sort errado inclusive: undo
     # restaura, não corrige); a representação sai canônica e o legado
     # de ordenação não ressuscita ao lado dela.
@@ -701,44 +737,27 @@ def _restaurar(entrada: dict[str, Any]) -> None:
                 except OSError:
                     pass
             raise
-    for playlist in entrada.get("playlists") or []:
-        caminho_playlist = playlist.get("path", "")
-        conteudo_playlist = _unpack(playlist.get("conteudo"))
-        if conteudo_playlist is None or os.path.islink(caminho_playlist):
-            continue  # nunca seguir link criado depois do registro
-        if not os.path.isfile(caminho_playlist):
-            continue
-        try:
-            with open(caminho_playlist, "rb") as handle:
-                atual_playlist = handle.read()
-        except OSError:
-            continue
-        depois_playlist = _unpack(playlist.get("depois"))
-        if depois_playlist is not None and atual_playlist == depois_playlist:
-            restaurado: Optional[bytes] = conteudo_playlist
-        else:
-            # Editada depois (ou diário antigo sem "depois"): preserva
-            # a edição e só devolve a referência ao nome original.
-            restaurado = _devolver_referencia_playlist(
-                atual_playlist, caminho_playlist, path, entrada.get("renomeado_de")
-            )
-            if restaurado is None:
-                continue
-        assert restaurado is not None
-        # Atômico também no undo: falha não trunca a playlist.
-        fd, tmp = tempfile.mkstemp(
-            dir=os.path.dirname(caminho_playlist) or ".", prefix=".~undo_", suffix=".tmp"
-        )
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(restaurado)
-            os.replace(tmp, caminho_playlist)
-        except BaseException:
+    # Publica as playlists preparadas; se falhar, devolve o nome com
+    # marcador p/ o diário continuar válido numa nova tentativa.
+    try:
+        for caminho_playlist, tmp_pre in playlists_preparadas:
+            os.replace(tmp_pre, caminho_playlist)
+    except OSError:
+        for _caminho, tmp_pre in playlists_preparadas:
             try:
-                os.remove(tmp)
+                os.remove(tmp_pre)
             except OSError:
                 pass
-            raise
+        renomeado_de = entrada.get("renomeado_de")
+        if renomeado_de and os.path.abspath(renomeado_de) != os.path.abspath(path):
+            pares = [(origem, destino) for origem, destino in entrada.get("relacionados") or []]
+            for origem, destino in [*pares, (renomeado_de, path)]:
+                try:
+                    if os.path.lexists(origem) and not os.path.lexists(destino):
+                        os.rename(origem, destino)
+                except OSError:
+                    pass
+        raise
 
 
 def undo(
