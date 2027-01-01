@@ -119,7 +119,12 @@
   do LrcRed com ISRC válido dos dois lados exige igualdade --
   divergente (explícita x limpa, mesmo título/artista/álbum) não
   vence duração nem entra pela reserva; nome só decide quando falta
-  ISRC válido de um dos lados (devin #207).
+  ISRC válido de um dos lados (devin #207). A letra recuperada pela
+  reserva passa pela mesma entrega da engine do ultra-core (sessão,
+  orçamento de 15 s, bilíngue/estruturada): hierarquia alvo humana >
+  alvo automática opt-in > EN humana > monolíngue, Google desligado
+  nunca é chamado e só sincronizada entra -- idem nos retornos
+  diretos Tidal/Musixmatch/LRCLIB depois da cascata.
 
 ## [0.7.0] - não lançada (preparada em 2026-12-30; PyPI segue 0.6.1)
 
