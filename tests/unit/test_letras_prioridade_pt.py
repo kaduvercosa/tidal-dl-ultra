@@ -437,3 +437,21 @@ def test_retro_ttml_pt_humano_preservado_no_upgrade_auto(tmp_path, monkeypatch):
     lidas = ler_tags(path)
     assert "olá" in lidas["LYRICS"][0]  # principal subiu p/ PT automática
     assert lidas["LYRICS_TTML"] == [TTML_PT_HUMANO]  # TTML humano ficou
+
+
+def test_cobre_original_repeticao_e_marcas_palavra():
+    from tidal_dl.letras.lyrics_cmd import _lrc_cobre_original, _preserva_traducao
+
+    atual = "[00:30.00]estribillo\n[00:30.00](chorus)\n[01:30.00]estribillo\n[01:30.00](chorus)\n"
+    curta = "[00:30.00]estribillo\n[00:30.00](refrão)\n"
+    completa = curta + "[01:30.00]estribillo\n[01:30.00](refrão)\n"
+    assert not _lrc_cobre_original(curta, atual)
+    assert _lrc_cobre_original(completa, atual)
+    com_marcas = "[00:01.000]<00:01.000>hola\n[00:01.000](hello)\n"
+    assert _lrc_cobre_original(LETRA_ES_PT, com_marcas)
+    # TTML bilíngue sem idioma declarado: só candidata no topo substitui.
+    st = TidalDLSettings()
+    en = _candidata_resultado("es+en")
+    pt = _candidata_resultado("es+pt")
+    assert not _preserva_traducao(True, False, en, True, idioma_atual="", settings=st)
+    assert _preserva_traducao(True, False, pt, True, idioma_atual="", settings=st)

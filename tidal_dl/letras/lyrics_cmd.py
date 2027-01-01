@@ -579,26 +579,31 @@ def _lrc_cobre_original(candidato: str, atual: str) -> bool:
 
     No upgrade de idioma a tradução antiga sai de propósito; a
     cobertura exigida é só do original (primeira linha de cada
-    timestamp), nunca repetir a tradução que está sendo trocada.
+    timestamp), com repetições contadas ocorrência a ocorrência e
+    marcas por palavra removidas dos dois lados pelo mesmo parser.
     """
-    originais: list[str] = []
-    vistos: set[str] = set()
-    for linha in atual.splitlines():
-        match = re.match(r"^\[(\d{1,3}:\d{2}(?:[.:]\d{1,3})?)\]\s*(.*)$", linha.strip())
-        if not match or match.group(1) in vistos:
+    from collections import Counter  # noqa: PLC0415
+
+    def normalizar(texto: str) -> str:
+        return re.sub(r"\s+", " ", texto).strip().strip("()").casefold()
+
+    originais: Counter = Counter()
+    vistos: set[int] = set()
+    for ms, linha in lyrics._linhas_lrc(atual, aplicar_deslocamento=False):
+        if ms in vistos:
             continue
-        vistos.add(match.group(1))
-        texto = match.group(2).strip()
-        if texto:
-            originais.append(texto)
+        vistos.add(ms)
+        chave = normalizar(linha)
+        if chave:
+            originais[chave] += 1
     if not originais:
         return _lrc_cobre_texto_existente(candidato, atual)
-    versos_candidata = {
-        re.sub(r"^\[[^\]]*\]\s*", "", linha).strip().strip("()")
-        for linha in candidato.splitlines()
-        if linha.strip()
-    }
-    return all(verso in versos_candidata for verso in originais)
+    novos: Counter = Counter(
+        normalizar(linha)
+        for _ms, linha in lyrics._linhas_lrc(candidato, aplicar_deslocamento=False)
+        if normalizar(linha)
+    )
+    return all(novos.get(texto, 0) >= total for texto, total in originais.items())
 
 
 def _preserva_traducao(
@@ -622,7 +627,11 @@ def _preserva_traducao(
     """
     if not bilingue:
         return True
-    if settings is not None and idioma_atual:
+    if not getattr(resultado, "bilingual", False):
+        # Bilíngue existente nunca sai por monolíngue, nem original
+        # já no alvo: a tradução gravada se perderia.
+        return False
+    if settings is not None:
         nivel_atual = _nivel_existente(
             idioma_atual, bilingue=True, automatica=marca_automatica, settings=settings
         )

@@ -4573,6 +4573,7 @@ class Downloader:
                 _estado_lrc,
                 _estado_ttml,
                 _idioma_ttml,
+                _lrc_cobre_original,
                 _nivel_existente,
                 _preserva_traducao,
                 _ttml_automatico,
@@ -4834,6 +4835,10 @@ class Downloader:
                     and destinos.lrc_arquivo
                     and synced
                     and preserva_lrc
+                    and (
+                        not (lrc_bilingue and not marca_lrc and os.path.isfile(raiz + ".lrc"))
+                        or _lrc_cobre_original(synced, sidecar_atual)
+                    )
                     and (
                         not os.path.isfile(raiz + ".lrc")
                         or not lyr.tem_sincronia(sidecar_atual)
