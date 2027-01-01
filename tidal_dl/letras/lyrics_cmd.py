@@ -545,6 +545,17 @@ def _fonte_ttml_resultado(resultado: Any, texto: str) -> str:
     return str(getattr(resultado, "source", "") or "").strip()
 
 
+def _fonte_ttml_saida(info: Any, resultado: Any, texto: str) -> str:
+    """Preserva a origem do sidecar ao regravar a mesma cópia local."""
+    fonte = _fonte_ttml_resultado(resultado, texto)
+    if fonte or not getattr(resultado, "local_existente", False):
+        return fonte
+    atual = _ler_sidecar_letra(info.path, ".ttml")
+    if atual and _ttml_sem_fonte_sidecar(atual).strip() == _ttml_sem_fonte_sidecar(texto).strip():
+        return _fonte_ttml_sidecar(atual)
+    return ""
+
+
 def _sidecar_local_pode_substituir(info: Any, resultado: Any, settings: Any, ext: str) -> bool:
     formato = str(getattr(settings, "lyrics_format", "lrc") or "lrc")
     local = str(getattr(settings, "lyrics_location", "embutida") or "embutida")
@@ -567,6 +578,14 @@ def _sidecar_local_pode_substituir(info: Any, resultado: Any, settings: Any, ext
         if not fonte_atual and atual.strip() == str(getattr(info, "lyrics_text", "") or "").strip():
             fonte_atual = str(getattr(info, "lyrics_source", "") or "").strip()
         fonte_nova = str(getattr(resultado, "source", "") or "").strip()
+        if (
+            fonte_atual
+            and fonte_nova
+            and bool(getattr(resultado, "bilingual", False))
+            and not bool(getattr(resultado, "traducao_automatica", False))
+            and not _estado_lrc(info.path)[2]
+        ):
+            return True
     return bool(fonte_atual and fonte_nova and fonte_atual.casefold() == fonte_nova.casefold())
 
 
@@ -1378,7 +1397,7 @@ async def cmd_lyrics(
                         _gravar_ttml,
                         os.path.splitext(path)[0] + ".ttml",
                         ttml_refeito,
-                        _fonte_ttml_sidecar(info.ttml_text),
+                        resultado_pausas.source,
                     )
                 if diario is not None:
                     depois = await asyncio.to_thread(_estado_depois, info)
@@ -1897,7 +1916,7 @@ async def cmd_lyrics(
                                         texto_traducao=(
                                             texto_campo if escreve_campo else info.texto_traducao
                                         ),
-                                        ttml_arquivo=bool(escreve_ttml or _ttml_existe),
+                                        ttml_arquivo=bool(escreve_ttml),
                                         gravar_principal=escreve_lrc_embed,
                                     )
                                 if escreve_lrc:
@@ -1915,7 +1934,7 @@ async def cmd_lyrics(
                                         _gravar_ttml,
                                         os.path.splitext(path)[0] + ".ttml",
                                         ttml,
-                                        _fonte_ttml_resultado(resultado, ttml),
+                                        _fonte_ttml_saida(info, resultado, ttml),
                                     )
                                 if diario is not None:
                                     depois = await asyncio.to_thread(_estado_depois, info)

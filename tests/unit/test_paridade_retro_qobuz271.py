@@ -573,12 +573,12 @@ def _semear_letra(path, letra=LETRA_ERRADA, fonte="Tidal", **extra):
     return path
 
 
-def _rodar_refazer(tmp_path, api, **kwargs):
+def _rodar_refazer(tmp_path, api, *, settings=None, **kwargs):
     return asyncio.run(
         cmd_lyrics(
             _args(DIR=str(tmp_path), refazer_pausas=True, **kwargs),
             directory=str(tmp_path),
-            settings=TidalDLSettings(),
+            settings=settings or TidalDLSettings(),
             api=api,
             journal_base=str(tmp_path / "cfg"),
         )
@@ -592,6 +592,20 @@ def test_refazer_pausas_move_simbolo_e_regrava(tmp_path, capsys):
     letra = ler_tags(path)["LYRICS"][0]
     assert "[00:04.00] ♪ ♪ ♪" in letra and "[00:07.00]" not in letra
     assert "refeitas: 1 → 1" in capsys.readouterr().out
+
+
+def test_refazer_pausas_registra_origem_no_ttml_sidecar(tmp_path):
+    path = _semear_letra(flac_minimo(tmp_path / "a.flac"))
+    api = ApiFalsa(letra={"lyrics": "Verso 1\nVerso 2", "subtitles": SUBTITLES_PAUSA})
+    settings = TidalDLSettings(lyrics_format="ttml", lyrics_location="arquivo")
+
+    assert _rodar_refazer(tmp_path, api, settings=settings) == 0
+
+    from tidal_dl.letras.lyrics_cmd import _fonte_ttml_sidecar
+
+    sidecar = path.replace(".flac", ".ttml")
+    with open(sidecar, encoding="utf-8") as handle:
+        assert _fonte_ttml_sidecar(handle.read()) == "Tidal"
 
 
 def test_refazer_pausas_curta_remove_simbolo(tmp_path, capsys):

@@ -220,6 +220,29 @@ def test_force_preserva_ttml_manual_na_conversao_local(tmp_path):
     assert "letra manual" in sidecar.read_text(encoding="utf-8")
 
 
+def test_force_local_nao_sobrescreve_sidecar_ttml_manual(tmp_path, monkeypatch):
+    _BuscadorFalso.resultado = ly.ResultadoLetra()
+    settings = TidalDLSettings(lyrics_format="ttml", lyrics_location="arquivo")
+    sidecar = tmp_path / "a.ttml"
+    manual = '<tt><body><p begin="00:00:01.000">versão manual</p></body></tt>\n'
+    sidecar.write_text(manual, encoding="utf-8")
+
+    rc, _path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={
+            "LYRICS": "[00:01.00]letra embutida",
+            "LYRICS_SOURCE": "Tidal",
+            "LYRICS_LANG": "pt",
+        },
+        force=True,
+        settings=settings,
+    )
+
+    assert rc == 0
+    assert sidecar.read_text(encoding="utf-8") == manual
+
+
 def test_ttml_local_nao_herda_origem_do_lrc(tmp_path):
     from tidal_dl.letras.lyrics_cmd import _fonte_ttml_resultado
 
@@ -227,6 +250,19 @@ def test_ttml_local_nao_herda_origem_do_lrc(tmp_path):
     local = SimpleNamespace(source="Tidal", local_existente=True)
 
     assert _fonte_ttml_resultado(local, embutido) == ""
+
+
+def test_ttml_local_identico_preserva_fonte_do_sidecar(tmp_path):
+    from tidal_dl.letras.lyrics_cmd import _fonte_ttml_saida, _gravar_ttml
+
+    path = tmp_path / "faixa.flac"
+    sidecar = path.with_suffix(".ttml")
+    ttml = '<tt><body><p begin="00:00:01.000">mesma letra</p></body></tt>'
+    _gravar_ttml(str(sidecar), ttml, "Tidal")
+    info = SimpleNamespace(path=str(path))
+    local = SimpleNamespace(local_existente=True, source="LrcRed")
+
+    assert _fonte_ttml_saida(info, local, ttml) == "Tidal"
 
 
 def test_sidecar_ttml_registra_fonte_e_permite_refresh_da_mesma_fonte(tmp_path):
