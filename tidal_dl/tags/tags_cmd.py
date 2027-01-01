@@ -2441,8 +2441,11 @@ async def _escolher_modo(args: Any, *, capas_disponiveis: bool = True) -> None:
             # A pergunta precisa estar na tela antes de esperar a
             # resposta (a-Shell não mostra o prompt bufferizado).
             sys.stdout.flush()
-            resposta = (await executores.perguntar_async("Escolha [1-3, Enter = 1]: ")).strip()
-            if resposta in ("", "1", "2", "3"):
+            entrada = await executores.perguntar_async("Escolha [1-3, Enter = 1]: ")
+            resposta = entrada.strip()
+            # Só o Enter vazio vale o padrão: espaços + Enter é
+            # digitação, não confirmação -- pergunta de novo.
+            if entrada == "" or resposta in ("1", "2", "3"):
                 break
             ui.warn(f"Opção '{resposta}' não reconhecida: escolha 1, 2 ou 3 (Enter = 1).")
     finally:

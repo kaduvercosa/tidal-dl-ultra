@@ -178,11 +178,12 @@ def test_respostas_e_enter_e_o_padrao(monkeypatch, resposta, tags_only, covers_o
 
 
 def test_invalida_pergunta_de_novo_nunca_cai_no_padrao(monkeypatch):
-    saida, pedidos = _tty(monkeypatch, ["9", "xyz", "2"])
+    # Espaços + Enter também não confirma o padrão: só Enter vazio.
+    saida, pedidos = _tty(monkeypatch, ["9", "xyz", "   ", "2"])
     args = _args()
     asyncio.run(_escolher_modo(args))
     assert args.tags_only and not args.covers_only
-    assert len(pedidos) == 3
+    assert len(pedidos) == 4
     assert "não reconhecida" in saida.texto
 
 
