@@ -602,7 +602,9 @@ def _sidecar_local_pode_substituir(info: Any, resultado: Any, settings: Any, ext
     if formato not in (ext[1:], "ambos") or local not in ("arquivo", "ambos"):
         return True
     candidato = str(getattr(resultado, "lrc" if ext == ".lrc" else "ttml", "") or "")
-    atual = _ler_sidecar_letra(info.path, ext) if candidato else ""
+    # Integral: validar contra leitura truncada rejeitaria ou aprovaria
+    # sem ver os versos após o limite (e a conversão regrava o arquivo).
+    atual = _ler_sidecar_letra_inteiro(info.path, ext) if candidato else ""
     if not atual:
         return True
     if ext == ".ttml":
@@ -753,6 +755,15 @@ def _ler_sidecar_letra(path: str, extensao: str = ".lrc") -> str:
     try:
         with open(os.path.splitext(path)[0] + extensao, encoding="utf-8", errors="replace") as handle:
             return handle.read(262144)
+    except OSError:
+        return ""
+
+
+def _ler_sidecar_letra_inteiro(path: str, extensao: str = ".lrc") -> str:
+    """Sidecar completo p/ regravar sem perder versos após o limite de leitura."""
+    try:
+        with open(os.path.splitext(path)[0] + extensao, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
     except OSError:
         return ""
 
@@ -1869,25 +1880,32 @@ async def cmd_lyrics(
                         # sidecar, não a embutida: tempos ajustados,
                         # ordem e cabeçalhos dele ficam; [by:]/[la:]
                         # saem do texto porque o gravador os repõe.
-                        escreve_lrc = True
-                        convertido = lyrics.remover_sincronia_palavra(sidecar_atual.removeprefix("\ufeff"))
-                        fonte_sidecar = re.search(
-                            r"^\[by:([^\]]+)\]", convertido, re.IGNORECASE | re.MULTILINE
-                        )
-                        idioma_sidecar = re.search(
-                            r"^\[la:([^\]]+)\]", convertido, re.IGNORECASE | re.MULTILINE
-                        )
-                        lrc_arquivo_texto = re.sub(
-                            r"^\[(?:by|la):[^\]]*\]\s*\n?",
-                            "",
-                            convertido,
-                            flags=re.IGNORECASE | re.MULTILINE,
-                        )
-                        lrc_arquivo_fonte = fonte_sidecar.group(1).strip() if fonte_sidecar else local.source
-                        lrc_arquivo_idioma = (
-                            idioma_sidecar.group(1).strip() if idioma_sidecar else local.language
-                        )
-                        lrc_arquivo_automatica = bool(local.traducao_automatica)
+                        # Valida e converte o conteúdo integral: a
+                        # leitura truncada de sidecar_atual apagaria
+                        # versos após 262.144 caracteres ao regravar.
+                        completo = await executores.rodar("scan", _ler_sidecar_letra_inteiro, path, ".lrc")
+                        if completo and _lrc_cobre_texto_existente(local.lrc, completo):
+                            escreve_lrc = True
+                            convertido = lyrics.remover_sincronia_palavra(completo.removeprefix("\ufeff"))
+                            fonte_sidecar = re.search(
+                                r"^\[by:([^\]]+)\]", convertido, re.IGNORECASE | re.MULTILINE
+                            )
+                            idioma_sidecar = re.search(
+                                r"^\[la:([^\]]+)\]", convertido, re.IGNORECASE | re.MULTILINE
+                            )
+                            lrc_arquivo_texto = re.sub(
+                                r"^\[(?:by|la):[^\]]*\]\s*\n?",
+                                "",
+                                convertido,
+                                flags=re.IGNORECASE | re.MULTILINE,
+                            )
+                            lrc_arquivo_fonte = (
+                                fonte_sidecar.group(1).strip() if fonte_sidecar else local.source
+                            )
+                            lrc_arquivo_idioma = (
+                                idioma_sidecar.group(1).strip() if idioma_sidecar else local.language
+                            )
+                            lrc_arquivo_automatica = bool(local.traducao_automatica)
                     escreve_ttml = bool(
                         save_ttml
                         and local_ttml_pode_gravar

@@ -356,6 +356,51 @@ def test_force_traducao_incompleta_nao_impede_conversao_local_do_lrc(tmp_path, m
     assert "nova tradução" in (ler_tags(path, vocabulario_tidal()).get("LYRICS") or [""])[0]
 
 
+def test_force_conversao_local_preserva_fim_de_lrc_longo(tmp_path, monkeypatch):
+    sidecar = tmp_path / "a.lrc"
+    repeticoes = "".join(
+        f"[{i // 60:02d}:{i % 60:02d}.00]<{i // 60:02d}:{i % 60:02d}.00>hello\n"
+        f"[{i // 60:02d}:{i % 60:02d}.00]<{i // 60:02d}:{i % 60:02d}.00>olá\n"
+        for i in range(6000)
+    )
+    sidecar.write_text(
+        "[by:Tidal]\n[la:en+pt]\n" + repeticoes + "[100:12.00]<100:12.00>world\n"
+        "[100:12.00]<100:12.00>mundo final\n",
+        encoding="utf-8",
+    )
+    _BuscadorFalso.resultado = ly.ResultadoLetra(
+        "hello\nnova tradução",
+        "[00:01.00]hello\n[00:01.00]nova tradução",
+        "Tidal",
+        language="en+pt",
+        bilingual=True,
+    )
+    settings = TidalDLSettings(lyrics_format="lrc", lyrics_location="arquivo", lyrics_word_sync=False)
+
+    rc, _path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={
+            "LYRICS": "".join(
+                f"[{i // 60:02d}:{i % 60:02d}.00]hello\n[{i // 60:02d}:{i % 60:02d}.00]olá\n"
+                for i in range(6000)
+            )
+            + "[100:05.00]world\n[100:05.00]mundo final",
+            "LYRICS_SOURCE": "Tidal",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+        },
+        force=True,
+        settings=settings,
+    )
+
+    assert rc == 0
+    gravado = sidecar.read_text(encoding="utf-8")
+    assert gravado.count("hello") == 6000 and gravado.count("olá") == 6000
+    assert "<00:" not in gravado
+    assert "[100:12.000]mundo final" in gravado
+
+
 def test_sidecar_local_cobre_destinos_sem_arquivo_e_identicos(tmp_path):
     from tidal_dl.letras.lyrics_cmd import _fonte_ttml_saida, _sidecar_local_pode_substituir
 
