@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+- **Prioridade PT nas letras (sem publicar):** `lyrics_translation_lang`
+  ausente lê e completa `pt-BR` (explícita, inclusive vazia, fica).
+  Hierarquia PT humana > PT automática opt-in > EN humana >
+  monolíngue: sem tradução no alvo, uma cascata reserva fora do alvo
+  (alvo `en`, automática desligada) procura a EN humana. Existente
+  bilíngue fora do alvo (es+en) faz upgrade no `lyrics` e no download
+  de existente incompleto; `--force` nunca rebaixa de nível (PT
+  humana/automática opt-in não sai por EN humana). O `tags` sinaliza
+  tradução fora do alvo no bloco, sem mexer na letra.
 - **Pergunta de modo do `tags` (sem publicar):** só em terminal
   interativo, sem flag de modo e com capa pesquisável (API/buscador);
   `--quiet`, `--dry-run`, `--offline`, `--report`, JSON e Atalho não

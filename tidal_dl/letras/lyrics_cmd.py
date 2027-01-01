@@ -554,18 +554,133 @@ def _ttml_bilingue(texto: str) -> bool:
     return "ttm:translation" in texto or "automaticallyCreated" in texto
 
 
-def _preserva_traducao(bilingue: bool, marca_automatica: bool, resultado: Any, humana: bool) -> bool:
-    """Upgrade de sincronia sem perder tradução daquele destino.
+def _idioma_ttml(texto: str) -> str:
+    """Idioma ``original+tradução`` do próprio TTML (destino independente).
 
-    Bilíngue humana (ou sem marca) só sai por bilíngue humana;
-    bilíngue automática sai por qualquer bilíngue; monolíngue sempre
-    pode ganhar sincronia. Vale por destino, sem ``--force``.
+    Raiz ``xml:lang`` é o original; ``ttm:translation`` com
+    ``xml:lang`` é a tradução. Bilíngue sem idioma de tradução
+    declarado devolve vazio: nível existente vale o topo e o destino
+    não é rebaixado no escuro.
+    """
+    if not texto:
+        return ""
+    raiz = re.search(r"<tt\b[^>]*xml:lang=\"([^\"]+)\"", texto)
+    original = raiz.group(1).strip() if raiz else ""
+    traducao = re.search(r"<ttm:translation\b[^>]*xml:lang=\"([^\"]+)\"", texto)
+    if traducao:
+        return f"{original or 'unknown'}+{traducao.group(1).strip()}"
+    if _ttml_bilingue(texto):
+        return ""
+    return original
+
+
+def _lrc_cobre_original(candidato: str, atual: str) -> bool:
+    """Candidata mantém os versos originais do sidecar intercalado.
+
+    No upgrade de idioma a tradução antiga sai de propósito; a
+    cobertura exigida é só do original (primeira linha de cada
+    timestamp nos dois textos, p/ tradução idêntica ao original não
+    contar como ocorrência), com repetições contadas ocorrência a
+    ocorrência e marcas por palavra removidas pelo mesmo parser.
+    Sidecar plano bilíngue só separa original/tradução com a tradução
+    entre parênteses (marca explícita); sem ela, cobertura integral.
+    """
+    from collections import Counter  # noqa: PLC0415
+
+    def normalizar(texto: str) -> str:
+        return re.sub(r"\s+", " ", texto).strip().strip("()").casefold()
+
+    def originais_sincronizados(texto: str) -> Counter:
+        contagem: Counter = Counter()
+        vistos: set[int] = set()
+        for ms, linha in lyrics._linhas_lrc(texto, aplicar_deslocamento=False):
+            if ms in vistos:
+                continue
+            vistos.add(ms)
+            chave = normalizar(linha)
+            if chave:
+                contagem[chave] += 1
+        return contagem
+
+    originais = originais_sincronizados(atual)
+    if not originais:
+        # Plano bilíngue só separa com marca explícita: tradução entre
+        # parênteses, uma p/ cada original. Paridade sozinha é
+        # ambígua (verso sem tradução viraria "tradução" descartável).
+        linhas = [
+            linha.strip()
+            for linha in lyrics.remover_sincronia_palavra(atual).splitlines()
+            if linha.strip() and not re.fullmatch(r"\[[a-zA-Z][^\]]*\]", linha.strip())
+        ]
+        pares_ok = (
+            len(linhas) >= 2
+            and len(linhas) % 2 == 0
+            and all(
+                not (linhas[i].startswith("(") and linhas[i].endswith(")"))
+                and linhas[i + 1].startswith("(")
+                and linhas[i + 1].endswith(")")
+                for i in range(0, len(linhas), 2)
+            )
+        )
+        if not pares_ok:
+            return _lrc_cobre_texto_existente(candidato, atual)
+        originais = Counter(normalizar(linha) for linha in linhas[0::2] if normalizar(linha))
+    novos = originais_sincronizados(candidato)
+    return bool(originais) and all(novos.get(texto, 0) >= total for texto, total in originais.items())
+
+
+def _preserva_traducao(
+    bilingue: bool,
+    marca_automatica: bool,
+    resultado: Any,
+    humana: bool,
+    *,
+    idioma_atual: str = "",
+    settings: Any = None,
+) -> bool:
+    """Upgrade sem perder tradução daquele destino (hierarquia do alvo).
+
+    Com idioma/settings, manda o nível: alvo humana > alvo automática
+    opt-in > EN humana > outra humana > automática > monolíngue.
+    Assim es+en sai por PT humana e por PT automática opt-in, mas PT
+    humana/automática opt-in não sai por EN humana nem monolíngue.
+    Sem idioma (chamador antigo), vale a regra histórica: bilíngue
+    humana só sai por bilíngue humana; automática, por qualquer
+    bilíngue; monolíngue sempre pode ganhar sincronia.
     """
     if not bilingue:
         return True
+    if not getattr(resultado, "bilingual", False):
+        # Bilíngue existente nunca sai por monolíngue, nem original
+        # já no alvo: a tradução gravada se perderia.
+        return False
+    if settings is not None:
+        nivel_atual = _nivel_existente(
+            idioma_atual, bilingue=True, automatica=marca_automatica, settings=settings
+        )
+        return lyrics.nivel_resultado(resultado, settings) >= nivel_atual
     if marca_automatica:
         return bool(getattr(resultado, "bilingual", False))
     return humana
+
+
+def _nivel_existente(idioma: Any, *, bilingue: bool, automatica: bool, settings: Any) -> int:
+    """Nível do existente; bilíngue sem tradução declarada não rebaixa.
+
+    Sem idioma gravado não dá p/ provar que a tradução está fora do
+    alvo (pode ser PT humana sem ``LYRICS_LANG``): vale o topo, e só
+    candidata também no topo (com rank/tipo conferidos) substitui.
+    """
+    _original, traducao = lyrics.idiomas_original_traducao(idioma)
+    if bilingue and not traducao:
+        return 5
+    return lyrics.nivel_traducao(
+        idioma,
+        bilingue=bilingue,
+        automatica=automatica,
+        alvo=lyrics.alvo_traducao(settings),
+        automatica_opt_in=bool(getattr(settings, "lyrics_auto_translation", False)),
+    )
 
 
 def _fonte_ttml_sidecar(texto: str) -> str:
@@ -683,7 +798,7 @@ def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -
     if rank_novo is None:
         return False
 
-    existentes: list[tuple[str, bool, str]] = []
+    existentes: list[tuple[str, bool, str, str]] = []
     fonte_atual = str(getattr(info, "lyrics_source", "") or "").strip()
     comentario = str(getattr(info, "comment", "") or "")
     tipo_atual = (
@@ -700,7 +815,14 @@ def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -
         and texto_audio
         and lyrics.tem_sincronia(texto_audio)
     ):
-        existentes.append((fonte_atual, bool(info.lyrics_bilingual), tipo_atual))
+        existentes.append(
+            (
+                fonte_atual,
+                bool(info.lyrics_bilingual),
+                tipo_atual,
+                str(getattr(info, "lyrics_lang", "") or ""),
+            )
+        )
     texto_ttml = str(getattr(info, "ttml_text", "") or "")
     if (
         formato in ("ttml", "ambos")
@@ -710,7 +832,9 @@ def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -
     ):
         bilingue_ttml = _ttml_bilingue(texto_ttml)
         tipo_ttml = "automatica" if _ttml_automatico(texto_ttml) else "humana" if bilingue_ttml else "nenhuma"
-        existentes.append((fonte_atual, bilingue_ttml, tipo_ttml))
+        existentes.append(
+            (fonte_atual, bilingue_ttml, tipo_ttml, str(getattr(info, "lyrics_lang", "") or ""))
+        )
 
     if formato in ("lrc", "ambos") and local in ("arquivo", "ambos"):
         sidecar = _ler_sidecar_letra_inteiro(info.path, ".lrc")
@@ -719,7 +843,15 @@ def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -
             fonte_lrc = match.group(1).strip() if match else ""
             _existe, marca_auto, bilingue = _estado_lrc(info.path)
             tipo_lrc = "automatica" if marca_auto else "humana" if bilingue else "nenhuma"
-            existentes.append((fonte_lrc, bilingue, tipo_lrc))
+            la = re.search(r"^\[la:([^\]]+)\]", sidecar, re.IGNORECASE | re.MULTILINE)
+            existentes.append(
+                (
+                    fonte_lrc,
+                    bilingue,
+                    tipo_lrc,
+                    la.group(1).strip() if la else str(getattr(info, "lyrics_lang", "") or ""),
+                )
+            )
     if formato in ("ttml", "ambos") and local in ("arquivo", "ambos"):
         sidecar_ttml = _ler_sidecar_letra_inteiro(info.path, ".ttml")
         if sidecar_ttml and lyrics.ttml_tem_tempos(sidecar_ttml):
@@ -730,11 +862,32 @@ def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -
             tipo_ttml = (
                 "automatica" if _ttml_automatico(sidecar_ttml) else "humana" if bilingue_ttml else "nenhuma"
             )
-            existentes.append((fonte_ttml, bilingue_ttml, tipo_ttml))
+            existentes.append(
+                (fonte_ttml, bilingue_ttml, tipo_ttml, str(getattr(info, "lyrics_lang", "") or ""))
+            )
 
-    for fonte_antiga, bilingue_antiga, tipo_antigo in existentes:
+    # Hierarquia do alvo manda no --force: nível menor nunca substitui
+    # (PT humana/automática opt-in não sai por EN humana/monolíngue);
+    # nível maior substitui mesmo com rank de fonte pior (PT
+    # automática opt-in sobre es+en); empate segue rank/tipo.
+    nivel_novo = lyrics.nivel_resultado(resultado, settings)
+    for fonte_antiga, bilingue_antiga, tipo_antigo, idioma_antigo in existentes:
+        nivel_antigo = _nivel_existente(
+            idioma_antigo,
+            bilingue=bilingue_antiga,
+            automatica=tipo_antigo == "automatica",
+            settings=settings,
+        )
         rank_antigo = _rank(fonte_antiga, bilingue_antiga, tipo_antigo)
-        if rank_antigo is None or rank_novo > rank_antigo:
+        if rank_antigo is None:
+            # Origem desconhecida protege mesmo contra nível maior:
+            # pode ser tradução manual sem fonte gravada.
+            return False
+        if nivel_novo < nivel_antigo:
+            return False
+        if nivel_novo > nivel_antigo:
+            continue
+        if rank_novo > rank_antigo:
             return False
         if tipo_antigo == "humana" and tipo_novo != "humana":
             return False
@@ -820,18 +973,32 @@ def _resultado_local_existente(info: Any, path: str, settings: Any, *, forcar: b
 
 
 def _alvo_traducao(settings: Any) -> str:
-    return str(getattr(settings, "lyrics_translation_lang", "pt") or "").strip().lower().split("-")[0]
+    return lyrics.alvo_traducao(settings)
 
 
-def _precisa_upgrade_bilingue(texto: str, idioma: str, settings: Any) -> bool:
-    """Sincronizada monolíngue que pode subir p/ bilíngue no alvo."""
-    alvo = _alvo_traducao(settings)
-    if not alvo or not texto or not lyrics.tem_sincronia(texto):
+def _precisa_upgrade_bilingue(
+    texto: str,
+    idioma: str,
+    settings: Any,
+    *,
+    bilingue: bool = False,
+    automatica: bool = False,
+) -> bool:
+    """Sincronizada abaixo do topo da hierarquia: vale buscar upgrade.
+
+    Monolíngue fora do alvo sobe p/ bilíngue; bilíngue fora do alvo
+    (es+en com alvo pt) sobe p/ tradução no alvo; alvo automática
+    sobe p/ humana. Alvo humana e original já no alvo completam.
+    """
+    if not texto or not lyrics.tem_sincronia(texto):
         return False
-    if lyrics.principal_bilingue_intercalada(texto):
-        return False
-    base = str(idioma or "").strip().lower().split("+")[0].split("-")[0]
-    return base != alvo
+    intercalada = lyrics.principal_bilingue_intercalada(texto)
+    return lyrics.precisa_upgrade_idioma(
+        idioma,
+        bilingue=bilingue or intercalada,
+        automatica=automatica,
+        settings=settings,
+    )
 
 
 def _nome_exibicao(info: Any, path: str) -> str:
@@ -1066,7 +1233,7 @@ async def cmd_lyrics(
         # Modo (refazer), Forçado e Simulação em amarelo. only_synced
         # e tradução automática mandam pelo comportamento/resumo, sem
         # linha própria (extra que o qobuz não tem).
-        idioma_alvo = str(getattr(settings, "lyrics_translation_lang", "pt") or "").strip()
+        idioma_alvo = str(getattr(settings, "lyrics_translation_lang", "pt-BR") or "").strip()
         if destinos is None:
             gravacao = "nada (embutida e arquivo desligados)"
         else:
@@ -1515,7 +1682,13 @@ async def cmd_lyrics(
                     return False
                 # Monolíngue sincronizada sobe p/ bilíngue no idioma
                 # alvo sem --force (busca; sem candidata, fica).
-                if _precisa_upgrade_bilingue(info.lyrics_text, info.lyrics_lang, settings):
+                if _precisa_upgrade_bilingue(
+                    info.lyrics_text,
+                    info.lyrics_lang,
+                    settings,
+                    bilingue=bool(info.lyrics_bilingual or info.campo_traducao),
+                    automatica=lyrics.tem_marca_traducao_automatica(info.comment),
+                ):
                     return False
                 # Padrão linha por linha: word-sync existente converte.
                 if not getattr(settings, "lyrics_word_sync", False) and lyrics.tem_sincronia_palavra(
@@ -1526,6 +1699,12 @@ async def cmd_lyrics(
                 not info.ttml_text
                 or _ttml_automatico(info.ttml_text)
                 or not lyrics.ttml_tem_tempos(info.ttml_text)
+                or lyrics.precisa_upgrade_idioma(
+                    _idioma_ttml(info.ttml_text),
+                    bilingue=_ttml_bilingue(info.ttml_text),
+                    automatica=_ttml_automatico(info.ttml_text),
+                    settings=settings,
+                )
             ):
                 return False
             if destinos.lrc_arquivo:
@@ -1541,10 +1720,10 @@ async def cmd_lyrics(
                     conteudo_sidecar
                 ):
                     return False
-                if _precisa_upgrade_bilingue(conteudo_sidecar, info.lyrics_lang, settings) and (
-                    lyrics.principal_bilingue_intercalada(info.lyrics_text)
-                    or info.lyrics_bilingual
-                    or info.campo_traducao
+                la_sidecar = re.search(r"^\[la:([^\]]+)\]", conteudo_sidecar, re.IGNORECASE | re.MULTILINE)
+                idioma_sidecar = la_sidecar.group(1).strip() if la_sidecar else info.lyrics_lang
+                if _precisa_upgrade_bilingue(
+                    conteudo_sidecar, idioma_sidecar, settings, bilingue=_bil, automatica=marca
                 ):
                     return False
             if destinos.ttml_arquivo:
@@ -1553,6 +1732,14 @@ async def cmd_lyrics(
                     not existe
                     or marca
                     or not await executores.rodar("scan", _sidecar_sincronizado, path, ".ttml")
+                ):
+                    return False
+                conteudo_ttml = await executores.rodar("scan", _ler_sidecar_letra, path, ".ttml")
+                if lyrics.precisa_upgrade_idioma(
+                    _idioma_ttml(conteudo_ttml),
+                    bilingue=_bil,
+                    automatica=marca,
+                    settings=settings,
                 ):
                     return False
             return True
@@ -1608,6 +1795,16 @@ async def cmd_lyrics(
                         and destinos is not None
                     ):
                         faltas = []
+                        if lyrics.precisa_upgrade_idioma(
+                            local.language,
+                            bilingue=local.bilingual,
+                            automatica=local.traducao_automatica,
+                            settings=settings,
+                        ):
+                            # Local fora do alvo (es+en): busca o alvo
+                            # primeiro; sem candidata melhor, o local
+                            # continua sendo a reserva de conversão.
+                            faltas.append(False)
                         if destinos.lrc_embutida:
                             faltas.append(
                                 bool(local.lrc)
@@ -1652,10 +1849,17 @@ async def cmd_lyrics(
                             # impede a conversão local bilíngue humana;
                             # automática local só entra com --force.
                             if (
-                                not resultado.bilingual
-                                or not resultado.lrc
-                                or getattr(resultado, "traducao_automatica", False)
-                            ) and (force or not local.traducao_automatica):
+                                (
+                                    not resultado.bilingual
+                                    or not resultado.lrc
+                                    or getattr(resultado, "traducao_automatica", False)
+                                )
+                                and lyrics.nivel_resultado(resultado, settings)
+                                <= lyrics.nivel_resultado(local, settings)
+                                and (force or not local.traducao_automatica)
+                            ):
+                                # Nível maior da busca (PT automática
+                                # opt-in sobre es+en) não cai p/ o local.
                                 resultado = local
                         elif (
                             local is not None
@@ -1717,7 +1921,14 @@ async def cmd_lyrics(
                     upgrade_plana = bool(
                         existente_plana
                         and synced
-                        and _preserva_traducao(info.lyrics_bilingual, marca_audio, resultado, humana)
+                        and _preserva_traducao(
+                            info.lyrics_bilingual,
+                            marca_audio,
+                            resultado,
+                            humana,
+                            idioma_atual=info.lyrics_lang,
+                            settings=settings,
+                        )
                     )
                     # MP3 com vários USLT: sem --force, a principal não
                     # é substituída (as outras versões ficam intactas).
@@ -1726,6 +1937,36 @@ async def cmd_lyrics(
                         # Vários USLT = outros idiomas: sem --force,
                         # nenhuma conversão apaga quadro alheio.
                         upgrade_plana = False
+                    # Upgrade de idioma: existente bilíngue fora do
+                    # alvo (es+en) sai por candidata de nível maior
+                    # (PT humana, ou PT automática com opt-in); nível
+                    # igual/menor nunca troca sem --force.
+                    # Nível por destino: automática PT (4) não sai por
+                    # EN humana (3) em nenhum destino, e TTML/sidecar
+                    # com tradução melhor que a principal fica.
+                    nivel_candidata = lyrics.nivel_resultado(resultado, settings)
+                    nivel_audio = _nivel_existente(
+                        info.lyrics_lang,
+                        bilingue=bool(info.lyrics_bilingual or info.campo_traducao),
+                        automatica=marca_audio,
+                        settings=settings,
+                    )
+                    nivel_ttml_embed = _nivel_existente(
+                        _idioma_ttml(info.ttml_text),
+                        bilingue=_ttml_bilingue(info.ttml_text),
+                        automatica=_ttml_automatico(info.ttml_text),
+                        settings=settings,
+                    )
+                    upgrade_idioma = bool(
+                        synced
+                        and resultado.bilingual
+                        and lyrics.principal_bilingue_intercalada(synced)
+                        and nivel_candidata > nivel_audio
+                        and not multi_uslt
+                    )
+                    upgrade_idioma_ttml = bool(
+                        ttml and resultado.bilingual and nivel_candidata > nivel_ttml_embed
+                    )
                     upgrade_bilingue = bool(
                         synced
                         and resultado.bilingual
@@ -1739,7 +1980,14 @@ async def cmd_lyrics(
                         and not getattr(settings, "lyrics_word_sync", False)
                         and lyrics.tem_sincronia_palavra(info.lyrics_text)
                         and not lyrics.tem_sincronia_palavra(synced)
-                        and _preserva_traducao(info.lyrics_bilingual, marca_audio, resultado, humana)
+                        and _preserva_traducao(
+                            info.lyrics_bilingual,
+                            marca_audio,
+                            resultado,
+                            humana,
+                            idioma_atual=info.lyrics_lang,
+                            settings=settings,
+                        )
                         and not multi_uslt
                     )
                     escreve_lrc_embed = bool(
@@ -1749,9 +1997,10 @@ async def cmd_lyrics(
                         and (
                             force
                             or not info.lyrics_text
-                            or (marca_audio and humana)
+                            or (marca_audio and humana and nivel_candidata >= nivel_audio)
                             or upgrade_plana
                             or upgrade_bilingue
+                            or upgrade_idioma
                             or conversao_palavra
                         )
                     )
@@ -1763,7 +2012,12 @@ async def cmd_lyrics(
                         and (
                             force
                             or not info.ttml_text
-                            or (_ttml_automatico(info.ttml_text) and humana)
+                            or upgrade_idioma_ttml
+                            or (
+                                _ttml_automatico(info.ttml_text)
+                                and humana
+                                and nivel_candidata >= nivel_ttml_embed
+                            )
                             or (
                                 ttml_sem_tempos
                                 and lyrics.ttml_tem_tempos(ttml)
@@ -1772,6 +2026,8 @@ async def cmd_lyrics(
                                     _ttml_automatico(info.ttml_text),
                                     resultado,
                                     humana,
+                                    idioma_atual=_idioma_ttml(info.ttml_text),
+                                    settings=settings,
                                 )
                             )
                         )
@@ -1789,7 +2045,10 @@ async def cmd_lyrics(
                         and campo
                         and texto_campo
                         and (
-                            escreve_lrc_embed or force or not info.campo_traducao or (marca_audio and humana)
+                            escreve_lrc_embed
+                            or force
+                            or not info.campo_traducao
+                            or (marca_audio and humana and nivel_candidata >= nivel_audio)
                         )
                     )
                     escreve_embed = bool(escreve_lrc_embed or escreve_ttml_embed or escreve_campo)
@@ -1805,15 +2064,32 @@ async def cmd_lyrics(
                         if save_lrc and _lrc_existe
                         else ""
                     )
-                    sidecar_lrc_candidato_pode_gravar = not (
-                        save_lrc and _lrc_existe and lrc_bilingue and not marca_lrc
-                    ) or _lrc_cobre_texto_existente(synced, sidecar_atual)
+                    _la_pre = re.search(r"^\[la:([^\]]+)\]", sidecar_atual, re.IGNORECASE | re.MULTILINE)
+                    _idioma_lrc_pre = _la_pre.group(1).strip() if _la_pre else info.lyrics_lang
+                    _upgrade_lrc = bool(
+                        sidecar_atual.lstrip().startswith("[by:")
+                        and resultado.bilingual
+                        and nivel_candidata
+                        > _nivel_existente(
+                            _idioma_lrc_pre,
+                            bilingue=lrc_bilingue,
+                            automatica=marca_lrc,
+                            settings=settings,
+                        )
+                    )
+                    sidecar_lrc_candidato_pode_gravar = (
+                        not (save_lrc and _lrc_existe and lrc_bilingue and not marca_lrc)
+                        or _lrc_cobre_texto_existente(synced, sidecar_atual)
+                        or (_upgrade_lrc and _lrc_cobre_original(synced, sidecar_atual))
+                    )
                     # Texto do destino .lrc pode divergir da candidata
                     # dos outros destinos (conversão local abaixo).
                     lrc_arquivo_texto = synced
                     lrc_arquivo_fonte = resultado.source
                     lrc_arquivo_idioma = resultado.language
                     lrc_arquivo_automatica = bool(getattr(resultado, "traducao_automatica", False))
+                    _la_sidecar = re.search(r"^\[la:([^\]]+)\]", sidecar_atual, re.IGNORECASE | re.MULTILINE)
+                    idioma_lrc_atual = _la_sidecar.group(1).strip() if _la_sidecar else info.lyrics_lang
                     escreve_lrc = bool(
                         save_lrc
                         and local_lrc_pode_gravar
@@ -1822,11 +2098,28 @@ async def cmd_lyrics(
                         and (
                             force
                             or not _lrc_existe
-                            or (marca_lrc and humana)
+                            or (
+                                marca_lrc
+                                and humana
+                                and nivel_candidata
+                                >= _nivel_existente(
+                                    idioma_lrc_atual,
+                                    bilingue=lrc_bilingue,
+                                    automatica=marca_lrc,
+                                    settings=settings,
+                                )
+                            )
                             or (
                                 _lrc_existe
                                 and not lyrics.tem_sincronia(sidecar_atual)
-                                and _preserva_traducao(lrc_bilingue, marca_lrc, resultado, humana)
+                                and _preserva_traducao(
+                                    lrc_bilingue,
+                                    marca_lrc,
+                                    resultado,
+                                    humana,
+                                    idioma_atual=idioma_lrc_atual,
+                                    settings=settings,
+                                )
                             )
                             or (
                                 _lrc_existe
@@ -1844,6 +2137,7 @@ async def cmd_lyrics(
                                     or force
                                 )
                             )
+                            or (_lrc_existe and _upgrade_lrc)
                             or (
                                 _lrc_existe
                                 and (sidecar_atual.lstrip().startswith("[by:") or force)
@@ -1906,6 +2200,23 @@ async def cmd_lyrics(
                                 idioma_sidecar.group(1).strip() if idioma_sidecar else local.language
                             )
                             lrc_arquivo_automatica = bool(local.traducao_automatica)
+                    ttml_sidecar_texto = (
+                        await executores.rodar("scan", _ler_sidecar_letra, path, ".ttml")
+                        if save_ttml and _ttml_existe
+                        else ""
+                    )
+                    nivel_ttml_sidecar = _nivel_existente(
+                        _idioma_ttml(ttml_sidecar_texto),
+                        bilingue=ttml_bilingue,
+                        automatica=marca_ttml,
+                        settings=settings,
+                    )
+                    upgrade_idioma_ttml_sidecar = bool(
+                        ttml
+                        and resultado.bilingual
+                        and nivel_candidata > nivel_ttml_sidecar
+                        and _fonte_ttml_sidecar(ttml_sidecar_texto)
+                    )
                     escreve_ttml = bool(
                         save_ttml
                         and local_ttml_pode_gravar
@@ -1913,15 +2224,29 @@ async def cmd_lyrics(
                         and (
                             force
                             or not _ttml_existe
-                            or (marca_ttml and humana)
+                            or upgrade_idioma_ttml_sidecar
+                            or (marca_ttml and humana and nivel_candidata >= nivel_ttml_sidecar)
                             or (
                                 _ttml_existe
                                 and lyrics.ttml_tem_tempos(ttml)
                                 and not await executores.rodar("scan", _sidecar_sincronizado, path, ".ttml")
-                                and _preserva_traducao(ttml_bilingue, marca_ttml, resultado, humana)
+                                and _preserva_traducao(
+                                    ttml_bilingue,
+                                    marca_ttml,
+                                    resultado,
+                                    humana,
+                                    idioma_atual=_idioma_ttml(ttml_sidecar_texto),
+                                    settings=settings,
+                                )
                             )
                         )
-                        and not (marca_audio and not force and _ttml_existe and not marca_ttml)
+                        and not (
+                            marca_audio
+                            and not force
+                            and not upgrade_idioma_ttml_sidecar
+                            and _ttml_existe
+                            and not marca_ttml
+                        )
                     )
                     upgrade_automatica = bool(
                         humana
@@ -2027,6 +2352,8 @@ async def cmd_lyrics(
                                     if upgrade_plana and escreve_lrc_embed
                                     else "tradução automática seria trocada por humana"
                                     if upgrade_automatica
+                                    else "tradução seria atualizada para o idioma alvo"
+                                    if upgrade_idioma
                                     else f"letra seria gravada ({destino})"
                                 ),
                                 antes=antes,
@@ -2095,6 +2422,8 @@ async def cmd_lyrics(
                                     if upgrade_plana and escreve_lrc_embed
                                     else "tradução automática trocada por humana"
                                     if upgrade_automatica
+                                    else "tradução atualizada para o idioma alvo"
+                                    if upgrade_idioma
                                     else "letra atualizada"
                                 ),
                                 antes=antes,

@@ -1674,6 +1674,30 @@ def _linha_capa(resultado: ResultadoArquivo) -> str:
     return _CAPA_LINHAS.get(resultado.capa_outcome, "não pesquisada")
 
 
+def _sinal_letra_fora_alvo(tags: Any, settings: Any) -> str:
+    """Sinaliza (sem mexer) tradução bilíngue fora do idioma alvo.
+
+    Quem mexe em letra é o ``lyrics``; o ``tags`` só avisa no bloco
+    (es+en com alvo pt-BR) e orienta o comando de upgrade.
+    """
+    from tidal_dl.letras import lyrics as _lyr  # noqa: PLC0415
+
+    tags = tags or {}
+    idioma = next((str(v) for v in tags.get("LYRICS_LANG", []) if str(v).strip()), "")
+    bilingue = next((str(v) for v in tags.get("LYRICS_BILINGUAL", []) if str(v).strip()), "") in (
+        "1",
+        "true",
+        "True",
+    ) or any(
+        str(chave).upper().startswith("LYRICS-") and str(chave).upper() != "LYRICS-TTML" for chave in tags
+    )
+    alvo = _lyr.alvo_traducao(settings)
+    if not _lyr.traducao_fora_do_alvo(idioma, bilingue=bilingue, alvo=alvo):
+        return ""
+    _original, traducao = _lyr.idiomas_original_traducao(idioma)
+    return f"tradução {traducao} fora do alvo {alvo}; rode tidal-dl lyrics p/ atualizar"
+
+
 def _decidir_capa(
     path: str, candidata: bytes, force: bool, dimensoes_existentes: list | None = None
 ) -> tuple:
@@ -3449,10 +3473,13 @@ async def _cmd_tags_impl(
                 detalhes.append(("Detalhe da capa", resultado.capa_detalhe))
         if resultado.replaygain_detalhe:
             detalhes.append(("ReplayGain", resultado.replaygain_detalhe))
+        sinal_letra = _sinal_letra_fora_alvo(item.tags, settings) if modo != "covers" else ""
+        if sinal_letra:
+            detalhes.append(("Letra", sinal_letra))
         # Sem posição [01/12] no título: o índice do lote [03/16] já
         # diz onde o arquivo está; sem ID e capa não achada são
         # atenção amarela, mesmo quando algo foi alterado.
-        atencao = resultado.status == "sem_id" or resultado.capa_outcome in _CAPA_ATENCAO
+        atencao = resultado.status == "sem_id" or resultado.capa_outcome in _CAPA_ATENCAO or bool(sinal_letra)
         item.resultado = resultado
         item.bloco = _sem_marcador_no_indice(
             ap.bloco_item(

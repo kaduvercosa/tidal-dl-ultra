@@ -4363,7 +4363,7 @@ class Downloader:
                         )
                         idioma = str(aberto.primeiro("LYRICS_LANG") or "")
                         alvo = (
-                            str(getattr(self.settings, "lyrics_translation_lang", "pt") or "")
+                            str(getattr(self.settings, "lyrics_translation_lang", "pt-BR") or "")
                             .strip()
                             .lower()
                             .split("-")[0]
@@ -4373,6 +4373,17 @@ class Downloader:
                             _add("tradução fora da principal")
                         elif alvo and base != alvo and not lyr.principal_bilingue_intercalada(letra):
                             _add("letra monolíngue")
+                        elif lyr.precisa_upgrade_idioma(
+                            idioma,
+                            bilingue=bilingue or campo or lyr.principal_bilingue_intercalada(letra),
+                            automatica=lyr.tem_marca_traducao_automatica(
+                                str(aberto.primeiro("COMMENT") or "")
+                            ),
+                            settings=self.settings,
+                        ):
+                            # es+en com alvo pt (ou alvo automática):
+                            # existente não prova completude.
+                            _add("tradução fora do idioma alvo")
                         if not getattr(
                             self.settings, "lyrics_word_sync", False
                         ) and lyr.tem_sincronia_palavra(letra):
@@ -4410,6 +4421,15 @@ class Downloader:
                             and lyr.tem_sincronia_palavra(conteudo)
                         ):
                             _add("sincronização por palavra")
+                        if rotulo == ".lrc" and sincronizado:
+                            la = re.search(r"^\[la:([^\]]+)\]", conteudo, re.IGNORECASE | re.MULTILINE)
+                            if la and lyr.precisa_upgrade_idioma(
+                                la.group(1).strip(),
+                                bilingue="+" in la.group(1),
+                                automatica=lyr.tem_marca_traducao_automatica(conteudo),
+                                settings=self.settings,
+                            ):
+                                _add("tradução fora do idioma alvo")
         return faltas
 
     async def _completar_existente(
@@ -4512,10 +4532,19 @@ class Downloader:
                 )
             ):
                 resultado_local = None
+        local_fora_alvo = bool(
+            resultado_local is not None
+            and lyr.precisa_upgrade_idioma(
+                resultado_local.language,
+                bilingue=resultado_local.bilingual,
+                automatica=resultado_local.traducao_automatica,
+                settings=self.settings,
+            )
+        )
         tarefas: dict[str, asyncio.Task] = {}
         if quer_capa:
             tarefas["capa"] = asyncio.ensure_future(self._com_aux(_buscar_capa))
-        if quer_letra and resultado_local is None:
+        if quer_letra and (resultado_local is None or local_fora_alvo):
             tarefas["letra"] = asyncio.ensure_future(self._com_aux(_buscar_letra))
         capa_bytes, capa_origem, resultado = None, COVER_SOURCE_TIDAL, resultado_local
         for nome, tarefa in tarefas.items():
@@ -4531,12 +4560,22 @@ class Downloader:
             if nome == "capa" and achado:
                 capa_bytes, capa_origem = achado
             elif nome == "letra":
-                resultado = achado
+                # Reserva local fora do alvo só sai por nível maior.
+                if achado is not None and (
+                    resultado_local is None
+                    or lyr.nivel_resultado(achado, self.settings)
+                    > lyr.nivel_resultado(resultado_local, self.settings)
+                ):
+                    resultado = achado
 
         def _gravar() -> tuple[list[str], list[str]]:
             from tidal_dl.letras.lyrics_cmd import (
                 _estado_lrc,
                 _estado_ttml,
+                _idioma_ttml,
+                _lrc_cobre_original,
+                _lrc_cobre_texto_existente,
+                _nivel_existente,
                 _preserva_traducao,
                 _ttml_automatico,
                 _ttml_bilingue,
@@ -4631,19 +4670,57 @@ class Downloader:
                 # destino (embutida, TTML embutido, .lrc, .ttml), igual
                 # ao retroativo `lyrics` (devin #181).
                 humana = bool(bilingue and not automatica and (plain or synced or ttml))
-                preserva = _preserva_traducao(bilingue_atual, marca_auto, resultado, humana)
+                idioma_atual = str(aberto.primeiro("LYRICS_LANG") or "")
+                preserva = _preserva_traducao(
+                    bilingue_atual,
+                    marca_auto,
+                    resultado,
+                    humana,
+                    idioma_atual=idioma_atual,
+                    settings=self.settings,
+                )
                 preserva_ttml_embed = (
                     _preserva_traducao(
-                        _ttml_bilingue(ttml_atual), _ttml_automatico(ttml_atual), resultado, humana
+                        _ttml_bilingue(ttml_atual),
+                        _ttml_automatico(ttml_atual),
+                        resultado,
+                        humana,
+                        idioma_atual=_idioma_ttml(ttml_atual),
+                        settings=self.settings,
                     )
                     if ttml_atual
                     else True
                 )
-                _lrc_existe, marca_lrc, lrc_bilingue = _estado_lrc(caminho)
-                preserva_lrc = _preserva_traducao(lrc_bilingue, marca_lrc, resultado, humana)
-                _ttml_existe, marca_ttml, ttml_bilingue = _estado_ttml(caminho)
-                preserva_ttml = _preserva_traducao(ttml_bilingue, marca_ttml, resultado, humana)
                 raiz = os.path.splitext(caminho)[0]
+
+                def _ler_sidecar(ext: str) -> str:
+                    try:
+                        with open(raiz + ext, encoding="utf-8", errors="replace") as handle:
+                            return handle.read(262144)
+                    except OSError:
+                        return ""
+
+                _lrc_existe, marca_lrc, lrc_bilingue = _estado_lrc(caminho)
+                _la_lrc = re.search(r"^\[la:([^\]]+)\]", _ler_sidecar(".lrc"), re.IGNORECASE | re.MULTILINE)
+                idioma_lrc_atual = _la_lrc.group(1).strip() if _la_lrc else idioma_atual
+                preserva_lrc = _preserva_traducao(
+                    lrc_bilingue,
+                    marca_lrc,
+                    resultado,
+                    humana,
+                    idioma_atual=idioma_lrc_atual,
+                    settings=self.settings,
+                )
+                _ttml_existe, marca_ttml, ttml_bilingue = _estado_ttml(caminho)
+                ttml_sidecar_atual = _ler_sidecar(".ttml")
+                preserva_ttml = _preserva_traducao(
+                    ttml_bilingue,
+                    marca_ttml,
+                    resultado,
+                    humana,
+                    idioma_atual=_idioma_ttml(ttml_sidecar_atual),
+                    settings=self.settings,
+                )
                 # MP3 com vários USLT: completar não substitui a
                 # principal (outros idiomas ficam; devin #180).
                 multi_uslt = False
@@ -4666,6 +4743,58 @@ class Downloader:
                     and not lyr.principal_bilingue_intercalada(letra_atual)
                     and (humana or getattr(resultado, "local_existente", False))
                 )
+                # Upgrade de idioma: es+en sai por nível maior (PT
+                # humana ou PT automática opt-in); preserva já barra
+                # nível menor/igual sem ganho.
+                from tidal_dl.letras.lyrics_cmd import _fonte_ttml_sidecar
+
+                nivel_candidata = lyr.nivel_resultado(resultado, self.settings)
+                nivel_audio = _nivel_existente(
+                    idioma_atual,
+                    bilingue=bilingue_atual,
+                    automatica=marca_auto,
+                    settings=self.settings,
+                )
+                upgrade_idioma = bool(
+                    synced
+                    and bilingue
+                    and lyr.principal_bilingue_intercalada(synced)
+                    and nivel_candidata > nivel_audio
+                )
+                upgrade_idioma_ttml = bool(
+                    ttml
+                    and bilingue
+                    and nivel_candidata
+                    > _nivel_existente(
+                        _idioma_ttml(ttml_atual),
+                        bilingue=_ttml_bilingue(ttml_atual),
+                        automatica=_ttml_automatico(ttml_atual),
+                        settings=self.settings,
+                    )
+                )
+                upgrade_idioma_lrc = bool(
+                    synced
+                    and bilingue
+                    and nivel_candidata
+                    > _nivel_existente(
+                        idioma_lrc_atual,
+                        bilingue=lrc_bilingue,
+                        automatica=marca_lrc,
+                        settings=self.settings,
+                    )
+                )
+                upgrade_idioma_ttml_sidecar = bool(
+                    ttml
+                    and bilingue
+                    and nivel_candidata
+                    > _nivel_existente(
+                        _idioma_ttml(ttml_sidecar_atual),
+                        bilingue=ttml_bilingue,
+                        automatica=marca_ttml,
+                        settings=self.settings,
+                    )
+                    and _fonte_ttml_sidecar(ttml_sidecar_atual)
+                )
                 conversao_palavra = bool(
                     synced
                     and not getattr(self.settings, "lyrics_word_sync", False)
@@ -4680,9 +4809,10 @@ class Downloader:
                     and not multi_uslt
                     and (
                         not letra_atual
-                        or (marca_auto and humana)
+                        or (marca_auto and humana and nivel_candidata >= nivel_audio)
                         or (not lyr.tem_sincronia(letra_atual) and synced and preserva)
                         or upgrade_bilingue
+                        or upgrade_idioma
                         or conversao_palavra
                     )
                 )
@@ -4691,7 +4821,8 @@ class Downloader:
                     and destinos.ttml_embutida
                     and ttml
                     and (
-                        not ttml_atual
+                        upgrade_idioma_ttml
+                        or not ttml_atual
                         or (
                             not lyr.ttml_tem_tempos(ttml_atual)
                             and lyr.ttml_tem_tempos(ttml)
@@ -4706,6 +4837,14 @@ class Downloader:
                     and synced
                     and preserva_lrc
                     and (
+                        not (lrc_bilingue and not marca_lrc and os.path.isfile(raiz + ".lrc"))
+                        or (
+                            _lrc_cobre_original(synced, sidecar_atual)
+                            if upgrade_idioma_lrc
+                            else _lrc_cobre_texto_existente(synced, sidecar_atual)
+                        )
+                    )
+                    and (
                         not os.path.isfile(raiz + ".lrc")
                         or not lyr.tem_sincronia(sidecar_atual)
                         or (
@@ -4715,6 +4854,7 @@ class Downloader:
                             and not lyr.principal_bilingue_intercalada(sidecar_atual)
                             and (humana or getattr(resultado, "local_existente", False))
                         )
+                        or (sidecar_atual.lstrip().startswith("[by:") and upgrade_idioma_lrc)
                         or (
                             sidecar_atual.lstrip().startswith("[by:")
                             and not getattr(self.settings, "lyrics_word_sync", False)
@@ -4730,6 +4870,7 @@ class Downloader:
                     and preserva_ttml
                     and (
                         not os.path.isfile(raiz + ".ttml")
+                        or upgrade_idioma_ttml_sidecar
                         or not lyr.ttml_tem_tempos(_ler_texto(raiz + ".ttml"))
                     )
                 )
