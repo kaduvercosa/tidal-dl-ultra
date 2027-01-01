@@ -502,6 +502,22 @@ def _estado_lrc(path: str) -> tuple[bool, bool, bool]:
     return True, marca, bilingue
 
 
+def _lrc_cobre_texto_existente(candidato: str, atual: str) -> bool:
+    """A candidata mantém todos os versos já gravados no sidecar."""
+
+    def cobertura(texto: str) -> dict[str, int]:
+        contagem: dict[str, int] = {}
+        for _tempo, linha in lyrics._linhas_lrc(texto, aplicar_deslocamento=False):
+            chave = re.sub(r"\s+", " ", linha).strip().casefold()
+            if chave:
+                contagem[chave] = contagem.get(chave, 0) + 1
+        return contagem
+
+    existentes = cobertura(atual)
+    novos = cobertura(candidato)
+    return bool(existentes) and all(novos.get(texto, 0) >= total for texto, total in existentes.items())
+
+
 def _ttml_automatico(texto: str) -> bool:
     """TTML só com tradução automática (substituível por humana).
 
@@ -576,6 +592,9 @@ def _sidecar_local_pode_substituir(info: Any, resultado: Any, settings: Any, ext
         fonte_atual = _fonte_ttml_sidecar(atual)
         fonte_nova = _fonte_ttml_resultado(resultado, candidato)
     else:
+        _existe_lrc, marca_lrc, bilingue_lrc = _estado_lrc(info.path)
+        if bilingue_lrc and not marca_lrc and not _lrc_cobre_texto_existente(candidato, atual):
+            return False
         if atual.strip() == candidato.strip():
             return True
         atual_by = re.search(r"^\[by:([^\]]+)\]", atual, re.IGNORECASE | re.MULTILINE)
@@ -621,6 +640,19 @@ def _force_resultado_pode_substituir(info: Any, resultado: Any, settings: Any) -
             if not _sidecar_local_pode_substituir(info, resultado, settings, ext):
                 return False
         return True
+
+    if formato in ("lrc", "ambos") and local in ("arquivo", "ambos"):
+        sidecar_lrc = _ler_sidecar_letra(info.path, ".lrc")
+        _existe_lrc, marca_lrc, bilingue_lrc = _estado_lrc(info.path)
+        if (
+            bilingue_lrc
+            and not marca_lrc
+            and sidecar_lrc
+            and not _lrc_cobre_texto_existente(texto_lrc, sidecar_lrc)
+        ):
+            # --force não apaga versos/traduções humanas de um LRC
+            # intercalado sem marcador só porque a nova fonte é aceita.
+            return False
 
     tipo_novo = (
         "automatica"

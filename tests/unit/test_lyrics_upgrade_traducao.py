@@ -184,6 +184,39 @@ def test_force_preserva_origem_desconhecida_no_arquivo(tmp_path, monkeypatch):
     assert not lidas.get("LYRICS_SOURCE")
 
 
+def test_force_preserva_traducao_manual_intercalada_no_sidecar(tmp_path, monkeypatch):
+    sidecar = tmp_path / "a.lrc"
+    manual = (
+        "[by:Tidal]\n"
+        "[00:01.00]hello\n[00:01.00]minha tradução manual\n"
+        "[00:05.00]world\n[00:05.00]outro verso manual\n"
+    )
+    sidecar.write_text(manual, encoding="utf-8")
+    _BuscadorFalso.resultado = ly.ResultadoLetra(
+        "hello\nworld\nhello\nworld",
+        "[00:01.00]hello\n[00:01.00]nova tradução\n[00:05.00]world\n[00:05.00]nova tradução 2",
+        "Tidal",
+        language="en+pt",
+        bilingual=True,
+    )
+    settings = TidalDLSettings(lyrics_format="lrc", lyrics_location="arquivo")
+
+    rc, _path = _rodar(
+        tmp_path,
+        monkeypatch,
+        existentes={
+            "LYRICS": "[00:01.00]hello\n[00:05.00]world",
+            "LYRICS_SOURCE": "Tidal",
+            "LYRICS_LANG": "en",
+        },
+        force=True,
+        settings=settings,
+    )
+
+    assert rc == 0
+    assert sidecar.read_text(encoding="utf-8") == manual
+
+
 def test_force_preserva_ttml_manual_na_conversao_local(tmp_path):
     from tidal_dl.letras.lyrics_cmd import (
         _force_resultado_pode_substituir,
