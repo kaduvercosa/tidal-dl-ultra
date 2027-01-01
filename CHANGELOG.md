@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- **Pergunta de modo do `tags` (sem publicar):** só em terminal
+  interativo, sem flag de modo e com capa pesquisável (API/buscador);
+  `--quiet`, `--dry-run`, `--offline`, `--report`, JSON e Atalho não
+  perguntam, e offline/sem login não oferece "só capas" sem API.
+  Enter é a única resposta vazia que vale o padrão, opção inválida
+  pergunta de novo e Ctrl+C/EOF cancelam sem gravar nada (antes
+  viravam o padrão e gravavam). Durante a pergunta o vigia de demora
+  fica desligado e a linha viva limpa; o trabalho (e o vigia) só
+  começa depois da resposta. "Só capas" preserva as tags, salvo o
+  COMMENT da capa, na ordem por álbum já existente.
 - **Capa Apple no `tags`:** resultado sem capa, timeout e exceção são
   cacheados por álbum; após uma tentativa, as faixas mantêm as capas
   atuais sem repetir a busca Apple individualmente.

@@ -97,7 +97,15 @@ clicável como um só, em terminal estreito ou largo.
   (busca única por álbum, reaproveitada nas faixas).
 - `--tags-only`: só tags, capa intacta (a Apple pode ser consultada
   apenas para o gênero).
-- `--covers-only`: só a capa; nenhuma tag de metadado é regravada.
+- Sem flag de modo, em terminal interativo e com capa pesquisável
+  (login/API), o `tags` pergunta "O que atualizar?" (1 tags e capas,
+  2 só tags, 3 só capas; Enter = 1). `--quiet`, `--dry-run`,
+  `--offline`, `--report`, JSON e Atalho não perguntam; offline/sem
+  login não oferece "só capas" porque a capa não é pesquisada sem
+  API. Opção inválida pergunta de novo e Ctrl+C/EOF cancelam sem
+  gravar nada.
+- `--covers-only`: só a capa; nenhuma tag de metadado é regravada
+  (salvo o COMMENT da capa).
   A busca/transferência da capa Apple tem o mesmo teto de 30 s do
   download; vencido ou sem candidata, a capa atual fica preservada.
   Falha temporária repetida entra no diário de erros que aprende

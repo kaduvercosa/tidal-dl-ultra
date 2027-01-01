@@ -1899,7 +1899,7 @@ def tags_args(sub):
         dest="covers_only",
         action="store_true",
         default=False,
-        help="só troca a capa (Apple validada e maior); nenhuma tag muda",
+        help="só troca a capa validada; tags intactas (COMMENT da capa)",
     )
     p.add_argument(
         "--force",

@@ -2375,12 +2375,27 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
     return efetivo
 
 
-async def _escolher_modo(args: Any) -> None:
+async def _escolher_modo(args: Any, *, capas_disponiveis: bool = True) -> None:
     """Pergunta o que o ``tags`` deve atualizar quando não foi dito (só TTY).
 
-    Espelho do ``_choose_tags_mode`` do qobuz: sem terminal interativo
-    (script, cron, pipe) ou com --tags-only/--covers-only/--both, não
-    pergunta nada e o padrão (tags e capas) continua valendo.
+    Só pergunta em terminal interativo e sem flag de modo
+    (--tags-only/--covers-only/--both): script, cron e pipe seguem no
+    padrão (tags e capas) sem travar esperando digitação. Superfícies
+    que não podem responder também não perguntam: --quiet, --dry-run,
+    --offline, --report/--suggest-names, --undo/--undo-list, JSON
+    (--json/--progress-json/--atalho-json) e Atalho (flag ou ambiente).
+    Sem API/buscador de capa (offline ou sem login) a capa não é
+    pesquisada, então oferecer "só capas" seria promessa vazia: não
+    pergunta e o padrão local continua valendo.
+
+    Enter é a única resposta vazia que escolhe o padrão; opção
+    inválida pergunta de novo, nunca cai no padrão sozinha. Ctrl+C e
+    EOF cancelam de verdade (propagam p/ quem chama encerrar sem
+    gravar nada), em vez de virarem o padrão como antes. Durante a
+    pergunta o vigia de demora fica desligado e a linha viva limpa --
+    quem espera é o usuário, não o programa (no a-Shell a linha viva
+    por cima do prompt escondia a pergunta); o estado anterior volta
+    ao fim e o vigia/linha viva do trabalho só começam depois.
     """
     import sys  # noqa: PLC0415
 
@@ -2388,6 +2403,20 @@ async def _escolher_modo(args: Any) -> None:
         getattr(args, "tags_only", False)
         or getattr(args, "covers_only", False)
         or getattr(args, "both", False)
+        or getattr(args, "quiet", False)
+        or ui.is_quiet()
+        or getattr(args, "dry_run", False)
+        or getattr(args, "offline", False)
+        or getattr(args, "report", None)
+        or getattr(args, "suggest_names", False)
+        or getattr(args, "undo", None)
+        or getattr(args, "undo_list", False)
+        or getattr(args, "json", False)
+        or getattr(args, "progress_json", False)
+        or getattr(args, "atalho_json", False)
+        or getattr(args, "atalho", False)
+        or ui.atalho_ativo()
+        or not capas_disponiveis
     ):
         return
     try:
@@ -2396,22 +2425,32 @@ async def _escolher_modo(args: Any) -> None:
         interativo = False
     if not interativo:
         return
-    ui.emit_always("")
-    ui.emit_always("O que atualizar?")
-    ui.emit_always("  1) tags e capas   (padrão)")
-    ui.emit_always("  2) só tags        (capa intacta; gênero Apple pode ser consultado)")
-    ui.emit_always("  3) só capas       (nenhuma tag é regravada)")
+    from tidal_dl.auxiliares.demora import vigia_padrao  # noqa: PLC0415
+
+    vigia = vigia_padrao()
+    anterior = vigia.config.ativo
+    vigia.config.ativo = False
+    vigia.limpar_linha_viva()
     try:
-        resposta = (await executores.perguntar_async("Escolha [1-3, Enter = 1]: ")).strip()
-    except (EOFError, KeyboardInterrupt):
-        resposta = ""
         ui.emit_always("")
+        ui.emit_always("O que atualizar?")
+        ui.emit_always("  1) tags e capas   (padrão)")
+        ui.emit_always("  2) só tags        (capa intacta; gênero Apple pode ser consultado)")
+        ui.emit_always("  3) só capas       (tags intactas; COMMENT da capa atualiza)")
+        while True:
+            # A pergunta precisa estar na tela antes de esperar a
+            # resposta (a-Shell não mostra o prompt bufferizado).
+            sys.stdout.flush()
+            resposta = (await executores.perguntar_async("Escolha [1-3, Enter = 1]: ")).strip()
+            if resposta in ("", "1", "2", "3"):
+                break
+            ui.warn(f"Opção '{resposta}' não reconhecida: escolha 1, 2 ou 3 (Enter = 1).")
+    finally:
+        vigia.config.ativo = anterior
     if resposta == "2":
         args.tags_only = True
     elif resposta == "3":
         args.covers_only = True
-    elif resposta not in ("", "1"):
-        ui.warn(f"Opção '{resposta}' não reconhecida: usando tags e capas.")
 
 
 def _handle_suggest_names(root: str, settings: Any) -> int:
@@ -2991,7 +3030,20 @@ async def _cmd_tags_impl(
     if not os.path.isdir(root):
         errar(f"A pasta não existe no dispositivo: '{root}'")
         return 1
-    await _escolher_modo(args)
+    try:
+        # Capa só é pesquisada com API/buscador e fora do --offline:
+        # sem isso a pergunta não oferece "só capas" (ver _escolher_modo).
+        await _escolher_modo(
+            args,
+            capas_disponiveis=(api is not None or buscador_capa is not None)
+            and not getattr(args, "offline", False),
+        )
+    except (EOFError, KeyboardInterrupt):
+        # Cancelou na pergunta, antes de varrer/gravar qualquer coisa:
+        # nada foi alterado e o padrão NÃO entra no lugar da resposta.
+        ui.emit_always("")
+        avisar("Cancelado na escolha do modo: nada foi alterado.")
+        return 130
     modo = resolve_mode(
         bool(getattr(args, "covers_only", False)),
         bool(getattr(args, "tags_only", False)),
