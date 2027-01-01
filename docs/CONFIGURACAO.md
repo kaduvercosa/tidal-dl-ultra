@@ -83,7 +83,7 @@ Onde ver/editar: `tidal-dl config show`, `config get CHAVE`, `config set CHAVE V
 | `on_complete` | `` | comando ao concluir cada lançamento (TIDAL_DL_*) | extras do tidal |
 | `on_error` | `` | comando quando um lançamento termina incompleto | extras do tidal |
 | `on_finish` | `` | comando uma vez, no fim da sessão de download | extras do tidal |
-| `only_synced_lyrics` | `true` | só letra sincronizada (false libera plana nativa do programa) | comuns (ultra-core) |
+| `only_synced_lyrics` | `true` | só letra sincronizada, sempre (false antigo normalizado p/ true) | comuns (ultra-core) |
 | `playlist_as_albums` | `false` | baixar itens de playlist na pasta do álbum de origem | extras do tidal |
 | `playlist_folder` | `Playlist/{playlist_title}` | formato da pasta de playlist | comuns (ultra-core) |
 | `plex_section` | `` | id(s) da biblioteca de música no Plex (vírgula p/ vários) | extras do tidal |

@@ -318,7 +318,7 @@ Versão do pacote: `0.7.0` (preparada em 2026-12-30, não lançada; PyPI segue 0
   da engine, candidata capturada sem gravar — quem grava é o fluxo do
   tidal, incluindo letra plana de reserva Musixmatch → LRCLIB; na
   master não lançada o padrão é `only_synced_lyrics=true`, então a
-  plana só é gravada com `false` explícito). O proxy
+  plana nunca é gravada). O proxy
   efetivo (flag/config/ambiente) entra na cascata via sessão
   `httpx.Client(proxy=...)` injetada na engine (`session=` do núcleo;
   sem proxy, sessão padrão dele). Comando retroativo `lyrics` completo:
@@ -326,7 +326,7 @@ Versão do pacote: `0.7.0` (preparada em 2026-12-30, não lançada; PyPI segue 0
   cascata sem o Tidal), `lyrics_providers`/tradução do config (ou
   `--provedor`), `lyrics_fallback=false` (só Tidal, sem cascata),
   `only_synced_lyrics` (padrão `true` na master não lançada, descarta
-  plana/TTML sem tempos; `false` explícito aceita a plana) e
+  plana/TTML sem tempos; `false` antigo normalizado) e
   `embed_lyrics=false` (só
   `.lrc`) como no download, `.lrc` com `save_lrc`, e as mesmas salvaguardas do
   `tags` (workers teto 3, resume/incremental, undo cobrindo letra

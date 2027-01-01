@@ -278,7 +278,7 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
         "only_synced_lyrics",
         "bool",
         "true",
-        descricao="só grava letra sincronizada (padrão; false aceita a plana)",
+        descricao="só grava letra sincronizada, sempre (false antigo é normalizado p/ true)",
     ),
     # Lixeira do a-Shell/iOS (tidal_dl/auxiliares/lixeira.py): limpeza automática
     # segura de ~/Documents/.Trash só no iOS, 1x/24h (espaço livre
@@ -588,8 +588,8 @@ class TidalDLSettings:
     multiple_disc_prefix: str = "CD"
     multiple_disc_one_dir: bool = False
     continuous_track_numbers: bool = False
-    # Padrão (2026-12-26): só letra sincronizada; plana só com
-    # only_synced_lyrics = false explícito no config.ini.
+    # Só letra sincronizada, em qualquer hipótese (2027-01-01):
+    # false antigo no config.ini é normalizado p/ true na leitura.
     only_synced_lyrics: bool = True
     # Lixeira do a-Shell/iOS: limpeza automática só no iOS (fora é
     # no-op); ULTRA_TRASH_AUTO_CLEAN=0/1 sobrescreve na rodada.
@@ -950,6 +950,8 @@ class TidalDLSettings:
             # padrão do programa quando a chave está ausente).
             padroes["only_synced_lyrics"] = True
             valores = ler_valores(cfg, secao, extras=CHAVES_EXTRAS, padroes_programa=padroes)
+            # Regra absoluta: false antigo não reabre a plana.
+            valores["only_synced_lyrics"] = True
             video_configurado = valores.get("video_directory")
             if video_configurado:
                 # Configs antigos normalmente gravaram o default relativo
@@ -1068,10 +1070,9 @@ class TidalDLSettings:
             self.no_credits = True
         if getattr(args, "with_credits", False):
             self.no_credits = False
-        if getattr(args, "no_only_synced_lyrics", False):
-            self.only_synced_lyrics = False
-        elif getattr(args, "only_synced_lyrics", False):
-            self.only_synced_lyrics = True
+        # --no-only-synced-lyrics é aceita por compatibilidade, sem
+        # efeito: plana nunca entra (regra absoluta).
+        self.only_synced_lyrics = True
         # Flags novas explícitas vencem; legadas suprimem só o
         # destino delas (--no-lrc-files não toca a LRC embutida).
         if getattr(args, "lyrics_ttml", False):

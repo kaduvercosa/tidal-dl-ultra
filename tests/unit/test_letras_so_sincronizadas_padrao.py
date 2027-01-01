@@ -1,8 +1,8 @@
-"""only_synced_lyrics=true é o padrão (autorizado em 2026-12-26).
+"""Só letra sincronizada, em qualquer hipótese (2027-01-01).
 
-Plana do Tidal/cascata e TTML sem tempos só entram com
-``only_synced_lyrics = false`` explícito; config existente com false
-é respeitado e nunca sobrescrito pelo ``config completar``.
+Plana do Tidal/cascata/LRCLIB e TTML sem tempos nunca entram:
+``only_synced_lyrics = false`` antigo é normalizado p/ true e
+``--no-only-synced-lyrics`` é aceita sem efeito.
 """
 
 import asyncio
@@ -53,19 +53,19 @@ def test_padrao_settings_tabela_e_fallback():
     assert tabela["only_synced_lyrics"].padrao == "true"
     # Settings duck-typed sem o atributo lê o padrão novo.
     assert ly.so_sincronizada(SimpleNamespace()) is True
-    assert ly.so_sincronizada(SimpleNamespace(only_synced_lyrics=False)) is False
+    assert ly.so_sincronizada(SimpleNamespace(only_synced_lyrics=False)) is True
     assert ly.so_sincronizada(None) is True
 
 
-def test_config_sem_chave_le_true_e_false_explicito_fica(tmp_path):
+def test_config_sem_chave_e_false_antigo_leem_true(tmp_path):
     sem = _config(tmp_path, "[tidal]\nquality = 3\n")
     assert TidalDLSettings.from_config(sem).only_synced_lyrics is True
     falso = _config(tmp_path, "[tidal]\nonly_synced_lyrics = false\n")
-    assert TidalDLSettings.from_config(falso).only_synced_lyrics is False
+    assert TidalDLSettings.from_config(falso).only_synced_lyrics is True
     assert TidalDLSettings.from_config(str(tmp_path / "nada.ini")).only_synced_lyrics is True
 
 
-def test_completar_acrescenta_true_sem_sobrescrever_false(tmp_path):
+def test_completar_acrescenta_true_e_false_antigo_nao_reabre(tmp_path):
     caminho = _config(tmp_path, "[tidal]\nquality = 3\n")
     acrescentadas = completar(caminho, SECTION, extras=CHAVES_EXTRAS)
     assert "only_synced_lyrics" in acrescentadas
@@ -76,7 +76,7 @@ def test_completar_acrescenta_true_sem_sobrescrever_false(tmp_path):
     acrescentadas2 = completar(str(caminho2), SECTION, extras=CHAVES_EXTRAS)
     assert "only_synced_lyrics" not in acrescentadas2
     assert "only_synced_lyrics = false" in caminho2.read_text(encoding="utf-8")
-    assert TidalDLSettings.from_config(str(caminho2)).only_synced_lyrics is False
+    assert TidalDLSettings.from_config(str(caminho2)).only_synced_lyrics is True
 
 
 def test_dedupe_com_tabela_comum_do_nucleo():
@@ -94,17 +94,17 @@ def test_flag_liga_na_sessao_sobre_false_do_config():
     st = TidalDLSettings(only_synced_lyrics=False)
     st.apply_args(SimpleNamespace(only_synced_lyrics=True))
     assert st.only_synced_lyrics is True
-    # Sem a flag, o false explícito continua.
+    # --no-only-synced-lyrics sem efeito: continua só sincronizada.
     st2 = TidalDLSettings(only_synced_lyrics=False)
-    st2.apply_args(SimpleNamespace(only_synced_lyrics=False))
-    assert st2.only_synced_lyrics is False
+    st2.apply_args(SimpleNamespace(no_only_synced_lyrics=True))
+    assert st2.only_synced_lyrics is True
 
 
 def test_opcoes_letra_sem_kwarg_quebrando_nucleo_publicado():
     opcoes = ly.opcoes_de_settings(TidalDLSettings())
     assert opcoes.only_synced_lyrics is True
     opcoes2 = ly.opcoes_de_settings(TidalDLSettings(only_synced_lyrics=False))
-    assert opcoes2.only_synced_lyrics is False
+    assert opcoes2.only_synced_lyrics is True
     # Defaults vizinhos intactos nesta fatia.
     assert opcoes.lyrics_auto_translation is False
     assert opcoes.lyrics_word_sync is False
@@ -135,7 +135,7 @@ def test_candidata_plana_da_cascata_nao_vira_lrc():
     )
     buscador = ly.BuscadorLetras(settings=TidalDLSettings(), engine=_EngineFalsa(candidata))
     resultado = asyncio.run(buscador.buscar(artist="A", title="T"))
-    assert resultado.plain == "verso sem tempos"
+    assert resultado.plain == ""
     assert resultado.lrc is None
     assert resultado.ttml == ""
 
@@ -217,13 +217,13 @@ def test_lyrics_padrao_descarta_plana_e_ttml_sem_tempos(tmp_path, monkeypatch, c
     assert "só letra plana encontrada" in saida and "nada gravado" in saida
 
 
-def test_lyrics_false_explicito_grava_plana(tmp_path, monkeypatch):
+def test_lyrics_false_antigo_nao_grava_plana(tmp_path, monkeypatch):
     _BuscadorFalso.resultado = ly.ResultadoLetra("só plana", None, "LRCLIB")
     settings = TidalDLSettings(only_synced_lyrics=False, max_workers=1)
     rc, path = _cmd_lyrics(tmp_path, monkeypatch, settings)
     assert rc == 0
     lidas = ler_tags(path, vocabulario_tidal())
-    assert lidas.get("UNSYNCEDLYRICS") == ["só plana"] or lidas.get("LYRICS") == ["só plana"]
+    assert not lidas.get("UNSYNCEDLYRICS") and not lidas.get("LYRICS")
 
 
 def test_lyrics_force_sem_sincronizada_mantem_existente(tmp_path, monkeypatch, capsys):
@@ -280,13 +280,13 @@ def test_download_padrao_descarta_plana(tmp_path):
     assert not lidas.get("LYRICS") and not lidas.get("UNSYNCEDLYRICS")
 
 
-def test_download_false_explicito_grava_plana(tmp_path):
+def test_download_false_antigo_nao_grava_plana(tmp_path):
     lidas, _pasta = _download_com_letra(
         tmp_path,
         ly.ResultadoLetra("só plana", None, "Tidal"),
         only_synced_lyrics=False,
     )
-    assert lidas.get("UNSYNCEDLYRICS") == ["só plana"] or lidas.get("LYRICS") == ["só plana"]
+    assert not lidas.get("UNSYNCEDLYRICS") and not lidas.get("LYRICS")
 
 
 def test_download_padrao_grava_sincronizada(tmp_path):
@@ -486,3 +486,140 @@ def test_variante_regional_preservada_e_campo_separado_detecta_original():
     assert ly.idioma_real(_PT, "pt-PT") == "pt-pt"  # região preservada
     assert ly.idioma_real(_PT, "en+es", bilingue=True) == "pt+es"
     assert ly.idioma_real(_EN, "en-GB") == "en-gb"
+
+
+# ------------------------------------------------- identidade forte / HIGH
+
+
+def _candidata_lrcred(**extra):
+    base = dict(
+        text="[00:08.13]<00:08.13>I've <00:08.46>promised\n[02:20.00]Again",
+        source="LrcRed",
+        synchronized=True,
+        bilingual=False,
+        language="en",
+        estruturada=None,
+        track="HIGH",
+        artist="PRISCILLA",
+        album="PRISCILLA",
+        isrc="",
+        duration=148,
+    )
+    base.update(extra)
+    return SimpleNamespace(**base)
+
+
+def test_lrcred_high_identidade_forte_vence_duracao_e_vira_linha():
+    # Arquivo 2:12, LrcRed 2:28, word-by-word: entra sincronizada
+    # linha por linha (lyrics_word_sync=false por padrão).
+    buscador = ly.BuscadorLetras(settings=TidalDLSettings(), engine=_EngineFalsa(_candidata_lrcred()))
+    resultado = asyncio.run(
+        buscador.buscar(artist="PRISCILLA", title="HIGH", album="PRISCILLA", duration=132)
+    )
+    assert resultado.lrc is not None
+    assert "<00:08.46>" not in resultado.lrc
+    assert "[00:08.13]I've promised" in resultado.lrc
+
+
+def test_lrcred_homonimo_sem_identidade_forte_recusa_duracao():
+    buscador = ly.BuscadorLetras(
+        # Sem a reserva LrcRed local: teste não toca a rede.
+        settings=TidalDLSettings(lyrics_providers="tidal"),
+        engine=_EngineFalsa(_candidata_lrcred(album="Outro Álbum")),
+    )
+    resultado = asyncio.run(
+        buscador.buscar(artist="PRISCILLA", title="HIGH", album="PRISCILLA", duration=132)
+    )
+    assert resultado.lrc is None
+
+
+def test_lrcred_isrc_exato_vence_duracao():
+    buscador = ly.BuscadorLetras(
+        settings=TidalDLSettings(),
+        engine=_EngineFalsa(_candidata_lrcred(album="", isrc="BRABC2600001")),
+    )
+    resultado = asyncio.run(
+        buscador.buscar(
+            artist="PRISCILLA",
+            title="HIGH",
+            album="PRISCILLA",
+            isrc="BRABC2600001",
+            duration=132,
+        )
+    )
+    assert resultado.lrc is not None
+
+
+def test_word_sync_explicito_preserva_palavra_a_palavra():
+    buscador = ly.BuscadorLetras(
+        settings=TidalDLSettings(lyrics_word_sync=True),
+        engine=_EngineFalsa(_candidata_lrcred()),
+    )
+    resultado = asyncio.run(
+        buscador.buscar(artist="PRISCILLA", title="HIGH", album="PRISCILLA", duration=132)
+    )
+    assert resultado.lrc is not None and "<00:08.46>" in resultado.lrc
+    assert TidalDLSettings().lyrics_word_sync is False
+
+
+def test_plana_do_tidal_sem_fallback_nunca_entra():
+    buscador = ly.BuscadorLetras(settings=TidalDLSettings(only_synced_lyrics=False))
+    resultado = asyncio.run(
+        buscador.buscar(
+            resposta_tidal={"lyrics": "verso plano"},
+            artist="A",
+            title="T",
+            fallback=False,
+        )
+    )
+    assert resultado.plain == "" and resultado.lrc is None and resultado.source == ""
+
+
+def test_reserva_lrcred_local_aceita_high_e_recusa_homonimo():
+    # Núcleo publicado filtra por duração antes da candidata: a
+    # reserva local busca sem pré-filtro e exige identidade forte.
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml"><body><div>'
+        '<p begin="00:00:08.130" end="00:00:11.760">'
+        '<span begin="00:00:08.130">I\'ve</span> '
+        '<span begin="00:00:08.460">promised</span></p>'
+        '<p begin="00:02:20.000" end="00:02:24.000">Again</p>'
+        "</div></body></tt>"
+    )
+
+    class _Http:
+        def __init__(self, album_hit):
+            self.album_hit = album_hit
+
+        async def request(self, _method, url, params=None):
+            if "search.json" in url:
+                return SimpleNamespace(
+                    status=200,
+                    text="",
+                    json=lambda: {
+                        "hits": [
+                            {
+                                "title": "HIGH",
+                                "artist": "PRISCILLA",
+                                "album": self.album_hit,
+                                "isrc": "BRABC2600001",
+                                "duration": 148,
+                            }
+                        ]
+                    },
+                )
+            return SimpleNamespace(status=200, text=ttml, json=lambda: {})
+
+    for album_hit, esperado in (("PRISCILLA", True), ("Outro Álbum", False)):
+        buscador = ly.BuscadorLetras(
+            settings=TidalDLSettings(),
+            http=_Http(album_hit),
+            engine=_EngineFalsa(None),
+        )
+        resultado = asyncio.run(
+            buscador.buscar(artist="PRISCILLA", title="HIGH", album="PRISCILLA", duration=132)
+        )
+        assert (resultado.lrc is not None) is esperado
+        if esperado:
+            assert resultado.source == "LrcRed"
+            assert "<00:08.46>" not in (resultado.lrc or "")
