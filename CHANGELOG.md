@@ -29,7 +29,12 @@
   faz upgrade substituindo no lugar (letra preservada, pasta
   renomeada p/ a qualidade real); catálogo que não passa do
   existente não rebaixa à toa em loop -- `--force` segue a sondagem
-  expressa.
+  expressa. Upgrade sem melhora confirmada (playback ou sondagem
+  do staging igual/pior) mantém o original e completa metadados,
+  nunca substitui por pior; tags personalizadas, capa embutida e
+  letra bilíngue do original acompanham o substituto (upgrade não
+  é `--force`); Ctrl+C completando existente no `retry` restaura
+  `[INCOMPLETE]` (devin #211).
 - **Layout da tradução juntas/separadas (sem publicar):**
   `lyrics_translation_layout = juntas` é o padrão (padrão de fato dos
   players): principal bilíngue intercalada no mesmo timestamp, sem

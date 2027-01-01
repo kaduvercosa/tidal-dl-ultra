@@ -311,3 +311,101 @@ def test_retry_completa_existente_sem_rebaixar_nem_duplicar(tmp_path):
     for caminho in arquivos:
         assert capas_embutidas(caminho)
         assert ler_tags(caminho, vocabulario_tidal()).get("LYRICS")
+
+
+def test_upgrade_sem_melhora_na_conta_mantem_original(tmp_path):
+    """Catálogo Hi-Res, conta só entrega LOSSLESS: FLAC 16 fica (devin #211)."""
+    sc = Scenario(tmp_path, tracks=1, og_cover=False, max_workers=1)
+    sc.settings.quality = 2
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    caminho = _arquivos(res.folder)[0]
+    # Pedido 4 com catálogo Hi-Res, mas playback cai p/ LOSSLESS.
+    sc.forbidden = {(1, "HI_RES_LOSSLESS"), (1, "HI_RES")}
+    sc.settings.quality = 4
+    sc.asked.clear()
+    dl = Downloader(sc.api, sc.settings, db_path=None)
+    res2 = asyncio.run(dl.download_album(10))
+    assert res2.ok and os.path.isfile(caminho)
+    assert _arquivos(res2.folder) == [caminho]  # sem M4A, sem duplicar
+    assert ler_tags(caminho, vocabulario_tidal())["TITLE"] == ["Song1"]
+
+
+def test_upgrade_preserva_tags_capa_e_letra_bilingue(tmp_path, monkeypatch):
+    """Upgrade não é --force: personalizado/capa/tradução ficam (devin #211)."""
+    from mutagen.flac import FLAC
+    from ultra_core.tags import gravar_tags
+
+    from tidal_dl.letras import lyrics as lyr
+
+    sc = Scenario(tmp_path, tracks=1, og_cover=False, max_workers=1)
+    sc.settings.quality = 2
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    caminho = _arquivos(res.folder)[0]
+    audio = FLAC(caminho)
+    audio["title"] = ["Meu Título Editado"]
+    audio["minha_nota"] = ["fica"]
+    audio.save()
+    gravar_tags(
+        caminho,
+        {
+            "LYRICS": "[00:01.00] hello\n[00:01.00] olá",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_SOURCE": "Musixmatch",
+            "LYRICS_LANG": "en+pt",
+        },
+        vocabulario=vocabulario_tidal(),
+    )
+    capa_original = capas_embutidas(caminho)
+    assert capa_original
+    # Busca nova volta monolíngue; capa nova indisponível.
+    dl = Downloader(sc.api, sc.settings, db_path=None)
+
+    class _Buscador:
+        async def buscar(self, **_kwargs):
+            return lyr.ResultadoLetra("hello", "[00:01.00] hello", "Tidal", language="en")
+
+        def fechar(self):
+            pass
+
+    dl._letras = _Buscador()
+    monkeypatch.setattr(dl, "_capa_com_origem", lambda *_a, **_k: _sem_capa())
+    sc.settings.quality = 4
+    res2 = asyncio.run(dl.download_album(10))
+    assert res2.ok and "[FLAC 24" in os.path.basename(res2.folder)
+    novo = _arquivos(res2.folder)[0]
+    tags = ler_tags(novo, vocabulario_tidal())
+    assert tags["TITLE"] == ["Meu Título Editado"]
+    assert FLAC(novo)["minha_nota"] == ["fica"]
+    assert "olá" in tags["LYRICS"][0] and tags["LYRICS_BILINGUAL"] == ["1"]
+    assert capas_embutidas(novo) == capa_original
+
+
+async def _sem_capa():
+    return None, "Tidal"
+
+
+def test_retry_cancelado_na_complementacao_volta_incomplete(tmp_path, monkeypatch):
+    """Ctrl+C completando existente no retry: pasta volta [INCOMPLETE]."""
+    sc = Scenario(tmp_path, tracks=2, retries=1, lyrics=False, embed_art=False, og_cover=False, max_workers=1)
+    sc.forbidden = {(2, q) for q in ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")}
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert not res.ok and "[INCOMPLETE]" in res.folder
+    sc.forbidden.clear()
+    sc.settings.lyrics = True
+    sc.settings.embed_art = True
+    dl = sc.downloader()
+
+    async def cancelar(*_args, **_kwargs):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(dl, "_completar_existentes_album", cancelar)
+    try:
+        asyncio.run(dl.download_album(10, only_track_ids={"2"}))
+        raise AssertionError("devia cancelar")
+    except asyncio.CancelledError:
+        pass
+    pastas = [nome for _raiz, nomes, _f in os.walk(sc.dir) for nome in nomes]
+    assert any("[INCOMPLETE]" in nome for nome in pastas)
+    assert not any("[IN PROGRESS]" in nome for nome in pastas)
