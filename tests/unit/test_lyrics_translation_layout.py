@@ -730,3 +730,79 @@ def test_linhas_sem_timestamp_preservadas():
     assert traducao == "[00:01.000]Olá"
     juntas = juntar_principal(original, traducao)
     assert "verso falado" in juntas
+
+
+def test_write_lyrics_m4a_mp3_layouts_e_unsynced(tmp_path):
+    for nome, minimo in (("a.m4a", m4a_minimo), ("a.mp3", mp3_minimo)):
+        path = minimo(tmp_path / nome)
+        write_lyrics(
+            path,
+            "hello\nolá\nworld\nmundo",
+            JUNTAS,
+            source="Tidal",
+            language="en+pt",
+            bilingual=True,
+            campo_traducao="LYRICS-PT",
+            texto_traducao=TRADUCAO,
+            layout="separadas",
+        )
+        tags = ler_tags(path, vocabulario_tidal())
+        assert tags["LYRICS"] == [ORIGINAL], nome
+        assert tags["LYRICS-PT"] == [TRADUCAO], nome
+        assert "UNSYNCEDLYRICS" not in tags, nome
+        write_lyrics(
+            path,
+            "",
+            JUNTAS,
+            source="Tidal",
+            language="en+pt",
+            bilingual=True,
+            campo_traducao="LYRICS-PT",
+            texto_traducao=TRADUCAO,
+            layout="juntas",
+            forcar=True,
+        )
+        tags = ler_tags(path, vocabulario_tidal())
+        assert tags["LYRICS"] == [JUNTAS], nome
+        assert "LYRICS-PT" not in tags, nome
+
+
+def test_config_set_completar_sincroniza_layout(tmp_path):
+    from tidal_dl.cli import _cmd_config_acao
+
+    cfg = tmp_path / "config.ini"
+    cfg.write_text("[tidal]\nlyrics_separate_translation = true\n", encoding="utf-8")
+    assert _cmd_config_acao(SimpleNamespace(acao="completar", json=True), {"config_file": str(cfg)}) == 0
+    texto = cfg.read_text(encoding="utf-8")
+    assert "lyrics_translation_layout = separadas" in texto
+    assert (
+        _cmd_config_acao(
+            SimpleNamespace(acao="set", chave="lyrics_translation_layout", valor="juntas"),
+            {"config_file": str(cfg)},
+        )
+        == 0
+    )
+    texto = cfg.read_text(encoding="utf-8")
+    assert "lyrics_separate_translation = false" in texto
+    assert (
+        _cmd_config_acao(
+            SimpleNamespace(acao="set", chave="lyrics_separate_translation", valor="true"),
+            {"config_file": str(cfg)},
+        )
+        == 0
+    )
+    assert "lyrics_translation_layout = separadas" in cfg.read_text(encoding="utf-8")
+
+
+def test_assistente_separadas_com_aviso(monkeypatch, capsys):
+    import builtins
+
+    from tidal_dl.auxiliares import assistente
+
+    st = TidalDLSettings()
+    respostas = iter(["", "", "", "", "separadas", "", "", "", ""])
+    monkeypatch.setattr(builtins, "input", lambda prompt="": next(respostas))
+    assistente._etapa_preferencias(st)
+    assert st.lyrics_translation_layout == "separadas"
+    assert st.lyrics_separate_translation is True
+    assert "player comum não lê o campo" in capsys.readouterr().out
