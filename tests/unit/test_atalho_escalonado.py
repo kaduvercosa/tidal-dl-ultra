@@ -402,8 +402,8 @@ def test_downloader_emite_uma_tela_de_letra_com_provedor(tmp_path):
         ),
         (
             ly.ResultadoLetra("la", None, "Musixmatch"),
-            {"only_synced_lyrics": False},  # plana só com false explícito
-            [("letra_sem_sync", "Musixmatch")],
+            {"only_synced_lyrics": False},  # false antigo: plana nunca entra
+            [("sem_letra", "")],
         ),
         (
             ly.ResultadoLetra("la", None, "Musixmatch"),

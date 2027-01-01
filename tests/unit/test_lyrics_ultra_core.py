@@ -73,7 +73,7 @@ def test_cascata_entrega_sincronizada_e_plana_derivada():
     assert engine.chamadas[0][4:] == ("BR123", 200)
 
 
-def test_plana_do_tidal_e_reserva_quando_cascata_nao_acha():
+def test_plana_do_tidal_nunca_e_reserva():
     buscador = ly.BuscadorLetras(engine=_EngineFalsa(None))
     resultado = _run(
         buscador.buscar(
@@ -82,14 +82,10 @@ def test_plana_do_tidal_e_reserva_quando_cascata_nao_acha():
             title="T",
         )
     )
-    assert (resultado.plain, resultado.lrc, resultado.source) == (
-        "só plana",
-        None,
-        "Tidal",
-    )
+    assert (resultado.plain, resultado.lrc, resultado.source) == ("", None, "")
 
 
-def test_reserva_plana_lrclib_quando_nada_mais_acha():
+def test_plana_lrclib_nunca_entra():
     def handler(method, url, params, data, headers):
         if url == ly.MXM_TOKEN_URL:
             return jresp({"message": {"header": {"status_code": 401}}}, 401)
@@ -99,10 +95,10 @@ def test_reserva_plana_lrclib_quando_nada_mais_acha():
     client, _ = make_client(handler)
     buscador = ly.BuscadorLetras(http=client, engine=_EngineFalsa(None))
     resultado = _run(buscador.buscar(resposta_tidal={}, artist="A", title="T"))
-    assert (resultado.plain, resultado.source) == ("letra de reforco", "LRCLIB")
+    assert (resultado.plain, resultado.source) == ("", "")
 
 
-def test_cascata_quebrada_nao_derruba_e_cai_para_reserva():
+def test_cascata_quebrada_nao_derruba_nem_aceita_plana():
     buscador = ly.BuscadorLetras(engine=_EngineFalsa(erro=RuntimeError("boom")))
     resultado = _run(
         buscador.buscar(
@@ -111,7 +107,7 @@ def test_cascata_quebrada_nao_derruba_e_cai_para_reserva():
             title="T",
         )
     )
-    assert resultado.plain == "plana" and resultado.source == "Tidal"
+    assert resultado.plain == "" and resultado.source == ""
 
 
 def test_opcoes_de_settings():

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+- **Letras somente sincronizadas, sem exceção (sem publicar):**
+  letra plana nunca entra (download/fila/retry/delegado, `lyrics`,
+  `tags`, `--force`, existente/sidecar): LRCLIB plain, TTML sem
+  tempos e plana do Tidal/cascata são descartados e sem sincronizada
+  nada novo grava. `only_synced_lyrics = false` antigo é normalizado
+  p/ `true` (leitura, `config set`, `config completar`) e
+  `--no-only-synced-lyrics` é aceita sem efeito; assistente não
+  pergunta mais. Matching LrcRed com identidade forte (ISRC exato ou
+  título+artista+álbum) vence duração divergente (PRISCILLA — HIGH
+  2:12 × 2:28), sem ela a tolerância recusa homônimo.
+  `lyrics_word_sync = false` por padrão: word-by-word vira linha por
+  linha p/ o Neutron; `true` explícito preservado.
 - **Prioridade PT nas letras (sem publicar):** `lyrics_translation_lang`
   ausente lê e completa `pt-BR` (explícita, inclusive vazia, fica).
   Hierarquia PT humana > PT automática opt-in > EN humana >

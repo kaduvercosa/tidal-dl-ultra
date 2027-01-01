@@ -354,13 +354,70 @@ class ResultadoLetra:
 MARCA_TRADUCAO_AUTOMATICA = "tradução automática"
 
 
-def so_sincronizada(settings: Any) -> bool:
-    """``only_synced_lyrics`` efetivo: padrão ligado (2026-12-26).
+def so_sincronizada(settings: Any = None) -> bool:
+    """Só letra sincronizada, em qualquer hipótese (2027-01-01).
 
-    Settings sem o atributo (objeto antigo/duck-typed) lê o padrão
-    novo, ``True``; só ``false`` explícito aceita letra plana.
+    Regra absoluta do Eduardo: letra plana nunca entra -- nem com
+    ``only_synced_lyrics = false`` antigo no config.ini, nem com
+    ``--no-only-synced-lyrics``. A chave/flag seguem aceitas por
+    compatibilidade, sem efeito.
     """
-    return bool(getattr(settings, "only_synced_lyrics", True))
+    return True
+
+
+def _norm_identidade(valor: Any) -> str:
+    import unicodedata  # noqa: PLC0415
+
+    texto = unicodedata.normalize("NFKD", str(valor or ""))
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return " ".join("".join(c if c.isalnum() else " " for c in texto.casefold()).split())
+
+
+def identidade_forte_candidata(candidata: Any, *, artist: str, title: str, album: str, isrc: str) -> bool:
+    """ISRC exato ou título+artista+álbum conferindo (caso HIGH).
+
+    Identidade forte vence duração divergente: PRISCILLA -- HIGH tem
+    2:12 no arquivo e 2:28 no LrcRed, mas é a mesma gravação. Sem
+    ela, a tolerância de duração continua recusando homônimo.
+    """
+    isrc_c = "".join(c for c in str(getattr(candidata, "isrc", "") or "").upper() if c.isalnum())
+    isrc_q = "".join(c for c in str(isrc or "").upper() if c.isalnum())
+    if isrc_c and isrc_q and isrc_c == isrc_q:
+        return True
+    titulo_c = _norm_identidade(getattr(candidata, "track", ""))
+    artista_c = _norm_identidade(getattr(candidata, "artist", ""))
+    album_c = _norm_identidade(getattr(candidata, "album", ""))
+    if not (titulo_c and artista_c and album_c):
+        return False
+    if titulo_c != _norm_identidade(title) or artista_c != _norm_identidade(artist):
+        return False
+    album_q = _norm_identidade(album)
+    if not album_q:
+        return False
+    if album_c == album_q:
+        return True
+    # Prefixo só vale p/ sufixo de edição (deluxe/remaster/...):
+    # "Álbum (Ao Vivo)" é outra gravação, não identidade forte.
+    edicao = {
+        "deluxe",
+        "remaster",
+        "remastered",
+        "expanded",
+        "anniversary",
+        "edition",
+        "explicit",
+        "clean",
+        "version",
+        "bonus",
+    }
+    for maior, menor in ((album_c, album_q), (album_q, album_c)):
+        if maior.startswith(menor + " "):
+            resto = set(maior[len(menor) + 1 :].split())
+            return bool(resto) and all(
+                tok in edicao or tok.isdigit() or tok[:-2].isdigit() and tok[-2:] in {"st", "nd", "rd", "th"}
+                for tok in resto
+            )
+    return False
 
 
 def _base_idioma(valor: Any) -> str:
@@ -1488,6 +1545,96 @@ class BuscadorLetras:
             self._engine_en = _criar_engine(settings_en, session=self._sessao)
         return self._engine_en
 
+    async def _buscar_lrcred_forte(
+        self, *, artist: str, title: str, album: str, isrc: str
+    ) -> Optional[ResultadoLetra]:
+        """Reserva LrcRed com identidade forte (caso HIGH 2:12 x 2:28).
+
+        O ultra-core publicado filtra a busca do LrcRed por duração
+        antes de criar a candidata, então a exceção por identidade
+        nunca vê a faixa. Esta reserva local repete a busca sem
+        pré-filtro de duração e só aceita ISRC exato ou
+        título+artista+álbum conferindo; homônimo continua recusado.
+        Nunca levanta.
+        """
+        import re as _re  # noqa: PLC0415
+
+        def _url(codigo: str) -> str:
+            limpo = _re.sub(r"[\s-]", "", str(codigo or "")).upper()
+            return (
+                f"https://lrc.red/s/{limpo}.ttml" if _re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", limpo) else ""
+            )
+
+        async def _get(url: str, params: Any = None) -> Any:
+            if self.http is not None:
+                return await self.http.request("GET", url, params=params)
+            import httpx  # noqa: PLC0415
+
+            kwargs: dict[str, Any] = {"follow_redirects": True, "timeout": 10.0}
+            if self.proxy:
+                kwargs["proxy"] = self.proxy
+            async with httpx.AsyncClient(**kwargs) as cliente:
+                resp = await cliente.get(url, params=params)
+            return types.SimpleNamespace(status=resp.status_code, text=resp.text, json=lambda: resp.json())
+
+        try:
+            # Direto por ISRC primeiro; sem TTML sincronizado lá, a
+            # busca por título/artista/álbum ainda pode achar a mesma
+            # gravação sob outro código (identidade forte decide).
+            urls: list[str] = []
+            direta = _url(isrc)
+            if direta:
+                urls.append(direta)
+            resp_busca = await _get("https://lrc.red/search.json", params={"q": f"{title} {artist}".strip()})
+            if getattr(resp_busca, "status", 0) == 200:
+                dados = resp_busca.json()
+                hits = dados.get("hits", []) if isinstance(dados, dict) else []
+                for hit in hits if isinstance(hits, list) else []:
+                    if not isinstance(hit, dict):
+                        continue
+                    candidata = types.SimpleNamespace(
+                        track=hit.get("title") or hit.get("track_name") or "",
+                        artist=hit.get("artist") or hit.get("artist_name") or "",
+                        album=hit.get("album") or hit.get("album_name") or "",
+                        isrc=hit.get("isrc") or "",
+                    )
+                    if identidade_forte_candidata(
+                        candidata, artist=artist, title=title, album=album, isrc=isrc
+                    ):
+                        url_hit = _url(str(candidata.isrc))
+                        if url_hit and url_hit not in urls:
+                            urls.append(url_hit)
+            from ultra_core.letras.ttml import letra_de_ttml, texto_principal_lrc  # noqa: PLC0415
+
+            alvo = str(getattr(self.settings, "lyrics_translation_lang", "pt-BR") or "").strip()
+            word_sync = bool(getattr(self.settings, "lyrics_word_sync", False))
+            for url in urls:
+                resp = await _get(url)
+                if getattr(resp, "status", 0) != 200 or not ttml_tem_tempos(resp.text):
+                    continue
+                # Só a tradução do alvo entra; alvo vazio = só original.
+                estruturada = letra_de_ttml(resp.text, idioma_traducao=alvo)
+                if estruturada is None or not getattr(estruturada, "sincronizada", False):
+                    continue
+                lrc = _principal_com_palavras(estruturada) if word_sync else texto_principal_lrc(estruturada)
+                if not tem_sincronia(lrc):
+                    continue
+                return _completar_resultado(
+                    ResultadoLetra(
+                        plain_lyrics({"subtitles": lrc}),
+                        lrc,
+                        "LrcRed",
+                        language=str(getattr(estruturada, "idioma", "") or "unknown"),
+                        bilingual=bool(getattr(estruturada, "bilingue", False)),
+                    ),
+                    estruturada,
+                    word_sync=word_sync,
+                )
+            return None
+        except Exception as exc:  # reserva opcional: sem letra, sem derrubar
+            logger.debug("reserva LrcRed indisponível para %s - %s: %s", artist, title, exc)
+            return None
+
     def fechar(self) -> None:
         if self._engine_en is not None and self._engine_en is not self._engine:
             self._engine_en.close()
@@ -1539,7 +1686,7 @@ class BuscadorLetras:
             if lrc and not duracao_cabe(lrc, duration):
                 lrc = None
             return _completar_resultado(
-                ResultadoLetra(plain_tidal, lrc, "Tidal" if plain_tidal or lrc else ""),
+                ResultadoLetra(plain_tidal if lrc else "", lrc, "Tidal" if lrc else ""),
                 word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
             )  # idioma: a API do Tidal não o informa (unknown)
 
@@ -1588,6 +1735,9 @@ class BuscadorLetras:
             if (
                 candidata is not None
                 and candidata.text
+                and not identidade_forte_candidata(
+                    candidata, artist=artist, title=title, album=album, isrc=isrc
+                )
                 and not duracao_cabe(
                     candidata.text,
                     duration,
@@ -1627,10 +1777,12 @@ class BuscadorLetras:
                     if getattr(candidata, "bilingual", False)
                     else plain_tidal or plain_lyrics({"subtitles": candidata.text})
                 )
+                if not sincronizada:
+                    return None
                 return _completar_resultado(
                     ResultadoLetra(
                         plain,
-                        candidata.text if sincronizada else None,
+                        candidata.text,
                         candidata.source,
                         language=str(getattr(candidata, "language", "") or "unknown"),
                         bilingual=bool(getattr(candidata, "bilingual", False)),
@@ -1672,6 +1824,10 @@ class BuscadorLetras:
                     return reserva_en
         if resultado is not None:
             return resultado
+        if permite("lrcred"):
+            forte = await self._buscar_lrcred_forte(artist=artist, title=title, album=album, isrc=isrc)
+            if forte is not None:
+                return forte
         lrc_tidal = synced_lyrics(data) if permite("tidal") else None
         if lrc_tidal and not duracao_cabe(lrc_tidal, duration):
             lrc_tidal = None
@@ -1683,18 +1839,14 @@ class BuscadorLetras:
                 ResultadoLetra(plain_tidal, lrc_tidal, "Tidal"),
                 word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
             )
-        if plain_tidal:
-            return _completar_resultado(
-                ResultadoLetra(plain_tidal, None, "Tidal"),
-                word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
-            )
+        # Plana do Tidal nunca é reserva: só sincronizada entra.
         if self.http is not None and self._musixmatch is not None:
             if permite("musixmatch"):
                 reserva = await self._musixmatch.fetch(artist, title)
                 plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
                 if (plain or lrc) and not duracao_cabe(lrc or plain, duration, reserva.get("duration")):
                     plain, lrc = "", None
-                if plain or lrc:
+                if lrc:
                     return _completar_resultado(
                         ResultadoLetra(plain, lrc, str(reserva.get("_source") or "Musixmatch")),
                         word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
@@ -1702,7 +1854,7 @@ class BuscadorLetras:
             if permite("lrclib"):
                 reserva = await fetch_lrclib_lyrics(self.http, artist, title, album, duration)
                 plain, lrc = plain_lyrics(reserva), synced_lyrics(reserva)
-                if plain or lrc:
+                if lrc:
                     return _completar_resultado(
                         ResultadoLetra(plain, lrc, "LRCLIB"),
                         word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),

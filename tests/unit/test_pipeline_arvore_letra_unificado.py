@@ -40,7 +40,7 @@ def test_flags_negativas_desligam_na_sessao():
     settings.apply_args(args)
     assert settings.embed_art is False
     assert settings.og_cover is False
-    assert settings.only_synced_lyrics is False
+    assert settings.only_synced_lyrics is True  # flag negativa sem efeito
     assert settings.lyrics_auto_translation is False
 
 
@@ -106,7 +106,7 @@ def test_settings_efetivo_lyrics_respeita_negativas():
     )
     efetivo = _settings_efetivo(args, settings)
     assert efetivo.lyrics_auto_translation is False
-    assert efetivo.only_synced_lyrics is False
+    assert efetivo.only_synced_lyrics is True  # negativa sem efeito
     # O original não é mutado.
     assert settings.lyrics_auto_translation is True
     assert settings.only_synced_lyrics is True
@@ -232,7 +232,7 @@ def test_buscador_repassa_on_provider_e_aceita_engine_antiga():
             on_provider=fontes.append,
         )
     )
-    assert resultado.plain == "plana"
+    assert resultado.plain == ""  # plana nunca entra
 
 
 def test_fila_item_menos_e_remove_negativa_da_rodada():

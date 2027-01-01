@@ -435,26 +435,24 @@ def _add_traducao_automatica_arg(p) -> None:  # parser ou grupo de argumentos
 
 
 def _add_only_synced_lyrics_args(p) -> None:  # parser ou grupo de argumentos
-    """--only-synced-lyrics/--no-only-synced-lyrics: padrão ligado.
+    """--only-synced-lyrics/--no-only-synced-lyrics: só sincronizada.
 
-    Mesmo desenho do qobuz-dl-ultra: a positiva liga na sessão mesmo
-    com ``false`` no config.ini; a negativa desliga na sessão e a
-    letra plana volta a ser aceita. Se as duas vierem juntas, a
-    negativa vence.
+    Regra absoluta (2027-01-01): letra plana nunca entra. As duas
+    flags seguem aceitas por compatibilidade, sem efeito.
     """
     p.add_argument(
         "--only-synced-lyrics",
         dest="only_synced_lyrics",
         action="store_true",
         default=False,
-        help="só letra sincronizada (padrão ligado; only_synced_lyrics)",
+        help="só letra sincronizada, sempre (only_synced_lyrics)",
     )
     p.add_argument(
         "--no-only-synced-lyrics",
         dest="no_only_synced_lyrics",
         action="store_true",
         default=argparse.SUPPRESS,
-        help="aceita letra plana só nesta sessão (only_synced_lyrics ligado)",
+        help="sem efeito: letra plana nunca entra (compatibilidade)",
     )
 
 

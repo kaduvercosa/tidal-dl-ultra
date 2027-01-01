@@ -8,7 +8,7 @@ cascata do ultra-core respeitando ``lyrics_providers``/tradução do
 config.ini (ou ``--provedor``) e o ``--proxy``. As demais chaves de
 letra do config valem como no download: ``lyrics_fallback = false``
 limita a busca à letra do próprio Tidal, ``only_synced_lyrics``
-(padrão ``true``; ``false`` explícito aceita a plana) descarta a
+(sempre ``true``; ``false`` antigo normalizado) descarta a
 letra plana e o TTML sem tempos, e ``lyrics_format``/``lyrics_location``
 (lrc|ttml|ambos x embutida|arquivo|ambos; padrão lrc+embutida,
 ``lyrics_ttml`` legado migra p/ ambos/ambos) mandam nos destinos. Letra já sincronizada é preservada sem ``--force``; letra
@@ -456,10 +456,8 @@ def _settings_efetivo(args: Any, settings: Any) -> Any:
         efetivo.lyrics_auto_translation = False
     elif automatica:
         efetivo.lyrics_auto_translation = True
-    if plana_flag:
-        efetivo.only_synced_lyrics = False
-    elif so_sincronizada_flag:
-        efetivo.only_synced_lyrics = True
+    # --no-only-synced-lyrics sem efeito: só sincronizada, sempre.
+    efetivo.only_synced_lyrics = True
     if ttml_legado:
         efetivo.lyrics_ttml = True
         efetivo.lyrics_format = "ambos"
