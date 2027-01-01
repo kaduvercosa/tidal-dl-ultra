@@ -132,6 +132,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
@@ -1345,72 +1346,123 @@ def _sidecar_diffs(sidecars: list[str]) -> list:
     ]
 
 
+# Renomear+reapontar é serializado: no lote paralelo, duas faixas da
+# mesma playlist lendo a mesma versão fariam a última gravação apagar
+# o reapontamento da outra. Só a renomeação espera; tags seguem em
+# paralelo.
+_TRAVA_RENOMEIO = threading.Lock()
+
+
+def _referencia_resolve(referencia: str, pasta_playlist: str, alvo: str) -> bool:
+    """A linha da playlist aponta exatamente p/ ``alvo``?"""
+    referencia = referencia.strip().replace("\\", "/")
+    if not referencia or referencia.startswith("#"):
+        return False
+    if os.path.isabs(referencia):
+        resolvido = os.path.abspath(referencia)
+    else:
+        resolvido = os.path.abspath(os.path.join(pasta_playlist, referencia))
+    return resolvido == alvo
+
+
+def _candidatas_playlist(pasta: str) -> list[str]:
+    """Playlists que podem apontar p/ um áudio em ``pasta``.
+
+    A irmã na mesma pasta e, p/ ``--playlist-as-albums`` (playlist em
+    ``Playlist/<nome>/`` apontando com ``../`` p/ a pasta do álbum),
+    as dos ancestrais até 3 níveis e subpastas deles até 2 níveis.
+    Busca limitada (teto de arquivos lidos) e só roda quando há
+    renomeação de verdade.
+    """
+    achadas: list[str] = []
+    vistos: set[str] = set()
+
+    def coletar(diretorio: str, profundidade: int) -> None:
+        if len(achadas) >= 300:
+            return
+        try:
+            nomes = sorted(os.listdir(diretorio))
+        except OSError:
+            return
+        for nome in nomes:
+            caminho = os.path.join(diretorio, nome)
+            if os.path.splitext(nome)[1].lower() in (".m3u", ".m3u8"):
+                if caminho not in vistos and not os.path.islink(caminho) and os.path.isfile(caminho):
+                    vistos.add(caminho)
+                    achadas.append(caminho)
+            elif profundidade > 0 and not os.path.islink(caminho) and os.path.isdir(caminho):
+                coletar(caminho, profundidade - 1)
+
+    coletar(pasta, 0)
+    ancestral = pasta
+    for _ in range(3):
+        pai = os.path.dirname(ancestral)
+        if pai == ancestral:
+            break
+        ancestral = pai
+        coletar(ancestral, 2)
+    return achadas
+
+
 def _playlists_que_apontam(path: str) -> list[tuple[str, bytes]]:
-    """Playlists irmãs (.m3u/.m3u8) que referenciam ``path`` pelo nome.
+    """Playlists (.m3u/.m3u8) que referenciam ``path`` de verdade.
 
     Devolve ``[(playlist, bytes_de_antes)]`` p/ reapontar após a
-    renomeação e p/ o undo restaurar o conteúdo exato.
+    renomeação e p/ o undo restaurar sem apagar edição posterior.
     """
     pasta = os.path.dirname(os.path.abspath(path))
-    nome = os.path.basename(path)
+    alvo = os.path.abspath(path)
     achadas: list[tuple[str, bytes]] = []
-    try:
-        nomes = sorted(os.listdir(pasta))
-    except OSError:
-        return achadas
-    for candidato in nomes:
-        if os.path.splitext(candidato)[1].lower() not in (".m3u", ".m3u8"):
-            continue
-        caminho = os.path.join(pasta, candidato)
-        if os.path.islink(caminho) or not os.path.isfile(caminho):
-            continue
+    for caminho in _candidatas_playlist(pasta):
         try:
             with open(caminho, "rb") as handle:
                 conteudo = handle.read()
         except OSError:
             continue
         texto = conteudo.decode("utf-8", "surrogateescape")
-        for linha in texto.splitlines():
-            referencia = linha.strip()
-            if not referencia or referencia.startswith("#"):
-                continue
-            referencia = referencia.replace("\\", "/")
-            if os.path.basename(referencia) != nome:
-                continue
-            pai = os.path.dirname(referencia)
-            if not pai or os.path.abspath(os.path.join(pasta, pai)) == pasta:
-                achadas.append((caminho, conteudo))
-                break
+        pasta_playlist = os.path.dirname(caminho)
+        if any(_referencia_resolve(linha, pasta_playlist, alvo) for linha in texto.splitlines()):
+            achadas.append((caminho, conteudo))
     return achadas
 
 
-def _reapontar_playlists(playlists: list[tuple[str, bytes]], path: str, destino: str) -> None:
-    """Troca o nome antigo pelo novo nas linhas que apontam p/ ele."""
-    nome_antigo = os.path.basename(path)
+def _reapontar_playlists(
+    playlists: list[tuple[str, bytes]], path: str, destino: str
+) -> list[tuple[str, bytes, bytes]]:
+    """Troca o nome antigo pelo novo nas linhas que apontam p/ ele.
+
+    Devolve ``[(playlist, antes, depois)]`` p/ o diário: o undo só
+    restaura o conteúdo inteiro se a playlist não mudou desde então.
+    """
     nome_novo = os.path.basename(destino)
+    alvo = os.path.abspath(path)
+    resultado: list[tuple[str, bytes, bytes]] = []
     for caminho, conteudo in playlists:
+        if os.path.islink(caminho):
+            continue
         texto = conteudo.decode("utf-8", "surrogateescape")
+        pasta_playlist = os.path.dirname(caminho)
         linhas: list[str] = []
         for linha in texto.splitlines(keepends=True):
             corpo = linha.rstrip("\r\n")
             fim = linha[len(corpo) :]
             referencia = corpo.strip()
-            if referencia and not referencia.startswith("#"):
+            if _referencia_resolve(referencia, pasta_playlist, alvo):
                 normalizada = referencia.replace("\\", "/")
-                if os.path.basename(normalizada) == nome_antigo:
-                    pai = os.path.dirname(normalizada)
-                    if not pai or os.path.abspath(
-                        os.path.join(os.path.dirname(caminho), pai)
-                    ) == os.path.dirname(os.path.abspath(path)):
-                        prefixo = corpo[: len(corpo) - len(corpo.lstrip())]
-                        novo_ref = f"{pai}/{nome_novo}" if pai else nome_novo
-                        linha = f"{prefixo}{novo_ref}{fim}"
+                pai = os.path.dirname(normalizada)
+                prefixo = corpo[: len(corpo) - len(corpo.lstrip())]
+                novo_ref = f"{pai}/{nome_novo}" if pai else nome_novo
+                linha = f"{prefixo}{novo_ref}{fim}"
             linhas.append(linha)
+        depois = "".join(linhas).encode("utf-8", "surrogateescape")
         try:
-            with open(caminho, "w", encoding="utf-8", errors="surrogateescape", newline="") as handle:
-                handle.write("".join(linhas))
+            with open(caminho, "wb") as handle:
+                handle.write(depois)
         except OSError:
             logger.debug("Sem reapontar playlist %s", caminho, exc_info=True)
+            continue
+        resultado.append((caminho, conteudo, depois))
+    return resultado
 
 
 def _registrar_diario(diario: Any, snap: Any, resultado: ResultadoArquivo) -> None:
@@ -1434,17 +1486,18 @@ def _renomear_marcador_tags(path: str, explicito: Any, *, dry_run: bool) -> tupl
     destino vazio = nada a renomear (motivo vazio) ou recusa
     (motivo explica, arquivo fica). Dry-run só confere.
     """
-    destino, relacionados, motivo = renomear_so_marcador(path, explicito, dry_run=True)
-    if not destino:
-        return "", motivo, [], []
-    playlists = _playlists_que_apontam(path)
-    if dry_run:
-        return destino, "", relacionados, playlists
-    destino, relacionados, motivo = renomear_so_marcador(path, explicito)
-    if not destino:
-        return "", motivo, [], []
-    _reapontar_playlists(playlists, path, destino)
-    return destino, "", relacionados, playlists
+    with _TRAVA_RENOMEIO:
+        destino, relacionados, motivo = renomear_so_marcador(path, explicito, dry_run=True)
+        if not destino:
+            return "", motivo, [], []
+        playlists = _playlists_que_apontam(path)
+        if dry_run:
+            return destino, "", relacionados, playlists
+        destino, relacionados, motivo = renomear_so_marcador(path, explicito)
+        if not destino:
+            return "", motivo, [], []
+        reapontadas = _reapontar_playlists(playlists, path, destino)
+        return destino, "", relacionados, reapontadas
 
 
 def processar_arquivo(

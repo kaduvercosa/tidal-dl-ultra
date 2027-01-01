@@ -322,10 +322,24 @@ def _pack(data: Optional[bytes]) -> Optional[str]:
 
 
 def empacotar_playlists(playlists: list) -> list[dict[str, Any]]:
-    """``[(caminho, bytes_de_antes)]`` -> forma gravável no diário."""
-    return [
-        {"path": os.path.abspath(caminho), "conteudo": _pack(conteudo)} for caminho, conteudo in playlists
-    ]
+    """``[(caminho, antes[, depois])]`` -> forma gravável no diário.
+
+    ``depois`` é o conteúdo logo após reapontar: o undo só restaura
+    ``antes`` inteiro se a playlist ainda estiver assim; edição
+    posterior do usuário é preservada (só a referência volta).
+    """
+    empacotadas = []
+    for item in playlists:
+        caminho, conteudo = item[0], item[1]
+        depois = item[2] if len(item) > 2 else None
+        empacotadas.append(
+            {
+                "path": os.path.abspath(caminho),
+                "conteudo": _pack(conteudo),
+                "depois": _pack(depois),
+            }
+        )
+    return empacotadas
 
 
 def _unpack(text: Optional[str]) -> Optional[bytes]:
@@ -567,12 +581,65 @@ def list_runs(base_dir: str, comando: str) -> list[dict[str, Any]]:
     return runs
 
 
+def _devolver_referencia_playlist(
+    conteudo: bytes, caminho_playlist: str, path: str, renomeado_de: Any
+) -> Optional[bytes]:
+    """Troca a referência ao nome renomeado de volta ao original.
+
+    Só linhas que resolvem p/ ``path`` (nome atual); o resto da
+    playlist — inclusive edições posteriores — fica intacto. None
+    se nenhuma linha aponta p/ ele.
+    """
+    if not renomeado_de:
+        return None
+    nome_original = os.path.basename(str(renomeado_de))
+    alvo = os.path.abspath(path)
+    pasta_playlist = os.path.dirname(os.path.abspath(caminho_playlist))
+    texto = conteudo.decode("utf-8", "surrogateescape")
+    linhas: list[str] = []
+    trocou = False
+    for linha in texto.splitlines(keepends=True):
+        corpo = linha.rstrip("\r\n")
+        fim = linha[len(corpo) :]
+        referencia = corpo.strip().replace("\\", "/")
+        if referencia and not referencia.startswith("#"):
+            resolvido = (
+                os.path.abspath(referencia)
+                if os.path.isabs(referencia)
+                else os.path.abspath(os.path.join(pasta_playlist, referencia))
+            )
+            if resolvido == alvo:
+                pai = os.path.dirname(referencia)
+                prefixo = corpo[: len(corpo) - len(corpo.lstrip())]
+                novo_ref = f"{pai}/{nome_original}" if pai else nome_original
+                linha = f"{prefixo}{novo_ref}{fim}"
+                trocou = True
+        linhas.append(linha)
+    if not trocou:
+        return None
+    return "".join(linhas).encode("utf-8", "surrogateescape")
+
+
 def _restaurar(entrada: dict[str, Any]) -> None:
     from ultra_core.tags import OpcoesTags  # noqa: PLC0415
 
     from tidal_dl.tags.metadata import gravar_tags_com_ordenacao, vocabulario_tidal  # noqa: PLC0415
 
     path = entrada["path"]
+    # Preflight da renomeação/playlists ANTES de tocar nas tags:
+    # recusar depois deixaria o arquivo meio restaurado e o próximo
+    # --undo o trataria como alterado.
+    renomeado_de_pre = entrada.get("renomeado_de")
+    if renomeado_de_pre and os.path.abspath(renomeado_de_pre) != os.path.abspath(path):
+        pares_pre = [(origem, destino) for origem, destino in entrada.get("relacionados") or []]
+        for origem, destino in [*pares_pre, (renomeado_de_pre, path)]:
+            if os.path.islink(destino):
+                raise OSError(f"não desfaço renomeação de link simbólico: {destino}")
+            if os.path.lexists(origem):
+                raise OSError(f"origem da renomeação ocupada: {origem}")
+    for playlist_pre in entrada.get("playlists") or []:
+        if os.path.islink(playlist_pre.get("path", "")):
+            raise OSError(f"não desfaço playlist que virou link simbólico: {playlist_pre.get('path')}")
     # Valor de antes volta como estava (sort errado inclusive: undo
     # restaura, não corrige); a representação sai canônica e o legado
     # de ordenação não ressuscita ao lado dela.
@@ -635,10 +702,31 @@ def _restaurar(entrada: dict[str, Any]) -> None:
                     pass
             raise
     for playlist in entrada.get("playlists") or []:
+        caminho_playlist = playlist.get("path", "")
         conteudo_playlist = _unpack(playlist.get("conteudo"))
-        if conteudo_playlist is not None and os.path.isfile(playlist.get("path", "")):
-            with open(playlist["path"], "wb") as handle:
-                handle.write(conteudo_playlist)
+        if conteudo_playlist is None or os.path.islink(caminho_playlist):
+            continue  # nunca seguir link criado depois do registro
+        if not os.path.isfile(caminho_playlist):
+            continue
+        try:
+            with open(caminho_playlist, "rb") as handle:
+                atual_playlist = handle.read()
+        except OSError:
+            continue
+        depois_playlist = _unpack(playlist.get("depois"))
+        if depois_playlist is not None and atual_playlist == depois_playlist:
+            restaurado: Optional[bytes] = conteudo_playlist
+        else:
+            # Editada depois (ou diário antigo sem "depois"): preserva
+            # a edição e só devolve a referência ao nome original.
+            restaurado = _devolver_referencia_playlist(
+                atual_playlist, caminho_playlist, path, entrada.get("renomeado_de")
+            )
+            if restaurado is None:
+                continue
+        assert restaurado is not None
+        with open(caminho_playlist, "wb") as handle:
+            handle.write(restaurado)
 
 
 def undo(

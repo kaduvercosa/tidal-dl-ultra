@@ -356,9 +356,13 @@ def test_existente_variante_so_com_prova(tmp_path):
     )
     # Sem marcador no nome, com prova de ID: adota, não duplica.
     assert dl._existing(str(tmp_path), "02. Song 🅴", 99) == caminho
-    # ISRC também prova; ID/ISRC de outra faixa, não.
-    assert dl._existing(str(tmp_path), "02. Song 🅴", 111, "USRC12345678") == caminho
+    # ID gravado divergente barra o ISRC: outra edição da mesma
+    # gravação não é adotada nem substituída pelo --force (Devin).
+    assert dl._existing(str(tmp_path), "02. Song 🅴", 111, "USRC12345678") is None
     assert dl._existing(str(tmp_path), "02. Song 🅴", 111, "USRC99999999") is None
+    # Sem ID gravado, ISRC válido igual prova.
+    sem_id = _flac(tmp_path / "03. Outra.flac", {"TITLE": "Outra 🅴", "ISRC": "USRC12345678"})
+    assert dl._existing(str(tmp_path), "03. Outra 🅴", 111, "USRC12345678") == sem_id
     assert dl._existing(str(tmp_path), "02. Song 🅴") is None  # sem prova não adota variante
 
 
@@ -436,3 +440,96 @@ def test_cmd_tags_online_renomeia_limpa_e_explicita(tmp_path):
             assert tags["EXPLICIT"] == ["1"]
         else:
             assert "EXPLICIT" not in tags and "RATING" not in tags
+
+
+def _args_tags_offline(raiz):
+    return SimpleNamespace(
+        DIR=str(raiz),
+        offline=True,
+        dry_run=False,
+        json=True,
+        atalho=False,
+        covers_only=False,
+        tags_only=True,
+        force_tags=True,
+    )
+
+
+def test_undo_preserva_edicao_posterior_da_playlist(tmp_path):
+    raiz = tmp_path / "musica"
+    raiz.mkdir()
+    _flac(raiz / "01. Song.flac", {"TITLE": "Song", "ARTIST": "Ana", "ALBUM": "Alb", "RATING": "Explicit"})
+    (raiz / "lista.m3u8").write_text("#EXTM3U\n01. Song.flac\n", encoding="utf-8")
+    asyncio.run(
+        cmd_tags(
+            _args_tags_offline(raiz),
+            directory=str(raiz),
+            settings=TidalDLSettings(),
+            journal_base=str(tmp_path / "cfg"),
+        )
+    )
+    # Usuário edita a playlist depois do tags: undo não apaga a edição.
+    (raiz / "lista.m3u8").write_text("#EXTM3U\n01. Song 🅴.flac\noutra.flac\n", encoding="utf-8")
+    resultado = undo(str(tmp_path / "cfg"), "tags")
+    assert resultado and resultado["restored"] == 1
+    assert (raiz / "lista.m3u8").read_text(encoding="utf-8") == "#EXTM3U\n01. Song.flac\noutra.flac\n"
+
+
+def test_undo_destino_ocupado_nao_altera_tags(tmp_path):
+    raiz = tmp_path / "musica"
+    raiz.mkdir()
+    _flac(raiz / "01. Song.flac", {"TITLE": "Song", "ARTIST": "Ana", "ALBUM": "Alb", "RATING": "Explicit"})
+    asyncio.run(
+        cmd_tags(
+            _args_tags_offline(raiz),
+            directory=str(raiz),
+            settings=TidalDLSettings(),
+            journal_base=str(tmp_path / "cfg"),
+        )
+    )
+    renomeado = raiz / "01. Song 🅴.flac"
+    assert renomeado.is_file()
+    (raiz / "01. Song.flac").write_bytes(b"ocupado")
+    resultado = undo(str(tmp_path / "cfg"), "tags")
+    assert resultado and resultado["errors"] == 1 and resultado["restored"] == 0
+    # Preflight recusou antes de tocar nas tags: nada meio restaurado.
+    assert ler_tags(str(renomeado), vocabulario_tidal())["TITLE"] == ["Song 🅴"]
+
+
+def test_tags_reaponta_playlist_as_albums(tmp_path):
+    album = tmp_path / "Ana" / "Alb"
+    album.mkdir(parents=True)
+    lista = tmp_path / "Playlist" / "Minha"
+    lista.mkdir(parents=True)
+    _flac(album / "01. Song.flac", {"TITLE": "Song", "ARTIST": "Ana", "ALBUM": "Alb", "RATING": "Explicit"})
+    (lista / "Minha.m3u8").write_text("#EXTM3U\n../../Ana/Alb/01. Song.flac\n", encoding="utf-8")
+    resultado = processar_arquivo(str(album / "01. Song.flac"), settings=TidalDLSettings())
+    assert resultado.path.endswith("01. Song 🅴.flac")
+    assert "../../Ana/Alb/01. Song 🅴.flac" in (lista / "Minha.m3u8").read_text(encoding="utf-8")
+
+
+def test_renomeios_paralelos_mesma_playlist(tmp_path):
+    import threading
+
+    from tidal_dl.tags.tags_cmd import _renomear_marcador_tags
+
+    for numero in (1, 2):
+        _flac(
+            tmp_path / f"0{numero}. Song{numero}.flac",
+            {"TITLE": f"Song{numero}", "ARTIST": "Ana", "ALBUM": "Alb", "RATING": "Explicit"},
+        )
+    (tmp_path / "lista.m3u8").write_text("#EXTM3U\n01. Song1.flac\n02. Song2.flac\n", encoding="utf-8")
+    fios = [
+        threading.Thread(
+            target=_renomear_marcador_tags,
+            args=(str(tmp_path / f"0{numero}. Song{numero}.flac"), True),
+            kwargs={"dry_run": False},
+        )
+        for numero in (1, 2)
+    ]
+    for fio in fios:
+        fio.start()
+    for fio in fios:
+        fio.join()
+    texto = (tmp_path / "lista.m3u8").read_text(encoding="utf-8")
+    assert "01. Song1 🅴.flac" in texto and "02. Song2 🅴.flac" in texto

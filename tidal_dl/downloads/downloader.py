@@ -3805,9 +3805,12 @@ class Downloader:
 
         def prova_forte(caminho_real: str) -> bool:
             # ID gravado igual ou ISRC válido igual: prova forte.
-            # Nome parecido/marcador sozinho nunca prova nada.
-            if track_id is not None and self._identidade(caminho_real) == str(track_id):
-                return True
+            # Nome parecido/marcador sozinho nunca prova nada. ID
+            # gravado DIVERGENTE barra o ISRC: mesma gravação em outra
+            # edição não é adotada nem substituída pelo --force.
+            identidade = self._identidade(caminho_real) if track_id is not None else ""
+            if track_id is not None and identidade:
+                return identidade == str(track_id)
             if len(isrc_alvo) == 12:
                 try:
                     from tidal_dl.tags.sessao import abrir_audio
