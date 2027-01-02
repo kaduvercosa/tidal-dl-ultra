@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+- **Cobertura: instrumento fixo ctrace + piso explícito (sem
+  publicar):** `core = "ctrace"` em `[tool.coverage.run]` -- mesmo
+  instrumento em toda perna/local que o da perna Linux 3.12 que
+  sobe pro Codecov e calibrou o piso; sem isto o Python 3.14+
+  media com sysmon (padrão novo), que diverge do ctrace (linha
+  após `async for` que levanta conta como executada, coveragepy
+  #2303; com branch, parcial falso na saída por raise). Piso de
+  versão explícito do coverage no extra `dev`
+  (`coverage>=7.18.1` no Python 3.11+; no 3.10
+  `coverage>=7.16.2,<7.17`, última linha que ainda o suporta;
+  fora do iOS p/ não forçar wheel compilada no a-Shell, onde sem
+  extensão C cai p/ pytrace com aviso), p/ um release do coverage
+  não mudar o número sem mudança de código. Meta intacta
+  (80% project / 60% patch, `fail_under` igual): subir com
+  testes reais, nunca baixar p/ fechar check. Contrato em
+  `tests/unit/test_cobertura_ctrace.py`. Sem tag/release/PyPI/wiki.
 - **Renderer e pasta do ultra-core #137 (sem publicar):** o tidal
   consome o renderer único do núcleo (pin de CI no #137; clone
   desencontrado com núcleo publicado antigo cai na ponte local):

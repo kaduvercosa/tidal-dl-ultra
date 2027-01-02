@@ -668,7 +668,7 @@ Versão do pacote: `0.7.0` (preparada em 2026-12-30, não lançada; PyPI segue 0
   medido 84,94% em 2026-12-24 na preparação da 0.6.0; o `tests.yml` já roda com
   `--cov=tidal_dl` e JUnit XML, então o piso bloqueia no CI nos 6
   Pythons (3.10–3.15, matriz colada pelo dono em 2026-12-21;
-  classifiers 3.14/3.15 no `pyproject.toml`).
+  classifiers 3.14/3.15 no `pyproject.toml`). Instrumento fixo `core = "ctrace"` + piso explícito do coverage no extra `dev` (`>=7.18.1` no 3.11+, `>=7.16.2,<7.17` no 3.10, fora do iOS): sysmon do 3.14+ diverge do ctrace que calibrou o piso (coveragepy #2303) e release do coverage não muda o número sozinho; meta intacta.
 - Ruff com política declarada no `pyproject.toml` (`E,W,F,B,I,PLW1514`
   com `preview = true` só p/ a PLW1514 valer — open em texto sem
   encoding, baseline zero em 2026-12-24 — no
