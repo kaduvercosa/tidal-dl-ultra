@@ -513,3 +513,44 @@ def test_padrao_config_com_version_e_custom_preservado(tmp_path):
         encoding="utf-8",
     )
     assert TidalDLSettings.from_config(str(cfg)).track_format == "{track_title_base}"
+
+
+def test_organize_version_nao_e_a_do_album(tmp_path):
+    attrs = {
+        "artist": "Ana",
+        "album_artist": "Ana",
+        "album_title": "Alb",
+        "album_title_base": "Alb",
+        "track_title": "Song",
+        "track_title_base": "Song",
+        "track_number": 2,
+        "disc_number": 1,
+        "disc_count": 1,
+        "year": "2026",
+        "release_type": "Album",
+        "quality_tag": "FLAC 24/48",
+        "explicit": False,
+        "_evidencia_explicita": False,
+        "_versao_faixa": "",
+        "version": "Deluxe",
+        "_artista_pasta": "Ana",
+    }
+    destino, _ = _destination(
+        str(tmp_path),
+        str(tmp_path / "a.flac"),
+        attrs,
+        "{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]",
+        "{track_number}. {track_title_base} ({version}) {explicit}",
+    )
+    assert destino.endswith("02. Song.flac")
+
+
+def test_title_base_com_version_abreviado_diferencia(tmp_path):
+    dl = _dl(tmp_path, track_format="{track_title_base} ({version:.4})")
+    paris = dl.track_basename(
+        _track(title="Song - Live at Paris", version="Live at Paris"), _album(), multi_disc=False
+    )
+    roma = dl.track_basename(
+        _track(title="Song - Live at Rome", version="Live at Rome"), _album(), multi_disc=False
+    )
+    assert paris != roma

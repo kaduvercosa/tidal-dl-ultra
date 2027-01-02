@@ -496,8 +496,11 @@ def _destination(
             if resto.startswith("(") and resto.endswith(")") and len(resto) > 2:
                 versao_faixa = resto[1:-1].strip()
     valores = dict(attrs)
+    # {version} do filename é a da FAIXA: sem versão própria fica
+    # vazio (o padrão ``({version})`` colapsa), nunca a do álbum
+    # (``Song (Deluxe)`` numa faixa comum).
+    valores["version"] = versao_faixa
     if versao_faixa:
-        valores["version"] = versao_faixa
         # {track_title} do organize é só a tag TITLE: com a versão
         # só em VERSION ela sumia; compõe o título completo.
         # Template já com {version} renderiza a versão pelo campo:

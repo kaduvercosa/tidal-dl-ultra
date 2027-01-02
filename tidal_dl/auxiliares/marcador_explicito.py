@@ -363,7 +363,8 @@ def renderizar_stem_com_versao(
     placeholders = {campo.split(":")[0].split("!")[0].strip() for campo in campos}
     if "version" in placeholders or "track_title" in placeholders:
         valores2 = dict(valores)
-        if "version" in placeholders and "track_title" in placeholders:
+        versao_inteira = True
+        if "version" in placeholders:
             # Os dois campos juntos duplicariam: título completo já
             # traz a versão que o campo {version} renderiza. Mas
             # {version:.4} abreviado não diferencia versões com o
@@ -380,11 +381,13 @@ def renderizar_stem_com_versao(
             # inteira -- comparar a string formatada duplicava.
             m_precisao = re.search(r"\.(\d+)", especificacao)
             precisao = int(m_precisao.group(1)) if m_precisao else None
-            if precisao is None or precisao >= len(versao_limpa):
-                valores2["track_title"] = titulo
-        if "version" in placeholders and "track_title_base" in placeholders:
+            versao_inteira = precisao is None or precisao >= len(versao_limpa)
+        if versao_inteira and "track_title" in placeholders and "version" in placeholders:
+            valores2["track_title"] = titulo
+        if versao_inteira and "version" in placeholders and "track_title_base" in placeholders:
             # Base já com o sufixo da versão duplicaria com o campo
-            # {version} do template padrão (``Song - Live (Live)``).
+            # {version} do template padrão (``Song - Live (Live)``);
+            # {version:.4} abreviado mantém a completa na base.
             valores2["track_title_base"] = titulo
         return stem_com_marcador(renderizar(valores2), explicito)
     trecho = f"({_sanitizar_componente(versao_limpa)})"
