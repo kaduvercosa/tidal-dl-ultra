@@ -49,7 +49,7 @@ Onde ver/editar: `tidal-dl config show`, `config get CHAVE`, `config set CHAVE V
 | `multi_value_tags` | `false` | artistas como tags multivaloradas de verdade | extras do tidal |
 | `multiple_disc_one_dir` | `false` | multi-disco numa pasta só (nome pelo multiple_disc_track_format) | extras do tidal |
 | `multiple_disc_prefix` | `CD` | prefixo da subpasta de disco (CD 01, CD 02...) | extras do tidal |
-| `multiple_disc_track_format` | `{disc_number}.{track_number} - {track_title_base} {explicit}` | formato do nome da faixa em multi-disco numa pasta só (multiple_disc_one_dir); sem ele, subpasta CD + track_format | comuns (ultra-core) |
+| `multiple_disc_track_format` | `{disc_number}.{track_number} - {track_title_base} ({version}) {explicit}` | formato do nome da faixa em multi-disco numa pasta só (multiple_disc_one_dir); sem ele, subpasta CD + track_format | comuns (ultra-core) |
 | `musicbrainz` | `false` | gravar IDs do MusicBrainz quando título/versão/álbum/artista conferem | comuns (ultra-core) |
 | `no_album_artist_tag` | `false` | não gravar a tag (album artist) | extras do tidal |
 | `no_album_title_tag` | `false` | não gravar a tag (album title) | extras do tidal |
@@ -106,7 +106,7 @@ Onde ver/editar: `tidal-dl config show`, `config get CHAVE`, `config set CHAVE V
 | `smart_discography` | `false` | filtrar spam/tributos na discografia do artista | extras do tidal |
 | `subsonic_url` | `` | URL do servidor Navidrome/Subsonic | extras do tidal |
 | `subsonic_user` | `` | usuário do Navidrome/Subsonic | extras do tidal |
-| `track_format` | `{track_number}. {track_title_base} {explicit}` | formato do nome do arquivo da faixa | comuns (ultra-core) |
+| `track_format` | `{track_number}. {track_title_base} ({version}) {explicit}` | formato do nome do arquivo da faixa | comuns (ultra-core) |
 | `trash_auto_clean` | `true` | limpar a lixeira do a-Shell/iOS automaticamente (só no iOS) | comuns (ultra-core) |
 | `trash_max_size_mb` | `1024` | teto da lixeira do iOS em MB (0 = sem teto; graça de 1 hora) | comuns (ultra-core) |
 | `trash_retention_days` | `7` | dias na lixeira do iOS antes de apagar (0 = sem espera) | comuns (ultra-core) |

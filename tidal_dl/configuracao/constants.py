@@ -7,7 +7,6 @@
 from ultra_core.biblioteca.nomes import (
     DEFAULT_FOLDER,
     DEFAULT_MULTIPLE_DISC_TRACK,
-    DEFAULT_TRACK,
     MARK_IN_PROGRESS,
     MARK_INCOMPLETE,
     OK_MAX_CHARACTER_LENGTH,
@@ -87,6 +86,12 @@ DOLBY_ATMOS_TIER = "DOLBY_ATMOS"
 # playlist_folder no config.ini continua com o formato dele; só o padrão
 # de quem não configurou nada mudou para o padrão único.
 
+# Padrão do config.ini/example com a versão explícita no template
+# (determinação do Eduardo): ``Song (Live) 🅴``; sem versão, o
+# ``({version})`` vazio colapsa sem parênteses órfãos. Quem já tem
+# track_format customizado no config.ini mantém o dele intacto --
+# só o padrão de quem não configurou traz {version}.
+DEFAULT_TRACK = "{track_number}. {track_title_base} ({version}) {explicit}"
 # Qualidade real também no nome da faixa (renomeada após o probe):
 # {format}/{quality_tag}/{quality} além de {bit_depth}/{sampling_rate}.
 FOLDER_PLACEHOLDERS = frozenset(_FOLDER_PLACEHOLDERS_NUCLEO)

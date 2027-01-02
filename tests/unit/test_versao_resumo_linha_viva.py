@@ -492,3 +492,22 @@ def test_organize_hifen_espacado_e_titulo_nao_versao(tmp_path):
             vocabulario=vocabulario_tidal(),
         )
         assert metadata_for_file(str(arquivo))["_versao_faixa"] == esperado
+
+
+def test_padrao_config_com_version_e_custom_preservado(tmp_path):
+    from tidal_dl.configuracao.settings import TidalDLSettings
+
+    padrao = TidalDLSettings()
+    assert "({version})" in padrao.track_format
+    assert "({version})" in padrao.multiple_disc_track_format
+    dl = _dl(tmp_path, track_format=padrao.track_format)
+    assert dl.track_basename(_track(version="Live", explicit=True), _album(), multi_disc=False) == (
+        "02. Song (Live) 🅴"
+    )
+    assert dl.track_basename(_track(), _album(), multi_disc=False) == "02. Song"
+    cfg = tmp_path / "config.ini"
+    cfg.write_text(
+        "[tidal]\ndirectory = /tmp/musica\ntrack_format = {track_title_base}\n",
+        encoding="utf-8",
+    )
+    assert TidalDLSettings.from_config(str(cfg)).track_format == "{track_title_base}"

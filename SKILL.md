@@ -498,7 +498,7 @@ Versão do pacote: `0.7.0` (preparada em 2026-12-30, não lançada; PyPI segue 0
   (mínimo 1 no parser e no core, teto 100 com aviso).
   Multi-disco: subpasta `CD 01` + nome normal (`track_format`); com
   `multiple_disc_one_dir`, o nome é o `multiple_disc_track_format`
-  (padrão `{disc_number}.{track_number} - {track_title_base} {explicit}`).
+  (padrão `{disc_number}.{track_number} - {track_title_base} ({version}) {explicit}`).
   Marcador 🅴 único (fatia arquivo/TITLE/advisory): explícita com
   exatamente um 🅴 final em filename/`TITLE`/`TITLESORT` (álbum,
   faixa, playlist, multi, vídeo; template antigo incluso), limpa sem

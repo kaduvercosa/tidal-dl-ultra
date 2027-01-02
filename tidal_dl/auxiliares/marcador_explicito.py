@@ -382,6 +382,10 @@ def renderizar_stem_com_versao(
             precisao = int(m_precisao.group(1)) if m_precisao else None
             if precisao is None or precisao >= len(versao_limpa):
                 valores2["track_title"] = titulo
+        if "version" in placeholders and "track_title_base" in placeholders:
+            # Base já com o sufixo da versão duplicaria com o campo
+            # {version} do template padrão (``Song - Live (Live)``).
+            valores2["track_title_base"] = titulo
         return stem_com_marcador(renderizar(valores2), explicito)
     trecho = f"({_sanitizar_componente(versao_limpa)})"
     if "track_title_base" in placeholders:

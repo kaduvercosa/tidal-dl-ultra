@@ -20,7 +20,11 @@
   e `organize`, template customizado inclusive) leva a versão logo
   após o título diferenciando (`Song (Live)` x `Song (Remix)` não
   colidem), sem duplicar quando o template já a traz, com `🅴`
-  sempre como último token. Sem tag/release/PyPI/wiki; validação
+  sempre como último token. O padrão do `config.ini`/exemplo
+  traz a versão explícita (`{track_number}. {track_title_base}
+  ({version}) {explicit}`, idem multi-disco); `track_format`
+  customizado já existente é preservado sem sobrescrever. Sem
+  tag/release/PyPI/wiki; validação
   no aparelho após Pull pendente.
 
 - **Cobertura: instrumento fixo ctrace + piso explícito (sem
