@@ -412,3 +412,19 @@ def test_organize_versao_no_titulo_e_campo_version(tmp_path):
     )
     assert destino.endswith("Song (Live).flac")
     assert destino.count("(Live)") == 1
+
+
+def test_travessao_sem_espacos_e_separador(tmp_path):
+    dl = _dl(tmp_path)
+    assert (
+        dl.track_basename(_track(title="Song—Live", version="Live"), _album(), multi_disc=False)
+        == "02. Song (Live)"
+    )
+
+
+def test_version_abreviado_mantem_versao_completa_no_titulo(tmp_path):
+    dl = _dl(tmp_path, track_format="{track_title} ({version:.4})")
+    paris = dl.track_basename(_track(version="Live at Paris"), _album(), multi_disc=False)
+    roma = dl.track_basename(_track(version="Live at Rome"), _album(), multi_disc=False)
+    assert paris != roma
+    assert "Live at Paris" in paris and "Live at Rome" in roma

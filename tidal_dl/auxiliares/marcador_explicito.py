@@ -277,7 +277,7 @@ def _titulo_sem_sufixo_versao(titulo: str, versao: str) -> str:
             + re.escape(grafia)
             + r"\)|\["
             + re.escape(grafia)
-            + r"\]|\s+[-–—]\s+"
+            + r"\]|(?:\s+-\s+|\s*[–—]\s*)"
             + re.escape(grafia)
             + r")\s*$",
             re.IGNORECASE,
@@ -365,8 +365,22 @@ def renderizar_stem_com_versao(
         valores2 = dict(valores)
         if "version" in placeholders and "track_title" in placeholders:
             # Os dois campos juntos duplicariam: título completo já
-            # traz a versão que o campo {version} renderiza.
-            valores2["track_title"] = titulo
+            # traz a versão que o campo {version} renderiza. Mas
+            # {version:.4} abreviado não diferencia versões com o
+            # mesmo prefixo: aí o título mantém a versão completa.
+            campo_versao = next(
+                campo for campo in campos if campo.split(":")[0].split("!")[0].strip() == "version"
+            )
+            resto = campo_versao[len("version") :]
+            if resto.startswith("!"):
+                resto = resto[2:]
+            especificacao = resto[1:] if resto.startswith(":") else ""
+            try:
+                versao_exibida = format(versao_limpa, especificacao)
+            except (ValueError, TypeError):
+                versao_exibida = versao_limpa
+            if versao_exibida == versao_limpa:
+                valores2["track_title"] = titulo
         return stem_com_marcador(renderizar(valores2), explicito)
     trecho = f"({_sanitizar_componente(versao_limpa)})"
     if "track_title_base" in placeholders:
