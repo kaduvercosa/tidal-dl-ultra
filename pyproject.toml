@@ -51,7 +51,7 @@ video = ["cryptography<52"]
 duplicates = ["pyacoustid"]
 enhanced = ["aiolimiter>=1.2"]
 all = ["tidal-dl-ultra[speed,keyring,video,analyze,duplicates,enhanced]", "platformdirs"]
-dev = ["pytest>=9,<10", "pytest-cov>=5", "pytest-randomly>=3.15"]
+dev = ["pytest>=9,<10", "pytest-cov>=5", "pytest-randomly>=3.15", "coverage>=7.18.1; python_version >= '3.11' and sys_platform != 'ios'", "coverage>=7.16.2,<7.17; python_version < '3.11' and sys_platform != 'ios'"]
 dev-full = ["tidal-dl-ultra[dev]", "ruff>=0.17.8", "mypy", "types-colorama", "types-tqdm", "vulture>=2.11,<3"]
 
 [project.scripts]
@@ -167,7 +167,19 @@ min_confidence = 80
 # O tests.yml já roda com `--cov=tidal_dl`, então o piso bloqueia no CI.
 # Medido em 2026-12-20: 81,84% na suíte completa -- suba o piso junto
 # com a cobertura.
+# Instrumento fixo: ctrace em toda perna/local, o mesmo da perna
+# Linux 3.12 que sobe pro Codecov e calibrou o piso. Sem isto, o
+# Python 3.14+ mede com sysmon (padrão novo), que diverge do ctrace
+# (linha após `async for` que levanta conta como executada --
+# coveragepy #2303; com branch, parcial falso na saída por raise):
+# o número mudaria sem mudança de código. Piso de versão explícito
+# do coverage no extra dev (7.18.1 no 3.11+; no 3.10 a última linha
+# que ainda o suporta é a 7.16, teto <7.17; fora do iOS p/ não
+# forçar wheel compilada no a-Shell, onde sem extensão C o coverage
+# cai p/ pytrace com aviso -- correto, só lento). Meta intacta:
+# subir com testes reais, nunca baixar p/ fechar check.
 [tool.coverage.run]
+core = "ctrace"
 source = ["tidal_dl"]
 
 [tool.coverage.report]
