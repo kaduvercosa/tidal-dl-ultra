@@ -52,7 +52,7 @@ duplicates = ["pyacoustid"]
 enhanced = ["aiolimiter>=1.2"]
 all = ["tidal-dl-ultra[speed,keyring,video,analyze,duplicates,enhanced]", "platformdirs"]
 dev = ["pytest>=9,<10", "pytest-cov>=5", "pytest-randomly>=3.15"]
-dev-full = ["tidal-dl-ultra[dev]", "ruff>=0.17.8", "mypy", "vulture>=2.11,<3"]
+dev-full = ["tidal-dl-ultra[dev]", "ruff>=0.17.8", "mypy", "types-colorama", "types-tqdm", "vulture>=2.11,<3"]
 
 [project.scripts]
 tidal-dl = "tidal_dl.cli:main"
@@ -111,12 +111,15 @@ ignore = ["E501"]
 [tool.mypy]
 python_version = "3.10"
 warn_unused_ignores = true
+# Completo (2027-01-01): nenhum módulo fora, zero `type: ignore` no
+# pacote e corpo de função sem anotação também é checado. Os stubs
+# types-colorama/types-tqdm (dev-full e CI de qualidade) tipam as
+# duas dependências sem py.typed, sem ignore_missing_imports p/ elas.
+check_untyped_defs = true
 exclude = [
     "^tests/",
 ]
 
-# Baseline (2026-12-13): módulos com erros de tipagem pré-existentes ficam
-# fora até serem corrigidos um a um; todo o resto já é verificado.
 # O ultra-core publica py.typed; o override só tolera instalação antiga/sem tipos.
 [[tool.mypy.overrides]]
 module = ["ultra_core.*"]
@@ -144,9 +147,8 @@ ignore_missing_imports = true
 
 # Extras opcionais importados com guarda (try/except): cryptography (extra
 # video, segmentos HLS AES-128 em downloads/hls.py) e rapidfuzz (extra
-# speed, match fuzzy em auxiliares/fuzzy.py -- hoje mascarado pela baseline
-# ignore_errors do módulo, mas o override mantém o mypy limpo quando ele
-# sair da baseline). Sem os overrides, `mypy tidal_dl` acusa
+# speed, match fuzzy em auxiliares/fuzzy.py). Sem os overrides,
+# `mypy tidal_dl` acusa
 # import-not-found em ambiente sem os extras (ex.: só dev-full/a-Shell); o
 # CI de qualidade instala o extra video e não via o furo. O brotli (extra
 # speed) não é importado pelo código -- só o httpx o usa se presente -- e
@@ -155,21 +157,6 @@ ignore_missing_imports = true
 module = ["cryptography", "cryptography.*", "rapidfuzz", "rapidfuzz.*"]
 ignore_missing_imports = true
 
-[[tool.mypy.overrides]]
-module = [
-    "tidal_dl.cli",
-    "tidal_dl.ui.color",
-    "tidal_dl.nucleo.core",
-    "tidal_dl.downloads.downloader",
-    "tidal_dl.biblioteca.favorites_sync",
-    "tidal_dl.auxiliares.fuzzy",
-    "tidal_dl.letras.lyrics_cmd",
-    "tidal_dl.downloads.manifest",
-    "tidal_dl.api.models",
-    "tidal_dl.ui.progress_tracker",
-    "tidal_dl.ui",
-]
-ignore_errors = true
 
 [tool.vulture]
 paths = ["tidal_dl"]

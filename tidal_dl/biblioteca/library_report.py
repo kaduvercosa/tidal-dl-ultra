@@ -252,6 +252,7 @@ def scan_directory(
 
     if files is None:
         files = list(iter_tag_files(directory))
+    records: list[Any]
     if len(files) <= 1:
         records = [inspect_file(path) for path in files]
         if progress and files:
@@ -259,7 +260,7 @@ def scan_directory(
         return records
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    records = [None] * len(files)  # type: ignore[list-item]
+    records = [None] * len(files)
     prontos = 0
     with ThreadPoolExecutor(max_workers=min(4, len(files))) as pool:
         from tidal_dl.auxiliares.executores import isolada

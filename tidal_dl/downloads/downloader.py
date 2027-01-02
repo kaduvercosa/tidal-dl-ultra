@@ -33,7 +33,7 @@ import time
 from collections.abc import Awaitable, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from ultra_core.biblioteca.nomes import (
     caminho_playlist,
@@ -43,15 +43,6 @@ from ultra_core.biblioteca.nomes import (
     pasta_disco,
 )
 from ultra_core.pool import run_pool
-
-try:
-    from ultra_core.auxiliares.destinos import (
-        DownloadDirectoryUnavailableError,
-        prepare_download_directory,
-    )
-except ImportError:  # ultra-core publicado antes da API de destinos (0.8.3)
-    DownloadDirectoryUnavailableError = None
-    prepare_download_directory = None
 
 from tidal_dl import rede, ui
 from tidal_dl.api import musicbrainz
@@ -149,6 +140,25 @@ from tidal_dl.tags.qualidade import (
 )
 from tidal_dl.ui import progress_tracker as progress
 from tidal_dl.ui import progresso_bytes, selecao
+
+if TYPE_CHECKING:
+    from ultra_core.auxiliares.destinos import DownloadDirectory
+    from ultra_core.auxiliares.destinos import (
+        DownloadDirectoryUnavailableError as _ErroDestinoTipo,
+    )
+
+# API de destinos do núcleo (ausente no ultra-core anterior ao 0.8.3):
+# sem ela o destino segue o caminho local de sempre.
+DownloadDirectoryUnavailableError: Optional[type[_ErroDestinoTipo]]
+prepare_download_directory: Optional[Callable[..., DownloadDirectory]]
+try:
+    from ultra_core.auxiliares.destinos import (
+        DownloadDirectoryUnavailableError,
+        prepare_download_directory,
+    )
+except ImportError:
+    DownloadDirectoryUnavailableError = None
+    prepare_download_directory = None
 
 logger = logging.getLogger(__name__)
 # Capa primeiro: o áudio só larga depois de a capa resolver (e a
@@ -690,13 +700,13 @@ def _resumo_conteudo_por_disco(faixas: list[Track], videos: list[Video], discos:
         if disco in grupos and track.track_number:
             grupos[disco]["faixas"].append(int(track.track_number))
     for video in videos:
-        disco = video.volume_number
+        disco_video = video.volume_number
         numero = video.track_number
-        if disco in grupos:
+        if disco_video is not None and disco_video in grupos:
             if numero:
-                grupos[disco]["vídeos"].append(int(numero))
+                grupos[disco_video]["vídeos"].append(int(numero))
             else:
-                videos_sem_numero[disco] += 1
+                videos_sem_numero[disco_video] += 1
         else:
             videos_sem_disco += 1
 
@@ -1219,11 +1229,11 @@ def _precisa_upgrade_qualidade(track: Any, album: Any, caminho: str, pedido: int
     mesmo tier de novo (à toa, em loop a cada rodada): fica como
     está e ``--force`` continua sendo a sondagem expressa.
     """
-    catalogo = [
-        QUALITY_BY_NAME.get(str(getattr(fonte, "audio_quality", "") or "").upper())
+    catalogo: list[int] = [
+        rank
         for fonte in (track, album)
+        if (rank := QUALITY_BY_NAME.get(str(getattr(fonte, "audio_quality", "") or "").upper())) is not None
     ]
-    catalogo = [rank for rank in catalogo if rank is not None]
     if not catalogo:
         return False
     alvo = min(int(pedido), max(catalogo))
@@ -1473,7 +1483,7 @@ class Downloader:
             else fallback_dir
         )
 
-        if prepare_download_directory is not None:
+        if prepare_download_directory is not None and DownloadDirectoryUnavailableError is not None:
             try:
                 prepared = prepare_download_directory(
                     preferred_check,
@@ -5179,7 +5189,7 @@ class Downloader:
             async with sem_completar:
                 return await self._completar_existente(track, album, caminho, faltas)
 
-        desfechos = []
+        desfechos: list[Any] = []
         for inicio in range(0, len(alvos), limite_lote):
             lote = alvos[inicio : inicio + limite_lote]
             resultados = await asyncio.gather(
@@ -5677,7 +5687,8 @@ class Downloader:
                         break
                     ocupados.append(candidato)
             staged_audio = await executores.rodar_concluindo("escrita", _staging_path, final)
-            await executores.rodar_concluindo("escrita", os.replace, audio_path, staged_audio)
+            audio_staging: str = staged_audio
+            await executores.rodar_concluindo("escrita", os.replace, audio_path, audio_staging)
             if lrc and destinos_letra is not None and destinos_letra.lrc_arquivo:
                 staged_lrc = await executores.rodar_concluindo(
                     "escrita", _staging_path, os.path.splitext(final)[0] + ".lrc"
@@ -5784,11 +5795,11 @@ class Downloader:
                 try:
                     from tidal_dl.tags.sessao import abrir_audio
 
-                    aberto = abrir_audio(staged_audio)
+                    aberto = abrir_audio(audio_staging)
                     sondada = aberto.qualidade
                     comentario_existente = list(aberto.tags.get("COMMENT") or [])
                 except Exception:
-                    sondada = sondar_qualidade(staged_audio)
+                    sondada = sondar_qualidade(audio_staging)
                 qualidade = combinar_qualidades(sondada, qualidade_playback)
                 falhas: list[str] = []
                 sem_mutagen = False
@@ -5825,7 +5836,7 @@ class Downloader:
                     )
                     try:
                         metadata.tag_file(
-                            staged_audio,
+                            audio_staging,
                             tags,
                             cover if settings_pos.embed_art else None,
                             settings=settings_pos,
@@ -5859,7 +5870,7 @@ class Downloader:
                             }
                             if preservadas:
                                 metadata.gravar_tags_com_ordenacao(
-                                    staged_audio,
+                                    audio_staging,
                                     preservadas,
                                     vocabulario=metadata.vocabulario_tidal(),
                                 )
@@ -5928,7 +5939,7 @@ class Downloader:
             await executores.rodar_concluindo(
                 "escrita",
                 lambda: _publish_track_files(
-                    staged_audio,
+                    audio_staging,
                     final,
                     staged_lrc,
                     staged_ttml,
@@ -7151,8 +7162,8 @@ class Downloader:
         # fora da numeração das faixas). Álbum só-áudio/só-vídeo fora
         # do retry mantém a numeração de sempre no banner.
         audio_selecionadas = sum(1 for track in tracks if selecionado("faixa", track))
-        videos_selecionados = sum(1 for video in videos if selecionado("vídeo", video))
-        numeracao_geral = retry_mode or bool(audio_selecionadas and videos_selecionados)
+        total_videos_selecionados = sum(1 for video in videos if selecionado("vídeo", video))
+        numeracao_geral = retry_mode or bool(audio_selecionadas and total_videos_selecionados)
         posicao_atual = 0
 
         def _posicao_geral() -> str:
@@ -8204,27 +8215,29 @@ class Downloader:
                 grupo = grupos_album.get(item.album_id) or [item]
                 tarefa_capa = capas_album.get(album.id)
                 if tarefa_capa is None:
-                    tarefa_capa = asyncio.ensure_future(
-                        self._com_aux(
-                            lambda album=album, item=item, grupo=grupo: self._capa_com_origem(
-                                album,
-                                self.settings.embedded_art_size,
-                                track=item,
-                                # Lista parcial NÃO é prova da edição:
-                                # a validação Apple compararia a
-                                # contagem da playlist com o trackCount
-                                # e rejeitaria a capa certa. Só lista
-                                # completa (sem duplicatas) entra.
-                                faixas=(
-                                    grupo
-                                    if len({t.id for t in grupo}) == len(grupo)
-                                    and album.number_of_tracks
-                                    and len(grupo) == album.number_of_tracks
-                                    else None
-                                ),
-                            )
+
+                    async def _fabrica_capa(
+                        album: Album = album, item: Track = item, grupo: list[Track] = grupo
+                    ) -> Any:
+                        return await self._capa_com_origem(
+                            album,
+                            self.settings.embedded_art_size,
+                            track=item,
+                            # Lista parcial NÃO é prova da edição:
+                            # a validação Apple compararia a
+                            # contagem da playlist com o trackCount
+                            # e rejeitaria a capa certa. Só lista
+                            # completa (sem duplicatas) entra.
+                            faixas=(
+                                grupo
+                                if len({t.id for t in grupo}) == len(grupo)
+                                and album.number_of_tracks
+                                and len(grupo) == album.number_of_tracks
+                                else None
+                            ),
                         )
-                    )
+
+                    tarefa_capa = asyncio.ensure_future(self._com_aux(_fabrica_capa))
                     capas_album[album.id] = tarefa_capa
                 if album.id not in capas_finalizadores:
                     # Finalizador único do álbum: cover.jpg (só
@@ -8362,12 +8375,12 @@ class Downloader:
 
         jobs: list[Track | Video] = []
         vistos_video: set[str] = set()
-        for item in ordem:
-            if isinstance(item, Video):
-                if str(item.id) in vistos_video:
+        for item_ordem in ordem:
+            if isinstance(item_ordem, Video):
+                if str(item_ordem.id) in vistos_video:
                     continue
-                vistos_video.add(str(item.id))
-            jobs.append(item)
+                vistos_video.add(str(item_ordem.id))
+            jobs.append(item_ordem)
         # Ordem da coleção registrada antes do pool (mix/playlist):
         # vídeo não aparece antes da faixa anterior ainda preparando.
         events.registrar_itens(
@@ -8419,22 +8432,22 @@ class Downloader:
         }
         result.tracks = []
         vistos_video = set()
-        for posicao, item in enumerate(ordem, start=1):
-            if isinstance(item, Track):
-                feito = feito_faixa[id(item)]
+        for posicao, item_ordem in enumerate(ordem, start=1):
+            if isinstance(item_ordem, Track):
+                feito = feito_faixa[id(item_ordem)]
             else:
-                feito = feito_video[str(item.id)]
-                if str(item.id) in vistos_video:
+                feito = feito_video[str(item_ordem.id)]
+                if str(item_ordem.id) in vistos_video:
                     feito = copy.copy(feito)
                     if feito.success:
                         feito.skipped = True
                         feito.size_bytes = 0
                         feito.elapsed = 0.0
-                vistos_video.add(str(item.id))
+                vistos_video.add(str(item_ordem.id))
             # Faixa mantém a posição dela (sync: posição remota; mix:
             # posição na página); vídeo, a posição na coleção.
-            posicao_item = posicao_faixa[id(item)] if isinstance(item, Track) else posicao
-            feito.item_kind = "faixa" if isinstance(item, Track) else "vídeo"
+            posicao_item = posicao_faixa[id(item_ordem)] if isinstance(item_ordem, Track) else posicao
+            feito.item_kind = "faixa" if isinstance(item_ordem, Track) else "vídeo"
             feito.item_index, feito.item_total = posicao_item, total
             feito.indice = ui.format_index(posicao_item, total)
             result.tracks.append(feito)
@@ -8444,13 +8457,13 @@ class Downloader:
         if como_albuns:
             grupos: dict[str, tuple[Album, str, list[TrackResult]]] = {}
             for item, track_result in zip(tracks, resultados_faixas, strict=False):
-                album_item = albuns_das_faixas.get(item.id)
+                album_registrado = albuns_das_faixas.get(item.id)
                 pasta_item = pastas_das_faixas.get(item.id)
-                if album_item is None or not pasta_item:
+                if album_registrado is None or not pasta_item:
                     continue
                 chave = os.path.abspath(pasta_item)
                 if chave not in grupos:
-                    grupos[chave] = (album_item, pasta_item, [])
+                    grupos[chave] = (album_registrado, pasta_item, [])
                 grupos[chave][2].append(track_result)
             await self._descarregar_report()
             await self._descarregar_indice()
@@ -8960,7 +8973,7 @@ class Downloader:
                 try:
                     from mutagen.mp4 import MP4 as _MP4
 
-                    _tags = _MP4(esperado).tags or {}
+                    _tags: Any = _MP4(esperado).tags or {}
                     _valor = _tags.get("----:com.apple.iTunes:TIDALVIDEOID")
                     if isinstance(_valor, (list, tuple)):
                         _valor = _valor[0] if _valor else None

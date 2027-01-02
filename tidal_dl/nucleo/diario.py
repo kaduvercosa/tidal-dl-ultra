@@ -28,7 +28,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Optional, cast
 
 logger = logging.getLogger(__name__)
 
@@ -36,10 +36,16 @@ ENV_DIARIO = "TIDAL_DL_DIARIO_ERROS"
 ENV_DIARIO_NUCLEO = "ULTRA_DIARIO_ERROS"
 ARQUIVO = "diario_erros.json"
 
+if TYPE_CHECKING:
+    from ultra_core.diario_erros import DecisaoDiario as _DecisaoDiarioTipo
+    from ultra_core.diario_erros import DiarioErros as _DiarioErrosTipo
+
+_DecisaoDiarioNucleo: Optional[type[_DecisaoDiarioTipo]] = None
+_DiarioErrosNucleo: Optional[type[_DiarioErrosTipo]] = None
 try:  # núcleo novo: a implementação compartilhada manda
+    from ultra_core.diario_erros import DecisaoDiario as _DecisaoDiarioNucleo
+    from ultra_core.diario_erros import DiarioErros as _DiarioErrosNucleo
     from ultra_core.diario_erros import (  # noqa: F401
-        DecisaoDiario,
-        DiarioErros,
         chave_segura,
         diario_compartilhado,
         sanitizar_motivo,
@@ -163,7 +169,7 @@ if not _NUCLEO_TEM_DIARIO:
             return None
 
     @dataclass(frozen=True)
-    class DecisaoDiario:  # type: ignore[no-redef]
+    class _DecisaoDiarioLocal:
         """Tentativa normal, prazo reduzido ou pulo dentro do backoff."""
 
         acao: str = "tentar"
@@ -179,7 +185,7 @@ if not _NUCLEO_TEM_DIARIO:
         def pular(self) -> bool:
             return self.acao == "pular"
 
-    class DiarioErros:  # type: ignore[no-redef]
+    class _DiarioErrosLocal:
         """Aprendizado persistente (ou só de sessão) de falhas por fonte.
 
         Mesmo contrato do núcleo: primeira falha temporária só reduz o
@@ -317,27 +323,27 @@ if not _NUCLEO_TEM_DIARIO:
 
         def decisao(
             self, operacao: str, fonte: str, chave: str, *, min_vezes_pular: int = 2
-        ) -> DecisaoDiario:
+        ) -> _DecisaoDiarioLocal:
             if self.desligado:
-                return DecisaoDiario()
+                return _DecisaoDiarioLocal()
             identidade = self._identidade(operacao, fonte, chave)
             if identidade is None:
-                return DecisaoDiario()
+                return _DecisaoDiarioLocal()
             try:
                 with self._trava:
                     dados = self._ler(self.caminho())
                     entrada = (dados.get("entradas") or {}).get("|".join(identidade))
                 if not isinstance(entrada, dict):
-                    return DecisaoDiario()
+                    return _DecisaoDiarioLocal()
                 agora = self._agora()
                 ultima = _epoch(entrada.get("ultima_vez"))
                 if ultima is None or agora - ultima > _VALIDADE_S:
-                    return DecisaoDiario()
+                    return _DecisaoDiarioLocal()
                 proxima = _epoch(entrada.get("proxima_tentativa"))
                 vezes = int(entrada.get("vezes") or 0)
 
-                def montar(acao: str, sugerido: Optional[float] = None) -> DecisaoDiario:
-                    return DecisaoDiario(
+                def montar(acao: str, sugerido: Optional[float] = None) -> _DecisaoDiarioLocal:
+                    return _DecisaoDiarioLocal(
                         acao=acao,
                         motivo=str(entrada.get("motivo") or ""),
                         tipo=str(entrada.get("tipo") or ""),
@@ -357,7 +363,7 @@ if not _NUCLEO_TEM_DIARIO:
                 return montar("reduzir_prazo", sugerido)
             except Exception as exc:
                 logger.debug("Falha ao consultar o diário de erros: %s", exc)
-                return DecisaoDiario()
+                return _DecisaoDiarioLocal()
 
         def ordenar_fontes(self, operacao: str, fontes: Iterable[str], chave: str) -> list:
             lista = list(fontes)
@@ -485,7 +491,7 @@ if not _NUCLEO_TEM_DIARIO:
         pasta_config: Callable[[], str | None] | str | None = None,
         *,
         env: str = ENV_DIARIO_NUCLEO,
-    ) -> DiarioErros:
+    ) -> _DiarioErrosTipo:
         """Diário do programa (cacheado pela pasta de config/env)."""
         try:
             pasta = pasta_config() if callable(pasta_config) else pasta_config
@@ -495,12 +501,21 @@ if not _NUCLEO_TEM_DIARIO:
         with _trava_compartilhados:
             diario = _compartilhados.get(chave_cache)
             if diario is None:
-                diario = DiarioErros(pasta_config=pasta, env=env)
+                diario = _DiarioErrosLocal(pasta_config=pasta, env=env)
                 _compartilhados[chave_cache] = diario
                 while len(_compartilhados) > 8:
                     _compartilhados.pop(next(iter(_compartilhados)))
-            return diario
+            return cast("_DiarioErrosTipo", diario)
 
+
+# Nome público único: a classe do núcleo, ou a local de mesmo contrato
+# quando o núcleo publicado ainda não traz o diário.
+if _DecisaoDiarioNucleo is not None and _DiarioErrosNucleo is not None:
+    DecisaoDiario: type[_DecisaoDiarioTipo] = _DecisaoDiarioNucleo
+    DiarioErros: type[_DiarioErrosTipo] = _DiarioErrosNucleo
+else:
+    DecisaoDiario = cast("type[_DecisaoDiarioTipo]", _DecisaoDiarioLocal)
+    DiarioErros = cast("type[_DiarioErrosTipo]", _DiarioErrosLocal)
 
 __all__ = [
     "ARQUIVO",

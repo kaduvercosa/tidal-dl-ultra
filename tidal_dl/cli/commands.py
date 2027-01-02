@@ -58,6 +58,7 @@ class ColoredArgumentParser(argparse.ArgumentParser):
         kwargs["formatter_class"] = CustomHelpFormatter
         kwargs.setdefault("add_help", False)
         super().__init__(*args, **kwargs)
+        self.paineis_extras: list = []
         self._eh_raiz = False
         self._nome_comando = ""
         self.add_argument(
@@ -169,7 +170,7 @@ class ColoredArgumentParser(argparse.ArgumentParser):
                     "optional arguments": "Opções",
                 }.get(grupo.title or "", (grupo.title or "Opções").capitalize())
                 grupos.append((titulo, itens))
-        grupos += list(getattr(self, "paineis_extras", ()))
+        grupos += list(self.paineis_extras)
         _uso, exemplo = welcome.COMMAND_USAGE.get(self._nome_comando, ("", ""))
         return render_ajuda_comando(
             "tidal-dl",
@@ -532,7 +533,7 @@ def _add_ffmpeg_location_arg(p) -> None:  # parser ou grupo de argumentos
     )
 
 
-def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> None:
+def add_common_arg(p: ColoredArgumentParser, *, so_videos: bool = True) -> None:
     """Opções compartilhadas por todo comando que baixa, agrupadas por
     assunto na ajuda (mesmos grupos do qobuz-dl-ultra).
 
@@ -541,7 +542,7 @@ def add_common_arg(p: argparse.ArgumentParser, *, so_videos: bool = True) -> Non
     e só clipes baixados não são álbum de áudio completo -- as próximas
     sincronizações pulariam as músicas para sempre.
     """
-    p.paineis_extras = [PAINEL_CHAVES]  # type: ignore[attr-defined]
+    p.paineis_extras = [PAINEL_CHAVES]
     qualidade = p.add_argument_group("qualidade e execução")
     qualidade.add_argument(
         "-q", "--quality", metavar="N", type=int, choices=range(5), default=None, help=_quality_help()

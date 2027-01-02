@@ -50,6 +50,7 @@ import shutil
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any, Protocol, cast
 
 from tidal_dl.compatibilidade.plataforma import detectar_dispositivo
 
@@ -454,7 +455,29 @@ def formatar_bytes(n: int) -> str:
     return f"{n} B"  # pragma: no cover
 
 
-def motor_do_nucleo() -> object | None:
+class _MotorLixeira(Protocol):
+    """Contrato do ``ultra_core.lixeira`` (mesmo da cópia local)."""
+
+    def limpar_lixeira_automatica(
+        self,
+        *,
+        casa: str | None = None,
+        env: Mapping[str, str] | None = None,
+        sistema: str | None = None,
+        agora: float | None = None,
+        forcar: bool = False,
+        dry_run: bool = False,
+        habilitado: bool = True,
+        retention_days: int = 7,
+        max_size_mb: int = 1024,
+        espaco_livre: int | None = None,
+        aviso: Callable[[int, int], None] | None = None,
+    ) -> Any: ...
+
+    def inspecionar_lixeira(self, *args: Any, **kwargs: Any) -> Any: ...
+
+
+def motor_do_nucleo() -> _MotorLixeira | None:
     """``ultra_core.lixeira`` quando o núcleo instalado já o traz.
 
     O pin publicado (0.10.6) ainda não tem o módulo: devolve ``None``
@@ -470,7 +493,7 @@ def motor_do_nucleo() -> object | None:
     if callable(getattr(motor, "limpar_lixeira_automatica", None)) and callable(
         getattr(motor, "inspecionar_lixeira", None)
     ):
-        return motor
+        return cast(_MotorLixeira, motor)
     return None
 
 
@@ -501,7 +524,7 @@ def _limpar(
 ) -> ResultadoLimpezaLixeira:
     habilitado, retencao, teto = _config(settings)
     motor = motor_do_nucleo()
-    funcao = motor.limpar_lixeira_automatica if motor is not None else limpar_lixeira_automatica  # type: ignore[attr-defined]
+    funcao = motor.limpar_lixeira_automatica if motor is not None else limpar_lixeira_automatica
     resultado = funcao(
         casa=casa,
         env=env,

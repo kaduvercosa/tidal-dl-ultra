@@ -26,15 +26,13 @@ import difflib
 from types import ModuleType
 from typing import Optional
 
-_rf_fuzz: Optional[ModuleType]
-
 try:
-    from rapidfuzz import fuzz as _rf_fuzz
-
-    RAPIDFUZZ_DISPONIVEL = True
+    from rapidfuzz import fuzz as _rf_importado
 except ImportError:  # pragma: no cover - depende do ambiente
-    _rf_fuzz = None
-    RAPIDFUZZ_DISPONIVEL = False
+    _rf_importado = None
+
+_rf_fuzz: Optional[ModuleType] = _rf_importado
+RAPIDFUZZ_DISPONIVEL = _rf_fuzz is not None
 
 
 def ratio(a: str, b: str) -> float:

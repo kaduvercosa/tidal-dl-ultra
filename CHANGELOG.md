@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+- **Mypy completo, sem baseline nem `type: ignore` (sem publicar):**
+  os 11 módulos que ficavam fora (`cli`, `color`, `core`,
+  `downloader`, `favorites_sync`, `fuzzy`, `lyrics_cmd`, `manifest`,
+  `models`, `progress_tracker`, `ui`) foram corrigidos na causa --
+  narrowing perdido por `dict.get` repetido, import opcional
+  redefinindo nome anotado, barra/fluxo/motor sem contrato, dict do
+  `Stream` sem tipo, campo usado sem declarar (`_fila_sem_mexer`,
+  `paineis_extras`, `local_existente`), atributo dinâmico em função
+  do watcher (agora pela assinatura), layout de tradução por filtro
+  de assinatura em vez de `TypeError`, `ctypes.windll` dinâmico e o
+  shim do diário redefinindo classe do núcleo. `ignore_errors`
+  removido, zero `type: ignore` no pacote, `check_untyped_defs`
+  ligado e stubs `types-colorama`/`types-tqdm` no `dev-full` e no CI
+  de qualidade. Correções de comportamento que vieram junto: `user`
+  deslogado avisa em vez de quebrar, tag FLAC genérica não derruba a
+  aplicação de layout de letra e `--force` de letra não duplica o
+  argumento `audio`.
+
 - **Remux FLAC com SEEKTABLE e sync validado (sem publicar):** cada
   sample do segmento fMP4 é um quadro FLAC inteiro, então o remux
   Python puro agora valida o sync de cada quadro declarado no

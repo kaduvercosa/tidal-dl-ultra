@@ -351,6 +351,9 @@ class ResultadoLetra:
     ttml: str = ""
     campo_traducao: str = ""
     texto_traducao: str = ""
+    # Letra que já morava no arquivo (retroativo): não é fonte nova,
+    # não vence humana nem dispara upgrade sozinha.
+    local_existente: bool = False
 
 
 MARCA_TRADUCAO_AUTOMATICA = "tradução automática"

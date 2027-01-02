@@ -198,7 +198,7 @@ def _plano_escrita_letra(
         tem_sincronia,
     )
 
-    plano = {
+    plano: dict[str, Any] = {
         "principal": None,
         "campo": "",
         "valores_campo": [],
@@ -615,7 +615,7 @@ def refazer_pausas_lrc(synced: str) -> str:
     tempo e versos passam intactos. Ver o topo do módulo p/ a adaptação
     (o LRC do Tidal não traz o fim do verso, como a API do Qobuz).
     """
-    linhas = []
+    linhas: list[tuple[Any, ...]] = []
     for linha in str(synced or "").splitlines():
         achado = _LRC_LINHA.match(linha.strip())
         if not achado:
@@ -625,7 +625,7 @@ def refazer_pausas_lrc(synced: str) -> str:
         tempo = _tempo_ms(achado.group(1), achado.group(2), achado.group(3))
         texto = achado.group(4).strip()
         linhas.append((tempo, texto, linha.strip()))
-    saida = []
+    saida: list[str] = []
     for indice, item in enumerate(linhas):
         if item[0] is None:
             saida.append(item[1])
@@ -1224,7 +1224,7 @@ def _resultado_local_existente(info: Any, path: str, settings: Any, *, forcar: b
     )
     if info.ttml_text:
         resultado.ttml = info.ttml_text  # TTML existente não é reescrito à toa
-    resultado.local_existente = True  # type: ignore[attr-defined]
+    resultado.local_existente = True
     return resultado
 
 
@@ -1734,6 +1734,9 @@ async def cmd_lyrics(
                 raise
 
         async def _buscar_letra(info: Any, resposta: Any) -> Any:
+            if buscador is None:  # --refazer-pausas nunca chama a cascata
+                raise RuntimeError("busca de letra sem buscador (modo refazer-pausas)")
+            buscar = buscador.buscar
             chave = (
                 info.track_id,
                 info.artist.casefold(),
@@ -1749,7 +1752,7 @@ async def cmd_lyrics(
             tarefa = _cache_busca.get(chave)
             if tarefa is None:
                 tarefa = asyncio.ensure_future(
-                    buscador.buscar(
+                    buscar(
                         resposta_tidal=resposta,
                         artist=info.artist,
                         title=info.title,
@@ -1777,7 +1780,8 @@ async def cmd_lyrics(
             return diario.snapshot(path)
 
         def _gravar_sessao(info: Any, path: str, *args: Any, **kwargs: Any) -> None:
-            write_lyrics(path, *args, audio=info.aberto.audio if info.aberto else None, **kwargs)
+            kwargs.setdefault("audio", info.aberto.audio if info.aberto else None)
+            write_lyrics(path, *args, **kwargs)
 
         def _estado_depois(info: Any) -> Any:
             """Estado depois (tags da sessão + sidecars já gravados), sem reler."""

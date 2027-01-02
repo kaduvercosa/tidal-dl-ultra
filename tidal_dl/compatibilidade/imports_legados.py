@@ -30,7 +30,7 @@ class _AliasLoader(Loader):
         module.__spec__ = canonico
         module.__loader__ = canonico.loader
         module.__package__ = canonico.parent
-        module.__cached__ = canonico.cached  # type: ignore[attr-defined]
+        module.__dict__["__cached__"] = canonico.cached
         if canonico.origin is not None:
             module.__file__ = canonico.origin
         if canonico.submodule_search_locations is not None:

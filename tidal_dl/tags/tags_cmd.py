@@ -1333,15 +1333,15 @@ def _aplicar_derivados(path: str, settings: Any) -> None:
         }
     except Exception:
         pass
-    try:
-        aplicar_derivados_letra(  # type: ignore[call-arg]
-            path,
-            formato=destinos.formato,
-            local=destinos.local,
-            lyrics_translation_layout=layout,
-        )
-    except TypeError:  # núcleo sem layout: limpeza abaixo aplica
-        aplicar_derivados_letra(path, formato=destinos.formato, local=destinos.local)
+    import inspect
+
+    # Núcleo sem layout não recebe o argumento que não declara (a
+    # limpeza abaixo aplica); filtrar pela assinatura, sem TypeError
+    # mascarando erro de verdade dentro da chamada.
+    extras: dict[str, Any] = {}
+    if "lyrics_translation_layout" in inspect.signature(aplicar_derivados_letra).parameters:
+        extras["lyrics_translation_layout"] = layout
+    aplicar_derivados_letra(path, formato=destinos.formato, local=destinos.local, **extras)
     # Núcleo antigo grava campo acompanhando (juntas) ou intercala a
     # principal (separadas): só desfaz/migra o que esta operação criou
     # ou completou, sem reescrever estado antigo sem --force.

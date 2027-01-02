@@ -693,16 +693,22 @@ Versão do pacote: `0.7.0` (preparada em 2026-12-30, não lançada; PyPI segue 0
   `dev-full` e do README (o CI instala o Ruff mais recente, sem
   pin); teste de contrato em `tests/unit/test_ci_colavel.py`
   guarda rev, hooks e piso juntos — ao subir a rev, subir o piso.
-- mypy com baseline de módulos pré-existentes em `[[tool.mypy.overrides]]`
-  (`ignore_errors` em `cli`, `color`, `core`, `downloader`,
-  `favorites_sync`, `fuzzy`, `lyrics_cmd`, `manifest`, `models`,
-  `progress_tracker` e `ui`; corrigir um a um e tirar da lista, ver
-  `docs/maintenance/todo.md`). Fora da baseline, `mypy tidal_dl` está
-  limpo com e sem os extras opcionais. Vulture `--min-confidence 80`
-  limpo. O `qualidade.yml` colado pelo dono em 2026-12-20 (o app do
-  GitHub usado nos PRs não tem permissão de Workflows) torna os dois
-  **bloqueantes** no CI (sem `continue-on-error`): erro novo ou fora
-  da baseline reprova o job. Na mesma colagem entraram os demais
+- mypy completo (2027-01-01, sem publicar): nenhum módulo em
+  `ignore_errors`, zero `type: ignore` no pacote (restam só em
+  testes, fora do `exclude`), `check_untyped_defs` ligado e stubs
+  `types-colorama`/`types-tqdm` no `dev-full` e no CI de qualidade
+  tipando as duas dependências sem `py.typed`. Causas corrigidas sem
+  ignore novo: narrowing de `dict.get` repetido, import opcional sem
+  redefinir nome anotado, Protocols p/ barra/fluxo/motor de lixeira/
+  resposta com JSON, `TypedDict` do `Stream`, campo declarado
+  (`_fila_sem_mexer`, `paineis_extras`, `local_existente`), atributo
+  dinâmico por assinatura (`aceita_arquivos` do watcher), filtro de
+  assinatura p/ núcleo sem layout, `ctypes.windll` dinâmico e shim do
+  diário com nome local + público tipado. Vulture
+  `--min-confidence 80` limpo. O `qualidade.yml` (colado pelo dono em
+  2026-12-20; o app do GitHub usado nos PRs não tem permissão de
+  Workflows) torna os dois **bloqueantes** no CI (sem
+  `continue-on-error`): erro novo reprova o job. Na mesma colagem entraram os demais
   workflows da fatia: Dependabot minor/patch só após todos os checks
   verdes, PyPI reprovando release com tag divergente do
   `__version__` e changelog reutilizável do qobuz fixado por SHA.

@@ -32,7 +32,7 @@ import math
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Optional, TypedDict
 from urllib.parse import urljoin
 
 from tidal_dl.api.models import Stream
@@ -474,6 +474,21 @@ def _decode_b64(text: str) -> bytes:
         raise ManifestError(f"manifest base64 inválido: {exc}") from exc
 
 
+class _ComumStream(TypedDict):
+    """Campos do ``Stream`` que vêm da resposta, iguais nos dois formatos."""
+
+    track_id: int
+    quality: str
+    audio_mode: str
+    atmos: bool
+    bit_depth: Optional[int]
+    sample_rate: Optional[int]
+    replay_gain: Optional[float]
+    peak: Optional[float]
+    album_replay_gain: Optional[float]
+    album_peak: Optional[float]
+
+
 def stream_from_playback(info: dict, track_id: int) -> Stream:
     """Converte a resposta de playbackinfo em ``Stream`` (ou levanta erro claro)."""
     if str(info.get("assetPresentation") or "FULL").upper() != "FULL":
@@ -490,7 +505,7 @@ def stream_from_playback(info: dict, track_id: int) -> Stream:
     # quem refina é o STREAMINFO do remux e o probe do arquivo.
     bits = _inteiro_positivo(info.get("bitDepth"))
     taxa = _inteiro_positivo(info.get("sampleRate"))
-    common = dict(
+    common: _ComumStream = dict(
         track_id=track_id,
         quality=tier,
         audio_mode=audio_mode,
