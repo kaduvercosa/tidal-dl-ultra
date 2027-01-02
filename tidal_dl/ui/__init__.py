@@ -123,13 +123,6 @@ for _nome_metodo in ("emit", "emit_always", "step_inline"):
     def _envolver(original: Any) -> Any:
         def _com_limpeza(*args: Any, **kwargs: Any) -> Any:
             _limpar_viva_demora()
-            if (
-                args
-                and isinstance(args[0], str)
-                and args[0].startswith("\n")
-                and not args[0].startswith("\n╭")
-            ):
-                args = (args[0][1:], *args[1:])
             texto = str(args[0]) if args else ""
             if not texto.strip() and (
                 "Tracklist" in _ultima_linha_download["texto"]
@@ -171,6 +164,21 @@ def _emit_box_com_respiro(*args: Any, **kwargs: Any) -> Any:
 
 
 object.__setattr__(padrao, "emit_box", _emit_box_com_respiro)
+
+
+# Ponte p/ núcleo anterior ao #135: o prefixo de separação da
+# primeira saída da faixa (branco entre blocos) não entra; no núcleo
+# #135+ o método já devolve vazio e isto é equivalente.
+def _sem_prefixo_inicial_faixa(texto: Any) -> str:
+    vista = padrao._vista.get() if hasattr(padrao, "_vista") else None
+    if vista is not None and str(texto):
+        object.__setattr__(vista, "saida_iniciada", True)
+        object.__setattr__(vista, "separada_do_anterior", True)
+    return ""
+
+
+if hasattr(padrao, "_prefixo_inicial_faixa"):
+    object.__setattr__(padrao, "_prefixo_inicial_faixa", _sem_prefixo_inicial_faixa)
 
 # Espaçamento central é do ultra-core (#135: respiro só do painel,
 # sem branco interno/entre blocos). As pontes acima só cobrem clone
