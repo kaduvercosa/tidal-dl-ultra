@@ -419,3 +419,58 @@ def test_trun_contagem_impossivel_nao_expande_lista():
     trun_ok = box(b"trun", b"\x00\x00\x00\x00" + (3).to_bytes(4, "big"))
     moof_ok = box(b"moof", box(b"traf", tfhd + trun_ok))[8:]
     assert fmp4._sample_sizes_from_moof(moof_ok, max_total_bytes=10_000) == [100, 100, 100]
+
+
+def test_fixo_segmento_sem_tamanhos_nao_desloca_ponto(tmp_path, monkeypatch):
+    # Devin #212: 1º segmento sem tamanhos reconhecidos + 2º com trun,
+    # blocking fixo -- o ponto sai do nº do quadro, não do acumulado
+    # incompleto (que rotularia a amostra 8000 no quadro da 16000).
+    monkeypatch.setattr(fmp4, "_SEEK_INTERVAL_S", 1)
+    frames = []
+    for i in range(6):
+        frame = bytearray(make_flac_frame(_pcm(4000, i), i))
+        frame[1] = 0xF8  # blocking fixo: nº codificado é o do quadro
+        frames.append(bytes(frame))
+    sem_trun = box(b"moof", b"\0" * 16) + box(b"mdat", frames[0] + frames[1])
+    com_trun = make_segment_frames(frames[2:], 8000)
+    data = make_init(8000, 2, 16, total_samples=24000) + sem_trun + com_trun
+    src, dst = _write(tmp_path, data), str(tmp_path / "o.flac")
+    fmp4.remux_fmp4_flac(src, dst)
+    pontos, audio_at = _seek_points(Path(dst).read_bytes())
+    assert [p[0] for p in pontos] == [0, 8000, 16000]
+    esperado = {0: 0, 8000: len(frames[0]) + len(frames[1])}
+    esperado[16000] = esperado[8000] + len(frames[2]) + len(frames[3])
+    for amostra, offset, _fs in pontos:
+        assert offset == esperado[amostra]
+
+
+def test_trex_default_sample_size_herdado(tmp_path, monkeypatch):
+    monkeypatch.setattr(fmp4, "_SEEK_INTERVAL_S", 1)
+    frames = []
+    for i in range(4):
+        frame = bytearray(make_flac_frame(_pcm(4000, i), i))
+        frame[1] = 0xF8  # blocking fixo: nº do quadro, tamanhos iguais
+        frames.append(bytes(frame))
+    assert len({len(f) for f in frames}) == 1  # mesmo tamanho p/ o trex
+    trex = box(
+        b"trex",
+        b"\x00\x00\x00\x00"
+        + (1).to_bytes(4, "big")  # track_ID
+        + (1).to_bytes(4, "big")  # description index
+        + (0).to_bytes(4, "big")  # default duration
+        + len(frames[0]).to_bytes(4, "big")  # default sample size
+        + (0).to_bytes(4, "big"),  # default flags
+    )
+    init = make_init(8000, 2, 16, total_samples=16000)
+    ftyp, moov = init[:16], init[16:]
+    moov = box(b"moov", moov[8:] + box(b"mvex", trex))
+    # trun sem campo de tamanho e tfhd sem default: herda do trex.
+    trun = box(b"trun", b"\x00\x00\x00\x01" + (4).to_bytes(4, "big") + (0).to_bytes(4, "big"))
+    tfhd = box(b"tfhd", b"\x00\x02\x00\x00" + (1).to_bytes(4, "big"))
+    moof = box(b"moof", box(b"traf", tfhd + trun))
+    data = ftyp + moov + moof + box(b"mdat", b"".join(frames))
+    src, dst = _write(tmp_path, data), str(tmp_path / "o.flac")
+    info = fmp4.remux_fmp4_flac(src, dst)
+    pontos, _audio = _seek_points(Path(dst).read_bytes())
+    assert [p[0] for p in pontos] == [0, 8000]
+    assert info["total_samples"] == 16000

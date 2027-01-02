@@ -195,7 +195,28 @@ def _child_boxes(data: bytes):
         pos += size
 
 
-def _sample_sizes_from_moof(moof: bytes, max_total_bytes: int = 0) -> Optional[list[int]]:
+def _default_sample_size_from_moov(moov: bytes) -> int:
+    """``default_sample_size`` do ``trex`` (mvex), 0 se ausente.
+
+    Fragmento pode herdar o tamanho do sample daqui e omitir os campos
+    por sample no ``trun`` e o default no ``tfhd``.
+    """
+    for typ, ini, fim in _child_boxes(moov):
+        if typ != b"mvex":
+            continue
+        for ttyp, tini, tfim in _child_boxes(moov[ini:fim]):
+            if ttyp != b"trex":
+                continue
+            body = moov[ini + tini : ini + tfim]
+            # version/flags + track_ID + description_index + duration + size
+            if len(body) >= 20:
+                return int.from_bytes(body[16:20], "big")
+    return 0
+
+
+def _sample_sizes_from_moof(
+    moof: bytes, max_total_bytes: int = 0, trex_default_size: int = 0
+) -> Optional[list[int]]:
     """Tamanhos dos samples (quadros) declarados nos ``trun`` do moof.
 
     ``None`` quando o layout não declara tamanhos utilizáveis -- o
@@ -210,7 +231,7 @@ def _sample_sizes_from_moof(moof: bytes, max_total_bytes: int = 0) -> Optional[l
         if typ != b"traf":
             continue
         traf = moof[ini:fim]
-        default_size: Optional[int] = None
+        default_size: Optional[int] = trex_default_size or None
         truns: list[bytes] = []
         for ttyp, tini, tfim in _child_boxes(traf):
             if ttyp == b"tfhd":
@@ -355,6 +376,24 @@ class _SeekMap:
         self.total_samples = 0
         self.complete = True  # todos os quadros mapeados e contados
         self._usable = sample_rate > 0
+        self._fixed_blocksize: Optional[int] = None
+
+    def fixed_sample(self, frame_number: int, blocksize: Optional[int]) -> Optional[int]:
+        """Amostra absoluta de quadro de blocking fixo, ou ``None``.
+
+        Com a contagem completa o acumulado manda; com segmento anterior
+        não mapeado (ex.: tamanho herdado do ``trex``), o rótulo sai do
+        nº do quadro × blocksize fixo verificado -- usar o acumulado
+        incompleto deslocaria o ponto (devin #212). Blocksize divergente
+        (último quadro menor) usa o fixo já visto p/ rotular.
+        """
+        if blocksize and self._fixed_blocksize is None:
+            self._fixed_blocksize = blocksize
+        if self.complete:
+            return self.total_samples
+        if self._fixed_blocksize:
+            return frame_number * self._fixed_blocksize
+        return None
 
     def frame(self, sample: int, offset: int, blocksize: Optional[int]) -> None:
         if not self._usable:
@@ -384,6 +423,7 @@ def remux_fmp4_flac(src: str, dst: str) -> dict:
     try:
         with open(src, "rb") as f:
             blocks: Optional[bytes] = None
+            trex_default_size = 0
             mdats: list[tuple[int, int]] = []  # (offset do payload, tamanho)
             pending_sizes: list[int] = []
             seek: Optional[_SeekMap] = None
@@ -398,7 +438,9 @@ def remux_fmp4_flac(src: str, dst: str) -> dict:
                 payload_at = f.tell()
                 if typ == b"moov":
                     if blocks is None:
-                        blocks = _blocks_from_moov(f.read(payload))
+                        moov = f.read(payload)
+                        blocks = _blocks_from_moov(moov)
+                        trex_default_size = _default_sample_size_from_moov(moov)
                         info = parse_streaminfo(build_flac_header(blocks))
                         seek = _SeekMap(info.get("sample_rate", 0), info.get("total_samples", 0))
                     # moov repetido (init reenviado no meio) é ignorado:
@@ -406,7 +448,7 @@ def remux_fmp4_flac(src: str, dst: str) -> dict:
                     # o FLAC. O primeiro init manda.
                     f.seek(payload_at + payload)
                 elif typ == b"moof":
-                    sizes = _sample_sizes_from_moof(f.read(payload), total)
+                    sizes = _sample_sizes_from_moof(f.read(payload), total, trex_default_size)
                     if sizes is None:
                         pending_sizes = []
                         if seek is not None:
@@ -495,7 +537,11 @@ def _map_segment(
                         seek.complete = False
                     sample = number
                 else:
-                    sample = seek.total_samples
+                    absoluto = seek.fixed_sample(number, blocksize)
+                    if absoluto is None:
+                        seek._usable = False
+                        absoluto = seek.total_samples
+                    sample = absoluto
                 seek.frame(sample, offset, blocksize)
                 if blocksize:
                     seek.total_samples += blocksize
@@ -517,9 +563,16 @@ def _map_segment(
     parsed = _frame_header(head)
     if parsed is not None and parsed[0]:
         seek.frame(parsed[1], audio_offset, parsed[2])
-    elif parsed is None or not parsed[0]:
-        # Sem nº de amostra absoluto não dá p/ posicionar o ponto.
-        if audio_offset:
+    elif parsed is not None:
+        absoluto = seek.fixed_sample(parsed[1], parsed[2])
+        if absoluto is not None:
+            seek.frame(absoluto, audio_offset, parsed[2])
+        elif audio_offset:
+            # Sem nº de amostra absoluto não dá p/ posicionar o ponto.
             seek._usable = False
         else:
-            seek.frame(0, 0, parsed[2] if parsed else None)
+            seek.frame(0, 0, parsed[2])
+    elif audio_offset:
+        seek._usable = False
+    else:
+        seek.frame(0, 0, None)
