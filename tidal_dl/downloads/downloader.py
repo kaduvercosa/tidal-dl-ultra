@@ -6471,9 +6471,18 @@ class Downloader:
             achadas.append((prioridade, caminho))
         return [caminho for _prioridade, caminho in sorted(achadas)]
 
-    def _prepare_workdir(self, final_dir: str) -> str:
+    def _prepare_workdir(self, final_dir: str, album_id: Any = None) -> str:
         progress_dir, _incomplete = self._variants(final_dir)
         for old in self._pastas_variantes(final_dir):
+            # Variante cuja sentinela prova outro álbum/serviço não é
+            # retomada deste: não move nem sobrescreve a sentinela
+            # alheia (biblioteca mista, mesmo nome de pasta).
+            payload = sentinel.read_sentinel(old)
+            if payload and (
+                payload.get("source") != "tidal"
+                or (album_id is not None and str(payload.get("album_id") or "") not in ("", str(album_id)))
+            ):
+                continue
             if os.path.abspath(old) != os.path.abspath(progress_dir):
                 if os.path.isdir(progress_dir):
                     # Progresso exato já existe (outra retomada): não
@@ -7423,7 +7432,7 @@ class Downloader:
             )
             for index, video in enumerate(videos, start=1)
         ]
-        anteriores = await executores.rodar("pos", self._sentinel_tracks, final_dir)
+        anteriores = await executores.rodar("pos", self._sentinel_tracks, final_dir, album.id)
 
         def selecionado(kind: str, item: Any) -> bool:
             return only_track_ids is None or str(item.id) in only_track_ids
@@ -7478,7 +7487,7 @@ class Downloader:
                             f"Espaço livre não verificado: {self.settings.directory} ({medicao.erro}) · seguindo (--no-check-storage cala)"
                         )
             try:
-                work = await executores.rodar("pos", self._prepare_workdir, final_dir)
+                work = await executores.rodar("pos", self._prepare_workdir, final_dir, album.id)
             except OSError as exc:
                 ui.error(
                     f"Pasta do álbum não criada: {final_dir} ({exc}) · directory {self.settings.directory} · a-Shell: ~/Documents"
@@ -8032,7 +8041,7 @@ class Downloader:
         )
         return result
 
-    def _sentinel_tracks(self, final_dir: str) -> dict[tuple[str, str], dict]:
+    def _sentinel_tracks(self, final_dir: str, album_id: Any = None) -> dict[tuple[str, str], dict]:
         """Faixas da sentinela que já existe (pasta final/[INCOMPLETE]/[IN PROGRESS]).
 
         Chave ``(kind, id)`` com kind ``faixa``/``vídeo`` (sentinela antiga,
@@ -8042,6 +8051,11 @@ class Downloader:
         for pasta in self._pastas_variantes(final_dir):
             payload = sentinel.read_sentinel(pasta)
             if not payload or payload.get("source") != "tidal":
+                continue
+            if album_id is not None and str(payload.get("album_id") or "") not in (
+                "",
+                str(album_id),
+            ):
                 continue
             faixas: dict[tuple[str, str], dict] = {}
             for faixa in payload.get("tracks") or []:

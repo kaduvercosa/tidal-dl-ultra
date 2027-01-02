@@ -259,6 +259,21 @@ async def retry_album_folder(app: TidalDL, pending: PendingAlbum) -> dict[str, i
             counts["indisponiveis"] += 1
             ui.skip(f"{label} ({_STATUS_LABEL.get(remaining.situacao, 'pendente')})")
 
+    # Pendência nova descoberta na auditoria (faixa pronta que sumiu,
+    # booklet/cover que faltou): conta como falha, nunca sucesso só
+    # porque a pendência original resolveu.
+    ids_originais = {track.id for track in pending.tracks}
+    for track in after.tracks if after else []:
+        if track.id not in ids_originais:
+            counts["falhas"] += 1
+            label = f"{track.rotulo_numero}. {track.titulo}".strip(". ")
+            ui.error(
+                f"{label} (nova pendência: {track.motivo or _STATUS_LABEL.get(track.situacao, 'pendente')})"
+            )
+    if after and not pending.incompletudes and after.incompletudes:
+        counts["falhas"] += len(after.incompletudes)
+        ui.error(f"Álbum incompleto: {', '.join(after.incompletudes)}")
+
     rows = [
         (
             "Baixadas",

@@ -976,3 +976,66 @@ def test_sem_branco_entre_blocos_download_estreito_largo(tmp_path, capsys, monke
         resumo = next(i for i, linha in enumerate(linhas) if "RESUMO DO ÁLBUM" in linha)
         assert linhas[resumo - 1] == "" and linhas[resumo - 2].strip()
         assert not any(a == "" and b == "" for a, b in zip(linhas, linhas[1:], strict=False))
+
+
+def test_variante_sentinela_outro_album_nao_e_retomada(tmp_path):
+    """[incomplete] com sentinela de outro álbum/serviço fica intacta."""
+    sc = Scenario(tmp_path, tracks=1, og_cover=False, max_workers=1)
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    pai = os.path.dirname(res.folder)
+    folha = os.path.basename(res.folder)
+    alheia = os.path.join(pai, f"[incomplete]  {folha}")
+    os.makedirs(alheia)
+    sentinela = {
+        "source": "qobuz",
+        "album_id": "999",
+        "title": "Outro",
+        "tracks": [{"id": "x", "success": False}],
+    }
+    with open(os.path.join(alheia, ".streamrip.json"), "w", encoding="utf-8") as fh:
+        json.dump(sentinela, fh)
+    dl = Downloader(sc.api, sc.settings, db_path=None)
+    work = dl._prepare_workdir(res.folder, album_id=10)
+    assert os.path.isdir(alheia)
+    with open(os.path.join(alheia, ".streamrip.json"), encoding="utf-8") as fh:
+        assert json.load(fh) == sentinela
+    assert work != alheia
+
+
+def test_retry_nova_pendencia_conta_falha(tmp_path):
+    """Retry resolve a original mas descobre outra: código de falha."""
+    from tidal_dl.biblioteca.retry_missing import PendingAlbum, PendingTrack, retry_album_folder
+    from tidal_dl.biblioteca.sentinel import SENTINEL_FILENAME
+
+    pasta = tmp_path / "Alb"
+    pasta.mkdir()
+
+    class _App:
+        async def retry_album(self, album_id, folder, ids):
+            payload = {
+                "source": "tidal",
+                "album_id": album_id,
+                "title": "Alb",
+                "tracks": [
+                    {"id": "1", "title": "Um", "success": True, "number": "1"},
+                    {
+                        "id": "2",
+                        "title": "Dois",
+                        "success": False,
+                        "number": "2",
+                        "error": "existente incompleto: sem arquivo",
+                    },
+                ],
+            }
+            with open(pasta / SENTINEL_FILENAME, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh)
+
+    pending = PendingAlbum(
+        folder=str(pasta),
+        album_id="10",
+        title="Alb",
+        tracks=[PendingTrack(id="1", numero="1", titulo="Um", situacao="falha")],
+    )
+    counts = asyncio.run(retry_album_folder(_App(), pending))
+    assert counts["baixadas"] == 1 and counts["falhas"] == 1
