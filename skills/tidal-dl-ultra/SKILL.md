@@ -121,7 +121,10 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   (`valores_template_*`/`agregar_qualidades_de_arquivos` em
   `tags/qualidade.py`): `[FLAC 24/48]` uniforme, misto lista as
   distintas sem prometer a maior, organize sonda o disco, pasta sem
-  🅴 da faixa. Undo verbatim do que a escrita canonicaliza.
+  🅴 da faixa. `[ATMOS]` só com Atmos real sondado no arquivo/entrega
+  (`qualidade_de_arquivo`: EAC3+evidência gravada; catálogo nasce sem
+  etiqueta, entrega estéreo sai `[FLAC 24/48]`, misto lista ambos).
+  Undo verbatim do que a escrita canonicaliza.
 - **`tags` em streaming** (master não lançada; PyPI 0.6.1): bloco com
   flush na ordem certa por álbum/faixa (paralelo bufferiza quem
   conclui fora de ordem; ordenação é só do `tags`, nunca do

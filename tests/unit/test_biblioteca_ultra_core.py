@@ -291,7 +291,7 @@ def test_nome_pasta_fullwidth_e_sufixo(tmp_path):
         audio_quality="DOLBY_ATMOS",
         release_date="2020-01-01",
     )
-    assert dl.album_folder(atmos).endswith("[ATMOS]")
+    assert "ATMOS" not in dl.album_folder(atmos)  # [ATMOS] só sondado no arquivo
     aac = Album(
         12,
         "Alb",
@@ -326,7 +326,7 @@ def test_config_antigo_mantem_formato(tmp_path):
         audio_quality="DOLBY_ATMOS",
         release_date="2020-01-01",
     )
-    assert dl.album_folder(atmos).endswith("[ATMOS]")  # nunca "[ATMOS ]"
+    assert "ATMOS" not in dl.album_folder(atmos)  # provisória sem prometer Atmos
     track = Track(2, "Song2", version="Live", track_number=2, explicit=True, artists=[Artist(name="Art")])
     # {track_title} continua com versão; {explicit} agora é o marcador único.
     assert dl.track_basename(track, atmos, multi_disc=False) == "02. Song2 (Live) 🅴"

@@ -71,6 +71,7 @@ __all__ = [
     "agregar_qualidades",
     "agregar_qualidades_de_arquivos",
     "combinar_qualidades",
+    "qualidade_de_arquivo",
     "dict_agregado",
     "dict_qualidade",
     "formato_do_codec",
@@ -183,6 +184,55 @@ def qualidade_do_playback(
     if formato == "AAC" and bitrate is None:
         bitrate = _BITRATE_AAC_TIER.get(tier)
     return QualidadeReal(formato=formato, bits=bits, taxa_hz=taxa, bitrate_kbps=bitrate)
+
+
+def qualidade_de_arquivo(caminho: Any, tags: Any = None) -> QualidadeReal:
+    """Qualidade sondada do arquivo; ``[ATMOS]`` só com prova no arquivo.
+
+    O probe do núcleo nunca afirma Atmos (``ec-3`` pode ser Dolby
+    Digital Plus comum): volta ``EAC3``. Atmos só entra quando o
+    arquivo é de fato um contêiner Dolby (probe ``EAC3``/``AC4``) E
+    traz a evidência gravada na entrega (linha ``Qualidade: Dolby
+    Atmos`` do COMMENT técnico ou tag de qualidade Atmos). Sinal do
+    catálogo, pasta antiga ``[ATMOS]`` ou COMMENT num FLAC não provam
+    nada: a etiqueta é a qualidade real sondada (``[FLAC 24/48]``,
+    ``[EAC3 768]``...). Álbum misto Atmos+FLAC lista ambos reais no
+    agregado, sem prometer Atmos p/ tudo.
+    """
+    sondada = sondar_qualidade(caminho) or QualidadeReal()
+    if sondada.atmos or sondada.formato not in ("EAC3", "AC4"):
+        return sondada
+    valores: list[str] = []
+    if isinstance(tags, dict):
+        for chave in ("COMMENT", "QUALITY", "AUDIO_QUALITY", "AUDIOQUALITY"):
+            bruto = tags.get(chave)
+            if isinstance(bruto, (list, tuple)):
+                valores.extend(str(v) for v in bruto)
+            elif bruto:
+                valores.append(str(bruto))
+    else:
+        try:
+            from mutagen import File
+
+            audio = File(str(caminho))
+            if audio is not None and audio.tags:
+                for chave, bruto in audio.tags.items():
+                    nome = str(chave).upper()
+                    if "COMMENT" in nome or nome.endswith(("QUALITY", "AUDIO_QUALITY")):
+                        if isinstance(bruto, (list, tuple)):
+                            valores.extend(str(v) for v in bruto)
+                        else:
+                            valores.append(str(bruto))
+        except Exception:
+            pass
+    for valor in valores:
+        texto = valor.strip().upper()
+        if texto in ("ATMOS", "DOLBY_ATMOS", "DOLBY ATMOS"):
+            return QualidadeReal(atmos=True)
+        for linha in valor.splitlines():
+            if linha.strip().casefold() == "qualidade: dolby atmos":
+                return QualidadeReal(atmos=True)
+    return sondada
 
 
 def combinar_qualidades(
@@ -414,7 +464,7 @@ def agregar_qualidades_de_arquivos(arquivos: Any, *, sondar: Any = None) -> Agre
     """
     if _agregar_arquivos_core is not None:
         return _agregar_arquivos_core(arquivos, sondar=sondar)
-    probe = sondar if sondar is not None else sondar_qualidade
+    probe = sondar if sondar is not None else qualidade_de_arquivo
     return agregar_qualidades(probe(caminho) for caminho in arquivos)
 
 

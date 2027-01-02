@@ -76,7 +76,7 @@ from tidal_dl.auxiliares.utils import sanitize_component
 from tidal_dl.tags.qualidade import (
     QualidadeReal,
     agregar_qualidades_de_arquivos,
-    sondar_qualidade,
+    qualidade_de_arquivo,
     template_sem_vazios,
     valores_template_agregado,
     valores_template_faixa,
@@ -267,7 +267,7 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
     # bitrate (nunca 16bit/44,1 do contêiner), ec-3 é EAC3 (nunca
     # Atmos deduzido), desconhecida não inventa número. Tags
     # BIT_DEPTH/SAMPLING_RATE só preenchem FLAC sem probe.
-    qualidade = sondar_qualidade(path) or QualidadeReal()
+    qualidade = qualidade_de_arquivo(path, tags)
     if not qualidade.conhecida and extension == ".flac":
         bits_tag = _first(tags, "BIT_DEPTH", "BITDEPTH")
         taxa_tag = _first(tags, "SAMPLING_RATE", "SAMPLINGRATE")

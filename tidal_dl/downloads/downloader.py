@@ -133,6 +133,7 @@ from tidal_dl.tags.qualidade import (
     combinar_qualidades,
     dict_agregado,
     dict_qualidade,
+    qualidade_de_arquivo,
     qualidade_de_dict,
     qualidade_do_playback,
     rotulo_pedido,
@@ -600,7 +601,7 @@ def garantir_qualidade(track: TrackResult) -> QualidadeReal:
     if track.qualidade_real is not None and track.qualidade_real.conhecida:
         return track.qualidade_real
     if track.path and os.path.isfile(track.path):
-        sondada = sondar_qualidade(track.path)
+        sondada = qualidade_de_arquivo(track.path)
         if sondada is not None and sondada.conhecida:
             # Atmos confirmado antes não se perde no probe (ec-3).
             if track.qualidade_real is not None and track.qualidade_real.atmos:
@@ -985,12 +986,16 @@ def quality_fields(
 
     ``(formato, None, "")``: bits/taxa NUNCA são estimados (era o
     16/44,1 assumido e o ``[FLAC 24]`` sem taxa que viravam "real").
-    A pasta nasce com ``[FLAC]``/``[AAC]``/``[ATMOS]`` (sinal do
-    catálogo) e é corrigida no fim pelo agregado real -- sempre que
-    houver ≥1 faixa com qualidade conhecida, completo ou parcial.
+    A pasta nasce com ``[FLAC]``/``[AAC]`` e é corrigida no fim pelo
+    agregado real -- sempre que houver ≥1 faixa com qualidade
+    conhecida, completo ou parcial. ``[ATMOS]`` nunca nasce do sinal
+    do catálogo: só entra no fim, se as músicas forem realmente
+    Atmos sondadas nos arquivos/entrega; senão a etiqueta é a
+    qualidade real dos arquivos (ex.: ``[FLAC 24/48]``). Catálogo
+    Atmos nasce sem etiqueta de qualidade.
     """
     if is_dolby_atmos(album_quality, audio_modes, media_metadata_tags):
-        return "ATMOS", None, ""
+        return "", None, ""
     configured = max(0, min(int(cfg_quality), 4))
     album_rank = QUALITY_BY_NAME.get((album_quality or "").upper())
     if album_rank is not None:
@@ -3489,7 +3494,8 @@ class Downloader:
         """Pasta do álbum: provisória sem ``agregado``, real com ele.
 
         Sem agregado (antes de baixar) só o formato estimado entra
-        (``[FLAC]``/``[AAC]``/``[ATMOS]`` do sinal do catálogo);
+        (``[FLAC]``/``[AAC]``; catálogo Atmos nasce sem etiqueta --
+        ``[ATMOS]`` só com Atmos realmente sondado nos arquivos);
         ``{bit_depth}``/``{sampling_rate}`` ficam vazios e ``{quality}``
         é o tier que seria pedido. Com o agregado real (fim do
         download, sempre que houver ≥1 faixa conhecida -- completo,
@@ -3547,7 +3553,7 @@ class Downloader:
                 "bit_depth": "",
                 "sampling_rate": "",
                 "quality_tag": fmt,
-                "quality": DOLBY_ATMOS_TIER if fmt == "ATMOS" else QUALITY_MAP[pedido],
+                "quality": QUALITY_MAP[pedido],
             }
         values = {
             "release_type": album.release_type,

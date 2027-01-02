@@ -41,8 +41,8 @@ def test_quality_fields():
     assert quality_fields("HI_RES_LOSSLESS", 2) == ("FLAC", None, "")
     assert quality_fields("HI_RES_LOSSLESS", 1) == ("AAC", None, "")
     assert quality_fields("LOSSLESS", 4) == ("FLAC", None, "")
-    assert quality_fields("DOLBY_ATMOS", 4) == ("ATMOS", None, "")
-    assert quality_fields("HIGH", 4, ["DOLBY_ATMOS"]) == ("ATMOS", None, "")
+    assert quality_fields("DOLBY_ATMOS", 4) == ("", None, "")  # [ATMOS] só sondado no arquivo
+    assert quality_fields("HIGH", 4, ["DOLBY_ATMOS"]) == ("", None, "")
     assert quality_fields("", 3)[0] == "FLAC"
     assert dolby_file_format("ec-3") == "EAC3"
     assert dolby_file_format("ac-4") == "AC4"
@@ -79,8 +79,12 @@ def test_album_atmos_nao_usa_nome_de_qualidade_pcm(tmp_path):
     dl = sc.downloader()
     res = run(sc.downloader().download_album(10))
     assert res.ok
+    # Catálogo Atmos, entrega estéreo sondada: etiqueta é a real
+    # dos arquivos, nunca [ATMOS] prometido pelo catálogo.
+    assert res.folder.endswith("[FLAC 24／96]") and "ATMOS" not in res.folder
     pasta = dl.album_folder(Album(10, "Alb", artist=Artist(name="Art"), audio_quality="DOLBY_ATMOS"))
-    assert pasta.endswith("[ATMOS]") and "[ATMOS ]" not in pasta  # sem espaço
+    # Provisória do catálogo não promete Atmos: sem etiqueta até sondar.
+    assert "ATMOS" not in pasta
     assert (1, "DOLBY_ATMOS") in sc.asked
 
 

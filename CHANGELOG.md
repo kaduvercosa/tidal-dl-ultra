@@ -20,7 +20,13 @@
   pasta só preserva álbum, ordem das faixas, capa e booklet juntos,
   e dividir por qualidade quebraria o álbum em pastas parciais.
   O `organize` sonda os arquivos do disco e pasta de álbum nunca leva
-  o marcador 🅴 da faixa. Contratos que o núcleo novo mudou foram
+  o marcador 🅴 da faixa. `[ATMOS]` só quando as músicas são
+  realmente Atmos sondadas nos arquivos/entrega (EAC3 sem evidência
+  gravada é `[EAC3 ...]`, catálogo Atmos nasce sem etiqueta e, se a
+  entrega for estéreo, a etiqueta é a real, ex.: `[FLAC 24/48]`);
+  álbum misto Atmos+FLAC lista ambos reais
+  (`[FLAC 24/48 · ATMOS]`), sem prometer Atmos p/ tudo -- download,
+  `organize` e retroativo. Contratos que o núcleo novo mudou foram
   adaptados sem enfraquecer: existente de letra semeado cru nos
   testes (plana/TTML/word-sync não nascem mais pela escrita),
   `only_synced_lyrics=false` antigo corrigido p/ `true` no

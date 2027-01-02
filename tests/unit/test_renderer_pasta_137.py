@@ -14,10 +14,12 @@ import asyncio
 import pytest
 
 from tidal_dl import ui
+from tidal_dl.tags import qualidade as qualidade_mod
 from tidal_dl.tags.qualidade import (
     QualidadeReal,
     agregar_qualidades,
     agregar_qualidades_de_arquivos,
+    qualidade_de_arquivo,
     valores_template_agregado,
     valores_template_faixa,
 )
@@ -152,3 +154,38 @@ def test_ponte_sem_renderer(monkeypatch):
     assert ui.bloco_painel(["x"]) == ["x"]
     assert ui.bloco_secao(["y"]) == ["y"]
     assert ui.emissor_ordenado([], emitir=lambda bloco: None) is None
+
+
+def test_atmos_uniforme_sem_atmos_e_misto(monkeypatch):
+    """[ATMOS] só com Atmos real sondado; misto lista ambos reais."""
+    uniforme = agregar_qualidades([QualidadeReal(atmos=True), QualidadeReal(atmos=True)])
+    assert valores_template_agregado(uniforme)["quality_tag"] == "ATMOS"
+
+    sem_atmos = agregar_qualidades([QualidadeReal(formato="FLAC", bits=24, taxa_hz=48000)])
+    assert valores_template_agregado(sem_atmos)["quality_tag"] == "FLAC 24/48"
+
+    misto = agregar_qualidades(
+        [QualidadeReal(atmos=True), QualidadeReal(formato="FLAC", bits=24, taxa_hz=48000)]
+    )
+    valores = valores_template_agregado(misto)
+    assert valores["quality_tag"] == "FLAC 24/48 · ATMOS"
+    assert valores["quality"] == "MIXED" and valores["format"] == ""
+
+    # Arquivo EAC3 sem evidência gravada: EAC3, nunca Atmos deduzido.
+    monkeypatch.setattr(
+        qualidade_mod,
+        "sondar_qualidade",
+        lambda caminho: QualidadeReal(formato="EAC3", bitrate_kbps=768),
+    )
+    assert qualidade_de_arquivo("a.m4a", {"COMMENT": ["Fonte: Tidal"]}).formato == "EAC3"
+    # EAC3 com a evidência da entrega no COMMENT: Atmos de verdade.
+    provado = qualidade_de_arquivo("a.m4a", {"COMMENT": ["Fonte: Tidal\nQualidade: Dolby Atmos"]})
+    assert provado.atmos
+    # COMMENT Atmos num FLAC não prova nada: vale o probe real.
+    monkeypatch.setattr(
+        qualidade_mod,
+        "sondar_qualidade",
+        lambda caminho: QualidadeReal(formato="FLAC", bits=24, taxa_hz=48000),
+    )
+    flac = qualidade_de_arquivo("a.flac", {"COMMENT": ["Qualidade: Dolby Atmos"]})
+    assert not flac.atmos and flac.formato == "FLAC"
