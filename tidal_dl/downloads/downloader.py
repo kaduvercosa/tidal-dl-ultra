@@ -3641,7 +3641,7 @@ class Downloader:
             "disc_number": track.volume_number,
             # Marcador único: {track_title} já canônico (um 🅴 se
             # explícita, nenhum se limpa) e a base sem marcador p/
-            # "{track_title_base} {explicit}" somar exatamente um.
+            # "{track_title_base} ({version}) {explicit}" somar exatamente um.
             "track_title": titulo_versao_canonico(track.title, track.version, bool(track.explicit)),
             "track_title_base": sem_marcadores(track.title),
             "version": sem_marcadores(track.version),
