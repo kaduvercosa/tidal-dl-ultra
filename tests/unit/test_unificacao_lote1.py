@@ -269,7 +269,7 @@ def test_multi_disco_nome_normal_e_atmos_sem_espaco(tmp_path):
     assert dl.track_basename(track, album, multi_disc=True) == "03. Faixa 🅴"  # marcador único (Fase 3)
     atmos = Album(10, "Alb", artist=Artist(name="Art"), audio_quality="DOLBY_ATMOS")
     pasta = dl.album_folder(atmos)
-    assert pasta.endswith("[ATMOS]") and "[ATMOS ]" not in pasta
+    assert "ATMOS" not in pasta  # provisória do catálogo não promete Atmos
 
 
 def test_seletor_accent_color_presets_e_personalizada(monkeypatch):

@@ -291,7 +291,7 @@ def test_nome_pasta_fullwidth_e_sufixo(tmp_path):
         audio_quality="DOLBY_ATMOS",
         release_date="2020-01-01",
     )
-    assert dl.album_folder(atmos).endswith("[ATMOS]")
+    assert "ATMOS" not in dl.album_folder(atmos)  # [ATMOS] só sondado no arquivo
     aac = Album(
         12,
         "Alb",
@@ -326,7 +326,7 @@ def test_config_antigo_mantem_formato(tmp_path):
         audio_quality="DOLBY_ATMOS",
         release_date="2020-01-01",
     )
-    assert dl.album_folder(atmos).endswith("[ATMOS]")  # nunca "[ATMOS ]"
+    assert "ATMOS" not in dl.album_folder(atmos)  # provisória sem prometer Atmos
     track = Track(2, "Song2", version="Live", track_number=2, explicit=True, artists=[Artist(name="Art")])
     # {track_title} continua com versão; {explicit} agora é o marcador único.
     assert dl.track_basename(track, atmos, multi_disc=False) == "02. Song2 (Live) 🅴"
@@ -549,6 +549,61 @@ def test_organize_dry_run_move_e_undo(tmp_path, capsys):
     assert desfeito["restored"] == resultado["moved"]
     assert (raiz / "pasta-velha" / "faixa1.flac").is_file()
     assert not (destino / "01. Um.flac").exists()
+
+
+def test_organize_album_misto_uma_pasta_so(tmp_path):
+    """Misto não divide: álbum/ordem/capa/booklet juntos, etiqueta real.
+
+    Dividir por qualidade quebraria o álbum em pastas parciais; a
+    etiqueta lista as distintas sondadas sem prometer teto.
+    """
+    raiz = tmp_path / "musica"
+    pasta = raiz / "pasta-velha"
+    pasta.mkdir(parents=True)
+
+    def flac_qualidade(nome, titulo, numero, bits, taxa):
+        info = (
+            struct.pack(">HH", 4096, 4096)
+            + (0).to_bytes(3, "big")
+            + (0).to_bytes(3, "big")
+            + ((taxa << 44) | (1 << 41) | ((bits - 1) << 36)).to_bytes(8, "big")
+            + bytes(16)
+        )
+        caminho = pasta / nome
+        caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+        gravar_tags(
+            str(caminho),
+            {
+                "TITLE": titulo,
+                "ARTIST": "Art",
+                "ALBUMARTIST": "Art",
+                "ALBUM": "Alb",
+                "TRACKNUMBER": str(numero),
+                "TRACKTOTAL": "10",
+                "DATE": "2020-01-01",
+                "TIDALALBUMID": "10",
+            },
+        )
+
+    flac_qualidade("faixa1.flac", "Um", 1, 24, 96000)
+    flac_qualidade("faixa2.flac", "Dois", 2, 16, 44100)
+    (pasta / "cover.jpg").write_bytes(b"\xff\xd8\xff")
+    (pasta / "Alb - Tracklist.txt").write_text("booklet", encoding="utf-8")
+    resultado = organize_directory(
+        str(raiz),
+        folder_format=DEFAULT_FOLDER,
+        track_format=DEFAULT_TRACK,
+        journal_base=str(tmp_path / "config"),
+    )
+    assert resultado["errors"] == 0
+    pastas_album = [p for p in (raiz / "Album").iterdir() if p.is_dir()]
+    assert len(pastas_album) == 1  # uma pasta só, sem pastas parciais
+    destino = pastas_album[0]
+    assert "FLAC 24" in destino.name and "16" in destino.name  # distintas reais
+    assert (destino / "01. Um.flac").is_file()
+    assert (destino / "02. Dois.flac").is_file()
+    assert (destino / "cover.jpg").is_file()
+    assert (destino / "Alb - Tracklist.txt").is_file()
 
 
 def test_organize_conflito_bloqueia_album(tmp_path):

@@ -331,7 +331,11 @@ def test_pipeline_paralelo_completa(tmp_path):
     assert res.ok and res.successful == 4
     sc2 = Scenario(tmp_path / "b", tracks=4, max_workers=2, no_pipeline=True)
     res2 = run(sc2.downloader().download_album(10))
-    assert res2.ok and res2.successful == 4
+    assert res2.ok and res2.successful == 4, (
+        [(t.track_id, t.success, t.error) for t in res2.tracks],
+        res2.incompletudes,
+        res2.folder,
+    )
 
 
 def test_verify_download_sem_ffmpeg_mantem(tmp_path, monkeypatch):

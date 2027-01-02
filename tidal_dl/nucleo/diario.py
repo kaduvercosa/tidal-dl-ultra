@@ -43,8 +43,11 @@ if TYPE_CHECKING:
 _DecisaoDiarioNucleo: Optional[type[_DecisaoDiarioTipo]] = None
 _DiarioErrosNucleo: Optional[type[_DiarioErrosTipo]] = None
 try:  # núcleo novo: a implementação compartilhada manda
-    from ultra_core.diario_erros import DecisaoDiario as _DecisaoDiarioNucleo
-    from ultra_core.diario_erros import DiarioErros as _DiarioErrosNucleo
+    from ultra_core.diario_erros import DecisaoDiario as _DecisaoImportada
+    from ultra_core.diario_erros import DiarioErros as _DiarioImportado
+
+    _DecisaoDiarioNucleo = _DecisaoImportada
+    _DiarioErrosNucleo = _DiarioImportado
     from ultra_core.diario_erros import (  # noqa: F401
         chave_segura,
         diario_compartilhado,

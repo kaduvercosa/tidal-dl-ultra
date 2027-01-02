@@ -299,11 +299,14 @@ def _opcoes(settings: Any, remover: frozenset = frozenset(), *, preservar_deslig
         remover_chaves = frozenset(remover) | links_desligados
     else:
         remover_chaves = frozenset(remover) | _campos_desligados(settings)
+    from tidal_dl.tags.metadata import kwargs_letra_opcoes  # noqa: PLC0415
+
     return OpcoesTags(
         multi_value_fields=CAMPOS_MULTI_VALOR_PADRAO if multi else frozenset(),
         nomes_com_virgula=frozenset(NOMES_COM_VIRGULA_PADRAO) | frozenset(nomes_com_virgula(settings)),
         remover_chaves=remover_chaves,
         aplicar_link_tags=not getattr(settings, "no_link_tags", False),
+        **kwargs_letra_opcoes(OpcoesTags, settings),
     )
 
 
@@ -3239,6 +3242,19 @@ class _GrupoRetro:
     emitido: bool = False  # painel já saiu, com o primeiro item do grupo
 
 
+@dataclass
+class _PainelGrupoPendente:
+    """Sentinela do painel do grupo p/ o ``EmissorOrdenado`` (#137).
+
+    O painel depende do primeiro resultado do grupo (gênero/capa),
+    que só existe quando o primeiro item conclui -- o emissor guarda
+    o sentinela e o ``emitir`` monta o painel na hora da emissão,
+    uma vez, junto do primeiro bloco do grupo.
+    """
+
+    grupo: _GrupoRetro
+
+
 async def _pre_varredura(files: list[str], cache: Any, workers: int, run_limited: Any) -> list[_GrupoRetro]:
     """Agrupa a exibição por álbum a partir dos IDs gravados.
 
@@ -3618,18 +3634,36 @@ async def _cmd_tags_impl(
     def emitir(*blocos: Any) -> None:
         """Bloco permanente do streaming: respiro 1, flush, viva some.
 
-        Um respiro antes de cada bloco (cabeçalho inclusive: 1 antes e
-        1 depois, pois a legenda/bloco seguinte traz o dele), flush
-        mesmo em pipe p/ o bloco concluído aparecer na hora e a linha
-        viva limpa antes de imprimir. Atalho/JSON não recebem nada;
-        --quiet cala pelo terminal.
+        Com o renderer (#137), o respiro é do tipo do bloco (painel
+        1 antes/depois, seção 1 entre) e nenhum ``blank`` local entra;
+        a viva rica local continua nomeando etapa/provedor/teto e some
+        no bloco, que ocupa o lugar dela (o branco dela já separa --
+        o primeiro bloco vira linha colada p/ não somar o segundo).
+        Sem renderer, ponte antiga: um respiro antes de cada bloco.
+        Flush mesmo em pipe p/ o bloco concluído aparecer na hora.
+        Atalho/JSON não recebem nada; --quiet cala pelo terminal.
         """
         if suprimir:
             return
         try:
-            if not viva.registrar_bloco():
-                ui.blank()
-            ap.emitir(*blocos)
+            resolvidos: list[Any] = []
+            for bloco in blocos:
+                if isinstance(bloco, _PainelGrupoPendente):
+                    grupo = bloco.grupo
+                    primeiro = grupo.itens[0].resultado if grupo.itens else None
+                    resolvidos.append(ui.bloco_painel(_painel_grupo(ap, grupo, modo, primeiro=primeiro)))
+                else:
+                    resolvidos.append(bloco)
+            if ui.TEM_RENDERER:
+                if viva.registrar_bloco() and resolvidos:
+                    primeiro_bloco = resolvidos[0]
+                    if ui.Bloco is not None and isinstance(primeiro_bloco, ui.Bloco):
+                        resolvidos[0] = ui.Bloco.linha(primeiro_bloco.linhas)
+                ui.emitir_blocos(*resolvidos)
+            else:
+                if not viva.registrar_bloco():
+                    ui.blank()
+                ap.emitir(*resolvidos)
             if not ui.is_quiet():
                 sys.stdout.flush()
         except BaseException:
@@ -3719,21 +3753,25 @@ async def _cmd_tags_impl(
             descricao_replaygain += "; recuperação tolerante ativada (pode medir áudio parcial)"
         pares_cabecalho.append(("ReplayGain local", descricao_replaygain))
     emitir(
-        ap.painel("TAGS RETROATIVAS", pares=pares_cabecalho),
-        ap.legenda_cores(
-            [
-                ("verde", "tags e/ou capa seriam atualizadas" if dry else "tags e/ou capa atualizadas"),
-                ("amarelo", "atenção: algo ficou pendente"),
-                ("cinza", "já normalizado, nada a alterar"),
-                ("vermelho", "erro ao ler ou gravar"),
-            ]
+        ui.bloco_painel(ap.painel("TAGS RETROATIVAS", pares=pares_cabecalho)),
+        ui.bloco_secao(
+            ap.legenda_cores(
+                [
+                    ("verde", "tags e/ou capa seriam atualizadas" if dry else "tags e/ou capa atualizadas"),
+                    ("amarelo", "atenção: algo ficou pendente"),
+                    ("cinza", "já normalizado, nada a alterar"),
+                    ("vermelho", "erro ao ler ou gravar"),
+                ]
+            )
         ),
     )
     if not files:
         emitir(
-            ap.conclusao(
-                "Nenhum arquivo de áudio encontrado nesta pasta.",
-                status="atencao",
+            ui.bloco_secao(
+                ap.conclusao(
+                    "Nenhum arquivo de áudio encontrado nesta pasta.",
+                    status="atencao",
+                )
             )
         )
         viva.parar()
@@ -3789,6 +3827,23 @@ async def _cmd_tags_impl(
         viva.concluir_etapa("pre")
     itens_exibicao = [item for grupo in grupos for item in grupo.itens]
     grupo_do_item = {id(item): grupo for grupo in grupos for item in grupo.itens}
+    # Ordenação é só do tags (#137): EmissorOrdenado do núcleo
+    # bufferiza quem conclui fora de ordem e emite com flush na ordem
+    # álbum/faixa, painel do grupo uma vez. A viva rica local
+    # (etapa/provedor/teto) continua sendo a linha de espera; o
+    # emissor não ganha vigia própria p/ não haver duas vivas.
+    # Sem renderer, buffer local equivalente como ponte.
+    emissor = ui.emissor_ordenado(
+        [
+            (
+                id(grupo),
+                _PainelGrupoPendente(grupo) if usar_api else None,
+                [id(item) for item in grupo.itens],
+            )
+            for grupo in grupos
+        ],
+        emitir=emitir,
+    )
     trava_emissao = asyncio.Lock()
     ordem_emissao = {id(item): pos for pos, item in enumerate(itens_exibicao)}
     prontos: dict[int, _ItemRetro] = {}
@@ -3802,6 +3857,9 @@ async def _cmd_tags_impl(
         fantasma dos bufferizados. Painel do álbum uma vez, no
         início do grupo.
         """
+        if emissor is not None:
+            emissor.concluir(id(item), ui.bloco_secao(item.bloco))
+            return
         async with trava_emissao:
             prontos[ordem_emissao[id(item)]] = item
             while proxima_posicao[0] in prontos:
@@ -3810,9 +3868,12 @@ async def _cmd_tags_impl(
                 grupo = grupo_do_item.get(id(atual))
                 if usar_api and grupo is not None and not grupo.emitido:
                     grupo.emitido = True
-                    emitir(_painel_grupo(ap, grupo, modo, primeiro=atual.resultado), atual.bloco)
+                    emitir(
+                        ui.bloco_painel(_painel_grupo(ap, grupo, modo, primeiro=atual.resultado)),
+                        ui.bloco_secao(atual.bloco),
+                    )
                 else:
-                    emitir(atual.bloco)
+                    emitir(ui.bloco_secao(atual.bloco))
 
     async def processar(item: _ItemRetro) -> None:
         path = item.path
@@ -4025,12 +4086,18 @@ async def _cmd_tags_impl(
         # os blocos já concluídos na tela e sem resumo.
         await run_limited(itens_exibicao, executar, workers)
     except KeyboardInterrupt:
+        if emissor is not None:
+            emissor.cancelar()  # buffer não emitido não vira fantasma
         viva.parar()
         avisar("Interrompido. Rode de novo com --resume para continuar.")
         return 130
     except BaseException:
+        if emissor is not None:
+            emissor.cancelar()
         viva.parar()
         raise
+    if emissor is not None:
+        emissor.finalizar()
     if diario is not None:
         diario.fechar()
     if progresso is not None:
@@ -4085,27 +4152,31 @@ async def _cmd_tags_impl(
             1, ui.LinhaResumo("Regravados", stats["regravados"], "arquivos gravados de fato")
         )
     blocos_resumo: list = [
-        ap.resumo(
-            "Resumo da simulação" if dry else "Resumo",
-            linhas_resumo,
-            conclusao=(
-                "Simulação concluída -- nenhum arquivo foi alterado."
+        ui.bloco_secao(
+            ap.resumo(
+                "Resumo da simulação" if dry else "Resumo",
+                linhas_resumo,
+                conclusao=(
+                    "Simulação concluída -- nenhum arquivo foi alterado."
+                    if dry
+                    else "Tags retroativas concluídas."
+                ),
+                status_conclusao="erro" if stats["falhas"] else "alterado",
+                comando=("tidal-dl tags" + (" --offline" if offline else "") + (f" {root}" if root else ""))
                 if dry
-                else "Tags retroativas concluídas."
-            ),
-            status_conclusao="erro" if stats["falhas"] else "alterado",
-            comando=("tidal-dl tags" + (" --offline" if offline else "") + (f" {root}" if root else ""))
-            if dry
-            else "",
-            rotulo_comando="Para aplicar de verdade",
+                else "",
+                rotulo_comando="Para aplicar de verdade",
+            )
         )
     ]
     if diario is not None and diario.recorded:
         blocos_resumo.append(
-            ap.comando_sugerido(
-                "tidal-dl tags --undo",
-                rotulo="Para desfazer",
-                sufixo=f"({diario.recorded} arquivo(s) guardados)",
+            ui.bloco_secao(
+                ap.comando_sugerido(
+                    "tidal-dl tags --undo",
+                    rotulo="Para desfazer",
+                    sufixo=f"({diario.recorded} arquivo(s) guardados)",
+                )
             )
         )
     try:

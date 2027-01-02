@@ -111,9 +111,36 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   flag ≤72, comando da home ≤72, `description` ≤100, avisos de todos
   os modos curtos (motivo+ação), home/ajuda sem estourar 37 células;
   teto travado em `test_ajuda_inventario.py`, não afrouxar p/ texto novo.
+- **Renderer/pasta #137** (master não lançada): fachada `ui` consome
+  o renderer único do ultra-core (pin CI #137; núcleo antigo cai na
+  ponte): 1 branco Booklet→1º `Baixando`, nenhum entre blocos,
+  painel 1/1, paralelo sem ordenar (flush à medida que acontece,
+  coerência só da mesma faixa), viva única 5 s (demora local assume
+  o slot do núcleo), `tags` ordenado pelo `EmissorOrdenado` do
+  núcleo com viva rica local. Pasta pelo cálculo central
+  (`valores_template_*`/`agregar_qualidades_de_arquivos` em
+  `tags/qualidade.py`): `[FLAC 24/48]` uniforme, misto lista as
+  distintas sem prometer a maior, organize sonda o disco, pasta sem
+  🅴 da faixa. `[ATMOS]` só com Atmos real sondado no arquivo/entrega
+  (`qualidade_de_arquivo`: EAC3+evidência gravada; catálogo nasce sem
+  etiqueta, entrega estéreo sai `[FLAC 24/48]`, misto lista ambos).
+  Undo verbatim do que a escrita canonicaliza.
+- **Ordem dos blocos FLAC** (master não lançada): remux fMP4 exige
+  STREAMINFO primeiro/único (34 bytes), SEEKTABLE gerada logo depois;
+  `dfLa` fora de ordem/sem STREAMINFO/repetido/reservado/SEEKTABLE
+  não-múltiplo-de-18/sobra é layout rejeitado nomeado, fallback
+  ffmpeg `-c:a copy` no `auto`, erro no `python`, nunca FLAC
+  inválido silencioso. MD5 do STREAMINFO preservado.
+- **Devin #215**: principal sincronizada não apaga UNSYNCED não
+  coberto (central em `gravar_tags_com_ordenacao`); undo MP3 plano
+  em USLT próprio; `lyrics_word_sync` no `OpcoesTags` download/tags
+  via `kwargs_letra_opcoes`; `{format}=ATMOS` final (sem recálculo
+  do agregado); busca de pasta existente sob pais de qualidade real
+  só-busca; Atmos M4A lê `©cmt`.
 - **`tags` em streaming** (master não lançada; PyPI 0.6.1): bloco com
-  flush ao concluir cada arquivo, também com API, na ordem de
-  conclusão do `--max-workers` (emissão serializada, índice
+  flush na ordem certa por álbum/faixa (paralelo bufferiza quem
+  conclui fora de ordem; ordenação é só do `tags`, nunca do
+  download), também com API, índice
   `[03/16]`, sem posição no título), painel ÁLBUM/`SEM ID DO TIDAL`
   uma vez no primeiro item do grupo, cabeçalho com respiro 1/1, scan
   fora do loop, linha viva só após 5 s sem bloco

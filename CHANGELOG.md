@@ -2,6 +2,72 @@
 
 ## [Unreleased]
 
+- **Renderer e pasta do ultra-core #137 (sem publicar):** o tidal
+  consome o renderer único do núcleo (pin de CI no #137; clone
+  desencontrado com núcleo publicado antigo cai na ponte local):
+  exatamente 1 branco entre o `Concluído` do Booklet e o primeiro
+  `Baixando`, nenhum branco entre blocos de faixa, painel com 1
+  branco antes/depois, download paralelo sem ordenação/fila de
+  exibição (`Baixando`/`Concluído` à medida que acontecem, flush
+  imediato, coerência só da mesma faixa, faixa travada não segura
+  as outras), linha viva única após 5 s nomeando a espera (a demora
+  local assume o mesmo slot físico do núcleo, sem dois escritores)
+  e `tags` continua ordenado por álbum/faixa, agora pelo
+  `EmissorOrdenado` do núcleo (painel do grupo uma vez, viva rica
+  local preservada). Pasta padrão pelo cálculo central: formato +
+  qualidade real sondada (`[FLAC 24/48]`), álbum misto lista as
+  qualidades distintas sem prometer teto, sem se dividir: uma
+  pasta só preserva álbum, ordem das faixas, capa e booklet juntos,
+  e dividir por qualidade quebraria o álbum em pastas parciais.
+  O `organize` sonda os arquivos do disco e pasta de álbum nunca leva
+  o marcador 🅴 da faixa. `[ATMOS]` só quando as músicas são
+  realmente Atmos sondadas nos arquivos/entrega (EAC3 sem evidência
+  gravada é `[EAC3 ...]`, catálogo Atmos nasce sem etiqueta e, se a
+  entrega for estéreo, a etiqueta é a real, ex.: `[FLAC 24/48]`);
+  álbum misto Atmos+FLAC lista ambos reais
+  (`[FLAC 24/48 · ATMOS]`), sem prometer Atmos p/ tudo -- download,
+  `organize` e retroativo. Contratos que o núcleo novo mudou foram
+  adaptados sem enfraquecer: existente de letra semeado cru nos
+  testes (plana/TTML/word-sync não nascem mais pela escrita),
+  `only_synced_lyrics=false` antigo corrigido p/ `true` no
+  completar, marcador removido em qualquer posição e recolocado
+  uma vez no fim, undo restaura verbatim o que a escrita
+  canonicaliza e o booklet leva 🅴 final no conteúdo quando
+  explícito. Sem tag/release/PyPI/wiki; validação no aparelho após
+  Pull pendente.
+- **Ordem dos blocos FLAC conferida (sem publicar):** no remux
+  fMP4→FLAC, STREAMINFO é o primeiro bloco, obrigatório e único
+  (34 bytes), e a SEEKTABLE gerada entra logo depois dele.
+  `dfLa` fora de ordem (SEEKTABLE antes do STREAMINFO, sem
+  STREAMINFO, STREAMINFO repetido, tipo reservado/inválido,
+  SEEKTABLE que não é múltiplo de 18 bytes ou sobra após o último
+  bloco) é layout rejeitado com erro nomeado: no modo `auto` cai
+  p/ o ffmpeg (`-c:a copy`), no modo `python` o erro sobe -- nunca
+  FLAC inválido em silêncio. Testes com FLAC real: ordem válida,
+  MD5 das amostras decodificadas idêntico e MD5 do STREAMINFO
+  preservado.
+- **Devin #215 (sem publicar):** gravar principal sincronizada não
+  apaga `UNSYNCEDLYRICS` existente não coberto por ela (tradução
+  plana única fica; coberto sai); undo de MP3 restaura o plano em
+  `USLT:UNSYNCEDLYRICS`, não em `TXXX`; `lyrics_word_sync=true`
+  chega ao `OpcoesTags` do download/`tags` (ponte p/ núcleo antigo);
+  template `{format}` mantém `ATMOS` no destino final; faixa avulsa
+  procura a pasta do álbum também sob os pais das qualidades reais
+  (`{quality}`/`{format}`), só busca com identidade provada
+  (sentinela com ID exato ou `TIDALALBUMID`; homônimo sem prova não
+  mistura), nunca criando pasta por sinal de catálogo, e pasta do
+  template atual sob outra qualidade recalcula o caminho inteiro
+  pelo agregado (misto vai p/ `MIXED/...`, legada preserva o pai);
+  undo MP3 multivalor volta como lista em `TXXX`, sem mesclar
+  versões; M4A Atmos reutilizado lê a evidência no átomo `©cmt`
+  real (não volta EAC3); renomear o pai pela qualidade
+  (`LOSSLESS` → `MIXED`) recompõe o caminho inteiro nas playlists
+  `.m3u8` salvas; MP4 bruto (`--remux none`) guarda o ID do álbum
+  no índice da pasta e prova a pasta na retomada, mas só em pasta
+  de álbum (modalidade explícita no índice: playlist comum
+  homônima nunca prova álbum); pasta legada com todos os artistas
+  é retomada no lugar, sem migração pelo download (migração é do
+  `organize`).
 - **Existente incompleto honesto (sem publicar):** pelo mesmo
   critério do qobuz (álbum incompleto por erro de letras pulado como
   pronto na retomada), a auditoria do existente agora inclui o

@@ -655,22 +655,17 @@ def test_offline_pipe_fechado_para_cedo(tmp_path, monkeypatch):
         path = flac_minimo(tmp_path / nome)
         gravar_tags(path, {"TITLE": nome, "GENRE": "Rock, Pop"}, opcoes=SEM_QUEBRA)
         arquivos.append(path)
-    real = ui.apresentacao()
+    # Renderer #137: quem escreve é ui.emitir_blocos (ap só monta).
+    real_emitir = ui.emitir_blocos
+    chamadas = [0]
 
-    class SemLeitor:
-        def __init__(self):
-            self.chamadas = 0
+    def sem_leitor(*blocos, **kwargs):
+        chamadas[0] += 1
+        if chamadas[0] > 1:  # cabeçalho sai; primeiro bloco, pipe fechado
+            raise BrokenPipeError
+        real_emitir(*blocos, **kwargs)
 
-        def __getattr__(self, nome):
-            return getattr(real, nome)
-
-        def emitir(self, texto, *args, **kwargs):
-            self.chamadas += 1
-            if self.chamadas > 1:  # cabeçalho sai; primeiro bloco, pipe fechado
-                raise BrokenPipeError
-            real.emitir(texto, *args, **kwargs)
-
-    monkeypatch.setattr(ui, "apresentacao", SemLeitor)
+    monkeypatch.setattr(ui, "emitir_blocos", sem_leitor)
     with pytest.raises(BrokenPipeError):
         _rodar(
             tmp_path,
@@ -737,23 +732,17 @@ def test_pipe_fechado_nao_deixa_gravacao_fora_do_diario(tmp_path, monkeypatch):
         return real_processar(path, **kwargs)
 
     monkeypatch.setattr(tags_cmd_mod, "processar_arquivo", processar_lento)
-    real_ap = ui.apresentacao()
+    real_emitir = ui.emitir_blocos
+    chamadas = [0]
 
-    class SemLeitor:
-        def __init__(self):
-            self.chamadas = 0
+    def sem_leitor(*blocos, **kwargs):
+        chamadas[0] += 1
+        if chamadas[0] > 1:
+            threading.Timer(0.3, liberar_b.set).start()
+            raise BrokenPipeError
+        real_emitir(*blocos, **kwargs)
 
-        def __getattr__(self, nome):
-            return getattr(real_ap, nome)
-
-        def emitir(self, texto, *args, **kwargs):
-            self.chamadas += 1
-            if self.chamadas > 1:
-                threading.Timer(0.3, liberar_b.set).start()
-                raise BrokenPipeError
-            real_ap.emitir(texto, *args, **kwargs)
-
-    monkeypatch.setattr(ui, "apresentacao", SemLeitor)
+    monkeypatch.setattr(ui, "emitir_blocos", sem_leitor)
     journal = tmp_path / "journal"
     with pytest.raises(BrokenPipeError):
         asyncio.run(

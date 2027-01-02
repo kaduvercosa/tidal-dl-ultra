@@ -73,9 +73,17 @@ def test_completar_acrescenta_true_e_false_antigo_nao_reabre(tmp_path):
 
     caminho2 = tmp_path / "outro.ini"
     caminho2.write_text("[tidal]\nonly_synced_lyrics = false\n", encoding="utf-8")
+    # Núcleo novo corrige o false antigo p/ true no completar
+    # (só sincronizada, nunca plana); a leitura local continua
+    # normalizando p/ núcleo antigo.
     acrescentadas2 = completar(str(caminho2), SECTION, extras=CHAVES_EXTRAS)
-    assert "only_synced_lyrics" not in acrescentadas2
-    assert "only_synced_lyrics = false" in caminho2.read_text(encoding="utf-8")
+    from tidal_dl import ui
+
+    if ui.TEM_RENDERER:  # núcleo novo corrige no completar
+        assert "only_synced_lyrics" in acrescentadas2
+        assert "only_synced_lyrics = true" in caminho2.read_text(encoding="utf-8")
+    else:  # núcleo antigo: arquivo fica, leitura normaliza (abaixo)
+        assert "only_synced_lyrics" not in acrescentadas2
     assert TidalDLSettings.from_config(str(caminho2)).only_synced_lyrics is True
 
 
@@ -157,6 +165,24 @@ def test_candidata_sincronizada_da_cascata_entra():
 # ---------------------------------------------------------------- retroativo
 
 
+def _semear_cru(path, tags):
+    """Existente como veio de outro programa (mutagen cru).
+
+    O ``gravar_tags`` do núcleo novo filtra na escrita o que não se
+    grava mais (UNSYNCEDLYRICS novo, plana, word-sync no padrão, TTML
+    sem tradução) -- semear "existente" por ele fazia o existente nem
+    nascer. O estado prévio entra cru, como arquivo alheio.
+    """
+    if not tags:
+        return
+    from mutagen.flac import FLAC
+
+    audio = FLAC(path)
+    for chave, valor in tags.items():
+        audio[chave] = valor if isinstance(valor, list) else [str(valor)]
+    audio.save()
+
+
 class _BuscadorFalso:
     resultado = ly.ResultadoLetra("só plana", None, "LRCLIB")
 
@@ -175,6 +201,7 @@ def _cmd_lyrics(tmp_path, monkeypatch, settings, *, existentes=None, force=False
     tags = {"TITLE": "Faixa", "ARTIST": "Artista", "ALBUM": "Álbum"}
     tags.update(existentes or {})
     gravar_tags(path, tags, vocabulario=vocabulario_tidal())
+    _semear_cru(path, existentes or {})
     monkeypatch.setattr(lyrics_cmd.lyrics, "BuscadorLetras", _BuscadorFalso)
     args = SimpleNamespace(
         DIR=str(tmp_path),

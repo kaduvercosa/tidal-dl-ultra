@@ -954,7 +954,7 @@ def test_erro_deliver_letras_parcial_incomplete_nunca_concluido(tmp_path, capsys
 
 
 def test_sem_branco_entre_blocos_download_estreito_largo(tmp_path, capsys, monkeypatch):
-    """Só respiro do painel: nada entre booklet/Baixando/Concluído."""
+    """Renderer #137: 1 branco Booklet->1º Baixando, nenhum entre blocos."""
     for largura in ("40", "100"):
         monkeypatch.setenv("COLUMNS", largura)
         sc = Scenario(tmp_path / largura, tracks=3, og_cover=False, max_workers=2)
@@ -966,10 +966,18 @@ def test_sem_branco_entre_blocos_download_estreito_largo(tmp_path, capsys, monke
         fim = next(i for i, linha in enumerate(linhas) if linha.startswith("╰") and i > inicio)
         assert linhas[inicio - 1] == "" and (inicio == 1 or linhas[inicio - 2] != "")
         assert linhas[fim + 1] == "" and linhas[fim + 2].startswith("[+] Capa salva")
-        # Booklet -> Baixando e Concluído -> próximo bloco: sem branco.
+        # Booklet -> primeiro Baixando: exatamente 1 branco com o
+        # renderer; núcleo antigo (ponte) mantém o contínuo.
+        # Concluído -> próximo bloco: sem branco nenhum.
+        from tidal_dl import ui
+
         for i, linha in enumerate(linhas):
             if "Concluído:" in linha and "Tracklist" in linha:
-                assert "Baixando:" in linhas[i + 1]
+                if ui.TEM_RENDERER:
+                    assert linhas[i + 1] == ""
+                    assert "Baixando:" in linhas[i + 2]
+                else:
+                    assert "Baixando:" in linhas[i + 1]
             if "Concluído:" in linha and "Song" in linha:
                 assert linhas[i + 1].strip()
         # Resumo: um branco antes do painel, um depois, nenhum duplo.

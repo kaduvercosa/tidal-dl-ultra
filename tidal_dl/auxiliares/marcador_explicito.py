@@ -49,22 +49,13 @@ MARCADOR = "🅴"
 # (inclusive a fullwidth que a sanitização de nome produz).
 _MARCADOR_FINAL = re.compile(r"(?:\s*(?:🅴|\[\s*e\s*\]|［\s*ｅ\s*］))+\s*$", re.IGNORECASE)
 
-# Marcador conhecido em qualquer posição do stem/título: no fim ou
-# antes de um sufixo de nome (``X 🅴 (Álbum)``, ``X 🅴 [ISRC]``,
-# ``X 🅴 [123]``, ``X 🅴 (Remix)``) ou de separador de template
-# colado (``{track_title}-[{isrc}]`` renderiza ``X 🅴-[ISRC]`` e
-# ``{track_title}_{isrc}`` pode renderizar ``X🅴_US...``: o marcador
-# que o próprio título inseriu não pode duplicar com o final nem
-# ficar no meio). Só token solto: seguido de espaço/fim/fecho,
-# precedido de espaço e seguido de pontuação separadora, ou colado
-# a separador seguido de sufixo (ISRC/ID/versão). Símbolo colado
-# numa palavra (``X🅴Y``) é conteúdo do título, não marcador.
-_MARCADOR_TOKEN = re.compile(
-    r"(?:\s*(?:🅴|\[\s*e\s*\]|［\s*ｅ\s*］))+(?=\s|$|[)\]）］])"
-    r"|(?:\s+(?:🅴|\[\s*e\s*\]|［\s*ｅ\s*］))+(?=[\-–—_.,;:!?~])"
-    r"|(?:🅴|\[\s*e\s*\]|［\s*ｅ\s*］)+(?=[\-_–—][A-Za-z0-9\[(])",
-    re.IGNORECASE,
-)
+# Marcador conhecido em qualquer posição do stem/título (regra do
+# núcleo #125/#130, também na ponte p/ núcleo antigo): no fim, antes
+# de sufixo de nome (``X 🅴 (Álbum)``, ``X 🅴 [ISRC]``), colado a
+# separador de template (``X 🅴-[ISRC]``, ``X🅴_US...``) ou colado
+# numa palavra (``Song🅴Y`` -> ``Song Y``): sai daí e volta uma vez
+# só como último token se explícito, ou não volta se limpo.
+_MARCADOR_TOKEN = re.compile(r"(?:🅴|\[\s*e\s*\]|［\s*ｅ\s*］)+", re.IGNORECASE)
 
 # Relacionados da faixa que acompanham uma renomeação só de marcador
 # (mesmo stem; espelha SIDECAR_SUFFIXES do organize + capa da faixa).
@@ -101,10 +92,10 @@ def tem_marcador_final(texto: Any) -> bool:
 
 
 def tem_marcador(texto: Any) -> bool:
-    """True se há marcador conhecido em qualquer posição (token solto).
+    """True se há marcador conhecido em qualquer posição.
 
-    ``X 🅴 (Remix)`` e ``X🅴_US...`` contam; símbolo colado numa
-    palavra (``X🅴Y``, conteúdo literal) não.
+    ``X 🅴 (Remix)``, ``X🅴_US...`` e ``Song🅴Y`` contam (regra do
+    núcleo, igual na ponte p/ núcleo antigo).
     """
     return bool(_MARCADOR_TOKEN.search(str(texto or "")))
 
@@ -112,16 +103,29 @@ def tem_marcador(texto: Any) -> bool:
 def sem_marcadores(texto: Any) -> str:
     """Texto sem marcador conhecido em posição nenhuma do stem.
 
-    Remove o token solto ``🅴``/``[E]`` também antes de sufixo de
-    nome (``Artista - X 🅴 (Álbum)`` -> ``Artista - X (Álbum)``,
-    ``01. X 🅴 [ISRC]`` -> ``01. X [ISRC]``). Só o espaço adjacente
-    ao marcador sai junto: espaçamento personalizado do resto do
-    nome é preservado (``01.  Faixa (Ao Vivo )`` limpa, sem
-    marcador, não é renomeada só p/ compactar espaços). É a base
-    sobre a qual o marcador único final é recolocado (explícita)
-    ou não (limpa).
+    Remove ``🅴``/``[E]`` em qualquer posição (``Artista - X 🅴
+    (Álbum)`` -> ``Artista - X (Álbum)``; ``Song🅴Y`` -> ``Song
+    Y``), como o núcleo. Sem marcador, o texto volta intacto
+    (espaçamento personalizado preservado: ``01.  Faixa (Ao Vivo )``
+    limpa não é renomeada só p/ compactar espaços). É a base sobre
+    a qual o marcador único final é recolocado (explícita) ou não
+    (limpa).
     """
-    return _MARCADOR_TOKEN.sub("", str(texto or "")).strip()
+    bruto = str(texto or "")
+    if not _MARCADOR_TOKEN.search(bruto):
+        return bruto.strip()
+
+    def _troca(match: re.Match[str]) -> str:
+        antes = bruto[match.start() - 1] if match.start() else ""
+        depois = bruto[match.end()] if match.end() < len(bruto) else ""
+        # Entre palavras (Song🅴Y) ou antes de sufixo entre
+        # parênteses/colchetes, um espaço; colado a separador
+        # (Song 🅴-[ISRC], X🅴_US) ou no fim, nenhum.
+        if antes.isalnum() and (depois.isalnum() or depois in "(["):
+            return " "
+        return ""
+
+    return re.sub(r"\s*(?:🅴|\[\s*e\s*\]|［\s*ｅ\s*］)+\s*", _troca, bruto, flags=re.IGNORECASE).strip()
 
 
 def titulo_com_marcador(texto: Any, explicito: Optional[bool]) -> str:

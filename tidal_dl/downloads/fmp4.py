@@ -27,6 +27,16 @@ Layout inesperado (sem ``trun``, cabeçalho ilegível, nº de amostra
 divergente) degrada para remux sem tabela -- nunca recodifica. Sync
 inválido num sample é erro nomeado: no modo ``auto`` o chamador cai para
 o ffmpeg em vez de entregar FLAC corrompido em silêncio.
+
+ORDEM DOS BLOCOS (conferido a pedido de Eduardo, 2027-01-02)
+------------------------------------------------------------
+STREAMINFO é o primeiro bloco, obrigatório e único (34 bytes); a
+SEEKTABLE gerada entra logo depois dele. ``dfLa`` fora dessa ordem
+(SEEKTABLE antes do STREAMINFO, sem STREAMINFO, STREAMINFO repetido,
+tipo reservado/inválido, SEEKTABLE que não é múltiplo de 18 bytes ou
+sobra após o último bloco) é layout rejeitado com erro nomeado -- no
+modo ``auto`` o chamador cai para o ffmpeg (``-c:a copy``) e no modo
+``python`` o erro sobe; nunca sai FLAC inválido em silêncio.
 """
 
 from __future__ import annotations
@@ -51,10 +61,26 @@ _FRAME_HEADER_MAX = 16
 _MAX_SAMPLES_PER_MOOF = 250_000
 
 
+# Tipos de bloco FLAC definidos: 0 STREAMINFO, 1 PADDING, 2 APPLICATION,
+# 3 SEEKTABLE, 4 VORBIS_COMMENT, 5 CUESHEET, 6 PICTURE. 7-126 são
+# reservados e 127 é inválido -- nenhum deles vira cabeçalho.
+_NOMES_BLOCO = {
+    0: "STREAMINFO",
+    1: "PADDING",
+    2: "APPLICATION",
+    3: "SEEKTABLE",
+    4: "VORBIS_COMMENT",
+    5: "CUESHEET",
+    6: "PICTURE",
+}
+
+
 def _iter_metadata_blocks(data: bytes):
     """Percorre blocos de metadata FLAC: yield (tipo, corpo)."""
     pos = 0
-    while pos + 4 <= len(data):
+    while pos < len(data):
+        if pos + 4 > len(data):
+            raise DownloadError("bloco de metadata FLAC truncado no box dfLa")
         head = data[pos]
         length = int.from_bytes(data[pos + 1 : pos + 4], "big")
         end = pos + 4 + length
@@ -64,6 +90,49 @@ def _iter_metadata_blocks(data: bytes):
         pos = end
         if head & 0x80:
             break
+
+
+def _validar_ordem_blocos(parts: list[tuple[int, bytes]], consumido: int, total: int) -> None:
+    """Rejeita layout de blocos que geraria FLAC inválido (erro nomeado).
+
+    STREAMINFO primeiro, obrigatório e único; SEEKTABLE (quando vem no
+    ``dfLa``) depois dele e com corpo múltiplo de 18 bytes (um ponto de
+    seek); tipos reservados/inválidos e sobra após o último bloco fora.
+    """
+    if consumido != total:
+        raise DownloadError("layout FLAC rejeitado: sobra após o último bloco de metadata no box dfLa")
+    if not parts:
+        raise DownloadError("layout FLAC rejeitado: dfLa sem STREAMINFO (nenhum bloco)")
+    primeiro, corpo = parts[0]
+    if primeiro != 0:
+        nome = _NOMES_BLOCO.get(primeiro, f"tipo {primeiro}")
+        if all(tipo != 0 for tipo, _corpo in parts):
+            raise DownloadError(
+                f"layout FLAC rejeitado: dfLa sem STREAMINFO (primeiro bloco é {nome}; "
+                "STREAMINFO é o primeiro bloco, obrigatório)"
+            )
+        raise DownloadError(
+            f"layout FLAC rejeitado: {nome} antes do STREAMINFO no box dfLa "
+            "(STREAMINFO é o primeiro bloco, obrigatório)"
+        )
+    if len(corpo) != 34:
+        raise DownloadError(
+            f"layout FLAC rejeitado: STREAMINFO com {len(corpo)} bytes no box dfLa (esperado 34)"
+        )
+    vistos: set[int] = set()
+    for tipo, corpo_bloco in parts:
+        if tipo not in _NOMES_BLOCO:
+            raise DownloadError(
+                f"layout FLAC rejeitado: bloco de metadata tipo {tipo} reservado/inválido no box dfLa"
+            )
+        if tipo in (0, 3, 4, 5) and tipo in vistos:
+            raise DownloadError(f"layout FLAC rejeitado: {_NOMES_BLOCO[tipo]} repetido no box dfLa")
+        vistos.add(tipo)
+        if tipo == 3 and len(corpo_bloco) % 18:
+            raise DownloadError(
+                "layout FLAC rejeitado: SEEKTABLE do dfLa com "
+                f"{len(corpo_bloco)} bytes (não é múltiplo de 18 por ponto de seek)"
+            )
 
 
 def _seektable_body(points: list[tuple[int, int, int]]) -> bytes:
@@ -91,8 +160,7 @@ def build_flac_header(
     declarado e divergente.
     """
     parts = list(_iter_metadata_blocks(blocks))
-    if not parts or parts[0][0] != 0 or len(parts[0][1]) != 34:
-        raise DownloadError("dfLa sem STREAMINFO")
+    _validar_ordem_blocos(parts, sum(4 + len(corpo) for _t, corpo in parts), len(blocks))
     if total_samples:
         si = bytearray(parts[0][1])
         packed = int.from_bytes(si[10:18], "big")
@@ -128,12 +196,19 @@ def _blocks_from_moov(moov: bytes) -> bytes:
 
     Procura candidatos ``dfLa`` e só aceita o que tem tamanho coerente
     com o ``moov`` e blocos que parseiam até o fim do payload -- um
-    ``dfLa`` falso dentro de outro box não vira cabeçalho.
+    ``dfLa`` falso dentro de outro box não vira cabeçalho. Candidato
+    coerente mas com layout fora de ordem (SEEKTABLE antes do
+    STREAMINFO, sem STREAMINFO etc.) não é aceito nem vira FLAC
+    inválido: se nenhum candidato válido aparecer, o erro nomeia o
+    layout rejeitado p/ o chamador cair no fallback (ffmpeg copy).
     """
     start = 0
+    layout_rejeitado: Optional[DownloadError] = None
     while True:
         idx = moov.find(b"dfLa", start)
         if idx < 4:
+            if layout_rejeitado is not None:
+                raise layout_rejeitado
             raise DownloadError("init do stream sem box dfLa (não é FLAC-em-MP4?)")
         start = idx + 4
         size = int.from_bytes(moov[idx - 4 : idx], "big")
@@ -144,11 +219,15 @@ def _blocks_from_moov(moov: bytes) -> bytes:
         blocks = payload[4:]  # pula version/flags do FullBox
         try:
             parts = list(_iter_metadata_blocks(blocks))
-        except DownloadError:
+            consumed = sum(4 + len(body) for _t, body in parts)
+            _validar_ordem_blocos(parts, consumed, len(blocks))
+        except DownloadError as exc:
+            # Só guarda o motivo de candidato coerente (tamanho dentro do
+            # moov e blocos parseando até o fim); truncado pode ser falso.
+            if "truncado" not in str(exc) and layout_rejeitado is None:
+                layout_rejeitado = exc
             continue
-        consumed = sum(4 + len(body) for _t, body in parts)
-        if parts and parts[0][0] == 0 and consumed == len(blocks):
-            return blocks
+        return blocks
 
 
 def flac_header_from_moov(moov: bytes) -> bytes:

@@ -2,11 +2,15 @@
 
 Fase 4 do núcleo compartilhado: mensagens ``[+]/[!]/[*]/[-]``, caixas
 coloridas com ``accent_color`` (``box``/``emit_box``/``header``/
-``Painel``/``summary``/``summary_downloads``), árvore de downloads com
-bloco atômico no paralelo (``begin_track_view``/``finish_track_view``,
-índice ``01/15``), fallback ASCII sem Unicode e quebra por células são
-TODOS o desenho único do ultra-core -- o mesmo do qobuz-dl-ultra. Este
-módulo só traduz o que é do programa:
+``Painel``/``summary``/``summary_downloads``), árvore de downloads
+(``renderer.bloco_faixa``/``begin_track_view``, índice ``01/15``),
+fallback ASCII sem Unicode e quebra por células são TODOS o desenho
+único do ultra-core -- o mesmo do qobuz-dl-ultra. Com o núcleo do
+PR #137, o espaçamento é o contrato do renderer: um branco entre a
+seção do Booklet e o primeiro ``Baixando``, nenhum branco interno ou
+entre blocos de faixa, painel com um branco antes/depois, paralelo
+sem ordenação de exibição e linha viva única após 5 s. Este módulo só
+traduz o que é do programa:
 
 - o accent inicial vem do ``config.ini`` (``tidal_dl.color`` lê 1x no
   import; a CLI reconfigura com o settings carregado);
@@ -35,9 +39,12 @@ Uso continua o de sempre::
 
 from __future__ import annotations
 
+import contextlib
+import inspect
 import logging
 import os
 import sys
+from collections.abc import Iterator
 from typing import Any
 
 from ultra_core.ui import terminal as _term
@@ -59,6 +66,15 @@ from ultra_core.ui.texto import (
     quebrar_linhas,
     truncar,
 )
+
+try:  # ultra-core #137: renderer único (clone desencontrado cai na ponte)
+    from ultra_core.ui.emissor import EmissorOrdenado
+    from ultra_core.ui.renderer import Bloco, Renderer, TipoBloco
+except Exception:  # núcleo publicado anterior ao renderer
+    Bloco = None
+    EmissorOrdenado = None
+    Renderer = None
+    TipoBloco = None
 
 from tidal_dl.ui.color import ACCENT
 from tidal_dl.ui.links import (
@@ -95,6 +111,26 @@ _term.configure(
 )
 
 
+def _tem_renderer() -> bool:
+    """Núcleo #137 de verdade: renderer + vista com título + blocos."""
+    if Renderer is None or Bloco is None or TipoBloco is None:
+        return False
+    if not hasattr(padrao, "emitir_blocos") or not hasattr(padrao, "limpar_linha_viva"):
+        return False
+    try:
+        return "titulo" in inspect.signature(padrao.begin_track_view).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+TEM_RENDERER = _tem_renderer()
+# O renderer adota o terminal padrão já configurado: um lock, um
+# estado e um slot vivo só. ``None`` em núcleo publicado antigo --
+# quem chama usa ``bloco_faixa``/``emitir_blocos`` da fachada, que
+# caem nas pontes equivalentes sem quebrar o clone desencontrado.
+renderer: Any = Renderer(padrao) if TEM_RENDERER else None
+
+
 def _limpar_viva_demora() -> None:
     """Apaga a linha viva da demora antes de uma linha permanente.
 
@@ -124,9 +160,18 @@ for _nome_metodo in ("emit", "emit_always", "step_inline"):
         def _com_limpeza(*args: Any, **kwargs: Any) -> Any:
             _limpar_viva_demora()
             texto = str(args[0]) if args else ""
-            if not texto.strip() and (
-                "Tracklist" in _ultima_linha_download["texto"]
-                or "Capa salva" in _ultima_linha_download["texto"]
+            # Ponte só p/ núcleo anterior ao #137: lá o branco após
+            # Tracklist/Capa era suprimido localmente. No renderer o
+            # respiro é do núcleo (1 branco Booklet -> 1º Baixando,
+            # nenhum entre blocos) e suprimir aqui quebraria o
+            # contrato aprovado.
+            if (
+                not TEM_RENDERER
+                and not texto.strip()
+                and (
+                    "Tracklist" in _ultima_linha_download["texto"]
+                    or "Capa salva" in _ultima_linha_download["texto"]
+                )
             ):
                 return None
             if texto.strip():
@@ -163,7 +208,8 @@ def _emit_box_com_respiro(*args: Any, **kwargs: Any) -> Any:
     return resultado
 
 
-object.__setattr__(padrao, "emit_box", _emit_box_com_respiro)
+if not TEM_RENDERER:
+    object.__setattr__(padrao, "emit_box", _emit_box_com_respiro)
 
 
 # Ponte p/ núcleo anterior ao #135: o prefixo de separação da
@@ -177,14 +223,13 @@ def _sem_prefixo_inicial_faixa(texto: Any) -> str:
     return ""
 
 
-if hasattr(padrao, "_prefixo_inicial_faixa"):
+if not TEM_RENDERER and hasattr(padrao, "_prefixo_inicial_faixa"):
     object.__setattr__(padrao, "_prefixo_inicial_faixa", _sem_prefixo_inicial_faixa)
 
-# Espaçamento central é do ultra-core (#135: respiro só do painel,
-# sem branco interno/entre blocos). As pontes acima só cobrem clone
-# com núcleo anterior ao #135 e viram no-op no núcleo novo; o pin
-# editável do CI sobe p/ o #135 na fatia de adaptação do núcleo
-# (PRs #133-#135 trazem contratos além do espaçamento).
+# Espaçamento central é do ultra-core (#137: renderer único). As
+# pontes acima só cobrem clone com núcleo anterior; no núcleo novo
+# quem decide branco/respiro é o renderer/terminal, sem monkeypatch
+# local de espaçamento.
 
 
 def configure(
@@ -333,8 +378,130 @@ format_index = _term.format_index
 index_from_meta = _term.index_from_meta
 set_track_index = _term.set_track_index
 reset_track_index = _term.reset_track_index
-begin_track_view = _term.begin_track_view
 end_track_view = _term.end_track_view
+
+
+def begin_track_view(parallel: bool = False, titulo: Any = None) -> Any:
+    """Abre a vista da faixa; ``titulo`` nomeia a viva de espera (#137).
+
+    Clone com núcleo antigo não conhece ``titulo=``: o título é só
+    descartado lá, sem quebrar o download (a largada continua saindo
+    pelo ``progress`` de sempre).
+    """
+    if TEM_RENDERER:
+        return padrao.begin_track_view(parallel=parallel, titulo=titulo)
+    return padrao.begin_track_view(parallel=parallel)
+
+
+class _FaixaFachada:
+    """Superfície da faixa com o gate do Atalho, nos dois núcleos.
+
+    O renderer abre a vista (espaçamento/viva/coerência do núcleo),
+    mas ``concluir``/ramos passam pela fachada p/ o intermediário
+    calar no Atalho -- o ``FaixaRenderer`` cru chamaria o terminal
+    direto e vazaria o bloco p/ o resultado do Atalho.
+    """
+
+    def baixando(self, mensagem: Any) -> None:
+        progress(mensagem)
+
+    def etapa(self, mensagem: Any) -> None:
+        step_inline(mensagem)
+
+    def anotar_ramo(self, rotulo: str, *itens: Any) -> None:
+        anotar_ramo(rotulo, *itens)
+
+    def letras(self, mensagem: Any) -> None:
+        lyrics(mensagem)
+
+    def audio_transferido(self, mensagem: Any) -> None:
+        done(mensagem)
+
+    def existente(self, mensagem: Any) -> None:
+        skip(mensagem)
+
+    def concluir(self, titulo: Any, sucesso: bool = True) -> None:
+        finish_track_view(titulo, sucesso)
+
+
+@contextlib.contextmanager
+def bloco_faixa(indice: str | None = None, *, paralelo: bool = False, titulo: Any = None) -> Iterator[Any]:
+    """Bloco de uma faixa pelo renderer único (#137), sem ordenar.
+
+    No paralelo, ``Baixando``/``Concluído`` saem à medida que
+    acontecem, com flush; só a coerência da mesma faixa é garantida
+    pelo núcleo. ``titulo`` alimenta a linha viva de espera após 5 s.
+    Sem renderer (núcleo publicado antigo), a ponte abre a vista
+    antiga com o mesmo índice e devolve a mesma superfície.
+    """
+    if renderer is not None:
+        with renderer.bloco_faixa(indice, paralelo=paralelo, titulo=titulo):
+            yield _FaixaFachada()
+        return
+    token_indice = set_track_index(indice)
+    token_vista = begin_track_view(parallel=paralelo, titulo=titulo)
+    try:
+        yield _FaixaFachada()
+    finally:
+        end_track_view(token_vista)
+        reset_track_index(token_indice)
+
+
+def bloco_painel(conteudo: Any) -> Any:
+    """Bloco de painel do renderer (1 branco antes/depois); ponte: lista."""
+    return Bloco.painel(conteudo) if TEM_RENDERER else conteudo
+
+
+def bloco_secao(conteudo: Any) -> Any:
+    """Bloco de seção do renderer (1 branco entre seções); ponte: lista."""
+    return Bloco.secao(conteudo) if TEM_RENDERER else conteudo
+
+
+def emitir_blocos(*blocos: Any, sempre: bool = False) -> None:
+    """Emite blocos com o respiro do renderer e o gate do Atalho.
+
+    Painel/seção/faixa decidem o branco pelo tipo; quem chama não
+    põe ``blank``/``separator`` próprio. Sem renderer, cai na
+    apresentação antiga (um respiro entre blocos, como sempre foi).
+    """
+    if _suprimir_atalho(""):
+        return
+    _limpar_viva_demora()
+    if renderer is not None:
+        renderer.emitir(*blocos, sempre=sempre)
+        return
+    apresentacao().emitir(*blocos, sempre=sempre)
+
+
+def emissor_ordenado(
+    grupos: Any,
+    *,
+    emitir: Any = None,
+    linha_viva: Any = None,
+    limpar_viva: Any = None,
+    **kwargs: Any,
+) -> Any:
+    """``EmissorOrdenado`` do núcleo (ordenação é só do ``tags``).
+
+    Sem ``emitir`` próprio, usa o renderer (blocos + viva do slot
+    único). Com ``emitir`` do programa (gate do Atalho, viva rica do
+    ``tags``, flush/BrokenPipe), o emissor só ordena/bufferiza e quem
+    escreve é o programa -- painel do grupo pode ser um sentinela que
+    o ``emitir`` resolve na hora da emissão (gênero/capa do primeiro
+    item). ``None`` sem renderer: quem chama mantém o buffer ordenado
+    local como ponte p/ núcleo antigo, com o mesmo desenho final.
+    """
+    if renderer is None or EmissorOrdenado is None:
+        return None
+    if emitir is None and linha_viva is None and limpar_viva is None:
+        return renderer.emissor_ordenado(grupos, **kwargs)
+    return EmissorOrdenado(
+        grupos,
+        emitir=emitir if emitir is not None else (lambda bloco: emitir_blocos(bloco)),
+        linha_viva=linha_viva,
+        limpar_viva=limpar_viva,
+        **kwargs,
+    )
 
 
 def finish_track_view(title: Any, success: bool) -> None:
@@ -736,6 +903,16 @@ def truncate(text: Any, limit: int) -> str:
 
 
 __all__ = [
+    "renderer",
+    "emitir_blocos",
+    "emissor_ordenado",
+    "bloco_secao",
+    "bloco_painel",
+    "bloco_faixa",
+    "TipoBloco",
+    "TEM_RENDERER",
+    "Renderer",
+    "Bloco",
     "Apresentacao",
     "BOX_RULE",
     "BlocoItem",

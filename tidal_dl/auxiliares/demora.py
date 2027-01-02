@@ -11,7 +11,10 @@ e o heartbeat do Atalho mostra ``tenta N/M`` em 32 caracteres.
 Então a ponte mantém o vigia local (já no formato curto do núcleo:
 ``[*] 2 esperas: MusicBrainz · 17s``) como superfície do programa e
 silencia o vigia do núcleo (``ativo=False``) p/ a instrumentação
-interna dele não duplicar nem regredir o aviso. Quando o núcleo
+interna dele não duplicar nem regredir o aviso -- mas o slot físico
+da linha viva é o do núcleo (#137): a viva local assume o slot como
+``demora`` (a vigia de faixa do renderer cede) e libera ao limpar,
+p/ nunca haver duas linhas vivas disputando a mesma linha. Quando o núcleo
 publicar o formato novo com essas correções, a delegação volta sem
 mudar chamador nenhum. Sem thread nova (a-Shell): no caminho assíncrono uma única
 tarefa do laço principal acorda 1x/s e redesenha; no síncrono quem
@@ -891,6 +894,41 @@ class VigiaDemora:
                 return f"{escape}{rotulo}{_RESET}{resto}"
         return f"{rotulo}{resto}"
 
+    def _assumir_slot_nucleo(self) -> None:
+        """Assume o slot vivo único do núcleo como ``demora`` (#137).
+
+        O desenho continua local (stderr, sem branco próprio: a viva
+        nasce na linha do cursor e a permanente ocupa o lugar dela),
+        mas o estado do slot é compartilhado: a vigia de faixa do
+        renderer vê dono ``demora`` e cede, em vez de alternar duas
+        vivas na mesma linha física. O prefixo do núcleo é ignorado
+        de propósito -- quem manda no respiro é a permanente
+        seguinte, não a viva (branco aqui viraria branco entre
+        blocos de faixa). Núcleo antigo sem slot: no-op.
+        """
+        nucleo = globals().get("_nucleo_demora")
+        if nucleo is not None and hasattr(nucleo, "assumir_linha_viva"):
+            with contextlib.suppress(Exception):
+                nucleo.assumir_linha_viva("demora")
+
+    def _liberar_slot_nucleo(self) -> None:
+        """Libera o slot se ele é da demora (etapa dona fica intacta)."""
+        nucleo = globals().get("_nucleo_demora")
+        if nucleo is None or not hasattr(nucleo, "limpar_slot_vivo"):
+            return
+        with contextlib.suppress(Exception):
+            if nucleo.dono_linha_viva() == "demora":
+                nucleo.limpar_slot_vivo()
+
+    def _registrar_permanente_nucleo(self) -> None:
+        """Permanente local na tela: slot livre, última linha conteúdo."""
+        if not self._tty():
+            return
+        nucleo = globals().get("_nucleo_demora")
+        if nucleo is not None and hasattr(nucleo, "registrar_saida_permanente"):
+            with contextlib.suppress(Exception):
+                nucleo.registrar_saida_permanente(ultima_vazia=False)
+
     def _limpar_viva(self) -> None:
         if self._linha_viva and self._tty() and not self.config.json_modo:
             # Sem avançar: o cursor fica no lugar da viva e a
@@ -898,6 +936,7 @@ class VigiaDemora:
             # sem \n extra, sem salto, sem branco dentro do bloco.
             self._escrever("\r\033[K")
         self._linha_viva = False
+        self._liberar_slot_nucleo()
         # Redesenho imediato no próximo tick: quem limpa p/ imprimir
         # linha permanente não pode deixar a espera muda por ~1 s.
         self._ultima_viva_em = 0.0
@@ -956,6 +995,7 @@ class VigiaDemora:
         self._limpar_viva()
         texto = self._texto(registro, agora, rotulo=rotulo, esperas=esperas, fechamento=tipo == "fechamento")
         self._escrever(self._decorar(texto, permanente=True) + "\n")
+        self._registrar_permanente_nucleo()
 
     def _postfix(self, registro: _Registro) -> str:
         if registro.ultimo_byte is None:
@@ -1073,8 +1113,11 @@ class VigiaDemora:
             if registro.ultimo_byte is not None:
                 registro.teve_stall = True
         linha = self._decorar(texto, permanente=False)
-        # Sem branco próprio e sempre no mesmo lugar: dentro do
-        # bloco a viva é a próxima linha dele, não uma separação.
+        # Slot único do núcleo: assumir antes de desenhar p/ a vigia
+        # de faixa do renderer ceder (uma viva só). Sem branco
+        # próprio e sempre no mesmo lugar: dentro do bloco a viva é
+        # a próxima linha dele, não uma separação.
+        self._assumir_slot_nucleo()
         self._escrever("\r\033[K" + linha)
         self._linha_viva = True
 
