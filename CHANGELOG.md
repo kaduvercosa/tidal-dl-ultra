@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+- **Existente incompleto honesto (sem publicar):** pelo mesmo
+  critério do qobuz (álbum incompleto por erro de letras pulado como
+  pronto na retomada), a auditoria do existente agora inclui o
+  COMMENT técnico (ausente ou só com a nota do dono completa do
+  modelo + qualidade real do probe, nota preservada) junto de
+  capa/letra/tags/ordenação, sem rebaixar áudio nem duplicar --
+  arquivo com nome mudado é adotado pelo `TIDALTRACKID` gravado e
+  pasta `[incomplete]` em qualquer caixa/espaçamento retoma na
+  mesma pasta. Falha essencial de complementação (tags/ordenação/
+  COMMENT/arquivo sumido do banco) vira falha de verdade: resumo,
+  sentinela, eventos/fila/Atalho e `--progress-json` contam
+  completadas x já completas x falhas, a pasta volta a
+  `[INCOMPLETE]` e o `retry` refaz só a complementação; capa/letra
+  ausentes não derrubam a faixa, mas ficam nomeadas como
+  incompletas no resumo/JSON em vez de "já existente" completa.
+  Linhas de complementação do álbum pelo banco/`retry` saem com
+  índice, na ordem do álbum. Capa embutida/`cover.jpg` válidos não
+  rebaixam no `--force`/upgrade (só candidata superior troca, mesma
+  política do retroativo `tags`). Painel/`Capa salva` conferidos:
+  exatamente um branco antes/depois, `Já` com acento, sem rede à
+  toa p/ existente completo (capa uma vez por álbum, cacheada).
 - **Mypy completo, sem baseline nem `type: ignore` (sem publicar):**
   os 11 módulos que ficavam fora (`cli`, `color`, `core`,
   `downloader`, `favorites_sync`, `fuzzy`, `lyrics_cmd`, `manifest`,

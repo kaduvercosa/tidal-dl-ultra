@@ -570,7 +570,7 @@ def _url_tidal(url: str, tipo: str, ident: int) -> str:
 def comentario_tecnico(
     track: Track,
     album: Album,
-    stream: Stream,
+    stream: Optional[Stream],
     *,
     bit_depth: Optional[int] = None,
     sample_rate: Optional[int] = None,

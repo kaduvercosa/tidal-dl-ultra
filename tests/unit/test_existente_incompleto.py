@@ -474,3 +474,233 @@ def test_upgrade_nao_grava_ttml_vazio_nem_desfaz_toggle(tmp_path, monkeypatch):
     with open(os.path.splitext(novo)[0] + ".ttml", encoding="utf-8") as handle:
         assert handle.read() == ttml_bilingue
     assert not ler_tags(novo, vocabulario_tidal()).get("GENRE")
+
+
+def test_comment_so_com_nota_completa_preservando_nota(tmp_path, capsys):
+    """COMMENT sem slot técnico é falta; completa sem rebaixar nem apagar nota."""
+    from mutagen.flac import FLAC
+
+    sc = Scenario(tmp_path, tracks=1, og_cover=False, max_workers=1)
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    caminho = _arquivos(res.folder)[0]
+    audio = FLAC(caminho)
+    audio["comment"] = ["minha nota fica"]
+    audio.save()
+    dl = Downloader(sc.api, sc.settings, db_path=None)
+    assert dl._faltas_existente(caminho) == ["sem COMMENT"]
+    pedidos = list(sc.asked)
+    res2 = asyncio.run(dl.download_album(10))
+    assert res2.ok and sc.asked == pedidos
+    comentario = FLAC(caminho)["comment"][0]
+    assert "Fonte: Tidal" in comentario
+    assert "24" in comentario  # qualidade real do probe, não teto inventado
+    assert "minha nota fica" in comentario
+    assert res2.tracks[0].completadas == ["COMMENT"]
+    out = " ".join(capsys.readouterr().out.split())
+    assert "completado COMMENT" in out
+    assert "Completadas" in out and "Já completas" in out
+
+
+def test_falha_essencial_de_tags_mantem_incomplete_e_retry_completa(tmp_path, capsys, monkeypatch):
+    """Gravação de tags que não entra: falha honesta, [INCOMPLETE], retry completa."""
+    from mutagen.flac import FLAC
+
+    from tidal_dl.tags import metadata
+
+    sc = Scenario(tmp_path, tracks=1, og_cover=False, max_workers=1)
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    caminho = _arquivos(res.folder)[0]
+    audio = FLAC(caminho)
+    for chave in ("title", "album", "artist"):
+        audio.pop(chave, None)
+    audio.save()
+
+    def nao_grava(*_args, **_kwargs):
+        raise OSError("disco somente leitura")
+
+    monkeypatch.setattr(metadata, "gravar_tags_com_ordenacao", nao_grava)
+    dl = Downloader(sc.api, sc.settings, db_path=None)
+    pedidos = list(sc.asked)
+    res2 = asyncio.run(dl.download_album(10))
+    assert not res2.ok and res2.failed == 1 and sc.asked == pedidos
+    assert os.path.basename(res2.folder).startswith("[INCOMPLETE] ")
+    assert res2.tracks[0].error == "existente incompleto: sem tags"
+    assert not [n for n in os.listdir(res2.folder) if n.endswith(".missing.txt")]
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Falhas" in out
+    # Retry sem o defeito: completa no lugar, marcador sai, sem rebaixar.
+    monkeypatch.undo()
+    res3 = asyncio.run(dl.download_album(10, only_track_ids={"1"}))
+    assert res3.ok and not os.path.basename(res3.folder).startswith("[")
+    assert sc.asked == pedidos
+    assert ler_tags(_arquivos(res3.folder)[0], vocabulario_tidal())["TITLE"] == ["Song1"]
+
+
+def test_banco_album_arquivo_sumido_falha_e_proxima_baixa_so_ele(tmp_path):
+    """Banco diz pronto mas arquivo sumiu: incompleto honesto, depois baixa só ele."""
+    sc = Scenario(tmp_path, tracks=2, og_cover=False, max_workers=1)
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    os.remove(_arquivos(res.folder)[1])
+    res2 = asyncio.run(sc.downloader().download_album(10))
+    assert not res2.ok and res2.failed == 1
+    assert os.path.basename(res2.folder).startswith("[INCOMPLETE] ")
+    assert res2.tracks[1].restantes == ["sem arquivo"]
+    sc.asked.clear()
+    res3 = asyncio.run(sc.downloader().download_album(10))
+    assert res3.ok and sc.asked == [(2, "HI_RES_LOSSLESS")]
+    assert len(_arquivos(res3.folder)) == 2
+    assert not os.path.exists(res2.folder)
+
+
+def test_variante_do_marcador_retoma_sem_duplicar_nem_rebaixar(tmp_path):
+    """[incomplete] com caixa/espaço diferentes é a mesma retomada."""
+    sc = Scenario(tmp_path, tracks=2, retries=1, og_cover=False, max_workers=1)
+    sc.forbidden = {(2, q) for q in ("HI_RES_LOSSLESS", "HI_RES", "LOSSLESS", "HIGH", "LOW")}
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert not res.ok
+    pai, folha = os.path.split(res.folder)
+    variante = os.path.join(pai, folha.replace("[INCOMPLETE] ", "[incomplete]  "))
+    os.replace(res.folder, variante)
+    sc.forbidden.clear()
+    sc.asked.clear()
+    res2 = asyncio.run(sc.downloader().download_album(10))
+    assert res2.ok and sc.asked == [(2, "HI_RES_LOSSLESS")]
+    assert len(_arquivos(res2.folder)) == 2
+    assert not os.path.exists(variante)
+
+
+def test_nome_mudado_adota_por_id_e_completa(tmp_path):
+    """track_format mudou: existente achado pelo TIDALTRACKID, sem duplicar."""
+    from mutagen.flac import FLAC
+
+    sc = Scenario(tmp_path, tracks=1, lyrics=False, embed_art=False, og_cover=False, max_workers=1)
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    caminho = _arquivos(res.folder)[0]
+    renomeado = os.path.join(res.folder, "nome qualquer do dono.flac")
+    os.replace(caminho, renomeado)
+    sc.settings.lyrics = True
+    sc.settings.embed_art = True
+    pedidos = list(sc.asked)
+    dl = Downloader(sc.api, sc.settings, db_path=None)
+    res2 = asyncio.run(dl.download_album(10))
+    assert res2.ok and sc.asked == pedidos
+    assert _arquivos(res2.folder) == [renomeado]
+    assert capas_embutidas(renomeado)
+    assert FLAC(renomeado).get("lyrics")
+
+
+def _png_cabecalho(largura, altura):
+    import struct
+    import zlib
+
+    def chunk(tipo, dados):
+        corpo = tipo + dados
+        return struct.pack(">I", len(dados)) + corpo + struct.pack(">I", zlib.crc32(corpo) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", largura, altura, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
+
+
+def test_capa_preservada_nao_rebaixa():
+    from tidal_dl.downloads.downloader import _capa_preservada
+
+    grande = _png_cabecalho(3000, 3000)
+    pequena = _png_cabecalho(1280, 1280)
+    assert _capa_preservada([grande], pequena) == grande
+    assert _capa_preservada([pequena], grande) is None
+    assert _capa_preservada([grande], b"ilegivel") == grande
+    assert _capa_preservada([], pequena) is None
+    assert _capa_preservada([grande], None) == grande
+
+
+def test_force_nao_rebaixa_capa_embutida(tmp_path, monkeypatch):
+    """--force com candidata menor mantém a capa HQ já embutida."""
+    from mutagen.flac import FLAC, Picture
+
+    sc = Scenario(tmp_path, tracks=1, og_cover=False, max_workers=1)
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    caminho = _arquivos(res.folder)[0]
+    grande = _png_cabecalho(3000, 3000)
+    audio = FLAC(caminho)
+    audio.clear_pictures()
+    pic = Picture()
+    pic.type = 3
+    pic.mime = "image/png"
+    pic.data = grande
+    audio.add_picture(pic)
+    audio.save()
+    sc.settings.force_download = True
+    dl = Downloader(sc.api, sc.settings, db_path=None)
+    pequena = _png_cabecalho(640, 640)
+
+    async def capa_pequena(*_args, **_kwargs):
+        return pequena, "Tidal"
+
+    monkeypatch.setattr(dl, "_capa_com_origem", capa_pequena)
+    res2 = asyncio.run(dl.download_album(10))
+    assert res2.ok
+    assert capas_embutidas(_arquivos(res2.folder)[0]) == [grande]
+
+
+def test_letra_ausente_resumo_e_json_honestos(tmp_path, capsys):
+    """Sem letra em fonte nenhuma: não derruba, mas resumo/JSON nomeiam."""
+    from tidal_dl.letras import lyrics as lyr
+
+    sc = Scenario(tmp_path, tracks=2, lyrics=False, og_cover=False, max_workers=1, progress_json=True)
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    sc.settings.lyrics = True
+    dl = Downloader(sc.api, sc.settings, db_path=None)
+
+    class _Vazio:
+        async def buscar(self, **_kwargs):
+            return lyr.ResultadoLetra("", None, "")
+
+        def fechar(self):
+            pass
+
+    dl._letras = _Vazio()
+    capsys.readouterr()
+    res2 = asyncio.run(dl.download_album(10))
+    assert res2.ok and res2.failed == 0
+    assert all(t.restantes == ["sem letra"] for t in res2.tracks)
+    out = capsys.readouterr().out
+    assert "incompleto: sem letra" in out
+    assert '"restantes": ["sem letra"]' in out
+    assert '"ja_completas": 0' in out
+
+
+def test_banco_faixa_completada_conta_no_resumo_do_evento(tmp_path):
+    from tidal_dl.downloads.downloader import _resumo_evento
+
+    sc = Scenario(tmp_path, tracks=1, lyrics=False, embed_art=False, og_cover=False)
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    sc.settings.lyrics = True
+    sc.settings.embed_art = True
+    res2 = asyncio.run(sc.downloader().download_track(1))
+    assert res2.ok and res2.tracks[0].completadas == ["capa", "letra"]
+    resumo = _resumo_evento(res2)
+    assert resumo["completadas"] == 1 and resumo["ja_completas"] == 0 and resumo["falhas"] == 0
+
+
+def test_quiet_completa_sem_estado_na_tela(tmp_path, capsys):
+    from tidal_dl import ui
+
+    sc = Scenario(tmp_path, tracks=1, lyrics=False, embed_art=False, og_cover=False)
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    sc.settings.lyrics = True
+    sc.settings.embed_art = True
+    capsys.readouterr()
+    with ui.estado_temporario(quiet=True):
+        res2 = asyncio.run(Downloader(sc.api, sc.settings, db_path=None).download_album(10))
+    assert res2.ok
+    caminho = _arquivos(res.folder)[0]
+    assert capas_embutidas(caminho) and ler_tags(caminho, vocabulario_tidal()).get("LYRICS")
+    assert "Estado" not in capsys.readouterr().out

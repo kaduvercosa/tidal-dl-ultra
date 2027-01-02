@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -73,23 +74,15 @@ def _agora() -> str:
 
 # O downloader renomeia a pasta do álbum durante o trabalho
 # ("[IN PROGRESS] X" -> "X", ou "[INCOMPLETE] X" se falhou). Para anunciar o
-# lançamento uma vez só, a chave ignora esses prefixos.
-_PREFIXOS_DE_PASTA = (
-    "[IN PROGRESS] ",
-    "[IN PROGRESS]",
-    "[INCOMPLETE] ",
-    "[INCOMPLETE]",
-)
+# lançamento uma vez só, a chave ignora esses prefixos, em qualquer
+# caixa/espaçamento da variante que a retomada reconhece.
+_MARCADOR_PASTA_RE = re.compile(r"^\[\s*(?:IN\s+PROGRESS|INCOMPLETE)\s*\]\s*", re.IGNORECASE)
 
 
 def _chave_pasta(pasta: str) -> str:
     caminho = os.path.abspath(str(pasta))
     topo, nome = os.path.split(caminho)
-    for prefixo in _PREFIXOS_DE_PASTA:
-        if nome.startswith(prefixo):
-            nome = nome[len(prefixo) :]
-            break
-    return os.path.join(topo, nome)
+    return os.path.join(topo, _MARCADOR_PASTA_RE.sub("", nome, count=1))
 
 
 def _situacao(valor: Any) -> str:

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -32,9 +33,9 @@ from tidal_dl.biblioteca import sentinel
 if TYPE_CHECKING:
     from tidal_dl.nucleo.core import TidalDL
 
-# Pastas que estão sendo baixadas agora: não mexer.
-_IN_PROGRESS_PREFIX = "[IN PROGRESS]"
-_INCOMPLETE_PREFIX = "[INCOMPLETE] "
+# Pastas que estão sendo baixadas agora: não mexer. Marcador em
+# qualquer caixa/espaçamento é a mesma pasta (retomada do qobuz).
+_MARCADOR_RE = re.compile(r"^\[\s*(IN\s+PROGRESS|INCOMPLETE)\s*\]\s*", re.IGNORECASE)
 
 
 @dataclass
@@ -150,7 +151,7 @@ def find_pending(root: str) -> list[PendingAlbum]:
     """Todos os álbuns com faixas pendentes dentro de `root` (recursivo)."""
     found: list[PendingAlbum] = []
     for current, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if not d.startswith(_IN_PROGRESS_PREFIX))
+        dirs[:] = sorted(d for d in dirs if not (_MARCADOR_RE.match(d) and "PROGRESS" in d.upper()))
         if sentinel.SENTINEL_FILENAME not in files:
             continue
         pending = read_pending(current)
@@ -166,8 +167,7 @@ def album_folder_for_retry(folder: str) -> str:
     devolve ao nome normal no fim; ele parte do nome sem prefixo.
     """
     base_path, name = os.path.split(folder.rstrip("/\\"))
-    if name.startswith(_INCOMPLETE_PREFIX):
-        name = name[len(_INCOMPLETE_PREFIX) :]
+    name = _MARCADOR_RE.sub("", name, count=1)
     return os.path.join(base_path, name)
 
 
