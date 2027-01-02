@@ -240,50 +240,17 @@ def stem_com_marcador(stem: Any, explicito: Optional[bool]) -> str:
     return bruto
 
 
-def stem_com_versao_e_marcador(stem: Any, titulo_base: Any, versao: Any, explicito: Optional[bool]) -> str:
-    """Stem com a versão após o título e ``🅴`` como último token.
+def _sanitizar_componente(texto: Any) -> str:
+    """Componente sanitizado igual ao stem (``/`` -> ``／`` etc.)."""
+    try:
+        from ultra_core.biblioteca.nomes import sanitize_component
 
-    Determinação do Eduardo: TODO nome de arquivo diferencia a
-    versão (``Song (Live)``, ``Song (Remix)`` não colidem nem viram
-    a mesma faixa), independente do template -- o padrão do núcleo
-    usa ``{track_title_base}`` e o multi-disco salvo também, e a
-    versão sumia do nome. Se o template já traz a versão (``{version}``
-    ou ``{track_title}`` completo), nada duplica; senão ela entra
-    logo após a ocorrência do título base no stem (antes de
-    sufixos de qualidade/ISRC/ano) ou, sem título no template, no
-    fim -- sempre antes do ``🅴``, que continua o último token.
-    Versão já dentro do título base (``Song (Live)`` com versão
-    ``Live``) não repete. Stem longo demais trunca no meio pelo
-    núcleo, preservando o fim (versão/``🅴``).
-    """
-    base = sem_marcadores(stem)
-    versao_limpa = sem_marcadores(versao)
-    titulo = sem_marcadores(titulo_base)
-    if versao_limpa and versao_limpa.casefold() not in base.casefold():
-        trecho = f"({versao_limpa})"
-        # O stem já vem sanitizado (``AC/DC`` -> ``AC／DC``): procura
-        # o título cru e o sanitizado, senão a versão cairia no fim.
-        candidatos = [titulo]
-        try:
-            from ultra_core.biblioteca.nomes import sanitize_component
+        return str(sanitize_component(str(texto or "")))
+    except Exception:
+        return re.sub(r'[/\\:*?"<>|]', "／", str(texto or ""))
 
-            candidatos.append(str(sanitize_component(titulo)))
-        except Exception:
-            pass
-        pos, fim = -1, -1
-        for candidato in candidatos:
-            if candidato:
-                pos = base.casefold().find(candidato.casefold())
-                if pos >= 0:
-                    fim = pos + len(candidato)
-                    break
-        if pos >= 0:
-            base = f"{base[:fim]} {trecho}{base[fim:]}"
-        elif base:
-            base = f"{base} {trecho}"
-        else:
-            base = trecho
-    resultado = stem_com_marcador(base, explicito)
+
+def _truncar_stem(resultado: str, explicito: Optional[bool]) -> str:
     if len(resultado) > 180:
         try:
             from ultra_core.biblioteca.nomes import truncar_nome_faixa
@@ -292,6 +259,96 @@ def stem_com_versao_e_marcador(stem: Any, titulo_base: Any, versao: Any, explici
         except Exception:
             pass
     return resultado
+
+
+def stem_com_versao_e_marcador(stem: Any, titulo_base: Any, versao: Any, explicito: Optional[bool]) -> str:
+    """Stem já montado com a versão após o título e ``🅴`` final.
+
+    P/ nome já composto (vídeo: título+versão sanitizados juntos).
+    A versão só conta como presente pelo sufixo explícito
+    ``(versão)`` na grafia sanitizada -- palavra solta no título/
+    artista (``Live Forever`` versão ``Live``) não esconde a
+    versão, e versão com barra (``Radio/Club Mix``) entra
+    sanitizada (``Radio／Club Mix``), nunca como subpasta. Sem o
+    sufixo, ele entra após a última ocorrência do título ou no
+    fim, sempre antes do ``🅴``. Template de faixa/playlist/
+    organize usa :func:`renderizar_stem_com_versao`, que compõe
+    título+versão antes de interpolar (ocorrência certa).
+    """
+    base = sem_marcadores(stem)
+    versao_limpa = sem_marcadores(versao)
+    titulo = sem_marcadores(titulo_base)
+    if versao_limpa:
+        trecho = f"({_sanitizar_componente(versao_limpa)})"
+        if trecho.casefold() not in base.casefold():
+            candidatos = [titulo, _sanitizar_componente(titulo)]
+            pos, fim = -1, -1
+            for candidato in candidatos:
+                if candidato:
+                    # Última ocorrência: em ``artista - título`` o
+                    # título é o fim; a 1ª pode ser o artista
+                    # (``One`` de ``One Direction``).
+                    pos = base.casefold().rfind(candidato.casefold())
+                    if pos >= 0:
+                        fim = pos + len(candidato)
+                        break
+            if pos >= 0:
+                base = f"{base[:fim]} {trecho}{base[fim:]}"
+            elif base:
+                base = f"{base} {trecho}"
+            else:
+                base = trecho
+    return _truncar_stem(stem_com_marcador(base, explicito), explicito)
+
+
+def renderizar_stem_com_versao(
+    template: Any,
+    valores: Mapping[str, Any],
+    renderizar: Any,
+    titulo_base: Any,
+    versao: Any,
+    explicito: Optional[bool],
+) -> str:
+    """Renderiza o template do filename diferenciando a versão.
+
+    Determinação do Eduardo: TODO filename leva a versão após o
+    título (``Song (Live)`` x ``Song (Remix)``), independente do
+    template -- o padrão usa ``{track_title_base}`` e ela sumia.
+    Template com ``{version}`` ou ``{track_title}`` (completo) já
+    diferencia e nada duplica. Com só ``{track_title_base}``, o
+    campo é trocado por uma sentinela antes de interpolar e a
+    sentinela vira ``Título (Versão)`` sanitizado depois -- a
+    versão entra na ocorrência do campo título, não na 1ª palavra
+    igual do artista/álbum, e barra da versão nunca vira subpasta.
+    Sem título nem versão no template, ``(Versão)`` entra no fim.
+    ``🅴`` sempre último token.
+    """
+    versao_limpa = sem_marcadores(versao)
+    titulo = sem_marcadores(titulo_base)
+    if not versao_limpa:
+        return stem_com_marcador(renderizar(dict(valores)), explicito)
+    placeholders = {
+        trecho.split("}")[0].split(":")[0].split("!")[0].strip()
+        for trecho in str(template or "").split("{")[1:]
+        if "}" in trecho
+    }
+    if "version" in placeholders or "track_title" in placeholders:
+        return stem_com_marcador(renderizar(dict(valores)), explicito)
+    trecho = f"({_sanitizar_componente(versao_limpa)})"
+    if "track_title_base" in placeholders:
+        sentinela = "TITULOCOMVERSAO0"
+        textos = " ".join(str(v) for v in valores.values())
+        while sentinela in textos:
+            sentinela += "0"
+        valores2 = dict(valores)
+        valores2["track_title_base"] = sentinela
+        stem = str(renderizar(valores2))
+        composto = _sanitizar_componente(f"{titulo} ({versao_limpa})" if titulo else trecho)
+        stem = stem.replace(sentinela, composto)
+        return _truncar_stem(stem_com_marcador(stem, explicito), explicito)
+    stem = sem_marcadores(renderizar(dict(valores)))
+    stem = f"{stem} {trecho}" if stem else trecho
+    return _truncar_stem(stem_com_marcador(stem, explicito), explicito)
 
 
 def mesmo_stem_sem_marcador(a: Any, b: Any) -> bool:
@@ -447,6 +504,7 @@ __all__ = [
     "sem_marcador_final",
     "sem_marcadores",
     "stem_com_marcador",
+    "renderizar_stem_com_versao",
     "stem_com_versao_e_marcador",
     "tem_marcador",
     "tem_marcador_final",

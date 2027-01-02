@@ -73,6 +73,7 @@ from tidal_dl.auxiliares.ffmpeg import (
 from tidal_dl.auxiliares.marcador_explicito import (
     mesmo_stem_sem_marcador,
     normalizar_isrc,
+    renderizar_stem_com_versao,
     sem_marcadores,
     stem_com_marcador,
     stem_com_versao_e_marcador,
@@ -3668,8 +3669,10 @@ class Downloader:
         # usa {track_title_base} e ela sumia: Live/Remix colidiam) e
         # exatamente um 🅴 final (nenhum se limpa), mesmo com
         # template salvo antigo sem {explicit}/{version}.
-        return stem_com_versao_e_marcador(
-            nome_faixa(values, _template_sem_vazios(template, values)),
+        return renderizar_stem_com_versao(
+            template,
+            values,
+            lambda v: nome_faixa(v, _template_sem_vazios(template, v)),
             track.title,
             track.version,
             bool(track.explicit),
@@ -9150,21 +9153,20 @@ class Downloader:
                 # Playlist não perde o marcador: o template do núcleo
                 # ("artista - título") não tem {explicit}, então o
                 # stem é garantido com exatamente um 🅴 (limpa: nenhum).
-                base = stem_com_versao_e_marcador(
-                    nome_faixa_playlist(
-                        {
-                            "artist": artista_arquivo,
-                            "track_artist": artista_arquivo,
-                            "track_title": titulo_versao_canonico(
-                                item.title, item.version, bool(item.explicit)
-                            ),
-                            "track_title_base": sem_marcadores(item.title),
-                            "album_title": titulo_versao_canonico(album.title, album.version, False),
-                            "album_artist": album.album_artist,
-                            "explicit": item.explicit,
-                            "track_id": item.id,
-                        }
-                    ),
+                base = renderizar_stem_com_versao(
+                    "{artist} - {track_title}",
+                    {
+                        "artist": artista_arquivo,
+                        "track_artist": artista_arquivo,
+                        "track_title": titulo_versao_canonico(item.title, item.version, bool(item.explicit)),
+                        "track_title_base": sem_marcadores(item.title),
+                        "version": sem_marcadores(item.version),
+                        "album_title": titulo_versao_canonico(album.title, album.version, False),
+                        "album_artist": album.album_artist,
+                        "explicit": item.explicit,
+                        "track_id": item.id,
+                    },
+                    nome_faixa_playlist,
                     item.title,
                     item.version,
                     bool(item.explicit),

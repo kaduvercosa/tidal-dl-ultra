@@ -223,3 +223,74 @@ def test_simple_bar_nunca_ocupa_ultima_coluna(monkeypatch):
     barra.update(50)
     linha = fluxo.getvalue().lstrip("\r")
     assert ui.largura_celulas(linha) <= 39
+
+
+# -- regressões do Devin #218 ----------------------------------------------
+
+
+def test_versao_com_barra_sanitizada_sem_subpasta(tmp_path):
+    dl = _dl(tmp_path)
+    nome = dl.track_basename(_track(version="Radio/Club Mix"), _album(), multi_disc=False)
+    assert nome == "02. Song (Radio／Club Mix)"
+    assert "/" not in nome
+    video = Video(
+        id=7,
+        title="Clip",
+        version="Radio/Club Mix",
+        artist=Artist(name="Ana"),
+        artists=[Artist(name="Ana", type="MAIN")],
+        release_date="2026-01-01",
+    )
+    nome_video = dl.video_filename(video)
+    assert nome_video.count("Radio／Club Mix") == 1
+    assert "/" not in nome_video
+
+
+def test_palavra_do_titulo_nao_esconde_versao(tmp_path):
+    dl = _dl(tmp_path)
+    nome = dl.track_basename(_track(title="Live Forever", version="Live"), _album(), multi_disc=False)
+    assert nome == "02. Live Forever (Live)"
+
+
+def test_versao_na_ocorrencia_do_titulo_nao_do_artista(tmp_path):
+    dl = _dl(tmp_path, track_format="{track_artist} - {track_title_base}")
+    track = _track(title="One", version="Live")
+    track.artist = Artist(name="One Direction", type="MAIN")
+    track.artists = [Artist(name="One Direction", type="MAIN")]
+    assert dl.track_basename(track, _album(), multi_disc=False) == "One Direction - One (Live)"
+
+
+def test_organize_template_sem_titulo_mantem_versao(tmp_path):
+    import struct
+
+    from tidal_dl.biblioteca.library_organizer import metadata_for_file
+
+    arquivo = tmp_path / "Song.flac"
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    arquivo.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+    from ultra_core.tags import gravar_tags
+
+    from tidal_dl.tags.metadata import vocabulario_tidal
+
+    gravar_tags(
+        str(arquivo),
+        {"TITLE": ["Song (Live) 🅴"], "ARTIST": ["Ana"], "ALBUM": ["Alb"], "TRACKNUMBER": ["2"]},
+        vocabulario=vocabulario_tidal(),
+    )
+    attrs = metadata_for_file(str(arquivo))
+    assert attrs["_versao_faixa"] == "Live"
+    assert attrs["track_title_base"] == "Song"
+    destino, _pasta = _destination(
+        str(tmp_path),
+        str(arquivo),
+        attrs,
+        "{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]",
+        "{track_id}",
+    )
+    assert destino.endswith("(Live) 🅴.flac")

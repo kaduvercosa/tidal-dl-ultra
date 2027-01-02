@@ -68,8 +68,8 @@ from tidal_dl import ui
 from tidal_dl.auxiliares import executores
 from tidal_dl.auxiliares.marcador_explicito import (
     evidencia_explicita,
+    renderizar_stem_com_versao,
     sem_marcadores,
-    stem_com_versao_e_marcador,
     titulo_com_marcador,
 )
 from tidal_dl.auxiliares.utils import sanitize_component
@@ -286,6 +286,14 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
     # Versão DA FAIXA p/ o filename: só a tag VERSION própria; a do
     # álbum não vira sufixo de toda faixa (a dela já mora no TITLE).
     versao_faixa = sem_marcadores(_first(tags, "VERSION"))
+    # O download grava a versão dentro do TITLE (sem tag VERSION):
+    # sufixo ``(Live)`` final é a versão da faixa p/ o filename
+    # diferenciar mesmo com template sem título.
+    titulo_cheio = sem_marcadores(_first(tags, "TITLE"))
+    if not versao_faixa and titulo_cheio.endswith(")") and " (" in titulo_cheio:
+        base_titulo, _, resto = titulo_cheio.rpartition(" (")
+        if base_titulo and resto[:-1].strip():
+            versao_faixa = resto[:-1].strip()
     media_type = _first(tags, "MEDIATYPE", "RELEASETYPE")
     if not media_type:
         # O COMMENT técnico dos dois programas registra "Tipo: Album/EP/...".
@@ -307,7 +315,7 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
         "album": album,
         "albumartist": album_artist,
         "track_title": title,
-        "track_title_base": sem_marcadores(titulo_sem_versao(title, version)),
+        "track_title_base": sem_marcadores(titulo_sem_versao(sem_marcadores(title), versao_faixa or version)),
         "album_title": album,
         "album_title_base": sem_marcadores(titulo_sem_versao(album, version)),
         "album_artist": album_artist,
@@ -412,11 +420,7 @@ def _destination(
         root,
         nome_pasta_album(pasta, template_sem_vazios(folder_format, pasta)),
     )
-    stem = nome_faixa(
-        attrs,
-        template_sem_vazios(track_format, attrs),
-        extensao=Path(source).suffix,
-    )
+    stem = ""  # renderizado abaixo, com a versão diferenciando
     # Versão após o título em TODO filename (template padrão usa
     # {track_title_base}) e marcador único/idempotente: explícita
     # ganha exatamente um 🅴 final mesmo com template salvo sem
@@ -434,7 +438,17 @@ def _destination(
             resto = titulo_cheio[len(titulo_base) :].strip()
             if resto.startswith("(") and resto.endswith(")") and len(resto) > 2:
                 versao_faixa = resto[1:-1].strip()
-    stem = stem_com_versao_e_marcador(stem, titulo_base, versao_faixa, evidencia)
+    valores = dict(attrs)
+    if versao_faixa:
+        valores["version"] = versao_faixa
+    stem = renderizar_stem_com_versao(
+        track_format,
+        valores,
+        lambda v: nome_faixa(v, template_sem_vazios(track_format, v), extensao=Path(source).suffix),
+        titulo_base,
+        versao_faixa,
+        evidencia,
+    )
     if not stem or stem == "_":
         raise ValueError("o formato da faixa produziu um nome vazio")
     disc_count = _number(attrs.get("disc_count"), 1)
