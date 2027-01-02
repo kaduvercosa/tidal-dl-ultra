@@ -150,7 +150,9 @@ def test_resumo_artista_principal_e_destino_final_real(tmp_path, monkeypatch):
     result.tracks = [TrackResult(99, "Song", success=True)]
     dl._print_summary("ÁLBUM", "Alb", result, elapsed=1.0, artista="Ana")
     assert capturado["name"] == "Ana — Alb"
-    assert ("Destino", "Album/Ana - Alb (2026) [ATMOS]") in capturado["pares"]
+    import os
+
+    assert ("Destino", os.path.join("Album", "Ana - Alb (2026) [ATMOS]")) in capturado["pares"]
 
 
 # -- painel: um branco antes e um depois -----------------------------------
