@@ -2,6 +2,33 @@
 
 ## [Unreleased]
 
+- **Renderer e pasta do ultra-core #137 (sem publicar):** o tidal
+  consome o renderer único do núcleo (pin de CI no #137; clone
+  desencontrado com núcleo publicado antigo cai na ponte local):
+  exatamente 1 branco entre o `Concluído` do Booklet e o primeiro
+  `Baixando`, nenhum branco entre blocos de faixa, painel com 1
+  branco antes/depois, download paralelo sem ordenação/fila de
+  exibição (`Baixando`/`Concluído` à medida que acontecem, flush
+  imediato, coerência só da mesma faixa, faixa travada não segura
+  as outras), linha viva única após 5 s nomeando a espera (a demora
+  local assume o mesmo slot físico do núcleo, sem dois escritores)
+  e `tags` continua ordenado por álbum/faixa, agora pelo
+  `EmissorOrdenado` do núcleo (painel do grupo uma vez, viva rica
+  local preservada). Pasta padrão pelo cálculo central: formato +
+  qualidade real sondada (`[FLAC 24/48]`), álbum misto lista as
+  qualidades distintas sem prometer teto, sem se dividir: uma
+  pasta só preserva álbum, ordem das faixas, capa e booklet juntos,
+  e dividir por qualidade quebraria o álbum em pastas parciais.
+  O `organize` sonda os arquivos do disco e pasta de álbum nunca leva
+  o marcador 🅴 da faixa. Contratos que o núcleo novo mudou foram
+  adaptados sem enfraquecer: existente de letra semeado cru nos
+  testes (plana/TTML/word-sync não nascem mais pela escrita),
+  `only_synced_lyrics=false` antigo corrigido p/ `true` no
+  completar, marcador removido em qualquer posição e recolocado
+  uma vez no fim, undo restaura verbatim o que a escrita
+  canonicaliza e o booklet leva 🅴 final no conteúdo quando
+  explícito. Sem tag/release/PyPI/wiki; validação no aparelho após
+  Pull pendente.
 - **Existente incompleto honesto (sem publicar):** pelo mesmo
   critério do qobuz (álbum incompleto por erro de letras pulado como
   pronto na retomada), a auditoria do existente agora inclui o

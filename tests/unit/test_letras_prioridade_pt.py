@@ -201,6 +201,24 @@ class _BuscadorFixo:
         pass
 
 
+def _semear_cru(path, tags):
+    """Existente como veio de outro programa (mutagen cru).
+
+    O ``gravar_tags`` do núcleo novo filtra na escrita o que não se
+    grava mais (UNSYNCEDLYRICS novo, plana, word-sync no padrão, TTML
+    sem tradução) -- semear "existente" por ele fazia o existente nem
+    nascer. O estado prévio entra cru, como arquivo alheio.
+    """
+    if not tags:
+        return
+    from mutagen.flac import FLAC
+
+    audio = FLAC(path)
+    for chave, valor in tags.items():
+        audio[chave] = valor if isinstance(valor, list) else [str(valor)]
+    audio.save()
+
+
 def _semear_es_en(tmp_path):
     path = flac_minimo(tmp_path / "a.flac")
     gravar_tags(
@@ -421,7 +439,7 @@ def test_retro_so_lrc_es_en_upgrade_pt(tmp_path, monkeypatch):
 
 def test_retro_ttml_pt_humano_preservado_no_upgrade_auto(tmp_path, monkeypatch):
     path = _semear_es_en(tmp_path)
-    gravar_tags(path, {"LYRICS_TTML": TTML_PT_HUMANO})
+    _semear_cru(path, {"LYRICS_TTML": TTML_PT_HUMANO})
     auto = ly.ResultadoLetra(
         "hola\nolá",
         LETRA_ES_PT,

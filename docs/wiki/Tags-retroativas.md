@@ -9,8 +9,11 @@ COMMENT), sem baixar o áudio de novo.
 A exibição é em streaming (master não lançada; PyPI segue 0.6.1): uma
 pré-varredura lê os IDs gravados só para o índice e o grupo de cada
 arquivo, o pool paralelo (`--max-workers`) processa e o bloco de cada
-arquivo sai com flush assim que ele conclui -- também com API, sem
-esperar o álbum fechar -- na ordem de conclusão, com índice `[03/16]`
+arquivo sai com flush na ordem certa por álbum/faixa -- também com
+API, sem esperar o álbum fechar; quem conclui fora de ordem no
+paralelo bufferiza até os predecessores saírem (a ordenação é só do
+`tags`; o download paralelo mostra à medida que acontece) -- com
+índice `[03/16]`
 da posição no lote e sem posição no título. O painel **ÁLBUM** (Título,
 Artista, Tipo, Faixas encontradas N de M, Gênero com a fonte e Capa
 reaproveitada com aviso único) sai uma vez, junto do primeiro item

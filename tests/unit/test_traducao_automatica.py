@@ -214,6 +214,24 @@ LETRA_AUTO = "[00:01.00] hello\n[00:01.00] (olá)"
 COMENTARIO_AUTO = "Fonte: Tidal\nLetra: LRCLIB (sincronizada, bilíngue EN+PT, tradução automática)"
 
 
+def _semear_cru(path, tags):
+    """Existente como veio de outro programa (mutagen cru).
+
+    O ``gravar_tags`` do núcleo novo filtra na escrita o que não se
+    grava mais (UNSYNCEDLYRICS novo, plana, word-sync no padrão, TTML
+    sem tradução) -- semear "existente" por ele fazia o existente nem
+    nascer. O estado prévio entra cru, como arquivo alheio.
+    """
+    if not tags:
+        return
+    from mutagen.flac import FLAC
+
+    audio = FLAC(path)
+    for chave, valor in tags.items():
+        audio[chave] = valor if isinstance(valor, list) else [str(valor)]
+    audio.save()
+
+
 def _semear_automatica(tmp_path):
     path = flac_minimo(tmp_path / "a.flac")
     gravar_tags(
@@ -230,6 +248,7 @@ def _semear_automatica(tmp_path):
             "COMMENT": COMENTARIO_AUTO,
         },
     )
+    _semear_cru(path, {"UNSYNCEDLYRICS": "hello\nolá"})
     return path
 
 
@@ -322,6 +341,8 @@ def test_retro_nunca_rebaixa_automatica(tmp_path, monkeypatch, resultado):
     assert _rodar_retro(tmp_path, monkeypatch, resultado) == 0
     lidas = ler_tags(path)
     assert lidas["LYRICS"] == [LETRA_AUTO]
+    # Sem escrita nova (nada rebaixado), o existente fica inteiro:
+    # plano só sai quando uma sincronizada substituta é gravada.
     assert lidas["UNSYNCEDLYRICS"] == ["hello\nolá"]
     assert lidas["COMMENT"] == [COMENTARIO_AUTO]
     # Destino ausente pode ser preenchido sem rebaixar o áudio: só o

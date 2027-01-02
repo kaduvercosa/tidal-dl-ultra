@@ -16,11 +16,17 @@ def test_album_mostra_so_capa_salva(tmp_path, capsys):
     assert res.ok
     assert out.count("Capa salva") == 1 and "reutilizada" not in out
     assert "segmentos" not in out
-    # Sem branco entre preparação e largada (respiro só no painel);
-    # no paralelo, qual faixa anuncia primeiro é corrida legítima.
+    # Renderer #137: exatamente 1 branco antes do primeiro Baixando
+    # (respiro Booklet/preparação -> largada), nenhum antes dos
+    # demais nem branco duplo; no paralelo, qual faixa anuncia
+    # primeiro é corrida legítima.
     import re
 
-    assert not re.search(r"\n\n\[0[123]/03\] Baixando:", out)
+    from tidal_dl import ui
+
+    esperado = 1 if ui.TEM_RENDERER else 0  # núcleo antigo: ponte sem o branco
+    assert len(re.findall(r"\n\n\[0[123]/03\] Baixando:", out)) == esperado
+    assert "\n\n\n" not in out
     assert "capa Tidal" not in out
     assert "capa Apple" not in out
 

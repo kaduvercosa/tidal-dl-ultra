@@ -30,6 +30,18 @@ jobs:
       - name: Checkout do código
         uses: actions/checkout@v7
 
+      # mypy contra o mesmo ultra-core editável dos testes (SHA
+      # revisado do PR #137, renderer/pasta): sem isto o job tipava
+      # contra o núcleo publicado antigo e a ponte nova quebrava só
+      # aqui. Checkout raso, sem credenciais persistidas.
+      - name: Checkout do ultra-core editável
+        uses: actions/checkout@v7
+        with:
+          repository: kaduvercosa/ultra-core
+          ref: 4428d8b834ebc55c68bbe36de6c12b00beb2bd72
+          path: .ultra-core
+          persist-credentials: false
+
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
@@ -46,6 +58,9 @@ jobs:
       # py.typed (mesmo conjunto do extra dev-full).
       - name: Instala o projeto e as ferramentas
         run: python -m pip install -e ".[video,keyring]" mypy types-colorama types-tqdm "vulture>=2.11,<3"
+
+      - name: Usa o ultra-core editável
+        run: python -m pip install --no-deps -e ./.ultra-core
 
       # Bloqueia (desde 2026-12-20): mypy completo desde 2027-01-01 --
       # nenhum módulo em ignore_errors, zero `type: ignore` no pacote

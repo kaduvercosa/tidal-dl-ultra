@@ -162,9 +162,28 @@ def test_write_lyrics_layout_sem_unsynced_novo(tmp_path, criador, nome, layout):
         assert lidas["LYRICS-PT"] == [TRADUCAO]
 
 
+def _semear_cru(path, tags):
+    """Existente como veio de outro programa (mutagen cru).
+
+    O ``gravar_tags`` do núcleo novo filtra na escrita o que não se
+    grava mais (UNSYNCEDLYRICS novo, plana, word-sync no padrão, TTML
+    sem tradução) -- semear "existente" por ele fazia o existente nem
+    nascer. O estado prévio entra cru, como arquivo alheio.
+    """
+    if not tags:
+        return
+    from mutagen.flac import FLAC
+
+    audio = FLAC(path)
+    for chave, valor in tags.items():
+        audio[chave] = valor if isinstance(valor, list) else [str(valor)]
+    audio.save()
+
+
 def _flac_com(tmp_path, tags):
     path = flac_minimo(tmp_path / "a.flac")
     gravar_tags(path, {"TITLE": "Faixa", "ARTIST": "Artista", **tags}, vocabulario=vocabulario_tidal())
+    _semear_cru(path, tags)
     return path
 
 

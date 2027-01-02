@@ -4,7 +4,14 @@ Mesmo comando `organize` (alias `rename`) do qobuz-dl-ultra, adaptado aos
 formatos do tidal (FLAC/MP3/M4A) e aos nomes únicos do ultra-core: os
 destinos são calculados por ``ultra_core.biblioteca.nomes`` a partir das
 tags locais (lidas por ``ultra_core.tags.ler_tags``), sem rede e sem
-alterar áudio ou tags. Destinos já existentes nunca são sobrescritos;
+alterar áudio ou tags. A qualidade da pasta é a real sondada dos
+arquivos (cálculo central do ultra-core #137: uniforme
+``[FLAC 24/48]``; misto fica numa pasta só, com a etiqueta listando
+as qualidades reais distintas sondadas, sem prometer teto -- uma
+pasta só preserva álbum, ordem das faixas, capa e booklet juntos, e
+dividir por qualidade quebraria o álbum em pastas parciais, cada
+uma parecendo um álbum incompleto; pasta de álbum sem marcador 🅴
+da faixa). Destinos já existentes nunca são sobrescritos;
 conflito ou erro numa pasta bloqueia o álbum inteiro (nada de
 movimentação parcial). Relacionados da faixa (mesmo stem: ``.lrc``/``.ttml``,
 ``.txt``, ``.missing.txt``, ``.cue``, ``.log``, ``.nfo`` e capa da faixa,
@@ -68,10 +75,11 @@ from tidal_dl.auxiliares.marcador_explicito import (
 from tidal_dl.auxiliares.utils import sanitize_component
 from tidal_dl.tags.qualidade import (
     QualidadeReal,
-    agregar_qualidades,
+    agregar_qualidades_de_arquivos,
     sondar_qualidade,
     template_sem_vazios,
-    tier_da_qualidade,
+    valores_template_agregado,
+    valores_template_faixa,
 )
 
 logger = logging.getLogger(__name__)
@@ -271,9 +279,8 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
             )
         except ValueError:
             qualidade = QualidadeReal(formato="FLAC")
-    file_format = qualidade.formato or ""
-    bit_depth_text = str(qualidade.bits) if qualidade.bits else ""
-    sampling_rate = f"{qualidade.taxa_hz / 1000:g}" if qualidade.taxa_hz else ""
+    # Placeholders da faixa pelo cálculo central do núcleo (#137).
+    valores_qualidade = valores_template_faixa(qualidade)
 
     version = sem_marcadores(_first(tags, "VERSION", "ALBUM_VERSION"))
     media_type = _first(tags, "MEDIATYPE", "RELEASETYPE")
@@ -323,11 +330,7 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
         "barcode": barcode,
         "album_id": album_id,
         "album_url": _first(tags, "TIDAL_ALBUM_URL", "QOBUZ_ALBUM_URL", "ALBUM_URL"),
-        "format": file_format,
-        "bit_depth": bit_depth_text,
-        "sampling_rate": sampling_rate,
-        "quality_tag": qualidade.rotulo_pasta,
-        "quality": tier_da_qualidade(qualidade),
+        **valores_qualidade,
         # Pasta só com o 1º artista principal; arquivo/tags com todos.
         "_artista_pasta": _artista_principal_da_tag(tags, protegidos) or album_artist or track_artist,
         "_qualidade": qualidade,
@@ -364,6 +367,28 @@ def _album_root(source: str) -> str:
     return folder
 
 
+def _attrs_pasta_sem_marcador(attrs: dict[str, Any]) -> dict[str, Any]:
+    """Valores da pasta do álbum sem marcador da faixa.
+
+    Pasta de álbum não leva 🅴 (marcador é da faixa; ALBUM/ALBUMSORT
+    idem). O ``nome_pasta_album`` do núcleo novo infere marcador de
+    qualquer campo string -- ``track_title`` explícito de uma faixa
+    punha 🅴 só na pasta dela e o álbum bloqueava por destinos
+    diferentes. Aqui todo texto sai sem marcador e o estado explícito
+    da pasta é limpo; o nome da faixa continua com o dele.
+    """
+    pasta: dict[str, Any] = {}
+    for chave, valor in attrs.items():
+        if chave in ("explicit", "ExplicitFlag"):
+            pasta[chave] = False
+        elif isinstance(valor, str) and not chave.startswith("_"):
+            pasta[chave] = sem_marcadores(valor)
+        else:
+            pasta[chave] = valor
+    pasta["_evidencia_explicita"] = False
+    return pasta
+
+
 def _destination(
     root: str,
     source: str,
@@ -378,7 +403,7 @@ def _destination(
     separa as faixas em pastas diferentes nem rotula pela 1ª); o nome
     da faixa usa a qualidade real dela.
     """
-    pasta = attrs_pasta or attrs
+    pasta = _attrs_pasta_sem_marcador(attrs_pasta or attrs)
     album_dir = os.path.join(
         root,
         nome_pasta_album(pasta, template_sem_vazios(folder_format, pasta)),
@@ -823,10 +848,19 @@ def _plan_moves(
             metadados[source] = metadata_for_file(source, artists_with_comma)
         except Exception:
             metadados[source] = {}
+    arquivos_por_raiz: dict[str, list[str]] = {}
     for source in audio:
-        root_key = key(_album_root(source))
-        agregados.setdefault(root_key, []).append(metadados[source].get("_qualidade") or QualidadeReal())
-    agregados = {root_key: agregar_qualidades(qualidades) for root_key, qualidades in agregados.items()}
+        arquivos_por_raiz.setdefault(key(_album_root(source)), []).append(source)
+    # Agregado sondando os arquivos do disco (cálculo central #137),
+    # com o probe já feito na metadata (um parse por faixa; inclui o
+    # fallback de tags BIT_DEPTH/SAMPLING_RATE do FLAC sem probe).
+    agregados = {
+        root_key: agregar_qualidades_de_arquivos(
+            arquivos,
+            sondar=lambda caminho: metadados[caminho].get("_qualidade") or QualidadeReal(),
+        )
+        for root_key, arquivos in arquivos_por_raiz.items()
+    }
 
     for source in audio:
         root_key = key(_album_root(source))
@@ -835,26 +869,15 @@ def _plan_moves(
             if not attrs.get("track_title") or not attrs.get("album_title"):
                 raise ValueError("tags TITLE/ALBUM ausentes; não é seguro calcular o destino")
             agregado = agregados[root_key]
-            taxa = agregado.sampling_rate_khz
             attrs_pasta = {
                 **attrs,
+                # Qualidade da pasta pelo agregado real sondado
+                # (cálculo central #137; misto sem prometer a maior).
+                **valores_template_agregado(agregado),
                 # Pasta: {artist}/{album_artist} só o 1º principal.
                 "artist": attrs.get("_artista_pasta") or attrs.get("artist", ""),
                 "album_artist": attrs.get("_artista_pasta") or attrs.get("album_artist", ""),
                 "albumartist": attrs.get("_artista_pasta") or attrs.get("albumartist", ""),
-                "format": agregado.formato or ("ATMOS" if agregado.atmos else ""),
-                "bit_depth": agregado.bit_depth or "",
-                "sampling_rate": (
-                    int(taxa)
-                    if taxa is not None and float(taxa).is_integer()
-                    else (taxa if taxa is not None else "")
-                ),
-                "quality_tag": agregado.quality_tag,
-                "quality": (
-                    tier_da_qualidade(agregado.distintas[0])
-                    if agregado.uniforme
-                    else ("MIXED" if agregado.misto else "")
-                ),
             }
             destination, album_dir = _destination(
                 root,

@@ -1,11 +1,15 @@
 """Downloader do tidal-dl-ultra: álbuns, faixas, playlists e vídeos.
 
-Terminal (Fase 4 do núcleo compartilhado): a árvore de cada faixa é a do
-ultra-core, igual à do qobuz-dl-ultra -- sequencial com ramos ao vivo
-(``├─ Áudio transferido``, ``├─ Procurando letras``, ``├─ Letras``) e um
-único ``└─ Concluído``; paralelo com a largada ``Baixando:`` e o bloco
-atômico no fim (``Arquivo``/``Origem``/``Letras`` num ``└─`` só), sem
-emoji na árvore. Um índice só em toda exibição (árvore, barra paralela
+Terminal (renderer único do ultra-core #137): a árvore de cada faixa
+é a do núcleo, igual à do qobuz-dl-ultra -- sequencial com ramos ao
+vivo (``├─ Áudio transferido``, ``├─ Procurando letras``, ``├─
+Letras``) e um único ``└─ Concluído``; paralelo SEM ordenação de
+exibição: ``Baixando:``/``Concluído`` saem com flush à medida que
+acontecem (faixa travada não segura as outras), só a coerência da
+mesma faixa é garantida. Um branco entre o ``Concluído`` do Booklet
+e o primeiro ``Baixando``, nenhum branco interno/entre blocos, painel
+com um branco antes/depois e linha viva única após 5 s nomeando a
+espera -- tudo do renderer, sem espaçamento local. Sem emoji na árvore. Um índice só em toda exibição (árvore, barra paralela
 e resumo, pelo ``format_index`` do ultra-core, igual ao qobuz): álbum
 de 1 disco ``[01/03]`` (faixa/total do álbum), multi-disco ``[01.01]``
 (disco.faixa), faixa avulsa ``[03/12]`` com o total conhecido e
@@ -133,7 +137,8 @@ from tidal_dl.tags.qualidade import (
     qualidade_do_playback,
     rotulo_pedido,
     sondar_qualidade,
-    tier_da_qualidade,
+    valores_template_agregado,
+    valores_template_faixa,
 )
 from tidal_dl.tags.qualidade import (
     template_sem_vazios as _template_sem_vazios,
@@ -153,9 +158,14 @@ DownloadDirectoryUnavailableError: Optional[type[_ErroDestinoTipo]]
 prepare_download_directory: Optional[Callable[..., DownloadDirectory]]
 try:
     from ultra_core.auxiliares.destinos import (
-        DownloadDirectoryUnavailableError,
-        prepare_download_directory,
+        DownloadDirectoryUnavailableError as _ErroDestinoImportado,
     )
+    from ultra_core.auxiliares.destinos import (
+        prepare_download_directory as _prepare_importado,
+    )
+
+    DownloadDirectoryUnavailableError = _ErroDestinoImportado
+    prepare_download_directory = _prepare_importado
 except ImportError:
     DownloadDirectoryUnavailableError = None
     prepare_download_directory = None
@@ -3168,28 +3178,43 @@ class Downloader:
         # (_atualizar_qualidade_tracklist). Se o processo morrer no
         # meio, o booklet não mente.
         qualidade = f"pedida {rotulo_pedido(self.settings.quality)}"
-        # Saída nova é sempre 🅴 como último token, nunca [E] (o
-        # gerador do núcleo publicado ainda formata [E] a partir do
-        # bool): o marcador vai já canonicalizado no título e o bool
-        # vai desligado p/ não duplicar. [E]/🅴 legado no título é
-        # deduplicado/movido p/ o fim ou removido se limpo.
+        # Saída nova é sempre 🅴 como último token, nunca [E].
+        # Núcleo novo canonicaliza a partir do bool (título sem
+        # marcador + explicito real -> conteúdo com 🅴 final; título
+        # já com 🅴 e bool desligado teria o marcador removido).
+        # Núcleo publicado formata [E] a partir do bool: nele o
+        # marcador vai canonicalizado no título e o bool desligado.
+        try:
+            from ultra_core.explicito import titulo_com_marcador_explicito as _canon_core  # noqa: F401
+
+            _nucleo_canoniza = True
+        except Exception:
+            _nucleo_canoniza = False
+        if _nucleo_canoniza:
+            titulo_dados = sem_marcadores(album.full_title)
+            explicito_dados = bool(album.explicit)
+        else:
+            titulo_dados = titulo_exibicao_de(album)
+            explicito_dados = False
         dados = {
-            "titulo": titulo_exibicao_de(album),
+            "titulo": titulo_dados,
             "artista": album.album_artist or "Unknown Artist",
             "compositor": "N/A",
             "rotulo": album.label or "Independent",
             "genero": "Unknown Genre",
             "data_lancamento": album.release_date or "Unknown Date",
             "qualidade": qualidade,
-            "explicito": False,
+            "explicito": explicito_dados,
             "total_discos": album.number_of_volumes,
             "descricao": "",
             "faixas": [
                 {
                     "numero": track.track_number or indice,
                     "disco": track.volume_number,
-                    "titulo": titulo_exibicao_de(track),
-                    "explicito": False,
+                    "titulo": (
+                        sem_marcadores(track.full_title) if _nucleo_canoniza else titulo_exibicao_de(track)
+                    ),
+                    "explicito": bool(track.explicit) if _nucleo_canoniza else False,
                     "duracao": track.duration,
                     "artista": track.artist_names,
                     "creditos": [],
@@ -3206,7 +3231,7 @@ class Downloader:
             if gerou:
                 # O gerador nomeia pelo título canônico (com 🅴); o
                 # nome estável do booklet é o de _nome_booklet.
-                gerado = _tracklist.caminho_tracklist(pasta, titulo_exibicao_de(album), sanitize_component)
+                gerado = _tracklist.caminho_tracklist(pasta, titulo_dados, sanitize_component)
                 if gerado != caminho_booklet and os.path.isfile(gerado):
                     if os.path.lexists(caminho_booklet):
                         remove_quiet(gerado)
@@ -3501,22 +3526,11 @@ class Downloader:
                 ]
             )
         if agregado is not None:
-            taxa = agregado.sampling_rate_khz
-            values_qualidade = {
-                "format": agregado.formato or ("ATMOS" if agregado.atmos else ""),
-                "bit_depth": agregado.bit_depth or "",
-                "sampling_rate": (
-                    int(taxa)
-                    if taxa is not None and float(taxa).is_integer()
-                    else (taxa if taxa is not None else "")
-                ),
-                "quality_tag": agregado.quality_tag,
-                "quality": (
-                    tier_da_qualidade(agregado.distintas[0])
-                    if agregado.uniforme
-                    else ("MIXED" if agregado.misto else "")
-                ),
-            }
+            # Cálculo central do núcleo (#137): uniforme [FLAC 24/48],
+            # misto lista as distintas reais sem prometer a maior;
+            # agregado_qualidade vence quality_tag velho/teto no
+            # nome_pasta_album.
+            values_qualidade = valores_template_agregado(agregado)
         else:
             fmt, _depth, _rate = quality_fields(
                 album.audio_quality,
@@ -3614,7 +3628,6 @@ class Downloader:
         álbum p/ todas as faixas.
         """
         artista_arquivo = self._artista_principal_para_arquivo(track)
-        taxa = qualidade.taxa_hz / 1000 if qualidade and qualidade.taxa_hz else None
         values = {
             "track_number": track.track_number,
             "disc_number": track.volume_number,
@@ -3634,17 +3647,9 @@ class Downloader:
             "track_id": track.id,
             "isrc": track.isrc,
             "year": album.year,
-            "bit_depth": (qualidade.bits if qualidade else None) or "",
-            "sampling_rate": (
-                int(taxa)
-                if taxa is not None and float(taxa).is_integer()
-                else (taxa if taxa is not None else "")
-            ),
-            "format": (
-                "ATMOS" if qualidade and qualidade.atmos else (qualidade.formato if qualidade else "") or ""
-            ),
-            "quality_tag": qualidade.rotulo_pasta if qualidade else "",
-            "quality": tier_da_qualidade(qualidade),
+            # Placeholders pela qualidade real da faixa, cálculo
+            # central do núcleo (#137); sem qualidade, tudo vazio.
+            **valores_template_faixa(qualidade),
             "release_date": album.release_date,
         }
         template = (
@@ -4543,32 +4548,32 @@ class Downloader:
         # mostra disco.faixa). Quem chama com outro contexto (playlist)
         # passa o índice pronto.
         indice = indice or indice_da_faixa(track, album, total_tracks)
-        token_vista = ui.begin_track_view(parallel=self._parallel)
-        token_indice = ui.set_track_index(indice)
-        events.faixa_fase(
-            folder,
-            indice,
-            track.id,
-            titulo_exibicao_de(track),
-            "baixando",
-            lancamento_tipo=lancamento[0],
-            lancamento_id=lancamento[1],
-            posicao_geral=posicao_geral,
-            tipo_item="faixa",
-        )
-        if self.settings.progress_json:
-            emitir_progresso(
-                "faixa_iniciada",
-                track_id=track.id,
-                indice=indice,
-                titulo=titulo,
-                artista=track.artist_names,
+        # Renderer único (#137): vista com título p/ a viva de espera,
+        # paralelo sem ordenação/fila de exibição.
+        with ui.bloco_faixa(indice, paralelo=self._parallel, titulo=titulo) as faixa:
+            events.faixa_fase(
+                folder,
+                indice,
+                track.id,
+                titulo_exibicao_de(track),
+                "baixando",
+                lancamento_tipo=lancamento[0],
+                lancamento_id=lancamento[1],
+                posicao_geral=posicao_geral,
+                tipo_item="faixa",
             )
-        from tidal_dl.nucleo.diario import chave_segura
+            if self.settings.progress_json:
+                emitir_progresso(
+                    "faixa_iniciada",
+                    track_id=track.id,
+                    indice=indice,
+                    titulo=titulo,
+                    artista=track.artist_names,
+                )
+            from tidal_dl.nucleo.diario import chave_segura
 
-        chave_diario = chave_segura(track.id, getattr(track, "isrc", ""), album.id)
-        await self._diario_decisao_download(chave_diario)
-        try:
+            chave_diario = chave_segura(track.id, getattr(track, "isrc", ""), album.id)
+            await self._diario_decisao_download(chave_diario)
             result = await self._download_one_inner(
                 track,
                 album,
@@ -4614,8 +4619,8 @@ class Downloader:
                 # pedida. NÃO há ramo Capa (o qobuz não tem): a fonte da
                 # capa fica no COMMENT e o reuso é avisado uma vez só,
                 # fora da árvore.
-                ui.anotar_ramo("Qualidade", rotulo_qualidade_faixa(result))
-            ui.finish_track_view(titulo_fim, success=result.success)
+                faixa.anotar_ramo("Qualidade", rotulo_qualidade_faixa(result))
+            faixa.concluir(titulo_fim, sucesso=result.success)
             events.faixa(
                 folder,
                 indice,
@@ -4648,9 +4653,6 @@ class Downloader:
                     restantes=result.restantes or None,
                 )
             return result
-        finally:
-            ui.reset_track_index(token_indice)
-            ui.end_track_view(token_vista)
 
     async def _verificar_audio(self, caminho: str, label: str) -> bool:
         """``--verify-download``: decodifica o arquivo inteiro com ffmpeg.
@@ -6617,7 +6619,7 @@ class Downloader:
         colunas, rótulos em accent, itens resumidos com falhas e
         puladas todas, qualidade/diagnóstico em frase única e decimais
         com vírgula -- nada de nota em texto livre cinza. A qualidade
-        entregue é o agregado real do núcleo (``linhas_resumo``, com
+        entregue é o agregado real do núcleo (``linhas_arvore``, com
         codec e desconhecida explícita; existentes entram pelo probe
         do arquivo), o alvo só aparece com divergência real e o
         diagnóstico só com motivo de playback -- sem "até 192" e sem
@@ -6757,7 +6759,11 @@ class Downloader:
                     )
                 )
 
-        qualidade = agregado.linhas_resumo()
+        # Árvore indentada do núcleo (#137): misto desce por
+        # qualidade com contagem; uniforme é a linha única.
+        qualidade = (
+            agregado.linhas_arvore() if hasattr(agregado, "linhas_arvore") else agregado.linhas_resumo()
+        )
         # Diagnóstico em frase única, sem repetir grupo + exemplo igual;
         # o ajuste automático entra na mesma frase.
         frases = []
@@ -9639,24 +9645,22 @@ class Downloader:
         label = label or titulo_exibicao_de(video)
         if not label.startswith("[VIDEO] "):
             label = f"[VIDEO] {label}"
-        token_vista = ui.begin_track_view(parallel=self._parallel)
-        token_indice = ui.set_track_index(indice)
-        events.faixa_fase(
-            dest_dir,
-            indice,
-            video.id,
-            titulo_exibicao_de(video),
-            "baixando",
-            lancamento_tipo=lancamento[0],
-            lancamento_id=lancamento[1],
-            posicao_geral=posicao_geral,
-            tipo_item="video",
-        )
-        from tidal_dl.nucleo.diario import chave_segura
+        with ui.bloco_faixa(indice, paralelo=self._parallel, titulo=label) as faixa:
+            events.faixa_fase(
+                dest_dir,
+                indice,
+                video.id,
+                titulo_exibicao_de(video),
+                "baixando",
+                lancamento_tipo=lancamento[0],
+                lancamento_id=lancamento[1],
+                posicao_geral=posicao_geral,
+                tipo_item="video",
+            )
+            from tidal_dl.nucleo.diario import chave_segura
 
-        chave_diario = chave_segura("video", video.id, album.id if album else "")
-        await self._diario_decisao_download(chave_diario)
-        try:
+            chave_diario = chave_segura("video", video.id, album.id if album else "")
+            await self._diario_decisao_download(chave_diario)
             trava = self._video_locks.setdefault((os.path.abspath(dest_dir), str(video.id)), asyncio.Lock())
             async with trava:
                 result = await self._download_video_inner(
@@ -9672,7 +9676,7 @@ class Downloader:
                 )
             await self._diario_registrar_download(chave_diario, result)
             result.indice = indice
-            ui.finish_track_view(label, success=result.success)
+            faixa.concluir(label, sucesso=result.success)
             events.faixa(
                 dest_dir,
                 indice,
@@ -9687,9 +9691,6 @@ class Downloader:
                 tipo_item="video",
             )
             return result
-        finally:
-            ui.reset_track_index(token_indice)
-            ui.end_track_view(token_vista)
 
     async def _download_video_inner(
         self,

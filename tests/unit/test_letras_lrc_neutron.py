@@ -41,6 +41,24 @@ def _flac(caminho):
     return str(caminho)
 
 
+def _semear_cru(path, tags):
+    """Existente como veio de outro programa (mutagen cru).
+
+    O ``gravar_tags`` do núcleo novo filtra na escrita o que não se
+    grava mais (UNSYNCEDLYRICS novo, plana, word-sync no padrão, TTML
+    sem tradução) -- semear "existente" por ele fazia o existente nem
+    nascer. O estado prévio entra cru, como arquivo alheio.
+    """
+    if not tags:
+        return
+    from mutagen.flac import FLAC
+
+    audio = FLAC(path)
+    for chave, valor in tags.items():
+        audio[chave] = valor if isinstance(valor, list) else [str(valor)]
+    audio.save()
+
+
 class _BuscadorFalso:
     resultado = ly.ResultadoLetra()
     chamadas = 0
@@ -61,6 +79,7 @@ def _rodar(tmp_path, monkeypatch, *, existentes=None, force=False, settings=None
     tags = {"TITLE": "Faixa", "ARTIST": "Artista", "ALBUM": "Álbum", "ALBUMARTIST": "Artista"}
     tags.update(existentes or {})
     gravar_tags(path, tags, vocabulario=vocabulario_tidal())
+    _semear_cru(path, existentes or {})
     if sidecar is not None:
         (tmp_path / "a.lrc").write_text(sidecar, encoding="utf-8")
     _BuscadorFalso.chamadas = 0

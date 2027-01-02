@@ -76,6 +76,24 @@ def _args(tmp_path, **kw):
     return SimpleNamespace(**base)
 
 
+def _semear_cru(path, tags):
+    """Existente como veio de outro programa (mutagen cru).
+
+    O ``gravar_tags`` do núcleo novo filtra na escrita o que não se
+    grava mais (UNSYNCEDLYRICS novo, plana, word-sync no padrão, TTML
+    sem tradução) -- semear "existente" por ele fazia o existente nem
+    nascer. O estado prévio entra cru, como arquivo alheio.
+    """
+    if not tags:
+        return
+    from mutagen.flac import FLAC
+
+    audio = FLAC(path)
+    for chave, valor in tags.items():
+        audio[chave] = valor if isinstance(valor, list) else [str(valor)]
+    audio.save()
+
+
 def _rodar(tmp_path, monkeypatch, *, existentes=None, settings=None, nome="a.flac", **kw):
     path = _flac(tmp_path / nome)
     tags = {
@@ -88,6 +106,7 @@ def _rodar(tmp_path, monkeypatch, *, existentes=None, settings=None, nome="a.fla
     }
     tags.update(existentes or {})
     gravar_tags(path, tags, vocabulario=vocabulario_tidal())
+    _semear_cru(path, existentes or {})
     _BuscadorFalso.chamadas = []
     _BuscadorFalso.atraso = 0.0
     monkeypatch.setattr(lyrics_cmd.lyrics, "BuscadorLetras", _BuscadorFalso)

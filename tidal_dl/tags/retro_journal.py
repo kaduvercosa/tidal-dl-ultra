@@ -620,6 +620,97 @@ def _devolver_referencia_playlist(
     return "".join(linhas).encode("utf-8", "surrogateescape")
 
 
+_CAMPOS_VERBATIM_UNDO = frozenset(
+    {"TITLE", "TITLESORT", "ALBUM", "ALBUMSORT", "UNSYNCEDLYRICS", "LYRICS", "LYRICS_TTML"}
+)
+
+
+def _restaurar_verbatim(path: str, tags: dict[str, Any]) -> None:
+    """Devolve verbatim os campos que a escrita do núcleo canonicaliza.
+
+    Undo restaura, não corrige: TITLE ``Song`` com RATING=Explicit
+    voltava ``Song 🅴`` porque o ``gravar_tags`` do núcleo novo
+    canonicaliza o marcador a partir da evidência, e plano/TTML/
+    word-sync existentes eram filtrados na escrita. Depois da
+    restauração normal, estes campos voltam crus (mutagen), com o
+    valor de antes -- ou saem, se não existiam antes.
+    """
+    campos = {
+        chave: [str(v) for v in (valor if isinstance(valor, (list, tuple)) else [valor])]
+        for chave, valor in (tags or {}).items()
+        if str(chave).upper() in _CAMPOS_VERBATIM_UNDO or str(chave).upper().startswith("LYRICS-")
+    }
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        if ext == ".flac":
+            from mutagen.flac import FLAC
+
+            audio: Any = FLAC(path)
+            if audio.tags is None:
+                audio.add_tags()
+            for chave in list(audio.tags.keys()):
+                if chave.upper() in _CAMPOS_VERBATIM_UNDO or chave.upper().startswith("LYRICS-"):
+                    del audio.tags[chave]
+            for chave, valores in campos.items():
+                audio[chave.upper()] = valores
+            audio.save()
+        elif ext == ".mp3":
+            import mutagen.id3 as id3
+
+            try:
+                quadros = id3.ID3(path)
+            except id3.ID3NoHeaderError:
+                quadros = id3.ID3()
+            mapa = {"TITLE": "TIT2", "TITLESORT": "TSOT", "ALBUM": "TALB", "ALBUMSORT": "TSOA"}
+            for chave, fid in mapa.items():
+                quadros.delall(fid)
+                if chave in campos:
+                    quadros.add(getattr(id3, fid)(encoding=3, text=campos[chave]))
+            for quadro in list(quadros.getall("USLT")):
+                quadros.delall(quadro.HashKey)
+            for quadro in list(quadros.getall("TXXX")):
+                if str(getattr(quadro, "desc", "")).upper() in _CAMPOS_VERBATIM_UNDO or str(
+                    getattr(quadro, "desc", "")
+                ).upper().startswith("LYRICS-"):
+                    quadros.delall(quadro.HashKey)
+            if "LYRICS" in campos:
+                quadros.add(id3.USLT(encoding=3, lang="eng", desc="", text="\n".join(campos["LYRICS"])))
+            for chave, valores in campos.items():
+                if chave not in mapa and chave != "LYRICS":
+                    quadros.add(id3.TXXX(encoding=3, desc=chave.upper(), text=valores))
+            quadros.save(path)
+        elif ext in (".m4a", ".mp4"):
+            from mutagen.mp4 import MP4, MP4FreeForm
+
+            audio_mp4: Any = MP4(path)
+            if audio_mp4.tags is None:
+                audio_mp4.add_tags()
+            mapa = {
+                "TITLE": "©nam",
+                "TITLESORT": "sonm",
+                "ALBUM": "©alb",
+                "ALBUMSORT": "soal",
+                "LYRICS": "©lyr",
+            }
+            for chave, atomo in mapa.items():
+                audio_mp4.tags.pop(atomo, None)
+                if chave in campos:
+                    audio_mp4[atomo] = campos[chave]
+            for chave in list(audio_mp4.tags.keys()):
+                if str(chave).startswith("----:"):
+                    nome = str(chave).rsplit(":", 1)[-1].upper()
+                    if nome in _CAMPOS_VERBATIM_UNDO or nome.startswith("LYRICS-"):
+                        del audio_mp4.tags[chave]
+            for chave, valores in campos.items():
+                if chave not in mapa:
+                    audio_mp4[f"----:com.apple.iTunes:{chave.upper()}"] = [
+                        MP4FreeForm(v.encode("utf-8")) for v in valores
+                    ]
+            audio_mp4.save()
+    except Exception:
+        logger.debug("Sem restauração verbatim em %s", path, exc_info=True)
+
+
 def _restaurar(entrada: dict[str, Any]) -> None:
     from ultra_core.tags import OpcoesTags  # noqa: PLC0415
 
@@ -695,6 +786,7 @@ def _restaurar(entrada: dict[str, Any]) -> None:
     from tidal_dl.tags.comentario import restaurar_excedentes
 
     restaurar_excedentes(path, (entrada.get("tags") or {}).get("COMMENT"), aplicar_link_tags=False)
+    _restaurar_verbatim(path, entrada.get("tags") or {})
     for chave, extensao in (("lrc", ".lrc"), ("ttml", ".ttml")):
         sidecar = entrada.get(chave)
         if sidecar is None:

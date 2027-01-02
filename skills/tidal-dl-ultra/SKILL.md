@@ -111,9 +111,21 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   flag ≤72, comando da home ≤72, `description` ≤100, avisos de todos
   os modos curtos (motivo+ação), home/ajuda sem estourar 37 células;
   teto travado em `test_ajuda_inventario.py`, não afrouxar p/ texto novo.
+- **Renderer/pasta #137** (master não lançada): fachada `ui` consome
+  o renderer único do ultra-core (pin CI #137; núcleo antigo cai na
+  ponte): 1 branco Booklet→1º `Baixando`, nenhum entre blocos,
+  painel 1/1, paralelo sem ordenar (flush à medida que acontece,
+  coerência só da mesma faixa), viva única 5 s (demora local assume
+  o slot do núcleo), `tags` ordenado pelo `EmissorOrdenado` do
+  núcleo com viva rica local. Pasta pelo cálculo central
+  (`valores_template_*`/`agregar_qualidades_de_arquivos` em
+  `tags/qualidade.py`): `[FLAC 24/48]` uniforme, misto lista as
+  distintas sem prometer a maior, organize sonda o disco, pasta sem
+  🅴 da faixa. Undo verbatim do que a escrita canonicaliza.
 - **`tags` em streaming** (master não lançada; PyPI 0.6.1): bloco com
-  flush ao concluir cada arquivo, também com API, na ordem de
-  conclusão do `--max-workers` (emissão serializada, índice
+  flush na ordem certa por álbum/faixa (paralelo bufferiza quem
+  conclui fora de ordem; ordenação é só do `tags`, nunca do
+  download), também com API, índice
   `[03/16]`, sem posição no título), painel ÁLBUM/`SEM ID DO TIDAL`
   uma vez no primeiro item do grupo, cabeçalho com respiro 1/1, scan
   fora do loop, linha viva só após 5 s sem bloco

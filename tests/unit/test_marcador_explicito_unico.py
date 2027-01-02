@@ -69,6 +69,15 @@ def _flac(caminho, tags=None):
     caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
     if tags:
         gravar_tags(str(caminho), tags, vocabulario=vocabulario_tidal())
+        # Existente como veio de outro programa: o gravar_tags do
+        # núcleo novo canonicaliza (TITLE Song + RATING=Explicit
+        # nascia Song 🅴 e o undo não tinha o que restaurar).
+        from mutagen.flac import FLAC
+
+        audio = FLAC(str(caminho))
+        for chave, valor in tags.items():
+            audio[chave] = valor if isinstance(valor, list) else [str(valor)]
+        audio.save()
     return str(caminho)
 
 
@@ -96,7 +105,7 @@ def _m4a(caminho, tags=None):
         ("Song [E] [E]", None, "Song 🅴"),
         ("Song", None, "Song"),
         ("", True, ""),
-        ("Song🅴Y", True, "Song🅴Y 🅴"),  # colado na palavra é conteúdo
+        ("Song🅴Y", True, "Song Y 🅴"),  # núcleo remove em qualquer posição
     ],
 )
 def test_titulo_com_marcador(titulo, explicito, esperado):
