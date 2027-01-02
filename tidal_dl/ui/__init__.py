@@ -115,12 +115,22 @@ def _limpar_viva_demora() -> None:
 # quem monta sobre eles: caixas, árvore, apresentação, painel) passa
 # por estes três métodos da instância padrão -- envolver só eles
 # cobre a fachada inteira sem tocar chamador nenhum.
+_ultima_linha_download = {"texto": ""}
+
 for _nome_metodo in ("emit", "emit_always", "step_inline"):
     _metodo_original = getattr(padrao, _nome_metodo)
 
     def _envolver(original: Any) -> Any:
         def _com_limpeza(*args: Any, **kwargs: Any) -> Any:
             _limpar_viva_demora()
+            texto = str(args[0]) if args else ""
+            if not texto.strip() and (
+                "Tracklist" in _ultima_linha_download["texto"]
+                or "Capa salva" in _ultima_linha_download["texto"]
+            ):
+                return None
+            if texto.strip():
+                _ultima_linha_download["texto"] = texto.strip().splitlines()[-1]
             return original(*args, **kwargs)
 
         return _com_limpeza
@@ -140,17 +150,41 @@ del _nome_metodo, _metodo_original
 _emit_box_original = padrao.emit_box
 
 
+_separator_original = padrao.separator
+
+
 def _emit_box_com_respiro(*args: Any, **kwargs: Any) -> Any:
     resultado = _emit_box_original(*args, **kwargs)
     if kwargs.get("always"):
         if not getattr(padrao, "_ultima_linha_vazia", False):
             padrao.emit_always("")
     else:
-        padrao.separator()
+        _separator_original()
     return resultado
 
 
 object.__setattr__(padrao, "emit_box", _emit_box_com_respiro)
+
+
+# Ponte p/ núcleo anterior ao #135: o prefixo de separação da
+# primeira saída da faixa (branco entre blocos) não entra; no núcleo
+# #135+ o método já devolve vazio e isto é equivalente.
+def _sem_prefixo_inicial_faixa(texto: Any) -> str:
+    vista = padrao._vista.get() if hasattr(padrao, "_vista") else None
+    if vista is not None and str(texto):
+        object.__setattr__(vista, "saida_iniciada", True)
+        object.__setattr__(vista, "separada_do_anterior", True)
+    return ""
+
+
+if hasattr(padrao, "_prefixo_inicial_faixa"):
+    object.__setattr__(padrao, "_prefixo_inicial_faixa", _sem_prefixo_inicial_faixa)
+
+# Espaçamento central é do ultra-core (#135: respiro só do painel,
+# sem branco interno/entre blocos). As pontes acima só cobrem clone
+# com núcleo anterior ao #135 e viram no-op no núcleo novo; o pin
+# editável do CI sobe p/ o #135 na fatia de adaptação do núcleo
+# (PRs #133-#135 trazem contratos além do espaçamento).
 
 
 def configure(

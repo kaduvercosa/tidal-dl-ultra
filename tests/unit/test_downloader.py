@@ -98,8 +98,13 @@ def test_tags_sao_gravadas_no_arquivo_final_e_nao_no_temporario(tmp_path, monkey
     sc = Scenario(tmp_path, tracks=1, quality="LOSSLESS", lyrics=False)
     tagged = []
 
+    from tidal_dl import metadata
+
+    original = metadata.tag_file
+
     def fake_tag_file(path, tags, cover=None, settings=None, **_kw):
         tagged.append(path)
+        return original(path, tags, cover=cover, settings=settings, **_kw)
 
     monkeypatch.setattr("tidal_dl.metadata.tag_file", fake_tag_file)
     res = run(sc.downloader().download_album(10))
@@ -733,7 +738,8 @@ def test_fallback_lrclib_quando_tidal_nao_tem_letra(tmp_path, monkeypatch):
 
     sc.backend.handler = handler
     res = run(sc.downloader().download_album(10))
-    assert res.ok
+    # Plana de reforço é descartada (só-sincronizada): álbum parcial.
+    assert not res.ok and res.tracks[0].restantes == ["sem letra"]
     # confere que a letra de fallback foi de fato usada nas tags do FLAC (mutagen ausente:
     # o efeito observável aqui é indireto -- então validamos via chamada registrada)
     assert any(c[1] == "https://lrclib.net/api/get" for c in sc.backend.calls)
@@ -752,7 +758,7 @@ def test_sem_fallback_lrclib_quando_desligado(tmp_path):
 
     sc.backend.handler = handler
     res = run(sc.downloader().download_album(10))
-    assert res.ok
+    assert not res.ok and res.tracks[0].restantes == ["sem letra"]
     assert not any(c[1] == "https://lrclib.net/api/get" for c in sc.backend.calls)
 
 

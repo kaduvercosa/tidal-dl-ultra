@@ -177,6 +177,71 @@ FALTA_ORDENACAO = "ordenação desatualizada"
 # Tag essencial ausente/vazia (TITLE/ARTIST/ALBUM/...): existente não
 # prova completude; completa do modelo, sem rebaixar o áudio.
 FALTA_TAGS = "sem tags"
+# COMMENT técnico ausente/vazio: completa do modelo + probe do
+# arquivo (qualidade real), preservando nota/slots existentes.
+FALTA_COMMENT = "sem COMMENT"
+# Qualquer falta que permanece após a tentativa de completar mantém
+# faixa/álbum incompletos: letras, tags, capa, COMMENT, ordenação ou
+# arquivo. O marcador [INCOMPLETE] só sai com auditoria completa
+# provada; resumo/eventos dizem parcial, nunca "já existente" como
+# sucesso completo, e o retry refaz só a complementação.
+
+
+def _capa_preservada(capas_existentes: Sequence[bytes], candidata: Optional[bytes]) -> Optional[bytes]:
+    """Capa existente que deve ficar, ou None p/ usar a candidata.
+
+    Mesma política conservadora do retroativo ``tags``: candidata só
+    troca a embutida válida se tiver mais pixels que todas; não
+    quadrada não troca quadrada; dimensão ilegível de qualquer lado
+    preserva a atual. Vale também no ``--force``/upgrade: capa Apple
+    HQ já embutida não rebaixa p/ a menor do Tidal quando a busca
+    nova falha ou volta menor.
+    """
+    existentes = [capa for capa in capas_existentes if capa]
+    if not existentes:
+        return None
+    if not candidata:
+        return max(existentes, key=len)
+    try:
+        from ultra_core.tags import dimensoes_imagem, imagem_quadrada
+    except Exception:
+        return max(existentes, key=len)
+    dims_candidata = dimensoes_imagem(candidata)
+    if not dims_candidata:
+        return max(existentes, key=len)
+    areas: list[tuple[int, bytes]] = []
+    quadradas: list[tuple[int, bytes]] = []
+    for capa in existentes:
+        dims = dimensoes_imagem(capa)
+        if not dims:
+            return max(existentes, key=len)
+        areas.append((dims[0] * dims[1], capa))
+        if imagem_quadrada(dims, 0.03):
+            quadradas.append((dims[0] * dims[1], capa))
+    if quadradas and not imagem_quadrada(dims_candidata, 0.03):
+        return max(quadradas)[1]
+    if dims_candidata[0] * dims_candidata[1] > max(area for area, _capa in areas):
+        return None
+    return max(areas)[1]
+
+
+def _aplicar_desfecho_existente(
+    result: TrackResult, completadas: Sequence[str], restantes: Sequence[str]
+) -> None:
+    """Grava o desfecho da complementação no resultado da faixa.
+
+    Qualquer restante vira falha parcial: resumo, sentinela, eventos
+    e [INCOMPLETE] dizem a verdade e o retry refaz só a
+    complementação, sem rebaixar o áudio.
+    """
+    result.completadas = list(completadas)
+    result.restantes = list(restantes)
+    if restantes:
+        result.success = False
+        result.skipped = False
+        result.error = f"existente incompleto: {', '.join(restantes)}"
+
+
 # (chave, toggle --no-<nome>-tag) das tags essenciais do existente.
 _TAGS_ESSENCIAIS = (
     ("TITLE", "track_title"),
@@ -411,6 +476,12 @@ class TrackResult:
     number: str = ""  # número da faixa no disco (sentinela/retry)
     size_bytes: int = 0
     elapsed: float = 0.0
+    # Existente incompleto completado nesta rodada (capa/letra/tags/
+    # COMMENT/ordenação) e o que ainda falta depois da tentativa:
+    # resumo/eventos/JSON distinguem completada, já completa e falha
+    # em vez de chamar tudo de "já existente".
+    completadas: list[str] = field(default_factory=list)
+    restantes: list[str] = field(default_factory=list)
 
 
 _TIER_CURTO = {
@@ -443,6 +514,10 @@ class AlbumResult:
     # correção de qualidade do nome): ``pastas_destino`` os inclui e
     # a subpasta de disco de cada faixa colapsa neles.
     pastas_extras: list[str] = field(default_factory=list)
+    # Incompletudes do álbum inteiro (booklet/cover.jpg) provadas na
+    # auditoria final: sem elas provadas, o marcador não sai e o
+    # resultado é parcial mesmo com todas as faixas presentes.
+    incompletudes: list[str] = field(default_factory=list)
 
     @property
     def successful(self) -> int:
@@ -454,7 +529,7 @@ class AlbumResult:
 
     @property
     def ok(self) -> bool:
-        return self.skipped or (bool(self.tracks) and self.failed == 0)
+        return not self.incompletudes and (self.skipped or (bool(self.tracks) and self.failed == 0))
 
     @property
     def pastas_destino(self) -> list[str]:
@@ -492,8 +567,15 @@ def _resumo_evento(result: AlbumResult) -> dict:
         "total": len(result.tracks),
         "concluidas": result.successful,
         "puladas": sum(1 for t in result.tracks if t.skipped),
-        "falhas": result.failed,
-        "pendentes": 0,
+        # Existentes: completadas nesta rodada x já completas (sem
+        # completar nada e sem restante). Qualquer restante já entra
+        # em "falhas" (success=False); booklet/cover.jpg do álbum
+        # entram como pendência do lançamento, nunca sucesso completo.
+        "completadas": sum(1 for t in result.tracks if t.completadas),
+        "ja_completas": sum(1 for t in result.tracks if t.skipped and not t.completadas and not t.restantes),
+        "falhas": result.failed + len(result.incompletudes),
+        "pendentes": len(result.incompletudes),
+        "incompletudes": list(result.incompletudes),
     }
 
 
@@ -541,9 +623,16 @@ def _espelhar_qualidade(track: TrackResult, qualidade: QualidadeReal) -> None:
 
 
 def agregado_resultado(result: AlbumResult) -> AgregadoQualidade:
-    """Agregado das faixas de áudio concluídas (novas + existentes)."""
+    """Agregado das faixas de áudio concluídas (novas + existentes).
+
+    Existente cuja complementação essencial falhou continua sendo
+    áudio entregue na pasta: a qualidade real dela entra no agregado
+    (senão a tag da pasta sumia/mentia por uma falha de tags).
+    """
     return agregar_qualidades(
-        garantir_qualidade(track) for track in result.tracks if track.success and track.item_kind == "faixa"
+        garantir_qualidade(track)
+        for track in result.tracks
+        if track.item_kind == "faixa" and (track.success or (track.path and track.restantes))
     )
 
 
@@ -1071,11 +1160,22 @@ async def _executar_job(indice: int, job: Callable[[], Awaitable[Any]]) -> Any:
     return await job()
 
 
+# Marcador da pasta em qualquer caixa/espaçamento ("[incomplete]  X",
+# "[IN PROGRESS]X"): retomada reconhece a mesma pasta em vez de criar
+# outra ao lado e rebaixar o que já estava entregue (caso qobuz).
+_MARCADOR_PASTA_RE = re.compile(r"^\[\s*(IN\s+PROGRESS|INCOMPLETE)\s*\]\s*", re.IGNORECASE)
+
+
+def _marcador_pasta(nome: str) -> str:
+    """``incomplete``/``in_progress`` do marcador da pasta, ou ``""``."""
+    achado = _MARCADOR_PASTA_RE.match(nome)
+    if not achado:
+        return ""
+    return "in_progress" if "PROGRESS" in achado.group(1).upper() else "incomplete"
+
+
 def _sem_marcador_pasta(nome: str) -> str:
-    for prefixo in (MARK_IN_PROGRESS, MARK_INCOMPLETE):
-        if nome.startswith(prefixo):
-            return nome[len(prefixo) :]
-    return nome
+    return _MARCADOR_PASTA_RE.sub("", nome, count=1)
 
 
 def _staging_path(destination: str) -> str:
@@ -1303,6 +1403,7 @@ class Downloader:
         self._pasta_album_cache: dict[tuple, tuple[tuple, tuple[str, ...]]] = {}
         self._sentinela_cache: dict[str, tuple[tuple[int, int] | None, Any]] = {}
         self._identidade_cache: dict[str, tuple[tuple[int, int], str]] = {}
+        self._identidades_pasta_cache: dict[str, tuple[tuple[str, ...], dict[str, str]]] = {}
         self._indice_cache: dict[str, dict[str, str]] = {}
         self._indice_assinatura: dict[str, tuple[int, int] | None] = {}
         self._indice_sujo: dict[str, int] = {}
@@ -2796,6 +2897,19 @@ class Downloader:
             )
             if not cover_sol:
                 return False
+            if getattr(self.settings, "force_download", False) and os.path.isfile(destino):
+                # --force não rebaixa cover.jpg válido: só candidata
+                # superior troca a solta existente/personalizada.
+                def _ler_existente() -> bytes:
+                    try:
+                        with open(destino, "rb") as handle:
+                            return handle.read(MAX_COVER_BYTES + 1)
+                    except OSError:
+                        return b""
+
+                existente = await executores.rodar("scan", _ler_existente)
+                if existente and _capa_preservada([existente], cover_sol) is not None:
+                    return False
             try:
                 return await executores.rodar(
                     "escrita",
@@ -3170,6 +3284,13 @@ class Downloader:
             return None
         from ultra_core.auxiliares import tracklist as _tracklist
 
+        caminho = _tracklist.caminho_tracklist(pasta, self._nome_booklet(album), sanitize_component)
+        try:
+            with open(caminho, encoding="utf-8", errors="replace") as handle:
+                if "ALBUM LYRICS" in handle.read():
+                    return None
+        except OSError:
+            return None
         try:
             if _tracklist.anexar_letras(
                 pasta,
@@ -3188,6 +3309,66 @@ class Downloader:
         """Qualidade real + letras no booklet, numa ida ao executor."""
         self._atualizar_qualidade_tracklist(album, pasta, agregado)
         return self._anexar_letras_tracklist(album, pasta)
+
+    def _caminho_booklet(self, album: Album, pasta: str) -> str:
+        from ultra_core.auxiliares import tracklist as _tracklist
+
+        return _tracklist.caminho_tracklist(pasta, self._nome_booklet(album), sanitize_component)
+
+    def _incompletudes_album(self, album: Album, pasta: str) -> list[str]:
+        """Auditoria dos itens do álbum inteiro (capa solta/booklet).
+
+        Só o que a configuração pede: ``cover.jpg`` com
+        ``save_cover_file`` e booklet sem ``no_credits``. Existência
+        vazia não prova nada; booklet com letra sidecar na pasta
+        precisa trazer a seção de letras anexada. Sem prova, o
+        marcador [INCOMPLETE] fica/volta e o resumo é parcial.
+        """
+        incompletudes: list[str] = []
+
+        def _arquivo_com_conteudo(caminho: str) -> bool:
+            try:
+                return os.path.isfile(caminho) and os.path.getsize(caminho) > 0
+            except OSError:
+                return False
+
+        if self.settings.save_cover_file and not _arquivo_com_conteudo(os.path.join(pasta, "cover.jpg")):
+            incompletudes.append("sem cover.jpg")
+        if not getattr(self.settings, "no_credits", False):
+            booklet = self._caminho_booklet(album, pasta)
+            if not _arquivo_com_conteudo(booklet):
+                incompletudes.append("sem booklet")
+            else:
+                tem_sidecar = False
+                for _raiz, _dirs, arquivos in os.walk(pasta):
+                    if any(nome.lower().endswith((".lrc", ".ttml")) for nome in arquivos):
+                        tem_sidecar = True
+                        break
+                if tem_sidecar:
+                    try:
+                        with open(booklet, encoding="utf-8", errors="replace") as handle:
+                            conteudo = handle.read()
+                    except OSError:
+                        conteudo = ""
+                    if "ALBUM LYRICS" not in conteudo:
+                        incompletudes.append("booklet sem letras")
+        return incompletudes
+
+    def _completar_booklet_existente(
+        self, album: Album, tracks: list, pasta: str, agregado: AgregadoQualidade
+    ) -> Optional[str]:
+        """Gera/fecha o booklet que falta antes de auditar o marcador."""
+        if getattr(self.settings, "no_credits", False):
+            return None
+        booklet = self._caminho_booklet(album, pasta)
+        try:
+            if os.path.isfile(booklet) and os.path.getsize(booklet) == 0:
+                os.remove(booklet)
+        except OSError:
+            pass
+        if not os.path.isfile(booklet):
+            self._gerar_tracklist(album, tracks, pasta)
+        return self._fechar_tracklist(album, pasta, agregado)
 
     async def _report_faixa(
         self,
@@ -3509,6 +3690,7 @@ class Downloader:
             self._pasta_album_cache = {}
             self._sentinela_cache = {}
             self._identidade_cache = {}
+            self._identidades_pasta_cache = {}
             self._indice_cache = {}
             self._indice_assinatura = {}
             self._indice_sujo = {}
@@ -3547,6 +3729,7 @@ class Downloader:
         chave = os.path.abspath(pasta)
         with self._cache_lock:
             self._listdir_cache.pop(chave, None)
+            self._identidades_pasta_cache.pop(chave, None)
             pai = os.path.dirname(chave)
             self._listdir_cache.pop(pai, None)
             for chave_cache in list(self._pasta_album_cache):
@@ -3651,9 +3834,7 @@ class Downloader:
                     )
                 )
             )
-            marcador = (
-                0 if nome.startswith(MARK_INCOMPLETE) else 1 if nome.startswith(MARK_IN_PROGRESS) else 2
-            )
+            marcador = {"incomplete": 0, "in_progress": 1}.get(_marcador_pasta(nome), 2)
             return (0 if tem_faixa else 1, marcador, nome)
 
         candidatas.sort(key=prioridade)
@@ -3691,8 +3872,7 @@ class Downloader:
                 candidatas.append(caminho)
         return candidatas
 
-    @staticmethod
-    def _renomear_pasta(origem: str, destino: str) -> bool:
+    def _renomear_pasta(self, origem: str, destino: str) -> bool:
         """Renomeia a pasta sem sobrescrever destino existente.
 
         Destino existente não-vazio (outro álbum/faixas) nunca é
@@ -3716,7 +3896,58 @@ class Downloader:
         except OSError:
             logger.debug("Não renomeei %s -> %s", origem, destino, exc_info=True)
             return False
+        self._atualizar_m3u8_renomeacao(origem, destino)
         return True
+
+    def _atualizar_m3u8_renomeacao(self, origem: str, destino: str) -> None:
+        """Playlist .m3u8 que apontava p/ a pasta antiga acompanha.
+
+        Retomar/completar álbum renomeia [INCOMPLETE] -> nome limpo;
+        sem isto os links salvos na playlist quebram. Varre só a
+        vizinhança (raiz da biblioteca, profundidade curta).
+        """
+        folha_old = os.path.basename(origem.rstrip("/\\"))
+        folha_new = os.path.basename(destino.rstrip("/\\"))
+        if not folha_old or folha_old == folha_new:
+            return
+        raiz = str(getattr(self.settings, "directory", "") or "")
+        if not raiz or not os.path.isdir(raiz):
+            raiz = os.path.dirname(os.path.dirname(os.path.abspath(origem)))
+        for atual, dirs, arquivos in os.walk(raiz):
+            profundidade = os.path.relpath(atual, raiz).count(os.sep)
+            if profundidade >= 3:
+                dirs[:] = []
+            for nome in arquivos:
+                if not nome.lower().endswith(".m3u8"):
+                    continue
+                caminho = os.path.join(atual, nome)
+                try:
+                    with open(caminho, encoding="utf-8", errors="replace") as fh:
+                        texto = fh.read()
+                    # Linha a linha, resolvendo o caminho relativo
+                    # contra a pasta do .m3u8: só troca quem aponta
+                    # p/ ESTA pasta (mesmo nome sob outro artista e
+                    # álbum na raiz, sem pai no link, ficam certos).
+                    origem_abs = os.path.abspath(origem)
+                    linhas = []
+                    for linha in texto.splitlines(keepends=True):
+                        conteudo = linha.strip()
+                        if conteudo and not conteudo.startswith("#"):
+                            alvo = conteudo.replace("\\", "/")
+                            resolvido = os.path.abspath(os.path.join(atual, alvo))
+                            if os.path.dirname(resolvido) == origem_abs or resolvido.startswith(
+                                origem_abs + os.sep
+                            ):
+                                pos = linha.rfind(folha_old)
+                                if pos >= 0:
+                                    linha = linha[:pos] + folha_new + linha[pos + len(folha_old) :]
+                        linhas.append(linha)
+                    novo = "".join(linhas)
+                    if novo != texto:
+                        with open(caminho, "w", encoding="utf-8") as fh:
+                            fh.write(novo)
+                except OSError:
+                    continue
 
     def _agregado_pasta(self, pasta: str, resultados: list[TrackResult]) -> AgregadoQualidade:
         """Agregado das faixas baixadas + áudio que já morava na pasta.
@@ -3785,7 +4016,7 @@ class Downloader:
             destino = self.album_folder(album, agregado=agregado)
         # Pasta [INCOMPLETE] continua incompleta, só troca a qualidade.
         nome_atual = os.path.basename(pasta_atual.rstrip("/\\"))
-        if nome_atual.startswith(MARK_INCOMPLETE):
+        if _marcador_pasta(nome_atual) == "incomplete":
             pai, folha = os.path.split(destino)
             destino = os.path.join(pai, MARK_INCOMPLETE + folha)
         if os.path.abspath(destino) == os.path.abspath(pasta_atual):
@@ -4024,37 +4255,55 @@ class Downloader:
                     indice_mp4 = indice_mp4 if indice_mp4 is not None else self._indice_memoria(folder)
                     if indice_mp4.get(str(track_id)) == nome:
                         return caminho_real
-        # Nome com qualidade real ({quality_tag} etc.) só existe depois
-        # do probe: antes de baixar o nome calculado vem sem ela e não
-        # casa com o arquivo gravado. Com placeholder de qualidade no
-        # formato, a identidade (TIDALTRACKID) localiza o existente --
-        # sem prova de ID, nada é reutilizado.
-        try:
-            formato = str(getattr(self.settings, "track_format", "") or "") + str(
-                getattr(self.settings, "multiple_disc_track_format", "") or ""
-            )
-        except AttributeError:
-            formato = ""
-        if track_id is not None and any(
-            placeholder in formato
-            for placeholder in ("{quality_tag}", "{quality}", "{format}", "{bit_depth}", "{sampling_rate}")
-        ):
-            for nome in sorted(nomes):
-                if not nome.lower().endswith((".flac", ".m4a", ".mp4")):
-                    continue
-                caminho_real = os.path.join(folder, nome)
+        # Nome gravado pode não casar com o calculado de hoje
+        # ({quality_tag} só existe depois do probe, track_format
+        # mudou, renomeação manual): a identidade gravada
+        # (TIDALTRACKID, ou o índice do MP4 bruto) localiza o
+        # existente na pasta -- sem prova de ID, nada é reutilizado
+        # e nada duplica ao lado. Índice por pasta cacheado pela
+        # listagem: playlist grande não relê/stat cada arquivo por
+        # faixa (identidade individual também é cacheada).
+        if track_id is not None:
+            achado = self._existente_por_id(folder, nomes, str(track_id))
+            if achado:
+                return achado
+            indice_mp4 = indice_mp4 if indice_mp4 is not None else self._indice_memoria(folder)
+            nome_mp4 = indice_mp4.get(str(track_id))
+            if nome_mp4 and nome_mp4 in nomes:
+                caminho_mp4 = os.path.join(folder, nome_mp4)
                 try:
-                    if os.path.getsize(caminho_real) <= 0:
-                        continue
+                    if os.path.getsize(caminho_mp4) > 0:
+                        return caminho_mp4
                 except OSError:
-                    continue
-                if self._identidade(caminho_real) == str(track_id):
-                    return caminho_real
-                if nome.lower().endswith(".mp4"):
-                    indice_mp4 = indice_mp4 if indice_mp4 is not None else self._indice_memoria(folder)
-                    if indice_mp4.get(str(track_id)) == nome:
-                        return caminho_real
+                    pass
         return None
+
+    def _existente_por_id(self, folder: str, nomes: tuple[str, ...], track_id: str) -> Optional[str]:
+        """Arquivo da pasta cujo TIDALTRACKID gravado é ``track_id``."""
+        self._garantir_caches()
+        if not hasattr(self, "_identidades_pasta_cache"):
+            self._identidades_pasta_cache = {}
+        chave = os.path.abspath(folder)
+        with self._cache_lock:
+            guardado = self._identidades_pasta_cache.get(chave)
+        if guardado is not None and guardado[0] == nomes:
+            return guardado[1].get(track_id)
+        indice: dict[str, str] = {}
+        for nome in sorted(nomes):
+            if not nome.lower().endswith((".flac", ".m4a", ".mp4")):
+                continue
+            caminho_real = os.path.join(folder, nome)
+            try:
+                if os.path.getsize(caminho_real) <= 0:
+                    continue
+            except OSError:
+                continue
+            identidade = self._identidade(caminho_real)
+            if identidade:
+                indice.setdefault(identidade, caminho_real)
+        with self._cache_lock:
+            self._identidades_pasta_cache[chave] = (nomes, indice)
+        return indice.get(track_id)
 
     @staticmethod
     def _indice_faixas(folder: str) -> dict[str, str]:
@@ -4395,6 +4644,8 @@ class Downloader:
                     bytes=result.size_bytes,
                     erro=result.error or None,
                     caminho=result.path or None,
+                    completadas=result.completadas or None,
+                    restantes=result.restantes or None,
                 )
             return result
         finally:
@@ -4516,6 +4767,20 @@ class Downloader:
             if not valor or valor == "0":
                 _add(FALTA_TAGS)
                 break
+        # COMMENT técnico ausente também é incompletude (erro de
+        # letras/tags na rodada anterior deixava o arquivo sem ele
+        # -- ou só com a nota do dono -- e a retomada pulava como
+        # completo). Sem toggle p/ desligar o COMMENT no download:
+        # ele sempre nasce, com o slot de fonte.
+        comentario_existente = str(aberto.primeiro("COMMENT") or "")
+        try:
+            from tidal_dl.tags.comentario import valor_do_slot_comentario
+
+            tem_tecnico = bool(valor_do_slot_comentario(comentario_existente, "fonte"))
+        except Exception:
+            tem_tecnico = bool(comentario_existente.strip())
+        if not tem_tecnico:
+            _add(FALTA_COMMENT)
         if self.settings.embed_art and not aberto.capas:
             _add("sem capa embutida")
         if self.settings.lyrics:
@@ -4569,16 +4834,11 @@ class Downloader:
                             _add("tradução fora da principal")
                         elif alvo and base != alvo and not bilingue_efetivo:
                             _add("letra monolíngue")
-                        elif lyr.precisa_upgrade_idioma(
-                            idioma,
-                            bilingue=bilingue_efetivo,
-                            automatica=lyr.tem_marca_traducao_automatica(
-                                str(aberto.primeiro("COMMENT") or "")
-                            ),
-                            settings=self.settings,
-                        ):
-                            # es+en com alvo pt (ou alvo automática):
-                            # existente não prova completude.
+                        elif lyr.traducao_fora_do_alvo(idioma, bilingue=bilingue_efetivo, alvo=alvo):
+                            # es+en com alvo pt: não prova completude.
+                            # PT automática opt-in no alvo é completa;
+                            # virar humana é upgrade oportunista, não
+                            # falta que segure [INCOMPLETE] p/ sempre.
                             _add("tradução fora do idioma alvo")
                         if not getattr(
                             self.settings, "lyrics_word_sync", False
@@ -4619,13 +4879,21 @@ class Downloader:
                             _add("sincronização por palavra")
                         if rotulo == ".lrc" and sincronizado:
                             la = re.search(r"^\[la:([^\]]+)\]", conteudo, re.IGNORECASE | re.MULTILINE)
-                            if la and lyr.precisa_upgrade_idioma(
-                                la.group(1).strip(),
-                                bilingue="+" in la.group(1),
-                                automatica=lyr.tem_marca_traducao_automatica(conteudo),
-                                settings=self.settings,
-                            ):
-                                _add("tradução fora do idioma alvo")
+                            if la:
+                                idioma_lrc = la.group(1).strip()
+                                alvo_lrc = lyr.alvo_traducao(self.settings)
+                                base_lrc = idioma_lrc.lower().split("+")[0].split("-")[0]
+                                if (
+                                    alvo_lrc
+                                    and getattr(self.settings, "lyrics_fallback", True)
+                                    and (
+                                        lyr.traducao_fora_do_alvo(
+                                            idioma_lrc, bilingue="+" in idioma_lrc, alvo=alvo_lrc
+                                        )
+                                        or ("+" not in idioma_lrc and base_lrc != alvo_lrc)
+                                    )
+                                ):
+                                    _add("tradução fora do idioma alvo")
         return faltas
 
     async def _completar_existente(
@@ -4683,8 +4951,11 @@ class Downloader:
         quer_capa = "sem capa embutida" in faltas
         quer_ordenacao = FALTA_ORDENACAO in faltas
         quer_tags = FALTA_TAGS in faltas
-        quer_letra = any(f not in ("sem capa embutida", FALTA_ORDENACAO, FALTA_TAGS) for f in faltas)
-        if not quer_capa and not quer_letra and not quer_ordenacao and not quer_tags:
+        quer_comment = FALTA_COMMENT in faltas
+        quer_letra = any(
+            f not in ("sem capa embutida", FALTA_ORDENACAO, FALTA_TAGS, FALTA_COMMENT) for f in faltas
+        )
+        if not quer_capa and not quer_letra and not quer_ordenacao and not quer_tags and not quer_comment:
             return [], list(faltas)
 
         async def _buscar_capa() -> tuple:
@@ -4809,6 +5080,44 @@ class Downloader:
             bilingue_atual = str(aberto.primeiro("LYRICS_BILINGUAL") or "") in ("1", "true", "True")
             comentario_atual = list(aberto.tags.get("COMMENT") or [])
             marca_auto = lyr.tem_marca_traducao_automatica(" ".join(comentario_atual))
+            # COMMENT técnico que falta: mesmo montador do download,
+            # qualidade REAL do probe do arquivo (nunca o tier pedido),
+            # capa/letra que já estão no arquivo nomeadas como estão e
+            # mescla por slot sobre o existente (nota do dono fica).
+            comentario_novo = ""
+            if quer_comment:
+                try:
+                    from tidal_dl.tags.comentario import mesclar_comentario
+
+                    capa_existente = aberto.capas[0] if aberto.capas else None
+                    comentario_novo = mesclar_comentario(
+                        comentario_atual,
+                        metadata.comentario_tecnico(
+                            track,
+                            album,
+                            None,
+                            cover=capa_bytes or capa_existente,
+                            cover_size=self.settings.embedded_art_size if capa_bytes else None,
+                            cover_source=(
+                                capa_origem
+                                if capa_bytes
+                                else str(aberto.primeiro(metadata.COVER_SOURCE_TAG) or "")
+                                or COVER_SOURCE_TIDAL
+                            ),
+                            lyrics_synced=letra_atual if lyr.tem_sincronia(letra_atual) else "",
+                            lyrics_source=str(aberto.primeiro("LYRICS_SOURCE") or ""),
+                            lyrics_language=str(aberto.primeiro("LYRICS_LANG") or ""),
+                            lyrics_bilingual=bilingue_atual,
+                            lyrics_auto_translation=marca_auto,
+                            lyrics_ttml_embutido=bool(ttml_atual),
+                            qualidade_real=aberto.qualidade,
+                        ),
+                        servico="Tidal",
+                    )
+                except Exception:
+                    logger.debug("completar existente: COMMENT não montou", exc_info=True)
+                    comentario_novo = ""
+            comment_gravado = False
             if quer_capa:
                 if capa_bytes:
                     try:
@@ -4825,7 +5134,8 @@ class Downloader:
                             caminho,
                             {
                                 metadata.COVER_SOURCE_TAG: capa_origem or COVER_SOURCE_TIDAL,
-                                "COMMENT": atualizar_comentario(
+                                "COMMENT": comentario_novo
+                                or atualizar_comentario(
                                     comentario_atual,
                                     servico="Tidal",
                                     capa=capa_origem or COVER_SOURCE_TIDAL,
@@ -4843,25 +5153,35 @@ class Downloader:
                         completadas.append("capa")
                         sort_gravado = bool(plano_sort or remover_sort)
                         tags_gravadas = bool(novas_tags)
+                        comment_gravado = bool(comentario_novo)
                     except Exception:
                         logger.debug("completar existente: capa não gravou", exc_info=True)
-            if (plano_sort or remover_sort or novas_tags) and not (sort_gravado and tags_gravadas):
+            if (plano_sort or remover_sort or novas_tags or comentario_novo) and not (
+                sort_gravado and tags_gravadas and (comment_gravado or not comentario_novo)
+            ):
                 try:
                     from ultra_core.tags import OpcoesTags
 
                     metadata.gravar_tags_com_ordenacao(
                         caminho,
-                        {**novas_tags, **plano_sort},
+                        {
+                            **novas_tags,
+                            **plano_sort,
+                            **({"COMMENT": comentario_novo} if comentario_novo else {}),
+                        },
                         capa=None,
                         opcoes=OpcoesTags(remover_chaves=remover_sort, aplicar_link_tags=False),
                         vocabulario=metadata.vocabulario_tidal(),
                     )
                     sort_gravado = True
                     tags_gravadas = bool(novas_tags)
+                    comment_gravado = bool(comentario_novo)
                 except Exception:
                     logger.debug("completar existente: ordenação não gravou", exc_info=True)
             if tags_gravadas:
                 completadas.append("tags")
+            if comment_gravado:
+                completadas.append("COMMENT")
             if sort_gravado and (plano_sort or remover_sort):
                 completadas.append("ordenação")
             if quer_letra:
@@ -5161,10 +5481,17 @@ class Downloader:
                 return True
         return False
 
-    async def _completar_existentes_album(self, album: Album, tracks: list, pasta: str) -> list[str]:
-        """Completa capa/letra das faixas existentes do álbum (banco).
+    async def _completar_existentes_album(
+        self, album: Album, tracks: list, pasta: str
+    ) -> list[tuple[Track, str, list[str], list[str]]]:
+        """Completa capa/letra/tags/COMMENT das existentes do álbum.
 
-        Devolve linhas concisas só das que estavam incompletas.
+        Devolve ``(faixa, caminho, completadas, restantes)`` só das
+        que estavam incompletas, na ordem do álbum (o paralelo
+        completa em qualquer ordem, o desfecho sai ordenado e com o
+        índice de cada faixa). Arquivo que o banco/sentinela dizia
+        pronto mas sumiu do disco entra como restante essencial
+        ``sem arquivo`` -- nunca como já completa.
         """
         multi = album.number_of_volumes > 1
         alvos = []
@@ -5177,6 +5504,8 @@ class Downloader:
                 faltas = self._faltas_existente(caminho, track, album)
                 if faltas:
                     alvos.append((track, caminho, faltas))
+            else:
+                alvos.append((track, "", ["sem arquivo"]))
         if not alvos:
             return []
         # O álbum pode ter milhares de faixas; crie no máximo um lote
@@ -5189,30 +5518,46 @@ class Downloader:
             async with sem_completar:
                 return await self._completar_existente(track, album, caminho, faltas)
 
-        desfechos: list[Any] = []
+        desfechos: list[tuple[Track, str, list[str], list[str]]] = []
         for inicio in range(0, len(alvos), limite_lote):
             lote = alvos[inicio : inicio + limite_lote]
-            resultados = await asyncio.gather(
-                *(completar(track, caminho, faltas) for track, caminho, faltas in lote),
+            resultados: list[Any] = await asyncio.gather(
+                *(
+                    completar(track, caminho, faltas)
+                    if caminho
+                    else asyncio.sleep(0, result=([], list(faltas)))
+                    for track, caminho, faltas in lote
+                ),
                 return_exceptions=True,
             )
             erro = next((resultado for resultado in resultados if isinstance(resultado, BaseException)), None)
             if erro is not None:
                 raise erro
-            desfechos.extend(resultados)
+            for (track, caminho, _faltas), (completadas, restantes) in zip(lote, resultados, strict=True):
+                desfechos.append((track, caminho, list(completadas), list(restantes)))
+        return desfechos
+
+    @staticmethod
+    def _linhas_completude(
+        album: Album,
+        total_faixas: int,
+        desfechos: Sequence[tuple[Track, str, list[str], list[str]]],
+    ) -> list[str]:
+        """Linhas concisas do desfecho, índice + ordem do álbum."""
         linhas = []
-        for (track, _caminho, faltas), (completadas, restantes) in zip(alvos, desfechos, strict=True):
+        for track, _caminho, completadas, restantes in desfechos:
+            indice = indice_da_faixa(track, album, total_faixas)
+            nome = f"[{indice}] {titulo_exibicao_de(track)}" if indice else titulo_exibicao_de(track)
             if completadas and not restantes:
-                linhas.append(f"{titulo_exibicao_de(track)}: completado {' + '.join(completadas)}")
+                linhas.append(f"{nome}: completado {' + '.join(completadas)}")
             elif completadas:
                 linhas.append(
-                    f"{titulo_exibicao_de(track)}: completado {' + '.join(completadas)}"
-                    f" · ainda falta {', '.join(restantes)}"
+                    f"{nome}: completado {' + '.join(completadas)} · ainda falta {', '.join(restantes)}"
                 )
             elif not restantes:
-                linhas.append(f"{titulo_exibicao_de(track)}: completado")
+                linhas.append(f"{nome}: completado")
             else:
-                linhas.append(f"{titulo_exibicao_de(track)}: incompleto {', '.join(restantes or faltas)}")
+                linhas.append(f"{nome}: incompleto {', '.join(restantes)}")
         return linhas
 
     async def _download_one_inner(
@@ -5337,6 +5682,7 @@ class Downloader:
                             ui.detail("└─ Estado  completado")
                         else:
                             ui.detail(f"└─ Estado  existente incompleto: {', '.join(restantes or faltas)}")
+                        _aplicar_desfecho_existente(result, completadas, restantes)
                     if renomear_qualidade:
                         result.path = self._renomear_faixa_qualidade(track, album, found, qualidade_existente)
                     return result
@@ -5413,7 +5759,7 @@ class Downloader:
                     qualidade_existente = garantir_qualidade(result)
                     faltas = self._faltas_existente(existente_upgrade, track, album)
                     if faltas:
-                        await self._completar_existente(
+                        completadas, restantes = await self._completar_existente(
                             track,
                             album,
                             existente_upgrade,
@@ -5422,6 +5768,7 @@ class Downloader:
                             cover=cover,
                             cover_source=cover_source,
                         )
+                        _aplicar_desfecho_existente(result, completadas, restantes)
                     if renomear_qualidade:
                         result.path = self._renomear_faixa_qualidade(
                             track, album, existente_upgrade, qualidade_existente
@@ -5526,19 +5873,31 @@ class Downloader:
                 ui.search(f"Procurando letras: {label}")
                 # Resultado do prefetch lançado junto com o download;
                 # as linhas da árvore saem aqui, na mesma ordem de antes.
-                resultado = await letra_task if letra_task is not None else None
-                if resultado is None:  # pragma: no cover - prefetch sempre lançado
-                    data = await self.api.get_lyrics(track.id)
-                    resultado = await self._letras.buscar(
-                        resposta_tidal=data,
-                        artist=track.artist_names,
-                        title=track.title,
-                        album=album.full_title,
-                        isrc=track.isrc,
-                        duration=track.duration,
-                        fallback=self.settings.lyrics_fallback,
-                        upc=getattr(album, "upc", "") or "",
-                    )
+                # Erro da cascata de letras (ex.: contrato de clone
+                # desencontrado) não derruba o áudio já baixado nem
+                # vira concluído: publica sem letra, a auditoria
+                # final marca ``sem letra``/parcial e [INCOMPLETE] fica.
+                try:
+                    resultado = await letra_task if letra_task is not None else None
+                    if resultado is None:  # pragma: no cover - prefetch sempre lançado
+                        data = await self.api.get_lyrics(track.id)
+                        resultado = await self._letras.buscar(
+                            resposta_tidal=data,
+                            artist=track.artist_names,
+                            title=track.title,
+                            album=album.full_title,
+                            isrc=track.isrc,
+                            duration=track.duration,
+                            fallback=self.settings.lyrics_fallback,
+                            upc=getattr(album, "upc", "") or "",
+                        )
+                except FATAL:
+                    raise
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.debug("letra indisponível no download", exc_info=True)
+                    resultado = lyr.ResultadoLetra()
                 lyrics_plain, lrc, lyrics_source = (
                     resultado.plain,
                     resultado.lrc,
@@ -5715,69 +6074,94 @@ class Downloader:
             if numeracao_tarefa is not None:
                 numero_continuo, total_tag = await asyncio.shield(numeracao_tarefa)
             tags_originais: dict[str, Any] = {}
+            if existente_forcado and self.settings.embed_art:
+                # Capa embutida válida não rebaixa no --force/upgrade:
+                # candidata menor/ilegível preserva a existente (com a
+                # origem dela); só candidata superior troca.
+                try:
+                    capas = await executores.rodar("scan", metadata.capas_embutidas, existente_forcado)
+                    preservada = _capa_preservada(capas, cover)
+                    if preservada is not None:
+                        from ultra_core.tags import ler_tags as _ler_tags_capa
+
+                        tags_capa = await executores.rodar("scan", _ler_tags_capa, existente_forcado)
+                        cover = preservada
+                        cover_source = next(
+                            (str(v) for v in tags_capa.get(metadata.COVER_SOURCE_TAG, []) if str(v).strip()),
+                            cover_source or COVER_SOURCE_TIDAL,
+                        )
+                except Exception:
+                    logger.debug("Falha ao preservar capa existente", exc_info=True)
             if existente_upgrade:
-                # Upgrade não é --force: tags/capa do original
-                # acompanham o substituto (personalizado fica).
+                # Upgrade não é --force: tags do original acompanham o
+                # substituto (personalizado fica).
                 try:
                     from ultra_core.tags import ler_tags as _ler_tags_originais
 
                     tags_originais = await executores.rodar("scan", _ler_tags_originais, existente_upgrade)
-                    if not cover and self.settings.embed_art:
-                        capas = await executores.rodar("scan", metadata.capas_embutidas, existente_upgrade)
-                        if capas:
-                            cover = capas[0]
-                            cover_source = next(
-                                (
-                                    str(v)
-                                    for v in tags_originais.get(metadata.COVER_SOURCE_TAG, [])
-                                    if str(v).strip()
-                                ),
-                                cover_source or COVER_SOURCE_TIDAL,
-                            )
                 except Exception:
                     logger.debug("Falha ao ler tags do original p/ upgrade", exc_info=True)
-            _bilingue_original = next(iter(tags_originais.get("LYRICS_BILINGUAL", [])), "") in (
-                "1",
-                "true",
-                "True",
-            )
-            if existente_forcado and (
-                not (lrc or lyrics_plain or lyrics_ttml)
-                or (existente_upgrade and _bilingue_original and not lyrics_bilingual)
-            ):
-                # --force sem letra nova válida (e upgrade cuja busca
-                # voltou monolíngue sobre bilíngue existente): a
-                # embutida existente acompanha (vazio nunca apaga,
-                # tradução não sai por monolíngue).
+            if existente_forcado:
+                # --force/upgrade nunca rebaixa a hierarquia: PT
+                # humana/automática opt-in existente não sai por EN
+                # humana nem monolíngue; sem letra nova válida, a
+                # embutida acompanha (vazio nunca apaga).
                 try:
                     from ultra_core.tags import ler_tags as _ler_tags_existentes
 
                     _tags_existentes = await executores.rodar("scan", _ler_tags_existentes, existente_forcado)
                     _principal = next((v for v in _tags_existentes.get("LYRICS", []) if str(v).strip()), "")
                     if _principal:
-                        lrc = _principal if lyr.tem_sincronia(_principal) else None
-                        lyrics_plain = "" if lrc else _principal
-                        lyrics_source = next(
-                            (v for v in _tags_existentes.get("LYRICS_SOURCE", []) if str(v).strip()),
-                            lyrics_source,
-                        )
-                        lyrics_language = next(
+                        _idioma_existente = next(
                             (v for v in _tags_existentes.get("LYRICS_LANG", []) if str(v).strip()),
+                            "",
+                        )
+                        _bilingue_existente = next(
+                            iter(_tags_existentes.get("LYRICS_BILINGUAL", [])), ""
+                        ) in ("1", "true", "True") or any(
+                            str(chave).upper().startswith("LYRICS-") and str(chave).upper() != "LYRICS-TTML"
+                            for chave in _tags_existentes
+                        )
+                        _auto_existente = lyr.tem_marca_traducao_automatica(
+                            " ".join(str(v) for v in _tags_existentes.get("COMMENT", []))
+                        )
+                        _alvo = lyr.alvo_traducao(self.settings)
+                        _opt_in = bool(getattr(self.settings, "lyrics_auto_translation", False))
+                        _nivel_existente = lyr.nivel_traducao(
+                            _idioma_existente,
+                            bilingue=_bilingue_existente,
+                            automatica=_auto_existente,
+                            alvo=_alvo,
+                            automatica_opt_in=_opt_in,
+                        )
+                        _nivel_nova = lyr.nivel_traducao(
                             lyrics_language,
+                            bilingue=lyrics_bilingual,
+                            automatica=lyrics_auto_translation,
+                            alvo=_alvo,
+                            automatica_opt_in=_opt_in,
                         )
-                        lyrics_bilingual = next(iter(_tags_existentes.get("LYRICS_BILINGUAL", [])), "") in (
-                            "1",
-                            "true",
-                            "True",
-                        )
-                        lyrics_ttml = next(
-                            (v for v in _tags_existentes.get("LYRICS_TTML", []) if str(v).strip()), ""
-                        )
-                        for _chave, _valores in _tags_existentes.items():
-                            if str(_chave).upper().startswith("LYRICS-") and _valores:
-                                lyrics_campo = str(_chave).upper()
-                                lyrics_texto_traducao = str(_valores[0])
-                                break
+                        if not (lrc or lyrics_plain or lyrics_ttml) or _nivel_existente > _nivel_nova:
+                            lrc = _principal if lyr.tem_sincronia(_principal) else None
+                            lyrics_plain = "" if lrc else _principal
+                            lyrics_source = next(
+                                (v for v in _tags_existentes.get("LYRICS_SOURCE", []) if str(v).strip()),
+                                lyrics_source,
+                            )
+                            lyrics_language = _idioma_existente or lyrics_language
+                            lyrics_bilingual = _bilingue_existente
+                            lyrics_auto_translation = _auto_existente
+                            lyrics_ttml = next(
+                                (v for v in _tags_existentes.get("LYRICS_TTML", []) if str(v).strip()),
+                                "",
+                            )
+                            lyrics_campo = ""
+                            lyrics_texto_traducao = ""
+                            for _chave, _valores in _tags_existentes.items():
+                                if str(_chave).upper().startswith("LYRICS-") and _valores:
+                                    lyrics_campo = str(_chave).upper()
+                                    lyrics_texto_traducao = str(_valores[0])
+                                    break
                 except Exception:
                     logger.debug("Falha ao preservar letra existente no --force", exc_info=True)
             embutir_lrc = bool(destinos_letra and destinos_letra.lrc_embutida)
@@ -5868,6 +6252,15 @@ class Downloader:
                                 and not str(chave).upper().startswith("LYRICS")
                                 and not str(chave).upper().endswith("_URL")
                             }
+                            # Sort exato acompanha o título/álbum
+                            # preservado, nunca o modelo: senão a
+                            # auditoria final acusa ordenação velha.
+                            for visivel, sort in (
+                                ("TITLE", "TITLESORT"),
+                                ("ALBUM", "ALBUMSORT"),
+                            ):
+                                if preservadas.get(visivel):
+                                    preservadas[sort] = preservadas[visivel]
                             if preservadas:
                                 metadata.gravar_tags_com_ordenacao(
                                     audio_staging,
@@ -5883,10 +6276,18 @@ class Downloader:
                     try:
                         # .lrc do qobuz/núcleo: cabeçalho [by:]/[la:] e
                         # marcas normalizadas (a tag guarda o texto da fonte).
+                        from tidal_dl.letras.layout import juntar_principal
+
+                        lrc_arquivo = lrc
+                        if lyrics_texto_traducao and not lyr.principal_bilingue_intercalada(lrc):
+                            lrc_arquivo = juntar_principal(lrc, lyrics_texto_traducao) or lrc
                         with open(staged_lrc, "w", encoding="utf-8") as fh:
                             fh.write(
                                 lyr.conteudo_arquivo_lrc(
-                                    lrc, lyrics_source, lyrics_language, lyrics_auto_translation
+                                    lrc_arquivo,
+                                    lyrics_source,
+                                    lyrics_language,
+                                    lyrics_auto_translation,
                                 )
                             )
                     except OSError as exc:
@@ -5925,6 +6326,18 @@ class Downloader:
                     result.success = result.skipped = True
                     result.path = existente_upgrade
                     garantir_qualidade(result)
+                    faltas = self._faltas_existente(existente_upgrade, track, album)
+                    if faltas:
+                        completadas, restantes = await self._completar_existente(
+                            track,
+                            album,
+                            existente_upgrade,
+                            faltas,
+                            capa_tarefa=capa_tarefa,
+                            cover=cover,
+                            cover_source=cover_source,
+                        )
+                        _aplicar_desfecho_existente(result, completadas, restantes)
                     return result
 
             # Sidecar reservado p/ letra nova que a preservação
@@ -6097,13 +6510,47 @@ class Downloader:
         parent, leaf = os.path.split(final_dir.rstrip("/\\"))
         return os.path.join(parent, MARK_IN_PROGRESS + leaf), os.path.join(parent, MARK_INCOMPLETE + leaf)
 
-    def _prepare_workdir(self, final_dir: str) -> str:
-        progress_dir, incomplete = self._variants(final_dir)
-        for old in (progress_dir, incomplete, final_dir):
-            if os.path.isdir(old):
-                if old != progress_dir:
-                    os.replace(old, progress_dir)
-                return progress_dir
+    def _pastas_variantes(self, final_dir: str) -> list[str]:
+        """Pastas irmãs do álbum: final e marcadores em qualquer caixa.
+
+        ``[incomplete]  X`` é a mesma retomada que ``[INCOMPLETE] X``:
+        sem reconhecer a variante, a rodada criava pasta nova ao lado
+        e rebaixava o que já estava entregue. Ordem: incompleta,
+        em progresso, final (a incompleta é a retomada; a limpa ao
+        lado não é mesclada nem apagada).
+        """
+        pai, folha = os.path.split(final_dir.rstrip("/\\"))
+        folha_limpa = _sem_marcador_pasta(folha)
+        achadas: list[tuple[int, str]] = []
+        for nome in self._nomes_pasta(pai):
+            if _sem_marcador_pasta(nome) != folha_limpa:
+                continue
+            caminho = os.path.join(pai, nome)
+            if not os.path.isdir(caminho):
+                continue
+            prioridade = {"incomplete": 0, "in_progress": 1}.get(_marcador_pasta(nome), 2)
+            achadas.append((prioridade, caminho))
+        return [caminho for _prioridade, caminho in sorted(achadas)]
+
+    def _prepare_workdir(self, final_dir: str, album_id: Any = None) -> str:
+        progress_dir, _incomplete = self._variants(final_dir)
+        for old in self._pastas_variantes(final_dir):
+            # Variante cuja sentinela prova outro álbum/serviço não é
+            # retomada deste: não move nem sobrescreve a sentinela
+            # alheia (biblioteca mista, mesmo nome de pasta).
+            payload = sentinel.read_sentinel(old)
+            if payload and (
+                payload.get("source") != "tidal"
+                or (album_id is not None and str(payload.get("album_id") or "") not in ("", str(album_id)))
+            ):
+                continue
+            if os.path.abspath(old) != os.path.abspath(progress_dir):
+                if os.path.isdir(progress_dir):
+                    # Progresso exato já existe (outra retomada): não
+                    # sobrescrever nem mesclar pastas distintas.
+                    continue
+                os.replace(old, progress_dir)
+            return progress_dir
         os.makedirs(progress_dir, exist_ok=True)
         return progress_dir
 
@@ -6203,6 +6650,16 @@ class Downloader:
         videos_album = [track for track in result.tracks if track.item_kind == "vídeo"]
         marcar_videos = bool(videos_album) and kind in ("ÁLBUM", "MIX")
 
+        # Motivo repetido agrega uma vez no diagnóstico; item fica
+        # só título/índice, sem repetir a mesma frase por faixa.
+        from collections import Counter
+
+        motivos_falha = Counter(
+            track.error or "falhou" for track in result.tracks if not track.success and not track.skipped
+        )
+        motivos_restantes = Counter(
+            ", ".join(track.restantes) for track in result.tracks if track.skipped and track.restantes
+        )
         itens: list[ui.ItemResumo] = []
         for track in result.tracks:
             # Índice pronto por item (o mesmo da árvore/barra): 1 disco
@@ -6215,7 +6672,21 @@ class Downloader:
                 else ""
             )
             if track.skipped:
-                detalhe = "já existente"
+                if track.completadas and not track.restantes:
+                    detalhe = f"completado {' + '.join(track.completadas)}"
+                elif track.completadas:
+                    detalhe = (
+                        f"completado {' + '.join(track.completadas)}"
+                        f" · ainda falta {', '.join(track.restantes)}"
+                    )
+                elif track.restantes:
+                    detalhe = (
+                        "já existente · incompleto"
+                        if motivos_restantes[", ".join(track.restantes)] > 1
+                        else f"já existente · incompleto: {', '.join(track.restantes)}"
+                    )
+                else:
+                    detalhe = "já existente"
                 if track.item_kind == "faixa":
                     detalhe += f" · {rotulo_qualidade_faixa(track)}"
                 itens.append(
@@ -6280,7 +6751,9 @@ class Downloader:
                         ),
                         status="falha",
                         indice=indice,
-                        detalhe=track.error or "falhou",
+                        detalhe=(
+                            "" if motivos_falha[track.error or "falhou"] > 1 else track.error or "falhou"
+                        ),
                     )
                 )
 
@@ -6295,6 +6768,12 @@ class Downloader:
             if example != group:
                 frase += f" -- {example}"
             frases.append(frase)
+        for motivo, count in motivos_falha.items():
+            if count > 1:
+                frases.append(f"{count} faixas: {motivo}")
+        for motivo, count in motivos_restantes.items():
+            if count > 1:
+                frases.append(f"{count} existentes incompletas: {motivo}")
         diagnostico = "; ".join(frases)
 
         rotulo = {
@@ -6312,19 +6791,31 @@ class Downloader:
         # (desenho do qobuz): itens de faixa e vídeo juntos, com
         # [VIDEO] no título, qualidade real das faixas e contagem
         # total -- nunca dois RESUMO para o mesmo álbum.
+        completadas_n = sum(1 for track in result.tracks if track.completadas)
+        ja_completas_n = sum(
+            1 for track in result.tracks if track.skipped and not track.completadas and not track.restantes
+        )
+        pares_resumo = (
+            [("Completadas", str(completadas_n)), ("Já completas", str(ja_completas_n))]
+            if completadas_n or any(track.restantes for track in result.tracks)
+            else []
+        )
+        if result.incompletudes:
+            pares_resumo.append(("Incompleto", ", ".join(result.incompletudes)))
         ui.summary_downloads(
             rotulo,
             title,
             downloaded,
             total,
             existing=skipped,
-            failed=failed,
+            failed=failed + len(result.incompletudes),
             elapsed=elapsed,
             total_bytes=total_bytes,
             itens=itens,
             unidade_itens="vídeos" if so_videos else "itens" if videos_album else "faixas",
             qualidade=qualidade,
             diagnostico=diagnostico,
+            pares=pares_resumo,
         )
         if self.settings.progress_json:
             emitir_progresso(
@@ -6334,7 +6825,10 @@ class Downloader:
                 baixadas=downloaded,
                 total=total,
                 ja_existentes=skipped,
-                falhas=failed,
+                completadas=completadas_n,
+                ja_completas=ja_completas_n,
+                falhas=failed + len(result.incompletudes),
+                incompletudes=list(result.incompletudes),
                 bytes=total_bytes,
                 tempo_s=round(elapsed, 3) if elapsed else None,
             )
@@ -6792,7 +7286,7 @@ class Downloader:
                 video_preflight_error=video_preflight_error,
             )
         sem_videos = bool(getattr(self.settings, "sem_videos", False)) and not retry_mode
-        videos_ignorados = len(videos) if sem_videos else 0
+        videos_ignorados = len(videos) if (sem_videos or retry_mode) else 0
         if sem_videos:
             # --sem-videos: os vídeos são ignorados de verdade (nem
             # sentinela/report os contam); o álbum de músicas entra no
@@ -6805,6 +7299,9 @@ class Downloader:
             and not getattr(self.settings, "force_download", False)
         ):
             prev = await dbm.a_is_downloaded(self.db_path, album.id, "album", album_quality)
+            if prev is not None and not os.path.isdir(prev):
+                # Pasta do banco sumiu: fluxo normal baixa de novo.
+                prev = None
             if (
                 prev is not None
                 and os.path.isdir(prev)
@@ -6819,37 +7316,150 @@ class Downloader:
                 # ligado depois, ou falha da rodada anterior), sem
                 # baixar nem retaguear o áudio.
                 pasta_prev = prev if prev and os.path.isdir(prev) else final_dir
-                linhas_completude: list[str] = []
+                desfechos: list[tuple[Track, str, list[str], list[str]]] = []
+                prova_album = False
                 if os.path.isdir(pasta_prev):
+                    payload_prev = sentinel.read_sentinel(pasta_prev)
+                    prova_album = bool(
+                        payload_prev
+                        and payload_prev.get("source") == "tidal"
+                        and str(payload_prev.get("album_id") or "") in ("", str(album.id))
+                    ) or _sem_marcador_pasta(os.path.basename(pasta_prev)) == os.path.basename(
+                        self.album_folder(album)
+                    )
                     result.folder = pasta_prev
                     await self._completar_cover_sol_existente(pasta_prev, album)
                     await self._salvar_canvas(pasta_prev, album)
                     # Existente no banco não prova completude: capa/
-                    # letra que faltam entram agora, sem rebaixar.
-                    linhas_completude = await self._completar_existentes_album(album, tracks, pasta_prev)
+                    # letra/tags/COMMENT que faltam entram agora, sem
+                    # rebaixar; arquivo sumido não conta como pronto.
+                    desfechos = await self._completar_existentes_album(album, tracks, pasta_prev)
+                    # Arquivo sumido só é falha quando a pasta prova
+                    # ser a do álbum (sentinela com o ID ou nome
+                    # esperado): registro apontando p/ pasta qualquer
+                    # é o dedup deliberado do banco (baixado e movido/
+                    # apagado pelo dono), que continua pulando.
+                    if any(rest == ["sem arquivo"] for _t, _c, _comp, rest in desfechos):
+                        if not prova_album:
+                            desfechos = [
+                                (t, c, comp, rest)
+                                for t, c, comp, rest in desfechos
+                                if rest != ["sem arquivo"]
+                            ]
                 ui.skip(
                     f"Pulando: {album.album_artist} - {titulo_exibicao_de(album)} (já existe: {prev or 'sem caminho'})"
                 )
-                for linha in linhas_completude:
+                for linha in self._linhas_completude(album, len(tracks), desfechos):
                     ui.detail(f"└─ Estado  {linha}")
-                result.skipped = True
+                # Resultado por faixa honesto: já completa, completada
+                # nesta rodada ou incompleta (qualquer restante).
+                por_id = {str(track.id): (caminho, comp, rest) for track, caminho, comp, rest in desfechos}
+                multi_prev = album.number_of_volumes > 1
+                result.tracks = []
+                for track in tracks:
+                    caminho, comp, rest = por_id.get(str(track.id), ("", [], []))
+                    if not caminho and str(track.id) not in por_id:
+                        base_prev = self.track_basename(track, album, multi_disc=multi_prev)
+                        caminho = (
+                            self._existing(
+                                self._pasta_faixa(pasta_prev, track, multi_prev),
+                                base_prev,
+                                track.id,
+                                getattr(track, "isrc", None),
+                            )
+                            or ""
+                        )
+                    faixa_resultado = TrackResult(
+                        track.id,
+                        titulo_exibicao_de(track),
+                        success=True,
+                        skipped=True,
+                        path=caminho,
+                        indice=indice_da_faixa(track, album, len(tracks)),
+                        disc=track.volume_number or 1,
+                        number=str(track.track_number or "").zfill(2) if track.track_number else "",
+                    )
+                    if caminho:
+                        garantir_qualidade(faixa_resultado)
+                    _aplicar_desfecho_existente(faixa_resultado, comp, rest)
+                    result.tracks.append(faixa_resultado)
+                if prova_album and os.path.isdir(pasta_prev):
+                    # Booklet/cover.jpg também entram na auditoria:
+                    # completa o que dá e só então prova o álbum.
+                    await executores.rodar(
+                        "pos",
+                        self._completar_booklet_existente,
+                        album,
+                        tracks,
+                        pasta_prev,
+                        agregado_resultado(result),
+                    )
+                    result.incompletudes = await executores.rodar(
+                        "scan", self._incompletudes_album, album, pasta_prev
+                    )
+                    if result.incompletudes:
+                        ui.detail(f"└─ Estado  álbum incompleto: {', '.join(result.incompletudes)}")
+                falhas = result.failed + len(result.incompletudes)
+                if falhas and os.path.isdir(pasta_prev):
+                    # Qualquer item não completou: a pasta volta a
+                    # dizer [INCOMPLETE] e a sentinela marca a falha,
+                    # p/ o retry refazer só a complementação/arquivo.
+                    pai_prev, folha_prev = os.path.split(pasta_prev.rstrip("/\\"))
+                    destino_incompleto = os.path.join(
+                        pai_prev, MARK_INCOMPLETE + _sem_marcador_pasta(folha_prev)
+                    )
+                    if self._renomear_pasta(pasta_prev, destino_incompleto):
+                        for faixa_resultado in result.tracks:
+                            if faixa_resultado.path.startswith(pasta_prev):
+                                faixa_resultado.path = (
+                                    destino_incompleto + faixa_resultado.path[len(pasta_prev) :]
+                                )
+                        pasta_prev = destino_incompleto
+                        result.folder = pasta_prev
+                    await self._write_album_sentinel(album, result.tracks, pasta_prev, result.incompletudes)
+                    ui.warn(
+                        f"{falhas} item(ns) incompleto(s): pasta marcada como [INCOMPLETE]. "
+                        "Rode o mesmo comando de novo para retomar, ou `tidal-dl retry` "
+                        "para repetir só as pendentes."
+                    )
+                if not falhas and prova_album and os.path.isdir(pasta_prev):
+                    pai_prev, folha_prev = os.path.split(pasta_prev.rstrip("/\\"))
+                    if _marcador_pasta(folha_prev):
+                        destino_limpo = os.path.join(pai_prev, _sem_marcador_pasta(folha_prev))
+                        if self._renomear_pasta(pasta_prev, destino_limpo):
+                            for faixa_resultado in result.tracks:
+                                if faixa_resultado.path.startswith(pasta_prev):
+                                    faixa_resultado.path = (
+                                        destino_limpo + faixa_resultado.path[len(pasta_prev) :]
+                                    )
+                            pasta_prev = destino_limpo
+                            result.folder = pasta_prev
+                    await self._write_album_sentinel(album, result.tracks, pasta_prev)
+                result.skipped = not falhas
                 total = len(tracks) + len(videos) or album.number_of_tracks
+                completadas_n = sum(1 for t in result.tracks if t.completadas)
+                ja_completas_n = sum(
+                    1 for t in result.tracks if t.skipped and not t.completadas and not t.restantes
+                ) + len(videos)
                 _emitir_concluido(
                     result,
-                    pasta=final_dir,
+                    pasta=result.folder,
                     tipo="album",
                     tipo_lancamento=album.release_type,
                     titulo=titulo_exibicao_de(album),
                     artista=album.album_artist,
                     item_id=album.id,
                     url=_url_tidal("album", album.id, album.url),
-                    completo=True,
+                    completo=not falhas,
                     resumo={
                         "total": total,
-                        "concluidas": total,
-                        "puladas": total,
-                        "falhas": 0,
-                        "pendentes": 0,
+                        "concluidas": total - falhas,
+                        "puladas": ja_completas_n + completadas_n,
+                        "completadas": completadas_n,
+                        "ja_completas": ja_completas_n,
+                        "falhas": falhas,
+                        "pendentes": len(result.incompletudes),
+                        "incompletudes": list(result.incompletudes),
                     },
                 )
                 return result
@@ -6883,7 +7493,7 @@ class Downloader:
             )
             for index, video in enumerate(videos, start=1)
         ]
-        anteriores = await executores.rodar("pos", self._sentinel_tracks, final_dir)
+        anteriores = await executores.rodar("pos", self._sentinel_tracks, final_dir, album.id)
 
         def selecionado(kind: str, item: Any) -> bool:
             return only_track_ids is None or str(item.id) in only_track_ids
@@ -6938,7 +7548,7 @@ class Downloader:
                             f"Espaço livre não verificado: {self.settings.directory} ({medicao.erro}) · seguindo (--no-check-storage cala)"
                         )
             try:
-                work = await executores.rodar("pos", self._prepare_workdir, final_dir)
+                work = await executores.rodar("pos", self._prepare_workdir, final_dir, album.id)
             except OSError as exc:
                 ui.error(
                     f"Pasta do álbum não criada: {final_dir} ({exc}) · directory {self.settings.directory} · a-Shell: ~/Documents"
@@ -7022,6 +7632,7 @@ class Downloader:
         # Sentinela "tudo pendente" antes de baixar: se o processo morrer no
         # meio, a pasta [INCOMPLETE] continua dizendo o que falta (o `retry`
         # acha); no fim ela é regravada com o resultado real de cada faixa.
+        desfechos_retry: list[tuple[Track, str, list[str], list[str]]] = []
         try:
             await self._write_album_sentinel(
                 album,
@@ -7035,7 +7646,8 @@ class Downloader:
                 # restaura [INCOMPLETE] e o retry acha de novo.
                 nao_selecionadas = [t for t in tracks if not selecionado("faixa", t)]
                 if nao_selecionadas:
-                    for linha in await self._completar_existentes_album(album, nao_selecionadas, work):
+                    desfechos_retry = await self._completar_existentes_album(album, nao_selecionadas, work)
+                    for linha in self._linhas_completude(album, len(tracks), desfechos_retry):
                         ui.detail(f"└─ Estado  {linha}")
             # Arquivos auxiliares iguais aos do qobuz (lote 4): Tracklist.txt
             # e .report.json nascem na pasta de trabalho e acompanham o rename
@@ -7285,9 +7897,9 @@ class Downloader:
                 if booklet_gerado:
                     # Capa primeira, acima do booklet, antes dos áudios.
                     self._anunciar_booklet(album, work)
-                if jobs:
-                    # Separa a preparação das faixas, como no qobuz.
-                    ui.separator()
+                # Sem branco entre preparação e faixas nem entre
+                # blocos do download: respiro só no painel (1 antes/
+                # depois), ordem streaming contínua.
                 feitos = await self._rodar_jobs(jobs, _executar_job)
             # A proteção cobre também o fechamento do resultado. Cancelar
             # durante os marcadores de pendência precisa deixar o álbum
@@ -7302,8 +7914,26 @@ class Downloader:
             result.tracks = self._merged_results(
                 itens, dict(zip(job_keys, feitos, strict=False)), anteriores, selecionado, work
             )
+            # Retry: desfecho da complementação das não selecionadas
+            # manda no resultado mesclado (a sentinela anterior dizia
+            # sucesso sem provar completude).
+            if desfechos_retry:
+                por_id_retry = {
+                    str(track.id): (caminho, comp, rest) for track, caminho, comp, rest in desfechos_retry
+                }
+                for feito in result.tracks[: len(tracks)]:
+                    desfecho = por_id_retry.get(str(feito.track_id))
+                    if desfecho is None:
+                        continue
+                    caminho_retry, comp_retry, rest_retry = desfecho
+                    if caminho_retry:
+                        feito.path = caminho_retry
+                        feito.success = feito.skipped = True
+                    _aplicar_desfecho_existente(feito, comp_retry, rest_retry)
             for track, feito in zip(tracks, result.tracks[: len(tracks)], strict=False):
-                if feito.success:
+                if feito.success or feito.restantes:
+                    # Existente incompleto não ganha .missing.txt: o
+                    # arquivo está lá, falta completar (sentinela diz).
                     await executores.rodar_concluindo("escrita", remover_missing_placeholder, work, track)
                 else:
                     await executores.rodar_concluindo(
@@ -7324,7 +7954,52 @@ class Downloader:
             )
             raise
 
-        ok = bool(result.tracks) and result.failed == 0
+        # Auditoria final ANTES de tirar o marcador: letras/tags/
+        # capa/COMMENT de cada faixa relidos do arquivo + booklet e
+        # cover.jpg do álbum. Qualquer item incompleto/falha mantém
+        # [INCOMPLETE] e o resumo sai parcial -- existente nunca é
+        # sucesso completo sem prova.
+        def _auditar_faixas() -> None:
+            for track, feito in zip(tracks, result.tracks[: len(tracks)], strict=False):
+                if not feito.success:
+                    continue
+                caminho = feito.path
+                for prefixo in (final_dir, force_album_dir or ""):
+                    if prefixo and caminho.startswith(prefixo):
+                        candidato = work + caminho[len(prefixo) :]
+                        if os.path.isfile(candidato):
+                            caminho = candidato
+                        break
+                if not caminho or not os.path.isfile(caminho):
+                    # Sentinela parcial antiga pode marcar success sem
+                    # path: prova é o arquivo achado pelo ID na pasta.
+                    caminho = (
+                        self._existing(
+                            self._pasta_faixa(work, track, album.number_of_volumes > 1),
+                            self.track_basename(track, album, multi_disc=album.number_of_volumes > 1),
+                            track.id,
+                            getattr(track, "isrc", None),
+                        )
+                        or ""
+                    )
+                    if caminho:
+                        feito.path = caminho
+                if not caminho or not os.path.isfile(caminho):
+                    _aplicar_desfecho_existente(feito, feito.completadas, ["sem arquivo"])
+                    continue
+                if caminho.lower().endswith(".mp4") and self.settings.remux == "none":
+                    continue
+                faltas = self._faltas_existente(caminho, track, album)
+                if faltas:
+                    _aplicar_desfecho_existente(feito, feito.completadas, faltas)
+
+        await executores.rodar("scan", _auditar_faixas)
+        agregado = agregado_resultado(result)
+        nome_booklet = await executores.rodar(
+            "pos", self._completar_booklet_existente, album, tracks, work, agregado
+        )
+        result.incompletudes = await executores.rodar("scan", self._incompletudes_album, album, work)
+        ok = bool(result.tracks) and result.failed == 0 and not result.incompletudes
         # Pasta corrigida SEMPRE pelo agregado real: completo, parcial,
         # retry (force_album_dir incluído) -- agregado de TODAS as
         # faixas concluídas (novas + existentes), nunca pela 1ª faixa
@@ -7332,7 +8007,6 @@ class Downloader:
         # Sem nenhuma qualidade conhecida (nada baixou, só vídeo ou
         # probe mudo), a tag provisória [FLAC]/[AAC] sai em vez de
         # ficar órfã, como no qobuz.
-        agregado = agregado_resultado(result)
         # Pasta existente/legada (incl. retry com force_album_dir) não
         # migra de nome: só qualidade/marcador são corrigidos, e o
         # retry continua achando a sentinela onde ela estava.
@@ -7361,10 +8035,9 @@ class Downloader:
         # arquivo auxiliar não ocupa o espaço das músicas.
         if any(t.success for t in result.tracks[: len(tracks)]):
             await self._salvar_canvas(final, album)
-        # Fecha os auxiliares na pasta final (lote 4): letras no booklet,
-        # .report.json/report.html finalizados e a linha no
-        # collection_index.jsonl ao lado do banco, como no qobuz.
-        nome_booklet = await executores.rodar("pos", self._fechar_tracklist, album, final, agregado)
+        # Fecha os auxiliares na pasta final (lote 4): o booklet já
+        # foi fechado/auditado antes do marcador sair; aqui ficam
+        # .report.json/report.html e a linha no collection_index.jsonl.
         if nome_booklet:
             ui.ok(f"Letras no booklet: {nome_booklet}")
         try:
@@ -7408,8 +8081,11 @@ class Downloader:
         # depois não pode ser pulado com itens faltando (devin-ai #117).
         await self._record_album(album, result, final, complete=ok and not so_videos and not videos_ignorados)
         if not ok and not suppress_summary:
+            detalhe_incompleto = f"{result.failed} faixa(s) incompleta(s)" + (
+                f" + {', '.join(result.incompletudes)}" if result.incompletudes else ""
+            )
             ui.warn(
-                f"{result.failed} faixa(s) falharam: pasta marcada como [INCOMPLETE]. "
+                f"{detalhe_incompleto}: pasta marcada como [INCOMPLETE]. "
                 "Rode o mesmo comando de novo para retomar, ou `tidal-dl retry` "
                 "para repetir só as pendentes."
             )
@@ -7426,17 +8102,21 @@ class Downloader:
         )
         return result
 
-    def _sentinel_tracks(self, final_dir: str) -> dict[tuple[str, str], dict]:
+    def _sentinel_tracks(self, final_dir: str, album_id: Any = None) -> dict[tuple[str, str], dict]:
         """Faixas da sentinela que já existe (pasta final/[INCOMPLETE]/[IN PROGRESS]).
 
         Chave ``(kind, id)`` com kind ``faixa``/``vídeo`` (sentinela antiga,
         sem kind, é faixa). Só vale sentinela do próprio Tidal: numa
         biblioteca mista, a do qobuz não diz nada sobre este álbum.
         """
-        progress_dir, incomplete = self._variants(final_dir)
-        for pasta in (incomplete, progress_dir, final_dir):
+        for pasta in self._pastas_variantes(final_dir):
             payload = sentinel.read_sentinel(pasta)
             if not payload or payload.get("source") != "tidal":
+                continue
+            if album_id is not None and str(payload.get("album_id") or "") not in (
+                "",
+                str(album_id),
+            ):
                 continue
             faixas: dict[tuple[str, str], dict] = {}
             for faixa in payload.get("tracks") or []:
@@ -7473,7 +8153,7 @@ class Downloader:
             feito = feitos.get((kind, str(item.id)))
             if feito is None:
                 anterior = anteriores.get((kind, str(item.id)), {})
-                sucesso = bool(anterior.get("success")) and not selecionado(kind, item)
+                sucesso = (bool(anterior.get("success")) or kind == "vídeo") and not selecionado(kind, item)
                 caminho_anterior = str(anterior.get("path") or "")
                 if sucesso and caminho_anterior and pasta_base and not os.path.isabs(caminho_anterior):
                     caminho_anterior = os.path.join(pasta_base, caminho_anterior)
@@ -7512,7 +8192,13 @@ class Downloader:
             resultados.append(feito)
         return resultados
 
-    async def _write_album_sentinel(self, album: Album, results: list[TrackResult], folder: str) -> None:
+    async def _write_album_sentinel(
+        self,
+        album: Album,
+        results: list[TrackResult],
+        folder: str,
+        incompletudes: Sequence[str] = (),
+    ) -> None:
         """Grava a sentinela do álbum (completa ou parcial) em ``folder``.
 
         Só faixas: vídeo mora em outra pasta (``Videos/``) e o
@@ -7571,6 +8257,10 @@ class Downloader:
             # contagem e tier MIXED -- nunca 1ª faixa/mínimo disfarçado.
             quality=_qualidade_sentinela(agregado) if agregado.total else None,
         )
+        if incompletudes:
+            # Booklet/cover.jpg pendentes: o retry acha o álbum mesmo
+            # com todas as faixas success (leitura antiga ignora).
+            payload["incompletudes"] = list(incompletudes)
         # A escrita síncrona continua na thread mesmo se a coroutine for
         # cancelada. Esperar sua conclusão evita renomear `work` enquanto
         # o worker ainda grava a sentinela no caminho antigo (retry sem
@@ -7581,7 +8271,7 @@ class Downloader:
         self, album: Album, result: AlbumResult, final: str, *, complete: bool = True
     ) -> None:
         """Sentinela sempre (é o rastro do `retry`); banco só se completo."""
-        await self._write_album_sentinel(album, result.tracks, final)
+        await self._write_album_sentinel(album, result.tracks, final, result.incompletudes)
         if complete and self.db_path:
             # ``quality`` do banco é o tier de DEDUP: o menor tier
             # entregue, p/ pedir qualidade maior não ser bloqueado por
@@ -7653,6 +8343,11 @@ class Downloader:
                 and _precisa_upgrade_qualidade(track, album, previous, track_quality)
             ):
                 previous = None
+            if previous and not os.path.isfile(previous):
+                # Banco aponta p/ arquivo que sumiu: baixa de novo pelo
+                # fluxo normal, sem pular como pronta nem travar em
+                # falha repetida a cada rodada.
+                previous = None
             if previous:
                 previous_is_file = await executores.rodar("scan", os.path.isfile, previous)
                 # Faixa já no disco: só o canvas que falta entra, na
@@ -7670,7 +8365,18 @@ class Downloader:
                 ui.skip(
                     f"Pulando: {track.artist_names} - {titulo_exibicao_de(track)} (já existe: {previous})"
                 )
+                faixa_resultado = TrackResult(
+                    track.id,
+                    titulo_exibicao_de(track),
+                    success=True,
+                    skipped=True,
+                    path=previous if previous_is_file else "",
+                    indice=indice_da_faixa(track, album),
+                    disc=track.volume_number or 1,
+                    number=str(track.track_number or "").zfill(2) if track.track_number else "",
+                )
                 if previous_is_file:
+                    garantir_qualidade(faixa_resultado)
                     faltas = await executores.rodar("scan", self._faltas_existente, previous, track, album)
                     if faltas:
                         completadas, restantes = await self._completar_existente(
@@ -7687,7 +8393,11 @@ class Downloader:
                             ui.detail("└─ Estado  completado")
                         else:
                             ui.detail(f"└─ Estado  existente incompleto: {', '.join(restantes or faltas)}")
-                result.skipped = True
+                        _aplicar_desfecho_existente(faixa_resultado, completadas, restantes)
+                else:
+                    _aplicar_desfecho_existente(faixa_resultado, [], ["sem arquivo"])
+                result.tracks = [faixa_resultado]
+                result.skipped = faixa_resultado.skipped
                 pasta = os.path.dirname(previous) if previous_is_file else self.album_folder(album)
                 result.folder = pasta
                 _emitir_concluido(
@@ -7699,8 +8409,8 @@ class Downloader:
                     artista=track.artist_names,
                     item_id=track.id,
                     url=_url_tidal("track", track.id, track.url),
-                    completo=True,
-                    resumo={"total": 1, "concluidas": 1, "puladas": 1, "falhas": 0, "pendentes": 0},
+                    completo=faixa_resultado.success,
+                    resumo=_resumo_evento(result),
                 )
                 return result
         track_atmos = is_dolby_atmos(
@@ -7876,7 +8586,7 @@ class Downloader:
                     await tarefa
         result.tracks = [single]
         single.item_kind, single.item_index, single.item_total = "faixa", 1, 1
-        if single.success:
+        if single.success or single.restantes:
             await executores.rodar_concluindo("escrita", remover_missing_placeholder, folder, track)
         else:
             await executores.rodar_concluindo(
@@ -8164,9 +8874,10 @@ class Downloader:
                 multi = album.number_of_volumes > 1
                 base = self.track_basename(item, album, multi_disc=multi)
                 pasta_provisoria = self.album_folder(album)
+                # Pasta parcial [INCOMPLETE] é a retomada: marcador
+                # fica até a auditoria do grupo provar completo
+                # (tirar aqui rebaixava o áudio na pasta limpa).
                 pasta_album = self._pasta_album_existente(album, pasta_provisoria, base) or pasta_provisoria
-                pai_album, folha_album = os.path.split(pasta_album.rstrip("/\\"))
-                pasta_album = os.path.join(pai_album, _sem_marcador_pasta(folha_album))
                 albuns_das_faixas[item.id] = album
                 pastas_das_faixas[item.id] = pasta_album
                 destino = self._pasta_faixa(pasta_album, item, multi)
@@ -8455,7 +9166,7 @@ class Downloader:
             feito for item, feito in zip(ordem, result.tracks, strict=False) if isinstance(item, Track)
         ]
         if como_albuns:
-            grupos: dict[str, tuple[Album, str, list[TrackResult]]] = {}
+            grupos: dict[str, tuple[Album, str, list[Track], list[TrackResult]]] = {}
             for item, track_result in zip(tracks, resultados_faixas, strict=False):
                 album_registrado = albuns_das_faixas.get(item.id)
                 pasta_item = pastas_das_faixas.get(item.id)
@@ -8463,15 +9174,79 @@ class Downloader:
                     continue
                 chave = os.path.abspath(pasta_item)
                 if chave not in grupos:
-                    grupos[chave] = (album_registrado, pasta_item, [])
-                grupos[chave][2].append(track_result)
+                    grupos[chave] = (album_registrado, pasta_item, [], [])
+                grupos[chave][2].append(item)
+                grupos[chave][3].append(track_result)
             await self._descarregar_report()
             await self._descarregar_indice()
-            for album_item, pasta_item, resultados in grupos.values():
+            for album_item, pasta_item, itens_album, resultados in grupos.values():
+                # Auditoria antes de mexer no marcador: letras/tags/
+                # capa de cada faixa + cover.jpg do álbum (booklet é
+                # do fluxo de álbum; playlist pode trazer subconjunto).
+                def _auditar_grupo(
+                    itens_album: list[Track] = itens_album,
+                    resultados: list[TrackResult] = resultados,
+                    album_item: Album = album_item,
+                ) -> None:
+                    for item_album, resultado in zip(itens_album, resultados, strict=False):
+                        if not resultado.success:
+                            continue
+                        if not resultado.path or not os.path.isfile(resultado.path):
+                            _aplicar_desfecho_existente(resultado, resultado.completadas, ["sem arquivo"])
+                            continue
+                        if resultado.path.lower().endswith(".mp4") and self.settings.remux == "none":
+                            continue
+                        faltas = self._faltas_existente(resultado.path, item_album, album_item)
+                        if faltas:
+                            _aplicar_desfecho_existente(resultado, resultado.completadas, faltas)
+
+                await executores.rodar("scan", _auditar_grupo)
+                album_inteiro = len(itens_album) >= (album_item.number_of_tracks or len(itens_album))
+                if album_inteiro:
+                    agregado_booklet = await executores.rodar(
+                        "pos", self._agregado_pasta, pasta_item, resultados
+                    )
+                    await executores.rodar(
+                        "pos",
+                        self._completar_booklet_existente,
+                        album_item,
+                        itens_album,
+                        pasta_item,
+                        agregado_booklet,
+                    )
+                incompletudes_grupo = [
+                    item
+                    for item in await executores.rodar(
+                        "scan", self._incompletudes_album, album_item, pasta_item
+                    )
+                    if album_inteiro or "booklet" not in item
+                ]
+                # Subconjunto da playlist não prova o álbum inteiro:
+                # marcador existente fica (completo_grupo exige
+                # álbum inteiro), sem virar incompletude da playlist.
+                for item in incompletudes_grupo:
+                    if item not in result.incompletudes:
+                        result.incompletudes.append(item)
                 agregado_album = await executores.rodar("pos", self._agregado_pasta, pasta_item, resultados)
                 pasta_final = pasta_item
-                if any(r.success for r in resultados):
+                if any(r.success or r.restantes for r in resultados):
                     pasta_final = self._corrigir_pasta(album_item, pasta_item, agregado_album, resultados)
+                    completo_grupo = (
+                        album_inteiro and all(r.success for r in resultados) and not incompletudes_grupo
+                    )
+                    incompleto_provado = bool(incompletudes_grupo) or any(not r.success for r in resultados)
+                    pai_final, folha_final = os.path.split(pasta_final.rstrip("/\\"))
+                    if completo_grupo and _marcador_pasta(folha_final):
+                        destino = os.path.join(pai_final, _sem_marcador_pasta(folha_final))
+                    elif incompleto_provado and not _marcador_pasta(folha_final):
+                        destino = os.path.join(pai_final, MARK_INCOMPLETE + folha_final)
+                    else:
+                        destino = pasta_final
+                    if destino != pasta_final and self._renomear_pasta(pasta_final, destino):
+                        for resultado in resultados:
+                            if resultado.path.startswith(pasta_final):
+                                resultado.path = destino + resultado.path[len(pasta_final) :]
+                        pasta_final = destino
                     # Destino efetivo do áudio p/ o ``--abrir-pasta``:
                     # além da pasta da playlist, a pasta FINAL de cada
                     # álbum com faixa pronta (devin-ai #158).
@@ -8507,7 +9282,7 @@ class Downloader:
             baixados = {
                 item.id: res.path
                 for item, res in zip(tracks, resultados_faixas, strict=False)
-                if res.success and res.path
+                if res.path and os.path.isfile(res.path)
             }
             existentes = caminhos_existentes or {}
             entradas = []

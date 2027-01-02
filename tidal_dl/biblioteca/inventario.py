@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -87,7 +88,7 @@ class Inventario:
             1
             for _pasta, subpastas, _arquivos in self.entradas
             for nome in subpastas
-            if nome.startswith("[IN PROGRESS]")
+            if re.match(r"\[\s*IN\s+PROGRESS\s*\]", nome, re.IGNORECASE)
         )
         return leftovers, stuck
 

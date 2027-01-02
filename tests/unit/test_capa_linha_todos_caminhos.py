@@ -120,7 +120,8 @@ def test_album_sem_nenhuma_capa_avisa_uma_vez(tmp_path, capsys):
         sc.backend.files.pop(f"https://resources.tidal.com/images/aa/bb/cc/{lado}x{lado}.jpg", None)
     res = run(sc.downloader().download_album(10))
     out = capsys.readouterr().out
-    assert res.ok
+    assert not res.ok and res.incompletudes == ["sem cover.jpg"]
+    assert all(t.restantes == ["sem capa embutida"] for t in res.tracks)
     assert out.count("Pulando capa: nenhuma fonte disponível") == 1
     assert out.index("Pulando capa:") < out.index("Gerando booklet")
 

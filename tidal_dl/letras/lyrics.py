@@ -41,6 +41,27 @@ LRCLIB_URL = "https://lrclib.net/api/get"
 # fonte em cooldown/retry não segura a entrega da faixa além disto.
 # Sem teto total: a cascata inteira pode somar mais que uma fonte.
 LYRICS_NETWORK_BUDGET = 15.0
+
+
+def _kwargs_aceitos(funcao: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Filtra kwargs pela assinatura instalada (clones desencontrados).
+
+    Núcleo novo chama/pede nomes que o antigo não declara e vice-versa
+    (``lyrics_separate_translation``, ``lyrics_translation_layout``,
+    ``forcar``...): só entra o que a assinatura aceita, igual ao
+    qobuz. ``**kwargs`` genérico não prova que o nome é conhecido
+    (pode repassar p/ dentro e quebrar lá): só nome declarado
+    entra; assinatura ilegível não inventa compatibilidade.
+    """
+    import inspect
+
+    try:
+        parametros = inspect.signature(funcao).parameters
+    except (TypeError, ValueError):
+        return {}
+    return {nome: valor for nome, valor in kwargs.items() if nome in parametros}
+
+
 MXM_TOKEN_URL = "https://apic-appmobile.musixmatch.com/ws/1.1/token.get"
 MXM_SUBTITLES_URL = "https://apic-appmobile.musixmatch.com/ws/1.1/macro.subtitles.get"
 MXM_HEADERS = {
@@ -1202,64 +1223,45 @@ def opcoes_de_settings(settings: Any) -> Any:
         logger.warning("lyrics_providers inválido (%s); usando todos", exc)
         provedores = ()
     destinos = destinos_de_settings(settings)
-    kwargs: dict[str, Any] = {}
-    if destinos is not None:
-        kwargs = {"lyrics_format": destinos.formato, "lyrics_location": destinos.local}
+    from tidal_dl.letras.layout import resolver_layout
+
     try:
-        opcoes = OpcoesLetra(
-            lyrics_providers=provedores,
-            lyrics_word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
-            lyrics_translation_lang=str(getattr(settings, "lyrics_translation_lang", "pt-BR") or ""),
-            **kwargs,
-        )
-    except TypeError:  # núcleo antigo sem formato/local: atributo à parte
-        opcoes = OpcoesLetra(
-            lyrics_providers=provedores,
-            lyrics_word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
-            lyrics_translation_lang=str(getattr(settings, "lyrics_translation_lang", "pt-BR") or ""),
-        )
-        for nome, valor in kwargs.items():
+        layout = resolver_layout(settings)
+    except ValueError:
+        layout = "juntas"
+    desejados: dict[str, Any] = {
+        "lyrics_providers": provedores,
+        "lyrics_word_sync": bool(getattr(settings, "lyrics_word_sync", False)),
+        "lyrics_translation_lang": str(getattr(settings, "lyrics_translation_lang", "pt-BR") or ""),
+        "lyrics_auto_translation": bool(getattr(settings, "lyrics_auto_translation", False)),
+        "only_synced_lyrics": so_sincronizada(settings),
+        # Layout nos dois nomes: núcleo novo pode ler a chave, o
+        # anterior a compat booleana; só entra o que ele declara.
+        "lyrics_translation_layout": layout,
+        "lyrics_separate_translation": layout == "separadas",
+    }
+    if destinos is not None:
+        desejados["lyrics_format"] = destinos.formato
+        desejados["lyrics_location"] = destinos.local
+    try:
+        from tidal_dl.nucleo.diario import ENV_DIARIO, diario_tidal, pasta_config_tidal
+
+        desejados["diario_erros"] = diario_tidal()
+        desejados["diario_erros_pasta_config"] = pasta_config_tidal
+        desejados["diario_erros_env"] = ENV_DIARIO
+    except Exception:
+        pass
+    # Clones desencontrados: kwarg que o OpcoesLetra instalado não
+    # declara nunca é passado (TypeError); vira atributo à parte,
+    # lido por quem conhece e ignorado por quem não conhece.
+    aceitos = _kwargs_aceitos(OpcoesLetra, desejados)
+    opcoes = OpcoesLetra(**aceitos)
+    for nome, valor in desejados.items():
+        if nome not in aceitos:
             try:
                 object.__setattr__(opcoes, nome, valor)
             except (AttributeError, TypeError):
                 pass
-    try:
-        object.__setattr__(
-            opcoes,
-            "lyrics_auto_translation",
-            bool(getattr(settings, "lyrics_auto_translation", False)),
-        )
-    except (AttributeError, TypeError):
-        pass  # núcleo antigo sem espaço p/ o atributo: sem o recurso, sem erro
-    # only_synced_lyrics idem: kwarg novo quebraria o OpcoesLetra do
-    # núcleo publicado (sem o campo); o atributo posto assim é lido
-    # pelo núcleo novo e ignorado pelo antigo -- quem descarta a plana
-    # neste programa é o download/retroativo, nos dois casos.
-    # Layout da tradução idem: núcleo novo lê, antigo ignora; quem
-    # aplica juntas/separadas neste programa é a fronteira de gravação.
-    try:
-        from tidal_dl.letras.layout import resolver_layout
-
-        layout = resolver_layout(settings)
-        object.__setattr__(opcoes, "lyrics_translation_layout", layout)
-        object.__setattr__(opcoes, "lyrics_separate_translation", layout == "separadas")
-    except (AttributeError, TypeError, ValueError):
-        pass
-    try:
-        object.__setattr__(opcoes, "only_synced_lyrics", so_sincronizada(settings))
-    except (AttributeError, TypeError):
-        pass
-    # Diário de erros que aprende: mesma instância/arquivo da capa e
-    # dos downloads (pasta de config do programa, TIDAL_DL_DIARIO_ERROS).
-    # Atributo à parte, como acima: núcleo novo lê, antigo ignora.
-    try:
-        from tidal_dl.nucleo.diario import ENV_DIARIO, diario_tidal, pasta_config_tidal
-
-        object.__setattr__(opcoes, "diario_erros", diario_tidal())
-        object.__setattr__(opcoes, "diario_erros_pasta_config", pasta_config_tidal)
-        object.__setattr__(opcoes, "diario_erros_env", ENV_DIARIO)
-    except (AttributeError, TypeError):
-        pass
     return opcoes
 
 
@@ -1324,20 +1326,33 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
             return super()._inject_metadata(*args, **kwargs)
 
         def __init__(self, opcoes: Any) -> None:
-            # Diário que aprende só p/ núcleo que aceita o parâmetro;
-            # no antigo ele já vai em opcoes.diario_erros (ignorado).
-            import inspect as _inspect
+            # Layout sincronizado nos dois nomes (chave nova e compat
+            # booleana), layout explícito vencendo; só-sincronizada
+            # nunca reabre plana por settings antiga.
+            try:
+                from tidal_dl.letras.layout import resolver_layout
 
-            extras_engine: dict[str, Any] = {}
-            if "diario_erros" in _inspect.signature(LyricsEngine.__init__).parameters:
-                extras_engine["diario_erros"] = getattr(opcoes, "diario_erros", None)
-            super().__init__(
-                session=session,
-                settings=opcoes,
-                user_agent=(f"tidal-dl-ultra/{__version__} (https://github.com/kaduvercosa/tidal-dl-ultra)"),
-                terminal=_TerminalTidal,
-                **extras_engine,
+                layout = resolver_layout(opcoes)
+                object.__setattr__(opcoes, "lyrics_translation_layout", layout)
+                object.__setattr__(opcoes, "lyrics_separate_translation", layout == "separadas")
+                object.__setattr__(opcoes, "only_synced_lyrics", True)
+            except Exception:
+                pass
+            # Só kwargs que o núcleo instalado declara: clone novo x
+            # velho não quebra na construção.
+            kwargs_engine = _kwargs_aceitos(
+                LyricsEngine.__init__,
+                {
+                    "session": session,
+                    "settings": opcoes,
+                    "user_agent": (
+                        f"tidal-dl-ultra/{__version__} (https://github.com/kaduvercosa/tidal-dl-ultra)"
+                    ),
+                    "terminal": _TerminalTidal,
+                    "diario_erros": getattr(opcoes, "diario_erros", None),
+                },
             )
+            super().__init__(**kwargs_engine)
             # Resposta do Tidal e candidata da busca corrente, por
             # thread: downloads paralelos (inclusive o prefetch de
             # letra junto ao download) compartilham a engine sem
@@ -1376,20 +1391,32 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
             save_ttml=False,
             destinos=None,
             lyrics_separate_translation=None,
+            lyrics_translation_layout=None,
             forcar=False,
+            **kwargs: Any,
         ):
             # Só captura: quem grava (tags/sidecars) é o fluxo do tidal.
-            # A assinatura acompanha a do ultra-core (save_ttml/destinos
-            # e, no núcleo novo, lyrics_separate_translation/forcar,
-            # passados por nome na entrega); sem isso a entrega
-            # quebrava com TypeError e a candidata sumia. O layout em
-            # si quem aplica é o fluxo do tidal, pela configuração.
-            _ = (file_path, dry_run, forcar)
-            result["lyrics_separate_translation"] = bool(
-                lyrics_separate_translation
-                if lyrics_separate_translation is not None
-                else getattr(destinos, "traducao_separada", False)
-            )
+            # Contrato de clones desencontrados: núcleo novo passa
+            # lyrics_separate_translation/forcar (e amanhã outro nome)
+            # por nome; núcleo velho passa só o básico. **kwargs
+            # absorve o futuro sem TypeError -- era o erro da foto
+            # (unexpected keyword) com a candidata sumindo e a linha
+            # saindo como concluída. Layout: chave explícita vence a
+            # compat booleana, que vence destinos/settings.
+            _ = (file_path, dry_run, forcar, kwargs)
+            layout = str(lyrics_translation_layout or "").strip().lower()
+            if layout not in ("juntas", "separadas"):
+                layout = (
+                    "separadas"
+                    if (
+                        lyrics_separate_translation
+                        if lyrics_separate_translation is not None
+                        else getattr(destinos, "traducao_separada", False)
+                    )
+                    else "juntas"
+                )
+            result["lyrics_translation_layout"] = layout
+            result["lyrics_separate_translation"] = layout == "separadas"
             self.candidata = candidate
             result["synchronized"] = candidate.synchronized
             result["bilingual"] = candidate.bilingual
@@ -1436,55 +1463,36 @@ def _criar_engine(settings: Any = None, session: Any = None) -> Any:
             self.candidata = None
             try:
                 destinos = destinos_de_settings(self.settings)
-                extras: dict[str, Any] = {}
-                if destinos is not None:
-                    extras = {
-                        "lyrics_format": destinos.formato,
-                        "lyrics_location": destinos.local,
-                    }
-                import inspect as _inspect  # noqa: PLC0415
+                from tidal_dl.letras.layout import resolver_layout
 
                 try:
-                    parametros: Any = _inspect.signature(self.fetch_and_inject).parameters
-                except (TypeError, ValueError):  # pragma: no cover
-                    parametros = {}
-                if "network_budget" in parametros:
-                    extras["network_budget"] = LYRICS_NETWORK_BUDGET
-                # UPC do álbum + ISRC da faixa validam a letra certa
-                # na cascata (igual ao qobuz); núcleo antigo sem o
-                # parâmetro simplesmente não recebe.
-                if "upc" in parametros and upc:
-                    extras["upc"] = upc
-                if on_provider is not None and "on_provider" in parametros:
-                    extras["on_provider"] = on_provider
-                # --force: pedido expresso nunca é pulado pelo diário
-                # de erros que aprende (a cascata consulta de verdade).
-                if forcar and "forcar" in parametros:
-                    extras["forcar"] = True
-                try:
-                    self.fetch_and_inject(
-                        "",
-                        artist,
-                        title,
-                        album,
-                        isrc=isrc or None,
-                        duration=duration or None,
-                        quiet=True,
-                        **extras,
-                    )
-                except TypeError:
-                    # Núcleo antigo sem formato/local na chamada.
-                    self.fetch_and_inject(
-                        "",
-                        artist,
-                        title,
-                        album,
-                        save_lrc=False,
-                        embed_lyrics=True,
-                        isrc=isrc or None,
-                        duration=duration or None,
-                        quiet=True,
-                    )
+                    layout = resolver_layout(self.settings)
+                except Exception:
+                    layout = "juntas"
+                desejados: dict[str, Any] = {
+                    "isrc": isrc or None,
+                    "duration": duration or None,
+                    "quiet": True,
+                    "network_budget": LYRICS_NETWORK_BUDGET,
+                    # Layout nos dois nomes; só entra o que o núcleo
+                    # instalado declara (clone novo x velho).
+                    "lyrics_translation_layout": layout,
+                    "lyrics_separate_translation": layout == "separadas",
+                }
+                if destinos is not None:
+                    desejados["lyrics_format"] = destinos.formato
+                    desejados["lyrics_location"] = destinos.local
+                if upc:
+                    desejados["upc"] = upc
+                if on_provider is not None:
+                    desejados["on_provider"] = on_provider
+                if forcar:
+                    desejados["forcar"] = True
+                # Sem fallback por TypeError: ele mascarava erro de
+                # contrato dentro da cascata e repetia a busca. O
+                # filtro por assinatura é o contrato, igual ao qobuz.
+                extras = _kwargs_aceitos(self.fetch_and_inject, desejados)
+                self.fetch_and_inject("", artist, title, album, **extras)
             finally:
                 self._local.resposta = {}
             return self.candidata
@@ -1619,23 +1627,29 @@ class BuscadorLetras:
                 return resultado
             from ultra_core.letras.engine import LyricsCandidate  # noqa: PLC0415
 
+            kwargs_candidata = _kwargs_aceitos(
+                LyricsCandidate,
+                {"language": idioma, "bilingual": False, "estruturada": estruturada},
+            )
             candidata = LyricsCandidate(
                 resultado.lrc,
                 resultado.source,
                 True,
-                language=idioma,
-                bilingual=False,
-                estruturada=estruturada,
+                **kwargs_candidata,
             )
+            if estruturada is not None and "estruturada" not in kwargs_candidata:
+                try:
+                    object.__setattr__(candidata, "estruturada", estruturada)
+                except (AttributeError, TypeError):
+                    pass
 
             def _rodar() -> Any:
-                import inspect as _inspect  # noqa: PLC0415
-
-                extras: dict[str, Any] = {}
                 # Núcleo novo avisa a linha viva ("Google Tradutor");
                 # o publicado não aceita o parâmetro e busca como antes.
-                if on_provider is not None and "on_provider" in _inspect.signature(entregar).parameters:
-                    extras["on_provider"] = on_provider
+                extras = _kwargs_aceitos(
+                    entregar,
+                    {"on_provider": on_provider} if on_provider is not None else {},
+                )
                 return entregar(candidata, LYRICS_NETWORK_BUDGET, **extras)
 
             entregue = await asyncio.to_thread(_rodar)
@@ -2001,6 +2015,14 @@ class BuscadorLetras:
                 ):
                     return forte
         if reserva_en is not None:
+            # PT automática opt-in (nível 4) vence EN humana (3): a
+            # entrega automática da monolíngue do alvo roda ANTES de
+            # a EN fechar a busca -- erro de contrato na cascata não
+            # pode mascarar a PT e cair direto no EN.
+            if resultado is not None and not resultado.bilingual:
+                traduzido = await self._entrega_com_traducao_automatica(resultado, on_provider=on_provider)
+                if nivel_resultado(traduzido, self.settings) > nivel_resultado(reserva_en, self.settings):
+                    return traduzido
             return reserva_en
         if resultado is not None:
             return resultado

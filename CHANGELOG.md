@@ -2,6 +2,43 @@
 
 ## [Unreleased]
 
+- **Existente incompleto honesto (sem publicar):** pelo mesmo
+  critério do qobuz (álbum incompleto por erro de letras pulado como
+  pronto na retomada), a auditoria do existente agora inclui o
+  COMMENT técnico (ausente ou só com a nota do dono completa do
+  modelo + qualidade real do probe, nota preservada) junto de
+  capa/letra/tags/ordenação, sem rebaixar áudio nem duplicar --
+  arquivo com nome mudado é adotado pelo `TIDALTRACKID` gravado e
+  pasta `[incomplete]` em qualquer caixa/espaçamento retoma na
+  mesma pasta. O marcador só sai após auditoria final completa
+  provada (letras/tags/capa/COMMENT por faixa + booklet e
+  `cover.jpg` do álbum, conforme a configuração): qualquer item
+  incompleto/falha mantém/restaura `[INCOMPLETE]`, o resumo sai
+  parcial e existente nunca conta como sucesso completo. Resumo,
+  sentinela (com `incompletudes` do álbum p/ o `retry` achar),
+  eventos/fila/Atalho e `--progress-json` contam completadas x já
+  completas x falhas/pendências, e o `retry` refaz só a
+  complementação.
+  Linhas de complementação do álbum pelo banco/`retry` saem com
+  índice, na ordem do álbum. Capa embutida/`cover.jpg` válidos não
+  rebaixam no `--force`/upgrade (só candidata superior troca, mesma
+  política do retroativo `tags`). Painel/`Capa salva` conferidos:
+  exatamente um branco antes/depois, `Já` com acento, sem rede à
+  toa p/ existente completo (capa uma vez por álbum, cacheada).
+  Contrato de clones desencontrados de letras igual ao qobuz:
+  `_deliver`/`buscar`/`OpcoesLetra` filtram kwargs pela assinatura
+  instalada (layout chave `juntas|separadas` e compat booleana
+  sincronizados, chave explícita vence), kwarg futuro não quebra e
+  erro da cascata publica o áudio sem letra como parcial
+  `[INCOMPLETE]`, nunca concluído completo. Hierarquia de tradução
+  provada no caso espanhol: PT humana > PT automática opt-in > EN/
+  outra humana > monolíngue (alvo padrão `pt-BR`, explícito
+  preservado); existente `es+en` faz upgrade p/ PT sem `--force`,
+  `--force` nunca rebaixa PT, juntas/separadas e idioma do COMMENT
+  acompanham a tradução vencedora. Sem branco interno/entre blocos
+  do download (booklet→Baixando→Concluído contínuo, ordem
+  streaming); respiro só no painel, um antes/depois, e motivo
+  repetido no resumo agrega uma vez no diagnóstico.
 - **Mypy completo, sem baseline nem `type: ignore` (sem publicar):**
   os 11 módulos que ficavam fora (`cli`, `color`, `core`,
   `downloader`, `favorites_sync`, `fuzzy`, `lyrics_cmd`, `manifest`,

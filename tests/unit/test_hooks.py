@@ -609,7 +609,16 @@ def test_downloader_emite_eventos_do_album(tmp_path):
     assert fim["titulo"] == "Alb" and fim["artista"] == "Art"
     assert fim["id"] == 10 and fim["url"] == "https://tidal.com/album/10"
     assert fim["completo"] is True and fim["faixas_novas"] == 2
-    assert fim["resumo"] == {"total": 2, "concluidas": 2, "puladas": 0, "falhas": 0, "pendentes": 0}
+    assert fim["resumo"] == {
+        "total": 2,
+        "concluidas": 2,
+        "puladas": 0,
+        "falhas": 0,
+        "pendentes": 0,
+        "completadas": 0,
+        "ja_completas": 0,
+        "incompletudes": [],
+    }
     # Agregado explícito + campos legados (uniforme).
     assert fim["qualidade"]["formato"] == "FLAC"
     assert fim["qualidade"]["bit_depth"] == 24

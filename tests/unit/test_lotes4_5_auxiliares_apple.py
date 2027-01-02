@@ -70,10 +70,15 @@ def _com_apple(sc, faixas_apple=None):
 
 
 def _capturar_tags(monkeypatch):
+    from tidal_dl import metadata
+
     capturadas = []
+    original = metadata.tag_file
 
     def fake_tag_file(path, tags, cover=None, settings=None, **_kw):
         capturadas.append((path, dict(tags), cover))
+        # Grava de verdade: a auditoria final relê tags/capa do arquivo.
+        return original(path, tags, cover=cover, settings=settings, **_kw)
 
     monkeypatch.setattr("tidal_dl.metadata.tag_file", fake_tag_file)
     return capturadas

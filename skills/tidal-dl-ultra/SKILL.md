@@ -49,6 +49,14 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   validado (206 exato; ignorado volta p/ conexão única/fatia local);
   HLS com `#EXT-X-BYTERANGE`. Qualidade do manifesto só real
   (`audioSamplingRate`; `bandwidth` só codec com perda).
+- **Existente incompleto honesto**: baixar de novo audita e completa
+  capa/letra/tags/ordenação/COMMENT do existente sem rebaixar nem
+  duplicar (nome mudado adotado por `TIDALTRACKID`, marcador em
+  qualquer caixa retoma); marcador só sai após auditoria completa
+  provada (letras/tags/capa/COMMENT + booklet/cover.jpg), qualquer
+  item incompleto mantém/restaura `[INCOMPLETE]` com resumo parcial
+  em resumo/eventos/JSON (completadas x já completas x falhas);
+  capa válida não rebaixa no `--force`.
 - **Marcador 🅴 único**: explícita com exatamente um 🅴 final em
   filename/`TITLE`/`TITLESORT` (álbum/faixa/playlist/multi/vídeo,
   template salvo antigo incluso), limpa sem 🅴/`[E]` da API; organize

@@ -115,7 +115,9 @@ def test_album_normal_oserror_na_capa_nao_derruba_album(tmp_path, monkeypatch, c
 
     res = run(sc.downloader().download_album(10))
 
-    assert res.ok and len(res.tracks) == 2 and all(t.success for t in res.tracks)
+    assert not res.ok and res.incompletudes == ["sem cover.jpg"]
+    assert len(res.tracks) == 2 and all(t.success for t in res.tracks)
+    assert "[INCOMPLETE]" in res.folder
     assert not os.path.exists(os.path.join(res.folder, "cover.jpg"))
     assert capsys.readouterr().out.count("Não consegui salvar a capa") == 1
 
@@ -143,7 +145,8 @@ def test_album_normal_escrita_parcial_da_capa_nao_deixa_cover_truncado(tmp_path,
     monkeypatch.setattr(builtins, "open", falso)
     res = run(sc.downloader().download_album(10))
 
-    assert res.ok and all(t.success for t in res.tracks)
+    assert not res.ok and res.incompletudes == ["sem cover.jpg"]
+    assert all(t.success for t in res.tracks)
     assert not os.path.exists(os.path.join(res.folder, "cover.jpg"))
 
 
@@ -153,7 +156,8 @@ def test_playlist_como_albuns_oserror_na_capa_nao_derruba_faixas(tmp_path, monke
 
     res = run(sc.downloader().download_playlist("pl-1"))
 
-    assert res.ok and len(res.tracks) == 2 and all(t.success for t in res.tracks)
+    assert not res.ok and res.incompletudes == ["sem cover.jpg"]
+    assert len(res.tracks) == 2 and all(t.success for t in res.tracks)
     # Um aviso por destino, mesmo com as faixas do mesmo álbum em paralelo.
     assert capsys.readouterr().out.count("Não consegui salvar a capa") == 1
 

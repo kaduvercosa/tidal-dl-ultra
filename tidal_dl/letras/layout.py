@@ -329,7 +329,23 @@ def aplicar_layout_resultado(resultado: Any, layout: str) -> Any:
     layout = normalizar_layout(layout)
     lrc = str(getattr(resultado, "lrc", "") or "")
     texto_campo = str(getattr(resultado, "texto_traducao", "") or "")
-    if not lrc or not texto_campo:
+    if not lrc:
+        return resultado
+    if not texto_campo:
+        # Separadas com principal intercalada e sem campo (clone/
+        # provedor que só entrega juntas): a 2ª linha de cada
+        # timestamp pareado é a tradução -- separa sem inventar.
+        if layout == SEPARADAS and getattr(resultado, "bilingual", False):
+            separado = separar_principal(lrc, "")
+            if separado:
+                original, traducao = separado
+                resultado.lrc = original
+                resultado.texto_traducao = traducao
+                if not str(getattr(resultado, "campo_traducao", "") or ""):
+                    resultado.campo_traducao = _campo_novo_de_idioma(
+                        str(getattr(resultado, "language", "") or ""), True
+                    )
+                resultado.plain = "\n".join(linha[1] for linha in _linhas(original))
         return resultado
     if layout == JUNTAS:
         if campo_e_duplicata_exata(lrc, texto_campo):
