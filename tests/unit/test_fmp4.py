@@ -403,3 +403,19 @@ def test_total_declarado_divergente_nao_e_sobrescrito():
     with pytest.raises(DownloadError):
         fmp4.build_flac_header(bytes([0x81]) + (4).to_bytes(3, "big") + bytes(4))
     assert fmp4.parse_streaminfo(b"fLaC") == {}
+
+
+def test_trun_contagem_impossivel_nao_expande_lista():
+    # Devin #212: contagem gigante sem campos por sample (tamanho vem do
+    # tfhd) não pode expandir lista pela contagem do cabeçalho.
+    tfhd = box(
+        b"tfhd",
+        b"\x00\x00\x00\x10" + (1).to_bytes(4, "big") + (100).to_bytes(4, "big"),
+    )
+    trun = box(b"trun", b"\x00\x00\x00\x00" + (50_000_000).to_bytes(4, "big"))
+    moof = box(b"moof", box(b"traf", tfhd + trun))[8:]
+    assert fmp4._sample_sizes_from_moof(moof, max_total_bytes=10_000) is None
+    assert fmp4._sample_sizes_from_moof(moof) is None  # teto absoluto
+    trun_ok = box(b"trun", b"\x00\x00\x00\x00" + (3).to_bytes(4, "big"))
+    moof_ok = box(b"moof", box(b"traf", tfhd + trun_ok))[8:]
+    assert fmp4._sample_sizes_from_moof(moof_ok, max_total_bytes=10_000) == [100, 100, 100]

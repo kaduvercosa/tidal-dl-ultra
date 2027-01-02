@@ -45,6 +45,10 @@ _MAX_SEEK_POINTS = 512
 # Cabeçalho de quadro FLAC: sync(2) + códigos(2) + nº codificado(<=7) +
 # extras de blocksize/sample-rate(<=4) + CRC-8(1).
 _FRAME_HEADER_MAX = 16
+# Teto de samples declarados por moof sem campos por sample: segmento
+# real tem centenas de quadros; acima disso é cabeçalho inválido e a
+# lista nem é expandida (devin #212).
+_MAX_SAMPLES_PER_MOOF = 250_000
 
 
 def _iter_metadata_blocks(data: bytes):
@@ -191,11 +195,15 @@ def _child_boxes(data: bytes):
         pos += size
 
 
-def _sample_sizes_from_moof(moof: bytes) -> Optional[list[int]]:
+def _sample_sizes_from_moof(moof: bytes, max_total_bytes: int = 0) -> Optional[list[int]]:
     """Tamanhos dos samples (quadros) declarados nos ``trun`` do moof.
 
     ``None`` quando o layout não declara tamanhos utilizáveis -- o
     chamador degrada para validação/seek só no início de cada ``mdat``.
+    Contagem impossível (declarada maior que o áudio que cabe no
+    arquivo) também degrada: sem campos por sample, expandir a lista
+    pela contagem do cabeçalho esgotaria a memória antes do fallback
+    (devin #212).
     """
     sizes: list[int] = []
     for typ, ini, fim in _child_boxes(moof):
@@ -243,6 +251,11 @@ def _sample_sizes_from_moof(moof: bytes) -> Optional[list[int]]:
             if size_at is None and default_size is None:
                 return None
             if pos + count * entry > len(body):
+                return None
+            if entry == 0 and (
+                count > _MAX_SAMPLES_PER_MOOF
+                or (max_total_bytes and count * int(default_size or 0) > max_total_bytes)
+            ):
                 return None
             for i in range(count):
                 if size_at is not None:
@@ -393,8 +406,12 @@ def remux_fmp4_flac(src: str, dst: str) -> dict:
                     # o FLAC. O primeiro init manda.
                     f.seek(payload_at + payload)
                 elif typ == b"moof":
-                    sizes = _sample_sizes_from_moof(f.read(payload))
+                    sizes = _sample_sizes_from_moof(f.read(payload), total)
                     if sizes is None:
+                        pending_sizes = []
+                        if seek is not None:
+                            seek.complete = False
+                    elif len(pending_sizes) + len(sizes) > _MAX_SAMPLES_PER_MOOF:
                         pending_sizes = []
                         if seek is not None:
                             seek.complete = False
