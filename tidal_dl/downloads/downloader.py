@@ -3924,9 +3924,13 @@ class Downloader:
                 try:
                     with open(caminho, encoding="utf-8", errors="replace") as fh:
                         texto = fh.read()
-                    novo = texto.replace(f"/{folha_old}/", f"/{folha_new}/").replace(
-                        f"\\{folha_old}\\", f"\\{folha_new}\\"
-                    )
+                    pai_old = os.path.basename(os.path.dirname(origem.rstrip("/\\")))
+                    novo = texto
+                    for sep in ("/", "\\"):
+                        novo = novo.replace(
+                            f"{sep}{pai_old}{sep}{folha_old}{sep}",
+                            f"{sep}{pai_old}{sep}{folha_new}{sep}",
+                        )
                     if novo != texto:
                         with open(caminho, "w", encoding="utf-8") as fh:
                             fh.write(novo)
@@ -4867,11 +4871,15 @@ class Downloader:
                                 idioma_lrc = la.group(1).strip()
                                 alvo_lrc = lyr.alvo_traducao(self.settings)
                                 base_lrc = idioma_lrc.lower().split("+")[0].split("-")[0]
-                                if alvo_lrc and (
-                                    lyr.traducao_fora_do_alvo(
-                                        idioma_lrc, bilingue="+" in idioma_lrc, alvo=alvo_lrc
+                                if (
+                                    alvo_lrc
+                                    and getattr(self.settings, "lyrics_fallback", True)
+                                    and (
+                                        lyr.traducao_fora_do_alvo(
+                                            idioma_lrc, bilingue="+" in idioma_lrc, alvo=alvo_lrc
+                                        )
+                                        or ("+" not in idioma_lrc and base_lrc != alvo_lrc)
                                     )
-                                    or ("+" not in idioma_lrc and base_lrc != alvo_lrc)
                                 ):
                                     _add("tradução fora do idioma alvo")
         return faltas
@@ -9182,6 +9190,18 @@ class Downloader:
 
                 await executores.rodar("scan", _auditar_grupo)
                 album_inteiro = len(itens_album) >= (album_item.number_of_tracks or len(itens_album))
+                if album_inteiro:
+                    agregado_booklet = await executores.rodar(
+                        "pos", self._agregado_pasta, pasta_item, resultados
+                    )
+                    await executores.rodar(
+                        "pos",
+                        self._completar_booklet_existente,
+                        album_item,
+                        itens_album,
+                        pasta_item,
+                        agregado_booklet,
+                    )
                 incompletudes_grupo = [
                     item
                     for item in await executores.rodar(
