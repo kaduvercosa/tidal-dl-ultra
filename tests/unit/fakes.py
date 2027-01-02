@@ -14,9 +14,11 @@ def box(t: bytes, p: bytes) -> bytes:
     return struct.pack(">I", 8 + len(p)) + t + p
 
 
-def make_init(sample_rate=44100, channels=2, bits=16) -> bytes:
+def make_init(sample_rate=44100, channels=2, bits=16, total_samples=1000) -> bytes:
     si = bytearray(34)
-    packed = (sample_rate << 44) | ((channels - 1) << 41) | ((bits - 1) << 36) | 1000
+    si[0:2] = (16).to_bytes(2, "big")  # min blocksize
+    si[2:4] = (65535).to_bytes(2, "big")  # max blocksize
+    packed = (sample_rate << 44) | ((channels - 1) << 41) | ((bits - 1) << 36) | total_samples
     si[10:18] = packed.to_bytes(8, "big")
     blocks = bytes([0x80]) + (34).to_bytes(3, "big") + bytes(si)
     dfla = box(b"dfLa", b"\0\0\0\0" + blocks)
@@ -26,8 +28,99 @@ def make_init(sample_rate=44100, channels=2, bits=16) -> bytes:
     return box(b"ftyp", b"isom\0\0\0\0") + moov
 
 
-def make_segment(payload: bytes) -> bytes:
-    return box(b"moof", b"\0" * 16) + box(b"mdat", payload)
+def _crc8(data: bytes) -> int:
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x07) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    return crc
+
+
+def _crc16(data: bytes) -> int:
+    crc = 0
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x8005) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+def _coded_number(value: int) -> bytes:
+    """Nº de amostra codificado estilo UTF-8 do cabeçalho de quadro FLAC."""
+    if value < 0x80:
+        return bytes([value])
+    for extra in range(1, 7):
+        if value < (1 << (6 * extra + 7 - extra - 1)):
+            out = bytearray()
+            rest = value
+            for _ in range(extra):
+                out.append(0x80 | (rest & 0x3F))
+                rest >>= 6
+            lead_bits = 7 - extra - 1
+            out.append((0xFE << (6 - extra)) & 0xFF | rest & ((1 << lead_bits) - 1))
+            return bytes(reversed(out))
+    raise ValueError(value)
+
+
+def make_flac_frame(pcm: bytes, sample_number: int = 0) -> bytes:
+    """Quadro FLAC real decodificável: subframes verbatim estéreo 16-bit.
+
+    ``pcm`` é interleaved L/R 16-bit big-endian (múltiplo de 4 bytes);
+    o blocksize é o nº de amostras por canal. Blocking variável, então
+    o cabeçalho carrega o nº absoluto da primeira amostra -- igual ao
+    sample que o Tidal entrega em cada segmento fMP4.
+    """
+    assert len(pcm) % 4 == 0 and pcm
+    blocksize = len(pcm) // 4
+    header = bytearray(b"\xff\xf9")  # sync + blocking variável
+    header.append(0x70)  # blocksize código 7 (16-bit) + sample-rate do STREAMINFO
+    header.append(0x18)  # 2 canais independentes + 16 bps
+    header += _coded_number(sample_number)
+    header += (blocksize - 1).to_bytes(2, "big")
+    header.append(_crc8(bytes(header)))
+    left = b"".join(pcm[i : i + 2] for i in range(0, len(pcm), 4))
+    right = b"".join(pcm[i + 2 : i + 4] for i in range(0, len(pcm), 4))
+    frame = bytes(header) + b"\x02" + left + b"\x02" + right
+    return frame + _crc16(frame).to_bytes(2, "big")
+
+
+def make_segment_frames(frames, sample_number: int = 0) -> bytes:
+    """Segmento fMP4 de verdade: moof (mfhd/traf/tfhd/tfdt/trun) + mdat.
+
+    Cada frame é um sample declarado no ``trun`` (data-offset +
+    sample-size), como no DASH do Tidal.
+    """
+    frames = list(frames)
+    trun_body = (
+        b"\x00\x00\x02\x01"  # version/flags: data-offset + sample-size
+        + len(frames).to_bytes(4, "big")
+        + (0).to_bytes(4, "big")  # data-offset, corrigido abaixo
+        + b"".join(len(f).to_bytes(4, "big") for f in frames)
+    )
+    tfhd = box(b"tfhd", b"\x00\x02\x00\x00" + (1).to_bytes(4, "big"))  # default-base-is-moof
+    tfdt = box(b"tfdt", b"\x01\x00\x00\x00" + sample_number.to_bytes(8, "big"))
+    traf = box(b"traf", tfhd + tfdt + box(b"trun", trun_body))
+    mfhd = box(b"mfhd", b"\x00\x00\x00\x00" + (1).to_bytes(4, "big"))
+    moof = box(b"moof", mfhd + traf)
+    data_offset = len(moof) + 8  # payload do mdat logo após o header dele
+    moof = moof.replace(
+        b"\x00\x00\x02\x01" + len(frames).to_bytes(4, "big") + bytes(4),
+        b"\x00\x00\x02\x01" + len(frames).to_bytes(4, "big") + data_offset.to_bytes(4, "big"),
+        1,
+    )
+    return moof + box(b"mdat", b"".join(frames))
+
+
+def make_segment(payload: bytes, sample_number: int = 0) -> bytes:
+    """Segmento com um quadro FLAC verbatim a partir de ``payload`` (PCM).
+
+    O payload antigo era bytes crus sem sync FLAC; desde a validação de
+    sync do remux o fake entrega quadro de verdade. Payload que não é
+    múltiplo de 4 é completado com zeros.
+    """
+    pcm = payload + bytes((-len(payload)) % 4) or bytes(4)
+    return make_segment_frames([make_flac_frame(pcm, sample_number)], sample_number)
 
 
 def make_flac(sample_rate=44100, channels=2, bits=16) -> bytes:
