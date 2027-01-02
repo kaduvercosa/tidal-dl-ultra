@@ -428,3 +428,35 @@ def test_version_abreviado_mantem_versao_completa_no_titulo(tmp_path):
     roma = dl.track_basename(_track(version="Live at Rome"), _album(), multi_disc=False)
     assert paris != roma
     assert "Live at Paris" in paris and "Live at Rome" in roma
+
+
+def test_version_alinhado_nao_duplica(tmp_path):
+    dl = _dl(tmp_path, track_format="{track_title} ({version:>8})")
+    nome = dl.track_basename(_track(version="Live"), _album(), multi_disc=False)
+    assert nome.count("Live") == 1
+
+
+def test_organize_extrai_versao_apos_travessao(tmp_path):
+    import struct
+
+    from ultra_core.tags import gravar_tags
+
+    from tidal_dl.biblioteca.library_organizer import metadata_for_file
+    from tidal_dl.tags.metadata import vocabulario_tidal
+
+    arquivo = tmp_path / "Song.flac"
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    arquivo.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+    gravar_tags(
+        str(arquivo),
+        {"TITLE": ["Song—Live at Paris"], "ARTIST": ["Ana"], "ALBUM": ["Alb"]},
+        vocabulario=vocabulario_tidal(),
+    )
+    attrs = metadata_for_file(str(arquivo))
+    assert attrs["_versao_faixa"] == "Live at Paris"

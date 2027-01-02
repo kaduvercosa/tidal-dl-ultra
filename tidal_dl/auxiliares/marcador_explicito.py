@@ -375,11 +375,12 @@ def renderizar_stem_com_versao(
             if resto.startswith("!"):
                 resto = resto[2:]
             especificacao = resto[1:] if resto.startswith(":") else ""
-            try:
-                versao_exibida = format(versao_limpa, especificacao)
-            except (ValueError, TypeError):
-                versao_exibida = versao_limpa
-            if versao_exibida == versao_limpa:
+            # Só a precisão corta conteúdo; largura/preenchimento
+            # (``{version:>8}``) só acrescenta e mostra a versão
+            # inteira -- comparar a string formatada duplicava.
+            m_precisao = re.search(r"\.(\d+)", especificacao)
+            precisao = int(m_precisao.group(1)) if m_precisao else None
+            if precisao is None or precisao >= len(versao_limpa):
                 valores2["track_title"] = titulo
         return stem_com_marcador(renderizar(valores2), explicito)
     trecho = f"({_sanitizar_componente(versao_limpa)})"

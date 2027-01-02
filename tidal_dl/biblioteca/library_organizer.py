@@ -291,10 +291,18 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
     # sufixo ``(Live)`` final é a versão da faixa p/ o filename
     # diferenciar mesmo com template sem título.
     titulo_cheio = sem_marcadores(_first(tags, "TITLE"))
-    if not versao_faixa and titulo_cheio.endswith(")") and " (" in titulo_cheio:
-        base_titulo, _, resto = titulo_cheio.rpartition(" (")
-        if base_titulo and resto[:-1].strip():
-            versao_faixa = resto[:-1].strip()
+    if not versao_faixa:
+        # Sufixo (Live)/[Live]/— Live/- Live final é a versão.
+        m = re.search(
+            r"^(?P<base>.+?)\s*(?:\((?P<v1>[^()]+)\)|\[(?P<v2>[^\[\]]+)\]"
+            r"|\s*[–—]\s*(?P<v3>.+)|\s+-\s+(?P<v4>.+))$",
+            titulo_cheio,
+        )
+        if m and m.group("base").strip():
+            versao_faixa = next(
+                (m.group(g).strip() for g in ("v1", "v2", "v3", "v4") if m.group(g)),
+                "",
+            )
     media_type = _first(tags, "MEDIATYPE", "RELEASETYPE")
     if not media_type:
         # O COMMENT técnico dos dois programas registra "Tipo: Album/EP/...".
