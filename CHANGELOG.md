@@ -46,6 +46,16 @@
   FLAC inválido em silêncio. Testes com FLAC real: ordem válida,
   MD5 das amostras decodificadas idêntico e MD5 do STREAMINFO
   preservado.
+- **Devin #215 (sem publicar):** gravar principal sincronizada não
+  apaga `UNSYNCEDLYRICS` existente não coberto por ela (tradução
+  plana única fica; coberto sai); undo de MP3 restaura o plano em
+  `USLT:UNSYNCEDLYRICS`, não em `TXXX`; `lyrics_word_sync=true`
+  chega ao `OpcoesTags` do download/`tags` (ponte p/ núcleo antigo);
+  template `{format}` mantém `ATMOS` no destino final; faixa avulsa
+  procura a pasta do álbum também sob os pais das qualidades reais
+  (`{quality}`/`{format}`), só busca validada por sentinela/áudio,
+  nunca criando pasta por sinal de catálogo; M4A Atmos reutilizado
+  lê a evidência no átomo `©cmt` real (não volta EAC3).
 - **Existente incompleto honesto (sem publicar):** pelo mesmo
   critério do qobuz (álbum incompleto por erro de letras pulado como
   pronto na retomada), a auditoria do existente agora inclui o

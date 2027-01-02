@@ -636,7 +636,7 @@ def _restaurar_verbatim(path: str, tags: dict[str, Any]) -> None:
     valor de antes -- ou saem, se não existiam antes.
     """
     campos = {
-        chave: [str(v) for v in (valor if isinstance(valor, (list, tuple)) else [valor])]
+        str(chave).upper(): [str(v) for v in (valor if isinstance(valor, (list, tuple)) else [valor])]
         for chave, valor in (tags or {}).items()
         if str(chave).upper() in _CAMPOS_VERBATIM_UNDO or str(chave).upper().startswith("LYRICS-")
     }
@@ -675,8 +675,20 @@ def _restaurar_verbatim(path: str, tags: dict[str, Any]) -> None:
                     quadros.delall(quadro.HashKey)
             if "LYRICS" in campos:
                 quadros.add(id3.USLT(encoding=3, lang="eng", desc="", text="\n".join(campos["LYRICS"])))
+            if "UNSYNCEDLYRICS" in campos:
+                # Plano do MP3 mora em USLT com descrição própria (é
+                # onde o leitor/player procura); em TXXX ele ficava
+                # invisível p/ o player após o undo (Devin #215).
+                quadros.add(
+                    id3.USLT(
+                        encoding=3,
+                        lang="eng",
+                        desc="UNSYNCEDLYRICS",
+                        text="\n".join(campos["UNSYNCEDLYRICS"]),
+                    )
+                )
             for chave, valores in campos.items():
-                if chave not in mapa and chave != "LYRICS":
+                if chave not in mapa and chave not in ("LYRICS", "UNSYNCEDLYRICS"):
                     quadros.add(id3.TXXX(encoding=3, desc=chave.upper(), text=valores))
             quadros.save(path)
         elif ext in (".m4a", ".mp4"):

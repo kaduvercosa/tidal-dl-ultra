@@ -1325,7 +1325,7 @@ def _rank_qualidade_existente(caminho: str) -> Optional[int]:
     devolve None: sem prova, nunca rebaixa à toa.
     """
     try:
-        qualidade = sondar_qualidade(caminho)
+        qualidade = qualidade_de_arquivo(caminho)
     except Exception:
         return None
     if qualidade is None or not qualidade.conhecida or qualidade.atmos:
@@ -3812,6 +3812,28 @@ class Downloader:
             legada = self.album_folder(album, artista=album.album_artist)
             if legada != pasta_provisoria:
                 provisorias.append(legada)
+        # Busca também sob os pais das qualidades reais possíveis:
+        # com {quality}/{format} no diretório pai, a 1ª faixa avulsa
+        # Atmos foi p/ Album/DOLBY_ATMOS/... e a provisória estéreo
+        # procurava só em Album/HI_RES_LOSSLESS -- a 2ª ficava fora
+        # do álbum (Devin #215). São caminhos só de BUSCA (nunca
+        # criados por sinal de catálogo): pasta vazia/sem sentinela e
+        # sem áudio não é adotada, sentinela valida o ID.
+        somente_busca: set[str] = set()
+        for qualidade in (
+            QualidadeReal(atmos=True),
+            QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+            QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
+            QualidadeReal(formato="AAC", bitrate_kbps=320),
+        ):
+            agregado_busca = agregar_qualidades([qualidade])
+            for artista in (None, album.album_artist):
+                if artista is not None and artista == album.artista_principal_pasta:
+                    continue
+                caminho_busca = self.album_folder(album, agregado=agregado_busca, artista=artista)
+                if caminho_busca not in provisorias:
+                    provisorias.append(caminho_busca)
+                    somente_busca.add(caminho_busca)
         # Candidatas por album_id: playlist-as-albums/favoritos chamam
         # isto por faixa/álbum do mesmo artista -- sem cache era
         # listdir do pai + sentinela de cada irmã, toda vez. A
@@ -3828,7 +3850,7 @@ class Downloader:
         if guardado is not None and guardado[0] == assinatura_pais:
             candidatas = list(guardado[1])
         else:
-            candidatas = self._candidatas_album(album, provisorias)
+            candidatas = self._candidatas_album(album, provisorias, somente_busca)
             with self._cache_lock:
                 self._pasta_album_cache[chave_cache] = (assinatura_pais, tuple(candidatas))
 
@@ -3851,7 +3873,9 @@ class Downloader:
         candidatas.sort(key=prioridade)
         return candidatas[0] if candidatas else None
 
-    def _candidatas_album(self, album: Album, provisorias: list[str]) -> list[str]:
+    def _candidatas_album(
+        self, album: Album, provisorias: list[str], somente_busca: Optional[set[str]] = None
+    ) -> list[str]:
         candidatas: list[str] = []
         for provisoria in provisorias:
             pai, folha = os.path.split(provisoria.rstrip("/\\"))
@@ -3872,7 +3896,7 @@ class Downloader:
                         continue
                     if str(payload.get("album_id") or "") not in ("", str(album.id)):
                         continue
-                elif caminho != provisoria and not any(
+                elif (caminho != provisoria or provisoria in (somente_busca or set())) and not any(
                     nome_arquivo.lower().endswith(AUDIO_EXTENSIONS)
                     for _raiz, _dirs, arquivos in os.walk(caminho)
                     for nome_arquivo in arquivos
@@ -3976,8 +4000,9 @@ class Downloader:
                 caminho = os.path.join(raiz, nome)
                 if os.path.abspath(caminho) in conhecidos:
                     continue
-                sondada = sondar_qualidade(caminho)
-                qualidades.append(sondada or QualidadeReal())
+                # Atmos já na pasta só com prova no arquivo (©cmt),
+                # senão o agregado rebaixava p/ EAC3 (Devin #215).
+                qualidades.append(qualidade_de_arquivo(caminho))
         return agregar_qualidades(qualidades)
 
     @staticmethod
@@ -4113,8 +4138,8 @@ class Downloader:
                 caminho = arquivos_por_numero.get(numero, "")
             if caminho:
                 faixa["success"] = True
-                qualidade = sondar_qualidade(caminho)
-                if qualidade is not None:
+                qualidade = qualidade_de_arquivo(caminho)
+                if qualidade is not None and qualidade.conhecida:
                     faixa["quality"] = dict_qualidade(qualidade)
                 concluidas += 1
         payload["tracks_downloaded"] = concluidas
@@ -8491,7 +8516,7 @@ class Downloader:
         erro_stream: Optional[BaseException] = None
         qualidade_cabecalho = ""
         if existente:
-            sondada = sondar_qualidade(existente)
+            sondada = qualidade_de_arquivo(existente)
             if sondada is not None and sondada.conhecida:
                 qualidade_cabecalho = sondada.rotulo_longo
         elif track.available:

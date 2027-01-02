@@ -299,11 +299,14 @@ def _opcoes(settings: Any, remover: frozenset = frozenset(), *, preservar_deslig
         remover_chaves = frozenset(remover) | links_desligados
     else:
         remover_chaves = frozenset(remover) | _campos_desligados(settings)
+    from tidal_dl.tags.metadata import kwargs_letra_opcoes  # noqa: PLC0415
+
     return OpcoesTags(
         multi_value_fields=CAMPOS_MULTI_VALOR_PADRAO if multi else frozenset(),
         nomes_com_virgula=frozenset(NOMES_COM_VIRGULA_PADRAO) | frozenset(nomes_com_virgula(settings)),
         remover_chaves=remover_chaves,
         aplicar_link_tags=not getattr(settings, "no_link_tags", False),
+        **kwargs_letra_opcoes(OpcoesTags, settings),
     )
 
 

@@ -131,6 +131,12 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   não-múltiplo-de-18/sobra é layout rejeitado nomeado, fallback
   ffmpeg `-c:a copy` no `auto`, erro no `python`, nunca FLAC
   inválido silencioso. MD5 do STREAMINFO preservado.
+- **Devin #215**: principal sincronizada não apaga UNSYNCED não
+  coberto (central em `gravar_tags_com_ordenacao`); undo MP3 plano
+  em USLT próprio; `lyrics_word_sync` no `OpcoesTags` download/tags
+  via `kwargs_letra_opcoes`; `{format}=ATMOS` final (sem recálculo
+  do agregado); busca de pasta existente sob pais de qualidade real
+  só-busca; Atmos M4A lê `©cmt`.
 - **`tags` em streaming** (master não lançada; PyPI 0.6.1): bloco com
   flush na ordem certa por álbum/faixa (paralelo bufferiza quem
   conclui fora de ordem; ordenação é só do `tags`, nunca do

@@ -218,7 +218,15 @@ def qualidade_de_arquivo(caminho: Any, tags: Any = None) -> QualidadeReal:
             if audio is not None and audio.tags:
                 for chave, bruto in audio.tags.items():
                     nome = str(chave).upper()
-                    if "COMMENT" in nome or nome.endswith(("QUALITY", "AUDIO_QUALITY")):
+                    # M4A: o COMMENT técnico mora no átomo ©cmt (sem
+                    # isto, faixa Atmos reutilizada voltava EAC3 --
+                    # Devin #215); MP3 COMM:..., FLAC COMMENT.
+                    if (
+                        nome == "©CMT"
+                        or "COMMENT" in nome
+                        or nome.startswith("COMM")
+                        or nome.endswith(("QUALITY", "AUDIO_QUALITY"))
+                    ):
                         if isinstance(bruto, (list, tuple)):
                             valores.extend(str(v) for v in bruto)
                         else:
@@ -450,8 +458,13 @@ def valores_template_agregado(agregado: AgregadoQualidade) -> dict[str, Any]:
         tier_da_qualidade(agregado.distintas[0]) if agregado.uniforme else ("MIXED" if agregado.misto else "")
     )
     # O agregado real vence quality_tag velho/teto no nome_pasta_album
-    # do núcleo novo; em núcleo antigo a chave extra é ignorada.
-    valores["agregado_qualidade"] = agregado
+    # do núcleo novo; em núcleo antigo a chave extra é ignorada. No
+    # Atmos uniforme ele NÃO vai: o recálculo do núcleo apaga o
+    # format=ATMOS da ponte (Atmos é sinal separado do formato lá) e
+    # template {format}/... perdia o destino (Devin #215); os valores
+    # acima já são os do agregado real, sem tag velha p/ vencer.
+    if not agregado.atmos:
+        valores["agregado_qualidade"] = agregado
     return valores
 
 

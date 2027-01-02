@@ -446,6 +446,116 @@ def limpar_legado_ordenacao(path: str, campos: Any) -> bool:
     return False
 
 
+def kwargs_letra_opcoes(opcoes_cls: Any, settings: Any) -> dict[str, Any]:
+    """Kwargs de letra do ``OpcoesTags`` que o núcleo instalado aceita.
+
+    ``lyrics_word_sync`` só existe no núcleo novo: com o publicado
+    antigo a chave é omitida (ponte), com o novo o ``true`` explícito
+    do config chega à escrita -- sem isto o núcleo convertia a letra
+    embutida p/ linha por linha antes do ajuste de layout (Devin
+    #215).
+    """
+    import dataclasses  # noqa: PLC0415
+
+    campos = (
+        {f.name for f in dataclasses.fields(opcoes_cls)} if dataclasses.is_dataclass(opcoes_cls) else set()
+    )
+    kwargs: dict[str, Any] = {}
+    if "lyrics_word_sync" in campos:
+        kwargs["lyrics_word_sync"] = bool(getattr(settings, "lyrics_word_sync", False))
+    return kwargs
+
+
+def _unsynced_existente(path: str) -> list[str]:
+    """Valores crus do ``UNSYNCEDLYRICS`` existente (FLAC/MP3/M4A)."""
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        if ext == ".flac":
+            from mutagen.flac import FLAC  # noqa: PLC0415
+
+            audio: Any = FLAC(path)
+            if not audio.tags:
+                return []
+            return [
+                str(v)
+                for chave, valores in audio.tags.items()
+                if chave.upper() == "UNSYNCEDLYRICS"
+                for v in valores
+            ]
+        if ext == ".mp3":
+            import mutagen.id3 as id3  # noqa: PLC0415
+
+            try:
+                quadros = id3.ID3(path)
+            except id3.ID3NoHeaderError:
+                return []
+            valores = [str(q.text) for q in quadros.getall("USLT") if str(q.desc or "") == "UNSYNCEDLYRICS"]
+            valores += [
+                str(v)
+                for q in quadros.getall("TXXX")
+                if str(getattr(q, "desc", "")).upper() == "UNSYNCEDLYRICS"
+                for v in q.text
+            ]
+            return valores
+        if ext in (".m4a", ".mp4"):
+            from mutagen.mp4 import MP4  # noqa: PLC0415
+
+            audio_mp4 = MP4(path)
+            if not audio_mp4.tags:
+                return []
+            return [
+                bytes(v).decode("utf-8", "replace")
+                for chave, valores in audio_mp4.tags.items()
+                if str(chave).startswith("----:")
+                and str(chave).rsplit(":", 1)[-1].upper() == "UNSYNCEDLYRICS"
+                for v in valores
+            ]
+    except Exception:
+        logger.debug("Sem leitura do UNSYNCEDLYRICS existente em %s", path, exc_info=True)
+    return []
+
+
+def _restaurar_unsynced(path: str, valores: list[str]) -> None:
+    """Regrava cru o ``UNSYNCEDLYRICS`` preservado (USLT no MP3)."""
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        if ext == ".flac":
+            from mutagen.flac import FLAC  # noqa: PLC0415
+
+            audio = FLAC(path)
+            if audio.tags is None:
+                audio.add_tags()
+            audio["UNSYNCEDLYRICS"] = valores
+            audio.save()
+        elif ext == ".mp3":
+            import mutagen.id3 as id3  # noqa: PLC0415
+
+            try:
+                quadros = id3.ID3(path)
+            except id3.ID3NoHeaderError:
+                quadros = id3.ID3()
+            for quadro in list(quadros.getall("USLT")):
+                if str(quadro.desc or "") == "UNSYNCEDLYRICS":
+                    quadros.delall(quadro.HashKey)
+            for quadro in list(quadros.getall("TXXX")):
+                if str(getattr(quadro, "desc", "")).upper() == "UNSYNCEDLYRICS":
+                    quadros.delall(quadro.HashKey)
+            quadros.add(id3.USLT(encoding=3, lang="eng", desc="UNSYNCEDLYRICS", text="\n".join(valores)))
+            quadros.save(path)
+        elif ext in (".m4a", ".mp4"):
+            from mutagen.mp4 import MP4, MP4FreeForm  # noqa: PLC0415
+
+            audio_mp4 = MP4(path)
+            if audio_mp4.tags is None:
+                audio_mp4.add_tags()
+            audio_mp4["----:com.apple.iTunes:UNSYNCEDLYRICS"] = [
+                MP4FreeForm(v.encode("utf-8")) for v in valores
+            ]
+            audio_mp4.save()
+    except Exception:
+        logger.debug("Sem restauração do UNSYNCEDLYRICS em %s", path, exc_info=True)
+
+
 def gravar_tags_com_ordenacao(
     path: str,
     tags: dict[str, Any],
@@ -458,10 +568,36 @@ def gravar_tags_com_ordenacao(
     Campo de ordenação (e TITLE/ALBUM) gravado ou removido nesta
     escrita perde a representação velha (TXXX/freeform); campo não
     mencionado fica como está (preservação de sempre).
+
+    O núcleo novo aposenta o ``UNSYNCEDLYRICS`` existente ao gravar
+    principal sincronizada; aqui ele só sai quando a principal cobre
+    o conteúdo dele (``unsynced_coberto``) -- tradução plana única ao
+    lado de um ``.lrc`` monolíngue incorporado pelo ``tags`` não some
+    (Devin #215). Remoção explícita (valor vazio/remover_chaves)
+    continua valendo.
     """
     from ultra_core.tags import gravar_tags  # noqa: PLC0415
 
+    principal_bruta = tags.get("LYRICS", tags.get("©lyr"))
+    principais = [
+        str(v)
+        for v in (principal_bruta if isinstance(principal_bruta, (list, tuple)) else [principal_bruta])
+        if v
+    ]
+    remover = {str(c).upper() for c in getattr(opcoes, "remover_chaves", ()) or ()}
+    unsynced_antes: list[str] = []
+    if principais and "UNSYNCEDLYRICS" not in remover and tags.get("UNSYNCEDLYRICS") not in ([], [""]):
+        from tidal_dl.letras.layout import tem_sincronia  # noqa: PLC0415
+
+        if any(tem_sincronia(p) for p in principais):
+            unsynced_antes = _unsynced_existente(path)
     gravar_tags(path, tags, capa=capa, opcoes=opcoes, vocabulario=vocabulario)
+    if unsynced_antes:
+        from tidal_dl.letras.layout import unsynced_coberto  # noqa: PLC0415
+
+        ficam = [v for v in unsynced_antes if not any(unsynced_coberto(p, v) for p in principais)]
+        if ficam and _unsynced_existente(path) != ficam:
+            _restaurar_unsynced(path, ficam)
     # Advisory limpo/nenhum no M4A: o núcleo na base grava rtng com
     # ``or 1`` ("0" virava explícito); até ele corrigir, o átomo é
     # acertado aqui p/ o valor pedido (0 nenhum, 2 limpo, 1 explícito).
@@ -1039,6 +1175,7 @@ def _opcoes_download(tags: dict[str, Any], settings: Any = None):
         nomes_com_virgula=frozenset(NOMES_COM_VIRGULA_PADRAO) | frozenset(nomes_com_virgula(settings)),
         remover_chaves=frozenset(remover),
         aplicar_link_tags=not getattr(settings, "no_link_tags", False),
+        **kwargs_letra_opcoes(OpcoesTags, settings),
     )
 
 
