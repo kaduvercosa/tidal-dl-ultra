@@ -292,12 +292,13 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
     # diferenciar mesmo com template sem título.
     titulo_cheio = sem_marcadores(_first(tags, "TITLE"))
     if not versao_faixa:
-        # Sufixo final (Live)/[Live] primeiro; travessão (— Live)
-        # depois. Hífen espaçado NÃO: ``Love - Hate`` é título, e
-        # extrair colidia com ``Love (Hate)`` no organize.
+        # Travessão (— Live (2024)) primeiro: a versão é o trecho
+        # inteiro após ele; sufixo (Live)/[Live] depois. Hífen
+        # espaçado NÃO: ``Love - Hate`` é título, e extrair
+        # colidia com ``Love (Hate)`` no organize.
         for padrao in (
-            r"^(.+?)\s*(?:\(([^()]+)\)|\[([^\[\]]+)\])$",
             r"^(.+?)\s*[–—]\s*(.+)$",
+            r"^(.+?)\s*(?:\(([^()]+)\)|\[([^\[\]]+)\])$",
         ):
             m = re.search(padrao, titulo_cheio)
             if m and m.group(1).strip():
