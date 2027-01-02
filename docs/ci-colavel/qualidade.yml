@@ -38,7 +38,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: kaduvercosa/ultra-core
-          ref: ca504432c20206195ff8c2efe2f84719267fcf07
+          ref: 61371b4bab56caaeb1ea5259fbde96abdbfd77be
           path: .ultra-core
           persist-credentials: false
 
