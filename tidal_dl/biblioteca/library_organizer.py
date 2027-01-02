@@ -444,7 +444,10 @@ def _destination(
         valores["version"] = versao_faixa
         # {track_title} do organize é só a tag TITLE: com a versão
         # só em VERSION ela sumia; compõe o título completo.
-        valores["track_title"] = titulo_versao_canonico(titulo_base, versao_faixa, evidencia)
+        # Template já com {version} renderiza a versão pelo campo:
+        # título completo duplicaria (``Song (Live) (Live)``).
+        if "{version" not in str(track_format or ""):
+            valores["track_title"] = titulo_versao_canonico(titulo_base, versao_faixa, evidencia)
     stem = renderizar_stem_com_versao(
         track_format,
         valores,

@@ -349,3 +349,66 @@ def test_organize_track_title_com_version_separada(tmp_path):
         "{track_number}. {track_title}",
     )
     assert destino.endswith("02. Song (Live).flac")
+
+
+def test_precisao_que_ocupa_titulo_nao_apaga_versao(tmp_path):
+    dl = _dl(tmp_path, track_format="{track_title_base:.20}")
+    live = dl.track_basename(_track(title="Dancing in the Night", version="Live"), _album(), multi_disc=False)
+    remix = dl.track_basename(
+        _track(title="Dancing in the Night", version="Remix"), _album(), multi_disc=False
+    )
+    assert live == "Dancing in the Night (Live)"
+    assert remix == "Dancing in the Night (Remix)"
+
+
+def test_hifen_interno_nao_e_separador_de_versao(tmp_path):
+    dl = _dl(tmp_path)
+    assert (
+        dl.track_basename(_track(title="Re-Live", version="Live"), _album(), multi_disc=False)
+        == "02. Re-Live (Live)"
+    )
+    assert (
+        dl.track_basename(_track(title="Song - Live", version="Live"), _album(), multi_disc=False)
+        == "02. Song (Live)"
+    )
+
+
+def test_organize_versao_no_titulo_e_campo_version(tmp_path):
+    base = {
+        "artist": "Ana",
+        "album_artist": "Ana",
+        "album_title": "Alb",
+        "album_title_base": "Alb",
+        "track_number": 2,
+        "disc_number": 1,
+        "disc_count": 1,
+        "year": "2026",
+        "release_type": "Album",
+        "quality_tag": "FLAC 24/48",
+        "explicit": False,
+        "_evidencia_explicita": False,
+        "_artista_pasta": "Ana",
+    }
+    pasta = "{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]"
+    destino, _ = _destination(
+        str(tmp_path),
+        str(tmp_path / "a.flac"),
+        {
+            **base,
+            "track_title": "Live Forever (Live)",
+            "track_title_base": "Live Forever",
+            "_versao_faixa": "Live",
+        },
+        pasta,
+        "{track_title}",
+    )
+    assert destino.endswith("Live Forever (Live).flac")
+    destino, _ = _destination(
+        str(tmp_path),
+        str(tmp_path / "b.flac"),
+        {**base, "track_title": "Song", "track_title_base": "Song", "_versao_faixa": "Live"},
+        pasta,
+        "{track_title} ({version})",
+    )
+    assert destino.endswith("Song (Live).flac")
+    assert destino.count("(Live)") == 1

@@ -161,7 +161,9 @@ def titulo_versao_canonico(titulo: Any, versao: Any, explicito: Optional[bool]) 
     """
     base = sem_marcadores(titulo)
     versao_limpa = sem_marcadores(versao)
-    if versao_limpa and versao_limpa.lower() not in base.lower():
+    # Palavra solta no título (``Live Forever`` versão ``Live``) não
+    # é a versão: só o sufixo explícito conta como presente.
+    if versao_limpa and _titulo_sem_sufixo_versao(base, versao_limpa) == base:
         base = f"{base} ({versao_limpa})" if base else f"({versao_limpa})"
     return titulo_com_marcador(base, explicito)
 
@@ -275,7 +277,7 @@ def _titulo_sem_sufixo_versao(titulo: str, versao: str) -> str:
             + re.escape(grafia)
             + r"\)|\["
             + re.escape(grafia)
-            + r"\]|[-–—]\s*"
+            + r"\]|\s+[-–—]\s+"
             + re.escape(grafia)
             + r")\s*$",
             re.IGNORECASE,
@@ -360,19 +362,47 @@ def renderizar_stem_com_versao(
     campos = [trecho.split("}")[0].strip() for trecho in str(template or "").split("{")[1:] if "}" in trecho]
     placeholders = {campo.split(":")[0].split("!")[0].strip() for campo in campos}
     if "version" in placeholders or "track_title" in placeholders:
-        return stem_com_marcador(renderizar(dict(valores)), explicito)
+        valores2 = dict(valores)
+        if "version" in placeholders and "track_title" in placeholders:
+            # Os dois campos juntos duplicariam: título completo já
+            # traz a versão que o campo {version} renderiza.
+            valores2["track_title"] = titulo
+        return stem_com_marcador(renderizar(valores2), explicito)
     trecho = f"({_sanitizar_componente(versao_limpa)})"
     if "track_title_base" in placeholders:
-        # Campo com precisão/alinhamento (``{track_title_base:.12}``)
-        # cortaria a sentinela e ela vazaria p/ o nome: compõe o
-        # título real com a versão antes de interpolar.
-        if any(
-            campo.split(":")[0].split("!")[0].strip() == "track_title_base" and (":" in campo or "!" in campo)
+        # Campo com precisão/alinhamento (``{track_title_base:.20}``):
+        # a precisão vale só p/ o título e a versão entra após o
+        # campo formatado -- título ocupando todo o limite não pode
+        # apagar a versão (Live x Remix mesmo nome), e a sentinela
+        # cortada vazaria p/ o nome.
+        formatados = [
+            campo
             for campo in campos
-        ):
+            if campo.split(":")[0].split("!")[0].strip() == "track_title_base"
+            and (":" in campo or "!" in campo)
+        ]
+        if formatados:
             valores2 = dict(valores)
-            valores2["track_title_base"] = f"{titulo} ({versao_limpa})" if titulo else trecho
-            return _truncar_stem(stem_com_marcador(renderizar(valores2), explicito), explicito)
+            valores2["track_title_base"] = titulo
+            stem = str(renderizar(valores2))
+            for campo in formatados:
+                resto = campo[len("track_title_base") :]
+                conversao = ""
+                if resto.startswith("!"):
+                    conversao, resto = resto[1:2], resto[2:]
+                especificacao = resto[1:] if resto.startswith(":") else ""
+                texto = repr(titulo) if conversao == "r" else titulo
+                try:
+                    formatado = format(texto, especificacao)
+                except (ValueError, TypeError):
+                    formatado = texto
+                pos = stem.rfind(formatado) if formatado.strip() else -1
+                if pos >= 0:
+                    fim = pos + len(formatado)
+                    stem = f"{stem[:fim]} {trecho}{stem[fim:]}"
+                elif trecho.casefold() not in stem.casefold():
+                    stem = f"{stem} {trecho}" if stem else trecho
+            return _truncar_stem(stem_com_marcador(stem, explicito), explicito)
         sentinela = "TITULOCOMVERSAO0"
         textos = " ".join(str(v) for v in valores.values())
         while sentinela in textos:
