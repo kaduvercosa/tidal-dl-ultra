@@ -3991,9 +3991,48 @@ class Downloader:
         Destino existente não-vazio (outro álbum/faixas) nunca é
         apagado nem mesclado: devolve ``False`` e quem chama mantém a
         pasta atual e avisa. Destino vazio sai do caminho.
+
+        Contrato único do núcleo (``renomear_pasta_seguro``, classe
+        do qobuz #176): destino ancestral (``Álbum/FLAC`` -> ``Álbum``
+        misto) ou descendente (``Álbum`` -> ``Álbum/24``) troca via
+        temporária irmã só com a cadeia limpa, e a raiz da biblioteca
+        nunca renomeia -- antes o aninhado sempre recusava (pasta
+        provisória com aviso falso) e a raiz renomeava inteira.
+        Núcleo antigo sem a função mantém o caminho local abaixo, já
+        com a guarda de raiz.
         """
         if os.path.abspath(origem) == os.path.abspath(destino):
             return True
+        raiz = str(getattr(self.settings, "directory", "") or "")
+        try:
+            from ultra_core.biblioteca import nomes as _nomes_nucleo
+
+            _renomear_nucleo = getattr(_nomes_nucleo, "renomear_pasta_seguro", None)
+        except Exception:
+            _renomear_nucleo = None
+        if callable(_renomear_nucleo):
+
+            def _avisar(mensagem: str) -> None:
+                # Destino ocupado quem avisa é quem chama (contexto
+                # dele); raiz e conteúdo preservado na temporária
+                # avisam aqui, senão somem no False genérico.
+                if "raiz da biblioteca" in mensagem or "preservado em" in mensagem:
+                    ui.warn(mensagem)
+
+            final = str(_renomear_nucleo(origem, destino, raiz=raiz or None, avisar=_avisar) or origem)
+            if os.path.abspath(final) == os.path.abspath(destino):
+                self._atualizar_m3u8_renomeacao(origem, destino)
+                return True
+            return False
+        if raiz and os.path.abspath(raiz) in (
+            os.path.abspath(origem),
+            os.path.abspath(destino),
+        ):
+            ui.warn(
+                "Pasta é a raiz da biblioteca e não foi renomeada: "
+                f"{os.path.basename(origem) or origem} (mantida)"
+            )
+            return False
         if os.path.isdir(destino):
             try:
                 if os.listdir(destino):
@@ -6693,7 +6732,11 @@ class Downloader:
                     # Progresso exato já existe (outra retomada): não
                     # sobrescrever nem mesclar pastas distintas.
                     continue
-                os.replace(old, progress_dir)
+                # Renomeio seguro único (núcleo): destino arquivo ou
+                # ocupado não é sobrescrito; falhando, o trabalho
+                # continua na pasta antiga, não numa inexistente.
+                if not self._renomear_pasta(old, progress_dir):
+                    return old
             return progress_dir
         os.makedirs(progress_dir, exist_ok=True)
         return progress_dir

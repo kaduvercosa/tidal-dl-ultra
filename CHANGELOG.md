@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+- **Renomeio aninhado/raiz pelo núcleo (sem publicar):** classe do
+  qobuz #176 conferida e corrigida -- destino ancestral
+  (`{album_title}/{format}` provisório `Disco/FLAC`, misto `Disco`)
+  e descendente (`{album_title}/{bit_depth:02}` provisório `Disco`,
+  final `Disco/24`) antes sempre recusavam (pasta provisória com
+  aviso falso de destino existente) e origem igual à raiz da
+  biblioteca renomeava a raiz inteira. Agora `_renomear_pasta`
+  consome o `renomear_pasta_seguro` do ultra-core (temporária irmã
+  só com a cadeia limpa, conteúdo alheio recusa, raiz nunca
+  renomeia; pin de CI sobe p/ o merge do núcleo, núcleo antigo
+  mantém o caminho local já com guarda de raiz) e a retomada de
+  variante marcada passa pelo mesmo renomeio seguro. Validação no
+  aparelho pendente após Pull.
 - **Renderer e pasta do ultra-core #137 (sem publicar):** o tidal
   consome o renderer único do núcleo (pin de CI no #137; clone
   desencontrado com núcleo publicado antigo cai na ponte local):
