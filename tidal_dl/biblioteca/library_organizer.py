@@ -303,11 +303,18 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
         # (``Song (Intro) — Live (2024)``); dentro = abertura sem
         # fechar (``Song (Live — 2024)``).
         antes = m_dash.group(1) if m_dash else ""
+        # Parêntese final não-ano é a versão (``... — Part II
+        # (Live)``: versão Live, subtítulo fica no título); ano
+        # (``— Live (2024)``) faz parte do trecho da versão.
+        paren_final = ""
+        if m_paren:
+            paren_final = next((g.strip() for g in m_paren.groups()[1:] if g), "")
         dash_fora = bool(
             m_dash
             and antes.strip()
             and antes.count("(") <= antes.count(")")
             and antes.count("[") <= antes.count("]")
+            and (not paren_final or paren_final.isdigit())
         )
         if dash_fora and m_dash is not None:
             versao_faixa = m_dash.group(2).strip()
