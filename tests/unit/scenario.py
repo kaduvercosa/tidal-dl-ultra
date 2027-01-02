@@ -100,7 +100,10 @@ class Scenario:
             pass
         self.backend.files[f"https://cdn/{t}/init.mp4"] = fakes.make_init(96000, 2, 24)
         for n in (1, 2):
-            self.backend.files[f"https://cdn/{t}/seg{n}.m4s"] = fakes.make_segment(b"F%d" % t * 300)
+            # 600 bytes de PCM = 150 amostras/quadro; nº de amostra segue.
+            self.backend.files[f"https://cdn/{t}/seg{n}.m4s"] = fakes.make_segment(
+                b"F%d" % t * 300, sample_number=(n - 1) * 150
+            )
         self.backend.files[f"https://cdn/{t}/plain.flac"] = fakes.make_flac()
         self.backend.files[f"https://cdn/{t}/plain.m4a"] = fakes.make_m4a()
 

@@ -10,11 +10,23 @@ mutagen.flac falha em "sem cabeçalho FLAC"). A solução comum é
 ffmpeg. Como o conteúdo é só FLAC embrulhado, dá para desembrulhar na mão:
 
   1. o box ``dfLa`` do init traz os blocos de metadata FLAC (STREAMINFO);
-  2. cada ``mdat`` traz quadros FLAC crus, em ordem;
+  2. cada sample do ``mdat`` é um quadro FLAC inteiro, em ordem;
   3. FLAC nativo = ``b"fLaC"`` + blocos de metadata + quadros.
 
 Sem re-encode, sem perda, sem dependência. Lê/escreve em streaming (nunca
 carrega o arquivo inteiro: um 24/192 passa de 100 MB e o iPhone não perdoa).
+
+SEEKTABLE (critério soundspan, 2027-01-01)
+------------------------------------------
+O ``dfLa`` em geral só traz STREAMINFO, sem tabela de seek: navegar no
+arquivo depende de bisseção do player. Como cada sample do ``trun`` é um
+quadro FLAC inteiro, a primeira passada mapeia os quadros (sync validado,
+nº de amostra e blocksize do cabeçalho de cada quadro) e gera um bloco
+SEEKTABLE com pontos espaçados; a segunda copia os ``mdat`` verbatim.
+Layout inesperado (sem ``trun``, cabeçalho ilegível, nº de amostra
+divergente) degrada para remux sem tabela -- nunca recodifica. Sync
+inválido num sample é erro nomeado: no modo ``auto`` o chamador cai para
+o ffmpeg em vez de entregar FLAC corrompido em silêncio.
 """
 
 from __future__ import annotations
@@ -25,10 +37,18 @@ from typing import BinaryIO, Optional
 from tidal_dl.nucleo.exceptions import DownloadError
 
 _CHUNK = 1 << 17
+# Ponto de seek a cada ~5 s: tabela pequena (18 bytes/ponto) e navegação
+# fina no player. Teto de pontos p/ faixa absurdamente longa não inchar
+# o cabeçalho -- o intervalo cresce se o total de amostras exigir.
+_SEEK_INTERVAL_S = 5
+_MAX_SEEK_POINTS = 512
+# Cabeçalho de quadro FLAC: sync(2) + códigos(2) + nº codificado(<=7) +
+# extras de blocksize/sample-rate(<=4) + CRC-8(1).
+_FRAME_HEADER_MAX = 16
 
 
 def _iter_metadata_blocks(data: bytes):
-    """Percorre blocos de metadata FLAC: yield (tipo, corpo_completo_com_header)."""
+    """Percorre blocos de metadata FLAC: yield (tipo, corpo)."""
     pos = 0
     while pos + 4 <= len(data):
         head = data[pos]
@@ -42,11 +62,43 @@ def _iter_metadata_blocks(data: bytes):
             break
 
 
-def build_flac_header(blocks: bytes) -> bytes:
-    """``fLaC`` + blocos, garantindo a flag 'último' só no último bloco."""
+def _seektable_body(points: list[tuple[int, int, int]]) -> bytes:
+    """Corpo do bloco SEEKTABLE: (amostra, offset do quadro, amostras)."""
+    out = bytearray()
+    for sample, offset, frame_samples in points:
+        out += sample.to_bytes(8, "big")
+        out += offset.to_bytes(8, "big")
+        out += min(frame_samples, 0xFFFF).to_bytes(2, "big")
+    return bytes(out)
+
+
+def build_flac_header(
+    blocks: bytes,
+    seek_points: Optional[list[tuple[int, int, int]]] = None,
+    total_samples: Optional[int] = None,
+) -> bytes:
+    """``fLaC`` + blocos, flag 'último' só no último bloco.
+
+    Com ``seek_points`` a SEEKTABLE gerada entra logo após o STREAMINFO
+    (substituindo uma eventual tabela vinda no ``dfLa``); sem pontos os
+    blocos originais são preservados como vieram. ``total_samples``
+    completa o STREAMINFO quando ele vem zerado (streaming) e o total
+    real foi contado quadro a quadro -- nunca sobrescreve total já
+    declarado e divergente.
+    """
     parts = list(_iter_metadata_blocks(blocks))
-    if not parts or parts[0][0] != 0:
+    if not parts or parts[0][0] != 0 or len(parts[0][1]) != 34:
         raise DownloadError("dfLa sem STREAMINFO")
+    if total_samples:
+        si = bytearray(parts[0][1])
+        packed = int.from_bytes(si[10:18], "big")
+        declared = packed & 0xFFFFFFFFF
+        if declared in (0, total_samples):
+            packed = (packed & ~0xFFFFFFFFF) | (total_samples & 0xFFFFFFFFF)
+            si[10:18] = packed.to_bytes(8, "big")
+            parts[0] = (0, bytes(si))
+    if seek_points:
+        parts = [parts[0], (3, _seektable_body(seek_points))] + [p for p in parts[1:] if p[0] != 3]
     out = bytearray(b"fLaC")
     for i, (btype, body) in enumerate(parts):
         last = 0x80 if i == len(parts) - 1 else 0
@@ -67,13 +119,36 @@ def parse_streaminfo(header: bytes) -> dict:
     return {"sample_rate": sample_rate, "channels": channels, "bit_depth": bits, "total_samples": total}
 
 
+def _blocks_from_moov(moov: bytes) -> bytes:
+    """Blocos de metadata do ``dfLa``, com o box validado contra o moov.
+
+    Procura candidatos ``dfLa`` e só aceita o que tem tamanho coerente
+    com o ``moov`` e blocos que parseiam até o fim do payload -- um
+    ``dfLa`` falso dentro de outro box não vira cabeçalho.
+    """
+    start = 0
+    while True:
+        idx = moov.find(b"dfLa", start)
+        if idx < 4:
+            raise DownloadError("init do stream sem box dfLa (não é FLAC-em-MP4?)")
+        start = idx + 4
+        size = int.from_bytes(moov[idx - 4 : idx], "big")
+        end = idx - 4 + size
+        if size < 12 or end > len(moov):
+            continue
+        payload = moov[idx + 4 : end]
+        blocks = payload[4:]  # pula version/flags do FullBox
+        try:
+            parts = list(_iter_metadata_blocks(blocks))
+        except DownloadError:
+            continue
+        consumed = sum(4 + len(body) for _t, body in parts)
+        if parts and parts[0][0] == 0 and consumed == len(blocks):
+            return blocks
+
+
 def flac_header_from_moov(moov: bytes) -> bytes:
-    idx = moov.find(b"dfLa")
-    if idx < 4:
-        raise DownloadError("init do stream sem box dfLa (não é FLAC-em-MP4?)")
-    size = int.from_bytes(moov[idx - 4 : idx], "big")
-    payload = moov[idx + 4 : idx - 4 + size]
-    return build_flac_header(payload[4:])  # pula version/flags do FullBox
+    return build_flac_header(_blocks_from_moov(moov))
 
 
 def _read_box_header(f: BinaryIO, remaining: int) -> Optional[tuple[bytes, int, int]]:
@@ -96,44 +171,266 @@ def _read_box_header(f: BinaryIO, remaining: int) -> Optional[tuple[bytes, int, 
     return typ, size - hlen, hlen
 
 
+def _child_boxes(data: bytes):
+    """Boxes filhos de um payload: yield (tipo, início, fim) do payload."""
+    pos = 0
+    while pos + 8 <= len(data):
+        size = int.from_bytes(data[pos : pos + 4], "big")
+        typ = data[pos + 4 : pos + 8]
+        hlen = 8
+        if size == 1:
+            if pos + 16 > len(data):
+                return
+            size = int.from_bytes(data[pos + 8 : pos + 16], "big")
+            hlen = 16
+        elif size == 0:
+            size = len(data) - pos
+        if size < hlen or pos + size > len(data):
+            return
+        yield typ, pos + hlen, pos + size
+        pos += size
+
+
+def _sample_sizes_from_moof(moof: bytes) -> Optional[list[int]]:
+    """Tamanhos dos samples (quadros) declarados nos ``trun`` do moof.
+
+    ``None`` quando o layout não declara tamanhos utilizáveis -- o
+    chamador degrada para validação/seek só no início de cada ``mdat``.
+    """
+    sizes: list[int] = []
+    for typ, ini, fim in _child_boxes(moof):
+        if typ != b"traf":
+            continue
+        traf = moof[ini:fim]
+        default_size: Optional[int] = None
+        truns: list[bytes] = []
+        for ttyp, tini, tfim in _child_boxes(traf):
+            if ttyp == b"tfhd":
+                body = traf[tini:tfim]
+                if len(body) < 8:
+                    return None
+                flags = int.from_bytes(body[1:4], "big")
+                pos = 8  # version/flags + track_ID
+                if flags & 0x000001:
+                    pos += 8
+                if flags & 0x000002:
+                    pos += 4
+                if flags & 0x000008:
+                    pos += 4
+                if flags & 0x000010:
+                    if pos + 4 > len(body):
+                        return None
+                    default_size = int.from_bytes(body[pos : pos + 4], "big")
+            elif ttyp == b"trun":
+                truns.append(traf[tini:tfim])
+        for body in truns:
+            if len(body) < 8:
+                return None
+            flags = int.from_bytes(body[1:4], "big")
+            count = int.from_bytes(body[4:8], "big")
+            pos = 8
+            if flags & 0x000001:
+                pos += 4
+            if flags & 0x000004:
+                pos += 4
+            entry = 0
+            size_at: Optional[int] = None
+            for bit in (0x000100, 0x000200, 0x000400, 0x000800):
+                if flags & bit:
+                    if bit == 0x000200:
+                        size_at = entry
+                    entry += 4
+            if size_at is None and default_size is None:
+                return None
+            if pos + count * entry > len(body):
+                return None
+            for i in range(count):
+                if size_at is not None:
+                    at = pos + i * entry + size_at
+                    sizes.append(int.from_bytes(body[at : at + 4], "big"))
+                else:
+                    sizes.append(int(default_size or 0))
+    if not sizes or any(s <= 0 for s in sizes):
+        return None
+    return sizes
+
+
+def _coded_number(data: bytes, pos: int) -> Optional[tuple[int, int]]:
+    """Nº de quadro/amostra codificado estilo UTF-8 do cabeçalho FLAC."""
+    if pos >= len(data):
+        return None
+    first = data[pos]
+    if first < 0x80:
+        return first, pos + 1
+    extra = 0
+    mask = 0x40
+    while first & mask:
+        extra += 1
+        mask >>= 1
+        if extra > 6:
+            return None
+    if extra == 0 or pos + extra >= len(data):
+        return None
+    value = first & (0x7F >> (extra + 1))
+    for i in range(1, extra + 1):
+        cont = data[pos + i]
+        if cont & 0xC0 != 0x80:
+            return None
+        value = (value << 6) | (cont & 0x3F)
+    return value, pos + extra + 1
+
+
+def _frame_header(data: bytes) -> Optional[tuple[bool, int, Optional[int]]]:
+    """(variável, nº codificado, blocksize) de um cabeçalho de quadro.
+
+    ``None`` se o cabeçalho não parseia (o sync é validado à parte);
+    blocksize ``None`` quando o código manda buscar no STREAMINFO e ele
+    não fixa um tamanho único -- quem chama decide degradar.
+    """
+    if len(data) < 4:
+        return None
+    variable = bool(data[1] & 0x01)
+    blocksize_code = data[2] >> 4
+    sample_rate_code = data[2] & 0x0F
+    if blocksize_code == 0 or sample_rate_code == 0x0F:
+        return None
+    coded = _coded_number(data, 4)
+    if coded is None:
+        return None
+    number, pos = coded
+    blocksize: Optional[int]
+    if blocksize_code == 1:
+        blocksize = 192
+    elif 2 <= blocksize_code <= 5:
+        blocksize = 576 << (blocksize_code - 2)
+    elif blocksize_code == 6:
+        if pos >= len(data):
+            return None
+        blocksize = data[pos] + 1
+        pos += 1
+    elif blocksize_code == 7:
+        if pos + 2 > len(data):
+            return None
+        blocksize = int.from_bytes(data[pos : pos + 2], "big") + 1
+        pos += 2
+    else:
+        blocksize = 256 << (blocksize_code - 8)
+    return variable, number, blocksize
+
+
+def _sync_ok(data: bytes) -> bool:
+    return len(data) >= 2 and data[0] == 0xFF and data[1] & 0xFE == 0xF8
+
+
+class _SeekMap:
+    """Acumula pontos de seek a partir dos quadros mapeados.
+
+    Dois modos: quadro a quadro (``trun`` declarou todos os tamanhos) ou
+    só início de segmento (sem ``trun``). Qualquer inconsistência --
+    cabeçalho ilegível, nº de amostra divergente do acumulado, ordem
+    quebrada -- desliga a tabela inteira: melhor sem SEEKTABLE do que
+    com ponto errado. O remux em si continua.
+    """
+
+    def __init__(self, sample_rate: int, total_declared: int) -> None:
+        interval = max(sample_rate, 1) * _SEEK_INTERVAL_S
+        if total_declared > interval * _MAX_SEEK_POINTS:
+            interval = total_declared // _MAX_SEEK_POINTS + 1
+        self._interval = interval
+        self._next_at = 0
+        self.points: list[tuple[int, int, int]] = []
+        self.total_samples = 0
+        self.complete = True  # todos os quadros mapeados e contados
+        self._usable = sample_rate > 0
+
+    def frame(self, sample: int, offset: int, blocksize: Optional[int]) -> None:
+        if not self._usable:
+            return
+        if self.points and sample <= self.points[-1][0] and sample != 0:
+            self._usable = False
+            return
+        if sample >= self._next_at and blocksize:
+            self.points.append((sample, offset, blocksize))
+            self._next_at = sample + self._interval
+
+    def finish(self) -> list[tuple[int, int, int]]:
+        if not self._usable or not self.points or self.points[0][0] != 0:
+            return []
+        return self.points
+
+
 def remux_fmp4_flac(src: str, dst: str) -> dict:
     """Converte ``src`` (fMP4 com FLAC) em FLAC nativo ``dst``.
 
-    Devolve ``{"sample_rate", "bit_depth", "channels", "total_samples"}``.
-    Em erro remove ``dst`` parcial e levanta ``DownloadError``.
+    Devolve ``{"sample_rate", "bit_depth", "channels", "total_samples",
+    "seek_points"}``. Em erro remove ``dst`` parcial e levanta
+    ``DownloadError``.
     """
     total = os.path.getsize(src)
     info: dict = {}
-    wrote_audio = 0
     try:
-        with open(src, "rb") as f, open(dst, "wb") as out:
-            header_written = False
+        with open(src, "rb") as f:
+            blocks: Optional[bytes] = None
+            mdats: list[tuple[int, int]] = []  # (offset do payload, tamanho)
+            pending_sizes: list[int] = []
+            seek: Optional[_SeekMap] = None
+            audio_offset = 0  # offset no fluxo de quadros (sem cabeçalho)
+            segment = 0
             while True:
                 start = f.tell()
                 box = _read_box_header(f, total - start)
                 if box is None:
                     break
                 typ, payload, _hlen = box
+                payload_at = f.tell()
                 if typ == b"moov":
-                    header = flac_header_from_moov(f.read(payload))
-                    info = parse_streaminfo(header)
-                    out.write(header)
-                    header_written = True
+                    if blocks is None:
+                        blocks = _blocks_from_moov(f.read(payload))
+                        info = parse_streaminfo(build_flac_header(blocks))
+                        seek = _SeekMap(info.get("sample_rate", 0), info.get("total_samples", 0))
+                    # moov repetido (init reenviado no meio) é ignorado:
+                    # reescrever o cabeçalho no meio do áudio corromperia
+                    # o FLAC. O primeiro init manda.
+                    f.seek(payload_at + payload)
+                elif typ == b"moof":
+                    sizes = _sample_sizes_from_moof(f.read(payload))
+                    if sizes is None:
+                        pending_sizes = []
+                        if seek is not None:
+                            seek.complete = False
+                    else:
+                        pending_sizes.extend(sizes)
                 elif typ == b"mdat":
-                    if not header_written:
+                    if blocks is None or seek is None:
                         raise DownloadError("mdat antes do init (moov)")
-                    left = payload
+                    segment += 1
+                    if payload:
+                        _map_segment(f, payload_at, payload, pending_sizes, seek, audio_offset, segment)
+                        mdats.append((payload_at, payload))
+                        audio_offset += payload
+                    pending_sizes = []
+                    f.seek(payload_at + payload)
+                else:
+                    f.seek(payload, os.SEEK_CUR)
+            if blocks is None or not mdats:
+                raise DownloadError("nenhum áudio encontrado no fMP4")
+            assert seek is not None  # blocks presente => seek criado junto
+            points = seek.finish()
+            counted = seek.total_samples if seek.complete and seek.total_samples else None
+            header = build_flac_header(blocks, points or None, counted)
+            info = parse_streaminfo(header)
+            info["seek_points"] = len(points)
+            with open(dst, "wb") as out:
+                out.write(header)
+                for offset, length in mdats:
+                    f.seek(offset)
+                    left = length
                     while left > 0:
                         chunk = f.read(min(_CHUNK, left))
                         if not chunk:
                             raise DownloadError("mdat truncado")
                         out.write(chunk)
                         left -= len(chunk)
-                        wrote_audio += len(chunk)
-                else:
-                    f.seek(payload, os.SEEK_CUR)
-        if not header_written or wrote_audio == 0:
-            raise DownloadError("nenhum áudio encontrado no fMP4")
         return info
     except (OSError, DownloadError) as exc:
         try:
@@ -143,3 +440,69 @@ def remux_fmp4_flac(src: str, dst: str) -> dict:
         if isinstance(exc, DownloadError):
             raise
         raise DownloadError(f"remux falhou: {exc}") from exc
+
+
+def _map_segment(
+    f: BinaryIO,
+    payload_at: int,
+    payload: int,
+    sizes: list[int],
+    seek: _SeekMap,
+    audio_offset: int,
+    segment: int,
+) -> None:
+    """Valida sync e mapeia os quadros de um ``mdat`` p/ a SEEKTABLE."""
+    if sizes and sum(sizes) == payload:
+        pos = payload_at
+        offset = audio_offset
+        for size in sizes:
+            f.seek(pos)
+            head = f.read(min(_FRAME_HEADER_MAX, size))
+            if not _sync_ok(head):
+                raise DownloadError(
+                    f"sample sem sync FLAC no segmento {segment} "
+                    "(layout inesperado; não é quadro FLAC inteiro)"
+                )
+            parsed = _frame_header(head)
+            if parsed is None:
+                seek.complete = False
+                seek._usable = False
+            else:
+                variable, number, blocksize = parsed
+                if variable:
+                    if seek.complete and number != seek.total_samples:
+                        # Nº de amostra divergente do acumulado: tabela
+                        # e total contado não são confiáveis, mas o
+                        # áudio copia igual.
+                        seek._usable = False
+                        seek.complete = False
+                    sample = number
+                else:
+                    sample = seek.total_samples
+                seek.frame(sample, offset, blocksize)
+                if blocksize:
+                    seek.total_samples += blocksize
+                else:
+                    seek.complete = False
+            pos += size
+            offset += size
+        return
+    # Sem tamanhos declarados (ou divergentes do mdat): valida o sync do
+    # primeiro quadro e só oferece ponto de seek no início do segmento,
+    # com o nº de amostra que o próprio quadro declara (variável).
+    seek.complete = False
+    f.seek(payload_at)
+    head = f.read(min(_FRAME_HEADER_MAX, payload))
+    if not _sync_ok(head):
+        raise DownloadError(
+            f"mdat sem sync FLAC no segmento {segment} (layout inesperado; não é quadro FLAC inteiro)"
+        )
+    parsed = _frame_header(head)
+    if parsed is not None and parsed[0]:
+        seek.frame(parsed[1], audio_offset, parsed[2])
+    elif parsed is None or not parsed[0]:
+        # Sem nº de amostra absoluto não dá p/ posicionar o ponto.
+        if audio_offset:
+            seek._usable = False
+        else:
+            seek.frame(0, 0, parsed[2] if parsed else None)

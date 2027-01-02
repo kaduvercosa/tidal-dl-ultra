@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+- **Remux FLAC com SEEKTABLE e sync validado (sem publicar):** cada
+  sample do segmento fMP4 é um quadro FLAC inteiro, então o remux
+  Python puro agora valida o sync de cada quadro declarado no
+  `trun` (layout inesperado vira erro nomeado e cai p/ o ffmpeg no
+  modo `auto`, em vez de FLAC corrompido em silêncio), gera bloco
+  SEEKTABLE com pontos a cada ~5 s a partir do nº de amostra/
+  blocksize dos cabeçalhos (navegação sem bisseção do player),
+  completa o total de amostras do STREAMINFO quando ele vem zerado
+  e ignora `moov` repetido no meio do stream (não reescreve o
+  cabeçalho no meio do áudio). Sem `trun`, o ponto de seek é só o
+  início de cada segmento; inconsistência degrada p/ remux sem
+  tabela -- nunca recodifica, quadros copiados verbatim. Teste com
+  FLAC real via ffmpeg: MD5 das amostras decodificadas idêntico ao
+  original.
 - **Assinatura da engine de letras igual à do núcleo (sem publicar):**
   auditoria dos overrides de `LyricsEngine` na subclasse do tidal
   (mesma classe do bug do qobuz): `_provedor_pode_melhorar` é herdado
