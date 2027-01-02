@@ -292,19 +292,22 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
     # diferenciar mesmo com template sem título.
     titulo_cheio = sem_marcadores(_first(tags, "TITLE"))
     if not versao_faixa:
-        # Travessão (— Live (2024)) primeiro: a versão é o trecho
-        # inteiro após ele; sufixo (Live)/[Live] depois. Hífen
-        # espaçado NÃO: ``Love - Hate`` é título, e extrair
-        # colidia com ``Love (Hate)`` no organize.
-        for padrao in (
-            r"^(.+?)\s*[–—]\s*(.+)$",
-            r"^(.+?)\s*(?:\(([^()]+)\)|\[([^\[\]]+)\])$",
-        ):
-            m = re.search(padrao, titulo_cheio)
-            if m and m.group(1).strip():
-                versao_faixa = next((g.strip() for g in m.groups()[1:] if g and g.strip()), "")
-                if versao_faixa:
-                    break
+        # Travessão fora de parênteses (``Song — Live (2024)``): a
+        # versão é o trecho inteiro após ele. Dentro (``Song
+        # (Live — 2024)``) quem manda é o sufixo entre parênteses/
+        # colchetes. Hífen espaçado NÃO: ``Love - Hate`` é título,
+        # e extrair colidia com ``Love (Hate)`` no organize.
+        m_paren = re.search(r"^(.+?)\s*(?:\(([^()]+)\)|\[([^\[\]]+)\])$", titulo_cheio)
+        m_dash = re.search(r"^(.+?)\s*[–—]\s*(.+)$", titulo_cheio)
+        dash_fora = bool(
+            m_dash and m_dash.group(1).strip() and "(" not in m_dash.group(1) and "[" not in m_dash.group(1)
+        )
+        if dash_fora and m_dash is not None:
+            versao_faixa = m_dash.group(2).strip()
+        elif m_paren and m_paren.group(1).strip():
+            versao_faixa = next((g.strip() for g in m_paren.groups()[1:] if g and g.strip()), "")
+        elif m_dash and m_dash.group(1).strip():
+            versao_faixa = m_dash.group(2).strip()
     media_type = _first(tags, "MEDIATYPE", "RELEASETYPE")
     if not media_type:
         # O COMMENT técnico dos dois programas registra "Tipo: Album/EP/...".

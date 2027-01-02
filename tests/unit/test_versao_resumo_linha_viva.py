@@ -474,6 +474,7 @@ def test_organize_hifen_espacado_e_titulo_nao_versao(tmp_path):
         ("Love - Hate", ""),
         ("Song - Part II (Live)", "Live"),
         ("Song — Live (2024)", "Live (2024)"),
+        ("Song (Live — 2024)", "Live — 2024"),
     ):
         arquivo = tmp_path / f"{titulo}.flac"
         info = (
