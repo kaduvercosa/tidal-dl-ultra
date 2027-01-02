@@ -3835,11 +3835,16 @@ class Downloader:
         ]
         return os.path.abspath(limpa) in {os.path.abspath(c) for c in conhecidos}
 
-    def _identidade_album_pasta(self, pasta: str, album: Album) -> bool:
+    def _identidade_album_pasta(self, pasta: str, album: Album, *, excluir: tuple[str, ...] = ()) -> bool:
         """Áudio/índice da pasta prova o álbum (ID exato).
 
         MP4 bruto (--remux none) não tem tag: o índice da pasta
         guarda o ID do álbum junto ao da faixa (Devin #215).
+        ``excluir`` poda subpastas que já são candidatas do mesmo
+        álbum: com ``{album_title}/{format}``, a tag dentro de
+        ``Disco/FLAC`` prova ``Disco/FLAC``, não torna o pai
+        ``Disco`` (destino misto) candidato p/ faixa uniforme --
+        senão a próxima FLAC caía no pai, separada (Devin #217).
         """
         indice = self._indice_faixas(pasta)
         # Só índice de pasta de ÁLBUM prova: playlist comum grava a
@@ -3856,7 +3861,13 @@ class Downloader:
             )
         ):
             return True
-        for raiz, _dirs, arquivos in os.walk(pasta):
+        excluir_abs = tuple(os.path.abspath(p) for p in excluir)
+        for raiz, dirs, arquivos in os.walk(pasta):
+            dirs[:] = [
+                nome_dir
+                for nome_dir in dirs
+                if os.path.abspath(os.path.join(raiz, nome_dir)) not in excluir_abs
+            ]
             for nome in arquivos:
                 if not nome.lower().endswith(AUDIO_EXTENSIONS):
                     continue
@@ -3966,11 +3977,17 @@ class Downloader:
                         continue
                     if str(payload.get("album_id") or "") not in ("", str(album.id)):
                         continue
+                # Subpasta que já é candidata do mesmo álbum
+                # (Disco/FLAC) não prova o pai misto (Disco): a
+                # prova tem de vir da própria pasta, de faixa nela
+                # ou de subpasta de disco (Devin #217).
+                caminho_abs = os.path.abspath(caminho)
+                excluir = tuple(p for p in provisorias if os.path.abspath(p).startswith(caminho_abs + os.sep))
                 if provisoria in (somente_busca or set()) and not (
                     payload
                     and payload.get("source") == "tidal"
                     and str(payload.get("album_id") or "") == str(album.id)
-                    or self._identidade_album_pasta(caminho, album)
+                    or self._identidade_album_pasta(caminho, album, excluir=excluir)
                 ):
                     # Caminho aberto só pela busca de qualidade: áudio
                     # qualquer não prova o álbum -- homônimo de outro

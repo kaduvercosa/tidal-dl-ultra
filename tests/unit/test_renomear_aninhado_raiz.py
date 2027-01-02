@@ -124,6 +124,34 @@ def test_busca_acha_misto_sem_formato_com_prova(tmp_path):
     assert dl._eh_pasta_template_atual(album, str(misto))
 
 
+def test_busca_pai_misto_nao_rouba_prova_da_subpasta(tmp_path):
+    # Disco é só o pai de Disco/FLAC: a tag da subpasta prova a
+    # subpasta, não o pai -- a próxima FLAC fica junto da primeira.
+    from fakes import make_m4a
+    from mutagen.mp4 import MP4, MP4FreeForm
+    from tidal_dl.models import Album, Artist
+
+    dl = _downloader(tmp_path)
+    dl.settings.folder_format = "{album_title}/{format}"
+    album = Album(
+        10,
+        "Disco",
+        artist=Artist(1, "Artista", "MAIN"),
+        artists=[Artist(1, "Artista", "MAIN")],
+        release_date="2026-01-01",
+        number_of_tracks=3,
+    )
+    flac = tmp_path / "Disco" / "FLAC"
+    flac.mkdir(parents=True)
+    faixa = flac / "01. Um.m4a"
+    faixa.write_bytes(make_m4a())
+    audio = MP4(str(faixa))
+    audio.add_tags()
+    audio["----:com.apple.iTunes:TIDALALBUMID"] = [MP4FreeForm(b"10")]
+    audio.save()
+    assert dl._pasta_album_existente(album, dl.album_folder(album)) == str(flac)
+
+
 def test_finish_workdir_preserva_temporaria(tmp_path, monkeypatch):
     # Falha no meio + restauração falhando: o núcleo devolve a
     # temporária com o áudio; a finalização aponta p/ ela, nunca
