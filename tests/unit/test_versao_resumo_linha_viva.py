@@ -460,3 +460,32 @@ def test_organize_extrai_versao_apos_travessao(tmp_path):
     )
     attrs = metadata_for_file(str(arquivo))
     assert attrs["_versao_faixa"] == "Live at Paris"
+
+
+def test_organize_hifen_espacado_e_titulo_nao_versao(tmp_path):
+    import struct
+
+    from ultra_core.tags import gravar_tags
+
+    from tidal_dl.biblioteca.library_organizer import metadata_for_file
+    from tidal_dl.tags.metadata import vocabulario_tidal
+
+    for titulo, esperado in (
+        ("Love - Hate", ""),
+        ("Song - Part II (Live)", "Live"),
+    ):
+        arquivo = tmp_path / f"{titulo}.flac"
+        info = (
+            struct.pack(">HH", 4096, 4096)
+            + (0).to_bytes(3, "big")
+            + (0).to_bytes(3, "big")
+            + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+            + bytes(16)
+        )
+        arquivo.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+        gravar_tags(
+            str(arquivo),
+            {"TITLE": [titulo], "ARTIST": ["Ana"], "ALBUM": ["Alb"]},
+            vocabulario=vocabulario_tidal(),
+        )
+        assert metadata_for_file(str(arquivo))["_versao_faixa"] == esperado
