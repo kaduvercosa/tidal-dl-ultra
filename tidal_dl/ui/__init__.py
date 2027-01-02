@@ -140,17 +140,26 @@ del _nome_metodo, _metodo_original
 _emit_box_original = padrao.emit_box
 
 
+_separator_original = padrao.separator
+
+
 def _emit_box_com_respiro(*args: Any, **kwargs: Any) -> Any:
     resultado = _emit_box_original(*args, **kwargs)
     if kwargs.get("always"):
         if not getattr(padrao, "_ultima_linha_vazia", False):
             padrao.emit_always("")
     else:
-        padrao.separator()
+        _separator_original()
     return resultado
 
 
 object.__setattr__(padrao, "emit_box", _emit_box_com_respiro)
+
+# Sem branco interno/entre blocos do download (booklet -> Baixando ->
+# Concluído contínuo): o núcleo novo emite ``separator()`` na largada
+# da faixa; aqui ele vira no-op e o respiro fica só no painel (um
+# antes/depois, via ``_emit_box_com_respiro`` acima).
+object.__setattr__(padrao, "separator", lambda: None)
 
 
 def configure(
