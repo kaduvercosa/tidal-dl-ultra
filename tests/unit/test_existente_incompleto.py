@@ -1039,3 +1039,29 @@ def test_retry_nova_pendencia_conta_falha(tmp_path):
     )
     counts = asyncio.run(retry_album_folder(_App(), pending))
     assert counts["baixadas"] == 1 and counts["falhas"] == 1
+
+
+def test_pt_automatica_opt_in_no_alvo_e_completa(tmp_path):
+    """PT automática aceita não segura [INCOMPLETE] esperando humana."""
+    from ultra_core.tags import gravar_tags
+
+    sc = Scenario(tmp_path, tracks=1, og_cover=False, max_workers=1)
+    res = asyncio.run(sc.downloader().download_album(10))
+    assert res.ok
+    caminho = _arquivos(res.folder)[0]
+    gravar_tags(
+        caminho,
+        {
+            "LYRICS": "[00:01.00] hola\n[00:01.00] (olá)",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_SOURCE": "Google Tradutor (automática)",
+            "LYRICS_LANG": "es+pt",
+            "COMMENT": ler_tags(caminho, vocabulario_tidal())["COMMENT"][0]
+            + "\nLetra: Google Tradutor (tradução automática)",
+        },
+        vocabulario=vocabulario_tidal(),
+    )
+    sc.settings.lyrics_translation_lang = "pt-BR"
+    sc.settings.lyrics_auto_translation = True
+    dl = Downloader(sc.api, sc.settings, db_path=None)
+    assert dl._faltas_existente(caminho) == []

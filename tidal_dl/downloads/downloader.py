@@ -4784,16 +4784,11 @@ class Downloader:
                             _add("tradução fora da principal")
                         elif alvo and base != alvo and not bilingue_efetivo:
                             _add("letra monolíngue")
-                        elif lyr.precisa_upgrade_idioma(
-                            idioma,
-                            bilingue=bilingue_efetivo,
-                            automatica=lyr.tem_marca_traducao_automatica(
-                                str(aberto.primeiro("COMMENT") or "")
-                            ),
-                            settings=self.settings,
-                        ):
-                            # es+en com alvo pt (ou alvo automática):
-                            # existente não prova completude.
+                        elif lyr.traducao_fora_do_alvo(idioma, bilingue=bilingue_efetivo, alvo=alvo):
+                            # es+en com alvo pt: não prova completude.
+                            # PT automática opt-in no alvo é completa;
+                            # virar humana é upgrade oportunista, não
+                            # falta que segure [INCOMPLETE] p/ sempre.
                             _add("tradução fora do idioma alvo")
                         if not getattr(
                             self.settings, "lyrics_word_sync", False
@@ -4834,11 +4829,10 @@ class Downloader:
                             _add("sincronização por palavra")
                         if rotulo == ".lrc" and sincronizado:
                             la = re.search(r"^\[la:([^\]]+)\]", conteudo, re.IGNORECASE | re.MULTILINE)
-                            if la and lyr.precisa_upgrade_idioma(
+                            if la and lyr.traducao_fora_do_alvo(
                                 la.group(1).strip(),
                                 bilingue="+" in la.group(1),
-                                automatica=lyr.tem_marca_traducao_automatica(conteudo),
-                                settings=self.settings,
+                                alvo=lyr.alvo_traducao(self.settings),
                             ):
                                 _add("tradução fora do idioma alvo")
         return faltas
@@ -6223,10 +6217,18 @@ class Downloader:
                     try:
                         # .lrc do qobuz/núcleo: cabeçalho [by:]/[la:] e
                         # marcas normalizadas (a tag guarda o texto da fonte).
+                        from tidal_dl.letras.layout import juntar_principal
+
+                        lrc_arquivo = lrc
+                        if lyrics_texto_traducao:
+                            lrc_arquivo = juntar_principal(lrc, lyrics_texto_traducao) or lrc
                         with open(staged_lrc, "w", encoding="utf-8") as fh:
                             fh.write(
                                 lyr.conteudo_arquivo_lrc(
-                                    lrc, lyrics_source, lyrics_language, lyrics_auto_translation
+                                    lrc_arquivo,
+                                    lyrics_source,
+                                    lyrics_language,
+                                    lyrics_auto_translation,
                                 )
                             )
                     except OSError as exc:
@@ -8092,7 +8094,7 @@ class Downloader:
             feito = feitos.get((kind, str(item.id)))
             if feito is None:
                 anterior = anteriores.get((kind, str(item.id)), {})
-                sucesso = bool(anterior.get("success")) and not selecionado(kind, item)
+                sucesso = (bool(anterior.get("success")) or kind == "vídeo") and not selecionado(kind, item)
                 caminho_anterior = str(anterior.get("path") or "")
                 if sucesso and caminho_anterior and pasta_base and not os.path.isabs(caminho_anterior):
                     caminho_anterior = os.path.join(pasta_base, caminho_anterior)
@@ -8813,9 +8815,10 @@ class Downloader:
                 multi = album.number_of_volumes > 1
                 base = self.track_basename(item, album, multi_disc=multi)
                 pasta_provisoria = self.album_folder(album)
+                # Pasta parcial [INCOMPLETE] é a retomada: marcador
+                # fica até a auditoria do grupo provar completo
+                # (tirar aqui rebaixava o áudio na pasta limpa).
                 pasta_album = self._pasta_album_existente(album, pasta_provisoria, base) or pasta_provisoria
-                pai_album, folha_album = os.path.split(pasta_album.rstrip("/\\"))
-                pasta_album = os.path.join(pai_album, _sem_marcador_pasta(folha_album))
                 albuns_das_faixas[item.id] = album
                 pastas_das_faixas[item.id] = pasta_album
                 destino = self._pasta_faixa(pasta_album, item, multi)
@@ -9201,7 +9204,7 @@ class Downloader:
             baixados = {
                 item.id: res.path
                 for item, res in zip(tracks, resultados_faixas, strict=False)
-                if res.success and res.path
+                if res.path and os.path.isfile(res.path)
             }
             existentes = caminhos_existentes or {}
             entradas = []
