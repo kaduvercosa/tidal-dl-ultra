@@ -314,7 +314,36 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
             and antes.strip()
             and antes.count("(") <= antes.count(")")
             and antes.count("[") <= antes.count("]")
-            and (not paren_final or paren_final.isdigit())
+            and (
+                not paren_final
+                or paren_final.isdigit()
+                # ``— Live in Paris (Acoustic)``: trecho do
+                # travessão já é versão (palavra-chave), parêntese
+                # qualifica; ``— Part II (Live)`` é subtítulo.
+                or (
+                    m_dash.group(2).strip().split()[0].casefold().strip("([")
+                    in {
+                        "live",
+                        "remix",
+                        "acoustic",
+                        "acústico",
+                        "demo",
+                        "instrumental",
+                        "extended",
+                        "radio",
+                        "club",
+                        "edit",
+                        "mix",
+                        "version",
+                        "versão",
+                        "remaster",
+                        "remastered",
+                        "ao",
+                        "unplugged",
+                        "stripped",
+                    }
+                )
+            )
         )
         if dash_fora and m_dash is not None:
             versao_faixa = m_dash.group(2).strip()
