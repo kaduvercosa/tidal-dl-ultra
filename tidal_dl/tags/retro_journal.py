@@ -673,20 +673,17 @@ def _restaurar_verbatim(path: str, tags: dict[str, Any]) -> None:
                     getattr(quadro, "desc", "")
                 ).upper().startswith("LYRICS-"):
                     quadros.delall(quadro.HashKey)
-            if "LYRICS" in campos:
-                quadros.add(id3.USLT(encoding=3, lang="eng", desc="", text="\n".join(campos["LYRICS"])))
-            if "UNSYNCEDLYRICS" in campos:
-                # Plano do MP3 mora em USLT com descrição própria (é
-                # onde o leitor/player procura); em TXXX ele ficava
-                # invisível p/ o player após o undo (Devin #215).
-                quadros.add(
-                    id3.USLT(
-                        encoding=3,
-                        lang="eng",
-                        desc="UNSYNCEDLYRICS",
-                        text="\n".join(campos["UNSYNCEDLYRICS"]),
-                    )
-                )
+            # Um valor: USLT (onde o leitor/player procura; plano em
+            # TXXX ficava invisível após o undo). Multivalor: TXXX com
+            # a lista original -- juntar num USLT só mesclava versões
+            # e a separação não era recuperável (Devin #215).
+            for chave, descricao in (("LYRICS", ""), ("UNSYNCEDLYRICS", "UNSYNCEDLYRICS")):
+                if chave not in campos:
+                    continue
+                if len(campos[chave]) == 1:
+                    quadros.add(id3.USLT(encoding=3, lang="eng", desc=descricao, text=campos[chave][0]))
+                else:
+                    quadros.add(id3.TXXX(encoding=3, desc=chave, text=campos[chave]))
             for chave, valores in campos.items():
                 if chave not in mapa and chave not in ("LYRICS", "UNSYNCEDLYRICS"):
                     quadros.add(id3.TXXX(encoding=3, desc=chave.upper(), text=valores))

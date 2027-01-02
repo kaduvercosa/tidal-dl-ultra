@@ -540,7 +540,11 @@ def _restaurar_unsynced(path: str, valores: list[str]) -> None:
             for quadro in list(quadros.getall("TXXX")):
                 if str(getattr(quadro, "desc", "")).upper() == "UNSYNCEDLYRICS":
                     quadros.delall(quadro.HashKey)
-            quadros.add(id3.USLT(encoding=3, lang="eng", desc="UNSYNCEDLYRICS", text="\n".join(valores)))
+            if len(valores) == 1:
+                quadros.add(id3.USLT(encoding=3, lang="eng", desc="UNSYNCEDLYRICS", text=valores[0]))
+            else:
+                # Multivalor volta como lista em TXXX, sem mesclar.
+                quadros.add(id3.TXXX(encoding=3, desc="UNSYNCEDLYRICS", text=valores))
             quadros.save(path)
         elif ext in (".m4a", ".mp4"):
             from mutagen.mp4 import MP4, MP4FreeForm  # noqa: PLC0415

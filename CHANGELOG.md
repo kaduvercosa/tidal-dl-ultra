@@ -53,9 +53,14 @@
   chega ao `OpcoesTags` do download/`tags` (ponte p/ núcleo antigo);
   template `{format}` mantém `ATMOS` no destino final; faixa avulsa
   procura a pasta do álbum também sob os pais das qualidades reais
-  (`{quality}`/`{format}`), só busca validada por sentinela/áudio,
-  nunca criando pasta por sinal de catálogo; M4A Atmos reutilizado
-  lê a evidência no átomo `©cmt` real (não volta EAC3).
+  (`{quality}`/`{format}`), só busca com identidade provada
+  (sentinela com ID exato ou `TIDALALBUMID`; homônimo sem prova não
+  mistura), nunca criando pasta por sinal de catálogo, e pasta do
+  template atual sob outra qualidade recalcula o caminho inteiro
+  pelo agregado (misto vai p/ `MIXED/...`, legada preserva o pai);
+  undo MP3 multivalor volta como lista em `TXXX`, sem mesclar
+  versões; M4A Atmos reutilizado lê a evidência no átomo `©cmt`
+  real (não volta EAC3).
 - **Existente incompleto honesto (sem publicar):** pelo mesmo
   critério do qobuz (álbum incompleto por erro de letras pulado como
   pronto na retomada), a auditoria do existente agora inclui o

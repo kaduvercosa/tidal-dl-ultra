@@ -3790,6 +3790,52 @@ class Downloader:
             self._identidade_cache[chave] = (assinatura, identidade)
         return identidade
 
+    def _caminhos_template_qualidade(self, album: Album) -> list[str]:
+        """Caminhos do template atual p/ cada qualidade real possível.
+
+        Só p/ BUSCA de pasta existente e p/ reconhecer pasta achada
+        pelo template atual (recalcular o caminho inteiro no fim):
+        nunca criados por sinal de catálogo.
+        """
+        caminhos: list[str] = []
+        for qualidade in (
+            QualidadeReal(atmos=True),
+            QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+            QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
+            QualidadeReal(formato="AAC", bitrate_kbps=320),
+        ):
+            agregado = agregar_qualidades([qualidade])
+            for artista in (None, album.album_artist):
+                if artista is not None and artista == album.artista_principal_pasta:
+                    continue
+                caminho = self.album_folder(album, agregado=agregado, artista=artista)
+                if caminho not in caminhos:
+                    caminhos.append(caminho)
+        return caminhos
+
+    def _eh_pasta_template_atual(self, album: Album, pasta: str) -> bool:
+        """Pasta é do template atual (provisória/qualidade), não legada."""
+        pai, folha = os.path.split(pasta.rstrip("/\\"))
+        limpa = os.path.join(pai, _sem_marcador_pasta(folha))
+        conhecidos = [self.album_folder(album), *self._caminhos_template_qualidade(album)]
+        return os.path.abspath(limpa) in {os.path.abspath(c) for c in conhecidos}
+
+    def _identidade_album_pasta(self, pasta: str, album: Album) -> bool:
+        """Áudio da pasta prova o álbum (tag TIDALALBUMID exata)."""
+        for raiz, _dirs, arquivos in os.walk(pasta):
+            for nome in arquivos:
+                if not nome.lower().endswith(AUDIO_EXTENSIONS):
+                    continue
+                try:
+                    from tidal_dl.tags.sessao import abrir_audio
+
+                    valores = abrir_audio(os.path.join(raiz, nome)).tags.get("TIDALALBUMID") or []
+                except Exception:
+                    continue
+                if any(str(v) == str(album.id) for v in valores):
+                    return True
+        return False
+
     def _pasta_album_existente(
         self, album: Album, pasta_provisoria: str, base_faixa: str = ""
     ) -> Optional[str]:
@@ -3820,20 +3866,10 @@ class Downloader:
         # criados por sinal de catálogo): pasta vazia/sem sentinela e
         # sem áudio não é adotada, sentinela valida o ID.
         somente_busca: set[str] = set()
-        for qualidade in (
-            QualidadeReal(atmos=True),
-            QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
-            QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
-            QualidadeReal(formato="AAC", bitrate_kbps=320),
-        ):
-            agregado_busca = agregar_qualidades([qualidade])
-            for artista in (None, album.album_artist):
-                if artista is not None and artista == album.artista_principal_pasta:
-                    continue
-                caminho_busca = self.album_folder(album, agregado=agregado_busca, artista=artista)
-                if caminho_busca not in provisorias:
-                    provisorias.append(caminho_busca)
-                    somente_busca.add(caminho_busca)
+        for caminho_busca in self._caminhos_template_qualidade(album):
+            if caminho_busca not in provisorias:
+                provisorias.append(caminho_busca)
+                somente_busca.add(caminho_busca)
         # Candidatas por album_id: playlist-as-albums/favoritos chamam
         # isto por faixa/álbum do mesmo artista -- sem cache era
         # listdir do pai + sentinela de cada irmã, toda vez. A
@@ -3896,10 +3932,25 @@ class Downloader:
                         continue
                     if str(payload.get("album_id") or "") not in ("", str(album.id)):
                         continue
-                elif (caminho != provisoria or provisoria in (somente_busca or set())) and not any(
-                    nome_arquivo.lower().endswith(AUDIO_EXTENSIONS)
-                    for _raiz, _dirs, arquivos in os.walk(caminho)
-                    for nome_arquivo in arquivos
+                if provisoria in (somente_busca or set()) and not (
+                    payload
+                    and payload.get("source") == "tidal"
+                    and str(payload.get("album_id") or "") == str(album.id)
+                    or self._identidade_album_pasta(caminho, album)
+                ):
+                    # Caminho aberto só pela busca de qualidade: áudio
+                    # qualquer não prova o álbum -- homônimo de outro
+                    # artista em outro formato não mistura (Devin
+                    # #215). Sentinela com ID exato ou TIDALALBUMID.
+                    continue
+                if (
+                    not payload
+                    and (caminho != provisoria or provisoria in (somente_busca or set()))
+                    and not any(
+                        nome_arquivo.lower().endswith(AUDIO_EXTENSIONS)
+                        for _raiz, _dirs, arquivos in os.walk(caminho)
+                        for nome_arquivo in arquivos
+                    )
                 ):
                     # Pasta com o nome corrigido mas sem sentinela/áudio
                     # não é deste álbum: não adotar (nem sobrescrever).
@@ -4045,11 +4096,15 @@ class Downloader:
         resultados e a qualidade da sentinela, quando há uma na pasta.
         """
         # Pasta existente/legada não migra de nome no download: só a
-        # qualidade é corrigida (migração é do `organize`).
-        if os.path.abspath(pasta_atual) != os.path.abspath(self.album_folder(album)):
-            destino = self._destino_preservando_pasta(pasta_atual, agregado)
-        else:
+        # qualidade é corrigida (migração é do `organize`). Pasta do
+        # template atual achada sob outra qualidade ({quality}/
+        # {format} no pai) recalcula o caminho inteiro pelo agregado
+        # real -- senão álbum misto ficava no pai da 1ª faixa em vez
+        # de MIXED (Devin #215).
+        if self._eh_pasta_template_atual(album, pasta_atual):
             destino = self.album_folder(album, agregado=agregado)
+        else:
+            destino = self._destino_preservando_pasta(pasta_atual, agregado)
         # Pasta [INCOMPLETE] continua incompleta, só troca a qualidade.
         nome_atual = os.path.basename(pasta_atual.rstrip("/\\"))
         if _marcador_pasta(nome_atual) == "incomplete":
@@ -8047,7 +8102,7 @@ class Downloader:
         # Pasta existente/legada (incl. retry com force_album_dir) não
         # migra de nome: só qualidade/marcador são corrigidos, e o
         # retry continua achando a sentinela onde ela estava.
-        if force_album_dir or os.path.abspath(final_dir) != os.path.abspath(pasta_provisoria):
+        if force_album_dir or not self._eh_pasta_template_atual(album, final_dir):
             target_dir = self._destino_preservando_pasta(final_dir, agregado)
         else:
             target_dir = self.album_folder(album, agregado=agregado)

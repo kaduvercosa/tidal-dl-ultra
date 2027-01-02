@@ -90,6 +90,13 @@ def test_undo_mp3_restaura_unsynced_como_uslt(tmp_path):
     assert ("", ORIGINAL) in uslt
     assert ("UNSYNCEDLYRICS", TRADUCAO_PLANA) in uslt
     assert not [q for q in quadros.getall("TXXX") if str(q.desc).upper() == "UNSYNCEDLYRICS"]
+    # Multivalor: lista original em TXXX, sem mesclar versões num USLT.
+    versoes = ["olá\nmundo", "bonjour\nle monde"]
+    _restaurar_verbatim(str(path), {"UNSYNCEDLYRICS": versoes})
+    quadros = id3.ID3(str(path))
+    txxx = [q for q in quadros.getall("TXXX") if str(q.desc).upper() == "UNSYNCEDLYRICS"]
+    assert len(txxx) == 1 and [str(v) for v in txxx[0].text] == versoes
+    assert not [q for q in quadros.getall("USLT") if q.desc == "UNSYNCEDLYRICS"]
 
 
 def test_download_word_sync_explicito_preserva_palavra_embutida(tmp_path):
@@ -130,15 +137,54 @@ def test_pasta_atmos_format_no_destino_final(tmp_path):
 
 
 def test_segunda_faixa_avulsa_acha_pasta_atmos_sob_quality(tmp_path):
+    from mutagen.mp4 import MP4, MP4FreeForm
+
     dl = _downloader(tmp_path, folder_format="{release_type}/{quality}/{album_title}")
     album = _album()
     final = dl.album_folder(album, agregado=agregar_qualidades([QualidadeReal(atmos=True)]))
     assert "DOLBY_ATMOS" in final
     os.makedirs(final)
-    with open(os.path.join(final, "01. Um.m4a"), "wb") as fh:
+    faixa = os.path.join(final, "01. Um.m4a")
+    with open(faixa, "wb") as fh:
         fh.write(make_m4a())
+    # Sem sentinela: identidade pelo TIDALALBUMID gravado na faixa.
+    audio = MP4(faixa)
+    audio.add_tags()
+    audio["----:com.apple.iTunes:TIDALALBUMID"] = [MP4FreeForm(b"10")]
+    audio.save()
     achada = dl._pasta_album_existente(album, dl.album_folder(album))
     assert achada == final
+
+
+def test_busca_qualidade_nao_mistura_homonimo_sem_identidade(tmp_path):
+    dl = _downloader(tmp_path, folder_format="{format}/{album_title}", quality=1)
+    album = _album()
+    homonima = tmp_path / "FLAC" / "Disco"
+    homonima.mkdir(parents=True)
+    (homonima / "01. Outra.m4a").write_bytes(make_m4a())
+    assert dl._pasta_album_existente(album, dl.album_folder(album)) is None
+
+
+def test_pasta_template_outra_qualidade_recalcula_pai_misto(tmp_path):
+    dl = _downloader(tmp_path, folder_format="{quality}/{album_title}")
+    album = _album()
+    atual = dl.album_folder(
+        album,
+        agregado=agregar_qualidades([QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)]),
+    )
+    assert os.path.join("LOSSLESS", "Disco") in atual
+    os.makedirs(atual)
+    with open(os.path.join(atual, "01. Um.flac"), "wb") as fh:
+        fh.write(b"fLaC")
+    misto = agregar_qualidades(
+        [
+            QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
+            QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+        ]
+    )
+    final = dl._corrigir_pasta(album, atual, misto, [])
+    assert final.endswith(os.path.join("MIXED", "Disco"))
+    assert os.path.isfile(os.path.join(final, "01. Um.flac"))
 
 
 def test_m4a_atmos_reutilizado_le_cmt_real(tmp_path, monkeypatch):
