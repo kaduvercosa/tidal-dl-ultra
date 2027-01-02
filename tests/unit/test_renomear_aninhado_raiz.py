@@ -97,3 +97,49 @@ def test_corrigir_pasta_template_aninhado(tmp_path):
     final = dl._corrigir_pasta(album, atual, misto, [])
     assert final == os.path.join(str(tmp_path), "Disco")
     assert os.path.isfile(os.path.join(final, "01.flac"))
+
+
+def test_busca_acha_misto_sem_formato_com_prova(tmp_path):
+    # Depois do renomeio misto p/ Disco (sem /{format}), a próxima
+    # faixa avulsa precisa achar essa pasta -- com prova de ID.
+    from tidal_dl.models import Album, Artist
+
+    from tidal_dl.biblioteca import sentinel
+
+    dl = _downloader(tmp_path)
+    dl.settings.folder_format = "{album_title}/{format}"
+    album = Album(
+        10,
+        "Disco",
+        artist=Artist(1, "Artista", "MAIN"),
+        artists=[Artist(1, "Artista", "MAIN")],
+        release_date="2026-01-01",
+        number_of_tracks=3,
+    )
+    misto = _pasta(tmp_path, "Disco")
+    sentinel.write_sentinel(str(misto), sentinel.build_payload("tidal", "10", "Disco", "Artista", 3))
+    provisoria = dl.album_folder(album)
+    assert provisoria.endswith(os.path.join("Disco", "FLAC"))
+    assert dl._pasta_album_existente(album, provisoria) == str(misto)
+    assert dl._eh_pasta_template_atual(album, str(misto))
+
+
+def test_finish_workdir_preserva_temporaria(tmp_path, monkeypatch):
+    # Falha no meio + restauração falhando: o núcleo devolve a
+    # temporária com o áudio; a finalização aponta p/ ela, nunca
+    # p/ a origem que não existe mais (Devin #217).
+    dl = _downloader(tmp_path)
+    work = _pasta(tmp_path, "[IN PROGRESS] Disco")
+    temporaria = tmp_path / ".renomeando-1-1"
+    chamadas = []
+
+    def falso_efetivo(origem, destino):
+        chamadas.append((origem, destino))
+        os.rename(origem, temporaria)
+        return str(temporaria)
+
+    monkeypatch.setattr(dl, "_renomear_pasta_efetivo", falso_efetivo)
+    final = dl._finish_workdir(str(work), str(tmp_path / "Disco"), True, str(tmp_path / "Disco"))
+    assert final == str(temporaria)
+    assert (temporaria / "01.flac").is_file()
+    assert len(chamadas) == 1
