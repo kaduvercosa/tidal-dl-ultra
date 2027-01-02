@@ -3833,10 +3833,18 @@ class Downloader:
         guarda o ID do álbum junto ao da faixa (Devin #215).
         """
         indice = self._indice_faixas(pasta)
-        if str(indice.get("__album_id__") or "") == str(album.id) and any(
-            os.path.isfile(os.path.join(pasta, nome))
-            for chave, nome in indice.items()
-            if chave != "__album_id__" and isinstance(nome, str)
+        # Só índice de pasta de ÁLBUM prova: playlist comum grava a
+        # modalidade dela e nunca o ID do álbum da última faixa, e
+        # índice sem modalidade (anterior a ela) não prova nada --
+        # playlist homônima não vira pasta do álbum (Devin #215).
+        if (
+            indice.get("__modalidade__") == "album"
+            and str(indice.get("__album_id__") or "") == str(album.id)
+            and any(
+                os.path.isfile(os.path.join(pasta, nome))
+                for chave, nome in indice.items()
+                if not chave.startswith("__") and isinstance(nome, str)
+            )
         ):
             return True
         for raiz, _dirs, arquivos in os.walk(pasta):
@@ -4463,7 +4471,13 @@ class Downloader:
         return indice
 
     async def _registrar_faixa_pasta(
-        self, folder: str, track_id: Any, caminho: str, album_id: Any = None
+        self,
+        folder: str,
+        track_id: Any,
+        caminho: str,
+        album_id: Any = None,
+        *,
+        pasta_album: bool = True,
     ) -> None:
         """Associa ID->arquivo no índice da pasta (retomada do MP4 bruto).
 
@@ -4478,8 +4492,17 @@ class Downloader:
         self._indice_memoria(folder)
         with self._cache_lock:
             self._indice_cache.setdefault(chave, {})[str(track_id)] = os.path.basename(caminho)
-            if album_id is not None:
+            if pasta_album and album_id is not None:
+                # Identidade da pasta só quando o destino é pasta de
+                # álbum (álbum/faixa avulsa/playlist-como-álbuns).
                 self._indice_cache[chave]["__album_id__"] = str(album_id)
+                self._indice_cache[chave]["__modalidade__"] = "album"
+            elif not pasta_album:
+                # Playlist/mix comum: índice é só retomada por faixa;
+                # modalidade explícita e nenhum ID de álbum, p/ a
+                # pasta nunca provar álbum homônimo (Devin #215).
+                self._indice_cache[chave].pop("__album_id__", None)
+                self._indice_cache[chave]["__modalidade__"] = "playlist"
             sujo = self._indice_sujo.get(chave, 0) + 1
             self._indice_sujo[chave] = sujo
             self._indice_versao[chave] = self._indice_versao.get(chave, 0) + 1
@@ -4644,6 +4667,7 @@ class Downloader:
         fallback_pronto: Optional[list] = None,
         erro_stream: Optional[BaseException] = None,
         renomear_qualidade: bool = True,
+        pasta_album: bool = True,
         mostrar_capa: bool = True,
         lancamento: tuple[str, Any] = ("", ""),
         posicao_geral: str = "",
@@ -4707,6 +4731,7 @@ class Downloader:
                 fallback_pronto=fallback_pronto,
                 erro_stream=erro_stream,
                 renomear_qualidade=renomear_qualidade,
+                pasta_album=pasta_album,
                 mostrar_capa=mostrar_capa,
                 lancamento=lancamento,
                 indice=indice,
@@ -5697,6 +5722,7 @@ class Downloader:
         fallback_pronto: Optional[list] = None,
         erro_stream: Optional[BaseException] = None,
         renomear_qualidade: bool = True,
+        pasta_album: bool = True,
         mostrar_capa: bool = True,
         lancamento: tuple[str, Any] = ("", ""),
         indice: str = "",
@@ -6498,7 +6524,7 @@ class Downloader:
                 result.path = self._renomear_faixa_qualidade(track, album, final, qualidade_real)
                 final = result.path
             if final.lower().endswith(".mp4"):
-                await self._registrar_faixa_pasta(folder, track.id, final, album.id)
+                await self._registrar_faixa_pasta(folder, track.id, final, album.id, pasta_album=pasta_album)
             actual_rank = QUALITY_BY_NAME.get((stream.quality or "").upper())
             fallback_detail = next((why for _frm, _to, why in result.fallback_steps if why), "")
             detail = f"; resposta da API: {fallback_detail}" if fallback_detail else ""
@@ -9144,6 +9170,7 @@ class Downloader:
                 titulo_default=title,
                 id_default=identidade_playlist,
                 renomear_qualidade=bool(como_albuns),
+                pasta_album=bool(como_albuns),
                 posicao_geral=ui.format_index(index, total),
                 capa_tarefa=tarefa_capa,
                 numeracao_tarefa=numeracao_tarefa,

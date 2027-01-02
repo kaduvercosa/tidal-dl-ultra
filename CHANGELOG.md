@@ -60,7 +60,14 @@
   pelo agregado (misto vai p/ `MIXED/...`, legada preserva o pai);
   undo MP3 multivalor volta como lista em `TXXX`, sem mesclar
   versões; M4A Atmos reutilizado lê a evidência no átomo `©cmt`
-  real (não volta EAC3).
+  real (não volta EAC3); renomear o pai pela qualidade
+  (`LOSSLESS` → `MIXED`) recompõe o caminho inteiro nas playlists
+  `.m3u8` salvas; MP4 bruto (`--remux none`) guarda o ID do álbum
+  no índice da pasta e prova a pasta na retomada, mas só em pasta
+  de álbum (modalidade explícita no índice: playlist comum
+  homônima nunca prova álbum); pasta legada com todos os artistas
+  é retomada no lugar, sem migração pelo download (migração é do
+  `organize`).
 - **Existente incompleto honesto (sem publicar):** pelo mesmo
   critério do qobuz (álbum incompleto por erro de letras pulado como
   pronto na retomada), a auditoria do existente agora inclui o

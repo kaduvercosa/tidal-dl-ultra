@@ -220,7 +220,35 @@ def test_mp4_bruto_indice_com_album_id_prova_pasta(tmp_path):
     with open(os.path.join(final, ".tidal-faixas.json"), encoding="utf-8") as fh:
         indice = json.load(fh)
     assert indice["__album_id__"] == "10"
+    assert indice["__modalidade__"] == "album"
     assert dl._pasta_album_existente(album, dl.album_folder(album)) == final
+
+
+def test_playlist_homonima_mp4_nao_prova_pasta_album(tmp_path):
+    import asyncio
+    import json
+
+    # Playlist comum "Disco" em LOSSLESS/ (caminho alternativo do
+    # álbum): MP4 bruto dela registra só a faixa, nunca a identidade
+    # do álbum -- download avulso não cai na pasta da playlist.
+    dl = _downloader(tmp_path, folder_format="{quality}/{album_title}")
+    album = _album()
+    playlist = tmp_path / "LOSSLESS" / "Disco"
+    playlist.mkdir(parents=True)
+    faixa = playlist / "Ana - Um.mp4"
+    faixa.write_bytes(make_m4a())
+    asyncio.run(dl._registrar_faixa_pasta(str(playlist), 1, str(faixa), album.id, pasta_album=False))
+    asyncio.run(dl._descarregar_indice(str(playlist)))
+    indice = json.loads((playlist / ".tidal-faixas.json").read_text(encoding="utf-8"))
+    assert indice["1"] == "Ana - Um.mp4"
+    assert "__album_id__" not in indice
+    assert indice["__modalidade__"] == "playlist"
+    assert dl._pasta_album_existente(album, dl.album_folder(album)) != str(playlist)
+    # Índice poluído/sem modalidade também não prova álbum.
+    (playlist / ".tidal-faixas.json").write_text(
+        json.dumps({"1": "Ana - Um.mp4", "__album_id__": "10"}), encoding="utf-8"
+    )
+    assert not dl._identidade_album_pasta(str(playlist), album)
 
 
 def test_pasta_legada_colaborativa_nao_migra(tmp_path):
