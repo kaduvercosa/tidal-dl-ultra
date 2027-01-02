@@ -299,8 +299,15 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
         # e extrair colidia com ``Love (Hate)`` no organize.
         m_paren = re.search(r"^(.+?)\s*(?:\(([^()]+)\)|\[([^\[\]]+)\])$", titulo_cheio)
         m_dash = re.search(r"^(.+?)\s*[–—]\s*(.+)$", titulo_cheio)
+        # Fora = delimitadores antes do travessão já fechados
+        # (``Song (Intro) — Live (2024)``); dentro = abertura sem
+        # fechar (``Song (Live — 2024)``).
+        antes = m_dash.group(1) if m_dash else ""
         dash_fora = bool(
-            m_dash and m_dash.group(1).strip() and "(" not in m_dash.group(1) and "[" not in m_dash.group(1)
+            m_dash
+            and antes.strip()
+            and antes.count("(") <= antes.count(")")
+            and antes.count("[") <= antes.count("]")
         )
         if dash_fora and m_dash is not None:
             versao_faixa = m_dash.group(2).strip()
