@@ -3938,7 +3938,9 @@ class Downloader:
                             if os.path.dirname(resolvido) == origem_abs or resolvido.startswith(
                                 origem_abs + os.sep
                             ):
-                                linha = linha.replace(folha_old, folha_new, 1)
+                                pos = linha.rfind(folha_old)
+                                if pos >= 0:
+                                    linha = linha[:pos] + folha_new + linha[pos + len(folha_old) :]
                         linhas.append(linha)
                     novo = "".join(linhas)
                     if novo != texto:
