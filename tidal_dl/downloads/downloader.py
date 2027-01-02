@@ -3790,7 +3790,7 @@ class Downloader:
             self._identidade_cache[chave] = (assinatura, identidade)
         return identidade
 
-    def _caminhos_template_qualidade(self, album: Album) -> list[str]:
+    def _caminhos_template_qualidade(self, album: Album, *, incluir_legado: bool = True) -> list[str]:
         """Caminhos do template atual p/ cada qualidade real possível.
 
         Só p/ BUSCA de pasta existente e p/ reconhecer pasta achada
@@ -3806,7 +3806,7 @@ class Downloader:
         ):
             agregado = agregar_qualidades([qualidade])
             for artista in (None, album.album_artist):
-                if artista is not None and artista == album.artista_principal_pasta:
+                if artista is not None and (not incluir_legado or artista == album.artista_principal_pasta):
                     continue
                 caminho = self.album_folder(album, agregado=agregado, artista=artista)
                 if caminho not in caminhos:
@@ -3817,11 +3817,28 @@ class Downloader:
         """Pasta é do template atual (provisória/qualidade), não legada."""
         pai, folha = os.path.split(pasta.rstrip("/\\"))
         limpa = os.path.join(pai, _sem_marcador_pasta(folha))
-        conhecidos = [self.album_folder(album), *self._caminhos_template_qualidade(album)]
+        # Só o nome atual (1º principal): pasta legada com todos os
+        # artistas é retomada no lugar, nunca migrada pelo download
+        # (migração é do organize -- Devin #215).
+        conhecidos = [
+            self.album_folder(album),
+            *self._caminhos_template_qualidade(album, incluir_legado=False),
+        ]
         return os.path.abspath(limpa) in {os.path.abspath(c) for c in conhecidos}
 
     def _identidade_album_pasta(self, pasta: str, album: Album) -> bool:
-        """Áudio da pasta prova o álbum (tag TIDALALBUMID exata)."""
+        """Áudio/índice da pasta prova o álbum (ID exato).
+
+        MP4 bruto (--remux none) não tem tag: o índice da pasta
+        guarda o ID do álbum junto ao da faixa (Devin #215).
+        """
+        indice = self._indice_faixas(pasta)
+        if str(indice.get("__album_id__") or "") == str(album.id) and any(
+            os.path.isfile(os.path.join(pasta, nome))
+            for chave, nome in indice.items()
+            if chave != "__album_id__" and isinstance(nome, str)
+        ):
+            return True
         for raiz, _dirs, arquivos in os.walk(pasta):
             for nome in arquivos:
                 if not nome.lower().endswith(AUDIO_EXTENSIONS):
@@ -3947,7 +3964,9 @@ class Downloader:
                     not payload
                     and (caminho != provisoria or provisoria in (somente_busca or set()))
                     and not any(
-                        nome_arquivo.lower().endswith(AUDIO_EXTENSIONS)
+                        # .mp4 bruto (--remux none) também é áudio da
+                        # pasta, com identidade pelo índice.
+                        nome_arquivo.lower().endswith((*AUDIO_EXTENSIONS, ".mp4"))
                         for _raiz, _dirs, arquivos in os.walk(caminho)
                         for nome_arquivo in arquivos
                     )
@@ -3988,17 +4007,19 @@ class Downloader:
     def _atualizar_m3u8_renomeacao(self, origem: str, destino: str) -> None:
         """Playlist .m3u8 que apontava p/ a pasta antiga acompanha.
 
-        Retomar/completar álbum renomeia [INCOMPLETE] -> nome limpo;
-        sem isto os links salvos na playlist quebram. Varre só a
-        vizinhança (raiz da biblioteca, profundidade curta).
+        Retomar/completar álbum renomeia [INCOMPLETE] -> nome limpo e
+        qualidade muda o pai ({quality}: LOSSLESS -> MIXED); sem isto
+        os links salvos na playlist quebram. Varre só a vizinhança
+        (raiz da biblioteca, profundidade curta) e recompõe o caminho
+        inteiro da entrada, não só a folha (Devin #215).
         """
-        folha_old = os.path.basename(origem.rstrip("/\\"))
-        folha_new = os.path.basename(destino.rstrip("/\\"))
-        if not folha_old or folha_old == folha_new:
+        origem_abs = os.path.abspath(origem)
+        destino_abs = os.path.abspath(destino)
+        if origem_abs == destino_abs:
             return
         raiz = str(getattr(self.settings, "directory", "") or "")
         if not raiz or not os.path.isdir(raiz):
-            raiz = os.path.dirname(os.path.dirname(os.path.abspath(origem)))
+            raiz = os.path.dirname(os.path.dirname(origem_abs))
         for atual, dirs, arquivos in os.walk(raiz):
             profundidade = os.path.relpath(atual, raiz).count(os.sep)
             if profundidade >= 3:
@@ -4014,19 +4035,24 @@ class Downloader:
                     # contra a pasta do .m3u8: só troca quem aponta
                     # p/ ESTA pasta (mesmo nome sob outro artista e
                     # álbum na raiz, sem pai no link, ficam certos).
-                    origem_abs = os.path.abspath(origem)
                     linhas = []
                     for linha in texto.splitlines(keepends=True):
                         conteudo = linha.strip()
                         if conteudo and not conteudo.startswith("#"):
                             alvo = conteudo.replace("\\", "/")
                             resolvido = os.path.abspath(os.path.join(atual, alvo))
-                            if os.path.dirname(resolvido) == origem_abs or resolvido.startswith(
-                                origem_abs + os.sep
-                            ):
-                                pos = linha.rfind(folha_old)
-                                if pos >= 0:
-                                    linha = linha[:pos] + folha_new + linha[pos + len(folha_old) :]
+                            if resolvido == origem_abs or resolvido.startswith(origem_abs + os.sep):
+                                novo_abs = destino_abs + resolvido[len(origem_abs) :]
+                                if os.path.isabs(alvo):
+                                    novo_alvo = novo_abs
+                                else:
+                                    novo_alvo = os.path.relpath(novo_abs, atual)
+                                if "/" in conteudo:
+                                    novo_alvo = novo_alvo.replace(os.sep, "/")
+                                fim = (
+                                    "\r\n" if linha.endswith("\r\n") else "\n" if linha.endswith("\n") else ""
+                                )
+                                linha = novo_alvo + fim
                         linhas.append(linha)
                     novo = "".join(linhas)
                     if novo != texto:
@@ -4436,7 +4462,9 @@ class Downloader:
             self._indice_assinatura[chave] = assinatura
         return indice
 
-    async def _registrar_faixa_pasta(self, folder: str, track_id: Any, caminho: str) -> None:
+    async def _registrar_faixa_pasta(
+        self, folder: str, track_id: Any, caminho: str, album_id: Any = None
+    ) -> None:
         """Associa ID->arquivo no índice da pasta (retomada do MP4 bruto).
 
         Memória + flush em lote (a cada 8 registros da pasta) e no fim
@@ -4450,6 +4478,8 @@ class Downloader:
         self._indice_memoria(folder)
         with self._cache_lock:
             self._indice_cache.setdefault(chave, {})[str(track_id)] = os.path.basename(caminho)
+            if album_id is not None:
+                self._indice_cache[chave]["__album_id__"] = str(album_id)
             sujo = self._indice_sujo.get(chave, 0) + 1
             self._indice_sujo[chave] = sujo
             self._indice_versao[chave] = self._indice_versao.get(chave, 0) + 1
@@ -6468,7 +6498,7 @@ class Downloader:
                 result.path = self._renomear_faixa_qualidade(track, album, final, qualidade_real)
                 final = result.path
             if final.lower().endswith(".mp4"):
-                await self._registrar_faixa_pasta(folder, track.id, final)
+                await self._registrar_faixa_pasta(folder, track.id, final, album.id)
             actual_rank = QUALITY_BY_NAME.get((stream.quality or "").upper())
             fallback_detail = next((why for _frm, _to, why in result.fallback_steps if why), "")
             detail = f"; resposta da API: {fallback_detail}" if fallback_detail else ""

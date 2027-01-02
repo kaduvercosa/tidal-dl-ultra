@@ -187,6 +187,66 @@ def test_pasta_template_outra_qualidade_recalcula_pai_misto(tmp_path):
     assert os.path.isfile(os.path.join(final, "01. Um.flac"))
 
 
+def test_renomear_pai_atualiza_m3u8(tmp_path):
+    dl = _downloader(tmp_path, folder_format="{quality}/{album_title}")
+    origem = tmp_path / "LOSSLESS" / "Disco"
+    origem.mkdir(parents=True)
+    (origem / "01. Um.flac").write_bytes(b"fLaC")
+    playlists = tmp_path / "Playlists"
+    playlists.mkdir()
+    m3u8 = playlists / "lista.m3u8"
+    m3u8.write_text("#EXTM3U\n../LOSSLESS/Disco/01. Um.flac\n", encoding="utf-8")
+    destino = tmp_path / "MIXED" / "Disco"
+    assert dl._renomear_pasta(str(origem), str(destino))
+    assert "../MIXED/Disco/01. Um.flac" in m3u8.read_text(encoding="utf-8")
+
+
+def test_mp4_bruto_indice_com_album_id_prova_pasta(tmp_path):
+    import asyncio
+    import json
+
+    dl = _downloader(tmp_path, folder_format="{quality}/{album_title}")
+    album = _album()
+    final = dl.album_folder(
+        album,
+        agregado=agregar_qualidades([QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)]),
+    )
+    os.makedirs(final)
+    faixa = os.path.join(final, "01. Um.mp4")
+    with open(faixa, "wb") as fh:
+        fh.write(make_m4a())
+    asyncio.run(dl._registrar_faixa_pasta(final, 1, faixa, album.id))
+    asyncio.run(dl._descarregar_indice(final))
+    with open(os.path.join(final, ".tidal-faixas.json"), encoding="utf-8") as fh:
+        indice = json.load(fh)
+    assert indice["__album_id__"] == "10"
+    assert dl._pasta_album_existente(album, dl.album_folder(album)) == final
+
+
+def test_pasta_legada_colaborativa_nao_migra(tmp_path):
+    dl = _downloader(tmp_path)
+    album = Album(
+        10,
+        "Disco",
+        artist=Artist(1, "Ana", "MAIN"),
+        artists=[Artist(1, "Ana", "MAIN"), Artist(2, "Bia", "MAIN")],
+        release_date="2026-01-01",
+        number_of_tracks=10,
+        audio_quality="LOSSLESS",
+    )
+    legada = dl.album_folder(
+        album,
+        agregado=agregar_qualidades([QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)]),
+        artista=album.album_artist,
+    )
+    assert "Ana, Bia" in legada
+    os.makedirs(legada)
+    with open(os.path.join(legada, "01. Um.flac"), "wb") as fh:
+        fh.write(b"fLaC")
+    agregado = agregar_qualidades([QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)])
+    assert dl._corrigir_pasta(album, legada, agregado, []) == legada
+
+
 def test_m4a_atmos_reutilizado_le_cmt_real(tmp_path, monkeypatch):
     from mutagen.mp4 import MP4
 
