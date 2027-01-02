@@ -3872,8 +3872,7 @@ class Downloader:
                 candidatas.append(caminho)
         return candidatas
 
-    @staticmethod
-    def _renomear_pasta(origem: str, destino: str) -> bool:
+    def _renomear_pasta(self, origem: str, destino: str) -> bool:
         """Renomeia a pasta sem sobrescrever destino existente.
 
         Destino existente não-vazio (outro álbum/faixas) nunca é
@@ -3897,7 +3896,42 @@ class Downloader:
         except OSError:
             logger.debug("Não renomeei %s -> %s", origem, destino, exc_info=True)
             return False
+        self._atualizar_m3u8_renomeacao(origem, destino)
         return True
+
+    def _atualizar_m3u8_renomeacao(self, origem: str, destino: str) -> None:
+        """Playlist .m3u8 que apontava p/ a pasta antiga acompanha.
+
+        Retomar/completar álbum renomeia [INCOMPLETE] -> nome limpo;
+        sem isto os links salvos na playlist quebram. Varre só a
+        vizinhança (raiz da biblioteca, profundidade curta).
+        """
+        folha_old = os.path.basename(origem.rstrip("/\\"))
+        folha_new = os.path.basename(destino.rstrip("/\\"))
+        if not folha_old or folha_old == folha_new:
+            return
+        raiz = str(getattr(self.settings, "directory", "") or "")
+        if not raiz or not os.path.isdir(raiz):
+            raiz = os.path.dirname(os.path.dirname(os.path.abspath(origem)))
+        for atual, dirs, arquivos in os.walk(raiz):
+            profundidade = os.path.relpath(atual, raiz).count(os.sep)
+            if profundidade >= 3:
+                dirs[:] = []
+            for nome in arquivos:
+                if not nome.lower().endswith(".m3u8"):
+                    continue
+                caminho = os.path.join(atual, nome)
+                try:
+                    with open(caminho, encoding="utf-8", errors="replace") as fh:
+                        texto = fh.read()
+                    novo = texto.replace(f"/{folha_old}/", f"/{folha_new}/").replace(
+                        f"\\{folha_old}\\", f"\\{folha_new}\\"
+                    )
+                    if novo != texto:
+                        with open(caminho, "w", encoding="utf-8") as fh:
+                            fh.write(novo)
+                except OSError:
+                    continue
 
     def _agregado_pasta(self, pasta: str, resultados: list[TrackResult]) -> AgregadoQualidade:
         """Agregado das faixas baixadas + áudio que já morava na pasta.
@@ -4829,12 +4863,17 @@ class Downloader:
                             _add("sincronização por palavra")
                         if rotulo == ".lrc" and sincronizado:
                             la = re.search(r"^\[la:([^\]]+)\]", conteudo, re.IGNORECASE | re.MULTILINE)
-                            if la and lyr.traducao_fora_do_alvo(
-                                la.group(1).strip(),
-                                bilingue="+" in la.group(1),
-                                alvo=lyr.alvo_traducao(self.settings),
-                            ):
-                                _add("tradução fora do idioma alvo")
+                            if la:
+                                idioma_lrc = la.group(1).strip()
+                                alvo_lrc = lyr.alvo_traducao(self.settings)
+                                base_lrc = idioma_lrc.lower().split("+")[0].split("-")[0]
+                                if alvo_lrc and (
+                                    lyr.traducao_fora_do_alvo(
+                                        idioma_lrc, bilingue="+" in idioma_lrc, alvo=alvo_lrc
+                                    )
+                                    or ("+" not in idioma_lrc and base_lrc != alvo_lrc)
+                                ):
+                                    _add("tradução fora do idioma alvo")
         return faltas
 
     async def _completar_existente(
@@ -6220,7 +6259,7 @@ class Downloader:
                         from tidal_dl.letras.layout import juntar_principal
 
                         lrc_arquivo = lrc
-                        if lyrics_texto_traducao:
+                        if lyrics_texto_traducao and not lyr.principal_bilingue_intercalada(lrc):
                             lrc_arquivo = juntar_principal(lrc, lyrics_texto_traducao) or lrc
                         with open(staged_lrc, "w", encoding="utf-8") as fh:
                             fh.write(
@@ -7227,7 +7266,7 @@ class Downloader:
                 video_preflight_error=video_preflight_error,
             )
         sem_videos = bool(getattr(self.settings, "sem_videos", False)) and not retry_mode
-        videos_ignorados = len(videos) if sem_videos else 0
+        videos_ignorados = len(videos) if (sem_videos or retry_mode) else 0
         if sem_videos:
             # --sem-videos: os vídeos são ignorados de verdade (nem
             # sentinela/report os contam); o álbum de músicas entra no
@@ -9142,13 +9181,17 @@ class Downloader:
                             _aplicar_desfecho_existente(resultado, resultado.completadas, faltas)
 
                 await executores.rodar("scan", _auditar_grupo)
+                album_inteiro = len(itens_album) >= (album_item.number_of_tracks or len(itens_album))
                 incompletudes_grupo = [
                     item
                     for item in await executores.rodar(
                         "scan", self._incompletudes_album, album_item, pasta_item
                     )
-                    if "booklet" not in item
+                    if album_inteiro or "booklet" not in item
                 ]
+                # Subconjunto da playlist não prova o álbum inteiro:
+                # marcador existente fica (completo_grupo exige
+                # álbum inteiro), sem virar incompletude da playlist.
                 for item in incompletudes_grupo:
                     if item not in result.incompletudes:
                         result.incompletudes.append(item)
@@ -9156,11 +9199,14 @@ class Downloader:
                 pasta_final = pasta_item
                 if any(r.success or r.restantes for r in resultados):
                     pasta_final = self._corrigir_pasta(album_item, pasta_item, agregado_album, resultados)
-                    completo_grupo = all(r.success for r in resultados) and not incompletudes_grupo
+                    completo_grupo = (
+                        album_inteiro and all(r.success for r in resultados) and not incompletudes_grupo
+                    )
+                    incompleto_provado = bool(incompletudes_grupo) or any(not r.success for r in resultados)
                     pai_final, folha_final = os.path.split(pasta_final.rstrip("/\\"))
                     if completo_grupo and _marcador_pasta(folha_final):
                         destino = os.path.join(pai_final, _sem_marcador_pasta(folha_final))
-                    elif not completo_grupo and not _marcador_pasta(folha_final):
+                    elif incompleto_provado and not _marcador_pasta(folha_final):
                         destino = os.path.join(pai_final, MARK_INCOMPLETE + folha_final)
                     else:
                         destino = pasta_final
