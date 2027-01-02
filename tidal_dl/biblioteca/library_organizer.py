@@ -68,9 +68,10 @@ from tidal_dl import ui
 from tidal_dl.auxiliares import executores
 from tidal_dl.auxiliares.marcador_explicito import (
     evidencia_explicita,
+    renderizar_stem_com_versao,
     sem_marcadores,
-    stem_com_marcador,
     titulo_com_marcador,
+    titulo_versao_canonico,
 )
 from tidal_dl.auxiliares.utils import sanitize_component
 from tidal_dl.tags.qualidade import (
@@ -283,6 +284,73 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
     valores_qualidade = valores_template_faixa(qualidade)
 
     version = sem_marcadores(_first(tags, "VERSION", "ALBUM_VERSION"))
+    # Versão DA FAIXA p/ o filename: só a tag VERSION própria; a do
+    # álbum não vira sufixo de toda faixa (a dela já mora no TITLE).
+    versao_faixa = sem_marcadores(_first(tags, "VERSION"))
+    # O download grava a versão dentro do TITLE (sem tag VERSION):
+    # sufixo ``(Live)`` final é a versão da faixa p/ o filename
+    # diferenciar mesmo com template sem título.
+    titulo_cheio = sem_marcadores(_first(tags, "TITLE"))
+    if not versao_faixa:
+        # Travessão fora de parênteses (``Song — Live (2024)``): a
+        # versão é o trecho inteiro após ele. Dentro (``Song
+        # (Live — 2024)``) quem manda é o sufixo entre parênteses/
+        # colchetes. Hífen espaçado NÃO: ``Love - Hate`` é título,
+        # e extrair colidia com ``Love (Hate)`` no organize.
+        m_paren = re.search(r"^(.+?)\s*(?:\(([^()]+)\)|\[([^\[\]]+)\])$", titulo_cheio)
+        m_dash = re.search(r"^(.+?)\s*[–—]\s*(.+)$", titulo_cheio)
+        # Fora = delimitadores antes do travessão já fechados
+        # (``Song (Intro) — Live (2024)``); dentro = abertura sem
+        # fechar (``Song (Live — 2024)``).
+        antes = m_dash.group(1) if m_dash else ""
+        # Parêntese final não-ano é a versão (``... — Part II
+        # (Live)``: versão Live, subtítulo fica no título); ano
+        # (``— Live (2024)``) faz parte do trecho da versão.
+        paren_final = ""
+        if m_paren:
+            paren_final = next((g.strip() for g in m_paren.groups()[1:] if g), "")
+        dash_fora = bool(
+            m_dash
+            and antes.strip()
+            and antes.count("(") <= antes.count(")")
+            and antes.count("[") <= antes.count("]")
+            and (
+                not paren_final
+                or paren_final.isdigit()
+                # ``— Live in Paris (Acoustic)``: trecho do
+                # travessão já é versão (palavra-chave), parêntese
+                # qualifica; ``— Part II (Live)`` é subtítulo.
+                or (
+                    m_dash.group(2).strip().split()[0].casefold().strip("([")
+                    in {
+                        "live",
+                        "remix",
+                        "acoustic",
+                        "acústico",
+                        "demo",
+                        "instrumental",
+                        "extended",
+                        "radio",
+                        "club",
+                        "edit",
+                        "mix",
+                        "version",
+                        "versão",
+                        "remaster",
+                        "remastered",
+                        "ao",
+                        "unplugged",
+                        "stripped",
+                    }
+                )
+            )
+        )
+        if dash_fora and m_dash is not None:
+            versao_faixa = m_dash.group(2).strip()
+        elif m_paren and m_paren.group(1).strip():
+            versao_faixa = next((g.strip() for g in m_paren.groups()[1:] if g and g.strip()), "")
+        elif m_dash and m_dash.group(1).strip():
+            versao_faixa = m_dash.group(2).strip()
     media_type = _first(tags, "MEDIATYPE", "RELEASETYPE")
     if not media_type:
         # O COMMENT técnico dos dois programas registra "Tipo: Album/EP/...".
@@ -304,7 +372,7 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
         "album": album,
         "albumartist": album_artist,
         "track_title": title,
-        "track_title_base": sem_marcadores(titulo_sem_versao(title, version)),
+        "track_title_base": sem_marcadores(titulo_sem_versao(sem_marcadores(title), versao_faixa or version)),
         "album_title": album,
         "album_title_base": sem_marcadores(titulo_sem_versao(album, version)),
         "album_artist": album_artist,
@@ -339,6 +407,7 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
         "explicit": is_explicit,
         "ExplicitFlag": is_explicit,
         "_evidencia_explicita": evidencia,
+        "_versao_faixa": versao_faixa,
     }
 
 
@@ -408,18 +477,44 @@ def _destination(
         root,
         nome_pasta_album(pasta, template_sem_vazios(folder_format, pasta)),
     )
-    stem = nome_faixa(
-        attrs,
-        template_sem_vazios(track_format, attrs),
-        extensao=Path(source).suffix,
-    )
-    # Marcador único e idempotente: explícita ganha exatamente um 🅴
-    # mesmo com template salvo sem {explicit}; limpa com evidência
-    # perde o final; sem evidência só colapsa repetição.
+    stem = ""  # renderizado abaixo, com a versão diferenciando
+    # Versão após o título em TODO filename (template padrão usa
+    # {track_title_base}) e marcador único/idempotente: explícita
+    # ganha exatamente um 🅴 final mesmo com template salvo sem
+    # {explicit}/{version}; limpa com evidência perde o final; sem
+    # evidência só colapsa repetição. Sem tag VERSION, a versão sai
+    # do próprio TITLE canônico (``Song (Live)`` -> ``Live``).
     evidencia = attrs.get("_evidencia_explicita", "ausente")
     if evidencia not in (True, False, None):
         evidencia = True if attrs.get("explicit") else None
-    stem = stem_com_marcador(stem, evidencia)
+    titulo_base = str(attrs.get("track_title_base") or "")
+    versao_faixa = str(attrs.get("_versao_faixa") or "")
+    if not versao_faixa:
+        titulo_cheio = sem_marcadores(attrs.get("track_title"))
+        if titulo_base and titulo_cheio.casefold().startswith(titulo_base.casefold()):
+            resto = titulo_cheio[len(titulo_base) :].strip()
+            if resto.startswith("(") and resto.endswith(")") and len(resto) > 2:
+                versao_faixa = resto[1:-1].strip()
+    valores = dict(attrs)
+    # {version} do filename é a da FAIXA: sem versão própria fica
+    # vazio (o padrão ``({version})`` colapsa), nunca a do álbum
+    # (``Song (Deluxe)`` numa faixa comum).
+    valores["version"] = versao_faixa
+    if versao_faixa:
+        # {track_title} do organize é só a tag TITLE: com a versão
+        # só em VERSION ela sumia; compõe o título completo.
+        # Template já com {version} renderiza a versão pelo campo:
+        # título completo duplicaria (``Song (Live) (Live)``).
+        if "{version" not in str(track_format or ""):
+            valores["track_title"] = titulo_versao_canonico(titulo_base, versao_faixa, evidencia)
+    stem = renderizar_stem_com_versao(
+        track_format,
+        valores,
+        lambda v: nome_faixa(v, template_sem_vazios(track_format, v), extensao=Path(source).suffix),
+        titulo_base,
+        versao_faixa,
+        evidencia,
+    )
     if not stem or stem == "_":
         raise ValueError("o formato da faixa produziu um nome vazio")
     disc_count = _number(attrs.get("disc_count"), 1)

@@ -145,6 +145,36 @@ def _limpar_viva_demora() -> None:
     mod = sys.modules.get("tidal_dl.auxiliares.demora")
     if mod is not None:
         mod.limpar_linha_viva()
+    _limpar_viva_etapa_stderr()
+
+
+# Viva de etapa no stderr: só quando o stdout não é TTY mas o
+# stderr é (a-Shell/redirecionamento parcial). O núcleo, sem stdout
+# TTY, degradava a viva p/ linha permanente a cada atualização --
+# ela aparecia pulando de linha. Aqui ela atualiza/some na mesma
+# linha física do stderr e a permanente seguinte ocupa o lugar
+# dela (a limpeza acima roda antes de todo emit/step_inline).
+_viva_etapa_stderr = {"ativa": False}
+
+
+def _limpar_viva_etapa_stderr() -> None:
+    if not _viva_etapa_stderr["ativa"]:
+        return
+    _viva_etapa_stderr["ativa"] = False
+    try:
+        sys.stderr.write("\r\033[K")
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
+def _barra_ativa() -> bool:
+    mod = sys.modules.get("tidal_dl.auxiliares.demora")
+    barra = getattr(mod, "barra_ativa", None) if mod is not None else None
+    try:
+        return bool(barra()) if barra is not None else False
+    except Exception:
+        return False
 
 
 # Toda linha permanente do terminal (emit/emit_always/step_inline e
@@ -156,8 +186,16 @@ _ultima_linha_download = {"texto": ""}
 for _nome_metodo in ("emit", "emit_always", "step_inline"):
     _metodo_original = getattr(padrao, _nome_metodo)
 
-    def _envolver(original: Any) -> Any:
+    def _envolver(original: Any, nome: str = "") -> Any:
         def _com_limpeza(*args: Any, **kwargs: Any) -> Any:
+            # Barra de progresso dona da linha física: a viva de
+            # etapa (inclusive a vigia de faixa do renderer, que
+            # chama step_inline direto no terminal) não desenha por
+            # cima dela -- alternavam na mesma linha e a tela
+            # pulava a cada redesenho. Quem avisa a pausa durante a
+            # barra é o postfix ``sem dados`` dela, como na demora.
+            if nome == "step_inline" and _barra_ativa():
+                return None
             _limpar_viva_demora()
             texto = str(args[0]) if args else ""
             # Ponte só p/ núcleo anterior ao #137: lá o branco após
@@ -180,7 +218,7 @@ for _nome_metodo in ("emit", "emit_always", "step_inline"):
 
         return _com_limpeza
 
-    setattr(padrao, _nome_metodo, _envolver(_metodo_original))
+    setattr(padrao, _nome_metodo, _envolver(_metodo_original, _nome_metodo))
 del _nome_metodo, _metodo_original
 
 # Painel com exatamente um respiro antes e um depois, nos dois núcleos:
@@ -370,8 +408,47 @@ def blank() -> None:
 
 
 def step_inline(mensagem: Any) -> None:
-    if not _suprimir_atalho(mensagem):
+    """Etapa viva no slot único: atualiza/some na mesma linha.
+
+    Com stdout TTY é o renderer do núcleo. Sem stdout TTY mas com
+    stderr TTY, desenha no stderr sem avançar (o núcleo degradava
+    p/ permanente a cada tick e a viva pulava de linha); a
+    permanente seguinte limpa e ocupa o lugar dela. Sem nenhum
+    TTY (pipe/log), nada de transitória: só permanente, como a
+    demora. Com barra ativa, a barra é a viva (postfix avisa).
+    """
+    if _suprimir_atalho(mensagem) or padrao.quiet or _barra_ativa():
+        return
+    try:
+        stdout_tty = bool(sys.stdout.isatty())
+    except Exception:
+        stdout_tty = False
+    if stdout_tty:
         _term.step_inline(mensagem)
+        return
+    try:
+        stderr_tty = bool(sys.stderr.isatty())
+    except Exception:
+        stderr_tty = False
+    if not stderr_tty:
+        return
+    _limpar_viva_demora()
+    try:
+        import os as _os
+
+        largura = _os.get_terminal_size(sys.stderr.fileno()).columns
+    except Exception:
+        largura = padrao.raw_width()
+    texto = f"[*] {mensagem}"
+    limite = max(8, largura - 1)
+    if largura_celulas(texto) > limite:
+        texto = truncar(texto, limite)
+    try:
+        sys.stderr.write("\r\033[K" + texto)
+        sys.stderr.flush()
+        _viva_etapa_stderr["ativa"] = True
+    except Exception:
+        _viva_etapa_stderr["ativa"] = False
 
 
 format_index = _term.format_index

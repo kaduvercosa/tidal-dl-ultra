@@ -228,7 +228,7 @@ def test_scan_biblioteca_mista_mesmo_catalogo(tmp_path):
 # --------------------------------------------------------------- nomes únicos
 def test_templates_padrao_sao_os_unicos():
     assert DEFAULT_FOLDER == "{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]"
-    assert DEFAULT_TRACK == "{track_number}. {track_title_base} {explicit}"
+    assert DEFAULT_TRACK == "{track_number}. {track_title_base} ({version}) {explicit}"
     assert TidalDLSettings().playlist_folder == "Playlist/{playlist_title}"
 
 
@@ -238,7 +238,8 @@ def test_nome_faixa_titulo_base_e_explicito(tmp_path):
     track = Track(
         2, "Song2", version="Remastered", track_number=2, explicit=True, artists=[Artist(name="Art")]
     )
-    assert dl.track_basename(track, album, multi_disc=False) == "02. Song2 🅴"
+    # Versão após o título em todo filename (diferencia), 🅴 final.
+    assert dl.track_basename(track, album, multi_disc=False) == "02. Song2 (Remastered) 🅴"
 
 
 def test_nome_do_arquivo_usa_artista_principal_sem_alterar_creditos(tmp_path):

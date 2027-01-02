@@ -813,6 +813,7 @@ _EXEMPLO_FAIXA = {
     "track_number": "01",
     "track_title_base": "Give Life Back to Music",
     "track_title": "Give Life Back to Music",
+    "version": "",
     "explicit": "",
     "artist": "Daft Punk",
     "album_artist": "Daft Punk",

@@ -125,6 +125,17 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   (`qualidade_de_arquivo`: EAC3+evidência gravada; catálogo nasce sem
   etiqueta, entrega estéreo sai `[FLAC 24/48]`, misto lista ambos).
   Undo verbatim do que a escrita canonicaliza.
+- **Linha viva/resumo/versão no filename** (master não lançada):
+  viva de etapa não desenha sobre a barra (postfix avisa), sem
+  stdout TTY/com stderr TTY atualiza e some na mesma linha do
+  stderr (permanente ocupa o lugar), `SimpleBar` nunca na última
+  coluna e vivas medem pelo fd do stderr sem piso de 20; painel
+  1/1 pelo renderer. Resumo álbum/faixa/vídeo com artista principal
+  ao lado do nome e `Destino` final com qualidade real/Atmos
+  sondado (cabeçalho segue provisório). Todo filename (álbum,
+  multi, playlist, vídeo, organize, template customizado) com a
+  versão após o título diferenciando, sem duplicar, `🅴` final
+  (`stem_com_versao_e_marcador`).
 - **Ordem dos blocos FLAC** (master não lançada): remux fMP4 exige
   STREAMINFO primeiro/único (34 bytes), SEEKTABLE gerada logo depois;
   `dfLa` fora de ordem/sem STREAMINFO/repetido/reservado/SEEKTABLE
