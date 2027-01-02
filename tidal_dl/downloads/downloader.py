@@ -3924,13 +3924,23 @@ class Downloader:
                 try:
                     with open(caminho, encoding="utf-8", errors="replace") as fh:
                         texto = fh.read()
-                    pai_old = os.path.basename(os.path.dirname(origem.rstrip("/\\")))
-                    novo = texto
-                    for sep in ("/", "\\"):
-                        novo = novo.replace(
-                            f"{sep}{pai_old}{sep}{folha_old}{sep}",
-                            f"{sep}{pai_old}{sep}{folha_new}{sep}",
-                        )
+                    # Linha a linha, resolvendo o caminho relativo
+                    # contra a pasta do .m3u8: só troca quem aponta
+                    # p/ ESTA pasta (mesmo nome sob outro artista e
+                    # álbum na raiz, sem pai no link, ficam certos).
+                    origem_abs = os.path.abspath(origem)
+                    linhas = []
+                    for linha in texto.splitlines(keepends=True):
+                        conteudo = linha.strip()
+                        if conteudo and not conteudo.startswith("#"):
+                            alvo = conteudo.replace("\\", "/")
+                            resolvido = os.path.abspath(os.path.join(atual, alvo))
+                            if os.path.dirname(resolvido) == origem_abs or resolvido.startswith(
+                                origem_abs + os.sep
+                            ):
+                                linha = linha.replace(folha_old, folha_new, 1)
+                        linhas.append(linha)
+                    novo = "".join(linhas)
                     if novo != texto:
                         with open(caminho, "w", encoding="utf-8") as fh:
                             fh.write(novo)
