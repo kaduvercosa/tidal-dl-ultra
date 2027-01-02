@@ -2,20 +2,58 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import signal
 import sys
 import threading
 import time
 from contextlib import contextmanager
-from typing import Iterator
+from typing import Any, Callable, Iterator, Optional, Protocol
 
 from tidal_dl import ui
 
 abort_event = threading.Event()
 
 
-def _ncols_barra(fluxo: object = None) -> int:
+class _Fluxo(Protocol):
+    """Fluxo de texto onde a barra desenha (stdout/stderr/StringIO)."""
+
+    def write(self, texto: str) -> object: ...
+
+    def flush(self) -> None: ...
+
+    def isatty(self) -> bool: ...
+
+    def fileno(self) -> int: ...
+
+
+class Barra(Protocol):
+    """Contrato comum das barras (tqdm embrulhada, SimpleBar, NullBar)."""
+
+    n: int
+
+    def update(self, n: int = 1) -> None: ...
+
+    def set_postfix_str(self, text: str, refresh: bool = True) -> None: ...
+
+    def close(self) -> None: ...
+
+
+class _BarraTqdmLike(Protocol):
+    """O pedaço do tqdm que o embrulho usa (fake dos testes incluso)."""
+
+    n: float
+    ncols: Optional[int]
+
+    def update(self, n: float = 1) -> object: ...
+
+    def set_postfix_str(self, text: str = "", refresh: bool = True) -> None: ...
+
+    def close(self) -> None: ...
+
+
+def _ncols_barra(fluxo: Optional[_Fluxo] = None) -> int:
     """Colunas seguras da barra, medidas no fluxo em que ela desenha.
 
     O tqdm escreve no stderr e a SimpleBar no stdout: medir pelo
@@ -26,8 +64,8 @@ def _ncols_barra(fluxo: object = None) -> int:
     """
     alvo = fluxo if fluxo is not None else sys.stderr
     try:
-        if alvo.isatty():  # type: ignore[attr-defined]
-            colunas = os.get_terminal_size(alvo.fileno()).columns  # type: ignore[attr-defined]
+        if alvo.isatty():
+            colunas = os.get_terminal_size(alvo.fileno()).columns
             return max(min(colunas - 1, 100), 20)
     except Exception:
         pass
@@ -54,7 +92,14 @@ def _fmt_time(seconds: float) -> str:
 
 
 class SimpleBar:
-    def __init__(self, total: int, desc: str, unit: str = "B", stream=None, clock=time.monotonic):
+    def __init__(
+        self,
+        total: int,
+        desc: str,
+        unit: str = "B",
+        stream: Optional[_Fluxo] = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.total, self.desc, self.unit = int(total or 0), desc, unit
         self.n = 0
         self._stream = stream or sys.stdout
@@ -105,7 +150,7 @@ class SimpleBar:
         self.n += n
         self._draw()
 
-    def set_postfix_str(self, text: str) -> None:
+    def set_postfix_str(self, text: str, refresh: bool = True) -> None:
         self._postfix = text
         self._draw()
 
@@ -122,14 +167,14 @@ class NullBar:
     def update(self, n: int = 1) -> None:
         self.n += n
 
-    def set_postfix_str(self, text: str) -> None:
+    def set_postfix_str(self, text: str, refresh: bool = True) -> None:
         pass
 
     def close(self) -> None:
         pass
 
 
-def _load_tqdm():
+def _load_tqdm() -> Optional[Callable[..., _BarraTqdmLike]]:
     try:
         from tqdm import tqdm
 
@@ -148,41 +193,54 @@ class _BarraTqdm:
     de cada desenho -- rotação/split no iPad acompanha sem quebrar.
     """
 
-    def __init__(self, barra: object) -> None:
+    def __init__(self, barra: _BarraTqdmLike) -> None:
         self._barra = barra
 
     @property
     def n(self) -> int:
         return int(getattr(self._barra, "n", 0) or 0)
 
+    @n.setter
+    def n(self, valor: int) -> None:
+        self._barra.n = valor
+
     def _ajustar(self) -> None:
         try:
-            self._barra.ncols = _ncols_barra()  # type: ignore[attr-defined]
+            self._barra.ncols = _ncols_barra()
         except Exception:
             pass
 
     def update(self, n: int = 1) -> None:
         self._ajustar()
-        self._barra.update(n)  # type: ignore[attr-defined]
+        self._barra.update(n)
 
-    def set_postfix_str(self, text: str, **kwargs: object) -> None:
+    def set_postfix_str(self, text: str, refresh: bool = True) -> None:
         self._ajustar()
-        self._barra.set_postfix_str(text, **kwargs)  # type: ignore[attr-defined]
+        try:
+            self._barra.set_postfix_str(text, refresh=refresh)
+        except TypeError:  # barra/fake sem o parâmetro refresh
+            self._barra.set_postfix_str(text)
 
     def close(self) -> None:
-        self._barra.close()  # type: ignore[attr-defined]
+        self._barra.close()
 
 
 @contextmanager
 def track_bar(
-    total: int, desc: str, *, unit: str = "B", enabled: bool = True, initial: int = 0, tqdm_cls=None
-) -> Iterator[object]:
+    total: int,
+    desc: str,
+    *,
+    unit: str = "B",
+    enabled: bool = True,
+    initial: int = 0,
+    tqdm_cls: Optional[Callable[..., _BarraTqdmLike]] = None,
+) -> Iterator[Barra]:
     # No Atalho a barra nunca escreve (nem tqdm no stderr, nem SimpleBar
     # no stdout): o progresso ao vivo é o banner `progress` e o resultado
     # devolvido é só o resumo total. Vale mesmo se `quiet` tiver sido
     # desligado por outra via (delegado no processo, estado temporário).
     if not enabled or ui.is_quiet() or ui.atalho_ativo():
-        bar = NullBar()
+        bar: Barra = NullBar()
         try:
             yield bar
         finally:
@@ -225,7 +283,7 @@ def track_bar(
             definir_barra_ativa(False)
 
 
-async def cancelar_e_recolher(tarefa: object) -> None:
+async def cancelar_e_recolher(tarefa: Optional["asyncio.Task[Any]"]) -> None:
     """Cancela a tarefa da barra e espera ela terminar de verdade.
 
     Só ``cancel()`` deixava a tarefa viva após a falha (o postfix
@@ -233,15 +291,13 @@ async def cancelar_e_recolher(tarefa: object) -> None:
     Com o cancelamento do chamador em curso, o ``shield`` deixa a
     recolha terminar em segundo plano sem segurar a propagação.
     """
-    import asyncio
-
     if tarefa is None:
         return
-    tarefa.cancel()  # type: ignore[attr-defined]
-    await asyncio.shield(asyncio.gather(tarefa, return_exceptions=True))  # type: ignore[arg-type]
+    tarefa.cancel()
+    await asyncio.shield(asyncio.gather(tarefa, return_exceptions=True))
 
 
-async def vigiar_sem_dados(bar: object, ultimo_byte: object) -> None:
+async def vigiar_sem_dados(bar: Barra, ultimo_byte: Callable[[], float]) -> None:
     """Redesenha o postfix ``sem dados · Xs`` 1x/s durante a pausa.
 
     ``ultimo_byte`` é um callable que devolve o ``time.monotonic()``
@@ -250,22 +306,18 @@ async def vigiar_sem_dados(bar: object, ultimo_byte: object) -> None:
     calculado quando chegavam mais bytes -- nunca durante a pausa
     que ele deveria anunciar. Cancelar a tarefa encerra.
     """
-    import asyncio
-
     from tidal_dl.auxiliares.demora import postfix_sem_dados
 
     atual = ""
     while True:
         await asyncio.sleep(1.0)
-        postfix = postfix_sem_dados(ultimo_byte())  # type: ignore[operator]
+        postfix = postfix_sem_dados(ultimo_byte())
         if postfix != atual:
             atual = postfix
-            setter = getattr(bar, "set_postfix_str", None)
-            if setter is not None:
-                try:
-                    setter(postfix, refresh=True)
-                except TypeError:
-                    setter(postfix)
+            try:
+                bar.set_postfix_str(postfix, refresh=True)
+            except TypeError:
+                bar.set_postfix_str(postfix)
 
 
 @contextmanager

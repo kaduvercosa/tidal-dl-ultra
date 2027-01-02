@@ -150,7 +150,7 @@ def _emit_box_com_respiro(*args: Any, **kwargs: Any) -> Any:
     return resultado
 
 
-padrao.emit_box = _emit_box_com_respiro  # type: ignore[method-assign]
+object.__setattr__(padrao, "emit_box", _emit_box_com_respiro)
 
 
 def configure(
@@ -499,7 +499,7 @@ def _resumo_com_qualidade_escalonada(grupos: list[str], montar: Any, *, lead: bo
             linhas += ["      " + parte for parte in partes[1:]]
         return linhas
 
-    apresentacao._linhas_rotulo_texto = linhas_rotulo_texto  # type: ignore[method-assign]
+    apresentacao._linhas_rotulo_texto = linhas_rotulo_texto
     linhas = montar(apresentacao)
     if linhas:
         padrao.emit(("\n" if lead else "") + "\n".join(linhas) + "\n")

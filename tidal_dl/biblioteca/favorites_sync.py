@@ -70,7 +70,8 @@ async def fetch_all_favorite_albums(
 
 def extract_album_data(entry: dict) -> Optional[dict]:
     """``{created, item:{album}}`` (ou o álbum direto) -> campos do catálogo."""
-    raw = entry.get("item") if isinstance(entry.get("item"), dict) else entry
+    bruto = entry.get("item")
+    raw = bruto if isinstance(bruto, dict) else entry
     album = Album.from_dict(raw)
     if not album.id:
         return None
@@ -275,11 +276,12 @@ async def run_sync(
         refresh = await refresh_library(lib, api, source=source, dry_run=dry_run)
         targets: list[dict] = []
         if not dry_run and download_fn is not None:
+            baixar = download_fn
             if download_missing:
                 targets = pick_download_targets(lib, source=source, missing=True, limit=limit)
             elif download_new:
                 targets = pick_download_targets(lib, source=source, only_ids=refresh["new_ids"], limit=limit)
-        dl = {"downloaded": 0, "failed": 0, "failures": []}
+        dl: dict[str, Any] = {"downloaded": 0, "failed": 0, "failures": []}
         cancelled = False
         if targets:
             if confirm is not None and not await confirm(targets):
@@ -289,7 +291,7 @@ async def run_sync(
                 dl = await download_albums(
                     lib,
                     targets,
-                    download_fn,  # type: ignore[arg-type]
+                    baixar,
                     downloads_db=downloads_db,
                     sentinel_enabled=sentinel_enabled,
                     progress=progress,

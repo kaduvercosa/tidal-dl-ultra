@@ -22,12 +22,12 @@
 
 ## Qualidade
 
-- [ ] Tirar módulos da baseline do mypy um a um (`cli`, `color`, `core`,
-  `downloader`, `favorites_sync`, `fuzzy`, `lyrics_cmd`, `manifest`,
-  `models`, `progress_tracker`, `ui`): corrigir os erros e remover da lista em
-  `[[tool.mypy.overrides]]`. Fora da baseline o mypy está limpo
-  (conferido em 2026-12-20; os antigos 3 erros em `tidal_dl/lyrics.py`
-  sumiram com a reorganização por domínio).
+- [x] Mypy completo (2027-01-01, sem publicar): os 11 módulos da antiga
+  baseline (`cli`, `color`, `core`, `downloader`, `favorites_sync`,
+  `fuzzy`, `lyrics_cmd`, `manifest`, `models`, `progress_tracker`, `ui`)
+  corrigidos na causa, `ignore_errors` removido, zero `type: ignore` no
+  pacote e `check_untyped_defs` ligado (stubs `types-colorama`/
+  `types-tqdm` no `dev-full` e no CI de qualidade).
 - [ ] Ampliar a política do Ruff além de `E,W,F,B,I,PLW1514` (degrau de
   2026-12-20 a partir de `E9,F`, ignorando só `E501`; próximos
   candidatos medidos então: `C4`/`PIE`/`RET`/`FURB` pequenos, `UP`/`SIM`

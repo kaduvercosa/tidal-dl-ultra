@@ -269,6 +269,9 @@ async def cmd_login(args, settings: TidalDLSettings, paths: dict, http=None) -> 
 
 async def cmd_user(tidal: TidalDL, como_json: bool = False) -> int:
     api = tidal.api
+    if api is None:
+        ui.error("Você não está logado. Rode: tidal-dl login")
+        return 1
     creds = api.creds
     info: dict = {}
     sub: dict = {}
@@ -1250,8 +1253,9 @@ def _opcoes_rodada(args) -> list[str]:
     parser = build_parser()
     dl = None
     for acao in parser._actions:
-        if isinstance(getattr(acao, "choices", None), dict) and "dl" in acao.choices:
-            dl = acao.choices["dl"]
+        escolhas = acao.choices
+        if isinstance(escolhas, dict) and "dl" in escolhas:
+            dl = escolhas["dl"]
             break
     if dl is None:  # pragma: no cover - parser sem dl não existe
         return []
@@ -1573,7 +1577,11 @@ def _contexto_fila(
                 try:
                     await baixar([link])
                     ajustes_sessao = getattr(tidal, "settings", None)
-                    if getattr(ajustes_sessao, "tag_only", False) and problemas[0] == problemas_antes:
+                    if (
+                        ajustes_sessao is not None
+                        and getattr(ajustes_sessao, "tag_only", False)
+                        and problemas[0] == problemas_antes
+                    ):
                         # --tag-only local não emite lançamento: a raiz
                         # de ÁUDIO do perfil ativo é o destino dele
                         # (tag-only só reaplica tags em música já

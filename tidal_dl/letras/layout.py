@@ -536,12 +536,12 @@ def _unsynced_sai(principal: str, valores: list[str]) -> list[str]:
     return [v for v in valores if not unsynced_coberto(principal, v)]
 
 
-def _aplicar_flac(caminho, layout, forcar, word_sync, remover_unsynced) -> bool:
-    from mutagen.flac import FLAC
+def _aplicar_flac(caminho: str, layout: str, forcar: bool, word_sync: bool, remover_unsynced: bool) -> bool:
+    from mutagen.flac import FLAC, VCFLACDict
 
     audio = FLAC(caminho)
     tags = audio.tags
-    if tags is None:
+    if not isinstance(tags, VCFLACDict):
         return False
     principais = [str(v) for v in tags.get("LYRICS", []) if str(v).strip()]
     campos = {
@@ -586,15 +586,16 @@ def _aplicar_flac(caminho, layout, forcar, word_sync, remover_unsynced) -> bool:
     return mudou
 
 
-def _aplicar_m4a(caminho, layout, forcar, word_sync, remover_unsynced) -> bool:
+def _aplicar_m4a(caminho: str, layout: str, forcar: bool, word_sync: bool, remover_unsynced: bool) -> bool:
     from mutagen.mp4 import MP4, MP4FreeForm
 
     audio = MP4(caminho)
-    if audio.tags is None:
+    tags = audio.tags
+    if tags is None:
         return False
-    principais = [str(v) for v in audio.tags.get("\xa9lyr", []) if str(v).strip()]
+    principais = [str(v) for v in tags.get("\xa9lyr", []) if str(v).strip()]
     campos: dict[str, list[str]] = {}
-    for atomo, valores in list(audio.tags.items()):
+    for atomo, valores in list(tags.items()):
         if atomo.startswith("----:"):
             chave = atomo.rsplit(":", 1)[-1].upper()
             if _eh_campo_traducao(chave):
@@ -603,7 +604,7 @@ def _aplicar_m4a(caminho, layout, forcar, word_sync, remover_unsynced) -> bool:
     if forcar and len(principais) == 1:
 
         def _freeform(nome: str) -> str:
-            valores = audio.tags.get(f"----:com.apple.iTunes:{nome}", [])
+            valores = tags.get(f"----:com.apple.iTunes:{nome}", [])
             return bytes(valores[0]).decode("utf-8", "replace") if valores else ""
 
         nova_principal, finais = _plano_migracao(
@@ -630,7 +631,7 @@ def _aplicar_m4a(caminho, layout, forcar, word_sync, remover_unsynced) -> bool:
             mudou = True
     if remover_unsynced or forcar:
         atomo = "----:com.apple.iTunes:UNSYNCEDLYRICS"
-        atuais = [bytes(v).decode("utf-8", "replace") for v in audio.tags.get(atomo, []) if bytes(v).strip()]
+        atuais = [bytes(v).decode("utf-8", "replace") for v in tags.get(atomo, []) if bytes(v).strip()]
         ficam = _unsynced_sai(principal_final, atuais)
         if ficam != atuais:
             if ficam:
@@ -643,7 +644,7 @@ def _aplicar_m4a(caminho, layout, forcar, word_sync, remover_unsynced) -> bool:
     return mudou
 
 
-def _aplicar_mp3(caminho, layout, forcar, word_sync, remover_unsynced) -> bool:
+def _aplicar_mp3(caminho: str, layout: str, forcar: bool, word_sync: bool, remover_unsynced: bool) -> bool:
     from mutagen.id3 import ID3, ID3NoHeaderError
 
     try:

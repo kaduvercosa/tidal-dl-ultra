@@ -132,7 +132,8 @@ class Album:
     @classmethod
     def from_dict(cls, d: dict) -> "Album":
         d = d or {}
-        media_metadata = d.get("mediaMetadata") if isinstance(d.get("mediaMetadata"), dict) else {}
+        bruto = d.get("mediaMetadata")
+        media_metadata = bruto if isinstance(bruto, dict) else {}
         return cls(
             id=_int(d.get("id")),
             title=str(d.get("title") or "Unknown"),
@@ -240,8 +241,10 @@ class Track:
     @classmethod
     def from_dict(cls, d: dict) -> "Track":
         d = d or {}
-        album = d.get("album") if isinstance(d.get("album"), dict) else {}
-        media_metadata = d.get("mediaMetadata") if isinstance(d.get("mediaMetadata"), dict) else {}
+        bruto_album = d.get("album")
+        album = bruto_album if isinstance(bruto_album, dict) else {}
+        bruto_meta = d.get("mediaMetadata")
+        media_metadata = bruto_meta if isinstance(bruto_meta, dict) else {}
         return cls(
             id=_int(d.get("id")),
             title=str(d.get("title") or "Unknown"),
@@ -325,7 +328,8 @@ class Video:
     @classmethod
     def from_dict(cls, d: dict) -> "Video":
         d = d or {}
-        album = d.get("album") if isinstance(d.get("album"), dict) else {}
+        bruto_album = d.get("album")
+        album = bruto_album if isinstance(bruto_album, dict) else {}
         return cls(
             id=_int(d.get("id")),
             title=str(d.get("title") or "Unknown Video"),

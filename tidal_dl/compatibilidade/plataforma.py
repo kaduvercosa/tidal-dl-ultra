@@ -787,7 +787,10 @@ def preparar_terminal(
         try:
             import ctypes
 
-            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            windll = getattr(ctypes, "windll", None)
+            if windll is None:  # só existe no Windows de verdade
+                raise OSError("ctypes.windll ausente")
+            kernel32 = windll.kernel32
             for handle_id in (-11, -12):
                 handle = kernel32.GetStdHandle(handle_id)
                 modo = ctypes.c_ulong()

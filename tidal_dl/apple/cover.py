@@ -16,7 +16,7 @@ import sys as _sys
 import types as _types
 import urllib as urllib  # reexportado; saiu do núcleo na 0.9.2
 import urllib.parse  # noqa: F401
-from typing import Any
+from typing import Any, Protocol
 
 from ultra_core.apple import capa as _nucleo
 from ultra_core.apple.capa import (
@@ -186,6 +186,12 @@ def preparar_album_apple(
 _MAX_HEAD_WORKERS = 4
 
 
+class _ComJson(Protocol):
+    """Resposta (ou corpo em streaming) da qual só o JSON importa."""
+
+    def json(self) -> Any: ...
+
+
 class _Resposta:
     """Resposta no formato que a busca/MusicBrainz esperam (estilo httpx)."""
 
@@ -223,7 +229,7 @@ class ClienteHttpTidal:
         texto = str(url or "").strip().split("?", 1)[0]
         return _re.sub(r"/\d+x\d+bb\.(?:jpg|png)$", "", texto, flags=_re.IGNORECASE)
 
-    def _guardar_generos(self, resposta: _Resposta) -> None:
+    def _guardar_generos(self, resposta: _ComJson) -> None:
         if self._generos_por_capa is None:
             return
         try:
@@ -276,7 +282,7 @@ class ClienteHttpTidal:
 
                 return _json.loads(corpo)
 
-        self._guardar_generos(_Resp())  # type: ignore[arg-type]
+        self._guardar_generos(_Resp())
 
     def stream(self, *args: Any, headers: Any = None, timeout: Any = None, **kw: Any) -> Any:
         """Stream do cliente do programa, nos dois formatos de chamada.

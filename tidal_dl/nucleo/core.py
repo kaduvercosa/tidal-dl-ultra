@@ -462,9 +462,9 @@ async def _tui_select(
             if isinstance(opt, str) or item_category == "filter":
                 texto = opt if isinstance(opt, str) else str(entrada.get("title", ""))
                 if modo == "cartao":
-                    top = "┏" if checked else "╭"
+                    canto = "┏" if checked else "╭"
                     hz = "━" if checked else "─"
-                    res.append((border_st, f" {top}{hz * (inner_w + 2)}{'┓' if checked else '╮'}\n"))
+                    res.append((border_st, f" {canto}{hz * (inner_w + 2)}{'┓' if checked else '╮'}\n"))
                     card_line([(tit_st, f"{prefix}{texto}")], hovered, checked, border_st)
                     res.append(
                         (
@@ -524,9 +524,9 @@ async def _tui_select(
                         columns,
                     )
             else:  # cartão
-                top = "┏" if checked else "╭"
+                canto = "┏" if checked else "╭"
                 hz = "━" if checked else "─"
-                res.append((border_st, f" {top}{hz * (inner_w + 2)}{'┓' if checked else '╮'}\n"))
+                res.append((border_st, f" {canto}{hz * (inner_w + 2)}{'┓' if checked else '╮'}\n"))
                 principal, secundario, ano, _qual = textos_linha_compacta(meta, item_category, columns)
                 titulo_linha = [(tit_st, f"{prefix}{principal}")]
                 if ql:
@@ -642,7 +642,7 @@ async def _tui_select(
             ]
         )
     )
-    app = Application(
+    app: Application[Any] = Application(
         layout=layout,
         key_bindings=bindings,
         full_screen=True,
@@ -669,6 +669,9 @@ class TidalDL:
         self._http = http
         self.api: Optional[TidalAPI] = None
         self.downloader: Optional[Downloader] = None
+        # Fila sem nada a fazer: o finally da CLI não limpa temporários
+        # de outro download (a CLI liga; nasce desligado aqui).
+        self._fila_sem_mexer = False
 
     @property
     def downloads_db(self) -> Optional[str]:
@@ -1248,18 +1251,19 @@ class TidalDL:
         try:
             for indice, u in enumerate(urls):
                 atual, proximo = proximo, None
+                api = getattr(self, "api", None)
                 if (
                     indice + 1 < len(urls)
                     and not getattr(self.settings, "dry_run", False)
                     and not getattr(self.settings, "tag_only", False)
-                    and getattr(self, "api", None) is not None
+                    and api is not None
                 ):
                     try:
                         parsed_next = parse_url(urls[indice + 1])
                     except Exception:
                         parsed_next = None  # malformada: erro dela, na vez dela
                     if parsed_next and parsed_next[0] == "album":
-                        proximo = asyncio.ensure_future(self.api.get_album_with_items(parsed_next[1]))
+                        proximo = asyncio.ensure_future(api.get_album_with_items(parsed_next[1]))
                         proximo.add_done_callback(lambda t: None if t.cancelled() else t.exception())
                 try:
                     if atual is None:
@@ -1714,7 +1718,8 @@ class TidalDL:
         if kind == "track":
             t = Track.from_dict(item)
             ql = _quality_label(t.audio_quality, t.media_metadata_tags)
-            album = item.get("album") if isinstance(item.get("album"), dict) else {}
+            bruto_album = item.get("album")
+            album = bruto_album if isinstance(bruto_album, dict) else {}
             release_date = str(
                 item.get("releaseDate")
                 or album.get("releaseDate")
@@ -1728,7 +1733,8 @@ class TidalDL:
 
                 m = _re.search(r"\b(19|20)\d{2}\b", str(item.get("copyright") or ""))
                 year = m.group(0) if m else "?"
-            artistas_raw = item.get("artists") if isinstance(item.get("artists"), list) else []
+            bruto_artistas = item.get("artists")
+            artistas_raw = bruto_artistas if isinstance(bruto_artistas, list) else []
             tipos_artista = {str(a.get("type") or "").upper() for a in artistas_raw if isinstance(a, dict)}
             if "MAIN" in tipos_artista:
                 role = "Principal"
@@ -1808,7 +1814,7 @@ class TidalDL:
             # reabra automaticamente o menu depois que a operação terminou.
             return any_ok
 
-    async def _interactive_favorites_menu(self) -> bool:
+    async def _interactive_favorites_menu(self) -> bool | str:
         """Sub-tela: escolhe QUAL favorito (álbum/faixa/artista/playlist),
         busca a lista de uma vez (sem termo) e mostra a mesma tabela de
         resultados. Ctrl+C/Esc volta pro menu de tipo.
@@ -1849,7 +1855,7 @@ class TidalDL:
         ok = await self._select_and_download(f"MEUS FAVORITOS: {choice}", kind, raw_items)
         return ok if ok in (NAV_HOME, NAV_NEW_SEARCH) else bool(ok)
 
-    async def _interactive_search_loop(self, kind: str) -> bool:
+    async def _interactive_search_loop(self, kind: str) -> bool | str:
         """Pede o termo (caixa de busca do núcleo, com histórico ↑/↓) e
         executa uma seleção nesta invocação.
 
@@ -1898,7 +1904,7 @@ class TidalDL:
         from tidal_dl.ui import search_prompt
 
         hist_pt = _HistoricoPT()
-        session = None
+        session: Optional[PromptSession[str]] = None
         prompt = FormattedText(
             [
                 ("class:search_box_title", " 🔎 NOVA PESQUISA\n"),
@@ -1945,7 +1951,7 @@ class TidalDL:
             any_ok = any_ok or bool(ok)
             return any_ok
 
-    async def _select_and_download(self, title: str, kind: str, raw_items: list[dict]):
+    async def _select_and_download(self, title: str, kind: str, raw_items: list[dict]) -> bool | str:
         """Tabela de seleção (múltipla) a partir de uma lista já buscada
         (busca normal OU favoritos) + download do que for escolhido.
 

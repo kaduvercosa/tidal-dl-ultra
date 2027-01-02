@@ -409,7 +409,7 @@ O artefato JUnit do cross-platform sobe só na falha, com retenção de
 ## 🧪 Desenvolvimento
 
 ```sh
-pip install -e ".[dev,video,keyring]" mypy "vulture>=2.11,<3" "ruff>=0.17.8"
+pip install -e ".[dev,video,keyring]" mypy types-colorama types-tqdm "vulture>=2.11,<3" "ruff>=0.17.8"
 pytest -q -p no:randomly
 pytest --cov=tidal_dl  # piso de cobertura do pyproject.toml: fail_under 80
 ruff check .

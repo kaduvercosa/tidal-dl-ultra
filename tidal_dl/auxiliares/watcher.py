@@ -23,6 +23,7 @@ na pasta ao ligar não são processados.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 import time
@@ -252,13 +253,30 @@ async def _processar_letras(
     )
 
 
-_processar_letras.aceita_arquivos = True  # type: ignore[attr-defined]
+def _aceita_arquivos(processar: Callable[..., Any]) -> bool:
+    """O processador recebe também a lista de arquivos da rodada?
+
+    Pela assinatura (2º parâmetro posicional ou ``*args``), sem
+    atributo dinâmico pendurado na função: o padrão
+    (``_processar_letras``) aceita; processador simples de um
+    argumento (testes/uso externo) segue recebendo só a pasta.
+    """
+    try:
+        parametros = inspect.signature(processar).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    posicionais = [
+        p
+        for p in parametros
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    return len(posicionais) >= 2 or any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in parametros)
 
 
 async def watch_directory(
     directory: str,
     *,
-    processar: Optional[Callable[[str], Any]] = None,
+    processar: Optional[Callable[..., Any]] = None,
     debounce_seconds: float = DEBOUNCE_PADRAO,
     poll_seconds: float = POLL_PADRAO,
     sleep: Callable[..., Any] = asyncio.sleep,
@@ -306,8 +324,8 @@ async def watch_directory(
             pendentes = {}
             for target_dir in sorted(rodada):
                 try:
-                    if getattr(processar, "aceita_arquivos", False):
-                        await processar(target_dir, rodada[target_dir])  # type: ignore[call-arg]
+                    if _aceita_arquivos(processar):
+                        await processar(target_dir, rodada[target_dir])
                     else:
                         await processar(target_dir)
                 except Exception as exc:
@@ -328,7 +346,7 @@ async def cmd_watch(
     args: Any,
     *,
     directory: str,
-    processar: Optional[Callable[[str], Any]] = None,
+    processar: Optional[Callable[..., Any]] = None,
     settings: Any = None,
     api: Any = None,
     http: Any = None,
@@ -356,8 +374,6 @@ async def cmd_watch(
                 api=api,
                 http=http,
             )
-
-        processar.aceita_arquivos = True  # type: ignore[attr-defined]
 
     try:
         await watch_directory(root, processar=processar)

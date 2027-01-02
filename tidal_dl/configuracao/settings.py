@@ -811,20 +811,22 @@ class TidalDLSettings:
             formato in ("lrc", "ambos") and local in ("arquivo", "ambos") and not self._sem_lrc_arquivo
         )
 
-    def destinos_letra(self):
+    def destinos_letra(self) -> Any:
         """``DestinosLetra`` do núcleo, ou None sem destino (legado)."""
         if self._letra_sem_destino:
             return None
+        import inspect
+
         from ultra_core.letras.provedores import destinos_letra
 
-        try:
-            destinos = destinos_letra(
-                self.lyrics_format,
-                self.lyrics_location,
-                lyrics_translation_layout=self.lyrics_translation_layout,
-            )
-        except TypeError:  # núcleo sem layout: quem aplica é este programa
-            destinos = destinos_letra(self.lyrics_format, self.lyrics_location)
+        # Núcleo publicado sem layout não recebe o argumento que não
+        # declara (quem aplica o layout é este programa); núcleo novo
+        # recebe. Filtrar pela assinatura, sem try/except de TypeError
+        # mascarando erro de verdade dentro da chamada.
+        extras: dict[str, Any] = {}
+        if "lyrics_translation_layout" in inspect.signature(destinos_letra).parameters:
+            extras["lyrics_translation_layout"] = self.lyrics_translation_layout
+        destinos = destinos_letra(self.lyrics_format, self.lyrics_location, **extras)
         if not self._sem_lrc_arquivo:
             return destinos
         from types import SimpleNamespace
