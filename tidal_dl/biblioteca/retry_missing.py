@@ -62,6 +62,9 @@ class PendingAlbum:
     album_id: str
     title: str
     tracks: list[PendingTrack] = field(default_factory=list)
+    # Booklet/cover.jpg pendentes (sentinela nova): álbum entra no
+    # retry mesmo com todas as faixas success.
+    incompletudes: list[str] = field(default_factory=list)
 
 
 def _situacao(faixa: dict) -> str:
@@ -137,13 +140,15 @@ def read_pending(folder: str) -> PendingAlbum | None:
                 else 0,
             )
         )
-    if not pendentes:
+    incompletudes = [str(item) for item in (payload.get("incompletudes") or []) if str(item).strip()]
+    if not pendentes and not incompletudes:
         return None
     return PendingAlbum(
         folder=folder,
         album_id=album_id,
         title=str(payload.get("title") or os.path.basename(folder)),
         tracks=pendentes,
+        incompletudes=incompletudes,
     )
 
 
@@ -151,7 +156,11 @@ def find_pending(root: str) -> list[PendingAlbum]:
     """Todos os álbuns com faixas pendentes dentro de `root` (recursivo)."""
     found: list[PendingAlbum] = []
     for current, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if not (_MARCADOR_RE.match(d) and "PROGRESS" in d.upper()))
+        dirs[:] = sorted(
+            d
+            for d in dirs
+            if not ((marcador := _MARCADOR_RE.match(d)) and "PROGRESS" in marcador.group(1).upper())
+        )
         if sentinel.SENTINEL_FILENAME not in files:
             continue
         pending = read_pending(current)
@@ -188,7 +197,7 @@ async def retry_album_folder(app: TidalDL, pending: PendingAlbum) -> dict[str, i
         "REPETIR PULADAS",
         [
             ("Pasta", os.path.basename(pending.folder.rstrip("/\\"))),
-            ("Pendentes", str(len(pending.tracks))),
+            ("Pendentes", str(len(pending.tracks) + len(pending.incompletudes))),
         ],
     )
     ids = [t.id for t in pending.tracks]
@@ -226,6 +235,14 @@ async def retry_album_folder(app: TidalDL, pending: PendingAlbum) -> dict[str, i
     still = {t.id: t for t in (after.tracks if after else [])}
 
     counts = {"baixadas": 0, "indisponiveis": 0, "falhas": 0}
+    if pending.incompletudes:
+        restantes_album = list(after.incompletudes) if after else []
+        if not sentinela_ok or restantes_album:
+            counts["falhas"] += len(restantes_album or pending.incompletudes)
+            ui.error(f"Álbum incompleto: {', '.join(restantes_album or pending.incompletudes)}")
+        else:
+            counts["baixadas"] += len(pending.incompletudes)
+            ui.ok(f"Álbum completado: {', '.join(pending.incompletudes)}")
     for track in pending.tracks:
         label = f"{track.rotulo_numero}. {track.titulo}".strip(". ")
         remaining = still.get(track.id)
@@ -245,7 +262,7 @@ async def retry_album_folder(app: TidalDL, pending: PendingAlbum) -> dict[str, i
     rows = [
         (
             "Baixadas",
-            f"{counts['baixadas']}/{len(pending.tracks)}",
+            f"{counts['baixadas']}/{len(pending.tracks) + len(pending.incompletudes)}",
             "ok" if counts["baixadas"] else ("err" if counts["falhas"] else "info"),
         )
     ]

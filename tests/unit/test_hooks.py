@@ -617,6 +617,7 @@ def test_downloader_emite_eventos_do_album(tmp_path):
         "pendentes": 0,
         "completadas": 0,
         "ja_completas": 0,
+        "incompletudes": [],
     }
     # Agregado explícito + campos legados (uniforme).
     assert fim["qualidade"]["formato"] == "FLAC"

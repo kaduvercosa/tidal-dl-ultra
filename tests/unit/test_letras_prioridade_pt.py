@@ -480,3 +480,54 @@ def test_cobre_original_plano_pares_consecutivos():
     parcial = "[la:es+en]\nhola\n(hello)\n(ay, mi amor)\nte espero\n"
     candidata = "[00:01.00]hola\n[00:01.00](olá)\n[00:05.00]te espero\n[00:05.00](te espero pt)\n"
     assert not _lrc_cobre_original(candidata, parcial)
+
+
+def test_espanhol_pt_automatica_opt_in_vence_en_humana(monkeypatch):
+    """Revelación: PT automática opt-in não cai p/ EN humana disponível."""
+    from tidal_dl.settings import TidalDLSettings
+
+    from tidal_dl.letras import lyrics as ly
+
+    class _EngineFila:
+        def __init__(self, candidatas):
+            self.candidatas = list(candidatas)
+
+        def buscar(self, *args, **kwargs):
+            return self.candidatas.pop(0) if self.candidatas else None
+
+        def close(self):
+            pass
+
+    def candidata(texto, idioma, bilingue=False):
+        return SimpleNamespace(
+            text=texto,
+            source="LRCLIB",
+            synchronized=True,
+            bilingual=bilingue,
+            language=idioma,
+            traducao_automatica=False,
+            estruturada=None,
+        )
+
+    st = TidalDLSettings(lyrics_auto_translation=True, lyrics_providers="tidal,lrclib,musixmatch")
+    engine = _EngineFila(
+        [
+            candidata("[00:01.00] hola", "es"),
+            candidata("[00:01.00] hola\n[00:01.00] (hello)", "es+en", bilingue=True),
+        ]
+    )
+    buscador = ly.BuscadorLetras(settings=st, engine=engine)
+
+    async def entrega_pt(resultado, estruturada=None, *, on_provider=None):
+        return ly.ResultadoLetra(
+            "hola\nolá",
+            "[00:01.00] hola\n[00:01.00] (olá)",
+            "Google Tradutor (automática)",
+            language="es+pt",
+            bilingual=True,
+            traducao_automatica=True,
+        )
+
+    monkeypatch.setattr(buscador, "_entrega_com_traducao_automatica", entrega_pt)
+    resultado = asyncio.run(buscador.buscar(artist="Artista", title="Revelación"))
+    assert resultado.language == "es+pt" and resultado.traducao_automatica

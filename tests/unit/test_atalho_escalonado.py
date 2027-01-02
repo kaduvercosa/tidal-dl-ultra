@@ -438,7 +438,10 @@ def test_downloader_emite_uma_tela_de_letra_com_provedor(tmp_path):
 
         dl._letras = _Letras(resultado)
         res = asyncio.run(dl.download_album(10))
-        assert res.ok
+        if esperado and esperado[0][0] == "sem_letra":
+            assert not res.ok and res.tracks[0].restantes == ["sem letra"]
+        else:
+            assert res.ok
         fases_letra = [
             (fase, detalhe)
             for fase, detalhe in recebidos

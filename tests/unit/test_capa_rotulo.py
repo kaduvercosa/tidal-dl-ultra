@@ -16,11 +16,11 @@ def test_album_mostra_so_capa_salva(tmp_path, capsys):
     assert res.ok
     assert out.count("Capa salva") == 1 and "reutilizada" not in out
     assert "segmentos" not in out
-    # Respiro antes da primeira largada; no paralelo, qual faixa
-    # anuncia primeiro é corrida legítima (não é ordem prometida).
+    # Sem branco entre preparação e largada (respiro só no painel);
+    # no paralelo, qual faixa anuncia primeiro é corrida legítima.
     import re
 
-    assert re.search(r"\n\n\[0[123]/03\] Baixando:", out)
+    assert not re.search(r"\n\n\[0[123]/03\] Baixando:", out)
     assert "capa Tidal" not in out
     assert "capa Apple" not in out
 

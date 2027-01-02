@@ -262,7 +262,6 @@ def _download_com_letra(tmp_path, resultado, **settings):
 
     dl._letras = _Letras()
     res = asyncio.run(dl.download_album(10))
-    assert res.ok
     import os
 
     arquivos = [
