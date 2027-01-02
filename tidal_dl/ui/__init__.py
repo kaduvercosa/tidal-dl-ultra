@@ -115,12 +115,29 @@ def _limpar_viva_demora() -> None:
 # quem monta sobre eles: caixas, árvore, apresentação, painel) passa
 # por estes três métodos da instância padrão -- envolver só eles
 # cobre a fachada inteira sem tocar chamador nenhum.
+_ultima_linha_download = {"texto": ""}
+
 for _nome_metodo in ("emit", "emit_always", "step_inline"):
     _metodo_original = getattr(padrao, _nome_metodo)
 
     def _envolver(original: Any) -> Any:
         def _com_limpeza(*args: Any, **kwargs: Any) -> Any:
             _limpar_viva_demora()
+            if (
+                args
+                and isinstance(args[0], str)
+                and args[0].startswith("\n")
+                and not args[0].startswith("\n╭")
+            ):
+                args = (args[0][1:], *args[1:])
+            texto = str(args[0]) if args else ""
+            if not texto.strip() and (
+                "Tracklist" in _ultima_linha_download["texto"]
+                or "Capa salva" in _ultima_linha_download["texto"]
+            ):
+                return None
+            if texto.strip():
+                _ultima_linha_download["texto"] = texto.strip().splitlines()[-1]
             return original(*args, **kwargs)
 
         return _com_limpeza
@@ -128,10 +145,38 @@ for _nome_metodo in ("emit", "emit_always", "step_inline"):
     setattr(padrao, _nome_metodo, _envolver(_metodo_original))
 del _nome_metodo, _metodo_original
 
-# Espaçamento é do núcleo (ultra-core #135): renderer/blocos/painel/
-# linha viva centrais, respiro só do painel (um antes/depois) e sem
-# branco interno ou entre blocos de faixa. Nenhuma duplicação local
-# de respiro/separador aqui -- todos os programas consomem o mesmo.
+# Painel com exatamente um respiro antes e um depois, nos dois núcleos:
+# o publicado (0.10.6) já põe a linha em branco depois da caixa; o novo
+# tirou esse respiro do ``emit_box`` (quem emite o bloco seguinte poria
+# o dele), e a linha seguinte do download (``Capa salva``) colava na
+# borda. ``separator()`` só emite se a última linha não foi em branco,
+# então no núcleo antigo é no-op e no novo devolve o respiro único --
+# sem branco duplo em nenhum dos dois. Vale p/ header, painel do
+# inspect (``lead=False`` em sequência) e caixa solta, pois todos
+# passam pelo ``emit_box`` da instância padrão.
+_emit_box_original = padrao.emit_box
+
+
+_separator_original = padrao.separator
+
+
+def _emit_box_com_respiro(*args: Any, **kwargs: Any) -> Any:
+    resultado = _emit_box_original(*args, **kwargs)
+    if kwargs.get("always"):
+        if not getattr(padrao, "_ultima_linha_vazia", False):
+            padrao.emit_always("")
+    else:
+        _separator_original()
+    return resultado
+
+
+object.__setattr__(padrao, "emit_box", _emit_box_com_respiro)
+
+# Espaçamento central é do ultra-core (#135: respiro só do painel,
+# sem branco interno/entre blocos). As pontes acima só cobrem clone
+# com núcleo anterior ao #135 e viram no-op no núcleo novo; o pin
+# editável do CI sobe p/ o #135 na fatia de adaptação do núcleo
+# (PRs #133-#135 trazem contratos além do espaçamento).
 
 
 def configure(
