@@ -167,6 +167,7 @@ __all__ = [
     "EventoDemora",
     "VigiaDemora",
     "configurar_demora",
+    "barra_ativa",
     "definir_barra_ativa",
     "dormir_async",
     "dormir_sync",
@@ -680,7 +681,7 @@ class VigiaDemora:
 
     def _largura(self) -> int:
         if self.config.largura:
-            return max(20, int(self.config.largura))
+            return max(8, int(self.config.largura))
         # Fd do TTY primeiro, a cada redesenho: ``shutil`` lê
         # ``COLUMNS`` antes do fd, e no a-Shell/iPad o COLUMNS do
         # shell fica velho ao girar/dividir a janela -- viva maior
@@ -688,11 +689,11 @@ class VigiaDemora:
         for fluxo in (sys.stderr, sys.stdout):
             try:
                 if fluxo.isatty():
-                    return max(20, os.get_terminal_size(fluxo.fileno()).columns)
+                    return max(8, os.get_terminal_size(fluxo.fileno()).columns)
             except Exception:
                 continue
         try:
-            return max(20, shutil.get_terminal_size().columns)
+            return max(8, shutil.get_terminal_size().columns)
         except Exception:
             return 80
 
@@ -951,6 +952,10 @@ class VigiaDemora:
         seguinte, abaixo da linha permanente: uma linha só, sempre.
         """
         self._limpar_viva()
+
+    def barra_ativa(self) -> bool:
+        """Barra de progresso dona da linha física agora?"""
+        return self._barra_ativa > 0
 
     def definir_barra_ativa(self, ativa: bool) -> None:
         """Barra de progresso dona da linha: a viva não desenha.
@@ -1393,6 +1398,11 @@ def limpar_linha_viva() -> None:
 def definir_barra_ativa(ativa: bool) -> None:
     """Barra de progresso dona da linha: viva do vigia não desenha."""
     vigia_padrao().definir_barra_ativa(ativa)
+
+
+def barra_ativa() -> bool:
+    """Barra dona da linha: nenhuma viva (demora/etapa) desenha por cima."""
+    return vigia_padrao().barra_ativa()
 
 
 def resumo_esperas() -> list[str]:

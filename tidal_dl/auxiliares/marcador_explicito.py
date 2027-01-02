@@ -240,6 +240,60 @@ def stem_com_marcador(stem: Any, explicito: Optional[bool]) -> str:
     return bruto
 
 
+def stem_com_versao_e_marcador(stem: Any, titulo_base: Any, versao: Any, explicito: Optional[bool]) -> str:
+    """Stem com a versão após o título e ``🅴`` como último token.
+
+    Determinação do Eduardo: TODO nome de arquivo diferencia a
+    versão (``Song (Live)``, ``Song (Remix)`` não colidem nem viram
+    a mesma faixa), independente do template -- o padrão do núcleo
+    usa ``{track_title_base}`` e o multi-disco salvo também, e a
+    versão sumia do nome. Se o template já traz a versão (``{version}``
+    ou ``{track_title}`` completo), nada duplica; senão ela entra
+    logo após a ocorrência do título base no stem (antes de
+    sufixos de qualidade/ISRC/ano) ou, sem título no template, no
+    fim -- sempre antes do ``🅴``, que continua o último token.
+    Versão já dentro do título base (``Song (Live)`` com versão
+    ``Live``) não repete. Stem longo demais trunca no meio pelo
+    núcleo, preservando o fim (versão/``🅴``).
+    """
+    base = sem_marcadores(stem)
+    versao_limpa = sem_marcadores(versao)
+    titulo = sem_marcadores(titulo_base)
+    if versao_limpa and versao_limpa.casefold() not in base.casefold():
+        trecho = f"({versao_limpa})"
+        # O stem já vem sanitizado (``AC/DC`` -> ``AC／DC``): procura
+        # o título cru e o sanitizado, senão a versão cairia no fim.
+        candidatos = [titulo]
+        try:
+            from ultra_core.biblioteca.nomes import sanitize_component
+
+            candidatos.append(str(sanitize_component(titulo)))
+        except Exception:
+            pass
+        pos, fim = -1, -1
+        for candidato in candidatos:
+            if candidato:
+                pos = base.casefold().find(candidato.casefold())
+                if pos >= 0:
+                    fim = pos + len(candidato)
+                    break
+        if pos >= 0:
+            base = f"{base[:fim]} {trecho}{base[fim:]}"
+        elif base:
+            base = f"{base} {trecho}"
+        else:
+            base = trecho
+    resultado = stem_com_marcador(base, explicito)
+    if len(resultado) > 180:
+        try:
+            from ultra_core.biblioteca.nomes import truncar_nome_faixa
+
+            resultado = stem_com_marcador(truncar_nome_faixa(resultado), explicito)
+        except Exception:
+            pass
+    return resultado
+
+
 def mesmo_stem_sem_marcador(a: Any, b: Any) -> bool:
     """Stems iguais a menos do marcador (caixa/NFC insensível)."""
 
@@ -393,6 +447,7 @@ __all__ = [
     "sem_marcador_final",
     "sem_marcadores",
     "stem_com_marcador",
+    "stem_com_versao_e_marcador",
     "tem_marcador",
     "tem_marcador_final",
     "titulo_com_marcador",

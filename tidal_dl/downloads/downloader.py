@@ -51,7 +51,7 @@ from ultra_core.pool import run_pool
 from tidal_dl import rede, ui
 from tidal_dl.api import musicbrainz
 from tidal_dl.api.genre_lookup import GenreLookup
-from tidal_dl.api.models import Album, Stream, Track, Video, join_artists
+from tidal_dl.api.models import Album, Stream, Track, Video, artista_principal, join_artists
 from tidal_dl.apple import links as apple_links
 from tidal_dl.apple.cover import (
     PRAZO_BUSCA_CAPA_APPLE_S,
@@ -75,6 +75,7 @@ from tidal_dl.auxiliares.marcador_explicito import (
     normalizar_isrc,
     sem_marcadores,
     stem_com_marcador,
+    stem_com_versao_e_marcador,
     tem_marcador,
     titulo_com_marcador,
     titulo_exibicao_de,
@@ -3663,11 +3664,14 @@ class Downloader:
             if multi_disc and self.settings.multiple_disc_one_dir
             else self.settings.track_format
         )
-        # Exatamente um 🅴 final (nenhum se limpa), mesmo com template
-        # salvo antigo sem {explicit} (multi-disco/playlist) ou com
-        # {track_title} + {explicit} somando dois.
-        return stem_com_marcador(
+        # Versão após o título em TODO filename (o template padrão
+        # usa {track_title_base} e ela sumia: Live/Remix colidiam) e
+        # exatamente um 🅴 final (nenhum se limpa), mesmo com
+        # template salvo antigo sem {explicit}/{version}.
+        return stem_com_versao_e_marcador(
             nome_faixa(values, _template_sem_vazios(template, values)),
+            track.title,
+            track.version,
             bool(track.explicit),
         )
 
@@ -6843,7 +6847,12 @@ class Downloader:
         await executores.rodar("pos", _limpar_temporarios, raizes_tmp, TMP_PREFIX)
 
     def _print_summary(
-        self, kind: str, title: str, result: AlbumResult, elapsed: float | None = None
+        self,
+        kind: str,
+        title: str,
+        result: AlbumResult,
+        elapsed: float | None = None,
+        artista: str = "",
     ) -> None:
         """Resumo final estruturado (``RESUMO DO ÁLBUM`` etc.).
 
@@ -7041,9 +7050,22 @@ class Downloader:
         )
         if result.incompletudes:
             pares_resumo.append(("Incompleto", ", ".join(result.incompletudes)))
+        # Destino FINAL (pasta já corrigida pelo agregado real:
+        # [FLAC 24/48], [ATMOS] só com Atmos sondado, misto lista as
+        # distintas) -- o do cabeçalho era o provisório [FLAC].
+        if result.folder:
+            pares_resumo.append(("Destino", rotulo_destino(result.folder, self.settings.directory)))
+        # Artista principal ao lado do nome do álbum/faixa/vídeo no
+        # subtítulo do resumo (só o principal, como na pasta).
+        artista_limpo = str(artista or "").strip()
+        subtitulo = (
+            f"{artista_limpo} — {title}"
+            if artista_limpo and not title.casefold().startswith(artista_limpo.casefold())
+            else title
+        )
         ui.summary_downloads(
             rotulo,
-            title,
+            subtitulo,
             downloaded,
             total,
             existing=skipped,
@@ -7370,6 +7392,7 @@ class Downloader:
                 titulo_exibicao_de(album),
                 result,
                 elapsed=time.monotonic() - inicio,
+                artista=album.artista_principal_pasta,
             )
         if not ok and not suppress_summary:
             ui.warn(
@@ -8312,6 +8335,7 @@ class Downloader:
                 titulo_exibicao_de(album),
                 result,
                 elapsed=time.monotonic() - inicio_album,
+                artista=album.artista_principal_pasta,
             )
         # Seleção parcial (--so-videos/--sem-videos com itens ignorados)
         # nunca marca o álbum completo no banco: um download completo
@@ -8868,6 +8892,7 @@ class Downloader:
             titulo_exibicao_de(track),
             result,
             elapsed=time.monotonic() - inicio,
+            artista=artista_principal(track.artists, track.artist.name),
         )
         if single.success and not single.skipped and self.db_path:
             qualidade_single = garantir_qualidade(single)
@@ -9125,7 +9150,7 @@ class Downloader:
                 # Playlist não perde o marcador: o template do núcleo
                 # ("artista - título") não tem {explicit}, então o
                 # stem é garantido com exatamente um 🅴 (limpa: nenhum).
-                base = stem_com_marcador(
+                base = stem_com_versao_e_marcador(
                     nome_faixa_playlist(
                         {
                             "artist": artista_arquivo,
@@ -9140,6 +9165,8 @@ class Downloader:
                             "track_id": item.id,
                         }
                     ),
+                    item.title,
+                    item.version,
                     bool(item.explicit),
                 )
             # Pré-checagem já-existe antes de capa/numeração.
@@ -9827,7 +9854,10 @@ class Downloader:
         year = f" ({video.year})" if video.release_date else ""
         titulo_video = titulo_versao_canonico(video.title, video.version, False)
         nome = f"{video.artist_names} - {titulo_video}{year} [TIDAL ID {video.id}]"
-        return stem_com_marcador(sanitize_component(nome), bool(video.explicit))
+        # Versão logo após o título (antes de ano/ID), 🅴 final.
+        return stem_com_versao_e_marcador(
+            sanitize_component(nome), video.title, video.version, bool(video.explicit)
+        )
 
     async def _video_sem_destino(
         self,
@@ -10363,6 +10393,7 @@ class Downloader:
             titulo_exibicao_de(video),
             result,
             elapsed=time.monotonic() - inicio,
+            artista=video.artista_principal_pasta,
         )
         _emitir_concluido(
             result,

@@ -127,7 +127,7 @@ class SimpleBar:
             if self._postfix:
                 tail += f" {self._postfix}"
             head = f"{self.desc}: {percentage * 100:3.0f}%|"
-            room = max(columns - len(head) - len(tail) - 1, 4)
+            room = max(columns - ui.largura_celulas(head) - ui.largura_celulas(tail) - 1, 4)
             filled = int(room * percentage)
             body = ui.block_char() * filled + " " * (room - filled)
             line = f"{head}{body}|{tail}"
@@ -135,14 +135,31 @@ class SimpleBar:
             line = f"{self.desc}: {self._count(self.n)} [{_fmt_time(elapsed)}]"
             if self._postfix:
                 line += f" {self._postfix}"
-        return line[:columns]
+        # columns já é largura-1: cortar por células (desc com emoji
+        # conta 2) p/ nunca ocupar a última coluna e pular de linha.
+        # Corte seco, sem "..." (o truncar do núcleo somaria células).
+        if ui.largura_celulas(line) <= columns:
+            return line
+        cortada, usadas = "", 0
+        for caractere in line:
+            largura = ui.largura_celulas(caractere)
+            if usadas + largura > columns or len(cortada) >= columns:
+                break
+            cortada += caractere
+            usadas += largura
+        return cortada
 
     def _draw(self) -> None:
         now = self._clock()
         if now - self._last < 0.25:
             return
         self._last = now
-        self._stream.write("\r" + self._line().ljust(_ncols_barra(self._stream)))
+        linha = self._line()
+        # Preenche com espaços até ncols em CÉLULAS (ljust conta
+        # caracteres: emoji na desc estourava a última coluna).
+        ncols = _ncols_barra(self._stream)
+        falta = max(0, min(ncols - ui.largura_celulas(linha), ncols - len(linha)))
+        self._stream.write("\r" + linha + " " * falta)
         self._stream.flush()
         self._drawn = True
 

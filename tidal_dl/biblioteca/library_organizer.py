@@ -69,7 +69,7 @@ from tidal_dl.auxiliares import executores
 from tidal_dl.auxiliares.marcador_explicito import (
     evidencia_explicita,
     sem_marcadores,
-    stem_com_marcador,
+    stem_com_versao_e_marcador,
     titulo_com_marcador,
 )
 from tidal_dl.auxiliares.utils import sanitize_component
@@ -283,6 +283,9 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
     valores_qualidade = valores_template_faixa(qualidade)
 
     version = sem_marcadores(_first(tags, "VERSION", "ALBUM_VERSION"))
+    # Versão DA FAIXA p/ o filename: só a tag VERSION própria; a do
+    # álbum não vira sufixo de toda faixa (a dela já mora no TITLE).
+    versao_faixa = sem_marcadores(_first(tags, "VERSION"))
     media_type = _first(tags, "MEDIATYPE", "RELEASETYPE")
     if not media_type:
         # O COMMENT técnico dos dois programas registra "Tipo: Album/EP/...".
@@ -339,6 +342,7 @@ def metadata_for_file(path: str, protegidos: Any = ()) -> dict[str, Any]:
         "explicit": is_explicit,
         "ExplicitFlag": is_explicit,
         "_evidencia_explicita": evidencia,
+        "_versao_faixa": versao_faixa,
     }
 
 
@@ -413,13 +417,24 @@ def _destination(
         template_sem_vazios(track_format, attrs),
         extensao=Path(source).suffix,
     )
-    # Marcador único e idempotente: explícita ganha exatamente um 🅴
-    # mesmo com template salvo sem {explicit}; limpa com evidência
-    # perde o final; sem evidência só colapsa repetição.
+    # Versão após o título em TODO filename (template padrão usa
+    # {track_title_base}) e marcador único/idempotente: explícita
+    # ganha exatamente um 🅴 final mesmo com template salvo sem
+    # {explicit}/{version}; limpa com evidência perde o final; sem
+    # evidência só colapsa repetição. Sem tag VERSION, a versão sai
+    # do próprio TITLE canônico (``Song (Live)`` -> ``Live``).
     evidencia = attrs.get("_evidencia_explicita", "ausente")
     if evidencia not in (True, False, None):
         evidencia = True if attrs.get("explicit") else None
-    stem = stem_com_marcador(stem, evidencia)
+    titulo_base = str(attrs.get("track_title_base") or "")
+    versao_faixa = str(attrs.get("_versao_faixa") or "")
+    if not versao_faixa:
+        titulo_cheio = sem_marcadores(attrs.get("track_title"))
+        if titulo_base and titulo_cheio.casefold().startswith(titulo_base.casefold()):
+            resto = titulo_cheio[len(titulo_base) :].strip()
+            if resto.startswith("(") and resto.endswith(")") and len(resto) > 2:
+                versao_faixa = resto[1:-1].strip()
+    stem = stem_com_versao_e_marcador(stem, titulo_base, versao_faixa, evidencia)
     if not stem or stem == "_":
         raise ValueError("o formato da faixa produziu um nome vazio")
     disc_count = _number(attrs.get("disc_count"), 1)

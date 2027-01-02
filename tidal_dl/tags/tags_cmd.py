@@ -3195,13 +3195,22 @@ class _VivaTags:
         if teto:
             tempo = f"{tempo}/{teto:g}s"
         # Nunca a última coluna: o prefixo ``[*] `` conta na largura.
+        # A viva mora no stderr: mede pelo fd dele (o stdout/COLUMNS
+        # pode estar velho ao girar/dividir no a-Shell) e sem piso
+        # de 20 -- tela mais estreita que isso quebrava e cada
+        # redesenho virava uma linha nova.
         largura = self._largura() if callable(self._largura) else self._largura
+        try:
+            if sys.stderr.isatty():
+                largura = min(int(largura or 80), os.get_terminal_size(sys.stderr.fileno()).columns)
+        except Exception:
+            pass
         texto = _montar_curta(
             etapa,
             provedor,
             [],
             tempo,
-            max(1, max(20, int(largura or 80)) - 1 - 4),
+            max(1, max(8, int(largura or 80)) - 1 - 4),
             unicode=self._unicode,
         )
         if not self._unicode:

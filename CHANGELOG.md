@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+- **Linha viva na mesma linha, resumo com artista e versão no
+  filename (sem publicar):** a viva de etapa não desenha sobre a
+  barra de progresso (alternavam na mesma linha e a tela pulava;
+  quem avisa a pausa é o postfix da barra), sem stdout TTY mas com
+  stderr TTY ela atualiza/some na mesma linha do stderr em vez de
+  virar linha permanente a cada tick, a `SimpleBar` nunca ocupa a
+  última coluna (células, emoji na descrição inclusive) e as vivas
+  da demora/`tags` medem a largura pelo fd do stderr sem piso de
+  20 -- permanente ocupa o lugar da viva, painel com exatamente 1
+  branco antes/depois (renderer do ultra-core). Resumo de
+  álbum/faixa/vídeo com o artista principal ao lado do nome
+  (`Ana — Alb`) e linha `Destino` final já corrigida pela
+  qualidade real sondada (`[FLAC 24/48]`, `[ATMOS]` só com Atmos
+  real, misto lista as distintas); o `Destino` do cabeçalho segue
+  o provisório. Todo filename (álbum, multi-disco, playlist, vídeo
+  e `organize`, template customizado inclusive) leva a versão logo
+  após o título diferenciando (`Song (Live)` x `Song (Remix)` não
+  colidem), sem duplicar quando o template já a traz, com `🅴`
+  sempre como último token. Sem tag/release/PyPI/wiki; validação
+  no aparelho após Pull pendente.
+
 - **Cobertura: instrumento fixo ctrace + piso explícito (sem
   publicar):** `core = "ctrace"` em `[tool.coverage.run]` -- mesmo
   instrumento em toda perna/local que o da perna Linux 3.12 que
