@@ -3798,13 +3798,22 @@ class Downloader:
         nunca criados por sinal de catálogo.
         """
         caminhos: list[str] = []
-        for qualidade in (
-            QualidadeReal(atmos=True),
-            QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
-            QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
-            QualidadeReal(formato="AAC", bitrate_kbps=320),
+        for qualidades in (
+            [QualidadeReal(atmos=True)],
+            [QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000)],
+            [QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)],
+            [QualidadeReal(formato="AAC", bitrate_kbps=320)],
+            # Agregado misto não tem formato comum: com
+            # {album_title}/{format} o destino real é a pasta pai
+            # sem formato (Disco), que a busca da próxima faixa
+            # avulsa precisa reconhecer -- só com prova de ID do
+            # álbum, como os demais caminhos de busca (Devin #217).
+            [
+                QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
+                QualidadeReal(formato="AAC", bitrate_kbps=320),
+            ],
         ):
-            agregado = agregar_qualidades([qualidade])
+            agregado = agregar_qualidades(qualidades)
             for artista in (None, album.album_artist):
                 if artista is not None and (not incluir_legado or artista == album.artista_principal_pasta):
                     continue
@@ -3826,11 +3835,16 @@ class Downloader:
         ]
         return os.path.abspath(limpa) in {os.path.abspath(c) for c in conhecidos}
 
-    def _identidade_album_pasta(self, pasta: str, album: Album) -> bool:
+    def _identidade_album_pasta(self, pasta: str, album: Album, *, excluir: tuple[str, ...] = ()) -> bool:
         """Áudio/índice da pasta prova o álbum (ID exato).
 
         MP4 bruto (--remux none) não tem tag: o índice da pasta
         guarda o ID do álbum junto ao da faixa (Devin #215).
+        ``excluir`` poda subpastas que já são candidatas do mesmo
+        álbum: com ``{album_title}/{format}``, a tag dentro de
+        ``Disco/FLAC`` prova ``Disco/FLAC``, não torna o pai
+        ``Disco`` (destino misto) candidato p/ faixa uniforme --
+        senão a próxima FLAC caía no pai, separada (Devin #217).
         """
         indice = self._indice_faixas(pasta)
         # Só índice de pasta de ÁLBUM prova: playlist comum grava a
@@ -3847,7 +3861,13 @@ class Downloader:
             )
         ):
             return True
-        for raiz, _dirs, arquivos in os.walk(pasta):
+        excluir_abs = tuple(os.path.abspath(p) for p in excluir)
+        for raiz, dirs, arquivos in os.walk(pasta):
+            dirs[:] = [
+                nome_dir
+                for nome_dir in dirs
+                if os.path.abspath(os.path.join(raiz, nome_dir)) not in excluir_abs
+            ]
             for nome in arquivos:
                 if not nome.lower().endswith(AUDIO_EXTENSIONS):
                     continue
@@ -3957,11 +3977,17 @@ class Downloader:
                         continue
                     if str(payload.get("album_id") or "") not in ("", str(album.id)):
                         continue
+                # Subpasta que já é candidata do mesmo álbum
+                # (Disco/FLAC) não prova o pai misto (Disco): a
+                # prova tem de vir da própria pasta, de faixa nela
+                # ou de subpasta de disco (Devin #217).
+                caminho_abs = os.path.abspath(caminho)
+                excluir = tuple(p for p in provisorias if os.path.abspath(p).startswith(caminho_abs + os.sep))
                 if provisoria in (somente_busca or set()) and not (
                     payload
                     and payload.get("source") == "tidal"
                     and str(payload.get("album_id") or "") == str(album.id)
-                    or self._identidade_album_pasta(caminho, album)
+                    or self._identidade_album_pasta(caminho, album, excluir=excluir)
                 ):
                     # Caminho aberto só pela busca de qualidade: áudio
                     # qualquer não prova o álbum -- homônimo de outro
@@ -3986,31 +4012,82 @@ class Downloader:
         return candidatas
 
     def _renomear_pasta(self, origem: str, destino: str) -> bool:
-        """Renomeia a pasta sem sobrescrever destino existente.
+        """``True`` só se a pasta terminou exatamente no destino."""
+        efetivo = self._renomear_pasta_efetivo(origem, destino)
+        return os.path.abspath(efetivo) == os.path.abspath(destino)
+
+    def _renomear_pasta_efetivo(self, origem: str, destino: str) -> str:
+        """Renomeia a pasta sem sobrescrever; devolve onde ela ficou.
 
         Destino existente não-vazio (outro álbum/faixas) nunca é
-        apagado nem mesclado: devolve ``False`` e quem chama mantém a
-        pasta atual e avisa. Destino vazio sai do caminho.
+        apagado nem mesclado: devolve a origem e quem chama mantém a
+        pasta atual e avisa. Destino vazio sai do caminho. Se a troca
+        aninhada falhar no meio e a restauração também, o núcleo
+        preserva o conteúdo numa temporária nomeada e é ESSE caminho
+        que volta -- reduzir a booleano fazia a finalização apontar
+        p/ a pasta antiga, sem o áudio (Devin #217).
+
+        Contrato único do núcleo (``renomear_pasta_seguro``, classe
+        do qobuz #176): destino ancestral (``Álbum/FLAC`` -> ``Álbum``
+        misto) ou descendente (``Álbum`` -> ``Álbum/24``) troca via
+        temporária irmã só com a cadeia limpa, e a raiz da biblioteca
+        nunca renomeia -- antes o aninhado sempre recusava (pasta
+        provisória com aviso falso) e a raiz renomeava inteira.
+        Núcleo antigo sem a função mantém o caminho local abaixo, já
+        com a guarda de raiz.
         """
         if os.path.abspath(origem) == os.path.abspath(destino):
-            return True
+            return destino
+        raiz = str(getattr(self.settings, "directory", "") or "")
+        try:
+            from ultra_core.biblioteca import nomes as _nomes_nucleo
+
+            _renomear_nucleo = getattr(_nomes_nucleo, "renomear_pasta_seguro", None)
+        except Exception:
+            _renomear_nucleo = None
+        if callable(_renomear_nucleo):
+
+            def _avisar(mensagem: str) -> None:
+                # Destino ocupado quem avisa é quem chama (contexto
+                # dele); raiz e conteúdo preservado na temporária
+                # avisam aqui, senão somem no False genérico.
+                if "raiz da biblioteca" in mensagem or "preservado em" in mensagem:
+                    ui.warn(mensagem)
+
+            final = str(_renomear_nucleo(origem, destino, raiz=raiz or None, avisar=_avisar) or origem)
+            if os.path.abspath(final) == os.path.abspath(destino):
+                self._atualizar_m3u8_renomeacao(origem, destino)
+            elif os.path.abspath(final) != os.path.abspath(origem):
+                # Conteúdo preservado na temporária: playlist que
+                # apontava p/ a origem acompanha o caminho real.
+                self._atualizar_m3u8_renomeacao(origem, final)
+            return final
+        if raiz and os.path.abspath(raiz) in (
+            os.path.abspath(origem),
+            os.path.abspath(destino),
+        ):
+            ui.warn(
+                "Pasta é a raiz da biblioteca e não foi renomeada: "
+                f"{os.path.basename(origem) or origem} (mantida)"
+            )
+            return origem
         if os.path.isdir(destino):
             try:
                 if os.listdir(destino):
-                    return False
+                    return origem
                 os.rmdir(destino)
             except OSError:
-                return False
+                return origem
         elif os.path.exists(destino):
-            return False
+            return origem
         try:
             os.makedirs(os.path.dirname(destino) or ".", exist_ok=True)
             os.replace(origem, destino)
         except OSError:
             logger.debug("Não renomeei %s -> %s", origem, destino, exc_info=True)
-            return False
+            return origem
         self._atualizar_m3u8_renomeacao(origem, destino)
-        return True
+        return destino
 
     def _atualizar_m3u8_renomeacao(self, origem: str, destino: str) -> None:
         """Playlist .m3u8 que apontava p/ a pasta antiga acompanha.
@@ -4147,18 +4224,20 @@ class Downloader:
         if os.path.abspath(destino) == os.path.abspath(pasta_atual):
             self._atualizar_sentinela_qualidade(pasta_atual, agregado, resultados)
             return pasta_atual
-        if not self._renomear_pasta(pasta_atual, destino):
+        efetivo = self._renomear_pasta_efetivo(pasta_atual, destino)
+        if os.path.abspath(efetivo) != os.path.abspath(destino):
+            # Recusa mantém a atual; falha no meio preserva numa
+            # temporária nomeada -- nos dois casos é o caminho
+            # efetivo que guarda o áudio e recebe sentinela/paths.
             ui.warn(
-                f"Pasta mantida em {os.path.basename(pasta_atual)}: "
+                f"Pasta mantida em {os.path.basename(efetivo)}: "
                 f"o destino {os.path.basename(destino)} já existe."
             )
-            self._atualizar_sentinela_qualidade(pasta_atual, agregado, resultados)
-            return pasta_atual
         for resultado in resultados:
             if resultado.path.startswith(pasta_atual):
-                resultado.path = destino + resultado.path[len(pasta_atual) :]
-        self._atualizar_sentinela_qualidade(destino, agregado, resultados)
-        return destino
+                resultado.path = efetivo + resultado.path[len(pasta_atual) :]
+        self._atualizar_sentinela_qualidade(efetivo, agregado, resultados)
+        return efetivo
 
     def _atualizar_sentinela_qualidade(
         self,
@@ -6693,7 +6772,11 @@ class Downloader:
                     # Progresso exato já existe (outra retomada): não
                     # sobrescrever nem mesclar pastas distintas.
                     continue
-                os.replace(old, progress_dir)
+                # Renomeio seguro único (núcleo): destino arquivo ou
+                # ocupado não é sobrescrito; falhando, o trabalho
+                # continua onde o áudio ficou (antiga ou temporária
+                # preservada), não numa pasta inexistente.
+                return self._renomear_pasta_efetivo(old, progress_dir)
             return progress_dir
         os.makedirs(progress_dir, exist_ok=True)
         return progress_dir
@@ -6713,17 +6796,25 @@ class Downloader:
         """
         _, incomplete = self._variants(final_dir)
         target = final_dir if ok else incomplete
-        if self._renomear_pasta(work, target):
+        efetivo = self._renomear_pasta_efetivo(work, target)
+        if os.path.abspath(efetivo) == os.path.abspath(target):
             return target
+        if os.path.abspath(efetivo) != os.path.abspath(work):
+            # Falha no meio: áudio preservado na temporária nomeada;
+            # não tentar fallback a partir da origem que não existe
+            # mais nem registrar a pasta antiga como final.
+            return efetivo
         fallback = fallback_dir or final_dir
         if not ok:
             _, fallback = self._variants(fallback)
-        if os.path.abspath(fallback) != os.path.abspath(target) and (self._renomear_pasta(work, fallback)):
-            ui.warn(
-                f"Pasta mantida em {os.path.basename(fallback)}: "
-                f"o destino {os.path.basename(target)} já existe."
-            )
-            return fallback
+        if os.path.abspath(fallback) != os.path.abspath(target):
+            efetivo = self._renomear_pasta_efetivo(work, fallback)
+            if os.path.abspath(efetivo) == os.path.abspath(fallback):
+                ui.warn(
+                    f"Pasta mantida em {os.path.basename(fallback)}: "
+                    f"o destino {os.path.basename(target)} já existe."
+                )
+            return efetivo
         return work
 
     async def _finalizar_interrupcao_album(
@@ -7556,13 +7647,12 @@ class Downloader:
                     destino_incompleto = os.path.join(
                         pai_prev, MARK_INCOMPLETE + _sem_marcador_pasta(folha_prev)
                     )
-                    if self._renomear_pasta(pasta_prev, destino_incompleto):
+                    efetivo = self._renomear_pasta_efetivo(pasta_prev, destino_incompleto)
+                    if os.path.abspath(efetivo) != os.path.abspath(pasta_prev):
                         for faixa_resultado in result.tracks:
                             if faixa_resultado.path.startswith(pasta_prev):
-                                faixa_resultado.path = (
-                                    destino_incompleto + faixa_resultado.path[len(pasta_prev) :]
-                                )
-                        pasta_prev = destino_incompleto
+                                faixa_resultado.path = efetivo + faixa_resultado.path[len(pasta_prev) :]
+                        pasta_prev = efetivo
                         result.folder = pasta_prev
                     await self._write_album_sentinel(album, result.tracks, pasta_prev, result.incompletudes)
                     ui.warn(
@@ -7574,13 +7664,12 @@ class Downloader:
                     pai_prev, folha_prev = os.path.split(pasta_prev.rstrip("/\\"))
                     if _marcador_pasta(folha_prev):
                         destino_limpo = os.path.join(pai_prev, _sem_marcador_pasta(folha_prev))
-                        if self._renomear_pasta(pasta_prev, destino_limpo):
+                        efetivo = self._renomear_pasta_efetivo(pasta_prev, destino_limpo)
+                        if os.path.abspath(efetivo) != os.path.abspath(pasta_prev):
                             for faixa_resultado in result.tracks:
                                 if faixa_resultado.path.startswith(pasta_prev):
-                                    faixa_resultado.path = (
-                                        destino_limpo + faixa_resultado.path[len(pasta_prev) :]
-                                    )
-                            pasta_prev = destino_limpo
+                                    faixa_resultado.path = efetivo + faixa_resultado.path[len(pasta_prev) :]
+                            pasta_prev = efetivo
                             result.folder = pasta_prev
                     await self._write_album_sentinel(album, result.tracks, pasta_prev)
                 result.skipped = not falhas
@@ -9391,11 +9480,13 @@ class Downloader:
                         destino = os.path.join(pai_final, MARK_INCOMPLETE + folha_final)
                     else:
                         destino = pasta_final
-                    if destino != pasta_final and self._renomear_pasta(pasta_final, destino):
-                        for resultado in resultados:
-                            if resultado.path.startswith(pasta_final):
-                                resultado.path = destino + resultado.path[len(pasta_final) :]
-                        pasta_final = destino
+                    if destino != pasta_final:
+                        efetivo = self._renomear_pasta_efetivo(pasta_final, destino)
+                        if os.path.abspath(efetivo) != os.path.abspath(pasta_final):
+                            for resultado in resultados:
+                                if resultado.path.startswith(pasta_final):
+                                    resultado.path = efetivo + resultado.path[len(pasta_final) :]
+                            pasta_final = efetivo
                     # Destino efetivo do áudio p/ o ``--abrir-pasta``:
                     # além da pasta da playlist, a pasta FINAL de cada
                     # álbum com faixa pronta (devin-ai #158).

@@ -51,6 +51,19 @@
   canonicaliza e o booklet leva 🅴 final no conteúdo quando
   explícito. Sem tag/release/PyPI/wiki; validação no aparelho após
   Pull pendente.
+- **Renomeio aninhado/raiz pelo núcleo (sem publicar):** classe do
+  qobuz #176 conferida e corrigida -- destino ancestral
+  (`{album_title}/{format}` provisório `Disco/FLAC`, misto `Disco`)
+  e descendente (`{album_title}/{bit_depth:02}` provisório `Disco`,
+  final `Disco/24`) antes sempre recusavam (pasta provisória com
+  aviso falso de destino existente) e origem igual à raiz da
+  biblioteca renomeava a raiz inteira. Agora `_renomear_pasta`
+  consome o `renomear_pasta_seguro` do ultra-core (temporária irmã
+  só com a cadeia limpa, conteúdo alheio recusa, raiz nunca
+  renomeia; pin de CI sobe p/ o merge do núcleo, núcleo antigo
+  mantém o caminho local já com guarda de raiz) e a retomada de
+  variante marcada passa pelo mesmo renomeio seguro. Validação no
+  aparelho pendente após Pull.
 - **Ordem dos blocos FLAC conferida (sem publicar):** no remux
   fMP4→FLAC, STREAMINFO é o primeiro bloco, obrigatório e único
   (34 bytes), e a SEEKTABLE gerada entra logo depois dele.
