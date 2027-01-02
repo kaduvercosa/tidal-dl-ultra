@@ -821,3 +821,28 @@ def test_devin191_consulta_diario_consume_do_teto_total(tmp_path, monkeypatch):
     identidade = {"artist": "Art", "album": "Alb", "fallback_capa": "tidal"}
     prazo = run(prazo_transferencia_capa(diario, identidade, 0.25))
     assert 0 < prazo <= 0.06
+
+
+def test_diario_local_sem_modulo_no_nucleo(tmp_path, monkeypatch):
+    """Núcleo antigo (0.10.6, sem ultra_core.diario_erros): o shim local
+    responde diario_compartilhado/diario_tidal sem NameError -- o tipo
+    do núcleo só existe p/ o mypy, cast precisa ir como string."""
+    import importlib
+    import sys
+
+    import tidal_dl.nucleo.diario as modulo
+
+    monkeypatch.delenv("TIDAL_DL_DIARIO_ERROS", raising=False)
+    monkeypatch.delenv("ULTRA_DIARIO_ERROS", raising=False)
+    monkeypatch.setitem(sys.modules, "ultra_core.diario_erros", None)
+    try:
+        importlib.reload(modulo)
+        assert modulo._NUCLEO_TEM_DIARIO is False
+        diario = modulo.diario_compartilhado(str(tmp_path), env="TIDAL_DL_DIARIO_ERROS")
+        assert diario is modulo.diario_compartilhado(str(tmp_path), env="TIDAL_DL_DIARIO_ERROS")
+        assert diario.decisao("capa_apple", "apple", "chave").acao == "tentar"
+        assert modulo.diario_sem_pulo().decisao("capa_apple", "apple", "chave").acao == "tentar"
+        assert modulo.DecisaoDiario().acao == "tentar"
+    finally:
+        monkeypatch.delitem(sys.modules, "ultra_core.diario_erros", raising=False)
+        importlib.reload(modulo)

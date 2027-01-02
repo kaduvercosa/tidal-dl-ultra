@@ -505,7 +505,7 @@ if not _NUCLEO_TEM_DIARIO:
                 _compartilhados[chave_cache] = diario
                 while len(_compartilhados) > 8:
                     _compartilhados.pop(next(iter(_compartilhados)))
-            return cast(_DiarioErrosTipo, diario)
+            return cast("_DiarioErrosTipo", diario)
 
 
 # Nome público único: a classe do núcleo, ou a local de mesmo contrato
