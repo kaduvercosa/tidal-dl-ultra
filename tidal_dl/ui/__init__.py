@@ -128,38 +128,10 @@ for _nome_metodo in ("emit", "emit_always", "step_inline"):
     setattr(padrao, _nome_metodo, _envolver(_metodo_original))
 del _nome_metodo, _metodo_original
 
-# Painel com exatamente um respiro antes e um depois, nos dois núcleos:
-# o publicado (0.10.6) já põe a linha em branco depois da caixa; o novo
-# tirou esse respiro do ``emit_box`` (quem emite o bloco seguinte poria
-# o dele), e a linha seguinte do download (``Capa salva``) colava na
-# borda. ``separator()`` só emite se a última linha não foi em branco,
-# então no núcleo antigo é no-op e no novo devolve o respiro único --
-# sem branco duplo em nenhum dos dois. Vale p/ header, painel do
-# inspect (``lead=False`` em sequência) e caixa solta, pois todos
-# passam pelo ``emit_box`` da instância padrão.
-_emit_box_original = padrao.emit_box
-
-
-_separator_original = padrao.separator
-
-
-def _emit_box_com_respiro(*args: Any, **kwargs: Any) -> Any:
-    resultado = _emit_box_original(*args, **kwargs)
-    if kwargs.get("always"):
-        if not getattr(padrao, "_ultima_linha_vazia", False):
-            padrao.emit_always("")
-    else:
-        _separator_original()
-    return resultado
-
-
-object.__setattr__(padrao, "emit_box", _emit_box_com_respiro)
-
-# Sem branco interno/entre blocos do download (booklet -> Baixando ->
-# Concluído contínuo): o núcleo novo emite ``separator()`` na largada
-# da faixa; aqui ele vira no-op e o respiro fica só no painel (um
-# antes/depois, via ``_emit_box_com_respiro`` acima).
-object.__setattr__(padrao, "separator", lambda: None)
+# Espaçamento é do núcleo (ultra-core #135): renderer/blocos/painel/
+# linha viva centrais, respiro só do painel (um antes/depois) e sem
+# branco interno ou entre blocos de faixa. Nenhuma duplicação local
+# de respiro/separador aqui -- todos os programas consomem o mesmo.
 
 
 def configure(
