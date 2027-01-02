@@ -71,6 +71,7 @@ from tidal_dl.auxiliares.marcador_explicito import (
     renderizar_stem_com_versao,
     sem_marcadores,
     titulo_com_marcador,
+    titulo_versao_canonico,
 )
 from tidal_dl.auxiliares.utils import sanitize_component
 from tidal_dl.tags.qualidade import (
@@ -441,6 +442,9 @@ def _destination(
     valores = dict(attrs)
     if versao_faixa:
         valores["version"] = versao_faixa
+        # {track_title} do organize é só a tag TITLE: com a versão
+        # só em VERSION ela sumia; compõe o título completo.
+        valores["track_title"] = titulo_versao_canonico(titulo_base, versao_faixa, evidencia)
     stem = renderizar_stem_com_versao(
         track_format,
         valores,

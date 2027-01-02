@@ -296,3 +296,56 @@ def test_organize_template_sem_titulo_mantem_versao(tmp_path):
         "{track_id}",
     )
     assert destino.endswith("(Live) 🅴.flac")
+
+
+def test_titulo_ja_com_sufixo_da_versao_nao_duplica(tmp_path):
+    dl = _dl(tmp_path)
+    assert (
+        dl.track_basename(_track(title="Song (Live)", version="Live"), _album(), multi_disc=False)
+        == "02. Song (Live)"
+    )
+    video = Video(
+        id=7,
+        title="Clip [Live]",
+        version="Live",
+        artist=Artist(name="Ana"),
+        artists=[Artist(name="Ana", type="MAIN")],
+        release_date="2026-01-01",
+    )
+    assert dl.video_filename(video).count("Live") == 1
+
+
+def test_template_com_precisao_preserva_titulo_e_versao(tmp_path):
+    dl = _dl(tmp_path, track_format="{track_number}. {track_title_base:.12}")
+    nome = dl.track_basename(_track(version="Live"), _album(), multi_disc=False)
+    assert nome == "02. Song (Live)"
+    assert "TITULOCOMVER" not in nome
+
+
+def test_organize_track_title_com_version_separada(tmp_path):
+    attrs = {
+        "artist": "Ana",
+        "album_artist": "Ana",
+        "album_title": "Alb",
+        "album_title_base": "Alb",
+        "track_title": "Song",
+        "track_title_base": "Song",
+        "track_number": 2,
+        "disc_number": 1,
+        "disc_count": 1,
+        "year": "2026",
+        "release_type": "Album",
+        "quality_tag": "FLAC 24/48",
+        "explicit": False,
+        "_evidencia_explicita": False,
+        "_versao_faixa": "Live",
+        "_artista_pasta": "Ana",
+    }
+    destino, _pasta = _destination(
+        str(tmp_path),
+        str(tmp_path / "origem.flac"),
+        attrs,
+        "{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]",
+        "{track_number}. {track_title}",
+    )
+    assert destino.endswith("02. Song (Live).flac")

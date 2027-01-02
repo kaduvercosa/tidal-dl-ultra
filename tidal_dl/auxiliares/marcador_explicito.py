@@ -261,6 +261,31 @@ def _truncar_stem(resultado: str, explicito: Optional[bool]) -> str:
     return resultado
 
 
+def _titulo_sem_sufixo_versao(titulo: str, versao: str) -> str:
+    """Título sem o sufixo da própria versão (``(Live)``/``[Live]``/``- Live``).
+
+    A API às vezes traz o sufixo no título E a versão separada:
+    compor de novo duplicava (``Song (Live) (Live)``).
+    """
+    if not titulo or not versao:
+        return titulo
+    for grafia in {versao, _sanitizar_componente(versao)}:
+        padrao = re.compile(
+            r"\s*(?:\("
+            + re.escape(grafia)
+            + r"\)|\["
+            + re.escape(grafia)
+            + r"\]|[-–—]\s*"
+            + re.escape(grafia)
+            + r")\s*$",
+            re.IGNORECASE,
+        )
+        novo = padrao.sub("", titulo).rstrip()
+        if novo and novo != titulo:
+            return novo
+    return titulo
+
+
 def stem_com_versao_e_marcador(stem: Any, titulo_base: Any, versao: Any, explicito: Optional[bool]) -> str:
     """Stem já montado com a versão após o título e ``🅴`` final.
 
@@ -280,7 +305,12 @@ def stem_com_versao_e_marcador(stem: Any, titulo_base: Any, versao: Any, explici
     titulo = sem_marcadores(titulo_base)
     if versao_limpa:
         trecho = f"({_sanitizar_componente(versao_limpa)})"
-        if trecho.casefold() not in base.casefold():
+        ja_tem = (
+            _titulo_sem_sufixo_versao(base, versao_limpa) != base
+            or _titulo_sem_sufixo_versao(titulo, versao_limpa) != titulo
+            or trecho.casefold() in base.casefold()
+        )
+        if not ja_tem:
             candidatos = [titulo, _sanitizar_componente(titulo)]
             pos, fim = -1, -1
             for candidato in candidatos:
@@ -324,18 +354,25 @@ def renderizar_stem_com_versao(
     ``🅴`` sempre último token.
     """
     versao_limpa = sem_marcadores(versao)
-    titulo = sem_marcadores(titulo_base)
+    titulo = _titulo_sem_sufixo_versao(sem_marcadores(titulo_base), versao_limpa)
     if not versao_limpa:
         return stem_com_marcador(renderizar(dict(valores)), explicito)
-    placeholders = {
-        trecho.split("}")[0].split(":")[0].split("!")[0].strip()
-        for trecho in str(template or "").split("{")[1:]
-        if "}" in trecho
-    }
+    campos = [trecho.split("}")[0].strip() for trecho in str(template or "").split("{")[1:] if "}" in trecho]
+    placeholders = {campo.split(":")[0].split("!")[0].strip() for campo in campos}
     if "version" in placeholders or "track_title" in placeholders:
         return stem_com_marcador(renderizar(dict(valores)), explicito)
     trecho = f"({_sanitizar_componente(versao_limpa)})"
     if "track_title_base" in placeholders:
+        # Campo com precisão/alinhamento (``{track_title_base:.12}``)
+        # cortaria a sentinela e ela vazaria p/ o nome: compõe o
+        # título real com a versão antes de interpolar.
+        if any(
+            campo.split(":")[0].split("!")[0].strip() == "track_title_base" and (":" in campo or "!" in campo)
+            for campo in campos
+        ):
+            valores2 = dict(valores)
+            valores2["track_title_base"] = f"{titulo} ({versao_limpa})" if titulo else trecho
+            return _truncar_stem(stem_com_marcador(renderizar(valores2), explicito), explicito)
         sentinela = "TITULOCOMVERSAO0"
         textos = " ".join(str(v) for v in valores.values())
         while sentinela in textos:
