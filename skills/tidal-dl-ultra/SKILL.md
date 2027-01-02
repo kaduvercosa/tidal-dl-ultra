@@ -125,6 +125,12 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   (`qualidade_de_arquivo`: EAC3+evidência gravada; catálogo nasce sem
   etiqueta, entrega estéreo sai `[FLAC 24/48]`, misto lista ambos).
   Undo verbatim do que a escrita canonicaliza.
+- **Ordem dos blocos FLAC** (master não lançada): remux fMP4 exige
+  STREAMINFO primeiro/único (34 bytes), SEEKTABLE gerada logo depois;
+  `dfLa` fora de ordem/sem STREAMINFO/repetido/reservado/SEEKTABLE
+  não-múltiplo-de-18/sobra é layout rejeitado nomeado, fallback
+  ffmpeg `-c:a copy` no `auto`, erro no `python`, nunca FLAC
+  inválido silencioso. MD5 do STREAMINFO preservado.
 - **`tags` em streaming** (master não lançada; PyPI 0.6.1): bloco com
   flush na ordem certa por álbum/faixa (paralelo bufferiza quem
   conclui fora de ordem; ordenação é só do `tags`, nunca do

@@ -248,6 +248,86 @@ def test_seektable_substitui_tabela_vinda_no_dfla():
     assert partes[1][1] == (0).to_bytes(8, "big") + (0).to_bytes(8, "big") + (4096).to_bytes(2, "big")
 
 
+def _bloco(tipo: int, corpo: bytes, ultimo: bool = False) -> bytes:
+    return bytes([(0x80 if ultimo else 0) | tipo]) + len(corpo).to_bytes(3, "big") + corpo
+
+
+def _streaminfo(total: int = 0, md5: bytes = bytes(16)) -> bytes:
+    si = bytearray(34)
+    si[0:2] = (16).to_bytes(2, "big")
+    si[2:4] = (65535).to_bytes(2, "big")
+    packed = (44100 << 44) | (1 << 41) | (15 << 36) | total
+    si[10:18] = packed.to_bytes(8, "big")
+    si[18:34] = md5  # MD5 das amostras (campo do STREAMINFO)
+    return bytes(si)
+
+
+def _init_com_blocos(blocks: bytes) -> bytes:
+    dfla = box(b"dfLa", b"\0\0\0\0" + blocks)
+    entry = box(b"fLaC", bytes(28) + dfla)
+    stsd = box(b"stsd", b"\0\0\0\0\0\0\0\1" + entry)
+    moov = box(b"moov", box(b"trak", box(b"mdia", box(b"minf", box(b"stbl", stsd)))))
+    return box(b"ftyp", b"isom\0\0\0\0") + moov
+
+
+def test_ordem_valida_streaminfo_primeiro_seektable_depois_e_md5_preservado(tmp_path):
+    # Ordem válida: STREAMINFO, SEEKTABLE velha do dfLa, PADDING. A gerada
+    # substitui a velha logo após o STREAMINFO; completar o total zerado
+    # não toca o MD5 das amostras gravado no STREAMINFO.
+    md5 = bytes(range(16))
+    blocks = _bloco(0, _streaminfo(total=0, md5=md5)) + _bloco(3, bytes(18)) + _bloco(1, bytes(10), True)
+    frame = make_flac_frame(_pcm(100), 0)
+    src = _write(tmp_path, _init_com_blocos(blocks) + make_segment_frames([frame]))
+    dst = str(tmp_path / "o.flac")
+    info = fmp4.remux_fmp4_flac(src, dst)
+    partes, audio_at = _blocks(Path(dst).read_bytes())
+    assert [t for t, _c in partes] == [0, 3, 1]
+    assert partes[0][1][18:34] == md5
+    assert info["total_samples"] == 100
+    assert Path(dst).read_bytes()[audio_at:] == frame
+
+
+def test_seektable_antes_do_streaminfo_rejeita_layout(tmp_path):
+    blocks = _bloco(3, bytes(18)) + _bloco(0, _streaminfo(total=100), True)
+    frame = make_flac_frame(_pcm(100), 0)
+    src = _write(tmp_path, _init_com_blocos(blocks) + make_segment_frames([frame]))
+    dst = str(tmp_path / "o.flac")
+    with pytest.raises(DownloadError, match="SEEKTABLE antes do STREAMINFO"):
+        fmp4.remux_fmp4_flac(src, dst)
+    assert not os.path.exists(dst)  # nunca FLAC inválido silencioso
+
+
+def test_dfla_sem_streaminfo_rejeita_layout(tmp_path):
+    blocks = _bloco(1, bytes(10)) + _bloco(4, bytes(8), True)
+    frame = make_flac_frame(_pcm(100), 0)
+    src = _write(tmp_path, _init_com_blocos(blocks) + make_segment_frames([frame]))
+    dst = str(tmp_path / "o.flac")
+    with pytest.raises(DownloadError, match="dfLa sem STREAMINFO"):
+        fmp4.remux_fmp4_flac(src, dst)
+    assert not os.path.exists(dst)
+
+
+@pytest.mark.parametrize(
+    ("blocks", "trecho"),
+    [
+        (_bloco(0, _streaminfo()) + _bloco(0, _streaminfo(), True), "STREAMINFO repetido"),
+        (_bloco(0, bytes(33), True), "STREAMINFO com 33 bytes"),
+        (_bloco(0, _streaminfo()) + _bloco(127, bytes(4), True), "tipo 127"),
+        (_bloco(0, _streaminfo()) + _bloco(7, bytes(4), True), "tipo 7"),
+        (_bloco(0, _streaminfo()) + _bloco(3, bytes(17), True), "SEEKTABLE do dfLa com 17 bytes"),
+        (_bloco(0, _streaminfo(), True) + b"sobra", "sobra após o último bloco"),
+        (_bloco(0, _streaminfo()) + b"\x81\x00", "truncado"),
+    ],
+)
+def test_layout_fora_de_ordem_ou_invalido_rejeita(blocks, trecho):
+    with pytest.raises(DownloadError, match="layout FLAC rejeitado|truncado"):
+        fmp4.build_flac_header(blocks, [(0, 0, 100)])
+    try:
+        fmp4.build_flac_header(blocks, [(0, 0, 100)])
+    except DownloadError as exc:
+        assert trecho in str(exc)
+
+
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg ausente neste ambiente")
 def test_quadros_verbatim_decodificam_pcm_identico(tmp_path):
     pcm = _pcm(4000, 5)
@@ -320,6 +400,14 @@ def test_flac_real_amostras_identicas_e_seektable(tmp_path):
 
     assert md5_amostras(dst) == md5_amostras(original)
     out = Path(dst).read_bytes()
+    # Ordem real: STREAMINFO primeiro, SEEKTABLE gerada logo depois dele;
+    # o MD5 das amostras do STREAMINFO original é preservado (não zerado
+    # nem recalculado errado ao completar total/gerar a tabela).
+    partes, _audio = _blocks(out)
+    assert [t for t, _c in partes[:2]] == [0, 3]
+    partes_orig, _audio_orig = _blocks(original.read_bytes())
+    assert partes_orig[0][0] == 0 and partes_orig[0][1][18:34] != bytes(16)
+    assert partes[0][1][18:34] == partes_orig[0][1][18:34]
     pontos, audio_at = _seek_points(out)
     assert pontos and pontos[0][0] == 0 and pontos[0][1] == 0
     assert len(pontos) >= 2  # 12 s com ponto a cada ~5 s

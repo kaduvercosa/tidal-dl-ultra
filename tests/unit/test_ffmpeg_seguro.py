@@ -633,6 +633,44 @@ def test_remux_sem_ffmpeg_motivo_wasm(tmp_path, monkeypatch):
     assert not ok and "ffmpeg.wasm" in motivo and chamadas == []
 
 
+def test_layout_flac_rejeitado_cai_para_ffmpeg_copy_no_auto(tmp_path, monkeypatch):
+    # dfLa fora de ordem (SEEKTABLE antes do STREAMINFO): o remux Python
+    # rejeita com erro nomeado e o modo auto cai p/ ffmpeg -c:a copy --
+    # nunca entrega FLAC inválido em silêncio. No modo python, o erro
+    # nomeado sobe sem chamar o ffmpeg.
+    from tidal_dl.exceptions import DownloadError
+
+    from tidal_dl.downloads import downloader as dl_mod
+
+    info = InfoFFmpeg(caminho="/bin/ffmpeg", origem="PATH")
+    dl, chamadas = _downloader(monkeypatch, info=info, sonda=_sonda_completa())
+
+    def remux_rejeita(src, dst):
+        raise DownloadError(
+            "layout FLAC rejeitado: SEEKTABLE antes do STREAMINFO no box dfLa "
+            "(STREAMINFO é o primeiro bloco, obrigatório)"
+        )
+
+    monkeypatch.setattr(dl_mod.fmp4, "remux_fmp4_flac", remux_rejeita)
+
+    async def executar(argv, **kw):
+        chamadas.append(argv)
+        with open(argv[-1], "wb") as f:
+            f.write(b"fLaC-fallback")
+        return ResultadoExecucao(returncode=0)
+
+    monkeypatch.setattr(dl_mod, "executar_async", executar)
+    dst = str(tmp_path / "a.flac")
+    assert run(dl._remux_flac("a.mp4", dst)) == {}
+    assert chamadas and "-c:a" in chamadas[0] and "copy" in chamadas[0]
+
+    dl.settings = SimpleNamespace(ffmpeg_location="", remux="python")
+    chamadas.clear()
+    with pytest.raises(DownloadError, match="SEEKTABLE antes do STREAMINFO"):
+        run(dl._remux_flac("a.mp4", dst))
+    assert chamadas == []
+
+
 def test_verify_xerror_e_feature_nao_corrompe(monkeypatch):
     info = InfoFFmpeg(caminho="/bin/ffmpeg", origem="PATH")
     resultado = ResultadoExecucao(returncode=1, stderr="Unknown decoder 'flac'\n")

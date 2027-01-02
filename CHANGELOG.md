@@ -35,6 +35,17 @@
   canonicaliza e o booklet leva 🅴 final no conteúdo quando
   explícito. Sem tag/release/PyPI/wiki; validação no aparelho após
   Pull pendente.
+- **Ordem dos blocos FLAC conferida (sem publicar):** no remux
+  fMP4→FLAC, STREAMINFO é o primeiro bloco, obrigatório e único
+  (34 bytes), e a SEEKTABLE gerada entra logo depois dele.
+  `dfLa` fora de ordem (SEEKTABLE antes do STREAMINFO, sem
+  STREAMINFO, STREAMINFO repetido, tipo reservado/inválido,
+  SEEKTABLE que não é múltiplo de 18 bytes ou sobra após o último
+  bloco) é layout rejeitado com erro nomeado: no modo `auto` cai
+  p/ o ffmpeg (`-c:a copy`), no modo `python` o erro sobe -- nunca
+  FLAC inválido em silêncio. Testes com FLAC real: ordem válida,
+  MD5 das amostras decodificadas idêntico e MD5 do STREAMINFO
+  preservado.
 - **Existente incompleto honesto (sem publicar):** pelo mesmo
   critério do qobuz (álbum incompleto por erro de letras pulado como
   pronto na retomada), a auditoria do existente agora inclui o
