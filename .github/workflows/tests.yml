@@ -51,8 +51,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: kaduvercosa/ultra-core
-          # Fonte editável reproduzível; SHA revisado do ultra-core PR #138 (renomear_pasta_seguro).
-          ref: ca504432c20206195ff8c2efe2f84719267fcf07
+          # Fonte editável reproduzível; SHA revisado do ultra-core PR #140 (renomear_pasta_seguro).
+          ref: 61371b4bab56caaeb1ea5259fbde96abdbfd77be
           path: .ultra-core
           persist-credentials: false
 
